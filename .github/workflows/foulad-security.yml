@@ -16,10 +16,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - name: Scan Foulad paths for committed secrets
+      - name: Scan Foulad code and workflows for committed secrets
+        # Upstream Medusa sources (packages/, www/, integration-tests/) contain test fixtures and are out of scope.
         run: |
-          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.24.0 detect --source /repo --no-git --redact -v \
-            --config /repo/foulad/.gitleaks.toml
+          for dir in foulad .github; do
+            docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.24.0 detect --source "/repo/$dir" --no-git --redact -v \
+              --config /repo/foulad/.gitleaks.toml
+          done
   dependencies:
     name: Dependency audit
     runs-on: ubuntu-latest
