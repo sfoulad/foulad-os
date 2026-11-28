@@ -20,7 +20,7 @@ Legend: **Done** = implemented and tested · **Partial** = works with stated lim
 | Cloudflare | Queues / Workflows | Interface | Reserved for outbound webhooks and social publishing |
 | Tenancy | Tenants, members, roles, platform admins, tenant-owned resources via links | Done | |
 | Tenancy | Isolation across Agent API, MCP, storefront, categories, promos, shipping, orders, reports, admin, devices, audit | Done | 48 live checks |
-| Tenancy | Merchant operations without a web dashboard | Done | Native iOS app API (`/foulad/app`) + MCP; web merchant UI deliberately out of scope |
+| Tenancy | Merchant operations without a web dashboard | Done | Native iOS app API (`/sedra/app`) + MCP; web merchant UI deliberately out of scope |
 | Marketplace | Marketplace mode, vendors, vendor-scoped access, per-vendor order shares with commission and payout | Done | 26-check app suite live |
 | Marketplace | Automated vendor payouts / split payments | Planned | Needs PSP support |
 | App | Sign in with Apple / Google, sessions with refresh rotation, roles, waiting list, invitations, in-app approvals | Done (server) | Live-tested via dev sign-in; real Apple/Google sign-in needs your bundle ID and Google client ID |
@@ -31,10 +31,9 @@ Legend: **Done** = implemented and tested · **Partial** = works with stated lim
 | AI | MCP gateway (OAuth 2.1, PKCE, DCR, Bearer), 35 capabilities + 2 session tools | Done | |
 | AI | Scopes, roles, dry-run, idempotency, approvals, audit, redaction, rate limits, untrusted-content marking | Done | |
 | AI | Claude connection instructions | Done | CLI verification pending your `claude` login |
-| AI | Sign-in with Foulad ID on the MCP consent page | Planned | |
 | Standards | OpenAPI 3.1 (generated) | Done | |
 | Standards | ACP / UCP / A2A | Interface | Specs still moving; adapter design documented |
-| Identity | Foulad ID OIDC + PKCE provider | Partial | Built and unit-tested; not tested against live Foulad ID |
+| Identity | App sign-in provider registry (Apple, Google, dev) | Done | Central SSO can be added as a provider; postponed |
 | Payments | Provider architecture, per-tenant config, sandbox provider (authorize, capture, decline, pending + webhook, refund, cancel, HMAC) | Done | |
 | Payments | Tap / BENEFIT / BenefitPay / MyFatoorah / APS live providers | Blocked | Merchant accounts and sandbox credentials needed |
 | Devices | Device registry, auth with replay protection, per-machine channel and stock, catalog sync, vend, capture-after-dispense, failed-dispense void, telemetry, maintenance, reconciliation, audit | Done (simulated) | No real hardware |

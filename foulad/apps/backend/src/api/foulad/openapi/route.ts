@@ -6,7 +6,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   const paths: Record<string, any> = {}
   for (const c of listCapabilities()) {
     const d = describeCapability(c)
-    paths[`/foulad/agent/invoke/${d.name}`] = {
+    paths[`/sedra/agent/invoke/${d.name}`] = {
       post: {
         operationId: d.name.replace(/\./g, "_"),
         summary: d.title,

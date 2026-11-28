@@ -24,9 +24,9 @@ supported extension points (modules, links, middlewares, routes).
 | --- | --- |
 | Agent API / MCP | Every call goes through `invoke()`: scope → tenant membership and role → `TenantScope.assert*` on every referenced id. Unknown and unauthorized tenants return the same `tenant_forbidden`; ids from another tenant return `not_found`, which never confirms they exist. |
 | Core Admin API `/admin/*` | Restricted to platform admins by middleware. Merchant users get 403, except for the dashboard shell and the tenant-scoped `/admin/foulad/*`. |
-| Storefront Store API | Publishable key → tenant sales channel (Medusa native). Foulad routes `/store/foulad/{tenant,categories,orders}` add tenant scoping where Medusa is global. |
+| Storefront Store API | Publishable key → tenant sales channel (Medusa native). Foulad routes `/store/sedra/{tenant,categories,orders}` add tenant scoping where Medusa is global. |
 | Checkout | Shipping options come from the tenant's own stock locations. Promotion codes are tenant-prefixed and guarded by middleware on `/store/carts/:id/promotions`. |
-| Customer order history | `/store/foulad/orders` filters by the storefront's sales channels. |
+| Customer order history | `/store/sedra/orders` filters by the storefront's sales channels. |
 | Devices | Each device has its own sales channel and stock location, so web carts can never see machine stock and vend orders reserve only machine stock. |
 | Background jobs | `order.placed` subscriber links customers to the tenant derived from the order's sales channel, never from client input. |
 | Reporting | Reports aggregate only tenant sales channels. Cross-business comparison silently skips unauthorized tenants. |

@@ -7,7 +7,7 @@ Each vending machine is a `foulad_device` bound to one tenant, with:
 - a secret credential (`sdr_dev_…`, hash stored), plus `X-Device-Timestamp` (±5 min)
   and a single-use `X-Device-Nonce` on every state change (replay → 409).
 
-## Device API (`/foulad/devices/*`)
+## Device API (`/sedra/devices/*`)
 
 | Step | Endpoint | Effect |
 | --- | --- | --- |

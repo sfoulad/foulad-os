@@ -74,21 +74,11 @@ const fileModule = env("S3_BUCKET")
     }
   : null
 
+// Customer/staff password sign-in. App users sign in with Apple/Google through the Sedra
+// identity-provider registry (src/lib/foulad/identity.ts); central SSO can be added there later.
 const authProviders: any[] = [
   { resolve: "@medusajs/medusa/auth-emailpass", id: "emailpass" },
 ]
-if (env("FOULAD_ID_ISSUER")) {
-  authProviders.push({
-    resolve: "./src/modules/auth-foulad-id",
-    id: "foulad-id",
-    options: {
-      issuer: env("FOULAD_ID_ISSUER"),
-      clientId: env("FOULAD_ID_CLIENT_ID"),
-      clientSecret: env("FOULAD_ID_CLIENT_SECRET"),
-      callbackUrl: env("FOULAD_ID_CALLBACK_URL"),
-    },
-  })
-}
 
 module.exports = defineConfig({
   projectConfig: {
@@ -123,6 +113,13 @@ module.exports = defineConfig({
       resolve: "@medusajs/medusa/payment",
       options: {
         providers: [
+          // Sedra sandbox: provider id pp_sedra_sandbox (webhooks: /hooks/payment/sedra_sandbox).
+          {
+            resolve: "./src/modules/payment-sedra",
+            id: "sandbox",
+            options: { webhookSecret: env("SANDBOX_PAYMENT_WEBHOOK_SECRET") },
+          },
+          // Legacy id pp_foulad-sandbox_foulad-sandbox, kept so existing carts and payments keep working.
           {
             resolve: "./src/modules/payment-sandbox",
             id: "foulad-sandbox",

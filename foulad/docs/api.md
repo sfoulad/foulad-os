@@ -8,16 +8,16 @@
 
 | API | Base | Auth | Reference |
 | --- | --- | --- | --- |
-| Foulad Agent API | `/foulad/agent` | `Bearer sdr_ai_…` / `sdr_int_…` | [OpenAPI 3.1 (live)](https://api.sedra.one/foulad/openapi), [tool catalog](mcp-tool-catalog.md) |
+| Sedra Agent API | `/sedra/agent` | `Bearer sdr_ai_…` / `sdr_int_…` | [OpenAPI 3.1 (live)](https://api.sedra.one/sedra/openapi), [tool catalog](mcp-tool-catalog.md) |
 | Foulad admin API | `/admin/foulad` | Medusa admin session/JWT | Below |
 | Foulad store API | `/store/foulad` | Publishable key (+ customer JWT where noted) | Below |
-| Device API | `/foulad/devices` | Device token + timestamp + nonce | [devices.md](devices.md) |
+| Device API | `/sedra/devices` | Device token + timestamp + nonce | [devices.md](devices.md) |
 | Medusa Store / Admin API | `/store`, `/admin` | Medusa | https://docs.medusajs.com/api/store, https://docs.medusajs.com/api/admin (Admin: platform admins only) |
 | MCP | gateway `/mcp` | OAuth 2.1 or Bearer credential | [mcp.md](mcp.md) |
 
 ## Agent invoke envelope
 
-`POST /foulad/agent/invoke/{capability}`
+`POST /sedra/agent/invoke/{capability}`
 ```json
 { "tenant": "foulad-store", "input": { }, "idempotency_key": "…", "dry_run": false, "reason": "…" }
 ```
@@ -45,7 +45,7 @@ HTTP: 200 success/dry-run/replay, 202 pending approval, 400 invalid, 401, 403 fo
 
 ## Foulad store routes
 
-`GET /store/foulad/tenant` · `GET /store/foulad/categories` ·
-`GET /store/foulad/orders` (customer) · `POST /store/foulad/customers/link` (customer)
+`GET /store/sedra/tenant` · `GET /store/sedra/categories` ·
+`GET /store/sedra/orders` (customer) · `POST /store/sedra/customers/link` (customer)
 
-Health: `GET /health` (liveness) · `GET /foulad/health` (database, jobs, memory, version).
+Health: `GET /health` (liveness) · `GET /sedra/health` (database, jobs, memory, version).

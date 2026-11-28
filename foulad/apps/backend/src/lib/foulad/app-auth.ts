@@ -7,10 +7,11 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { actorFromUser } from "./actor"
 import { hashInviteCode } from "./invites"
+import { identityProvider, registerIdentityProvider, type VerifiedIdentity } from "./identity"
 
 type Container = any
-export type Provider = "apple" | "google" | "dev"
-export type VerifiedIdentity = { provider: Provider; subject: string; email: string | null; emailVerified: boolean; privateRelay: boolean; name?: string | null }
+export type { VerifiedIdentity }
+export type Provider = string
 
 const ACCESS_TTL_S = 30 * 60
 const REFRESH_TTL_MS = 60 * 864e5
@@ -79,6 +80,33 @@ export function verifyDev(secret: string, email: string): VerifiedIdentity {
   return { provider: "dev", subject: `dev:${e}`, email: e, emailVerified: true, privateRelay: false }
 }
 
+/* ---------------- Registered sign-in providers ---------------- */
+
+registerIdentityProvider({
+  id: "apple", displayName: "Apple", public: true,
+  enabled: () => list(process.env.APPLE_AUDIENCES).length > 0,
+  verify: (i: { identity_token: string; nonce: string; full_name?: string }) => verifyApple(i.identity_token, i.nonce, i.full_name),
+})
+registerIdentityProvider({
+  id: "google", displayName: "Google", public: true,
+  enabled: () => list(process.env.GOOGLE_AUDIENCES).length > 0,
+  verify: (i: { id_token: string; nonce?: string }) => verifyGoogle(i.id_token, i.nonce),
+})
+registerIdentityProvider({
+  id: "dev", displayName: "Developer sign-in", public: false,
+  enabled: () => (process.env.FOULAD_DEV_AUTH_SECRET ?? "").length >= 32,
+  verify: async (i: { secret: string; email: string }) => verifyDev(i.secret, i.email),
+})
+
+/** Provider-independent sign-in: verify with the provider, link or create the account, issue a session. */
+export async function signInWith(container: Container, providerId: string, input: unknown, deviceName?: string) {
+  const p = identityProvider(providerId)
+  if (!p) throw new FouladError(providerId === "dev" ? "not_found" : "conflict", providerId === "dev" ? "Not found" : `Sign-in with ${providerId} is not configured`)
+  const id = await p.verify(input)
+  const userId = await userForIdentity(container, id)
+  return issueSession(container, userId, id.provider, deviceName)
+}
+
 /* ---------------- Identity -> user ---------------- */
 
 export async function userForIdentity(container: Container, id: VerifiedIdentity) {
@@ -94,7 +122,7 @@ export async function userForIdentity(container: Container, id: VerifiedIdentity
     }
     if (!userId) {
       const [first, ...rest] = (id.name ?? "").split(" ")
-      const email = id.email && id.emailVerified ? id.email : `${id.provider}.${crypto.createHash("sha256").update(id.subject).digest("hex").slice(0, 16)}@users.foulad-os.invalid`
+      const email = id.email && id.emailVerified ? id.email : `${id.provider}.${crypto.createHash("sha256").update(id.subject).digest("hex").slice(0, 16)}@users.sedra.invalid`
       const { result } = await createUsersWorkflow(container).run({ input: { users: [{ email, first_name: first || null, last_name: rest.join(" ") || null }] } as any })
       userId = result[0].id
     }

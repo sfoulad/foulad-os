@@ -3,8 +3,8 @@
 | Standard | Status found | Sedra position |
 | --- | --- | --- |
 | **MCP** | Stable, widely supported | **Implemented**: remote MCP gateway with OAuth 2.1 (administration). |
-| **OpenAPI 3.1** | Stable | **Implemented**: generated from the capability registry (`/foulad/openapi`). |
-| **OAuth 2.1 / OIDC / PKCE** | Stable | **Implemented** for MCP; Foulad ID OIDC provider implemented, awaiting integration test. |
+| **OpenAPI 3.1** | Stable | **Implemented**: generated from the capability registry (`/sedra/openapi`). |
+| **OAuth 2.1 / OIDC / PKCE** | Stable | **Implemented** for MCP. App sign-in uses Apple/Google OIDC ID tokens; central SSO is not in scope. |
 | **Webhooks** | Stable | **Implemented** for payments (HMAC-verified sandbox). Outbound business webhooks: extension point (event bus). |
 | **ACP** (Agentic Commerce Protocol, OpenAI + Stripe) | Spec still labelled beta; dated versions (latest seen 2026-04-17), each release deprecating the previous one; requires `API-Version` and `Idempotency-Key` headers; delegated payment relies on PSP support (e.g. Stripe). | **Extension interface, not implemented.** No Bahrain PSP in scope supports ACP delegated payments yet. |
 | **UCP** (Universal Commerce Protocol, Google + Shopify and others) | Business profile at `/.well-known/ucp`, server-selects versioning; dated versions moving (2026-01-11 → 2026-01-23 in Google's own docs). | **Extension interface, not implemented.** We do not publish `/.well-known/ucp` until checkout, identity linking and payments can be honoured. |

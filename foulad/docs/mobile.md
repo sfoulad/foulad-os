@@ -4,17 +4,16 @@ Mobile apps use the same **Medusa Store API** as the web storefronts:
 
 | Need | API |
 | --- | --- |
-| Customer auth | `POST /auth/customer/emailpass` (JWT), register `/auth/customer/emailpass/register` + `POST /store/customers`; Foulad ID (OIDC + PKCE, native-app friendly) when enabled |
-| Catalog | `GET /store/products?region_id=…` (publishable key selects the brand), `GET /store/foulad/categories` |
+| Customer auth | `POST /auth/customer/emailpass` (JWT), register `/auth/customer/emailpass/register` + `POST /store/customers` |
+| Catalog | `GET /store/products?region_id=…` (publishable key selects the brand), `GET /store/sedra/categories` |
 | Cart & checkout | `/store/carts`, `/line-items`, `/shipping-options`, `/payment-collections`, `/complete` |
-| Orders | `GET /store/foulad/orders` (brand-scoped history) |
+| Orders | `GET /store/sedra/orders` (brand-scoped history) |
 | Availability | `variants.inventory_quantity` (Medusa) |
-| Brand config | `GET /store/foulad/tenant` (theme tokens, content, locales) |
+| Brand config | `GET /store/sedra/tenant` (theme tokens, content, locales) |
 | Notifications | Medusa notification module + subscribers (push provider to be added) |
 | Deep links | Product URLs are `/<storefront>/products/<handle>`, so apps map the same handles |
 
-Secure token handling: keep JWTs in Keychain/Keystore, never in plain storage. Use
-PKCE for Foulad ID. Publishable keys are not secrets.
+Secure token handling: keep JWTs in Keychain/Keystore, never in plain storage. Publishable keys are not secrets.
 
 ## FluxStore (WooCommerce) options
 

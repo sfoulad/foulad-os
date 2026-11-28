@@ -29,7 +29,7 @@ async function http(method, path, { token, pk, body, headers = {} } = {}) {
   return { status: res.status, json }
 }
 const agent = (token, capability, tenant, input = {}, extra = {}) =>
-  http("POST", `/foulad/agent/invoke/${capability}`, { token, body: { tenant, input, ...extra } })
+  http("POST", `/sedra/agent/invoke/${capability}`, { token, body: { tenant, input, ...extra } })
 
 async function check(name, fn) {
   const t0 = Date.now()
@@ -58,12 +58,12 @@ console.log(`Sedra acceptance against ${BASE}`)
 // ---------- platform ----------
 await check("liveness /health", async () => assert((await fetch(BASE + "/health")).status === 200, "health not 200"))
 await check("deep health: database ok", async () => {
-  const r = await http("GET", "/foulad/health")
+  const r = await http("GET", "/sedra/health")
   assert(r.status === 200 && r.json.database === "ok", JSON.stringify(r.json))
   return { memory_mb: r.json.memory_mb, redis: r.json.redis, jobs: r.json.jobs }
 })
 await check("OpenAPI document generated from capability registry", async () => {
-  const r = await http("GET", "/foulad/openapi")
+  const r = await http("GET", "/sedra/openapi")
   assert(r.status === 200 && Object.keys(r.json.paths).length >= 25, "too few paths")
   return { operations: Object.keys(r.json.paths).length }
 })
@@ -104,7 +104,7 @@ await check("invalid input rejected with structured details", async () => {
   assert(r.status === 400 && r.json.error.code === "invalid_input" && r.json.error.details, JSON.stringify(r.json))
 })
 await check("no SQL / shell / raw capabilities exist", async () => {
-  const r = await http("GET", "/foulad/agent/capabilities", { token: OP })
+  const r = await http("GET", "/sedra/agent/capabilities", { token: OP })
   const names = r.json.capabilities.map((c) => c.name)
   assert(!names.some((n) => /sql|shell|exec|raw|query\.|command/i.test(n)), names.join(","))
   return { capability_count: names.length }
@@ -179,8 +179,8 @@ await check("sensitive bulk price change -> pending approval, nothing applied", 
 
 // ---------- storefront isolation & checkout ----------
 await check("storefront config resolved from publishable key", async () => {
-  const a = await http("GET", "/store/foulad/tenant", { pk: PK_F })
-  const b = await http("GET", "/store/foulad/tenant", { pk: PK_M })
+  const a = await http("GET", "/store/sedra/tenant", { pk: PK_F })
+  const b = await http("GET", "/store/sedra/tenant", { pk: PK_M })
   assert(a.json.tenant.handle === "foulad-store" && b.json.tenant.handle === "midad-store", "wrong tenant")
   assert(a.json.tenant.theme.colors.primary !== b.json.tenant.theme.colors.primary, "themes identical")
   assert(b.json.tenant.default_locale === "ar", "midad default locale")
@@ -198,8 +198,8 @@ await check("separate catalogs per storefront key", async () => {
   return { foulad: ah.length, midad: bh.length }
 })
 await check("storefront categories are tenant-scoped", async () => {
-  const a = (await http("GET", "/store/foulad/categories", { pk: PK_F })).json.product_categories.map((c) => c.handle)
-  const b = (await http("GET", "/store/foulad/categories", { pk: PK_M })).json.product_categories.map((c) => c.handle)
+  const a = (await http("GET", "/store/sedra/categories", { pk: PK_F })).json.product_categories.map((c) => c.handle)
+  const b = (await http("GET", "/store/sedra/categories", { pk: PK_M })).json.product_categories.map((c) => c.handle)
   assert(a.length && b.length && a.every((h) => h.startsWith("foulad-store-")) && b.every((h) => h.startsWith("midad-store-")), `${a} | ${b}`)
 })
 const email = `acc-${rid()}@example.com`
@@ -211,7 +211,7 @@ await check("customer registration + login", async () => {
   const login = await http("POST", "/auth/customer/emailpass", { body: { email, password: "Acc-test-pass-1!" } })
   assert(login.status === 200 && login.json.token, "login failed")
   ctx.custToken = login.json.token
-  const link = await http("POST", "/store/foulad/customers/link", { token: ctx.custToken, pk: PK_F })
+  const link = await http("POST", "/store/sedra/customers/link", { token: ctx.custToken, pk: PK_F })
   assert(link.json.linked, "tenant link failed")
 })
 async function makeCart(pk, variantId, scenario) {
@@ -246,7 +246,7 @@ async function pay(cartId, pk, scenario) {
   assert(sm.status === 200, `shipping ${sm.status} ${JSON.stringify(sm.json)}`)
   const pc = await http("POST", "/store/payment-collections", { token: ctx.custToken, pk, body: { cart_id: cartId } })
   assert(pc.status === 200, `pc ${pc.status}`)
-  const ps = await http("POST", `/store/payment-collections/${pc.json.payment_collection.id}/payment-sessions`, { token: ctx.custToken, pk, body: { provider_id: "pp_foulad-sandbox_foulad-sandbox", data: { scenario } } })
+  const ps = await http("POST", `/store/payment-collections/${pc.json.payment_collection.id}/payment-sessions`, { token: ctx.custToken, pk, body: { provider_id: "pp_sedra_sandbox", data: { scenario } } })
   assert(ps.status === 200, `session ${ps.status} ${JSON.stringify(ps.json)}`)
   return http("POST", `/store/carts/${cartId}/complete`, { token: ctx.custToken, pk })
 }
@@ -264,8 +264,8 @@ await check("sandbox payment decline -> no order", async () => {
   assert(r.json?.type !== "order", "declined payment produced an order")
 })
 await check("customer order history is storefront-scoped", async () => {
-  const a = await http("GET", "/store/foulad/orders", { token: ctx.custToken, pk: PK_F })
-  const b = await http("GET", "/store/foulad/orders", { token: ctx.custToken, pk: PK_M })
+  const a = await http("GET", "/store/sedra/orders", { token: ctx.custToken, pk: PK_F })
+  const b = await http("GET", "/store/sedra/orders", { token: ctx.custToken, pk: PK_M })
   assert(a.json.orders.some((o) => o.id === ctx.order.id), "order missing in foulad history")
   assert(!b.json.orders.some((o) => o.id === ctx.order.id), "order leaked to midad storefront")
 })
@@ -342,9 +342,9 @@ await check("audit log records AI actions and denials", async () => {
 
 // ---------- Foulad ATM (simulated device) ----------
 const DEV = S.devices?.["FATM-001"]
-const dev = (method, path, body, nonce = rid() + rid()) => http(method, `/foulad/devices${path}`, { token: DEV, body, headers: { "x-device-timestamp": String(Date.now()), "x-device-nonce": nonce } })
+const dev = (method, path, body, nonce = rid() + rid()) => http(method, `/sedra/devices${path}`, { token: DEV, body, headers: { "x-device-timestamp": String(Date.now()), "x-device-nonce": nonce } })
 await check("device auth required", async () => {
-  const r = await http("GET", "/foulad/devices/catalog")
+  const r = await http("GET", "/sedra/devices/catalog")
   assert(r.status === 401, `got ${r.status}`)
 })
 await check("device catalog: machine-local stock and BHD prices", async () => {
@@ -381,7 +381,7 @@ await check("device replay (reused nonce) rejected", async () => {
 await check("AI can read device state but no actuation capability exists", async () => {
   const r = await agent(OP, "devices.list", "foulad-store")
   assert(r.json.ok && r.json.data[0].telemetry?.temperature_c === 24, "telemetry missing")
-  const caps = (await http("GET", "/foulad/agent/capabilities", { token: OP })).json.capabilities.map((c) => c.name)
+  const caps = (await http("GET", "/sedra/agent/capabilities", { token: OP })).json.capabilities.map((c) => c.name)
   assert(!caps.some((n) => /dispense|actuat|unlock|motor/i.test(n)), "actuation capability exposed")
 })
 

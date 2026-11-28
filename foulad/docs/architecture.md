@@ -46,7 +46,7 @@ flowchart LR
 | Layer | What | Where |
 | --- | --- | --- |
 | Commerce engine | Products, pricing, carts, orders, payments, fulfillment, inventory, promotions, customers | Medusa 2.23.1 modules (unmodified) |
-| Foulad modules | `foulad_tenant`, `foulad_agent_governance`, `foulad_device`, `foulad-sandbox` payment provider, `foulad-id` auth provider | `apps/backend/src/modules` |
+| Foulad modules | `foulad_tenant`, `foulad_agent_governance`, `foulad_device`, `foulad-sandbox` payment providerr | `apps/backend/src/modules` |
 | Module links | Tenant ↔ sales channel, stock location, product, category, customer, promotion, publishable key | `apps/backend/src/links` |
 | Capability layer | Registry of typed business capabilities + one governed pipeline (authz, tenant, validation, idempotency, dry-run, approval, audit) | `apps/backend/src/lib/foulad` |
 | Protocol adapters | REST Agent API + OpenAPI, MCP gateway, admin UI, device API | `src/api/foulad/*`, `apps/mcp-gateway` |
@@ -63,7 +63,7 @@ sequenceDiagram
   participant W as Medusa workflow
   C->>G: tools/call catalog_products_create (OAuth token)
   G->>G: verify token, rate limit, map tool -> capability
-  G->>A: POST /foulad/agent/invoke/catalog.products.create (Foulad credential)
+  G->>A: POST /sedra/agent/invoke/catalog.products.create (Foulad credential)
   A->>P: actor, tenant, input, idempotency_key
   P->>P: scope? role in tenant? valid input? replay? dry-run? sensitive?
   P->>W: createProductsWorkflow + tenant links + inventory levels

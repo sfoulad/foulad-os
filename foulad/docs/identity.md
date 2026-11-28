@@ -1,35 +1,45 @@
-# Identity and Foulad ID integration
+# Authentication and identity
 
-## Today
+Sedra authenticates each kind of caller with the mechanism that fits it. There is **no
+dependency on a central identity service**. A Foulad-wide identity / single sign-on project
+was postponed (2026-11-28); nothing in Sedra calls it, configures it or waits for it.
 
-| Identity | Mechanism |
-| --- | --- |
-| Platform / merchant staff | Medusa `user` + `emailpass` auth provider; Foulad roles via `foulad_platform_admin` and `foulad_tenant_member` |
-| Customers | Medusa `customer` + `emailpass` |
-| AI assistants, integrations | `foulad_api_client` credentials (hashed), optionally wrapped by OAuth 2.1 at the MCP gateway |
-| Devices | `foulad_device` credentials + timestamp + nonce |
+## What is implemented, per surface
 
-## Foulad ID (OAuth 2.0 + OIDC + PKCE)
+| Surface | Who | Mechanism | Code |
+| --- | --- | --- | --- |
+| Sedra App API (`/sedra/app`, legacy `/foulad/app`) | Super admins, merchants, vendors, applicants | **Sign in with Apple** (identity token, JWKS, issuer, audience, SHA-256 nonce) or **Google Sign-In** (ID token, JWKS, issuer, audience, optional nonce) → Sedra session: 30-minute HS256 access token + rotating opaque refresh token with reuse detection | `src/lib/foulad/identity.ts`, `app-auth.ts`, `src/api/foulad/app/auth/*` |
+| App API, development only | Simulators, CI | Developer sign-in with `FOULAD_DEV_AUTH_SECRET` (404 when unset) | same |
+| Merchant Agent API (`/sedra/agent`) | Integrations, AI assistants | Hashed API credentials `sdr_int_…` / `sdr_ai_…` (legacy `fos_`), scope + tenant role per call | `src/lib/foulad/actor.ts`, `keys.ts` |
+| MCP server (`mcp.sedra.one`) | AI assistants | OAuth 2.1 (PKCE S256, dynamic client registration, RFC 9728 metadata); the consent page accepts an `sdr_ai_` credential once. Bearer `sdr_ai_` also accepted. | `apps/mcp-gateway` |
+| Storefront API (`/store`) | Shoppers | Publishable key selects the business; customer email/password (`/auth/customer/emailpass`) → customer JWT | Commerce engine `emailpass` provider |
+| Device API (`/sedra/devices`) | Vending machines | `sdr_dev_…` credential + `X-Device-Timestamp` (±5 min) + single-use `X-Device-Nonce` | `src/lib/foulad/devices.ts` |
+| Platform console (`/admin`) | Platform operators | Staff email/password session; platform-admin and tenant-member records | `src/api/middlewares.ts` |
 
-`apps/backend/src/modules/auth-foulad-id` is a Medusa auth provider (`foulad-id`)
-implementing the authorization-code flow with PKCE (S256), `state` and `nonce`,
-discovery via `/.well-known/openid-configuration`, and ID-token verification
-against the issuer JWKS (RS256/ES256, issuer and audience checks). It is independent
-code; Medusa's Enterprise OIDC module is not used.
+Accounts: one Sedra user per person. Identities from different providers are linked to the same
+user **only by a provider-verified email**; otherwise a new user is created. Memberships, roles
+and vendor seats belong to the user, not to the provider.
 
-Enable it by setting `FOULAD_ID_ISSUER`, `FOULAD_ID_CLIENT_ID`,
-`FOULAD_ID_CLIENT_SECRET` (confidential clients) and `FOULAD_ID_CALLBACK_URL`.
-Medusa then exposes `/auth/{user|customer}/foulad-id` and `/auth/{actor}/foulad-id/callback`.
+## Extension point for central identity / SSO later
 
-### Integration contract (what Foulad ID needs to provide)
+App sign-in goes through a provider registry (`src/lib/foulad/identity.ts`):
 
-1. Two OIDC clients: `foulad-os-admin` (staff) and `foulad-os-storefront` (customers),
-   with redirect URIs `<backend>/auth/user/foulad-id/callback` and each storefront's callback.
-2. Claims: `sub` (stable), `email`, `email_verified`, `name`; optional
-   `foulad_roles` / `foulad_tenants` for staff, mapped to `foulad_tenant_member`.
-3. JWKS endpoint and discovery document.
-4. Later: an MCP-gateway client so the authorization page signs the human in with
-   Foulad ID instead of pasting a credential.
+```ts
+registerIdentityProvider({
+  id: "acme-sso", displayName: "Acme SSO", public: true,
+  enabled: () => Boolean(process.env.ACME_SSO_ISSUER),
+  verify: async (input) => ({ provider: "acme-sso", subject, email, emailVerified, privateRelay: false }),
+})
+// route: POST /sedra/app/auth/acme-sso → signInWith(req.scope, "acme-sso", body)
+```
 
-**Status:** implemented and unit-tested (PKCE), **not yet tested against the live
-Foulad ID**. Foulad ID and Midad were not modified.
+- `GET /sedra/app/auth/providers` lists enabled public providers, so clients render sign-in
+  buttons from data and need no release when a provider is added.
+- Sessions, refresh rotation, account linking, memberships and the capability pipeline are
+  provider-independent, so a future OIDC/SSO provider plugs in without other changes.
+- Staff and customer password sign-in use the commerce engine's auth-provider interface; an
+  OIDC provider can be added there the same way (`authProviders` in `medusa-config.ts`).
+- The MCP consent page can later offer SSO instead of pasting a credential (`authorize.ts`).
+
+Removed on 2026-11-28: the unreleased `auth-foulad-id` provider and its `FOULAD_ID_*` variables
+(never enabled in any deployment).

@@ -42,7 +42,7 @@ button{margin-top:1.25rem;width:100%;min-height:44px;border:0;border-radius:999p
  * presenting a Sedra API credential issued (and revocable) in Sedra
  * The raw credential is stored only inside the encrypted grant props;
  * the AI client receives an OAuth access token, never the credential.
- * Planned: replace the paste step with Foulad ID (OIDC) sign-in.
+ * Extension point: a future central identity (OIDC / SSO) sign-in can replace the paste step here.
  */
 export const authorizeHandler = {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -99,7 +99,7 @@ export const authorizeHandler = {
         request: oauthReq,
         userId: actor.id,
         metadata: { label: actor.name ?? actor.id },
-        scope: oauthReq.scope ?? ["foulad"],
+        scope: oauthReq.scope ?? ["sedra"],
         props: { apiToken: token, actorId: actor.id, actorName: actor.name },
       })
       return Response.redirect(redirectTo, 302)

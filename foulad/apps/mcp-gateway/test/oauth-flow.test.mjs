@@ -17,7 +17,7 @@ async function authorize(credential) {
   const verifier = crypto.randomBytes(32).toString("base64url")
   const challenge = crypto.createHash("sha256").update(verifier).digest("base64url")
   const state = crypto.randomBytes(8).toString("hex")
-  const q = new URLSearchParams({ response_type: "code", client_id: reg.client_id, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: "S256", state, scope: "foulad", resource: MCP_URL })
+  const q = new URLSearchParams({ response_type: "code", client_id: reg.client_id, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: "S256", state, scope: "sedra", resource: MCP_URL })
   const pageRes = await fetch(`${ORIGIN}/authorize?${q}`)
   assert.equal(pageRes.status, 200)
   assert.equal(pageRes.headers.get("x-frame-options"), "DENY")

@@ -8,4 +8,4 @@ Foulad credentials are also accepted directly via `resolveExternalToken`. The
 backend re-authorizes every call.
 
 **Consequences.** Works with Claude connectors and header-capable clients. The
-gateway holds no business data. Foulad ID sign-in can replace the paste step later.
+gateway holds no business data. A single sign-on option can replace the paste step later.

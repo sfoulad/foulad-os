@@ -21,8 +21,8 @@ async function http(method, path, { token, pk, body } = {}) {
   try { json = await res.json() } catch {}
   return { status: res.status, json }
 }
-const signIn = async (email) => (await http("POST", "/foulad/app/auth/dev", { body: { secret: DEV, email, device_name: "acceptance" } })).json
-const invoke = (token, capability, tenant, input = {}, extra = {}) => http("POST", `/foulad/app/invoke/${capability}`, { token, body: { tenant, input, ...extra } })
+const signIn = async (email) => (await http("POST", "/sedra/app/auth/dev", { body: { secret: DEV, email, device_name: "acceptance" } })).json
+const invoke = (token, capability, tenant, input = {}, extra = {}) => http("POST", `/sedra/app/invoke/${capability}`, { token, body: { tenant, input, ...extra } })
 async function check(name, fn) {
   try { const d = await fn(); results.push({ name, ok: true, ...(d ? { detail: d } : {}) }); console.log(`  ok   ${name}`) }
   catch (e) { failed++; results.push({ name, ok: false, error: String(e.message) }); console.log(`  FAIL ${name}: ${e.message}`) }
@@ -34,21 +34,21 @@ const MKT = "foulad-market"
 console.log(`Sedra app acceptance against ${BASE}`)
 
 await check("Apple/Google endpoints reject forged tokens", async () => {
-  const a = await http("POST", "/foulad/app/auth/apple", { body: { identity_token: "eyJ" + "a".repeat(60), nonce: "n".repeat(32) } })
-  const g = await http("POST", "/foulad/app/auth/google", { body: { id_token: "eyJ" + "a".repeat(60) } })
+  const a = await http("POST", "/sedra/app/auth/apple", { body: { identity_token: "eyJ" + "a".repeat(60), nonce: "n".repeat(32) } })
+  const g = await http("POST", "/sedra/app/auth/google", { body: { id_token: "eyJ" + "a".repeat(60) } })
   assert([401, 409].includes(a.status) && [401, 409].includes(g.status), `${a.status}/${g.status}`)
 })
 await check("dev sign-in rejects a wrong secret", async () => {
-  const r = await http("POST", "/foulad/app/auth/dev", { body: { secret: "x".repeat(40), email: "a@b.co" } })
+  const r = await http("POST", "/sedra/app/auth/dev", { body: { secret: "x".repeat(40), email: "a@b.co" } })
   assert(r.status === 401, `got ${r.status}`)
 })
-await check("app endpoints require a session", async () => assert((await http("GET", "/foulad/app/me")).status === 401, "me without token"))
+await check("app endpoints require a session", async () => assert((await http("GET", "/sedra/app/me")).status === 401, "me without token"))
 
 const applicantEmail = `seller-${rid()}@example.com`
 await check("new person: applicant experience, no access", async () => {
   ctx.applicant = await signIn(applicantEmail)
   assert(ctx.applicant.access_token && ctx.applicant.refresh_token, "no tokens")
-  const me = (await http("GET", "/foulad/app/me", { token: ctx.applicant.access_token })).json
+  const me = (await http("GET", "/sedra/app/me", { token: ctx.applicant.access_token })).json
   assert(me.status === "no_access" && me.experience === "applicant" && me.businesses.length === 0, JSON.stringify(me))
 })
 await check("applicant cannot touch any business", async () => {
@@ -56,33 +56,33 @@ await check("applicant cannot touch any business", async () => {
   assert(r.status === 403, `got ${r.status}`)
 })
 await check("marketplaces accepting vendors are listed", async () => {
-  const r = (await http("GET", "/foulad/app/marketplaces", { token: ctx.applicant.access_token })).json
+  const r = (await http("GET", "/sedra/app/marketplaces", { token: ctx.applicant.access_token })).json
   assert(r.marketplaces.some((m) => m.handle === MKT), JSON.stringify(r))
 })
 await check("waiting list: apply as marketplace vendor; duplicate refused", async () => {
   const body = { kind: "marketplace_vendor", marketplace: MKT, business_name: "Manama Candles", business_name_ar: "شموع المنامة", category: "Home", phone: "+973 3300 0000", commercial_registration: "123456-1" }
-  const r = await http("POST", "/foulad/app/applications", { token: ctx.applicant.access_token, body })
+  const r = await http("POST", "/sedra/app/applications", { token: ctx.applicant.access_token, body })
   assert(r.status === 200 && r.json.application.status === "pending", JSON.stringify(r.json))
   ctx.appId = r.json.application.id
-  const dup = await http("POST", "/foulad/app/applications", { token: ctx.applicant.access_token, body })
+  const dup = await http("POST", "/sedra/app/applications", { token: ctx.applicant.access_token, body })
   assert(dup.status === 409, `dup ${dup.status}`)
-  const me = (await http("GET", "/foulad/app/me", { token: ctx.applicant.access_token })).json
+  const me = (await http("GET", "/sedra/app/me", { token: ctx.applicant.access_token })).json
   assert(me.status === "application_pending", me.status)
 })
 await check("super admin: experience, queue, non-admins blocked from admin API", async () => {
   ctx.super = await signIn(SUPER)
-  const me = (await http("GET", "/foulad/app/me", { token: ctx.super.access_token })).json
+  const me = (await http("GET", "/sedra/app/me", { token: ctx.super.access_token })).json
   assert(me.is_super_admin && me.experience === "super_admin" && me.businesses.length >= 5, JSON.stringify(me).slice(0, 300))
-  const q = (await http("GET", "/foulad/app/admin/applications", { token: ctx.super.access_token })).json
+  const q = (await http("GET", "/sedra/app/admin/applications", { token: ctx.super.access_token })).json
   assert(q.applications.some((a) => a.id === ctx.appId && a.queue_position >= 1), "application not in queue")
-  const blocked = await http("GET", "/foulad/app/admin/applications", { token: ctx.applicant.access_token })
+  const blocked = await http("GET", "/sedra/app/admin/applications", { token: ctx.applicant.access_token })
   assert(blocked.status === 403, `applicant got ${blocked.status}`)
 })
 await check("approve vendor application -> vendor seat in marketplace", async () => {
-  const r = await http("POST", `/foulad/app/admin/applications/${ctx.appId}/decide`, { token: ctx.super.access_token, body: { decision: "approve", commission_rate: 15 } })
+  const r = await http("POST", `/sedra/app/admin/applications/${ctx.appId}/decide`, { token: ctx.super.access_token, body: { decision: "approve", commission_rate: 15 } })
   assert(r.status === 200 && r.json.application.status === "approved" && r.json.application.result.vendor_id, JSON.stringify(r.json))
   ctx.newVendor = r.json.application.result.vendor_id
-  const me = (await http("GET", "/foulad/app/me", { token: ctx.applicant.access_token })).json
+  const me = (await http("GET", "/sedra/app/me", { token: ctx.applicant.access_token })).json
   const seat = me.businesses.find((b) => b.handle === MKT)
   assert(me.experience === "merchant" && seat?.vendor?.id === ctx.newVendor && seat.role === "owner", JSON.stringify(me))
 })
@@ -115,9 +115,9 @@ await check("team: vendor owner invites by code; invitee joins as operator of th
   const inv = await invoke(ctx.applicant.access_token, "team.invitations.create", MKT, { role: "operator" }, { idempotency_key: `app-${rid()}` })
   assert(inv.json.ok && /^SDR-/.test(inv.json.data.code), JSON.stringify(inv.json))
   ctx.staff = await signIn(`staff-${rid()}@example.com`)
-  const red = await http("POST", "/foulad/app/invitations/redeem", { token: ctx.staff.access_token, body: { code: inv.json.data.code } })
+  const red = await http("POST", "/sedra/app/invitations/redeem", { token: ctx.staff.access_token, body: { code: inv.json.data.code } })
   assert(red.status === 200 && red.json.joined.vendor_id === ctx.newVendor && red.json.joined.role === "operator", JSON.stringify(red.json))
-  const again = await http("POST", "/foulad/app/invitations/redeem", { token: ctx.staff.access_token, body: { code: inv.json.data.code } })
+  const again = await http("POST", "/sedra/app/invitations/redeem", { token: ctx.staff.access_token, body: { code: inv.json.data.code } })
   assert(again.status === 409, `reuse ${again.status}`)
   const sees = (await invoke(ctx.staff.access_token, "catalog.products.search", MKT)).json.data
   assert(sees.count === 1, `staff sees ${sees.count}`)
@@ -127,11 +127,11 @@ await check("email invitation auto-accepts on verified sign-in", async () => {
   const inv = await invoke(ctx.super.access_token, "team.invitations.create", "noqat", { role: "viewer", email }, { idempotency_key: `app-${rid()}` })
   assert(inv.json.ok, JSON.stringify(inv.json))
   const s = await signIn(email)
-  const me = (await http("GET", "/foulad/app/me", { token: s.access_token })).json
+  const me = (await http("GET", "/sedra/app/me", { token: s.access_token })).json
   assert(me.businesses.some((b) => b.handle === "noqat" && b.role === "viewer"), JSON.stringify(me.businesses))
 })
 await check("team operations are human-only (AI credentials refused)", async () => {
-  const r = await http("POST", "/foulad/agent/invoke/team.invitations.create", { token: S.api_clients.operator.token, body: { tenant: "foulad-store", input: { role: "owner" }, idempotency_key: `ai-${rid()}` } })
+  const r = await http("POST", "/sedra/agent/invoke/team.invitations.create", { token: S.api_clients.operator.token, body: { tenant: "foulad-store", input: { role: "owner" }, idempotency_key: `ai-${rid()}` } })
   assert(r.status === 403, `got ${r.status}`)
 })
 
@@ -150,7 +150,7 @@ await check("marketplace order is split per vendor with commission", async () =>
   const opt = (await http("GET", `/store/shipping-options?cart_id=${cart.id}`, { pk })).json.shipping_options[0].id
   await http("POST", `/store/carts/${cart.id}/shipping-methods`, { pk, body: { option_id: opt } })
   const pc = (await http("POST", "/store/payment-collections", { pk, body: { cart_id: cart.id } })).json.payment_collection
-  await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { pk, body: { provider_id: "pp_foulad-sandbox_foulad-sandbox", data: { scenario: "success" } } })
+  await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { pk, body: { provider_id: "pp_sedra_sandbox", data: { scenario: "success" } } })
   const done = await http("POST", `/store/carts/${cart.id}/complete`, { pk })
   assert(done.json.type === "order", JSON.stringify(done.json).slice(0, 200))
   ctx.order = done.json.order
@@ -191,54 +191,54 @@ await check("vendor approval: visible and decidable only within the vendor", asy
   assert(req.status === 403, `operator role cannot request delete: ${req.status}`)
   const req2 = await invoke(ctx.applicant.access_token, "catalog.products.delete", MKT, { ids: [ctx.candle.id] }, { idempotency_key: `app-${rid()}`, reason: "discontinued" })
   assert(req2.status === 202, `request ${req2.status}`)
-  const pearlList = (await http("GET", "/foulad/app/approvals", { token: ctx.pearl.access_token })).json.approvals
+  const pearlList = (await http("GET", "/sedra/app/approvals", { token: ctx.pearl.access_token })).json.approvals
   assert(!pearlList.some((a) => a.id === req2.json.approval_id), "other vendor sees the approval")
-  const pearlDecide = await http("POST", `/foulad/app/approvals/${req2.json.approval_id}/decide`, { token: ctx.pearl.access_token, body: { decision: "approve" } })
+  const pearlDecide = await http("POST", `/sedra/app/approvals/${req2.json.approval_id}/decide`, { token: ctx.pearl.access_token, body: { decision: "approve" } })
   assert(pearlDecide.status === 404, `pearl decide ${pearlDecide.status}`)
-  const mine = (await http("GET", "/foulad/app/approvals", { token: ctx.applicant.access_token })).json.approvals
+  const mine = (await http("GET", "/sedra/app/approvals", { token: ctx.applicant.access_token })).json.approvals
   assert(mine.some((a) => a.id === req2.json.approval_id && a.can_decide), "own approval missing")
-  const ok = await http("POST", `/foulad/app/approvals/${req2.json.approval_id}/decide`, { token: ctx.applicant.access_token, body: { decision: "approve" } })
+  const ok = await http("POST", `/sedra/app/approvals/${req2.json.approval_id}/decide`, { token: ctx.applicant.access_token, body: { decision: "approve" } })
   assert(ok.json.status === "executed", JSON.stringify(ok.json).slice(0, 300))
 })
 
 // ---- own-store (option a) ----
 await check("own-store application provisions a new business owned by the applicant", async () => {
   const s = await signIn(`brand-${rid()}@example.com`)
-  const a = await http("POST", "/foulad/app/applications", { token: s.access_token, body: { kind: "own_store", business_name: `Sitra Sweets ${rid()}`, category: "Food" } })
+  const a = await http("POST", "/sedra/app/applications", { token: s.access_token, body: { kind: "own_store", business_name: `Sitra Sweets ${rid()}`, category: "Food" } })
   assert(a.status === 200, JSON.stringify(a.json))
-  const d = await http("POST", `/foulad/app/admin/applications/${a.json.application.id}/decide`, { token: ctx.super.access_token, body: { decision: "approve" } })
+  const d = await http("POST", `/sedra/app/admin/applications/${a.json.application.id}/decide`, { token: ctx.super.access_token, body: { decision: "approve" } })
   assert(d.json.application.result.tenant_id && d.json.application.result.publishable_key, JSON.stringify(d.json))
-  const me = (await http("GET", "/foulad/app/me", { token: s.access_token })).json
+  const me = (await http("GET", "/sedra/app/me", { token: s.access_token })).json
   assert(me.businesses.length === 1 && me.businesses[0].role === "owner" && me.businesses[0].vendor === null && me.businesses[0].mode === "single", JSON.stringify(me.businesses))
   const pk = d.json.application.result.publishable_key
-  const cfg = (await http("GET", "/store/foulad/tenant", { pk })).json
+  const cfg = (await http("GET", "/store/sedra/tenant", { pk })).json
   assert(cfg.tenant.handle === d.json.application.result.handle, "storefront key not working")
 })
 await check("rejected application shows rejected status", async () => {
   const s = await signIn(`reject-${rid()}@example.com`)
-  const a = await http("POST", "/foulad/app/applications", { token: s.access_token, body: { kind: "own_store", business_name: "Spam Co" } })
-  await http("POST", `/foulad/app/admin/applications/${a.json.application.id}/decide`, { token: ctx.super.access_token, body: { decision: "reject", note: "Incomplete" } })
-  const me = (await http("GET", "/foulad/app/me", { token: s.access_token })).json
+  const a = await http("POST", "/sedra/app/applications", { token: s.access_token, body: { kind: "own_store", business_name: "Spam Co" } })
+  await http("POST", `/sedra/app/admin/applications/${a.json.application.id}/decide`, { token: ctx.super.access_token, body: { decision: "reject", note: "Incomplete" } })
+  const me = (await http("GET", "/sedra/app/me", { token: s.access_token })).json
   assert(me.status === "application_rejected" && me.application.decision_note === "Incomplete", JSON.stringify(me))
 })
 
 // ---- sessions ----
 await check("refresh rotates; reusing an old refresh token revokes the session", async () => {
   const s = await signIn(`session-${rid()}@example.com`)
-  const r1 = await http("POST", "/foulad/app/auth/refresh", { body: { refresh_token: s.refresh_token } })
+  const r1 = await http("POST", "/sedra/app/auth/refresh", { body: { refresh_token: s.refresh_token } })
   assert(r1.status === 200 && r1.json.refresh_token !== s.refresh_token, "rotate failed")
-  const reuse = await http("POST", "/foulad/app/auth/refresh", { body: { refresh_token: s.refresh_token } })
+  const reuse = await http("POST", "/sedra/app/auth/refresh", { body: { refresh_token: s.refresh_token } })
   assert(reuse.status === 401, `reuse ${reuse.status}`)
-  const dead = await http("GET", "/foulad/app/me", { token: r1.json.access_token })
+  const dead = await http("GET", "/sedra/app/me", { token: r1.json.access_token })
   assert(dead.status === 401, `session should be revoked: ${dead.status}`)
 })
 await check("logout revokes the session", async () => {
   const s = await signIn(`logout-${rid()}@example.com`)
-  await http("POST", "/foulad/app/auth/logout", { token: s.access_token })
-  assert((await http("GET", "/foulad/app/me", { token: s.access_token })).status === 401, "still valid")
+  await http("POST", "/sedra/app/auth/logout", { token: s.access_token })
+  assert((await http("GET", "/sedra/app/me", { token: s.access_token })).status === 401, "still valid")
 })
 await check("push token registration", async () => {
-  const r = await http("POST", "/foulad/app/push/register", { token: ctx.applicant.access_token, body: { token: crypto.randomBytes(32).toString("hex"), environment: "sandbox", app_version: "0.1.0" } })
+  const r = await http("POST", "/sedra/app/push/register", { token: ctx.applicant.access_token, body: { token: crypto.randomBytes(32).toString("hex"), environment: "sandbox", app_version: "0.1.0" } })
   assert(r.json.registered, JSON.stringify(r.json))
 })
 

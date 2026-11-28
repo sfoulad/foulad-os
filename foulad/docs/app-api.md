@@ -1,6 +1,6 @@
 # Foulad app API (iOS)
 
-Base URL (development): `https://api.sedra.one/foulad/app`
+Base URL (development): `https://api.sedra.one/sedra/app` (the legacy `/foulad/app` path keeps working)
 
 One app, three experiences, decided by the server from the signed-in account:
 

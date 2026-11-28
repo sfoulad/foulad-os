@@ -21,7 +21,6 @@
 | `FOULAD_SEED_OUTPUT` | seed only | Where the seed writes generated secrets (never in git) |
 | `BACKUP_INGEST_URL`, `BACKUP_INGEST_TOKEN`, `BACKUP_ENCRYPTION_KEY` | backups | Ingest Worker URL, shared secret, 32-byte base64 AES key. **Store the key offline as well: backups cannot be restored without it.** |
 | `S3_BUCKET`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FILE_URL`, `S3_REGION`, `S3_PREFIX` | optional | Admin media uploads to R2 via the S3 API (needs an R2 API token) |
-| `FOULAD_ID_ISSUER`, `FOULAD_ID_CLIENT_ID`, `FOULAD_ID_CLIENT_SECRET`, `FOULAD_ID_CALLBACK_URL` | optional | Enables the Foulad ID provider |
 
 ## Workers
 

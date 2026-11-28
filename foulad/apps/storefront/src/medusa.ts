@@ -43,10 +43,10 @@ export class Store {
   }
 
   tenant() {
-    return this.call("GET", "/store/foulad/tenant", undefined, { publicCache: true }).then((r) => r.tenant)
+    return this.call("GET", "/store/sedra/tenant", undefined, { publicCache: true }).then((r) => r.tenant)
   }
   categories() {
-    return this.call("GET", "/store/foulad/categories", undefined, { publicCache: true }).then((r) => r.product_categories)
+    return this.call("GET", "/store/sedra/categories", undefined, { publicCache: true }).then((r) => r.product_categories)
   }
   products(regionId: string, q: { q?: string; category_id?: string; order?: string; limit?: number; offset?: number; handle?: string } = {}) {
     const p = new URLSearchParams({ region_id: regionId, limit: String(q.limit ?? 24), offset: String(q.offset ?? 0), fields: "id,title,handle,subtitle,description,thumbnail,metadata,*categories,*variants.calculated_price,variants.inventory_quantity,variants.manage_inventory,variants.sku,variants.title" })
@@ -83,14 +83,14 @@ export class Store {
   async placeOrder(cartId: string, optionId: string, scenario: string) {
     await this.call("POST", `/store/carts/${cartId}/shipping-methods`, { option_id: optionId }, { auth: true })
     const pc = await this.call("POST", "/store/payment-collections", { cart_id: cartId }, { auth: true })
-    await this.call("POST", `/store/payment-collections/${pc.payment_collection.id}/payment-sessions`, { provider_id: "pp_foulad-sandbox_foulad-sandbox", data: { scenario } }, { auth: true })
+    await this.call("POST", `/store/payment-collections/${pc.payment_collection.id}/payment-sessions`, { provider_id: "pp_sedra_sandbox", data: { scenario } }, { auth: true })
     return this.call("POST", `/store/carts/${cartId}/complete`, undefined, { auth: true })
   }
   order(id: string) {
     return this.call("GET", `/store/orders/${id}?fields=id,display_id,status,currency_code,total,subtotal,tax_total,shipping_total,discount_total,email,created_at,*items`, undefined, { auth: true }).then((r) => r.order)
   }
   myOrders() {
-    return this.call("GET", "/store/foulad/orders", undefined, { auth: true }).then((r) => r.orders)
+    return this.call("GET", "/store/sedra/orders", undefined, { auth: true }).then((r) => r.orders)
   }
   async login(email: string, password: string) {
     const r = await this.call("POST", "/auth/customer/emailpass", { email, password })
@@ -103,6 +103,6 @@ export class Store {
     return this.login(email, password)
   }
   linkCustomer() {
-    return this.call("POST", "/store/foulad/customers/link", undefined, { auth: true })
+    return this.call("POST", "/store/sedra/customers/link", undefined, { auth: true })
   }
 }

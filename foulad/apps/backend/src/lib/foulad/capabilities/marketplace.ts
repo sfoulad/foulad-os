@@ -176,7 +176,7 @@ defineCapability({
 defineCapability({
   name: "team.invitations.create",
   title: "Invite a team member",
-  description: "Creates a 7-day invitation. The person signs in to the Foulad app with Apple or Google and is admitted automatically if the email matches, or by entering the invite code. Vendor owners can only invite into their own vendor.",
+  description: "Creates a 7-day invitation. The person signs in to the Sedra app with Apple or Google and is admitted automatically if the email matches, or by entering the invite code. Vendor owners can only invite into their own vendor.",
   action: "write",
   scope: "platform:read",
   minRole: "owner",

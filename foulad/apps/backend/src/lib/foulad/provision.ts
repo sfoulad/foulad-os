@@ -15,7 +15,9 @@ import { TENANT_MODULE } from "../../modules/tenant"
 
 type Container = any
 
-export const SANDBOX_PROVIDER_ID = "pp_foulad-sandbox_foulad-sandbox"
+export const SANDBOX_PROVIDER_ID = "pp_sedra_sandbox"
+/** Earlier id of the same sandbox provider; still registered for existing data. */
+export const LEGACY_SANDBOX_PROVIDER_ID = "pp_foulad-sandbox_foulad-sandbox"
 export const BAHRAIN_VAT_RATE = 10 // Bahrain standard VAT rate (%) since 1 Jan 2022.
 
 /** Idempotently prepares platform-wide defaults: BHD store currency, Bahrain region, VAT, shipping profile. */

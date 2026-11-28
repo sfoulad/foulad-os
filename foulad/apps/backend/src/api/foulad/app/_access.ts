@@ -33,7 +33,7 @@ export async function describeAccess(container: any, actor: Actor) {
   const [, applicationsPending] = actor.platformAdmin ? await access.listAndCountVendorApplications({ status: "pending" }, { take: 1 }) : [[], 0]
   const status = actor.platformAdmin || businesses.length ? "active" : app?.status === "pending" ? "application_pending" : app?.status === "rejected" ? "application_rejected" : "no_access"
   return {
-    user: { id: actor.id, name: [u?.first_name, u?.last_name].filter(Boolean).join(" ") || null, email: u?.email?.endsWith("@users.foulad-os.invalid") ? null : u?.email ?? null },
+    user: { id: actor.id, name: [u?.first_name, u?.last_name].filter(Boolean).join(" ") || null, email: /@users\.(sedra|foulad-os)\.invalid$/.test(u?.email ?? "") ? null : u?.email ?? null },
     status,
     is_super_admin: actor.platformAdmin,
     experience: actor.platformAdmin ? "super_admin" : businesses.length ? "merchant" : "applicant",

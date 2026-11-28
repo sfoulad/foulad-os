@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Platform administrator | Medusa admin session or JWT, plus a `foulad_platform_admin` row | Everything, including core Medusa Admin |
 | Merchant admin / employee | Medusa admin session; tenant membership role | Tenant-scoped Foulad API and pages only |
-| Customer | Medusa customer JWT (emailpass; Foulad ID planned) | Own carts, orders, account at a storefront |
+| Customer | Customer JWT (email/password) | Own carts, orders, account at a storefront |
 | External AI assistant | Foulad API credential (`sdr_ai_…`), directly or inside an OAuth grant | Capabilities in its scopes, in tenants where it has a role |
 | Integration service | `sdr_int_…` credential | Same model as AI, separate kind |
 | Physical device | `sdr_dev_…` + timestamp + single-use nonce | Device API for its own tenant and location only |
@@ -37,4 +37,4 @@ by human users with role `manager`+, never by the requesting identity type.
 
 Medusa's RBAC, OIDC-auth and audit modules are **Enterprise Edition** (see
 `/ENTERPRISE-LICENSE.md`). Sedra does not enable, import or derive from them.
-Foulad's RBAC, audit log and Foulad ID provider are independent implementations.
+Sedra's RBAC and audit log are independent implementations.

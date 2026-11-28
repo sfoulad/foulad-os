@@ -7,7 +7,7 @@ footers, invitations, push messages, the API title, the GitHub repository
 service `sedra-backend`).
 
 Businesses on Sedra keep their own names (Foulad Store, Midad Store, Noqat, Arab Backup,
-Foulad Market). Foulad ID and Foulad ATM remain Foulad products that integrate with Sedra.
+Foulad Market). Foulad ATM remains a Foulad product that integrates with Sedra.
 
 ## Internal identifiers that intentionally keep the old name
 

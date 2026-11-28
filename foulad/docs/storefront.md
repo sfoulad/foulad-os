@@ -3,7 +3,7 @@
 - **One codebase, one deployment per brand** (`apps/storefront`, Hono SSR on Cloudflare
   Workers). The deployment's publishable key selects the tenant; **identity, theme
   tokens, content and default locale come from the tenant record**
-  (`GET /store/foulad/tenant`). A new brand needs no code change.
+  (`GET /store/sedra/tenant`). A new brand needs no code change.
 - **Design tokens:** `primary, accent, background, surface, text, muted`, radius,
   Latin and Arabic font, layout (`grid` | `editorial`), logo text per locale.
   Dark mode is derived and brand-tinted.

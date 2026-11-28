@@ -1,6 +1,6 @@
 # MCP tool catalog
 
-Generated from the live capability registry (`GET /foulad/agent/capabilities`). 46 capabilities + 2 gateway tools.
+Generated from the live capability registry (`GET /sedra/agent/capabilities`). 46 capabilities + 2 gateway tools.
 MCP tool name = capability name with dots replaced by underscores. `*` = required. Tenant-scoped tools also accept `tenant`; writes also take `idempotency_key`* and `dry_run`.
 
 | MCP tool | Kind | Scope | Min role | Inputs | Description |

@@ -45,13 +45,13 @@ export class FouladApi {
   }
 
   async catalog(): Promise<Catalog> {
-    const r = await this.req("/foulad/agent/capabilities")
+    const r = await this.req("/sedra/agent/capabilities")
     if (r.status !== 200) throw new Error(r.json?.error?.message ?? `capabilities: HTTP ${r.status}`)
     return r.json
   }
 
   invoke(capability: string, body: Record<string, unknown>) {
-    return this.req(`/foulad/agent/invoke/${encodeURIComponent(capability)}`, { method: "POST", body: JSON.stringify(body) })
+    return this.req(`/sedra/agent/invoke/${encodeURIComponent(capability)}`, { method: "POST", body: JSON.stringify(body) })
   }
 }
 

@@ -74,8 +74,11 @@ export default defineMiddlewares({
   routes: [
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
     { matcher: "/foulad/agent*", middlewares: [agentCors] },
+    { matcher: "/sedra/agent*", middlewares: [agentCors] },
     { matcher: "/store/foulad/orders", methods: ["GET"], middlewares: [authenticate("customer", ["session", "bearer"])] },
+    { matcher: "/store/sedra/orders", methods: ["GET"], middlewares: [authenticate("customer", ["session", "bearer"])] },
     { matcher: "/store/foulad/customers/link", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"])] },
+    { matcher: "/store/sedra/customers/link", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"])] },
     { matcher: "/store/carts/:id/promotions", methods: ["POST"], middlewares: [tenantPromotionGuard] },
   ],
 })

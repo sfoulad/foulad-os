@@ -13,7 +13,7 @@ lives under `foulad/` and `.github/workflows/foulad-*.yml`.
 | Component | URL | Hosting |
 | --- | --- | --- |
 | Commerce API + Medusa Admin | https://api.sedra.one (admin at `/app`) | Railway, Amsterdam |
-| Agent API (OpenAPI 3.1) | https://api.sedra.one/foulad/openapi | Railway |
+| Agent API (OpenAPI 3.1) | https://api.sedra.one/sedra/openapi | Railway |
 | MCP gateway | https://mcp.sedra.one/mcp | Cloudflare Workers |
 | Foulad Store (demo, English) | https://foulad.sedra.one | Cloudflare Workers |
 | Midad Store (demo, Arabic) | https://midad.sedra.one | Cloudflare Workers |
@@ -51,7 +51,7 @@ Then see [docs/local-development.md](docs/local-development.md).
 
 - [Architecture](docs/architecture.md) · [Tenant isolation](docs/tenant-isolation.md) · [Security model](docs/security.md)
 - [AI administration and MCP](docs/mcp.md) · [MCP tool catalog](docs/mcp-tool-catalog.md) · [Agentic commerce standards](docs/agentic-commerce.md)
-- [Storefront and themes](docs/storefront.md) · [Payments](docs/payments.md) · [Identity (Foulad ID)](docs/identity.md)
+- [Storefront and themes](docs/storefront.md) · [Payments](docs/payments.md) · [Authentication](docs/identity.md)
 - [iOS app API](docs/app-api.md) · [iOS integration guide](docs/ios-integration.md) · [Marketplace](docs/marketplace.md)
 - [Devices / Foulad ATM](docs/devices.md) · [Mobile apps and FluxStore](docs/mobile.md) · [Business OS modules](docs/business-os.md)
 - [Database](docs/database.md) · [Environment variables](docs/environment.md) · [API](docs/api.md)

@@ -7,8 +7,8 @@ equivalent **REST Agent API**. Both call the same governed capabilities.
 - MCP endpoint: `https://mcp.sedra.one/mcp` (Streamable HTTP)
 - OAuth 2.1 authorization server on the same origin: `/.well-known/oauth-authorization-server`,
   dynamic client registration `/register`, PKCE S256, protected-resource metadata (RFC 9728)
-- REST: `POST https://api.sedra.one/foulad/agent/invoke/<capability>`
-  ([OpenAPI](https://api.sedra.one/foulad/openapi))
+- REST: `POST https://api.sedra.one/sedra/agent/invoke/<capability>`
+  ([OpenAPI](https://api.sedra.one/sedra/openapi))
 - Tools: [mcp-tool-catalog.md](mcp-tool-catalog.md)
 
 ## 1. Issue a credential (human, once per assistant)
@@ -59,8 +59,8 @@ supports custom headers. Clients without MCP can call the REST Agent API directl
 - Interactive Claude subscriptions are for interactive use. They are not a licence
   for unlimited unattended automation; long-running unattended agents should use
   an API plan or another runtime you control.
-- The authorization page asks for a Foulad credential. Signing in with Foulad ID
-  instead is planned (see [identity.md](identity.md)).
+- The authorization page asks for a Sedra AI credential (`sdr_ai_…`). A single sign-on
+  option can be added there later (see [identity.md](identity.md)); none is planned now.
 - Verified with the official MCP TypeScript SDK client (Streamable HTTP, Bearer and
   full OAuth + PKCE flows) against the live gateway. A run through the `claude` CLI
   on this machine was blocked by an expired local Claude login; run the 2b

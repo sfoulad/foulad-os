@@ -122,13 +122,13 @@ function buildProvider(env: Env) {
   authorizeEndpoint: "/authorize",
   tokenEndpoint: "/token",
   clientRegistrationEndpoint: "/register",
-  scopesSupported: ["foulad"],
+  scopesSupported: ["sedra"],
   accessTokenTTL: 3600,
   resourceMetadata: {
     resource: `${env.PUBLIC_URL.replace(/\/$/, "")}/mcp`,
     resource_name: "Sedra",
     bearer_methods_supported: ["header"],
-    scopes_supported: ["foulad"],
+    scopes_supported: ["sedra"],
   },
   /**
    * Header-capable MCP clients (e.g. Claude Code) may send a Foulad API

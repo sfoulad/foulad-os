@@ -77,7 +77,7 @@ defineCapability({
   name: "tenant.config.get",
   vendorAware: true,
   title: "Inspect business configuration",
-  description: "Returns one business's configuration: currency, locales, timezone, domains, theme tokens, storefront content and the Medusa resources it owns (sales channels, stock locations). Contains no secrets.",
+  description: "Returns one business's configuration: currency, locales, timezone, domains, theme tokens, storefront content and the commerce resources it owns (sales channels, stock locations). Contains no secrets.",
   action: "read",
   scope: "platform:read",
   minRole: "viewer",

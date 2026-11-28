@@ -66,7 +66,7 @@ try await api.signIn(path: "/auth/google", body: ["id_token": idToken, "device_n
 struct Tokens: Codable { let access_token: String; let refresh_token: String; let expires_in: Int }
 
 actor FouladAPI {
-    let base = URL(string: "https://api.sedra.one/foulad/app")!
+    let base = URL(string: "https://api.sedra.one/sedra/app")!
     private var tokens: Tokens? = Keychain.load()
 
     func signIn(path: String, body: [String: String]) async throws {
