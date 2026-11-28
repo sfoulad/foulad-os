@@ -4,5 +4,7 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   "observability": { "enabled": true },
+  "workers_dev": true,
+  "routes": [{ "pattern": "media.sedra.one", "custom_domain": true }],
   "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "foulad-os-media" }]
 }

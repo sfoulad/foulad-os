@@ -6,6 +6,8 @@
   "compatibility_flags": ["nodejs_compat"],
   // Runs the Worker close to the Railway backend (Amsterdam) to minimize round trips.
   "placement": { "mode": "smart" },
+  "workers_dev": true,
+  "routes": [{ "pattern": "mcp.sedra.one", "custom_domain": true }],
   "observability": { "enabled": true },
   "durable_objects": { "bindings": [{ "name": "MCP_OBJECT", "class_name": "FouladMCP" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FouladMCP"] }],

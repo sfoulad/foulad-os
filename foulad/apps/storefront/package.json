@@ -9,6 +9,7 @@
     "dev": "wrangler dev",
     "deploy:foulad": "wrangler deploy --env foulad",
     "deploy:midad": "wrangler deploy --env midad",
+    "deploy:market": "wrangler deploy --env market",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.mjs"
   },
