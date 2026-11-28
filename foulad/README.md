@@ -14,10 +14,11 @@ lives under `foulad/` and `.github/workflows/foulad-*.yml`.
 | --- | --- | --- |
 | Commerce API + Medusa Admin | https://foulad-os-backend-production.up.railway.app (admin at `/app`) | Railway, Amsterdam |
 | Agent API (OpenAPI 3.1) | https://foulad-os-backend-production.up.railway.app/foulad/openapi | Railway |
-| MCP gateway | https://foulad-os-mcp.sameh-0d2.workers.dev/mcp | Cloudflare Workers |
-| Foulad Store (demo, English) | https://foulad-os-store-foulad.sameh-0d2.workers.dev | Cloudflare Workers |
-| Midad Store (demo, Arabic) | https://foulad-os-store-midad.sameh-0d2.workers.dev | Cloudflare Workers |
-| Media (R2) | https://foulad-os-media.sameh-0d2.workers.dev | Cloudflare Workers + R2 |
+| MCP gateway | https://mcp.sedra.one/mcp | Cloudflare Workers |
+| Foulad Store (demo, English) | https://foulad.sedra.one | Cloudflare Workers |
+| Midad Store (demo, Arabic) | https://midad.sedra.one | Cloudflare Workers |
+| Foulad Market (demo marketplace) | https://market.sedra.one | Cloudflare Workers |
+| Media (R2) | https://media.sedra.one | Cloudflare Workers + R2 |
 
 All data is demonstration data. Payments use the Foulad sandbox provider (no real money).
 
