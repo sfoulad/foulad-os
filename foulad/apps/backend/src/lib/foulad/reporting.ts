@@ -1,4 +1,5 @@
 import { ContainerRegistrationKeys, MathBN } from "@medusajs/framework/utils"
+import { isTestBusiness } from "./test-business"
 import { DEVICE_MODULE } from "../../modules/device"
 import { BILLING_MODULE } from "../../modules/billing"
 import { BUSINESS_MODULE } from "../../modules/business"
@@ -147,7 +148,7 @@ export async function salesRows(c: C, f: Filters): Promise<SaleRow[]> {
     for (const o of orders) {
       const t = totals.get(o.id) ?? {}
       const provider = (o.providers[0] ?? o.session_providers[0]) as string | undefined
-      const sandbox = [...o.providers, ...o.session_providers].some(isSandboxProvider) || /^qa-/.test(o.handle)
+      const sandbox = [...o.providers, ...o.session_providers].some(isSandboxProvider) || isTestBusiness({ handle: o.handle, settings: o.settings })
       const total = rawOf(t, "total"), paid = rawOf(t, "paid_total"), refunded = rawOf(t, "refunded_total")
       rows.push({
         kind: "order", id: o.id, reference: `#${o.display_id}`, created_at: new Date(o.created_at), tenant_id: o.tenant_id, handle: o.handle, business: o.name,
@@ -164,13 +165,13 @@ export async function salesRows(c: C, f: Filters): Promise<SaleRow[]> {
     const tf2 = f.tenantId ? (b2.push(f.tenantId), "and b.tenant_id = ?") : ""
     const cf2 = f.currency ? (b2.push(f.currency), "and b.currency_code = ?") : ""
     const { rows: bookings } = await pg(c).raw(
-      `select b.id, b.reference, b.created_at, b.currency_code, b.status, b.channel, b.payment_status, b.payment_mode, b.price::text as price, b.paid_amount::text as paid, b.tenant_id, t.handle, t.name,
+      `select b.id, b.reference, b.created_at, b.currency_code, b.status, b.channel, b.payment_status, b.payment_mode, b.price::text as price, b.paid_amount::text as paid, b.tenant_id, t.handle, t.name, t.settings,
               coalesce((select array_agg(distinct p.provider_id) from payment p where p.payment_collection_id = b.payment_collection_id and p.deleted_at is null), '{}') as providers
          from foulad_booking b join foulad_tenant t on t.id = b.tenant_id
         where b.deleted_at is null and b.status not in ('hold','expired','rescheduled') and b.created_at >= ? and b.created_at < ? ${tf2} ${cf2}
         order by b.created_at`, b2)
     for (const b of bookings) {
-      const sandbox = b.providers.some(isSandboxProvider) || /^qa-/.test(b.handle)
+      const sandbox = b.providers.some(isSandboxProvider) || isTestBusiness({ handle: b.handle, settings: b.settings })
       const refunded = b.payment_status === "refunded"
       rows.push({
         kind: "reservation", id: b.id, reference: b.reference, created_at: new Date(b.created_at), tenant_id: b.tenant_id, handle: b.handle, business: b.name,
@@ -286,17 +287,18 @@ export async function shareRows(c: C, f: Filters) {
   ].join(" ")
   const { rows } = await pg(c).raw(
     `select v.id, v.order_id, v.vendor_id, ven.handle as vendor_handle, ven.name as vendor_name, v.tenant_id as marketplace_tenant_id, t.handle as marketplace_handle, t.name as marketplace_name, t.settings as marketplace_settings, t.mode as marketplace_mode,
-            p.merchant_tenant_id, v.currency_code, v.status, v.created_at, (v.raw_subtotal->>'value') as subtotal, (v.raw_commission->>'value') as commission, (v.raw_payout->>'value') as payout,
+            p.merchant_tenant_id, mt.handle as merchant_handle, mt.settings as merchant_settings, v.currency_code, v.status, v.created_at, (v.raw_subtotal->>'value') as subtotal, (v.raw_commission->>'value') as commission, (v.raw_payout->>'value') as payout,
             v.commission_rate, v.commission_recipient, v.settlement_status, v.settled_at, v.settlement_reference,
             coalesce((select array_agg(distinct pay.provider_id) from order_payment_collection opc join payment pay on pay.payment_collection_id = opc.payment_collection_id and pay.deleted_at is null where opc.order_id = v.order_id and opc.deleted_at is null), '{}') as providers
        from foulad_vendor_order v join foulad_vendor ven on ven.id = v.vendor_id join foulad_tenant t on t.id = v.tenant_id
        left join foulad_marketplace_participation p on p.vendor_id = v.vendor_id and p.deleted_at is null
+       left join foulad_tenant mt on mt.id = p.merchant_tenant_id
       where v.deleted_at is null and v.created_at >= ? and v.created_at < ? ${extra}
       order by v.created_at`, b)
   return rows.map((r: any) => {
     const sedra = r.commission_recipient ? r.commission_recipient === "sedra" : isSedraMarketplace({ handle: r.marketplace_handle, mode: r.marketplace_mode, settings: r.marketplace_settings })
     const settlement = r.settlement_status ?? (r.status === "canceled" ? "reversed" : r.status === "fulfilled" ? "payable" : "pending")
-    const env = r.providers.some(isSandboxProvider) || /^qa-/.test(r.marketplace_handle) ? "sandbox" : "production"
+    const env = r.providers.some(isSandboxProvider) || isTestBusiness({ handle: r.marketplace_handle, settings: r.marketplace_settings }) || isTestBusiness({ handle: r.merchant_handle, settings: r.merchant_settings }) ? "sandbox" : "production"
     return { ...r, recipient: sedra ? "sedra" : "operator", settlement, environment: env, created_at: new Date(r.created_at) }
   }).filter((r: any) => r.environment === f.environment && (!f.settlement_status || r.settlement === f.settlement_status))
 }
@@ -389,7 +391,9 @@ export async function subscriptionsReport(c: C, f: Filters) {
   const plans = await c.resolve(BUSINESS_MODULE).listPlans({}, { take: 500 })
   const planOf = (code: string) => plans.filter((p: any) => p.code === code && p.status === "active").sort((a: any, b: any) => b.version - a.version)[0] ?? null
   const accountsAll = await svc.listBillingAccounts({ mode }, { take: 5000 })
-  const accounts = accountsAll.filter((a: any) => (!f.tenantId || a.tenant_id === f.tenantId) && (!f.status || a.status === f.status) && (!f.currency || a.currency_code === f.currency))
+  const testIds = new Set(tenants.filter(isTestBusiness).map((t: any) => t.id))
+  // A test business's billing is never production revenue, even in live mode.
+  const accounts = accountsAll.filter((a: any) => (mode === "sandbox" || !testIds.has(a.tenant_id)) && (!f.tenantId || a.tenant_id === f.tenantId) && (!f.status || a.status === f.status) && (!f.currency || a.currency_code === f.currency))
     .map((a: any) => ({ ...a, plan_code: tenants.find((t: any) => t.id === a.tenant_id)?.settings?.plan_code ?? a.plan_code }))
     .filter((a: any) => !f.plan || a.plan_code === f.plan)
   const countBy = (k: string) => accounts.reduce((m: any, a: any) => ((m[a[k]] = (m[a[k]] ?? 0) + 1), m), {})

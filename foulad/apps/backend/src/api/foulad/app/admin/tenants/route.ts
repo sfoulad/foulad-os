@@ -6,23 +6,26 @@ import { syncMarketplaceModule } from "../../../../../lib/foulad/business-module
 import { sortOf } from "../../../../../lib/foulad/paging"
 import { TENANT_MODULE } from "../../../../../modules/tenant"
 import { WEBSITE_MODULE } from "../../../../../modules/website"
+import { isTestBusiness, testBusinessSql } from "../../../../../lib/foulad/test-business"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 
 /** POST /foulad/app/admin/tenants — create a business (own store) or a marketplace (super admin). */
 export const POST = appRoute(
-  { superAdmin: true, body: z.object({ handle: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(40), name: z.string().min(1).max(120), mode: z.enum(["single", "marketplace"]).default("single"), default_locale: z.enum(["en", "ar"]).default("en") }) },
+  { superAdmin: true, body: z.object({ handle: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(40), name: z.string().min(1).max(120), mode: z.enum(["single", "marketplace"]).default("single"), default_locale: z.enum(["en", "ar"]).default("en"), test_business: z.boolean().optional() }) },
   async (req, b) => {
     const r = await provisionTenant(req.scope, { handle: b.handle, name: b.name, default_locale: b.default_locale })
     if (!r.created) throw new FouladError("conflict", "Handle already exists")
-    const t = b.mode === "marketplace" ? await (req.scope as any).resolve(TENANT_MODULE).updateTenants({ id: r.tenant.id, mode: "marketplace", settings: { ...(r.tenant.settings ?? {}), accepting_vendors: true } }) : r.tenant
+    const settings = { ...(r.tenant.settings ?? {}), ...(b.mode === "marketplace" ? { accepting_vendors: true } : {}), ...(b.test_business ? { test_business: true } : {}) }
+    const t = b.mode === "marketplace" || b.test_business ? await (req.scope as any).resolve(TENANT_MODULE).updateTenants({ id: r.tenant.id, ...(b.mode === "marketplace" ? { mode: "marketplace" } : {}), settings }) : r.tenant
     if (b.mode === "marketplace") await syncMarketplaceModule(req.scope, t.id, "marketplace")
-    return { tenant: { id: t.id, handle: t.handle, name: t.name, mode: t.mode }, publishable_key: (r as any).publishable_key }
+    return { tenant: { id: t.id, handle: t.handle, name: t.name, mode: t.mode, is_test_business: isTestBusiness(t) }, publishable_key: (r as any).publishable_key }
   }
 )
 
 /**
  * GET /sedra/app/admin/tenants — paginated business directory (super admin).
  * Query: q (name or handle contains), status, mode=single|marketplace, limit (1-100, default 50), cursor (from next_cursor),
- * sort=name|created_at|handle (prefix - for descending; default name). Use tenants.list / tenant.config.get capabilities for details.
+ * sort=name|created_at|handle (prefix - for descending; default name), test=exclude|only (internal test businesses; default: all). Use tenants.list / tenant.config.get capabilities for details.
  */
 export const GET = appRoute({ superAdmin: true }, async (req) => {
   const qy = req.query as Record<string, string | undefined>
@@ -36,6 +39,10 @@ export const GET = appRoute({ superAdmin: true }, async (req) => {
     const like = `%${String(qy.q).slice(0, 60).replace(/[%_]/g, "")}%`
     filters.$or = [{ name: { $ilike: like } }, { handle: { $ilike: like } }]
   }
+  if (qy.test === "exclude" || qy.test === "only") {
+    const { rows: ids } = await (req.scope as any).resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`select id from foulad_tenant t where t.deleted_at is null and ${testBusinessSql("t")}`)
+    filters.id = qy.test === "only" ? ids.map((r: any) => r.id) : { $nin: ids.map((r: any) => r.id) }
+  }
   const [rows, count] = await (req.scope as any).resolve(TENANT_MODULE).listAndCountTenants(filters, { take: limit, skip: offset, order: sortOf(qy, ["name", "created_at", "handle"], "name") })
   const sites = rows.length ? await (req.scope as any).resolve(WEBSITE_MODULE).listWebsites({ tenant_id: rows.map((t: any) => t.id) }, { take: rows.length }) : []
   const logo = new Map(sites.map((x: any) => [x.tenant_id, x.published?.branding?.logo_url ?? x.draft?.branding?.logo_url ?? null]))
@@ -44,7 +51,7 @@ export const GET = appRoute({ superAdmin: true }, async (req) => {
       id: t.id, handle: t.handle, name: t.name, status: t.status, mode: t.mode,
       default_locale: t.default_locale, currency_code: t.default_currency_code, domains: t.domains?.hosts ?? [],
       accepting_vendors: t.mode === "marketplace" ? t.settings?.accepting_vendors !== false : null, created_at: t.created_at,
-      industry: t.industry ?? null, logo_url: logo.get(t.id) ?? null, marketplace_operator: t.mode === "marketplace",
+      industry: t.industry ?? null, logo_url: logo.get(t.id) ?? null, marketplace_operator: t.mode === "marketplace", is_test_business: isTestBusiness(t),
     })),
     count,
     next_cursor: offset + rows.length < count ? Buffer.from(String(offset + rows.length)).toString("base64url") : null,

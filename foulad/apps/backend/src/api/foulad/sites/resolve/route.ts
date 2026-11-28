@@ -6,6 +6,7 @@ import { rateLimit } from "../../../../lib/foulad/rate-limit"
 import { TenantScope } from "../../../../lib/foulad/scope"
 import { WEBSITE_MODULE } from "../../../../modules/website"
 import { TENANT_MODULE } from "../../../../modules/tenant"
+import { isTestBusiness } from "../../../../lib/foulad/test-business"
 
 /**
  * GET /sedra/sites/resolve?host=<hostname> — which business a verified website hostname belongs to, for the
@@ -20,7 +21,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     const [d] = await (req.scope as any).resolve(WEBSITE_MODULE).listDomains({ hostname: host, status: ["verified", "provisioning", "active"] }, { take: 1 })
     if (!d) throw new FouladError("not_found", "Unknown hostname")
     const t = await (req.scope as any).resolve(TENANT_MODULE).retrieveTenant(d.tenant_id)
-    if (t.status !== "active") throw new FouladError("not_found", "Unknown hostname")
+    // Internal test businesses are never served to the public.
+    if (t.status !== "active" || isTestBusiness(t)) throw new FouladError("not_found", "Unknown hostname")
     const keyIds = await TenantScope.publishableKeyIds(req.scope, t.id)
     const keys = keyIds.length ? await (req.scope as any).resolve(Modules.API_KEY).listApiKeys({ id: keyIds, type: "publishable", revoked_at: null }, { take: 1 }) : []
     if (!keys.length) throw new FouladError("not_found", "Unknown hostname")

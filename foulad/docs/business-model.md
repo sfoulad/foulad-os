@@ -54,3 +54,17 @@ Each marketplace order share (`foulad_vendor_order`) stores these fields at orde
 - `settlement_status` (`pending`, then `payable`, then `settled`; `reversed` if the order is canceled).
 
 Because these values are stored on the share, changing a commission rate later never rewrites past records. `settled` is set only once a payout is confirmed with a reference.
+
+## Commercial and test businesses
+
+The commercial businesses are **Foulad Store**, **Midad Store** and the **Sedra Marketplace**. Automated tests never write to them.
+
+Test businesses (`is_test_business: true`): `qa-shop`, `qa-market` (the QA marketplace the suites use for vendors, orders and participations), `noqat`, `arab-backup`, and businesses the suites create through applications, which are approved with `test_business: true`. A platform admin sets the flag with `POST /sedra/app/admin/tenants/{id} {test_business}`, which is audited. A `qa-` handle can never be unflagged, and the Sedra Marketplace can never be flagged.
+
+Test businesses:
+- are excluded from production reports, dashboards and merchant counts;
+- have no public website: site resolution returns 404, and the marketplace directory never lists them;
+- never mix with real businesses in a marketplace (`409 test_business_mismatch`);
+- are reported to the apps and storefronts as `is_test_business`.
+
+The flag only hides; it never deletes records.

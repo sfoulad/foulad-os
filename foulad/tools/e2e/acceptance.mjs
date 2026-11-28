@@ -20,7 +20,7 @@ const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/
     process.exit(2)
   }
   if (Object.keys(S.tenants ?? {}).includes("foulad-store")) { console.error("Refusing: foulad-store is a real merchant and must never be used by test suites. Use qa-shop."); process.exit(2) }
-  const DEMO = new Set(["qa-shop", "midad-store", "noqat", "arab-backup", "foulad-market"])
+  const DEMO = new Set(["qa-shop", "qa-market", "midad-store", "noqat", "arab-backup", "foulad-market"])
   const unknown = Object.keys(S.tenants ?? {}).filter((h) => !DEMO.has(h))
   if (!local && unknown.length) { console.error(`Refusing: secrets file lists non-demo businesses: ${unknown.join(", ")}`); process.exit(2) }
 }

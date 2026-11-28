@@ -20,7 +20,7 @@ const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/
     process.exit(2)
   }
   if (Object.keys(S.tenants ?? {}).includes("foulad-store")) { console.error("Refusing: foulad-store is a real merchant and must never be used by test suites. Use qa-shop."); process.exit(2) }
-  const DEMO = new Set(["qa-shop", "midad-store", "noqat", "arab-backup", "foulad-market"])
+  const DEMO = new Set(["qa-shop", "qa-market", "midad-store", "noqat", "arab-backup", "foulad-market"])
   const unknown = Object.keys(S.tenants ?? {}).filter((h) => !DEMO.has(h))
   if (!local && unknown.length) { console.error(`Refusing: secrets file lists non-demo businesses: ${unknown.join(", ")}`); process.exit(2) }
 }
@@ -52,7 +52,8 @@ async function check(name, fn) {
 }
 const assert = (c, m) => { if (!c) throw new Error(m) }
 const ctx = {}
-const MKT = "foulad-market"
+// Marketplace writes go to the QA marketplace only; the Sedra Marketplace is read, never written.
+const MKT = "qa-market", SEDRA_MKT = "foulad-market"
 
 console.log(`Sedra app acceptance against ${BASE}`)
 
@@ -80,7 +81,7 @@ await check("applicant cannot touch any business", async () => {
 })
 await check("marketplaces accepting vendors are listed", async () => {
   const r = (await http("GET", "/sedra/app/marketplaces", { token: ctx.applicant.access_token })).json
-  assert(r.marketplaces.some((m) => m.handle === MKT), JSON.stringify(r))
+  assert(r.marketplaces.some((m) => m.handle === SEDRA_MKT) && !r.marketplaces.some((m) => m.handle === MKT), `test marketplaces must not be listed: ${JSON.stringify(r)}`)
 })
 await check("waiting list: apply as marketplace vendor; duplicate refused", async () => {
   const body = { kind: "marketplace_vendor", marketplace: MKT, business_name: "Manama Candles", business_name_ar: "شموع المنامة", category: "Home", phone: "+973 3300 0000", commercial_registration: "123456-1" }
@@ -125,7 +126,7 @@ await check("vendor creates a product; it is linked to the vendor only", async (
   assert(mine.count === 1 && mine.products[0].id === ctx.candle.id, `vendor sees ${mine.count}`)
 })
 await check("vendor isolation: other vendors' products invisible and untouchable", async () => {
-  ctx.pearl = await signIn(S.vendors["pearl-crafts"].owner_email)
+  ctx.pearl = await signIn(S.vendors["qa-vendor-a"].owner_email)
   const p = (await invoke(ctx.pearl.access_token, "catalog.products.search", MKT, { limit: 100 })).json.data
   assert(p.count === 2 && !p.products.some((x) => x.id === ctx.candle.id), `pearl sees ${p.count}`)
   const hijack = await invoke(ctx.pearl.access_token, "catalog.products.update", MKT, { id: ctx.candle.id, title: "x" }, { idempotency_key: `app-${rid()}` })
@@ -249,10 +250,10 @@ await check("own-store application provisions a new business owned by the applic
   const s = await signIn(`brand-${rid()}@example.com`)
   const a = await http("POST", "/sedra/app/applications", { token: s.access_token, body: { kind: "own_store", business_name: `Sitra Sweets ${rid()}`, category: "Food" } })
   assert(a.status === 200, JSON.stringify(a.json))
-  const d = await http("POST", `/sedra/app/admin/applications/${a.json.application.id}/decide`, { token: ctx.super.access_token, body: { decision: "approve" } })
+  const d = await http("POST", `/sedra/app/admin/applications/${a.json.application.id}/decide`, { token: ctx.super.access_token, body: { decision: "approve", test_business: true } })
   assert(d.json.application.result.tenant_id && d.json.application.result.publishable_key, JSON.stringify(d.json))
   const me = (await http("GET", "/sedra/app/me", { token: s.access_token })).json
-  assert(me.businesses.length === 1 && me.businesses[0].role === "owner" && me.businesses[0].vendor === null && me.businesses[0].mode === "single", JSON.stringify(me.businesses))
+  assert(me.businesses.length === 1 && me.businesses[0].role === "owner" && me.businesses[0].vendor === null && me.businesses[0].mode === "single" && me.businesses[0].is_test_business === true, JSON.stringify(me.businesses))
   const pk = d.json.application.result.publishable_key
   const cfg = (await http("GET", "/store/sedra/tenant", { pk })).json
   assert(cfg.tenant.handle === d.json.application.result.handle, "storefront key not working")
@@ -387,11 +388,13 @@ await check("admin approvals, devices, mcp, domains, notifications, tenant detai
 })
 await check("notification inbox records notifications and marks them read", async () => {
   const s = await signIn(`inbox-${rid()}@example.com`)
-  await http("POST", "/sedra/app/applications", { token: s.access_token, body: { kind: "own_store", business_name: `Inbox Co ${rid()}` } })
+  const app = await http("POST", "/sedra/app/applications", { token: s.access_token, body: { kind: "own_store", business_name: `Inbox Co ${rid()}` } })
   const inbox = (await http("GET", "/sedra/app/notifications", { token: ctx.super.access_token })).json
   assert(inbox.notifications.some((n) => n.type === "application") && typeof inbox.unread_count === "number", JSON.stringify(inbox).slice(0, 200))
   const r = await http("POST", "/sedra/app/notifications/read", { token: ctx.super.access_token, body: { all: true } })
   assert(r.status === 200 && (await http("GET", "/sedra/app/notifications?unread=1", { token: ctx.super.access_token })).json.unread_count === 0, "read-all")
+  // Leave no test application in the real waiting list.
+  if (app.json?.application?.id) await http("POST", `/sedra/app/admin/applications/${app.json.application.id}/decide`, { token: ctx.super.access_token, body: { decision: "reject", note: "Automated test" } })
 })
 
 // ---- Step 2: business modules, entitlements, experience ----

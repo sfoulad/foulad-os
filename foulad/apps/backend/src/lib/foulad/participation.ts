@@ -9,6 +9,7 @@ import { hasRole, vendorScopeIn, type Actor } from "./authz"
 import { TenantScope, vendorOfProduct } from "./scope"
 import { activeModules, entitlementsOf } from "./business-modules"
 import { resolveTenant } from "./pipeline"
+import { isTestBusiness } from "./test-business"
 
 /**
  * Marketplace participation: an independent business sells selected products and services in a marketplace
@@ -40,6 +41,9 @@ export async function applyToMarketplace(c: C, actor: Actor, merchantTenantId: s
   if (!mkt || mkt.mode !== "marketplace" || mkt.status !== "active") throw new FouladError("not_found", "Marketplace not found")
   if (mkt.id === merchantTenantId) throw new FouladError("invalid_input", "A marketplace cannot join itself")
   if (mkt.settings?.accepting_vendors === false) throw new FouladError("conflict", "This marketplace is not accepting new businesses")
+  // Test and real businesses never mix: a QA business joins only test marketplaces, and the other way round.
+  const merchant = await c.resolve(TENANT_MODULE).retrieveTenant(merchantTenantId)
+  if (isTestBusiness(merchant) !== isTestBusiness(mkt)) throw new FouladError("conflict", isTestBusiness(merchant) ? "A test business can only join a test marketplace" : "This marketplace is for internal testing only", { reason: "test_business_mismatch" })
   const ent = await entitlementsOf(c, merchantTenantId)
   if (ent.features.marketplace_participation !== true) throw new FouladError("forbidden", "Marketplace participation is not included in this business's plan", { feature: "marketplace_participation" })
   const svc = c.resolve(MARKETPLACE_MODULE)

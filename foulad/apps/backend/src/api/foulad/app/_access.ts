@@ -4,6 +4,7 @@ import { TENANT_MODULE } from "../../../modules/tenant"
 import { MARKETPLACE_MODULE } from "../../../modules/marketplace"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import type { Actor } from "../../../lib/foulad/authz"
+import { isTestBusiness } from "../../../lib/foulad/test-business"
 
 /** What the app should show for this person: super admin, merchant/vendor seats, or the waiting-list flow. */
 export async function describeAccess(container: any, actor: Actor) {
@@ -21,7 +22,7 @@ export async function describeAccess(container: any, actor: Actor) {
     const vid = actor.platformAdmin ? null : actor.vendorScopes?.[t.id] ?? null
     const v = vendors.find((x: any) => x.id === vid)
     return {
-      tenant_id: t.id, handle: t.handle, name: t.name, mode: t.mode, status: t.status, currency_code: t.default_currency_code,
+      tenant_id: t.id, handle: t.handle, name: t.name, mode: t.mode, status: t.status, is_test_business: isTestBusiness(t), currency_code: t.default_currency_code,
       role: actor.platformAdmin ? "owner" : actor.memberships[t.id],
       vendor: v ? { id: v.id, name: v.name, name_ar: v.name_ar, status: v.status } : null,
       primary_color: t.theme?.colors?.primary ?? null,

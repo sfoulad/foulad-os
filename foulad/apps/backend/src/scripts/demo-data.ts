@@ -117,3 +117,35 @@ export const DEMO_MARKETPLACE = {
     },
   ],
 }
+
+/**
+ * Internal QA marketplace for the automated suites. Test business (never public, never in reports).
+ * The automated suites write marketplace orders, vendors and participations here, never in the Sedra Marketplace.
+ */
+export const QA_MARKETPLACE = {
+  handle: "qa-market",
+  name: "QA Marketplace (automated tests)",
+  default_locale: "en" as const,
+  domains: [],
+  theme: { colors: { primary: "#334155", accent: "#F59E0B", background: "#FFFFFF", surface: "#F8FAFC", text: "#0F172A", muted: "#64748B" }, layout: "grid", logo_text: { en: "QA MARKET", ar: "سوق الاختبار" } },
+  content: {},
+  vendors: [
+    {
+      handle: "qa-vendor-a", name: "QA Vendor A", name_ar: "بائع اختبار أ", commission_rate: 12, owner_email: "owner@qa-vendor-a.example.com",
+      products: [
+        { handle: "vendor-a-mug", title: "QA Mug", title_ar: "كوب اختبار", description: "Test fixture product.", price: 18.5, stock: 50 },
+        { handle: "vendor-a-tote", title: "QA Tote Bag", title_ar: "حقيبة اختبار", description: "Test fixture product.", price: 24.0, stock: 50 },
+      ],
+    },
+    {
+      handle: "qa-vendor-b", name: "QA Vendor B", name_ar: "بائع اختبار ب", commission_rate: 8, owner_email: "owner@qa-vendor-b.example.com",
+      products: [
+        { handle: "vendor-b-coffee", title: "QA Coffee 250 g", title_ar: "قهوة اختبار", description: "Test fixture product.", price: 4.75, stock: 50 },
+        { handle: "vendor-b-dates", title: "QA Dates Box", title_ar: "تمر اختبار", description: "Test fixture product.", price: 3.9, stock: 50 },
+      ],
+    },
+  ],
+}
+
+/** Businesses that exist only for automated tests and demonstrations (flagged settings.test_business). */
+export const TEST_BUSINESS_HANDLES = ["qa-shop", "qa-market", "noqat", "arab-backup"]

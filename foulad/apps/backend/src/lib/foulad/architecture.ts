@@ -1,6 +1,7 @@
 import { MARKETPLACE_MODULE } from "../../modules/marketplace"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { moduleStates } from "./business-modules"
+import { isTestBusiness } from "./test-business"
 
 /**
  * Business roles and selling channels: the authoritative answer to "how does this business sell?".
@@ -101,6 +102,7 @@ export async function businessRoles(c: C, tenant: any, modules?: Array<{ id: str
     marketplace_participant: parts.some((x: any) => x.p.status === "approved"),
     marketplace_operator: tenant.mode === "marketplace",
     is_sedra_marketplace: isSedraMarketplace(tenant),
+    is_test_business: isTestBusiness(tenant),
     mode: tenant.mode,
     mode_meaning: tenant.mode === "marketplace" ? "Operates a marketplace that hosts other sellers" : "Single business (sells its own items; may still join marketplaces)",
   }

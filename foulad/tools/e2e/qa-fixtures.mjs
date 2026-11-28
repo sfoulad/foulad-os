@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Creates the "qa-shop" test fixture through the admin API (for environments where the seed script cannot
+ * Creates the "qa-shop" and "qa-market" test fixtures through the admin API (for environments where the seed script cannot
  * run, such as production) and records its keys in the secrets file used by the suites. Idempotent: existing
- * parts are reused; credentials are issued only when missing from the secrets file. Never touches other
- * businesses except granting the QA API clients the same demo access the seed gives them.
+ * parts are reused; credentials are issued only when missing from the secrets file. Never writes to real
+ * businesses (Foulad Store, Midad Store, the Sedra Marketplace). Marks the demo businesses as test businesses.
  *
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... SUPERADMIN_EMAIL=... node qa-fixtures.mjs
  */
@@ -93,9 +93,64 @@ const issue = async (key, body) => {
 }
 await issue("operator", { name: "QA operator (QA Shop + Noqat)", kind: "ai_assistant", preset: "operator", tenants: [{ tenant: H, role: "manager" }, { tenant: "noqat", role: "viewer" }], expires_in_days: 365 })
 const READ = ["platform:read", "catalog:read", "inventory:read", "orders:read", "customers:read", "promotions:read", "reports:read", "storefront:read", "operations:read", "bookings:read"]
-await issue("finance", { name: "QA finance assistant (refund proposals)", kind: "ai_assistant", preset: "custom", scopes: [...READ, "payments:sensitive"], tenants: [{ tenant: H, role: "manager" }, { tenant: "midad-store", role: "manager" }], expires_in_days: 365 })
+// The finance assistant may propose refunds, so it is granted on test businesses only (never Midad Store).
+if (S.api_clients?.finance && S.api_clients.finance.grants !== "qa-only") {
+  await http("POST", `/sedra/app/admin/api-clients/${S.api_clients.finance.id}/revoke`, { token: tok })
+  delete S.api_clients.finance
+  save()
+}
+if (!S.api_clients?.finance) {
+  const r = must(await http("POST", "/sedra/app/admin/api-clients", { token: tok, body: { name: "QA finance assistant (refund proposals)", kind: "ai_assistant", preset: "custom", scopes: [...READ, "payments:sensitive"], tenants: [{ tenant: H, role: "manager" }, { tenant: "arab-backup", role: "manager" }], expires_in_days: 365 } }), "api client finance")
+  S.api_clients.finance = { id: r.api_client.id, name: r.api_client.name, token: r.token, grants: "qa-only" }
+  save()
+}
+
+// 4b. QA marketplace with two vendors (the suites never write to the Sedra Marketplace).
+{
+  const MH = "qa-market"
+  const found = (must(await http("GET", `/sedra/app/admin/tenants?q=${MH}`, { token: tok }), "tenants").tenants ?? []).find((x) => x.handle === MH)
+  if (!found) {
+    const r = must(await http("POST", "/sedra/app/admin/tenants", { token: tok, body: { handle: MH, name: "QA Marketplace (automated tests)", mode: "marketplace", default_locale: "en", test_business: true } }), "create qa-market")
+    S.tenants = { ...(S.tenants ?? {}), [MH]: { tenant_id: r.tenant.id, publishable_key: r.publishable_key, region_id: S.tenants?.[H]?.region_id ?? null } }
+    save()
+    console.log("created qa-market")
+  }
+  if (!S.tenants?.[MH]?.publishable_key) throw new Error("qa-market exists but its publishable key is not in the secrets file; add it manually")
+  for (const m of ["commerce.physical", "marketplace"]) must(await http("POST", `/sedra/app/businesses/${MH}/modules/${m}`, { token: tok, body: { enabled: true } }), `module ${m}`)
+  const VENDORS = [
+    ["qa-vendor-a", "QA Vendor A", "owner@qa-vendor-a.example.com", 12, [["vendor-a-mug", "QA Mug", 18.5], ["vendor-a-tote", "QA Tote Bag", 24.0]]],
+    ["qa-vendor-b", "QA Vendor B", "owner@qa-vendor-b.example.com", 8, [["vendor-b-coffee", "QA Coffee 250 g", 4.75], ["vendor-b-dates", "QA Dates Box", 3.9]]],
+  ]
+  S.vendors = S.vendors ?? {}
+  for (const [vh, name, email, rate, products] of VENDORS) {
+    const owner = must(await http("POST", "/sedra/app/auth/dev", { body: { secret: process.env.DEV_AUTH_SECRET, email, device_name: "qa-fixtures" } }), `sign-in ${vh}`)
+    const me = must(await http("GET", "/sedra/app/me", { token: owner.access_token }), "me")
+    let seat = me.businesses.find((b) => b.handle === MH && b.vendor)
+    if (!seat) {
+      const a = await http("POST", "/sedra/app/applications", { token: owner.access_token, body: { kind: "marketplace_vendor", marketplace: MH, business_name: name, category: "Test" } })
+      const appId = a.json?.application?.id ?? me.application?.id
+      if (!appId) throw new Error(`application ${vh}: ${a.status} ${JSON.stringify(a.json).slice(0, 200)}`)
+      must(await http("POST", `/sedra/app/admin/applications/${appId}/decide`, { token: tok, body: { decision: "approve", handle: vh, commission_rate: rate } }), `approve ${vh}`)
+      seat = must(await http("GET", "/sedra/app/me", { token: owner.access_token }), "me").businesses.find((b) => b.handle === MH && b.vendor)
+    }
+    S.vendors[vh] = { vendor_id: seat.vendor.id, owner_email: email }
+    save()
+    const vinv = (cap, input, key) => http("POST", `/sedra/app/invoke/${cap}`, { token: owner.access_token, body: { tenant: MH, input, ...(key ? { idempotency_key: key } : {}) } })
+    const mine = new Set((must(await vinv("catalog.products.search", { limit: 100 }), "vendor search").data.products ?? []).map((p) => p.handle))
+    for (const [ph, title, price] of products) {
+      if (mine.has(`${MH}-${ph}`)) continue
+      must(await vinv("catalog.products.create", { title, handle: `${MH}-${ph}`, status: "published", description: "Test fixture product.", variants: [{ title: "Default", sku: `QAM-${ph.toUpperCase()}`, price, initial_stock: 50 }] }, `qa-fixture:${vh}:${ph}`), `product ${ph}`)
+    }
+  }
+}
+
+// 4c. Demo and leftover test businesses are flagged as test businesses (hidden from public and from reports).
+for (const h of ["noqat", "arab-backup", ...(process.env.EXTRA_TEST_BUSINESSES ?? "").split(",").filter(Boolean)]) {
+  const r = await http("POST", `/sedra/app/admin/tenants/${h}`, { token: tok, body: { test_business: true } })
+  if (r.status !== 200) console.log(`could not flag ${h}: ${r.status}`)
+}
 
 // 5. The real merchant must never appear in test secrets.
 if (S.tenants?.["foulad-store"]) { delete S.tenants["foulad-store"]; save() }
 if (S.devices?.["FATM-001"]) { delete S.devices["FATM-001"]; save() }
-console.log("qa-shop fixture ready")
+console.log("qa-shop and qa-market fixtures ready")

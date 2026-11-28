@@ -23,6 +23,7 @@ export const POST = appRoute(
       note: z.string().max(500).optional(),
       handle: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(40).optional(),
       commission_rate: z.number().min(0).max(50).optional(),
+      test_business: z.boolean().optional().describe("own_store only: mark the new business as an internal test business"),
     }),
   },
   async (req, b, ctx) => {
@@ -39,6 +40,7 @@ export const POST = appRoute(
         let handle = b.handle ?? slug(a.business_name)
         for (let i = 2; (await tenants.listTenants({ handle })).length; i++) handle = `${slug(a.business_name).slice(0, 36)}-${i}`
         const r = await provisionTenant(c, { handle, name: a.business_name, default_locale: a.business_name_ar ? "ar" : "en" })
+        if (b.test_business) await tenants.updateTenants({ id: r.tenant.id, settings: { ...(r.tenant.settings ?? {}), test_business: true } })
         await tenants.createTenantMembers({ tenant_id: r.tenant.id, actor_type: "user", actor_id: a.applicant_user_id, role: "owner" })
         result = { kind: "own_store", tenant_id: r.tenant.id, handle, publishable_key: (r as any).publishable_key }
       } else {

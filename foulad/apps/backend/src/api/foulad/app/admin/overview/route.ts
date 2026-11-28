@@ -5,6 +5,7 @@ import { TENANT_MODULE } from "../../../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../../../modules/agent-governance"
 import { DEVICE_MODULE } from "../../../../../modules/device"
 import { APP_ACCESS_MODULE } from "../../../../../modules/app-access"
+import { isTestBusiness } from "../../../../../lib/foulad/test-business"
 
 const countBy = (rows: any[], key: string) => rows.reduce((m: Record<string, number>, r) => ((m[r[key] ?? "unknown"] = (m[r[key] ?? "unknown"] ?? 0) + 1), m), {})
 
@@ -18,7 +19,7 @@ export const GET = appRoute({ superAdmin: true, limit: 60 }, async (req) => {
   const tenants = s.resolve(TENANT_MODULE), gov = s.resolve(AGENT_GOVERNANCE_MODULE), devices = s.resolve(DEVICE_MODULE), access = s.resolve(APP_ACCESS_MODULE)
   const since24h = new Date(Date.now() - 864e5)
   const [allTenants, clients, devs, jobs] = await Promise.all([
-    tenants.listTenants({}, { take: 10000, select: ["id", "status", "mode"] }),
+    tenants.listTenants({}, { take: 10000, select: ["id", "handle", "status", "mode", "settings"] }),
     tenants.listApiClients({}, { take: 5000, select: ["id", "status", "kind", "last_used_at"] }),
     devices.listDevices({}, { take: 5000 }),
     gov.listJobRuns({}, { take: 50 }),
@@ -31,11 +32,13 @@ export const GET = appRoute({ superAdmin: true, limit: 60 }, async (req) => {
     gov.listAuditLogs({}, { take: 10, order: { created_at: "DESC" } }),
     salesByBusiness(req.scope, { from: salesFrom, to: new Date() }),
   ])
+  // Merchant counts exclude internal test businesses (QA fixtures); they are reported apart.
+  const realTenants = allTenants.filter((t: any) => !isTestBusiness(t))
   const calls24h = ops.reduce((n: number, r: any) => n + r.calls, 0)
   const problems24h = ops.filter((r: any) => r.status === "failed" || r.status === "denied").reduce((n: number, r: any) => n + r.calls, 0)
   return {
     generated_at: new Date().toISOString(),
-    businesses: { total: allTenants.length, by_status: countBy(allTenants, "status"), by_mode: countBy(allTenants, "mode") },
+    businesses: { total: realTenants.length, by_status: countBy(realTenants, "status"), by_mode: countBy(realTenants, "mode"), test_businesses: allTenants.length - realTenants.length },
     waiting_list: { pending: pendingApplications },
     approvals: { pending: pendingApprovals },
     ai_and_integrations: {

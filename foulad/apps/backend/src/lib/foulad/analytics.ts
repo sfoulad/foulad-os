@@ -1,5 +1,6 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { platformRevenue } from "./billing"
+import { testBusinessSql } from "./test-business"
 
 /**
  * Platform analytics as single aggregate SQL queries (no per-business loops). Money comes from the
@@ -14,6 +15,8 @@ const LATEST_SUMMARY = `(select distinct on (order_id) order_id, totals from ord
 const money = (key: string) => `coalesce((s.totals->'${key}'->>'value')::numeric, 0)`
 const VALID_ORDER = `o.deleted_at is null and o.is_draft_order = false and o.status <> 'canceled'`
 const TENANT_LINK = `join foulad_tenant_foulad_tenant_sales_channel_sales_channel l on l.sales_channel_id = o.sales_channel_id and l.deleted_at is null`
+/** Test businesses (QA fixtures) never appear in platform analytics. */
+const NOT_TEST = `not exists (select 1 from foulad_tenant_foulad_tenant_sales_channel_sales_channel lx join foulad_tenant tx on tx.id = lx.foulad_tenant_id where lx.sales_channel_id = o.sales_channel_id and lx.deleted_at is null and ${testBusinessSql("tx")})`
 
 export async function salesSeries(c: Container, o: { from: Date; to: Date; interval: Interval; tenantId?: string }) {
   const bindings: any[] = [o.interval, o.from.toISOString(), o.to.toISOString()]
@@ -31,7 +34,7 @@ export async function salesSeries(c: Container, o: { from: Date; to: Date; inter
        from "order" o
        join ${LATEST_SUMMARY} s on s.order_id = o.id
        ${TENANT_LINK}
-      where ${VALID_ORDER} and o.created_at >= ? and o.created_at < ? ${tenantFilter}
+      where ${VALID_ORDER} and ${o.tenantId ? "true" : NOT_TEST} and o.created_at >= ? and o.created_at < ? ${tenantFilter}
       group by 1, 2 order by 1, 2`,
     bindings
   )
@@ -48,7 +51,7 @@ export async function salesByBusiness(c: Container, o: { from: Date; to: Date })
        join ${LATEST_SUMMARY} s on s.order_id = o.id
        ${TENANT_LINK}
        join foulad_tenant t on t.id = l.foulad_tenant_id
-      where ${VALID_ORDER} and o.created_at >= ? and o.created_at < ?
+      where ${VALID_ORDER} and ${NOT_TEST} and o.created_at >= ? and o.created_at < ?
       group by 1, 2, 3, 4
       order by sum(${money("raw_current_order_total")}) desc`,
     [o.from.toISOString(), o.to.toISOString()]
@@ -68,7 +71,7 @@ export async function financeSummary(c: Container, o: { from: Date; to: Date }) 
             sum(${money("raw_pending_difference")})::text as outstanding
        from "order" o
        join ${LATEST_SUMMARY} s on s.order_id = o.id
-      where ${VALID_ORDER} and o.created_at >= ? and o.created_at < ?
+      where ${VALID_ORDER} and ${NOT_TEST} and o.created_at >= ? and o.created_at < ?
       group by 1`,
     range
   )
@@ -77,8 +80,9 @@ export async function financeSummary(c: Container, o: { from: Date; to: Date }) 
             sum((raw_subtotal->>'value')::numeric)::text as vendor_sales,
             sum((raw_commission->>'value')::numeric)::text as commission,
             sum((raw_payout->>'value')::numeric)::text as payable
-       from foulad_vendor_order
-      where deleted_at is null and created_at >= ? and created_at < ?
+       from foulad_vendor_order v
+      where v.deleted_at is null and v.created_at >= ? and v.created_at < ?
+        and not exists (select 1 from foulad_tenant tx where tx.id = v.tenant_id and ${testBusinessSql("tx")})
       group by 1, 2`,
     range
   )

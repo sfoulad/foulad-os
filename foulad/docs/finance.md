@@ -28,6 +28,10 @@ Sedra reports money in three separate domains. Their amounts are never added tog
 
 The summary, the series, the breakdowns and the transaction list are all computed from one filtered row set, so they always agree. The core acceptance suite checks this.
 
+## Test businesses
+
+Internal test businesses are excluded from every production figure: merchant sales, transactions, commissions, subscriptions, the platform overview, admin analytics and the merchant counts in `/admin/overview` (`businesses.total` counts real businesses; `businesses.test_businesses` counts test ones). A business is a test business when its handle starts with `qa-` or `settings.test_business` is true. Their data appears only under `environment=sandbox`.
+
 ## Merchant sales definitions
 
 - **gross_sales**: item price × quantity, before discounts, shipping and tax. For reservations, the service price.

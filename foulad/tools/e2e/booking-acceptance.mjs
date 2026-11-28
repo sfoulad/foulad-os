@@ -2,7 +2,7 @@
 /**
  * Sedra Bookings acceptance suite (WRITES demo data; local by default).
  *   BASE_URL=http://localhost:9000 SECRETS=../../apps/backend/.seed-secrets.json DEV_AUTH_SECRET=... SUPERADMIN_EMAIL=... node booking-acceptance.mjs
- * Uses the Midad Store demo business. Creates its own location, staff, resources and services per run.
+ * Uses the QA Shop test business (never a real merchant). Creates its own location, staff, resources and services per run.
  */
 import fs from "node:fs"
 import crypto from "node:crypto"
@@ -13,9 +13,10 @@ const DEV = process.env.DEV_AUTH_SECRET
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
 const local = /^https?:\/\/(localhost|127\.0\.0\.1)/.test(BASE)
 if (!local && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error(`Refusing to write booking test data to ${BASE} without ALLOW_DEMO_MUTATIONS=1`); process.exit(2) }
-const T = "midad-store"
+const T = "qa-shop"
 const PK = S.tenants[T].publishable_key
-const OTHER_PK = S.tenants["qa-shop"].publishable_key
+const OTHER = "noqat"
+const OTHER_PK = S.tenants[OTHER].publishable_key
 const rid = () => crypto.randomBytes(5).toString("hex")
 const results = []
 let failed = 0
@@ -257,14 +258,14 @@ await check("AI credential: can search and hold, cannot cancel directly; cancel_
 })
 
 await check("another business cannot read or act on these bookings", async () => {
-  const other = await http("POST", "/sedra/app/invoke/bookings.get", { token: SA, body: { tenant: "qa-shop", input: { id: ctx.completed } } })
+  const other = await http("POST", "/sedra/app/invoke/bookings.get", { token: SA, body: { tenant: OTHER, input: { id: ctx.completed } } })
   assert(other.status === 404 || other.status === 403, `cross-tenant get -> ${other.status}`)
 })
 
 await check("marketplace: a published service books through the marketplace against the business's own availability", async () => {
-  const MKTT = "foulad-market"
+  const MKTT = "qa-market"
   const MPK = S.tenants[MKTT].publishable_key
-  // Midad Store joins the marketplace and publishes the massage service (operator approves).
+  // QA Shop joins the QA marketplace and publishes the massage service (operator approves).
   let ap = await http("POST", `/sedra/app/businesses/${T}/marketplace/participations`, { token: SA, body: { marketplace: MKTT } })
   const pid = ap.json.participation?.id ?? ap.json.error?.details?.participation_id
   assert(pid, `apply ${ap.status} ${JSON.stringify(ap.json).slice(0, 160)}`)

@@ -2,7 +2,7 @@
 /**
  * Sedra Core acceptance: business roles and sales channels, domain classification, entitlement catalog and plan
  * classification, user-facing error metadata, central customers, profile/identity/sessions, finance domains.
- * Uses designated QA businesses only (qa-shop, noqat, foulad-market); never foulad-store.
+ * Writes only to designated test businesses (qa-shop, qa-market, noqat); reads real businesses for isolation checks; never writes to foulad-store.
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... SUPERADMIN_EMAIL=... node core-acceptance.mjs
  */
 import fs from "node:fs"
@@ -388,6 +388,47 @@ await check("Sedra platform overview excludes merchant sales and test data; no i
   assert(f.status === 200 && f.json.merchant_sales && f.json.sedra_platform_revenue && f.json.reports?.sedra_platform, "legacy fields kept + reports")
   const an = await http("GET", `/sedra/app/admin/analytics?${qs({ ...YEAR, interval: "quarter" })}`, { token: admin })
   assert(an.status === 200 && Array.isArray(an.json.series) && an.json.report?.summary, "analytics legacy + report")
+})
+
+/* ---------------------------------------------------------------- internal test businesses */
+await check("test businesses: flagged to the apps and storefront, real businesses are not", async () => {
+  const qa = await http("GET", `/store/sedra/tenant`, { pk: PK(QA) })
+  const mk = await http("GET", `/store/sedra/tenant`, { pk: PK(MKT) })
+  assert(qa.json.tenant.is_test_business === true && mk.json.tenant.is_test_business === false, `store flags ${qa.json.tenant.is_test_business} ${mk.json.tenant.is_test_business}`)
+  if (S.tenants["midad-store"]) assert((await http("GET", `/store/sedra/tenant`, { pk: PK("midad-store") })).json.tenant.is_test_business === false, "midad is real")
+  const me = await http("GET", `/sedra/app/me`, { token: admin })
+  assert(me.json.businesses.every((b) => typeof b.is_test_business === "boolean") && me.json.businesses.find((b) => b.handle === QA)?.is_test_business === true, "me flags")
+  const roles = await http("GET", `/sedra/app/businesses/${QA}/sales-channels`, { token: admin })
+  assert(roles.json.business_roles.is_test_business === true, "business_roles flag")
+})
+await check("test businesses: excluded from merchant counts; directory filter", async () => {
+  const only = await http("GET", `/sedra/app/admin/tenants?test=only&limit=100`, { token: admin })
+  const real = await http("GET", `/sedra/app/admin/tenants?test=exclude&limit=100`, { token: admin })
+  assert(only.json.tenants.some((t) => t.handle === QA) && only.json.tenants.every((t) => t.is_test_business), "test=only")
+  assert(real.json.tenants.every((t) => !t.is_test_business && !t.handle.startsWith("qa-")) && real.json.tenants.some((t) => t.handle === MKT), "test=exclude")
+  const ov = await http("GET", `/sedra/app/admin/overview`, { token: admin })
+  assert(ov.json.businesses.total === real.json.count && ov.json.businesses.test_businesses === only.json.count, `overview ${ov.json.businesses.total}/${real.json.count} test ${ov.json.businesses.test_businesses}/${only.json.count}`)
+  const an = await http("GET", `/sedra/app/admin/analytics`, { token: admin })
+  assert(!an.json.by_business.some((b) => b.handle?.startsWith("qa-") || only.json.tenants.some((t) => t.id === b.tenant_id)), "analytics by_business excludes test businesses")
+})
+await check("test businesses: flagged (not only qa- handles) are never in production reports", async () => {
+  const only = (await http("GET", `/sedra/app/admin/tenants?test=only&limit=100`, { token: admin })).json.tenants
+  const ids = new Set(only.map((t) => t.id))
+  assert(only.some((t) => t.handle === NOQAT), "noqat is flagged as a test business")
+  const p = await http("GET", `/sedra/app/admin/finance/sales?${qs({ ...YEAR, tenant: NOQAT, environment: "production" })}`, { token: admin })
+  assert(p.status === 200 && p.json.summary.by_currency.every((c) => c.orders_count === 0 && c.reservations_count === 0), "noqat in production sales")
+  const t = await http("GET", `/sedra/app/admin/finance/transactions?${qs({ ...YEAR, environment: "production", limit: "200" })}`, { token: admin })
+  assert(t.status === 200 && !t.json.transactions.some((x) => ids.has(x.tenant_id)), "production transactions include a test business")
+})
+await check("test businesses: hidden from the public and never mixed with real marketplaces", async () => {
+  const dir = await http("GET", `/sedra/app/marketplaces`, { token: admin })
+  assert(!dir.json.marketplaces.some((m) => m.handle.startsWith("qa-")), "directory lists a test marketplace")
+  const mix = await http("POST", `/sedra/app/businesses/${QA}/marketplace/participations`, { token: admin, body: { marketplace: MKT } })
+  assert(mix.status === 409 && mix.json.error.details?.reason === "test_business_mismatch", `test business joined the Sedra Marketplace: ${mix.status} ${JSON.stringify(mix.json).slice(0, 160)}`)
+  const sedra = await http("POST", `/sedra/app/admin/tenants/${MKT}`, { token: admin, body: { test_business: true } })
+  assert(sedra.status === 400, `the Sedra Marketplace was flagged as test: ${sedra.status}`)
+  const unflag = await http("POST", `/sedra/app/admin/tenants/${QA}`, { token: admin, body: { test_business: false } })
+  assert(unflag.status === 400, `qa- handle unflagged: ${unflag.status}`)
 })
 
 export const results = { failed, total }

@@ -22,6 +22,7 @@ const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, ""
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || path.join(HERE, "../../apps/backend/.seed-secrets.json"), "utf8"))
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
 const WRITE = process.argv.includes("--write")
+// Read-only (GET and read capabilities). It never writes; the baseline was recorded on these stable businesses.
 const T = process.env.COMPAT_TENANT || "midad-store"
 const PK = S.tenants[T].publishable_key
 const MKT = "foulad-market"
