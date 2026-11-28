@@ -353,6 +353,13 @@ await check("device catalog: machine-local stock and BHD prices", async () => {
   ctx.devItem = r.json.items[0]
   return { items: r.json.items.length }
 })
+await check("device restock: reconcile sets machine stock to the physical count", async () => {
+  // Each run dispenses demo stock; a technician-style recount keeps the vend checks repeatable.
+  const rc = await dev("POST", "/reconcile", { counts: [{ variant_id: ctx.devItem.variant_id, quantity: 10 }] })
+  assert(rc.status === 200, JSON.stringify(rc.json))
+  ctx.devItem = (await dev("GET", "/catalog")).json.items.find((i) => i.variant_id === ctx.devItem.variant_id)
+  assert(ctx.devItem?.available === 10, `available ${ctx.devItem?.available}`)
+})
 await check("vend -> payment -> dispensed (captured after dispense)", async () => {
   const v = await dev("POST", "/vends", { items: [{ variant_id: ctx.devItem.variant_id, quantity: 1 }] })
   assert(v.status === 200, JSON.stringify(v.json))
