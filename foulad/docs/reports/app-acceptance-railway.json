@@ -1,6 +1,6 @@
 {
-  "base_url": "https://foulad-os-backend-production.up.railway.app",
-  "at": "2026-11-28T10:27:06.649Z",
+  "base_url": "https://api.sedra.one",
+  "at": "2026-11-28T11:17:01.260Z",
   "passed": 26,
   "failed": 0,
   "results": [
@@ -74,7 +74,7 @@
       "detail": {
         "shares": [
           {
-            "vendor": "8VCNX5",
+            "vendor": "JJBQ8Y",
             "subtotal": 13,
             "commission": 1.95,
             "payout": 11.05
