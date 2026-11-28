@@ -31,6 +31,25 @@ async function platformAdminGuard(req: MedusaRequest, res: MedusaResponse, next:
   })
 }
 
+/**
+ * CORS for the public Agent API so the developer portal's "Try it" can call it from the browser.
+ * Only origins in DOCS_CORS (default https://developers.sedra.one) are allowed; no cookies are used
+ * (bearer credentials only), so Allow-Credentials is never sent. Other /foulad/* surfaces stay closed.
+ */
+const DOCS_ORIGINS = (process.env.DOCS_CORS || "https://developers.sedra.one").split(",").map((s) => s.trim()).filter(Boolean)
+function agentCors(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
+  const origin = req.headers.origin
+  if (origin && DOCS_ORIGINS.includes(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin)
+    res.setHeader("Vary", "Origin")
+    res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS")
+    res.setHeader("Access-Control-Allow-Headers", "authorization, content-type")
+    res.setHeader("Access-Control-Max-Age", "600")
+  }
+  if (req.method === "OPTIONS") return res.status(204).end()
+  next()
+}
+
 /** A promotion code may only be applied to carts of the tenant that owns it. */
 async function tenantPromotionGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
   try {
@@ -54,6 +73,7 @@ async function tenantPromotionGuard(req: MedusaRequest, res: MedusaResponse, nex
 export default defineMiddlewares({
   routes: [
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
+    { matcher: "/foulad/agent*", middlewares: [agentCors] },
     { matcher: "/store/foulad/orders", methods: ["GET"], middlewares: [authenticate("customer", ["session", "bearer"])] },
     { matcher: "/store/foulad/customers/link", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"])] },
     { matcher: "/store/carts/:id/promotions", methods: ["POST"], middlewares: [tenantPromotionGuard] },
