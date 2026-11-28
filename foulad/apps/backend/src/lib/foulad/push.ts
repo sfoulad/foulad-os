@@ -9,9 +9,25 @@ import { TENANT_MODULE } from "../../modules/tenant"
  * Without them, notifications are skipped (logged) and nothing else is affected.
  */
 let cached: { token: string; at: number } | null = null
+
+/** Accepts the .p8 as full PEM, as PEM with literal "\\n", or as the bare base64 body (headers omitted). */
+export function apnsPrivateKey() {
+  const raw = (process.env.APNS_PRIVATE_KEY ?? "").replace(/\\n/g, "\n").trim()
+  if (raw.includes("BEGIN")) return raw
+  const body = raw.replace(/\s+/g, "")
+  return `-----BEGIN PRIVATE KEY-----\n${body.match(/.{1,64}/g)?.join("\n") ?? ""}\n-----END PRIVATE KEY-----`
+}
+
+/** Asks APNs to authenticate us using a deliberately invalid device token. 400 BadDeviceToken = key accepted. */
+export async function apnsSelfCheck() {
+  const fake = "0".repeat(64)
+  const out: Record<string, any> = {}
+  for (const host of ["api.sandbox.push.apple.com", "api.push.apple.com"]) out[host] = await send(host, fake, { aps: { alert: "check" } })
+  return out
+}
 function providerToken() {
   if (cached && Date.now() - cached.at < 40 * 60e3) return cached.token
-  const key = (process.env.APNS_PRIVATE_KEY ?? "").replace(/\\n/g, "\n")
+  const key = apnsPrivateKey()
   const token = jwt.sign({ iss: process.env.APNS_TEAM_ID, iat: Math.floor(Date.now() / 1000) }, key, { algorithm: "ES256", header: { alg: "ES256", kid: process.env.APNS_KEY_ID! } })
   cached = { token, at: Date.now() }
   return token
