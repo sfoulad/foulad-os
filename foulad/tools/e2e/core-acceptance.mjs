@@ -126,6 +126,98 @@ await check("errors carry a stable code plus user_message {en, ar} and no intern
   assert(!/stack|select |postgres/i.test(JSON.stringify(r.json)), "no internals")
 })
 
+/* ---------------------------------------------------------------- profile, identities, sessions */
+const qaEmail = () => `qa-user-${rid()}@sedra-qa.test`
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+const A = await signIn(qaEmail(), "iPhone QA A")
+const A2 = await signIn((await http("GET", "/sedra/app/me/profile", { token: A.access_token })).json.profile.email, "iPad QA A2")
+await check("profile: read and partial update (full name, display name, phone, notification preferences)", async () => {
+  const u = await http("PATCH", "/sedra/app/me/profile", { token: A.access_token, body: { full_name: "Qa Person Test", display_name: "QA", phone: "+973 3300 0000", preferences: { notifications: { orders: false } } } })
+  assert(u.status === 200, `status ${u.status} ${JSON.stringify(u.json).slice(0, 200)}`)
+  const p = u.json.profile
+  assert(p.first_name === "Qa" && p.last_name === "Person Test" && p.full_name === "Qa Person Test" && p.display_name === "QA" && p.phone_verified === false, "fields")
+  assert(p.preferences.notifications.orders === false && p.preferences.notifications.approvals === true, "preferences")
+  const bad = await http("PATCH", "/sedra/app/me/profile", { token: A.access_token, body: { preferences: { notifications: { nope: true } } } })
+  assert(bad.status === 400, `unknown category ${bad.status}`)
+})
+await check("avatar: upload validated by content, replace, remove", async () => {
+  const up = await http("POST", "/sedra/app/me/avatar", { token: A.access_token, body: { image_base64: PNG, content_type: "image/png" } })
+  assert(up.status === 200 && up.json.avatar_url && up.json.content_type === "image/png", `upload ${up.status} ${JSON.stringify(up.json).slice(0, 200)}`)
+  const fake = await http("POST", "/sedra/app/me/avatar", { token: A.access_token, body: { image_base64: Buffer.from("<svg onload=alert(1)></svg>").toString("base64") } })
+  assert(fake.status === 400 && fake.json.error.details.reason === "unsupported_type", `non-image refused ${fake.status}`)
+  const mismatch = await http("POST", "/sedra/app/me/avatar", { token: A.access_token, body: { image_base64: PNG, content_type: "image/jpeg" } })
+  assert(mismatch.status === 400 && mismatch.json.error.details.reason === "type_mismatch", "type mismatch")
+  const prof = await http("GET", "/sedra/app/me/profile", { token: A.access_token })
+  assert(prof.json.profile.avatar_url === up.json.avatar_url, "avatar on profile")
+  const del = await http("DELETE", "/sedra/app/me/avatar", { token: A.access_token })
+  assert(del.status === 200 && del.json.avatar_url === null, "removed")
+})
+await check("identities: link a proven identity, refuse one owned by another user, never unlink the last", async () => {
+  const B = await signIn(qaEmail(), "QA B")
+  const bEmail = (await http("GET", "/sedra/app/me/profile", { token: B.access_token })).json.profile.email
+  const taken = await http("POST", "/sedra/app/me/identities/dev/link", { token: A.access_token, body: { secret: DEV, email: bEmail } })
+  assert(taken.status === 409 && taken.json.error.details.reason === "identity_in_use", `in use ${taken.status} ${JSON.stringify(taken.json).slice(0, 200)}`)
+  const extra = qaEmail()
+  const ok = await http("POST", "/sedra/app/me/identities/dev/link", { token: A.access_token, body: { secret: DEV, email: extra } })
+  assert(ok.status === 200 && ok.json.identity.provider === "dev" && ok.json.already_linked === false, `link ${ok.status}`)
+  const again = await signIn(extra, "via linked identity")
+  const idA = (await http("GET", "/sedra/app/me/profile", { token: A.access_token })).json.profile.user_id
+  const idAgain = (await http("GET", "/sedra/app/me/profile", { token: again.access_token })).json.profile.user_id
+  assert(idA && idA === idAgain, "linked identity signs in to the same account")
+  const forged = await http("POST", "/sedra/app/me/identities/dev/link", { token: A.access_token, body: { secret: "x".repeat(38), email: qaEmail() } })
+  assert(forged.status === 401, `unproven identity refused ${forged.status}`)
+  const list = await http("GET", "/sedra/app/me/identities", { token: A.access_token })
+  assert(list.status === 200 && list.json.identities.length === 2 && list.json.can_unlink === true, "two identities")
+  const un = await http("DELETE", `/sedra/app/me/identities/${ok.json.identity.id}`, { token: A.access_token })
+  assert(un.status === 200 && un.json.remaining === 1, `unlink ${un.status}`)
+  const last = await http("DELETE", "/sedra/app/me/identities/dev", { token: A.access_token })
+  assert(last.status === 409 && last.json.error.details.reason === "last_sign_in_method", `last ${last.status}`)
+  await http("POST", "/sedra/app/me/delete-request", { token: B.access_token, body: { confirm: "DELETE" } })
+})
+await check("sessions: list without secrets, revoke one (its refresh fails), revoke all keeps current", async () => {
+  const s = await http("GET", "/sedra/app/me/sessions", { token: A.access_token })
+  assert(s.status === 200 && s.json.sessions.length >= 2 && s.json.sessions.some((x) => x.is_current), `list ${s.status}`)
+  assert(!/refresh|hash|fos_rt_/.test(JSON.stringify(s.json)), "no token material")
+  const other = s.json.sessions.find((x) => !x.is_current && x.device_name === "iPad QA A2")
+  assert(other, "second session listed")
+  const one = await http("GET", `/sedra/app/me/sessions/${other.id}`, { token: A.access_token })
+  assert(one.status === 200 && one.json.session.id === other.id, "detail")
+  const rv = await http("DELETE", `/sedra/app/me/sessions/${other.id}`, { token: A.access_token })
+  assert(rv.status === 200 && rv.json.revoked === true, "revoke")
+  const refresh = await http("POST", "/sedra/app/auth/refresh", { body: { refresh_token: A2.refresh_token } })
+  assert(refresh.status === 401, `revoked session cannot refresh (${refresh.status})`)
+  const access = await http("GET", "/sedra/app/me/profile", { token: A2.access_token })
+  assert(access.status === 401, `revoked access token refused (${access.status})`)
+  const C2 = await signIn((await http("GET", "/sedra/app/me/profile", { token: A.access_token })).json.profile.email, "QA A3")
+  const all = await http("POST", "/sedra/app/me/sessions/revoke-all", { token: A.access_token, body: {} })
+  assert(all.status === 200 && all.json.revoked >= 1 && all.json.kept_current === true, "revoke all")
+  assert((await http("GET", "/sedra/app/me/profile", { token: C2.access_token })).status === 401, "other device signed out")
+  assert((await http("GET", "/sedra/app/me/profile", { token: A.access_token })).status === 200, "current kept")
+})
+await check("sessions are private: another user's session id is not found", async () => {
+  const B = await signIn(qaEmail(), "QA B2")
+  const mine = (await http("GET", "/sedra/app/me/sessions", { token: A.access_token })).json.sessions[0]
+  const r = await http("DELETE", `/sedra/app/me/sessions/${mine.id}`, { token: B.access_token })
+  assert(r.status === 404, `cross-user revoke ${r.status}`)
+  await http("POST", "/sedra/app/me/delete-request", { token: B.access_token, body: { confirm: "DELETE" } })
+})
+await check("data export and account deletion (confirmation, sole owner refused, sign-in afterwards is a new account)", async () => {
+  const ex = await http("GET", "/sedra/app/me/data-export", { token: A.access_token })
+  assert(ex.status === 200 && ex.json.profile && Array.isArray(ex.json.identities) && !/subject|refresh_hash/.test(JSON.stringify(ex.json)), "export")
+  const noConfirm = await http("POST", "/sedra/app/me/delete-request", { token: A.access_token, body: { confirm: "yes" } })
+  assert(noConfirm.status === 400, "confirmation required")
+  const owner = await http("POST", "/sedra/app/me/delete-request", { token: admin, body: { confirm: "DELETE" } })
+  assert(owner.status === 409 && ["platform_admin", "sole_owner"].includes(owner.json.error.details.reason), "admin refused")
+  const email = (await http("GET", "/sedra/app/me/profile", { token: A.access_token })).json.profile.email
+  const del = await http("POST", "/sedra/app/me/delete-request", { token: A.access_token, body: { confirm: "DELETE" } })
+  assert(del.status === 200 && del.json.deleted === true, `delete ${del.status} ${JSON.stringify(del.json).slice(0, 200)}`)
+  assert((await http("GET", "/sedra/app/me/profile", { token: A.access_token })).status === 401, "signed out")
+  const fresh = await signIn(email, "after delete")
+  const p = (await http("GET", "/sedra/app/me/profile", { token: fresh.access_token })).json.profile
+  assert(p.full_name === null && p.user_id !== del.json.user_id, "new empty account")
+  await http("POST", "/sedra/app/me/delete-request", { token: fresh.access_token, body: { confirm: "DELETE" } })
+})
+
 export const results = { failed, total }
 if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`${total - failed}/${total} passed`)

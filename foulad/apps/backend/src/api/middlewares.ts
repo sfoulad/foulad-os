@@ -85,6 +85,9 @@ async function tenantPromotionGuard(req: MedusaRequest, res: MedusaResponse, nex
 export default defineMiddlewares({
   routes: [
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
+    // Profile photos are sent as base64 JSON (at most 2 MB decoded); everything else keeps the default limit.
+    { matcher: "/sedra/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },
+    { matcher: "/foulad/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },
     { matcher: "/foulad/*", middlewares: [legacyPath] },
     { matcher: "/store/foulad/*", middlewares: [legacyPath] },
     { matcher: "/foulad/agent*", middlewares: [agentCors] },

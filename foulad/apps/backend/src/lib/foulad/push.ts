@@ -1,3 +1,4 @@
+import { wantsPush } from "./profile"
 import http2 from "http2"
 import jwt from "jsonwebtoken"
 import { APP_ACCESS_MODULE } from "../../modules/app-access"
@@ -61,7 +62,10 @@ export async function notifyUsers(container: any, userIds: string[], n: { title:
   const ids = [...new Set(userIds)].filter(Boolean)
   if (!ids.length) return { sent: 0 }
   const access = container.resolve(APP_ACCESS_MODULE)
-  const devices = pushConfigured() ? await access.listPushDevices({ user_id: ids, enabled: true }, { take: 500 }) : []
+  // Push honours each person's notification preferences; the inbox entry below is always written.
+  const pushIds: string[] = []
+  for (const id of ids) if (await wantsPush(container, id, n.data?.type ?? "general")) pushIds.push(id)
+  const devices = pushConfigured() && pushIds.length ? await access.listPushDevices({ user_id: pushIds, enabled: true }, { take: 500 }) : []
   const delivered = new Set<string>()
   const failed = new Set<string>()
   let sent = 0

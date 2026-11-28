@@ -118,6 +118,12 @@ export async function userForIdentity(container: Container, id: VerifiedIdentity
     // Link to an existing account only by a provider-verified email.
     if (id.email && id.emailVerified) {
       const [existing] = await users.listUsers({ email: id.email }, { take: 1 })
+      // Never merge a new sign-in into a privileged account automatically: platform administrators link
+      // additional methods from My Profile (proof of both identities). Configured super admins are exempt.
+      const configured = list(process.env.FOULAD_SUPERADMIN_EMAILS).map((e) => e.toLowerCase()).includes(id.email)
+      if (existing && !configured && (await container.resolve(TENANT_MODULE).listPlatformAdmins({ user_id: existing.id })).length) {
+        throw new FouladError("conflict", "Sign in with your existing method, then link this one from My Profile", { reason: "link_required" })
+      }
       userId = existing?.id
     }
     if (!userId) {

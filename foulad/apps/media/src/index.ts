@@ -1,18 +1,59 @@
 /**
- * Sedra media: read-only public delivery of product images from R2.
- * Uploads happen through Medusa's S3-compatible file provider (R2 S3 API) or
- * the provisioning tools; this Worker never accepts writes and never lists.
+ * Sedra media: public delivery of images from R2, plus one narrow write path for profile photos.
+ * Reads: GET/HEAD of allowed keys only; never lists.
+ * Writes: PUT/DELETE /_ingest/media/avatars/<user>/<hash>.<ext>, only with the backend's ingest token
+ * (UPLOAD_TOKEN secret), only image types (checked by magic bytes), at most 2 MB. Product images keep using
+ * the provisioning tools.
  */
 export interface Env {
   MEDIA: R2Bucket
+  UPLOAD_TOKEN?: string
 }
 
 const ALLOWED = /^(demo|media)\/[A-Za-z0-9/_.-]{1,200}\.(svg|png|jpe?g|webp|avif)$/
+const UPLOADABLE = /^media\/avatars\/[a-z0-9_]{6,64}\/[a-f0-9]{16,64}\.(png|jpg|webp)$/
+const MAX = 2 * 1024 * 1024
+const TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", webp: "image/webp" }
+
+function sniff(b: Uint8Array): string | null {
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return "png"
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "jpg"
+  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return "webp"
+  return null
+}
+
+async function safeEqual(a: string, b: string) {
+  const enc = new TextEncoder()
+  const [x, y] = await Promise.all([crypto.subtle.digest("SHA-256", enc.encode(a)), crypto.subtle.digest("SHA-256", enc.encode(b))])
+  const u = new Uint8Array(x), v = new Uint8Array(y)
+  let d = 0
+  for (let i = 0; i < u.length; i++) d |= u[i] ^ v[i]
+  return d === 0
+}
+
+async function ingest(req: Request, env: Env, key: string): Promise<Response> {
+  if (!env.UPLOAD_TOKEN || env.UPLOAD_TOKEN.length < 32) return new Response("Not found", { status: 404 })
+  const auth = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? ""
+  if (!(await safeEqual(auth, env.UPLOAD_TOKEN))) return new Response("Unauthorized", { status: 401 })
+  if (!UPLOADABLE.test(key) || key.includes("..")) return new Response("Key not allowed", { status: 400 })
+  if (req.method === "DELETE") { await env.MEDIA.delete(key); return Response.json({ ok: true, deleted: key }) }
+  if (req.method !== "PUT") return new Response("Method not allowed", { status: 405 })
+  const len = Number(req.headers.get("content-length") ?? 0)
+  if (len > MAX) return new Response("Too large", { status: 413 })
+  const body = new Uint8Array(await req.arrayBuffer())
+  if (!body.length || body.length > MAX) return new Response("Too large or empty", { status: 413 })
+  const ext = key.split(".").pop()!
+  if (sniff(body) !== ext) return new Response("Content does not match type", { status: 415 })
+  await env.MEDIA.put(key, body, { httpMetadata: { contentType: TYPES[ext], cacheControl: "public, max-age=31536000, immutable" } })
+  return Response.json({ ok: true, key, size: body.length })
+}
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
+    const path = decodeURIComponent(new URL(req.url).pathname.slice(1))
+    if (path.startsWith("_ingest/")) return ingest(req, env, path.slice("_ingest/".length))
     if (req.method !== "GET" && req.method !== "HEAD") return new Response("Method not allowed", { status: 405 })
-    const key = decodeURIComponent(new URL(req.url).pathname.slice(1))
+    const key = path
     if (key === "health") return Response.json({ service: "sedra-media", ok: true })
     if (!ALLOWED.test(key) || key.includes("..")) return new Response("Not found", { status: 404 })
     const obj = await env.MEDIA.get(key, { onlyIf: req.headers, range: req.headers })

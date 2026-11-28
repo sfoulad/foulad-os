@@ -1,0 +1,295 @@
+import crypto from "crypto"
+import { Modules } from "@medusajs/framework/utils"
+import { updateUsersWorkflow } from "@medusajs/medusa/core-flows"
+import { APP_ACCESS_MODULE } from "../../modules/app-access"
+import { TENANT_MODULE } from "../../modules/tenant"
+import { FouladError } from "./errors"
+import { identityProvider } from "./identity"
+import { audit } from "./admin-audit"
+import type { Actor } from "./authz"
+
+/**
+ * My Profile for every Sedra user (any role). The Medusa user stays the single identity record:
+ * first/last name and avatar_url are Medusa fields; display name, contact phone and preferences live in
+ * user.metadata.sedra_profile. Sign-in methods are foulad_app_identity rows; sessions are foulad_app_session rows.
+ * Sensitive changes (link, unlink, revoke all, delete account) need recent authentication: a session signed in
+ * within RECENT_AUTH_MIN minutes, or a fresh proof from a sign-in method already linked to the account (reauth).
+ */
+type C = any
+const RECENT_AUTH_MIN = 10
+export const NOTIFICATION_CATEGORIES = [
+  { id: "approvals", name: { en: "Approvals", ar: "الموافقات" }, types: ["approval"] },
+  { id: "orders", name: { en: "Orders", ar: "الطلبات" }, types: ["order"] },
+  { id: "bookings", name: { en: "Bookings", ar: "الحجوزات" }, types: ["booking"] },
+  { id: "payments", name: { en: "Payments and billing", ar: "المدفوعات والفواتير" }, types: ["payment_recorded", "billing"] },
+  { id: "applications", name: { en: "Seller applications", ar: "طلبات البائعين" }, types: ["application"] },
+  { id: "devices", name: { en: "Devices", ar: "الأجهزة" }, types: ["device"] },
+  { id: "platform", name: { en: "Sedra announcements", ar: "إعلانات سدرة" }, types: ["general"] },
+] as const
+const CATEGORY_OF_TYPE = new Map<string, string>(NOTIFICATION_CATEGORIES.flatMap((c) => c.types.map((t) => [t, c.id] as [string, string])))
+
+const meta = (u: any) => (u?.metadata?.sedra_profile ?? {}) as { display_name?: string | null; phone?: string | null; preferences?: any; locale?: string | null }
+const publicEmail = (e?: string | null) => (e && !e.endsWith("@users.sedra.invalid") ? e : null)
+
+export async function getProfile(c: C, userId: string) {
+  const u = await c.resolve(Modules.USER).retrieveUser(userId)
+  const m = meta(u)
+  const ids = await c.resolve(APP_ACCESS_MODULE).listAppIdentities({ user_id: userId }, { take: 50 })
+  const notif = m.preferences?.notifications ?? {}
+  return {
+    user_id: u.id,
+    email: publicEmail(u.email),
+    email_source: ids.find((i: any) => i.email === u.email)?.provider ?? null,
+    first_name: u.first_name ?? null, last_name: u.last_name ?? null,
+    full_name: [u.first_name, u.last_name].filter(Boolean).join(" ") || null,
+    display_name: m.display_name ?? null,
+    phone: m.phone ?? null, phone_verified: false,
+    avatar_url: u.avatar_url ?? null,
+    locale: m.locale ?? null,
+    preferences: { notifications: Object.fromEntries(NOTIFICATION_CATEGORIES.map((cat) => [cat.id, notif[cat.id] !== false])) },
+    notification_categories: NOTIFICATION_CATEGORIES.map(({ id, name }) => ({ id, name })),
+    sign_in_methods: ids.length,
+    created_at: u.created_at,
+  }
+}
+
+export async function updateProfile(c: C, actor: Actor, p: { full_name?: string | null; first_name?: string | null; last_name?: string | null; display_name?: string | null; phone?: string | null; locale?: string | null; preferences?: { notifications?: Record<string, boolean> } }) {
+  const u = await c.resolve(Modules.USER).retrieveUser(actor.id)
+  const m = meta(u)
+  let first = p.first_name !== undefined ? p.first_name : u.first_name
+  let last = p.last_name !== undefined ? p.last_name : u.last_name
+  if (p.full_name !== undefined) {
+    const parts = (p.full_name ?? "").trim().split(/\s+/).filter(Boolean)
+    first = parts[0] ?? null
+    last = parts.slice(1).join(" ") || null
+  }
+  const unknown = Object.keys(p.preferences?.notifications ?? {}).filter((k) => !NOTIFICATION_CATEGORIES.some((cat) => cat.id === k))
+  if (unknown.length) throw new FouladError("invalid_input", `Unknown notification categories: ${unknown.join(", ")}`, { unknown })
+  const next = {
+    ...m,
+    ...(p.display_name !== undefined ? { display_name: p.display_name?.trim() || null } : {}),
+    ...(p.phone !== undefined ? { phone: p.phone?.trim() || null } : {}),
+    ...(p.locale !== undefined ? { locale: p.locale } : {}),
+    preferences: { ...(m.preferences ?? {}), notifications: { ...(m.preferences?.notifications ?? {}), ...(p.preferences?.notifications ?? {}) } },
+  }
+  await updateUsersWorkflow(c).run({ input: { updates: [{ id: u.id, first_name: first ?? null, last_name: last ?? null, metadata: { ...(u.metadata ?? {}), sedra_profile: next } }] } as any })
+  await audit(c, actor, null, "me.profile.update", "write", { fields: Object.keys(p) }, { user_id: u.id })
+  return getProfile(c, u.id)
+}
+
+/** Push delivery honours the person's notification preferences (the inbox entry is always written). */
+export async function wantsPush(c: C, userId: string, type: string) {
+  const cat = CATEGORY_OF_TYPE.get(type) ?? "platform"
+  try {
+    const u = await c.resolve(Modules.USER).retrieveUser(userId, { select: ["id", "metadata"] })
+    return meta(u).preferences?.notifications?.[cat] !== false
+  } catch { return true }
+}
+
+/* ---------------------------------------------------------------- avatar */
+
+const MAX_AVATAR = 2 * 1024 * 1024
+function sniff(b: Buffer): "png" | "jpg" | "webp" | null {
+  if (b.length > 12 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return "png"
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "jpg"
+  if (b.length > 12 && b.toString("ascii", 0, 4) === "RIFF" && b.toString("ascii", 8, 12) === "WEBP") return "webp"
+  return null
+}
+const MIME = { png: "image/png", jpg: "image/jpeg", webp: "image/webp" } as const
+const ingestConfigured = () => !!(process.env.MEDIA_INGEST_URL && (process.env.MEDIA_INGEST_TOKEN ?? "").length >= 32)
+const mediaBase = () => (process.env.MEDIA_PUBLIC_URL || "https://media.sedra.one").replace(/\/$/, "")
+
+async function storeObject(c: C, key: string, body: Buffer, type: string) {
+  if (ingestConfigured()) {
+    const r = await fetch(`${process.env.MEDIA_INGEST_URL!.replace(/\/$/, "")}/${key}`, { method: "PUT", headers: { authorization: `Bearer ${process.env.MEDIA_INGEST_TOKEN}`, "content-type": type }, body: new Uint8Array(body), signal: AbortSignal.timeout(15_000) })
+    if (!r.ok) throw new FouladError("conflict", "The photo could not be stored. Try again.", { reason: "media_store_failed", status: r.status })
+    return `${mediaBase()}/${key}`
+  }
+  if (process.env.NODE_ENV === "production") throw new FouladError("conflict", "Profile photos are not available yet", { reason: "media_not_configured" })
+  // Development and CI: Medusa's configured file provider (local disk).
+  const [f] = await c.resolve(Modules.FILE).createFiles([{ filename: key.split("/").pop(), mimeType: type, content: body.toString("base64"), access: "public" }])
+  return f.url as string
+}
+async function dropObject(url: string | null | undefined) {
+  if (!url || !ingestConfigured() || !url.startsWith(`${mediaBase()}/media/avatars/`)) return
+  const key = url.slice(mediaBase().length + 1)
+  await fetch(`${process.env.MEDIA_INGEST_URL!.replace(/\/$/, "")}/${key}`, { method: "DELETE", headers: { authorization: `Bearer ${process.env.MEDIA_INGEST_TOKEN}` }, signal: AbortSignal.timeout(10_000) }).catch(() => undefined)
+}
+
+/** Only the signed-in user can change their own photo (the user id comes from the session, never the request). */
+export async function setAvatar(c: C, actor: Actor, dataBase64: string, declaredType?: string) {
+  const body = Buffer.from(dataBase64.replace(/^data:[^,]*,/, ""), "base64")
+  if (!body.length) throw new FouladError("invalid_input", "Empty image")
+  if (body.length > MAX_AVATAR) throw new FouladError("invalid_input", "The photo is larger than 2 MB", { reason: "too_large", max_bytes: MAX_AVATAR })
+  const ext = sniff(body)
+  if (!ext) throw new FouladError("invalid_input", "Use a PNG, JPEG or WebP image", { reason: "unsupported_type", allowed: Object.values(MIME) })
+  if (declaredType && declaredType !== MIME[ext]) throw new FouladError("invalid_input", "The image content does not match its type", { reason: "type_mismatch" })
+  const hash = crypto.createHash("sha256").update(body).digest("hex").slice(0, 32)
+  const url = await storeObject(c, `media/avatars/${actor.id.toLowerCase()}/${hash}.${ext}`, body, MIME[ext])
+  const u = await c.resolve(Modules.USER).retrieveUser(actor.id)
+  await updateUsersWorkflow(c).run({ input: { updates: [{ id: actor.id, avatar_url: url }] } as any })
+  if (u.avatar_url && u.avatar_url !== url) await dropObject(u.avatar_url)
+  await audit(c, actor, null, "me.avatar.set", "write", { bytes: body.length, type: MIME[ext] }, { avatar_url: url })
+  return { avatar_url: url, bytes: body.length, content_type: MIME[ext] }
+}
+
+export async function removeAvatar(c: C, actor: Actor) {
+  const u = await c.resolve(Modules.USER).retrieveUser(actor.id)
+  await updateUsersWorkflow(c).run({ input: { updates: [{ id: actor.id, avatar_url: null }] } as any })
+  await dropObject(u.avatar_url)
+  await audit(c, actor, null, "me.avatar.remove", "write", {}, { removed: !!u.avatar_url })
+  return { avatar_url: null, removed: !!u.avatar_url }
+}
+
+/* ---------------------------------------------------------------- recent authentication */
+
+export type Reauth = { provider: string; [k: string]: unknown }
+/** Passes when this session signed in recently, or `reauth` proves control of a sign-in method of this account. */
+export async function requireRecentAuth(c: C, actor: Actor, sessionId: string, reauth?: Reauth) {
+  const access = c.resolve(APP_ACCESS_MODULE)
+  const [s] = await access.listAppSessions({ id: sessionId }, { take: 1 })
+  if (s && Date.now() - new Date(s.created_at).getTime() < RECENT_AUTH_MIN * 60_000) return "recent_session"
+  if (reauth) {
+    const p = identityProvider(reauth.provider)
+    if (!p) throw new FouladError("invalid_input", "Unknown sign-in method", { reason: "unknown_provider" })
+    const id = await p.verify(reauth)
+    const [mine] = await access.listAppIdentities({ provider: id.provider, subject: id.subject, user_id: actor.id }, { take: 1 })
+    if (mine) return "reauthenticated"
+    throw new FouladError("forbidden", "That sign-in does not belong to this account", { reason: "reauth_mismatch" })
+  }
+  throw new FouladError("forbidden", "Please confirm it's you: sign in again or send reauth", { reason: "recent_auth_required", max_age_minutes: RECENT_AUTH_MIN })
+}
+
+/* ---------------------------------------------------------------- identities */
+
+const identityView = (i: any) => ({
+  id: i.id, provider: i.provider, email: i.email ?? null, email_verified: i.email_verified, is_private_relay: i.is_private_relay,
+  display_name: i.display_name ?? null, linked_at: i.created_at, last_login_at: i.last_login_at ?? null,
+})
+
+export async function listIdentities(c: C, userId: string) {
+  const rows = await c.resolve(APP_ACCESS_MODULE).listAppIdentities({ user_id: userId }, { take: 50, order: { created_at: "ASC" } })
+  return rows.map(identityView)
+}
+
+/**
+ * Links a new sign-in method to the signed-in account. The new identity is proven with a fresh provider token;
+ * the account is proven by the session (recent) or reauth. Never creates a user and never merges accounts:
+ * an identity that already belongs to another Sedra user is refused (409 identity_in_use).
+ */
+export async function linkIdentity(c: C, actor: Actor, sessionId: string, providerId: string, input: Record<string, unknown>, reauth?: Reauth) {
+  const p = identityProvider(providerId)
+  if (!p || (!p.public && providerId !== "dev")) throw new FouladError("not_found", `Sign-in with ${providerId} is not available`)
+  await requireRecentAuth(c, actor, sessionId, reauth)
+  const id = await p.verify(input)
+  const access = c.resolve(APP_ACCESS_MODULE)
+  const [existing] = await access.listAppIdentities({ provider: id.provider, subject: id.subject }, { take: 1 })
+  if (existing && existing.user_id !== actor.id) {
+    await audit(c, actor, null, "me.identities.link_refused", "sensitive", { provider: id.provider }, { reason: "identity_in_use" })
+    throw new FouladError("conflict", "This sign-in is already used by another Sedra account", { reason: "identity_in_use" })
+  }
+  const row = existing ?? (await access.createAppIdentities({ provider: id.provider, subject: id.subject, email: id.email, email_verified: id.emailVerified, is_private_relay: id.privateRelay, user_id: actor.id, display_name: id.name ?? null }))
+  if (!existing) await audit(c, actor, null, "me.identities.link", "sensitive", { provider: id.provider }, { identity_id: row.id, private_relay: id.privateRelay })
+  return { identity: identityView(row), already_linked: !!existing }
+}
+
+/** Unlinks a sign-in method (by identity id or provider). Refuses to remove the last one. */
+export async function unlinkIdentity(c: C, actor: Actor, sessionId: string, ref: string, reauth?: Reauth) {
+  const access = c.resolve(APP_ACCESS_MODULE)
+  const mine = await access.listAppIdentities({ user_id: actor.id }, { take: 50 })
+  const target = mine.filter((i: any) => i.id === ref || i.provider === ref)
+  if (!target.length) throw new FouladError("not_found", "This sign-in method is not linked")
+  if (target.length > 1) throw new FouladError("conflict", "Several sign-ins of this provider are linked; unlink by identity id", { reason: "ambiguous", identity_ids: target.map((t: any) => t.id) })
+  if (mine.length - 1 < 1) throw new FouladError("conflict", "You cannot remove your only sign-in method", { reason: "last_sign_in_method" })
+  await requireRecentAuth(c, actor, sessionId, reauth)
+  await access.deleteAppIdentities([target[0].id])
+  await audit(c, actor, null, "me.identities.unlink", "sensitive", { provider: target[0].provider }, { identity_id: target[0].id })
+  return { unlinked: identityView(target[0]), remaining: mine.length - 1 }
+}
+
+/* ---------------------------------------------------------------- sessions */
+
+const isReal = (s: any) => !String(s.provider).startsWith("rotated:")
+const sessionView = (s: any, current: string) => ({
+  id: s.id, device_name: s.device_name ?? null, sign_in_method: s.provider, platform: /iphone|ipad|ios/i.test(s.device_name ?? "") ? "ios" : null,
+  created_at: s.created_at, last_used_at: s.last_used_at ?? null, expires_at: s.expires_at, is_current: s.id === current,
+  status: s.revoked_at ? "revoked" : new Date(s.expires_at).getTime() < Date.now() ? "expired" : "active",
+})
+
+export async function listSessions(c: C, userId: string, current: string, includeEnded = false) {
+  const rows = await c.resolve(APP_ACCESS_MODULE).listAppSessions({ user_id: userId }, { take: 200, order: { last_used_at: "DESC" } })
+  return rows.filter(isReal).map((s: any) => sessionView(s, current)).filter((s: any) => includeEnded || s.status === "active")
+}
+
+export async function getSession(c: C, userId: string, current: string, id: string) {
+  const [s] = await c.resolve(APP_ACCESS_MODULE).listAppSessions({ id, user_id: userId }, { take: 1 })
+  if (!s || !isReal(s)) throw new FouladError("not_found", "Session not found")
+  return sessionView(s, current)
+}
+
+/** Revoking a session also blocks its refresh token (refresh checks revoked_at). */
+export async function revokeOwnSession(c: C, actor: Actor, current: string, id: string) {
+  const s = await getSession(c, actor.id, current, id)
+  if (s.status === "active") await c.resolve(APP_ACCESS_MODULE).updateAppSessions({ id, revoked_at: new Date() })
+  await audit(c, actor, null, "me.sessions.revoke", "write", { session_id: id }, { was_current: s.is_current })
+  return { session_id: id, revoked: true, was_current: s.is_current }
+}
+
+/** Sign out everywhere. keep_current (default true) keeps the calling session signed in. */
+export async function revokeAllSessions(c: C, actor: Actor, current: string, keepCurrent = true) {
+  const access = c.resolve(APP_ACCESS_MODULE)
+  const active = (await access.listAppSessions({ user_id: actor.id, revoked_at: null }, { take: 500 })).filter(isReal).filter((s: any) => !keepCurrent || s.id !== current)
+  if (active.length) await access.updateAppSessions(active.map((s: any) => ({ id: s.id, revoked_at: new Date() })))
+  await audit(c, actor, null, "me.sessions.revoke_all", "sensitive", { keep_current: keepCurrent }, { revoked: active.length })
+  return { revoked: active.length, kept_current: keepCurrent }
+}
+
+/* ---------------------------------------------------------------- data requests and deletion */
+
+export async function exportMyData(c: C, actor: Actor) {
+  const access = c.resolve(APP_ACCESS_MODULE)
+  const [profile, identities, sessions, memberships, notifications] = await Promise.all([
+    getProfile(c, actor.id), listIdentities(c, actor.id), listSessions(c, actor.id, "", true),
+    c.resolve(TENANT_MODULE).listTenantMembers({ actor_type: "user", actor_id: actor.id }, { take: 500 }),
+    access.listAppNotifications({ user_id: actor.id }, { take: 500, order: { created_at: "DESC" } }),
+  ])
+  await audit(c, actor, null, "me.data_export", "sensitive", {}, { identities: identities.length })
+  return {
+    generated_at: new Date().toISOString(), format_version: 1, profile, identities, sessions,
+    memberships: memberships.map((m: any) => ({ tenant_id: m.tenant_id, role: m.role, vendor_id: m.vendor_id, since: m.created_at })),
+    notifications: notifications.map((n: any) => ({ type: n.type, title: n.title, body: n.body, created_at: n.created_at, read_at: n.read_at })),
+    note: "Business records you created for a business (orders, products, bookings) belong to that business and are not included.",
+  }
+}
+
+/**
+ * Deletes the signed-in Sedra account: memberships removed, every session revoked, sign-in methods removed,
+ * personal fields erased (the user id stays so audit history remains consistent). Refused for platform
+ * administrators and for a business's only owner (transfer ownership first). Irreversible; audited.
+ */
+export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, confirm: string, reauth?: Reauth) {
+  if (confirm !== "DELETE") throw new FouladError("invalid_input", 'Send confirm: "DELETE" to delete your account', { reason: "confirmation_required" })
+  if (actor.platformAdmin) throw new FouladError("conflict", "Platform administrator accounts must be removed by another administrator", { reason: "platform_admin" })
+  const tenants = c.resolve(TENANT_MODULE)
+  const mine = await tenants.listTenantMembers({ actor_type: "user", actor_id: actor.id }, { take: 500 })
+  const soleOwner: string[] = []
+  for (const m of mine.filter((x: any) => x.role === "owner")) {
+    const owners = await tenants.listTenantMembers({ tenant_id: m.tenant_id, actor_type: "user", role: "owner" }, { take: 5 })
+    if (owners.length <= 1) soleOwner.push(m.tenant_id)
+  }
+  if (soleOwner.length) throw new FouladError("conflict", "You are the only owner of a business. Add another owner or close the business first.", { reason: "sole_owner", tenant_ids: soleOwner })
+  await requireRecentAuth(c, actor, sessionId, reauth)
+  const access = c.resolve(APP_ACCESS_MODULE)
+  const u = await c.resolve(Modules.USER).retrieveUser(actor.id)
+  if (mine.length) await tenants.deleteTenantMembers(mine.map((m: any) => m.id))
+  const ids = await access.listAppIdentities({ user_id: actor.id }, { take: 50 })
+  if (ids.length) await access.deleteAppIdentities(ids.map((i: any) => i.id))
+  const sessions = await access.listAppSessions({ user_id: actor.id, revoked_at: null }, { take: 500 })
+  if (sessions.length) await access.updateAppSessions(sessions.map((s: any) => ({ id: s.id, revoked_at: new Date() })))
+  const devices = await access.listPushDevices({ user_id: actor.id }, { take: 100 }).catch(() => [])
+  if (devices.length) await access.deletePushDevices(devices.map((d: any) => d.id)).catch(() => undefined)
+  await dropObject(u.avatar_url)
+  await updateUsersWorkflow(c).run({ input: { updates: [{ id: actor.id, email: `deleted.${crypto.randomBytes(8).toString("hex")}@users.sedra.invalid`, first_name: null, last_name: null, avatar_url: null, metadata: { sedra_deleted_at: new Date().toISOString() } }] } as any })
+  await audit(c, actor, null, "me.account.delete", "sensitive", {}, { memberships_removed: mine.length, identities_removed: ids.length, sessions_revoked: sessions.length })
+  return { deleted: true, user_id: actor.id, memberships_removed: mine.length, sign_in_methods_removed: ids.length, sessions_revoked: sessions.length }
+}
