@@ -1,0 +1,322 @@
+{
+  "base_url": "https://foulad-os-backend-production.up.railway.app",
+  "at": "2026-11-28T01:42:58.384Z",
+  "passed": 48,
+  "failed": 0,
+  "results": [
+    {
+      "name": "liveness /health",
+      "ok": true,
+      "ms": 467
+    },
+    {
+      "name": "deep health: database ok",
+      "ok": true,
+      "ms": 400,
+      "detail": {
+        "memory_mb": 243,
+        "redis": "configured",
+        "jobs": [
+          {
+            "name": "expire-approvals",
+            "status": "succeeded",
+            "last_finished_at": "2026-11-28T01:30:00.143Z"
+          },
+          {
+            "name": "database-backup",
+            "status": "succeeded",
+            "last_finished_at": "2026-11-28T01:21:13.261Z"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OpenAPI document generated from capability registry",
+      "ok": true,
+      "ms": 331,
+      "detail": {
+        "operations": 35
+      }
+    },
+    {
+      "name": "unauthenticated agent call rejected (401)",
+      "ok": true,
+      "ms": 147
+    },
+    {
+      "name": "forged token rejected (401)",
+      "ok": true,
+      "ms": 135
+    },
+    {
+      "name": "operator sees only its authorized businesses",
+      "ok": true,
+      "ms": 161,
+      "detail": {
+        "handles": [
+          "foulad-store",
+          "noqat"
+        ]
+      }
+    },
+    {
+      "name": "cross-tenant read denied (operator -> midad-store)",
+      "ok": true,
+      "ms": 145
+    },
+    {
+      "name": "unknown tenant indistinguishable from forbidden tenant",
+      "ok": true,
+      "ms": 142
+    },
+    {
+      "name": "insufficient role denied (viewer on noqat cannot create)",
+      "ok": true,
+      "ms": 146
+    },
+    {
+      "name": "missing scope denied (read-only client cannot write)",
+      "ok": true,
+      "ms": 150
+    },
+    {
+      "name": "invalid input rejected with structured details",
+      "ok": true,
+      "ms": 143
+    },
+    {
+      "name": "no SQL / shell / raw capabilities exist",
+      "ok": true,
+      "ms": 271,
+      "detail": {
+        "capability_count": 35
+      }
+    },
+    {
+      "name": "AI product search (foulad-store)",
+      "ok": true,
+      "ms": 189
+    },
+    {
+      "name": "writes require idempotency key",
+      "ok": true,
+      "ms": 141
+    },
+    {
+      "name": "dry-run returns preview and changes nothing",
+      "ok": true,
+      "ms": 461
+    },
+    {
+      "name": "AI creates product (audited, idempotent)",
+      "ok": true,
+      "ms": 400,
+      "detail": {
+        "product_id": "prod_01M8FX314EGVS4QHM68MG6NC70"
+      }
+    },
+    {
+      "name": "idempotent replay returns same result without duplicate",
+      "ok": true,
+      "ms": 140
+    },
+    {
+      "name": "idempotency key reuse with different input -> 409",
+      "ok": true,
+      "ms": 144
+    },
+    {
+      "name": "AI updates product",
+      "ok": true,
+      "ms": 208
+    },
+    {
+      "name": "AI inventory query + adjustment",
+      "ok": true,
+      "ms": 479,
+      "detail": {
+        "locations": 2
+      }
+    },
+    {
+      "name": "cannot touch another tenant's product by id (not_found)",
+      "ok": true,
+      "ms": 613
+    },
+    {
+      "name": "cannot use another tenant's stock location",
+      "ok": true,
+      "ms": 283
+    },
+    {
+      "name": "sensitive bulk price change -> pending approval, nothing applied",
+      "ok": true,
+      "ms": 321
+    },
+    {
+      "name": "storefront config resolved from publishable key",
+      "ok": true,
+      "ms": 287,
+      "detail": {
+        "foulad_primary": "#0B1F3A",
+        "midad_primary": "#1E4D3A"
+      }
+    },
+    {
+      "name": "separate catalogs per storefront key",
+      "ok": true,
+      "ms": 786,
+      "detail": {
+        "foulad": 8,
+        "midad": 5
+      }
+    },
+    {
+      "name": "storefront categories are tenant-scoped",
+      "ok": true,
+      "ms": 283
+    },
+    {
+      "name": "customer registration + login",
+      "ok": true,
+      "ms": 755
+    },
+    {
+      "name": "cart: foreign tenant promo rejected, own promo applied",
+      "ok": true,
+      "ms": 1968,
+      "detail": {
+        "discount_total": 2.75
+      }
+    },
+    {
+      "name": "only this tenant's shipping options offered",
+      "ok": true,
+      "ms": 224,
+      "detail": {
+        "options": [
+          "Standard delivery",
+          "Pickup",
+          "Express delivery"
+        ]
+      }
+    },
+    {
+      "name": "sandbox payment success -> order placed (BHD, VAT)",
+      "ok": true,
+      "ms": 1990,
+      "detail": {
+        "order_id": "order_01M8FX3978KSH90BSYA3B2Q5EA",
+        "total": 26.4,
+        "tax_total": 2.4
+      }
+    },
+    {
+      "name": "sandbox payment decline -> no order",
+      "ok": true,
+      "ms": 3669
+    },
+    {
+      "name": "customer order history is storefront-scoped",
+      "ok": true,
+      "ms": 357
+    },
+    {
+      "name": "order visible to tenant AI, invisible to other tenant AI",
+      "ok": true,
+      "ms": 313
+    },
+    {
+      "name": "background job linked customer to tenant (order.placed subscriber)",
+      "ok": true,
+      "ms": 1787
+    },
+    {
+      "name": "AI fulfillment workflow",
+      "ok": true,
+      "ms": 625
+    },
+    {
+      "name": "AI sales reporting",
+      "ok": true,
+      "ms": 429,
+      "detail": {
+        "revenue_bhd": 80.07,
+        "orders": 4
+      }
+    },
+    {
+      "name": "admin login (platform admin, merchant owner)",
+      "ok": true,
+      "ms": 396
+    },
+    {
+      "name": "merchant owner blocked from un-scoped core Admin API",
+      "ok": true,
+      "ms": 478
+    },
+    {
+      "name": "merchant owner cannot decide another tenant's approval",
+      "ok": true,
+      "ms": 136
+    },
+    {
+      "name": "human approval executes the sensitive change",
+      "ok": true,
+      "ms": 506
+    },
+    {
+      "name": "refund requires approval; executes after capture + approval",
+      "ok": true,
+      "ms": 1090
+    },
+    {
+      "name": "audit log records AI actions and denials",
+      "ok": true,
+      "ms": 182,
+      "detail": {
+        "statuses": [
+          "success",
+          "pending_approval",
+          "failed",
+          "denied",
+          "replayed",
+          "dry_run"
+        ]
+      }
+    },
+    {
+      "name": "device auth required",
+      "ok": true,
+      "ms": 129
+    },
+    {
+      "name": "device catalog: machine-local stock and BHD prices",
+      "ok": true,
+      "ms": 161,
+      "detail": {
+        "items": 3
+      }
+    },
+    {
+      "name": "vend -> payment -> dispensed (captured after dispense)",
+      "ok": true,
+      "ms": 2191
+    },
+    {
+      "name": "vend dispense failure voids payment and restores stock",
+      "ok": true,
+      "ms": 2125
+    },
+    {
+      "name": "device replay (reused nonce) rejected",
+      "ok": true,
+      "ms": 295
+    },
+    {
+      "name": "AI can read device state but no actuation capability exists",
+      "ok": true,
+      "ms": 327
+    }
+  ]
+}
