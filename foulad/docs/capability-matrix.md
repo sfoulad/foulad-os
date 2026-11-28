@@ -7,8 +7,8 @@ Legend: **Done** = implemented and tested · **Partial** = works with stated lim
 | --- | --- | --- | --- |
 | Repo | Genuine GitHub fork `sfoulad/foulad-os`, upstream history and licences | Done | Default branch `foulad/main` (v2.23.1 + `foulad/`) |
 | Repo | Upstream sync strategy, zero upstream file changes | Done | [upstream-sync.md](upstream-sync.md) |
-| Repo | CI (typecheck, unit, integration, build, seed, acceptance, Docker) | Partial | Workflows ready; GitHub Actions blocked by account billing lock |
-| Repo | Security scanning (gitleaks, npm audit, CodeQL, Dependabot, secret scanning + push protection) | Partial | GitHub-side features on; CI scanners wait for Actions |
+| Repo | CI (typecheck, unit, integration, build, seed, acceptance, Docker) | Done | foulad-ci green on GitHub Actions |
+| Repo | Security scanning (gitleaks, npm audit, CodeQL, Dependabot, secret scanning + push protection) | Done | foulad-security green |
 | Repo | Release tags, changelog, rollback | Done | `foulad-v0.1.0`; rollback tested on Railway |
 | Railway | Separate project Foulad-OS, Amsterdam, Postgres + Redis + Medusa (shared mode) | Done | |
 | Railway | Health checks, restart policy, private networking, resource caps | Done | |

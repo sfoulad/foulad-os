@@ -15,9 +15,7 @@
 | Secret scan (gitleaks) | working tree | no committed secrets (findings only in gitignored local files) |
 | Railway log review | all deployments | 0 errors; 0 HTTP 5xx; the one recurring warning was fixed |
 
-**GitHub Actions** (`foulad-ci`, `foulad-security`) are configured, but GitHub refused
-to start jobs: *"account is locked due to a billing issue"*. They will run once the
-account billing is resolved. Every suite above was run manually instead.
+**GitHub Actions:** `foulad-ci` (backend typecheck, unit, integration, build, seed, 48-check acceptance; both Workers; Docker build) and `foulad-security` (gitleaks, npm audit x3, CodeQL) are **green** on GitHub (2026-11-28, after the account billing lock was cleared).
 
 ## Performance (measured from Bahrain; Cloudflare BAH edge)
 

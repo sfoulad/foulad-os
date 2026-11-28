@@ -2,13 +2,12 @@
 
 ## Needs your action
 
-1. **GitHub billing lock.** GitHub Actions cannot start jobs ("account is locked due to a billing issue"). Resolve under GitHub → Settings → Billing.
-2. **Backup key escrow.** Store `BACKUP_ENCRYPTION_KEY` (Railway variable) in your password manager. Backups cannot be restored without it.
-3. **Payment merchant accounts** (Tap / MyFatoorah / APS / BENEFIT via bank) and sandbox credentials, plus confirmation of the gateways your WooCommerce stores use today.
-4. **Foulad ID** OIDC client registration for Foulad OS, and a test identity.
-5. **R2 API token** (S3 credentials) if admin users should upload product images to R2.
-6. **DNS approval** for production custom domains.
-7. **Claude CLI login** on this Mac (`claude login`) to repeat the MCP check from Claude Code itself.
+1. **Backup key escrow.** Store `BACKUP_ENCRYPTION_KEY` (Railway variable) in your password manager. Backups cannot be restored without it.
+2. **Payment merchant accounts** (Tap / MyFatoorah / APS / BENEFIT via bank) and sandbox credentials, plus confirmation of the gateways your WooCommerce stores use today.
+3. **Foulad ID** OIDC client registration for Foulad OS, and a test identity.
+4. **R2 API token** (S3 credentials) if admin users should upload product images to R2.
+5. **DNS approval** for production custom domains.
+6. **Claude CLI login** on this Mac (`claude login`) to repeat the MCP check from Claude Code itself.
 
 ## Known technical limitations
 
