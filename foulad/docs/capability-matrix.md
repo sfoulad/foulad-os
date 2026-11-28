@@ -12,7 +12,7 @@ Legend: **Done** = implemented and tested · **Partial** = works with stated lim
 | Repo | Release tags, changelog, rollback | Done | `foulad-v0.1.0`; rollback tested on Railway |
 | Railway | Separate project Foulad-OS, Amsterdam, Postgres + Redis + Medusa (shared mode) | Done | |
 | Railway | Health checks, restart policy, private networking, resource caps | Done | |
-| Railway | Automatic GitHub deploys | Blocked | Railway GitHub app needs access to `sfoulad/foulad-os` |
+| Railway | Automatic GitHub deploys | Done | Push to `foulad/main` (backend paths) deploys |
 | Railway | Backups and restore | Done (alternative) | Railway backups are Pro-only, so encrypted pg_dump goes to R2 nightly; restore drill passed |
 | Railway | Observability dashboard | Done | 12 panels; threshold monitors are Pro-only |
 | Cloudflare | Storefront Workers, MCP gateway Worker, R2 media, R2 backups, KV, Durable Objects, rate limiting, Smart Placement | Done | |

@@ -18,8 +18,7 @@ root directory `/foulad/apps/backend`, Dockerfile build, health check `/health`
 Container start (`scripts/start.sh`): `medusa db:migrate` → `medusa start`.
 
 - **Automatic:** pushes to `foulad/main` that touch `foulad/apps/backend/**`
-  deploy automatically **once the Railway GitHub app has access to
-  `sfoulad/foulad-os`** (pending, see limitations).
+  deploy automatically (Railway GitHub trigger on `foulad/main`, enabled 2026-11-28).
 - **Manual:** `railway up` from `foulad/apps/backend`, or redeploy a commit:
   Railway dashboard → service → Deployments → Deploy, or the API
   `serviceInstanceDeployV2(environmentId, serviceId, commitSha)`.
