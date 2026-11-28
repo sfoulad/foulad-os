@@ -1,5 +1,11 @@
 # API documentation
 
+> **Public developer docs:** https://developers.sedra.one (repo `sfoulad/sedra-developers-by-foulad`).
+> Only operations in that repo's `specs/allowlist.json` are published. When you add or change a capability
+> or a public route here, its daily `sync-specs` workflow opens a PR there; new operations stay unpublished
+> until a reviewer adds them to the allowlist. Keep changes backward compatible or add a changelog entry there.
+
+
 | API | Base | Auth | Reference |
 | --- | --- | --- | --- |
 | Foulad Agent API | `/foulad/agent` | `Bearer sdr_ai_…` / `sdr_int_…` | [OpenAPI 3.1 (live)](https://api.sedra.one/foulad/openapi), [tool catalog](mcp-tool-catalog.md) |
