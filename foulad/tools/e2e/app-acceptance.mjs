@@ -9,6 +9,20 @@ import crypto from "node:crypto"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
+
+// ---- Safety: these suites WRITE data (orders, refunds, products, approvals). ----
+// Against anything but a local server they run only with ALLOW_DEMO_MUTATIONS=1, and only on the seeded
+// demo businesses listed in the secrets file (never on real merchants).
+{
+  const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)
+  if (!local && process.env.ALLOW_DEMO_MUTATIONS !== "1") {
+    console.error(`Refusing to run write tests against ${BASE}. Set ALLOW_DEMO_MUTATIONS=1 to confirm this is the development environment with demo data only.`)
+    process.exit(2)
+  }
+  const DEMO = new Set(["foulad-store", "midad-store", "noqat", "arab-backup", "foulad-market"])
+  const unknown = Object.keys(S.tenants ?? {}).filter((h) => !DEMO.has(h))
+  if (!local && unknown.length) { console.error(`Refusing: secrets file lists non-demo businesses: ${unknown.join(", ")}`); process.exit(2) }
+}
 const DEV = process.env.DEV_AUTH_SECRET
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
 const results = []
