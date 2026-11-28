@@ -34,7 +34,7 @@ const ar: typeof en = {
   price_low: "السعر: من الأقل", price_high: "السعر: من الأعلى", results: "{n} منتج",
   error_generic: "حدث خطأ. يرجى المحاولة مرة أخرى.", error_login: "البريد الإلكتروني أو كلمة المرور غير صحيحة.",
   error_payment: "تم رفض الدفع. يرجى تجربة طريقة أخرى.", language: "English",
-  powered: "مدعوم بواسطة سدرة", demo: "متجر تجريبي ببيانات نموذجية.", back: "رجوع",
+  powered: "مدعوم بواسطة سيدرا", demo: "متجر تجريبي ببيانات نموذجية.", back: "رجوع",
 }
 export const dict = { en, ar }
 export type Dict = typeof en

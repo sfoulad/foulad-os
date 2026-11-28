@@ -1,4 +1,4 @@
-# Sedra (سدرة)
+# Sedra (سيدرا)
 
 Sedra is an AI-operable, multi-brand business and commerce platform built on
 [Medusa](https://github.com/medusajs/medusa) (MIT). This repository is a genuine

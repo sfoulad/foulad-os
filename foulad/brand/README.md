@@ -13,4 +13,4 @@ Public URLs (Cloudflare R2 via the media Worker, cached):
 - https://media.sedra.one/media/brand/sedra-appicon-1024.png
 - https://media.sedra.one/media/brand/sedra-logo.png (also `-512`, `-180`)
 
-The mark is a sidr (سدرة) tree. Still to produce: a white version for dark backgrounds and a transparent SVG master.
+The mark is a sidr tree (inspiration for the name). Official Arabic brand spelling: **سيدرا**. Still to produce: a white version for dark backgrounds and a transparent SVG master.

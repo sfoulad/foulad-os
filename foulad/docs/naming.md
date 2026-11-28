@@ -1,6 +1,6 @@
-# Naming: Sedra (سدرة)
+# Naming: Sedra (سيدرا)
 
-**Sedra** is the product and platform name, used everywhere people or AI assistants see
+**Sedra** (Arabic: **سيدرا**, the official spelling, matching the App Store listing "Sedra - سيدرا") is the product and platform name, used everywhere people or AI assistants see
 it: the app, the MCP server (`sedra`), the AI consent page, admin pages, storefront
 footers, invitations, push messages, the API title, the GitHub repository
 (`sfoulad/sedra`, a fork of `medusajs/medusa`) and the Railway project (`Sedra`,
@@ -17,3 +17,5 @@ Foulad Market). Foulad ID and Foulad ATM remain Foulad products that integrate w
 | Legacy credentials `fos_ai_…`, `fos_int_…`, `fos_dev_…` and invite codes `FOS-…` | Already issued; still accepted. **New** ones are `sdr_ai_…`, `sdr_int_…`, `sdr_dev_…`, `SDR-XXXX-XXXX` |
 | App session token issuer/audience, backup file signature `FOSB1` | Changing them would invalidate sessions and old backups |
 | Legacy URLs `foulad-os-backend-production.up.railway.app`, `*.sameh-0d2.workers.dev` | Still served as fallbacks; official addresses are `api.sedra.one`, `mcp.sedra.one`, `media.sedra.one`, `foulad/midad/market.sedra.one` |
+
+The name and the logo are inspired by the sidr tree (السدر / سدرة), but the brand is always written **سيدرا** in Arabic.
