@@ -90,3 +90,29 @@ export const DEMO_TENANTS = [
     promo: null,
   },
 ]
+
+/** Option (b): a marketplace operated by Foulad with independent vendors (demonstration data). */
+export const DEMO_MARKETPLACE = {
+  handle: "foulad-market",
+  name: "Foulad Market",
+  default_locale: "en" as const,
+  domains: [],
+  theme: { colors: { primary: "#7A1F3D", accent: "#E8B04B", background: "#FFFDF9", surface: "#FFFFFF", text: "#24111A", muted: "#7B6670" }, layout: "grid", logo_text: { en: "Foulad Market", ar: "سوق فولاذ" } },
+  content: { hero_title: { en: "Local makers, one basket", ar: "صنّاع محليون في سلة واحدة" } },
+  vendors: [
+    {
+      handle: "pearl-crafts", name: "Bahrain Pearl Crafts", name_ar: "حِرف اللؤلؤ البحرينية", commission_rate: 12, owner_email: "owner@pearl-crafts.demo",
+      products: [
+        { handle: "pearl-bracelet", title: "Freshwater Pearl Bracelet", title_ar: "سوار لؤلؤ", description: "Hand-strung.", price: 18.5, stock: 10 },
+        { handle: "dhow-model", title: "Wooden Dhow Model", title_ar: "مجسم سفينة داو", description: "Hand-carved teak.", price: 24.0, stock: 4 },
+      ],
+    },
+    {
+      handle: "gulf-roasters", name: "Gulf Coffee Roasters", name_ar: "محمصة الخليج", commission_rate: 8, owner_email: "owner@gulf-roasters.demo",
+      products: [
+        { handle: "arabic-coffee-250g", title: "Arabic Coffee with Cardamom 250 g", title_ar: "قهوة عربية بالهيل ٢٥٠ غ", description: "Light roast.", price: 4.75, stock: 40 },
+        { handle: "dates-box", title: "Khalas Dates Box 500 g", title_ar: "علبة تمر خلاص ٥٠٠ غ", description: "Premium Khalas.", price: 3.9, stock: 25 },
+      ],
+    },
+  ],
+}

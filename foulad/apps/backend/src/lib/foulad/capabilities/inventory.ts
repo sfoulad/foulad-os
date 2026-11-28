@@ -2,12 +2,12 @@ import { z } from "zod"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { createInventoryLevelsWorkflow, updateInventoryLevelsWorkflow } from "@medusajs/medusa/core-flows"
 import { defineCapability } from "../registry"
-import { TenantScope } from "../scope"
+import { TenantScope, scopedProductIds, assertScopedProduct } from "../scope"
 import { FouladError } from "../errors"
 
 export async function tenantInventory(ctx: any, opts: { product_id?: string; low_stock_threshold?: number } = {}) {
   const c = ctx.container
-  const [productIds, locIds] = await Promise.all([TenantScope.productIds(c, ctx.tenantId), TenantScope.stockLocationIds(c, ctx.tenantId)])
+  const [productIds, locIds] = await Promise.all([scopedProductIds(ctx), TenantScope.stockLocationIds(c, ctx.tenantId)])
   const ids = opts.product_id ? productIds.filter((p) => p === opts.product_id) : productIds
   if (!ids.length) return []
   const query = c.resolve(ContainerRegistrationKeys.QUERY)
@@ -31,6 +31,7 @@ export async function tenantInventory(ctx: any, opts: { product_id?: string; low
 
 defineCapability({
   name: "inventory.levels.list",
+  vendorAware: true,
   title: "Query inventory levels",
   description: "Lists stocked, reserved and available quantities per variant and stock location for the selected business. Optionally filter by product or a low-stock threshold.",
   action: "read",
@@ -44,6 +45,7 @@ defineCapability({
 
 defineCapability({
   name: "inventory.stock_locations.list",
+  vendorAware: true,
   title: "List stock locations",
   description: "Lists the selected business's stock locations (warehouses, shops, vending machines).",
   action: "read",
@@ -61,6 +63,7 @@ defineCapability({
 
 defineCapability({
   name: "inventory.levels.set",
+  vendorAware: true,
   title: "Set stock quantity",
   description: "Sets the stocked quantity of a variant at one of the business's stock locations (absolute value, or a relative adjustment with `adjust_by`). Supports dry_run.",
   action: "write",
@@ -87,7 +90,7 @@ defineCapability({
     const { data } = await query.graph({ entity: "variant", fields: ["id", "product_id", "inventory_items.inventory_item_id"], filters: { id: input.variant_id } })
     const v = data[0]
     if (!v) throw new FouladError("not_found", "Variant not found in this business")
-    await TenantScope.assertProduct(c, ctx.tenantId!, v.product_id)
+    await assertScopedProduct(ctx, v.product_id)
     const itemId = v.inventory_items?.[0]?.inventory_item_id
     if (!itemId) throw new FouladError("conflict", "Variant does not manage inventory")
     const inv = c.resolve(Modules.INVENTORY)

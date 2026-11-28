@@ -35,6 +35,8 @@ jobs:
       JWT_SECRET: ci-jwt-secret-not-for-production
       COOKIE_SECRET: ci-cookie-secret-not-for-production
       SANDBOX_PAYMENT_WEBHOOK_SECRET: ci-webhook
+      FOULAD_DEV_AUTH_SECRET: ci-dev-auth-secret-not-for-production-0001
+      FOULAD_SUPERADMIN_EMAILS: superadmin@foulad-os.test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -60,12 +62,15 @@ jobs:
       - name: Acceptance suite (48 black-box checks)
         working-directory: foulad/tools/e2e
         run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json REPORT=/tmp/acceptance-report.json node acceptance.mjs
+      - name: App acceptance suite (sign-in, roles, waiting list, marketplace vendors)
+        working-directory: foulad/tools/e2e
+        run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json DEV_AUTH_SECRET=$FOULAD_DEV_AUTH_SECRET REPORT=/tmp/app-acceptance-report.json node app-acceptance.mjs
       - name: Server log on failure
         if: failure()
         run: tail -200 /tmp/medusa.log || true
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: acceptance-report, path: /tmp/acceptance-report.json, if-no-files-found: ignore, retention-days: 30 }
+        with: { name: acceptance-reports, path: "/tmp/*acceptance-report.json", if-no-files-found: ignore, retention-days: 30 }
 
   workers:
     runs-on: ubuntu-latest

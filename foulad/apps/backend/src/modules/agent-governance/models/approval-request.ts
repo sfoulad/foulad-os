@@ -4,6 +4,7 @@ import { model } from "@medusajs/framework/utils"
 export const ApprovalRequest = model.define("foulad_approval_request", {
   id: model.id({ prefix: "apr" }).primaryKey(),
   tenant_id: model.text().index(),
+  vendor_id: model.text().nullable(),
   capability: model.text(),
   input: model.json(),
   preview: model.json().nullable(),

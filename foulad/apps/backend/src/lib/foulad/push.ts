@@ -1,0 +1,71 @@
+import http2 from "http2"
+import jwt from "jsonwebtoken"
+import { APP_ACCESS_MODULE } from "../../modules/app-access"
+import { TENANT_MODULE } from "../../modules/tenant"
+
+/**
+ * Apple Push Notification service (token-based auth, HTTP/2). Configure:
+ * APNS_KEY_ID, APNS_TEAM_ID, APNS_PRIVATE_KEY (contents of the .p8), APNS_BUNDLE_ID.
+ * Without them, notifications are skipped (logged) and nothing else is affected.
+ */
+let cached: { token: string; at: number } | null = null
+function providerToken() {
+  if (cached && Date.now() - cached.at < 40 * 60e3) return cached.token
+  const key = (process.env.APNS_PRIVATE_KEY ?? "").replace(/\\n/g, "\n")
+  const token = jwt.sign({ iss: process.env.APNS_TEAM_ID, iat: Math.floor(Date.now() / 1000) }, key, { algorithm: "ES256", header: { alg: "ES256", kid: process.env.APNS_KEY_ID! } })
+  cached = { token, at: Date.now() }
+  return token
+}
+
+export function pushConfigured() {
+  return !!(process.env.APNS_KEY_ID && process.env.APNS_TEAM_ID && process.env.APNS_PRIVATE_KEY && process.env.APNS_BUNDLE_ID)
+}
+
+function send(host: string, deviceToken: string, payload: object): Promise<{ status: number; reason?: string }> {
+  return new Promise((resolve) => {
+    const client = http2.connect(`https://${host}`)
+    client.on("error", () => resolve({ status: 0, reason: "connect_error" }))
+    const req = client.request({
+      ":method": "POST", ":path": `/3/device/${deviceToken}`, authorization: `bearer ${providerToken()}`,
+      "apns-topic": process.env.APNS_BUNDLE_ID!, "apns-push-type": "alert", "apns-priority": "10", "content-type": "application/json",
+    })
+    let status = 0, body = ""
+    req.on("response", (h) => (status = Number(h[":status"])))
+    req.on("data", (d) => (body += d))
+    req.on("end", () => { client.close(); resolve({ status, reason: body ? JSON.parse(body).reason : undefined }) })
+    req.on("error", () => { client.close(); resolve({ status: 0, reason: "request_error" }) })
+    req.end(JSON.stringify(payload))
+  })
+}
+
+export async function notifyUsers(container: any, userIds: string[], n: { title: string; body: string; data?: Record<string, string> }) {
+  const logger = container.resolve("logger")
+  const ids = [...new Set(userIds)].filter(Boolean)
+  if (!ids.length) return { sent: 0 }
+  if (!pushConfigured()) {
+    logger.info(`[foulad] push skipped (APNs not configured): "${n.title}" -> ${ids.length} user(s)`)
+    return { sent: 0, skipped: true }
+  }
+  const access = container.resolve(APP_ACCESS_MODULE)
+  const devices = await access.listPushDevices({ user_id: ids, enabled: true }, { take: 500 })
+  let sent = 0
+  for (const d of devices) {
+    const host = d.environment === "sandbox" ? "api.sandbox.push.apple.com" : "api.push.apple.com"
+    const r = await send(host, d.token, { aps: { alert: { title: n.title, body: n.body }, sound: "default" }, ...(n.data ?? {}) })
+    if (r.status === 200) sent++
+    else if (r.status === 410 || r.reason === "BadDeviceToken" || r.reason === "Unregistered") await access.updatePushDevices({ id: d.id, enabled: false })
+    else logger.warn(`[foulad] APNs ${r.status} ${r.reason ?? ""}`)
+  }
+  return { sent }
+}
+
+/** Humans who should hear about a business event: platform admins + tenant managers/owners (+ the vendor's team for vendor events). */
+export async function recipientsFor(container: any, tenantId: string, vendorId?: string | null) {
+  const tenants = container.resolve(TENANT_MODULE)
+  const admins = await tenants.listPlatformAdmins({}, { take: 50 })
+  const members = await tenants.listTenantMembers({ tenant_id: tenantId, actor_type: "user", role: ["manager", "owner"] }, { take: 200 })
+  return [
+    ...admins.map((a: any) => a.user_id),
+    ...members.filter((m: any) => !m.vendor_id || (vendorId && m.vendor_id === vendorId)).map((m: any) => m.actor_id),
+  ]
+}

@@ -8,4 +8,4 @@ paths = [
   '''apps/backend/\.env\.test$''', '''infra/docker-compose\.dev\.yml$''',
 ]
 # Medusa publishable API keys (pk_...) are public by design: they only select a storefront sales channel.
-regexes = ['''foulad_dev_only''', '''ci-(jwt|cookie)-secret-not-for-production''', '''pk_[0-9a-f]{64}''']
+regexes = ['''foulad_dev_only''', '''ci-(jwt|cookie)-secret-not-for-production''', '''ci-dev-auth-secret-not-for-production-0001''', '''pk_[0-9a-f]{64}''']

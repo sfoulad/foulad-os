@@ -1,0 +1,60 @@
+import { z } from "zod"
+import { Modules } from "@medusajs/framework/utils"
+import { appRoute } from "../../../../_route"
+import { APP_ACCESS_MODULE } from "../../../../../../../modules/app-access"
+import { TENANT_MODULE } from "../../../../../../../modules/tenant"
+import { MARKETPLACE_MODULE } from "../../../../../../../modules/marketplace"
+import { FouladError } from "../../../../../../../lib/foulad/errors"
+import { provisionTenant } from "../../../../../../../lib/foulad/provision"
+import { AGENT_GOVERNANCE_MODULE } from "../../../../../../../modules/agent-governance"
+
+const slug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "seller"
+
+/**
+ * POST /foulad/app/admin/applications/:id/decide (super admin)
+ * approve own_store → provisions a new business (sales channel, stock location, shipping, storefront key) owned by the applicant.
+ * approve marketplace_vendor → creates a vendor seat in the chosen marketplace owned by the applicant.
+ */
+export const POST = appRoute(
+  {
+    superAdmin: true,
+    body: z.object({
+      decision: z.enum(["approve", "reject"]),
+      note: z.string().max(500).optional(),
+      handle: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(40).optional(),
+      commission_rate: z.number().min(0).max(50).optional(),
+    }),
+  },
+  async (req, b, ctx) => {
+    const c: any = req.scope
+    const access = c.resolve(APP_ACCESS_MODULE)
+    const [a] = await access.listVendorApplications({ id: req.params.id }, { take: 1 })
+    if (!a) throw new FouladError("not_found", "Application not found")
+    if (a.status !== "pending") throw new FouladError("conflict", `Application is ${a.status}`)
+    const decided = { decided_by: ctx!.actor.id, decided_at: new Date(), decision_note: b.note ?? null }
+    let result: any = null
+    if (b.decision === "approve") {
+      const tenants = c.resolve(TENANT_MODULE)
+      if (a.kind === "own_store") {
+        let handle = b.handle ?? slug(a.business_name)
+        for (let i = 2; (await tenants.listTenants({ handle })).length; i++) handle = `${slug(a.business_name).slice(0, 36)}-${i}`
+        const r = await provisionTenant(c, { handle, name: a.business_name, default_locale: a.business_name_ar ? "ar" : "en" })
+        await tenants.createTenantMembers({ tenant_id: r.tenant.id, actor_type: "user", actor_id: a.applicant_user_id, role: "owner" })
+        result = { kind: "own_store", tenant_id: r.tenant.id, handle, publishable_key: (r as any).publishable_key }
+      } else {
+        const mk = c.resolve(MARKETPLACE_MODULE)
+        let handle = b.handle ?? slug(a.business_name)
+        for (let i = 2; (await mk.listVendors({ tenant_id: a.target_tenant_id, handle })).length; i++) handle = `${slug(a.business_name).slice(0, 36)}-${i}`
+        const v = await mk.createVendors({ tenant_id: a.target_tenant_id, handle, name: a.business_name, name_ar: a.business_name_ar, commission_rate: b.commission_rate ?? 10, contact_email: a.applicant_email, phone: a.phone, commercial_registration: a.commercial_registration })
+        const [existing] = await tenants.listTenantMembers({ tenant_id: a.target_tenant_id, actor_type: "user", actor_id: a.applicant_user_id }, { take: 1 })
+        if (existing) throw new FouladError("conflict", "Applicant already has access to this marketplace")
+        await tenants.createTenantMembers({ tenant_id: a.target_tenant_id, actor_type: "user", actor_id: a.applicant_user_id, role: "owner", vendor_id: v.id })
+        result = { kind: "marketplace_vendor", tenant_id: a.target_tenant_id, vendor_id: v.id, handle, commission_rate: v.commission_rate }
+      }
+    }
+    const updated = await access.updateVendorApplications({ id: a.id, status: b.decision === "approve" ? "approved" : "rejected", result, ...decided })
+    await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: ctx!.actor.id, tenant_id: result?.tenant_id ?? null, capability: "platform.applications.decide", action_class: "write", status: "success", channel: "app", input_redacted: { application_id: a.id, decision: b.decision }, result_summary: result, duration_ms: 0 })
+    await c.resolve(Modules.EVENT_BUS).emit({ name: "foulad.application.decided", data: { id: a.id, status: updated.status, applicant_user_id: a.applicant_user_id, business_name: a.business_name } }).catch(() => undefined)
+    return { application: updated }
+  }
+)

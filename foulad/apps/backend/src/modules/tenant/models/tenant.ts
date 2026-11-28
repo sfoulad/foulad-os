@@ -12,6 +12,8 @@ export const Tenant = model
     handle: model.text().unique(),
     name: model.text(),
     status: model.enum(["active", "suspended"]).default("active"),
+    // "single" = one merchant brand; "marketplace" = an operator hosting many vendors.
+    mode: model.enum(["single", "marketplace"]).default("single"),
     default_currency_code: model.text().default("bhd"),
     default_locale: model.text().default("en"),
     supported_locales: model.json().default({ locales: ["en", "ar"] } as any),

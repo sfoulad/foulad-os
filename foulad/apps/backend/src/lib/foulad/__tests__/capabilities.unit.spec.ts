@@ -1,4 +1,4 @@
-jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn() }))
+jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
 import { describeCapability, listCapabilities } from "../capabilities"
 
 describe("capability registry", () => {
@@ -25,6 +25,13 @@ describe("capability registry", () => {
       expect(d.input_schema.type).toBe("object")
       expect(d.input_schema.additionalProperties).toBe(false)
     }
+  })
+  it("team management is human-only", () => {
+    for (const c of caps.filter((c) => c.name.startsWith("team."))) expect(c.humanOnly).toBe(true)
+  })
+  it("operator-only capabilities are not vendor-aware", () => {
+    const byName = Object.fromEntries(caps.map((c) => [c.name, c]))
+    for (const n of ["customers.list", "promotions.create", "orders.refund", "marketplace.vendors.list", "storefront.content.update", "operations.audit_log"]) expect(byName[n].vendorAware).toBeFalsy()
   })
   it("write capabilities are tenant scoped", () => {
     for (const c of caps.filter((c) => c.action !== "read")) expect(c.tenantScoped).toBe(true)

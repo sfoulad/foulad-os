@@ -9,7 +9,8 @@ import {
   updateProductVariantsWorkflow,
 } from "@medusajs/medusa/core-flows"
 import { defineCapability } from "../registry"
-import { TenantScope, tenantCategoryIds } from "../scope"
+import { TenantScope, tenantCategoryIds, scopedProductIds, assertScopedProduct } from "../scope"
+import { MARKETPLACE_MODULE } from "../../../modules/marketplace"
 import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
 
@@ -49,6 +50,7 @@ async function linkToTenant(container: any, tenantId: string, module: string, ke
 
 defineCapability({
   name: "catalog.products.search",
+  vendorAware: true,
   title: "Search products",
   description: "Searches the selected business's products by text (title/handle/description) and status. Returns variants, SKUs and prices. Only this business's products are visible.",
   action: "read",
@@ -63,7 +65,7 @@ defineCapability({
     offset: z.number().int().min(0).default(0),
   }).strict(),
   handler: async (ctx, input) => {
-    const ids = await TenantScope.productIds(ctx.container, ctx.tenantId!)
+    const ids = await scopedProductIds(ctx)
     if (!ids.length) return { products: [], count: 0 }
     const query = ctx.container.resolve(ContainerRegistrationKeys.QUERY)
     const { data, metadata } = await query.graph({
@@ -78,6 +80,7 @@ defineCapability({
 
 defineCapability({
   name: "catalog.products.get",
+  vendorAware: true,
   title: "Get a product",
   description: "Returns one product of the selected business by id or handle.",
   action: "read",
@@ -87,7 +90,7 @@ defineCapability({
   returnsUntrustedContent: true,
   input: z.object({ id: z.string().optional(), handle: handle.optional() }).strict().refine((v) => v.id || v.handle, "id or handle required"),
   handler: async (ctx, input) => {
-    const ids = await TenantScope.productIds(ctx.container, ctx.tenantId!)
+    const ids = await scopedProductIds(ctx)
     const query = ctx.container.resolve(ContainerRegistrationKeys.QUERY)
     const { data } = await query.graph({ entity: "product", fields: PRODUCT_FIELDS, filters: (input.id ? { id: input.id } : { id: ids, handle: input.handle }) as any })
     const p = data.find((d: any) => ids.includes(d.id))
@@ -115,6 +118,7 @@ const createInput = z.object({
 
 defineCapability({
   name: "catalog.products.create",
+  vendorAware: true,
   title: "Create a product",
   description: "Creates a product in the selected business with one or more variants priced in the business currency, attaches it to the business's sales channel and seeds stock at the business's stock locations. Supports dry_run. Defaults to draft.",
   action: "write",
@@ -162,6 +166,9 @@ defineCapability({
     })
     const product = result[0]
     await linkToTenant(c, ctx.tenantId!, Modules.PRODUCT, "product_id", [product.id])
+    if (ctx.vendorId) {
+      await c.resolve(ContainerRegistrationKeys.LINK).create({ [MARKETPLACE_MODULE]: { foulad_vendor_id: ctx.vendorId }, [Modules.PRODUCT]: { product_id: product.id } })
+    }
 
     // Seed inventory levels at every tenant location (first location gets the initial stock).
     const query = c.resolve(ContainerRegistrationKeys.QUERY)
@@ -180,6 +187,7 @@ defineCapability({
 
 defineCapability({
   name: "catalog.products.update",
+  vendorAware: true,
   title: "Update a product",
   description: "Updates title, description, Arabic texts, status (draft/published), thumbnail or categories of a product in the selected business. Prices are changed with catalog.prices.bulk_update.",
   action: "write",
@@ -197,12 +205,12 @@ defineCapability({
     category_ids: z.array(z.string()).max(10).optional(),
   }).strict(),
   preview: async (ctx, input) => {
-    await TenantScope.assertProduct(ctx.container, ctx.tenantId!, input.id)
+    await assertScopedProduct(ctx, input.id)
     return { will_update: input }
   },
   handler: async (ctx, input) => {
     const c = ctx.container
-    await TenantScope.assertProduct(c, ctx.tenantId!, input.id)
+    await assertScopedProduct(ctx, input.id)
     if (input.category_ids) {
       const catIds = await tenantCategoryIds(c, ctx.tenantId!)
       for (const id of input.category_ids) if (!catIds.includes(id)) throw new FouladError("not_found", `Category ${id} not found in this business`)
@@ -217,6 +225,7 @@ defineCapability({
 
 defineCapability({
   name: "catalog.products.delete",
+  vendorAware: true,
   title: "Delete products (approval required)",
   description: "Deletes products from the selected business. Sensitive: creates an approval request that a human manager must approve before anything is deleted.",
   action: "sensitive",
@@ -225,12 +234,12 @@ defineCapability({
   tenantScoped: true,
   input: z.object({ ids: z.array(z.string()).min(1).max(50) }).strict(),
   preview: async (ctx, input) => {
-    for (const id of input.ids) await TenantScope.assertProduct(ctx.container, ctx.tenantId!, id)
+    for (const id of input.ids) await assertScopedProduct(ctx, id)
     const products = await ctx.container.resolve(Modules.PRODUCT).listProducts({ id: input.ids }, { select: ["id", "title", "status"] })
     return { will_delete: products.map((p: any) => ({ id: p.id, title: p.title, status: p.status })) }
   },
   handler: async (ctx, input) => {
-    for (const id of input.ids) await TenantScope.assertProduct(ctx.container, ctx.tenantId!, id)
+    for (const id of input.ids) await assertScopedProduct(ctx, id)
     await deleteProductsWorkflow(ctx.container).run({ input: { ids: input.ids } })
     return { deleted: input.ids }
   },
@@ -243,7 +252,7 @@ const priceChanges = z.object({
 async function priceDiff(ctx: any, input: z.infer<typeof priceChanges>) {
   const query = ctx.container.resolve(ContainerRegistrationKeys.QUERY)
   const currency = await tenantCurrency(ctx.container, ctx.tenantId)
-  const productIds = await TenantScope.productIds(ctx.container, ctx.tenantId)
+  const productIds = await scopedProductIds(ctx)
   const { data } = await query.graph({ entity: "variant", fields: ["id", "title", "product_id", "product.title", "prices.amount", "prices.currency_code"], filters: { id: input.changes.map((c) => c.variant_id) } })
   return input.changes.map((ch) => {
     const v = data.find((d: any) => d.id === ch.variant_id)
@@ -255,6 +264,7 @@ async function priceDiff(ctx: any, input: z.infer<typeof priceChanges>) {
 
 defineCapability({
   name: "catalog.prices.bulk_update",
+  vendorAware: true,
   title: "Bulk-change variant prices (approval required)",
   description: "Changes prices of many variants in the business currency. Sensitive: returns a before/after preview and requires human approval before applying.",
   action: "sensitive",
@@ -282,6 +292,7 @@ defineCapability({
 
 defineCapability({
   name: "catalog.categories.list",
+  vendorAware: true,
   title: "List categories",
   description: "Lists the selected business's product categories.",
   action: "read",

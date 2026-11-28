@@ -2,7 +2,7 @@ import { z } from "zod"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { createOrderFulfillmentWorkflow, getOrdersListWorkflow, refundPaymentWorkflow } from "@medusajs/medusa/core-flows"
 import { defineCapability } from "../registry"
-import { TenantScope } from "../scope"
+import { TenantScope, assertScopedOrder, vendorOrderShares } from "../scope"
 import { FouladError } from "../errors"
 import { maskEmail, maskPhone } from "../redact"
 
@@ -18,6 +18,7 @@ export function orderView(o: any) {
     id: o.id, display_id: o.display_id, status: o.status, payment_status: o.payment_status, fulfillment_status: o.fulfillment_status,
     created_at: o.created_at, currency_code: o.currency_code, customer_email: maskEmail(o.email), customer_id: o.customer_id,
     total: Number(o.total ?? 0), subtotal: Number(o.subtotal ?? 0), shipping_total: Number(o.shipping_total ?? 0), discount_total: Number(o.discount_total ?? 0),
+    ...(o.vendor_share ? { vendor_share: o.vendor_share } : {}),
     items: (o.items ?? []).map((i: any) => ({ id: i.id, title: i.title, variant_id: i.variant_id, sku: i.variant_sku, quantity: Number(i.quantity), unit_price: Number(i.unit_price) })),
     ship_to: o.shipping_address ? { city: o.shipping_address.city, country_code: o.shipping_address.country_code } : null,
   }
@@ -26,15 +27,34 @@ export function orderView(o: any) {
 export async function listTenantOrders(ctx: any, filters: Record<string, any>, take = 50, skip = 0, fields = ORDER_FIELDS) {
   const scIds = await TenantScope.salesChannelIds(ctx.container, ctx.tenantId)
   if (!scIds.length) return { rows: [], count: 0 }
+  // Marketplace vendors only see orders containing their products, and only their own lines and amounts.
+  const shares = await vendorOrderShares(ctx)
+  const f: Record<string, any> = { ...filters, sales_channel_id: scIds, is_draft_order: false }
+  if (shares) {
+    const mine = [...shares.keys()]
+    const wanted = filters.id ? [].concat(filters.id).filter((id: string) => shares.has(id)) : mine
+    if (!wanted.length) return { rows: [], count: 0 }
+    f.id = wanted
+  }
   const { result } = await getOrdersListWorkflow(ctx.container).run({
-    input: { fields, variables: { filters: { ...filters, sales_channel_id: scIds, is_draft_order: false }, skip, take, order: { created_at: "DESC" } } },
+    input: { fields, variables: { filters: f, skip, take, order: { created_at: "DESC" } } },
   })
   const r = result as any
-  return { rows: r.rows ?? r, count: r.metadata?.count ?? (r.rows ?? r).length }
+  let rows = r.rows ?? r
+  if (shares) {
+    rows = rows.map((o: any) => {
+      const share = shares.get(o.id)
+      const ids = new Set<string>((share?.item_ids ?? []) as string[])
+      const items = (o.items ?? []).filter((i: any) => ids.has(i.id))
+      return { ...o, items, total: Number(share?.subtotal ?? 0), subtotal: Number(share?.subtotal ?? 0), shipping_total: 0, discount_total: 0, tax_total: 0, vendor_share: { vendor_id: share?.vendor_id, subtotal: Number(share?.subtotal ?? 0), commission: Number(share?.commission ?? 0), payout: Number(share?.payout ?? 0), status: share?.status }, payment_collections: undefined, email: null }
+    })
+  }
+  return { rows, count: r.metadata?.count ?? rows.length }
 }
 
 defineCapability({
   name: "orders.list",
+  vendorAware: true,
   title: "Review orders",
   description: "Lists the selected business's orders, newest first, with payment and fulfillment status. Customer emails are masked.",
   action: "read",
@@ -59,6 +79,7 @@ defineCapability({
 
 defineCapability({
   name: "orders.get",
+  vendorAware: true,
   title: "Get an order",
   description: "Returns one order of the selected business including items, totals, payments and fulfillments.",
   action: "read",
@@ -68,7 +89,7 @@ defineCapability({
   returnsUntrustedContent: true,
   input: z.object({ id: z.string() }).strict(),
   handler: async (ctx, input) => {
-    await TenantScope.assertOrder(ctx.container, ctx.tenantId!, input.id)
+    await assertScopedOrder(ctx, input.id)
     const { rows } = await listTenantOrders(ctx, { id: input.id }, 1, 0, [...ORDER_FIELDS, "fulfillments.id", "fulfillments.created_at", "fulfillments.shipped_at", "payment_collections.payments.id", "payment_collections.payments.amount", "payment_collections.payments.provider_id", "payment_collections.payments.captured_at"])
     const o = rows[0]
     return {
@@ -81,6 +102,7 @@ defineCapability({
 
 defineCapability({
   name: "orders.fulfillment.create",
+  vendorAware: true,
   title: "Fulfill order items",
   description: "Creates a fulfillment for all (or the listed) unfulfilled items of an order in the selected business, from one of its stock locations. Supports dry_run.",
   action: "write",
@@ -93,12 +115,15 @@ defineCapability({
     location_id: z.string().optional(),
   }).strict(),
   preview: async (ctx, input) => {
-    await TenantScope.assertOrder(ctx.container, ctx.tenantId!, input.order_id)
+    await assertScopedOrder(ctx, input.order_id)
     return { order_id: input.order_id, items: input.items ?? "all unfulfilled items", location_id: input.location_id ?? "first business location" }
   },
   handler: async (ctx, input) => {
     const c = ctx.container
-    await TenantScope.assertOrder(c, ctx.tenantId!, input.order_id)
+    await assertScopedOrder(ctx, input.order_id)
+    const shares = await vendorOrderShares(ctx)
+    const allowed = shares ? new Set<string>((shares.get(input.order_id)?.item_ids ?? []) as string[]) : null
+    if (allowed && input.items?.some((i) => !allowed.has(i.id))) throw new FouladError("forbidden", "You can only fulfill your own items")
     const locs = await TenantScope.stockLocationIds(c, ctx.tenantId!)
     const location_id = input.location_id ?? locs[0]
     if (!locs.includes(location_id)) throw new FouladError("not_found", "Stock location not found in this business")
@@ -106,7 +131,7 @@ defineCapability({
     if (!items) {
       const query = c.resolve(ContainerRegistrationKeys.QUERY)
       const { data } = await query.graph({ entity: "order", fields: ["items.id", "items.quantity", "items.detail.fulfilled_quantity"], filters: { id: input.order_id } })
-      items = (data[0]?.items ?? []).map((i: any) => ({ id: i.id, quantity: Number(i.quantity) - Number(i.detail?.fulfilled_quantity ?? 0) })).filter((i: any) => i.quantity > 0)
+      items = (data[0]?.items ?? []).filter((i: any) => !allowed || allowed.has(i.id)).map((i: any) => ({ id: i.id, quantity: Number(i.quantity) - Number(i.detail?.fulfilled_quantity ?? 0) })).filter((i: any) => i.quantity > 0)
     }
     if (!items!.length) throw new FouladError("conflict", "Nothing left to fulfill")
     const { result } = await createOrderFulfillmentWorkflow(c).run({ input: { order_id: input.order_id, items: items!, location_id, created_by: `${ctx.actor.type}:${ctx.actor.id}` } })

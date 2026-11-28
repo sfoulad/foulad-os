@@ -8,7 +8,7 @@ import { TENANT_MODULE } from "../../../modules/tenant"
 import { DEVICE_MODULE } from "../../../modules/device"
 import { listTenantOrders } from "./orders"
 import { tenantInventory } from "./inventory"
-import { hasRole, hasScope } from "../authz"
+import { hasRole, hasScope, vendorScopeIn } from "../authz"
 
 /* ---------------- Promotions ---------------- */
 
@@ -130,6 +130,7 @@ const range = (i: { from?: string; to?: string }) => ({ from: i.from ? new Date(
 
 defineCapability({
   name: "reports.sales_summary",
+  vendorAware: true,
   title: "Sales summary",
   description: "Revenue, order count, average order value, daily breakdown and top products for the selected business over a period (default last 30 days). Amounts are in the business currency (BHD has 3 decimals).",
   action: "read",
@@ -146,6 +147,7 @@ defineCapability({
 
 defineCapability({
   name: "reports.inventory",
+  vendorAware: true,
   title: "Inventory report",
   description: "Stock totals per variant for the selected business plus a list of low-stock items at or below the threshold (default 5).",
   action: "read",
@@ -182,7 +184,8 @@ defineCapability({
     const out: any[] = []
     for (const t of tenants) {
       if (!hasRole(ctx.actor, t.id, "viewer") || !hasScope(ctx.actor, "reports:read")) continue
-      const s = await salesSummary({ ...ctx, tenantId: t.id }, from, to)
+      // Vendor seats only ever see their own share of a marketplace.
+      const s = await salesSummary({ ...ctx, tenantId: t.id, vendorId: vendorScopeIn(ctx.actor, t.id) }, from, to)
       out.push({ tenant: t.handle, name: t.name, currency_code: s.currency_code ?? t.default_currency_code, orders: s.orders, revenue: s.revenue, average_order_value: s.average_order_value })
     }
     return { period: { from, to }, businesses: out.sort((a, b) => b.revenue - a.revenue), note: "Revenue is not currency-converted between businesses." }

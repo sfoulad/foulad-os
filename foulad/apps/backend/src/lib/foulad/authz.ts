@@ -31,6 +31,13 @@ export type Actor = {
   platformAdmin: boolean
   /** tenant_id -> role */
   memberships: Record<string, Role>
+  /** tenant_id -> vendor_id for marketplace vendor seats (restricts access to that vendor's data) */
+  vendorScopes?: Record<string, string>
+}
+
+export function vendorScopeIn(actor: Actor, tenantId: string): string | null {
+  if (actor.platformAdmin) return null
+  return actor.vendorScopes?.[tenantId] ?? null
 }
 
 export function hasScope(actor: Actor, scope: Scope) {

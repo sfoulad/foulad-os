@@ -446,6 +446,25 @@
           ],
           "mappedType": "enum"
         },
+        "mode": {
+          "name": "mode",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": "'single'",
+          "comment": null,
+          "enumItems": [
+            "single",
+            "marketplace"
+          ],
+          "mappedType": "enum"
+        },
         "default_currency_code": {
           "name": "default_currency_code",
           "type": "text",
@@ -748,6 +767,22 @@
             "owner"
           ],
           "mappedType": "enum"
+        },
+        "vendor_id": {
+          "name": "vendor_id",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "text"
         },
         "created_at": {
           "name": "created_at",

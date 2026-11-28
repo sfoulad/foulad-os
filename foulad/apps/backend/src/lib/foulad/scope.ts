@@ -77,3 +77,48 @@ import TenantCategoryLink from "../../links/tenant-product-category"
 export async function tenantCategoryIds(c: Container, tenantId: string): Promise<string[]> {
   return (await linkIds(c, TenantCategoryLink, { foulad_tenant_id: tenantId }, "product_category_id")).map((r) => r.product_category_id)
 }
+
+/* ---------------- Marketplace vendor scoping ---------------- */
+import VendorProductLink from "../../links/vendor-product"
+import { MARKETPLACE_MODULE } from "../../modules/marketplace"
+
+export async function vendorProductIds(c: Container, vendorId: string): Promise<string[]> {
+  const query = c.resolve(ContainerRegistrationKeys.QUERY)
+  const { data } = await query.graph({ entity: VendorProductLink.entryPoint, fields: ["product_id"], filters: { foulad_vendor_id: vendorId } })
+  return (data as any[]).map((r) => r.product_id)
+}
+
+export async function vendorOfProduct(c: Container, productId: string): Promise<string | null> {
+  const query = c.resolve(ContainerRegistrationKeys.QUERY)
+  const { data } = await query.graph({ entity: VendorProductLink.entryPoint, fields: ["foulad_vendor_id"], filters: { product_id: productId } })
+  return (data as any[])[0]?.foulad_vendor_id ?? null
+}
+
+/** Products the caller may see: the tenant's, narrowed to the caller's vendor when it holds a vendor seat. */
+export async function scopedProductIds(ctx: { container: Container; tenantId: string | null; vendorId?: string | null }) {
+  const ids = await TenantScope.productIds(ctx.container, ctx.tenantId!)
+  if (!ctx.vendorId) return ids
+  const mine = new Set(await vendorProductIds(ctx.container, ctx.vendorId))
+  return ids.filter((id) => mine.has(id))
+}
+
+export async function assertScopedProduct(ctx: { container: Container; tenantId: string | null; vendorId?: string | null }, productId: string) {
+  await TenantScope.assertProduct(ctx.container, ctx.tenantId!, productId)
+  if (ctx.vendorId && (await vendorOfProduct(ctx.container, productId)) !== ctx.vendorId) {
+    throw new FouladError("not_found", `Product ${productId} not found in this business`)
+  }
+}
+
+/** order_id -> vendor share, for the caller's vendor. Null when the caller is not vendor-scoped. */
+export async function vendorOrderShares(ctx: { container: Container; tenantId: string | null; vendorId?: string | null }) {
+  if (!ctx.vendorId) return null
+  const rows = await ctx.container.resolve(MARKETPLACE_MODULE).listVendorOrders({ tenant_id: ctx.tenantId, vendor_id: ctx.vendorId }, { take: 5000 })
+  return new Map<string, any>(rows.map((r: any) => [r.order_id, r]))
+}
+
+export async function assertScopedOrder(ctx: { container: Container; tenantId: string | null; vendorId?: string | null }, orderId: string) {
+  const o = await TenantScope.assertOrder(ctx.container, ctx.tenantId!, orderId)
+  const shares = await vendorOrderShares(ctx)
+  if (shares && !shares.has(orderId)) throw new FouladError("not_found", `Order ${orderId} not found in this business`)
+  return o
+}

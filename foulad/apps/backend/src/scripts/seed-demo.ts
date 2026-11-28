@@ -12,7 +12,8 @@ import { generateSecret } from "../lib/foulad/keys"
 import { ALL_SCOPES, READ_ONLY_SCOPES } from "../lib/foulad/authz"
 import { TENANT_MODULE } from "../modules/tenant"
 import { DEVICE_MODULE } from "../modules/device"
-import { DEMO_TENANTS } from "./demo-data"
+import { DEMO_TENANTS, DEMO_MARKETPLACE } from "./demo-data"
+import { MARKETPLACE_MODULE } from "../modules/marketplace"
 
 const isProd = process.env.NODE_ENV === "production"
 const MEDIA = (process.env.FOULAD_MEDIA_BASE_URL || "https://foulad-os-media.sameh-0d2.workers.dev").replace(/\/$/, "")
@@ -124,6 +125,36 @@ export default async function seedDemo({ container }: ExecArgs) {
   if (midadOwner.password) { secrets.midad_owner = { email: "owner@midad-store.demo", password: midadOwner.password }; save() }
   if (!(await tenants.listTenantMembers({ actor_type: "user", actor_id: midadOwner.user.id })).length) {
     await tenants.createTenantMembers({ tenant_id: provisioned["midad-store"].tenant_id, actor_type: "user", actor_id: midadOwner.user.id, role: "owner" })
+  }
+
+  // Option (b): a marketplace with vendors. Vendor products are created BY the vendor accounts (exercises vendor scoping).
+  const mk: any = container.resolve(MARKETPLACE_MODULE)
+  const m = await provisionTenant(container, DEMO_MARKETPLACE)
+  if (m.created) {
+    await tenants.updateTenants({ id: m.tenant.id, mode: "marketplace", settings: { ...(m.tenant.settings ?? {}), accepting_vendors: true } })
+    provisioned[DEMO_MARKETPLACE.handle] = { tenant_id: m.tenant.id, publishable_key: (m as any).publishable_key, region_id: (m as any).region_id }
+  }
+  secrets.tenants = provisioned
+  save()
+  const mid = provisioned[DEMO_MARKETPLACE.handle].tenant_id
+  secrets.vendors = secrets.vendors ?? {}
+  for (const v of DEMO_MARKETPLACE.vendors) {
+    let [vendor] = await mk.listVendors({ tenant_id: mid, handle: v.handle })
+    if (!vendor) vendor = await mk.createVendors({ tenant_id: mid, handle: v.handle, name: v.name, name_ar: v.name_ar, commission_rate: v.commission_rate })
+    const owner = await ensureUser(container, v.owner_email, process.env.FOULAD_DEMO_MERCHANT_PASSWORD, `${v.name} Owner`)
+    if (!(await tenants.listTenantMembers({ tenant_id: mid, actor_type: "user", actor_id: owner.user.id })).length) {
+      await tenants.createTenantMembers({ tenant_id: mid, actor_type: "user", actor_id: owner.user.id, role: "owner", vendor_id: vendor.id })
+    }
+    secrets.vendors[v.handle] = { vendor_id: vendor.id, owner_email: v.owner_email, user_id: owner.user.id }
+    save()
+    const vendorActor = await actorFromUser(container, owner.user.id)
+    for (const p of v.products) {
+      const r = await invoke(container, vendorActor, { capability: "catalog.products.create", tenant: mid, idempotency_key: `seed:${v.handle}:${p.handle}`, input: {
+        title: p.title, title_ar: p.title_ar, handle: `${DEMO_MARKETPLACE.handle}-${p.handle}`, description: p.description, status: "published",
+        thumbnail: `${MEDIA}/demo/${DEMO_MARKETPLACE.handle}/${p.handle}.svg`, variants: [{ title: "Default", sku: `MKT-${p.handle.toUpperCase()}`.slice(0, 64), price: p.price, initial_stock: p.stock }],
+      } }, { channel: "admin" })
+      if (!r.ok) throw new Error(`vendor product ${p.handle}: ${JSON.stringify(r.error)}`)
+    }
   }
 
   fs.writeFileSync(OUT, JSON.stringify(secrets, null, 2), { mode: 0o600 })

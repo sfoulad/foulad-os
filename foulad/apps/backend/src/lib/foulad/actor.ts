@@ -5,9 +5,12 @@ import { hashSecret, parseToken, safeEqualHex } from "./keys"
 
 type Container = any
 
-async function membershipsOf(container: Container, actorType: "user" | "api_client", actorId: string) {
+export async function membershipsOf(container: Container, actorType: "user" | "api_client", actorId: string) {
   const members = await container.resolve(TENANT_MODULE).listTenantMembers({ actor_type: actorType, actor_id: actorId }, { take: 500 })
-  return Object.fromEntries(members.map((m: any) => [m.tenant_id, m.role as Role])) as Record<string, Role>
+  return {
+    memberships: Object.fromEntries(members.map((m: any) => [m.tenant_id, m.role as Role])) as Record<string, Role>,
+    vendorScopes: Object.fromEntries(members.filter((m: any) => m.vendor_id).map((m: any) => [m.tenant_id, m.vendor_id])) as Record<string, string>,
+  }
 }
 
 /** Authenticates `Authorization: Bearer fos_ai_...` API-client credentials. */
@@ -34,7 +37,7 @@ export async function actorFromApiKey(container: Container, authorization?: stri
     name: client.name,
     scopes: (client.scopes as any)?.scopes ?? [],
     platformAdmin: false, // machine identities are never platform admins
-    memberships: await membershipsOf(container, "api_client", client.id),
+    ...(await membershipsOf(container, "api_client", client.id)),
   }
 }
 
@@ -46,5 +49,5 @@ export async function isPlatformAdmin(container: Container, userId: string) {
 /** Builds an actor for an authenticated Medusa admin user (human). */
 export async function actorFromUser(container: Container, userId: string): Promise<Actor> {
   const platformAdmin = await isPlatformAdmin(container, userId)
-  return { type: "user", id: userId, scopes: "*", platformAdmin, memberships: await membershipsOf(container, "user", userId) }
+  return { type: "user", id: userId, scopes: "*", platformAdmin, ...(await membershipsOf(container, "user", userId)) }
 }

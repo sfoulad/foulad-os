@@ -2,14 +2,16 @@ import { z } from "zod"
 import { defineCapability, describeCapability, listCapabilities } from "../registry"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
-import { roleIn } from "../authz"
+import { roleIn, vendorScopeIn } from "../authz"
 import { TenantScope } from "../scope"
 
-const tenantView = (t: any, role: string | null) => ({
+const tenantView = (t: any, role: string | null, vendorId: string | null = null) => ({
   id: t.id,
   handle: t.handle,
   name: t.name,
   status: t.status,
+  mode: t.mode,
+  your_vendor_id: vendorId,
   your_role: role,
   default_currency_code: t.default_currency_code,
   default_locale: t.default_locale,
@@ -67,12 +69,13 @@ defineCapability({
     const filter = ctx.actor.platformAdmin ? {} : { id: Object.keys(ctx.actor.memberships) }
     if (!ctx.actor.platformAdmin && !Object.keys(ctx.actor.memberships).length) return []
     const rows = await svc.listTenants(filter, { take: 200, order: { name: "ASC" } })
-    return rows.map((t: any) => tenantView(t, roleIn(ctx.actor, t.id)))
+    return rows.map((t: any) => tenantView(t, roleIn(ctx.actor, t.id), vendorScopeIn(ctx.actor, t.id)))
   },
 })
 
 defineCapability({
   name: "tenant.config.get",
+  vendorAware: true,
   title: "Inspect business configuration",
   description: "Returns one business's configuration: currency, locales, timezone, domains, theme tokens, storefront content and the Medusa resources it owns (sales channels, stock locations). Contains no secrets.",
   action: "read",
@@ -85,18 +88,21 @@ defineCapability({
     const svc = ctx.container.resolve(TENANT_MODULE)
     const t = await svc.retrieveTenant(ctx.tenantId!)
     return {
-      ...tenantView(t, roleIn(ctx.actor, t.id)),
+      ...tenantView(t, roleIn(ctx.actor, t.id), ctx.vendorId),
       theme: t.theme,
       content: t.content,
       settings: { payment_providers: t.settings?.payment_providers ?? [], shipping: t.settings?.shipping ?? null, tax: t.settings?.tax ?? null },
-      sales_channel_ids: await TenantScope.salesChannelIds(ctx.container, t.id),
-      stock_location_ids: await TenantScope.stockLocationIds(ctx.container, t.id),
+      ...(ctx.vendorId ? {} : {
+        sales_channel_ids: await TenantScope.salesChannelIds(ctx.container, t.id),
+        stock_location_ids: await TenantScope.stockLocationIds(ctx.container, t.id),
+      }),
     }
   },
 })
 
 defineCapability({
   name: "approvals.list",
+  vendorAware: true,
   title: "List approval requests",
   description: "Lists sensitive operations awaiting or after human approval for a business. Agents cannot approve; a human must decide in Foulad OS Admin.",
   action: "read",
@@ -106,7 +112,7 @@ defineCapability({
   input: z.object({ status: z.enum(["pending", "approved", "rejected", "executed", "failed", "expired"]).optional(), limit: z.number().int().min(1).max(100).default(20) }).strict(),
   handler: async (ctx, input) => {
     const gov = ctx.container.resolve(AGENT_GOVERNANCE_MODULE)
-    const rows = await gov.listApprovalRequests({ tenant_id: ctx.tenantId!, ...(input.status ? { status: input.status } : {}) }, { take: input.limit, order: { created_at: "DESC" } })
+    const rows = await gov.listApprovalRequests({ tenant_id: ctx.tenantId!, ...(ctx.vendorId ? { vendor_id: ctx.vendorId } : {}), ...(input.status ? { status: input.status } : {}) }, { take: input.limit, order: { created_at: "DESC" } })
     return rows.map((r: any) => ({ id: r.id, capability: r.capability, status: r.status, preview: r.preview, reason: r.reason, requested_by: `${r.requested_by_type}:${r.requested_by_id}`, created_at: r.created_at, expires_at: r.expires_at, decided_at: r.decided_at }))
   },
 })

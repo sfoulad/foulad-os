@@ -1,0 +1,205 @@
+import crypto from "crypto"
+import jwt from "jsonwebtoken"
+import { Modules } from "@medusajs/framework/utils"
+import { createUsersWorkflow } from "@medusajs/medusa/core-flows"
+import { APP_ACCESS_MODULE } from "../../modules/app-access"
+import { TENANT_MODULE } from "../../modules/tenant"
+import { FouladError } from "./errors"
+import { actorFromUser } from "./actor"
+import { hashInviteCode } from "./invites"
+
+type Container = any
+export type Provider = "apple" | "google" | "dev"
+export type VerifiedIdentity = { provider: Provider; subject: string; email: string | null; emailVerified: boolean; privateRelay: boolean; name?: string | null }
+
+const ACCESS_TTL_S = 30 * 60
+const REFRESH_TTL_MS = 60 * 864e5
+const list = (v?: string) => (v ?? "").split(",").map((s) => s.trim()).filter(Boolean)
+
+/* ---------------- Provider token verification ---------------- */
+
+const jwksClients: Record<string, any> = {}
+function jwks(uri: string) {
+  if (!jwksClients[uri]) {
+    const jwksClient = require("jwks-rsa")
+    jwksClients[uri] = jwksClient({ jwksUri: uri, cache: true, cacheMaxAge: 6 * 3600e3, rateLimit: true })
+  }
+  return jwksClients[uri]
+}
+
+function verifyJwt(token: string, jwksUri: string, opts: jwt.VerifyOptions): Promise<any> {
+  const client = jwks(jwksUri)
+  const getKey = (header: any, cb: any) => client.getSigningKey(header.kid, (err: any, key: any) => cb(err, key?.getPublicKey()))
+  return new Promise((resolve, reject) => jwt.verify(token, getKey, { ...opts, algorithms: ["RS256"] }, (err, decoded) => (err ? reject(err) : resolve(decoded))))
+}
+
+/**
+ * Sign in with Apple. The app generates a random nonce, passes SHA-256(nonce) to
+ * ASAuthorizationAppleIDRequest, and sends the raw nonce here with the identity token.
+ */
+export async function verifyApple(identityToken: string, rawNonce: string | undefined, fullName?: string | null): Promise<VerifiedIdentity> {
+  const audience = list(process.env.APPLE_AUDIENCES)
+  if (!audience.length) throw new FouladError("conflict", "Sign in with Apple is not configured (APPLE_AUDIENCES)")
+  let c: any
+  try {
+    c = await verifyJwt(identityToken, "https://appleid.apple.com/auth/keys", { issuer: "https://appleid.apple.com", audience: audience as [string, ...string[]] })
+  } catch (e: any) {
+    throw new FouladError("unauthenticated", `Invalid Apple identity token: ${e.message}`)
+  }
+  if (!rawNonce || c.nonce !== crypto.createHash("sha256").update(rawNonce).digest("hex")) throw new FouladError("unauthenticated", "Apple nonce mismatch")
+  return {
+    provider: "apple", subject: String(c.sub), email: c.email ? String(c.email).toLowerCase() : null,
+    emailVerified: c.email_verified === true || c.email_verified === "true",
+    privateRelay: c.is_private_email === true || c.is_private_email === "true", name: fullName ?? null,
+  }
+}
+
+/** Google Sign-In for iOS: send the ID token (and the nonce if the app set one). */
+export async function verifyGoogle(idToken: string, nonce?: string): Promise<VerifiedIdentity> {
+  const audience = list(process.env.GOOGLE_AUDIENCES)
+  if (!audience.length) throw new FouladError("conflict", "Google sign-in is not configured (GOOGLE_AUDIENCES)")
+  let c: any
+  try {
+    c = await verifyJwt(idToken, "https://www.googleapis.com/oauth2/v3/certs", { issuer: ["https://accounts.google.com", "accounts.google.com"], audience: audience as [string, ...string[]] })
+  } catch (e: any) {
+    throw new FouladError("unauthenticated", `Invalid Google ID token: ${e.message}`)
+  }
+  if (nonce && c.nonce !== nonce) throw new FouladError("unauthenticated", "Google nonce mismatch")
+  return { provider: "google", subject: String(c.sub), email: c.email ? String(c.email).toLowerCase() : null, emailVerified: c.email_verified === true, privateRelay: false, name: c.name ?? null }
+}
+
+/** Development-only sign-in for simulators/CI. Enabled only when FOULAD_DEV_AUTH_SECRET (>= 32 chars) is set. */
+export function verifyDev(secret: string, email: string): VerifiedIdentity {
+  const expected = process.env.FOULAD_DEV_AUTH_SECRET ?? ""
+  if (expected.length < 32) throw new FouladError("not_found", "Not found")
+  const a = Buffer.from(String(secret)), b = Buffer.from(expected)
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) throw new FouladError("unauthenticated", "Invalid developer secret")
+  const e = String(email).trim().toLowerCase()
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) throw new FouladError("invalid_input", "Valid email required")
+  return { provider: "dev", subject: `dev:${e}`, email: e, emailVerified: true, privateRelay: false }
+}
+
+/* ---------------- Identity -> user ---------------- */
+
+export async function userForIdentity(container: Container, id: VerifiedIdentity) {
+  const access = container.resolve(APP_ACCESS_MODULE)
+  const users = container.resolve(Modules.USER)
+  let [identity] = await access.listAppIdentities({ provider: id.provider, subject: id.subject }, { take: 1 })
+  let userId: string | undefined = identity?.user_id
+  if (!userId) {
+    // Link to an existing account only by a provider-verified email.
+    if (id.email && id.emailVerified) {
+      const [existing] = await users.listUsers({ email: id.email }, { take: 1 })
+      userId = existing?.id
+    }
+    if (!userId) {
+      const [first, ...rest] = (id.name ?? "").split(" ")
+      const email = id.email && id.emailVerified ? id.email : `${id.provider}.${crypto.createHash("sha256").update(id.subject).digest("hex").slice(0, 16)}@users.foulad-os.invalid`
+      const { result } = await createUsersWorkflow(container).run({ input: { users: [{ email, first_name: first || null, last_name: rest.join(" ") || null }] } as any })
+      userId = result[0].id
+    }
+    identity = await access.createAppIdentities({ provider: id.provider, subject: id.subject, email: id.email, email_verified: id.emailVerified, is_private_relay: id.privateRelay, user_id: userId, display_name: id.name ?? null })
+  }
+  await access.updateAppIdentities({ id: identity.id, last_login_at: new Date(), ...(id.email ? { email: id.email, email_verified: id.emailVerified } : {}) })
+
+  // Super-admin bootstrap from configuration (never from client input).
+  if (id.email && id.emailVerified && list(process.env.FOULAD_SUPERADMIN_EMAILS).map((e) => e.toLowerCase()).includes(id.email)) {
+    const tenants = container.resolve(TENANT_MODULE)
+    if (!(await tenants.listPlatformAdmins({ user_id: userId })).length) await tenants.createPlatformAdmins({ user_id: userId })
+  }
+  // Auto-accept pending invitations addressed to this verified, non-relay email.
+  if (id.email && id.emailVerified) {
+    const invites = await access.listInvitations({ email: id.email, status: "pending" }, { take: 50 })
+    for (const inv of invites) await acceptInvitation(container, inv, userId!)
+  }
+  return userId!
+}
+
+export async function acceptInvitation(container: Container, inv: any, userId: string) {
+  const access = container.resolve(APP_ACCESS_MODULE)
+  const tenants = container.resolve(TENANT_MODULE)
+  if (inv.status !== "pending") throw new FouladError("conflict", `Invitation is ${inv.status}`)
+  if (new Date(inv.expires_at).getTime() < Date.now()) {
+    await access.updateInvitations({ id: inv.id, status: "expired" })
+    throw new FouladError("conflict", "Invitation expired")
+  }
+  const [existing] = await tenants.listTenantMembers({ tenant_id: inv.tenant_id, actor_type: "user", actor_id: userId }, { take: 1 })
+  if (existing) await tenants.updateTenantMembers({ id: existing.id, role: inv.role, vendor_id: inv.vendor_id ?? null })
+  else await tenants.createTenantMembers({ tenant_id: inv.tenant_id, actor_type: "user", actor_id: userId, role: inv.role, vendor_id: inv.vendor_id ?? null })
+  await access.updateInvitations({ id: inv.id, status: "accepted", accepted_by: userId, accepted_at: new Date() })
+  return { tenant_id: inv.tenant_id, vendor_id: inv.vendor_id, role: inv.role }
+}
+
+export async function redeemInvitationCode(container: Container, code: string, userId: string) {
+  const [inv] = await container.resolve(APP_ACCESS_MODULE).listInvitations({ code_hash: hashInviteCode(code) }, { take: 1 })
+  if (!inv) throw new FouladError("not_found", "Invalid invitation code")
+  return acceptInvitation(container, inv, userId)
+}
+
+/* ---------------- Sessions ---------------- */
+
+function signingKey() {
+  if (process.env.APP_JWT_SECRET) return process.env.APP_JWT_SECRET
+  const base = process.env.JWT_SECRET ?? "dev-only-jwt_secret"
+  return crypto.createHmac("sha256", base).update("foulad-app-session").digest("hex")
+}
+const sha = (v: string) => crypto.createHash("sha256").update(v).digest("hex")
+
+export async function issueSession(container: Container, userId: string, provider: Provider, deviceName?: string) {
+  const refresh = `fos_rt_${crypto.randomBytes(32).toString("base64url")}`
+  const session = await container.resolve(APP_ACCESS_MODULE).createAppSessions({
+    user_id: userId, refresh_hash: sha(refresh), expires_at: new Date(Date.now() + REFRESH_TTL_MS), provider, device_name: deviceName?.slice(0, 80) ?? null, last_used_at: new Date(),
+  })
+  return tokensFor(userId, session.id, refresh)
+}
+
+function tokensFor(userId: string, sessionId: string, refresh: string) {
+  const access_token = jwt.sign({ sub: userId, sid: sessionId, typ: "foulad_app" }, signingKey(), { algorithm: "HS256", expiresIn: ACCESS_TTL_S, issuer: "foulad-os", audience: "foulad-app" })
+  return { access_token, token_type: "Bearer", expires_in: ACCESS_TTL_S, refresh_token: refresh }
+}
+
+/** Refresh-token rotation with reuse detection: presenting an already-rotated token revokes the session. */
+export async function refreshSession(container: Container, refresh: string) {
+  const access = container.resolve(APP_ACCESS_MODULE)
+  const [s] = await access.listAppSessions({ refresh_hash: sha(String(refresh)) }, { take: 1 })
+  if (!s) {
+    throw new FouladError("unauthenticated", "Invalid refresh token")
+  }
+  if (s.revoked_at || new Date(s.expires_at).getTime() < Date.now()) throw new FouladError("unauthenticated", "Session expired")
+  const next = `fos_rt_${crypto.randomBytes(32).toString("base64url")}`
+  await access.updateAppSessions({ id: s.id, refresh_hash: sha(next), last_used_at: new Date() })
+  // Remember the rotated-out token to detect reuse.
+  await access.createAppSessions({ user_id: s.user_id, refresh_hash: sha(String(refresh)), expires_at: s.expires_at, revoked_at: new Date(), provider: `rotated:${s.id}` })
+  return tokensFor(s.user_id, s.id, next)
+}
+
+export async function detectReuse(container: Container, refresh: string) {
+  const access = container.resolve(APP_ACCESS_MODULE)
+  const [old] = await access.listAppSessions({ refresh_hash: sha(String(refresh)) }, { take: 1 })
+  if (old?.revoked_at && String(old.provider).startsWith("rotated:")) {
+    const sid = String(old.provider).slice(8)
+    await access.updateAppSessions({ id: sid, revoked_at: new Date() })
+    return true
+  }
+  return false
+}
+
+export async function revokeSession(container: Container, sessionId: string) {
+  await container.resolve(APP_ACCESS_MODULE).updateAppSessions({ id: sessionId, revoked_at: new Date() })
+}
+
+/** Validates the Bearer access token and the live session; returns the full actor. */
+export async function appActor(container: Container, authorization?: string) {
+  const token = authorization?.replace(/^Bearer\s+/i, "")
+  if (!token) throw new FouladError("unauthenticated", "Sign in required")
+  let claims: any
+  try {
+    claims = jwt.verify(token, signingKey(), { algorithms: ["HS256"], issuer: "foulad-os", audience: "foulad-app" })
+  } catch {
+    throw new FouladError("unauthenticated", "Session expired or invalid")
+  }
+  const [s] = await container.resolve(APP_ACCESS_MODULE).listAppSessions({ id: claims.sid }, { take: 1 })
+  if (!s || s.revoked_at || s.user_id !== claims.sub) throw new FouladError("unauthenticated", "Session revoked")
+  const actor = await actorFromUser(container, claims.sub)
+  return { actor, sessionId: s.id }
+}

@@ -3,7 +3,9 @@ import { z } from "zod"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { FouladError } from "./errors"
-import { Actor, hasRole, hasScope } from "./authz"
+import { Actor, hasRole, hasScope, vendorScopeIn } from "./authz"
+import { Modules } from "@medusajs/framework/utils"
+import { actorFromUser } from "./actor"
 import { CapabilityContext, getCapability } from "./registry"
 import { redactDeep } from "./redact"
 import { rateLimit } from "./rate-limit"
@@ -72,6 +74,7 @@ export async function invoke(
   const requestId = `req_${crypto.randomBytes(8).toString("hex")}`
   const cap = getCapability(req.capability)
   let tenantId: string | null = null
+  let vendorId: string | null = null
   const base = { actor_type: actor.type, actor_id: actor.id, channel: opts.channel, request_id: requestId }
 
   const fail = async (err: FouladError, status: "denied" | "failed", action: string = cap?.action ?? "read") => {
@@ -91,6 +94,9 @@ export async function invoke(
 
   try {
     if (!cap) return await fail(new FouladError("not_found", `Unknown capability "${req.capability}"`), "denied", "read")
+    if (cap.humanOnly && actor.type !== "user") {
+      return await fail(new FouladError("forbidden", "This operation is reserved for signed-in humans"), "denied")
+    }
     if (!hasScope(actor, cap.scope)) {
       return await fail(new FouladError("forbidden", `Missing scope ${cap.scope}`), "denied")
     }
@@ -108,6 +114,10 @@ export async function invoke(
         return await fail(new FouladError("tenant_forbidden", `Not authorized for business "${req.tenant}" with role >= ${cap.minRole}`), "denied")
       }
       tenantId = t.id
+      vendorId = vendorScopeIn(actor, t.id)
+      if (vendorId && !cap.vendorAware) {
+        return await fail(new FouladError("forbidden", "Not available to marketplace vendor accounts"), "denied")
+      }
       if (t.status !== "active" && cap.action !== "read") {
         return await fail(new FouladError("forbidden", "Business is suspended; writes are disabled"), "denied")
       }
@@ -118,7 +128,7 @@ export async function invoke(
       return await fail(new FouladError("invalid_input", "Input failed validation", z.treeifyError(parsed.error)), "denied")
     }
     const input = parsed.data
-    const ctx: CapabilityContext = { container, actor, tenantId, channel: opts.channel, requestId }
+    const ctx: CapabilityContext = { container, actor, tenantId, vendorId, channel: opts.channel, requestId }
     const untrusted = cap.returnsUntrustedContent ? { untrusted_content: true, notice: UNTRUSTED_NOTICE } : {}
 
     if (cap.action !== "read" && req.dry_run) {
@@ -148,6 +158,7 @@ export async function invoke(
       const preview = cap.preview ? await cap.preview(ctx, input) : null
       const approval = await gov.createApprovalRequests({
         tenant_id: tenantId!,
+        vendor_id: vendorId,
         capability: cap.name,
         input: input as any,
         preview: redactDeep(preview),
@@ -157,6 +168,11 @@ export async function invoke(
         expires_at: new Date(Date.now() + APPROVAL_TTL_MS),
       })
       const audit_id = await audit(container, { ...base, tenant_id: tenantId, capability: cap.name, action_class: cap.action, status: "pending_approval", input_redacted: redactDeep(input), result_summary: { approval_id: approval.id }, idempotency_key: req.idempotency_key ?? null, duration_ms: Date.now() - started })
+      try {
+        await container.resolve(Modules.EVENT_BUS).emit({ name: "foulad.approval.created", data: { id: approval.id, tenant_id: tenantId, vendor_id: vendorId, capability: cap.name } })
+      } catch {
+        /* notification is best-effort */
+      }
       const result: InvokeResult = {
         ok: true,
         status: "pending_approval",
@@ -216,6 +232,8 @@ export async function decideApproval(
   const [apr] = await gov.listApprovalRequests({ id: approvalId }, { take: 1 })
   if (!apr || !hasRole(approver, apr.tenant_id, "viewer")) throw new FouladError("not_found", "Approval request not found")
   if (!hasRole(approver, apr.tenant_id, "manager")) throw new FouladError("forbidden", "Only managers or owners can decide approvals")
+  const approverVendor = vendorScopeIn(approver, apr.tenant_id)
+  if (approverVendor && apr.vendor_id !== approverVendor) throw new FouladError("not_found", "Approval request not found")
   if (approver.type !== "user") throw new FouladError("forbidden", "Approvals must be decided by a human user")
   if (apr.status !== "pending") throw new FouladError("conflict", `Approval is already ${apr.status}`)
   if (new Date(apr.expires_at).getTime() < Date.now()) {
@@ -235,12 +253,16 @@ export async function decideApproval(
     const [client] = await tenants.listApiClients({ id: apr.requested_by_id }, { take: 1 })
     if (!client || client.status !== "active") throw new FouladError("forbidden", "Requesting client is no longer active")
     const members = await tenants.listTenantMembers({ actor_type: "api_client", actor_id: client.id })
-    requester = { type: "api_client", id: client.id, scopes: (client.scopes as any)?.scopes ?? [], platformAdmin: false, memberships: Object.fromEntries(members.map((m: any) => [m.tenant_id, m.role])) }
+    requester = {
+      type: "api_client", id: client.id, scopes: (client.scopes as any)?.scopes ?? [], platformAdmin: false,
+      memberships: Object.fromEntries(members.map((m: any) => [m.tenant_id, m.role])),
+      vendorScopes: Object.fromEntries(members.filter((m: any) => m.vendor_id).map((m: any) => [m.tenant_id, m.vendor_id])),
+    }
   } else {
-    requester = { ...approver }
+    requester = await actorFromUser(container, apr.requested_by_id)
   }
   await gov.updateApprovalRequests({ id: apr.id, status: "approved", ...decided })
-  const result = await invoke(container, requester, { capability: apr.capability, tenant: apr.tenant_id, input: apr.input }, { channel: "admin", approvedExecution: { approvalId: apr.id } })
+  const result = await invoke(container, requester, { capability: apr.capability, tenant: apr.tenant_id, input: apr.input }, { channel: approver.type === "user" ? "app" : "admin", approvedExecution: { approvalId: apr.id } })
   await gov.updateApprovalRequests({ id: apr.id, status: result.ok ? "executed" : "failed", result: redactDeep(result) })
   return { id: apr.id, status: result.ok ? "executed" : "failed", result }
 }

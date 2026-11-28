@@ -117,6 +117,8 @@ module.exports = defineConfig({
     { resolve: "./src/modules/tenant" },
     { resolve: "./src/modules/agent-governance" },
     { resolve: "./src/modules/device" },
+    { resolve: "./src/modules/marketplace" },
+    { resolve: "./src/modules/app-access" },
     {
       resolve: "@medusajs/medusa/payment",
       options: {

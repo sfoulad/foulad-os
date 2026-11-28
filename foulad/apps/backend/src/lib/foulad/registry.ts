@@ -7,7 +7,9 @@ export type CapabilityContext = {
   container: any
   actor: Actor
   tenantId: string | null
-  channel: "mcp" | "rest" | "admin" | "device" | "test"
+  /** Set when the actor holds a marketplace vendor seat in this tenant; handlers must filter to it. */
+  vendorId: string | null
+  channel: "mcp" | "rest" | "admin" | "device" | "app" | "test"
   requestId: string
 }
 
@@ -23,6 +25,10 @@ export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {
   /** Whether the capability operates on exactly one tenant. */
   tenantScoped: boolean
   input: I
+  /** May run for marketplace vendor seats (handler filters to ctx.vendorId). Default: denied for vendors. */
+  vendorAware?: boolean
+  /** Only human users (app/admin sessions) may call it; never API clients or AI credentials. */
+  humanOnly?: boolean
   /** Marks outputs that contain merchant/customer-authored text (prompt-injection boundary). */
   returnsUntrustedContent?: boolean
   /** Side-effect-free description of what the call would do (dry-run / approval preview). */
@@ -58,6 +64,8 @@ export function describeCapability(cap: Capability<any>) {
     scope: cap.scope,
     min_role: cap.minRole,
     tenant_scoped: cap.tenantScoped,
+    vendor_aware: !!cap.vendorAware,
+    human_only: !!cap.humanOnly,
     requires_approval: cap.action === "sensitive",
     requires_idempotency_key: cap.action !== "read",
     supports_dry_run: cap.action !== "read",
