@@ -7,8 +7,8 @@ equivalent **REST Agent API**. Both call the same governed capabilities.
 - MCP endpoint: `https://mcp.sedra.one/mcp` (Streamable HTTP)
 - OAuth 2.1 authorization server on the same origin: `/.well-known/oauth-authorization-server`,
   dynamic client registration `/register`, PKCE S256, protected-resource metadata (RFC 9728)
-- REST: `POST https://foulad-os-backend-production.up.railway.app/foulad/agent/invoke/<capability>`
-  ([OpenAPI](https://foulad-os-backend-production.up.railway.app/foulad/openapi))
+- REST: `POST https://api.sedra.one/foulad/agent/invoke/<capability>`
+  ([OpenAPI](https://api.sedra.one/foulad/openapi))
 - Tools: [mcp-tool-catalog.md](mcp-tool-catalog.md)
 
 ## 1. Issue a credential (human, once per assistant)

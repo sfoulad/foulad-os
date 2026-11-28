@@ -2,7 +2,7 @@
 
 ## Daily health
 
-- `GET https://foulad-os-backend-production.up.railway.app/foulad/health`:
+- `GET https://api.sedra.one/foulad/health`:
   `database: ok`, job heartbeats (`expire-approvals` every 15 min, `retention`
   daily, `database-backup` daily 02:30 Bahrain), `memory_mb`, `version`.
 - Medusa Admin → **Sedra**: approvals queue, AI audit log, failed operations.

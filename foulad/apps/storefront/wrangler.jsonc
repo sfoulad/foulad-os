@@ -14,19 +14,19 @@
       "name": "foulad-os-store-foulad",
       "workers_dev": true,
       "routes": [{ "pattern": "foulad.sedra.one", "custom_domain": true }],
-      "vars": { "MEDUSA_URL": "https://foulad-os-backend-production.up.railway.app", "PUBLISHABLE_KEY": "pk_ccc8aa9718ae70bac46d4c9172f8cb3a5e8faf0dc521c30248239725d12ca241" }
+      "vars": { "MEDUSA_URL": "https://api.sedra.one", "PUBLISHABLE_KEY": "pk_ccc8aa9718ae70bac46d4c9172f8cb3a5e8faf0dc521c30248239725d12ca241" }
     },
     "market": {
       "name": "foulad-os-store-market",
       "workers_dev": true,
       "routes": [{ "pattern": "market.sedra.one", "custom_domain": true }],
-      "vars": { "MEDUSA_URL": "https://foulad-os-backend-production.up.railway.app", "PUBLISHABLE_KEY": "pk_b809ce6342458113b29745c05d571094f1203fd09563e64dce34959bc80b58ec" }
+      "vars": { "MEDUSA_URL": "https://api.sedra.one", "PUBLISHABLE_KEY": "pk_b809ce6342458113b29745c05d571094f1203fd09563e64dce34959bc80b58ec" }
     },
     "midad": {
       "name": "foulad-os-store-midad",
       "workers_dev": true,
       "routes": [{ "pattern": "midad.sedra.one", "custom_domain": true }],
-      "vars": { "MEDUSA_URL": "https://foulad-os-backend-production.up.railway.app", "PUBLISHABLE_KEY": "pk_7228499889dc4775b091c98dfcd9703734b05a3dbd98a913745ae95db545c40e" }
+      "vars": { "MEDUSA_URL": "https://api.sedra.one", "PUBLISHABLE_KEY": "pk_7228499889dc4775b091c98dfcd9703734b05a3dbd98a913745ae95db545c40e" }
     }
   }
 }

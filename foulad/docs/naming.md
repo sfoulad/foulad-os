@@ -16,4 +16,4 @@ Foulad Market). Foulad ID and Foulad ATM remain Foulad products that integrate w
 | Database tables and modules `foulad_*`, code paths `foulad/…`, routes `/foulad/...` | Renaming means data migrations and breaking API paths for no user benefit; invisible to users |
 | Legacy credentials `fos_ai_…`, `fos_int_…`, `fos_dev_…` and invite codes `FOS-…` | Already issued; still accepted. **New** ones are `sdr_ai_…`, `sdr_int_…`, `sdr_dev_…`, `SDR-XXXX-XXXX` |
 | App session token issuer/audience, backup file signature `FOSB1` | Changing them would invalidate sessions and old backups |
-| Temporary URLs `foulad-os-backend-production.up.railway.app`, `*.sameh-0d2.workers.dev` | Replaced by `api.`, `mcp.` and storefront hostnames on the Sedra domain once it is registered (DNS change needs approval) |
+| Legacy URLs `foulad-os-backend-production.up.railway.app`, `*.sameh-0d2.workers.dev` | Still served as fallbacks; official addresses are `api.sedra.one`, `mcp.sedra.one`, `media.sedra.one`, `foulad/midad/market.sedra.one` |

@@ -13,5 +13,5 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FouladMCP"] }],
   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "b887cd8fbe7e42d2920c5a36787a1d5f" }],
   "ratelimits": [{ "name": "RATE_LIMITER", "namespace_id": "4101", "simple": { "limit": 120, "period": 60 } }],
-  "vars": { "FOULAD_API_URL": "https://foulad-os-backend-production.up.railway.app", "PUBLIC_URL": "https://mcp.sedra.one" }
+  "vars": { "FOULAD_API_URL": "https://api.sedra.one", "PUBLIC_URL": "https://mcp.sedra.one" }
 }

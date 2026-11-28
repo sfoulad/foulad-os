@@ -1,6 +1,6 @@
 # Foulad app API (iOS)
 
-Base URL (development): `https://foulad-os-backend-production.up.railway.app/foulad/app`
+Base URL (development): `https://api.sedra.one/foulad/app`
 
 One app, three experiences, decided by the server from the signed-in account:
 

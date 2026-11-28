@@ -12,8 +12,8 @@ lives under `foulad/` and `.github/workflows/foulad-*.yml`.
 
 | Component | URL | Hosting |
 | --- | --- | --- |
-| Commerce API + Medusa Admin | https://foulad-os-backend-production.up.railway.app (admin at `/app`) | Railway, Amsterdam |
-| Agent API (OpenAPI 3.1) | https://foulad-os-backend-production.up.railway.app/foulad/openapi | Railway |
+| Commerce API + Medusa Admin | https://api.sedra.one (admin at `/app`) | Railway, Amsterdam |
+| Agent API (OpenAPI 3.1) | https://api.sedra.one/foulad/openapi | Railway |
 | MCP gateway | https://mcp.sedra.one/mcp | Cloudflare Workers |
 | Foulad Store (demo, English) | https://foulad.sedra.one | Cloudflare Workers |
 | Midad Store (demo, Arabic) | https://midad.sedra.one | Cloudflare Workers |
