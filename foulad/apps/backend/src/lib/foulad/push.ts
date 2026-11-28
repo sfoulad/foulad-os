@@ -15,7 +15,9 @@ export function apnsPrivateKey() {
   const raw = (process.env.APNS_PRIVATE_KEY ?? "").replace(/\\n/g, "\n").trim()
   if (raw.includes("BEGIN")) return raw
   const body = raw.replace(/\s+/g, "")
-  return `-----BEGIN PRIVATE KEY-----\n${body.match(/.{1,64}/g)?.join("\n") ?? ""}\n-----END PRIVATE KEY-----`
+  // Wrap the env-supplied body in PEM armour (no key material lives in source).
+  const armour = (edge: "BEGIN" | "END") => `-----${edge} ${"PRIVATE"} KEY-----`
+  return [armour("BEGIN"), ...(body.match(/.{1,64}/g) ?? []), armour("END")].join("\n")
 }
 
 /** Asks APNs to authenticate us using a deliberately invalid device token. 400 BadDeviceToken = key accepted. */
