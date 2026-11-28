@@ -1831,6 +1831,42 @@
       "string"
      ],
      "required": false
+    },
+    "$.modules[].availability": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.modules[].category": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.modules[].depends_on": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.modules[].depends_on[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.modules[].operations": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.modules[].operations[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
     }
    }
   },
@@ -2765,6 +2801,25 @@
       "string"
      ],
      "required": false
+    },
+    "$.tenants[].industry": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.tenants[].logo_url": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.tenants[].marketplace_operator": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
     }
    }
   },
@@ -3019,6 +3074,7 @@
     },
     "$.entries[].tenant_id": {
      "types": [
+      "null",
       "string"
      ],
      "required": false
@@ -3279,6 +3335,978 @@
       "string"
      ],
      "required": false
+    },
+    "$.report": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.report.breakdowns": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.report.breakdowns.by_business": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.report.breakdowns.by_business[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].handle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.report.breakdowns.by_category[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.report.breakdowns.by_channel[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.report.breakdowns.by_payment_method[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.report.breakdowns.by_payment_status[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_vendor": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.report.definitions": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.report.definitions.canceled_count": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.discounts": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.marketplace_orders": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.orders_count": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.paid": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.processing_fees": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.refunds": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.sedra_revenue": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.shipping": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.taxes": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.domain": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.filters": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.report.filters.environment": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.is_sedra_revenue": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.report.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.report.period.boundaries": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.period.interval": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.period.timezone": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.series": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.report.series[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.series[].bucket": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.summary": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.report.summary.by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.report.summary.by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
     }
    }
   },
@@ -3476,6 +4504,1518 @@
       "number"
      ],
      "required": false
+    },
+    "$.reports": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.by_marketplace": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.by_vendor": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.definitions": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.definitions.commission_base": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.definitions.commission_earned": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.definitions.commission_rates": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.definitions.commission_reversed": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.definitions.marketplace_gross_transaction_volume": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.definitions.processing_fees": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.definitions.vendor_gross_earnings": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.definitions.vendor_net_earnings": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.definitions.vendor_payable": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.domain": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.filters": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.filters.environment": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.marketplace_gross_transaction_volume": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.payouts": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.payouts.confirmed": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.payouts.note": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.period.boundaries": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.period.interval": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.period.timezone": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.series": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.summary": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.marketplace_commissions.summary.by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.breakdowns": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.breakdowns.by_business": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.breakdowns.by_business[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_business[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_business[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_business[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_business[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_business[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_business[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_business[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_business[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_business[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_business[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_business[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_business[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_business[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_business[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_business[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_business[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_business[].handle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_business[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_business[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_business[].tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_category": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.breakdowns.by_category[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_category[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_category[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_category[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_category[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_category[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_category[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_category[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_category[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_category[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_category[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_category[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_category[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_category[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_category[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_category[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_category[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_category[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_channel": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.breakdowns.by_channel[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_channel[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_channel[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_channel[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_channel[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_channel[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_channel[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_channel[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_channel[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_channel[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_channel[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_channel[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_channel[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_channel[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_channel[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_channel[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_channel[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_channel[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_method": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_method[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_method[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_method[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_method[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_method[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_method[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_method[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_method[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_method[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_method[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_method[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_method[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_method[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_method[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_method[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_method[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_method[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_method[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_status": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_status[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_status[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_status[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_status[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_status[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_status[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_status[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_status[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_status[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_status[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_status[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_status[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_status[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_status[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_status[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_status[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_status[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_payment_status[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.breakdowns.by_vendor": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.definitions": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.definitions.canceled_count": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.definitions.discounts": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.definitions.gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.definitions.marketplace_orders": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.definitions.net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.definitions.orders_count": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.definitions.outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.definitions.paid": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.definitions.processing_fees": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.definitions.refunds": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.definitions.sedra_revenue": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.definitions.shipping": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.definitions.taxes": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.definitions.total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.domain": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.filters": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.filters.environment": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.is_sedra_revenue": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.period.boundaries": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.period.interval": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.period.timezone": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.series": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.series[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.series[].bucket": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.series[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.series[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.series[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.series[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.series[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.series[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.series[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.series[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.series[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.series[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.series[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.series[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.series[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.series[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.series[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.series[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.summary": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.summary.by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.merchant_sales.summary.by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.summary.by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.summary.by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.summary.by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.summary.by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.summary.by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.summary.by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.summary.by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.summary.by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.summary.by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.summary.by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.summary.by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.summary.by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.summary.by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.merchant_sales.summary.by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.sedra_platform": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.sedra_platform.by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.sedra_platform.domain": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.sedra_platform.environment": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.sedra_platform.excluded": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.sedra_platform.excluded[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.reports.sedra_platform.note": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.sedra_platform.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.sedra_platform.period.boundaries": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.sedra_platform.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.sedra_platform.period.interval": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.sedra_platform.period.timezone": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.sedra_platform.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.accounts": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.accounts.active": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.accounts.by_plan": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.accounts.by_status": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.accounts.cancelled": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.accounts.cancelled_in_period": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.accounts.churn_rate": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.accounts.new_in_period": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.accounts.past_due": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.accounts.total": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.accounts.trialing": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.accounts.trials_ending_in_period": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.accounts.upcoming_renewals_30d": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.arr": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.billing_mode": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.definitions": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.definitions.arr": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.definitions.churn_rate": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.definitions.collected": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.definitions.environment": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.definitions.invoiced": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.definitions.mrr": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.definitions.outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.definitions.recognized": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.domain": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.environment": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.filters": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.filters.environment": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.invoices": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.invoices.issued_in_period": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.invoices.outstanding_now": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.invoices.paid_in_period": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.invoices.voided_in_period": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.live_billing_active": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.mrr": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.period.boundaries": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.period.interval": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.period.timezone": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.revenue": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.revenue.collected": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.revenue.invoiced": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.revenue.recognized": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.reports.subscriptions.revenue.refunds_and_credits": {
+     "types": [
+      "array"
+     ],
+     "required": true
     }
    }
   },
@@ -3520,6 +6060,7 @@
     },
     "$.users[].email": {
      "types": [
+      "null",
       "string"
      ],
      "required": false
@@ -3863,6 +6404,128 @@
       "string"
      ],
      "required": false
+    },
+    "$.domains[].action": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.domains[].alert": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.domains[].domain_id": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.domains[].environment": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.domains[].kind": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.domains[].message": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.domains[].message.ar": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.domains[].message.en": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.domains[].severity": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.domains[].source": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.domains[].stale": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.domains[].state": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.summary": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.summary.active": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.summary.alerts": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.summary.dns_failures": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.summary.https_failures": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.summary.ignored_development": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.summary.pending_verification": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.summary.total": {
+     "types": [
+      "number"
+     ],
+     "required": true
     }
    }
   },
@@ -4120,6 +6783,156 @@
       "number"
      ],
      "required": false
+    },
+    "$.classifications": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.classifications.commercial": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.classifications.commercial.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.classifications.commercial.description": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.classifications.commercial.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.classifications.development": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.classifications.development.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.classifications.development.description": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.classifications.development.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.classifications.internal_test": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.classifications.internal_test.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.classifications.internal_test.description": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.classifications.internal_test.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.classifications.sandbox": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.classifications.sandbox.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.classifications.sandbox.description": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.classifications.sandbox.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.plans[].billing_live": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.plans[].classification": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.plans[].classification_label": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.plans[].classification_label.ar": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.plans[].classification_label.description": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.plans[].classification_label.en": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.plans[].display_name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.plans[].offerable": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
     }
    }
   },
@@ -4253,6 +7066,18 @@
       "string"
      ],
      "required": true
+    },
+    "$.accounts[].activated_at": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.accounts[].cancelled_at": {
+     "types": [
+      "null"
+     ],
+     "required": false
     }
    }
   },
@@ -4474,6 +7299,60 @@
       "string"
      ],
      "required": true
+    },
+    "$.tenant.industry": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.tenant.logo_url": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.tenant.roles": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.tenant.roles.independent_merchant": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.tenant.roles.is_sedra_marketplace": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.tenant.roles.marketplace_operator": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.tenant.roles.marketplace_participant": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.tenant.roles.mode": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.roles.mode_meaning": {
+     "types": [
+      "string"
+     ],
+     "required": true
     }
    }
   },
@@ -4600,6 +7479,54 @@
       "string"
      ],
      "required": true
+    },
+    "$.modules[].availability": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.modules[].category": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.modules[].depends_on": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.modules[].depends_on[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.modules[].sales_channels": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.modules[].sales_channels[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.modules[].screens": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.modules[].screens[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
     }
    }
   },
@@ -4737,6 +7664,104 @@
       "string"
      ],
      "required": true
+    },
+    "$.definitions": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.definitions[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.definitions[].availability": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.definitions[].category": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.definitions[].custom_allowance": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.definitions[].enforcement": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.definitions[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.definitions[].kind": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.definitions[].name": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.definitions[].name.ar": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.definitions[].name.en": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.definitions[].plan_value": {
+     "types": [
+      "boolean",
+      "null"
+     ],
+     "required": false
+    },
+    "$.definitions[].source": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.definitions[].state": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.definitions[].unlimited": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.definitions[].value": {
+     "types": [
+      "boolean",
+      "null"
+     ],
+     "required": false
     }
    }
   },
@@ -4916,6 +7941,205 @@
       "null"
      ],
      "required": true
+    },
+    "$.business_roles": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.business_roles.independent_merchant": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.business_roles.is_sedra_marketplace": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.business_roles.marketplace_operator": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.business_roles.marketplace_participant": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.business_roles.mode": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.business_roles.mode_meaning": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.marketplace_operator": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.marketplace_operator.accepting_vendors": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.marketplace_operator.enabled": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.marketplace_operator.is_sedra_marketplace": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.marketplace_operator.participants": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.marketplace_operator.participants.approved": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.marketplace_operator.participants.pending": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.marketplace_operator.vendors": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.sales_channels[].actions": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].actions[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].actions[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].actions[].label": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].actions[].method": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].actions[].min_role": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].actions[].path": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].approval_status": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].commission_rate": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].description": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].kind": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].marketplace": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].marketplace.handle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].marketplace.is_sedra_marketplace": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].marketplace.name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].marketplace.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].name_ar": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].participation_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
     }
    }
   },
@@ -4969,6 +8193,217 @@
       "string"
      ],
      "required": true
+    },
+    "$.active_channels": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.active_channels[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.business_roles": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.business_roles.independent_merchant": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.business_roles.is_sedra_marketplace": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.business_roles.marketplace_operator": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.business_roles.marketplace_participant": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.business_roles.mode": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.business_roles.mode_meaning": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.marketplace_operator": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.marketplace_operator.accepting_vendors": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.marketplace_operator.enabled": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.marketplace_operator.is_sedra_marketplace": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.marketplace_operator.participants": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.marketplace_operator.participants.approved": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.marketplace_operator.participants.pending": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.marketplace_operator.vendors": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.sales_channels[].actions": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].actions[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].actions[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].actions[].label": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].actions[].method": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].actions[].min_role": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].actions[].path": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].approval_status": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].commission_rate": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].description": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].kind": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].marketplace": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].marketplace.handle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].marketplace.is_sedra_marketplace": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].marketplace.name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].marketplace.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].name_ar": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].participation_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
     }
    }
   },
@@ -6189,6 +9624,5339 @@
       "string"
      ],
      "required": false
+    }
+   }
+  },
+  "/sedra/app/admin/entitlements/catalog": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.entitlements": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.entitlements[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.entitlements[].availability": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.entitlements[].category": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.entitlements[].depends_on": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.entitlements[].depends_on[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.entitlements[].description": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.entitlements[].enforcement": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.entitlements[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.entitlements[].kind": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.entitlements[].maximum": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.entitlements[].minimum": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.entitlements[].name": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.entitlements[].name.ar": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.entitlements[].name.en": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.entitlements[].unlimited_value": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.entitlements[].value_type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.plan_classifications": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.plan_classifications.commercial": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.plan_classifications.commercial.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.plan_classifications.commercial.description": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.plan_classifications.commercial.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.plan_classifications.development": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.plan_classifications.development.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.plan_classifications.development.description": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.plan_classifications.development.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.plan_classifications.internal_test": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.plan_classifications.internal_test.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.plan_classifications.internal_test.description": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.plan_classifications.internal_test.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.plan_classifications.sandbox": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.plan_classifications.sandbox.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.plan_classifications.sandbox.description": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.plan_classifications.sandbox.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/admin/billing/invoices?status=open&limit=100": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.invoices": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/admin/marketplace/participations": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.count": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.next_cursor": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.participations": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.participations[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.participations[].commission_rate": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.participations[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].decide_path": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].decided_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].decided_by": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].marketplace": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.participations[].marketplace.handle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].marketplace.is_sedra_marketplace": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.participations[].marketplace.name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].marketplace.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].merchant": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.participations[].merchant.handle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].merchant.name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].merchant.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].note": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].requested_by": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].vendor_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sedra_marketplace": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.sedra_marketplace.handle": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.sedra_marketplace.name": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.sedra_marketplace.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/admin/customers": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.count": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.customers": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.customers[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.customers[].account_type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.customers[].businesses_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.customers[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.customers[].email": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.customers[].first_name": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.customers[].full_name": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.customers[].has_account": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.customers[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.customers[].last_name": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.customers[].phone": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.next_cursor": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.totals": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.totals.business_relationships": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.totals.guest_records": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.totals.note": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.totals.unique_registered_customers": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/admin/tenants/{tenant}/customers": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.count": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.customers": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.next_cursor": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.note": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/businesses/{tenant}/customers": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.count": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.customers": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.next_cursor": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.note": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/me/profile": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.profile": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.profile.avatar_url": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.profile.created_at": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.profile.display_name": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.profile.email": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.profile.email_source": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.profile.first_name": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.profile.full_name": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.profile.last_name": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.profile.locale": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.profile.notification_categories": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.profile.notification_categories[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.profile.notification_categories[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.profile.notification_categories[].name": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.profile.notification_categories[].name.ar": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.profile.notification_categories[].name.en": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.profile.phone": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.profile.phone_verified": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.profile.preferences": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.profile.preferences.notifications": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.profile.preferences.notifications.applications": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.profile.preferences.notifications.approvals": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.profile.preferences.notifications.bookings": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.profile.preferences.notifications.devices": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.profile.preferences.notifications.orders": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.profile.preferences.notifications.payments": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.profile.preferences.notifications.platform": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.profile.sign_in_methods": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.profile.user_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/me/identities": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.available_providers": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.available_providers[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.available_providers[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.available_providers[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.can_unlink": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.identities": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.identities[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.identities[].display_name": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.identities[].email": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.identities[].email_verified": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.identities[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.identities[].is_private_relay": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.identities[].last_login_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.identities[].linked_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.identities[].provider": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/me/sessions": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.current_session_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.sessions": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.sessions[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.sessions[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sessions[].device_name": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.sessions[].expires_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sessions[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sessions[].is_current": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.sessions[].last_used_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sessions[].platform": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.sessions[].sign_in_method": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sessions[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/admin/finance/filters": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.definitions": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.definitions.commissions": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.definitions.commissions.commission_base": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.commissions.commission_earned": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.commissions.commission_rates": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.commissions.commission_reversed": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.commissions.marketplace_gross_transaction_volume": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.commissions.processing_fees": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.commissions.vendor_gross_earnings": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.commissions.vendor_net_earnings": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.commissions.vendor_payable": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.sales": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.definitions.sales.canceled_count": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.sales.discounts": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.sales.gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.sales.marketplace_orders": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.sales.net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.sales.orders_count": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.sales.outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.sales.paid": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.sales.processing_fees": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.sales.refunds": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.sales.sedra_revenue": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.sales.shipping": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.sales.taxes": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.sales.total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.subscriptions": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.definitions.subscriptions.arr": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.subscriptions.churn_rate": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.subscriptions.collected": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.subscriptions.environment": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.subscriptions.invoiced": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.subscriptions.mrr": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.subscriptions.outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.subscriptions.recognized": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.filters": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.filters.categories": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.filters.categories[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.filters.channels": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.filters.channels[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.filters.date_semantics": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.filters.environments": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.filters.environments[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.filters.intervals": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.filters.intervals[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.filters.invoice_statuses": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.filters.invoice_statuses[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.filters.max_period_days": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.filters.payment_statuses": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.filters.payment_statuses[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.filters.settlement_statuses": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.filters.settlement_statuses[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.filters.subscription_statuses": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.filters.subscription_statuses[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/admin/finance/sales": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.breakdowns": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.breakdowns.by_business": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.breakdowns.by_business[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].handle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.breakdowns.by_category[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.breakdowns.by_channel[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.breakdowns.by_payment_method[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.breakdowns.by_payment_status[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_vendor": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.definitions": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.definitions.canceled_count": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.discounts": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.marketplace_orders": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.orders_count": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.paid": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.processing_fees": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.refunds": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.sedra_revenue": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.shipping": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.taxes": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.domain": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.filters": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.filters.environment": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.is_sedra_revenue": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.period.boundaries": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.interval": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.timezone": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.series": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.series[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.series[].bucket": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.summary": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.summary.by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.summary.by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/admin/finance/transactions": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.count": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.filters": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.filters.environment": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.next_cursor": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.period.boundaries": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.interval": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.timezone": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.transactions": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.transactions[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.transactions[].bucket": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].business": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].canceled": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.transactions[].channel": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].environment": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].kind": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].payment_method": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].payment_status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].reference": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/admin/finance/subscriptions": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.accounts": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.accounts.active": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.accounts.by_plan": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.accounts.by_status": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.accounts.cancelled": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.accounts.cancelled_in_period": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.accounts.churn_rate": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.accounts.new_in_period": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.accounts.past_due": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.accounts.total": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.accounts.trialing": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.accounts.trials_ending_in_period": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.accounts.upcoming_renewals_30d": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.arr": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.billing_mode": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.definitions.arr": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.churn_rate": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.collected": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.environment": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.invoiced": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.mrr": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.recognized": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.domain": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.environment": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.filters": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.filters.environment": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.invoices": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.invoices.issued_in_period": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.invoices.outstanding_now": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.invoices.paid_in_period": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.invoices.voided_in_period": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.live_billing_active": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.mrr": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.period.boundaries": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.interval": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.timezone": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.revenue": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.revenue.collected": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.revenue.invoiced": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.revenue.recognized": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.revenue.refunds_and_credits": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/admin/finance/commissions": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.by_marketplace": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.by_vendor": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.definitions": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.definitions.commission_base": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.commission_earned": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.commission_rates": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.commission_reversed": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.marketplace_gross_transaction_volume": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.processing_fees": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.vendor_gross_earnings": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.vendor_net_earnings": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.vendor_payable": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.domain": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.filters": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.filters.environment": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.marketplace_gross_transaction_volume": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.payouts": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.payouts.confirmed": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.payouts.note": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.period.boundaries": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.interval": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.timezone": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.series": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.summary": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.summary.by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/admin/finance/overview": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.domain": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.environment": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.excluded": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.excluded[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.note": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.period.boundaries": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.interval": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.timezone": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/admin/analytics?tenant={tenant}&interval=week": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.note": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.interval": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.report.breakdowns": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.report.breakdowns.by_business": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.report.breakdowns.by_business[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].handle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_business[].tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.report.breakdowns.by_category[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_category[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.report.breakdowns.by_channel[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_channel[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.report.breakdowns.by_payment_method[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_method[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.report.breakdowns.by_payment_status[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_payment_status[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.breakdowns.by_vendor": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.report.definitions": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.report.definitions.canceled_count": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.discounts": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.marketplace_orders": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.orders_count": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.paid": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.processing_fees": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.refunds": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.sedra_revenue": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.shipping": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.taxes": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.definitions.total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.domain": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.filters": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.report.filters.environment": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.filters.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.is_sedra_revenue": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.report.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.report.period.boundaries": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.period.interval": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.period.timezone": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.report.series": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.report.series[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.series[].bucket": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.series[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.summary": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.report.summary.by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.report.summary.by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.report.summary.by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/businesses/{tenant}/reports/sales": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.breakdowns": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.breakdowns.by_business": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.breakdowns.by_business[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].handle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_business[].tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.breakdowns.by_category[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_category[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.breakdowns.by_channel[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_channel[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.breakdowns.by_payment_method[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_method[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.breakdowns.by_payment_status[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_payment_status[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.breakdowns.by_vendor": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.definitions": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.definitions.canceled_count": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.discounts": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.marketplace_orders": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.orders_count": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.paid": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.processing_fees": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.refunds": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.sedra_revenue": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.shipping": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.taxes": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.definitions.total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.domain": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.filters": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.filters.environment": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.filters.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.is_sedra_revenue": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.period.boundaries": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.interval": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.timezone": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.series": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.series[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.series[].bucket": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.summary": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.summary.by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.summary.by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.summary.by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/businesses/{tenant}/reports/transactions": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.count": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.filters": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.filters.environment": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.filters.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.next_cursor": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.period.boundaries": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.interval": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.timezone": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.transactions": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.transactions[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.transactions[].bucket": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].business": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].canceled": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.transactions[].channel": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].environment": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].kind": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].payment_method": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].payment_status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].reference": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.transactions[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/businesses/{tenant}/reports/marketplace": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.as_operator": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.as_participant": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.environment": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.period.boundaries": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.interval": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.timezone": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
     }
    }
   },

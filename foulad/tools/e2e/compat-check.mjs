@@ -55,6 +55,13 @@ const ENDPOINTS = [
   APP(`/businesses/${T}/billing`), APP(`/businesses/${T}/marketplace/participations`),
   APP(`/businesses/${T}/website/versions`), APP(`/businesses/${T}/marketplace/listings`),
   APP("/admin/approvals"), { path: "/sedra/app/admin/users/{self}", auth: "app" }, { path: `/sedra/app/businesses/${MKT}/marketplace/operator/participants`, auth: "app", key: "/sedra/app/businesses/{marketplace}/marketplace/operator/participants" },
+  // Build 4 (Sedra app) and Sedra Core architecture, customers, profile and finance endpoints.
+  APP("/admin/entitlements/catalog"), APP("/admin/billing/invoices?status=open&limit=100"), APP("/admin/marketplace/participations"),
+  APP("/admin/customers"), APP(`/admin/tenants/${T}/customers`), APP(`/businesses/${T}/customers`),
+  APP("/me/profile"), APP("/me/identities"), APP("/me/sessions"),
+  APP("/admin/finance/filters"), APP("/admin/finance/sales"), APP("/admin/finance/transactions"), APP("/admin/finance/subscriptions"),
+  APP("/admin/finance/commissions"), APP("/admin/finance/overview"), APP(`/admin/analytics?tenant=${T}&interval=week`),
+  APP(`/businesses/${T}/reports/sales`), APP(`/businesses/${T}/reports/transactions`), APP(`/businesses/${T}/reports/marketplace`),
   STORE("/tenant"), STORE("/categories"), STORE("/site"), STORE("/payment-providers"), STORE("/booking/services"), STORE("/booking/locations"),
   // Read-only capabilities the Sedra app calls through /sedra/app/invoke (tenant: business handle, or none).
   ...[

@@ -17,4 +17,7 @@ export const BillingAccount = model.define("foulad_billing_account", {
   current_period_start: model.dateTime().nullable(),
   current_period_end: model.dateTime().nullable(),
   note: model.text().nullable(),
+  // Lifecycle dates for subscription metrics (null before 2026-11-29).
+  activated_at: model.dateTime().nullable(),
+  cancelled_at: model.dateTime().nullable(),
 })

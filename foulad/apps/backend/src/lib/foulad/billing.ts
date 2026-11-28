@@ -80,7 +80,10 @@ export async function updateAccount(c: C, tenantId: string, b: { plan_code?: str
     invalidateModuleGate(tenantId)
   }
   const { trial_ends_at, ...rest } = b
-  return svc(c).updateBillingAccounts({ id: a.id, ...rest, ...(trial_ends_at !== undefined ? { trial_ends_at: trial_ends_at ? new Date(trial_ends_at) : null } : {}) })
+  const lifecycle = b.status && b.status !== a.status
+    ? { ...(b.status === "cancelled" ? { cancelled_at: new Date() } : {}), ...(b.status === "active" ? { activated_at: a.activated_at ?? new Date(), cancelled_at: null } : {}) }
+    : {}
+  return svc(c).updateBillingAccounts({ id: a.id, ...rest, ...lifecycle, ...(trial_ends_at !== undefined ? { trial_ends_at: trial_ends_at ? new Date(trial_ends_at) : null } : {}) })
 }
 
 export async function listAccounts(c: C) {
@@ -153,7 +156,7 @@ export async function markPaid(c: C, id: string, b: { method: "sandbox" | "bank_
   await svc(c).createBillingLedgerEntries({ tenant_id: i.tenant_id, invoice_id: i.id, kind: "invoice_paid", mode: i.mode, currency_code: i.currency_code, amount: i.total, reference: b.reference ?? null, actor, occurred_at: now })
   const a = await ensureAccount(c, i.tenant_id)
   const line = (i.lines ?? [])[0]
-  if (line?.service_start) await svc(c).updateBillingAccounts({ id: a.id, status: "active", current_period_start: new Date(line.service_start), current_period_end: new Date(line.service_end) })
+  if (line?.service_start) await svc(c).updateBillingAccounts({ id: a.id, status: "active", activated_at: a.activated_at ?? now, current_period_start: new Date(line.service_start), current_period_end: new Date(line.service_end) })
   return invoiceView(u)
 }
 

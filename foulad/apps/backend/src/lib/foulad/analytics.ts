@@ -7,7 +7,7 @@ import { platformRevenue } from "./billing"
  * Wording matters: these are MERCHANT sales (GMV). Sedra's own revenue is reported separately.
  */
 type Container = any
-export type Interval = "day" | "week" | "month"
+export type Interval = "day" | "week" | "month" | "quarter" | "year"
 
 const pg = (c: Container) => c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
 const LATEST_SUMMARY = `(select distinct on (order_id) order_id, totals from order_summary where deleted_at is null order by order_id, version desc)`

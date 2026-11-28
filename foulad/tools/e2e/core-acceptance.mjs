@@ -267,12 +267,12 @@ await check("merchant isolation: notes stay with one business; unrelated busines
 await check("cross-domain sign-in: host-bound, PKCE-checked, single-use handoff", async () => {
   const verifier = crypto.randomBytes(32).toString("base64url")
   const challenge = crypto.createHash("sha256").update(verifier).digest("base64url")
-  const host = LOCAL ? "localhost" : "midad.sedra.one"
+  const host = `${QA}.sedra.one`
   const bad = await http("POST", "/store/sedra/auth/handoff", { token: shopper.token, pk: PK(QA), body: { host: "evil.example.com", code_challenge: challenge } })
   assert(bad.status === 400 && bad.json.error.details.reason === "unknown_host", `unknown host ${bad.status}`)
   const st = await http("POST", "/store/sedra/auth/handoff", { token: shopper.token, pk: PK(QA), body: { host, code_challenge: challenge } })
   assert(st.status === 200 && st.json.code?.startsWith("sdr_ho_"), `start ${st.status} ${JSON.stringify(st.json).slice(0, 200)}`)
-  const target = LOCAL ? QA : "midad-store"
+  const target = QA
   const wrong = await http("POST", "/store/sedra/auth/handoff/exchange", { pk: PK(target), body: { code: st.json.code, code_verifier: "x".repeat(43), host } })
   assert(wrong.status === 401, `wrong verifier ${wrong.status}`)
   const st2 = await http("POST", "/store/sedra/auth/handoff", { token: shopper.token, pk: PK(QA), body: { host, code_challenge: challenge } })
@@ -302,6 +302,89 @@ await check("customer migration: dry-run report, idempotent link backfill, nothi
     const again = await http("POST", "/sedra/app/admin/customers/reconcile", { token: admin, body: {} })
     assert(again.json.relationships_to_link === 0, "idempotent")
   }
+})
+
+/* ---------------------------------------------------------------- finance */
+const milli = (v) => { const [i, d = ""] = String(v).split("."); const n = BigInt(i.replace("-", "")) * 1000n + BigInt((d + "000").slice(0, 3)); return String(v).startsWith("-") ? -n : n }
+const sumBy = (rows, cur, key) => rows.filter((r) => r.currency_code === cur).reduce((s, r) => s + milli(r[key]), 0n)
+const YEAR = { from: new Date(Date.now() - 360 * 864e5).toISOString(), to: new Date(Date.now() + 864e5).toISOString() }
+const qs = (o) => new URLSearchParams(o).toString()
+await check("finance filters metadata and definitions", async () => {
+  const r = await http("GET", "/sedra/app/admin/finance/filters", { token: admin })
+  assert(r.status === 200 && r.json.filters.intervals.includes("quarter") && r.json.definitions.sales.net_sales && r.json.definitions.subscriptions.mrr, `status ${r.status}`)
+  const bad = await http("GET", `/sedra/app/admin/finance/sales?timezone=Mars/Base`, { token: admin })
+  assert(bad.status === 400 && bad.json.error.details.reason === "invalid_timezone", "invalid timezone")
+})
+await check("sales: summary, series and transaction list agree (same filters), BHD has 3 decimals", async () => {
+  const p = { ...YEAR, environment: "sandbox", interval: "month", timezone: "Asia/Bahrain" }
+  const r = await http("GET", `/sedra/app/admin/finance/sales?${qs(p)}`, { token: admin })
+  assert(r.status === 200 && r.json.is_sedra_revenue === false && r.json.period.timezone === "Asia/Bahrain", `status ${r.status} ${JSON.stringify(r.json).slice(0, 200)}`)
+  const tx = []
+  let cursor = null
+  do { const t = await http("GET", `/sedra/app/admin/finance/transactions?${qs({ ...p, limit: "200", ...(cursor ? { cursor } : {}) })}`, { token: admin }); assert(t.status === 200, `tx ${t.status}`); tx.push(...t.json.transactions); cursor = t.json.next_cursor } while (cursor)
+  for (const c of r.json.summary.by_currency) {
+    const live = tx.filter((t) => !t.canceled)
+    assert(sumBy(live, c.currency_code, "total_sales") === milli(c.total_sales), `total ${c.currency_code}`)
+    assert(sumBy(live, c.currency_code, "paid") === milli(c.paid), `paid ${c.currency_code}`)
+    const seriesTotal = r.json.series.flatMap((s) => s.by_currency).filter((x) => x.currency_code === c.currency_code).reduce((s, x) => s + milli(x.total_sales), 0n)
+    assert(seriesTotal === milli(c.total_sales), "series sum")
+    assert(milli(c.net_sales) === milli(c.gross_sales) - milli(c.discounts) - milli(c.refunds), "net = gross - discounts - refunds")
+    if (c.currency_code === "bhd") assert(/^\d+\.\d{3}$/.test(c.total_sales), `3 decimals: ${c.total_sales}`)
+  }
+  const cats = r.json.breakdowns.by_category.map((x) => x.key)
+  assert(cats.every((k) => ["product", "reservation"].includes(k)), "categories")
+})
+await check("sales: sandbox data never appears in production reports", async () => {
+  const t = await http("GET", `/sedra/app/admin/finance/transactions?${qs({ ...YEAR, environment: "production", limit: "200" })}`, { token: admin })
+  assert(t.status === 200 && t.json.transactions.every((x) => x.environment === "production" && !/^qa-/.test(x.business ?? "")), "production only")
+  const qa = await http("GET", `/sedra/app/admin/finance/sales?${qs({ ...YEAR, tenant: QA })}`, { token: admin })
+  assert(qa.json.summary.by_currency.every((c) => c.orders_count === 0 && c.reservations_count === 0), "QA business is test data")
+})
+await check("sales: from inclusive, to exclusive", async () => {
+  const t = await http("GET", `/sedra/app/admin/finance/transactions?${qs({ ...YEAR, environment: "sandbox", limit: "1" })}`, { token: admin })
+  const one = t.json.transactions[0]
+  if (!one) return
+  const at = one.created_at
+  const incl = await http("GET", `/sedra/app/admin/finance/transactions?${qs({ from: at, to: new Date(Date.parse(at) + 1).toISOString(), environment: "sandbox" })}`, { token: admin })
+  assert(incl.json.transactions.some((x) => x.id === one.id), "from is inclusive")
+  const excl = await http("GET", `/sedra/app/admin/finance/transactions?${qs({ from: new Date(Date.parse(at) - 864e5).toISOString(), to: at, environment: "sandbox" })}`, { token: admin })
+  assert(!excl.json.transactions.some((x) => x.id === one.id), "to is exclusive")
+})
+await check("merchant report equals the platform report filtered to that business", async () => {
+  const p = { ...YEAR, environment: "sandbox", timezone: "UTC" }
+  const m = await http("GET", `/sedra/app/businesses/${NOQAT}/reports/sales?${qs(p)}`, { token: admin })
+  const a = await http("GET", `/sedra/app/admin/finance/sales?${qs({ ...p, tenant: NOQAT })}`, { token: admin })
+  assert(m.status === 200 && JSON.stringify(m.json.summary) === JSON.stringify(a.json.summary), "same numbers")
+  const mk = await http("GET", `/sedra/app/businesses/${NOQAT}/reports/marketplace?${qs(p)}`, { token: admin })
+  assert(mk.status === 200 && Array.isArray(mk.json.as_participant) && mk.json.as_operator === null, "marketplace channel report")
+})
+await check("commissions: Sedra vs operator split, vendor payable by settlement, settle needs a payable share and a reference", async () => {
+  const r = await http("GET", `/sedra/app/admin/finance/commissions?${qs({ ...YEAR, environment: "sandbox" })}`, { token: admin })
+  assert(r.status === 200 && Array.isArray(r.json.summary.by_currency) && r.json.definitions.commission_earned, `status ${r.status}`)
+  for (const c of r.json.summary.by_currency) {
+    assert("sedra" in c.commission_earned && "operators" in c.commission_earned && "settled" in c.vendor_payable, "split")
+    assert(milli(c.vendor_net_earnings) === milli(c.vendor_gross_earnings) - milli(c.commission_earned.sedra) - milli(c.commission_earned.operators), "net = gross - commission")
+  }
+  const refused = await http("POST", "/sedra/app/admin/marketplace/vendor-orders/vord_missing/settle", { token: admin, body: { reference: "BANK-1", confirmed: true } })
+  assert(refused.status === 404, "unknown share")
+  const noRef = await http("POST", "/sedra/app/admin/marketplace/vendor-orders/vord_missing/settle", { token: admin, body: { confirmed: true } })
+  assert(noRef.status === 400, "reference required")
+})
+await check("subscriptions: live billing off, sandbox apart, MRR/ARR per currency", async () => {
+  const live = await http("GET", `/sedra/app/admin/finance/subscriptions?${qs(YEAR)}`, { token: admin })
+  assert(live.status === 200 && live.json.live_billing_active === false && live.json.billing_mode === "live", `status ${live.status}`)
+  const sb = await http("GET", `/sedra/app/admin/finance/subscriptions?${qs({ ...YEAR, environment: "sandbox" })}`, { token: admin })
+  assert(sb.status === 200 && sb.json.billing_mode === "sandbox" && Array.isArray(sb.json.mrr) && sb.json.arr.length === sb.json.mrr.length, "sandbox")
+  for (const m of sb.json.mrr) assert(milli(sb.json.arr.find((a) => a.currency_code === m.currency_code).amount) === milli(m.amount) * 12n, "arr = 12 x mrr")
+})
+await check("Sedra platform overview excludes merchant sales and test data; no invented profit", async () => {
+  const r = await http("GET", `/sedra/app/admin/finance/overview?${qs(YEAR)}`, { token: admin })
+  assert(r.status === 200 && r.json.excluded.includes("merchant sales"), `status ${r.status}`)
+  for (const c of r.json.by_currency) assert(c.profit === null && c.platform_costs === null, "no invented profit")
+  const f = await http("GET", `/sedra/app/admin/finance?${qs(YEAR)}`, { token: admin })
+  assert(f.status === 200 && f.json.merchant_sales && f.json.sedra_platform_revenue && f.json.reports?.sedra_platform, "legacy fields kept + reports")
+  const an = await http("GET", `/sedra/app/admin/analytics?${qs({ ...YEAR, interval: "quarter" })}`, { token: admin })
+  assert(an.status === 200 && Array.isArray(an.json.series) && an.json.report?.summary, "analytics legacy + report")
 })
 
 export const results = { failed, total }

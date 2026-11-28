@@ -1,0 +1,72 @@
+# Sedra financial reporting
+
+Sedra reports money in three separate domains. Their amounts are never added together, and amounts in different currencies are never combined.
+
+| Domain | Source | Whose money | Endpoints |
+| --- | --- | --- | --- |
+| A. Merchant sales | Medusa orders (`raw_*` totals) and `foulad_booking` | The merchant's. It is **never** Sedra revenue. | `/sedra/app/admin/finance/sales`, `/admin/finance/transactions`, `/businesses/{t}/reports/sales`, `/businesses/{t}/reports/transactions` |
+| B. Sedra subscriptions | `foulad_billing_account`, `foulad_billing_invoice`, `foulad_billing_ledger` | Sedra's (live mode only) | `/sedra/app/admin/finance/subscriptions` |
+| C. Marketplace commissions | `foulad_vendor_order` shares | Sedra's when `commission_recipient = sedra` (the Sedra Marketplace). Otherwise it belongs to the marketplace operator. Vendor payables belong to the vendors. | `/sedra/app/admin/finance/commissions`, `/businesses/{t}/reports/marketplace` |
+| D. Sedra platform overview | B plus Sedra's share of C | Sedra's | `/sedra/app/admin/finance/overview` |
+
+`/sedra/app/admin/finance` and `/sedra/app/admin/analytics` keep their original fields, which are unfiltered. In addition, `/finance` returns `reports.{merchant_sales, subscriptions, marketplace_commissions, sedra_platform}` and `/analytics` returns `report`; both are built with the filters below.
+
+## Filters (the same on every report)
+
+| Filter | Meaning |
+| --- | --- |
+| `from`, `to` | ISO instants. `from` is inclusive and `to` is exclusive. The default period is the last 30 days; the maximum is 5 years. |
+| `timezone` | IANA name, default `UTC`. Buckets are calendar periods in that timezone. Merchant reports default to the business's timezone. |
+| `interval` | `day`, `week` (weeks start on Monday), `month`, `quarter` or `year`. |
+| `environment` | `production` (default) or `sandbox`. Sandbox covers sandbox payment providers, QA businesses (`qa-*`) and sandbox billing. It is never mixed into production figures. |
+| `tenant`, `currency`, `channel` | `channel` is `website`, `marketplace` or `vending`. |
+| `category` | `product` or `reservation`. |
+| `payment_provider`, `payment_status` | Merchant sales only. |
+| `marketplace`, `vendor`, `settlement_status` | Commissions only. |
+| `plan`, `status`, `invoice_status` | Subscriptions only. |
+| `limit`, `cursor`, `sort` | Transaction lists only. |
+
+The summary, the series, the breakdowns and the transaction list are all computed from one filtered row set, so they always agree. The core acceptance suite checks this.
+
+## Merchant sales definitions
+
+- **gross_sales**: item price × quantity, before discounts, shipping and tax. For reservations, the service price.
+- **net_sales**: gross_sales − discounts − refunds.
+- **total_sales**: what the customer is charged (items − discounts + shipping + tax).
+- **paid**: payments captured. **outstanding**: total_sales − paid, counted only where positive.
+- Canceled orders and reservations are counted in `canceled_count` and excluded from every amount.
+- Orders are dated by `created_at`. Reservations are dated by booking time, not by appointment time.
+- **No double counting.** Each marketplace order belongs to the marketplace business, because it is placed on that business's sales channel, and is counted once there. Vendor shares (`breakdowns.by_vendor`) are allocations inside those orders and are never added to sales.
+- `processing_fees` is `null` until the payment providers report fees.
+
+## Subscriptions
+
+- **MRR** = the monthly price, or the yearly price ÷ 12, summed over `active` and `past_due` accounts on a priced plan. Trialing, complimentary, suspended and cancelled accounts are excluded. An annual payment is never counted as one month's revenue.
+- **ARR** = MRR × 12.
+- **invoiced**: invoices issued in the period.
+- **collected**: ledger `invoice_paid` minus refunds and credits.
+- **recognized**: paid invoices spread pro rata over their service period.
+- **churn_rate** = cancellations in the period ÷ accounts active at the start of the period. Lifecycle dates are recorded from 2026-11-29 on.
+- Live billing is not active (`live_billing_active: false`), so production subscription figures are zero.
+
+## Commissions
+
+Each share stores, at order time, its rate, its basis (the vendor line subtotal), its recipient and its settlement status (`pending`, then `payable`, then `settled`; `reversed` if the order is canceled). Changing a rate later never changes these historical records.
+
+`POST /sedra/app/admin/marketplace/vendor-orders/{id}/settle {reference, confirmed: true}` records a payout that has actually been made. It needs a bank or provider reference, and only a share in the `payable` state can be settled. Sedra never moves money.
+
+## Platform overview
+
+`gross_platform_revenue` = recognized subscription revenue + Sedra Marketplace commission, per currency. `net_platform_revenue` additionally subtracts refunds and credits.
+
+The overview excludes:
+- merchant sales,
+- vendor payables,
+- commission earned by marketplaces that merchants run,
+- test data.
+
+Costs are not tracked, so `platform_costs` and `profit` are `null` and are not estimated.
+
+## Precision
+
+All money is computed with exact decimals (Medusa `MathBN`) and returned as strings with the currency's precision; BHD has 3 decimals.
