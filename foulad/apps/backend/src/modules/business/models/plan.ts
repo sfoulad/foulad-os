@@ -15,5 +15,8 @@ export const Plan = model
     is_default: model.boolean().default(false),
     entitlements: model.json(),
     prices: model.json().nullable(),
+    // commercial | sandbox | internal_test | development. Null = unclassified, never treated as commercial.
+    classification: model.text().nullable(),
+    display_name: model.text().nullable(),
   })
   .indexes([{ on: ["code", "version"], unique: true, where: "deleted_at IS NULL" }])

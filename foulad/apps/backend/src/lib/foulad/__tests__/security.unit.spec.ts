@@ -69,6 +69,6 @@ describe("errors", () => {
   it("maps codes to HTTP statuses", () => {
     expect(new FouladError("tenant_forbidden", "x").status).toBe(403)
     expect(new FouladError("idempotency_conflict", "x").status).toBe(409)
-    expect(new FouladError("rate_limited", "x").toJSON()).toEqual({ code: "rate_limited", message: "x" })
+    expect(new FouladError("rate_limited", "x").toJSON()).toMatchObject({ code: "rate_limited", message: "x" })
   })
 })

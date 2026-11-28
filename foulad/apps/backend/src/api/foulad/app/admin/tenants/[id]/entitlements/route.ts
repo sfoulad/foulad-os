@@ -6,6 +6,7 @@ import { audit } from "../../../../../../../lib/foulad/admin-audit"
 import { entitlementsOf, invalidateModuleGate } from "../../../../../../../lib/foulad/business-modules"
 import { BUSINESS_MODULE } from "../../../../../../../modules/business"
 import { TENANT_MODULE } from "../../../../../../../modules/tenant"
+import { catalogKeys, explainEntitlements } from "../../../../../../../lib/foulad/entitlement-catalog"
 
 const Body = z.object({
   plan_code: z.string().regex(/^[a-z0-9-]{2,40}$/).optional(),
@@ -42,6 +43,8 @@ export const POST = appRoute({ superAdmin: true, limit: 30, body: Body }, async 
   }
   invalidateModuleGate(t.id)
   const result = await entitlementsOf(req.scope, t.id)
+  const warnings = b.override && !catalogKeys().has(b.override.key) ? [{ code: "unknown_entitlement_key", key: b.override.key, message: "This key is not in the entitlement catalog and has no effect" }] : []
+  const [plan] = result.plan ? await svc.listPlans({ code: result.plan.code, version: result.plan.version }, { take: 1 }) : []
   await audit(req.scope, ctx!.actor, t.id, "admin.entitlements.set", "sensitive", b, { plan: result.plan, overrides: result.overrides.length })
-  return { tenant_id: t.id, ...result }
+  return { tenant_id: t.id, ...result, definitions: explainEntitlements(result, plan ?? null), warnings }
 })

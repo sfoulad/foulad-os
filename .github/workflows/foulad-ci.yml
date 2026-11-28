@@ -80,6 +80,9 @@ jobs:
       - name: Payments acceptance suite (merchant gateway accounts, encrypted credentials, platform billing, ledgers)
         working-directory: foulad/tools/e2e
         run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json DEV_AUTH_SECRET=$FOULAD_DEV_AUTH_SECRET SUPERADMIN_EMAIL=superadmin@foulad-os.test node payments-acceptance.mjs
+      - name: Core acceptance suite (business roles, sales channels, domains, entitlements, customers, profile, finance)
+        working-directory: foulad/tools/e2e
+        run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json DEV_AUTH_SECRET=$FOULAD_DEV_AUTH_SECRET SUPERADMIN_EMAIL=superadmin@foulad-os.test node core-acceptance.mjs
       - name: API backward compatibility (recorded response shapes of app and storefront endpoints)
         working-directory: foulad/tools/e2e
         run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json DEV_AUTH_SECRET=$FOULAD_DEV_AUTH_SECRET SUPERADMIN_EMAIL=superadmin@foulad-os.test node compat-check.mjs

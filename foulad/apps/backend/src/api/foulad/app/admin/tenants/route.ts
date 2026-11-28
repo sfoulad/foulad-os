@@ -5,6 +5,7 @@ import { FouladError } from "../../../../../lib/foulad/errors"
 import { syncMarketplaceModule } from "../../../../../lib/foulad/business-modules"
 import { sortOf } from "../../../../../lib/foulad/paging"
 import { TENANT_MODULE } from "../../../../../modules/tenant"
+import { WEBSITE_MODULE } from "../../../../../modules/website"
 
 /** POST /foulad/app/admin/tenants — create a business (own store) or a marketplace (super admin). */
 export const POST = appRoute(
@@ -36,11 +37,14 @@ export const GET = appRoute({ superAdmin: true }, async (req) => {
     filters.$or = [{ name: { $ilike: like } }, { handle: { $ilike: like } }]
   }
   const [rows, count] = await (req.scope as any).resolve(TENANT_MODULE).listAndCountTenants(filters, { take: limit, skip: offset, order: sortOf(qy, ["name", "created_at", "handle"], "name") })
+  const sites = rows.length ? await (req.scope as any).resolve(WEBSITE_MODULE).listWebsites({ tenant_id: rows.map((t: any) => t.id) }, { take: rows.length }) : []
+  const logo = new Map(sites.map((x: any) => [x.tenant_id, x.published?.branding?.logo_url ?? x.draft?.branding?.logo_url ?? null]))
   return {
     tenants: rows.map((t: any) => ({
       id: t.id, handle: t.handle, name: t.name, status: t.status, mode: t.mode,
       default_locale: t.default_locale, currency_code: t.default_currency_code, domains: t.domains?.hosts ?? [],
       accepting_vendors: t.mode === "marketplace" ? t.settings?.accepting_vendors !== false : null, created_at: t.created_at,
+      industry: t.industry ?? null, logo_url: logo.get(t.id) ?? null, marketplace_operator: t.mode === "marketplace",
     })),
     count,
     next_cursor: offset + rows.length < count ? Buffer.from(String(offset + rows.length)).toString("base64url") : null,

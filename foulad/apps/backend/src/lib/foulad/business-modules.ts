@@ -3,6 +3,7 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import type { Actor } from "./authz"
 import { hasRole, vendorScopeIn } from "./authz"
+import { businessRoles, channelsFor, operatorOf } from "./architecture"
 
 /**
  * Business modules: what a business offers (products, reservations, ...). Separate from:
@@ -25,6 +26,11 @@ export type ModuleDef = {
   /** App screens this module contributes (the app renders only screens it knows). */
   screens: string[]
   sales_channels: string[]
+}
+/** Grouping for app menus (additive metadata). */
+export const MODULE_CATEGORY: Record<string, string> = {
+  "commerce.physical": "selling", marketplace: "selling", "devices.vending": "selling", reservations: "services",
+  "commerce.digital": "selling", memberships: "customers", subscriptions: "customers", events: "services", food: "selling", "retail.pos": "selling",
 }
 
 export const MODULES: ModuleDef[] = [
@@ -122,6 +128,7 @@ export async function moduleStates(container: any, tenantId: string) {
       const entitled = ent.modules[m.id] === true
       return {
         id: m.id, name: m.name, description: m.description, status: m.status, requires: m.requires ?? [],
+        category: MODULE_CATEGORY[m.id] ?? "other", availability: m.status, depends_on: m.requires ?? [], sales_channels: m.sales_channels, screens: m.screens,
         enabled, entitled, active: enabled && entitled && m.status !== "planned",
         config: row?.config ?? null, enabled_at: row?.enabled_at ?? null, disabled_at: row?.disabled_at ?? null,
         can_enable: !enabled && m.status !== "planned" && (m.status === "available" ? entitled : entitled),
@@ -178,6 +185,7 @@ const ROLE_SCREENS: Record<string, string[]> = { viewer: ["home", "reports", "no
 /** Which screens the app should show for this person in this business: modules ∩ entitlements ∩ role. */
 export async function experienceFor(container: any, actor: Actor, tenantId: string) {
   const { modules, entitlements } = await moduleStates(container, tenantId)
+  const tenant = await container.resolve(TENANT_MODULE).retrieveTenant(tenantId)
   const role = actor.platformAdmin ? "owner" : (actor.memberships as any)[tenantId]
   if (!role) throw new FouladError("tenant_forbidden", "Not a member of this business")
   const rank = ["viewer", "operator", "manager", "owner"].indexOf(role)
@@ -197,12 +205,15 @@ export async function experienceFor(container: any, actor: Actor, tenantId: stri
     vendor_id: vendorId,
     screens: [...new Set(screens)],
     active_modules: modules.filter((m) => m.active).map((m) => m.id),
-    sales_channels: salesChannelsFor(modules),
+    sales_channels: await channelsFor(container, tenant, modules),
     entitlements: { plan: entitlements.plan, features: entitlements.features, limits: entitlements.limits },
+    // Additive: the business's roles; operator mode is reported apart from marketplace participation.
+    business_roles: await businessRoles(container, tenant, modules),
+    marketplace_operator: await operatorOf(container, tenant, modules),
   }
 }
 
-/** Selling channels the business can use, given active modules. Status reflects what is actually implemented. */
+/** @deprecated Module-only view kept for callers without a tenant; use channelsFor (architecture.ts). */
 export function salesChannelsFor(modules: Array<{ id: string; active: boolean }>) {
   const active = new Set(modules.filter((m) => m.active).map((m) => m.id))
   const has = (id: string) => active.has(id)

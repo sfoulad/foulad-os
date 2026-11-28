@@ -6,6 +6,10 @@ import { TenantScope } from "../../../../../../lib/foulad/scope"
 import { syncMarketplaceModule } from "../../../../../../lib/foulad/business-modules"
 import { DEVICE_MODULE } from "../../../../../../modules/device"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { WEBSITE_MODULE } from "../../../../../../modules/website"
+import { isDevelopmentHost, invalidateDomainStatuses } from "../../../../../../lib/foulad/domains"
+import { audit } from "../../../../../../lib/foulad/admin-audit"
+import { businessRoles } from "../../../../../../lib/foulad/architecture"
 
 /** GET /sedra/app/admin/tenants/:id — store directory detail: configuration, team, channels, domains, devices, credentials, counts. */
 export const GET = appRoute({ superAdmin: true }, async (req) => {
@@ -19,6 +23,7 @@ export const GET = appRoute({ superAdmin: true }, async (req) => {
     s.resolve(DEVICE_MODULE).listDevices({ tenant_id: t.id }, { take: 1000 }),
     TenantScope.salesChannelIds(s, t.id),
   ])
+  const [site] = await s.resolve(WEBSITE_MODULE).listWebsites({ tenant_id: t.id }, { take: 1 })
   const { data: channels } = await s.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "sales_channel", fields: ["id", "name", "is_disabled"], filters: { id: scIds } })
   const counts = async (table: string) => Number((await s.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`select count(*)::int as n from ${table} where foulad_tenant_id = ? and deleted_at is null`, [t.id])).rows[0].n)
   return {
@@ -26,6 +31,7 @@ export const GET = appRoute({ superAdmin: true }, async (req) => {
       id: t.id, handle: t.handle, name: t.name, status: t.status, mode: t.mode, default_locale: t.default_locale, supported_locales: t.supported_locales,
       currency_code: t.default_currency_code, timezone: t.timezone, domains: t.domains?.hosts ?? [], settings: { accepting_vendors: t.settings?.accepting_vendors ?? null, payment_providers: t.settings?.payment_providers ?? [] },
       created_at: t.created_at,
+      industry: t.industry ?? null, logo_url: logoOf(site), roles: await businessRoles(s, t),
     },
     team: { people: members.filter((m: any) => m.actor_type === "user").map((m: any) => ({ user_id: m.actor_id, role: m.role, vendor_id: m.vendor_id })), ai_and_integrations: clients.length },
     sales_channels: channels.map((c: any) => ({ id: c.id, name: c.name, disabled: c.is_disabled })),
@@ -34,18 +40,30 @@ export const GET = appRoute({ superAdmin: true }, async (req) => {
   }
 })
 
-/** POST /foulad/app/admin/tenants/:id { mode?, status?, accepting_vendors? } — switch marketplace mode, suspend (super admin). */
+const logoOf = (site: any) => site?.published?.branding?.logo_url ?? site?.draft?.branding?.logo_url ?? null
+
+/**
+ * POST /sedra/app/admin/tenants/:id { mode?, status?, accepting_vendors?, remove_development_hosts? } (super admin).
+ * mode switches marketplace OPERATOR mode (hosting vendors); it is not how a business joins a marketplace (see participations).
+ * remove_development_hosts drops legacy hostname hints that cannot exist publicly (e.g. *.demo.foulad-os); audited.
+ */
 export const POST = appRoute(
-  { superAdmin: true, body: z.object({ mode: z.enum(["single", "marketplace"]).optional(), status: z.enum(["active", "suspended"]).optional(), accepting_vendors: z.boolean().optional() }) },
-  async (req, b) => {
+  { superAdmin: true, body: z.object({ mode: z.enum(["single", "marketplace"]).optional(), status: z.enum(["active", "suspended"]).optional(), accepting_vendors: z.boolean().optional(), remove_development_hosts: z.boolean().optional(), sedra_marketplace: z.boolean().optional() }) },
+  async (req, b, ctx) => {
     const svc = (req.scope as any).resolve(TENANT_MODULE)
-    const [t] = await svc.listTenants({ id: req.params.id }, { take: 1 })
+    const [t] = await svc.listTenants(String(req.params.id).startsWith("ten_") ? { id: req.params.id } : { handle: req.params.id }, { take: 1 })
     if (!t) throw new FouladError("not_found", "Business not found")
+    if (b.sedra_marketplace && (b.mode ?? t.mode) !== "marketplace") throw new FouladError("invalid_input", "Only a marketplace can be the Sedra Marketplace")
+    const settings = { ...(t.settings ?? {}), ...(b.accepting_vendors !== undefined ? { accepting_vendors: b.accepting_vendors } : {}), ...(b.sedra_marketplace !== undefined ? { sedra_marketplace: b.sedra_marketplace } : {}) }
+    const hosts: string[] = t.domains?.hosts ?? []
+    const removed = b.remove_development_hosts ? hosts.filter((h) => isDevelopmentHost(String(h).toLowerCase())) : []
     const u = await svc.updateTenants({
-      id: t.id, ...(b.mode ? { mode: b.mode } : {}), ...(b.status ? { status: b.status } : {}),
-      ...(b.accepting_vendors !== undefined ? { settings: { ...(t.settings ?? {}), accepting_vendors: b.accepting_vendors } } : {}),
+      id: t.id, ...(removed.length ? { domains: { ...(t.domains ?? {}), hosts: hosts.filter((h) => !removed.includes(h)) } } : {}), ...(b.mode ? { mode: b.mode } : {}), ...(b.status ? { status: b.status } : {}),
+      ...(b.accepting_vendors !== undefined || b.sedra_marketplace !== undefined ? { settings } : {}),
     })
     if (b.mode) await syncMarketplaceModule(req.scope, u.id, b.mode)
-    return { tenant: { id: u.id, handle: u.handle, name: u.name, mode: u.mode, status: u.status, accepting_vendors: u.settings?.accepting_vendors ?? null } }
+    if (b.sedra_marketplace !== undefined) await audit(req.scope, ctx!.actor, t.id, "admin.tenants.sedra_marketplace", "sensitive", { sedra_marketplace: b.sedra_marketplace }, { tenant_id: t.id })
+    if (removed.length) { invalidateDomainStatuses(); await audit(req.scope, ctx!.actor, t.id, "admin.tenants.remove_development_hosts", "write", { hosts: removed }, { remaining: u.domains?.hosts ?? [] }) }
+    return { tenant: { id: u.id, handle: u.handle, name: u.name, mode: u.mode, status: u.status, accepting_vendors: u.settings?.accepting_vendors ?? null, sedra_marketplace: u.settings?.sedra_marketplace ?? null, domains: u.domains?.hosts ?? [] }, removed_hosts: removed }
   }
 )

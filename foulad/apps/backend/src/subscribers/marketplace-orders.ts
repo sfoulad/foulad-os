@@ -3,6 +3,7 @@ import { ContainerRegistrationKeys, MathBN } from "@medusajs/framework/utils"
 import { TenantScope, vendorOfProduct } from "../lib/foulad/scope"
 import { TENANT_MODULE } from "../modules/tenant"
 import { MARKETPLACE_MODULE } from "../modules/marketplace"
+import { isSedraMarketplace } from "../lib/foulad/architecture"
 
 /**
  * Marketplace order split. The customer pays once (one Medusa order); each vendor
@@ -43,6 +44,8 @@ export default async function marketplaceOrders({ event, container }: Subscriber
       await mk.createVendorOrders({
         tenant_id: tenantId, vendor_id: vendorId, order_id: order.id, item_ids: items.map((i: any) => i.id),
         currency_code: order.currency_code, subtotal, commission, payout: MathBN.sub(subtotal, commission), status: "open",
+        commission_rate: Number(vendor?.commission_rate ?? 0), commission_basis: "vendor_line_subtotal",
+        commission_recipient: isSedraMarketplace(tenant) ? "sedra" : "operator", settlement_status: "pending",
       })
     }
     return
@@ -56,7 +59,10 @@ export default async function marketplaceOrders({ event, container }: Subscriber
       const mine = (order.items ?? []).filter((i: any) => (s.item_ids as string[]).includes(i.id))
       if (mine.length && mine.every((i: any) => Number(i.detail?.fulfilled_quantity ?? 0) >= Number(i.quantity))) status = "fulfilled"
     }
-    if (status !== s.status) await mk.updateVendorOrders({ id: s.id, status })
+    if (status !== s.status) {
+      const settlement = s.settlement_status === "settled" ? "settled" : status === "canceled" ? "reversed" : status === "fulfilled" ? "payable" : "pending"
+      await mk.updateVendorOrders({ id: s.id, status, settlement_status: settlement })
+    }
   }
 }
 

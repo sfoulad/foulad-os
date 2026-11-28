@@ -1,0 +1,78 @@
+import { MODULES, type Entitlements } from "./business-modules"
+
+/**
+ * Human-readable definitions of every entitlement key, so apps never ask administrators for raw keys.
+ * enforcement: "enforced" (the platform checks it), "recorded" (stored and shown, not yet checked), "planned".
+ */
+export type EntitlementDef = {
+  key: string; kind: "module" | "feature" | "limit"; name: { en: string; ar: string }; description: string; category: string
+  value_type: "boolean" | "integer_or_unlimited"; minimum?: number; maximum?: number; unlimited_value?: null
+  availability: "available" | "preview" | "planned"; enforcement: "enforced" | "recorded" | "planned"; depends_on: string[]
+}
+
+const FEATURES: Array<Omit<EntitlementDef, "kind" | "value_type" | "key"> & { id: string }> = [
+  { id: "website_publishing", name: { en: "Website publishing", ar: "نشر الموقع" }, description: "Publish the business website to customers.", category: "website", availability: "available", enforcement: "enforced", depends_on: [] },
+  { id: "custom_domains", name: { en: "Custom website domains", ar: "نطاقات مخصصة للموقع" }, description: "Connect the business's own domain (for example shop.example.com) to its Sedra website.", category: "website", availability: "available", enforcement: "enforced", depends_on: ["features.website_publishing"] },
+  { id: "marketplace_participation", name: { en: "Sell on marketplaces", ar: "البيع في الأسواق" }, description: "Apply to Sedra Marketplace or another marketplace and list selected products and services.", category: "sales_channels", availability: "available", enforcement: "enforced", depends_on: [] },
+  { id: "ai_integrations", name: { en: "AI and integrations", ar: "الذكاء الاصطناعي والتكاملات" }, description: "Connect AI agents and API integrations (Agent API, MCP).", category: "integrations", availability: "available", enforcement: "recorded", depends_on: [] },
+  { id: "advanced_reporting", name: { en: "Advanced reports", ar: "تقارير متقدمة" }, description: "Extended sales, channel and finance reports.", category: "reports", availability: "available", enforcement: "recorded", depends_on: [] },
+]
+const LIMITS: Array<Omit<EntitlementDef, "kind" | "value_type" | "key"> & { id: string; maximum: number }> = [
+  { id: "staff", name: { en: "Team members", ar: "أعضاء الفريق" }, description: "People who can sign in to manage the business.", category: "team", availability: "available", enforcement: "recorded", depends_on: [], maximum: 10000 },
+  { id: "locations", name: { en: "Locations", ar: "المواقع" }, description: "Stock and service locations.", category: "operations", availability: "available", enforcement: "recorded", depends_on: [], maximum: 1000 },
+  { id: "stores", name: { en: "Storefronts", ar: "واجهات المتجر" }, description: "Storefronts per business (currently one website per business).", category: "website", availability: "available", enforcement: "recorded", depends_on: [], maximum: 100 },
+]
+
+export function entitlementCatalog(): EntitlementDef[] {
+  return [
+    ...MODULES.map((m): EntitlementDef => ({
+      key: `modules.${m.id}`, kind: "module", name: m.name, description: m.description, category: "business_features",
+      value_type: "boolean", availability: m.status, enforcement: m.status === "planned" ? "planned" : "enforced", depends_on: (m.requires ?? []).map((r) => `modules.${r}`),
+    })),
+    ...FEATURES.map(({ id, ...f }): EntitlementDef => ({ key: `features.${id}`, kind: "feature", value_type: "boolean", ...f })),
+    ...LIMITS.map(({ id, ...l }): EntitlementDef => ({ key: `limits.${id}`, kind: "limit", value_type: "integer_or_unlimited", minimum: 0, unlimited_value: null, ...l })),
+  ]
+}
+
+export const catalogKeys = () => new Set(entitlementCatalog().map((d) => d.key))
+
+/** Plan classification: only "commercial" plans may be offered to customers. Unclassified plans are never commercial. */
+export type PlanClass = "commercial" | "sandbox" | "internal_test" | "development"
+export const classOf = (p: any): PlanClass =>
+  (p.classification as PlanClass) ?? (/^qa-|test/.test(p.code) ? "internal_test" : p.code === "sandbox" ? "sandbox" : "development")
+export const PLAN_CLASS_LABEL: Record<PlanClass, { en: string; ar: string; description: string }> = {
+  commercial: { en: "Commercial", ar: "تجاري", description: "Offered to customers. Prices need owner approval before billing is live." },
+  sandbox: { en: "Sandbox", ar: "تجريبي", description: "Used with sandbox billing; never charged." },
+  internal_test: { en: "Internal test", ar: "اختبار داخلي", description: "Automated and QA testing only; hide from plan pickers." },
+  development: { en: "Development", ar: "تطوير", description: "Development default; not a commercial offer." },
+}
+export function planView(p: any) {
+  const classification = classOf(p)
+  return {
+    ...p, classification, classification_label: PLAN_CLASS_LABEL[classification],
+    display_name: p.display_name ?? p.name, offerable: classification === "commercial" && p.status === "active",
+    billing_live: false,
+  }
+}
+
+/** Explains a business's effective entitlements: what the plan includes, what was granted, what is not included. */
+export function explainEntitlements(ent: Entitlements, plan: any | null) {
+  const base = plan?.entitlements ?? { modules: {}, features: {}, limits: {} }
+  const override = new Map(ent.overrides.map((o) => [o.key, o]))
+  const get = (o: any, key: string) => { const [g, ...r] = key.split("."); return o?.[g]?.[r.join(".")] }
+  return entitlementCatalog().map((d) => {
+    const value = get(ent, d.key)
+    const planValue = get(base, d.key)
+    const o = override.get(d.key)
+    const included = d.kind === "limit" ? planValue !== undefined : planValue === true
+    const granted = d.kind === "limit" ? value !== undefined : value === true
+    return {
+      key: d.key, kind: d.kind, name: d.name, category: d.category, availability: d.availability, enforcement: d.enforcement,
+      value: value === undefined ? (d.kind === "limit" ? 0 : false) : value, plan_value: planValue === undefined ? null : planValue,
+      unlimited: d.kind === "limit" && value === null,
+      source: o ? "custom_allowance" : included ? "plan" : "not_included",
+      state: d.availability === "planned" ? "not_implemented" : granted ? (o ? "custom_allowance" : "included") : "available_not_included",
+      custom_allowance: o ? { value: o.value, reason: o.reason, expires_at: o.expires_at } : null,
+    }
+  })
+}

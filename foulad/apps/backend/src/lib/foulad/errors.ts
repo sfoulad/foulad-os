@@ -25,6 +25,21 @@ const STATUS: Record<FouladErrorCode, number> = {
   internal: 500,
 }
 
+/** Short user-facing titles per stable code (the message carries specifics). Additive field: error.user_message. */
+export const USER_MESSAGE: Record<FouladErrorCode, { en: string; ar: string }> = {
+  unauthenticated: { en: "Please sign in again", ar: "يرجى تسجيل الدخول مرة أخرى" },
+  forbidden: { en: "You do not have permission to do this", ar: "ليست لديك صلاحية للقيام بذلك" },
+  tenant_forbidden: { en: "You do not have access to this business", ar: "ليست لديك صلاحية الوصول إلى هذا النشاط التجاري" },
+  tenant_required: { en: "Choose a business first", ar: "اختر نشاطًا تجاريًا أولًا" },
+  invalid_input: { en: "Some details are missing or invalid", ar: "بعض البيانات ناقصة أو غير صحيحة" },
+  not_found: { en: "Not found", ar: "غير موجود" },
+  rate_limited: { en: "Too many requests. Try again shortly", ar: "طلبات كثيرة. حاول مرة أخرى بعد قليل" },
+  idempotency_key_required: { en: "The app needs an update to do this", ar: "يحتاج التطبيق إلى تحديث للقيام بذلك" },
+  idempotency_conflict: { en: "This request was already used with different details", ar: "تم استخدام هذا الطلب سابقًا ببيانات مختلفة" },
+  conflict: { en: "This cannot be done in the current state", ar: "لا يمكن تنفيذ ذلك في الحالة الحالية" },
+  internal: { en: "Something went wrong. Try again", ar: "حدث خطأ. حاول مرة أخرى" },
+}
+
 /** Predictable, machine-readable error used across REST, MCP and devices. */
 export class FouladError extends Error {
   code: FouladErrorCode
@@ -37,6 +52,6 @@ export class FouladError extends Error {
     this.details = details
   }
   toJSON() {
-    return { code: this.code, message: this.message, ...(this.details ? { details: this.details } : {}) }
+    return { code: this.code, message: this.message, ...(this.details ? { details: this.details } : {}), user_message: USER_MESSAGE[this.code] }
   }
 }
