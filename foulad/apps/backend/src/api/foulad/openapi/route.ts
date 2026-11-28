@@ -12,6 +12,17 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
         summary: d.title,
         description: `${d.description}\n\nScope: \`${d.scope}\`. Min role: \`${d.min_role}\`.${d.requires_approval ? " Requires human approval." : ""}`,
         tags: [d.name.split(".")[0]],
+        "x-sedra-capability": d.name,
+        "x-sedra-mcp-tool": d.name.replace(/\./g, "_"),
+        "x-sedra-action": d.action,
+        "x-sedra-scope": d.scope,
+        "x-sedra-min-role": d.min_role,
+        "x-sedra-tenant-scoped": d.tenant_scoped,
+        "x-sedra-requires-approval": d.requires_approval,
+        "x-sedra-supports-dry-run": d.supports_dry_run,
+        "x-sedra-vendor-aware": d.vendor_aware,
+        "x-sedra-human-only": d.human_only,
+        "x-sedra-untrusted-content": d.returns_untrusted_content,
         security: [{ bearer: [] }],
         requestBody: {
           required: true,
@@ -38,6 +49,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
       },
     }
   }
+  res.setHeader("Access-Control-Allow-Origin", "*")
+  res.setHeader("Cache-Control", "public, max-age=300")
   res.json({
     openapi: "3.1.0",
     info: { title: "Sedra Agent API", version: "0.1.0", description: "Deterministic business capabilities for authorized AI assistants and integrations (BYOA). The Sedra MCP gateway exposes the same capabilities as MCP tools." },

@@ -54,7 +54,8 @@ export function listCapabilities() {
 
 /** Protocol-neutral, machine-readable descriptor (consumed by MCP, OpenAPI, docs). */
 export function describeCapability(cap: Capability<any>) {
-  const schema = z.toJSONSchema(cap.input, { target: "draft-2020-12" }) as any
+  // "input" view: fields with defaults are optional for callers.
+  const schema = z.toJSONSchema(cap.input, { target: "draft-2020-12", io: "input" }) as any
   delete schema.$schema
   return {
     name: cap.name,
