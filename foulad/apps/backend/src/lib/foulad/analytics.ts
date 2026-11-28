@@ -1,4 +1,5 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { platformRevenue } from "./billing"
 
 /**
  * Platform analytics as single aggregate SQL queries (no per-business loops). Money comes from the
@@ -92,8 +93,8 @@ export async function financeSummary(c: Container, o: { from: Date; to: Date }) 
       by_currency_and_status: marketplace.rows,
     },
     sedra_platform_revenue: {
-      description: "Sedra subscription income. Platform billing is not active yet, so there is none.",
-      by_currency: [] as any[],
+      description: "Sedra subscription income from the platform ledger only (paid Sedra invoices). Sandbox invoices are test data and are listed apart; they are not revenue.",
+      ...(await platformRevenue(c, o).then((r) => ({ by_currency: r.live, sandbox_test: r.sandbox_test }))),
     },
   }
 }

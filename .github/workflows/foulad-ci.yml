@@ -37,6 +37,9 @@ jobs:
       SANDBOX_PAYMENT_WEBHOOK_SECRET: ci-webhook
       FOULAD_DEV_AUTH_SECRET: ci-dev-auth-secret-not-for-production-0001
       FOULAD_SUPERADMIN_EMAILS: superadmin@foulad-os.test
+      # Test-only encryption key for merchant payment credentials (production uses its own key in Railway).
+      SEDRA_SECRETS_KEY: pEfdQR2UQQx3oLdAA6e0t+CIABM54YjHurlXgrtfZDE=
+      SEDRA_SECRETS_KEY_ID: ci
     steps:
       - uses: actions/checkout@v4
       - name: Upstream licence notices are intact
@@ -74,6 +77,9 @@ jobs:
       - name: Booking acceptance suite (availability, concurrency, payments, lifecycle, governance)
         working-directory: foulad/tools/e2e
         run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json DEV_AUTH_SECRET=$FOULAD_DEV_AUTH_SECRET SUPERADMIN_EMAIL=superadmin@foulad-os.test DATABASE_URL=$DATABASE_URL REPORT=/tmp/booking-acceptance-report.json node booking-acceptance.mjs
+      - name: Payments acceptance suite (merchant gateway accounts, encrypted credentials, platform billing, ledgers)
+        working-directory: foulad/tools/e2e
+        run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json DEV_AUTH_SECRET=$FOULAD_DEV_AUTH_SECRET SUPERADMIN_EMAIL=superadmin@foulad-os.test node payments-acceptance.mjs
       - name: Server log on failure
         if: failure()
         run: tail -200 /tmp/medusa.log || true
