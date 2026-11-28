@@ -35,7 +35,15 @@ async function http(method, path, { token, pk, body } = {}) {
   try { json = await res.json() } catch {}
   return { status: res.status, json }
 }
-const signIn = async (email) => (await http("POST", "/sedra/app/auth/dev", { body: { secret: DEV, email, device_name: "acceptance" } })).json
+// Developer sign-in is rate limited (10/min per IP); wait and retry instead of loosening the server limit.
+async function signIn(email) {
+  for (let i = 0; i < 8; i++) {
+    const r = await http("POST", "/sedra/app/auth/dev", { body: { secret: DEV, email, device_name: "acceptance" } })
+    if (r.json?.error?.code !== "rate_limited") return r.json
+    await new Promise((res) => setTimeout(res, 10_000))
+  }
+  throw new Error("dev sign-in stayed rate limited")
+}
 const invoke = (token, capability, tenant, input = {}, extra = {}) => http("POST", `/sedra/app/invoke/${capability}`, { token, body: { tenant, input, ...extra } })
 async function check(name, fn) {
   try { const d = await fn(); results.push({ name, ok: true, ...(d ? { detail: d } : {}) }); console.log(`  ok   ${name}`) }
@@ -318,6 +326,53 @@ await check("sales summary reports refunds and net revenue", async () => {
 await check("legacy /foulad paths still work and are marked deprecated", async () => {
   const r = await fetch(BASE + "/foulad/app/me", { headers: { authorization: `Bearer ${ctx.super.access_token}` } })
   assert(r.status === 200 && r.headers.get("deprecation") === "true" && /\/sedra\/app\/me/.test(r.headers.get("link") ?? ""), `${r.status} ${r.headers.get("link")}`)
+})
+
+// ---- Step 1: platform administration completion ----
+await check("admin analytics: series and by-business from aggregates", async () => {
+  const a = (await http("GET", "/sedra/app/admin/analytics?interval=week", { token: ctx.super.access_token })).json
+  assert(Array.isArray(a.series) && Array.isArray(a.by_business) && a.period.interval === "week", JSON.stringify(a).slice(0, 200))
+  assert(a.series.every((r) => typeof r.gross === "string" && /^-?\d+(\.\d+)?$/.test(r.gross)), "amounts are decimal strings")
+  const bad = await http("GET", "/sedra/app/admin/analytics?interval=hour", { token: ctx.super.access_token })
+  assert(bad.status === 400, `bad interval ${bad.status}`)
+})
+await check("admin finance keeps merchant sales, marketplace and Sedra revenue separate", async () => {
+  const f = (await http("GET", "/sedra/app/admin/finance", { token: ctx.super.access_token })).json
+  assert(f.merchant_sales && f.marketplace && f.sedra_platform_revenue && /NOT Sedra revenue/.test(f.merchant_sales.description), JSON.stringify(f).slice(0, 200))
+})
+await check("admin users: list, detail, membership change audited, last owner protected", async () => {
+  const l = (await http("GET", "/sedra/app/admin/users?limit=5&sort=-created_at", { token: ctx.super.access_token })).json
+  assert(l.users.length >= 1 && typeof l.count === "number", JSON.stringify(l).slice(0, 200))
+  const target = await signIn(`member-${rid()}@example.com`)
+  const me = (await http("GET", "/sedra/app/me", { token: target.access_token })).json
+  const uid = me.user.id
+  const add = await http("POST", `/sedra/app/admin/users/${uid}/memberships`, { token: ctx.super.access_token, body: { tenant: MKT, role: "viewer" } })
+  assert(add.status === 200 && add.json.role === "viewer", JSON.stringify(add.json))
+  const d = (await http("GET", `/sedra/app/admin/users/${uid}`, { token: ctx.super.access_token })).json
+  assert(d.user.memberships.some((m) => m.handle === MKT && m.role === "viewer"), JSON.stringify(d))
+  const rm = await http("POST", `/sedra/app/admin/users/${uid}/memberships`, { token: ctx.super.access_token, body: { tenant: MKT, remove: true } })
+  assert(rm.json.removed === true, JSON.stringify(rm.json))
+  const audit = (await http("GET", "/sedra/app/admin/audit?capability=admin.memberships.set&limit=2", { token: ctx.super.access_token })).json
+  assert(audit.entries.length >= 2, "membership changes are audited")
+  const rv = await http("POST", `/sedra/app/admin/users/${uid}/sessions/revoke`, { token: ctx.super.access_token })
+  assert(rv.json.revoked >= 1 && (await http("GET", "/sedra/app/me", { token: target.access_token })).status === 401, "sessions revoked")
+})
+await check("admin approvals, devices, mcp, domains, notifications, tenant detail respond", async () => {
+  for (const p of ["/sedra/app/admin/approvals?limit=3", "/sedra/app/admin/devices?limit=3&sort=-created_at", "/sedra/app/admin/mcp?days=7", "/sedra/app/admin/domains", "/sedra/app/admin/notifications", `/sedra/app/admin/tenants/${MKT}`]) {
+    const r = await http("GET", p, { token: ctx.super.access_token })
+    assert(r.status === 200, `${p} -> ${r.status} ${JSON.stringify(r.json).slice(0, 120)}`)
+  }
+  for (const p of ["/sedra/app/admin/analytics", "/sedra/app/admin/finance", "/sedra/app/admin/users", "/sedra/app/admin/mcp", "/sedra/app/admin/domains"]) {
+    assert((await http("GET", p, { token: ctx.applicant.access_token })).status === 403, `${p} must be super admin only`)
+  }
+})
+await check("notification inbox records notifications and marks them read", async () => {
+  const s = await signIn(`inbox-${rid()}@example.com`)
+  await http("POST", "/sedra/app/applications", { token: s.access_token, body: { kind: "own_store", business_name: `Inbox Co ${rid()}` } })
+  const inbox = (await http("GET", "/sedra/app/notifications", { token: ctx.super.access_token })).json
+  assert(inbox.notifications.some((n) => n.type === "application") && typeof inbox.unread_count === "number", JSON.stringify(inbox).slice(0, 200))
+  const r = await http("POST", "/sedra/app/notifications/read", { token: ctx.super.access_token, body: { all: true } })
+  assert(r.status === 200 && (await http("GET", "/sedra/app/notifications?unread=1", { token: ctx.super.access_token })).json.unread_count === 0, "read-all")
 })
 
 console.log(`\n${results.length - failed}/${results.length} passed`)

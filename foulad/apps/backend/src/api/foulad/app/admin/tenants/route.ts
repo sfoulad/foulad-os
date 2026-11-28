@@ -2,6 +2,7 @@ import { z } from "zod"
 import { appRoute } from "../../_route"
 import { provisionTenant } from "../../../../../lib/foulad/provision"
 import { FouladError } from "../../../../../lib/foulad/errors"
+import { sortOf } from "../../../../../lib/foulad/paging"
 import { TENANT_MODULE } from "../../../../../modules/tenant"
 
 /** POST /foulad/app/admin/tenants — create a business (own store) or a marketplace (super admin). */
@@ -17,8 +18,8 @@ export const POST = appRoute(
 
 /**
  * GET /sedra/app/admin/tenants — paginated business directory (super admin).
- * Query: q (name or handle contains), status, mode=single|marketplace, limit (1-100, default 50), cursor (from next_cursor).
- * Sorted by name. Use tenants.list / tenant.config.get capabilities for details.
+ * Query: q (name or handle contains), status, mode=single|marketplace, limit (1-100, default 50), cursor (from next_cursor),
+ * sort=name|created_at|handle (prefix - for descending; default name). Use tenants.list / tenant.config.get capabilities for details.
  */
 export const GET = appRoute({ superAdmin: true }, async (req) => {
   const qy = req.query as Record<string, string | undefined>
@@ -32,7 +33,7 @@ export const GET = appRoute({ superAdmin: true }, async (req) => {
     const like = `%${String(qy.q).slice(0, 60).replace(/[%_]/g, "")}%`
     filters.$or = [{ name: { $ilike: like } }, { handle: { $ilike: like } }]
   }
-  const [rows, count] = await (req.scope as any).resolve(TENANT_MODULE).listAndCountTenants(filters, { take: limit, skip: offset, order: { name: "ASC" } })
+  const [rows, count] = await (req.scope as any).resolve(TENANT_MODULE).listAndCountTenants(filters, { take: limit, skip: offset, order: sortOf(qy, ["name", "created_at", "handle"], "name") })
   return {
     tenants: rows.map((t: any) => ({
       id: t.id, handle: t.handle, name: t.name, status: t.status, mode: t.mode,

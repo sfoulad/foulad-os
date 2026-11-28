@@ -1,6 +1,5 @@
 import { appRoute } from "../../_route"
-import "../../../../../lib/foulad/capabilities"
-import { invoke } from "../../../../../lib/foulad/pipeline"
+import { salesByBusiness, operationsByChannel } from "../../../../../lib/foulad/analytics"
 import { legacyUsage } from "../../../../../lib/foulad/legacy"
 import { TENANT_MODULE } from "../../../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../../../modules/agent-governance"
@@ -13,7 +12,7 @@ const countBy = (rows: any[], key: string) => rows.reduce((m: Record<string, num
  * GET /sedra/app/admin/overview — one aggregated platform summary for the super-admin home (super admin).
  * Optional ?days=7|30|90 for the sales window (default 30).
  */
-export const GET = appRoute({ superAdmin: true, limit: 60 }, async (req, _b, ctx) => {
+export const GET = appRoute({ superAdmin: true, limit: 60 }, async (req) => {
   const days = [7, 30, 90].includes(Number((req.query as any)?.days)) ? Number((req.query as any).days) : 30
   const s = req.scope as any
   const tenants = s.resolve(TENANT_MODULE), gov = s.resolve(AGENT_GOVERNANCE_MODULE), devices = s.resolve(DEVICE_MODULE), access = s.resolve(APP_ACCESS_MODULE)
@@ -26,10 +25,14 @@ export const GET = appRoute({ superAdmin: true, limit: 60 }, async (req, _b, ctx
   ])
   const [, pendingApprovals] = await gov.listAndCountApprovalRequests({ status: "pending" }, { take: 1 })
   const [, pendingApplications] = await access.listAndCountVendorApplications({ status: "pending" }, { take: 1 })
-  const [, problems24h] = await gov.listAndCountAuditLogs({ status: ["failed", "denied"], created_at: { $gte: since24h } }, { take: 1 })
-  const [, calls24h] = await gov.listAndCountAuditLogs({ created_at: { $gte: since24h } }, { take: 1 })
-  const recent = await gov.listAuditLogs({}, { take: 10, order: { created_at: "DESC" } })
-  const sales = await invoke(req.scope, ctx!.actor, { capability: "reports.compare_businesses", input: { from: new Date(Date.now() - days * 864e5).toISOString() } }, { channel: "app" })
+  const salesFrom = new Date(Date.now() - days * 864e5)
+  const [ops, recent, byBusiness] = await Promise.all([
+    operationsByChannel(req.scope, since24h),
+    gov.listAuditLogs({}, { take: 10, order: { created_at: "DESC" } }),
+    salesByBusiness(req.scope, { from: salesFrom, to: new Date() }),
+  ])
+  const calls24h = ops.reduce((n: number, r: any) => n + r.calls, 0)
+  const problems24h = ops.filter((r: any) => r.status === "failed" || r.status === "denied").reduce((n: number, r: any) => n + r.calls, 0)
   return {
     generated_at: new Date().toISOString(),
     businesses: { total: allTenants.length, by_status: countBy(allTenants, "status"), by_mode: countBy(allTenants, "mode") },
@@ -45,8 +48,12 @@ export const GET = appRoute({ superAdmin: true, limit: 60 }, async (req, _b, ctx
       total: devs.length, by_status: countBy(devs, "status"),
       seen_last_24h: devs.filter((d: any) => d.last_seen_at && new Date(d.last_seen_at) >= since24h).length,
     },
-    operations_24h: { calls: calls24h, failed_or_denied: problems24h },
-    sales: { days, ...(sales.ok ? (sales.data as any) : { error: sales.error }) },
+    operations_24h: { calls: calls24h, failed_or_denied: problems24h, by_channel_and_status: ops },
+    sales: {
+      days, from: salesFrom.toISOString(),
+      note: "Merchant sales (GMV), not Sedra revenue. Amounts are decimal strings.",
+      by_business: byBusiness,
+    },
     jobs: jobs.map((j: any) => ({ name: j.name, status: j.status, last_finished_at: j.last_finished_at })),
     recent_activity: recent.map((a: any) => ({ id: a.id, at: a.created_at, actor_type: a.actor_type, tenant_id: a.tenant_id, capability: a.capability, status: a.status, channel: a.channel })),
     legacy_api_usage: legacyUsage(),

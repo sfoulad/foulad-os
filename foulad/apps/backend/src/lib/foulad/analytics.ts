@@ -1,0 +1,108 @@
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+
+/**
+ * Platform analytics as single aggregate SQL queries (no per-business loops). Money comes from the
+ * engine's exact decimal totals (order_summary.totals.raw_*.value) and is returned as decimal strings.
+ * Wording matters: these are MERCHANT sales (GMV). Sedra's own revenue is reported separately.
+ */
+type Container = any
+export type Interval = "day" | "week" | "month"
+
+const pg = (c: Container) => c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+const LATEST_SUMMARY = `(select distinct on (order_id) order_id, totals from order_summary where deleted_at is null order by order_id, version desc)`
+const money = (key: string) => `coalesce((s.totals->'${key}'->>'value')::numeric, 0)`
+const VALID_ORDER = `o.deleted_at is null and o.is_draft_order = false and o.status <> 'canceled'`
+const TENANT_LINK = `join foulad_tenant_foulad_tenant_sales_channel_sales_channel l on l.sales_channel_id = o.sales_channel_id and l.deleted_at is null`
+
+export async function salesSeries(c: Container, o: { from: Date; to: Date; interval: Interval; tenantId?: string }) {
+  const bindings: any[] = [o.interval, o.from.toISOString(), o.to.toISOString()]
+  let tenantFilter = ""
+  if (o.tenantId) {
+    tenantFilter = "and l.foulad_tenant_id = ?"
+    bindings.push(o.tenantId)
+  }
+  const { rows } = await pg(c).raw(
+    `select date_trunc(?, o.created_at at time zone 'UTC') as bucket, o.currency_code,
+            count(*)::int as orders,
+            sum(${money("raw_current_order_total")})::text as gross,
+            sum(${money("raw_refunded_total")})::text as refunded,
+            sum(${money("raw_current_order_total")} - ${money("raw_refunded_total")})::text as net
+       from "order" o
+       join ${LATEST_SUMMARY} s on s.order_id = o.id
+       ${TENANT_LINK}
+      where ${VALID_ORDER} and o.created_at >= ? and o.created_at < ? ${tenantFilter}
+      group by 1, 2 order by 1, 2`,
+    bindings
+  )
+  return rows.map((r: any) => ({ bucket: new Date(r.bucket).toISOString(), currency_code: r.currency_code, orders: r.orders, gross: r.gross, refunded: r.refunded, net: r.net }))
+}
+
+export async function salesByBusiness(c: Container, o: { from: Date; to: Date }) {
+  const { rows } = await pg(c).raw(
+    `select l.foulad_tenant_id as tenant_id, t.handle, t.name, o.currency_code,
+            count(*)::int as orders,
+            sum(${money("raw_current_order_total")})::text as gross,
+            sum(${money("raw_refunded_total")})::text as refunded
+       from "order" o
+       join ${LATEST_SUMMARY} s on s.order_id = o.id
+       ${TENANT_LINK}
+       join foulad_tenant t on t.id = l.foulad_tenant_id
+      where ${VALID_ORDER} and o.created_at >= ? and o.created_at < ?
+      group by 1, 2, 3, 4
+      order by sum(${money("raw_current_order_total")}) desc`,
+    [o.from.toISOString(), o.to.toISOString()]
+  )
+  return rows
+}
+
+/** Finance view with strictly separated ledgers. */
+export async function financeSummary(c: Container, o: { from: Date; to: Date }) {
+  const k = pg(c)
+  const range = [o.from.toISOString(), o.to.toISOString()]
+  const sales = await k.raw(
+    `select o.currency_code, count(*)::int as orders,
+            sum(${money("raw_current_order_total")})::text as gross,
+            sum(${money("raw_paid_total")})::text as paid,
+            sum(${money("raw_refunded_total")})::text as refunded,
+            sum(${money("raw_pending_difference")})::text as outstanding
+       from "order" o
+       join ${LATEST_SUMMARY} s on s.order_id = o.id
+      where ${VALID_ORDER} and o.created_at >= ? and o.created_at < ?
+      group by 1`,
+    range
+  )
+  const marketplace = await k.raw(
+    `select currency_code, status, count(*)::int as shares,
+            sum((raw_subtotal->>'value')::numeric)::text as vendor_sales,
+            sum((raw_commission->>'value')::numeric)::text as commission,
+            sum((raw_payout->>'value')::numeric)::text as payable
+       from foulad_vendor_order
+      where deleted_at is null and created_at >= ? and created_at < ?
+      group by 1, 2`,
+    range
+  )
+  return {
+    period: { from: range[0], to: range[1] },
+    merchant_sales: {
+      description: "Gross merchandise value of merchant orders. Belongs to the merchants; NOT Sedra revenue.",
+      by_currency: sales.rows,
+    },
+    marketplace: {
+      description: "Marketplace vendor shares. Commission belongs to the marketplace operator; payable is owed to vendors (reported, not transferred).",
+      by_currency_and_status: marketplace.rows,
+    },
+    sedra_platform_revenue: {
+      description: "Sedra subscription income. Platform billing is not active yet, so there is none.",
+      by_currency: [] as any[],
+    },
+  }
+}
+
+/** One query for the whole platform's 24-hour operation counts by channel and status. */
+export async function operationsByChannel(c: Container, since: Date) {
+  const { rows } = await pg(c).raw(
+    `select channel, status, count(*)::int as calls from foulad_audit_log where deleted_at is null and created_at >= ? group by 1, 2`,
+    [since.toISOString()]
+  )
+  return rows
+}

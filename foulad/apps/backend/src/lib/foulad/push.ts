@@ -60,19 +60,30 @@ export async function notifyUsers(container: any, userIds: string[], n: { title:
   const logger = container.resolve("logger")
   const ids = [...new Set(userIds)].filter(Boolean)
   if (!ids.length) return { sent: 0 }
-  if (!pushConfigured()) {
-    logger.info(`[foulad] push skipped (APNs not configured): "${n.title}" -> ${ids.length} user(s)`)
-    return { sent: 0, skipped: true }
-  }
   const access = container.resolve(APP_ACCESS_MODULE)
-  const devices = await access.listPushDevices({ user_id: ids, enabled: true }, { take: 500 })
+  const devices = pushConfigured() ? await access.listPushDevices({ user_id: ids, enabled: true }, { take: 500 }) : []
+  const delivered = new Set<string>()
+  const failed = new Set<string>()
   let sent = 0
   for (const d of devices) {
     const host = d.environment === "sandbox" ? "api.sandbox.push.apple.com" : "api.push.apple.com"
     const r = await send(host, d.token, { aps: { alert: { title: n.title, body: n.body }, sound: "default" }, ...(n.data ?? {}) })
-    if (r.status === 200) sent++
-    else if (r.status === 410 || r.reason === "BadDeviceToken" || r.reason === "Unregistered") await access.updatePushDevices({ id: d.id, enabled: false })
-    else logger.warn(`[foulad] APNs ${r.status} ${r.reason ?? ""}`)
+    if (r.status === 200) { sent++; delivered.add(d.user_id) }
+    else {
+      failed.add(d.user_id)
+      if (r.status === 410 || r.reason === "BadDeviceToken" || r.reason === "Unregistered") await access.updatePushDevices({ id: d.id, enabled: false })
+      else logger.warn(`[sedra] APNs ${r.status} ${r.reason ?? ""}`)
+    }
+  }
+  if (!pushConfigured()) logger.info(`[sedra] push skipped (APNs not configured): "${n.title}" -> ${ids.length} user(s)`)
+  // Inbox: every recipient gets a durable record, independent of push delivery.
+  try {
+    await access.createAppNotifications(ids.map((user_id) => ({
+      user_id, tenant_id: n.data?.tenant_id ?? null, type: n.data?.type ?? "general", title: n.title, body: n.body, data: n.data ?? null,
+      push_status: !pushConfigured() ? "not_configured" : delivered.has(user_id) ? "sent" : failed.has(user_id) ? "failed" : "no_device",
+    })))
+  } catch (e: any) {
+    logger.error(`[sedra] notification inbox write failed: ${e?.message ?? e}`)
   }
   return { sent }
 }

@@ -1,0 +1,45 @@
+import { z } from "zod"
+import { Modules } from "@medusajs/framework/utils"
+import { appRoute } from "../../../../_route"
+import { FouladError } from "../../../../../../../lib/foulad/errors"
+import { resolveTenant } from "../../../../../../../lib/foulad/pipeline"
+import { audit } from "../../../../../../../lib/foulad/admin-audit"
+import { TENANT_MODULE } from "../../../../../../../modules/tenant"
+
+const Body = z.object({
+  tenant: z.string().min(1),
+  role: z.enum(["viewer", "operator", "manager", "owner"]).optional(),
+  remove: z.boolean().optional(),
+}).strict().refine((b) => b.remove || b.role, { message: "role is required unless remove is true" })
+
+/**
+ * POST /sedra/app/admin/users/:id/memberships { tenant, role } — add or change a person's role in a business.
+ * { tenant, remove: true } removes it. A business can never lose its last owner. Audited.
+ */
+export const POST = appRoute({ superAdmin: true, limit: 30, body: Body }, async (req, b, ctx) => {
+  const s = req.scope as any
+  const [user] = await s.resolve(Modules.USER).listUsers({ id: req.params.id }, { take: 1 })
+  if (!user) throw new FouladError("not_found", "User not found")
+  const t = await resolveTenant(req.scope, b.tenant)
+  if (!t) throw new FouladError("not_found", "Business not found")
+  const svc = s.resolve(TENANT_MODULE)
+  const [existing] = await svc.listTenantMembers({ tenant_id: t.id, actor_type: "user", actor_id: user.id }, { take: 1 })
+  const owners = await svc.listTenantMembers({ tenant_id: t.id, actor_type: "user", role: "owner" }, { take: 10 })
+  const losingOwner = existing?.role === "owner" && (b.remove || b.role !== "owner")
+  if (losingOwner && owners.length <= 1) throw new FouladError("conflict", "A business must keep at least one owner")
+  if (existing?.vendor_id && !b.remove) throw new FouladError("conflict", "Vendor seats are managed through the marketplace")
+  let result: any
+  if (b.remove) {
+    if (!existing) throw new FouladError("not_found", "Not a member")
+    await svc.deleteTenantMembers([existing.id])
+    result = { tenant_id: t.id, user_id: user.id, removed: true }
+  } else if (existing) {
+    await svc.updateTenantMembers({ id: existing.id, role: b.role })
+    result = { tenant_id: t.id, user_id: user.id, role: b.role, previous_role: existing.role }
+  } else {
+    await svc.createTenantMembers({ tenant_id: t.id, actor_type: "user", actor_id: user.id, role: b.role })
+    result = { tenant_id: t.id, user_id: user.id, role: b.role, previous_role: null }
+  }
+  await audit(req.scope, ctx!.actor, t.id, "admin.memberships.set", "sensitive", { user_id: user.id, ...b }, result)
+  return result
+})
