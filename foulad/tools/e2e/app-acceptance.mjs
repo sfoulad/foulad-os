@@ -280,9 +280,12 @@ await check("logout revokes the session", async () => {
   await http("POST", "/sedra/app/auth/logout", { token: s.access_token })
   assert((await http("GET", "/sedra/app/me", { token: s.access_token })).status === 401, "still valid")
 })
-await check("push token registration", async () => {
-  const r = await http("POST", "/sedra/app/push/register", { token: ctx.applicant.access_token, body: { token: crypto.randomBytes(32).toString("hex"), environment: "sandbox", app_version: "0.1.0" } })
+await check("push token registration and removal", async () => {
+  const pushToken = crypto.randomBytes(32).toString("hex")
+  const r = await http("POST", "/sedra/app/push/register", { token: ctx.applicant.access_token, body: { token: pushToken, environment: "sandbox", app_version: "0.1.0" } })
   assert(r.json.registered, JSON.stringify(r.json))
+  const u = await http("POST", "/sedra/app/push/unregister", { token: ctx.applicant.access_token, body: { token: pushToken } })
+  assert(u.status === 200 && u.json.unregistered === true, JSON.stringify(u.json))
 })
 
 // ---- platform admin (super admin, app session) ----

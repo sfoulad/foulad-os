@@ -24,10 +24,11 @@ const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
 const WRITE = process.argv.includes("--write")
 const T = process.env.COMPAT_TENANT || "midad-store"
 const PK = S.tenants[T].publishable_key
+const MKT = "foulad-market"
 
-async function http(p, { token, pk } = {}) {
+async function http(p, { token, pk, method = "GET", body } = {}) {
   for (let i = 0; i < 6; i++) {
-    const r = await fetch(BASE + p, { headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(pk ? { "x-publishable-api-key": pk } : {}) } })
+    const r = await fetch(BASE + p, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(pk ? { "x-publishable-api-key": pk } : {}) }, body: body ? JSON.stringify(body) : undefined })
     const json = await r.json().catch(() => null)
     if (json?.error?.code === "rate_limited") { await new Promise((res) => setTimeout(res, 10_000)); continue }
     return { status: r.status, json }
@@ -52,7 +53,16 @@ const ENDPOINTS = [
   APP(`/businesses/${T}/modules`), APP(`/businesses/${T}/entitlements`), APP(`/businesses/${T}/experience`), APP(`/businesses/${T}/sales-channels`),
   APP(`/businesses/${T}/website`), APP(`/businesses/${T}/domains`), APP(`/businesses/${T}/payments/accounts`), APP(`/businesses/${T}/payments/summary`),
   APP(`/businesses/${T}/billing`), APP(`/businesses/${T}/marketplace/participations`),
+  APP(`/businesses/${T}/website/versions`), APP(`/businesses/${T}/marketplace/listings`),
+  APP("/admin/approvals"), { path: "/sedra/app/admin/users/{self}", auth: "app" }, { path: `/sedra/app/businesses/${MKT}/marketplace/operator/participants`, auth: "app", key: "/sedra/app/businesses/{marketplace}/marketplace/operator/participants" },
   STORE("/tenant"), STORE("/categories"), STORE("/site"), STORE("/payment-providers"), STORE("/booking/services"), STORE("/booking/locations"),
+  // Read-only capabilities the Sedra app calls through /sedra/app/invoke (tenant: business handle, or none).
+  ...[
+    ["tenants.list", null], ["tenant.config.get", T], ["team.members.list", T], ["storefront.content.get", T],
+    ["reports.sales_summary", T], ["reports.compare_businesses", null], ["reports.inventory", T], ["reports.sales_by_channel", T],
+    ["catalog.products.search", T], ["customers.list", T], ["marketplace.vendors.list", MKT], ["marketplace.payouts.summary", MKT],
+    ["devices.list", "qa-shop"], ["jobs.status", null], ["bookings.services.list", T], ["bookings.report", T], ["bookings.list", T],
+  ].map(([cap, tenant]) => ({ path: `/sedra/app/invoke/${cap}`, auth: "app", method: "POST", body: { tenant, input: {} }, key: `invoke:${cap}` })),
 ]
 
 const typeOf = (v) => (v === null ? "null" : Array.isArray(v) ? "array" : typeof v)
@@ -73,9 +83,11 @@ function shape(v, p = "$", out = new Map(), inArray = false) {
 const ser = (m) => Object.fromEntries([...m].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, { types: [...v.types].sort(), required: v.required }]))
 
 const current = {}
+const selfId = (await http("/sedra/app/me", { token: tok })).json?.user?.id
 for (const ep of ENDPOINTS) {
-  const r = await http(ep.path, ep.auth === "app" ? { token: tok } : ep.auth === "store" ? { pk: PK } : {})
-  current[ep.path.replace(new RegExp(T, "g"), "{tenant}")] = { status: r.status, shape: r.status === 200 ? ser(shape(r.json)) : null }
+  const path = ep.path.replace("{self}", selfId)
+  const r = await http(path, { ...(ep.auth === "app" ? { token: tok } : ep.auth === "store" ? { pk: PK } : {}), method: ep.method, body: ep.body })
+  current[ep.key ?? ep.path.replace(new RegExp(T, "g"), "{tenant}")] = { status: r.status, shape: r.status === 200 ? ser(shape(r.json)) : null }
 }
 
 if (WRITE) {

@@ -1179,6 +1179,78 @@
       "boolean"
      ],
      "required": false
+    },
+    "$.capabilities[].input_schema.properties.external_id": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.external_id.description": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.external_id.maxLength": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.external_id.minLength": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.external_id.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.images": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.images.description": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.images.items": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.images.items.format": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.images.items.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.images.maxItems": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.images.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
     }
    }
   },
@@ -2497,6 +2569,7 @@
     },
     "$.recent_activity[].tenant_id": {
      "types": [
+      "null",
       "string"
      ],
      "required": false
@@ -5667,6 +5740,458 @@
     }
    }
   },
+  "/sedra/app/businesses/{tenant}/website/versions": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.versions": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/businesses/{tenant}/marketplace/listings": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.listings": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.listings[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.listings[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.listings[].decided_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.listings[].decided_by": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.listings[].deleted_at": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.listings[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.listings[].item_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.listings[].kind": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.listings[].marketplace_tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.listings[].merchant_tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.listings[].note": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.listings[].participation_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.listings[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.listings[].updated_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/admin/approvals": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.approvals": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.approvals[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.approvals[].capability": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].decided_at": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].expires_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].reason": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].requested_by": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].vendor_id": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.count": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.next_cursor": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/admin/users/{self}": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.user": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.user.active_sessions": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.user.created_at": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.user.email": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.user.id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.user.memberships": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.user.name": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": true
+    },
+    "$.user.platform_admin": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.user.sign_in": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.user.sign_in[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.user.sign_in[].email": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.user.sign_in[].email_verified": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.user.sign_in[].last_login_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.user.sign_in[].private_relay": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.user.sign_in[].provider": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/businesses/{marketplace}/marketplace/operator/participants": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.participants": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.participants[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.participants[].business": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.participants[].business.handle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participants[].business.id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participants[].business.industry": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.participants[].business.name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participants[].commission_rate": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.participants[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participants[].decided_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participants[].decided_by": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participants[].deleted_at": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.participants[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participants[].marketplace_tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participants[].merchant_tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participants[].note": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.participants[].requested_by": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participants[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participants[].updated_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participants[].vendor_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
   "/store/sedra/tenant": {
    "status": 200,
    "shape": {
@@ -6267,6 +6792,3242 @@
       "string"
      ],
      "required": false
+    }
+   }
+  },
+  "invoke:tenants.list": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.capability": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data[].default_currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].default_locale": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].domains": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.data[].domains[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].handle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].mode": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].supported_locales": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.data[].supported_locales[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].timezone": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].your_role": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].your_vendor_id": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.meta": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.meta.audit_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.request_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.ok": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    }
+   }
+  },
+  "invoke:tenant.config.get": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.capability": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.content": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.content.announcement": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.content.announcement.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.content.announcement.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.content.hero_subtitle": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.content.hero_subtitle.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.content.hero_subtitle.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.content.hero_title": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.content.hero_title.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.content.hero_title.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.content.seo_description": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.content.seo_description.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.content.seo_description.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.default_currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.default_locale": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.domains": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.domains[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.handle": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.mode": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.name": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.sales_channel_ids": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.sales_channel_ids[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.settings": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.settings.payment_providers": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.settings.payment_providers[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.settings.shipping": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.data.settings.tax": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.data.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.stock_location_ids": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.stock_location_ids[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.supported_locales": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.supported_locales[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.theme": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.theme.colors": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.theme.colors.accent": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.colors.background": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.colors.muted": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.colors.primary": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.colors.surface": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.colors.text": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.font_arabic": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.font_latin": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.layout": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.logo_text": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.theme.logo_text.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.logo_text.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.radius": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.timezone": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.your_role": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.your_vendor_id": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.meta": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.meta.audit_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.notice": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.request_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.untrusted_content": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.ok": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "invoke:team.members.list": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.capability": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data[].email": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].member_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].role": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].user_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].vendor_id": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.data[].you": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.meta": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.meta.audit_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.request_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.ok": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "invoke:storefront.content.get": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.capability": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.content": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.content.announcement": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.content.announcement.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.content.announcement.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.content.hero_subtitle": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.content.hero_subtitle.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.content.hero_subtitle.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.content.hero_title": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.content.hero_title.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.content.hero_title.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.content.seo_description": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.content.seo_description.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.content.seo_description.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.theme.colors": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.theme.colors.accent": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.colors.background": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.colors.muted": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.colors.primary": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.colors.surface": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.colors.text": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.font_arabic": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.font_latin": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.layout": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.logo_text": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.theme.logo_text.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.logo_text.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.radius": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.meta.audit_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.notice": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.request_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.untrusted_content": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.ok": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "invoke:reports.sales_summary": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.capability": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.average_order_value": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.data.by_day": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.canceled_orders": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.data.currency_code": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.data.net_revenue": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.data.orders": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.data.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.refunded": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.data.revenue": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.data.top_products": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.truncated": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.meta": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.meta.audit_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.notice": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.request_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.untrusted_content": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.ok": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "invoke:reports.compare_businesses": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.capability": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.businesses": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.businesses[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data.businesses[].average_order_value": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.businesses[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.businesses[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.businesses[].orders": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.businesses[].revenue": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.businesses[].tenant": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.note": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.meta.audit_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.request_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.ok": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    }
+   }
+  },
+  "invoke:reports.inventory": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.capability": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.low_stock": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.low_stock[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data.low_stock[].available_quantity": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.low_stock[].inventory_item_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.low_stock[].location_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.low_stock[].product": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.low_stock[].product_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.low_stock[].reserved_quantity": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.low_stock[].sku": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.low_stock[].stocked_quantity": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.low_stock[].variant": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.low_stock[].variant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.out_of_stock": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.data.total_units_reserved": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.data.total_units_stocked": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.data.variants_tracked": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.meta": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.meta.audit_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.notice": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.request_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.untrusted_content": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.ok": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "invoke:reports.sales_by_channel": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.capability": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.bookings_by_channel": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.marketplaces": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.note": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.own_channels": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.meta.audit_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.request_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.ok": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "invoke:catalog.products.search": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.capability": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.count": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.data.products": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.products[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data.products[].categories": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.data.products[].categories[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data.products[].categories[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.products[].categories[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.products[].description": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.products[].handle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.products[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.products[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.products[].subtitle": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.data.products[].thumbnail": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.products[].title": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.products[].updated_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.products[].variants": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.data.products[].variants[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data.products[].variants[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.products[].variants[].manage_inventory": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.data.products[].variants[].prices": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.data.products[].variants[].prices[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data.products[].variants[].prices[].amount": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.products[].variants[].prices[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.products[].variants[].sku": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.products[].variants[].title": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.meta": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.meta.audit_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.notice": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.request_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.untrusted_content": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.ok": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "invoke:customers.list": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.capability": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.count": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.data.customers": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.meta": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.meta.audit_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.notice": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.request_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.untrusted_content": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.ok": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "invoke:marketplace.vendors.list": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.capability": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data[].commission_rate": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].handle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].name_ar": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].orders_30d": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].products": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].sales_30d": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.meta": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.meta.audit_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.notice": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.request_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.untrusted_content": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.ok": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "invoke:marketplace.payouts.summary": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.capability": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.note": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.vendors": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.vendors[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data.vendors[].commission": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.vendors[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.vendors[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.vendors[].orders": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.vendors[].payable": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.vendors[].pending": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.vendors[].sales": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.vendors[].vendor_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.meta": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.meta.audit_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.request_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.ok": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "invoke:devices.list": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.capability": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data[].code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].config": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data[].config.shipping_option_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].kind": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].last_seen_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].stock_location_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].telemetry": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data[].telemetry.reported_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].telemetry.temperature_c": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.meta": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.meta.audit_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.request_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.ok": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "invoke:jobs.status": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.capability": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data[].details": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data[].details.dump_bytes": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].details.duration_ms": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].details.encrypted_bytes": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].details.expired": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].details.idempotency_records_deleted": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].details.name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].details.reminded": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].details.sha256": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].last_finished_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].last_started_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].runs": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.meta": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.meta.audit_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.request_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.ok": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.data[].details.error": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "invoke:bookings.services.list": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.capability": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data[].buffer_min": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].cancellation_policy": {
+     "types": [
+      "null",
+      "object"
+     ],
+     "required": false
+    },
+    "$.data[].cancellation_policy.fee_type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].cancellation_policy.free_until_hours": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].capacity": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].category": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.data[].cleanup_min": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].deleted_at": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.data[].deposit": {
+     "types": [
+      "null",
+      "object"
+     ],
+     "required": false
+    },
+    "$.data[].deposit.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].deposit.value": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].description": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.data[].description_ar": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.data[].duration_min": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].images": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.data[].location_ids": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.data[].location_ids[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].marketplace_visible": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.data[].max_advance_days": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].min_notice_min": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].name_ar": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].online_bookable": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.data[].prep_min": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].price": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].requires_confirmation": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.data[].reschedule_policy": {
+     "types": [
+      "null",
+      "object"
+     ],
+     "required": false
+    },
+    "$.data[].reschedule_policy.allowed_until_hours": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].resource_requirements": {
+     "types": [
+      "array",
+      "null"
+     ],
+     "required": false
+    },
+    "$.data[].resource_requirements[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data[].resource_requirements[].quantity": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].resource_requirements[].type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].slot_interval_min": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data[].staff_ids": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.data[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].tax_inclusive": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.data[].tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data[].updated_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.meta": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.meta.audit_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.notice": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.request_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.untrusted_content": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.ok": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "invoke:bookings.report": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.capability": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.cancellation_rate_pct": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.data.counts": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.money": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.no_show_rate_pct": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.data.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.period.timezone": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.resource_utilization": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.resource_utilization[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data.resource_utilization[].booked_minutes": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.resource_utilization[].capacity": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.resource_utilization[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.resource_utilization[].open_minutes_x_capacity": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.resource_utilization[].resource_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.resource_utilization[].type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.resource_utilization[].utilization_pct": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.staff_utilization": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.staff_utilization[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data.staff_utilization[].booked_minutes": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.staff_utilization[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.staff_utilization[].scheduled_minutes": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.staff_utilization[].staff_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.staff_utilization[].utilization_pct": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.total_bookings": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.meta": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.meta.audit_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.request_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.ok": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "invoke:bookings.list": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.capability": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.bookings": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.bookings[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].cancellation": {
+     "types": [
+      "null",
+      "object"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].cancellation.at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].cancellation.by": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].cancellation.by_merchant": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].cancellation.currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].cancellation.fee": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].cancellation.hours_before_start": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].cancellation.in_free_window": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].cancellation.policy": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].cancellation.policy.fee_type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].cancellation.policy.free_until_hours": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].cancellation.reason": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].cancellation.refund": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].cancellation.refunded": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].cancellation.retained": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].channel": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].customer": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].customer_note": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].customer.email": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].customer.name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].customer.phone": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].deposit_amount": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].ends_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].hold_expires_at": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].location_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].paid_amount": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].payment_collection_id": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].payment_mode": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].payment_status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].policy": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].policy.cancellation": {
+     "types": [
+      "null",
+      "object"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].policy.cancellation.fee_type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].policy.cancellation.free_until_hours": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].policy.deposit": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].policy.deposit.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].policy.deposit.value": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].policy.requires_confirmation": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].policy.reschedule": {
+     "types": [
+      "null",
+      "object"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].policy.reschedule.allowed_until_hours": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].price": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].reference": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].rescheduled_from_id": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].rescheduled_to_id": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].resource_ids": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].resource_ids[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].service_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].staff_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].starts_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.bookings[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.count": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.meta": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.meta.audit_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.notice": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.request_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.untrusted_content": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.ok": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
     }
    }
   }
