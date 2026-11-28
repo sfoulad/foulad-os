@@ -1,0 +1,128 @@
+{
+  "base_url": "https://foulad-os-backend-production.up.railway.app",
+  "at": "2026-11-28T09:40:43.433Z",
+  "passed": 26,
+  "failed": 0,
+  "results": [
+    {
+      "name": "Apple/Google endpoints reject forged tokens",
+      "ok": true
+    },
+    {
+      "name": "dev sign-in rejects a wrong secret",
+      "ok": true
+    },
+    {
+      "name": "app endpoints require a session",
+      "ok": true
+    },
+    {
+      "name": "new person: applicant experience, no access",
+      "ok": true
+    },
+    {
+      "name": "applicant cannot touch any business",
+      "ok": true
+    },
+    {
+      "name": "marketplaces accepting vendors are listed",
+      "ok": true
+    },
+    {
+      "name": "waiting list: apply as marketplace vendor; duplicate refused",
+      "ok": true
+    },
+    {
+      "name": "super admin: experience, queue, non-admins blocked from admin API",
+      "ok": true
+    },
+    {
+      "name": "approve vendor application -> vendor seat in marketplace",
+      "ok": true
+    },
+    {
+      "name": "vendor creates a product; it is linked to the vendor only",
+      "ok": true
+    },
+    {
+      "name": "vendor isolation: other vendors' products invisible and untouchable",
+      "ok": true
+    },
+    {
+      "name": "vendors are blocked from operator-only capabilities",
+      "ok": true
+    },
+    {
+      "name": "operator (super admin) sees all vendors with commission",
+      "ok": true
+    },
+    {
+      "name": "team: vendor owner invites by code; invitee joins as operator of that vendor",
+      "ok": true
+    },
+    {
+      "name": "email invitation auto-accepts on verified sign-in",
+      "ok": true
+    },
+    {
+      "name": "team operations are human-only (AI credentials refused)",
+      "ok": true
+    },
+    {
+      "name": "marketplace order is split per vendor with commission",
+      "ok": true,
+      "detail": {
+        "shares": [
+          {
+            "vendor": "0QHBFC",
+            "subtotal": 13,
+            "commission": 1.95,
+            "payout": 11.05
+          },
+          {
+            "vendor": "MVD89D",
+            "subtotal": 24,
+            "commission": 2.88,
+            "payout": 21.12
+          }
+        ]
+      }
+    },
+    {
+      "name": "vendor sees only its own lines and payout of the shared order",
+      "ok": true
+    },
+    {
+      "name": "vendor fulfils own items only; cannot fulfil another vendor's",
+      "ok": true
+    },
+    {
+      "name": "vendor reports and payouts are vendor-scoped",
+      "ok": true
+    },
+    {
+      "name": "vendor approval: visible and decidable only within the vendor",
+      "ok": true
+    },
+    {
+      "name": "own-store application provisions a new business owned by the applicant",
+      "ok": true
+    },
+    {
+      "name": "rejected application shows rejected status",
+      "ok": true
+    },
+    {
+      "name": "refresh rotates; reusing an old refresh token revokes the session",
+      "ok": true
+    },
+    {
+      "name": "logout revokes the session",
+      "ok": true
+    },
+    {
+      "name": "push token registration",
+      "ok": true
+    }
+  ]
+}

@@ -2,9 +2,10 @@
 
 | Suite | Where | Result |
 | --- | --- | --- |
-| Backend unit (Jest): credentials, redaction, authz, rate limit, registry invariants, sandbox payments, PKCE | local | **21 / 21 passed** |
+| Backend unit (Jest): credentials, redaction, authz, rate limit, registry invariants, sandbox payments, PKCE, invite codes, vendor scoping, dev sign-in guard | local + CI | **28 / 28 passed** |
 | Backend HTTP integration (Medusa test runner, throwaway DB): tenant product creation and storefront isolation, cross-tenant denial, unauthenticated rejection, sensitive-op ownership check | local | **4 / 4 passed** |
 | Acceptance, black-box (48 checks): platform health, OpenAPI, authn/authz, tenant isolation, AI product/inventory management, idempotency, dry-run, approvals, storefront isolation, checkout (success/decline), promos, shipping isolation, order history scoping, fulfillment, reporting, admin isolation, refunds, audit, ATM simulator | local fresh DB; **live Railway** | **48 / 48 passed** both ([report](reports/acceptance-railway.json)) |
+| App backend (26 checks): forged Apple/Google tokens rejected, dev sign-in guard, applicant/merchant/super-admin experiences, waiting list (vendor and own store), approve and reject, vendor isolation, operator-only capabilities blocked for vendors, invite codes and email invites, human-only team ops, marketplace order split and commission, vendor-scoped orders, fulfilment, reports and payouts, vendor-scoped approvals, refresh rotation and reuse revocation, logout, push registration | local; **live Railway** | **26 / 26 passed** ([report](reports/app-acceptance-railway.json)) |
 | MCP (official MCP SDK client): auth required, OAuth discovery, discover/select/create/inventory/report, unauthorized rejections, sensitive approval | local; **live** | **5 / 5 passed** |
 | OAuth 2.1 + PKCE connector flow: wrong credential refused, code → token → tool call (credential never exposed), single-use state | local; **live** | **3 / 3 passed** |
 | Storefront (form-driven, no JS): branding, security headers, SEO, BHD/Arabic, search, register → cart → promo → checkout → account, decline, order privacy | local; **live** | **8 / 8 passed** |

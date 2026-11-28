@@ -51,6 +51,7 @@ Then see [docs/local-development.md](docs/local-development.md).
 - [Architecture](docs/architecture.md) · [Tenant isolation](docs/tenant-isolation.md) · [Security model](docs/security.md)
 - [AI administration and MCP](docs/mcp.md) · [MCP tool catalog](docs/mcp-tool-catalog.md) · [Agentic commerce standards](docs/agentic-commerce.md)
 - [Storefront and themes](docs/storefront.md) · [Payments](docs/payments.md) · [Identity (Foulad ID)](docs/identity.md)
+- [iOS app API](docs/app-api.md) · [iOS integration guide](docs/ios-integration.md) · [Marketplace](docs/marketplace.md)
 - [Devices / Foulad ATM](docs/devices.md) · [Mobile apps and FluxStore](docs/mobile.md) · [Business OS modules](docs/business-os.md)
 - [Database](docs/database.md) · [Environment variables](docs/environment.md) · [API](docs/api.md)
 - [Deployment](docs/deployment.md) · [Operational runbook](docs/runbook.md) · [Upstream sync](docs/upstream-sync.md)

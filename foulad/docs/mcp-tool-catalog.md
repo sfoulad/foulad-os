@@ -1,6 +1,6 @@
 # MCP tool catalog
 
-Generated from the live capability registry (`GET /foulad/agent/capabilities`). 35 capabilities + 2 gateway tools.
+Generated from the live capability registry (`GET /foulad/agent/capabilities`). 46 capabilities + 2 gateway tools.
 MCP tool name = capability name with dots replaced by underscores. `*` = required. Tenant-scoped tools also accept `tenant`; writes also take `idempotency_key`* and `dry_run`.
 
 | MCP tool | Kind | Scope | Min role | Inputs | Description |
@@ -24,6 +24,11 @@ MCP tool name = capability name with dots replaced by underscores. `*` = require
 | `inventory_levels_set` | write | `inventory:write` | operator | `variant_id`*, `location_id`*, `stocked_quantity`, `adjust_by`, `note` | Sets the stocked quantity of a variant at one of the business's stock locations (absolute value, or a relative adjustment with `adjust_by`). Supports dry_run. |
 | `inventory_stock_locations_list` | read | `inventory:read` | viewer | none | Lists the selected business's stock locations (warehouses, shops, vending machines). |
 | `jobs_status` | read | `operations:read` | platform | none | Shows the heartbeat of Foulad OS background jobs (last run, status, run count). Platform-wide, read-only. |
+| `marketplace_payouts_summary` | read | `reports:read` | viewer | `from`, `to` | Totals per vendor for a period: sales, marketplace commission and amount owed to the vendor (fulfilled orders only count as payable). Vendors see only their own line. |
+| `marketplace_vendor_orders_list` | read | `orders:read` | viewer | `vendor_id`, `status`, `limit`* | Per-vendor shares of marketplace orders (items, subtotal, commission, payout, status). Vendors see only their own; operators can filter by vendor. |
+| `marketplace_vendors_list` | read | `catalog:read` | manager | `status` | Lists the vendors selling in this marketplace with status, commission rate, product count and sales in the last 30 days. |
+| `marketplace_vendors_set_commission` | **sensitive (approval)** | `payments:sensitive` | manager | `vendor_id`*, `commission_rate`* | Changes the commission percentage the marketplace keeps from a vendor's sales. Applies to new orders. Sensitive: requires human approval. |
+| `marketplace_vendors_set_status` | write | `catalog:write` | manager | `vendor_id`*, `status`*, `reason` | Suspends a vendor (its products stay listed only if you also unpublish them) or reactivates it. Suspended vendors cannot make changes. |
 | `operations_audit_log` | read | `operations:read` | manager | `limit`*, `actor_id` | Returns recent audited operations for a business, newest first. |
 | `operations_failed` | read | `operations:read` | viewer | `limit`* | Returns recent failed or denied capability calls for a business (from the audit log) to help diagnose integration or permission problems. |
 | `orders_fulfillment_create` | write | `orders:write` | operator | `order_id`*, `items`, `location_id` | Creates a fulfillment for all (or the listed) unfulfilled items of an order in the selected business, from one of its stock locations. Supports dry_run. |
@@ -36,10 +41,16 @@ MCP tool name = capability name with dots replaced by underscores. `*` = require
 | `promotions_list` | read | `promotions:read` | viewer | none | Lists the selected business's promotions (codes, type, value, status). |
 | `promotions_set_status` | write | `promotions:write` | manager | `id`*, `status`* | Changes a promotion's status (active / inactive / draft) in the selected business. |
 | `reports_compare_businesses` | read | `reports:read` | platform | `from`, `to` | Compares sales across every business this identity can report on (it silently skips businesses it is not authorized for). Default period: last 30 days. |
+| `reports_daily_briefing` | read | `reports:read` | viewer | `low_stock_threshold`* | One-call morning summary: today and yesterday vs the same days last week, orders waiting to be fulfilled, low-stock items and pending approvals. Times use Asia/Bahrain. |
 | `reports_inventory` | read | `reports:read` | viewer | `low_stock_threshold`* | Stock totals per variant for the selected business plus a list of low-stock items at or below the threshold (default 5). |
 | `reports_sales_summary` | read | `reports:read` | viewer | `from`, `to` | Revenue, order count, average order value, daily breakdown and top products for the selected business over a period (default last 30 days). Amounts are in the business currency (BHD has 3 decimals). |
 | `storefront_content_get` | read | `storefront:read` | viewer | none | Returns the selected business's editable storefront content (announcement bar, hero texts, SEO description) and theme tokens. |
 | `storefront_content_update` | write | `storefront:write` | manager | `announcement`, `hero_title`, `hero_subtitle`, `seo_description`, `theme_tokens` | Updates bilingual storefront content (announcement, hero title/subtitle, SEO description) for the selected business. Theme colors are changed with theme_tokens (hex colors only). Supports dry_run. |
+| `team_invitations_create` | write | `platform:read` | owner | `email`, `role`*, `vendor_id` | Creates a 7-day invitation. The person signs in to the Foulad app with Apple or Google and is admitted automatically if the email matches, or by entering the invite code. Vendor owners can only invite into their own vendor. |
+| `team_invitations_list` | read | `platform:read` | owner | none | Pending and past invitations for this business (or your vendor). |
+| `team_invitations_revoke` | write | `platform:read` | owner | `invitation_id`* | Cancels a pending invitation so its code no longer works. |
+| `team_members_list` | read | `platform:read` | owner | none | People with access to this business (or to your vendor seat), with their roles. |
+| `team_members_remove` | write | `platform:read` | owner | `member_id`* | Removes a person's access to this business (or to your vendor seat). You cannot remove yourself. |
 | `tenant_config_get` | read | `platform:read` | viewer | none | Returns one business's configuration: currency, locales, timezone, domains, theme tokens, storefront content and the Medusa resources it owns (sales channels, stock locations). Contains no secrets. |
 | `tenants_list` | read | `platform:read` | platform | none | Lists the businesses (tenants) this identity may operate, with currency, locales and its role. Use a business handle or id as the `tenant` argument of other tools. |
 

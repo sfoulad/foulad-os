@@ -9,6 +9,9 @@
 5. **DNS approval** for production custom domains.
 6. **Claude CLI login** on this Mac (`claude login`) to repeat the MCP check from Claude Code itself.
 
+8. **iOS app identifiers:** the app's **bundle ID** and **Apple Team ID** (for Sign in with Apple, `APPLE_AUDIENCES`), the **Google iOS OAuth client ID** (`GOOGLE_AUDIENCES`), and an **APNs Auth Key (.p8)** with its key ID (push). Until then, the app can only use the developer sign-in.
+9. **Super-admin login email(s)** to put in `FOULAD_SUPERADMIN_EMAILS`: the Apple or Google account(s) you will sign in with. If Apple "Hide my email" is used, tell us the relay address after the first sign-in.
+
 ## Known technical limitations
 
 - Merchant (non-platform) users cannot use core Medusa Admin screens; they get the Foulad OS page and API.
@@ -19,5 +22,7 @@
 - workers.dev has no CDN cache; public catalog reads use a 30 s isolate cache until custom domains exist.
 - ACP/UCP are not implemented (deliberately; see agentic-commerce.md).
 - Device integration is simulated; no hardware was tested.
+- **Developer sign-in is enabled on the development deployment** (`FOULAD_DEV_AUTH_SECRET`) for simulator testing. Remove that variable before any real users.
+- Marketplace commission is calculated on line value before order-level discounts; vendor payouts are reported, not transferred.
 - Medusa 2.23.1 was a 2-day-old patch release when pinned; watch upstream 2.23.x fixes.
 - Dependabot reports 150 alerts on the default branch: **149 are in upstream's docs site (`www/`) and monorepo `yarn.lock`**, which are not deployed. The 1 Foulad alert (`ajv` ReDoS, moderate, transitive via `@rushstack`) was fixed with an npm override. `npm audit --omit=dev` is now **0 vulnerabilities** for backend, MCP gateway and storefront.

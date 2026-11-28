@@ -20,7 +20,11 @@ Legend: **Done** = implemented and tested · **Partial** = works with stated lim
 | Cloudflare | Queues / Workflows | Interface | Reserved for outbound webhooks and social publishing |
 | Tenancy | Tenants, members, roles, platform admins, tenant-owned resources via links | Done | |
 | Tenancy | Isolation across Agent API, MCP, storefront, categories, promos, shipping, orders, reports, admin, devices, audit | Done | 48 live checks |
-| Tenancy | Tenant-scoped merchant dashboard (full Medusa Admin per merchant) | Planned | Merchants use the Foulad OS page and the API today |
+| Tenancy | Merchant operations without a web dashboard | Done | Native iOS app API (`/foulad/app`) + MCP; web merchant UI deliberately out of scope |
+| Marketplace | Marketplace mode, vendors, vendor-scoped access, per-vendor order shares with commission and payout | Done | 26-check app suite live |
+| Marketplace | Automated vendor payouts / split payments | Planned | Needs PSP support |
+| App | Sign in with Apple / Google, sessions with refresh rotation, roles, waiting list, invitations, in-app approvals | Done (server) | Live-tested via dev sign-in; real Apple/Google sign-in needs your bundle ID and Google client ID |
+| App | Push notifications (APNs) | Done (server) | Needs your APNs .p8 key |
 | Tenancy | Per-merchant database or instance option | Interface | Documented topology |
 | Storefront | Two branded storefronts, EN/AR + RTL, BHD, catalog, PDP, search, filter, cart, promos, checkout, accounts, order history, SEO, a11y | Done | |
 | Storefront | Customer password reset, product images gallery, reviews | Planned | |
