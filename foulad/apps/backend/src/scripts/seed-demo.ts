@@ -14,6 +14,7 @@ import { TENANT_MODULE } from "../modules/tenant"
 import { DEVICE_MODULE } from "../modules/device"
 import { DEMO_TENANTS, DEMO_MARKETPLACE } from "./demo-data"
 import { MARKETPLACE_MODULE } from "../modules/marketplace"
+import { TenantScope } from "../lib/foulad/scope"
 
 const isProd = process.env.NODE_ENV === "production"
 const MEDIA = (process.env.FOULAD_MEDIA_BASE_URL || "https://foulad-os-media.sameh-0d2.workers.dev").replace(/\/$/, "")
@@ -59,9 +60,10 @@ export default async function seedDemo({ container }: ExecArgs) {
       provisioned[spec.handle] ??= { tenant_id: r.tenant.id }
       // Recover the publishable key token (publishable keys are public by design).
       if (!provisioned[spec.handle].publishable_key) {
-        const query = container.resolve(ContainerRegistrationKeys.QUERY)
-        const { data } = await query.graph({ entity: "foulad_tenant", fields: ["api_keys.token"], filters: { id: r.tenant.id } })
-        provisioned[spec.handle].publishable_key = data[0]?.api_keys?.[0]?.token
+        // Look up via the link table + API key module (Query graph on Foulad entities is not used anywhere).
+        const keyIds = await TenantScope.publishableKeyIds(container, r.tenant.id)
+        const [key] = keyIds.length ? await (container.resolve(Modules.API_KEY) as any).listApiKeys({ id: keyIds }, { take: 1 }) : []
+        provisioned[spec.handle].publishable_key = key?.token
       }
     }
   }
@@ -133,6 +135,10 @@ export default async function seedDemo({ container }: ExecArgs) {
   if (m.created) {
     await tenants.updateTenants({ id: m.tenant.id, mode: "marketplace", settings: { ...(m.tenant.settings ?? {}), accepting_vendors: true } })
     provisioned[DEMO_MARKETPLACE.handle] = { tenant_id: m.tenant.id, publishable_key: (m as any).publishable_key, region_id: (m as any).region_id }
+  } else if (!provisioned[DEMO_MARKETPLACE.handle]?.publishable_key) {
+    const keyIds = await TenantScope.publishableKeyIds(container, m.tenant.id)
+    const [key] = keyIds.length ? await (container.resolve(Modules.API_KEY) as any).listApiKeys({ id: keyIds }, { take: 1 }) : []
+    provisioned[DEMO_MARKETPLACE.handle] = { tenant_id: m.tenant.id, publishable_key: key?.token }
   }
   secrets.tenants = provisioned
   save()
