@@ -4,7 +4,7 @@ import type { Env } from "./index"
 const SECURITY_HEADERS = {
   "content-type": "text/html; charset=utf-8",
   "cache-control": "no-store",
-  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  "content-security-policy": "default-src 'none'; img-src https://media.sedra.one; style-src 'unsafe-inline' https://fonts.bunny.net; font-src https://fonts.bunny.net; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   "x-frame-options": "DENY",
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
@@ -12,20 +12,27 @@ const SECURITY_HEADERS = {
 
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!)
 
+/** Sedra page in the Midad design family (Figtree, black and white, centred card). */
 function page(title: string, body: string, status = 200) {
   return new Response(
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
+<link rel="icon" href="https://media.sedra.one/media/brand/sedra-logo-180.png"><link rel="preconnect" href="https://fonts.bunny.net">
+<link rel="stylesheet" href="https://fonts.bunny.net/css?family=figtree:400,500,600,700|tajawal:400,500,700&display=swap">
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--text:#0e1726;--muted:#5b6676;--line:#dde2e8;--primary:#0b1f3a;--accent:#c9a227;--err:#b42318}
-@media (prefers-color-scheme:dark){:root{--bg:#0b0f16;--card:#121925;--text:#e6ebf2;--muted:#9aa5b4;--line:#243042;--primary:#c9a227;--accent:#c9a227;--err:#ff8a80}}
-*{box-sizing:border-box}body{margin:0;font:15px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
-main{max-width:520px;margin:48px auto;padding:0 16px}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:24px}
-h1{font-size:20px;margin:0 0 4px}.brand{font-weight:700;letter-spacing:.08em;color:var(--accent);font-size:12px}
-p{color:var(--muted)}label{display:block;font-weight:600;margin:16px 0 6px}input{width:100%;padding:10px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--text);font:13px ui-monospace,monospace}
-button{margin-top:16px;width:100%;padding:11px;border:0;border-radius:6px;background:var(--primary);color:#fff;font-weight:600;cursor:pointer}
-@media (prefers-color-scheme:dark){button{color:#0b0f16}}
-.err{color:var(--err);font-weight:600}.kv{font-size:13px;color:var(--muted)}code{font-size:12px}
-</style></head><body><main><div class="card"><div class="brand">SEDRA</div>${body}</div></main></body></html>`,
+:root{--slate-50:#f8fafc;--slate-200:#e2e8f0;--slate-300:#cbd5e1;--slate-400:#94a3b8;--slate-500:#64748b;--slate-700:#334155;--slate-900:#0f172a;--ink:#000;--err:#dc2626;color-scheme:light}
+*{box-sizing:border-box}body{margin:0;background:var(--slate-50);color:var(--slate-900);font-family:Figtree,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;line-height:1.5}
+.shell{min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:1.5rem 0}@media (min-width:640px){.shell{justify-content:center;padding:0 0 1.5rem}}
+.brand{display:flex;align-items:center;gap:.625rem;color:var(--slate-900);text-decoration:none;font-weight:600;font-size:1.25rem;letter-spacing:-.025em}.brand img{width:36px;height:auto}
+.card{width:100%;margin-top:1.5rem;padding:1.5rem;background:#fff;border-top:1px solid var(--slate-200);border-bottom:1px solid var(--slate-200);box-shadow:0 1px 2px 0 rgb(0 0 0/.05)}
+@media (min-width:640px){.card{max-width:28rem;border:1px solid var(--slate-200);border-radius:.75rem}}
+h1{font-weight:600;font-size:1.125rem;line-height:1.75rem;margin:0}p{margin:.5rem 0 0;font-size:.9375rem;color:var(--slate-700)}.kv{font-size:.8125rem;color:var(--slate-500);word-break:break-all}
+label{display:block;margin-top:1.25rem;font-weight:500;font-size:.875rem;color:var(--slate-700)}
+input{display:block;width:100%;margin-top:.25rem;padding:.55rem .75rem;font:inherit;font-size:.875rem;color:var(--slate-900);border:1px solid var(--slate-300);border-radius:.5rem;box-shadow:0 1px 2px 0 rgb(0 0 0/.05);background:#fff}
+input:focus{outline:none;border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+button{margin-top:1.25rem;width:100%;min-height:44px;border:0;border-radius:999px;background:var(--ink);color:#fff;font:inherit;font-weight:600;cursor:pointer}button:hover{background:#2a2a2a}
+.err{color:var(--err);font-weight:600}code{font-size:.75rem}.foot{margin-top:1.5rem;font-size:.75rem;color:var(--slate-400)}.foot a{color:inherit;text-decoration:none}.foot a+a{margin-inline-start:1rem}
+</style></head><body><div class="shell"><a class="brand" href="https://sedra.one/"><img src="https://media.sedra.one/media/brand/sedra-icon-transparent-512.png" alt="" width="36" height="37">Sedra</a>
+<div class="card">${body}</div><p class="foot"><a href="https://sedra.one/privacy">Privacy</a><a href="https://sedra.one/terms">Terms</a><a href="https://sedra.one/support">Support</a></p></div></body></html>`,
     { status, headers: SECURITY_HEADERS }
   )
 }

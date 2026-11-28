@@ -8,16 +8,61 @@ const CONTACT = "privacy@sedra.one" // TODO(owner): confirm a monitored contact 
 
 type Lang = "en" | "ar"
 
-const css = `:root{--bg:#fff;--fg:#111;--muted:#5f6368;--line:#e6e6e6;--accent:#111}
-@media (prefers-color-scheme:dark){:root{--bg:#0e0f10;--fg:#f2f2f2;--muted:#a3a7ad;--line:#26282b;--accent:#f2f2f2}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","IBM Plex Sans Arabic",Tahoma,sans-serif}
-.wrap{max-width:760px;margin:0 auto;padding:0 20px}header{display:flex;align-items:center;justify-content:space-between;padding:20px 0;border-bottom:1px solid var(--line)}
-.brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--fg);font-weight:700;font-size:20px}.brand img{width:38px;height:auto}
-nav a{color:var(--muted);text-decoration:none;margin-inline-start:16px;font-size:15px}nav a:hover{color:var(--fg)}
-main{padding:40px 0 60px}h1{font-size:clamp(28px,5vw,40px);line-height:1.2;margin:0 0 12px}h2{font-size:20px;margin:32px 0 8px}p,li{color:var(--fg)}.muted{color:var(--muted)}
-.hero{text-align:center;padding:48px 0 24px}.hero img{width:132px;height:auto;filter:drop-shadow(0 10px 22px rgba(0,0,0,.16))}
-.draft{border:1px dashed #c58b00;background:rgba(197,139,0,.08);padding:10px 14px;border-radius:8px;font-size:14px;margin-bottom:24px}
-footer{border-top:1px solid var(--line);padding:20px 0 40px;color:var(--muted);font-size:14px}a{color:var(--accent)}`
+// Midad design family (midad.one): Figtree / Tajawal, black and white, frosted nav, pill buttons.
+const FONTS = "https://fonts.bunny.net/css?family=figtree:400,500,600,700,800|tajawal:400,500,700,800&display=swap"
+const css = `:root{--ink:#000;--text:#1d1d1f;--muted:#6e6e73;--line:#e5e5e7;--paper:#f5f5f7;--white:#fff;--wrap:1080px;--sec:clamp(40px,7vw,88px);
+--slate-50:#f8fafc;--slate-200:#e2e8f0;--slate-300:#cbd5e1;--slate-400:#94a3b8;--slate-500:#64748b;--slate-600:#475569;--slate-700:#334155;--slate-900:#0f172a;color-scheme:light}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--white);color:var(--text);font:17px/1.5 Figtree,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+body.ar{font-family:Tajawal,ui-sans-serif,system-ui,sans-serif}
+img{display:block;max-width:100%;height:auto}a{color:inherit}h1,h2,h3,p{margin:0}
+.skip{position:absolute;inset-inline-start:1rem;top:-4rem;z-index:100;padding:.6rem 1rem;border-radius:999px;background:var(--ink);color:var(--white);text-decoration:none}.skip:focus{top:1rem}
+:focus-visible{outline:2px solid var(--ink);outline-offset:3px;border-radius:6px}
+.wrap{width:100%;max-width:var(--wrap);margin:0 auto;padding:0 22px}
+.eyebrow{font-size:14px;font-weight:600;letter-spacing:.02em;color:var(--muted)}.ar .eyebrow{letter-spacing:0}
+.nav{position:sticky;top:0;z-index:50;background:rgb(255 255 255/.78);backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);border-bottom:1px solid rgb(0 0 0/.06)}
+.nav-in{max-width:var(--wrap);margin:0 auto;padding:0 22px;height:52px;display:flex;align-items:center;justify-content:space-between;gap:1rem}
+.brand{display:inline-flex;align-items:center;gap:.5rem;text-decoration:none;font-weight:700;font-size:19px;letter-spacing:-.02em;color:var(--ink)}.ar .brand{letter-spacing:0}
+.brand img{width:24px;height:auto}
+.nav nav{display:flex;align-items:center;gap:1.5rem;font-size:14px}.nav nav a{text-decoration:none;color:var(--text);opacity:.8;transition:opacity .2s}.nav nav a:hover{opacity:1}
+.nav .lang{min-width:36px;min-height:32px;display:inline-grid;place-items:center;padding:0 .7rem;border:1px solid var(--line);border-radius:999px;opacity:1}
+@media (max-width:640px){.nav nav a:not(.lang){display:none}.nav nav{gap:.6rem}}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 1.6rem;border-radius:999px;background:var(--ink);color:var(--white);font-weight:600;font-size:16px;text-decoration:none;transition:transform .25s cubic-bezier(.2,.7,.1,1),background .2s}
+.btn:hover{background:#2a2a2a;transform:translateY(-1px)}.btn-ghost{background:var(--white);color:var(--ink);box-shadow:inset 0 0 0 1px #d2d2d7}.btn-ghost:hover{background:var(--paper)}
+.ctas{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin-top:32px}
+.hero{text-align:center;padding:clamp(40px,7vw,88px) 22px 24px;max-width:var(--wrap);margin:0 auto}
+.hero .mark{width:120px;margin:0 auto 22px;filter:drop-shadow(0 12px 24px rgb(0 0 0/.14))}
+.hero h1{margin-top:14px;font-size:clamp(40px,7.2vw,84px);line-height:1.03;font-weight:800;letter-spacing:-.045em;color:var(--ink)}.ar .hero h1{letter-spacing:0;line-height:1.2}
+.hero h1 .soft{color:#86868b}
+.lede{max-width:640px;margin:24px auto 0;font-size:clamp(18px,2.1vw,21px);line-height:1.55;color:var(--muted)}
+.band{background:var(--paper);margin-top:var(--sec);padding:var(--sec) 0}
+.section-head{text-align:center;max-width:720px;margin:0 auto}.section-head h2{margin-top:10px;font-size:clamp(34px,5vw,56px);line-height:1.07;font-weight:800;letter-spacing:-.035em;color:var(--ink)}.ar .section-head h2{letter-spacing:0;line-height:1.25}
+.cards{list-style:none;padding:0;margin:clamp(32px,5vw,56px) 0 0;display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
+@media (max-width:900px){.cards{grid-template-columns:repeat(2,1fr)}}@media (max-width:560px){.cards{grid-template-columns:1fr}}
+.card{background:var(--white);border-radius:22px;padding:28px 24px 30px;transition:transform .35s cubic-bezier(.2,.7,.1,1),box-shadow .35s}
+.card:hover{transform:translateY(-4px);box-shadow:0 18px 40px rgb(0 0 0/.08)}
+.card h3{font-size:19px;font-weight:700;letter-spacing:-.01em;color:var(--ink)}.ar .card h3{letter-spacing:0}
+.card p{margin-top:12px;font-size:15px;line-height:1.55;color:var(--muted)}
+.foot{border-top:1px solid var(--line);background:var(--paper);font-size:14px}
+.foot-grid{display:grid;grid-template-columns:2fr 1fr 1fr;gap:32px;padding-top:48px;padding-bottom:32px}@media (max-width:640px){.foot-grid{grid-template-columns:1fr 1fr}}
+.foot .tagline{margin-top:12px;max-width:22em;color:var(--muted);line-height:1.6}
+.foot h2{font-size:13px;font-weight:700;color:var(--ink)}
+.foot ul{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:8px}.foot ul a{color:var(--muted);text-decoration:none}.foot ul a:hover{color:var(--ink)}
+.legal-row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;padding-top:20px;padding-bottom:36px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+.draft{max-width:var(--wrap);margin:16px auto 0;padding:10px 16px;border-radius:999px;background:#fff7e6;color:#8a5a00;font-size:13px;text-align:center}
+/* legal pages: midad.one/privacy layout */
+body.doc{background:var(--slate-50);color:var(--slate-900);line-height:1.5;font-size:16px}
+.wide{min-height:100vh;padding:2.5rem 1.5rem}.wide-inner{margin:0 auto;width:100%;max-width:48rem}
+.wide-head{margin-bottom:2rem;display:flex;align-items:center;justify-content:space-between}
+.doc .brand{font-weight:600;font-size:1.25rem;letter-spacing:-.025em;color:var(--slate-900);gap:.625rem}.doc .brand img{width:36px}
+.pill{border:1px solid var(--slate-200);border-radius:9999px;padding:.25rem .75rem;font-size:.875rem;font-weight:500;color:var(--slate-600);text-decoration:none}.pill:hover{border-color:var(--slate-300);color:var(--slate-900)}
+.legal{background:#fff;border:1px solid var(--slate-200);box-shadow:0 1px 2px 0 rgb(0 0 0/.05);border-radius:.75rem;padding:2rem 1.75rem;font-size:15px;line-height:1.625;color:var(--slate-700)}
+.legal h1{font-size:1.5rem;line-height:2rem;font-weight:600;color:var(--slate-900)}.legal h1+p{margin-top:.25rem;font-size:.875rem;color:var(--slate-500)}
+.legal h2{font-size:1.125rem;font-weight:600;color:var(--slate-900)}.legal section{margin-top:2rem}.legal section>*+*{margin-top:.75rem}
+.legal strong,.legal b{color:var(--slate-900);font-weight:600}.legal ul{padding-inline-start:1.25rem;list-style:disc;margin:0}.legal li+li{margin-top:.375rem}
+.legal a{color:var(--slate-900);text-decoration:underline;text-underline-offset:2px}
+.legal .muted{color:var(--slate-500);font-size:.875rem}
+.doc-foot{margin-top:1.5rem;font-size:.75rem;color:var(--slate-400);text-align:center}.doc-foot a{color:inherit;text-decoration:none}.doc-foot a:hover{color:var(--slate-600)}.doc-foot a+a{margin-inline-start:1rem}`
 
 const T = {
   en: {
@@ -95,18 +140,83 @@ const SUPPORT: Record<Lang, string> = {
   ar: `<h1>الدعم</h1><p>للمساعدة في تطبيق سيدرا أو متجرك أو طلب ما، راسلنا على <a href="mailto:${CONTACT}">${CONTACT}</a>.</p><p class="muted">حذف الحساب: راسلنا من البريد الذي تسجل الدخول به وسنحذف حسابك وبياناتك الشخصية التي لا يلزمنا القانون بالاحتفاظ بها.</p>`,
 }
 
-function page(lang: Lang, path: string, body: string, draft: boolean) {
-  const t = T[lang]
-  const other = lang === "en" ? "ar" : "en"
-  const href = (p: string) => (lang === "ar" ? `/ar${p === "/" ? "" : p}` : p)
-  const otherHref = other === "ar" ? `/ar${path === "/" ? "" : path}` : path
-  return `<!doctype html><html lang="${lang}" dir="${lang === "ar" ? "rtl" : "ltr"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${lang === "ar" ? "سيدرا" : "Sedra"}</title><meta name="description" content="${t.tagline}"><link rel="icon" href="https://media.sedra.one/media/brand/sedra-logo-180.png"><link rel="apple-touch-icon" href="https://media.sedra.one/media/brand/sedra-logo-180.png">
-<link rel="alternate" hreflang="en" href="https://sedra.one${path}"><link rel="alternate" hreflang="ar" href="https://sedra.one/ar${path === "/" ? "" : path}"><style>${css}</style></head>
-<body><div class="wrap"><header><a class="brand" href="${href("/")}"><img src="${LOGO}" alt="">${lang === "ar" ? "سيدرا" : "Sedra"}</a>
-<nav><a href="${href("/privacy")}">${t.nav.privacy}</a><a href="${href("/terms")}">${t.nav.terms}</a><a href="${href("/support")}">${t.nav.support}</a><a href="${otherHref}" lang="${other}">${t.nav.lang}</a></nav></header>
-<main>${draft ? `<div class="draft">${lang === "ar" ? "مسودة للمراجعة: لم تُنشر بعد." : "Draft for review: not published yet."}</div>` : ""}${body}</main>
-<footer>${t.rights}</footer></div></body></html>`
+const HOME = {
+  en: {
+    eyebrow: "Commerce, operated by your AI",
+    h1: 'Run your business.<br><span class="soft">Let your AI help.</span>',
+    lede: "Sedra powers online stores, marketplaces and vending machines in Bahrain and the GCC. Manage everything from the Sedra app, or ask the AI assistant you already use.",
+    cta: "Contact us", cta2: "Privacy",
+    head: "One platform, every channel",
+    cards: [
+      ["Your own store", "A branded storefront in English and Arabic, priced in BHD, with checkout and accounts built in."],
+      ["Marketplaces", "Host many sellers in one store. Each vendor sees only its own products, orders and payouts."],
+      ["AI-operated", "Connect Claude or any MCP assistant. Sensitive actions always wait for your approval."],
+      ["Vending machines", "Machine stock, payments and dispensing confirmations in the same system as your web store."],
+    ],
+    company: "Sedra", legal: "Legal", help: "Help",
+  },
+  ar: {
+    eyebrow: "تجارة يديرها مساعدك الذكي",
+    h1: 'أدِر عملك.<br><span class="soft">ودَع مساعدك الذكي يساعدك.</span>',
+    lede: "سيدرا تشغّل المتاجر الإلكترونية والأسواق وآلات البيع الذاتي في البحرين ودول الخليج. أدِر كل شيء من تطبيق سيدرا أو اطلب ذلك من مساعد الذكاء الاصطناعي الذي تستخدمه.",
+    cta: "تواصل معنا", cta2: "الخصوصية",
+    head: "منصة واحدة لكل القنوات",
+    cards: [
+      ["متجرك الخاص", "واجهة متجر بعلامتك التجارية بالعربية والإنجليزية وبالدينار البحريني، مع الدفع وحسابات العملاء."],
+      ["الأسواق", "استضف عدة بائعين في متجر واحد، ويرى كل بائع منتجاته وطلباته ومستحقاته فقط."],
+      ["يديره الذكاء الاصطناعي", "اربط Claude أو أي مساعد يدعم MCP، وتبقى العمليات الحساسة بانتظار موافقتك دائماً."],
+      ["آلات البيع الذاتي", "مخزون الآلات والمدفوعات وتأكيدات الصرف في نفس النظام مع متجرك الإلكتروني."],
+    ],
+    company: "سيدرا", legal: "قانوني", help: "المساعدة",
+  },
+}
+
+const name = (l: Lang) => (l === "ar" ? "سيدرا" : "Sedra")
+const href = (l: Lang, p: string) => (l === "ar" ? `/ar${p === "/" ? "" : p}` : p)
+const otherHref = (l: Lang, p: string) => (l === "ar" ? p : `/ar${p === "/" ? "" : p}`)
+
+function head(l: Lang, path: string, title: string) {
+  return `<!doctype html><html lang="${l}" dir="${l === "ar" ? "rtl" : "ltr"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title}</title><meta name="description" content="${T[l].tagline}"><meta name="theme-color" content="#ffffff">
+<link rel="icon" href="https://media.sedra.one/media/brand/sedra-logo-180.png"><link rel="apple-touch-icon" href="https://media.sedra.one/media/brand/sedra-logo-180.png">
+<link rel="alternate" hreflang="en" href="https://sedra.one${path}"><link rel="alternate" hreflang="ar" href="https://sedra.one/ar${path === "/" ? "" : path}">
+<link rel="preconnect" href="https://fonts.bunny.net"><link rel="stylesheet" href="${FONTS}"><style>${css}</style></head>`
+}
+
+function homePage(l: Lang, draft: boolean) {
+  const h = HOME[l], t = T[l]
+  return `${head(l, "/", `${name(l)}: ${t.tagline}`)}<body class="${l}"><a class="skip" href="#main">${l === "ar" ? "تخطَّ إلى المحتوى" : "Skip to content"}</a>
+<header class="nav"><div class="nav-in"><a class="brand" href="${href(l, "/")}"><img src="${LOGO}" alt="" width="24" height="25">${name(l)}</a>
+<nav aria-label="Main"><a href="${href(l, "/privacy")}">${t.nav.privacy}</a><a href="${href(l, "/terms")}">${t.nav.terms}</a><a href="${href(l, "/support")}">${t.nav.support}</a><a class="lang" href="${otherHref(l, "/")}" lang="${l === "ar" ? "en" : "ar"}">${l === "ar" ? "EN" : "ع"}</a></nav></div></header>
+${draft ? `<div class="draft">${l === "ar" ? "مسودة للمراجعة: لم تُنشر بعد." : "Draft for review: not published yet."}</div>` : ""}
+<main id="main"><section class="hero"><img class="mark" src="${LOGO}" alt="${name(l)}" width="120" height="123"><p class="eyebrow">${h.eyebrow}</p><h1>${h.h1}</h1><p class="lede">${h.lede}</p>
+<div class="ctas"><a class="btn" href="mailto:${CONTACT}">${h.cta}</a><a class="btn btn-ghost" href="${href(l, "/privacy")}">${h.cta2}</a></div></section>
+<section class="band"><div class="wrap"><div class="section-head"><p class="eyebrow">${name(l)}</p><h2>${h.head}</h2></div>
+<ul class="cards">${h.cards.map(([a, b]) => `<li class="card"><h3>${a}</h3><p>${b}</p></li>`).join("")}</ul></div></section></main>
+<footer class="foot"><div class="wrap"><div class="foot-grid"><div><a class="brand" href="${href(l, "/")}"><img src="${LOGO}" alt="" width="24" height="25">${name(l)}</a><p class="tagline">${t.tagline}</p></div>
+<div><h2>${h.legal}</h2><ul><li><a href="${href(l, "/privacy")}">${t.nav.privacy}</a></li><li><a href="${href(l, "/terms")}">${t.nav.terms}</a></li></ul></div>
+<div><h2>${h.help}</h2><ul><li><a href="${href(l, "/support")}">${t.nav.support}</a></li><li><a href="mailto:${CONTACT}">${CONTACT}</a></li></ul></div></div>
+<div class="legal-row"><span>${t.rights}</span><a href="${otherHref(l, "/")}" style="text-decoration:none">${t.nav.lang}</a></div></div></footer></body></html>`
+}
+
+/** Legal content: h1 + date line, then one <section> per <h2> (midad.one legal layout). */
+function sectionize(html: string) {
+  const html2 = html.replace(/<p class="muted">(Last updated[^<]*|آخر تحديث[^<]*)<\/p>/, "<p>$1</p>")
+  const parts = html2.split(/(?=<h2>)/)
+  const [first, ...rest] = parts
+  const m = first.match(/^(<h1>[\s\S]*?<\/h1>(?:<p>[^<]*<\/p>)?)([\s\S]*)$/)
+  const intro = m ? `${m[1]}${m[2].trim() ? `<section>${m[2]}</section>` : ""}` : first
+  return intro + rest.map((r) => `<section>${r}</section>`).join("")
+}
+
+function docPage(l: Lang, path: string, title: string, body: string, draft: boolean) {
+  const t = T[l]
+  return `${head(l, path, `${title} · ${name(l)}`)}<body class="doc ${l}"><div class="wide"><div class="wide-inner">
+<div class="wide-head"><a href="${href(l, "/")}" class="brand"><img src="${LOGO}" alt="" width="36" height="37">${name(l)}</a><a class="pill" href="${otherHref(l, path)}" lang="${l === "ar" ? "en" : "ar"}">${l === "ar" ? "EN" : "ع"}</a></div>
+${draft ? `<div class="draft" style="margin:0 0 1rem">${l === "ar" ? "مسودة للمراجعة: لم تُنشر بعد." : "Draft for review: not published yet."}</div>` : ""}
+<div class="legal">${sectionize(body)}</div>
+<p class="doc-foot"><a href="${href(l, "/")}">${name(l)}</a><a href="${href(l, "/privacy")}">${t.nav.privacy}</a><a href="${href(l, "/terms")}">${t.nav.terms}</a><a href="${href(l, "/support")}">${t.nav.support}</a></p>
+</div></div></body></html>`
 }
 
 export default {
@@ -118,18 +228,17 @@ export default {
     let lang: Lang = "en"
     if (path === "/ar" || path.startsWith("/ar/")) { lang = "ar"; path = path.slice(3) || "/" }
     const t = T[lang]
-    const body =
-      path === "/" ? `<section class="hero"><img src="${LOGO}" alt="${lang === "ar" ? "سيدرا" : "Sedra"}" width="132" height="135"><h1>${lang === "ar" ? "سيدرا" : "Sedra"}</h1><p style="font-size:20px">${t.tagline}</p><p class="muted">${t.intro}</p></section>`
-      : path === "/privacy" ? PRIVACY[lang]
-      : path === "/terms" ? TERMS[lang]
-      : path === "/support" ? SUPPORT[lang]
-      : null
-    if (body === null) return new Response("Not found", { status: 404 })
-    return new Response(page(lang, path, body, draft), {
+    let html: string | null = null
+    if (path === "/") html = homePage(lang, draft)
+    else if (path === "/privacy") html = docPage(lang, path, t.nav.privacy, PRIVACY[lang], draft)
+    else if (path === "/terms") html = docPage(lang, path, t.nav.terms, TERMS[lang], draft)
+    else if (path === "/support") html = docPage(lang, path, t.nav.support, SUPPORT[lang], draft)
+    if (!html) return new Response("Not found", { status: 404 })
+    return new Response(html, {
       headers: {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "public, max-age=300",
-        "content-security-policy": "default-src 'none'; img-src https://media.sedra.one; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+        "content-security-policy": "default-src 'none'; img-src https://media.sedra.one; style-src 'unsafe-inline' https://fonts.bunny.net; font-src https://fonts.bunny.net; frame-ancestors 'none'; base-uri 'none'",
         "x-content-type-options": "nosniff",
         "referrer-policy": "strict-origin-when-cross-origin",
       },
