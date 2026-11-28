@@ -7,7 +7,11 @@ import { sendError } from "../../../../lib/foulad/http"
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
     const actor = await actorFromApiKey(req.scope, req.headers.authorization)
-    const caps = listCapabilities().map((c) => ({ ...describeCapability(c), usable: actor.scopes === "*" || (actor.scopes as string[]).includes(c.scope) }))
+    // "usable" = this credential can call it: has the scope, and it is not reserved for humans or platform admins.
+    const caps = listCapabilities().map((c) => ({
+      ...describeCapability(c),
+      usable: (actor.scopes === "*" || (actor.scopes as string[]).includes(c.scope)) && !(c.humanOnly && actor.type !== "user") && !(c.platformOnly && !actor.platformAdmin),
+    }))
     res.json({ actor: { id: actor.id, name: actor.name, scopes: actor.scopes, memberships: actor.memberships }, capabilities: caps })
   } catch (e) {
     sendError(res, e)

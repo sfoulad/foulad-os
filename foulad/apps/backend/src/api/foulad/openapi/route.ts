@@ -22,6 +22,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
         "x-sedra-supports-dry-run": d.supports_dry_run,
         "x-sedra-vendor-aware": d.vendor_aware,
         "x-sedra-human-only": d.human_only,
+        "x-sedra-platform-only": d.platform_only,
         "x-sedra-untrusted-content": d.returns_untrusted_content,
         security: [{ bearer: [] }],
         requestBody: {

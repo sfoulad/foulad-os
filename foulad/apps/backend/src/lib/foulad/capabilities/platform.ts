@@ -152,11 +152,12 @@ defineCapability({
 defineCapability({
   name: "jobs.status",
   title: "Monitor background jobs",
-  description: "Shows the heartbeat of Sedra background jobs (last run, status, run count). Platform-wide, read-only.",
+  description: "Shows the heartbeat of Sedra background jobs (last run, status, run count). Platform-wide, read-only. Platform administrators only.",
   action: "read",
   scope: "operations:read",
   minRole: "viewer",
   tenantScoped: false,
+  platformOnly: true,
   input: z.object({}).strict(),
   handler: async (ctx) => {
     const gov = ctx.container.resolve(AGENT_GOVERNANCE_MODULE)

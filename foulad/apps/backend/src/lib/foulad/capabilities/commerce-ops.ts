@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { ThemeTokens } from "../theme"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { createPromotionsWorkflow, updatePromotionsStatusWorkflow } from "@medusajs/medusa/core-flows"
 import { defineCapability } from "../registry"
@@ -229,7 +230,7 @@ defineCapability({
     hero_title: localized.optional(),
     hero_subtitle: localized.optional(),
     seo_description: localized.optional(),
-    theme_tokens: z.record(z.enum(["primary", "accent", "background", "surface", "text", "muted"]), z.string().regex(/^#[0-9a-fA-F]{6}$/)).optional(),
+    theme_tokens: ThemeTokens.optional(),
   }).strict(),
   preview: async (ctx, input) => {
     const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)

@@ -97,6 +97,9 @@ export async function invoke(
     if (cap.humanOnly && actor.type !== "user") {
       return await fail(new FouladError("forbidden", "This operation is reserved for signed-in humans"), "denied")
     }
+    if (cap.platformOnly && !actor.platformAdmin) {
+      return await fail(new FouladError("forbidden", "Platform administrators only"), "denied")
+    }
     if (!hasScope(actor, cap.scope)) {
       return await fail(new FouladError("forbidden", `Missing scope ${cap.scope}`), "denied")
     }

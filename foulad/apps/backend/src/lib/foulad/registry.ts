@@ -29,6 +29,8 @@ export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {
   vendorAware?: boolean
   /** Only human users (app/admin sessions) may call it; never API clients or AI credentials. */
   humanOnly?: boolean
+  /** Platform operations data; only platform administrators may call it (never merchant or AI credentials). */
+  platformOnly?: boolean
   /** Marks outputs that contain merchant/customer-authored text (prompt-injection boundary). */
   returnsUntrustedContent?: boolean
   /** Side-effect-free description of what the call would do (dry-run / approval preview). */
@@ -67,6 +69,7 @@ export function describeCapability(cap: Capability<any>) {
     tenant_scoped: cap.tenantScoped,
     vendor_aware: !!cap.vendorAware,
     human_only: !!cap.humanOnly,
+    platform_only: !!cap.platformOnly,
     requires_approval: cap.action === "sensitive",
     requires_idempotency_key: cap.action !== "read",
     supports_dry_run: cap.action !== "read",

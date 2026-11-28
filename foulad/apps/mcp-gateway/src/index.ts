@@ -71,7 +71,8 @@ export class FouladMCP extends McpAgent<Env, State, Props> {
   async init() {
     this.server.setRequestHandler(ListToolsRequestSchema, async () => {
       const cat = await this.catalog()
-      return { tools: [...GATEWAY_TOOLS, ...cat.capabilities.map(toMcpTool)] as any }
+      // Only tools this credential can actually use: in scope, not human-only, not platform-only.
+      return { tools: [...GATEWAY_TOOLS, ...cat.capabilities.filter((c) => c.usable).map(toMcpTool)] as any }
     })
 
     this.server.setRequestHandler(CallToolRequestSchema, async (req) => {
