@@ -7,6 +7,7 @@ import { rateLimit } from "../../../../lib/foulad/rate-limit"
 import { activeModules } from "../../../../lib/foulad/business-modules"
 import { fmtMoney, isGuestTokenValid } from "../../../../lib/foulad/booking/engine"
 import { BOOKING_MODULE } from "../../../../modules/booking"
+import { publishedServices } from "../../../../lib/foulad/participation"
 
 export const ipOf = (req: MedusaRequest) => String(req.headers["cf-connecting-ip"] ?? req.headers["x-forwarded-for"] ?? req.ip ?? "").split(",")[0].trim()
 export const visitorKey = (req: MedusaRequest) => {
@@ -20,7 +21,10 @@ export function bookingRoute(opts: { limit?: number; key?: string }, fn: (req: M
     try {
       if (!rateLimit(`store-booking:${opts.key ?? req.path}:${ipOf(req)}`, opts.limit ?? 60).allowed) throw new FouladError("rate_limited", "Too many requests")
       const { tenant } = await storeTenant(req)
-      if (!(await activeModules(req.scope, tenant.id)).has("reservations")) throw new FouladError("not_found", "This store does not take bookings")
+      const own = (await activeModules(req.scope, tenant.id)).has("reservations")
+      const published = tenant.mode === "marketplace" ? await publishedServices(req.scope, tenant.id) : []
+      if (!own && !published.length) throw new FouladError("not_found", "This store does not take bookings")
+      ;(req as any).booking_scope = { own, published }
       res.setHeader("Cache-Control", "no-store")
       res.json(await fn(req, tenant))
     } catch (e) {
@@ -30,8 +34,27 @@ export function bookingRoute(opts: { limit?: number; key?: string }, fn: (req: M
 }
 
 /** The caller may access this booking: its customer, or a guest presenting the booking token. */
-export async function ownBooking(req: MedusaRequest, tenantId: string, id: string) {
-  const [b] = await (req.scope as any).resolve(BOOKING_MODULE).listBookings({ id, tenant_id: tenantId }, { take: 1 })
+/**
+ * Which business owns a service, as seen through this storefront's key: the key's own business, or (for a
+ * marketplace key) a participating business that has published the service in this marketplace.
+ */
+export function serviceOwner(req: MedusaRequest, keyTenantId: string, serviceTenantId: string, serviceId: string) {
+  const scope = (req as any).booking_scope ?? { own: true, published: [] }
+  if (serviceTenantId === keyTenantId && scope.own) return keyTenantId
+  if (scope.published.some((p: any) => p.service_id === serviceId && p.merchant_tenant_id === serviceTenantId)) return serviceTenantId
+  return null
+}
+
+export async function ownerTenantOfService(req: MedusaRequest, keyTenantId: string, serviceId: string) {
+  const [svc] = await (req.scope as any).resolve(BOOKING_MODULE).listBookingServices({ id: serviceId }, { take: 1 })
+  const owner = svc ? serviceOwner(req, keyTenantId, svc.tenant_id, serviceId) : null
+  if (!owner) throw new FouladError("not_found", "Service not found")
+  return owner
+}
+
+export async function ownBooking(req: MedusaRequest, keyTenantId: string, id: string) {
+  const [found] = await (req.scope as any).resolve(BOOKING_MODULE).listBookings({ id }, { take: 1 })
+  const b = found && serviceOwner(req, keyTenantId, found.tenant_id, found.service_id) ? found : null
   const ctx = (req as any).auth_context
   const mine = b && ((b.customer_id && ctx?.actor_type === "customer" && ctx.actor_id === b.customer_id) || isGuestTokenValid(b, String(req.headers["x-booking-token"] ?? "")))
   if (!mine) throw new FouladError("not_found", "Booking not found")

@@ -261,6 +261,37 @@ await check("another business cannot read or act on these bookings", async () =>
   assert(other.status === 404 || other.status === 403, `cross-tenant get -> ${other.status}`)
 })
 
+await check("marketplace: a published service books through the marketplace against the business's own availability", async () => {
+  const MKTT = "foulad-market"
+  const MPK = S.tenants[MKTT].publishable_key
+  // Midad Store joins the marketplace and publishes the massage service (operator approves).
+  let ap = await http("POST", `/sedra/app/businesses/${T}/marketplace/participations`, { token: SA, body: { marketplace: MKTT } })
+  const pid = ap.json.participation?.id ?? ap.json.error?.details?.participation_id
+  assert(pid, `apply ${ap.status} ${JSON.stringify(ap.json).slice(0, 160)}`)
+  const cur = (await http("GET", `/sedra/app/businesses/${T}/marketplace/participations`, { token: SA })).json.participations.find((x) => x.id === pid)
+  if (cur.status === "pending") assert((await http("POST", `/sedra/app/businesses/${MKTT}/marketplace/operator/participants/${pid}/decide`, { token: SA, body: { approve: true } })).status === 200, "approve")
+  const sub = await http("POST", `/sedra/app/businesses/${T}/marketplace/listings`, { token: SA, body: { participation_id: pid, kind: "service", item_id: ctx.massage.id } })
+  assert(sub.status === 200, `submit ${sub.status} ${JSON.stringify(sub.json).slice(0, 160)}`)
+  if (sub.json.listing.status === "pending_review") assert((await http("POST", `/sedra/app/businesses/${MKTT}/marketplace/operator/listings/${sub.json.listing.id}/moderate`, { token: SA, body: { approve: true } })).json.listing.status === "published", "publish")
+  const list = (await http("GET", "/store/sedra/booking/services", { pk: MPK })).json
+  assert(list.services.some((s) => s.id === ctx.massage.id && s.business_id), JSON.stringify(list).slice(0, 200))
+  const av = (await http("GET", `/store/sedra/booking/availability?service_id=${ctx.massage.id}&location_id=${ctx.loc}&from_date=${ctx.day}&days=1`, { pk: MPK })).json
+  const slot = av.dates[0].slots.find((x) => x.staff.length >= 1)
+  assert(slot, "marketplace sees the business's real availability")
+  // Take every remaining unit at that time through the marketplace...
+  const h = await http("POST", "/store/sedra/booking/bookings", { pk: MPK, body: { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: slot.starts_at, guest: { name: "Marketplace guest" } } })
+  assert(h.status === 200 && h.json.booking.status === "hold", `marketplace hold ${h.status} ${JSON.stringify(h.json).slice(0, 160)}`)
+  const g = ok(await inv("bookings.get", { id: h.json.booking.id }), "get")
+  assert(g.booking.channel === "marketplace", g.booking.channel)
+  // ...and the business's own website now sees one fewer staff member at that time (shared availability).
+  const ownAv = (await http("GET", `/store/sedra/booking/availability?service_id=${ctx.massage.id}&location_id=${ctx.loc}&from_date=${ctx.day}&days=1`, { pk: PK })).json
+  const same = ownAv.dates[0].slots.find((x) => x.starts_at === slot.starts_at)
+  assert(!same || same.staff.length < slot.staff.length, "the marketplace booking is visible to the website's availability")
+  await http("POST", `/sedra/app/businesses/${T}/marketplace/participations/${pid}/withdraw`, { token: SA })
+  const after = (await http("GET", "/store/sedra/booking/services", { pk: MPK }))
+  assert(after.status === 404 || !after.json.services?.some((s) => s.id === ctx.massage.id), "service removed from the marketplace after withdrawal")
+})
+
 console.log(`\n${results.length - failed}/${results.length} passed`)
 if (process.env.REPORT) fs.writeFileSync(process.env.REPORT, JSON.stringify({ base_url: BASE, at: new Date().toISOString(), passed: results.length - failed, failed, results }, null, 2))
 process.exit(failed ? 1 : 0)

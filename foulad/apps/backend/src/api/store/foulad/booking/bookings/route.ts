@@ -3,6 +3,7 @@ import { bookingRoute, customerView, visitorKey } from "../_shared"
 import { FouladError } from "../../../../../lib/foulad/errors"
 import { createHold } from "../../../../../lib/foulad/booking/engine"
 import { BOOKING_MODULE } from "../../../../../modules/booking"
+import { ownerTenantOfService } from "../_shared"
 
 const Body = z.object({
   service_id: z.string(), location_id: z.string(), staff_id: z.string().optional(), starts_at: z.iso.datetime({ offset: true }),
@@ -23,11 +24,12 @@ export const POST = bookingRoute({ limit: 10, key: "hold" }, async (req, t) => {
   const customerId = ctx?.actor_type === "customer" ? ctx.actor_id : null
   if (!customerId && !p.data.guest) throw new FouladError("invalid_input", "Sign in or provide guest details")
   const who = visitorKey(req)
-  const [, active] = await (req.scope as any).resolve(BOOKING_MODULE).listAndCountBookings({ tenant_id: t.id, created_by: who, status: "hold" }, { take: 1 })
+  const owner = await ownerTenantOfService(req, t.id, p.data.service_id)
+  const [, active] = await (req.scope as any).resolve(BOOKING_MODULE).listAndCountBookings({ created_by: who, status: "hold" }, { take: 1 })
   if (active >= MAX_ACTIVE_HOLDS) throw new FouladError("rate_limited", "Too many unfinished bookings; complete or wait for them to expire")
-  const r = await createHold({ container: req.scope, tenantId: t.id }, {
+  const r = await createHold({ container: req.scope, tenantId: owner }, {
     serviceId: p.data.service_id, locationId: p.data.location_id, staffId: p.data.staff_id, startsAt: new Date(p.data.starts_at),
-    customerId, guest: customerId ? null : p.data.guest!, channel: "website", createdBy: who, idempotencyKey: p.data.idempotency_key, customerNote: p.data.note,
+    customerId, guest: customerId ? null : p.data.guest!, channel: owner === t.id ? "website" : "marketplace", createdBy: who, idempotencyKey: p.data.idempotency_key, customerNote: p.data.note,
   })
   return { booking: customerView(r.booking), access_token: r.access_token, replayed: r.replayed }
 })

@@ -439,6 +439,52 @@ await check("AI credentials can read modules but never change them", async () =>
   assert(!cap.capabilities.some((c) => /^business\.modules\.(set|enable|disable)/.test(c.name)), "no write capability for modules")
 })
 
+// ---- Step 4: marketplace participation (independent business sells in a marketplace) ----
+await check("participation: independent business applies, operator approves (vendor record, shared stock)", async () => {
+  const IND = "foulad-store"
+  const ap = await http("POST", `/sedra/app/businesses/${IND}/marketplace/participations`, { token: ctx.super.access_token, body: { marketplace: MKT, note: "acceptance" } })
+  assert(ap.status === 200 || (ap.status === 409 && ap.json.error.details?.participation_id), `apply ${ap.status} ${JSON.stringify(ap.json).slice(0, 160)}`)
+  let pid = ap.json.participation?.id ?? ap.json.error.details.participation_id
+  const cur = (await http("GET", `/sedra/app/businesses/${IND}/marketplace/participations`, { token: ctx.super.access_token })).json.participations.find((x) => x.id === pid)
+  if (cur.status === "pending") {
+    const pending = (await http("GET", `/sedra/app/businesses/${MKT}/marketplace/operator/participants?status=pending`, { token: ctx.super.access_token })).json
+    assert(pending.participants.some((x) => x.id === pid && x.business?.handle === IND), "operator sees the application")
+    const d = await http("POST", `/sedra/app/businesses/${MKT}/marketplace/operator/participants/${pid}/decide`, { token: ctx.super.access_token, body: { approve: true, commission_rate: 12 } })
+    assert(d.status === 200 && d.json.participation.status === "approved" && d.json.participation.vendor_id, JSON.stringify(d.json).slice(0, 200))
+  }
+  ctx.pid = pid
+  const vendor = (await invoke(ctx.super.access_token, "marketplace.vendors.list", MKT)).json.data.find((v) => v.handle === IND)
+  assert(vendor && vendor.status === "active", "vendor record exists for the business")
+  const vendorTry = await http("POST", `/sedra/app/businesses/${MKT}/marketplace/participations`, { token: ctx.applicant.access_token, body: { marketplace: MKT } })
+  assert(vendorTry.status === 403, `vendor seat apply -> ${vendorTry.status}`)
+})
+await check("participation: a published product is the SAME product with shared stock in both storefronts", async () => {
+  const IND = "foulad-store"
+  const prod = (await invoke(ctx.super.access_token, "catalog.products.search", IND, { limit: 5 })).json.data.products[0]
+  const sub = await http("POST", `/sedra/app/businesses/${IND}/marketplace/listings`, { token: ctx.super.access_token, body: { participation_id: ctx.pid, kind: "product", item_id: prod.id } })
+  assert(sub.status === 200, `submit ${sub.status} ${JSON.stringify(sub.json).slice(0, 160)}`)
+  if (sub.json.listing.status === "pending_review") {
+    const m = await http("POST", `/sedra/app/businesses/${MKT}/marketplace/operator/listings/${sub.json.listing.id}/moderate`, { token: ctx.super.access_token, body: { approve: true } })
+    assert(m.json.listing.status === "published", JSON.stringify(m.json).slice(0, 160))
+  }
+  ctx.listing = sub.json.listing.id
+  const q = `/store/products?id=${prod.id}&fields=id,title,*variants,variants.inventory_quantity&region_id=${S.tenants[MKT].region_id || S.tenants["foulad-store"].region_id}`
+  const viaMarket = (await http("GET", q, { pk: S.tenants[MKT].publishable_key })).json.products
+  const viaOwn = (await http("GET", q, { pk: S.tenants["foulad-store"].publishable_key })).json.products
+  assert(viaMarket.length === 1 && viaOwn.length === 1 && viaMarket[0].id === viaOwn[0].id, "one product, visible in both storefronts")
+  assert(viaMarket[0].variants[0].inventory_quantity === viaOwn[0].variants[0].inventory_quantity, "same inventory through both channels")
+  ctx.sharedProduct = prod.id
+})
+await check("participation: sales-by-channel report and withdrawal unpublishes from the marketplace", async () => {
+  const r = await invoke(ctx.super.access_token, "reports.sales_by_channel", "foulad-store")
+  assert(r.json.ok && Array.isArray(r.json.data.own_channels) && Array.isArray(r.json.data.marketplaces), JSON.stringify(r.json).slice(0, 200))
+  const w = await http("POST", `/sedra/app/businesses/foulad-store/marketplace/participations/${ctx.pid}/withdraw`, { token: ctx.super.access_token })
+  assert(w.json.participation.status === "withdrawn", JSON.stringify(w.json).slice(0, 160))
+  const q = `/store/products?id=${ctx.sharedProduct}&fields=id`
+  assert((await http("GET", q, { pk: S.tenants[MKT].publishable_key })).json.products.length === 0, "gone from the marketplace")
+  assert((await http("GET", q, { pk: S.tenants["foulad-store"].publishable_key })).json.products.length === 1, "still on the business's own website")
+})
+
 console.log(`\n${results.length - failed}/${results.length} passed`)
 if (process.env.REPORT) fs.writeFileSync(process.env.REPORT, JSON.stringify({ base_url: BASE, at: new Date().toISOString(), passed: results.length - failed, failed, results }, null, 2))
 process.exit(failed ? 1 : 0)

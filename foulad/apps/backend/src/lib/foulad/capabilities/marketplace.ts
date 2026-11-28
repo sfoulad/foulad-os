@@ -11,6 +11,7 @@ import { maskEmail } from "../redact"
 import { vendorProductIds } from "../scope"
 import { listTenantOrders } from "./orders"
 import { tenantInventory } from "./inventory"
+import { salesByChannel } from "../participation"
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000
 const period = z.object({ from: z.iso.datetime().optional(), to: z.iso.datetime().optional() }).strict()
@@ -306,5 +307,22 @@ defineCapability({
       low_stock: inv.slice(0, 10).map((r: any) => ({ product: r.product, variant: r.variant, sku: r.sku, available: r.available_quantity })),
       pending_approvals: pending,
     }
+  },
+})
+
+defineCapability({
+  name: "reports.sales_by_channel",
+  title: "Sales by selling channel",
+  description: "Sales of the selected business split by its own channels (website, machines), each marketplace it sells in (order shares, commission, amount payable to the business) and bookings by channel. Decimal amounts. Marketplace payouts are reported, not transferred.",
+  action: "read",
+  scope: "reports:read",
+  minRole: "viewer",
+  tenantScoped: true,
+  input: z.object({ from: z.iso.datetime().optional(), to: z.iso.datetime().optional() }).strict(),
+  handler: async (ctx, i) => {
+    const to = i.to ? new Date(i.to) : new Date()
+    const from = i.from ? new Date(i.from) : new Date(to.getTime() - 30 * 864e5)
+    if (to.getTime() - from.getTime() > 366 * 864e5) throw new FouladError("invalid_input", "Period can be at most 366 days")
+    return salesByChannel(ctx.container, ctx.tenantId!, from, to)
   },
 })

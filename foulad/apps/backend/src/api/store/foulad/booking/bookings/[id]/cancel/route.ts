@@ -8,6 +8,6 @@ import { cancelBooking, cancellationTerms } from "../../../../../../../lib/foula
 export const POST = bookingRoute({ limit: 20, key: "cancel" }, async (req, t) => {
   const b = await ownBooking(req, t.id, req.params.id)
   if ((req.body as any)?.confirm !== true) return { terms: cancellationTerms(b, new Date(), false), confirmed: false }
-  const r = await cancelBooking({ container: req.scope, tenantId: t.id }, b.id, b.customer_id ? `customer:${b.customer_id}` : "guest", { byMerchant: false, reason: "customer" })
+  const r = await cancelBooking({ container: req.scope, tenantId: b.tenant_id }, b.id, b.customer_id ? `customer:${b.customer_id}` : "guest", { byMerchant: false, reason: "customer" })
   return { booking: customerView(r.booking), confirmed: true }
 })

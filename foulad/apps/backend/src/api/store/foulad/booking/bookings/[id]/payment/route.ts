@@ -1,5 +1,6 @@
 import { bookingRoute, ownBooking } from "../../../_shared"
 import { startPayment } from "../../../../../../../lib/foulad/booking/engine"
+import { TENANT_MODULE } from "../../../../../../../modules/tenant"
 
 /**
  * POST /store/sedra/booking/bookings/:id/payment { provider_id?, data? } — start paying the deposit/prepayment.
@@ -7,7 +8,9 @@ import { startPayment } from "../../../../../../../lib/foulad/booking/engine"
  */
 export const POST = bookingRoute({ limit: 20, key: "payment" }, async (req, t) => {
   const b = await ownBooking(req, t.id, req.params.id)
-  const providers: string[] = t.settings?.payment_providers ?? []
+  // Payment goes to the business that delivers the service (its own providers), never to the marketplace.
+  const owner = b.tenant_id === t.id ? t : await (req.scope as any).resolve(TENANT_MODULE).retrieveTenant(b.tenant_id)
+  const providers: string[] = owner.settings?.payment_providers ?? []
   const body: any = req.body ?? {}
-  return startPayment({ container: req.scope, tenantId: t.id }, b, String(body.provider_id ?? providers[0] ?? ""), providers, body.data)
+  return startPayment({ container: req.scope, tenantId: b.tenant_id }, b, String(body.provider_id ?? providers[0] ?? ""), providers, body.data)
 })
