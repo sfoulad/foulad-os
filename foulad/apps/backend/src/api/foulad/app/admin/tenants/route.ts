@@ -14,3 +14,32 @@ export const POST = appRoute(
     return { tenant: { id: t.id, handle: t.handle, name: t.name, mode: t.mode }, publishable_key: (r as any).publishable_key }
   }
 )
+
+/**
+ * GET /sedra/app/admin/tenants — paginated business directory (super admin).
+ * Query: q (name or handle contains), status, mode=single|marketplace, limit (1-100, default 50), cursor (from next_cursor).
+ * Sorted by name. Use tenants.list / tenant.config.get capabilities for details.
+ */
+export const GET = appRoute({ superAdmin: true }, async (req) => {
+  const qy = req.query as Record<string, string | undefined>
+  const limit = Math.min(Math.max(Number(qy.limit ?? 50) || 50, 1), 100)
+  const offset = qy.cursor ? Number(Buffer.from(String(qy.cursor), "base64url").toString()) : 0
+  if (!Number.isInteger(offset) || offset < 0) throw new FouladError("invalid_input", "Invalid cursor")
+  const filters: Record<string, any> = {}
+  if (qy.status) filters.status = String(qy.status).slice(0, 20)
+  if (qy.mode === "single" || qy.mode === "marketplace") filters.mode = qy.mode
+  if (qy.q) {
+    const like = `%${String(qy.q).slice(0, 60).replace(/[%_]/g, "")}%`
+    filters.$or = [{ name: { $ilike: like } }, { handle: { $ilike: like } }]
+  }
+  const [rows, count] = await (req.scope as any).resolve(TENANT_MODULE).listAndCountTenants(filters, { take: limit, skip: offset, order: { name: "ASC" } })
+  return {
+    tenants: rows.map((t: any) => ({
+      id: t.id, handle: t.handle, name: t.name, status: t.status, mode: t.mode,
+      default_locale: t.default_locale, currency_code: t.default_currency_code, domains: t.domains?.hosts ?? [],
+      accepting_vendors: t.mode === "marketplace" ? t.settings?.accepting_vendors !== false : null, created_at: t.created_at,
+    })),
+    count,
+    next_cursor: offset + rows.length < count ? Buffer.from(String(offset + rows.length)).toString("base64url") : null,
+  }
+})

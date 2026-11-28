@@ -39,6 +39,12 @@ jobs:
       FOULAD_SUPERADMIN_EMAILS: superadmin@foulad-os.test
     steps:
       - uses: actions/checkout@v4
+      - name: Upstream licence notices are intact
+        working-directory: ${{ github.workspace }}
+        run: |
+          sha256sum -c foulad/tools/ops/upstream-notices.sha256
+          cmp LICENSE foulad/apps/backend/LICENSE-MEDUSA
+          cmp foulad/NOTICE foulad/apps/backend/NOTICE
       - uses: actions/setup-node@v4
         with: { node-version: "${{ env.NODE_VERSION }}", cache: npm, cache-dependency-path: foulad/apps/backend/package-lock.json }
       - run: npm install -g npm@11.19.1

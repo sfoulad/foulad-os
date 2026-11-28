@@ -61,6 +61,8 @@ Then see [docs/local-development.md](docs/local-development.md).
 
 ## License
 
-Foulad code under `foulad/` is MIT. Upstream Medusa is MIT except the Enterprise
+Sedra code under `foulad/` is MIT. This is a fork of Medusa: the upstream `/LICENSE` (MIT,
+Copyright (c) 2021 Medusajs) and `/ENTERPRISE-LICENSE.md` are kept unmodified, and
+[`NOTICE`](NOTICE) records the attribution. Upstream Medusa is MIT except the Enterprise
 Edition materials listed in `/ENTERPRISE-LICENSE.md` (RBAC, OIDC auth, audit
 modules), which Sedra **does not use or derive from**.

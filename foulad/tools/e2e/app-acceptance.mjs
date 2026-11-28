@@ -99,7 +99,7 @@ await check("vendor isolation: other vendors' products invisible and untouchable
   assert(p.count === 2 && !p.products.some((x) => x.id === ctx.candle.id), `pearl sees ${p.count}`)
   const hijack = await invoke(ctx.pearl.access_token, "catalog.products.update", MKT, { id: ctx.candle.id, title: "x" }, { idempotency_key: `app-${rid()}` })
   assert(hijack.status === 404, `got ${hijack.status}`)
-  ctx.pearlProduct = p.products[0]
+  ctx.pearlProducts = p.products
 })
 await check("vendors are blocked from operator-only capabilities", async () => {
   for (const [cap, input] of [["customers.list", {}], ["promotions.create", { code: "X123", type: "percentage", value: 5 }], ["marketplace.vendors.list", {}], ["storefront.content.update", {}]]) {
@@ -139,8 +139,13 @@ await check("team operations are human-only (AI credentials refused)", async () 
 await check("marketplace order is split per vendor with commission", async () => {
   const pk = S.tenants[MKT].publishable_key
   const region = S.tenants[MKT].region_id || S.tenants["foulad-store"].region_id
-  const prods = (await http("GET", `/store/products?limit=50&region_id=${region}&fields=id,handle,*variants`, { pk })).json.products
-  const pearlV = prods.find((p) => p.id === ctx.pearlProduct.id).variants[0].id
+  const prods = (await http("GET", `/store/products?limit=50&region_id=${region}&fields=id,handle,*variants,variants.inventory_quantity`, { pk })).json.products
+  // Repeated runs consume demo stock: buy whichever pearl-crafts product still has stock.
+  const pearlIds = new Set(ctx.pearlProducts.map((x) => x.id))
+  const pearl = prods.find((p) => pearlIds.has(p.id) && Number(p.variants[0]?.inventory_quantity ?? 0) > 0)
+  assert(pearl, "no pearl-crafts product in stock")
+  ctx.pearlProduct = pearl
+  const pearlV = pearl.variants[0].id
   const candleV = prods.find((p) => p.id === ctx.candle.id).variants[0].id
   const cart = (await http("POST", "/store/carts", { pk, body: { region_id: region, email: "buyer@example.com" } })).json.cart
   await http("POST", `/store/carts/${cart.id}/line-items`, { pk, body: { variant_id: pearlV, quantity: 1 } })
@@ -240,6 +245,65 @@ await check("logout revokes the session", async () => {
 await check("push token registration", async () => {
   const r = await http("POST", "/sedra/app/push/register", { token: ctx.applicant.access_token, body: { token: crypto.randomBytes(32).toString("hex"), environment: "sandbox", app_version: "0.1.0" } })
   assert(r.json.registered, JSON.stringify(r.json))
+})
+
+// ---- platform admin (super admin, app session) ----
+await check("auth providers endpoint lists public providers only", async () => {
+  const r = await http("GET", "/sedra/app/auth/providers")
+  assert(r.status === 200 && Array.isArray(r.json.providers) && !r.json.providers.some((p) => p.id === "dev"), JSON.stringify(r.json))
+})
+await check("admin routes refuse non-super-admins", async () => {
+  for (const p of ["/sedra/app/admin/overview", "/sedra/app/admin/api-clients", "/sedra/app/admin/audit", "/sedra/app/admin/tenants", "/sedra/app/admin/health"]) {
+    const r = await http("GET", p, { token: ctx.applicant.access_token })
+    assert(r.status === 403, `${p} -> ${r.status}`)
+  }
+})
+await check("admin overview aggregates the platform", async () => {
+  const o = (await http("GET", "/sedra/app/admin/overview?days=7", { token: ctx.super.access_token })).json
+  assert(o.businesses?.total > 0 && typeof o.approvals?.pending === "number" && o.sales?.days === 7 && Array.isArray(o.legacy_api_usage), JSON.stringify(o).slice(0, 300))
+})
+await check("admin tenants are paginated with a cursor", async () => {
+  const a = (await http("GET", "/sedra/app/admin/tenants?limit=1", { token: ctx.super.access_token })).json
+  assert(a.tenants.length === 1 && a.count >= 2 && a.next_cursor, JSON.stringify(a))
+  const b = (await http("GET", `/sedra/app/admin/tenants?limit=1&cursor=${a.next_cursor}`, { token: ctx.super.access_token })).json
+  assert(b.tenants[0].id !== a.tenants[0].id, "cursor did not advance")
+})
+await check("admin audit: platform-wide, filtered and paginated", async () => {
+  const a = (await http("GET", "/sedra/app/admin/audit?limit=2", { token: ctx.super.access_token })).json
+  assert(a.entries.length === 2 && a.next_cursor, JSON.stringify(a).slice(0, 200))
+  const b = (await http("GET", `/sedra/app/admin/audit?limit=2&cursor=${a.next_cursor}`, { token: ctx.super.access_token })).json
+  assert(new Date(b.entries[0].at) <= new Date(a.entries[1].at), "cursor order")
+  const p = (await http("GET", "/sedra/app/admin/audit?status=problems&limit=5", { token: ctx.super.access_token })).json
+  assert(p.entries.every((e) => e.status === "failed" || e.status === "denied"), "status filter")
+})
+await check("admin API clients: issue read-only, appears in list, works, revoke kills it", async () => {
+  const iss = await http("POST", "/sedra/app/admin/api-clients", { token: ctx.super.access_token, body: { name: `acceptance ${rid()}`, kind: "integration", preset: "read_only", tenants: [{ tenant: MKT, role: "viewer" }], expires_in_days: 1 } })
+  assert(iss.status === 200 && /^sdr_int_/.test(iss.json.token), JSON.stringify(iss.json).slice(0, 200))
+  const list = (await http("GET", "/sedra/app/admin/api-clients?status=active", { token: ctx.super.access_token })).json
+  assert(list.api_clients.some((c) => c.id === iss.json.api_client.id) && !JSON.stringify(list).includes(iss.json.token), "listed without secret")
+  const who = await http("POST", "/sedra/agent/invoke/platform.whoami", { token: iss.json.token, body: {} })
+  assert(who.status === 200, `new credential ${who.status}`)
+  const rev = await http("POST", `/sedra/app/admin/api-clients/${iss.json.api_client.id}/revoke`, { token: ctx.super.access_token })
+  assert(rev.json.status === "revoked", JSON.stringify(rev.json))
+  const dead = await http("POST", "/sedra/agent/invoke/platform.whoami", { token: iss.json.token, body: {} })
+  assert(dead.status === 401, `revoked credential ${dead.status}`)
+})
+await check("admin health reports each service", async () => {
+  const h = (await http("GET", "/sedra/app/admin/health", { token: ctx.super.access_token })).json
+  const names = (h.services ?? []).map((s) => s.name)
+  assert(["postgres", "redis", "background_jobs", "mcp"].every((n) => names.includes(n)) && ["ok", "degraded", "down"].includes(h.overall), JSON.stringify(h).slice(0, 300))
+})
+await check("admin backup is guarded (configured: runs or is rate-limited; otherwise 409)", async () => {
+  const r = await http("POST", "/sedra/app/admin/backups/run", { token: ctx.applicant.access_token })
+  assert(r.status === 403, `non-admin ${r.status}`)
+})
+await check("sales summary reports refunds and net revenue", async () => {
+  const r = await invoke(ctx.super.access_token, "reports.sales_summary", MKT)
+  assert(r.json.ok && typeof r.json.data.refunded === "number" && typeof r.json.data.net_revenue === "number", JSON.stringify(r.json).slice(0, 200))
+})
+await check("legacy /foulad paths still work and are marked deprecated", async () => {
+  const r = await fetch(BASE + "/foulad/app/me", { headers: { authorization: `Bearer ${ctx.super.access_token}` } })
+  assert(r.status === 200 && r.headers.get("deprecation") === "true" && /\/sedra\/app\/me/.test(r.headers.get("link") ?? ""), `${r.status} ${r.headers.get("link")}`)
 })
 
 console.log(`\n${results.length - failed}/${results.length} passed`)

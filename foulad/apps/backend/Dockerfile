@@ -27,6 +27,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 # Run as the unprivileged "node" user; the image contains no secrets.
 COPY --from=build --chown=node:node /app/.medusa/server ./
 COPY --chown=node:node scripts/start.sh ./start.sh
+# Upstream licence and attribution travel with every image.
+COPY --chown=node:node LICENSE-MEDUSA NOTICE ./
 USER node
 EXPOSE 9000
 CMD ["sh", "./start.sh"]

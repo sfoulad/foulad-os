@@ -1,0 +1,22 @@
+Sedra - NOTICE
+
+This repository is a fork of Medusa (https://github.com/medusajs/medusa).
+
+Upstream Medusa
+  Copyright (c) 2021 Medusajs
+  Licensed under the MIT License, except the Enterprise Edition materials identified in
+  /ENTERPRISE-LICENSE.md. The full upstream terms are in /LICENSE and /ENTERPRISE-LICENSE.md
+  at the repository root. These files are kept exactly as published upstream and must not be
+  edited or removed (CI checks this: foulad/tools/ops/upstream-notices.sha256).
+
+  Sedra does not use, enable or derive from the Enterprise Edition materials (see
+  foulad/docs/adr/0008-no-medusa-enterprise-modules.md).
+
+Sedra additions
+  Everything under /foulad and the .github/workflows/foulad-*.yml files.
+  Copyright (c) 2026 Foulad. Licensed under the MIT License (same terms as /LICENSE).
+
+Branding
+  Customer-facing APIs, documentation and products use the Sedra name. That branding does not
+  change or remove any upstream copyright or licence notice. Copies or substantial portions of
+  this software, including container images built from it, must keep /LICENSE and this NOTICE.

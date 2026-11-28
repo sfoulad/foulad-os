@@ -91,12 +91,14 @@ defineCapability({
 /* ---------------- Reports ---------------- */
 
 async function salesSummary(ctx: any, from: Date, to: Date) {
-  const { rows } = await listTenantOrders(ctx, { created_at: { $gte: from.toISOString(), $lte: to.toISOString() } }, 1000, 0, ["id", "created_at", "total", "currency_code", "status", "items.title", "items.quantity", "items.unit_price"])
+  const { rows } = await listTenantOrders(ctx, { created_at: { $gte: from.toISOString(), $lte: to.toISOString() } }, 1000, 0, ["id", "created_at", "total", "currency_code", "status", "items.title", "items.quantity", "items.unit_price", "payment_collections.refunded_amount"])
   const valid = rows.filter((o: any) => o.status !== "canceled")
   const byDay: Record<string, { orders: number; revenue: number }> = {}
   const products: Record<string, { units: number; revenue: number }> = {}
   let revenue = 0
+  let refunded = 0
   for (const o of valid) {
+    refunded += (o.payment_collections ?? []).reduce((n: number, pc: any) => n + Number(pc?.refunded_amount ?? 0), 0)
     const day = new Date(o.created_at).toISOString().slice(0, 10)
     byDay[day] ??= { orders: 0, revenue: 0 }
     byDay[day].orders++
@@ -115,6 +117,8 @@ async function salesSummary(ctx: any, from: Date, to: Date) {
     orders: valid.length,
     canceled_orders: rows.length - valid.length,
     revenue: r3(revenue),
+    refunded: r3(refunded),
+    net_revenue: r3(revenue - refunded),
     average_order_value: valid.length ? r3(revenue / valid.length) : 0,
     by_day: Object.entries(byDay).sort().map(([day, v]) => ({ day, orders: v.orders, revenue: r3(v.revenue) })),
     top_products: Object.entries(products).sort((a, b) => b[1].revenue - a[1].revenue).slice(0, 10).map(([title, v]) => ({ title, units: v.units, revenue: r3(v.revenue) })),
@@ -132,7 +136,7 @@ defineCapability({
   name: "reports.sales_summary",
   vendorAware: true,
   title: "Sales summary",
-  description: "Revenue, order count, average order value, daily breakdown and top products for the selected business over a period (default last 30 days). Amounts are in the business currency (BHD has 3 decimals).",
+  description: "Revenue, refunds, net revenue, order count, average order value, daily breakdown and top products for the selected business over a period (default last 30 days). Refunds are attributed to the order's date. Amounts are in the business currency (BHD has 3 decimals).",
   action: "read",
   scope: "reports:read",
   minRole: "viewer",

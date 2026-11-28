@@ -19,3 +19,11 @@ First deployed foundation on Medusa 2.23.1.
 - Public API paths now use `/sedra/...` and `/store/sedra/...`; `/foulad/...` paths remain as aliases (no client break).
 - Sandbox payment provider available as `pp_sedra_sandbox`; the legacy `pp_foulad-sandbox_foulad-sandbox` stays enabled for existing data.
 - MCP OAuth scope is now `sedra`.
+
+## 2026-11-28 (platform admin in the app)
+
+- Super-admin app routes: overview, per-service health, backups, paginated businesses, API credentials (list/issue/revoke), platform-wide audit with cursor pagination. Contract: `docs/contracts/app-admin.openapi.yaml`.
+- `reports.sales_summary` adds `refunded` and `net_revenue`.
+- Legacy `/foulad/*` responses carry `Deprecation` and `Link: rel="successor-version"` headers; usage is counted (overview `legacy_api_usage`) and logged (`[sedra-legacy]`).
+- Upstream licence: `/LICENSE` and `/ENTERPRISE-LICENSE.md` kept unmodified and checksum-verified in CI; `foulad/NOTICE` added and shipped in the backend image.
+- Public website sedra.one published (apex + www redirect).
