@@ -1,0 +1,6 @@
+{
+  "name": "@sedra/site",
+  "private": true,
+  "license": "MIT",
+  "scripts": { "deploy": "wrangler deploy" }
+}

@@ -1,0 +1,9 @@
+{
+  "$schema": "../storefront/node_modules/wrangler/config-schema.json",
+  "name": "sedra-site",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "observability": { "enabled": true },
+  // Preview on workers.dev first. The sedra.one apex route is added only after the owner approves the texts.
+  "workers_dev": true
+}
