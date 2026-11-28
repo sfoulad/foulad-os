@@ -233,6 +233,12 @@
       "string"
      ],
      "required": true
+    },
+    "$.businesses[].is_test_business": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
     }
    }
   },
@@ -2699,6 +2705,12 @@
       "number"
      ],
      "required": true
+    },
+    "$.businesses.test_businesses": {
+     "types": [
+      "number"
+     ],
+     "required": true
     }
    }
   },
@@ -2816,6 +2828,12 @@
      "required": false
     },
     "$.tenants[].marketplace_operator": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.tenants[].is_test_business": {
      "types": [
       "boolean"
      ],
@@ -6016,6 +6034,12 @@
       "array"
      ],
      "required": true
+    },
+    "$.reports.marketplace_commissions.payouts.enabled": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
     }
    }
   },
@@ -7069,7 +7093,8 @@
     },
     "$.accounts[].activated_at": {
      "types": [
-      "null"
+      "null",
+      "string"
      ],
      "required": false
     },
@@ -7353,6 +7378,30 @@
       "string"
      ],
      "required": true
+    },
+    "$.tenant.demo_data": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.tenant.is_test_business": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.tenant.name_ar": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.tenant.roles.is_test_business": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
     }
    }
   },
@@ -7409,7 +7458,8 @@
     },
     "$.modules[].disabled_at": {
      "types": [
-      "null"
+      "null",
+      "string"
      ],
      "required": false
     },
@@ -8140,6 +8190,12 @@
       "string"
      ],
      "required": false
+    },
+    "$.business_roles.is_test_business": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
     }
    }
   },
@@ -8404,6 +8460,12 @@
       "string"
      ],
      "required": false
+    },
+    "$.business_roles.is_test_business": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
     }
    }
   },
@@ -10291,19 +10353,22 @@
     },
     "$.profile.first_name": {
      "types": [
-      "null"
+      "null",
+      "string"
      ],
      "required": true
     },
     "$.profile.full_name": {
      "types": [
-      "null"
+      "null",
+      "string"
      ],
      "required": true
     },
     "$.profile.last_name": {
      "types": [
-      "null"
+      "null",
+      "string"
      ],
      "required": true
     },
@@ -10482,7 +10547,8 @@
     },
     "$.identities[].display_name": {
      "types": [
-      "null"
+      "null",
+      "string"
      ],
      "required": false
     },
@@ -10649,7 +10715,8 @@
     },
     "$.identities[].display_name": {
      "types": [
-      "null"
+      "null",
+      "string"
      ],
      "required": false
     },
@@ -10788,19 +10855,22 @@
     },
     "$.profile.first_name": {
      "types": [
-      "null"
+      "null",
+      "string"
      ],
      "required": true
     },
     "$.profile.full_name": {
      "types": [
-      "null"
+      "null",
+      "string"
      ],
      "required": true
     },
     "$.profile.last_name": {
      "types": [
-      "null"
+      "null",
+      "string"
      ],
      "required": true
     },
@@ -11022,7 +11092,8 @@
     },
     "$.businesses[].first_activity_at": {
      "types": [
-      "null"
+      "null",
+      "string"
      ],
      "required": false
     },
@@ -11034,7 +11105,8 @@
     },
     "$.businesses[].last_activity_at": {
      "types": [
-      "null"
+      "null",
+      "string"
      ],
      "required": false
     },
@@ -11088,7 +11160,8 @@
     },
     "$.customer.email": {
      "types": [
-      "null"
+      "null",
+      "string"
      ],
      "required": true
     },
@@ -11100,7 +11173,8 @@
     },
     "$.customer.first_name": {
      "types": [
-      "null"
+      "null",
+      "string"
      ],
      "required": true
     },
@@ -11112,7 +11186,8 @@
     },
     "$.customer.last_name": {
      "types": [
-      "null"
+      "null",
+      "string"
      ],
      "required": true
     },
@@ -11139,6 +11214,24 @@
       "string"
      ],
      "required": true
+    },
+    "$.customer.sign_in_methods[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.customer.sign_in_methods[].linked_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.customer.sign_in_methods[].provider": {
+     "types": [
+      "string"
+     ],
+     "required": false
     }
    }
   },
@@ -11171,13 +11264,15 @@
     },
     "$.customer.email": {
      "types": [
-      "null"
+      "null",
+      "string"
      ],
      "required": true
     },
     "$.customer.first_name": {
      "types": [
-      "null"
+      "null",
+      "string"
      ],
      "required": true
     },
@@ -11189,7 +11284,8 @@
     },
     "$.customer.last_name": {
      "types": [
-      "null"
+      "null",
+      "string"
      ],
      "required": true
     },
@@ -11231,13 +11327,15 @@
     },
     "$.relationship.first_activity_at": {
      "types": [
-      "null"
+      "null",
+      "string"
      ],
      "required": true
     },
     "$.relationship.last_activity_at": {
      "types": [
-      "null"
+      "null",
+      "string"
      ],
      "required": true
     },
@@ -11270,6 +11368,48 @@
       "array"
      ],
      "required": true
+    },
+    "$.orders[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.orders[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.orders[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.orders[].display_id": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.orders[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.orders[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.orders[].total": {
+     "types": [
+      "string"
+     ],
+     "required": false
     }
    }
   },
@@ -13249,6 +13389,12 @@
     "$.summary.by_currency": {
      "types": [
       "array"
+     ],
+     "required": true
+    },
+    "$.payouts.enabled": {
+     "types": [
+      "boolean"
      ],
      "required": true
     }
@@ -15847,6 +15993,30 @@
     "$.tenant.timezone": {
      "types": [
       "string"
+     ],
+     "required": true
+    },
+    "$.tenant.demo_data": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.tenant.is_sedra_marketplace": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.tenant.is_test_business": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.tenant.name_ar": {
+     "types": [
+      "null"
      ],
      "required": true
     }
