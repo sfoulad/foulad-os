@@ -18,6 +18,8 @@ export const ALL_SCOPES = [
   "storefront:write",
   "payments:sensitive",
   "operations:read",
+  "bookings:read",
+  "bookings:write",
 ] as const
 export type Scope = (typeof ALL_SCOPES)[number]
 

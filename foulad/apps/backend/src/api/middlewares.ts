@@ -93,6 +93,9 @@ export default defineMiddlewares({
     { matcher: "/store/sedra/orders", methods: ["GET"], middlewares: [authenticate("customer", ["session", "bearer"])] },
     { matcher: "/store/foulad/customers/link", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"])] },
     { matcher: "/store/sedra/customers/link", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"])] },
+    // Booking: signed-in customers book as themselves; guests are allowed (token-based access).
+    { matcher: "/store/foulad/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
+    { matcher: "/store/sedra/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/carts/:id/promotions", methods: ["POST"], middlewares: [tenantPromotionGuard] },
   ],
 })

@@ -34,7 +34,7 @@ export const MODULES: ModuleDef[] = [
     capabilities: ["marketplace."], screens: ["vendors", "vendor_orders", "payouts"], sales_channels: ["marketplace"] },
   { id: "devices.vending", name: { en: "Vending machines", ar: "آلات البيع" }, description: "Machines with their own stock and sales channel; vend, dispense confirmation, telemetry. Simulated only; not tested on hardware.", status: "preview", requires: ["commerce.physical"],
     capabilities: ["devices."], screens: ["devices"], sales_channels: ["vending"] },
-  { id: "reservations", name: { en: "Services and reservations", ar: "الخدمات والحجوزات" }, description: "Services, staff schedules, resources, availability and appointment booking.", status: "planned",
+  { id: "reservations", name: { en: "Services and reservations", ar: "الخدمات والحجوزات" }, description: "Services, staff schedules, resources, availability engine, appointment booking with holds, deposits, cancellation and rescheduling policies.", status: "available",
     capabilities: ["bookings."], screens: ["services", "calendar", "staff", "resources", "bookings"], sales_channels: ["website", "marketplace"] },
   { id: "commerce.digital", name: { en: "Digital products", ar: "منتجات رقمية" }, description: "Downloadable products and licences.", status: "planned", capabilities: [], screens: [], sales_channels: ["website"] },
   { id: "memberships", name: { en: "Memberships", ar: "العضويات" }, description: "Membership plans and member benefits.", status: "planned", capabilities: [], screens: [], sales_channels: ["website"] },

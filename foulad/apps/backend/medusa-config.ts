@@ -110,6 +110,7 @@ module.exports = defineConfig({
     { resolve: "./src/modules/marketplace" },
     { resolve: "./src/modules/app-access" },
     { resolve: "./src/modules/business" },
+    { resolve: "./src/modules/booking" },
     {
       resolve: "@medusajs/medusa/payment",
       options: {

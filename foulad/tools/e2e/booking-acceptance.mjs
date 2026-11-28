@@ -1,0 +1,266 @@
+#!/usr/bin/env node
+/**
+ * Sedra Bookings acceptance suite (WRITES demo data; local by default).
+ *   BASE_URL=http://localhost:9000 SECRETS=../../apps/backend/.seed-secrets.json DEV_AUTH_SECRET=... SUPERADMIN_EMAIL=... node booking-acceptance.mjs
+ * Uses the Midad Store demo business. Creates its own location, staff, resources and services per run.
+ */
+import fs from "node:fs"
+import crypto from "node:crypto"
+
+const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
+const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
+const DEV = process.env.DEV_AUTH_SECRET
+const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
+const local = /^https?:\/\/(localhost|127\.0\.0\.1)/.test(BASE)
+if (!local && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error(`Refusing to write booking test data to ${BASE} without ALLOW_DEMO_MUTATIONS=1`); process.exit(2) }
+const T = "midad-store"
+const PK = S.tenants[T].publishable_key
+const OTHER_PK = S.tenants["foulad-store"].publishable_key
+const rid = () => crypto.randomBytes(5).toString("hex")
+const results = []
+let failed = 0
+
+async function http(method, path, { token, pk, body, headers } = {}) {
+  const res = await fetch(BASE + path, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(pk ? { "x-publishable-api-key": pk } : {}), ...(headers ?? {}) }, body: body ? JSON.stringify(body) : undefined })
+  let json = null
+  try { json = await res.json() } catch {}
+  return { status: res.status, json }
+}
+async function check(name, fn) {
+  try { const r = await fn(); results.push({ name, ok: true, r }); console.log(`  ok   ${name}`) } catch (e) { failed++; results.push({ name, ok: false, error: String(e.message ?? e) }); console.log(`  FAIL ${name}: ${String(e.message ?? e).slice(0, 300)}`) }
+}
+const assert = (c, m) => { if (!c) throw new Error(m) }
+async function signIn(email) {
+  for (let i = 0; i < 8; i++) {
+    const r = await http("POST", "/sedra/app/auth/dev", { body: { secret: DEV, email, device_name: "booking-acceptance" } })
+    if (r.json?.error?.code !== "rate_limited") return r.json
+    await new Promise((res) => setTimeout(res, 10_000))
+  }
+  throw new Error("sign-in rate limited")
+}
+let SA
+// The API enforces per-credential write limits (30/min); the suite waits instead of hammering.
+async function inv(cap, input = {}, extra = {}, token) {
+  for (let i = 0; i < 6; i++) {
+    const r = await http("POST", `/sedra/app/invoke/${cap}`, { token: token ?? SA, body: { tenant: T, input, ...extra } })
+    if (r.json?.error?.code !== "rate_limited") return r
+    await new Promise((res) => setTimeout(res, Math.min(65_000, (r.json.error.details?.retry_after_ms ?? 10_000) + 500)))
+  }
+  throw new Error(`${cap}: stayed rate limited`)
+}
+const ok = (r, what) => { assert(r.json?.ok, `${what}: ${r.status} ${JSON.stringify(r.json).slice(0, 250)}`); return r.json.data }
+const key = () => `bk-${rid()}${rid()}`
+const ctx = {}
+
+// Next local date (Asia/Bahrain) that is a working day (Sat-Thu), at least 2 days out so min-notice never interferes.
+function nextWorkday(tz, offsetDays = 2) {
+  for (let i = offsetDays; i < offsetDays + 10; i++) {
+    const d = new Date(Date.now() + i * 864e5)
+    const ymd = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(d)
+    const wd = new Date(ymd + "T12:00:00Z").getUTCDay()
+    if (wd !== 5) return ymd
+  }
+}
+const at = (ymd, hhmm, offset) => new Date(`${ymd}T${hhmm}:00${offset}`).toISOString()
+
+console.log(`Sedra Bookings acceptance against ${BASE}`)
+
+await check("setup: super admin, reservations module, location with a lunch break, staff, resources, services", async () => {
+  SA = (await signIn(SUPER)).access_token
+  const en = await http("POST", `/sedra/app/businesses/${T}/modules/reservations`, { token: SA, body: { enabled: true } })
+  assert(en.status === 200, `enable reservations ${en.status} ${JSON.stringify(en.json)}`)
+  const loc = ok(await inv("bookings.locations.upsert", { name: `QA Branch ${rid()}`, timezone: "Asia/Bahrain" }, { idempotency_key: key() }), "location")
+  ctx.loc = loc.id
+  const hours = [0, 1, 2, 3, 4, 6].flatMap((weekday) => [{ weekday, start_time: "09:00", end_time: "13:00" }, { weekday, start_time: "14:00", end_time: "18:00" }])
+  ok(await inv("bookings.schedule.set", { owner_type: "location", owner_id: ctx.loc, hours }, { idempotency_key: key() }), "location hours")
+  ctx.staffA = ok(await inv("bookings.staff.upsert", { display_name: "QA Stylist A", location_ids: [ctx.loc] }, { idempotency_key: key() }), "staff A").id
+  ctx.staffB = ok(await inv("bookings.staff.upsert", { display_name: "QA Stylist B", location_ids: [ctx.loc] }, { idempotency_key: key() }), "staff B").id
+  for (const s of [ctx.staffA, ctx.staffB]) ok(await inv("bookings.schedule.set", { owner_type: "staff", owner_id: s, location_id: ctx.loc, hours }, { idempotency_key: key() }), "staff hours")
+  ctx.chair = ok(await inv("bookings.resources.upsert", { location_id: ctx.loc, name: "Chair 1", type: `chair-${rid()}`, capacity: 1 }, { idempotency_key: key() }), "chair")
+  ctx.room = ok(await inv("bookings.resources.upsert", { location_id: ctx.loc, name: "Room", type: `room-${rid()}`, capacity: 2 }, { idempotency_key: key() }), "room")
+  ctx.cut = ok(await inv("bookings.services.upsert", {
+    name: "QA Haircut", name_ar: "قص شعر", price: "12.500", currency_code: "bhd", duration_min: 60, prep_min: 10, cleanup_min: 10, slot_interval_min: 30, min_notice_min: 0,
+    location_ids: [ctx.loc], resource_requirements: [{ type: ctx.chair.type, quantity: 1 }],
+    deposit: { type: "percent", value: 20 }, cancellation_policy: { free_until_hours: 24, fee_type: "deposit" }, reschedule_policy: { allowed_until_hours: 12 },
+  }, { idempotency_key: key() }), "haircut")
+  ctx.massage = ok(await inv("bookings.services.upsert", {
+    name: "QA Massage", price: "20", duration_min: 30, slot_interval_min: 30, min_notice_min: 0, location_ids: [ctx.loc], resource_requirements: [{ type: ctx.room.type, quantity: 1 }],
+  }, { idempotency_key: key() }), "massage")
+  ctx.day = nextWorkday("Asia/Bahrain")
+  return { day: ctx.day }
+})
+
+await check("availability: real slots only, none overlapping the 13:00-14:00 break, Bahrain time zone", async () => {
+  const r = ok(await inv("bookings.availability.search", { service_id: ctx.cut.id, location_id: ctx.loc, from_date: ctx.day, days: 1 }), "availability")
+  assert(r.timezone === "Asia/Bahrain" && r.slots.length > 0, JSON.stringify(r).slice(0, 200))
+  const first = r.slots[0]
+  assert(first.starts_at === at(ctx.day, "09:30", "+03:00"), `first slot ${first.starts_at} (09:00 open + 10 min prep, 30-min grid → 09:30)`)
+  const breakS = new Date(at(ctx.day, "13:00", "+03:00")).getTime(), breakE = new Date(at(ctx.day, "14:00", "+03:00")).getTime()
+  for (const s of r.slots) {
+    const bs = new Date(s.starts_at).getTime() - 10 * 60000, be = new Date(s.ends_at).getTime() + 10 * 60000
+    assert(be <= breakS || bs >= breakE, `slot ${s.starts_at} overlaps the break`)
+  }
+  ctx.slot = r.slots.find((s) => s.starts_at === at(ctx.day, "10:00", "+03:00")).starts_at
+  return { slots: r.slots.length }
+})
+
+await check("double booking prevented: 10 concurrent holds on one exclusive chair → exactly 1 succeeds", async () => {
+  const attempts = await Promise.all(Array.from({ length: 10 }, (_, i) => inv("bookings.hold", { service_id: ctx.cut.id, location_id: ctx.loc, starts_at: ctx.slot, guest: { name: `Concurrent ${i}` } }, { idempotency_key: key() })))
+  const wins = attempts.filter((a) => a.json?.ok)
+  assert(wins.length === 1, `winners ${wins.length}; statuses ${attempts.map((a) => a.status).join(",")}`)
+  assert(attempts.filter((a) => !a.json?.ok).every((a) => a.json?.error?.code === "conflict"), "losers get conflict")
+  ctx.concurrentWinner = wins[0].json.data.booking
+  const again = ok(await inv("bookings.availability.search", { service_id: ctx.cut.id, location_id: ctx.loc, from_date: ctx.day, days: 1 }), "availability")
+  assert(!again.slots.some((s) => s.starts_at === ctx.slot), "held slot no longer offered")
+})
+
+await check("shared capacity: 10 concurrent holds on a 2-person room → exactly 2 succeed", async () => {
+  const start = at(ctx.day, "15:00", "+03:00")
+  const attempts = await Promise.all(Array.from({ length: 10 }, (_, i) => inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, guest: { name: `Room ${i}` } }, { idempotency_key: key() })))
+  const wins = attempts.filter((a) => a.json?.ok).length
+  assert(wins === 2, `winners ${wins}`)
+})
+
+await check("idempotent hold: same key replays, never double-books", async () => {
+  const k = key(), start = at(ctx.day, "11:30", "+03:00")
+  const a = ok(await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, guest: { name: "Idem" } }, { idempotency_key: k }), "first")
+  const b = await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, guest: { name: "Idem" } }, { idempotency_key: k })
+  assert(b.json.status === "replayed" && b.json.data.booking.id === a.booking.id, JSON.stringify(b.json).slice(0, 200))
+})
+
+await check("public API: services, locations, staff (names only) and availability; nothing private leaks", async () => {
+  const sv = await http("GET", "/store/sedra/booking/services", { pk: PK })
+  assert(sv.status === 200 && sv.json.services.some((s) => s.id === ctx.cut.id && s.price === "12.500"), JSON.stringify(sv.json).slice(0, 200))
+  const st = await http("GET", `/store/sedra/booking/staff?service_id=${ctx.cut.id}&location_id=${ctx.loc}`, { pk: PK })
+  assert(st.status === 200 && st.json.staff.length === 2 && !JSON.stringify(st.json).includes("user_id") && !JSON.stringify(st.json).includes("weekday"), JSON.stringify(st.json))
+  const av = await http("GET", `/store/sedra/booking/availability?service_id=${ctx.cut.id}&location_id=${ctx.loc}&from_date=${ctx.day}&days=1`, { pk: PK })
+  assert(av.status === 200 && av.json.dates[0].date === ctx.day, JSON.stringify(av.json).slice(0, 200))
+  const txt = JSON.stringify(av.json)
+  assert(!/guest|customer|email|phone|Concurrent/.test(txt), "availability exposes no bookings or customers")
+  const other = await http("GET", `/store/sedra/booking/availability?service_id=${ctx.cut.id}&location_id=${ctx.loc}`, { pk: OTHER_PK })
+  assert(other.status === 404, `other business key -> ${other.status}`)
+})
+
+await check("guest booking with deposit: hold → sandbox payment → policy must be accepted → confirmed and deposit captured", async () => {
+  const start = at(ctx.day, "16:00", "+03:00")
+  const h = await http("POST", "/store/sedra/booking/bookings", { pk: PK, body: { service_id: ctx.cut.id, location_id: ctx.loc, starts_at: start, guest: { name: "Guest Payer", email: "guest@example.com" } } })
+  assert(h.status === 200 && h.json.access_token && h.json.booking.status === "hold" && h.json.booking.deposit_amount === "2.500", JSON.stringify(h.json).slice(0, 250))
+  ctx.guest = { id: h.json.booking.id, token: h.json.access_token }
+  const hdr = { "x-booking-token": ctx.guest.token }
+  const noTok = await http("GET", `/store/sedra/booking/bookings/${ctx.guest.id}`, { pk: PK })
+  assert(noTok.status === 404, "booking hidden without token")
+  const early = await http("POST", `/store/sedra/booking/bookings/${ctx.guest.id}/confirm`, { pk: PK, headers: hdr, body: { accept_policy: true } })
+  assert(early.status === 409 && early.json.error.details.reason === "payment_required", `confirm before payment -> ${early.status} ${JSON.stringify(early.json)}`)
+  const pay = await http("POST", `/store/sedra/booking/bookings/${ctx.guest.id}/payment`, { pk: PK, headers: hdr, body: { provider_id: "pp_sedra_sandbox", data: { scenario: "success" } } })
+  assert(pay.status === 200 && pay.json.payment_session.id, JSON.stringify(pay.json).slice(0, 250))
+  const noPolicy = await http("POST", `/store/sedra/booking/bookings/${ctx.guest.id}/confirm`, { pk: PK, headers: hdr, body: {} })
+  assert(noPolicy.status === 400 && noPolicy.json.error.details.reason === "policy_not_accepted", `policy -> ${noPolicy.status}`)
+  const c = await http("POST", `/store/sedra/booking/bookings/${ctx.guest.id}/confirm`, { pk: PK, headers: hdr, body: { accept_policy: true } })
+  assert(c.status === 200 && c.json.booking.status === "confirmed" && c.json.booking.paid_amount === "2.500" && c.json.booking.payment_status === "deposit_paid", JSON.stringify(c.json).slice(0, 300))
+})
+
+await check("customer reschedule carries payment; old booking becomes 'rescheduled'", async () => {
+  const hdr = { "x-booking-token": ctx.guest.token }
+  // Pick a real free time from availability (earlier steps occupy some slots on purpose).
+  const av = ok(await inv("bookings.availability.search", { service_id: ctx.cut.id, location_id: ctx.loc, from_date: ctx.day, days: 2 }), "availability")
+  const cur = ok(await inv("bookings.get", { id: ctx.guest.id }), "current").booking.starts_at
+  const to = av.slots.map((x) => x.starts_at).find((x) => x !== new Date(cur).toISOString())
+  assert(to, "a free slot to move to")
+  const r = await http("POST", `/store/sedra/booking/bookings/${ctx.guest.id}/reschedule`, { pk: PK, headers: hdr, body: { starts_at: to } })
+  assert(r.status === 200 && r.json.booking.status === "confirmed" && r.json.booking.paid_amount === "2.500" && new Date(r.json.booking.starts_at).toISOString() === to, JSON.stringify(r.json).slice(0, 300))
+  const old = ok(await inv("bookings.get", { id: ctx.guest.id }), "old")
+  assert(old.booking.status === "rescheduled" && old.booking.rescheduled_to_id === r.json.booking.id, JSON.stringify(old.booking).slice(0, 200))
+  ctx.guestNew = r.json.booking.id
+})
+
+await check("customer cancellation inside the free window refunds the deposit in full", async () => {
+  const hdr = { "x-booking-token": ctx.guest.token }
+  // The token belongs to the original guest record and is carried to the rescheduled booking.
+  const terms = await http("POST", `/store/sedra/booking/bookings/${ctx.guestNew}/cancel`, { pk: PK, headers: hdr, body: {} })
+  assert(terms.status === 200 && terms.json.confirmed === false && terms.json.terms.in_free_window === true && terms.json.terms.refund === "2.500", JSON.stringify(terms.json))
+  const c = await http("POST", `/store/sedra/booking/bookings/${ctx.guestNew}/cancel`, { pk: PK, headers: hdr, body: { confirm: true } })
+  assert(c.status === 200 && c.json.booking.status === "cancelled" && c.json.booking.payment_status === "refunded" && c.json.booking.cancellation.refunded === "2.500", JSON.stringify(c.json).slice(0, 300))
+})
+
+await check("lifecycle: confirm (pay at location) → check in → start → complete; invalid transition refused", async () => {
+  const start = at(ctx.day, "09:30", "+03:00")
+  const h = ok(await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, guest: { name: "Walk In" } }, { idempotency_key: key() }), "hold").booking
+  assert(h.payment_mode === "pay_at_location", h.payment_mode)
+  for (const step of ["bookings.confirm", "bookings.check_in", "bookings.start", "bookings.complete"]) ok(await inv(step, { id: h.id }, { idempotency_key: key() }), step)
+  const bad = await inv("bookings.no_show", { id: h.id }, { idempotency_key: key() })
+  assert(bad.status === 409 && bad.json.error.details.from === "completed", `completed -> no_show: ${bad.status}`)
+  const g = ok(await inv("bookings.get", { id: h.id }), "get")
+  assert(g.history.filter((e) => e.type === "status").map((e) => e.to_status).join(">") === "confirmed>checked_in>in_progress>completed", JSON.stringify(g.history.map((e) => e.to_status)))
+  ctx.completed = h.id
+})
+
+await check("hold expiry releases the slot", async () => {
+  const start = at(ctx.day, "12:00", "+03:00")
+  const h = ok(await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, guest: { name: "Expire" }, hold_minutes: 2 }, { idempotency_key: key() }), "hold").booking
+  assert(h.hold_expires_at, "hold has an expiry")
+  if (!local) return { skipped: "time travel only available locally" }
+  // Locally: move the deadline into the past, then confirm must fail with hold_expired and the slot must be free again.
+  const { createRequire } = await import("node:module")
+  const pg = createRequire(new URL("../../apps/backend/package.json", import.meta.url))("pg")
+  const db = new pg.Client({ connectionString: process.env.DATABASE_URL || "postgres://foulad:foulad_dev_only@127.0.0.1:55432/foulad_os" })
+  await db.connect(); await db.query(`update foulad_booking set hold_expires_at = now() - interval '1 minute' where id = $1`, [h.id]); await db.end()
+  const c = await inv("bookings.confirm", { id: h.id }, { idempotency_key: key() })
+  assert(c.status === 409 && c.json.error.details.reason === "hold_expired", `${c.status} ${JSON.stringify(c.json).slice(0, 200)}`)
+  const g = ok(await inv("bookings.get", { id: h.id }), "get")
+  assert(g.booking.status === "expired", g.booking.status)
+  const again = ok(await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, guest: { name: "After expiry" } }, { idempotency_key: key() }), "rehold")
+  assert(again.booking.status === "hold", "slot reusable after expiry")
+})
+
+await check("time zones: a Dubai location's 09:00 opening is 05:00 UTC", async () => {
+  const loc = ok(await inv("bookings.locations.upsert", { name: `QA Dubai ${rid()}`, timezone: "Asia/Dubai" }, { idempotency_key: key() }), "dubai").id
+  ok(await inv("bookings.schedule.set", { owner_type: "location", owner_id: loc, hours: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, start_time: "09:00", end_time: "12:00" })) }, { idempotency_key: key() }), "hours")
+  const st = ok(await inv("bookings.staff.upsert", { display_name: "QA Dubai", location_ids: [loc] }, { idempotency_key: key() }), "staff").id
+  ok(await inv("bookings.schedule.set", { owner_type: "staff", owner_id: st, location_id: loc, hours: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, start_time: "09:00", end_time: "12:00" })) }, { idempotency_key: key() }), "staff hours")
+  const sv = ok(await inv("bookings.services.upsert", { name: "QA Dubai service", price: 5, duration_min: 30, slot_interval_min: 30, min_notice_min: 0, location_ids: [loc] }, { idempotency_key: key() }), "service")
+  const r = ok(await inv("bookings.availability.search", { service_id: sv.id, location_id: loc, from_date: ctx.day, days: 1 }), "availability")
+  assert(r.timezone === "Asia/Dubai" && r.slots[0].starts_at === at(ctx.day, "05:00", "Z"), `first ${r.slots[0]?.starts_at}`)
+})
+
+await check("calendar and report reflect bookings and separate collected from outstanding money", async () => {
+  const cal = ok(await inv("bookings.calendar", { view: "day", date: ctx.day, location_id: ctx.loc }), "calendar")
+  assert(cal.timezone === "Asia/Bahrain" && cal.bookings.length >= 3 && cal.bookings.every((b) => b.location_id === ctx.loc), `calendar ${cal.bookings.length}`)
+  const week = ok(await inv("bookings.calendar", { view: "week", date: ctx.day }), "week")
+  assert(week.from <= ctx.day && ctx.day < week.to, JSON.stringify({ from: week.from, to: week.to }))
+  const rep = ok(await inv("bookings.report", { from: new Date(Date.now() - 864e5).toISOString(), to: new Date(Date.now() + 15 * 864e5).toISOString(), location_id: ctx.loc }), "report")
+  assert(rep.counts.completed >= 1 && rep.counts.cancelled >= 1 && rep.money.length && rep.staff_utilization.some((s) => s.booked_minutes > 0), JSON.stringify(rep).slice(0, 300))
+})
+
+await check("AI credential: can search and hold, cannot cancel directly; cancel_request needs approval; module gate applies", async () => {
+  const issued = await http("POST", "/sedra/app/admin/api-clients", { token: SA, body: { name: `QA booking AI ${rid()}`, kind: "ai_assistant", preset: "operator", tenants: [{ tenant: T, role: "manager" }], expires_in_days: 1 } })
+  assert(issued.status === 200, JSON.stringify(issued.json).slice(0, 200))
+  const AI = issued.json.token
+  const agent = (cap, input, extra = {}) => http("POST", `/sedra/agent/invoke/${cap}`, { token: AI, body: { tenant: T, input, ...extra } })
+  const s = await agent("bookings.availability.search", { service_id: ctx.massage.id, location_id: ctx.loc, from_date: ctx.day, days: 1 })
+  assert(s.json.ok && s.json.data.slots.length > 0, `AI search ${s.status}`)
+  const h = await agent("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: at(ctx.day, "17:30", "+03:00"), guest: { name: "AI guest" } }, { idempotency_key: key() })
+  assert(h.json.ok, `AI hold ${JSON.stringify(h.json).slice(0, 200)}`)
+  ok(await inv("bookings.confirm", { id: h.json.data.booking.id }, { idempotency_key: key() }), "confirm")
+  const direct = await agent("bookings.cancel", { id: h.json.data.booking.id }, { idempotency_key: key() })
+  assert(direct.status === 403, `AI direct cancel -> ${direct.status}`)
+  const req = await agent("bookings.cancel_request", { id: h.json.data.booking.id, reason: "customer asked by phone" }, { idempotency_key: key() })
+  assert(req.status === 202 && req.json.status === "pending_approval", `cancel_request -> ${req.status}`)
+  const still = ok(await inv("bookings.get", { id: h.json.data.booking.id }), "get")
+  assert(still.booking.status === "confirmed", "nothing changed before approval")
+  const off = await http("POST", `/sedra/app/businesses/${T}/modules/reservations`, { token: SA, body: { enabled: false } })
+  assert(off.status === 200, `disable ${off.status}`)
+  const gated = await agent("bookings.list", {})
+  assert(gated.status === 403 && gated.json.error.details.module === "reservations", `gate -> ${gated.status}`)
+  const on = await http("POST", `/sedra/app/businesses/${T}/modules/reservations`, { token: SA, body: { enabled: true } })
+  assert(on.status === 200, "re-enable")
+  await http("POST", `/sedra/app/admin/api-clients/${issued.json.api_client.id}/revoke`, { token: SA })
+})
+
+await check("another business cannot read or act on these bookings", async () => {
+  const other = await http("POST", "/sedra/app/invoke/bookings.get", { token: SA, body: { tenant: "foulad-store", input: { id: ctx.completed } } })
+  assert(other.status === 404 || other.status === 403, `cross-tenant get -> ${other.status}`)
+})
+
+console.log(`\n${results.length - failed}/${results.length} passed`)
+if (process.env.REPORT) fs.writeFileSync(process.env.REPORT, JSON.stringify({ base_url: BASE, at: new Date().toISOString(), passed: results.length - failed, failed, results }, null, 2))
+process.exit(failed ? 1 : 0)

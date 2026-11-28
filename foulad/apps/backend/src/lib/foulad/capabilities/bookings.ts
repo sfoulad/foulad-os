@@ -1,0 +1,381 @@
+import { z } from "zod"
+import { defineCapability } from "../registry"
+import { FouladError } from "../errors"
+import { maskEmail, maskPhone } from "../redact"
+import { BOOKING_MODULE } from "../../../modules/booking"
+import { TENANT_MODULE } from "../../../modules/tenant"
+import { computeSlots } from "../booking/availability"
+import { ACTIVE, STATUSES, fmtMoney, cancelBooking, cancellationTerms, confirmHold, createHold, paymentPlan, rescheduleBooking, transition } from "../booking/engine"
+import { bookingReport, windowFor } from "../booking/reports"
+import { HHMM, isValidTimeZone, zonedToUtc } from "../booking/time"
+
+/**
+ * Sedra Bookings capabilities (module "reservations"). One implementation serves the Sedra app (invoke),
+ * the Agent API and MCP, with the same scopes, roles, module gate, idempotency, approvals and audit.
+ */
+const svcOf = (ctx: any) => ctx.container.resolve(BOOKING_MODULE)
+const money = z.union([z.number().min(0).max(1_000_000), z.string().regex(/^\d{1,7}(\.\d{1,3})?$/)])
+const localized = { name: z.string().min(1).max(120), name_ar: z.string().max(120).optional() }
+const iso = z.iso.datetime({ offset: true })
+const id = (p: string) => z.string().regex(new RegExp(`^${p}_[0-9A-Z]{26}$`))
+
+async function owned(ctx: any, kind: "BookingLocation" | "BookingService" | "BookingStaff" | "BookingResource" | "Booking", ids: string[]) {
+  if (!ids.length) return []
+  const rows = await svcOf(ctx)[`list${kind}s`]({ id: ids, tenant_id: ctx.tenantId }, { take: ids.length })
+  if (rows.length !== new Set(ids).size) throw new FouladError("not_found", `${kind.replace("Booking", "") || "Booking"} not found`)
+  return rows
+}
+
+export function publicBooking(b: any, opts: { includeContact?: boolean } = {}) {
+  return {
+    id: b.id, reference: b.reference, status: b.status, service_id: b.service_id, location_id: b.location_id, staff_id: b.staff_id, resource_ids: b.resource_ids ?? [],
+    starts_at: b.starts_at, ends_at: b.ends_at, hold_expires_at: b.hold_expires_at,
+    price: fmtMoney(b.price, b.currency_code), currency_code: b.currency_code, deposit_amount: fmtMoney(b.deposit_amount, b.currency_code), paid_amount: fmtMoney(b.paid_amount, b.currency_code),
+    payment_mode: b.payment_mode, payment_status: b.payment_status, payment_collection_id: b.payment_collection_id, channel: b.channel,
+    customer: b.customer_id ? { customer_id: b.customer_id } : b.guest ? {
+      name: b.guest.name, email: opts.includeContact ? b.guest.email ?? null : maskEmail(b.guest.email), phone: opts.includeContact ? b.guest.phone ?? null : maskPhone(b.guest.phone),
+    } : null,
+    customer_note: b.customer_note, policy: b.policy_snapshot, cancellation: b.cancellation, rescheduled_from_id: b.rescheduled_from_id, rescheduled_to_id: b.rescheduled_to_id,
+    created_at: b.created_at,
+  }
+}
+const serviceOut = (s: any) => ({ ...s, price: fmtMoney(s.price, s.currency_code), raw_price: undefined })
+
+/* ------------------------------------------------------------------ setup: locations, services, staff, resources, schedules */
+
+defineCapability({
+  name: "bookings.locations.list", title: "List booking locations", description: "Locations (branches) where services are delivered, with time zones.",
+  action: "read", scope: "bookings:read", minRole: "viewer", tenantScoped: true, input: z.object({}).strict(),
+  handler: async (ctx) => svcOf(ctx).listBookingLocations({ tenant_id: ctx.tenantId }, { take: 200, order: { name: "ASC" } }),
+})
+
+defineCapability({
+  name: "bookings.locations.upsert", title: "Create or update a booking location", description: "Creates or updates a location (name, address, IANA time zone, default Asia/Bahrain). Opening hours are set with bookings.schedule.set.",
+  action: "write", scope: "bookings:write", minRole: "manager", tenantScoped: true,
+  input: z.object({ id: id("bloc").optional(), ...localized, timezone: z.string().default("Asia/Bahrain"), phone: z.string().max(40).optional(), address: z.record(z.string(), z.string().max(200)).optional(), status: z.enum(["active", "inactive"]).optional() }).strict(),
+  handler: async (ctx, i) => {
+    if (!isValidTimeZone(i.timezone)) throw new FouladError("invalid_input", "Unknown time zone")
+    if (i.id) { await owned(ctx, "BookingLocation", [i.id]); return svcOf(ctx).updateBookingLocations(i) }
+    return svcOf(ctx).createBookingLocations({ ...i, tenant_id: ctx.tenantId })
+  },
+})
+
+const Deposit = z.object({ type: z.enum(["none", "fixed", "percent", "full"]), value: z.number().min(0).max(100000).optional() }).strict()
+  .refine((d) => d.type !== "percent" || ((d.value ?? 0) > 0 && (d.value ?? 0) <= 100), "percent deposit must be 1-100")
+const Cancellation = z.object({ free_until_hours: z.number().int().min(0).max(720).optional(), fee_type: z.enum(["none", "fixed", "percent", "deposit"]).default("none"), fee_value: z.number().min(0).max(100000).optional() }).strict()
+
+defineCapability({
+  name: "bookings.services.list", title: "List services", description: "Bookable services with price, duration, buffers, policies and where they are offered.",
+  action: "read", scope: "bookings:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({ status: z.enum(["active", "inactive"]).optional(), location_id: id("bloc").optional() }).strict(),
+  handler: async (ctx, i) => {
+    const rows = await svcOf(ctx).listBookingServices({ tenant_id: ctx.tenantId, ...(i.status ? { status: i.status } : {}) }, { take: 500, order: { name: "ASC" } })
+    return rows.filter((s: any) => !i.location_id || (s.location_ids ?? []).includes(i.location_id)).map(serviceOut)
+  },
+})
+
+defineCapability({
+  name: "bookings.services.upsert", title: "Create or update a service",
+  description: "Creates or updates a bookable service: bilingual name/description, category, images, price (exact decimal), duration, preparation/cleanup/buffer minutes, slot interval, notice and advance limits, locations, eligible staff, required resources, deposit, cancellation and rescheduling policies, online and marketplace visibility. Supports dry_run.",
+  action: "write", scope: "bookings:write", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({
+    id: id("bsvc").optional(), ...localized, description: z.string().max(4000).optional(), description_ar: z.string().max(4000).optional(),
+    category: z.string().max(80).optional(), images: z.array(z.string().url()).max(10).optional(),
+    price: money, currency_code: z.enum(["bhd", "usd", "sar", "aed", "kwd", "qar", "omr"]).default("bhd"), tax_inclusive: z.boolean().optional(),
+    duration_min: z.number().int().min(5).max(24 * 60), prep_min: z.number().int().min(0).max(240).optional(), cleanup_min: z.number().int().min(0).max(240).optional(), buffer_min: z.number().int().min(0).max(240).optional(),
+    slot_interval_min: z.number().int().min(5).max(240).optional(), min_notice_min: z.number().int().min(0).max(43200).optional(), max_advance_days: z.number().int().min(1).max(365).optional(),
+    location_ids: z.array(id("bloc")).min(1).max(50), staff_ids: z.array(id("bstf")).max(200).nullable().optional(),
+    resource_requirements: z.array(z.object({ type: z.string().min(1).max(40), quantity: z.number().int().min(1).max(20) }).strict()).max(5).optional(),
+    deposit: Deposit.optional(), cancellation_policy: Cancellation.optional(), reschedule_policy: z.object({ allowed_until_hours: z.number().int().min(0).max(720).optional() }).strict().optional(),
+    online_bookable: z.boolean().optional(), marketplace_visible: z.boolean().optional(), requires_confirmation: z.boolean().optional(), status: z.enum(["active", "inactive"]).optional(),
+  }).strict(),
+  preview: async (ctx, i) => ({ would: i.id ? "update" : "create", payment_plan: paymentPlan({ price: i.price, deposit: i.deposit, currency_code: i.currency_code }) }),
+  handler: async (ctx, i) => {
+    await owned(ctx, "BookingLocation", i.location_ids)
+    if (i.staff_ids?.length) await owned(ctx, "BookingStaff", i.staff_ids)
+    const data: any = { ...i, price: String(i.price) }
+    if (i.id) { await owned(ctx, "BookingService", [i.id]); return serviceOut(await svcOf(ctx).updateBookingServices(data)) }
+    return serviceOut(await svcOf(ctx).createBookingServices({ ...data, tenant_id: ctx.tenantId }))
+  },
+})
+
+defineCapability({
+  name: "bookings.staff.list", title: "List staff", description: "Service providers with locations, specialties and status.",
+  action: "read", scope: "bookings:read", minRole: "viewer", tenantScoped: true, input: z.object({ location_id: id("bloc").optional() }).strict(),
+  handler: async (ctx, i) => (await svcOf(ctx).listBookingStaffs({ tenant_id: ctx.tenantId }, { take: 500, order: { display_name: "ASC" } })).filter((s: any) => !i.location_id || (s.location_ids ?? []).includes(i.location_id)),
+})
+
+defineCapability({
+  name: "bookings.staff.upsert", title: "Create or update a staff profile",
+  description: "Creates or updates a service provider. user_id links an existing Sedra user who is a member of this business (no separate login is created). Supports dry_run.",
+  action: "write", scope: "bookings:write", minRole: "manager", tenantScoped: true,
+  input: z.object({ id: id("bstf").optional(), user_id: z.string().max(60).nullable().optional(), display_name: z.string().min(1).max(80), title: z.string().max(80).optional(), bio: z.string().max(2000).optional(), specialties: z.array(z.string().max(60)).max(20).optional(), location_ids: z.array(id("bloc")).min(1).max(50), bookable: z.boolean().optional(), status: z.enum(["active", "inactive"]).optional() }).strict(),
+  handler: async (ctx, i) => {
+    await owned(ctx, "BookingLocation", i.location_ids)
+    if (i.user_id) {
+      const [m] = await ctx.container.resolve(TENANT_MODULE).listTenantMembers({ tenant_id: ctx.tenantId, actor_type: "user", actor_id: i.user_id }, { take: 1 })
+      if (!m) throw new FouladError("invalid_input", "user_id must be a member of this business")
+    }
+    if (i.id) { await owned(ctx, "BookingStaff", [i.id]); return svcOf(ctx).updateBookingStaffs(i) }
+    return svcOf(ctx).createBookingStaffs({ ...i, tenant_id: ctx.tenantId })
+  },
+})
+
+defineCapability({
+  name: "bookings.resources.list", title: "List resources", description: "Rooms, chairs, stations and equipment with capacity and status.",
+  action: "read", scope: "bookings:read", minRole: "viewer", tenantScoped: true, input: z.object({ location_id: id("bloc").optional() }).strict(),
+  handler: async (ctx, i) => svcOf(ctx).listBookingResources({ tenant_id: ctx.tenantId, ...(i.location_id ? { location_id: i.location_id } : {}) }, { take: 500 }),
+})
+
+defineCapability({
+  name: "bookings.resources.upsert", title: "Create or update a resource", description: "A room, chair, treatment station or equipment at a location. capacity > 1 allows that many simultaneous bookings; status maintenance makes it unavailable.",
+  action: "write", scope: "bookings:write", minRole: "manager", tenantScoped: true,
+  input: z.object({ id: id("bres").optional(), location_id: id("bloc"), name: z.string().min(1).max(80), type: z.string().regex(/^[a-z0-9_-]{2,40}$/), capacity: z.number().int().min(1).max(100).default(1), status: z.enum(["active", "maintenance", "inactive"]).optional() }).strict(),
+  handler: async (ctx, i) => {
+    await owned(ctx, "BookingLocation", [i.location_id])
+    if (i.id) { await owned(ctx, "BookingResource", [i.id]); return svcOf(ctx).updateBookingResources(i) }
+    return svcOf(ctx).createBookingResources({ ...i, tenant_id: ctx.tenantId })
+  },
+})
+
+const Hours = z.object({ weekday: z.number().int().min(0).max(6), start_time: z.string().regex(HHMM), end_time: z.string().regex(HHMM) }).strict().refine((h) => h.start_time < h.end_time, "start_time must be before end_time")
+
+defineCapability({
+  name: "bookings.schedule.get", title: "Get weekly hours and exceptions", description: "Weekly hours (local time; several rows per day = breaks) and upcoming exceptions for a location, staff member or resource.",
+  action: "read", scope: "bookings:read", minRole: "viewer", tenantScoped: true,
+  input: z.object({ owner_type: z.enum(["location", "staff", "resource"]), owner_id: z.string() }).strict(),
+  handler: async (ctx, i) => ({
+    hours: await svcOf(ctx).listBookingRules({ tenant_id: ctx.tenantId, owner_type: i.owner_type, owner_id: i.owner_id }, { take: 200, order: { weekday: "ASC", start_time: "ASC" } }),
+    exceptions: await svcOf(ctx).listBookingExceptions({ tenant_id: ctx.tenantId, owner_id: i.owner_id, ends_at: { $gt: new Date() } }, { take: 200, order: { starts_at: "ASC" } }),
+  }),
+})
+
+defineCapability({
+  name: "bookings.schedule.set", title: "Replace weekly hours", description: "Replaces the weekly hours of a location (opening hours), staff member (working hours, optionally per location) or resource. Use two ranges on one day for a break. Existing bookings are not changed. Supports dry_run.",
+  action: "write", scope: "bookings:write", minRole: "manager", tenantScoped: true,
+  input: z.object({ owner_type: z.enum(["location", "staff", "resource"]), owner_id: z.string(), location_id: id("bloc").optional(), hours: z.array(Hours).max(70) }).strict(),
+  handler: async (ctx, i) => {
+    await owned(ctx, i.owner_type === "location" ? "BookingLocation" : i.owner_type === "staff" ? "BookingStaff" : "BookingResource", [i.owner_id])
+    const svc = svcOf(ctx)
+    const old = await svc.listBookingRules({ tenant_id: ctx.tenantId, owner_id: i.owner_id, ...(i.location_id ? { location_id: i.location_id } : {}) }, { take: 500 })
+    if (old.length) await svc.deleteBookingRules(old.map((r: any) => r.id))
+    const rows = i.hours.length ? await svc.createBookingRules(i.hours.map((h) => ({ ...h, tenant_id: ctx.tenantId, owner_type: i.owner_type, owner_id: i.owner_id, location_id: i.location_id ?? null }))) : []
+    return { replaced: old.length, hours: rows }
+  },
+})
+
+defineCapability({
+  name: "bookings.exceptions.add", title: "Add time off, holiday, maintenance or extra hours",
+  description: "Adds an absolute exception (ISO times with offset): time_off/holiday/maintenance remove availability, extra_availability adds it. Existing bookings inside the period are reported, not cancelled. Supports dry_run.",
+  action: "write", scope: "bookings:write", minRole: "manager", tenantScoped: true,
+  input: z.object({ owner_type: z.enum(["location", "staff", "resource"]), owner_id: z.string(), kind: z.enum(["time_off", "holiday", "maintenance", "extra_availability"]), starts_at: iso, ends_at: iso, reason: z.string().max(200).optional() }).strict()
+    .refine((e) => new Date(e.starts_at) < new Date(e.ends_at), "starts_at must be before ends_at"),
+  handler: async (ctx, i) => {
+    await owned(ctx, i.owner_type === "location" ? "BookingLocation" : i.owner_type === "staff" ? "BookingStaff" : "BookingResource", [i.owner_id])
+    const e = await svcOf(ctx).createBookingExceptions({ ...i, starts_at: new Date(i.starts_at), ends_at: new Date(i.ends_at), tenant_id: ctx.tenantId })
+    const affected = i.kind === "extra_availability" ? [] : await svcOf(ctx).listBookings({
+      tenant_id: ctx.tenantId, status: ACTIVE, starts_at: { $lt: new Date(i.ends_at) }, ends_at: { $gt: new Date(i.starts_at) },
+      ...(i.owner_type === "staff" ? { staff_id: i.owner_id } : i.owner_type === "location" ? { location_id: i.owner_id } : {}),
+    }, { take: 200 })
+    return { exception: e, affected_bookings: affected.map((b: any) => ({ id: b.id, reference: b.reference, starts_at: b.starts_at, status: b.status })) }
+  },
+})
+
+defineCapability({
+  name: "bookings.exceptions.remove", title: "Remove an exception", description: "Removes a time off, holiday, maintenance or extra-availability entry.",
+  action: "write", scope: "bookings:write", minRole: "manager", tenantScoped: true, input: z.object({ id: id("bexc") }).strict(),
+  handler: async (ctx, i) => {
+    const [e] = await svcOf(ctx).listBookingExceptions({ id: i.id, tenant_id: ctx.tenantId }, { take: 1 })
+    if (!e) throw new FouladError("not_found", "Exception not found")
+    await svcOf(ctx).deleteBookingExceptions([i.id])
+    return { removed: i.id }
+  },
+})
+
+/* ------------------------------------------------------------------ availability and bookings */
+
+defineCapability({
+  name: "bookings.availability.search", title: "Search available appointments",
+  description: "Real available start times for a service at a location (optionally one staff member), computed from opening hours, staff schedules, time off, existing bookings and resource capacity. Never invents availability.",
+  action: "read", scope: "bookings:read", minRole: "viewer", tenantScoped: true,
+  input: z.object({ service_id: id("bsvc"), location_id: id("bloc"), staff_id: id("bstf").optional(), from_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), days: z.number().int().min(1).max(31).default(7) }).strict(),
+  handler: async (ctx, i) => {
+    const r = await computeSlots({ container: ctx.container, tenantId: ctx.tenantId! }, { serviceId: i.service_id, locationId: i.location_id, staffId: i.staff_id, fromDate: i.from_date, days: i.days })
+    return { timezone: r.timezone, service_id: i.service_id, location_id: i.location_id, slots: r.slots }
+  },
+})
+
+const BookingFilter = z.object({
+  from: iso.optional(), to: iso.optional(), status: z.array(z.enum(STATUSES)).max(10).optional(), staff_id: id("bstf").optional(), location_id: id("bloc").optional(),
+  customer_id: z.string().max(60).optional(), limit: z.number().int().min(1).max(200).default(50), offset: z.number().int().min(0).default(0),
+}).strict()
+
+defineCapability({
+  name: "bookings.list", title: "List bookings", description: "Bookings in a period (default next 7 days), filterable by status, staff, location or customer (appointment history). Contact details are masked.",
+  action: "read", scope: "bookings:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true, input: BookingFilter,
+  handler: async (ctx, i) => {
+    const filters: any = { tenant_id: ctx.tenantId }
+    if (!i.customer_id) filters.starts_at = { $gte: i.from ? new Date(i.from) : new Date(), $lt: i.to ? new Date(i.to) : new Date(Date.now() + 7 * 864e5) }
+    for (const k of ["staff_id", "location_id", "customer_id"] as const) if (i[k]) filters[k] = i[k]
+    if (i.status) filters.status = i.status
+    const [rows, count] = await svcOf(ctx).listAndCountBookings(filters, { take: i.limit, skip: i.offset, order: { starts_at: i.customer_id ? "DESC" : "ASC" } })
+    return { bookings: rows.map((b: any) => publicBooking(b)), count }
+  },
+})
+
+defineCapability({
+  name: "bookings.get", title: "Get a booking", description: "One booking with its full history (status changes, reassignments, notes, payments) and current cancellation terms.",
+  action: "read", scope: "bookings:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true, input: z.object({ id: id("bkg") }).strict(),
+  handler: async (ctx, i) => {
+    const [b] = await owned(ctx, "Booking", [i.id])
+    const history = await svcOf(ctx).listBookingEvents({ booking_id: b.id }, { take: 500, order: { created_at: "ASC" } })
+    return { booking: { ...publicBooking(b), internal_notes: b.internal_notes ?? [] }, cancellation_terms: ACTIVE.includes(b.status) ? cancellationTerms(b, new Date(), true) : null, history }
+  },
+})
+
+defineCapability({
+  name: "bookings.hold", title: "Create a booking hold",
+  description: "Temporarily reserves a real available slot (default 10 minutes) for a customer or guest. Prevents double booking. Confirm it with bookings.confirm. Requires idempotency_key.",
+  action: "write", scope: "bookings:write", minRole: "operator", tenantScoped: true,
+  input: z.object({ service_id: id("bsvc"), location_id: id("bloc"), staff_id: id("bstf").optional(), starts_at: iso, customer_id: z.string().max(60).optional(),
+    guest: z.object({ name: z.string().min(1).max(120), email: z.string().email().optional(), phone: z.string().max(40).optional() }).strict().optional(), note: z.string().max(1000).optional(), hold_minutes: z.number().int().min(2).max(30).optional() }).strict()
+    .refine((b) => b.customer_id || b.guest, "customer_id or guest is required"),
+  preview: async (ctx, i) => {
+    const r = await computeSlots({ container: ctx.container, tenantId: ctx.tenantId! }, { serviceId: i.service_id, locationId: i.location_id, staffId: i.staff_id, onlyStart: new Date(i.starts_at) })
+    return { available: r.slots.length > 0, slot: r.slots[0] ?? null }
+  },
+  handler: async (ctx, i) => {
+    const r = await createHold({ container: ctx.container, tenantId: ctx.tenantId! }, { serviceId: i.service_id, locationId: i.location_id, staffId: i.staff_id, startsAt: new Date(i.starts_at), customerId: i.customer_id ?? null, guest: i.guest ?? null, channel: ctx.channel, createdBy: `${ctx.actor.type}:${ctx.actor.id}`, customerNote: i.note, holdMinutes: i.hold_minutes })
+    return { booking: publicBooking(r.booking) }
+  },
+})
+
+const actorOf = (ctx: any) => `${ctx.actor.type}:${ctx.actor.id}`
+const simple = (name: string, title: string, to: any, description: string, minRole: "operator" | "manager" = "operator") =>
+  defineCapability({
+    name, title, description, action: "write", scope: "bookings:write", minRole, tenantScoped: true, input: z.object({ id: id("bkg"), note: z.string().max(500).optional() }).strict(),
+    handler: async (ctx, i) => {
+      await owned(ctx, "Booking", [i.id])
+      return { booking: publicBooking((await transition({ container: ctx.container, tenantId: ctx.tenantId! }, i.id, to, actorOf(ctx), { note: i.note ?? null })).booking) }
+    },
+  })
+
+defineCapability({
+  name: "bookings.confirm", title: "Confirm a booking hold",
+  description: "Confirms a hold. Free and pay-at-location bookings confirm directly; deposit/prepaid bookings confirm only after the payment provider authorizes the payment server-side. accept_policy records the customer's acceptance of the cancellation policy when it has fees.",
+  action: "write", scope: "bookings:write", minRole: "operator", tenantScoped: true, input: z.object({ id: id("bkg"), accept_policy: z.boolean().optional() }).strict(),
+  handler: async (ctx, i) => ({ booking: publicBooking((await confirmHold({ container: ctx.container, tenantId: ctx.tenantId! }, i.id, actorOf(ctx), { acceptPolicy: i.accept_policy })).booking) }),
+})
+simple("bookings.approve", "Approve a pending booking", "confirmed", "Approves a booking waiting for merchant confirmation (services that require confirmation).", "manager")
+simple("bookings.check_in", "Check a customer in", "checked_in", "Marks the customer as arrived.")
+simple("bookings.start", "Start the appointment", "in_progress", "Marks the service as started.")
+simple("bookings.complete", "Complete the appointment", "completed", "Marks the service as delivered.")
+simple("bookings.no_show", "Mark as no-show", "no_show", "Marks a confirmed or checked-in booking as a no-show. Only money already paid under the accepted policy can be retained; nothing new is charged.")
+
+defineCapability({
+  name: "bookings.reschedule", title: "Reschedule a booking",
+  description: "Moves a confirmed booking to another real available time (optionally another staff member) atomically: the new time is secured before the old one is released; payment and policy carry over. Customers are bound by the rescheduling window; merchants are not.",
+  action: "write", scope: "bookings:write", minRole: "operator", tenantScoped: true,
+  input: z.object({ id: id("bkg"), starts_at: iso, staff_id: id("bstf").optional() }).strict(),
+  handler: async (ctx, i) => {
+    await owned(ctx, "Booking", [i.id])
+    const r = await rescheduleBooking({ container: ctx.container, tenantId: ctx.tenantId! }, i.id, actorOf(ctx), { startsAt: new Date(i.starts_at), staffId: i.staff_id, byMerchant: true, channel: ctx.channel })
+    return { booking: publicBooking(r.booking), previous_booking_id: r.previous_booking_id }
+  },
+})
+
+defineCapability({
+  name: "bookings.assign", title: "Reassign staff", description: "Moves the same time slot to another staff member who is free (same start time). Use bookings.reschedule to change the time.",
+  action: "write", scope: "bookings:write", minRole: "operator", tenantScoped: true, input: z.object({ id: id("bkg"), staff_id: id("bstf") }).strict(),
+  handler: async (ctx, i) => {
+    const [b] = await owned(ctx, "Booking", [i.id])
+    if (b.staff_id === i.staff_id) throw new FouladError("conflict", "Already assigned to this staff member")
+    const r = await rescheduleBooking({ container: ctx.container, tenantId: ctx.tenantId! }, i.id, actorOf(ctx), { startsAt: new Date(b.starts_at), staffId: i.staff_id, byMerchant: true, channel: ctx.channel })
+    return { booking: publicBooking(r.booking), previous_booking_id: r.previous_booking_id }
+  },
+})
+
+defineCapability({
+  name: "bookings.note", title: "Add an internal note", description: "Adds an internal note to a booking (never shown to the customer).",
+  action: "write", scope: "bookings:write", minRole: "operator", tenantScoped: true, input: z.object({ id: id("bkg"), note: z.string().min(1).max(2000) }).strict(),
+  handler: async (ctx, i) => {
+    const [b] = await owned(ctx, "Booking", [i.id])
+    const notes = [...(b.internal_notes ?? []), { at: new Date().toISOString(), by: actorOf(ctx), note: i.note }]
+    await svcOf(ctx).updateBookings({ id: b.id, internal_notes: notes })
+    await svcOf(ctx).createBookingEvents({ tenant_id: ctx.tenantId, booking_id: b.id, type: "note", actor: actorOf(ctx), data: { length: i.note.length } })
+    return { booking_id: b.id, notes: notes.length }
+  },
+})
+
+defineCapability({
+  name: "bookings.cancel", title: "Cancel a booking (staff)",
+  description: "Cancels a booking on behalf of the business: full refund of anything paid online, time released. People only (the Sedra app); AI assistants use bookings.cancel_request, which needs approval.",
+  action: "write", scope: "bookings:write", minRole: "operator", tenantScoped: true, humanOnly: true,
+  input: z.object({ id: id("bkg"), reason: z.string().max(500).optional() }).strict(),
+  handler: async (ctx, i) => {
+    await owned(ctx, "Booking", [i.id])
+    return { booking: publicBooking((await cancelBooking({ container: ctx.container, tenantId: ctx.tenantId! }, i.id, actorOf(ctx), { reason: i.reason, byMerchant: true })).booking) }
+  },
+})
+
+defineCapability({
+  name: "bookings.cancel_request", title: "Request a booking cancellation",
+  description: "Asks a person to approve cancelling a booking (with a full refund of online payments). Nothing changes until a manager approves it in the Sedra app.",
+  action: "sensitive", scope: "bookings:write", minRole: "manager", tenantScoped: true,
+  input: z.object({ id: id("bkg"), reason: z.string().min(3).max(500) }).strict(),
+  preview: async (ctx, i) => {
+    const [b] = await owned(ctx, "Booking", [i.id])
+    return { booking: { reference: b.reference, starts_at: b.starts_at, status: b.status }, terms: cancellationTerms(b, new Date(), true) }
+  },
+  handler: async (ctx, i) => {
+    await owned(ctx, "Booking", [i.id])
+    return { booking: publicBooking((await cancelBooking({ container: ctx.container, tenantId: ctx.tenantId! }, i.id, actorOf(ctx), { reason: i.reason, byMerchant: true })).booking) }
+  },
+})
+
+defineCapability({
+  name: "bookings.payment.record", title: "Record an in-person payment",
+  description: "Records money received at the location (cash or card terminal) against a booking. People only; does not move money.",
+  action: "write", scope: "bookings:write", minRole: "operator", tenantScoped: true, humanOnly: true,
+  input: z.object({ id: id("bkg"), amount: money, method: z.enum(["cash", "card_terminal", "other"]) }).strict(),
+  handler: async (ctx, i) => {
+    const { MathBN } = await import("@medusajs/framework/utils")
+    const [b] = await owned(ctx, "Booking", [i.id])
+    if (["cancelled", "expired", "rescheduled"].includes(b.status)) throw new FouladError("conflict", `Booking is ${b.status}`)
+    const paid = MathBN.add(b.paid_amount, i.amount)
+    if (MathBN.gt(paid, b.price)) throw new FouladError("invalid_input", "Total paid cannot exceed the price")
+    await svcOf(ctx).updateBookings({ id: b.id, paid_amount: paid.toString(), payment_status: MathBN.eq(paid, b.price) ? "paid" : b.payment_status === "deposit_paid" ? "deposit_paid" : "unpaid" })
+    await svcOf(ctx).createBookingEvents({ tenant_id: ctx.tenantId, booking_id: b.id, type: "payment_recorded", actor: actorOf(ctx), data: { amount: String(i.amount), method: i.method } })
+    return { booking_id: b.id, paid_amount: fmtMoney(paid, b.currency_code) }
+  },
+})
+
+/* ------------------------------------------------------------------ calendar and reports */
+
+defineCapability({
+  name: "bookings.calendar", title: "Booking calendar", description: "Day, week (Saturday start) or month view of bookings for the business, a location or a staff member, in the location's time zone.",
+  action: "read", scope: "bookings:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({ view: z.enum(["day", "week", "month"]).default("week"), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), location_id: id("bloc").optional(), staff_id: id("bstf").optional() }).strict(),
+  handler: async (ctx, i) => {
+    const tz = i.location_id ? (await owned(ctx, "BookingLocation", [i.location_id]))[0].timezone : (await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)).timezone ?? "Asia/Bahrain"
+    const w = windowFor(i.date, i.view, tz)
+    const rows = await svcOf(ctx).listBookings({ tenant_id: ctx.tenantId, starts_at: { $gte: w.start, $lt: w.end }, status: ["hold", "pending_confirmation", "confirmed", "checked_in", "in_progress", "completed", "no_show"], ...(i.location_id ? { location_id: i.location_id } : {}), ...(i.staff_id ? { staff_id: i.staff_id } : {}) }, { take: 2000, order: { starts_at: "ASC" } })
+    return { view: i.view, timezone: tz, from: w.from, to: w.to, bookings: rows.map((b: any) => ({ ...publicBooking(b), block_starts_at: b.block_starts_at, block_ends_at: b.block_ends_at })) }
+  },
+})
+
+defineCapability({
+  name: "bookings.report", title: "Booking report",
+  description: "Counts by status, cancellation and no-show rates, completed service value vs money collected online vs outstanding, refunds and retained fees, staff and resource utilization for a period (default last 30 days).",
+  action: "read", scope: "bookings:read", minRole: "viewer", tenantScoped: true,
+  input: z.object({ from: iso.optional(), to: iso.optional(), location_id: id("bloc").optional() }).strict(),
+  handler: async (ctx, i) => {
+    const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
+    const to = i.to ? new Date(i.to) : new Date()
+    const from = i.from ? new Date(i.from) : new Date(to.getTime() - 30 * 864e5)
+    if (to.getTime() - from.getTime() > 92 * 864e5) throw new FouladError("invalid_input", "Period can be at most 92 days")
+    return bookingReport({ container: ctx.container, tenantId: ctx.tenantId! }, { from, to, tz: t.timezone ?? "Asia/Bahrain", locationId: i.location_id })
+  },
+})
+
+void zonedToUtc
