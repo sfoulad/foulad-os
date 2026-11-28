@@ -10614,6 +10614,665 @@
     }
    }
   },
+  "/sedra/app/me/data-export": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.format_version": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.generated_at": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.identities": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.identities[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.identities[].display_name": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.identities[].email": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.identities[].email_verified": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.identities[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.identities[].is_private_relay": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.identities[].last_login_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.identities[].linked_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.identities[].provider": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.memberships": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.note": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.notifications": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.notifications[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.notifications[].body": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.notifications[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.notifications[].read_at": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.notifications[].title": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.notifications[].type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.profile": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.profile.avatar_url": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.profile.created_at": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.profile.display_name": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.profile.email": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.profile.email_source": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.profile.first_name": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.profile.full_name": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.profile.last_name": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.profile.locale": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.profile.notification_categories": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.profile.notification_categories[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.profile.notification_categories[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.profile.notification_categories[].name": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.profile.notification_categories[].name.ar": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.profile.notification_categories[].name.en": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.profile.phone": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.profile.phone_verified": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.profile.preferences": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.profile.preferences.notifications": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.profile.preferences.notifications.applications": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.profile.preferences.notifications.approvals": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.profile.preferences.notifications.bookings": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.profile.preferences.notifications.devices": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.profile.preferences.notifications.orders": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.profile.preferences.notifications.payments": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.profile.preferences.notifications.platform": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.profile.sign_in_methods": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.profile.user_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.sessions": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.sessions[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.sessions[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sessions[].device_name": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.sessions[].expires_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sessions[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sessions[].is_current": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.sessions[].last_used_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sessions[].platform": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.sessions[].sign_in_method": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sessions[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/admin/customers/{customer}": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.businesses": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.businesses_count": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.businesses[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.businesses[].first_activity_at": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.businesses[].handle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.businesses[].last_activity_at": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.businesses[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.businesses[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.businesses[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.businesses[].tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.customer": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.customer.account_status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.customer.account_type": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.customer.created_at": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.customer.email": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.customer.email_verified": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.customer.first_name": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.customer.id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.customer.last_name": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.customer.phone": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.customer.phone_verified": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.customer.sign_in_methods": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.note": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/businesses/{tenant}/customers/{customer}": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.customer": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.customer.account_type": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.customer.contact_masked": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.customer.email": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.customer.first_name": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.customer.id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.customer.last_name": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.customer.phone": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.orders": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.relationship": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.relationship.communication_preferences": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.relationship.consent_source": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.relationship.consent_updated_at": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.relationship.first_activity_at": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.relationship.last_activity_at": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.relationship.loyalty": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.relationship.marketing_consent": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.relationship.notes": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.relationship.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.reservations": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    }
+   }
+  },
   "/sedra/app/admin/finance/filters": {
    "status": 200,
    "shape": {

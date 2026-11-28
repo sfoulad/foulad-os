@@ -58,7 +58,8 @@ const ENDPOINTS = [
   // Build 4 (Sedra app) and Sedra Core architecture, customers, profile and finance endpoints.
   APP("/admin/entitlements/catalog"), APP("/admin/billing/invoices?status=open&limit=100"), APP("/admin/marketplace/participations"),
   APP("/admin/customers"), APP(`/admin/tenants/${T}/customers`), APP(`/businesses/${T}/customers`),
-  APP("/me/profile"), APP("/me/identities"), APP("/me/sessions"),
+  APP("/me/profile"), APP("/me/identities"), APP("/me/sessions"), APP("/me/data-export"),
+  { path: "/sedra/app/admin/customers/{customer}", auth: "app" }, { path: "/sedra/app/businesses/{customer_business}/customers/{customer}", auth: "app", key: "/sedra/app/businesses/{tenant}/customers/{customer}" },
   APP("/admin/finance/filters"), APP("/admin/finance/sales"), APP("/admin/finance/transactions"), APP("/admin/finance/subscriptions"),
   APP("/admin/finance/commissions"), APP("/admin/finance/overview"), APP(`/admin/analytics?tenant=${T}&interval=week`),
   APP(`/businesses/${T}/reports/sales`), APP(`/businesses/${T}/reports/transactions`), APP(`/businesses/${T}/reports/marketplace`),
@@ -91,8 +92,11 @@ const ser = (m) => Object.fromEntries([...m].sort(([a], [b]) => a.localeCompare(
 
 const current = {}
 const selfId = (await http("/sedra/app/me", { token: tok })).json?.user?.id
+// A customer related to the compat business (read-only detail endpoints).
+const customerId = (await http("/sedra/app/admin/customers?limit=20", { token: tok })).json?.customers?.find((c) => c.businesses_count > 0)?.id ?? "cus_none"
+const customerBusiness = (await http(`/sedra/app/admin/customers/${customerId}`, { token: tok })).json?.businesses?.[0]?.handle ?? T
 for (const ep of ENDPOINTS) {
-  const path = ep.path.replace("{self}", selfId)
+  const path = ep.path.replace("{self}", selfId).replace("{customer_business}", customerBusiness).replace("{customer}", customerId)
   const r = await http(path, { ...(ep.auth === "app" ? { token: tok } : ep.auth === "store" ? { pk: PK } : {}), method: ep.method, body: ep.body })
   current[ep.key ?? ep.path.replace(new RegExp(T, "g"), "{tenant}")] = { status: r.status, shape: r.status === 200 ? ser(shape(r.json)) : null }
 }
