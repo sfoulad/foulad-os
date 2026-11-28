@@ -1,0 +1,108 @@
+/** Minimal Medusa Store API client for Workers (no SDK dependency, fetch only). */
+export type Env = {
+  MEDUSA_URL: string
+  PUBLISHABLE_KEY: string
+  STORE_ORIGIN?: string
+}
+
+export class StoreApiError extends Error {
+  constructor(public status: number, message: string, public body?: any) {
+    super(message)
+  }
+}
+
+// Isolate-local cache for PUBLIC catalog reads only (never carts, customers, orders).
+const publicCache = new Map<string, { at: number; value: any }>()
+const PUBLIC_TTL_MS = 30_000
+
+export class Store {
+  constructor(private env: Env, private customerToken?: string) {}
+
+  async call(method: string, path: string, body?: unknown, opts: { auth?: boolean; publicCache?: boolean } = {}) {
+    const key = `${this.env.PUBLISHABLE_KEY}:${path}`
+    if (opts.publicCache && method === "GET") {
+      const hit = publicCache.get(key)
+      if (hit && Date.now() - hit.at < PUBLIC_TTL_MS) return hit.value
+    }
+    const res = await fetch(this.env.MEDUSA_URL.replace(/\/$/, "") + path, {
+      method,
+      headers: {
+        "content-type": "application/json",
+        "x-publishable-api-key": this.env.PUBLISHABLE_KEY,
+        ...(opts.auth && this.customerToken ? { authorization: `Bearer ${this.customerToken}` } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    const json: any = await res.json().catch(() => ({}))
+    if (!res.ok) throw new StoreApiError(res.status, json?.message ?? `HTTP ${res.status}`, json)
+    if (opts.publicCache && method === "GET") {
+      if (publicCache.size > 500) publicCache.clear()
+      publicCache.set(key, { at: Date.now(), value: json })
+    }
+    return json
+  }
+
+  tenant() {
+    return this.call("GET", "/store/foulad/tenant", undefined, { publicCache: true }).then((r) => r.tenant)
+  }
+  categories() {
+    return this.call("GET", "/store/foulad/categories", undefined, { publicCache: true }).then((r) => r.product_categories)
+  }
+  products(regionId: string, q: { q?: string; category_id?: string; order?: string; limit?: number; offset?: number; handle?: string } = {}) {
+    const p = new URLSearchParams({ region_id: regionId, limit: String(q.limit ?? 24), offset: String(q.offset ?? 0), fields: "id,title,handle,subtitle,description,thumbnail,metadata,*categories,*variants.calculated_price,variants.inventory_quantity,variants.manage_inventory,variants.sku,variants.title" })
+    if (q.q) p.set("q", q.q)
+    if (q.category_id) p.append("category_id[]", q.category_id)
+    if (q.order) p.set("order", q.order)
+    if (q.handle) p.set("handle", q.handle)
+    return this.call("GET", `/store/products?${p}`, undefined, { publicCache: true })
+  }
+  // ---- private, never cached ----
+  cart(id: string) {
+    return this.call("GET", `/store/carts/${id}?fields=*items,*items.variant,+items.thumbnail,*promotions,*shipping_methods,+shipping_address.*,total,subtotal,tax_total,shipping_total,discount_total,item_total,currency_code,email`, undefined, { auth: true }).then((r) => r.cart)
+  }
+  createCart(regionId: string, email?: string) {
+    return this.call("POST", "/store/carts", { region_id: regionId, ...(email ? { email } : {}) }, { auth: true }).then((r) => r.cart)
+  }
+  addItem(cartId: string, variantId: string, quantity: number) {
+    return this.call("POST", `/store/carts/${cartId}/line-items`, { variant_id: variantId, quantity }, { auth: true })
+  }
+  updateItem(cartId: string, lineId: string, quantity: number) {
+    return quantity > 0
+      ? this.call("POST", `/store/carts/${cartId}/line-items/${lineId}`, { quantity }, { auth: true })
+      : this.call("DELETE", `/store/carts/${cartId}/line-items/${lineId}`, undefined, { auth: true })
+  }
+  updateCart(cartId: string, body: unknown) {
+    return this.call("POST", `/store/carts/${cartId}`, body, { auth: true })
+  }
+  applyPromo(cartId: string, code: string) {
+    return this.call("POST", `/store/carts/${cartId}/promotions`, { promo_codes: [code] }, { auth: true })
+  }
+  shippingOptions(cartId: string) {
+    return this.call("GET", `/store/shipping-options?cart_id=${cartId}`, undefined, { auth: true }).then((r) => r.shipping_options)
+  }
+  async placeOrder(cartId: string, optionId: string, scenario: string) {
+    await this.call("POST", `/store/carts/${cartId}/shipping-methods`, { option_id: optionId }, { auth: true })
+    const pc = await this.call("POST", "/store/payment-collections", { cart_id: cartId }, { auth: true })
+    await this.call("POST", `/store/payment-collections/${pc.payment_collection.id}/payment-sessions`, { provider_id: "pp_foulad-sandbox_foulad-sandbox", data: { scenario } }, { auth: true })
+    return this.call("POST", `/store/carts/${cartId}/complete`, undefined, { auth: true })
+  }
+  order(id: string) {
+    return this.call("GET", `/store/orders/${id}?fields=id,display_id,status,currency_code,total,subtotal,tax_total,shipping_total,discount_total,email,created_at,*items`, undefined, { auth: true }).then((r) => r.order)
+  }
+  myOrders() {
+    return this.call("GET", "/store/foulad/orders", undefined, { auth: true }).then((r) => r.orders)
+  }
+  async login(email: string, password: string) {
+    const r = await this.call("POST", "/auth/customer/emailpass", { email, password })
+    return r.token as string
+  }
+  async register(email: string, password: string, first_name: string, last_name: string) {
+    const r = await this.call("POST", "/auth/customer/emailpass/register", { email, password })
+    const s = new Store(this.env, r.token)
+    await s.call("POST", "/store/customers", { email, first_name, last_name }, { auth: true })
+    return this.login(email, password)
+  }
+  linkCustomer() {
+    return this.call("POST", "/store/foulad/customers/link", undefined, { auth: true })
+  }
+}

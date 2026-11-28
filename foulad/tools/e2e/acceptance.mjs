@@ -197,6 +197,11 @@ await check("separate catalogs per storefront key", async () => {
   assert(leak.status === 404, `midad product visible via foulad key: ${leak.status}`)
   return { foulad: ah.length, midad: bh.length }
 })
+await check("storefront categories are tenant-scoped", async () => {
+  const a = (await http("GET", "/store/foulad/categories", { pk: PK_F })).json.product_categories.map((c) => c.handle)
+  const b = (await http("GET", "/store/foulad/categories", { pk: PK_M })).json.product_categories.map((c) => c.handle)
+  assert(a.length && b.length && a.every((h) => h.startsWith("foulad-store-")) && b.every((h) => h.startsWith("midad-store-")), `${a} | ${b}`)
+})
 const email = `acc-${rid()}@example.com`
 await check("customer registration + login", async () => {
   const reg = await http("POST", "/auth/customer/emailpass/register", { body: { email, password: "Acc-test-pass-1!" } })

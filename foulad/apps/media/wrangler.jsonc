@@ -1,0 +1,8 @@
+{
+  "$schema": "../storefront/node_modules/wrangler/config-schema.json",
+  "name": "foulad-os-media",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "observability": { "enabled": true },
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "foulad-os-media" }]
+}

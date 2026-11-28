@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "foulad-os-store",
+  "main": "src/index.tsx",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  // Smart placement keeps the Worker near the Amsterdam API while the CDN edge stays near GCC shoppers.
+  "placement": { "mode": "smart" },
+  "vars": { "MEDUSA_URL": "http://localhost:9000", "PUBLISHABLE_KEY": "set-per-env" },
+  "env": {
+    "foulad": {
+      "name": "foulad-os-store-foulad",
+      "vars": { "MEDUSA_URL": "REPLACE_WITH_BACKEND_URL", "PUBLISHABLE_KEY": "REPLACE_WITH_FOULAD_PK" }
+    },
+    "midad": {
+      "name": "foulad-os-store-midad",
+      "vars": { "MEDUSA_URL": "REPLACE_WITH_BACKEND_URL", "PUBLISHABLE_KEY": "REPLACE_WITH_MIDAD_PK" }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "@foulad-os/media",
+  "private": true,
+  "license": "MIT",
+  "scripts": { "deploy": "wrangler deploy" }
+}

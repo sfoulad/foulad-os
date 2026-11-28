@@ -1,0 +1,435 @@
+import { Hono } from "hono"
+import type { Context } from "hono"
+import { getCookie, setCookie, deleteCookie } from "hono/cookie"
+import { secureHeaders } from "hono/secure-headers"
+import { Store, StoreApiError, type Env } from "./medusa"
+import { t, loc, money, fmt, type Locale } from "./i18n"
+import { Layout, ProductCard, Totals, variantPrice, type Ctx } from "./views"
+
+type C = Context<{ Bindings: Env }>
+const app = new Hono<{ Bindings: Env }>()
+
+const COOKIE = { httpOnly: true, secure: true, sameSite: "Lax" as const, path: "/" }
+
+app.use("*", secureHeaders({ xFrameOptions: "DENY", referrerPolicy: "strict-origin-when-cross-origin", contentSecurityPolicy: { defaultSrc: ["'self'"], imgSrc: ["'self'", "https:", "data:"], styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"], fontSrc: ["https://fonts.gstatic.com"], scriptSrc: ["'none'"], formAction: ["'self'"], frameAncestors: ["'none'"], baseUri: ["'self'"] } }))
+
+// CSRF: state-changing requests must come from our own origin (plus SameSite=Lax cookies).
+app.use("*", async (c, next) => {
+  if (c.req.method === "POST") {
+    const origin = c.req.header("origin")
+    if (origin && origin !== new URL(c.req.url).origin) return c.text("Cross-site request blocked", 403)
+  }
+  await next()
+  // Pages may include cart/customer state: never cache HTML at any shared cache.
+  if (!c.res.headers.has("cache-control")) c.res.headers.set("cache-control", "private, no-store")
+})
+
+async function context(c: C) {
+  const store = new Store(c.env, getCookie(c, "fos_ct"))
+  const tenant = await store.tenant()
+  const qLang = c.req.query("lang")
+  const locale: Locale = (qLang === "ar" || qLang === "en" ? qLang : (getCookie(c, "fos_lang") as Locale)) || tenant.default_locale || "en"
+  let cartCount = 0
+  const cartId = getCookie(c, "fos_cart")
+  if (cartId) {
+    try {
+      const cart = await store.cart(cartId)
+      cartCount = (cart.items ?? []).reduce((s: number, i: any) => s + Number(i.quantity), 0)
+    } catch {
+      deleteCookie(c, "fos_cart", { path: "/" })
+    }
+  }
+  const url = new URL(c.req.url)
+  const ctx: Ctx = { tenant, locale, t: t(locale), path: url.pathname + url.search, cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: url.origin }
+  return { store, ctx }
+}
+
+async function ensureCart(c: C, store: Store, regionId: string) {
+  const id = getCookie(c, "fos_cart")
+  if (id) {
+    try {
+      return await store.cart(id)
+    } catch {}
+  }
+  const cart = await store.createCart(regionId)
+  setCookie(c, "fos_cart", cart.id, { ...COOKIE, maxAge: 60 * 60 * 24 * 14 })
+  return cart
+}
+
+const errorPage = (c: C, ctx: Ctx, msg: string, status = 500) => c.html(<Layout ctx={ctx} title={ctx.tenant.name}><div class="alert">{msg}</div><a class="btn ghost" href="/">{ctx.t.continue_shopping}</a></Layout>, status as any)
+
+app.get("/lang/:l", (c) => {
+  const l = c.req.param("l") === "ar" ? "ar" : "en"
+  setCookie(c, "fos_lang", l, { ...COOKIE, httpOnly: false, maxAge: 60 * 60 * 24 * 365 })
+  const next = c.req.query("next") ?? "/"
+  return c.redirect(next.startsWith("/") && !next.startsWith("//") ? next.replace(/([?&])lang=(en|ar)&?/, "$1") : "/")
+})
+
+app.get("/", async (c) => {
+  const { store, ctx } = await context(c)
+  const [cats, prods] = await Promise.all([store.categories(), store.products(ctx.tenant.region_id, { limit: 8, order: "-created_at" })])
+  const tn = ctx.tenant
+  return c.html(
+    <Layout ctx={ctx} title={tn.name} description={tn.content?.seo_description?.[ctx.locale]} jsonLd={{ "@context": "https://schema.org", "@type": "Store", name: tn.name, url: ctx.origin, currenciesAccepted: "BHD", areaServed: "BH" }}>
+      <section class="hero">
+        <h1>{tn.content?.hero_title?.[ctx.locale] ?? tn.name}</h1>
+        {tn.content?.hero_subtitle?.[ctx.locale] ? <p>{tn.content.hero_subtitle[ctx.locale]}</p> : null}
+      </section>
+      <nav class="chips" aria-label={ctx.t.categories}>
+        {cats.map((k: any) => <a class="chip" href={`/products?category=${k.id}`}>{loc(ctx.locale, k.name, k.name_ar)}</a>)}
+      </nav>
+      <h2>{ctx.t.featured}</h2>
+      <div class="grid">{prods.products.map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div>
+    </Layout>
+  )
+})
+
+app.get("/products", async (c) => {
+  const { store, ctx } = await context(c)
+  const q = (c.req.query("q") ?? "").slice(0, 100)
+  const category = c.req.query("category") ?? ""
+  const sort = c.req.query("sort") ?? "newest"
+  const [cats, res] = await Promise.all([store.categories(), store.products(ctx.tenant.region_id, { q: q || undefined, category_id: category || undefined, limit: 48 })])
+  let products = res.products
+  // Calculated prices are region-specific, so price sorting happens after retrieval.
+  if (sort !== "newest") products = [...products].sort((a: any, b: any) => (variantPrice(a).amount ?? 0) - (variantPrice(b).amount ?? 0))
+  if (sort === "price_high") products.reverse()
+  const qs = (extra: Record<string, string>) => "/products?" + new URLSearchParams({ ...(q ? { q } : {}), ...(category ? { category } : {}), ...(sort !== "newest" ? { sort } : {}), ...extra }).toString()
+  return c.html(
+    <Layout ctx={ctx} title={`${ctx.t.shop} · ${ctx.tenant.name}`} description={ctx.tenant.content?.seo_description?.[ctx.locale]}>
+      <section class="hero"><h1>{q ? `“${q}”` : ctx.t.shop}</h1><p>{fmt(ctx.t.results, res.count ?? products.length)}</p></section>
+      <div class="row" style="justify-content:space-between">
+        <nav class="chips" aria-label={ctx.t.categories}>
+          <a class={`chip ${category ? "" : "on"}`} href={qs({ category: "" }).replace(/category=&?/, "")}>{ctx.t.all}</a>
+          {cats.map((k: any) => <a class={`chip ${k.id === category ? "on" : ""}`} href={qs({ category: k.id })}>{loc(ctx.locale, k.name, k.name_ar)}</a>)}
+        </nav>
+        <form method="get" action="/products" class="row">
+          {q ? <input type="hidden" name="q" value={q} /> : null}
+          {category ? <input type="hidden" name="category" value={category} /> : null}
+          <label class="sr" for="sort">{ctx.t.sort}</label>
+          <select id="sort" name="sort" style="width:auto">
+            <option value="newest" selected={sort === "newest"}>{ctx.t.newest}</option>
+            <option value="price_low" selected={sort === "price_low"}>{ctx.t.price_low}</option>
+            <option value="price_high" selected={sort === "price_high"}>{ctx.t.price_high}</option>
+          </select>
+          <button class="btn ghost" type="submit">{ctx.t.sort}</button>
+        </form>
+      </div>
+      <div class="grid">{products.map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div>
+    </Layout>
+  )
+})
+
+app.get("/products/:handle", async (c) => {
+  const { store, ctx } = await context(c)
+  const res = await store.products(ctx.tenant.region_id, { handle: c.req.param("handle"), limit: 1 })
+  const p = res.products?.[0]
+  if (!p) return errorPage(c, ctx, "404", 404)
+  const { amount, currency, variant } = variantPrice(p)
+  const title = loc(ctx.locale, p.title, p.metadata?.title_ar)
+  const desc = loc(ctx.locale, p.description, p.metadata?.description_ar)
+  const stock = variant?.manage_inventory ? Number(variant.inventory_quantity ?? 0) : 99
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    name: title,
+    description: desc,
+    sku: variant?.sku,
+    image: p.thumbnail ? [p.thumbnail] : undefined,
+    brand: { "@type": "Brand", name: ctx.tenant.name },
+    offers: { "@type": "Offer", priceCurrency: currency.toUpperCase(), price: amount, availability: stock > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock", url: `${ctx.origin}/products/${p.handle}` },
+  }
+  return c.html(
+    <Layout ctx={ctx} title={`${title} · ${ctx.tenant.name}`} description={desc} jsonLd={jsonLd} canonical={`${ctx.origin}/products/${p.handle}`}>
+      <div class="pdp">
+        <div class="img">{p.thumbnail ? <img src={p.thumbnail} alt={title} width="600" height="600" /> : null}</div>
+        <div>
+          <a class="small muted" href="/products">{ctx.t.back}</a>
+          <h1>{title}</h1>
+          <div class="price">{money(amount, currency, ctx.locale)}</div>
+          <p>{desc}</p>
+          <p class="small muted">{stock > 0 ? (stock <= 5 ? fmt(ctx.t.only_left, stock) : ctx.t.in_stock) : ctx.t.out_of_stock}</p>
+          <form method="post" action="/cart/add" class="row">
+            <input type="hidden" name="variant_id" value={variant?.id} />
+            <label class="sr" for="qty">{ctx.t.quantity}</label>
+            <input id="qty" class="qty" type="number" name="quantity" min="1" max={String(Math.max(1, Math.min(stock, 20)))} value="1" />
+            <button class="btn" type="submit" disabled={stock <= 0}>{ctx.t.add_to_cart}</button>
+          </form>
+        </div>
+      </div>
+    </Layout>
+  )
+})
+
+app.post("/cart/add", async (c) => {
+  const { store, ctx } = await context(c)
+  const f = await c.req.parseBody()
+  const cart = await ensureCart(c, store, ctx.tenant.region_id)
+  try {
+    await store.addItem(cart.id, String(f.variant_id), Math.max(1, Math.min(20, Number(f.quantity) || 1)))
+  } catch (e) {
+    return errorPage(c, ctx, e instanceof StoreApiError ? e.message : ctx.t.error_generic, 400)
+  }
+  return c.redirect("/cart", 303)
+})
+
+app.post("/cart/update", async (c) => {
+  const { store } = await context(c)
+  const f = await c.req.parseBody()
+  const id = getCookie(c, "fos_cart")
+  if (id) await store.updateItem(id, String(f.line_id), Math.max(0, Math.min(20, Number(f.quantity) || 0)))
+  return c.redirect("/cart", 303)
+})
+
+app.post("/cart/promo", async (c) => {
+  const { store, ctx } = await context(c)
+  const f = await c.req.parseBody()
+  const id = getCookie(c, "fos_cart")
+  if (!id) return c.redirect("/cart", 303)
+  try {
+    await store.applyPromo(id, String(f.code ?? "").trim().toUpperCase().slice(0, 40))
+  } catch (e) {
+    return c.redirect(`/cart?error=${encodeURIComponent(e instanceof StoreApiError ? e.message : ctx.t.error_generic)}`, 303)
+  }
+  return c.redirect("/cart", 303)
+})
+
+app.get("/cart", async (c) => {
+  const { store, ctx } = await context(c)
+  const id = getCookie(c, "fos_cart")
+  const cart = id ? await store.cart(id).catch(() => null) : null
+  const err = c.req.query("error")
+  if (!cart || !cart.items?.length) {
+    return c.html(<Layout ctx={ctx} title={ctx.t.cart}><section class="hero"><h1>{ctx.t.cart}</h1><p>{ctx.t.empty_cart}</p></section><a class="btn" href="/products">{ctx.t.continue_shopping}</a></Layout>)
+  }
+  return c.html(
+    <Layout ctx={ctx} title={`${ctx.t.cart} · ${ctx.tenant.name}`}>
+      <section class="hero"><h1>{ctx.t.cart}</h1></section>
+      {err ? <div class="alert">{err}</div> : null}
+      <div class="two">
+        <div class="panel">
+          <table class="lines">
+            {cart.items.map((i: any) => (
+              <tr>
+                <td style="width:64px">{i.thumbnail ? <img src={i.thumbnail} alt="" /> : null}</td>
+                <td>{loc(ctx.locale, i.product_title ?? i.title, i.variant?.product?.metadata?.title_ar)}<div class="small muted">{money(Number(i.unit_price), cart.currency_code, ctx.locale)}</div></td>
+                <td>
+                  <form method="post" action="/cart/update" class="row">
+                    <input type="hidden" name="line_id" value={i.id} />
+                    <label class="sr" for={`q-${i.id}`}>{ctx.t.quantity}</label>
+                    <input id={`q-${i.id}`} class="qty" type="number" name="quantity" min="0" max="20" value={String(i.quantity)} />
+                    <button class="btn ghost" type="submit">{ctx.t.update}</button>
+                  </form>
+                </td>
+              </tr>
+            ))}
+          </table>
+          <form method="post" action="/cart/promo" class="row" style="margin-top:16px">
+            <label class="sr" for="code">{ctx.t.promo}</label>
+            <input id="code" name="code" placeholder={ctx.t.promo} style="max-width:240px" />
+            <button class="btn ghost" type="submit">{ctx.t.apply}</button>
+            {(cart.promotions ?? []).map((p: any) => <span class="chip on">{p.code}</span>)}
+          </form>
+        </div>
+        <div class="panel">
+          <Totals o={cart} ctx={ctx} />
+          <a class="btn" style="width:100%;margin-top:16px" href="/checkout">{ctx.t.checkout}</a>
+        </div>
+      </div>
+    </Layout>
+  )
+})
+
+app.get("/checkout", async (c) => {
+  const { store, ctx } = await context(c)
+  const id = getCookie(c, "fos_cart")
+  const cart = id ? await store.cart(id).catch(() => null) : null
+  if (!cart?.items?.length) return c.redirect("/cart", 303)
+  const a = cart.shipping_address
+  const hasAddress = !!(a?.address_1 && cart.email)
+  const options = hasAddress ? await store.shippingOptions(cart.id) : []
+  const err = c.req.query("error")
+  return c.html(
+    <Layout ctx={ctx} title={`${ctx.t.checkout} · ${ctx.tenant.name}`}>
+      <section class="hero"><h1>{ctx.t.checkout}</h1></section>
+      {err ? <div class="alert">{err}</div> : null}
+      <div class="two">
+        <div>
+          <form class="panel" method="post" action="/checkout/address">
+            <h2>{ctx.t.delivery_details}</h2>
+            <div class="form-grid">
+              <div class="full"><label for="email">{ctx.t.email}</label><input id="email" name="email" type="email" required autocomplete="email" value={cart.email ?? ""} /></div>
+              <div><label for="fn">{ctx.t.first_name}</label><input id="fn" name="first_name" required autocomplete="given-name" value={a?.first_name ?? ""} /></div>
+              <div><label for="ln">{ctx.t.last_name}</label><input id="ln" name="last_name" required autocomplete="family-name" value={a?.last_name ?? ""} /></div>
+              <div class="full"><label for="a1">{ctx.t.address}</label><input id="a1" name="address_1" required autocomplete="address-line1" value={a?.address_1 ?? ""} /></div>
+              <div><label for="city">{ctx.t.city}</label><input id="city" name="city" required autocomplete="address-level2" value={a?.city ?? "Manama"} /></div>
+              <div><label for="ph">{ctx.t.phone}</label><input id="ph" name="phone" type="tel" autocomplete="tel" value={a?.phone ?? "+973"} /></div>
+            </div>
+            <button class="btn" style="margin-top:16px" type="submit">{ctx.t.save_continue}</button>
+          </form>
+          {hasAddress ? (
+            <form class="panel" method="post" action="/checkout/complete">
+              <h2>{ctx.t.delivery_method}</h2>
+              {options.map((o: any, idx: number) => (
+                <label class="opt"><input type="radio" name="option_id" value={o.id} checked={idx === 0} required /> <span class="grow">{o.name}</span> <span class="price">{money(Number(o.calculated_price?.calculated_amount ?? o.amount ?? 0), cart.currency_code, ctx.locale)}</span></label>
+              ))}
+              <h2>{ctx.t.payment}</h2>
+              <p class="small muted">{ctx.t.sandbox_note}</p>
+              <label class="opt"><input type="radio" name="scenario" value="success" checked /> {ctx.t.scenario_success}</label>
+              <label class="opt"><input type="radio" name="scenario" value="decline" /> {ctx.t.scenario_decline}</label>
+              <button class="btn accent" style="width:100%;margin-top:12px" type="submit">{ctx.t.place_order}</button>
+            </form>
+          ) : null}
+        </div>
+        <div class="panel"><Totals o={cart} ctx={ctx} /></div>
+      </div>
+    </Layout>
+  )
+})
+
+app.post("/checkout/address", async (c) => {
+  const { store, ctx } = await context(c)
+  const id = getCookie(c, "fos_cart")
+  if (!id) return c.redirect("/cart", 303)
+  const f = await c.req.parseBody()
+  const s = (k: string, n = 120) => String(f[k] ?? "").trim().slice(0, n)
+  const addr = { first_name: s("first_name"), last_name: s("last_name"), address_1: s("address_1", 200), city: s("city"), phone: s("phone", 30), country_code: "bh" }
+  try {
+    await store.updateCart(id, { email: s("email", 200), shipping_address: addr, billing_address: addr })
+  } catch (e) {
+    return c.redirect(`/checkout?error=${encodeURIComponent(e instanceof StoreApiError ? e.message : ctx.t.error_generic)}`, 303)
+  }
+  return c.redirect("/checkout", 303)
+})
+
+app.post("/checkout/complete", async (c) => {
+  const { store, ctx } = await context(c)
+  const id = getCookie(c, "fos_cart")
+  if (!id) return c.redirect("/cart", 303)
+  const f = await c.req.parseBody()
+  const scenario = f.scenario === "decline" ? "decline" : "success"
+  try {
+    const r = await store.placeOrder(id, String(f.option_id), scenario)
+    if (r.type !== "order") return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.error_payment)}`, 303)
+    deleteCookie(c, "fos_cart", { path: "/" })
+    setCookie(c, "fos_last_order", r.order.id, { ...COOKIE, maxAge: 3600 })
+    return c.redirect(`/order/${r.order.id}`, 303)
+  } catch (e) {
+    return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.error_payment)}`, 303)
+  }
+})
+
+app.get("/order/:id", async (c) => {
+  const { store, ctx } = await context(c)
+  const oid = c.req.param("id")
+  // Only the buyer's browser (cookie) or a logged-in customer can view the confirmation page.
+  if (getCookie(c, "fos_last_order") !== oid && !ctx.loggedIn) return errorPage(c, ctx, "404", 404)
+  const o = await store.order(oid).catch(() => null)
+  if (!o) return errorPage(c, ctx, "404", 404)
+  return c.html(
+    <Layout ctx={ctx} title={`${ctx.t.order} #${o.display_id}`}>
+      <div class="alert ok">{ctx.t.order_placed}</div>
+      <div class="panel">
+        <h2>{ctx.t.order} #{o.display_id}</h2>
+        <table class="lines">{(o.items ?? []).map((i: any) => <tr><td>{i.title}</td><td>× {i.quantity}</td><td class="price">{money(Number(i.unit_price) * Number(i.quantity), o.currency_code, ctx.locale)}</td></tr>)}</table>
+        <Totals o={o} ctx={ctx} />
+      </div>
+      <a class="btn ghost" href="/products">{ctx.t.continue_shopping}</a>
+    </Layout>
+  )
+})
+
+const authForm = (ctx: Ctx, mode: "login" | "register", err?: string) => (
+  <Layout ctx={ctx} title={mode === "login" ? ctx.t.sign_in : ctx.t.register}>
+    <section class="hero"><h1>{mode === "login" ? ctx.t.sign_in : ctx.t.register}</h1></section>
+    {err ? <div class="alert">{err}</div> : null}
+    <form class="panel" method="post" action={`/account/${mode}`} style="max-width:460px">
+      {mode === "register" ? (
+        <div class="form-grid">
+          <div><label for="fn">{ctx.t.first_name}</label><input id="fn" name="first_name" required autocomplete="given-name" /></div>
+          <div><label for="ln">{ctx.t.last_name}</label><input id="ln" name="last_name" required autocomplete="family-name" /></div>
+        </div>
+      ) : null}
+      <label for="em" style="margin-top:12px">{ctx.t.email}</label><input id="em" name="email" type="email" required autocomplete="email" />
+      <label for="pw" style="margin-top:12px">{ctx.t.password}</label><input id="pw" name="password" type="password" required minlength={8} autocomplete={mode === "login" ? "current-password" : "new-password"} />
+      <button class="btn" style="margin-top:16px;width:100%" type="submit">{mode === "login" ? ctx.t.sign_in : ctx.t.register}</button>
+      <p class="small"><a href={mode === "login" ? "/account/register" : "/account/login"}>{mode === "login" ? ctx.t.register : ctx.t.sign_in}</a></p>
+    </form>
+  </Layout>
+)
+
+app.get("/account/login", async (c) => c.html(authForm((await context(c)).ctx, "login")))
+app.get("/account/register", async (c) => c.html(authForm((await context(c)).ctx, "register")))
+
+async function signIn(c: C, token: string) {
+  setCookie(c, "fos_ct", token, { ...COOKIE, maxAge: 60 * 60 * 24 })
+  await new Store(c.env, token).linkCustomer().catch(() => undefined)
+}
+
+app.post("/account/login", async (c) => {
+  const { store, ctx } = await context(c)
+  const f = await c.req.parseBody()
+  try {
+    await signIn(c, await store.login(String(f.email), String(f.password)))
+    return c.redirect("/account", 303)
+  } catch {
+    return c.html(authForm(ctx, "login", ctx.t.error_login), 401)
+  }
+})
+
+app.post("/account/register", async (c) => {
+  const { store, ctx } = await context(c)
+  const f = await c.req.parseBody()
+  try {
+    await signIn(c, await store.register(String(f.email), String(f.password), String(f.first_name).slice(0, 60), String(f.last_name).slice(0, 60)))
+    return c.redirect("/account", 303)
+  } catch (e) {
+    return c.html(authForm(ctx, "register", e instanceof StoreApiError ? e.message : ctx.t.error_generic), 400)
+  }
+})
+
+app.post("/account/logout", (c) => {
+  deleteCookie(c, "fos_ct", { path: "/" })
+  deleteCookie(c, "fos_cart", { path: "/" })
+  return c.redirect("/", 303)
+})
+
+app.get("/account", async (c) => {
+  const { store, ctx } = await context(c)
+  if (!ctx.loggedIn) return c.redirect("/account/login", 303)
+  const orders = await store.myOrders().catch(() => null)
+  if (!orders) {
+    deleteCookie(c, "fos_ct", { path: "/" })
+    return c.redirect("/account/login", 303)
+  }
+  return c.html(
+    <Layout ctx={ctx} title={ctx.t.account}>
+      <section class="hero"><h1>{ctx.t.orders}</h1></section>
+      <div class="panel">
+        {orders.length ? (
+          <table class="lines">{orders.map((o: any) => <tr><td>#{o.display_id}</td><td class="small muted">{new Date(o.created_at).toLocaleDateString(ctx.locale === "ar" ? "ar-BH" : "en-BH", { timeZone: "Asia/Bahrain" })}</td><td>{o.fulfillment_status}</td><td class="price">{money(o.total, o.currency_code, ctx.locale)}</td></tr>)}</table>
+        ) : <p>{ctx.t.no_orders}</p>}
+      </div>
+      <form method="post" action="/account/logout"><button class="btn ghost" type="submit">{ctx.t.sign_out}</button></form>
+    </Layout>
+  )
+})
+
+app.get("/robots.txt", (c) => c.text("User-agent: *\nAllow: /\nDisallow: /cart\nDisallow: /checkout\nDisallow: /account\nSitemap: " + new URL(c.req.url).origin + "/sitemap.xml\n", 200, { "cache-control": "public, max-age=3600" }))
+
+app.get("/sitemap.xml", async (c) => {
+  const { store, ctx } = await context(c)
+  const res = await store.products(ctx.tenant.region_id, { limit: 200 })
+  const urls = ["/", "/products", ...res.products.map((p: any) => `/products/${p.handle}`)]
+  const xml = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${ctx.origin}${u}</loc></url>`).join("")}</urlset>`
+  return c.body(xml, 200, { "content-type": "application/xml", "cache-control": "public, max-age=3600" })
+})
+
+app.get("/health", (c) => c.json({ service: "foulad-os-storefront", ok: true }))
+
+app.onError((err, c) => {
+  console.error(err)
+  return c.text("Something went wrong / حدث خطأ", 500)
+})
+
+export default app
