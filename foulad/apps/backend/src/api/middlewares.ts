@@ -3,6 +3,7 @@ import type { MedusaNextFunction, MedusaRequest, MedusaResponse } from "@medusaj
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { isPlatformAdmin } from "../lib/foulad/actor"
 import { TenantScope } from "../lib/foulad/scope"
+import { recordLegacyUse, successorPath } from "../lib/foulad/legacy"
 
 /**
  * Core Medusa Admin routes are NOT tenant-aware, so they are reserved for
@@ -50,6 +51,17 @@ function agentCors(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunc
   next()
 }
 
+/** Legacy /foulad/* paths: still served, but marked deprecated and counted until clients migrate. */
+function legacyPath(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
+  const path = req.originalUrl.split("?")[0]
+  res.setHeader("Deprecation", "true")
+  res.setHeader("Link", `<${successorPath(path)}>; rel="successor-version"`)
+  try {
+    recordLegacyUse(path, req.headers["user-agent"] as string | undefined, (req.scope as any).resolve(ContainerRegistrationKeys.LOGGER))
+  } catch {}
+  next()
+}
+
 /** A promotion code may only be applied to carts of the tenant that owns it. */
 async function tenantPromotionGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
   try {
@@ -73,6 +85,8 @@ async function tenantPromotionGuard(req: MedusaRequest, res: MedusaResponse, nex
 export default defineMiddlewares({
   routes: [
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
+    { matcher: "/foulad/*", middlewares: [legacyPath] },
+    { matcher: "/store/foulad/*", middlewares: [legacyPath] },
     { matcher: "/foulad/agent*", middlewares: [agentCors] },
     { matcher: "/sedra/agent*", middlewares: [agentCors] },
     { matcher: "/store/foulad/orders", methods: ["GET"], middlewares: [authenticate("customer", ["session", "bearer"])] },
