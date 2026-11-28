@@ -3,6 +3,8 @@ export type Env = {
   MEDUSA_URL: string
   PUBLISHABLE_KEY: string
   STORE_ORIGIN?: string
+  /** "1" on the multi-business sites worker: the business is chosen by the request's hostname. */
+  HOST_ROUTING?: string
 }
 
 export class StoreApiError extends Error {

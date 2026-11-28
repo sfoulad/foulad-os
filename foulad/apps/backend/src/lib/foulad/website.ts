@@ -3,6 +3,7 @@ import { z } from "zod"
 import { WEBSITE_MODULE } from "../../modules/website"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
+import { deprovision, edgeConfigured, provisionCustomHostname, provisionSubdomain } from "./edge"
 import { activeModules, entitlementsOf } from "./business-modules"
 
 /**
@@ -187,7 +188,17 @@ export const SITES_TARGET = process.env.SEDRA_SITES_TARGET || "sites.sedra.one"
 export const RESERVED = new Set(["www", "api", "mcp", "media", "developers", "docs", "admin", "app", "apps", "mail", "smtp", "imap", "status", "sites", "cdn", "static", "assets", "help", "support", "billing", "pay", "payments", "checkout", "auth", "login", "id", "sso", "oauth", "market", "foulad", "midad", "dev", "staging", "test", "preview", "ns1", "ns2", "email", "privacy", "terms", "security", "abuse", "root", "sedra", "store", "shop"])
 const HOST = /^(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/
 
-const provisioningConfigured = () => !!(process.env.CLOUDFLARE_SAAS_ZONE_ID && process.env.CLOUDFLARE_SAAS_API_TOKEN)
+const provisioningConfigured = edgeConfigured
+
+/** Connects a verified hostname at the edge (no-op until edge provisioning is configured). */
+async function connectEdge(c: C, d: any) {
+  const svc = c.resolve(WEBSITE_MODULE)
+  if (!edgeConfigured() || !["verified", "provisioning", "active"].includes(d.status)) return d
+  const inUse = (await svc.listDomains({ kind: "custom", provider_ref: { $ne: null }, status: { $ne: "removed" } }, { take: 1000, select: ["id"] })).length
+  const r = d.kind === "sedra_subdomain" ? await provisionSubdomain(d.hostname) : await provisionCustomHostname(d.hostname, d.provider_ref, inUse)
+  const live = r.hostname_status === "active" && r.ssl_status === "active"
+  return svc.updateDomains({ id: d.id, provider_ref: r.provider_ref, status: live ? "active" : "provisioning", ssl_status: r.ssl_status })
+}
 
 export function instructionsFor(d: any) {
   if (d.kind === "sedra_subdomain") return { records: [], note: "Sedra subdomains need no DNS changes from you." }
@@ -233,7 +244,8 @@ export async function addDomain(c: C, tenantId: string, hostnameRaw: string) {
     : await svc.createDomains({ tenant_id: tenantId, hostname, kind, status, verification_token: token, verified_at: kind === "sedra_subdomain" ? new Date() : null })
   const others = await svc.listDomains({ tenant_id: tenantId, is_primary: true }, { take: 1 })
   if (!others.length && kind === "sedra_subdomain") await svc.updateDomains({ id: row.id, is_primary: true })
-  return (await svc.listDomains({ id: row.id }, { take: 1 }))[0]
+  const fresh = (await svc.listDomains({ id: row.id }, { take: 1 }))[0]
+  return kind === "sedra_subdomain" ? connectEdge(c, fresh) : fresh
 }
 
 /** Checks DNS ownership (custom domains) and reachability. Never marks a domain active without proof. */
@@ -262,8 +274,9 @@ export async function checkDomain(c: C, tenantId: string, domainId: string) {
     dns.https_error = String(e?.cause?.code ?? e?.message ?? e).slice(0, 120)
   }
   const provisioning = provisioningConfigured() ? "configured" : "not_configured"
-  const updated = await svc.updateDomains({ id: d.id, status, dns_status: { ...dns, provisioning }, ssl_status: ssl, last_checked_at: new Date(), ...(status === "verified" && !d.verified_at ? { verified_at: new Date() } : {}) })
-  return { domain: updated, instructions: instructionsFor(updated), provisioning, note: provisioning === "not_configured" ? "Ownership is verified, but routing this hostname to Sedra (Cloudflare for SaaS) is not set up on the platform yet; the domain cannot serve the website until it is." : null }
+  let updated = await svc.updateDomains({ id: d.id, status, dns_status: { ...dns, provisioning }, ssl_status: ssl, last_checked_at: new Date(), ...(status === "verified" && !d.verified_at ? { verified_at: new Date() } : {}) })
+  updated = await connectEdge(c, updated)
+  return { domain: updated, instructions: instructionsFor(updated), provisioning, note: provisioning === "not_configured" ? "Ownership is verified, but Sedra cannot serve websites on custom domains yet; the domain will start working once it is enabled." : null }
 }
 
 export async function setPrimary(c: C, tenantId: string, domainId: string) {
@@ -279,5 +292,6 @@ export async function removeDomain(c: C, tenantId: string, domainId: string) {
   const svc = c.resolve(WEBSITE_MODULE)
   const [d] = await svc.listDomains({ id: domainId, tenant_id: tenantId }, { take: 1 })
   if (!d || d.status === "removed") throw new FouladError("not_found", "Domain not found")
-  return svc.updateDomains({ id: d.id, status: "removed", is_primary: false })
+  if (edgeConfigured() && d.provider_ref) await deprovision(d.hostname, d.provider_ref)
+  return svc.updateDomains({ id: d.id, status: "removed", is_primary: false, provider_ref: null })
 }

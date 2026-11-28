@@ -11,6 +11,24 @@ const app = new Hono<{ Bindings: Env }>()
 
 const COOKIE = { httpOnly: true, secure: true, sameSite: "Lax" as const, path: "/" }
 
+// Multi-business sites worker: pick the business from the hostname (verified domains only).
+const hostCache = new Map<string, { at: number; key: string | null }>()
+app.use("*", async (c, next) => {
+  if (c.env.HOST_ROUTING !== "1") return next()
+  const host = new URL(c.req.url).hostname.toLowerCase()
+  let hit = hostCache.get(host)
+  if (!hit || Date.now() - hit.at > 60_000) {
+    const r = await fetch(`${c.env.MEDUSA_URL.replace(/\/$/, "")}/sedra/sites/resolve?host=${encodeURIComponent(host)}`)
+    const j: any = r.ok ? await r.json().catch(() => null) : null
+    hit = { at: Date.now(), key: j?.publishable_key ?? null }
+    if (hostCache.size > 1000) hostCache.clear()
+    hostCache.set(host, hit)
+  }
+  if (!hit.key) return c.text("This website is not connected to Sedra.", 404, { "cache-control": "no-store" })
+  c.env = { ...c.env, PUBLISHABLE_KEY: hit.key }
+  return next()
+})
+
 app.use("*", secureHeaders({ xFrameOptions: "DENY", referrerPolicy: "strict-origin-when-cross-origin", contentSecurityPolicy: { defaultSrc: ["'self'"], imgSrc: ["'self'", "https:", "data:"], styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"], fontSrc: ["https://fonts.gstatic.com"], scriptSrc: ["'none'"], formAction: ["'self'"], frameAncestors: ["'none'"], baseUri: ["'self'"] } }))
 
 // CSRF: state-changing requests must come from our own origin (plus SameSite=Lax cookies).
