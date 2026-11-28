@@ -14,6 +14,7 @@ import { TENANT_MODULE } from "../modules/tenant"
 import { DEVICE_MODULE } from "../modules/device"
 import { DEMO_TENANTS, DEMO_MARKETPLACE } from "./demo-data"
 import { MARKETPLACE_MODULE } from "../modules/marketplace"
+import { syncMarketplaceModule } from "../lib/foulad/business-modules"
 import { TenantScope } from "../lib/foulad/scope"
 
 const isProd = process.env.NODE_ENV === "production"
@@ -134,6 +135,7 @@ export default async function seedDemo({ container }: ExecArgs) {
   const m = await provisionTenant(container, DEMO_MARKETPLACE)
   if (m.created) {
     await tenants.updateTenants({ id: m.tenant.id, mode: "marketplace", settings: { ...(m.tenant.settings ?? {}), accepting_vendors: true } })
+    await syncMarketplaceModule(container, m.tenant.id, "marketplace")
     provisioned[DEMO_MARKETPLACE.handle] = { tenant_id: m.tenant.id, publishable_key: (m as any).publishable_key, region_id: (m as any).region_id }
   } else if (!provisioned[DEMO_MARKETPLACE.handle]?.publishable_key) {
     const keyIds = await TenantScope.publishableKeyIds(container, m.tenant.id)

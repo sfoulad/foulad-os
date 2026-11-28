@@ -18,6 +18,8 @@ import {
 } from "@medusajs/medusa/core-flows"
 import { DEVICE_MODULE } from "../../modules/device"
 import { TENANT_MODULE } from "../../modules/tenant"
+import { BUSINESS_MODULE } from "../../modules/business"
+import { invalidateModuleGate } from "./business-modules"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { FouladError } from "./errors"
 import { generateSecret, hashSecret, parseToken, safeEqualHex } from "./keys"
@@ -72,6 +74,11 @@ export async function registerDevice(container: Container, tenantId: string, spe
     stock_location_id: loc.id, sales_channel_id: scId, region_id: region.id,
     key_prefix: secret.prefix, key_hash: secret.hash, config: { shipping_option_id: opt.id },
   })
+  // A business with machines uses the vending module (same rule as the data migration for existing businesses).
+  const bm = container.resolve(BUSINESS_MODULE)
+  const [mod] = await bm.listBusinessModules({ tenant_id: tenantId, module_id: "devices.vending" }, { take: 1 })
+  if (!mod) await bm.createBusinessModules({ tenant_id: tenantId, module_id: "devices.vending", status: "enabled", enabled_at: new Date(), changed_by: "system:device-registration" })
+  invalidateModuleGate(tenantId)
   return { device, token: secret.token }
 }
 
