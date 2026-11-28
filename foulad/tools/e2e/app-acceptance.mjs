@@ -172,8 +172,15 @@ await check("marketplace order is split per vendor with commission", async () =>
   const prods = (await http("GET", `/store/products?limit=50&region_id=${region}&fields=id,handle,*variants,variants.inventory_quantity`, { pk })).json.products
   // Repeated runs consume demo stock: buy whichever pearl-crafts product still has stock.
   const pearlIds = new Set(ctx.pearlProducts.map((x) => x.id))
-  const pearl = prods.find((p) => pearlIds.has(p.id) && Number(p.variants[0]?.inventory_quantity ?? 0) > 0)
-  assert(pearl, "no pearl-crafts product in stock")
+  let pearl = prods.find((p) => pearlIds.has(p.id) && Number(p.variants[0]?.inventory_quantity ?? 0) > 0)
+  if (!pearl) {
+    // Repeated runs sell the demo stock out: restock one pearl-crafts item like the business would.
+    const target = prods.find((p) => pearlIds.has(p.id))
+    const loc = (await invoke(ctx.super.access_token, "inventory.stock_locations.list", MKT)).json.data[0].id
+    const r = await invoke(ctx.super.access_token, "inventory.levels.set", MKT, { variant_id: target.variants[0].id, location_id: loc, stocked_quantity: 20, note: "acceptance restock" }, { idempotency_key: `restock-${rid()}` })
+    assert(r.json.ok, `restock ${JSON.stringify(r.json).slice(0, 160)}`)
+    pearl = { ...target, variants: [{ ...target.variants[0], inventory_quantity: 20 }] }
+  }
   ctx.pearlProduct = pearl
   const pearlV = pearl.variants[0].id
   const candleV = prods.find((p) => p.id === ctx.candle.id).variants[0].id
@@ -483,6 +490,65 @@ await check("participation: sales-by-channel report and withdrawal unpublishes f
   const q = `/store/products?id=${ctx.sharedProduct}&fields=id`
   assert((await http("GET", q, { pk: S.tenants[MKT].publishable_key })).json.products.length === 0, "gone from the marketplace")
   assert((await http("GET", q, { pk: S.tenants["foulad-store"].publishable_key })).json.products.length === 1, "still on the business's own website")
+})
+
+// ---- Step 5: websites, themes, domains ----
+await check("website: themes, validated draft, incompatible sections block publishing", async () => {
+  const W = "foulad-store"
+  const th = (await http("GET", "/sedra/app/themes", { token: ctx.super.access_token })).json.themes
+  assert(th.length === 4 && th.some((t) => t.id === "salon"), "4 themes")
+  const site = (await http("GET", `/sedra/app/businesses/${W}/website`, { token: ctx.super.access_token })).json.website
+  assert(site.draft.branding && site.theme, JSON.stringify(site).slice(0, 160))
+  const bad = await http("POST", `/sedra/app/businesses/${W}/website/draft`, { token: ctx.super.access_token, body: { navigation: { header: [{ label: { en: "x" }, href: "javascript:alert(1)" }], footer: [] } } })
+  assert(bad.status === 400, `unsafe link -> ${bad.status}`)
+  const d = await http("POST", `/sedra/app/businesses/${W}/website/draft`, { token: ctx.super.access_token, body: { theme_id: "retail", announcement: { en: `QA ${rid()}`, ar: "تجربة" }, home: { sections: [{ type: "hero", title: { en: "Welcome" } }, { type: "service_list" }] } } })
+  assert(d.status === 200 && d.json.warnings.length >= 1, `warnings expected ${JSON.stringify(d.json).slice(0, 200)}`)
+  const pub = await http("POST", `/sedra/app/businesses/${W}/website/publish`, { token: ctx.super.access_token, body: {} })
+  assert(pub.status === 409 && pub.json.error.details.problems.length, `incompatible publish -> ${pub.status}`)
+  ctx.ann = `QA ${rid()}`
+  const ok2 = await http("POST", `/sedra/app/businesses/${W}/website/draft`, { token: ctx.super.access_token, body: { announcement: { en: ctx.ann }, home: { sections: [{ type: "hero", title: { en: "Welcome" } }, { type: "product_collection", limit: 8 }] } } })
+  assert(ok2.status === 200 && ok2.json.warnings.length === 0, JSON.stringify(ok2.json).slice(0, 160))
+})
+await check("website: publish updates the live storefront; preview token; rollback creates a new version", async () => {
+  const W = "foulad-store", pk = S.tenants[W].publishable_key
+  const pub = await http("POST", `/sedra/app/businesses/${W}/website/publish`, { token: ctx.super.access_token, body: { note: "acceptance" } })
+  assert(pub.status === 200 && pub.json.published_version >= 1, JSON.stringify(pub.json))
+  const v1 = pub.json.published_version
+  const tenant = (await http("GET", "/store/sedra/tenant", { pk })).json.tenant
+  assert(tenant.content.announcement.en === ctx.ann, "legacy storefront fields synced")
+  const site = (await http("GET", "/store/sedra/site", { pk })).json.site
+  assert(site.mode === "published" && site.version === v1, JSON.stringify(site).slice(0, 160))
+  await http("POST", `/sedra/app/businesses/${W}/website/draft`, { token: ctx.super.access_token, body: { announcement: { en: "draft only" } } })
+  const tok = (await http("POST", `/sedra/app/businesses/${W}/website/preview-token`, { token: ctx.super.access_token })).json.preview_token
+  const pv = (await http("GET", `/store/sedra/site?preview=${tok}`, { pk })).json.site
+  assert(pv.mode === "preview" && pv.config.announcement.en === "draft only", "preview shows the draft")
+  assert((await http("GET", "/store/sedra/site?preview=wrong", { pk })).status === 401, "bad preview token rejected")
+  assert((await http("GET", "/store/sedra/site", { pk })).json.site.config.announcement.en === ctx.ann, "public still sees the published version")
+  const rb = await http("POST", `/sedra/app/businesses/${W}/website/rollback`, { token: ctx.super.access_token, body: { version: v1 } })
+  assert(rb.status === 200 && rb.json.published_version === v1 + 1, JSON.stringify(rb.json))
+  const vers = (await http("GET", `/sedra/app/businesses/${W}/website/versions`, { token: ctx.super.access_token })).json.versions
+  assert(vers[0].version === v1 + 1 && /rollback/.test(vers[0].note), "rollback recorded as a version")
+  const vendorTry = await http("POST", `/sedra/app/businesses/${MKT}/website/publish`, { token: ctx.applicant.access_token, body: {} })
+  assert(vendorTry.status === 403, `vendor seat publish -> ${vendorTry.status}`)
+})
+await check("domains: reserved names refused, subdomain, custom domain ownership proof, no takeover, no secret leak", async () => {
+  const W = "foulad-store"
+  const reserved = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname: "api.sedra.one" } })
+  assert(reserved.status === 409, `reserved -> ${reserved.status}`)
+  const sub = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname: `qa-${rid()}.sedra.one` } })
+  assert(sub.status === 200 && sub.json.domain.status === "verified" && sub.json.domain.kind === "sedra_subdomain", JSON.stringify(sub.json).slice(0, 200))
+  const host = `shop-${rid()}.example.com`
+  const cust = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname: host } })
+  assert(cust.status === 200 && cust.json.domain.status === "pending_verification" && cust.json.instructions.records.some((r) => r.type === "TXT" && /^sedra-verify=/.test(r.value)), JSON.stringify(cust.json).slice(0, 250))
+  const steal = await http("POST", `/sedra/app/businesses/midad-store/domains`, { token: ctx.super.access_token, body: { hostname: host } })
+  assert(steal.status === 409, `takeover -> ${steal.status}`)
+  const chk = await http("POST", `/sedra/app/businesses/${W}/domains/${cust.json.domain.id}/check`, { token: ctx.super.access_token })
+  assert(chk.status === 200 && chk.json.domain.status === "pending_verification" && chk.json.provisioning, "no TXT → still pending")
+  const list = (await http("GET", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token })).json
+  assert(!JSON.stringify(list).includes("verification_token"), "token field never returned")
+  const prim = await http("POST", `/sedra/app/businesses/${W}/domains/${cust.json.domain.id}/primary`, { token: ctx.super.access_token })
+  assert(prim.status === 409, "unverified domain cannot be primary")
+  for (const id of [sub.json.domain.id, cust.json.domain.id]) assert((await http("POST", `/sedra/app/businesses/${W}/domains/${id}/remove`, { token: ctx.super.access_token })).status === 200, "remove")
 })
 
 console.log(`\n${results.length - failed}/${results.length} passed`)

@@ -1,0 +1,15 @@
+import { model } from "@medusajs/framework/utils"
+
+/** A business's website: theme, editable draft and the currently published configuration. */
+export const Website = model.define("foulad_website", {
+  id: model.id({ prefix: "site" }).primaryKey(),
+  tenant_id: model.text().unique(),
+  theme_id: model.text(),
+  theme_version: model.number().default(1),
+  draft: model.json(),
+  published: model.json().nullable(),
+  published_version: model.number().default(0),
+  published_at: model.dateTime().nullable(),
+  preview_token_hash: model.text().nullable(),
+  preview_expires_at: model.dateTime().nullable(),
+})

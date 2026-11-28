@@ -111,6 +111,7 @@ module.exports = defineConfig({
     { resolve: "./src/modules/app-access" },
     { resolve: "./src/modules/business" },
     { resolve: "./src/modules/booking" },
+    { resolve: "./src/modules/website" },
     {
       resolve: "@medusajs/medusa/payment",
       options: {
