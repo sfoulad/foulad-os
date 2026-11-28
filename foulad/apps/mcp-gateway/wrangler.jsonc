@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "foulad-os-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // Runs the Worker close to the Railway backend (Amsterdam) to minimize round trips.
+  "placement": { "mode": "smart" },
+  "observability": { "enabled": true },
+  "durable_objects": { "bindings": [{ "name": "MCP_OBJECT", "class_name": "FouladMCP" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FouladMCP"] }],
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "REPLACE_WITH_KV_ID" }],
+  "ratelimits": [{ "name": "RATE_LIMITER", "namespace_id": "4101", "simple": { "limit": 120, "period": 60 } }],
+  "vars": { "FOULAD_API_URL": "http://localhost:9000", "PUBLIC_URL": "http://localhost:8790" }
+}
