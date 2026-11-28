@@ -4,7 +4,7 @@
  */
 const LOGO = "https://media.sedra.one/media/brand/sedra-icon-transparent-512.png"
 const UPDATED = "28 November 2026"
-const CONTACT = "privacy@sedra.one" // TODO(owner): confirm a monitored contact address before publishing
+const CONTACT = "privacy@sedra.one" // Cloudflare Email Routing -> owner inbox
 
 type Lang = "en" | "ar"
 
