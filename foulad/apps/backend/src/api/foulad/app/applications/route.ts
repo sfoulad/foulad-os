@@ -26,7 +26,7 @@ const Body = z.object({
   commercial_registration: z.string().max(40).optional().describe("Bahrain CR number"),
 }).strict()
 
-/** POST /foulad/app/applications — join the waiting list to sell on Foulad OS. */
+/** POST /foulad/app/applications — join the waiting list to sell on Sedra. */
 export const POST = appRoute({ limit: 10, body: Body }, async (req, b, ctx) => {
   const access = (req.scope as any).resolve(APP_ACCESS_MODULE)
   const [open] = await access.listVendorApplications({ applicant_user_id: ctx!.actor.id, status: "pending" }, { take: 1 })

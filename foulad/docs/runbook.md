@@ -5,19 +5,19 @@
 - `GET https://foulad-os-backend-production.up.railway.app/foulad/health`:
   `database: ok`, job heartbeats (`expire-approvals` every 15 min, `retention`
   daily, `database-backup` daily 02:30 Bahrain), `memory_mb`, `version`.
-- Medusa Admin → **Foulad OS**: approvals queue, AI audit log, failed operations.
+- Medusa Admin → **Sedra**: approvals queue, AI audit log, failed operations.
 - Railway → Observability dashboard and service metrics; Cloudflare → Workers observability.
 
 ## Common tasks
 
 | Task | How |
 | --- | --- |
-| Approve or reject an AI request | Admin → Foulad OS → Approvals |
-| Issue / revoke an AI credential | Admin → Foulad OS → AI assistants |
+| Approve or reject an AI request | Admin → Sedra → Approvals |
+| Issue / revoke an AI credential | Admin → Sedra → AI assistants |
 | New business | `POST /admin/foulad/tenants` (platform admin) |
 | Register a vending machine | `POST /admin/foulad/devices` |
 | On-demand backup | `POST /admin/foulad/backups/run` (platform admin) |
-| Logs | `railway logs --service foulad-os-backend`; `npx wrangler tail foulad-os-mcp` |
+| Logs | `railway logs --service sedra-backend`; `npx wrangler tail foulad-os-mcp` |
 
 ## Incidents
 

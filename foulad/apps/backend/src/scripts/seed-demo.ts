@@ -112,7 +112,7 @@ export default async function seedDemo({ container }: ExecArgs) {
   const ensureClient = async (key: string, name: string, scopes: string[], grants: [string, string][]) => {
     const [existing] = await tenants.listApiClients({ name })
     if (existing) return
-    const s = generateSecret("fos_ai")
+    const s = generateSecret("ai")
     const client = await tenants.createApiClients({ name, kind: "ai_assistant", key_prefix: s.prefix, key_hash: s.hash, scopes: { scopes }, created_by: admin.user.id, expires_at: new Date(Date.now() + 90 * 864e5) })
     await tenants.createTenantMembers(grants.map(([h, role]) => ({ tenant_id: provisioned[h].tenant_id, actor_type: "api_client", actor_id: client.id, role })))
     secrets.api_clients = { ...(secrets.api_clients ?? {}), [key]: { id: client.id, name, token: s.token } }

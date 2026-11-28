@@ -23,7 +23,7 @@ const tenantView = (t: any, role: string | null, vendorId: string | null = null)
 defineCapability({
   name: "platform.capabilities",
   title: "List platform capabilities",
-  description: "Lists every Foulad OS capability with its input schema, required scope and whether it needs approval. Only capabilities you hold the scope for are marked usable.",
+  description: "Lists every Sedra capability with its input schema, required scope and whether it needs approval. Only capabilities you hold the scope for are marked usable.",
   action: "read",
   scope: "platform:read",
   minRole: "viewer",
@@ -104,7 +104,7 @@ defineCapability({
   name: "approvals.list",
   vendorAware: true,
   title: "List approval requests",
-  description: "Lists sensitive operations awaiting or after human approval for a business. Agents cannot approve; a human must decide in Foulad OS Admin.",
+  description: "Lists sensitive operations awaiting or after human approval for a business. Agents cannot approve; a human must decide in the Sedra app.",
   action: "read",
   scope: "operations:read",
   minRole: "viewer",
@@ -152,7 +152,7 @@ defineCapability({
 defineCapability({
   name: "jobs.status",
   title: "Monitor background jobs",
-  description: "Shows the heartbeat of Foulad OS background jobs (last run, status, run count). Platform-wide, read-only.",
+  description: "Shows the heartbeat of Sedra background jobs (last run, status, run count). Platform-wide, read-only.",
   action: "read",
   scope: "operations:read",
   minRole: "viewer",

@@ -16,7 +16,7 @@ const en = {
   price_low: "Price: low to high", price_high: "Price: high to low", results: "{n} products",
   error_generic: "Something went wrong. Please try again.", error_login: "Email or password is incorrect.",
   error_payment: "The payment was declined. Please try another method.", language: "العربية",
-  powered: "Powered by Foulad OS", demo: "Demonstration store with sample data.", back: "Back",
+  powered: "Powered by Sedra", demo: "Demonstration store with sample data.", back: "Back",
 }
 const ar: typeof en = {
   shop: "المتجر", search: "ابحث عن المنتجات", search_btn: "بحث", all: "الكل", cart: "السلة", account: "حسابي",
@@ -34,7 +34,7 @@ const ar: typeof en = {
   price_low: "السعر: من الأقل", price_high: "السعر: من الأعلى", results: "{n} منتج",
   error_generic: "حدث خطأ. يرجى المحاولة مرة أخرى.", error_login: "البريد الإلكتروني أو كلمة المرور غير صحيحة.",
   error_payment: "تم رفض الدفع. يرجى تجربة طريقة أخرى.", language: "English",
-  powered: "مدعوم بواسطة Foulad OS", demo: "متجر تجريبي ببيانات نموذجية.", back: "رجوع",
+  powered: "مدعوم بواسطة سدرة", demo: "متجر تجريبي ببيانات نموذجية.", back: "رجوع",
 }
 export const dict = { en, ar }
 export type Dict = typeof en
@@ -49,5 +49,5 @@ export function money(amount: number | null | undefined, currency: string, local
   return new Intl.NumberFormat(locale === "ar" ? "ar-BH" : "en-BH", { style: "currency", currency: code, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(amount)
 }
 
-/** Localized product fields stored by Foulad OS in Medusa metadata. */
+/** Localized product fields stored by Sedra in Medusa metadata. */
 export const loc = (l: Locale, en?: string | null, arVal?: string | null) => (l === "ar" && arVal ? arVal : en ?? "")

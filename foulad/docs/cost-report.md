@@ -1,6 +1,6 @@
 # Infrastructure cost report (measured 2026-11-28)
 
-## Railway: project Foulad-OS (Amsterdam), Hobby workspace
+## Railway: project Sedra (Amsterdam), Hobby workspace
 
 Measured with `railway metrics` after the full live acceptance suite, idle afterwards:
 
@@ -19,7 +19,7 @@ $0.15/GB-month, egress $0.05/GB.
 | CPU ≈ 0.01–0.03 vCPU average (dev traffic) | $0.20–0.60 |
 | Volumes ≈ 0.26 GB | $0.04 |
 | Egress (API ↔ Workers, light dev traffic, under 2 GB) | <$0.10 |
-| **Foulad OS incremental Railway usage** | **≈ $4–5** (idle–light dev); worst-case ceiling set by caps |
+| **Sedra incremental Railway usage** | **≈ $4–5** (idle–light dev); worst-case ceiling set by caps |
 
 This sits inside the **$5–10 target**. The Hobby plan's $5 subscription includes $5 of
 usage, which is shared with the `foulad-infrastructure` project (WooCommerce

@@ -1,5 +1,5 @@
 /**
- * Write-only ingest for encrypted Foulad OS database backups.
+ * Write-only ingest for encrypted Sedra database backups.
  * The backend authenticates with a shared secret; objects land in a private
  * R2 bucket (14-day lifecycle). There is deliberately no GET/LIST/DELETE:
  * restores are performed by an operator with Cloudflare account access.
@@ -25,7 +25,7 @@ function authorized(req: Request, env: Env) {
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url)
-    if (url.pathname === "/health") return Response.json({ service: "foulad-os-backup-ingest", ok: true })
+    if (url.pathname === "/health") return Response.json({ service: "sedra-backup-ingest", ok: true })
     const m = /^\/v1\/backups\/([^/]+)$/.exec(url.pathname)
     if (!m || req.method !== "PUT") return new Response("Not found", { status: 404 })
     if (!authorized(req, env)) return new Response("Unauthorized", { status: 401 })

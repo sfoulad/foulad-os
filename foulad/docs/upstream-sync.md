@@ -2,7 +2,7 @@
 
 ## Repository model
 
-- `sfoulad/foulad-os` is a **GitHub fork** of `medusajs/medusa` (full history,
+- `sfoulad/sedra` is a **GitHub fork** of `medusajs/medusa` (full history,
   MIT licence and Enterprise licence notice preserved). GitHub forks of public
   repositories are public; nothing confidential is committed. Secrets live in
   Railway and Cloudflare, and secret scanning with push protection is on.

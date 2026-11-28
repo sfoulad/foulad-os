@@ -40,10 +40,10 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   }
   res.json({
     openapi: "3.1.0",
-    info: { title: "Foulad OS Agent API", version: "0.1.0", description: "Deterministic business capabilities for authorized AI assistants and integrations (BYOA). The MCP gateway exposes the same capabilities as MCP tools." },
+    info: { title: "Sedra Agent API", version: "0.1.0", description: "Deterministic business capabilities for authorized AI assistants and integrations (BYOA). The Sedra MCP gateway exposes the same capabilities as MCP tools." },
     servers: [{ url: process.env.MEDUSA_BACKEND_URL || `${req.protocol}://${req.get("host")}` }],
     components: {
-      securitySchemes: { bearer: { type: "http", scheme: "bearer", description: "Foulad API client credential (fos_ai_...)" } },
+      securitySchemes: { bearer: { type: "http", scheme: "bearer", description: "Sedra API client credential (sdr_ai_...)" } },
       schemas: {
         InvokeResult: {
           type: "object",

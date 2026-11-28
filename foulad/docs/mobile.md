@@ -19,7 +19,7 @@ PKCE for Foulad ID. Publishable keys are not secrets.
 ## FluxStore (WooCommerce) options
 
 1. **Compatibility adapter** (a WooCommerce-REST-shaped facade over Medusa): fastest
-   to ship, but it couples Foulad OS to WooCommerce's data model, needs broad
+   to ship, but it couples Sedra to WooCommerce's data model, needs broad
    endpoint emulation (products, variations, orders, coupons, customers, JWT plugin)
    and becomes a long-term liability.
 2. **Native migration** (point the app at the Medusa Store API through a thin

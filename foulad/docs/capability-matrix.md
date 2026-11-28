@@ -5,12 +5,12 @@ Legend: **Done** = implemented and tested · **Partial** = works with stated lim
 
 | Area | Capability | Status | Notes |
 | --- | --- | --- | --- |
-| Repo | Genuine GitHub fork `sfoulad/foulad-os`, upstream history and licences | Done | Default branch `foulad/main` (v2.23.1 + `foulad/`) |
+| Repo | Genuine GitHub fork `sfoulad/sedra`, upstream history and licences | Done | Default branch `foulad/main` (v2.23.1 + `foulad/`) |
 | Repo | Upstream sync strategy, zero upstream file changes | Done | [upstream-sync.md](upstream-sync.md) |
 | Repo | CI (typecheck, unit, integration, build, seed, acceptance, Docker) | Done | foulad-ci green on GitHub Actions |
 | Repo | Security scanning (gitleaks, npm audit, CodeQL, Dependabot, secret scanning + push protection) | Done | foulad-security green |
 | Repo | Release tags, changelog, rollback | Done | `foulad-v0.1.0`; rollback tested on Railway |
-| Railway | Separate project Foulad-OS, Amsterdam, Postgres + Redis + Medusa (shared mode) | Done | |
+| Railway | Separate project Sedra, Amsterdam, Postgres + Redis + Medusa (shared mode) | Done | |
 | Railway | Health checks, restart policy, private networking, resource caps | Done | |
 | Railway | Automatic GitHub deploys | Done | Push to `foulad/main` (backend paths) deploys |
 | Railway | Backups and restore | Done (alternative) | Railway backups are Pro-only, so encrypted pg_dump goes to R2 nightly; restore drill passed |
@@ -40,6 +40,6 @@ Legend: **Done** = implemented and tested · **Partial** = works with stated lim
 | Devices | Device registry, auth with replay protection, per-machine channel and stock, catalog sync, vend, capture-after-dispense, failed-dispense void, telemetry, maintenance, reconciliation, audit | Done (simulated) | No real hardware |
 | Mobile | Store API contracts, brand config, order history; FluxStore migration recommendation | Done (docs and APIs) | No app changes |
 | Business OS | Module and capability extension contracts | Done (design) | CRM, accounting and others planned via integrations |
-| Admin | Foulad OS admin page: businesses, approvals, AI credentials, audit, health | Done | |
+| Admin | Sedra admin page: businesses, approvals, AI credentials, audit, health | Done | |
 | Admin | Medusa Admin branding (logo/theme) | Planned | Medusa 2.23 exposes limited branding hooks |
 | Media | Admin uploads to R2 via S3 API | Blocked | Needs an R2 API token (S3 credentials) |

@@ -38,7 +38,7 @@ export function encrypt(plain: Buffer, keyB64: string) {
 }
 
 export function decrypt(file: Buffer, keyB64: string) {
-  if (file.subarray(0, 5).toString() !== "FOSB1") throw new Error("Not a Foulad OS backup")
+  if (file.subarray(0, 5).toString() !== "FOSB1") throw new Error("Not a Sedra backup")
   const key = Buffer.from(keyB64, "base64")
   const iv = file.subarray(5, 17)
   const tag = file.subarray(file.length - 16)

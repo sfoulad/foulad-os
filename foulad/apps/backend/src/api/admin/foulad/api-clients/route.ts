@@ -59,7 +59,7 @@ export const POST = async (req: AuthenticatedMedusaRequest, res: MedusaResponse)
       resolved.push({ tenant_id: tenant.id, role: t.role })
     }
     const scopes = b.preset === "read_only" ? READ_ONLY_SCOPES : b.preset === "operator" ? OPERATOR_SCOPES : b.scopes ?? []
-    const secret = generateSecret(b.kind === "integration" ? "fos_int" : "fos_ai")
+    const secret = generateSecret(b.kind === "integration" ? "int" : "ai")
     const svc = (req.scope as any).resolve(TENANT_MODULE)
     const client = await svc.createApiClients({
       name: b.name, kind: b.kind, key_prefix: secret.prefix, key_hash: secret.hash, scopes: { scopes },

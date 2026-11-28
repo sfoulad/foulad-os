@@ -1,6 +1,6 @@
 # Architecture
 
-Foulad OS keeps Medusa as the commerce engine and adds a thin, protocol-neutral
+Sedra keeps Medusa as the commerce engine and adds a thin, protocol-neutral
 **capability layer** that any authorized AI assistant, integration, device or
 human can use. Business logic is never duplicated: every write goes through a
 Medusa core workflow.
@@ -32,7 +32,7 @@ flowchart LR
   MCP -- Agent API --> API
   Shop --> SF1 & SF2
   SF1 & SF2 -- Store API + publishable key --> API
-  Staff -- Medusa Admin + Foulad OS page --> API
+  Staff -- Medusa Admin + Sedra page --> API
   ATM -- Device API --> API
   Apps -- Store API --> API
   SF1 & SF2 --> MEDIA --> R2

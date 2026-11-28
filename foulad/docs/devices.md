@@ -4,7 +4,7 @@ Each vending machine is a `foulad_device` bound to one tenant, with:
 - **its own sales channel** (catalog subset and order attribution per machine),
 - **its own stock location** (machine inventory, separate from the warehouse),
 - a zero-cost "Vend at <code>" fulfillment option reachable only from that channel,
-- a secret credential (`fos_dev_…`, hash stored), plus `X-Device-Timestamp` (±5 min)
+- a secret credential (`sdr_dev_…`, hash stored), plus `X-Device-Timestamp` (±5 min)
   and a single-use `X-Device-Nonce` on every state change (replay → 409).
 
 ## Device API (`/foulad/devices/*`)

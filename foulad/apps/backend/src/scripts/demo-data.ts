@@ -1,10 +1,10 @@
-/** Demonstration data only. No live business data is imported into Foulad OS. */
+/** Demonstration data only. No live business data is imported into Sedra. */
 export const DEMO_TENANTS = [
   {
     handle: "foulad-store",
     name: "Foulad Store",
     default_locale: "en" as const,
-    domains: ["foulad-store.demo.foulad-os"],
+    domains: ["foulad-store.demo.sedra"],
     theme: {
       colors: { primary: "#0B1F3A", accent: "#C9A227", background: "#F6F7F9", surface: "#FFFFFF", text: "#0E1726", muted: "#5B6676" },
       radius: "6px",
@@ -38,7 +38,7 @@ export const DEMO_TENANTS = [
     handle: "midad-store",
     name: "Midad Store",
     default_locale: "ar" as const,
-    domains: ["midad-store.demo.foulad-os"],
+    domains: ["midad-store.demo.sedra"],
     theme: {
       colors: { primary: "#1E4D3A", accent: "#B5651D", background: "#FBF6EC", surface: "#FFFDF8", text: "#2A2118", muted: "#7A6A55" },
       radius: "14px",

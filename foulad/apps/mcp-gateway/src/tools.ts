@@ -26,7 +26,7 @@ export function toMcpTool(c: CapabilityDescriptor) {
   }
   if (c.requires_approval) properties.reason = GATEWAY_FIELDS.reason
   const notes = [
-    c.requires_approval ? "Requires human approval: this call only creates an approval request; nothing changes until a manager approves it in Foulad OS Admin." : null,
+    c.requires_approval ? "Requires human approval: this call only creates an approval request; nothing changes until a manager approves it in the Sedra app." : null,
     c.action !== "read" ? "Supports dry_run." : null,
     `Scope: ${c.scope}; minimum role: ${c.min_role}.`,
     c.usable ? null : "Your credential lacks the scope for this tool; calls will be rejected.",

@@ -179,7 +179,7 @@ export async function invoke(
         capability: cap.name,
         tenant_id: tenantId,
         approval_id: approval.id,
-        data: { preview, message: "A human with manager or owner role must approve this in Foulad OS Admin before it runs." },
+        data: { preview, message: "A human with manager or owner role must approve this in the Sedra app before it runs." },
         meta: { audit_id, request_id: requestId },
       }
       if (requestHash) await gov.createIdempotencyRecords({ actor_id: `${actor.type}:${actor.id}`, key: req.idempotency_key!, capability: cap.name, request_hash: requestHash, response: result as any })

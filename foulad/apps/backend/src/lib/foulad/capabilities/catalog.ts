@@ -1,3 +1,4 @@
+import crypto from "crypto"
 import { z } from "zod"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import {
@@ -141,11 +142,22 @@ defineCapability({
     for (const id of input.category_ids) if (!catIds.includes(id)) throw new FouladError("not_found", `Category ${id} not found in this business`)
     const fulfillment = c.resolve(Modules.FULFILLMENT)
     const [profile] = await fulfillment.listShippingProfiles({ type: "default" }, { take: 1 })
+    // Handles are platform-unique in Medusa: namespace by business and de-duplicate so two
+    // sellers can list products with the same title (Arabic-only titles get a short random slug).
+    const tenantRec = await c.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
+    const productModule = c.resolve(Modules.PRODUCT)
+    const slug = input.title.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60)
+    const baseHandle = input.handle ?? `${tenantRec.handle}-${slug || crypto.randomBytes(3).toString("hex")}`
+    let productHandle = baseHandle
+    for (let n = 2; (await productModule.listProducts({ handle: productHandle }, { take: 1, withDeleted: true })).length; n++) {
+      if (input.handle) throw new FouladError("conflict", `Handle ${input.handle} is already used`)
+      productHandle = `${baseHandle}-${n}`
+    }
     const { result } = await createProductsWorkflow(c).run({
       input: {
         products: [{
           title: input.title,
-          handle: input.handle,
+          handle: productHandle,
           description: input.description,
           status: input.status,
           thumbnail: input.thumbnail,

@@ -1,6 +1,6 @@
 # Environment variables
 
-## Backend (Railway service `foulad-os-backend`)
+## Backend (Railway service `sedra-backend`)
 
 | Variable | Required | Description |
 | --- | --- | --- |

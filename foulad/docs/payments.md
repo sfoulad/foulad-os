@@ -4,7 +4,7 @@
 
 Payments are Medusa **payment module providers**. Each tenant lists its enabled
 providers in `foulad_tenant.settings.payment_providers`. Regions enable providers
-for checkout. Foulad OS never stores, receives or logs card data: hosted payment
+for checkout. Sedra never stores, receives or logs card data: hosted payment
 pages and tokens stay with the PSP.
 
 | Provider | Status | Notes |

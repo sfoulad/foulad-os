@@ -25,15 +25,15 @@ p{color:var(--muted)}label{display:block;font-weight:600;margin:16px 0 6px}input
 button{margin-top:16px;width:100%;padding:11px;border:0;border-radius:6px;background:var(--primary);color:#fff;font-weight:600;cursor:pointer}
 @media (prefers-color-scheme:dark){button{color:#0b0f16}}
 .err{color:var(--err);font-weight:600}.kv{font-size:13px;color:var(--muted)}code{font-size:12px}
-</style></head><body><main><div class="card"><div class="brand">FOULAD OS</div>${body}</div></main></body></html>`,
+</style></head><body><main><div class="card"><div class="brand">SEDRA</div>${body}</div></main></body></html>`,
     { status, headers: SECURITY_HEADERS }
   )
 }
 
 /**
  * OAuth authorization UI and public pages. The human proves authority by
- * presenting a Foulad OS API credential issued (and revocable) in Foulad OS
- * Admin. The raw credential is stored only inside the encrypted grant props;
+ * presenting a Sedra API credential issued (and revocable) in Sedra
+ * The raw credential is stored only inside the encrypted grant props;
  * the AI client receives an OAuth access token, never the credential.
  * Planned: replace the paste step with Foulad ID (OIDC) sign-in.
  */
@@ -42,13 +42,13 @@ export const authorizeHandler = {
     const url = new URL(request.url)
 
     if (url.pathname === "/health") {
-      return Response.json({ service: "foulad-os-mcp", ok: true })
+      return Response.json({ service: "sedra-mcp", ok: true })
     }
 
     if (url.pathname === "/" && request.method === "GET") {
-      return page("Foulad OS MCP gateway", `<h1>Foulad OS MCP gateway</h1>
+      return page("Sedra MCP gateway", `<h1>Sedra MCP gateway</h1>
 <p>Remote MCP endpoint for authorized AI assistants (bring your own AI).</p>
-<p class="kv">Endpoint: <code>${esc(url.origin)}/mcp</code> (Streamable HTTP)<br>Auth: OAuth 2.1 with PKCE and dynamic client registration, or a Foulad OS API credential as a Bearer token.</p>`)
+<p class="kv">Endpoint: <code>${esc(url.origin)}/mcp</code> (Streamable HTTP)<br>Auth: OAuth 2.1 with PKCE and dynamic client registration, or a Sedra API credential as a Bearer token.</p>`)
     }
 
     if (url.pathname === "/authorize" && request.method === "GET") {
@@ -61,14 +61,14 @@ export const authorizeHandler = {
       const client = await env.OAUTH_PROVIDER.lookupClient(oauthReq.clientId)
       const stateId = crypto.randomUUID()
       await env.OAUTH_KV.put(`authz:${stateId}`, JSON.stringify(oauthReq), { expirationTtl: 600 })
-      return page("Connect to Foulad OS", `<h1>Connect an AI assistant</h1>
-<p><strong>${esc(client?.clientName ?? "An MCP client")}</strong> wants to operate Foulad OS on your behalf.</p>
+      return page("Connect to Sedra", `<h1>Connect an AI assistant</h1>
+<p><strong>${esc(client?.clientName ?? "An MCP client")}</strong> wants to operate Sedra on your behalf.</p>
 <p class="kv">Redirect: <code>${esc(oauthReq.redirectUri)}</code></p>
-<p>Paste a Foulad OS API credential. Its scopes and business roles decide what the assistant can do, and you can revoke it in Foulad OS Admin at any time.</p>
+<p>Paste a Sedra API credential. Its scopes and business roles decide what the assistant can do, and you can revoke it in the Sedra app at any time.</p>
 <form method="post" action="/authorize" autocomplete="off">
 <input type="hidden" name="state_id" value="${esc(stateId)}">
-<label for="t">Foulad OS API credential</label>
-<input id="t" name="token" type="password" required placeholder="fos_ai_..." spellcheck="false">
+<label for="t">Sedra API credential</label>
+<input id="t" name="token" type="password" required placeholder="sdr_ai_..." spellcheck="false">
 <button type="submit">Authorize</button>
 </form>`)
     }
@@ -81,12 +81,12 @@ export const authorizeHandler = {
       if (!raw) return page("Expired", `<h1>Request expired</h1><p>Start the connection again from your AI client.</p>`, 400)
       await env.OAUTH_KV.delete(`authz:${stateId}`) // single use
       const oauthReq = JSON.parse(raw)
-      if (!isFouladToken(token)) return page("Invalid credential", `<h1>Invalid credential</h1><p class="err">That is not a Foulad OS API credential.</p>`, 400)
+      if (!isFouladToken(token)) return page("Invalid credential", `<h1>Invalid credential</h1><p class="err">That is not a Sedra API credential.</p>`, 400)
       let actor
       try {
         actor = (await new FouladApi(env.FOULAD_API_URL, token).catalog()).actor
       } catch {
-        return page("Invalid credential", `<h1>Credential rejected</h1><p class="err">Foulad OS did not accept this credential (revoked, expired or wrong).</p>`, 401)
+        return page("Invalid credential", `<h1>Credential rejected</h1><p class="err">Sedra did not accept this credential (revoked, expired or wrong).</p>`, 401)
       }
       const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
         request: oauthReq,

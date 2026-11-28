@@ -1,6 +1,6 @@
 # AI administration and MCP (bring your own AI)
 
-Foulad OS does not embed an AI assistant and needs no AI vendor account or API key.
+Sedra does not embed an AI assistant and needs no AI vendor account or API key.
 External assistants operate it through **MCP** (Model Context Protocol) or the
 equivalent **REST Agent API**. Both call the same governed capabilities.
 
@@ -13,14 +13,14 @@ equivalent **REST Agent API**. Both call the same governed capabilities.
 
 ## 1. Issue a credential (human, once per assistant)
 
-Medusa Admin → **Foulad OS** → **AI assistants** → choose permissions (Read only /
-Operator), business and role → **Issue credential**. Copy the `fos_ai_…` token
+Medusa Admin → **Sedra** → **AI assistants** → choose permissions (Read only /
+Operator), business and role → **Issue credential**. Copy the `sdr_ai_…` token
 (shown once). Revoke it there at any time; revocation is immediate.
 
 ## 2a. Claude (claude.ai / Claude Desktop) with your existing subscription
 
 Settings → Connectors → **Add custom connector** → URL
-`https://foulad-os-mcp.sameh-0d2.workers.dev/mcp`. Claude opens the Foulad OS
+`https://foulad-os-mcp.sameh-0d2.workers.dev/mcp`. Claude opens the Sedra
 authorization page; paste the credential once. Claude then holds only an OAuth
 token, never the credential. Availability of custom connectors depends on
 your Claude plan and client version.
@@ -28,7 +28,7 @@ your Claude plan and client version.
 ## 2b. Claude Code
 
 ```bash
-claude mcp add --transport http foulad-os https://foulad-os-mcp.sameh-0d2.workers.dev/mcp --header "Authorization: Bearer fos_ai_..."
+claude mcp add --transport http foulad-os https://foulad-os-mcp.sameh-0d2.workers.dev/mcp --header "Authorization: Bearer sdr_ai_..."
 ```
 
 (Or omit `--header` and complete the OAuth flow with `/mcp` inside Claude Code.)
@@ -44,7 +44,7 @@ supports custom headers. Clients without MCP can call the REST Agent API directl
 2. `select_business`: sets the default `tenant` for the session.
 3. Read freely; for writes pass an `idempotency_key` and try `dry_run: true` first.
 4. Sensitive tools (refunds, deletions, bulk price changes) return
-   `pending_approval`; a human approves in Medusa Admin → Foulad OS → Approvals.
+   `pending_approval`; a human approves in Medusa Admin → Sedra → Approvals.
 
 ## Guarantees
 

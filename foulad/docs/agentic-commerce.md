@@ -1,6 +1,6 @@
 # Agentic commerce standards (assessment, November 2026)
 
-| Standard | Status found | Foulad OS position |
+| Standard | Status found | Sedra position |
 | --- | --- | --- |
 | **MCP** | Stable, widely supported | **Implemented**: remote MCP gateway with OAuth 2.1 (administration). |
 | **OpenAPI 3.1** | Stable | **Implemented**: generated from the capability registry (`/foulad/openapi`). |

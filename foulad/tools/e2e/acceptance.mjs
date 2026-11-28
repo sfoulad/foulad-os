@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Foulad OS acceptance suite (black-box, HTTP only).
+ * Sedra acceptance suite (black-box, HTTP only).
  *   BASE_URL=http://localhost:9000 SECRETS=../../apps/backend/.seed-secrets.json node acceptance.mjs
  * Exits non-zero on any failure. Writes a JSON report when REPORT is set.
  */
@@ -53,7 +53,7 @@ const PK_M = S.tenants["midad-store"].publishable_key
 const REGION = S.tenants["foulad-store"].region_id
 const ctx = {}
 
-console.log(`Foulad OS acceptance against ${BASE}`)
+console.log(`Sedra acceptance against ${BASE}`)
 
 // ---------- platform ----------
 await check("liveness /health", async () => assert((await fetch(BASE + "/health")).status === 200, "health not 200"))
@@ -74,7 +74,7 @@ await check("unauthenticated agent call rejected (401)", async () => {
   assert(r.status === 401, `got ${r.status}`)
 })
 await check("forged token rejected (401)", async () => {
-  const r = await agent(`fos_ai_${OP.split("_")[2]}_${"A".repeat(43)}`, "tenants.list", null)
+  const r = await agent(`${/^((?:fos|sdr)_ai_[0-9a-f]{12})_/.exec(OP)[1]}_${"A".repeat(43)}`, "tenants.list", null)
   assert(r.status === 401, `got ${r.status}`)
 })
 await check("operator sees only its authorized businesses", async () => {

@@ -8,7 +8,7 @@ import { DEVICE_MODULE } from "../../../../modules/device"
 import { TenantScope } from "../../../../lib/foulad/scope"
 import { adminActor } from "../_helpers"
 
-/** GET /admin/foulad/overview — data for the Foulad OS dashboard page (only tenants the user can see). */
+/** GET /admin/foulad/overview — data for the Sedra dashboard page (only tenants the user can see). */
 export const GET = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) => {
   try {
     const actor = await adminActor(req)

@@ -13,18 +13,18 @@ export async function membershipsOf(container: Container, actorType: "user" | "a
   }
 }
 
-/** Authenticates `Authorization: Bearer fos_ai_...` API-client credentials. */
+/** Authenticates `Authorization: Bearer sdr_ai_...` (or legacy fos_ai_...) API-client credentials. */
 export async function actorFromApiKey(container: Container, authorization?: string): Promise<Actor> {
   const token = authorization?.replace(/^Bearer\s+/i, "")
   const parsed = parseToken(token)
-  if (!parsed || !parsed.prefix.startsWith("fos_ai") && !parsed.prefix.startsWith("fos_int")) {
-    throw new FouladError("unauthenticated", "Missing or malformed Foulad API credential")
+  if (!parsed || !/^(fos|sdr)_(ai|int)_/.test(parsed.prefix)) {
+    throw new FouladError("unauthenticated", "Missing or malformed Sedra API credential")
   }
   const svc = container.resolve(TENANT_MODULE)
   const [client] = await svc.listApiClients({ key_prefix: parsed.prefix }, { take: 1 })
   // Always hash to keep timing uniform whether or not the prefix exists.
   const presented = hashSecret(parsed.secret)
-  if (!client || !safeEqualHex(presented, client.key_hash)) throw new FouladError("unauthenticated", "Invalid Foulad API credential")
+  if (!client || !safeEqualHex(presented, client.key_hash)) throw new FouladError("unauthenticated", "Invalid Sedra API credential")
   if (client.status !== "active") throw new FouladError("unauthenticated", "Credential revoked")
   if (client.expires_at && new Date(client.expires_at).getTime() < Date.now()) throw new FouladError("unauthenticated", "Credential expired")
   // Coarse last-used tracking (at most once a minute) to avoid a write per request.

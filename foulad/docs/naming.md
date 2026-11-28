@@ -1,0 +1,19 @@
+# Naming: Sedra (سدرة)
+
+**Sedra** is the product and platform name, used everywhere people or AI assistants see
+it: the app, the MCP server (`sedra`), the AI consent page, admin pages, storefront
+footers, invitations, push messages, the API title, the GitHub repository
+(`sfoulad/sedra`, a fork of `medusajs/medusa`) and the Railway project (`Sedra`,
+service `sedra-backend`).
+
+Businesses on Sedra keep their own names (Foulad Store, Midad Store, Noqat, Arab Backup,
+Foulad Market). Foulad ID and Foulad ATM remain Foulad products that integrate with Sedra.
+
+## Internal identifiers that intentionally keep the old name
+
+| Identifier | Why it stays |
+| --- | --- |
+| Database tables and modules `foulad_*`, code paths `foulad/…`, routes `/foulad/...` | Renaming means data migrations and breaking API paths for no user benefit; invisible to users |
+| Legacy credentials `fos_ai_…`, `fos_int_…`, `fos_dev_…` and invite codes `FOS-…` | Already issued; still accepted. **New** ones are `sdr_ai_…`, `sdr_int_…`, `sdr_dev_…`, `SDR-XXXX-XXXX` |
+| App session token issuer/audience, backup file signature `FOSB1` | Changing them would invalidate sessions and old backups |
+| Temporary URLs `foulad-os-backend-production.up.railway.app`, `*.sameh-0d2.workers.dev` | Replaced by `api.`, `mcp.` and storefront hostnames on the Sedra domain once it is registered (DNS change needs approval) |

@@ -1,4 +1,4 @@
-/** Thin client for the Foulad OS Agent API. The backend is the security authority. */
+/** Thin client for the Sedra Agent API. The backend is the security authority. */
 export type CapabilityDescriptor = {
   name: string
   title: string
@@ -30,7 +30,7 @@ export class FouladApi {
         "content-type": "application/json",
         authorization: `Bearer ${this.token}`,
         "x-foulad-channel": "mcp",
-        "user-agent": "foulad-os-mcp-gateway/0.1",
+        "user-agent": "sedra-mcp-gateway/0.2",
         ...(init.headers ?? {}),
       },
     })
@@ -39,7 +39,7 @@ export class FouladApi {
     try {
       json = JSON.parse(text)
     } catch {
-      json = { ok: false, status: "error", error: { code: "upstream_error", message: `Foulad OS returned HTTP ${res.status}` } }
+      json = { ok: false, status: "error", error: { code: "upstream_error", message: `Sedra returned HTTP ${res.status}` } }
     }
     return { status: res.status, json }
   }
@@ -55,4 +55,4 @@ export class FouladApi {
   }
 }
 
-export const isFouladToken = (t: string) => /^fos_(ai|int)_[0-9a-f]{12}_[A-Za-z0-9_-]{43}$/.test(t)
+export const isFouladToken = (t: string) => /^(fos|sdr)_(ai|int)_[0-9a-f]{12}_[A-Za-z0-9_-]{43}$/.test(t)

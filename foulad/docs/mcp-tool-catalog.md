@@ -7,7 +7,7 @@ MCP tool name = capability name with dots replaced by underscores. `*` = require
 | --- | --- | --- | --- | --- | --- |
 | `select_business` | session | – | – | `tenant`* | Sets the default business for the MCP session (validated against your memberships). |
 | `current_business` | session | – | – | none | Shows the selected business. |
-| `approvals_list` | read | `operations:read` | viewer | `status`, `limit`* | Lists sensitive operations awaiting or after human approval for a business. Agents cannot approve; a human must decide in Foulad OS Admin. |
+| `approvals_list` | read | `operations:read` | viewer | `status`, `limit`* | Lists sensitive operations awaiting or after human approval for a business. Agents cannot approve; a human must decide in Sedra Admin. |
 | `catalog_categories_create` | write | `catalog:write` | operator | `name`*, `name_ar`, `handle`, `parent_category_id` | Creates a product category in the selected business (optionally under a parent category of the same business). |
 | `catalog_categories_list` | read | `catalog:read` | viewer | none | Lists the selected business's product categories. |
 | `catalog_prices_bulk_update` | **sensitive (approval)** | `catalog:write` | manager | `changes`* | Changes prices of many variants in the business currency. Sensitive: returns a before/after preview and requires human approval before applying. |
@@ -23,7 +23,7 @@ MCP tool name = capability name with dots replaced by underscores. `*` = require
 | `inventory_levels_list` | read | `inventory:read` | viewer | `product_id`, `low_stock_threshold` | Lists stocked, reserved and available quantities per variant and stock location for the selected business. Optionally filter by product or a low-stock threshold. |
 | `inventory_levels_set` | write | `inventory:write` | operator | `variant_id`*, `location_id`*, `stocked_quantity`, `adjust_by`, `note` | Sets the stocked quantity of a variant at one of the business's stock locations (absolute value, or a relative adjustment with `adjust_by`). Supports dry_run. |
 | `inventory_stock_locations_list` | read | `inventory:read` | viewer | none | Lists the selected business's stock locations (warehouses, shops, vending machines). |
-| `jobs_status` | read | `operations:read` | platform | none | Shows the heartbeat of Foulad OS background jobs (last run, status, run count). Platform-wide, read-only. |
+| `jobs_status` | read | `operations:read` | platform | none | Shows the heartbeat of Sedra background jobs (last run, status, run count). Platform-wide, read-only. |
 | `marketplace_payouts_summary` | read | `reports:read` | viewer | `from`, `to` | Totals per vendor for a period: sales, marketplace commission and amount owed to the vendor (fulfilled orders only count as payable). Vendors see only their own line. |
 | `marketplace_vendor_orders_list` | read | `orders:read` | viewer | `vendor_id`, `status`, `limit`* | Per-vendor shares of marketplace orders (items, subtotal, commission, payout, status). Vendors see only their own; operators can filter by vendor. |
 | `marketplace_vendors_list` | read | `catalog:read` | manager | `status` | Lists the vendors selling in this marketplace with status, commission rate, product count and sales in the last 30 days. |
@@ -35,7 +35,7 @@ MCP tool name = capability name with dots replaced by underscores. `*` = require
 | `orders_get` | read | `orders:read` | viewer | `id`* | Returns one order of the selected business including items, totals, payments and fulfillments. |
 | `orders_list` | read | `orders:read` | viewer | `status`, `since`, `limit`*, `offset`* | Lists the selected business's orders, newest first, with payment and fulfillment status. Customer emails are masked. |
 | `orders_refund` | **sensitive (approval)** | `payments:sensitive` | manager | `order_id`*, `amount`, `note` | Refunds all or part of an order's captured payment. Sensitive: creates an approval request; nothing is refunded until a human manager approves. |
-| `platform_capabilities` | read | `platform:read` | platform | none | Lists every Foulad OS capability with its input schema, required scope and whether it needs approval. Only capabilities you hold the scope for are marked usable. |
+| `platform_capabilities` | read | `platform:read` | platform | none | Lists every Sedra capability with its input schema, required scope and whether it needs approval. Only capabilities you hold the scope for are marked usable. |
 | `platform_whoami` | read | `platform:read` | platform | none | Returns the authenticated identity, its granted scopes and the businesses it can access with which role. |
 | `promotions_create` | write | `promotions:write` | manager | `code`*, `type`*, `value`*, `activate`* | Creates an order-level discount code for the selected business (percentage or fixed amount in the business currency). Created as draft unless activate=true. Supports dry_run. |
 | `promotions_list` | read | `promotions:read` | viewer | none | Lists the selected business's promotions (codes, type, value, status). |

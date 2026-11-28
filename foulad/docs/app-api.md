@@ -32,7 +32,7 @@ Send `Authorization: Bearer <access_token>`; on 401, refresh once, then sign in 
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /me` | `user`, `status` (`active`, `application_pending`, `application_rejected`, `no_access`), `experience`, `is_super_admin`, `businesses[]` (`tenant_id, handle, name, mode, role, vendor, currency_code, primary_color`), `application`, `pending_approvals`, `pending_applications` (super admin) |
-| `POST /invitations/redeem` `{ code }` | Join with an invite code `FOS-XXXX-XXXX` (needed with Apple "Hide my email"; email invitations auto-accept on sign-in) |
+| `POST /invitations/redeem` `{ code }` | Join with an invite code `SDR-XXXX-XXXX` (needed with Apple "Hide my email"; email invitations auto-accept on sign-in) |
 | `POST /push/register` `{ token, environment: sandbox\|production, app_version? }` | APNs device token (hex) |
 | `POST /push/unregister` `{ token }` | On sign-out |
 

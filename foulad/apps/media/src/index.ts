@@ -1,5 +1,5 @@
 /**
- * Foulad OS media: read-only public delivery of product images from R2.
+ * Sedra media: read-only public delivery of product images from R2.
  * Uploads happen through Medusa's S3-compatible file provider (R2 S3 API) or
  * the provisioning tools; this Worker never accepts writes and never lists.
  */
@@ -13,7 +13,7 @@ export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     if (req.method !== "GET" && req.method !== "HEAD") return new Response("Method not allowed", { status: 405 })
     const key = decodeURIComponent(new URL(req.url).pathname.slice(1))
-    if (key === "health") return Response.json({ service: "foulad-os-media", ok: true })
+    if (key === "health") return Response.json({ service: "sedra-media", ok: true })
     if (!ALLOWED.test(key) || key.includes("..")) return new Response("Not found", { status: 404 })
     const obj = await env.MEDIA.get(key, { onlyIf: req.headers, range: req.headers })
     if (!obj) return new Response("Not found", { status: 404 })

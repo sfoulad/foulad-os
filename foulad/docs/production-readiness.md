@@ -10,7 +10,7 @@
 | Monitoring and alerting | Railway dashboard; no alert monitors (Pro) | Pro monitors or an external uptime monitor; on-call contact |
 | CI/CD | GitHub Actions CI + security green; Railway deploy-on-push enabled | Branch protection requiring foulad-ci before merge |
 | Capacity | 0.5 vCPU / 0.75 GB, single instance | Raise CPU, split worker, load test, Redis-backed rate limiting before replicas |
-| Merchant self-service | Foulad OS page + API | Tenant-scoped merchant dashboard |
+| Merchant self-service | Sedra page + API | Tenant-scoped merchant dashboard |
 | Identity | Email/password; Foulad ID provider untested | Integrate Foulad ID; MFA for platform admins |
 | Legal / compliance | – | Privacy policy, terms, PDPL (Bahrain Personal Data Protection Law) review, VAT invoicing format |
 | Email / notifications | Not configured | Notification provider (order emails, password reset) |

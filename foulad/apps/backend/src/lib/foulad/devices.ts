@@ -39,7 +39,7 @@ export async function registerDevice(container: Container, tenantId: string, spe
   // Each machine is its own sales channel: web carts never see machine stock or
   // the vend option, and vend orders reserve stock only from this machine.
   const { result: [sc] } = await createSalesChannelsWorkflow(container).run({
-    input: { salesChannelsData: [{ name: `${tenant.name} ${spec.code}`, description: `Foulad OS device channel ${spec.code} (${tenantId})` }] },
+    input: { salesChannelsData: [{ name: `${tenant.name} ${spec.code}`, description: `Sedra device channel ${spec.code} (${tenantId})` }] },
   })
   const scId = sc.id
   await link.create({ foulad_tenant: { foulad_tenant_id: tenantId }, [Modules.SALES_CHANNEL]: { sales_channel_id: scId } })
@@ -66,7 +66,7 @@ export async function registerDevice(container: Container, tenantId: string, spe
   })
   await linkSalesChannelsToStockLocationWorkflow(container).run({ input: { id: loc.id, add: [scId] } })
   await link.create({ foulad_tenant: { foulad_tenant_id: tenantId }, [Modules.STOCK_LOCATION]: { stock_location_id: loc.id } })
-  const secret = generateSecret("fos_dev")
+  const secret = generateSecret("dev")
   const device = await devices.createDevices({
     tenant_id: tenantId, code: spec.code, name: spec.name, kind: "vending_machine",
     stock_location_id: loc.id, sales_channel_id: scId, region_id: region.id,
@@ -81,7 +81,7 @@ export async function registerDevice(container: Container, tenantId: string, spe
  */
 export async function authenticateDevice(container: Container, headers: Record<string, any>, mutating: boolean) {
   const parsed = parseToken(String(headers.authorization ?? "").replace(/^Bearer\s+/i, ""))
-  if (!parsed || !parsed.prefix.startsWith("fos_dev")) throw new FouladError("unauthenticated", "Device credential required")
+  if (!parsed || !/^(fos|sdr)_dev_/.test(parsed.prefix)) throw new FouladError("unauthenticated", "Device credential required")
   const svc = container.resolve(DEVICE_MODULE)
   const [device] = await svc.listDevices({ key_prefix: parsed.prefix }, { take: 1 })
   if (!device || !safeEqualHex(hashSecret(parsed.secret), device.key_hash)) throw new FouladError("unauthenticated", "Invalid device credential")

@@ -4,7 +4,7 @@
 
 | Piece | Where | Region |
 | --- | --- | --- |
-| `foulad-os-backend` (Medusa API + admin + worker, shared mode) | Railway project **Foulad-OS**, environment `production` (used as dev/demo) | Amsterdam `europe-west4-drams3a` |
+| `sedra-backend` (Medusa API + admin + worker, shared mode) | Railway project **Sedra**, environment `production` (used as dev/demo) | Amsterdam `europe-west4-drams3a` |
 | `Postgres` (18), `Redis` | Same project, private network, volumes | Amsterdam |
 | MCP gateway, storefronts, media, backup ingest | Cloudflare Workers (`*.sameh-0d2.workers.dev`), Smart Placement for API-heavy Workers | Global edge |
 
@@ -22,7 +22,7 @@ Container start (`scripts/start.sh`): `medusa db:migrate` → `medusa start`.
 - **Manual:** `railway up` from `foulad/apps/backend`, or redeploy a commit:
   Railway dashboard → service → Deployments → Deploy, or the API
   `serviceInstanceDeployV2(environmentId, serviceId, commitSha)`.
-- **First-time data:** `railway ssh --service foulad-os-backend -- sh -c "cd /app && npx medusa exec ./src/scripts/seed-demo.js"`
+- **First-time data:** `railway ssh --service sedra-backend -- sh -c "cd /app && npx medusa exec ./src/scripts/seed-demo.js"`
   then copy `/tmp/seed-secrets.json` somewhere safe and delete it from the container.
 
 ## Workers

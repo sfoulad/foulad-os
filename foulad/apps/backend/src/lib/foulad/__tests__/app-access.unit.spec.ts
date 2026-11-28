@@ -6,7 +6,7 @@ import { verifyDev } from "../app-auth"
 describe("invite codes", () => {
   it("are human-friendly, unambiguous and stored only as a hash", () => {
     const { code, hash } = generateInviteCode()
-    expect(code).toMatch(/^FOS-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/)
+    expect(code).toMatch(/^SDR-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/)
     expect(hash).toBe(hashInviteCode(code.toLowerCase()))
     expect(hash).not.toContain(code)
   })

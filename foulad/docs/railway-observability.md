@@ -29,5 +29,5 @@
 11. Backend errors and warnings (logs)
 12. HTTP 5xx (logs)
 
-Weekly routine: check panels 1, 3, 4 and 11, and the Foulad OS admin page (approvals,
+Weekly routine: check panels 1, 3, 4 and 11, and the Sedra admin page (approvals,
 failed operations, job heartbeats).

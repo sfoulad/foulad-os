@@ -36,7 +36,7 @@ test("OAuth discovery metadata is published", async () => {
 test("operator: discover, select business, manage product, query inventory, report", async () => {
   const c = await connect(S.api_clients.operator.token)
   const info = c.getServerVersion()
-  assert.equal(info.name, "foulad-os")
+  assert.equal(info.name, "sedra")
   const { tools } = await c.listTools()
   const names = tools.map((t) => t.name)
   for (const n of ["tenants_list", "select_business", "catalog_products_create", "inventory_levels_list", "reports_sales_summary", "orders_refund"]) assert.ok(names.includes(n), n)

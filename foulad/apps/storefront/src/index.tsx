@@ -425,7 +425,7 @@ app.get("/sitemap.xml", async (c) => {
   return c.body(xml, 200, { "content-type": "application/xml", "cache-control": "public, max-age=3600" })
 })
 
-app.get("/health", (c) => c.json({ service: "foulad-os-storefront", ok: true }))
+app.get("/health", (c) => c.json({ service: "sedra-storefront", ok: true }))
 
 app.onError((err, c) => {
   console.error(err)

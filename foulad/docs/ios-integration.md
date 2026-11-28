@@ -44,7 +44,7 @@ SignInWithAppleButton(.signIn) { request in
     let name = [cred.fullName?.givenName, cred.fullName?.familyName].compactMap { $0 }.joined(separator: " ")
     Task {
         try await api.signIn(path: "/auth/apple", body: [
-            "identity_token": idToken, "nonce": nonce,   // raw nonce to Foulad OS
+            "identity_token": idToken, "nonce": nonce,   // raw nonce to Sedra
             "full_name": name, "device_name": UIDevice.current.name,
         ])
     }

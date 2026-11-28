@@ -200,7 +200,7 @@ defineCapability({
     })
     return {
       invitation_id: inv.id, code, expires_at: inv.expires_at, business: t.name, role: input.role, vendor_id: vendorId,
-      share_text: { en: `You're invited to ${t.name} on Foulad OS. Open the Foulad app, sign in with Apple or Google and enter code ${code}.`, ar: `تمت دعوتك إلى ${t.name} على Foulad OS. افتح تطبيق فولاذ وسجّل الدخول عبر Apple أو Google ثم أدخل الرمز ${code}.` },
+      share_text: { en: `You're invited to ${t.name} on Sedra. Open the Sedra app, sign in with Apple or Google and enter code ${code}.`, ar: `تمت دعوتك إلى ${t.name} على سدرة. افتح تطبيق سدرة وسجّل الدخول عبر Apple أو Google ثم أدخل الرمز ${code}.` },
     }
   },
 })

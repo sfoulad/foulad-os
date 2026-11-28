@@ -2,7 +2,7 @@
 
 | API | Base | Auth | Reference |
 | --- | --- | --- | --- |
-| Foulad Agent API | `/foulad/agent` | `Bearer fos_ai_…` / `fos_int_…` | [OpenAPI 3.1 (live)](https://foulad-os-backend-production.up.railway.app/foulad/openapi), [tool catalog](mcp-tool-catalog.md) |
+| Foulad Agent API | `/foulad/agent` | `Bearer sdr_ai_…` / `sdr_int_…` | [OpenAPI 3.1 (live)](https://foulad-os-backend-production.up.railway.app/foulad/openapi), [tool catalog](mcp-tool-catalog.md) |
 | Foulad admin API | `/admin/foulad` | Medusa admin session/JWT | Below |
 | Foulad store API | `/store/foulad` | Publishable key (+ customer JWT where noted) | Below |
 | Device API | `/foulad/devices` | Device token + timestamp + nonce | [devices.md](devices.md) |

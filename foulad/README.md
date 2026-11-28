@@ -1,8 +1,8 @@
-# Foulad OS
+# Sedra (سدرة)
 
-Foulad OS is an AI-operable, multi-brand business and commerce platform built on
+Sedra is an AI-operable, multi-brand business and commerce platform built on
 [Medusa](https://github.com/medusajs/medusa) (MIT). This repository is a genuine
-fork of `medusajs/medusa`. Upstream code is untouched; everything Foulad-specific
+fork of `medusajs/medusa`. Upstream code is untouched; everything Sedra-specific
 lives under `foulad/` and `.github/workflows/foulad-*.yml`.
 
 > Status: **development / demonstration**. It is deployed and tested, but it is not
@@ -56,10 +56,10 @@ Then see [docs/local-development.md](docs/local-development.md).
 - [Database](docs/database.md) · [Environment variables](docs/environment.md) · [API](docs/api.md)
 - [Deployment](docs/deployment.md) · [Operational runbook](docs/runbook.md) · [Upstream sync](docs/upstream-sync.md)
 - [Railway free features & observability](docs/railway-observability.md) · [Cost report](docs/cost-report.md) · [Test results](docs/test-results.md) · [Capability matrix](docs/capability-matrix.md)
-- [Production readiness](docs/production-readiness.md) · [Known limitations](docs/limitations.md) · [ADRs](docs/adr/)
+- [Naming (Sedra)](docs/naming.md) · [Production readiness](docs/production-readiness.md) · [Known limitations](docs/limitations.md) · [ADRs](docs/adr/)
 
 ## License
 
 Foulad code under `foulad/` is MIT. Upstream Medusa is MIT except the Enterprise
 Edition materials listed in `/ENTERPRISE-LICENSE.md` (RBAC, OIDC auth, audit
-modules), which Foulad OS **does not use or derive from**.
+modules), which Sedra **does not use or derive from**.

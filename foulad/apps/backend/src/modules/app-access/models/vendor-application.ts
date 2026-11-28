@@ -1,6 +1,6 @@
 import { model } from "@medusajs/framework/utils"
 
-/** Waiting-list request to sell on Foulad OS: own store (a) or vendor in a marketplace (b). */
+/** Waiting-list request to sell on Sedra: own store (a) or vendor in a marketplace (b). */
 export const VendorApplication = model.define("foulad_vendor_application", {
   id: model.id({ prefix: "vapp" }).primaryKey(),
   applicant_user_id: model.text().index(),

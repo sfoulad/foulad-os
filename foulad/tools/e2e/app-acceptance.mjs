@@ -31,7 +31,7 @@ const assert = (c, m) => { if (!c) throw new Error(m) }
 const ctx = {}
 const MKT = "foulad-market"
 
-console.log(`Foulad app acceptance against ${BASE}`)
+console.log(`Sedra app acceptance against ${BASE}`)
 
 await check("Apple/Google endpoints reject forged tokens", async () => {
   const a = await http("POST", "/foulad/app/auth/apple", { body: { identity_token: "eyJ" + "a".repeat(60), nonce: "n".repeat(32) } })
@@ -113,7 +113,7 @@ await check("operator (super admin) sees all vendors with commission", async () 
 })
 await check("team: vendor owner invites by code; invitee joins as operator of that vendor", async () => {
   const inv = await invoke(ctx.applicant.access_token, "team.invitations.create", MKT, { role: "operator" }, { idempotency_key: `app-${rid()}` })
-  assert(inv.json.ok && /^FOS-/.test(inv.json.data.code), JSON.stringify(inv.json))
+  assert(inv.json.ok && /^SDR-/.test(inv.json.data.code), JSON.stringify(inv.json))
   ctx.staff = await signIn(`staff-${rid()}@example.com`)
   const red = await http("POST", "/foulad/app/invitations/redeem", { token: ctx.staff.access_token, body: { code: inv.json.data.code } })
   assert(red.status === 200 && red.json.joined.vendor_id === ctx.newVendor && red.json.joined.role === "operator", JSON.stringify(red.json))

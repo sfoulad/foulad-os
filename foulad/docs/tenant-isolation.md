@@ -5,7 +5,7 @@
 Medusa 2.23 has one Store per instance. **Sales channels scope catalog
 visibility for storefronts, but they are not a security boundary.** The Admin
 API sees everything, customers and categories are global, and promotion codes
-are global. Foulad OS therefore adds its own tenancy model on top, using only
+are global. Sedra therefore adds its own tenancy model on top, using only
 supported extension points (modules, links, middlewares, routes).
 
 ## Model
@@ -43,6 +43,6 @@ the live Railway deployment; see [test-results.md](test-results.md).
 
 ## Known gaps (documented, not hidden)
 
-- **Merchant staff UI.** Merchants can use the Foulad OS admin page and the tenant API, but not core Medusa Admin screens, which are platform-admin only. A tenant-scoped merchant dashboard is planned.
+- **Merchant staff UI.** Merchants can use the Sedra admin page and the tenant API, but not core Medusa Admin screens, which are platform-admin only. A tenant-scoped merchant dashboard is planned.
 - **Customer identity is platform-global.** One email maps to one account across storefronts, similar to a shared wallet login. Order visibility is per storefront through Foulad routes. Medusa's own `/store/orders` still lists the customer's orders across brands, but only to that same customer.
 - **Strong isolation for independent third-party merchants** (separate legal entities, data residency) should use **one Medusa instance + database per merchant** (Railway service + Postgres each, about $3–6 a month extra per merchant at low traffic). The tenant model and capability layer work unchanged in that topology.

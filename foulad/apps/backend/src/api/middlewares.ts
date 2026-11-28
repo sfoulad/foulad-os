@@ -8,7 +8,7 @@ import { TenantScope } from "../lib/foulad/scope"
  * Core Medusa Admin routes are NOT tenant-aware, so they are reserved for
  * platform administrators. Merchant staff and agents use the tenant-scoped
  * Foulad API (/admin/foulad/*, /foulad/agent/*). The small allow-list lets the
- * dashboard shell load for merchant users so they can reach Foulad OS pages.
+ * dashboard shell load for merchant users so they can reach Sedra pages.
  */
 const SHELL_GETS = [/^\/admin\/users\/me$/, /^\/admin\/stores(\/|$)/, /^\/admin\/feature-flags/, /^\/admin\/notifications/, /^\/admin\/locales/, /^\/admin\/views/, /^\/admin\/settings/, /^\/admin\/plugins/]
 const UNGUARDED = [/^\/admin\/foulad(\/|$)/, /^\/admin\/invites\/accept/]
@@ -24,7 +24,7 @@ async function platformAdminGuard(req: MedusaRequest, res: MedusaResponse, next:
     if (req.method === "GET" && SHELL_GETS.some((r) => r.test(path))) return next()
     try {
       if (ctx.actor_type === "user" && (await isPlatformAdmin(req.scope, ctx.actor_id))) return next()
-      res.status(403).json({ type: "not_allowed", message: "Core Admin API is restricted to platform administrators. Use the Foulad OS tenant API." })
+      res.status(403).json({ type: "not_allowed", message: "Core Admin API is restricted to platform administrators. Use the Sedra app or API." })
     } catch (e) {
       next(e)
     }

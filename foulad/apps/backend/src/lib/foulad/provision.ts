@@ -29,7 +29,7 @@ export async function ensurePlatformBase(container: Container) {
     input: {
       selector: { id: store.id },
       update: {
-        name: "Foulad OS",
+        name: "Sedra",
         supported_currencies: [{ currency_code: "bhd", is_default: true }, { currency_code: "usd" }],
       } as any,
     },
@@ -94,7 +94,7 @@ export async function provisionTenant(container: Container, spec: TenantSpec) {
   })
 
   const { result: [sc] } = await createSalesChannelsWorkflow(container).run({
-    input: { salesChannelsData: [{ name: `${spec.name} storefront`, description: `Foulad OS tenant ${spec.handle} (${tenant.id})` }] },
+    input: { salesChannelsData: [{ name: `${spec.name} storefront`, description: `Sedra tenant ${spec.handle} (${tenant.id})` }] },
   })
   const loc = spec.location ?? { name: `${spec.name} warehouse`, city: "Manama" }
   const { result: [location] } = await createStockLocationsWorkflow(container).run({

@@ -28,7 +28,7 @@ async function authorize(credential) {
 }
 
 test("OAuth: wrong credential is refused, no code issued", async () => {
-  const { post } = await authorize(`fos_ai_000000000000_${"x".repeat(43)}`)
+  const { post } = await authorize(`sdr_ai_000000000000_${"x".repeat(43)}`)
   assert.equal(post.status, 401)
 })
 

@@ -110,7 +110,7 @@ function Credentials({ tenants, mcp }: { tenants: any[]; mcp: any }) {
     <div className="flex flex-col gap-4">
       <Container className="flex flex-col gap-3 p-4">
         <Heading level="h3">Connect an AI assistant (MCP)</Heading>
-        <Text size="small" className="text-ui-fg-subtle">MCP endpoint: <code>{mcp.endpoint ?? "not configured"}</code>. Issue a credential, then paste it when your AI client opens the Foulad OS authorization page (or send it as a Bearer token).</Text>
+        <Text size="small" className="text-ui-fg-subtle">MCP endpoint: <code>{mcp.endpoint ?? "not configured"}</code>. Issue a credential, then paste it when your AI client opens the Sedra authorization page (or send it as a Bearer token).</Text>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
           <div><Label>Name</Label><Input value={name} onChange={(e) => setName(e.target.value)} /></div>
           <div><Label>Permissions</Label>
@@ -176,13 +176,13 @@ function Audit() {
   )
 }
 
-const FouladOsPage = () => {
+const SedraPage = () => {
   const { data, isLoading, error } = useQuery({ queryKey: ["foulad-overview"], queryFn: () => fetchJson("/admin/foulad/overview"), refetchInterval: 60_000 })
   return (
     <div className="flex flex-col gap-4">
       <Container className="p-4">
-        <Heading level="h1">Foulad OS</Heading>
-        <Text className="text-ui-fg-subtle">Businesses, AI operators, approvals and audit across the platform.</Text>
+        <Heading level="h1">Sedra</Heading>
+        <Text className="text-ui-fg-subtle">Businesses, AI operators, approvals and audit across Sedra.</Text>
       </Container>
       {isLoading ? <Text>Loading…</Text> : error ? <Text>{(error as any).message}</Text> : (
         <Tabs defaultValue="overview">
@@ -199,6 +199,6 @@ const FouladOsPage = () => {
   )
 }
 
-export const config = defineRouteConfig({ label: "Foulad OS", icon: BuildingStorefront })
+export const config = defineRouteConfig({ label: "Sedra", icon: BuildingStorefront })
 
-export default FouladOsPage
+export default SedraPage

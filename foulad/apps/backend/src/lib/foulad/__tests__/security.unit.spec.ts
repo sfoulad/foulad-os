@@ -12,6 +12,10 @@ describe("credentials", () => {
     expect(s.hash).toBe(hashSecret(p.secret))
     expect(s.hash).not.toContain(p.secret)
   })
+  it("issues Sedra-prefixed tokens and still accepts legacy fos_ tokens", () => {
+    expect(generateSecret("fos_ai").token).toMatch(/^sdr_ai_[0-9a-f]{12}_/)
+    expect(parseToken("fos_ai_0123456789ab_" + "a".repeat(43))?.prefix).toBe("fos_ai_0123456789ab")
+  })
   it("rejects malformed tokens", () => {
     for (const t of ["", "Bearer x", "fos_ai_zz_abc", "fos_xx_0123456789ab_" + "a".repeat(43), "fos_ai_0123456789ab_" + "a".repeat(42)]) expect(parseToken(t)).toBeNull()
   })
