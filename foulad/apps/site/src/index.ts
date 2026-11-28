@@ -2,6 +2,8 @@
  * sedra.one public site: home, privacy policy, terms, support. Bilingual (EN / سيدرا AR).
  * Static, no cookies, no scripts, no tracking.
  */
+import { apiReference, devCss, loadSpec, mcpGuide, overview } from "./developers"
+
 const LOGO = "https://media.sedra.one/media/brand/sedra-icon-transparent-512.png"
 const UPDATED = "28 November 2026"
 const CONTACT = "privacy@sedra.one" // Cloudflare Email Routing -> owner inbox
@@ -187,7 +189,7 @@ function homePage(l: Lang, draft: boolean) {
   const h = HOME[l], t = T[l]
   return `${head(l, "/", `${name(l)}: ${t.tagline}`)}<body class="${l}"><a class="skip" href="#main">${l === "ar" ? "تخطَّ إلى المحتوى" : "Skip to content"}</a>
 <header class="nav"><div class="nav-in"><a class="brand" href="${href(l, "/")}"><img src="${LOGO}" alt="" width="24" height="25">${name(l)}</a>
-<nav aria-label="Main"><a href="${href(l, "/privacy")}">${t.nav.privacy}</a><a href="${href(l, "/terms")}">${t.nav.terms}</a><a href="${href(l, "/support")}">${t.nav.support}</a><a class="lang" href="${otherHref(l, "/")}" lang="${l === "ar" ? "en" : "ar"}">${l === "ar" ? "EN" : "ع"}</a></nav></div></header>
+<nav aria-label="Main"><a href="/developers">${l === "ar" ? "المطورون" : "Developers"}</a><a href="${href(l, "/privacy")}">${t.nav.privacy}</a><a href="${href(l, "/terms")}">${t.nav.terms}</a><a href="${href(l, "/support")}">${t.nav.support}</a><a class="lang" href="${otherHref(l, "/")}" lang="${l === "ar" ? "en" : "ar"}">${l === "ar" ? "EN" : "ع"}</a></nav></div></header>
 ${draft ? `<div class="draft">${l === "ar" ? "مسودة للمراجعة: لم تُنشر بعد." : "Draft for review: not published yet."}</div>` : ""}
 <main id="main"><section class="hero"><img class="mark" src="${LOGO}" alt="${name(l)}" width="120" height="123"><p class="eyebrow">${h.eyebrow}</p><h1>${h.h1}</h1><p class="lede">${h.lede}</p>
 <div class="ctas"><a class="btn" href="mailto:${CONTACT}">${h.cta}</a><a class="btn btn-ghost" href="${href(l, "/privacy")}">${h.cta2}</a></div></section>
@@ -195,7 +197,7 @@ ${draft ? `<div class="draft">${l === "ar" ? "مسودة للمراجعة: لم 
 <ul class="cards">${h.cards.map(([a, b]) => `<li class="card"><h3>${a}</h3><p>${b}</p></li>`).join("")}</ul></div></section></main>
 <footer class="foot"><div class="wrap"><div class="foot-grid"><div><a class="brand" href="${href(l, "/")}"><img src="${LOGO}" alt="" width="24" height="25">${name(l)}</a><p class="tagline">${t.tagline}</p></div>
 <div><h2>${h.legal}</h2><ul><li><a href="${href(l, "/privacy")}">${t.nav.privacy}</a></li><li><a href="${href(l, "/terms")}">${t.nav.terms}</a></li></ul></div>
-<div><h2>${h.help}</h2><ul><li><a href="${href(l, "/support")}">${t.nav.support}</a></li><li><a href="mailto:${CONTACT}">${CONTACT}</a></li></ul></div></div>
+<div><h2>${h.help}</h2><ul><li><a href="/developers">${l === "ar" ? "للمطورين (API و MCP)" : "Developers (API & MCP)"}</a></li><li><a href="${href(l, "/support")}">${t.nav.support}</a></li><li><a href="mailto:${CONTACT}">${CONTACT}</a></li></ul></div></div>
 <div class="legal-row"><span>${t.rights}</span><a href="${otherHref(l, "/")}" style="text-decoration:none">${t.nav.lang}</a></div></div></footer></body></html>`
 }
 
@@ -219,6 +221,17 @@ ${draft ? `<div class="draft" style="margin:0 0 1rem">${l === "ar" ? "مسودة
 </div></div></body></html>`
 }
 
+function devPage(path: string, title: string, inner: string, draft: boolean) {
+  const tab = (p: string, label: string) => `<a href="${p}" class="${p === path ? "on" : ""}">${label}</a>`
+  return `${head("en", path, `${title} · Sedra Developers`).replace("</style>", devCss + "</style>")}<body class="doc dev en"><div class="wide"><div class="wide-inner">
+<div class="wide-head"><a href="/" class="brand"><img src="${LOGO}" alt="" width="36" height="37">Sedra <span style="font-weight:500;color:var(--slate-500)">Developers</span></a><a class="pill" href="/">sedra.one</a></div>
+${draft ? `<div class="draft" style="margin:0 0 1rem">Draft for review: not published yet.</div>` : ""}
+<nav class="doc-nav">${tab("/developers", "Overview")}${tab("/developers/api", "API reference")}${tab("/developers/mcp", "MCP")}</nav>
+<div class="legal">${inner}</div>
+<p class="doc-foot"><a href="/">Sedra</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/support">Support</a></p>
+</div></div></body></html>`
+}
+
 export default {
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url)
@@ -229,7 +242,18 @@ export default {
     if (path === "/ar" || path.startsWith("/ar/")) { lang = "ar"; path = path.slice(3) || "/" }
     const t = T[lang]
     let html: string | null = null
-    if (path === "/") html = homePage(lang, draft)
+    if (path === "/developers" || path.startsWith("/developers/")) {
+      try {
+        const spec = await loadSpec()
+        const p = path
+        html = p === "/developers" ? devPage(p, "Overview", overview(), draft)
+          : p === "/developers/api" ? devPage(p, "API reference", apiReference(spec), draft)
+          : p === "/developers/mcp" ? devPage(p, "MCP", mcpGuide(spec), draft)
+          : null
+      } catch {
+        return new Response("Developer docs are temporarily unavailable", { status: 503 })
+      }
+    } else if (path === "/") html = homePage(lang, draft)
     else if (path === "/privacy") html = docPage(lang, path, t.nav.privacy, PRIVACY[lang], draft)
     else if (path === "/terms") html = docPage(lang, path, t.nav.terms, TERMS[lang], draft)
     else if (path === "/support") html = docPage(lang, path, t.nav.support, SUPPORT[lang], draft)
