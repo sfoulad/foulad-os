@@ -4,6 +4,10 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   "observability": { "enabled": true },
-  // Preview on workers.dev first. The sedra.one apex route is added only after the owner approves the texts.
-  "workers_dev": true
+  // Public site, approved by the owner on 2026-11-28. www redirects to the apex in code.
+  "workers_dev": true,
+  "routes": [
+    { "pattern": "sedra.one", "custom_domain": true },
+    { "pattern": "www.sedra.one", "custom_domain": true }
+  ]
 }

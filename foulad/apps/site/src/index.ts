@@ -225,6 +225,7 @@ export default {
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url)
     if (url.pathname === "/health") return Response.json({ service: "sedra-site", ok: true })
+    if (url.hostname === "www.sedra.one") return Response.redirect(`https://sedra.one${url.pathname}${url.search}`, 301)
     const draft = !url.hostname.endsWith("sedra.one")
     let path = url.pathname.replace(/\/$/, "") || "/"
     let lang: Lang = "en"
