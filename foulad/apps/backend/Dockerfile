@@ -11,6 +11,9 @@ COPY . .
 RUN npx medusa build && cd .medusa/server && npm ci --omit=dev --no-audit --no-fund
 
 FROM node:22.22-bookworm-slim AS runtime
+# Railway passes the commit SHA as a build arg; baking it in keeps /foulad/health accurate after rollbacks.
+ARG RAILWAY_GIT_COMMIT_SHA=unknown
+ENV FOULAD_BUILD_SHA=${RAILWAY_GIT_COMMIT_SHA}
 ENV NODE_ENV=production MEDUSA_DISABLE_TELEMETRY=true PORT=9000
 WORKDIR /app
 # pg_dump matching the Railway Postgres major version (18) from the official PGDG repository,

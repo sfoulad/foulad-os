@@ -1,0 +1,64 @@
+# Foulad OS
+
+Foulad OS is an AI-operable, multi-brand business and commerce platform built on
+[Medusa](https://github.com/medusajs/medusa) (MIT). This repository is a genuine
+fork of `medusajs/medusa`. Upstream code is untouched; everything Foulad-specific
+lives under `foulad/` and `.github/workflows/foulad-*.yml`.
+
+> Status: **development / demonstration**. It is deployed and tested, but it is not
+> production-ready. See [docs/production-readiness.md](docs/production-readiness.md).
+
+## Live development environment
+
+| Component | URL | Hosting |
+| --- | --- | --- |
+| Commerce API + Medusa Admin | https://foulad-os-backend-production.up.railway.app (admin at `/app`) | Railway, Amsterdam |
+| Agent API (OpenAPI 3.1) | https://foulad-os-backend-production.up.railway.app/foulad/openapi | Railway |
+| MCP gateway | https://foulad-os-mcp.sameh-0d2.workers.dev/mcp | Cloudflare Workers |
+| Foulad Store (demo, English) | https://foulad-os-store-foulad.sameh-0d2.workers.dev | Cloudflare Workers |
+| Midad Store (demo, Arabic) | https://foulad-os-store-midad.sameh-0d2.workers.dev | Cloudflare Workers |
+| Media (R2) | https://foulad-os-media.sameh-0d2.workers.dev | Cloudflare Workers + R2 |
+
+All data is demonstration data. Payments use the Foulad sandbox provider (no real money).
+
+## Layout
+
+```
+foulad/
+  apps/backend        Medusa 2.23.1 application + Foulad modules (Railway)
+  apps/mcp-gateway    Remote MCP server, OAuth 2.1 (Cloudflare Workers)
+  apps/storefront     Multi-brand storefront foundation (Cloudflare Workers)
+  apps/media          Read-only R2 media delivery (Cloudflare Workers)
+  apps/backup-ingest  Write-only encrypted backup sink (Cloudflare Workers + R2)
+  tools/e2e           Black-box acceptance suite (48 checks)
+  tools/backup        Backup decryption and restore
+  tools/media         Demo artwork generator
+  infra/              Local development dependencies (Docker Compose)
+  docs/               Architecture, security, runbooks, ADRs, reports
+```
+
+## Quick start (local)
+
+```bash
+docker compose -f foulad/infra/docker-compose.dev.yml up -d
+cd foulad/apps/backend && npm ci && npx medusa db:migrate && npm run seed:demo && npm run dev
+```
+
+Then see [docs/local-development.md](docs/local-development.md).
+
+## Documentation
+
+- [Architecture](docs/architecture.md) · [Tenant isolation](docs/tenant-isolation.md) · [Security model](docs/security.md)
+- [AI administration and MCP](docs/mcp.md) · [MCP tool catalog](docs/mcp-tool-catalog.md) · [Agentic commerce standards](docs/agentic-commerce.md)
+- [Storefront and themes](docs/storefront.md) · [Payments](docs/payments.md) · [Identity (Foulad ID)](docs/identity.md)
+- [Devices / Foulad ATM](docs/devices.md) · [Mobile apps and FluxStore](docs/mobile.md) · [Business OS modules](docs/business-os.md)
+- [Database](docs/database.md) · [Environment variables](docs/environment.md) · [API](docs/api.md)
+- [Deployment](docs/deployment.md) · [Operational runbook](docs/runbook.md) · [Upstream sync](docs/upstream-sync.md)
+- [Cost report](docs/cost-report.md) · [Test results](docs/test-results.md) · [Capability matrix](docs/capability-matrix.md)
+- [Production readiness](docs/production-readiness.md) · [Known limitations](docs/limitations.md) · [ADRs](docs/adr/)
+
+## License
+
+Foulad code under `foulad/` is MIT. Upstream Medusa is MIT except the Enterprise
+Edition materials listed in `/ENTERPRISE-LICENSE.md` (RBAC, OIDC auth, audit
+modules), which Foulad OS **does not use or derive from**.

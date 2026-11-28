@@ -5,7 +5,7 @@ import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 /** GET /foulad/health — deep health check (DB + job heartbeat). /health stays Medusa's liveness probe. */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   const started = Date.now()
-  const out: any = { service: "foulad-os", version: process.env.RAILWAY_GIT_COMMIT_SHA?.slice(0, 7) ?? "dev", worker_mode: process.env.MEDUSA_WORKER_MODE ?? "shared" }
+  const out: any = { service: "foulad-os", version: (process.env.FOULAD_BUILD_SHA ?? process.env.RAILWAY_GIT_COMMIT_SHA ?? "dev").slice(0, 7), deployment: process.env.RAILWAY_DEPLOYMENT_ID?.slice(0, 8) ?? null, worker_mode: process.env.MEDUSA_WORKER_MODE ?? "shared" }
   try {
     const pg = (req.scope as any).resolve(ContainerRegistrationKeys.PG_CONNECTION)
     await pg.raw("select 1")
