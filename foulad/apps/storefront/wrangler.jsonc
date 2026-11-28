@@ -8,14 +8,15 @@
   // Smart placement keeps the Worker near the Amsterdam API while the CDN edge stays near GCC shoppers.
   "placement": { "mode": "smart" },
   "vars": { "MEDUSA_URL": "http://localhost:9000", "PUBLISHABLE_KEY": "set-per-env" },
+  // Publishable keys are public by design (they only select a storefront sales channel).
   "env": {
     "foulad": {
       "name": "foulad-os-store-foulad",
-      "vars": { "MEDUSA_URL": "REPLACE_WITH_BACKEND_URL", "PUBLISHABLE_KEY": "REPLACE_WITH_FOULAD_PK" }
+      "vars": { "MEDUSA_URL": "https://foulad-os-backend-production.up.railway.app", "PUBLISHABLE_KEY": "pk_ccc8aa9718ae70bac46d4c9172f8cb3a5e8faf0dc521c30248239725d12ca241" }
     },
     "midad": {
       "name": "foulad-os-store-midad",
-      "vars": { "MEDUSA_URL": "REPLACE_WITH_BACKEND_URL", "PUBLISHABLE_KEY": "REPLACE_WITH_MIDAD_PK" }
+      "vars": { "MEDUSA_URL": "https://foulad-os-backend-production.up.railway.app", "PUBLISHABLE_KEY": "pk_7228499889dc4775b091c98dfcd9703734b05a3dbd98a913745ae95db545c40e" }
     }
   }
 }

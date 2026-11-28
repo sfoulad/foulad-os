@@ -1,0 +1,6 @@
+{
+  "name": "@foulad-os/backup-ingest",
+  "private": true,
+  "license": "MIT",
+  "scripts": { "deploy": "wrangler deploy" }
+}

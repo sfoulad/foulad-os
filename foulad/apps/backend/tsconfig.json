@@ -27,9 +27,10 @@
     ".medusa/types/*"
   ],
   "exclude": [
-    "node_modules",
-    ".medusa/server",
+    ".cache",
     ".medusa/admin",
-    ".cache"
+    ".medusa/server",
+    "node_modules",
+    "src/admin"
   ]
 }

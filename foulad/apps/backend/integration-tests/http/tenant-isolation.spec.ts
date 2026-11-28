@@ -7,7 +7,6 @@ import { TENANT_MODULE } from "../../src/modules/tenant"
 jest.setTimeout(180 * 1000)
 
 medusaIntegrationTestRunner({
-  inApp: true,
   env: {},
   testSuite: ({ api, getContainer }) => {
     describe("Foulad OS tenant isolation", () => {
