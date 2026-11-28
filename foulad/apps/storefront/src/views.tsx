@@ -103,7 +103,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         <main id="main" class="wrap">{children}</main>
         <footer class="site">
           <div class="wrap">
-            <div>© {new Date().getFullYear()} {tn.name} · {ctx.t.demo}</div>
+            <div>© {new Date().getFullYear()} {(ctx.locale === "ar" && tn.name_ar) || tn.name}{tn.demo_data !== false ? ` · ${ctx.t.demo}` : ""}</div>
             <div class="small">{ctx.t.powered}</div>
           </div>
         </footer>

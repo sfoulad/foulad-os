@@ -31,7 +31,7 @@ export const GET = appRoute({ superAdmin: true }, async (req) => {
       id: t.id, handle: t.handle, name: t.name, status: t.status, mode: t.mode, default_locale: t.default_locale, supported_locales: t.supported_locales,
       currency_code: t.default_currency_code, timezone: t.timezone, domains: t.domains?.hosts ?? [], settings: { accepting_vendors: t.settings?.accepting_vendors ?? null, payment_providers: t.settings?.payment_providers ?? [] },
       created_at: t.created_at,
-      industry: t.industry ?? null, logo_url: logoOf(site), roles: await businessRoles(s, t),
+      industry: t.industry ?? null, name_ar: t.settings?.name_ar ?? null, demo_data: t.settings?.demo_data !== false, logo_url: logoOf(site), roles: await businessRoles(s, t),
     },
     team: { people: members.filter((m: any) => m.actor_type === "user").map((m: any) => ({ user_id: m.actor_id, role: m.role, vendor_id: m.vendor_id })), ai_and_integrations: clients.length },
     sales_channels: channels.map((c: any) => ({ id: c.id, name: c.name, disabled: c.is_disabled })),
@@ -45,25 +45,32 @@ const logoOf = (site: any) => site?.published?.branding?.logo_url ?? site?.draft
 /**
  * POST /sedra/app/admin/tenants/:id { mode?, status?, accepting_vendors?, remove_development_hosts? } (super admin).
  * mode switches marketplace OPERATOR mode (hosting vendors); it is not how a business joins a marketplace (see participations).
+ * name, name_ar, logo_text {en, ar}, demo_data change the display identity only (handle and ids never change); audited.
  * remove_development_hosts drops legacy hostname hints that cannot exist publicly (e.g. *.demo.foulad-os); audited.
  */
 export const POST = appRoute(
-  { superAdmin: true, body: z.object({ mode: z.enum(["single", "marketplace"]).optional(), status: z.enum(["active", "suspended"]).optional(), accepting_vendors: z.boolean().optional(), remove_development_hosts: z.boolean().optional(), sedra_marketplace: z.boolean().optional() }) },
+  { superAdmin: true, body: z.object({ mode: z.enum(["single", "marketplace"]).optional(), status: z.enum(["active", "suspended"]).optional(), accepting_vendors: z.boolean().optional(), remove_development_hosts: z.boolean().optional(), sedra_marketplace: z.boolean().optional(),
+    name: z.string().trim().min(1).max(120).optional(), name_ar: z.string().trim().min(1).max(120).nullable().optional(),
+    logo_text: z.object({ en: z.string().trim().min(1).max(60), ar: z.string().trim().min(1).max(60) }).strict().optional(),
+    demo_data: z.boolean().optional() }) },
   async (req, b, ctx) => {
     const svc = (req.scope as any).resolve(TENANT_MODULE)
     const [t] = await svc.listTenants(String(req.params.id).startsWith("ten_") ? { id: req.params.id } : { handle: req.params.id }, { take: 1 })
     if (!t) throw new FouladError("not_found", "Business not found")
     if (b.sedra_marketplace && (b.mode ?? t.mode) !== "marketplace") throw new FouladError("invalid_input", "Only a marketplace can be the Sedra Marketplace")
-    const settings = { ...(t.settings ?? {}), ...(b.accepting_vendors !== undefined ? { accepting_vendors: b.accepting_vendors } : {}), ...(b.sedra_marketplace !== undefined ? { sedra_marketplace: b.sedra_marketplace } : {}) }
+    const settings = { ...(t.settings ?? {}), ...(b.accepting_vendors !== undefined ? { accepting_vendors: b.accepting_vendors } : {}), ...(b.sedra_marketplace !== undefined ? { sedra_marketplace: b.sedra_marketplace } : {}), ...(b.name_ar !== undefined ? { name_ar: b.name_ar } : {}), ...(b.demo_data !== undefined ? { demo_data: b.demo_data } : {}) }
+    const settingsChanged = b.accepting_vendors !== undefined || b.sedra_marketplace !== undefined || b.name_ar !== undefined || b.demo_data !== undefined
     const hosts: string[] = t.domains?.hosts ?? []
     const removed = b.remove_development_hosts ? hosts.filter((h) => isDevelopmentHost(String(h).toLowerCase())) : []
     const u = await svc.updateTenants({
       id: t.id, ...(removed.length ? { domains: { ...(t.domains ?? {}), hosts: hosts.filter((h) => !removed.includes(h)) } } : {}), ...(b.mode ? { mode: b.mode } : {}), ...(b.status ? { status: b.status } : {}),
-      ...(b.accepting_vendors !== undefined || b.sedra_marketplace !== undefined ? { settings } : {}),
+      ...(settingsChanged ? { settings } : {}), ...(b.name ? { name: b.name } : {}),
+      ...(b.logo_text ? { theme: { ...(t.theme ?? {}), logo_text: b.logo_text } } : {}),
     })
     if (b.mode) await syncMarketplaceModule(req.scope, u.id, b.mode)
+    if (b.name || b.name_ar !== undefined || b.logo_text || b.demo_data !== undefined) await audit(req.scope, ctx!.actor, t.id, "admin.tenants.identity", "sensitive", { name: b.name, name_ar: b.name_ar, logo_text: b.logo_text, demo_data: b.demo_data }, { previous_name: t.name, handle: t.handle })
     if (b.sedra_marketplace !== undefined) await audit(req.scope, ctx!.actor, t.id, "admin.tenants.sedra_marketplace", "sensitive", { sedra_marketplace: b.sedra_marketplace }, { tenant_id: t.id })
     if (removed.length) { invalidateDomainStatuses(); await audit(req.scope, ctx!.actor, t.id, "admin.tenants.remove_development_hosts", "write", { hosts: removed }, { remaining: u.domains?.hosts ?? [] }) }
-    return { tenant: { id: u.id, handle: u.handle, name: u.name, mode: u.mode, status: u.status, accepting_vendors: u.settings?.accepting_vendors ?? null, sedra_marketplace: u.settings?.sedra_marketplace ?? null, domains: u.domains?.hosts ?? [] }, removed_hosts: removed }
+    return { tenant: { id: u.id, handle: u.handle, name: u.name, mode: u.mode, status: u.status, accepting_vendors: u.settings?.accepting_vendors ?? null, sedra_marketplace: u.settings?.sedra_marketplace ?? null, name_ar: u.settings?.name_ar ?? null, demo_data: u.settings?.demo_data !== false, domains: u.domains?.hosts ?? [] }, removed_hosts: removed }
   }
 )

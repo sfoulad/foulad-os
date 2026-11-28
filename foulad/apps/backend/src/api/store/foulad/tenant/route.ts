@@ -2,6 +2,7 @@ import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { Modules } from "@medusajs/framework/utils"
 import { sendError } from "../../../../lib/foulad/http"
 import { storeTenant } from "../_tenant"
+import { isSedraMarketplace } from "../../../../lib/foulad/architecture"
 
 /** GET /store/foulad/tenant — public storefront configuration (explicit allow-list of fields). */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
@@ -14,6 +15,9 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
       tenant: {
         handle: t.handle,
         name: t.name,
+        name_ar: t.settings?.name_ar ?? null,
+        demo_data: t.settings?.demo_data !== false,
+        is_sedra_marketplace: isSedraMarketplace(t),
         default_locale: t.default_locale,
         supported_locales: t.supported_locales?.locales ?? ["en"],
         currency_code: t.default_currency_code,

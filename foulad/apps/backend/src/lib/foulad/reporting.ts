@@ -354,7 +354,7 @@ export async function commissionsReport(c: C, f: Filters) {
     series: g((r) => bucketOf(r.created_at, f.interval, f.timezone), (r) => ({ bucket: bucketOf(r.created_at, f.interval, f.timezone) })).sort((a, b) => a.bucket.localeCompare(b.bucket)),
     by_marketplace: g((r) => r.marketplace_tenant_id, (r) => ({ tenant_id: r.marketplace_tenant_id, handle: r.marketplace_handle, name: r.marketplace_name, commission_recipient: r.recipient })),
     by_vendor: g((r) => r.vendor_id, (r) => ({ vendor_id: r.vendor_id, handle: r.vendor_handle, name: r.vendor_name, merchant_tenant_id: r.merchant_tenant_id ?? null })),
-    payouts: { confirmed: rows.filter((r) => r.settlement === "settled").length, note: "Only shares marked settled with a payout reference count as paid out. Nothing here moves money." },
+    payouts: { enabled: process.env.SEDRA_PAYOUTS_ENABLED === "1", confirmed: rows.filter((r) => r.settlement === "settled").length, note: "Payouts are not enabled yet; payable amounts accrue and nothing is paid out. Only shares marked settled with a payout reference count as paid out. Nothing here moves money." },
     definitions: COMMISSION_DEFINITIONS,
   }
 }

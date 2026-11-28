@@ -358,7 +358,7 @@ await check("merchant report equals the platform report filtered to that busines
   const mk = await http("GET", `/sedra/app/businesses/${NOQAT}/reports/marketplace?${qs(p)}`, { token: admin })
   assert(mk.status === 200 && Array.isArray(mk.json.as_participant) && mk.json.as_operator === null, "marketplace channel report")
 })
-await check("commissions: Sedra vs operator split, vendor payable by settlement, settle needs a payable share and a reference", async () => {
+await check("commissions: Sedra vs operator split, vendor payable by settlement, payouts disabled", async () => {
   const r = await http("GET", `/sedra/app/admin/finance/commissions?${qs({ ...YEAR, environment: "sandbox" })}`, { token: admin })
   assert(r.status === 200 && Array.isArray(r.json.summary.by_currency) && r.json.definitions.commission_earned, `status ${r.status}`)
   for (const c of r.json.summary.by_currency) {
@@ -366,7 +366,8 @@ await check("commissions: Sedra vs operator split, vendor payable by settlement,
     assert(milli(c.vendor_net_earnings) === milli(c.vendor_gross_earnings) - milli(c.commission_earned.sedra) - milli(c.commission_earned.operators), "net = gross - commission")
   }
   const refused = await http("POST", "/sedra/app/admin/marketplace/vendor-orders/vord_missing/settle", { token: admin, body: { reference: "BANK-1", confirmed: true } })
-  assert(refused.status === 404, "unknown share")
+  assert(refused.status === 403 && refused.json.error.details.reason === "payouts_not_enabled", `payouts disabled ${refused.status}`)
+  assert(r.json.payouts.enabled === false, "report says payouts are disabled")
   const noRef = await http("POST", "/sedra/app/admin/marketplace/vendor-orders/vord_missing/settle", { token: admin, body: { confirmed: true } })
   assert(noRef.status === 400, "reference required")
 })
@@ -381,6 +382,8 @@ await check("Sedra platform overview excludes merchant sales and test data; no i
   const r = await http("GET", `/sedra/app/admin/finance/overview?${qs(YEAR)}`, { token: admin })
   assert(r.status === 200 && r.json.excluded.includes("merchant sales"), `status ${r.status}`)
   for (const c of r.json.by_currency) assert(c.profit === null && c.platform_costs === null, "no invented profit")
+  const mk = await http("GET", `/store/sedra/tenant`, { pk: PK(MKT) })
+  assert(mk.status === 200 && mk.json.tenant.is_sedra_marketplace === true && typeof mk.json.tenant.demo_data === "boolean", "store tenant marketplace fields")
   const f = await http("GET", `/sedra/app/admin/finance?${qs(YEAR)}`, { token: admin })
   assert(f.status === 200 && f.json.merchant_sales && f.json.sedra_platform_revenue && f.json.reports?.sedra_platform, "legacy fields kept + reports")
   const an = await http("GET", `/sedra/app/admin/analytics?${qs({ ...YEAR, interval: "quarter" })}`, { token: admin })

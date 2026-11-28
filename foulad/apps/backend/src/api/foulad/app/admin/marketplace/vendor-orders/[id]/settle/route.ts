@@ -6,9 +6,11 @@ import { audit } from "../../../../../../../../lib/foulad/admin-audit"
 
 /**
  * POST /sedra/app/admin/marketplace/vendor-orders/{id}/settle { reference, confirmed: true } — records a payout that has
- * ACTUALLY been made (bank or provider reference required). Only payable shares can be settled. Nothing here moves money.
+ * ACTUALLY been made (bank or provider reference required). Disabled (403 payouts_not_enabled) unless SEDRA_PAYOUTS_ENABLED=1. Only payable shares can be settled. Nothing here moves money.
  */
 export const POST = appRoute({ superAdmin: true, limit: 30, body: z.object({ reference: z.string().min(3).max(120), confirmed: z.literal(true) }).strict() }, async (req, b, ctx) => {
+  // Owner decision (2026-11-29): payouts stay disabled until the gateway integrations and settlement architecture are verified.
+  if (process.env.SEDRA_PAYOUTS_ENABLED !== "1") throw new FouladError("forbidden", "Vendor payouts are not enabled yet", { reason: "payouts_not_enabled" })
   const svc = (req.scope as any).resolve(MARKETPLACE_MODULE)
   const [v] = await svc.listVendorOrders({ id: req.params.id }, { take: 1 })
   if (!v) throw new FouladError("not_found", "Vendor order not found")
