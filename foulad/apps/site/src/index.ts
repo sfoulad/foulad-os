@@ -2,7 +2,7 @@
  * sedra.one public site: home, privacy policy, terms, support. Bilingual (EN / سيدرا AR).
  * Static, no cookies, no scripts, no tracking.
  */
-const LOGO = "https://media.sedra.one/media/brand/sedra-icon-final-512.png"
+const LOGO = "https://media.sedra.one/media/brand/sedra-icon-transparent-512.png"
 const UPDATED = "28 November 2026"
 const CONTACT = "privacy@sedra.one" // TODO(owner): confirm a monitored contact address before publishing
 
@@ -12,10 +12,10 @@ const css = `:root{--bg:#fff;--fg:#111;--muted:#5f6368;--line:#e6e6e6;--accent:#
 @media (prefers-color-scheme:dark){:root{--bg:#0e0f10;--fg:#f2f2f2;--muted:#a3a7ad;--line:#26282b;--accent:#f2f2f2}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","IBM Plex Sans Arabic",Tahoma,sans-serif}
 .wrap{max-width:760px;margin:0 auto;padding:0 20px}header{display:flex;align-items:center;justify-content:space-between;padding:20px 0;border-bottom:1px solid var(--line)}
-.brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--fg);font-weight:700;font-size:20px}.brand img{width:40px;height:40px;border-radius:9px}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--fg);font-weight:700;font-size:20px}.brand img{width:38px;height:auto}
 nav a{color:var(--muted);text-decoration:none;margin-inline-start:16px;font-size:15px}nav a:hover{color:var(--fg)}
 main{padding:40px 0 60px}h1{font-size:clamp(28px,5vw,40px);line-height:1.2;margin:0 0 12px}h2{font-size:20px;margin:32px 0 8px}p,li{color:var(--fg)}.muted{color:var(--muted)}
-.hero{text-align:center;padding:48px 0 24px}.hero img{width:128px;height:128px;border-radius:28px;box-shadow:0 8px 30px rgba(0,0,0,.12)}
+.hero{text-align:center;padding:48px 0 24px}.hero img{width:132px;height:auto;filter:drop-shadow(0 10px 22px rgba(0,0,0,.16))}
 .draft{border:1px dashed #c58b00;background:rgba(197,139,0,.08);padding:10px 14px;border-radius:8px;font-size:14px;margin-bottom:24px}
 footer{border-top:1px solid var(--line);padding:20px 0 40px;color:var(--muted);font-size:14px}a{color:var(--accent)}`
 
@@ -119,7 +119,7 @@ export default {
     if (path === "/ar" || path.startsWith("/ar/")) { lang = "ar"; path = path.slice(3) || "/" }
     const t = T[lang]
     const body =
-      path === "/" ? `<section class="hero"><img src="${LOGO}" alt="${lang === "ar" ? "سيدرا" : "Sedra"}" width="128" height="128"><h1>${lang === "ar" ? "سيدرا" : "Sedra"}</h1><p style="font-size:20px">${t.tagline}</p><p class="muted">${t.intro}</p></section>`
+      path === "/" ? `<section class="hero"><img src="${LOGO}" alt="${lang === "ar" ? "سيدرا" : "Sedra"}" width="132" height="135"><h1>${lang === "ar" ? "سيدرا" : "Sedra"}</h1><p style="font-size:20px">${t.tagline}</p><p class="muted">${t.intro}</p></section>`
       : path === "/privacy" ? PRIVACY[lang]
       : path === "/terms" ? TERMS[lang]
       : path === "/support" ? SUPPORT[lang]
