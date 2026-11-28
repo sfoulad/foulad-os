@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { moduleStates } from "../business-modules"
 import { defineCapability, describeCapability, listCapabilities } from "../registry"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
@@ -163,5 +164,20 @@ defineCapability({
     const gov = ctx.container.resolve(AGENT_GOVERNANCE_MODULE)
     const rows = await gov.listJobRuns({}, { take: 50 })
     return rows.map((r: any) => ({ name: r.name, status: r.status, last_started_at: r.last_started_at, last_finished_at: r.last_finished_at, runs: r.runs, details: r.details }))
+  },
+})
+
+defineCapability({
+  name: "business.modules.list",
+  title: "List business modules",
+  description: "Which business modules (physical products, marketplace, vending, reservations...) are enabled, entitled and active for the selected business, plus its plan features and limits. Read-only; enabling modules is reserved for the business owner in the Sedra app.",
+  action: "read",
+  scope: "platform:read",
+  minRole: "viewer",
+  tenantScoped: true,
+  input: z.object({}).strict(),
+  handler: async (ctx) => {
+    const { modules, entitlements } = await moduleStates(ctx.container, ctx.tenantId!)
+    return { modules: modules.map((m) => ({ id: m.id, status: m.status, enabled: m.enabled, entitled: m.entitled, active: m.active })), features: entitlements.features, limits: entitlements.limits, plan: entitlements.plan }
   },
 })

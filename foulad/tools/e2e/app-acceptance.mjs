@@ -91,6 +91,14 @@ await check("waiting list: apply as marketplace vendor; duplicate refused", asyn
   const me = (await http("GET", "/sedra/app/me", { token: ctx.applicant.access_token })).json
   assert(me.status === "application_pending", me.status)
 })
+// Precondition: the marketplace business has its modules on (a previous failed run must not poison this one).
+await check("setup: marketplace business has commerce and marketplace modules enabled", async () => {
+  const sa = await signIn(SUPER)
+  for (const m of ["commerce.physical", "marketplace"]) {
+    const r = await http("POST", `/sedra/app/businesses/${MKT}/modules/${m}`, { token: sa.access_token, body: { enabled: true } })
+    assert(r.status === 200, `${m} -> ${r.status} ${JSON.stringify(r.json).slice(0, 120)}`)
+  }
+})
 await check("super admin: experience, queue, non-admins blocked from admin API", async () => {
   ctx.super = await signIn(SUPER)
   const me = (await http("GET", "/sedra/app/me", { token: ctx.super.access_token })).json
@@ -373,6 +381,62 @@ await check("notification inbox records notifications and marks them read", asyn
   assert(inbox.notifications.some((n) => n.type === "application") && typeof inbox.unread_count === "number", JSON.stringify(inbox).slice(0, 200))
   const r = await http("POST", "/sedra/app/notifications/read", { token: ctx.super.access_token, body: { all: true } })
   assert(r.status === 200 && (await http("GET", "/sedra/app/notifications?unread=1", { token: ctx.super.access_token })).json.unread_count === 0, "read-all")
+})
+
+// ---- Step 2: business modules, entitlements, experience ----
+await check("module catalog is honest: planned modules cannot be enabled", async () => {
+  const c = (await http("GET", "/sedra/app/modules", { token: ctx.applicant.access_token })).json
+  assert(c.modules.find((m) => m.id === "commerce.physical")?.status === "available" && c.modules.some((m) => m.status === "planned") && c.industries.includes("beauty_salon"), JSON.stringify(c).slice(0, 200))
+  const planned = c.modules.find((m) => m.status === "planned").id
+  const r = await http("POST", `/sedra/app/businesses/${MKT}/modules/${planned}`, { token: ctx.super.access_token, body: { enabled: true } })
+  assert(r.status === 409, `planned enable -> ${r.status}`)
+})
+await check("disabling a module gates its operations and keeps records; re-enabling restores them", async () => {
+  const before = await invoke(ctx.super.access_token, "marketplace.vendors.list", MKT)
+  assert(before.json.ok && before.json.data.length >= 1, "vendors visible")
+  const dep = await http("POST", `/sedra/app/businesses/${MKT}/modules/commerce.physical`, { token: ctx.super.access_token, body: { enabled: false } })
+  assert(dep.status === 409 && dep.json.error.details.dependants.includes("marketplace"), `dependants protected: ${dep.status}`)
+  const off = await http("POST", `/sedra/app/businesses/${MKT}/modules/marketplace`, { token: ctx.super.access_token, body: { enabled: false } })
+  assert(off.json.status === "disabled" && off.json.records_kept === true, JSON.stringify(off.json))
+  const gated = await invoke(ctx.super.access_token, "marketplace.vendors.list", MKT)
+  assert(gated.status === 403 && gated.json.error.details.module === "marketplace", `gated -> ${gated.status}`)
+  const on = await http("POST", `/sedra/app/businesses/${MKT}/modules/marketplace`, { token: ctx.super.access_token, body: { enabled: true } })
+  assert(on.json.status === "enabled", JSON.stringify(on.json))
+  const after = await invoke(ctx.super.access_token, "marketplace.vendors.list", MKT)
+  assert(after.json.ok && after.json.data.length === before.json.data.length, "records kept across disable/enable")
+})
+await check("only owners change modules; members can read their modules and experience", async () => {
+  const vendorTry = await http("POST", `/sedra/app/businesses/${MKT}/modules/marketplace`, { token: ctx.applicant.access_token, body: { enabled: false } })
+  assert(vendorTry.status === 403, `non-owner -> ${vendorTry.status}`)
+  const mods = (await http("GET", `/sedra/app/businesses/${MKT}/modules`, { token: ctx.applicant.access_token })).json
+  assert(mods.modules.find((m) => m.id === "marketplace")?.active === true, JSON.stringify(mods).slice(0, 200))
+  const exp = (await http("GET", `/sedra/app/businesses/${MKT}/experience`, { token: ctx.applicant.access_token })).json
+  assert(Array.isArray(exp.screens) && exp.screens.includes("products") && exp.screens.includes("payouts") && !exp.screens.includes("modules") && !exp.screens.includes("vendors") && exp.vendor_id, JSON.stringify(exp))
+  const own = (await http("GET", `/sedra/app/businesses/${MKT}/experience`, { token: ctx.super.access_token })).json
+  assert(own.screens.includes("modules") && own.screens.includes("vendors"), JSON.stringify(own))
+  const sc = (await http("GET", `/sedra/app/businesses/${MKT}/sales-channels`, { token: ctx.applicant.access_token })).json
+  assert(sc.sales_channels.find((c) => c.id === "marketplace").active === true && sc.sales_channels.find((c) => c.id === "pos").status === "planned", JSON.stringify(sc))
+  const out = await http("GET", `/sedra/app/businesses/foulad-store/experience`, { token: ctx.applicant.access_token })
+  assert(out.status === 403, `other business -> ${out.status}`)
+})
+await check("entitlements: default plan, audited override, and an un-entitled module cannot be enabled", async () => {
+  const e = (await http("GET", `/sedra/app/businesses/${MKT}/entitlements`, { token: ctx.super.access_token })).json
+  assert(e.plan?.code === "development" && e.modules["commerce.physical"] === true, JSON.stringify(e).slice(0, 200))
+  const ov = await http("POST", `/sedra/app/admin/tenants/${MKT}/entitlements`, { token: ctx.super.access_token, body: { override: { key: "modules.devices.vending", value: false, reason: "acceptance: entitlement removal" } } })
+  assert(ov.status === 200 && ov.json.modules["devices.vending"] === false, JSON.stringify(ov.json).slice(0, 200))
+  const blocked = await http("POST", `/sedra/app/businesses/${MKT}/modules/devices.vending`, { token: ctx.super.access_token, body: { enabled: true } })
+  assert(blocked.status === 403, `un-entitled enable -> ${blocked.status}`)
+  const rm = await http("POST", `/sedra/app/admin/tenants/${MKT}/entitlements`, { token: ctx.super.access_token, body: { remove_override: "modules.devices.vending" } })
+  assert(rm.json.modules["devices.vending"] === true, "override removed")
+  const plans = (await http("GET", "/sedra/app/admin/plans", { token: ctx.super.access_token })).json
+  assert(plans.plans.some((p) => p.code === "development" && p.is_default), "default plan listed")
+  const aud = (await http("GET", "/sedra/app/admin/audit?capability=admin.entitlements.set&limit=2", { token: ctx.super.access_token })).json
+  assert(aud.entries.length === 2, "entitlement changes audited")
+})
+await check("AI credentials can read modules but never change them", async () => {
+  const cap = (await http("GET", "/sedra/app/capabilities", { token: ctx.super.access_token })).json
+  assert(cap.capabilities.some((c) => c.name === "business.modules.list" && c.action === "read"), "read capability exists")
+  assert(!cap.capabilities.some((c) => /^business\.modules\.(set|enable|disable)/.test(c.name)), "no write capability for modules")
 })
 
 console.log(`\n${results.length - failed}/${results.length} passed`)

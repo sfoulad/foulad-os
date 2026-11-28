@@ -9,6 +9,7 @@ import { actorFromUser } from "./actor"
 import { CapabilityContext, getCapability } from "./registry"
 import { redactDeep } from "./redact"
 import { rateLimit } from "./rate-limit"
+import { activeModules, moduleOfCapability } from "./business-modules"
 import { stableHash } from "./keys"
 
 export type InvokeRequest = {
@@ -123,6 +124,11 @@ export async function invoke(
       }
       if (t.status !== "active" && cap.action !== "read") {
         return await fail(new FouladError("forbidden", "Business is suspended; writes are disabled"), "denied")
+      }
+      // Module gate: a capability that belongs to a business module needs that module enabled AND entitled.
+      const mod = moduleOfCapability(cap.name)
+      if (mod && !(await activeModules(container, t.id)).has(mod.id)) {
+        return await fail(new FouladError("forbidden", `The ${mod.name.en} module is not active for this business`, { module: mod.id }), "denied")
       }
     }
 

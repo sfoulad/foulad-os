@@ -1,0 +1,16 @@
+import { FouladError } from "./errors"
+import { hasRole, vendorScopeIn, type Actor, type Role } from "./authz"
+import { resolveTenant } from "./pipeline"
+
+/**
+ * Resolves a business from a path/body reference and checks the caller's role (platform admins pass).
+ * Marketplace vendor seats hold roles only inside their vendor scope: they may read (min "viewer"),
+ * but business-level changes (min above viewer) are refused for them.
+ */
+export async function tenantFor(container: any, actor: Actor, ref: string, min: Role = "viewer") {
+  const t = await resolveTenant(container, ref)
+  // Unknown and unauthorized look the same (no business enumeration).
+  if (!t || (!actor.platformAdmin && !hasRole(actor, t.id, min))) throw new FouladError("tenant_forbidden", `Not authorized for business "${ref}" with role >= ${min}`)
+  if (!actor.platformAdmin && min !== "viewer" && vendorScopeIn(actor, t.id)) throw new FouladError("forbidden", "Marketplace vendor accounts cannot change business settings")
+  return t
+}

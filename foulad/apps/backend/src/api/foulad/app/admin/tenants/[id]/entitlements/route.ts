@@ -1,0 +1,47 @@
+import { z } from "zod"
+import { appRoute } from "../../../../_route"
+import { FouladError } from "../../../../../../../lib/foulad/errors"
+import { resolveTenant } from "../../../../../../../lib/foulad/pipeline"
+import { audit } from "../../../../../../../lib/foulad/admin-audit"
+import { entitlementsOf, invalidateModuleGate } from "../../../../../../../lib/foulad/business-modules"
+import { BUSINESS_MODULE } from "../../../../../../../modules/business"
+import { TENANT_MODULE } from "../../../../../../../modules/tenant"
+
+const Body = z.object({
+  plan_code: z.string().regex(/^[a-z0-9-]{2,40}$/).optional(),
+  override: z.object({
+    key: z.string().regex(/^(modules|features|limits)\.[a-z0-9._-]{1,60}$/),
+    value: z.union([z.boolean(), z.number().int().min(0), z.null()]),
+    reason: z.string().min(3).max(300),
+    expires_at: z.iso.datetime().optional(),
+  }).optional(),
+  remove_override: z.string().optional(),
+}).strict()
+
+/**
+ * POST /sedra/app/admin/tenants/:id/entitlements — assign a plan and/or set or remove an override (audited).
+ * { plan_code } | { override: { key: "modules.reservations", value: true, reason, expires_at? } } | { remove_override: "<key>" }
+ */
+export const POST = appRoute({ superAdmin: true, limit: 30, body: Body }, async (req, b, ctx) => {
+  const t = await resolveTenant(req.scope, req.params.id)
+  if (!t) throw new FouladError("not_found", "Business not found")
+  const svc = (req.scope as any).resolve(BUSINESS_MODULE)
+  if (b.plan_code) {
+    const [p] = await svc.listPlans({ code: b.plan_code, status: "active" }, { take: 1 })
+    if (!p) throw new FouladError("not_found", "Plan not found")
+    await (req.scope as any).resolve(TENANT_MODULE).updateTenants({ id: t.id, settings: { ...(t.settings ?? {}), plan_code: b.plan_code } })
+  }
+  if (b.override) {
+    const existing = await svc.listEntitlementOverrides({ tenant_id: t.id, key: b.override.key }, { take: 10 })
+    if (existing.length) await svc.deleteEntitlementOverrides(existing.map((o: any) => o.id))
+    await svc.createEntitlementOverrides({ tenant_id: t.id, ...b.override, expires_at: b.override.expires_at ? new Date(b.override.expires_at) : null, granted_by: ctx!.actor.id })
+  }
+  if (b.remove_override) {
+    const existing = await svc.listEntitlementOverrides({ tenant_id: t.id, key: b.remove_override }, { take: 10 })
+    if (existing.length) await svc.deleteEntitlementOverrides(existing.map((o: any) => o.id))
+  }
+  invalidateModuleGate(t.id)
+  const result = await entitlementsOf(req.scope, t.id)
+  await audit(req.scope, ctx!.actor, t.id, "admin.entitlements.set", "sensitive", b, { plan: result.plan, overrides: result.overrides.length })
+  return { tenant_id: t.id, ...result }
+})

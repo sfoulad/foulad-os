@@ -1,0 +1,228 @@
+import { BUSINESS_MODULE } from "../../modules/business"
+import { TENANT_MODULE } from "../../modules/tenant"
+import { FouladError } from "./errors"
+import type { Actor } from "./authz"
+import { hasRole, vendorScopeIn } from "./authz"
+
+/**
+ * Business modules: what a business offers (products, reservations, ...). Separate from:
+ *  - industry (descriptive label, never gates anything),
+ *  - sales channels (where it sells),
+ *  - entitlements (what its plan allows),
+ *  - staff roles and platform-administrator permissions.
+ * Status is honest: only "available" modules can be enabled; "preview" needs an entitlement override;
+ * "planned" modules are listed for the roadmap and cannot be enabled.
+ */
+export type ModuleStatus = "available" | "preview" | "planned"
+export type ModuleDef = {
+  id: string
+  name: { en: string; ar: string }
+  description: string
+  status: ModuleStatus
+  requires?: string[]
+  /** Capability name prefixes that belong to this module (enforced in the pipeline). */
+  capabilities: string[]
+  /** App screens this module contributes (the app renders only screens it knows). */
+  screens: string[]
+  sales_channels: string[]
+}
+
+export const MODULES: ModuleDef[] = [
+  { id: "commerce.physical", name: { en: "Physical products", ar: "منتجات مادية" }, description: "Catalog, variants, inventory, orders, fulfilment, promotions and customers.", status: "available",
+    capabilities: ["catalog.", "inventory.", "orders.", "promotions.", "customers.", "reports.inventory"], screens: ["products", "inventory", "orders", "customers", "promotions"], sales_channels: ["website", "marketplace", "external"] },
+  { id: "marketplace", name: { en: "Marketplace", ar: "السوق" }, description: "Operate a marketplace that hosts vendors (vendor applications, commission, vendor orders, payout reports).", status: "available", requires: ["commerce.physical"],
+    capabilities: ["marketplace."], screens: ["vendors", "vendor_orders", "payouts"], sales_channels: ["marketplace"] },
+  { id: "devices.vending", name: { en: "Vending machines", ar: "آلات البيع" }, description: "Machines with their own stock and sales channel; vend, dispense confirmation, telemetry. Simulated only; not tested on hardware.", status: "preview", requires: ["commerce.physical"],
+    capabilities: ["devices."], screens: ["devices"], sales_channels: ["vending"] },
+  { id: "reservations", name: { en: "Services and reservations", ar: "الخدمات والحجوزات" }, description: "Services, staff schedules, resources, availability and appointment booking.", status: "planned",
+    capabilities: ["bookings."], screens: ["services", "calendar", "staff", "resources", "bookings"], sales_channels: ["website", "marketplace"] },
+  { id: "commerce.digital", name: { en: "Digital products", ar: "منتجات رقمية" }, description: "Downloadable products and licences.", status: "planned", capabilities: [], screens: [], sales_channels: ["website"] },
+  { id: "memberships", name: { en: "Memberships", ar: "العضويات" }, description: "Membership plans and member benefits.", status: "planned", capabilities: [], screens: [], sales_channels: ["website"] },
+  { id: "subscriptions", name: { en: "Customer subscriptions", ar: "اشتراكات العملاء" }, description: "Recurring customer orders and billing.", status: "planned", capabilities: [], screens: [], sales_channels: ["website"] },
+  { id: "events", name: { en: "Events and classes", ar: "الفعاليات والدورات" }, description: "Scheduled events, classes and group capacity.", status: "planned", capabilities: [], screens: [], sales_channels: ["website", "marketplace"] },
+  { id: "food", name: { en: "Food and beverages", ar: "الأطعمة والمشروبات" }, description: "Menus, modifiers, kitchen orders and table service.", status: "planned", capabilities: [], screens: [], sales_channels: ["website", "pos"] },
+  { id: "retail.pos", name: { en: "Physical retail and POS", ar: "البيع بالتجزئة ونقاط البيع" }, description: "In-store point of sale.", status: "planned", requires: ["commerce.physical"], capabilities: [], screens: [], sales_channels: ["pos"] },
+]
+
+export const INDUSTRIES = [
+  "electronics", "fashion", "beauty_salon", "barber", "spa_wellness", "fitness", "personal_training", "consulting", "clinic", "education",
+  "restaurant", "cafe", "bookstore", "grocery", "home_garden", "arts_crafts", "general_retail", "services_other",
+] as const
+
+/** Suggestions only (onboarding hints). They never enable anything by themselves. */
+export const INDUSTRY_SUGGESTIONS: Record<string, string[]> = {
+  electronics: ["commerce.physical", "marketplace"], beauty_salon: ["reservations", "commerce.physical"], barber: ["reservations"],
+  spa_wellness: ["reservations", "commerce.physical"], personal_training: ["reservations", "memberships"], fitness: ["reservations", "memberships"],
+  bookstore: ["commerce.physical", "commerce.digital"], restaurant: ["food", "reservations"], cafe: ["food"], education: ["reservations", "events", "commerce.digital"],
+}
+
+export const moduleDef = (id: string) => MODULES.find((m) => m.id === id)
+
+/** The module (if any) that a capability belongs to. Core capabilities return undefined and are never gated. */
+export function moduleOfCapability(capability: string) {
+  return MODULES.find((m) => m.capabilities.some((p) => (p.endsWith(".") ? capability.startsWith(p) : capability === p)))
+}
+
+/* ------------------------------------------------------------------ entitlements */
+
+export type Entitlements = {
+  plan: { code: string; version: number; name: string } | null
+  modules: Record<string, boolean>
+  features: Record<string, boolean>
+  limits: Record<string, number | null>
+  overrides: Array<{ key: string; value: unknown; reason: string; expires_at: string | null }>
+}
+
+/** Built-in safety default when no plan is configured: core commerce only. Real plans live in the database. */
+const FALLBACK = { modules: { "commerce.physical": true }, features: {}, limits: {} as Record<string, number | null> }
+
+const setPath = (o: any, key: string, value: unknown) => {
+  const [group, ...rest] = key.split(".")
+  const k = rest.join(".")
+  if (!["modules", "features", "limits"].includes(group) || !k) return
+  o[group][k] = value
+}
+
+export async function entitlementsOf(container: any, tenantId: string): Promise<Entitlements> {
+  const svc = container.resolve(BUSINESS_MODULE)
+  const tenant = await container.resolve(TENANT_MODULE).retrieveTenant(tenantId)
+  const planCode = tenant.settings?.plan_code as string | undefined
+  const plans = await svc.listPlans(planCode ? { code: planCode, status: "active" } : { is_default: true, status: "active" }, { take: 1, order: { version: "DESC" } })
+  const plan = plans[0]
+  const base = plan?.entitlements ?? FALLBACK
+  const out: Entitlements = {
+    plan: plan ? { code: plan.code, version: plan.version, name: plan.name } : null,
+    modules: { ...(base.modules ?? {}) },
+    features: { ...(base.features ?? {}) },
+    limits: { ...(base.limits ?? {}) },
+    overrides: [],
+  }
+  const now = new Date()
+  const overrides = await svc.listEntitlementOverrides({ tenant_id: tenantId }, { take: 200, order: { created_at: "ASC" } })
+  for (const o of overrides) {
+    if (o.expires_at && new Date(o.expires_at) <= now) continue
+    setPath(out, o.key, o.value)
+    out.overrides.push({ key: o.key, value: o.value, reason: o.reason, expires_at: o.expires_at ? new Date(o.expires_at).toISOString() : null })
+  }
+  return out
+}
+
+/* ------------------------------------------------------------------ module state */
+
+export async function moduleStates(container: any, tenantId: string) {
+  const [rows, ent] = await Promise.all([
+    container.resolve(BUSINESS_MODULE).listBusinessModules({ tenant_id: tenantId }, { take: 100 }),
+    entitlementsOf(container, tenantId),
+  ])
+  return {
+    entitlements: ent,
+    modules: MODULES.map((m) => {
+      const row = rows.find((r: any) => r.module_id === m.id)
+      const enabled = row?.status === "enabled"
+      const entitled = ent.modules[m.id] === true
+      return {
+        id: m.id, name: m.name, description: m.description, status: m.status, requires: m.requires ?? [],
+        enabled, entitled, active: enabled && entitled && m.status !== "planned",
+        config: row?.config ?? null, enabled_at: row?.enabled_at ?? null, disabled_at: row?.disabled_at ?? null,
+        can_enable: !enabled && m.status !== "planned" && (m.status === "available" ? entitled : entitled),
+      }
+    }),
+  }
+}
+
+/** Cached per request burst: module gate used by the capability pipeline. */
+const gateCache = new Map<string, { at: number; active: Set<string> }>()
+export async function activeModules(container: any, tenantId: string): Promise<Set<string>> {
+  const c = gateCache.get(tenantId)
+  if (c && Date.now() - c.at < 15_000) return c.active
+  const { modules } = await moduleStates(container, tenantId)
+  const active = new Set(modules.filter((m) => m.active).map((m) => m.id))
+  gateCache.set(tenantId, { at: Date.now(), active })
+  return active
+}
+export const invalidateModuleGate = (tenantId: string) => gateCache.delete(tenantId)
+
+/** Enable or disable a module. Disabling keeps every record; dependants must be disabled first. */
+export async function setModule(container: any, actor: Actor, tenantId: string, moduleId: string, enable: boolean, config?: Record<string, unknown>) {
+  const def = moduleDef(moduleId)
+  if (!def) throw new FouladError("not_found", `Unknown module ${moduleId}`)
+  if (!actor.platformAdmin && !hasRole(actor, tenantId, "owner")) throw new FouladError("tenant_forbidden", "Only the business owner can change modules")
+  if (!actor.platformAdmin && vendorScopeIn(actor, tenantId)) throw new FouladError("forbidden", "Marketplace vendor accounts cannot change business modules")
+  const svc = container.resolve(BUSINESS_MODULE)
+  const state = await moduleStates(container, tenantId)
+  const current = state.modules.find((m) => m.id === moduleId)!
+  if (enable) {
+    if (def.status === "planned") throw new FouladError("conflict", `${def.name.en} is planned and not available yet`)
+    if (!current.entitled) throw new FouladError("forbidden", `${def.name.en} is not included in this business's plan`)
+    const missing = (def.requires ?? []).filter((r) => !state.modules.find((m) => m.id === r)?.enabled)
+    if (missing.length) throw new FouladError("conflict", `Enable ${missing.join(", ")} first`, { requires: missing })
+  } else {
+    const dependants = MODULES.filter((m) => (m.requires ?? []).includes(moduleId) && state.modules.find((x) => x.id === m.id)?.enabled).map((m) => m.id)
+    if (dependants.length) throw new FouladError("conflict", `Disable ${dependants.join(", ")} first`, { dependants })
+  }
+  const [row] = await svc.listBusinessModules({ tenant_id: tenantId, module_id: moduleId }, { take: 1 })
+  const now = new Date()
+  const patch: any = enable
+    ? { status: "enabled", enabled_at: now, disabled_at: null, changed_by: `${actor.type}:${actor.id}`, ...(config ? { config } : {}) }
+    : { status: "disabled", disabled_at: now, changed_by: `${actor.type}:${actor.id}` }
+  const saved = row ? await svc.updateBusinessModules({ id: row.id, ...patch }) : await svc.createBusinessModules({ tenant_id: tenantId, module_id: moduleId, ...patch })
+  invalidateModuleGate(tenantId)
+  return { module_id: moduleId, status: saved.status, previous_status: row?.status ?? "not_configured", records_kept: !enable }
+}
+
+/* ------------------------------------------------------------------ app experience */
+
+const CORE_SCREENS = ["home", "approvals", "team", "reports", "storefront", "notifications", "settings"]
+const ROLE_SCREENS: Record<string, string[]> = { viewer: ["home", "reports", "notifications"], operator: [], manager: ["approvals", "storefront"], owner: ["team", "settings", "modules"] }
+
+/** Which screens the app should show for this person in this business: modules ∩ entitlements ∩ role. */
+export async function experienceFor(container: any, actor: Actor, tenantId: string) {
+  const { modules, entitlements } = await moduleStates(container, tenantId)
+  const role = actor.platformAdmin ? "owner" : (actor.memberships as any)[tenantId]
+  if (!role) throw new FouladError("tenant_forbidden", "Not a member of this business")
+  const rank = ["viewer", "operator", "manager", "owner"].indexOf(role)
+  const roleScreens = new Set(Object.entries(ROLE_SCREENS).filter(([r]) => ["viewer", "operator", "manager", "owner"].indexOf(r) <= rank).flatMap(([, s]) => s))
+  const vendorId = actor.platformAdmin ? null : vendorScopeIn(actor, tenantId)
+  // Vendor seats see only their own selling screens, never business-level settings.
+  const VENDOR_SCREENS = new Set(["home", "notifications", "products", "inventory", "orders", "vendor_orders", "payouts", "approvals", "team", "reports"])
+  let screens = [
+    ...CORE_SCREENS.filter((s) => roleScreens.has(s) || s === "home" || s === "notifications"),
+    ...(rank >= 3 ? ["modules"] : []),
+    ...modules.filter((m) => m.active).flatMap((m) => moduleDef(m.id)!.screens),
+  ]
+  if (vendorId) screens = screens.filter((s) => VENDOR_SCREENS.has(s))
+  return {
+    tenant_id: tenantId,
+    role: actor.platformAdmin ? "platform_admin" : role,
+    vendor_id: vendorId,
+    screens: [...new Set(screens)],
+    active_modules: modules.filter((m) => m.active).map((m) => m.id),
+    sales_channels: salesChannelsFor(modules),
+    entitlements: { plan: entitlements.plan, features: entitlements.features, limits: entitlements.limits },
+  }
+}
+
+/** Selling channels the business can use, given active modules. Status reflects what is actually implemented. */
+export function salesChannelsFor(modules: Array<{ id: string; active: boolean }>) {
+  const active = new Set(modules.filter((m) => m.active).map((m) => m.id))
+  const has = (id: string) => active.has(id)
+  return [
+    { id: "website", name: "Own website", status: "available", active: has("commerce.physical") || has("reservations") },
+    { id: "marketplace", name: "Sedra Marketplace", status: "available", active: has("marketplace") },
+    { id: "vending", name: "Vending machines", status: "preview", active: has("devices.vending") },
+    { id: "pos", name: "Point of sale", status: "planned", active: false },
+    { id: "external", name: "External integrations (Agent API, MCP)", status: "available", active: has("commerce.physical") },
+  ]
+}
+
+/** Marketplace mode needs the marketplace module (system change, recorded). Leaving marketplace mode keeps vendor records. */
+export async function syncMarketplaceModule(container: any, tenantId: string, mode: string) {
+  const svc = container.resolve(BUSINESS_MODULE)
+  const [row] = await svc.listBusinessModules({ tenant_id: tenantId, module_id: "marketplace" }, { take: 1 })
+  if (mode === "marketplace" && row?.status !== "enabled") {
+    if (row) await svc.updateBusinessModules({ id: row.id, status: "enabled", enabled_at: new Date(), changed_by: "system:mode" })
+    else await svc.createBusinessModules({ tenant_id: tenantId, module_id: "marketplace", status: "enabled", enabled_at: new Date(), changed_by: "system:mode" })
+  }
+  if (mode === "single" && row?.status === "enabled") await svc.updateBusinessModules({ id: row.id, status: "disabled", disabled_at: new Date(), changed_by: "system:mode" })
+  invalidateModuleGate(tenantId)
+}

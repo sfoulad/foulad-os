@@ -22,4 +22,6 @@ export const Tenant = model
     theme: model.json().nullable(),
     content: model.json().nullable(),
     settings: model.json().nullable(),
+    // Descriptive industry (e.g. "beauty_salon"). Never gates features: modules and entitlements do.
+    industry: model.text().nullable(),
   })

@@ -3,6 +3,7 @@ import { appRoute } from "../../../_route"
 import { TENANT_MODULE } from "../../../../../../modules/tenant"
 import { FouladError } from "../../../../../../lib/foulad/errors"
 import { TenantScope } from "../../../../../../lib/foulad/scope"
+import { syncMarketplaceModule } from "../../../../../../lib/foulad/business-modules"
 import { DEVICE_MODULE } from "../../../../../../modules/device"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 
@@ -44,6 +45,7 @@ export const POST = appRoute(
       id: t.id, ...(b.mode ? { mode: b.mode } : {}), ...(b.status ? { status: b.status } : {}),
       ...(b.accepting_vendors !== undefined ? { settings: { ...(t.settings ?? {}), accepting_vendors: b.accepting_vendors } } : {}),
     })
+    if (b.mode) await syncMarketplaceModule(req.scope, u.id, b.mode)
     return { tenant: { id: u.id, handle: u.handle, name: u.name, mode: u.mode, status: u.status, accepting_vendors: u.settings?.accepting_vendors ?? null } }
   }
 )

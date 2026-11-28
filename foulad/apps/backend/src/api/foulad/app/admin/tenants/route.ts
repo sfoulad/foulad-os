@@ -2,6 +2,7 @@ import { z } from "zod"
 import { appRoute } from "../../_route"
 import { provisionTenant } from "../../../../../lib/foulad/provision"
 import { FouladError } from "../../../../../lib/foulad/errors"
+import { syncMarketplaceModule } from "../../../../../lib/foulad/business-modules"
 import { sortOf } from "../../../../../lib/foulad/paging"
 import { TENANT_MODULE } from "../../../../../modules/tenant"
 
@@ -12,6 +13,7 @@ export const POST = appRoute(
     const r = await provisionTenant(req.scope, { handle: b.handle, name: b.name, default_locale: b.default_locale })
     if (!r.created) throw new FouladError("conflict", "Handle already exists")
     const t = b.mode === "marketplace" ? await (req.scope as any).resolve(TENANT_MODULE).updateTenants({ id: r.tenant.id, mode: "marketplace", settings: { ...(r.tenant.settings ?? {}), accepting_vendors: true } }) : r.tenant
+    if (b.mode === "marketplace") await syncMarketplaceModule(req.scope, t.id, "marketplace")
     return { tenant: { id: t.id, handle: t.handle, name: t.name, mode: t.mode }, publishable_key: (r as any).publishable_key }
   }
 )

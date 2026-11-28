@@ -12,6 +12,7 @@ import {
   updateStoresWorkflow,
 } from "@medusajs/medusa/core-flows"
 import { TENANT_MODULE } from "../../modules/tenant"
+import { BUSINESS_MODULE } from "../../modules/business"
 
 type Container = any
 
@@ -141,5 +142,7 @@ export async function provisionTenant(container: Container, spec: TenantSpec) {
     { foulad_tenant: { foulad_tenant_id: tenant.id }, [Modules.STOCK_LOCATION]: { stock_location_id: location.id } },
     { foulad_tenant: { foulad_tenant_id: tenant.id }, [Modules.API_KEY]: { api_key_id: pk.id } },
   ])
+  // Every new business starts with physical commerce enabled (more modules are opt-in).
+  await container.resolve(BUSINESS_MODULE).createBusinessModules({ tenant_id: tenant.id, module_id: "commerce.physical", status: "enabled", enabled_at: new Date(), changed_by: "system:provision" })
   return { tenant, created: true as const, sales_channel_id: sc.id, stock_location_id: location.id, publishable_key: pk.token, region_id: region.id }
 }
