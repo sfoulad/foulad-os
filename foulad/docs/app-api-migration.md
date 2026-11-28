@@ -55,6 +55,6 @@ Central identity / SSO is **not** planned; if one is ever added it will appear i
 
 - Public App API (no super-admin routes): https://developers.sedra.one/openapi/app.json
   (YAML: `/openapi/app.yaml`, reference: https://developers.sedra.one/reference/app/)
-- Super-admin routes: [contracts/app-admin.openapi.yaml](contracts/app-admin.openapi.yaml) (first-party only;
+- Super-admin routes: `contracts/app-admin.openapi.yaml` in the private repository sfoulad/sedra-internal-contracts (first-party only;
   not published on the developer portal)
 - Capability catalog with schemas: `GET /sedra/app/capabilities` (app session)

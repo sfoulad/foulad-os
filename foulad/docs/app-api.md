@@ -77,20 +77,8 @@ vendor approvals, super admins); new seller application (super admins); applicat
 decided (applicant); new order (business managers/owners; each vendor for its own lines).
 Payload includes `type` (`approval`, `application`, `order`) and the relevant id for deep links.
 
-## Super-admin routes (platform administration in the app)
+## Super-admin routes
 
-First-party contract: [contracts/app-admin.openapi.yaml](contracts/app-admin.openapi.yaml). Super admins only (403 otherwise).
-
-| Route | Purpose |
-| --- | --- |
-| `GET /sedra/app/admin/overview?days=7\|30\|90` | Aggregated platform summary: businesses, waiting list, approvals, AI credentials, devices, 24 h operations, sales, jobs, recent activity, legacy API usage |
-| `GET /sedra/app/admin/health` | Per-service probes: PostgreSQL, Redis PING, jobs, MCP, website, developer portal, storefronts (cached 30 s) |
-| `POST /sedra/app/admin/backups/run` | Encrypted backup now; 409 while running or within 10 min of the last one |
-| `GET /sedra/app/admin/tenants?q&status&mode&limit&cursor` | Paginated business directory |
-| `POST /sedra/app/admin/tenants`, `POST …/:id` | Create; suspend/reactivate, mode, vendor applications |
-| `GET /sedra/app/admin/applications`, `POST …/:id/decide` | Seller waiting list |
-| `GET/POST /sedra/app/admin/api-clients`, `POST …/:id/revoke` | AI and integration credentials: list, issue (token shown once), revoke |
-| `GET /sedra/app/admin/audit?status&tenant&capability&actor_type&channel&limit&cursor` | Platform-wide audit and failed/denied operations (`status=problems`), cursor pagination |
-
-`reports.sales_summary` now also returns `refunded` and `net_revenue` (refunds attributed to the order's date).
-The console routes under `/admin/foulad/*` and these app routes share one implementation (`src/lib/foulad/api-clients.ts`, `platform-health.ts`).
+Platform administration routes (`/sedra/app/admin/*`, super admins only) are documented in the private
+repository `sfoulad/sedra-internal-contracts` (contract and route guide). They are intentionally not
+described in public repositories, the developer portal or AI-readable exports.
