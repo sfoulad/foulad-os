@@ -30,11 +30,15 @@ const results = []
 let failed = 0
 const rid = () => crypto.randomBytes(6).toString("hex")
 
+// The API rate-limits writes per credential; the suite waits and retries instead of failing on a 429.
 async function http(method, path, { token, pk, body } = {}) {
-  const res = await fetch(BASE + path, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(pk ? { "x-publishable-api-key": pk } : {}) }, body: body ? JSON.stringify(body) : undefined })
-  let json = null
-  try { json = await res.json() } catch {}
-  return { status: res.status, json }
+  for (let i = 0; ; i++) {
+    const res = await fetch(BASE + path, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(pk ? { "x-publishable-api-key": pk } : {}) }, body: body ? JSON.stringify(body) : undefined })
+    let json = null
+    try { json = await res.json() } catch {}
+    if (res.status === 429 && i < 8) { await new Promise((r) => setTimeout(r, Math.min(65_000, (json?.error?.details?.retry_after_ms ?? 10_000) + 500))); continue }
+    return { status: res.status, json }
+  }
 }
 // Developer sign-in is rate limited (10/min per IP); wait and retry instead of loosening the server limit.
 async function signIn(email) {
