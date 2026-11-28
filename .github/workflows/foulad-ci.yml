@@ -1,0 +1,91 @@
+# Foulad OS CI. Upstream Medusa workflows are disabled on this fork (see foulad/docs/upstream-sync.md).
+name: foulad-ci
+on:
+  push:
+    branches: [foulad/main]
+    paths: ["foulad/**", ".github/workflows/foulad-*.yml"]
+  pull_request:
+    branches: [foulad/main]
+    paths: ["foulad/**", ".github/workflows/foulad-*.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: foulad-ci-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  NODE_VERSION: "22.22"
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults: { run: { working-directory: foulad/apps/backend } }
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: foulad, POSTGRES_PASSWORD: foulad_dev_only, POSTGRES_DB: foulad_os }
+        ports: ["55432:5432"]
+        options: --health-cmd "pg_isready -U foulad" --health-interval 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["56379:6379"]
+    env:
+      DATABASE_URL: postgres://foulad:foulad_dev_only@localhost:55432/foulad_os
+      REDIS_URL: redis://localhost:56379
+      JWT_SECRET: ci-jwt-secret-not-for-production
+      COOKIE_SECRET: ci-cookie-secret-not-for-production
+      SANDBOX_PAYMENT_WEBHOOK_SECRET: ci-webhook
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: npm, cache-dependency-path: foulad/apps/backend/package-lock.json }
+      - run: npm install -g npm@11.19.1
+      - run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        run: npx tsc --noEmit
+      - name: Unit tests
+        run: npm run test:unit
+      - name: Integration tests (HTTP, throwaway database)
+        run: npm run test:integration:http
+      - name: Production build
+        run: npm run build
+      - name: Migrate + seed demo data
+        run: npx medusa db:migrate && npx medusa exec ./src/scripts/seed-demo.ts
+        env: { FOULAD_SEED_OUTPUT: /tmp/seed-secrets.json }
+      - name: Start production server
+        run: |
+          cp -r node_modules .medusa/server/ 2>/dev/null || true
+          cd .medusa/server && (NODE_ENV=production npx medusa start > /tmp/medusa.log 2>&1 &)
+          for i in $(seq 1 60); do curl -sf localhost:9000/health && break; sleep 3; done
+      - name: Acceptance suite (48 black-box checks)
+        working-directory: foulad/tools/e2e
+        run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json REPORT=/tmp/acceptance-report.json node acceptance.mjs
+      - name: Server log on failure
+        if: failure()
+        run: tail -200 /tmp/medusa.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: acceptance-report, path: /tmp/acceptance-report.json, if-no-files-found: ignore, retention-days: 30 }
+
+  workers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix: { app: [mcp-gateway, storefront] }
+    defaults: { run: { working-directory: "foulad/apps/${{ matrix.app }}" } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: npm, cache-dependency-path: "foulad/apps/${{ matrix.app }}/package-lock.json" }
+      - run: npm install -g npm@11.19.1 && npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit
+      - name: Bundle check (no deploy)
+        run: npx wrangler deploy --dry-run --outdir /tmp/bundle ${{ matrix.app == 'storefront' && '--env foulad' || '' }}
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reproducible container build
+        run: docker build -t foulad-os-backend:ci foulad/apps/backend

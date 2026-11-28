@@ -1,0 +1,48 @@
+name: foulad-security
+on:
+  push:
+    branches: [foulad/main]
+  pull_request:
+    branches: [foulad/main]
+  schedule:
+    - cron: "17 2 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Scan Foulad paths for committed secrets
+        run: |
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.24.0 detect --source /repo --no-git --redact -v \
+            --config /repo/foulad/.gitleaks.toml
+  dependencies:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: { app: [backend, mcp-gateway, storefront] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22.22" }
+      - name: npm audit (production dependencies, fail on critical)
+        working-directory: "foulad/apps/${{ matrix.app }}"
+        run: npm audit --omit=dev --audit-level=critical
+  codeql:
+    name: CodeQL (Foulad code)
+    runs-on: ubuntu-latest
+    permissions: { security-events: write, contents: read, actions: read }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+          config: |
+            paths: [foulad]
+            paths-ignore: ["**/node_modules", "**/.medusa", "**/.wrangler"]
+      - uses: github/codeql-action/analyze@v3

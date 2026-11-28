@@ -1,0 +1,10 @@
+title = "Foulad OS secret scan"
+[extend]
+useDefault = true
+[allowlist]
+description = "Paths outside Foulad code, and documented non-secret development fixtures"
+paths = [
+  '''^packages/''', '''^www/''', '''^integration-tests/''', '''node_modules''',
+  '''foulad/apps/backend/.env.test''', '''foulad/infra/docker-compose.dev.yml''',
+]
+regexes = ['''foulad_dev_only''', '''ci-(jwt|cookie)-secret-not-for-production''']
