@@ -218,6 +218,92 @@ await check("data export and account deletion (confirmation, sole owner refused,
   await http("POST", "/sedra/app/me/delete-request", { token: fresh.access_token, body: { confirm: "DELETE" } })
 })
 
+/* ---------------------------------------------------------------- central customers */
+const PK = (h) => S.tenants[h].publishable_key
+async function registerCustomer(email, password = `Qa-${rid()}-pass`) {
+  const reg = await http("POST", "/auth/customer/emailpass/register", { body: { email, password } })
+  assert(reg.status === 200 && reg.json?.token, `register ${reg.status}`)
+  const c = await http("POST", "/store/customers", { token: reg.json.token, pk: PK(QA), body: { email, first_name: "Qa", last_name: "Shopper" } })
+  assert(c.status === 200, `create customer ${c.status} ${JSON.stringify(c.json).slice(0, 200)}`)
+  const login = await http("POST", "/auth/customer/emailpass", { body: { email, password } })
+  return { token: login.json.token, id: c.json.customer.id, email, password }
+}
+const shopper = await registerCustomer(`qa-shopper-${rid()}@sedra-qa.test`)
+await check("one customer, several businesses: register once, link to two stores", async () => {
+  for (const h of [QA, NOQAT]) {
+    const r = await http("POST", "/store/sedra/customers/link", { token: shopper.token, pk: PK(h) })
+    assert(r.status === 200 && r.json.linked === true, `link ${h} ${r.status}`)
+  }
+  const acct = await http("GET", "/store/sedra/account", { token: shopper.token, pk: PK(QA) })
+  assert(acct.status === 200 && acct.json.businesses.length === 2 && acct.json.customer.id === shopper.id, `account ${acct.status} ${JSON.stringify(acct.json).slice(0, 200)}`)
+  assert(!("notes" in acct.json.businesses[0]), "no merchant data to the customer")
+})
+await check("platform directory: unique customers vs business relationships, detail with counts only", async () => {
+  const r = await http("GET", `/sedra/app/admin/customers?q=${encodeURIComponent(shopper.email)}`, { token: admin })
+  assert(r.status === 200 && r.json.count === 1 && r.json.customers[0].businesses_count === 2, `directory ${r.status} ${JSON.stringify(r.json).slice(0, 300)}`)
+  assert(r.json.totals.unique_registered_customers >= 1 && r.json.totals.business_relationships >= 2, "totals")
+  const d = await http("GET", `/sedra/app/admin/customers/${shopper.id}`, { token: admin })
+  assert(d.status === 200 && d.json.businesses_count === 2 && d.json.customer.sign_in_methods.length >= 1, `detail ${d.status}`)
+  assert(!JSON.stringify(d.json).includes("notes") || d.json.businesses.every((b) => !("notes" in b)), "no notes")
+  const t = await http("GET", `/sedra/app/admin/tenants/${QA}/customers?q=${encodeURIComponent(shopper.email)}`, { token: admin })
+  assert(t.status === 200 && t.json.customers[0]?.id === shopper.id && Array.isArray(t.json.customers[0].total_spent), `tenant customers ${t.status}`)
+})
+await check("merchant isolation: notes stay with one business; unrelated businesses get 404", async () => {
+  const w = await http("PATCH", `/sedra/app/businesses/${QA}/customers/${shopper.id}`, { token: admin, body: { notes: "QA-only note", marketing_consent: true, communication_preferences: { email: true } } })
+  assert(w.status === 200 && w.json.relationship.notes === "QA-only note" && w.json.relationship.marketing_consent === true, `write ${w.status} ${JSON.stringify(w.json).slice(0, 200)}`)
+  const other = await http("GET", `/sedra/app/businesses/${NOQAT}/customers/${shopper.id}`, { token: admin })
+  assert(other.status === 200 && other.json.relationship.notes === null && other.json.relationship.marketing_consent === false, "noqat does not see qa-shop's note")
+  const unrelated = await http("GET", `/sedra/app/businesses/midad-store/customers/${shopper.id}`, { token: admin })
+  assert(unrelated.status === 404, `unrelated ${unrelated.status}`)
+  const list = await http("GET", `/sedra/app/businesses/midad-store/customers?q=${encodeURIComponent(shopper.email)}`, { token: admin })
+  assert(list.status === 200 && list.json.count === 0, "not in another business's directory")
+  const member = await signIn(qaEmail(), "QA outsider")
+  const deny = await http("GET", `/sedra/app/businesses/${QA}/customers`, { token: member.access_token })
+  assert(deny.status === 403, `non-member ${deny.status}`)
+  const denyAdmin = await http("GET", "/sedra/app/admin/customers", { token: member.access_token })
+  assert(denyAdmin.status === 403, `non-admin directory ${denyAdmin.status}`)
+  await http("POST", "/sedra/app/me/delete-request", { token: member.access_token, body: { confirm: "DELETE" } })
+})
+await check("cross-domain sign-in: host-bound, PKCE-checked, single-use handoff", async () => {
+  const verifier = crypto.randomBytes(32).toString("base64url")
+  const challenge = crypto.createHash("sha256").update(verifier).digest("base64url")
+  const host = LOCAL ? "localhost" : "midad.sedra.one"
+  const bad = await http("POST", "/store/sedra/auth/handoff", { token: shopper.token, pk: PK(QA), body: { host: "evil.example.com", code_challenge: challenge } })
+  assert(bad.status === 400 && bad.json.error.details.reason === "unknown_host", `unknown host ${bad.status}`)
+  const st = await http("POST", "/store/sedra/auth/handoff", { token: shopper.token, pk: PK(QA), body: { host, code_challenge: challenge } })
+  assert(st.status === 200 && st.json.code?.startsWith("sdr_ho_"), `start ${st.status} ${JSON.stringify(st.json).slice(0, 200)}`)
+  const target = LOCAL ? QA : "midad-store"
+  const wrong = await http("POST", "/store/sedra/auth/handoff/exchange", { pk: PK(target), body: { code: st.json.code, code_verifier: "x".repeat(43), host } })
+  assert(wrong.status === 401, `wrong verifier ${wrong.status}`)
+  const st2 = await http("POST", "/store/sedra/auth/handoff", { token: shopper.token, pk: PK(QA), body: { host, code_challenge: challenge } })
+  const ok = await http("POST", "/store/sedra/auth/handoff/exchange", { pk: PK(target), body: { code: st2.json.code, code_verifier: verifier, host } })
+  assert(ok.status === 200 && ok.json.token && ok.json.customer_id === shopper.id, `exchange ${ok.status} ${JSON.stringify(ok.json).slice(0, 200)}`)
+  const me = await http("GET", "/store/sedra/account", { token: ok.json.token, pk: PK(target) })
+  assert(me.status === 200 && me.json.customer.id === shopper.id, "token works on the destination store")
+  const replay = await http("POST", "/store/sedra/auth/handoff/exchange", { pk: PK(target), body: { code: st2.json.code, code_verifier: verifier, host } })
+  assert(replay.status === 401, `replay ${replay.status}`)
+})
+await check("customer data export and erasure (orders kept, sign-in removed)", async () => {
+  const ex = await http("GET", "/store/sedra/account/data-export", { token: shopper.token, pk: PK(QA) })
+  assert(ex.status === 200 && Array.isArray(ex.json.orders) && Array.isArray(ex.json.consents), `export ${ex.status}`)
+  const del = await http("POST", "/store/sedra/account/delete-request", { token: shopper.token, pk: PK(QA), body: { confirm: "DELETE" } })
+  assert(del.status === 200 && del.json.deleted === true && del.json.kept.includes("orders"), `erase ${del.status} ${JSON.stringify(del.json).slice(0, 200)}`)
+  const login = await http("POST", "/auth/customer/emailpass", { body: { email: shopper.email, password: shopper.password } })
+  assert(login.status === 401, `sign-in after erase ${login.status}`)
+  const d = await http("GET", `/sedra/app/admin/customers/${shopper.id}`, { token: admin })
+  assert(d.status === 200 && d.json.customer.account_status === "erased" && d.json.customer.email === null, "erased in directory")
+})
+
+await check("customer migration: dry-run report, idempotent link backfill, nothing merged", async () => {
+  const dry = await http("POST", "/sedra/app/admin/customers/reconcile", { token: admin, body: {} })
+  assert(dry.status === 200 && dry.json.dry_run === true && dry.json.merged === 0 && typeof dry.json.ambiguous_guest_records === "number", `dry ${dry.status}`)
+  if (LOCAL) {
+    await http("POST", "/sedra/app/admin/customers/reconcile", { token: admin, body: { dry_run: false } })
+    const again = await http("POST", "/sedra/app/admin/customers/reconcile", { token: admin, body: {} })
+    assert(again.json.relationships_to_link === 0, "idempotent")
+  }
+})
+
 export const results = { failed, total }
 if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`${total - failed}/${total} passed`)

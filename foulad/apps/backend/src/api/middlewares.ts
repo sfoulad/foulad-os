@@ -95,6 +95,13 @@ export default defineMiddlewares({
     { matcher: "/store/foulad/orders", methods: ["GET"], middlewares: [authenticate("customer", ["session", "bearer"])] },
     { matcher: "/store/sedra/orders", methods: ["GET"], middlewares: [authenticate("customer", ["session", "bearer"])] },
     { matcher: "/store/foulad/customers/link", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"])] },
+    // Central customer account (self-service) and cross-domain sign-in handoff.
+    ...["/store/foulad", "/store/sedra"].flatMap((p) => [
+      { matcher: `${p}/account`, methods: ["GET"], middlewares: [authenticate("customer", ["session", "bearer"])] },
+      { matcher: `${p}/account/data-export`, methods: ["GET"], middlewares: [authenticate("customer", ["session", "bearer"])] },
+      { matcher: `${p}/account/delete-request`, methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"])] },
+      { matcher: `${p}/auth/handoff`, methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"])] },
+    ] as any[]),
     { matcher: "/store/sedra/customers/link", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"])] },
     // Booking: signed-in customers book as themselves; guests are allowed (token-based access).
     { matcher: "/store/foulad/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },

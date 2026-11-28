@@ -1,0 +1,354 @@
+import crypto from "crypto"
+import { ContainerRegistrationKeys, Modules, generateJwtToken } from "@medusajs/framework/utils"
+import { TENANT_MODULE } from "../../modules/tenant"
+import { WEBSITE_MODULE } from "../../modules/website"
+import { FouladError } from "./errors"
+import { TenantScope } from "./scope"
+import { audit } from "./admin-audit"
+import type { Actor } from "./authz"
+
+/**
+ * Central Sedra customers. One platform-wide identity: the Medusa customer (registered = has_account, signs in with
+ * Medusa's customer auth; guest records are created by guest checkouts). Business relationships are the
+ * tenant-customer link plus an optional foulad_customer_relationship row for merchant-only data (notes, consent).
+ * A customer of five businesses is one customer with five relationships. Merchants only ever see customers linked
+ * to them, with their own orders and bookings; platform administrators see the directory (audited).
+ * Records are never merged by name or unverified email: guest records stay separate (see docs/customers.md).
+ */
+type C = any
+const pg = (c: C) => c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+const LINK = "foulad_tenant_foulad_tenant_customer_customer"
+const LATEST_SUMMARY = `(select distinct on (order_id) order_id, totals from order_summary where deleted_at is null order by order_id, version desc)`
+const ORDER_TOTAL = `coalesce((s.totals->'raw_current_order_total'->>'value')::numeric, 0)`
+const SC_LINK = "foulad_tenant_foulad_tenant_sales_channel_sales_channel"
+
+export const maskEmail = (e?: string | null) => (e ? e.replace(/^(.)[^@]*(@.*)$/, "$1***$2") : null)
+export const maskPhone = (p?: string | null) => (p ? p.replace(/.(?=.{3})/g, "*") : null)
+const cursorOf = (q: any) => {
+  const off = q.cursor ? Number(Buffer.from(String(q.cursor), "base64url").toString()) : 0
+  if (!Number.isInteger(off) || off < 0) throw new FouladError("invalid_input", "Invalid cursor")
+  return off
+}
+const next = (off: number, n: number, count: number) => (off + n < count ? Buffer.from(String(off + n)).toString("base64url") : null)
+const like = (q?: string) => (q ? `%${String(q).slice(0, 80).replace(/[%_\\]/g, "")}%` : null)
+const visibleEmail = (e?: string | null) => (e && !e.endsWith(".sedra.invalid") ? e : null)
+
+/* ---------------------------------------------------------------- platform directory (super admin) */
+
+export async function platformCustomers(c: C, q: Record<string, any>) {
+  const limit = Math.min(Math.max(Number(q.limit ?? 50) || 50, 1), 100)
+  const off = cursorOf(q)
+  const l = like(q.q)
+  const account = q.account === "guest" ? "and c.has_account = false" : q.account === "all" ? "" : "and c.has_account = true"
+  const where = `c.deleted_at is null ${account} ${l ? "and (c.email ilike ? or c.first_name ilike ? or c.last_name ilike ? or c.phone ilike ?)" : ""}`
+  const binds = l ? [l, l, l, l] : []
+  const [{ rows }, { rows: [cnt] }, { rows: [tot] }] = await Promise.all([
+    pg(c).raw(`select c.id, c.first_name, c.last_name, c.email, c.phone, c.has_account, c.created_at,
+                      (select count(distinct l.foulad_tenant_id)::int from ${LINK} l where l.customer_id = c.id and l.deleted_at is null) as businesses_count
+                 from customer c where ${where} order by c.created_at desc, c.id limit ? offset ?`, [...binds, limit, off]),
+    pg(c).raw(`select count(*)::int as n from customer c where ${where}`, binds),
+    pg(c).raw(`select count(*) filter (where has_account)::int as registered, count(*) filter (where not has_account)::int as guests,
+                      (select count(*)::int from ${LINK} where deleted_at is null) as relationships
+                 from customer where deleted_at is null`),
+  ])
+  return {
+    customers: rows.map((r: any) => ({ id: r.id, first_name: r.first_name, last_name: r.last_name, full_name: [r.first_name, r.last_name].filter(Boolean).join(" ") || null, email: visibleEmail(r.email), phone: r.phone, account_type: r.has_account ? "registered" : "guest", has_account: r.has_account, created_at: r.created_at, businesses_count: r.businesses_count })),
+    count: cnt.n, next_cursor: next(off, rows.length, cnt.n),
+    totals: {
+      unique_registered_customers: tot.registered, guest_records: tot.guests, business_relationships: tot.relationships,
+      note: "unique_registered_customers counts platform accounts once; business_relationships counts each customer once per business.",
+    },
+  }
+}
+
+/** Activity of one customer per business: counts and dates only (no amounts, notes or order details). */
+async function activityByBusiness(c: C, customerId: string, tenantId?: string) {
+  const { rows } = await pg(c).raw(
+    `with rel as (select foulad_tenant_id as tenant_id from ${LINK} where customer_id = ? and deleted_at is null ${tenantId ? "and foulad_tenant_id = ?" : ""}),
+          ord as (select l.foulad_tenant_id as tenant_id, count(*)::int as n, min(o.created_at) as first_at, max(o.created_at) as last_at
+                    from "order" o join ${SC_LINK} l on l.sales_channel_id = o.sales_channel_id and l.deleted_at is null
+                   where o.customer_id = ? and o.deleted_at is null and o.is_draft_order = false group by 1),
+          bk as (select tenant_id, count(*)::int as n, min(starts_at) as first_at, max(starts_at) as last_at
+                   from foulad_booking where customer_id = ? and deleted_at is null and status not in ('hold','expired') group by 1)
+     select t.id as tenant_id, t.handle, t.name, coalesce(ord.n, 0) as orders_count, coalesce(bk.n, 0) as reservations_count,
+            least(ord.first_at, bk.first_at) as first_activity_at, greatest(ord.last_at, bk.last_at) as last_activity_at
+       from rel join foulad_tenant t on t.id = rel.tenant_id left join ord on ord.tenant_id = rel.tenant_id left join bk on bk.tenant_id = rel.tenant_id
+      order by last_activity_at desc nulls last`,
+    [customerId, ...(tenantId ? [tenantId] : []), customerId, customerId]
+  )
+  return rows
+}
+
+export async function platformCustomer(c: C, actor: Actor, id: string) {
+  const cust = await c.resolve(Modules.CUSTOMER).listCustomers({ id }, { take: 1 })
+  if (!cust[0]) throw new FouladError("not_found", "Customer not found")
+  const cu = cust[0]
+  const { rows: auth } = await pg(c).raw(
+    `select pi.provider, pi.created_at from provider_identity pi join auth_identity ai on ai.id = pi.auth_identity_id
+      where ai.deleted_at is null and pi.deleted_at is null and ai.app_metadata->>'customer_id' = ?`, [cu.id])
+  const businesses = await activityByBusiness(c, cu.id)
+  await audit(c, actor, null, "admin.customers.view", "read", { customer_id: cu.id }, { businesses: businesses.length })
+  return {
+    customer: {
+      id: cu.id, first_name: cu.first_name, last_name: cu.last_name, email: visibleEmail(cu.email), email_verified: false, phone: cu.phone, phone_verified: false,
+      account_type: cu.has_account ? "registered" : "guest", account_status: cu.metadata?.sedra_erased_at ? "erased" : "active", created_at: cu.created_at,
+      sign_in_methods: auth.map((a: any) => ({ provider: a.provider === "emailpass" ? "email_password" : a.provider, linked_at: a.created_at })),
+    },
+    businesses,
+    businesses_count: businesses.length,
+    note: "Counts and dates only. Business notes, order contents and payments stay with each business.",
+  }
+}
+
+/* ---------------------------------------------------------------- business directory (merchant or super admin) */
+
+const canSeeContact = (actor: Actor, tenantId: string) => actor.platformAdmin || ["manager", "owner"].includes((actor.memberships as any)[tenantId])
+
+export async function businessCustomers(c: C, actor: Actor, tenantId: string, q: Record<string, any>) {
+  const limit = Math.min(Math.max(Number(q.limit ?? 50) || 50, 1), 100)
+  const off = cursorOf(q)
+  const l = like(q.q)
+  const filt = l ? "and (c.email ilike ? or c.first_name ilike ? or c.last_name ilike ? or c.phone ilike ?)" : ""
+  const base = `from ${LINK} lk join customer c on c.id = lk.customer_id and c.deleted_at is null where lk.foulad_tenant_id = ? and lk.deleted_at is null ${filt}`
+  const binds = [tenantId, ...(l ? [l, l, l, l] : [])]
+  const { rows } = await pg(c).raw(
+    `with page as (select c.id, c.first_name, c.last_name, c.email, c.phone, c.has_account, c.created_at, lk.created_at as related_at ${base}),
+          ord as (select o.customer_id, o.currency_code, count(*)::int as n, sum(${ORDER_TOTAL})::text as total, min(o.created_at) as first_at, max(o.created_at) as last_at
+                    from "order" o join ${LATEST_SUMMARY} s on s.order_id = o.id join ${SC_LINK} l on l.sales_channel_id = o.sales_channel_id and l.deleted_at is null and l.foulad_tenant_id = ?
+                   where o.customer_id in (select id from page) and o.deleted_at is null and o.is_draft_order = false and o.status <> 'canceled' group by 1, 2),
+          bk as (select customer_id, count(*)::int as n, min(starts_at) as first_at, max(starts_at) as last_at from foulad_booking
+                   where tenant_id = ? and customer_id in (select id from page) and deleted_at is null and status not in ('hold','expired') group by 1)
+     select p.*, coalesce((select sum(n) from ord where ord.customer_id = p.id), 0)::int as orders_count,
+            coalesce(bk.n, 0) as reservations_count,
+            coalesce((select json_agg(json_build_object('currency_code', currency_code, 'amount', total)) from ord where ord.customer_id = p.id), '[]'::json) as total_spent,
+            least((select min(first_at) from ord where ord.customer_id = p.id), bk.first_at, p.related_at) as first_activity_at,
+            greatest((select max(last_at) from ord where ord.customer_id = p.id), bk.last_at) as last_activity_at,
+            r.marketing_consent, r.status as relationship_status
+       from page p left join bk on bk.customer_id = p.id
+       left join foulad_customer_relationship r on r.tenant_id = ? and r.customer_id = p.id and r.deleted_at is null
+      order by last_activity_at desc nulls last, p.created_at desc, p.id limit ? offset ?`,
+    [...binds, tenantId, tenantId, tenantId, limit, off]
+  )
+  const { rows: [cnt] } = await pg(c).raw(`select count(*)::int as n ${base}`, binds)
+  const full = canSeeContact(actor, tenantId)
+  return {
+    customers: rows.map((r: any) => ({
+      id: r.id, first_name: r.first_name, last_name: full ? r.last_name : r.last_name ? `${r.last_name[0]}.` : null,
+      email: full ? visibleEmail(r.email) : maskEmail(visibleEmail(r.email)), phone: full ? r.phone : maskPhone(r.phone), contact_masked: !full,
+      account_type: r.has_account ? "registered" : "guest", orders_count: r.orders_count, reservations_count: r.reservations_count,
+      total_spent: r.total_spent, first_activity_at: r.first_activity_at, last_activity_at: r.last_activity_at,
+      marketing_consent: r.marketing_consent ?? false, relationship_status: r.relationship_status ?? "active",
+    })),
+    count: cnt.n, next_cursor: next(off, rows.length, cnt.n),
+    note: "total_spent sums non-canceled order totals per currency (decimal strings), before refunds; it is merchant sales, not payments collected.",
+  }
+}
+
+async function assertRelated(c: C, tenantId: string, customerId: string) {
+  if (!(await TenantScope.customerIds(c, tenantId)).includes(customerId)) throw new FouladError("not_found", "Customer not found")
+}
+
+export async function businessCustomer(c: C, actor: Actor, tenantId: string, customerId: string) {
+  await assertRelated(c, tenantId, customerId)
+  const [cu] = await c.resolve(Modules.CUSTOMER).listCustomers({ id: customerId }, { take: 1 })
+  if (!cu) throw new FouladError("not_found", "Customer not found")
+  const full = canSeeContact(actor, tenantId)
+  const { rows: orders } = await pg(c).raw(
+    `select o.id, o.display_id, o.status, o.currency_code, o.created_at, ${ORDER_TOTAL}::text as total
+       from "order" o join ${LATEST_SUMMARY} s on s.order_id = o.id join ${SC_LINK} l on l.sales_channel_id = o.sales_channel_id and l.deleted_at is null and l.foulad_tenant_id = ?
+      where o.customer_id = ? and o.deleted_at is null and o.is_draft_order = false order by o.created_at desc limit 50`, [tenantId, customerId])
+  const { rows: bookings } = await pg(c).raw(
+    `select id, reference, status, starts_at, currency_code, price::text as price from foulad_booking
+      where tenant_id = ? and customer_id = ? and deleted_at is null and status not in ('hold','expired') order by starts_at desc limit 50`, [tenantId, customerId])
+  const [rel] = await c.resolve(TENANT_MODULE).listCustomerRelationships({ tenant_id: tenantId, customer_id: customerId }, { take: 1 })
+  const [act] = await activityByBusiness(c, customerId, tenantId)
+  return {
+    customer: {
+      id: cu.id, first_name: cu.first_name, last_name: full ? cu.last_name : cu.last_name ? `${cu.last_name[0]}.` : null,
+      email: full ? visibleEmail(cu.email) : maskEmail(visibleEmail(cu.email)), phone: full ? cu.phone : maskPhone(cu.phone), contact_masked: !full,
+      account_type: cu.has_account ? "registered" : "guest",
+    },
+    relationship: {
+      status: rel?.status ?? "active", notes: rel?.notes ?? null, marketing_consent: rel?.marketing_consent ?? false,
+      consent_updated_at: rel?.consent_updated_at ?? null, consent_source: rel?.consent_source ?? null,
+      communication_preferences: rel?.communication_preferences ?? {}, loyalty: rel?.loyalty ?? null,
+      first_activity_at: act?.first_activity_at ?? null, last_activity_at: act?.last_activity_at ?? null,
+    },
+    orders, reservations: bookings,
+  }
+}
+
+export async function updateRelationship(c: C, actor: Actor, tenantId: string, customerId: string, p: { notes?: string | null; marketing_consent?: boolean; consent_source?: string; communication_preferences?: Record<string, boolean>; status?: "active" | "blocked" }) {
+  await assertRelated(c, tenantId, customerId)
+  const svc = c.resolve(TENANT_MODULE)
+  const [rel] = await svc.listCustomerRelationships({ tenant_id: tenantId, customer_id: customerId }, { take: 1 })
+  const patch: any = {
+    ...(p.notes !== undefined ? { notes: p.notes } : {}),
+    ...(p.status ? { status: p.status } : {}),
+    ...(p.communication_preferences ? { communication_preferences: { ...(rel?.communication_preferences ?? {}), ...p.communication_preferences } } : {}),
+    ...(p.marketing_consent !== undefined ? { marketing_consent: p.marketing_consent, consent_updated_at: new Date(), consent_source: p.consent_source ?? `staff:${actor.id}` } : {}),
+    updated_by: `${actor.type}:${actor.id}`,
+  }
+  const row = rel ? await svc.updateCustomerRelationships({ id: rel.id, ...patch }) : await svc.createCustomerRelationships({ tenant_id: tenantId, customer_id: customerId, ...patch })
+  await audit(c, actor, tenantId, "customers.relationship.update", "write", { customer_id: customerId, fields: Object.keys(p) }, { relationship_id: row.id })
+  return businessCustomer(c, actor, tenantId, customerId)
+}
+
+/* ---------------------------------------------------------------- customer self-service (store API) */
+
+export async function customerAccount(c: C, customerId: string) {
+  const [cu] = await c.resolve(Modules.CUSTOMER).listCustomers({ id: customerId }, { take: 1 })
+  if (!cu) throw new FouladError("not_found", "Customer not found")
+  const businesses = await activityByBusiness(c, customerId)
+  return {
+    customer: { id: cu.id, first_name: cu.first_name, last_name: cu.last_name, email: visibleEmail(cu.email), phone: cu.phone, created_at: cu.created_at, account_type: cu.has_account ? "registered" : "guest" },
+    businesses: businesses.map((b: any) => ({ handle: b.handle, name: b.name, orders_count: b.orders_count, reservations_count: b.reservations_count, last_activity_at: b.last_activity_at })),
+    note: "One Sedra customer account works on every Sedra store. Each business sees only its own orders and bookings.",
+  }
+}
+
+export async function customerDataExport(c: C, customerId: string) {
+  const acct = await customerAccount(c, customerId)
+  const { rows: orders } = await pg(c).raw(
+    `select o.id, o.display_id, o.status, o.currency_code, o.created_at, t.handle as business, ${ORDER_TOTAL}::text as total
+       from "order" o join ${LATEST_SUMMARY} s on s.order_id = o.id left join ${SC_LINK} l on l.sales_channel_id = o.sales_channel_id and l.deleted_at is null
+       left join foulad_tenant t on t.id = l.foulad_tenant_id where o.customer_id = ? and o.deleted_at is null order by o.created_at desc limit 1000`, [customerId])
+  const { rows: bookings } = await pg(c).raw(
+    `select b.reference, b.status, b.starts_at, t.handle as business from foulad_booking b join foulad_tenant t on t.id = b.tenant_id
+      where b.customer_id = ? and b.deleted_at is null order by b.starts_at desc limit 1000`, [customerId])
+  const { rows: consents } = await pg(c).raw(
+    `select t.handle as business, r.marketing_consent, r.consent_updated_at, r.communication_preferences from foulad_customer_relationship r
+       join foulad_tenant t on t.id = r.tenant_id where r.customer_id = ? and r.deleted_at is null`, [customerId])
+  return { generated_at: new Date().toISOString(), format_version: 1, ...acct, orders, reservations: bookings, consents }
+}
+
+/**
+ * Erases the customer's personal data and sign-in: the customer id, orders and bookings remain (merchants' financial
+ * and tax records), but name, email, phone and addresses are removed and the account can no longer sign in.
+ */
+export async function eraseCustomer(c: C, customerId: string, confirm: string) {
+  if (confirm !== "DELETE") throw new FouladError("invalid_input", 'Send confirm: "DELETE" to delete your account', { reason: "confirmation_required" })
+  const auth = c.resolve(Modules.AUTH)
+  const customers = c.resolve(Modules.CUSTOMER)
+  const ids = await auth.listAuthIdentities({ app_metadata: { customer_id: customerId } } as any, { take: 10 }).catch(() => [])
+  const { rows } = await pg(c).raw(`select id from auth_identity where deleted_at is null and app_metadata->>'customer_id' = ?`, [customerId])
+  const authIds = [...new Set([...ids.map((i: any) => i.id), ...rows.map((r: any) => r.id)])]
+  if (authIds.length) await auth.deleteAuthIdentities(authIds)
+  const addresses = await customers.listCustomerAddresses({ customer_id: customerId }, { take: 100 }).catch(() => [])
+  if (addresses.length) await customers.deleteCustomerAddresses(addresses.map((a: any) => a.id))
+  await customers.updateCustomers(customerId, { email: `erased.${crypto.randomBytes(8).toString("hex")}@customers.sedra.invalid`, first_name: null, last_name: null, phone: null, company_name: null, metadata: { sedra_erased_at: new Date().toISOString() } } as any)
+  const svc = c.resolve(TENANT_MODULE)
+  const rels = await svc.listCustomerRelationships({ customer_id: customerId }, { take: 500 })
+  if (rels.length) await svc.updateCustomerRelationships(rels.map((r: any) => ({ id: r.id, status: "erased", notes: null, communication_preferences: null, loyalty: null })))
+  await audit(c, { type: "customer", id: customerId, platformAdmin: false, memberships: {} } as any, null, "customer.account.erase", "sensitive", {}, { auth_identities_removed: authIds.length, addresses_removed: addresses.length })
+  return { deleted: true, customer_id: customerId, kept: ["orders", "reservations"], removed: ["name", "email", "phone", "addresses", "sign_in"] }
+}
+
+/* ---------------------------------------------------------------- cross-domain sign-in handoff */
+
+/**
+ * Sign in once, use every Sedra store: a store where the customer is signed in asks for a one-time code bound to the
+ * destination host and a PKCE challenge (S256); the destination store exchanges code + verifier for its own customer
+ * token. Codes live 120 s, work once and only for the host they were issued for. Cookies are never shared across
+ * domains; each store keeps its own first-party session.
+ */
+const HANDOFF_TTL_S = 120
+const memory = new Map<string, { v: string; exp: number }>()
+async function cacheSet(c: C, key: string, value: any) {
+  try { await c.resolve(Modules.CACHE).set(key, value, HANDOFF_TTL_S); return } catch {}
+  memory.set(key, { v: JSON.stringify(value), exp: Date.now() + HANDOFF_TTL_S * 1000 })
+}
+async function cacheTake(c: C, key: string) {
+  try {
+    const cache = c.resolve(Modules.CACHE)
+    const v = await cache.get(key)
+    if (v) { await cache.invalidate(key); return v }
+  } catch {}
+  const m = memory.get(key)
+  memory.delete(key)
+  return m && m.exp > Date.now() ? JSON.parse(m.v) : null
+}
+const sha256url = (v: string) => crypto.createHash("sha256").update(v).digest("base64url")
+
+/** The destination must be a Sedra store host: a tenant's active website domain or its sedra.one subdomain. */
+export async function tenantOfHost(c: C, host: string) {
+  const h = host.toLowerCase().replace(/:\d+$/, "")
+  const [d] = await c.resolve(WEBSITE_MODULE).listDomains({ hostname: h, status: ["active", "verified", "provisioning"] }, { take: 1 })
+  if (d) return d.tenant_id as string
+  const m = /^([a-z0-9-]+)\.sedra\.one$/.exec(h)
+  if (m) {
+    const [t] = await c.resolve(TENANT_MODULE).listTenants({ handle: m[1] === "foulad" ? "foulad-store" : m[1] === "midad" ? "midad-store" : m[1] === "market" ? "foulad-market" : m[1] }, { take: 1 })
+    if (t) return t.id as string
+  }
+  if (process.env.NODE_ENV !== "production" && /^(localhost|127\.0\.0\.1)$/.test(h)) return "local"
+  return null
+}
+
+export async function startHandoff(c: C, authCtx: { actor_id: string; auth_identity_id: string }, host: string, codeChallenge: string) {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(codeChallenge)) throw new FouladError("invalid_input", "code_challenge must be BASE64URL(SHA-256(code_verifier))")
+  const dest = await tenantOfHost(c, host)
+  if (!dest) throw new FouladError("invalid_input", "Unknown store host", { reason: "unknown_host" })
+  const code = `sdr_ho_${crypto.randomBytes(24).toString("base64url")}`
+  await cacheSet(c, `sedra:handoff:${sha256url(code)}`, { customer_id: authCtx.actor_id, auth_identity_id: authCtx.auth_identity_id, host: host.toLowerCase(), challenge: codeChallenge })
+  return { code, expires_in: HANDOFF_TTL_S, host: host.toLowerCase() }
+}
+
+export async function exchangeHandoff(c: C, tenantId: string, code: string, verifier: string, host: string) {
+  const h = await cacheTake(c, `sedra:handoff:${sha256url(String(code))}`)
+  if (!h) throw new FouladError("unauthenticated", "Invalid or expired code", { reason: "invalid_code" })
+  if (h.host !== host.toLowerCase() || sha256url(String(verifier)) !== h.challenge) throw new FouladError("unauthenticated", "Code does not match this store", { reason: "code_mismatch" })
+  const dest = await tenantOfHost(c, host)
+  if (dest !== "local" && dest !== tenantId) throw new FouladError("unauthenticated", "Code does not match this store", { reason: "code_mismatch" })
+  const auth = c.resolve(Modules.AUTH)
+  const ai = await auth.retrieveAuthIdentity(h.auth_identity_id, { relations: ["provider_identities"] })
+  if (ai.app_metadata?.customer_id !== h.customer_id) throw new FouladError("unauthenticated", "Account changed", { reason: "invalid_code" })
+  const { http } = c.resolve(ContainerRegistrationKeys.CONFIG_MODULE).projectConfig
+  const pi = ai.provider_identities?.[0]
+  const token = generateJwtToken(
+    { actor_id: h.customer_id, actor_type: "customer", auth_identity_id: ai.id, ...(pi ? { auth_provider: pi.provider } : {}), mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { ...(ai.app_metadata ?? {}), customer_id: h.customer_id }, user_metadata: pi?.user_metadata ?? {} },
+    { secret: http.jwtSecret!, expiresIn: http.jwtExpiresIn, jwtOptions: http.jwtOptions } as any
+  )
+  if (tenantId && tenantId !== "local" && !(await TenantScope.customerIds(c, tenantId)).includes(h.customer_id)) {
+    await c.resolve(ContainerRegistrationKeys.LINK).create({ foulad_tenant: { foulad_tenant_id: tenantId }, [Modules.CUSTOMER]: { customer_id: h.customer_id } })
+  }
+  return { token, token_type: "Bearer", customer_id: h.customer_id }
+}
+
+/* ---------------------------------------------------------------- migration (audited, dry run by default) */
+
+/**
+ * Reconciles existing records with the central model without merging anything:
+ *  - links customers who ordered or booked at a business but have no relationship link yet,
+ *  - reports guest records whose email also belongs to a registered account (ambiguous: never merged automatically;
+ *    they can be claimed only after the customer proves the email),
+ *  - reports orders and bookings without a customer (guest checkouts), which stay as they are.
+ */
+export async function reconcileCustomers(c: C, actor: Actor, dryRun = true) {
+  const { rows: missing } = await pg(c).raw(
+    `select distinct x.tenant_id, x.customer_id from (
+        select l.foulad_tenant_id as tenant_id, o.customer_id from "order" o
+          join ${SC_LINK} l on l.sales_channel_id = o.sales_channel_id and l.deleted_at is null
+         where o.customer_id is not null and o.deleted_at is null
+        union
+        select tenant_id, customer_id from foulad_booking where customer_id is not null and deleted_at is null
+     ) x join customer cu on cu.id = x.customer_id and cu.deleted_at is null
+     where not exists (select 1 from ${LINK} k where k.foulad_tenant_id = x.tenant_id and k.customer_id = x.customer_id and k.deleted_at is null)`)
+  const { rows: [amb] } = await pg(c).raw(
+    `select count(*)::int as n from customer g where g.has_account = false and g.deleted_at is null
+        and exists (select 1 from customer r where r.has_account = true and r.deleted_at is null and lower(r.email) = lower(g.email))`)
+  const { rows: [noCust] } = await pg(c).raw(
+    `select (select count(*)::int from "order" where customer_id is null and deleted_at is null) as orders,
+            (select count(*)::int from foulad_booking where customer_id is null and deleted_at is null) as bookings`)
+  if (!dryRun && missing.length) {
+    const link = c.resolve(ContainerRegistrationKeys.LINK)
+    await link.create(missing.map((m: any) => ({ foulad_tenant: { foulad_tenant_id: m.tenant_id }, [Modules.CUSTOMER]: { customer_id: m.customer_id } })))
+  }
+  const report = {
+    dry_run: dryRun, relationships_to_link: missing.length, relationships_linked: dryRun ? 0 : missing.length,
+    ambiguous_guest_records: amb.n, guest_orders_without_customer: noCust.orders, guest_bookings_without_customer: noCust.bookings,
+    merged: 0, deleted: 0,
+    policy: "No records are merged or deleted. Ambiguous guest records stay separate until the customer proves the email.",
+  }
+  await audit(c, actor, null, "admin.customers.reconcile", dryRun ? "read" : "write", { dry_run: dryRun }, report)
+  return report
+}

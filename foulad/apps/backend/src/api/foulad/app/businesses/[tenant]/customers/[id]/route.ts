@@ -1,0 +1,21 @@
+import { z } from "zod"
+import { appRoute } from "../../../../_route"
+import { tenantFor } from "../../../../../../../lib/foulad/tenant-access"
+import { businessCustomer, updateRelationship } from "../../../../../../../lib/foulad/customers"
+
+/** GET /sedra/app/businesses/{tenant}/customers/{id} — one related customer: this business's orders, reservations, notes, consent. 404 if unrelated. */
+export const GET = appRoute({}, async (req, _b, ctx) => {
+  const t = await tenantFor(req.scope, ctx!.actor, req.params.tenant)
+  return businessCustomer(req.scope, ctx!.actor, t.id, String(req.params.id))
+})
+
+/** PATCH (or POST) /sedra/app/businesses/{tenant}/customers/{id} — merchant-only relationship data (manager+, audited). */
+const update = appRoute({ limit: 60, body: z.object({
+  notes: z.string().max(4000).nullable().optional(), marketing_consent: z.boolean().optional(), consent_source: z.string().max(80).optional(),
+  communication_preferences: z.object({ email: z.boolean().optional(), sms: z.boolean().optional(), whatsapp: z.boolean().optional(), push: z.boolean().optional() }).strict().optional(), status: z.enum(["active", "blocked"]).optional(),
+}).strict() }, async (req, b, ctx) => {
+  const t = await tenantFor(req.scope, ctx!.actor, req.params.tenant, "manager")
+  return updateRelationship(req.scope, ctx!.actor, t.id, String(req.params.id), b)
+})
+export const PATCH = update
+export const POST = update
