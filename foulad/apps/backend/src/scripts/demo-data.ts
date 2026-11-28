@@ -1,23 +1,24 @@
 /** Demonstration data only. No live business data is imported into Sedra. */
 export const DEMO_TENANTS = [
   {
-    handle: "foulad-store",
-    name: "Foulad Store",
+    // Test fixture for automated suites (CI and the development environment). Not a real business.
+    handle: "qa-shop",
+    name: "QA Shop (automated tests)",
     default_locale: "en" as const,
-    domains: ["foulad-store.demo.sedra"],
+    domains: ["qa-shop.demo.sedra"],
     theme: {
       colors: { primary: "#0B1F3A", accent: "#C9A227", background: "#F6F7F9", surface: "#FFFFFF", text: "#0E1726", muted: "#5B6676" },
       radius: "6px",
       font_latin: "Inter",
       font_arabic: "IBM Plex Sans Arabic",
       layout: "grid",
-      logo_text: { en: "FOULAD", ar: "فولاذ" },
+      logo_text: { en: "QA SHOP", ar: "متجر الاختبار" },
     },
     content: {
       announcement: { en: "Free delivery in Bahrain on orders over 20 BHD", ar: "توصيل مجاني في البحرين للطلبات فوق ٢٠ د.ب" },
       hero_title: { en: "Tech essentials, delivered across Bahrain", ar: "أساسيات التقنية، توصيل لجميع أنحاء البحرين" },
       hero_subtitle: { en: "Chargers, audio and smart home gear.", ar: "شواحن وسماعات وأجهزة المنزل الذكي." },
-      seo_description: { en: "Foulad Store: electronics accessories in Bahrain.", ar: "متجر فولاذ: إكسسوارات إلكترونية في البحرين." },
+      seo_description: { en: "QA Shop: test fixture for automated checks.", ar: "متجر الاختبار: بيانات اختبار آلية." },
     },
     categories: [
       { key: "power", name: "Power & Charging", name_ar: "الطاقة والشحن" },

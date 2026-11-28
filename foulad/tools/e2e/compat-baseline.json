@@ -1,0 +1,6274 @@
+{
+ "note": "Recorded response shapes. Only widen; see compat-check.mjs.",
+ "endpoints": {
+  "/sedra/health": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.database": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.deployment": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": true
+    },
+    "$.jobs": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.jobs[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.jobs[].last_finished_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.jobs[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.jobs[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.latency_ms": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.memory_mb": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.redis": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.service": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.uptime_s": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.version": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.worker_mode": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/me": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.application": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.businesses": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.businesses[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.businesses[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.businesses[].handle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.businesses[].mode": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.businesses[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.businesses[].primary_color": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.businesses[].role": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.businesses[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.businesses[].tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.businesses[].vendor": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.experience": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.is_super_admin": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.pending_applications": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.pending_approvals": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.user": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.user.email": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.user.id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.user.name": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/auth/providers": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.providers": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.providers[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.providers[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.providers[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/capabilities": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.capabilities": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.capabilities[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].action": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].description": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].human_only": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.additionalProperties": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.actor_id": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.actor_id.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.adjust_by": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.adjust_by.maximum": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.adjust_by.minimum": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.adjust_by.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.category_ids": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.category_ids.default": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.category_ids.items": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.category_ids.items.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.category_ids.maxItems": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.category_ids.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.changes": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.changes.items": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.changes.items.properties": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.changes.items.properties.amount": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.changes.items.properties.amount.description": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.changes.items.properties.amount.maximum": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.changes.items.properties.amount.minimum": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.changes.items.properties.amount.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.changes.items.properties.variant_id": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.changes.items.properties.variant_id.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.changes.items.required": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.changes.items.required[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.changes.items.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.changes.maxItems": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.changes.minItems": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.changes.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.description": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.description_ar": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.description_ar.maxLength": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.description_ar.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.description.maxLength": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.description.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.handle": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.handle.maxLength": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.handle.pattern": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.handle.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.id": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.id.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.limit": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.limit.default": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.limit.maximum": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.limit.minimum": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.limit.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.location_id": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.location_id.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.low_stock_threshold": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.low_stock_threshold.maximum": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.low_stock_threshold.minimum": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.low_stock_threshold.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.name": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.name_ar": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.name_ar.maxLength": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.name_ar.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.name.maxLength": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.name.minLength": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.name.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.note": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.note.maxLength": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.note.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.offset": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.offset.default": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.offset.maximum": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.offset.minimum": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.offset.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.parent_category_id": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.parent_category_id.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.product_id": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.product_id.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.q": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.q.maxLength": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.q.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.status": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.status.default": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.status.enum": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.status.enum[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.status.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.stocked_quantity": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.stocked_quantity.maximum": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.stocked_quantity.minimum": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.stocked_quantity.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.thumbnail": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.thumbnail.format": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.thumbnail.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.title": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.title_ar": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.title_ar.description": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.title_ar.maxLength": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.title_ar.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.title.maxLength": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.title.minLength": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.title.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variant_id": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variant_id.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items.properties": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items.properties.initial_stock": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items.properties.initial_stock.default": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items.properties.initial_stock.maximum": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items.properties.initial_stock.minimum": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items.properties.initial_stock.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items.properties.price": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items.properties.price.description": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items.properties.price.maximum": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items.properties.price.minimum": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items.properties.price.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items.properties.sku": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items.properties.sku.maxLength": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items.properties.sku.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items.properties.title": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items.properties.title.default": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items.properties.title.maxLength": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items.properties.title.minLength": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items.properties.title.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items.required": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items.required[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.items.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.maxItems": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.minItems": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.variants.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties{}": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties{}.items": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties{}.items.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties{}.maxItems": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties{}.minItems": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties{}.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.required": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.required[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].min_role": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].platform_only": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.capabilities[].requires_approval": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.capabilities[].requires_idempotency_key": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.capabilities[].returns_untrusted_content": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.capabilities[].scope": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].supports_dry_run": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.capabilities[].tenant_scoped": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.capabilities[].title": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].vendor_aware": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/approvals": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.approvals": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.approvals[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.approvals[].can_decide": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.approvals[].capability": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].expires_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].preview": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.approvals[].preview.booking": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.approvals[].preview.booking.reference": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].preview.booking.starts_at": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.approvals[].preview.booking.status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].preview.terms": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.approvals[].preview.terms.currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].preview.terms.fee": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].preview.terms.hours_before_start": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.approvals[].preview.terms.in_free_window": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.approvals[].preview.terms.policy": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.approvals[].preview.terms.refund": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].preview.terms.retained": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].reason": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.approvals[].requested_by": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].result": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.approvals[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].vendor_id": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/notifications": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.next_cursor": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.notifications": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.notifications[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.notifications[].body": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.notifications[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.notifications[].data": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.notifications[].data.application_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.notifications[].data.approval_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.notifications[].data.booking_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.notifications[].data.status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.notifications[].data.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.notifications[].data.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.notifications[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.notifications[].read_at": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.notifications[].tenant_id": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.notifications[].title": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.notifications[].type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.unread_count": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/marketplaces": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.marketplaces": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.marketplaces[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.marketplaces[].description": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.marketplaces[].handle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.marketplaces[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.marketplaces[].primary_color": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.marketplaces[].tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/modules": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.industries": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.industries[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.modules": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.modules[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.modules[].description": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.modules[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.modules[].name": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.modules[].name.ar": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.modules[].name.en": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.modules[].requires": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.modules[].requires[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.modules[].sales_channels": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.modules[].sales_channels[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.modules[].screens": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.modules[].screens[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.modules[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.note": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.suggestions": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.suggestions.barber": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.suggestions.barber[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.suggestions.beauty_salon": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.suggestions.beauty_salon[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.suggestions.bookstore": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.suggestions.bookstore[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.suggestions.cafe": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.suggestions.cafe[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.suggestions.education": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.suggestions.education[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.suggestions.electronics": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.suggestions.electronics[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.suggestions.fitness": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.suggestions.fitness[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.suggestions.personal_training": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.suggestions.personal_training[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.suggestions.restaurant": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.suggestions.restaurant[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.suggestions.spa_wellness": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.suggestions.spa_wellness[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/themes": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.themes": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.themes[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.themes[].defaults": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.themes[].defaults.colors": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.themes[].defaults.colors.accent": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.themes[].defaults.colors.background": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.themes[].defaults.colors.muted": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.themes[].defaults.colors.primary": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.themes[].defaults.colors.surface": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.themes[].defaults.colors.text": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.themes[].defaults.font_arabic": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.themes[].defaults.font_latin": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.themes[].defaults.radius": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.themes[].description": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.themes[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.themes[].layout": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.themes[].modules": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.themes[].modules[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.themes[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.themes[].sections": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.themes[].sections[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.themes[].version": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/payment-providers": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.providers": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.providers[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.providers[].country": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.providers[].country[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.providers[].currencies": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.providers[].currencies[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.providers[].fields": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.providers[].fields[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.providers[].fields[].key": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.providers[].fields[].label": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.providers[].fields[].label.ar": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.providers[].fields[].label.en": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.providers[].fields[].pattern": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.providers[].fields[].required": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.providers[].fields[].secret": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.providers[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.providers[].integration": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.providers[].methods": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.providers[].methods[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.providers[].modes": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.providers[].modes[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.providers[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.providers[].needs_account": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.providers[].note": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.providers[].supports": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.providers[].supports.partial_refunds": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.providers[].supports.refunds": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.providers[].supports.saved_cards": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.providers[].supports.split_payments": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.providers[].supports.webhooks": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/admin/health": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.backend": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.backend.memory_mb": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.backend.region": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": true
+    },
+    "$.backend.uptime_s": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.backend.version": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.backend.worker_mode": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.cached": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.checked_at": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.overall": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.services": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.services[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.services[].detail": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.services[].latency_ms": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.services[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.services[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/admin/overview?days=7": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.ai_and_integrations": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.ai_and_integrations.active": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.ai_and_integrations.by_kind": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.ai_and_integrations.by_kind{}": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.ai_and_integrations.revoked": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.ai_and_integrations.used_last_24h": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.approvals": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.approvals.pending": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.businesses": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.businesses.by_mode": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.businesses.by_mode{}": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.businesses.by_status": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.businesses.by_status{}": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.businesses.total": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.devices": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.devices.by_status": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.devices.by_status{}": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.devices.seen_last_24h": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.devices.total": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.generated_at": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.jobs": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.jobs[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.jobs[].last_finished_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.jobs[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.jobs[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.legacy_api_usage": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.legacy_api_usage[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.legacy_api_usage[].area": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.legacy_api_usage[].client": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.legacy_api_usage[].count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.legacy_api_usage[].first_seen": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.legacy_api_usage[].last_seen": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.operations_24h": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.operations_24h.by_channel_and_status": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.operations_24h.by_channel_and_status[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.operations_24h.by_channel_and_status[].calls": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.operations_24h.by_channel_and_status[].channel": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.operations_24h.by_channel_and_status[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.operations_24h.calls": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.operations_24h.failed_or_denied": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.recent_activity": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.recent_activity[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.recent_activity[].actor_type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.recent_activity[].at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.recent_activity[].capability": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.recent_activity[].channel": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.recent_activity[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.recent_activity[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.recent_activity[].tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.sales.by_business": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.sales.by_business[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.sales.by_business[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales.by_business[].gross": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales.by_business[].handle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales.by_business[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales.by_business[].orders": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.sales.by_business[].refunded": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales.by_business[].tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales.days": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.sales.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.sales.note": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.waiting_list": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.waiting_list.pending": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/admin/tenants": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.count": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.next_cursor": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.tenants": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.tenants[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.tenants[].accepting_vendors": {
+     "types": [
+      "boolean",
+      "null"
+     ],
+     "required": false
+    },
+    "$.tenants[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.tenants[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.tenants[].default_locale": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.tenants[].domains": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.tenants[].domains[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.tenants[].handle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.tenants[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.tenants[].mode": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.tenants[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.tenants[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/admin/applications": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.applications": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.applications[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.applications[].applicant_email": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.applications[].applicant_user_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.applications[].business_name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.applications[].business_name_ar": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.applications[].category": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.applications[].commercial_registration": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.applications[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.applications[].decided_at": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.applications[].decided_by": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.applications[].decision_note": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.applications[].deleted_at": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.applications[].description": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.applications[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.applications[].instagram": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.applications[].kind": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.applications[].phone": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.applications[].queue_position": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.applications[].result": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.applications[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.applications[].target_marketplace": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.applications[].target_tenant_id": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.applications[].updated_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.applications[].website": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/admin/audit?limit=5": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.entries": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.entries[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.entries[].action_class": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.entries[].actor_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.entries[].actor_type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.entries[].at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.entries[].capability": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.entries[].channel": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.entries[].duration_ms": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.entries[].error": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.entries[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.entries[].request_id": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.entries[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.entries[].tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.next_cursor": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/admin/api-clients": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.api_clients": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.api_clients[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.api_clients[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.api_clients[].expires_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.api_clients[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.api_clients[].key_prefix": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.api_clients[].kind": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.api_clients[].last_used_at": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.api_clients[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.api_clients[].scopes": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.api_clients[].scopes[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.api_clients[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.api_clients[].tenants": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.api_clients[].tenants[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.api_clients[].tenants[].role": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.api_clients[].tenants[].tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/admin/analytics": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.by_business": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.by_business[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.by_business[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.by_business[].gross": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.by_business[].handle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.by_business[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.by_business[].orders": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.by_business[].refunded": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.by_business[].tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.note": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.interval": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.series": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.series[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.series[].bucket": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].gross": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].net": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.series[].orders": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.series[].refunded": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/admin/finance": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.marketplace": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.marketplace.by_currency_and_status": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.marketplace.by_currency_and_status[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.marketplace.by_currency_and_status[].commission": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.marketplace.by_currency_and_status[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.marketplace.by_currency_and_status[].payable": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.marketplace.by_currency_and_status[].shares": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.marketplace.by_currency_and_status[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.marketplace.by_currency_and_status[].vendor_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.marketplace.description": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.merchant_sales": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.merchant_sales.by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.merchant_sales.by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.merchant_sales.by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.merchant_sales.by_currency[].gross": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.merchant_sales.by_currency[].orders": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.merchant_sales.by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.merchant_sales.by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.merchant_sales.by_currency[].refunded": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.merchant_sales.description": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.sedra_platform_revenue": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.sedra_platform_revenue.by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.sedra_platform_revenue.description": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.sedra_platform_revenue.sandbox_test": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.sedra_platform_revenue.sandbox_test[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.sedra_platform_revenue.sandbox_test[].amount": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sedra_platform_revenue.sandbox_test[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sedra_platform_revenue.sandbox_test[].entries": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/admin/users?limit=5": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.count": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.next_cursor": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.users": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.users[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.users[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.users[].email": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.users[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.users[].memberships": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.users[].name": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.users[].platform_admin": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.users[].sign_in": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.users[].sign_in[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.users[].sign_in[].email": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.users[].sign_in[].last_login_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.users[].sign_in[].provider": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/admin/devices?limit=5": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.count": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.devices": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.devices[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.devices[].code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.devices[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.devices[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.devices[].key_prefix": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.devices[].kind": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.devices[].last_seen_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.devices[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.devices[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.devices[].tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.next_cursor": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/admin/mcp?days=7": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.credentials": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.credentials[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.credentials[].calls": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.credentials[].calls.approvals_requested": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.credentials[].calls.denied": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.credentials[].calls.failed": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.credentials[].calls.total": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.credentials[].calls.via_mcp": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.credentials[].expires_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.credentials[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.credentials[].key_prefix": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.credentials[].kind": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.credentials[].last_used_at": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.credentials[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.credentials[].scopes": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.credentials[].scopes[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.credentials[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.endpoint": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.window_days": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/admin/domains": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.domains": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.domains[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.domains[].checked_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.domains[].detail": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.domains[].dns": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.domains[].handle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.domains[].host": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.domains[].https": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.domains[].records": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.domains[].tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/admin/notifications": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.by_type_and_status": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.by_type_and_status[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.by_type_and_status[].count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.by_type_and_status[].push_status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.by_type_and_status[].read": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.by_type_and_status[].type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.window_days": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/admin/plans": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.plans": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.plans[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.plans[].code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.plans[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.plans[].deleted_at": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.plans[].description": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.plans[].entitlements": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.plans[].entitlements.features": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.plans[].entitlements.features.advanced_reporting": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.plans[].entitlements.features.ai_integrations": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.plans[].entitlements.features.custom_domains": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.plans[].entitlements.features.marketplace_participation": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.plans[].entitlements.features.website_publishing": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.plans[].entitlements.limits": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.plans[].entitlements.limits.locations": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.plans[].entitlements.limits.staff": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.plans[].entitlements.limits.stores": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.plans[].entitlements.modules": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.plans[].entitlements.modules.commerce.physical": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.plans[].entitlements.modules.devices.vending": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.plans[].entitlements.modules.marketplace": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.plans[].entitlements.modules.reservations": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.plans[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.plans[].is_default": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.plans[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.plans[].prices": {
+     "types": [
+      "null",
+      "object"
+     ],
+     "required": false
+    },
+    "$.plans[].prices{}": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.plans[].prices{}.monthly": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.plans[].prices{}.yearly": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.plans[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.plans[].updated_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.plans[].version": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/admin/billing": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.accounts": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.accounts[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.accounts[].billing_email": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.accounts[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.accounts[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.accounts[].current_period_end": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.accounts[].current_period_start": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.accounts[].cycle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.accounts[].deleted_at": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.accounts[].handle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.accounts[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.accounts[].mode": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.accounts[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.accounts[].note": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.accounts[].plan_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.accounts[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.accounts[].tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.accounts[].trial_ends_at": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.accounts[].updated_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.mode": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/admin/tenants/{tenant}": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.counts": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.counts.customers": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.counts.products": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.devices": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.sales_channels": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.sales_channels[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].disabled": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.team": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.team.ai_and_integrations": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.team.people": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.team.people[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.team.people[].role": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.team.people[].user_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.team.people[].vendor_id": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.tenant": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.tenant.created_at": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.default_locale": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.domains": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.tenant.domains[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.tenant.handle": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.mode": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.name": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.settings": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.tenant.settings.accepting_vendors": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.tenant.settings.payment_providers": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.tenant.settings.payment_providers[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.tenant.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.supported_locales": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.tenant.supported_locales.locales": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.tenant.supported_locales.locales[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.tenant.timezone": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/businesses/{tenant}/modules": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.industry": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.modules": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.modules[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.modules[].active": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.modules[].can_enable": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.modules[].config": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.modules[].description": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.modules[].disabled_at": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.modules[].enabled": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.modules[].enabled_at": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.modules[].entitled": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.modules[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.modules[].name": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.modules[].name.ar": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.modules[].name.en": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.modules[].requires": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.modules[].requires[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.modules[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/businesses/{tenant}/entitlements": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.features": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.features.advanced_reporting": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.features.ai_integrations": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.features.custom_domains": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.features.marketplace_participation": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.features.website_publishing": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.limits": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.limits.locations": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.limits.staff": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.limits.stores": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.modules": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.modules.commerce.physical": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.modules.devices.vending": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.modules.marketplace": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.modules.reservations": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.overrides": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.plan": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.plan.code": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.plan.name": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.plan.version": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/businesses/{tenant}/experience": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.active_modules": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.active_modules[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.entitlements": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.entitlements.features": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.entitlements.features.advanced_reporting": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.entitlements.features.ai_integrations": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.entitlements.features.custom_domains": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.entitlements.features.marketplace_participation": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.entitlements.features.website_publishing": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.entitlements.limits": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.entitlements.limits.locations": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.entitlements.limits.staff": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.entitlements.limits.stores": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.entitlements.plan": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.entitlements.plan.code": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.entitlements.plan.name": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.entitlements.plan.version": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.role": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.sales_channels": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.sales_channels[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].active": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.screens": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.screens[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.vendor_id": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/businesses/{tenant}/sales-channels": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.sales_channels": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.sales_channels[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].active": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.sales_channels[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/businesses/{tenant}/website": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.website": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.website.draft": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.website.draft.announcement": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.website.draft.announcement.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.draft.announcement.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.draft.branding": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.website.draft.branding.colors": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.website.draft.branding.colors.accent": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.draft.branding.colors.background": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.draft.branding.colors.muted": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.draft.branding.colors.primary": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.draft.branding.colors.surface": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.draft.branding.colors.text": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.draft.branding.font_arabic": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.draft.branding.font_latin": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.draft.branding.radius": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.draft.branding.store_name": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.website.draft.branding.store_name.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.draft.branding.store_name.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.draft.contact": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.website.draft.footer": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.website.draft.footer.show_locations": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.website.draft.home": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.website.draft.home.sections": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.website.draft.home.sections[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.website.draft.home.sections[].limit": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.website.draft.home.sections[].subtitle": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.website.draft.home.sections[].subtitle.ar": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.website.draft.home.sections[].subtitle.en": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.website.draft.home.sections[].title": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.website.draft.home.sections[].title.ar": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.website.draft.home.sections[].title.en": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.website.draft.home.sections[].type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.website.draft.navigation": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.website.draft.navigation.footer": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.website.draft.navigation.header": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.website.draft.pages": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.website.draft.seo": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.website.draft.seo.description": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.website.draft.seo.description.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.draft.seo.description.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.draft.social": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.website.has_unpublished_changes": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.website.published_at": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.website.published_version": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.website.theme": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.website.theme.defaults": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.website.theme.defaults.colors": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.website.theme.defaults.colors.accent": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.theme.defaults.colors.background": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.theme.defaults.colors.muted": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.theme.defaults.colors.primary": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.theme.defaults.colors.surface": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.theme.defaults.colors.text": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.theme.defaults.font_arabic": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.theme.defaults.font_latin": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.theme.defaults.radius": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.theme.description": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.theme.id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.theme.layout": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.theme.modules": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.website.theme.modules[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.website.theme.name": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.theme.sections": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.website.theme.sections[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.website.theme.version": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/businesses/{tenant}/domains": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.domains": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/businesses/{tenant}/payments/accounts": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.accounts": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/businesses/{tenant}/payments/summary": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.by_currency_and_provider": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.by_currency_and_provider[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.by_currency_and_provider[].authorized": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.by_currency_and_provider[].captured": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.by_currency_and_provider[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.by_currency_and_provider[].mode": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.by_currency_and_provider[].net": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.by_currency_and_provider[].payments": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.by_currency_and_provider[].provider_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.by_currency_and_provider[].refunded": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.description": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/businesses/{tenant}/billing": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.account": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.account.billing_email": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.account.currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.account.current_period_end": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.account.current_period_start": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.account.cycle": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.account.id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.account.mode": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.account.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.account.trial_ends_at": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.description": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.invoices": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.plan": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.plan.code": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.plan.currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.plan.cycle": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.plan.description": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.plan.name": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.plan.price": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.plan.version": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/businesses/{tenant}/marketplace/participations": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.participations": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.participations[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.participations[].commission_rate": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.participations[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].decided_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].decided_by": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].deleted_at": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.participations[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].marketplace_tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].merchant_tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].note": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.participations[].requested_by": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].updated_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.participations[].vendor_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/store/sedra/tenant": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.tenant": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.tenant.content": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.tenant.content.announcement": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.tenant.content.announcement.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.content.announcement.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.content.hero_subtitle": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.tenant.content.hero_subtitle.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.content.hero_subtitle.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.content.hero_title": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.tenant.content.hero_title.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.content.hero_title.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.content.seo_description": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.tenant.content.seo_description.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.content.seo_description.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.default_locale": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.handle": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.name": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.region_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.supported_locales": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.tenant.supported_locales[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.tenant.theme": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.tenant.theme.colors": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.tenant.theme.colors.accent": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.theme.colors.background": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.theme.colors.muted": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.theme.colors.primary": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.theme.colors.surface": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.theme.colors.text": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.theme.font_arabic": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.theme.font_latin": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.theme.layout": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.theme.logo_text": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.tenant.theme.logo_text.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.theme.logo_text.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.theme.radius": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant.timezone": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/store/sedra/categories": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.product_categories": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.product_categories[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.product_categories[].handle": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.product_categories[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.product_categories[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.product_categories[].name_ar": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.product_categories[].parent_category_id": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/store/sedra/site": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.site": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.site.config": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.site.mode": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.site.theme": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.site.theme.id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.site.theme.layout": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.site.theme.version": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/store/sedra/payment-providers": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.payment_providers": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.payment_providers[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.payment_providers[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.payment_providers[].mode": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.payment_providers[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.payment_providers[].provider": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/store/sedra/booking/services": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.services": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.services[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.services[].business_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.services[].cancellation_policy": {
+     "types": [
+      "null",
+      "object"
+     ],
+     "required": false
+    },
+    "$.services[].cancellation_policy.fee_type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.services[].cancellation_policy.free_until_hours": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.services[].category": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.services[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.services[].deposit": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.services[].deposit.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.services[].deposit.value": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.services[].description": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.services[].description_ar": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.services[].duration_min": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.services[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.services[].images": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.services[].location_ids": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.services[].location_ids[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.services[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.services[].name_ar": {
+     "types": [
+      "null",
+      "string"
+     ],
+     "required": false
+    },
+    "$.services[].price": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.services[].requires_confirmation": {
+     "types": [
+      "boolean"
+     ],
+     "required": false
+    },
+    "$.services[].reschedule_policy": {
+     "types": [
+      "null",
+      "object"
+     ],
+     "required": false
+    },
+    "$.services[].reschedule_policy.allowed_until_hours": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/store/sedra/booking/locations": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.locations": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.locations[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.locations[].address": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.locations[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.locations[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.locations[].name_ar": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.locations[].phone": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.locations[].timezone": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  }
+ }
+}

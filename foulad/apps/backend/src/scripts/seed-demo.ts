@@ -95,17 +95,17 @@ export default async function seedDemo({ container }: ExecArgs) {
     if (spec.promo) await call("promotions.create", spec.handle, { ...spec.promo, activate: true }, `${spec.handle}:promo:${spec.promo.code}`)
   }
 
-  // Demo vending machine for Foulad Store, stocked by a physical count.
+  // Demo vending machine for the QA shop, stocked by a physical count.
   const devices: any = container.resolve(DEVICE_MODULE)
-  const fsTenant = provisioned["foulad-store"].tenant_id
-  let [atm] = await devices.listDevices({ code: "FATM-001" })
+  const fsTenant = provisioned["qa-shop"].tenant_id
+  let [atm] = await devices.listDevices({ code: "QATM-001" })
   if (!atm) {
-    const r = await registerDevice(container, fsTenant, { code: "FATM-001", name: "Foulad ATM Seef Mall (demo)", city: "Manama" })
+    const r = await registerDevice(container, fsTenant, { code: "QATM-001", name: "QA vending machine (test)", city: "Manama" })
     atm = r.device
-    secrets.devices = { ...(secrets.devices ?? {}), "FATM-001": r.token }
+    secrets.devices = { ...(secrets.devices ?? {}), "QATM-001": r.token }
     save()
     const query = container.resolve(ContainerRegistrationKeys.QUERY)
-    const { data } = await query.graph({ entity: "variant", fields: ["id", "sku"], filters: { sku: ["FOU-GAN-CHARGER-65W", "FOU-USB-C-CABLE-2M", "FOU-SMART-PLUG"] } })
+    const { data } = await query.graph({ entity: "variant", fields: ["id", "sku"], filters: { sku: ["QA--GAN-CHARGER-65W", "QA--USB-C-CABLE-2M", "QA--SMART-PLUG"] } })
     await reconcileStock(container, atm, data.map((v: any) => ({ variant_id: v.id, quantity: 8 })))
   }
 
@@ -119,9 +119,9 @@ export default async function seedDemo({ container }: ExecArgs) {
     secrets.api_clients = { ...(secrets.api_clients ?? {}), [key]: { id: client.id, name, token: s.token } }
     save()
   }
-  await ensureClient("operator", "Claude operator (Foulad Store + Noqat)", ALL_SCOPES.filter((s) => s !== "payments:sensitive"), [["foulad-store", "manager"], ["noqat", "viewer"]])
+  await ensureClient("operator", "QA operator (QA Shop + Noqat)", ALL_SCOPES.filter((s) => s !== "payments:sensitive"), [["qa-shop", "manager"], ["noqat", "viewer"]])
   await ensureClient("midad_readonly", "Midad read-only assistant", READ_ONLY_SCOPES, [["midad-store", "viewer"]])
-  await ensureClient("finance", "Finance assistant (refund proposals)", [...READ_ONLY_SCOPES, "payments:sensitive"], [["foulad-store", "manager"], ["midad-store", "manager"]])
+  await ensureClient("finance", "Finance assistant (refund proposals)", [...READ_ONLY_SCOPES, "payments:sensitive"], [["qa-shop", "manager"], ["midad-store", "manager"]])
 
   // A merchant (non-platform) owner for Midad, used to verify admin isolation.
   const midadOwner = await ensureUser(container, "owner@midad-store.demo", process.env.FOULAD_DEMO_MERCHANT_PASSWORD, "Midad Owner")

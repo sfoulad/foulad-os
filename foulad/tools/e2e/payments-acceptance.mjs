@@ -16,7 +16,8 @@ const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/
     console.error(`Refusing to run write tests against ${BASE}. Set ALLOW_DEMO_MUTATIONS=1 to confirm this is the development environment with demo data only.`)
     process.exit(2)
   }
-  const DEMO = new Set(["foulad-store", "midad-store", "noqat", "arab-backup", "foulad-market"])
+  if (Object.keys(S.tenants ?? {}).includes("foulad-store")) { console.error("Refusing: foulad-store is a real merchant and must never be used by test suites. Use qa-shop."); process.exit(2) }
+  const DEMO = new Set(["qa-shop", "midad-store", "noqat", "arab-backup", "foulad-market"])
   const unknown = Object.keys(S.tenants ?? {}).filter((h) => !DEMO.has(h))
   if (!local && unknown.length) { console.error(`Refusing: secrets file lists non-demo businesses: ${unknown.join(", ")}`); process.exit(2) }
 }

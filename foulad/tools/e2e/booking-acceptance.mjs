@@ -15,7 +15,7 @@ const local = /^https?:\/\/(localhost|127\.0\.0\.1)/.test(BASE)
 if (!local && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error(`Refusing to write booking test data to ${BASE} without ALLOW_DEMO_MUTATIONS=1`); process.exit(2) }
 const T = "midad-store"
 const PK = S.tenants[T].publishable_key
-const OTHER_PK = S.tenants["foulad-store"].publishable_key
+const OTHER_PK = S.tenants["qa-shop"].publishable_key
 const rid = () => crypto.randomBytes(5).toString("hex")
 const results = []
 let failed = 0
@@ -257,7 +257,7 @@ await check("AI credential: can search and hold, cannot cancel directly; cancel_
 })
 
 await check("another business cannot read or act on these bookings", async () => {
-  const other = await http("POST", "/sedra/app/invoke/bookings.get", { token: SA, body: { tenant: "foulad-store", input: { id: ctx.completed } } })
+  const other = await http("POST", "/sedra/app/invoke/bookings.get", { token: SA, body: { tenant: "qa-shop", input: { id: ctx.completed } } })
   assert(other.status === 404 || other.status === 403, `cross-tenant get -> ${other.status}`)
 })
 

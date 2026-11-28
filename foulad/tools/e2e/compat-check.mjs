@@ -1,0 +1,126 @@
+#!/usr/bin/env node
+/**
+ * API backward-compatibility check for the endpoints Sedra's own apps and storefronts consume.
+ *
+ * compat-baseline.json records, per endpoint, every field path and the JSON types seen. This check fails when
+ * a recorded field disappears from an object that is present, or when a field's type changes (for example a
+ * number becoming a decimal string). New fields are always allowed. Values are never compared.
+ *
+ *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... SUPERADMIN_EMAIL=... node compat-check.mjs           (check)
+ *   ... node compat-check.mjs --write                                                                    (re-record)
+ *
+ * Re-recording is a deliberate, reviewed change: a removed or retyped field breaks apps already installed on
+ * testers' and customers' devices. Add a new field instead, and announce removals before they happen.
+ */
+import fs from "node:fs"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const BASELINE = path.join(HERE, "compat-baseline.json")
+const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
+const S = JSON.parse(fs.readFileSync(process.env.SECRETS || path.join(HERE, "../../apps/backend/.seed-secrets.json"), "utf8"))
+const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
+const WRITE = process.argv.includes("--write")
+const T = process.env.COMPAT_TENANT || "midad-store"
+const PK = S.tenants[T].publishable_key
+
+async function http(p, { token, pk } = {}) {
+  for (let i = 0; i < 6; i++) {
+    const r = await fetch(BASE + p, { headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(pk ? { "x-publishable-api-key": pk } : {}) } })
+    const json = await r.json().catch(() => null)
+    if (json?.error?.code === "rate_limited") { await new Promise((res) => setTimeout(res, 10_000)); continue }
+    return { status: r.status, json }
+  }
+  throw new Error(`${p} stayed rate limited`)
+}
+const sign = await fetch(BASE + "/sedra/app/auth/dev", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ secret: process.env.DEV_AUTH_SECRET, email: SUPER, device_name: "compat-check" }) }).then((r) => r.json())
+if (!sign.access_token) { console.error("sign-in failed", sign); process.exit(1) }
+const tok = sign.access_token
+
+/** Endpoints the Sedra apps, storefronts and integrations read. Keep in step with the apps' dependency lists. */
+const APP = (p) => ({ path: `/sedra/app${p}`, auth: "app" })
+const STORE = (p) => ({ path: `/store/sedra${p}`, auth: "store" })
+const ENDPOINTS = [
+  { path: "/sedra/health", auth: "none" },
+  APP("/me"), APP("/auth/providers"), APP("/capabilities"), APP("/approvals"), APP("/notifications"), APP("/marketplaces"),
+  APP("/modules"), APP("/themes"), APP("/payment-providers"),
+  APP("/admin/health"), APP("/admin/overview?days=7"), APP("/admin/tenants"), APP("/admin/applications"), APP("/admin/audit?limit=5"),
+  APP("/admin/api-clients"), APP("/admin/analytics"), APP("/admin/finance"), APP("/admin/users?limit=5"), APP("/admin/devices?limit=5"),
+  APP("/admin/mcp?days=7"), APP("/admin/domains"), APP("/admin/notifications"), APP("/admin/plans"), APP("/admin/billing"),
+  APP(`/admin/tenants/${T}`),
+  APP(`/businesses/${T}/modules`), APP(`/businesses/${T}/entitlements`), APP(`/businesses/${T}/experience`), APP(`/businesses/${T}/sales-channels`),
+  APP(`/businesses/${T}/website`), APP(`/businesses/${T}/domains`), APP(`/businesses/${T}/payments/accounts`), APP(`/businesses/${T}/payments/summary`),
+  APP(`/businesses/${T}/billing`), APP(`/businesses/${T}/marketplace/participations`),
+  STORE("/tenant"), STORE("/categories"), STORE("/site"), STORE("/payment-providers"), STORE("/booking/services"), STORE("/booking/locations"),
+]
+
+const typeOf = (v) => (v === null ? "null" : Array.isArray(v) ? "array" : typeof v)
+/** path -> { types:Set, required:boolean }. Array elements use "[]"; keys of array elements are never required. */
+function shape(v, p = "$", out = new Map(), inArray = false) {
+  const e = out.get(p) ?? { types: new Set(), required: !inArray }
+  e.types.add(typeOf(v))
+  out.set(p, e)
+  if (Array.isArray(v)) for (const x of v.slice(0, 20)) shape(x, `${p}[]`, out, true)
+  else if (v && typeof v === "object") {
+    // Maps keyed by data (ids, currencies, dates) are recorded as "{}" so new keys are not schema changes.
+    const keys = Object.keys(v)
+    const dynamic = keys.length > 0 && (/\.by_[a-z_]+$/.test(p) || keys.every((k) => /^(\d|[a-z]{3}$|[a-z]+_[0-9A-Z]{10,}|[a-z]+\.[a-z])/.test(k)))
+    for (const k of keys) shape(v[k], dynamic ? `${p}{}` : `${p}.${k}`, out, inArray || dynamic)
+  }
+  return out
+}
+const ser = (m) => Object.fromEntries([...m].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, { types: [...v.types].sort(), required: v.required }]))
+
+const current = {}
+for (const ep of ENDPOINTS) {
+  const r = await http(ep.path, ep.auth === "app" ? { token: tok } : ep.auth === "store" ? { pk: PK } : {})
+  current[ep.path.replace(new RegExp(T, "g"), "{tenant}")] = { status: r.status, shape: r.status === 200 ? ser(shape(r.json)) : null }
+}
+
+if (WRITE) {
+  const old = fs.existsSync(BASELINE) ? JSON.parse(fs.readFileSync(BASELINE, "utf8")).endpoints : {}
+  // Merge: keep every recorded path (types are widened, never narrowed) so data-dependent fields stay protected.
+  const merged = {}
+  for (const [k, v] of Object.entries(current)) {
+    const prev = old[k]?.shape ?? {}
+    const next = { ...prev }
+    for (const [p, s] of Object.entries(v.shape ?? {})) {
+      const types = new Set([...(prev[p]?.types ?? []), ...s.types])
+      next[p] = { types: [...types].sort(), required: (prev[p]?.required ?? true) && s.required }
+    }
+    merged[k] = { status: v.status, shape: next }
+  }
+  fs.writeFileSync(BASELINE, JSON.stringify({ note: "Recorded response shapes. Only widen; see compat-check.mjs.", endpoints: merged }, null, 1) + "\n")
+  console.log(`Recorded ${Object.keys(merged).length} endpoints into compat-baseline.json`)
+  process.exit(0)
+}
+
+const base = JSON.parse(fs.readFileSync(BASELINE, "utf8")).endpoints
+let failures = 0, warnings = 0
+const fail = (m) => { failures++; console.log(`  FAIL ${m}`) }
+for (const [ep, b] of Object.entries(base)) {
+  const c = current[ep]
+  if (!c) { fail(`${ep}: endpoint no longer checked (removing a consumed endpoint is a breaking change)`); continue }
+  if (b.status === 200 && c.status !== 200) { fail(`${ep}: status ${c.status}, was 200`); continue }
+  if (!c.shape) continue
+  for (const [p, s] of Object.entries(b.shape)) {
+    const now = c.shape[p]
+    const parent = p.replace(/(\.[^.[{]+|\[\]|\{\})$/, "")
+    if (!now) {
+      // Only a break when the containing object is present now and the field was always present before.
+      if (s.required && c.shape[parent]?.types.includes("object") && !p.endsWith("[]") && !p.endsWith("{}")) fail(`${ep}: field ${p} was removed`)
+      continue
+    }
+    const known = s.types.filter((t) => t !== "null")
+    for (const t of now.types) {
+      if (t === "null" || known.length === 0 || known.includes(t)) continue
+      fail(`${ep}: ${p} changed type ${known.join("|")} -> ${t}`)
+    }
+    if (now.types.includes("null") && !s.types.includes("null") && known.length) { warnings++; console.log(`  warn ${ep}: ${p} is null here (was never null when recorded)`) }
+  }
+}
+const n = Object.keys(base).length
+console.log(`\n${failures ? `${failures} breaking change(s)` : "no breaking changes"} across ${n} endpoints${warnings ? `, ${warnings} warning(s)` : ""}`)
+console.log(`${failures ? 0 : n}/${n} passed`)
+process.exit(failures ? 1 : 0)

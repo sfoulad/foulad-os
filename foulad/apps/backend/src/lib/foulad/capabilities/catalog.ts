@@ -108,6 +108,8 @@ const createInput = z.object({
   description_ar: z.string().max(5000).optional(),
   status: z.enum(["draft", "published"]).default("draft"),
   thumbnail: z.url().optional(),
+  images: z.array(z.url()).max(20).optional().describe("Additional image URLs (https), in display order"),
+  external_id: z.string().min(1).max(120).optional().describe("Your own id for this product (for example from a previous shop); stored for imports and reconciliation"),
   category_ids: z.array(z.string()).max(10).default([]),
   variants: z.array(z.object({
     title: z.string().min(1).max(100).default("Default"),
@@ -161,9 +163,10 @@ defineCapability({
           description: input.description,
           status: input.status,
           thumbnail: input.thumbnail,
+          images: input.images?.map((url) => ({ url })),
           shipping_profile_id: profile?.id,
           category_ids: input.category_ids,
-          metadata: { title_ar: input.title_ar, description_ar: input.description_ar, created_via: ctx.channel },
+          metadata: { title_ar: input.title_ar, description_ar: input.description_ar, created_via: ctx.channel, ...(input.external_id ? { external_id: input.external_id } : {}) },
           sales_channels: scIds.map((id) => ({ id })),
           options: [{ title: "Variant", values: input.variants.map((v) => v.title) }],
           variants: input.variants.map((v) => ({

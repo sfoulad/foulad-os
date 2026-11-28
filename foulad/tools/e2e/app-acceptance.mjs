@@ -19,7 +19,8 @@ const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/
     console.error(`Refusing to run write tests against ${BASE}. Set ALLOW_DEMO_MUTATIONS=1 to confirm this is the development environment with demo data only.`)
     process.exit(2)
   }
-  const DEMO = new Set(["foulad-store", "midad-store", "noqat", "arab-backup", "foulad-market"])
+  if (Object.keys(S.tenants ?? {}).includes("foulad-store")) { console.error("Refusing: foulad-store is a real merchant and must never be used by test suites. Use qa-shop."); process.exit(2) }
+  const DEMO = new Set(["qa-shop", "midad-store", "noqat", "arab-backup", "foulad-market"])
   const unknown = Object.keys(S.tenants ?? {}).filter((h) => !DEMO.has(h))
   if (!local && unknown.length) { console.error(`Refusing: secrets file lists non-demo businesses: ${unknown.join(", ")}`); process.exit(2) }
 }
@@ -74,7 +75,7 @@ await check("new person: applicant experience, no access", async () => {
   assert(me.status === "no_access" && me.experience === "applicant" && me.businesses.length === 0, JSON.stringify(me))
 })
 await check("applicant cannot touch any business", async () => {
-  const r = await invoke(ctx.applicant.access_token, "catalog.products.search", "foulad-store")
+  const r = await invoke(ctx.applicant.access_token, "catalog.products.search", "qa-shop")
   assert(r.status === 403, `got ${r.status}`)
 })
 await check("marketplaces accepting vendors are listed", async () => {
@@ -161,14 +162,14 @@ await check("email invitation auto-accepts on verified sign-in", async () => {
   assert(me.businesses.some((b) => b.handle === "noqat" && b.role === "viewer"), JSON.stringify(me.businesses))
 })
 await check("team operations are human-only (AI credentials refused)", async () => {
-  const r = await http("POST", "/sedra/agent/invoke/team.invitations.create", { token: S.api_clients.operator.token, body: { tenant: "foulad-store", input: { role: "owner" }, idempotency_key: `ai-${rid()}` } })
+  const r = await http("POST", "/sedra/agent/invoke/team.invitations.create", { token: S.api_clients.operator.token, body: { tenant: "qa-shop", input: { role: "owner" }, idempotency_key: `ai-${rid()}` } })
   assert(r.status === 403, `got ${r.status}`)
 })
 
 // ---- marketplace checkout + order split ----
 await check("marketplace order is split per vendor with commission", async () => {
   const pk = S.tenants[MKT].publishable_key
-  const region = S.tenants[MKT].region_id || S.tenants["foulad-store"].region_id
+  const region = S.tenants[MKT].region_id || S.tenants["qa-shop"].region_id
   const prods = (await http("GET", `/store/products?limit=50&region_id=${region}&fields=id,handle,*variants,variants.inventory_quantity`, { pk })).json.products
   // Repeated runs consume demo stock: buy whichever pearl-crafts product still has stock.
   const pearlIds = new Set(ctx.pearlProducts.map((x) => x.id))
@@ -423,7 +424,7 @@ await check("only owners change modules; members can read their modules and expe
   assert(own.screens.includes("modules") && own.screens.includes("vendors"), JSON.stringify(own))
   const sc = (await http("GET", `/sedra/app/businesses/${MKT}/sales-channels`, { token: ctx.applicant.access_token })).json
   assert(sc.sales_channels.find((c) => c.id === "marketplace").active === true && sc.sales_channels.find((c) => c.id === "pos").status === "planned", JSON.stringify(sc))
-  const out = await http("GET", `/sedra/app/businesses/foulad-store/experience`, { token: ctx.applicant.access_token })
+  const out = await http("GET", `/sedra/app/businesses/qa-shop/experience`, { token: ctx.applicant.access_token })
   assert(out.status === 403, `other business -> ${out.status}`)
 })
 await check("entitlements: default plan, audited override, and an un-entitled module cannot be enabled", async () => {
@@ -448,7 +449,7 @@ await check("AI credentials can read modules but never change them", async () =>
 
 // ---- Step 4: marketplace participation (independent business sells in a marketplace) ----
 await check("participation: independent business applies, operator approves (vendor record, shared stock)", async () => {
-  const IND = "foulad-store"
+  const IND = "qa-shop"
   const ap = await http("POST", `/sedra/app/businesses/${IND}/marketplace/participations`, { token: ctx.super.access_token, body: { marketplace: MKT, note: "acceptance" } })
   assert(ap.status === 200 || (ap.status === 409 && ap.json.error.details?.participation_id), `apply ${ap.status} ${JSON.stringify(ap.json).slice(0, 160)}`)
   let pid = ap.json.participation?.id ?? ap.json.error.details.participation_id
@@ -466,7 +467,7 @@ await check("participation: independent business applies, operator approves (ven
   assert(vendorTry.status === 403, `vendor seat apply -> ${vendorTry.status}`)
 })
 await check("participation: a published product is the SAME product with shared stock in both storefronts", async () => {
-  const IND = "foulad-store"
+  const IND = "qa-shop"
   const prod = (await invoke(ctx.super.access_token, "catalog.products.search", IND, { limit: 5 })).json.data.products[0]
   const sub = await http("POST", `/sedra/app/businesses/${IND}/marketplace/listings`, { token: ctx.super.access_token, body: { participation_id: ctx.pid, kind: "product", item_id: prod.id } })
   assert(sub.status === 200, `submit ${sub.status} ${JSON.stringify(sub.json).slice(0, 160)}`)
@@ -475,26 +476,26 @@ await check("participation: a published product is the SAME product with shared 
     assert(m.json.listing.status === "published", JSON.stringify(m.json).slice(0, 160))
   }
   ctx.listing = sub.json.listing.id
-  const q = `/store/products?id=${prod.id}&fields=id,title,*variants,variants.inventory_quantity&region_id=${S.tenants[MKT].region_id || S.tenants["foulad-store"].region_id}`
+  const q = `/store/products?id=${prod.id}&fields=id,title,*variants,variants.inventory_quantity&region_id=${S.tenants[MKT].region_id || S.tenants["qa-shop"].region_id}`
   const viaMarket = (await http("GET", q, { pk: S.tenants[MKT].publishable_key })).json.products
-  const viaOwn = (await http("GET", q, { pk: S.tenants["foulad-store"].publishable_key })).json.products
+  const viaOwn = (await http("GET", q, { pk: S.tenants["qa-shop"].publishable_key })).json.products
   assert(viaMarket.length === 1 && viaOwn.length === 1 && viaMarket[0].id === viaOwn[0].id, "one product, visible in both storefronts")
   assert(viaMarket[0].variants[0].inventory_quantity === viaOwn[0].variants[0].inventory_quantity, "same inventory through both channels")
   ctx.sharedProduct = prod.id
 })
 await check("participation: sales-by-channel report and withdrawal unpublishes from the marketplace", async () => {
-  const r = await invoke(ctx.super.access_token, "reports.sales_by_channel", "foulad-store")
+  const r = await invoke(ctx.super.access_token, "reports.sales_by_channel", "qa-shop")
   assert(r.json.ok && Array.isArray(r.json.data.own_channels) && Array.isArray(r.json.data.marketplaces), JSON.stringify(r.json).slice(0, 200))
-  const w = await http("POST", `/sedra/app/businesses/foulad-store/marketplace/participations/${ctx.pid}/withdraw`, { token: ctx.super.access_token })
+  const w = await http("POST", `/sedra/app/businesses/qa-shop/marketplace/participations/${ctx.pid}/withdraw`, { token: ctx.super.access_token })
   assert(w.json.participation.status === "withdrawn", JSON.stringify(w.json).slice(0, 160))
   const q = `/store/products?id=${ctx.sharedProduct}&fields=id`
   assert((await http("GET", q, { pk: S.tenants[MKT].publishable_key })).json.products.length === 0, "gone from the marketplace")
-  assert((await http("GET", q, { pk: S.tenants["foulad-store"].publishable_key })).json.products.length === 1, "still on the business's own website")
+  assert((await http("GET", q, { pk: S.tenants["qa-shop"].publishable_key })).json.products.length === 1, "still on the business's own website")
 })
 
 // ---- Step 5: websites, themes, domains ----
 await check("website: themes, validated draft, incompatible sections block publishing", async () => {
-  const W = "foulad-store"
+  const W = "qa-shop"
   const th = (await http("GET", "/sedra/app/themes", { token: ctx.super.access_token })).json.themes
   assert(th.length === 4 && th.some((t) => t.id === "salon"), "4 themes")
   const site = (await http("GET", `/sedra/app/businesses/${W}/website`, { token: ctx.super.access_token })).json.website
@@ -510,7 +511,7 @@ await check("website: themes, validated draft, incompatible sections block publi
   assert(ok2.status === 200 && ok2.json.warnings.length === 0, JSON.stringify(ok2.json).slice(0, 160))
 })
 await check("website: publish updates the live storefront; preview token; rollback creates a new version", async () => {
-  const W = "foulad-store", pk = S.tenants[W].publishable_key
+  const W = "qa-shop", pk = S.tenants[W].publishable_key
   const pub = await http("POST", `/sedra/app/businesses/${W}/website/publish`, { token: ctx.super.access_token, body: { note: "acceptance" } })
   assert(pub.status === 200 && pub.json.published_version >= 1, JSON.stringify(pub.json))
   const v1 = pub.json.published_version
@@ -532,7 +533,7 @@ await check("website: publish updates the live storefront; preview token; rollba
   assert(vendorTry.status === 403, `vendor seat publish -> ${vendorTry.status}`)
 })
 await check("domains: reserved names refused, subdomain, custom domain ownership proof, no takeover, no secret leak", async () => {
-  const W = "foulad-store"
+  const W = "qa-shop"
   const reserved = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname: "api.sedra.one" } })
   assert(reserved.status === 409, `reserved -> ${reserved.status}`)
   const sub = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname: `qa-${rid()}.sedra.one` } })
