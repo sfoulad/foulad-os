@@ -66,7 +66,7 @@ jobs:
       - name: Start production server
         run: |
           cp -r node_modules .medusa/server/ 2>/dev/null || true
-          cd .medusa/server && (NODE_ENV=production npx medusa start > /tmp/medusa.log 2>&1 &)
+          cd .medusa/server && (NODE_ENV=production SEDRA_LOCAL_MEDIA=1 npx medusa start > /tmp/medusa.log 2>&1 &)
           for i in $(seq 1 60); do curl -sf localhost:9000/health && break; sleep 3; done
       - name: Acceptance suite (48 black-box checks)
         working-directory: foulad/tools/e2e

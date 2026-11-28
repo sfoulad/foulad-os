@@ -21,7 +21,7 @@ const rid = () => crypto.randomBytes(6).toString("hex")
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 export async function http(method, path, { token, pk, body, headers } = {}) {
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 10; i++) {
     const res = await fetch(BASE + path, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(pk ? { "x-publishable-api-key": pk } : {}), ...(headers ?? {}) }, body: body ? JSON.stringify(body) : undefined })
     let json = null
     try { json = await res.json() } catch {}

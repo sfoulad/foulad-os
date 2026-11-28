@@ -105,7 +105,7 @@ async function storeObject(c: C, key: string, body: Buffer, type: string) {
     if (!r.ok) throw new FouladError("conflict", "The photo could not be stored. Try again.", { reason: "media_store_failed", status: r.status })
     return `${mediaBase()}/${key}`
   }
-  if (process.env.NODE_ENV === "production") throw new FouladError("conflict", "Profile photos are not available yet", { reason: "media_not_configured" })
+  if (process.env.NODE_ENV === "production" && process.env.SEDRA_LOCAL_MEDIA !== "1") throw new FouladError("conflict", "Profile photos are not available yet", { reason: "media_not_configured" })
   // Development and CI: Medusa's configured file provider (local disk).
   const [f] = await c.resolve(Modules.FILE).createFiles([{ filename: key.split("/").pop(), mimeType: type, content: body.toString("base64"), access: "public" }])
   return f.url as string
