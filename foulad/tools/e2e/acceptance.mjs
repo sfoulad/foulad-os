@@ -1,0 +1,385 @@
+#!/usr/bin/env node
+/**
+ * Foulad OS acceptance suite (black-box, HTTP only).
+ *   BASE_URL=http://localhost:9000 SECRETS=../../apps/backend/.seed-secrets.json node acceptance.mjs
+ * Exits non-zero on any failure. Writes a JSON report when REPORT is set.
+ */
+import fs from "node:fs"
+import crypto from "node:crypto"
+
+const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
+const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
+const results = []
+let failed = 0
+const rid = () => crypto.randomBytes(8).toString("hex")
+
+async function http(method, path, { token, pk, body, headers = {} } = {}) {
+  const res = await fetch(BASE + path, {
+    method,
+    headers: {
+      "content-type": "application/json",
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(pk ? { "x-publishable-api-key": pk } : {}),
+      ...headers,
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  let json = null
+  try { json = await res.json() } catch {}
+  return { status: res.status, json }
+}
+const agent = (token, capability, tenant, input = {}, extra = {}) =>
+  http("POST", `/foulad/agent/invoke/${capability}`, { token, body: { tenant, input, ...extra } })
+
+async function check(name, fn) {
+  const t0 = Date.now()
+  try {
+    const detail = await fn()
+    results.push({ name, ok: true, ms: Date.now() - t0, ...(detail ? { detail } : {}) })
+    console.log(`  ok   ${name}`)
+  } catch (e) {
+    failed++
+    results.push({ name, ok: false, ms: Date.now() - t0, error: String(e.message || e) })
+    console.log(`  FAIL ${name}: ${e.message || e}`)
+  }
+}
+function assert(cond, msg) { if (!cond) throw new Error(msg) }
+
+const OP = S.api_clients.operator.token
+const RO = S.api_clients.midad_readonly.token
+const FIN = S.api_clients.finance.token
+const PK_F = S.tenants["foulad-store"].publishable_key
+const PK_M = S.tenants["midad-store"].publishable_key
+const REGION = S.tenants["foulad-store"].region_id
+const ctx = {}
+
+console.log(`Foulad OS acceptance against ${BASE}`)
+
+// ---------- platform ----------
+await check("liveness /health", async () => assert((await fetch(BASE + "/health")).status === 200, "health not 200"))
+await check("deep health: database ok", async () => {
+  const r = await http("GET", "/foulad/health")
+  assert(r.status === 200 && r.json.database === "ok", JSON.stringify(r.json))
+  return { memory_mb: r.json.memory_mb, redis: r.json.redis, jobs: r.json.jobs }
+})
+await check("OpenAPI document generated from capability registry", async () => {
+  const r = await http("GET", "/foulad/openapi")
+  assert(r.status === 200 && Object.keys(r.json.paths).length >= 25, "too few paths")
+  return { operations: Object.keys(r.json.paths).length }
+})
+
+// ---------- agent authn/authz ----------
+await check("unauthenticated agent call rejected (401)", async () => {
+  const r = await agent(undefined, "tenants.list", null)
+  assert(r.status === 401, `got ${r.status}`)
+})
+await check("forged token rejected (401)", async () => {
+  const r = await agent(`fos_ai_${OP.split("_")[2]}_${"A".repeat(43)}`, "tenants.list", null)
+  assert(r.status === 401, `got ${r.status}`)
+})
+await check("operator sees only its authorized businesses", async () => {
+  const r = await agent(OP, "tenants.list", null)
+  const handles = r.json.data.map((t) => t.handle).sort()
+  assert(JSON.stringify(handles) === JSON.stringify(["foulad-store", "noqat"]), handles.join(","))
+  return { handles }
+})
+await check("cross-tenant read denied (operator -> midad-store)", async () => {
+  const r = await agent(OP, "catalog.products.search", "midad-store")
+  assert(r.status === 403 && r.json.error.code === "tenant_forbidden", JSON.stringify(r.json.error))
+})
+await check("unknown tenant indistinguishable from forbidden tenant", async () => {
+  const r = await agent(OP, "catalog.products.search", "does-not-exist")
+  assert(r.status === 403 && r.json.error.code === "tenant_forbidden", `got ${r.status}`)
+})
+await check("insufficient role denied (viewer on noqat cannot create)", async () => {
+  const r = await agent(OP, "catalog.products.create", "noqat", { title: "x", variants: [{ price: 1 }] }, { idempotency_key: rid() })
+  assert(r.status === 403, `got ${r.status}`)
+})
+await check("missing scope denied (read-only client cannot write)", async () => {
+  const r = await agent(RO, "catalog.products.create", "midad-store", { title: "x", variants: [{ price: 1 }] }, { idempotency_key: rid() })
+  assert(r.status === 403 && r.json.error.code === "forbidden", JSON.stringify(r.json.error))
+})
+await check("invalid input rejected with structured details", async () => {
+  const r = await agent(OP, "catalog.products.create", "foulad-store", { title: "", variants: [] }, { idempotency_key: rid() })
+  assert(r.status === 400 && r.json.error.code === "invalid_input" && r.json.error.details, JSON.stringify(r.json))
+})
+await check("no SQL / shell / raw capabilities exist", async () => {
+  const r = await http("GET", "/foulad/agent/capabilities", { token: OP })
+  const names = r.json.capabilities.map((c) => c.name)
+  assert(!names.some((n) => /sql|shell|exec|raw|query\.|command/i.test(n)), names.join(","))
+  return { capability_count: names.length }
+})
+
+// ---------- AI product & inventory management ----------
+await check("AI product search (foulad-store)", async () => {
+  const r = await agent(OP, "catalog.products.search", "foulad-store", { limit: 50 })
+  assert(r.json.ok && r.json.data.count >= 6, JSON.stringify(r.json).slice(0, 300))
+  assert(r.json.meta.untrusted_content === true, "untrusted marker missing")
+  ctx.fsProducts = r.json.data.products
+})
+await check("writes require idempotency key", async () => {
+  const r = await agent(OP, "catalog.products.create", "foulad-store", { title: "No key", variants: [{ price: 1 }] })
+  assert(r.status === 400 && r.json.error.code === "idempotency_key_required", JSON.stringify(r.json.error))
+})
+await check("dry-run returns preview and changes nothing", async () => {
+  const before = (await agent(OP, "catalog.products.search", "foulad-store", { q: "Acceptance Lamp" })).json.data.count
+  const r = await agent(OP, "catalog.products.create", "foulad-store", { title: "Acceptance Lamp", variants: [{ price: 7.125 }] }, { dry_run: true })
+  const after = (await agent(OP, "catalog.products.search", "foulad-store", { q: "Acceptance Lamp" })).json.data.count
+  assert(r.json.status === "dry_run" && before === after, `status ${r.json.status} ${before}->${after}`)
+})
+const createKey = `acc-${rid()}`
+const lampInput = { title: `Acceptance Lamp ${createKey}`, title_ar: "مصباح اختبار", status: "published", variants: [{ title: "Default", sku: `ACC-${createKey}`.toUpperCase(), price: 7.125, initial_stock: 10 }] }
+await check("AI creates product (audited, idempotent)", async () => {
+  const r = await agent(OP, "catalog.products.create", "foulad-store", lampInput, { idempotency_key: createKey })
+  assert(r.json.ok && r.json.status === "success" && r.json.meta.audit_id, JSON.stringify(r.json).slice(0, 400))
+  ctx.lamp = r.json.data
+  return { product_id: r.json.data.id }
+})
+await check("idempotent replay returns same result without duplicate", async () => {
+  const r = await agent(OP, "catalog.products.create", "foulad-store", lampInput, { idempotency_key: createKey })
+  assert(r.json.status === "replayed" && r.json.data.id === ctx.lamp.id, JSON.stringify(r.json).slice(0, 300))
+})
+await check("idempotency key reuse with different input -> 409", async () => {
+  const r = await agent(OP, "catalog.products.create", "foulad-store", { ...lampInput, title: "Other" }, { idempotency_key: createKey })
+  assert(r.status === 409, `got ${r.status}`)
+})
+await check("AI updates product", async () => {
+  const r = await agent(OP, "catalog.products.update", "foulad-store", { id: ctx.lamp.id, description: "Updated by acceptance test" }, { idempotency_key: rid() })
+  assert(r.json.ok, JSON.stringify(r.json.error))
+})
+await check("AI inventory query + adjustment", async () => {
+  const locs = (await agent(OP, "inventory.stock_locations.list", "foulad-store")).json.data
+  const wh = locs.find((l) => l.kind === "warehouse")
+  const v = ctx.lamp.variants[0].id
+  const r = await agent(OP, "inventory.levels.set", "foulad-store", { variant_id: v, location_id: wh.id, adjust_by: 5 }, { idempotency_key: rid() })
+  assert(r.json.ok && r.json.data.stocked_quantity === 15, JSON.stringify(r.json))
+  const lv = (await agent(OP, "inventory.levels.list", "foulad-store", { product_id: ctx.lamp.id })).json.data
+  assert(lv.find((x) => x.location_id === wh.id).stocked_quantity === 15, "level mismatch")
+  ctx.warehouse = wh.id
+  return { locations: locs.length }
+})
+await check("cannot touch another tenant's product by id (not_found)", async () => {
+  const mid = (await agent(RO, "catalog.products.search", "midad-store")).json.data.products[0]
+  ctx.midadProduct = mid
+  const r = await agent(OP, "catalog.products.update", "foulad-store", { id: mid.id, title: "hijack" }, { idempotency_key: rid() })
+  assert(r.status === 404, `got ${r.status}`)
+})
+await check("cannot use another tenant's stock location", async () => {
+  const midLoc = (await agent(RO, "inventory.stock_locations.list", "midad-store")).json.data[0]
+  const r = await agent(OP, "inventory.levels.set", "foulad-store", { variant_id: ctx.lamp.variants[0].id, location_id: midLoc.id, stocked_quantity: 1 }, { idempotency_key: rid() })
+  assert(r.status === 404, `got ${r.status}`)
+})
+await check("sensitive bulk price change -> pending approval, nothing applied", async () => {
+  const r = await agent(OP, "catalog.prices.bulk_update", "foulad-store", { changes: [{ variant_id: ctx.lamp.variants[0].id, amount: 1.0 }] }, { idempotency_key: rid(), reason: "acceptance" })
+  assert(r.status === 202 && r.json.status === "pending_approval" && r.json.approval_id, JSON.stringify(r.json).slice(0, 300))
+  const p = (await agent(OP, "catalog.products.get", "foulad-store", { id: ctx.lamp.id })).json.data
+  assert(p.variants[0].prices[0].amount === 7.125, "price changed before approval")
+  ctx.priceApproval = r.json.approval_id
+})
+
+// ---------- storefront isolation & checkout ----------
+await check("storefront config resolved from publishable key", async () => {
+  const a = await http("GET", "/store/foulad/tenant", { pk: PK_F })
+  const b = await http("GET", "/store/foulad/tenant", { pk: PK_M })
+  assert(a.json.tenant.handle === "foulad-store" && b.json.tenant.handle === "midad-store", "wrong tenant")
+  assert(a.json.tenant.theme.colors.primary !== b.json.tenant.theme.colors.primary, "themes identical")
+  assert(b.json.tenant.default_locale === "ar", "midad default locale")
+  return { foulad_primary: a.json.tenant.theme.colors.primary, midad_primary: b.json.tenant.theme.colors.primary }
+})
+await check("separate catalogs per storefront key", async () => {
+  const a = await http("GET", "/store/products?limit=100&fields=handle", { pk: PK_F })
+  const b = await http("GET", "/store/products?limit=100&fields=handle", { pk: PK_M })
+  const ah = a.json.products.map((p) => p.id), bh = b.json.products.map((p) => p.id)
+  const fsIds = (await agent(OP, "catalog.products.search", "foulad-store", { limit: 100 })).json.data.products.map((p) => p.id)
+  const mIds = (await agent(RO, "catalog.products.search", "midad-store", { limit: 100 })).json.data.products.map((p) => p.id)
+  assert(ah.every((id) => fsIds.includes(id)) && bh.every((id) => mIds.includes(id)) && !ah.some((id) => mIds.includes(id)), "catalog leak")
+  const leak = await http("GET", `/store/products/${ctx.midadProduct.id}`, { pk: PK_F })
+  assert(leak.status === 404, `midad product visible via foulad key: ${leak.status}`)
+  return { foulad: ah.length, midad: bh.length }
+})
+const email = `acc-${rid()}@example.com`
+await check("customer registration + login", async () => {
+  const reg = await http("POST", "/auth/customer/emailpass/register", { body: { email, password: "Acc-test-pass-1!" } })
+  assert(reg.status === 200, `register ${reg.status}`)
+  const cu = await http("POST", "/store/customers", { token: reg.json.token, pk: PK_F, body: { email, first_name: "Test", last_name: "Buyer" } })
+  assert(cu.status === 200, `customer ${cu.status} ${JSON.stringify(cu.json)}`)
+  const login = await http("POST", "/auth/customer/emailpass", { body: { email, password: "Acc-test-pass-1!" } })
+  assert(login.status === 200 && login.json.token, "login failed")
+  ctx.custToken = login.json.token
+  const link = await http("POST", "/store/foulad/customers/link", { token: ctx.custToken, pk: PK_F })
+  assert(link.json.linked, "tenant link failed")
+})
+async function makeCart(pk, variantId, scenario) {
+  const c = await http("POST", "/store/carts", { token: ctx.custToken, pk, body: { region_id: REGION, email } })
+  assert(c.status === 200, `cart ${c.status} ${JSON.stringify(c.json)}`)
+  const id = c.json.cart.id
+  const li = await http("POST", `/store/carts/${id}/line-items`, { token: ctx.custToken, pk, body: { variant_id: variantId, quantity: 2 } })
+  assert(li.status === 200, `line item ${li.status} ${JSON.stringify(li.json)}`)
+  const addr = { first_name: "Test", last_name: "Buyer", address_1: "Road 2803, Block 428", city: "Seef", country_code: "bh", phone: "+97333000000" }
+  const up = await http("POST", `/store/carts/${id}`, { token: ctx.custToken, pk, body: { shipping_address: addr, billing_address: addr } })
+  assert(up.status === 200, `address ${up.status}`)
+  return id
+}
+await check("cart: foreign tenant promo rejected, own promo applied", async () => {
+  const v = ctx.fsProducts.find((p) => p.handle === "foulad-store-gan-charger-65w").variants[0].id
+  ctx.cartId = await makeCart(PK_F, v)
+  const bad = await http("POST", `/store/carts/${ctx.cartId}/promotions`, { token: ctx.custToken, pk: PK_F, body: { promo_codes: ["MIDADSTORE-KHATT15"] } })
+  assert(bad.status === 400, `foreign promo status ${bad.status}`)
+  const good = await http("POST", `/store/carts/${ctx.cartId}/promotions`, { token: ctx.custToken, pk: PK_F, body: { promo_codes: ["FOULADSTORE-WELCOME10"] } })
+  assert(good.status === 200 && Number(good.json.cart.discount_total) > 0, `own promo ${good.status} ${good.json?.cart?.discount_total}`)
+  return { discount_total: Number(good.json.cart.discount_total) }
+})
+await check("only this tenant's shipping options offered", async () => {
+  const r = await http("GET", `/store/shipping-options?cart_id=${ctx.cartId}`, { token: ctx.custToken, pk: PK_F })
+  const names = r.json.shipping_options.map((o) => o.name)
+  assert(names.length >= 2 && !names.some((n) => /Vend/.test(n)), names.join(","))
+  ctx.shipOpt = r.json.shipping_options.find((o) => o.name === "Standard delivery").id
+  return { options: names }
+})
+async function pay(cartId, pk, scenario) {
+  const sm = await http("POST", `/store/carts/${cartId}/shipping-methods`, { token: ctx.custToken, pk, body: { option_id: ctx.shipOpt } })
+  assert(sm.status === 200, `shipping ${sm.status} ${JSON.stringify(sm.json)}`)
+  const pc = await http("POST", "/store/payment-collections", { token: ctx.custToken, pk, body: { cart_id: cartId } })
+  assert(pc.status === 200, `pc ${pc.status}`)
+  const ps = await http("POST", `/store/payment-collections/${pc.json.payment_collection.id}/payment-sessions`, { token: ctx.custToken, pk, body: { provider_id: "pp_foulad-sandbox_foulad-sandbox", data: { scenario } } })
+  assert(ps.status === 200, `session ${ps.status} ${JSON.stringify(ps.json)}`)
+  return http("POST", `/store/carts/${cartId}/complete`, { token: ctx.custToken, pk })
+}
+await check("sandbox payment success -> order placed (BHD, VAT)", async () => {
+  const r = await pay(ctx.cartId, PK_F, "success")
+  assert(r.status === 200 && r.json.type === "order", JSON.stringify(r.json).slice(0, 400))
+  ctx.order = r.json.order
+  assert(r.json.order.currency_code === "bhd", "currency")
+  return { order_id: r.json.order.id, total: Number(r.json.order.total), tax_total: Number(r.json.order.tax_total) }
+})
+await check("sandbox payment decline -> no order", async () => {
+  const v = ctx.fsProducts.find((p) => p.handle === "foulad-store-usb-c-cable-2m").variants[0].id
+  const cart = await makeCart(PK_F, v)
+  const r = await pay(cart, PK_F, "decline")
+  assert(r.json?.type !== "order", "declined payment produced an order")
+})
+await check("customer order history is storefront-scoped", async () => {
+  const a = await http("GET", "/store/foulad/orders", { token: ctx.custToken, pk: PK_F })
+  const b = await http("GET", "/store/foulad/orders", { token: ctx.custToken, pk: PK_M })
+  assert(a.json.orders.some((o) => o.id === ctx.order.id), "order missing in foulad history")
+  assert(!b.json.orders.some((o) => o.id === ctx.order.id), "order leaked to midad storefront")
+})
+await check("order visible to tenant AI, invisible to other tenant AI", async () => {
+  const a = await agent(OP, "orders.get", "foulad-store", { id: ctx.order.id })
+  assert(a.json.ok && a.json.data.customer_email.includes("***"), "email not masked")
+  const b = await agent(RO, "orders.get", "midad-store", { id: ctx.order.id })
+  assert(b.status === 404, `midad read status ${b.status}`)
+})
+await check("background job linked customer to tenant (order.placed subscriber)", async () => {
+  await new Promise((r) => setTimeout(r, 1500))
+  const r = await agent(OP, "customers.list", "foulad-store", { limit: 100 })
+  assert(r.json.ok && r.json.data.count >= 1, "no tenant customers")
+  const ro = await agent(RO, "customers.list", "midad-store", { limit: 100 })
+  assert(!JSON.stringify(ro.json).includes(email.slice(0, 8)), "customer leaked to midad")
+})
+await check("AI fulfillment workflow", async () => {
+  const r = await agent(OP, "orders.fulfillment.create", "foulad-store", { order_id: ctx.order.id }, { idempotency_key: rid() })
+  assert(r.json.ok, JSON.stringify(r.json.error))
+  const o = (await agent(OP, "orders.get", "foulad-store", { id: ctx.order.id })).json.data
+  assert(o.fulfillment_status === "fulfilled", o.fulfillment_status)
+})
+await check("AI sales reporting", async () => {
+  const r = await agent(OP, "reports.sales_summary", "foulad-store")
+  assert(r.json.ok && r.json.data.orders >= 1 && r.json.data.revenue > 0, JSON.stringify(r.json.data))
+  const c = await agent(OP, "reports.compare_businesses", null)
+  assert(c.json.ok && c.json.data.businesses.every((b) => ["foulad-store", "noqat"].includes(b.tenant)), "compare leaked businesses")
+  return { revenue_bhd: r.json.data.revenue, orders: r.json.data.orders }
+})
+
+// ---------- human approval + admin isolation ----------
+await check("admin login (platform admin, merchant owner)", async () => {
+  const a = await http("POST", "/auth/user/emailpass", { body: S.platform_admin })
+  const m = await http("POST", "/auth/user/emailpass", { body: S.midad_owner })
+  assert(a.json.token && m.json.token, "admin login failed")
+  ctx.adminToken = a.json.token
+  ctx.merchantToken = m.json.token
+})
+await check("merchant owner blocked from un-scoped core Admin API", async () => {
+  const r = await http("GET", "/admin/products", { token: ctx.merchantToken })
+  assert(r.status === 403, `got ${r.status}`)
+  const ov = await http("GET", "/admin/foulad/overview", { token: ctx.merchantToken })
+  assert(ov.status === 200 && ov.json.tenants.length === 1 && ov.json.tenants[0].handle === "midad-store", JSON.stringify(ov.json.tenants?.map((t) => t.handle)))
+  const pa = await http("GET", "/admin/products?limit=1", { token: ctx.adminToken })
+  assert(pa.status === 200, `platform admin got ${pa.status}`)
+})
+await check("merchant owner cannot decide another tenant's approval", async () => {
+  const r = await http("POST", `/admin/foulad/approvals/${ctx.priceApproval}/decide`, { token: ctx.merchantToken, body: { decision: "approve" } })
+  assert(r.status === 404, `got ${r.status}`)
+})
+await check("human approval executes the sensitive change", async () => {
+  const r = await http("POST", `/admin/foulad/approvals/${ctx.priceApproval}/decide`, { token: ctx.adminToken, body: { decision: "approve" } })
+  assert(r.json.status === "executed", JSON.stringify(r.json).slice(0, 400))
+  const p = (await agent(OP, "catalog.products.get", "foulad-store", { id: ctx.lamp.id })).json.data
+  assert(p.variants[0].prices.find((x) => x.currency_code === "bhd").amount === 1, "price not applied")
+  const again = await http("POST", `/admin/foulad/approvals/${ctx.priceApproval}/decide`, { token: ctx.adminToken, body: { decision: "approve" } })
+  assert(again.status === 409, "approval executed twice")
+})
+await check("refund requires approval; executes after capture + approval", async () => {
+  const o = (await agent(OP, "orders.get", "foulad-store", { id: ctx.order.id })).json.data
+  const cap = await http("POST", `/admin/payments/${o.payments[0].id}/capture`, { token: ctx.adminToken, body: {} })
+  assert(cap.status === 200, `capture ${cap.status} ${JSON.stringify(cap.json)}`)
+  const req = await agent(FIN, "orders.refund", "foulad-store", { order_id: ctx.order.id, amount: 1 }, { idempotency_key: rid(), reason: "acceptance partial refund" })
+  assert(req.status === 202, `refund request ${req.status} ${JSON.stringify(req.json)}`)
+  const ok = await http("POST", `/admin/foulad/approvals/${req.json.approval_id}/decide`, { token: ctx.adminToken, body: { decision: "approve" } })
+  assert(ok.json.status === "executed", JSON.stringify(ok.json).slice(0, 400))
+})
+await check("audit log records AI actions and denials", async () => {
+  const r = await agent(OP, "operations.audit_log", "foulad-store", { limit: 200 })
+  const st = new Set(r.json.data.map((a) => a.status))
+  assert(st.has("success") && st.has("denied") && st.has("replayed") && st.has("dry_run") && st.has("pending_approval"), [...st].join(","))
+  return { statuses: [...st] }
+})
+
+// ---------- Foulad ATM (simulated device) ----------
+const DEV = S.devices?.["FATM-001"]
+const dev = (method, path, body, nonce = rid() + rid()) => http(method, `/foulad/devices${path}`, { token: DEV, body, headers: { "x-device-timestamp": String(Date.now()), "x-device-nonce": nonce } })
+await check("device auth required", async () => {
+  const r = await http("GET", "/foulad/devices/catalog")
+  assert(r.status === 401, `got ${r.status}`)
+})
+await check("device catalog: machine-local stock and BHD prices", async () => {
+  const r = await dev("GET", "/catalog")
+  assert(r.status === 200 && r.json.items.length >= 1, JSON.stringify(r.json))
+  ctx.devItem = r.json.items[0]
+  return { items: r.json.items.length }
+})
+await check("vend -> payment -> dispensed (captured after dispense)", async () => {
+  const v = await dev("POST", "/vends", { items: [{ variant_id: ctx.devItem.variant_id, quantity: 1 }] })
+  assert(v.status === 200, JSON.stringify(v.json))
+  const p = await dev("POST", `/vends/${v.json.vend_id}/payment`, { payment_reference: `TERM-${rid()}` })
+  assert(p.json.status === "paid", JSON.stringify(p.json))
+  const d = await dev("POST", `/vends/${v.json.vend_id}/dispensed`, {})
+  assert(d.json.status === "dispensed", JSON.stringify(d.json))
+  const after = (await dev("GET", "/catalog")).json.items.find((i) => i.variant_id === ctx.devItem.variant_id)
+  assert(after.available === ctx.devItem.available - 1, `stock ${ctx.devItem.available} -> ${after?.available}`)
+})
+await check("vend dispense failure voids payment and restores stock", async () => {
+  const before = (await dev("GET", "/catalog")).json.items.find((i) => i.variant_id === ctx.devItem.variant_id).available
+  const v = await dev("POST", "/vends", { items: [{ variant_id: ctx.devItem.variant_id, quantity: 1 }] })
+  await dev("POST", `/vends/${v.json.vend_id}/payment`, { payment_reference: `TERM-${rid()}` })
+  const f = await dev("POST", `/vends/${v.json.vend_id}/failed`, { reason: "motor_jam" })
+  assert(f.json.status === "refunded", JSON.stringify(f.json))
+  const after = (await dev("GET", "/catalog")).json.items.find((i) => i.variant_id === ctx.devItem.variant_id).available
+  assert(after === before, `stock ${before} -> ${after}`)
+})
+await check("device replay (reused nonce) rejected", async () => {
+  const nonce = rid() + rid()
+  const a = await dev("POST", "/telemetry", { temperature_c: 24 }, nonce)
+  const b = await dev("POST", "/telemetry", { temperature_c: 24 }, nonce)
+  assert(a.status === 200 && b.status === 409, `${a.status}/${b.status}`)
+})
+await check("AI can read device state but no actuation capability exists", async () => {
+  const r = await agent(OP, "devices.list", "foulad-store")
+  assert(r.json.ok && r.json.data[0].telemetry?.temperature_c === 24, "telemetry missing")
+  const caps = (await http("GET", "/foulad/agent/capabilities", { token: OP })).json.capabilities.map((c) => c.name)
+  assert(!caps.some((n) => /dispense|actuat|unlock|motor/i.test(n)), "actuation capability exposed")
+})
+
+console.log(`\n${results.length - failed}/${results.length} passed`)
+if (process.env.REPORT) fs.writeFileSync(process.env.REPORT, JSON.stringify({ base_url: BASE, at: new Date().toISOString(), passed: results.length - failed, failed, results }, null, 2))
+process.exit(failed ? 1 : 0)

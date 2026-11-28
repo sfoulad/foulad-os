@@ -1,0 +1,11 @@
+node_modules
+.medusa
+.env
+.env.*
+!.env.template
+!.env.test
+uploads
+static
+.seed-secrets*.json
+*.log
+coverage

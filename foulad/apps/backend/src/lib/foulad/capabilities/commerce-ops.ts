@@ -1,0 +1,300 @@
+import { z } from "zod"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
+import { createPromotionsWorkflow, updatePromotionsStatusWorkflow } from "@medusajs/medusa/core-flows"
+import { defineCapability } from "../registry"
+import { TenantScope } from "../scope"
+import { FouladError } from "../errors"
+import { TENANT_MODULE } from "../../../modules/tenant"
+import { DEVICE_MODULE } from "../../../modules/device"
+import { listTenantOrders } from "./orders"
+import { tenantInventory } from "./inventory"
+import { hasRole, hasScope } from "../authz"
+
+/* ---------------- Promotions ---------------- */
+
+defineCapability({
+  name: "promotions.list",
+  title: "List promotions",
+  description: "Lists the selected business's promotions (codes, type, value, status).",
+  action: "read",
+  scope: "promotions:read",
+  minRole: "viewer",
+  tenantScoped: true,
+  input: z.object({}).strict(),
+  handler: async (ctx) => {
+    const ids = await TenantScope.promotionIds(ctx.container, ctx.tenantId!)
+    if (!ids.length) return []
+    const rows = await ctx.container.resolve(Modules.PROMOTION).listPromotions({ id: ids }, { relations: ["application_method"], take: 200 })
+    return rows.map((p: any) => ({ id: p.id, code: p.code, status: p.status, type: p.type, value: Number(p.application_method?.value ?? 0), value_type: p.application_method?.type, target: p.application_method?.target_type }))
+  },
+})
+
+defineCapability({
+  name: "promotions.create",
+  title: "Create a promotion code",
+  description: "Creates an order-level discount code for the selected business (percentage or fixed amount in the business currency). Created as draft unless activate=true. Supports dry_run.",
+  action: "write",
+  scope: "promotions:write",
+  minRole: "manager",
+  tenantScoped: true,
+  input: z.object({
+    code: z.string().regex(/^[A-Z0-9_-]{3,32}$/).describe("Upper-case code, 3-32 chars"),
+    type: z.enum(["percentage", "fixed"]),
+    value: z.number().positive().max(100000),
+    activate: z.boolean().default(false),
+  }).strict().refine((v) => v.type !== "percentage" || v.value <= 90, "Percentage promotions are capped at 90%"),
+  handler: async (ctx, input) => {
+    const c = ctx.container
+    const t = await c.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
+    // Promotion codes are global in Medusa; prefix with the tenant handle to avoid collisions
+    // and to make sure a code can only be redeemed where it was created (see cart guard).
+    const code = `${t.handle.toUpperCase().replace(/-/g, "")}-${input.code}`
+    const { result } = await createPromotionsWorkflow(c).run({
+      input: {
+        promotionsData: [{
+          code,
+          type: "standard",
+          status: input.activate ? "active" : "draft",
+          is_automatic: false,
+          application_method: {
+            type: input.type,
+            target_type: "order",
+            value: input.value,
+            allocation: "across",
+            ...(input.type === "fixed" ? { currency_code: t.default_currency_code } : {}),
+          },
+        }],
+      } as any,
+    })
+    const link = c.resolve(ContainerRegistrationKeys.LINK)
+    await link.create({ foulad_tenant: { foulad_tenant_id: t.id }, [Modules.PROMOTION]: { promotion_id: result[0].id } })
+    return { id: result[0].id, code, status: result[0].status }
+  },
+})
+
+defineCapability({
+  name: "promotions.set_status",
+  title: "Activate or deactivate a promotion",
+  description: "Changes a promotion's status (active / inactive / draft) in the selected business.",
+  action: "write",
+  scope: "promotions:write",
+  minRole: "manager",
+  tenantScoped: true,
+  input: z.object({ id: z.string(), status: z.enum(["active", "inactive", "draft"]) }).strict(),
+  handler: async (ctx, input) => {
+    if (!(await TenantScope.promotionIds(ctx.container, ctx.tenantId!)).includes(input.id)) throw new FouladError("not_found", "Promotion not found in this business")
+    await updatePromotionsStatusWorkflow(ctx.container).run({ input: { promotionsData: [{ id: input.id, status: input.status }] } as any })
+    return { id: input.id, status: input.status }
+  },
+})
+
+/* ---------------- Reports ---------------- */
+
+async function salesSummary(ctx: any, from: Date, to: Date) {
+  const { rows } = await listTenantOrders(ctx, { created_at: { $gte: from.toISOString(), $lte: to.toISOString() } }, 1000, 0, ["id", "created_at", "total", "currency_code", "status", "items.title", "items.quantity", "items.unit_price"])
+  const valid = rows.filter((o: any) => o.status !== "canceled")
+  const byDay: Record<string, { orders: number; revenue: number }> = {}
+  const products: Record<string, { units: number; revenue: number }> = {}
+  let revenue = 0
+  for (const o of valid) {
+    const day = new Date(o.created_at).toISOString().slice(0, 10)
+    byDay[day] ??= { orders: 0, revenue: 0 }
+    byDay[day].orders++
+    byDay[day].revenue += Number(o.total)
+    revenue += Number(o.total)
+    for (const i of o.items ?? []) {
+      products[i.title] ??= { units: 0, revenue: 0 }
+      products[i.title].units += Number(i.quantity)
+      products[i.title].revenue += Number(i.quantity) * Number(i.unit_price)
+    }
+  }
+  const r3 = (n: number) => Math.round(n * 1000) / 1000
+  return {
+    period: { from: from.toISOString(), to: to.toISOString() },
+    currency_code: valid[0]?.currency_code ?? null,
+    orders: valid.length,
+    canceled_orders: rows.length - valid.length,
+    revenue: r3(revenue),
+    average_order_value: valid.length ? r3(revenue / valid.length) : 0,
+    by_day: Object.entries(byDay).sort().map(([day, v]) => ({ day, orders: v.orders, revenue: r3(v.revenue) })),
+    top_products: Object.entries(products).sort((a, b) => b[1].revenue - a[1].revenue).slice(0, 10).map(([title, v]) => ({ title, units: v.units, revenue: r3(v.revenue) })),
+    truncated: rows.length >= 1000,
+  }
+}
+
+const period = z.object({
+  from: z.iso.datetime().optional().describe("Defaults to 30 days ago"),
+  to: z.iso.datetime().optional().describe("Defaults to now"),
+}).strict()
+const range = (i: { from?: string; to?: string }) => ({ from: i.from ? new Date(i.from) : new Date(Date.now() - 30 * 864e5), to: i.to ? new Date(i.to) : new Date() })
+
+defineCapability({
+  name: "reports.sales_summary",
+  title: "Sales summary",
+  description: "Revenue, order count, average order value, daily breakdown and top products for the selected business over a period (default last 30 days). Amounts are in the business currency (BHD has 3 decimals).",
+  action: "read",
+  scope: "reports:read",
+  minRole: "viewer",
+  tenantScoped: true,
+  returnsUntrustedContent: true,
+  input: period,
+  handler: async (ctx, input) => {
+    const { from, to } = range(input)
+    return salesSummary(ctx, from, to)
+  },
+})
+
+defineCapability({
+  name: "reports.inventory",
+  title: "Inventory report",
+  description: "Stock totals per variant for the selected business plus a list of low-stock items at or below the threshold (default 5).",
+  action: "read",
+  scope: "reports:read",
+  minRole: "viewer",
+  tenantScoped: true,
+  returnsUntrustedContent: true,
+  input: z.object({ low_stock_threshold: z.number().int().min(0).default(5) }).strict(),
+  handler: async (ctx, input) => {
+    const rows = await tenantInventory(ctx)
+    return {
+      variants_tracked: new Set(rows.map((r) => r.variant_id)).size,
+      total_units_stocked: rows.reduce((s, r) => s + r.stocked_quantity, 0),
+      total_units_reserved: rows.reduce((s, r) => s + r.reserved_quantity, 0),
+      low_stock: rows.filter((r) => r.available_quantity <= input.low_stock_threshold),
+      out_of_stock: rows.filter((r) => r.available_quantity <= 0).length,
+    }
+  },
+})
+
+defineCapability({
+  name: "reports.compare_businesses",
+  title: "Compare business performance",
+  description: "Compares sales across every business this identity can report on (it silently skips businesses it is not authorized for). Default period: last 30 days.",
+  action: "read",
+  scope: "reports:read",
+  minRole: "viewer",
+  tenantScoped: false,
+  input: period,
+  handler: async (ctx, input) => {
+    const { from, to } = range(input)
+    const svc = ctx.container.resolve(TENANT_MODULE)
+    const tenants = await svc.listTenants(ctx.actor.platformAdmin ? {} : { id: Object.keys(ctx.actor.memberships) }, { take: 100 })
+    const out: any[] = []
+    for (const t of tenants) {
+      if (!hasRole(ctx.actor, t.id, "viewer") || !hasScope(ctx.actor, "reports:read")) continue
+      const s = await salesSummary({ ...ctx, tenantId: t.id }, from, to)
+      out.push({ tenant: t.handle, name: t.name, currency_code: s.currency_code ?? t.default_currency_code, orders: s.orders, revenue: s.revenue, average_order_value: s.average_order_value })
+    }
+    return { period: { from, to }, businesses: out.sort((a, b) => b.revenue - a.revenue), note: "Revenue is not currency-converted between businesses." }
+  },
+})
+
+/* ---------------- Storefront content ---------------- */
+
+const localized = z.object({ en: z.string().max(500).optional(), ar: z.string().max(500).optional() }).strict()
+
+defineCapability({
+  name: "storefront.content.get",
+  title: "Get storefront content",
+  description: "Returns the selected business's editable storefront content (announcement bar, hero texts, SEO description) and theme tokens.",
+  action: "read",
+  scope: "storefront:read",
+  minRole: "viewer",
+  tenantScoped: true,
+  returnsUntrustedContent: true,
+  input: z.object({}).strict(),
+  handler: async (ctx) => {
+    const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
+    return { content: t.content ?? {}, theme: t.theme ?? {} }
+  },
+})
+
+defineCapability({
+  name: "storefront.content.update",
+  title: "Update storefront content",
+  description: "Updates bilingual storefront content (announcement, hero title/subtitle, SEO description) for the selected business. Theme colors are changed with theme_tokens (hex colors only). Supports dry_run.",
+  action: "write",
+  scope: "storefront:write",
+  minRole: "manager",
+  tenantScoped: true,
+  input: z.object({
+    announcement: localized.optional(),
+    hero_title: localized.optional(),
+    hero_subtitle: localized.optional(),
+    seo_description: localized.optional(),
+    theme_tokens: z.record(z.enum(["primary", "accent", "background", "surface", "text", "muted"]), z.string().regex(/^#[0-9a-fA-F]{6}$/)).optional(),
+  }).strict(),
+  preview: async (ctx, input) => {
+    const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
+    return { before: { content: t.content, theme_colors: t.theme?.colors }, change: input }
+  },
+  handler: async (ctx, input) => {
+    const svc = ctx.container.resolve(TENANT_MODULE)
+    const t = await svc.retrieveTenant(ctx.tenantId!)
+    const { theme_tokens, ...content } = input
+    const updated = await svc.updateTenants({
+      id: t.id,
+      content: { ...(t.content ?? {}), ...content, updated_at: new Date().toISOString() },
+      ...(theme_tokens ? { theme: { ...(t.theme ?? {}), colors: { ...(t.theme?.colors ?? {}), ...theme_tokens } } } : {}),
+    })
+    return { content: updated.content, theme_colors: updated.theme?.colors }
+  },
+})
+
+/* ---------------- Devices (read + remote config only) ---------------- */
+
+defineCapability({
+  name: "devices.list",
+  title: "List physical devices",
+  description: "Lists the selected business's vending machines / kiosks with status, last-seen time and latest telemetry. Agents can read device state but can never actuate hardware.",
+  action: "read",
+  scope: "operations:read",
+  minRole: "viewer",
+  tenantScoped: true,
+  input: z.object({}).strict(),
+  handler: async (ctx) => {
+    const rows = await ctx.container.resolve(DEVICE_MODULE).listDevices({ tenant_id: ctx.tenantId! }, { take: 200 })
+    return rows.map((d: any) => ({ id: d.id, code: d.code, name: d.name, kind: d.kind, status: d.status, last_seen_at: d.last_seen_at, telemetry: d.telemetry, stock_location_id: d.stock_location_id, config: d.config }))
+  },
+})
+
+defineCapability({
+  name: "devices.vends.list",
+  title: "List vending transactions",
+  description: "Lists recent vending transactions (paid, dispensed, failed, refund requested) for the business's devices.",
+  action: "read",
+  scope: "orders:read",
+  minRole: "viewer",
+  tenantScoped: true,
+  input: z.object({ status: z.enum(["created", "paid", "dispensed", "dispense_failed", "refund_requested", "refunded", "cancelled"]).optional(), limit: z.number().int().min(1).max(100).default(20) }).strict(),
+  handler: async (ctx, input) => {
+    const rows = await ctx.container.resolve(DEVICE_MODULE).listVendTransactions({ tenant_id: ctx.tenantId!, ...(input.status ? { status: input.status } : {}) }, { take: input.limit, order: { created_at: "DESC" } })
+    return rows.map((v: any) => ({ id: v.id, device_id: v.device_id, status: v.status, order_id: v.order_id, amount: v.amount ? Number(v.amount) : null, currency_code: v.currency_code, failure_reason: v.failure_reason, created_at: v.created_at }))
+  },
+})
+
+defineCapability({
+  name: "devices.config.update",
+  title: "Update device business configuration",
+  description: "Updates non-safety business configuration of a device (display message, maintenance mode). Hardware control, dispensing and safety interlocks are NOT accessible. Supports dry_run.",
+  action: "write",
+  scope: "inventory:write",
+  minRole: "manager",
+  tenantScoped: true,
+  input: z.object({
+    device_id: z.string(),
+    display_message: localized.optional(),
+    maintenance_mode: z.boolean().optional(),
+  }).strict(),
+  handler: async (ctx, input) => {
+    const svc = ctx.container.resolve(DEVICE_MODULE)
+    const [d] = await svc.listDevices({ id: input.device_id, tenant_id: ctx.tenantId! }, { take: 1 })
+    if (!d) throw new FouladError("not_found", "Device not found in this business")
+    const updated = await svc.updateDevices({
+      id: d.id,
+      config: { ...(d.config ?? {}), ...(input.display_message ? { display_message: input.display_message } : {}) },
+      ...(input.maintenance_mode !== undefined ? { status: input.maintenance_mode ? "maintenance" : "active" } : {}),
+    })
+    return { id: updated.id, status: updated.status, config: updated.config }
+  },
+})

@@ -1,0 +1,160 @@
+import { z } from "zod"
+import { defineCapability, describeCapability, listCapabilities } from "../registry"
+import { TENANT_MODULE } from "../../../modules/tenant"
+import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
+import { roleIn } from "../authz"
+import { TenantScope } from "../scope"
+
+const tenantView = (t: any, role: string | null) => ({
+  id: t.id,
+  handle: t.handle,
+  name: t.name,
+  status: t.status,
+  your_role: role,
+  default_currency_code: t.default_currency_code,
+  default_locale: t.default_locale,
+  supported_locales: t.supported_locales?.locales ?? [],
+  timezone: t.timezone,
+  domains: t.domains?.hosts ?? [],
+})
+
+defineCapability({
+  name: "platform.capabilities",
+  title: "List platform capabilities",
+  description: "Lists every Foulad OS capability with its input schema, required scope and whether it needs approval. Only capabilities you hold the scope for are marked usable.",
+  action: "read",
+  scope: "platform:read",
+  minRole: "viewer",
+  tenantScoped: false,
+  input: z.object({}).strict(),
+  handler: async (ctx) =>
+    listCapabilities().map((c) => ({
+      ...describeCapability(c),
+      usable: ctx.actor.scopes === "*" || (ctx.actor.scopes as string[]).includes(c.scope),
+    })),
+})
+
+defineCapability({
+  name: "platform.whoami",
+  title: "Describe the current identity",
+  description: "Returns the authenticated identity, its granted scopes and the businesses it can access with which role.",
+  action: "read",
+  scope: "platform:read",
+  minRole: "viewer",
+  tenantScoped: false,
+  input: z.object({}).strict(),
+  handler: async (ctx) => ({
+    actor_type: ctx.actor.type,
+    actor_id: ctx.actor.id,
+    name: ctx.actor.name,
+    platform_admin: ctx.actor.platformAdmin,
+    scopes: ctx.actor.scopes,
+    memberships: ctx.actor.memberships,
+  }),
+})
+
+defineCapability({
+  name: "tenants.list",
+  title: "List authorized businesses",
+  description: "Lists the businesses (tenants) this identity may operate, with currency, locales and its role. Use a business handle or id as the `tenant` argument of other tools.",
+  action: "read",
+  scope: "platform:read",
+  minRole: "viewer",
+  tenantScoped: false,
+  input: z.object({}).strict(),
+  handler: async (ctx) => {
+    const svc = ctx.container.resolve(TENANT_MODULE)
+    const filter = ctx.actor.platformAdmin ? {} : { id: Object.keys(ctx.actor.memberships) }
+    if (!ctx.actor.platformAdmin && !Object.keys(ctx.actor.memberships).length) return []
+    const rows = await svc.listTenants(filter, { take: 200, order: { name: "ASC" } })
+    return rows.map((t: any) => tenantView(t, roleIn(ctx.actor, t.id)))
+  },
+})
+
+defineCapability({
+  name: "tenant.config.get",
+  title: "Inspect business configuration",
+  description: "Returns one business's configuration: currency, locales, timezone, domains, theme tokens, storefront content and the Medusa resources it owns (sales channels, stock locations). Contains no secrets.",
+  action: "read",
+  scope: "platform:read",
+  minRole: "viewer",
+  tenantScoped: true,
+  returnsUntrustedContent: true,
+  input: z.object({}).strict(),
+  handler: async (ctx) => {
+    const svc = ctx.container.resolve(TENANT_MODULE)
+    const t = await svc.retrieveTenant(ctx.tenantId!)
+    return {
+      ...tenantView(t, roleIn(ctx.actor, t.id)),
+      theme: t.theme,
+      content: t.content,
+      settings: { payment_providers: t.settings?.payment_providers ?? [], shipping: t.settings?.shipping ?? null, tax: t.settings?.tax ?? null },
+      sales_channel_ids: await TenantScope.salesChannelIds(ctx.container, t.id),
+      stock_location_ids: await TenantScope.stockLocationIds(ctx.container, t.id),
+    }
+  },
+})
+
+defineCapability({
+  name: "approvals.list",
+  title: "List approval requests",
+  description: "Lists sensitive operations awaiting or after human approval for a business. Agents cannot approve; a human must decide in Foulad OS Admin.",
+  action: "read",
+  scope: "operations:read",
+  minRole: "viewer",
+  tenantScoped: true,
+  input: z.object({ status: z.enum(["pending", "approved", "rejected", "executed", "failed", "expired"]).optional(), limit: z.number().int().min(1).max(100).default(20) }).strict(),
+  handler: async (ctx, input) => {
+    const gov = ctx.container.resolve(AGENT_GOVERNANCE_MODULE)
+    const rows = await gov.listApprovalRequests({ tenant_id: ctx.tenantId!, ...(input.status ? { status: input.status } : {}) }, { take: input.limit, order: { created_at: "DESC" } })
+    return rows.map((r: any) => ({ id: r.id, capability: r.capability, status: r.status, preview: r.preview, reason: r.reason, requested_by: `${r.requested_by_type}:${r.requested_by_id}`, created_at: r.created_at, expires_at: r.expires_at, decided_at: r.decided_at }))
+  },
+})
+
+defineCapability({
+  name: "operations.failed",
+  title: "Review failed or denied operations",
+  description: "Returns recent failed or denied capability calls for a business (from the audit log) to help diagnose integration or permission problems.",
+  action: "read",
+  scope: "operations:read",
+  minRole: "viewer",
+  tenantScoped: true,
+  input: z.object({ limit: z.number().int().min(1).max(100).default(25) }).strict(),
+  handler: async (ctx, input) => {
+    const gov = ctx.container.resolve(AGENT_GOVERNANCE_MODULE)
+    const rows = await gov.listAuditLogs({ tenant_id: ctx.tenantId!, status: ["failed", "denied"] }, { take: input.limit, order: { created_at: "DESC" } })
+    return rows.map((r: any) => ({ id: r.id, at: r.created_at, capability: r.capability, status: r.status, error: r.error, actor: `${r.actor_type}:${r.actor_id}`, channel: r.channel }))
+  },
+})
+
+defineCapability({
+  name: "operations.audit_log",
+  title: "Read the AI/integration audit log",
+  description: "Returns recent audited operations for a business, newest first.",
+  action: "read",
+  scope: "operations:read",
+  minRole: "manager",
+  tenantScoped: true,
+  input: z.object({ limit: z.number().int().min(1).max(200).default(50), actor_id: z.string().optional() }).strict(),
+  handler: async (ctx, input) => {
+    const gov = ctx.container.resolve(AGENT_GOVERNANCE_MODULE)
+    const rows = await gov.listAuditLogs({ tenant_id: ctx.tenantId!, ...(input.actor_id ? { actor_id: input.actor_id } : {}) }, { take: input.limit, order: { created_at: "DESC" } })
+    return rows.map((r: any) => ({ id: r.id, at: r.created_at, capability: r.capability, action: r.action_class, status: r.status, actor: `${r.actor_type}:${r.actor_id}`, channel: r.channel, duration_ms: r.duration_ms, error: r.error }))
+  },
+})
+
+defineCapability({
+  name: "jobs.status",
+  title: "Monitor background jobs",
+  description: "Shows the heartbeat of Foulad OS background jobs (last run, status, run count). Platform-wide, read-only.",
+  action: "read",
+  scope: "operations:read",
+  minRole: "viewer",
+  tenantScoped: false,
+  input: z.object({}).strict(),
+  handler: async (ctx) => {
+    const gov = ctx.container.resolve(AGENT_GOVERNANCE_MODULE)
+    const rows = await gov.listJobRuns({}, { take: 50 })
+    return rows.map((r: any) => ({ name: r.name, status: r.status, last_started_at: r.last_started_at, last_finished_at: r.last_finished_at, runs: r.runs, details: r.details }))
+  },
+})

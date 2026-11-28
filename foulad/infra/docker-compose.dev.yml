@@ -1,0 +1,16 @@
+# Local development dependencies for Foulad OS (never used in production).
+name: foulad-os-dev
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: foulad
+      POSTGRES_PASSWORD: foulad_dev_only
+      POSTGRES_DB: foulad_os
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+  redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:56379:6379"]
+volumes:
+  pgdata: {}

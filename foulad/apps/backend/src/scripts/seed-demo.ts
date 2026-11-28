@@ -1,0 +1,131 @@
+import fs from "fs"
+import crypto from "crypto"
+import type { ExecArgs } from "@medusajs/framework/types"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
+import { createUserAccountWorkflow } from "@medusajs/medusa/core-flows"
+import "../lib/foulad/capabilities"
+import { invoke } from "../lib/foulad/pipeline"
+import { provisionTenant, ensurePlatformBase } from "../lib/foulad/provision"
+import { registerDevice, reconcileStock } from "../lib/foulad/devices"
+import { actorFromUser } from "../lib/foulad/actor"
+import { generateSecret } from "../lib/foulad/keys"
+import { ALL_SCOPES, READ_ONLY_SCOPES } from "../lib/foulad/authz"
+import { TENANT_MODULE } from "../modules/tenant"
+import { DEVICE_MODULE } from "../modules/device"
+import { DEMO_TENANTS } from "./demo-data"
+
+const isProd = process.env.NODE_ENV === "production"
+const MEDIA = (process.env.FOULAD_MEDIA_BASE_URL || "https://foulad-os-media.sameh-0d2.workers.dev").replace(/\/$/, "")
+const OUT = process.env.FOULAD_SEED_OUTPUT || ".seed-secrets.json"
+
+async function ensureUser(container: any, email: string, password: string | undefined, name: string) {
+  const users = container.resolve(Modules.USER)
+  const [existing] = await users.listUsers({ email })
+  if (existing) return { user: existing, password: null as string | null }
+  const pw = password || crypto.randomBytes(18).toString("base64url")
+  const auth = container.resolve(Modules.AUTH)
+  const { authIdentity, error } = await auth.register("emailpass", { body: { email, password: pw } } as any)
+  if (error) throw new Error(`register ${email}: ${error}`)
+  const { result } = await createUserAccountWorkflow(container).run({ input: { authIdentityId: authIdentity!.id, userData: { email, first_name: name.split(" ")[0], last_name: name.split(" ").slice(1).join(" ") || "" } } })
+  return { user: result, password: password ? "(from env)" : pw }
+}
+
+/**
+ * Idempotent demo seed. Every catalog write goes through the governed
+ * capability pipeline as the platform admin (so the seed itself is audited
+ * and replay-safe via idempotency keys).
+ */
+export default async function seedDemo({ container }: ExecArgs) {
+  const logger = container.resolve(ContainerRegistrationKeys.LOGGER)
+  const tenants: any = container.resolve(TENANT_MODULE)
+  const secrets: Record<string, any> = fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, "utf8")) : {}
+  // Persist after every generated secret so a crash never loses a credential.
+  const save = () => fs.writeFileSync(OUT, JSON.stringify(secrets, null, 2), { mode: 0o600 })
+
+  await ensurePlatformBase(container)
+
+  const adminEmail = process.env.FOULAD_ADMIN_EMAIL || "platform-admin@foulad-os.local"
+  if (isProd && !process.env.FOULAD_ADMIN_PASSWORD) throw new Error("FOULAD_ADMIN_PASSWORD is required in production")
+  const admin = await ensureUser(container, adminEmail, process.env.FOULAD_ADMIN_PASSWORD, "Platform Admin")
+  if (admin.password) { secrets.platform_admin = { email: adminEmail, password: admin.password }; save() }
+  if (!(await tenants.listPlatformAdmins({ user_id: admin.user.id })).length) await tenants.createPlatformAdmins({ user_id: admin.user.id })
+
+  const provisioned: Record<string, any> = secrets.tenants ?? {}
+  for (const spec of DEMO_TENANTS) {
+    const r = await provisionTenant(container, spec)
+    if (r.created) provisioned[spec.handle] = { tenant_id: r.tenant.id, publishable_key: r.publishable_key, region_id: r.region_id }
+    else {
+      provisioned[spec.handle] ??= { tenant_id: r.tenant.id }
+      // Recover the publishable key token (publishable keys are public by design).
+      if (!provisioned[spec.handle].publishable_key) {
+        const query = container.resolve(ContainerRegistrationKeys.QUERY)
+        const { data } = await query.graph({ entity: "foulad_tenant", fields: ["api_keys.token"], filters: { id: r.tenant.id } })
+        provisioned[spec.handle].publishable_key = data[0]?.api_keys?.[0]?.token
+      }
+    }
+  }
+  secrets.tenants = provisioned
+  save()
+
+  const actor = await actorFromUser(container, admin.user.id)
+  const call = async (capability: string, tenant: string, input: any, key: string) => {
+    const r = await invoke(container, actor, { capability, tenant, input, idempotency_key: `seed:${key}` }, { channel: "admin" })
+    if (!r.ok) throw new Error(`${capability} ${key}: ${JSON.stringify(r.error)}`)
+    return r.data as any
+  }
+
+  for (const spec of DEMO_TENANTS) {
+    const catIds: Record<string, string> = {}
+    const existingCats = await call("catalog.categories.list", spec.handle, {}, "noop").catch(() => [])
+    for (const c of spec.categories) {
+      const found = (existingCats as any[]).find((e) => e.handle === `${spec.handle}-${c.key}`)
+      catIds[c.key] = found?.id ?? (await call("catalog.categories.create", spec.handle, { name: c.name, name_ar: c.name_ar, handle: c.key }, `${spec.handle}:cat:${c.key}`)).id
+    }
+    for (const p of spec.products) {
+      await call("catalog.products.create", spec.handle, {
+        title: p.title, title_ar: p.title_ar, handle: `${spec.handle}-${p.handle}`, description: p.description, description_ar: p.description_ar,
+        status: "published", thumbnail: `${MEDIA}/demo/${spec.handle}/${p.handle}.svg`, category_ids: [catIds[p.cat]],
+        variants: [{ title: "Default", sku: `${spec.handle.toUpperCase().slice(0, 3)}-${p.handle.toUpperCase()}`.slice(0, 64), price: p.price, initial_stock: p.stock }],
+      }, `${spec.handle}:product:${p.handle}`)
+    }
+    if (spec.promo) await call("promotions.create", spec.handle, { ...spec.promo, activate: true }, `${spec.handle}:promo:${spec.promo.code}`)
+  }
+
+  // Demo vending machine for Foulad Store, stocked by a physical count.
+  const devices: any = container.resolve(DEVICE_MODULE)
+  const fsTenant = provisioned["foulad-store"].tenant_id
+  let [atm] = await devices.listDevices({ code: "FATM-001" })
+  if (!atm) {
+    const r = await registerDevice(container, fsTenant, { code: "FATM-001", name: "Foulad ATM Seef Mall (demo)", city: "Manama" })
+    atm = r.device
+    secrets.devices = { ...(secrets.devices ?? {}), "FATM-001": r.token }
+    save()
+    const query = container.resolve(ContainerRegistrationKeys.QUERY)
+    const { data } = await query.graph({ entity: "variant", fields: ["id", "sku"], filters: { sku: ["FOU-GAN-CHARGER-65W", "FOU-USB-C-CABLE-2M", "FOU-SMART-PLUG"] } })
+    await reconcileStock(container, atm, data.map((v: any) => ({ variant_id: v.id, quantity: 8 })))
+  }
+
+  // API clients (BYOA) used for MCP demos and isolation tests. Secrets are shown once (file only).
+  const ensureClient = async (key: string, name: string, scopes: string[], grants: [string, string][]) => {
+    const [existing] = await tenants.listApiClients({ name })
+    if (existing) return
+    const s = generateSecret("fos_ai")
+    const client = await tenants.createApiClients({ name, kind: "ai_assistant", key_prefix: s.prefix, key_hash: s.hash, scopes: { scopes }, created_by: admin.user.id, expires_at: new Date(Date.now() + 90 * 864e5) })
+    await tenants.createTenantMembers(grants.map(([h, role]) => ({ tenant_id: provisioned[h].tenant_id, actor_type: "api_client", actor_id: client.id, role })))
+    secrets.api_clients = { ...(secrets.api_clients ?? {}), [key]: { id: client.id, name, token: s.token } }
+    save()
+  }
+  await ensureClient("operator", "Claude operator (Foulad Store + Noqat)", ALL_SCOPES.filter((s) => s !== "payments:sensitive"), [["foulad-store", "manager"], ["noqat", "viewer"]])
+  await ensureClient("midad_readonly", "Midad read-only assistant", READ_ONLY_SCOPES, [["midad-store", "viewer"]])
+  await ensureClient("finance", "Finance assistant (refund proposals)", [...READ_ONLY_SCOPES, "payments:sensitive"], [["foulad-store", "manager"], ["midad-store", "manager"]])
+
+  // A merchant (non-platform) owner for Midad, used to verify admin isolation.
+  const midadOwner = await ensureUser(container, "owner@midad-store.demo", process.env.FOULAD_DEMO_MERCHANT_PASSWORD, "Midad Owner")
+  if (midadOwner.password) { secrets.midad_owner = { email: "owner@midad-store.demo", password: midadOwner.password }; save() }
+  if (!(await tenants.listTenantMembers({ actor_type: "user", actor_id: midadOwner.user.id })).length) {
+    await tenants.createTenantMembers({ tenant_id: provisioned["midad-store"].tenant_id, actor_type: "user", actor_id: midadOwner.user.id, role: "owner" })
+  }
+
+  fs.writeFileSync(OUT, JSON.stringify(secrets, null, 2), { mode: 0o600 })
+  logger.info(`[foulad] demo seed complete: ${DEMO_TENANTS.length} tenants. Secrets written to ${OUT} (keep private, never commit).`)
+}

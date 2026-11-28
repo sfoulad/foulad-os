@@ -1,0 +1,143 @@
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
+import {
+  createApiKeysWorkflow,
+  createRegionsWorkflow,
+  createSalesChannelsWorkflow,
+  createShippingOptionsWorkflow,
+  createShippingProfilesWorkflow,
+  createStockLocationsWorkflow,
+  createTaxRegionsWorkflow,
+  linkSalesChannelsToApiKeyWorkflow,
+  linkSalesChannelsToStockLocationWorkflow,
+  updateStoresWorkflow,
+} from "@medusajs/medusa/core-flows"
+import { TENANT_MODULE } from "../../modules/tenant"
+
+type Container = any
+
+export const SANDBOX_PROVIDER_ID = "pp_foulad-sandbox_foulad-sandbox"
+export const BAHRAIN_VAT_RATE = 10 // Bahrain standard VAT rate (%) since 1 Jan 2022.
+
+/** Idempotently prepares platform-wide defaults: BHD store currency, Bahrain region, VAT, shipping profile. */
+export async function ensurePlatformBase(container: Container) {
+  const storeSvc = container.resolve(Modules.STORE)
+  const regionSvc = container.resolve(Modules.REGION)
+  const taxSvc = container.resolve(Modules.TAX)
+  const fulfillment = container.resolve(Modules.FULFILLMENT)
+  const [store] = await storeSvc.listStores()
+  await updateStoresWorkflow(container).run({
+    input: {
+      selector: { id: store.id },
+      update: {
+        name: "Foulad OS",
+        supported_currencies: [{ currency_code: "bhd", is_default: true }, { currency_code: "usd" }],
+      } as any,
+    },
+  })
+  let [region] = await regionSvc.listRegions({ name: "Bahrain" })
+  if (!region) {
+    const { result } = await createRegionsWorkflow(container).run({
+      input: { regions: [{ name: "Bahrain", currency_code: "bhd", countries: ["bh"], automatic_taxes: true, payment_providers: [SANDBOX_PROVIDER_ID, "pp_system_default"] }] },
+    })
+    region = result[0]
+  }
+  const taxRegions = await taxSvc.listTaxRegions({ country_code: "bh" })
+  if (!taxRegions.length) {
+    await createTaxRegionsWorkflow(container).run({
+      input: [{ country_code: "bh", provider_id: "tp_system", default_tax_rate: { name: "Bahrain VAT", rate: BAHRAIN_VAT_RATE, code: "VAT" } }] as any,
+    })
+  }
+  let [profile] = await fulfillment.listShippingProfiles({ type: "default" })
+  if (!profile) {
+    const { result } = await createShippingProfilesWorkflow(container).run({ input: { data: [{ name: "Default Shipping Profile", type: "default" }] } })
+    profile = result[0]
+  }
+  return { store, region, shippingProfile: profile }
+}
+
+export type TenantSpec = {
+  handle: string
+  name: string
+  default_locale?: "en" | "ar"
+  theme?: Record<string, any>
+  content?: Record<string, any>
+  settings?: Record<string, any>
+  domains?: string[]
+  location?: { name: string; city: string; address_1?: string }
+  shipping?: { standard: number; express?: number; pickup?: boolean }
+}
+
+/**
+ * Provisions one isolated business: tenant record + its own sales channel,
+ * stock location, fulfillment set, shipping options and publishable API key,
+ * all linked to the tenant. Re-running with an existing handle is a no-op.
+ */
+export async function provisionTenant(container: Container, spec: TenantSpec) {
+  const tenants = container.resolve(TENANT_MODULE)
+  const link = container.resolve(ContainerRegistrationKeys.LINK)
+  const fulfillment = container.resolve(Modules.FULFILLMENT)
+  const [existing] = await tenants.listTenants({ handle: spec.handle })
+  if (existing) return { tenant: existing, created: false as const }
+
+  const { region, shippingProfile } = await ensurePlatformBase(container)
+  const tenant = await tenants.createTenants({
+    handle: spec.handle,
+    name: spec.name,
+    default_currency_code: "bhd",
+    default_locale: spec.default_locale ?? "en",
+    supported_locales: { locales: ["en", "ar"] },
+    timezone: "Asia/Bahrain",
+    domains: { hosts: spec.domains ?? [] },
+    theme: spec.theme ?? null,
+    content: spec.content ?? null,
+    settings: { payment_providers: [SANDBOX_PROVIDER_ID], ...(spec.settings ?? {}) },
+  })
+
+  const { result: [sc] } = await createSalesChannelsWorkflow(container).run({
+    input: { salesChannelsData: [{ name: `${spec.name} storefront`, description: `Foulad OS tenant ${spec.handle} (${tenant.id})` }] },
+  })
+  const loc = spec.location ?? { name: `${spec.name} warehouse`, city: "Manama" }
+  const { result: [location] } = await createStockLocationsWorkflow(container).run({
+    input: { locations: [{ name: loc.name, address: { city: loc.city, country_code: "BH", address_1: loc.address_1 ?? "" }, metadata: { foulad_tenant_id: tenant.id, kind: "warehouse" } }] },
+  })
+  await link.create({ [Modules.STOCK_LOCATION]: { stock_location_id: location.id }, [Modules.FULFILLMENT]: { fulfillment_provider_id: "manual_manual" } })
+  const fset = await fulfillment.createFulfillmentSets({
+    name: `${spec.handle} delivery`,
+    type: "shipping",
+    service_zones: [{ name: `${spec.handle} Bahrain`, geo_zones: [{ country_code: "bh", type: "country" }] }],
+  })
+  await link.create({ [Modules.STOCK_LOCATION]: { stock_location_id: location.id }, [Modules.FULFILLMENT]: { fulfillment_set_id: fset.id } })
+  const rules = [
+    { attribute: "enabled_in_store", value: "true", operator: "eq" },
+    { attribute: "is_return", value: "false", operator: "eq" },
+  ]
+  const ship = spec.shipping ?? { standard: 1.5, express: 3, pickup: true }
+  const opts: any[] = [
+    { name: "Standard delivery", code: "standard", description: "2-3 days within Bahrain", amount: ship.standard },
+    ...(ship.express !== undefined ? [{ name: "Express delivery", code: "express", description: "Same or next day", amount: ship.express }] : []),
+    ...(ship.pickup ? [{ name: "Pickup", code: "pickup", description: "Collect from our location", amount: 0 }] : []),
+  ]
+  await createShippingOptionsWorkflow(container).run({
+    input: opts.map((o) => ({
+      name: o.name,
+      price_type: "flat",
+      provider_id: "manual_manual",
+      service_zone_id: fset.service_zones[0].id,
+      shipping_profile_id: shippingProfile.id,
+      type: { label: o.name, description: o.description, code: `${spec.handle}-${o.code}` },
+      prices: [{ currency_code: "bhd", amount: o.amount }, { region_id: region.id, amount: o.amount }],
+      rules,
+    })) as any,
+  })
+  await linkSalesChannelsToStockLocationWorkflow(container).run({ input: { id: location.id, add: [sc.id] } })
+  const { result: [pk] } = await createApiKeysWorkflow(container).run({
+    input: { api_keys: [{ title: `${spec.name} storefront`, type: "publishable", created_by: "foulad-provisioning" }] },
+  })
+  await linkSalesChannelsToApiKeyWorkflow(container).run({ input: { id: pk.id, add: [sc.id] } })
+  await link.create([
+    { foulad_tenant: { foulad_tenant_id: tenant.id }, [Modules.SALES_CHANNEL]: { sales_channel_id: sc.id } },
+    { foulad_tenant: { foulad_tenant_id: tenant.id }, [Modules.STOCK_LOCATION]: { stock_location_id: location.id } },
+    { foulad_tenant: { foulad_tenant_id: tenant.id }, [Modules.API_KEY]: { api_key_id: pk.id } },
+  ])
+  return { tenant, created: true as const, sales_channel_id: sc.id, stock_location_id: location.id, publishable_key: pk.token, region_id: region.id }
+}

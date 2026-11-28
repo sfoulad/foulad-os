@@ -1,0 +1,67 @@
+import { z } from "zod"
+import type { Actor, Role, Scope } from "./authz"
+
+export type ActionClass = "read" | "write" | "sensitive"
+
+export type CapabilityContext = {
+  container: any
+  actor: Actor
+  tenantId: string | null
+  channel: "mcp" | "rest" | "admin" | "device" | "test"
+  requestId: string
+}
+
+export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {
+  /** Stable dotted name, e.g. "catalog.products.create". */
+  name: string
+  title: string
+  description: string
+  action: ActionClass
+  scope: Scope
+  /** Minimum tenant role. Ignored for platform-level capabilities. */
+  minRole: Role
+  /** Whether the capability operates on exactly one tenant. */
+  tenantScoped: boolean
+  input: I
+  /** Marks outputs that contain merchant/customer-authored text (prompt-injection boundary). */
+  returnsUntrustedContent?: boolean
+  /** Side-effect-free description of what the call would do (dry-run / approval preview). */
+  preview?: (ctx: CapabilityContext, input: z.infer<I>) => Promise<unknown>
+  handler: (ctx: CapabilityContext, input: z.infer<I>) => Promise<unknown>
+}
+
+const registry = new Map<string, Capability<any>>()
+
+export function defineCapability<I extends z.ZodTypeAny>(cap: Capability<I>) {
+  if (registry.has(cap.name)) throw new Error(`Duplicate capability ${cap.name}`)
+  registry.set(cap.name, cap)
+  return cap
+}
+
+export function getCapability(name: string) {
+  return registry.get(name)
+}
+
+export function listCapabilities() {
+  return [...registry.values()]
+}
+
+/** Protocol-neutral, machine-readable descriptor (consumed by MCP, OpenAPI, docs). */
+export function describeCapability(cap: Capability<any>) {
+  const schema = z.toJSONSchema(cap.input, { target: "draft-2020-12" }) as any
+  delete schema.$schema
+  return {
+    name: cap.name,
+    title: cap.title,
+    description: cap.description,
+    action: cap.action,
+    scope: cap.scope,
+    min_role: cap.minRole,
+    tenant_scoped: cap.tenantScoped,
+    requires_approval: cap.action === "sensitive",
+    requires_idempotency_key: cap.action !== "read",
+    supports_dry_run: cap.action !== "read",
+    returns_untrusted_content: !!cap.returnsUntrustedContent,
+    input_schema: schema,
+  }
+}

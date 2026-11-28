@@ -1,0 +1,48 @@
+export type Role = "viewer" | "operator" | "manager" | "owner"
+export const ROLE_RANK: Record<Role, number> = { viewer: 1, operator: 2, manager: 3, owner: 4 }
+
+/** Every scope an API client can be granted. Capabilities each require one. */
+export const ALL_SCOPES = [
+  "platform:read",
+  "catalog:read",
+  "catalog:write",
+  "inventory:read",
+  "inventory:write",
+  "orders:read",
+  "orders:write",
+  "customers:read",
+  "promotions:read",
+  "promotions:write",
+  "reports:read",
+  "storefront:read",
+  "storefront:write",
+  "payments:sensitive",
+  "operations:read",
+] as const
+export type Scope = (typeof ALL_SCOPES)[number]
+
+export const READ_ONLY_SCOPES: Scope[] = ALL_SCOPES.filter((s) => s.endsWith(":read")) as Scope[]
+
+export type Actor = {
+  type: "api_client" | "user" | "device"
+  id: string
+  name?: string
+  scopes: Scope[] | "*"
+  platformAdmin: boolean
+  /** tenant_id -> role */
+  memberships: Record<string, Role>
+}
+
+export function hasScope(actor: Actor, scope: Scope) {
+  return actor.scopes === "*" || actor.scopes.includes(scope)
+}
+
+export function roleIn(actor: Actor, tenantId: string): Role | null {
+  if (actor.platformAdmin) return "owner"
+  return actor.memberships[tenantId] ?? null
+}
+
+export function hasRole(actor: Actor, tenantId: string, min: Role) {
+  const r = roleIn(actor, tenantId)
+  return !!r && ROLE_RANK[r] >= ROLE_RANK[min]
+}

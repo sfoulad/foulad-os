@@ -1,0 +1,50 @@
+import { TENANT_MODULE } from "../../modules/tenant"
+import { Actor, Role } from "./authz"
+import { FouladError } from "./errors"
+import { hashSecret, parseToken, safeEqualHex } from "./keys"
+
+type Container = any
+
+async function membershipsOf(container: Container, actorType: "user" | "api_client", actorId: string) {
+  const members = await container.resolve(TENANT_MODULE).listTenantMembers({ actor_type: actorType, actor_id: actorId }, { take: 500 })
+  return Object.fromEntries(members.map((m: any) => [m.tenant_id, m.role as Role])) as Record<string, Role>
+}
+
+/** Authenticates `Authorization: Bearer fos_ai_...` API-client credentials. */
+export async function actorFromApiKey(container: Container, authorization?: string): Promise<Actor> {
+  const token = authorization?.replace(/^Bearer\s+/i, "")
+  const parsed = parseToken(token)
+  if (!parsed || !parsed.prefix.startsWith("fos_ai") && !parsed.prefix.startsWith("fos_int")) {
+    throw new FouladError("unauthenticated", "Missing or malformed Foulad API credential")
+  }
+  const svc = container.resolve(TENANT_MODULE)
+  const [client] = await svc.listApiClients({ key_prefix: parsed.prefix }, { take: 1 })
+  // Always hash to keep timing uniform whether or not the prefix exists.
+  const presented = hashSecret(parsed.secret)
+  if (!client || !safeEqualHex(presented, client.key_hash)) throw new FouladError("unauthenticated", "Invalid Foulad API credential")
+  if (client.status !== "active") throw new FouladError("unauthenticated", "Credential revoked")
+  if (client.expires_at && new Date(client.expires_at).getTime() < Date.now()) throw new FouladError("unauthenticated", "Credential expired")
+  // Coarse last-used tracking (at most once a minute) to avoid a write per request.
+  if (!client.last_used_at || Date.now() - new Date(client.last_used_at).getTime() > 60_000) {
+    svc.updateApiClients({ id: client.id, last_used_at: new Date() }).catch(() => undefined)
+  }
+  return {
+    type: "api_client",
+    id: client.id,
+    name: client.name,
+    scopes: (client.scopes as any)?.scopes ?? [],
+    platformAdmin: false, // machine identities are never platform admins
+    memberships: await membershipsOf(container, "api_client", client.id),
+  }
+}
+
+export async function isPlatformAdmin(container: Container, userId: string) {
+  const [row] = await container.resolve(TENANT_MODULE).listPlatformAdmins({ user_id: userId }, { take: 1 })
+  return !!row
+}
+
+/** Builds an actor for an authenticated Medusa admin user (human). */
+export async function actorFromUser(container: Container, userId: string): Promise<Actor> {
+  const platformAdmin = await isPlatformAdmin(container, userId)
+  return { type: "user", id: userId, scopes: "*", platformAdmin, memberships: await membershipsOf(container, "user", userId) }
+}

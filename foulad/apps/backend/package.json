@@ -1,0 +1,50 @@
+{
+  "name": "@foulad-os/backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Foulad OS commerce engine: Medusa application with Foulad modules (tenancy, agent governance, devices, payments).",
+  "license": "MIT",
+  "scripts": {
+    "build": "medusa build",
+    "start": "medusa start",
+    "dev": "medusa develop",
+    "predeploy": "medusa db:migrate",
+    "seed": "medusa exec ./src/scripts/seed.ts",
+    "seed:demo": "medusa exec ./src/scripts/seed-demo.ts",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "TEST_TYPE=unit NODE_OPTIONS=--experimental-vm-modules jest --silent --runInBand --forceExit",
+    "test:integration:http": "TEST_TYPE=integration:http NODE_OPTIONS=--experimental-vm-modules jest --silent=false --runInBand --forceExit",
+    "test:integration:modules": "TEST_TYPE=integration:modules NODE_OPTIONS=--experimental-vm-modules jest --silent=false --runInBand --forceExit"
+  },
+  "dependencies": {
+    "@medusajs/admin-sdk": "2.23.1",
+    "@medusajs/cli": "2.23.1",
+    "@medusajs/framework": "2.23.1",
+    "@medusajs/medusa": "2.23.1",
+    "@medusajs/js-sdk": "2.23.1",
+    "@medusajs/ui": "4.3.1",
+    "@medusajs/icons": "2.23.1",
+    "@tanstack/react-query": "5.107.1",
+    "jsonwebtoken": "9.0.3",
+    "jwks-rsa": "4.1.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@medusajs/test-utils": "2.23.1",
+    "@swc/core": "^1.7.28",
+    "@swc/jest": "^0.2.36",
+    "@types/jest": "^29.5.13",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "jest": "^29.7.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.6.2",
+    "yalc": "^1.0.0-pre.53",
+    "vite": "^8.3.8"
+  },
+  "engines": { "node": ">=22.22.0" }
+}

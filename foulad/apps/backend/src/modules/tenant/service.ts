@@ -1,0 +1,14 @@
+import { MedusaService } from "@medusajs/framework/utils"
+import { Tenant } from "./models/tenant"
+import { TenantMember } from "./models/tenant-member"
+import { PlatformAdmin } from "./models/platform-admin"
+import { ApiClient } from "./models/api-client"
+
+class TenantModuleService extends MedusaService({
+  Tenant,
+  TenantMember,
+  PlatformAdmin,
+  ApiClient,
+}) {}
+
+export default TenantModuleService
