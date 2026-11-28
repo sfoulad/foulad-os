@@ -8,7 +8,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
     const { tenant: t } = await storeTenant(req)
     const [region] = await (req.scope as any).resolve(Modules.REGION).listRegions({ currency_code: t.default_currency_code }, { take: 1 })
-    res.setHeader("Cache-Control", "public, max-age=60")
+    res.setHeader("Cache-Control", "private, max-age=60")
+    res.setHeader("Vary", "x-publishable-api-key")
     res.json({
       tenant: {
         handle: t.handle,

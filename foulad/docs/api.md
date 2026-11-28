@@ -1,0 +1,45 @@
+# API documentation
+
+| API | Base | Auth | Reference |
+| --- | --- | --- | --- |
+| Foulad Agent API | `/foulad/agent` | `Bearer fos_ai_…` / `fos_int_…` | [OpenAPI 3.1 (live)](https://foulad-os-backend-production.up.railway.app/foulad/openapi), [tool catalog](mcp-tool-catalog.md) |
+| Foulad admin API | `/admin/foulad` | Medusa admin session/JWT | Below |
+| Foulad store API | `/store/foulad` | Publishable key (+ customer JWT where noted) | Below |
+| Device API | `/foulad/devices` | Device token + timestamp + nonce | [devices.md](devices.md) |
+| Medusa Store / Admin API | `/store`, `/admin` | Medusa | https://docs.medusajs.com/api/store, https://docs.medusajs.com/api/admin (Admin: platform admins only) |
+| MCP | gateway `/mcp` | OAuth 2.1 or Bearer credential | [mcp.md](mcp.md) |
+
+## Agent invoke envelope
+
+`POST /foulad/agent/invoke/{capability}`
+```json
+{ "tenant": "foulad-store", "input": { }, "idempotency_key": "…", "dry_run": false, "reason": "…" }
+```
+Response:
+```json
+{ "ok": true, "status": "success|dry_run|pending_approval|replayed|error", "capability": "…",
+  "tenant_id": "ten_…", "data": { }, "approval_id": "apr_…",
+  "error": { "code": "tenant_forbidden", "message": "…", "details": { } },
+  "meta": { "audit_id": "aud_…", "request_id": "req_…", "untrusted_content": true } }
+```
+HTTP: 200 success/dry-run/replay, 202 pending approval, 400 invalid, 401, 403 forbidden/tenant_forbidden, 404, 409 conflict/idempotency, 429.
+
+## Foulad admin routes
+
+| Method & path | Who | Purpose |
+| --- | --- | --- |
+| `GET /admin/foulad/overview` | any admin user | Businesses visible to the user, sales, stock, approvals, devices, audit, jobs, health |
+| `GET/POST /admin/foulad/tenants` | GET: members; POST: platform admin | List / provision a business |
+| `GET/POST /admin/foulad/api-clients`, `POST …/:id/revoke` | tenant owners | Issue/revoke AI and integration credentials |
+| `GET /admin/foulad/approvals`, `POST …/:id/decide` | managers+ | Review and decide sensitive operations |
+| `GET /admin/foulad/audit` | managers+ | Audit log |
+| `POST /admin/foulad/invoke/:capability` | admin users | Humans use the same capabilities |
+| `POST /admin/foulad/devices` | tenant owner | Register a machine (token shown once) |
+| `POST /admin/foulad/backups/run` | platform admin | On-demand encrypted backup |
+
+## Foulad store routes
+
+`GET /store/foulad/tenant` · `GET /store/foulad/categories` ·
+`GET /store/foulad/orders` (customer) · `POST /store/foulad/customers/link` (customer)
+
+Health: `GET /health` (liveness) · `GET /foulad/health` (database, jobs, memory, version).

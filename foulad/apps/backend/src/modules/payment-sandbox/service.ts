@@ -13,6 +13,12 @@ import type {
   CancelPaymentOutput,
   CapturePaymentInput,
   CapturePaymentOutput,
+  CreateAccountHolderInput,
+  CreateAccountHolderOutput,
+  DeleteAccountHolderInput,
+  DeleteAccountHolderOutput,
+  RetrieveAccountHolderInput,
+  RetrieveAccountHolderOutput,
   DeletePaymentInput,
   DeletePaymentOutput,
   GetPaymentStatusInput,
@@ -142,6 +148,20 @@ export default class FouladSandboxPaymentProvider extends AbstractPaymentProvide
       declined: PaymentSessionStatus.ERROR,
     }
     return { status: map[state] ?? PaymentSessionStatus.PENDING, data: input.data }
+  }
+
+  /** Saved-customer support (real PSPs keep a customer/token vault; the sandbox keeps a reference only). */
+  async createAccountHolder(input: CreateAccountHolderInput): Promise<CreateAccountHolderOutput> {
+    const customer = input.context?.customer
+    return { id: `sbx_cus_${customer?.id ?? crypto.randomBytes(6).toString("hex")}`, data: { customer_id: customer?.id ?? null } }
+  }
+
+  async retrieveAccountHolder(input: RetrieveAccountHolderInput): Promise<RetrieveAccountHolderOutput> {
+    return { id: input.id, data: (input as any).data ?? {} }
+  }
+
+  async deleteAccountHolder(input: DeleteAccountHolderInput): Promise<DeleteAccountHolderOutput> {
+    return { data: (input as any).context?.account_holder?.data ?? {} }
   }
 
   async retrievePayment(input: RetrievePaymentInput): Promise<RetrievePaymentOutput> {

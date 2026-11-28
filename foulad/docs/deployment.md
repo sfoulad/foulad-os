@@ -1,0 +1,58 @@
+# Deployment
+
+## Topology (development environment)
+
+| Piece | Where | Region |
+| --- | --- | --- |
+| `foulad-os-backend` (Medusa API + admin + worker, shared mode) | Railway project **Foulad-OS**, environment `production` (used as dev/demo) | Amsterdam `europe-west4-drams3a` |
+| `Postgres` (18), `Redis` | Same project, private network, volumes | Amsterdam |
+| MCP gateway, storefronts, media, backup ingest | Cloudflare Workers (`*.sameh-0d2.workers.dev`), Smart Placement for API-heavy Workers | Global edge |
+
+Railway service settings (stored on the service; Railway deprecated railway.json):
+root directory `/foulad/apps/backend`, Dockerfile build, health check `/health`
+(300 s), restart on failure (5), watch paths `/foulad/apps/backend/**`, limits
+0.75 GB / 0.5 vCPU (Postgres 0.5 GB / 0.5 vCPU, Redis 0.25 GB / 0.25 vCPU).
+
+## Backend
+
+Container start (`scripts/start.sh`): `medusa db:migrate` → `medusa start`.
+
+- **Automatic:** pushes to `foulad/main` that touch `foulad/apps/backend/**`
+  deploy automatically **once the Railway GitHub app has access to
+  `sfoulad/foulad-os`** (pending, see limitations).
+- **Manual:** `railway up` from `foulad/apps/backend`, or redeploy a commit:
+  Railway dashboard → service → Deployments → Deploy, or the API
+  `serviceInstanceDeployV2(environmentId, serviceId, commitSha)`.
+- **First-time data:** `railway ssh --service foulad-os-backend -- sh -c "cd /app && npx medusa exec ./src/scripts/seed-demo.js"`
+  then copy `/tmp/seed-secrets.json` somewhere safe and delete it from the container.
+
+## Workers
+
+```bash
+cd foulad/apps/mcp-gateway && npx wrangler deploy
+cd foulad/apps/storefront && npx wrangler deploy --env foulad && npx wrangler deploy --env midad
+cd foulad/apps/media && ../storefront/node_modules/.bin/wrangler deploy
+cd foulad/apps/backup-ingest && ../storefront/node_modules/.bin/wrangler deploy
+```
+
+## Releases
+
+Tag `foulad-vX.Y.Z` on `foulad/main` (no clash with upstream `vX.Y.Z` tags), with
+notes in `foulad/CHANGELOG.md`. Railway keeps each deployment's image.
+
+## Rollback
+
+1. **Application:** Railway → Deployments → previous deployment → **Rollback** (or
+   `deploymentRollback(id)`). Tested: rollback and roll-forward each took about 5
+   minutes, mostly health-check wait, with no rebuild.
+2. **Workers:** `npx wrangler rollback` (per Worker).
+3. **Code:** `git revert` on `foulad/main` and redeploy.
+4. **Data:** restore from the latest encrypted backup ([runbook.md](runbook.md#restore)).
+   Migrations are forward-only, so roll back data together with code if a migration ran.
+
+## Custom domains (needs your approval)
+
+No production DNS was changed. To go live on e.g. `os.foulad.com` / `store.foulad.bh`:
+add a Railway custom domain for the API (CNAME), and Worker routes / custom domains
+for storefronts and MCP. For merchant-owned domains use Cloudflare for SaaS (custom
+hostnames). Then update CORS, `PUBLIC_URL` and `MEDUSA_BACKEND_URL`.
