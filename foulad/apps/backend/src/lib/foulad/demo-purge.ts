@@ -60,7 +60,17 @@ export async function purgeDemoData(c: C, tenantId: string, o: { dryRun: boolean
   if (o.dryRun) return { dry_run: true, will_remove: plan }
 
   const link = c.resolve(ContainerRegistrationKeys.LINK)
-  if (productIds.length) await deleteProductsWorkflow(c).run({ input: { ids: productIds } })
+  if (productIds.length) {
+    // Reservations held by the (test) orders being removed would block product deletion: release them first.
+    const { data: vars } = await query.graph({ entity: "variant", fields: ["inventory_items.inventory_item_id"], filters: { product_id: productIds } })
+    const itemIds = vars.flatMap((v: any) => (v.inventory_items ?? []).map((i: any) => i.inventory_item_id)).filter(Boolean)
+    if (itemIds.length) {
+      const inventory = c.resolve(Modules.INVENTORY)
+      const res = await inventory.listReservationItems({ inventory_item_id: itemIds }, { take: 100000, select: ["id"] })
+      if (res.length) await inventory.deleteReservationItems(res.map((r: any) => r.id))
+    }
+    await deleteProductsWorkflow(c).run({ input: { ids: productIds } })
+  }
   if (categoryIds.length) await deleteProductCategoriesWorkflow(c).run({ input: categoryIds })
   if (promotionIds.length) {
     const live = (await c.resolve(Modules.PROMOTION).listPromotions({ id: promotionIds }, { take: 10000, select: ["id"] })).map((p: any) => p.id)
