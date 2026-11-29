@@ -9,9 +9,15 @@
   "workers_dev": true,
   "routes": [{ "pattern": "mcp.sedra.one", "custom_domain": true }],
   "observability": { "enabled": true },
-  "durable_objects": { "bindings": [{ "name": "MCP_OBJECT", "class_name": "FouladMCP" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FouladMCP"] }],
+  "durable_objects": { "bindings": [{ "name": "MCP_OBJECT", "class_name": "FouladMCP" }, { "name": "AUTHZ_CLAIM", "class_name": "AuthzClaim" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FouladMCP"] }, { "tag": "v2", "new_sqlite_classes": ["AuthzClaim"] }],
   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "b887cd8fbe7e42d2920c5a36787a1d5f" }],
-  "ratelimits": [{ "name": "RATE_LIMITER", "namespace_id": "4101", "simple": { "limit": 120, "period": 60 } }],
+  "ratelimits": [
+    { "name": "RATE_LIMITER", "namespace_id": "4101", "simple": { "limit": 120, "period": 60 } },
+    // Email sign-in codes on the authorization page: per IP and per authorization.
+    { "name": "AUTH_RATE_LIMITER", "namespace_id": "4102", "simple": { "limit": 10, "period": 60 } }
+  ],
+  // Secrets (wrangler secret put): MCP_GATEWAY_SHARED_SECRET (same value as Core's), SESSION_ENCRYPTION_KEY,
+  // GOOGLE_WEB_CLIENT_ID and APPLE_SERVICES_ID (optional).
   "vars": { "FOULAD_API_URL": "https://api.sedra.one", "PUBLIC_URL": "https://mcp.sedra.one" }
 }
