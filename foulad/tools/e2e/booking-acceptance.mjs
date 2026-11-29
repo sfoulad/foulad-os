@@ -247,6 +247,10 @@ await adminCheck("AI credential: can search and hold, cannot cancel directly; ca
   assert(s.json.ok && s.json.data.slots.length > 0, `AI search ${s.status}`)
   const h = await agent("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: at(ctx.day, "17:30", "+03:00"), guest: { name: "AI guest" } }, { idempotency_key: key() })
   assert(h.json.ok, `AI hold ${JSON.stringify(h.json).slice(0, 200)}`)
+  const aiGuest = h.json.data.booking.customer
+  assert(aiGuest.name === null && aiGuest.has_name === true && aiGuest.email === null && aiGuest.phone === null && !JSON.stringify(h.json.data).includes("AI guest"), `AI booking view withholds the guest ${JSON.stringify(aiGuest)}`)
+  const asPerson = ok(await inv("bookings.get", { id: h.json.data.booking.id }), "person get")
+  assert(asPerson.booking.customer.name === "AI guest", "people still see the guest name")
   ok(await inv("bookings.confirm", { id: h.json.data.booking.id }, { idempotency_key: key() }), "confirm")
   const direct = await agent("bookings.cancel", { id: h.json.data.booking.id }, { idempotency_key: key() })
   assert(direct.status === 403, `AI direct cancel -> ${direct.status}`)

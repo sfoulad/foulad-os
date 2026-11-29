@@ -164,11 +164,18 @@ await check("media: import from a link, optimised and deduplicated; alt text; up
   assert(del.json.ok, JSON.stringify(del.json).slice(0, 200))
 })
 
-await check("customers: AI sees masked contact details; consent is not changeable by AI", async () => {
+await check("customers: AI gets no names or contact values (has_* only), cannot search for a person; consent is not changeable by AI", async () => {
   const r = await ai("customers.search", { limit: 5 })
   assert(r.json.ok, JSON.stringify(r.json).slice(0, 200))
   const s = JSON.stringify(r.json.data)
-  assert(!/[A-Za-z0-9._%+-]{2,}@example\.com/.test(s.replace(/\*\*\*@/g, "")), "unmasked email for AI")
+  assert(!s.includes("@") && !s.includes("***"), "an email or masked contact reached the AI view")
+  for (const cu of r.json.data.customers ?? []) assert(cu.first_name === null && cu.last_name === null && cu.email === null && cu.phone === null && typeof cu.has_email === "boolean" && typeof cu.has_phone === "boolean", `AI customer view ${JSON.stringify(cu).slice(0, 200)}`)
+  const byEmail = await ai("customers.search", { q: "example.com", limit: 5 })
+  assert(byEmail.status === 403 && byEmail.json.error?.details?.reason === "person_search_not_allowed_for_assistants", `AI person search -> ${byEmail.status}`)
+  const byName = await ai("orders.list", { q: "Layla", limit: 5 })
+  assert(byName.status === 403 && byName.json.error?.details?.reason === "person_search_not_allowed_for_assistants", `AI order search by name -> ${byName.status}`)
+  const byNumber = await ai("orders.list", { q: "#1", limit: 5 })
+  assert(byNumber.json.ok, `AI order search by number -> ${byNumber.status}`)
   const bad = await ai("customers.notes.update", { customer_id: "cus_x", notes: "x", marketing_consent: true }, true)
   assert(bad.status === 400, `consent accepted ${bad.status}`)
 })
