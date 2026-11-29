@@ -161,6 +161,8 @@ Edge result on 2026-11-29 (QA, within the free allowance; nothing was approved f
 - **138139:** "FOULAD TRADING W.L.L" / "فولاد للتجارة ذ.م.م", With Limited Liability Company, branch 1 only, registered 2020-05-06, **expiry 2026-05-06, status "Deactivated for Not Renewing the CR"** (normalized: expired).
   Activities: 107-1 Manufacture of other food products (workshop), 8292-2 Packaging of food, 469-1 General trade, 461 Trading on a fee or contract basis or auctions, 4791 Retail sale via Internet.
   Under the current rules, this registration would fail the `registration_active` check until it is renewed.
+  **Owner confirmed on 2026-11-29 that the CR is deactivated.** Edge's status matched reality: the first
+  owner-verified accuracy check of the provider.
 
 Earlier lookups that used wrong reference numbers (different companies, not Edge errors):
 - 136137: "FAAZ DESIGN LINES W.L.L", deactivated, expired 15/01/2023.
