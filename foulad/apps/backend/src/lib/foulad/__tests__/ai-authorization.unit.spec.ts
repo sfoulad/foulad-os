@@ -22,14 +22,17 @@ describe("AI authorization (OAuth consent)", () => {
     expect(describeClient({ redirect_uri: "https://chatgpt.com/connector/oauth/x" }).name).toBe("AI assistant")
     expect(describeClient({ name: "Claude", redirect_uri: "https://evil.example/cb" }).redirect_host).toBe("evil.example")
   })
-  it("verifies only Client ID Metadata Document clients on an exact allowlisted host", () => {
-    const cc = describeClient({ name: "Claude Code", client_id: "https://claude.ai/oauth/claude-code-client-metadata", redirect_uri: "http://localhost:4000/callback" })
+  it("verifies only a pinned CIMD client_id URL, and only with the gateway's signed attestation", () => {
+    const CC = "https://claude.ai/oauth/claude-code-client-metadata"
+    const cc = describeClient({ name: "Claude Code", client_id: CC, redirect_uri: "http://localhost:4000/callback" }, { cimdAttested: true })
     expect(cc).toMatchObject({ identity: "verified_domain", verified_domain: "claude.ai", verified_platform: "Claude", metadata_host: "claude.ai", redirect_host: "localhost:4000" })
-    const other = describeClient({ name: "Acme", client_id: "https://agent.acme.example/client.json" })
+    // A direct API call naming the pinned URL (no attestation) is not verified.
+    expect(describeClient({ name: "Claude Code", client_id: CC })).toMatchObject({ identity: "unverified", verified_domain: null, verified_platform: null })
+    const other = describeClient({ name: "Acme", client_id: "https://agent.acme.example/client.json" }, { cimdAttested: true })
     expect(other).toMatchObject({ identity: "unverified", verified_domain: null, verified_platform: null, metadata_host: "agent.acme.example" })
-    // Look-alikes and subdomains are not the platform.
-    for (const id of ["https://evilclaude.ai/x", "https://claude.ai.evil.example/x", "https://foo.claude.ai/x", "https://xchatgpt.com/x"]) {
-      expect(describeClient({ client_id: id })).toMatchObject({ identity: "unverified", verified_platform: null, verified_domain: null })
+    // Other documents on the same host (open redirects, user content), look-alikes and subdomains are not verified.
+    for (const id of ["https://claude.ai/x", "https://claude.ai/redirect?to=https://evil.example/doc.json", `${CC}/`, `${CC}?x=1`, "https://evilclaude.ai/x", "https://claude.ai.evil.example/x", "https://foo.claude.ai/x", "https://xchatgpt.com/x"]) {
+      expect(describeClient({ client_id: id }, { cimdAttested: true })).toMatchObject({ identity: "unverified", verified_platform: null, verified_domain: null })
     }
   })
   it("strips control, format and bidi characters from the self-declared name", () => {

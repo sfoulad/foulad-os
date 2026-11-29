@@ -39,6 +39,23 @@ export function verifiedGatewayIp(headers: Headers, secret = process.env.MCP_GAT
   return ip
 }
 
+/**
+ * The client_id the MCP gateway attests it resolved through a Client ID Metadata Document (x-sedra-client-cimd,
+ * -ts, -sig: HMAC with MCP_GATEWAY_SHARED_SECRET over "cimd:<client_id>.<unix seconds>", at most 60 s old), or null.
+ * Only such an attested client can be shown as verified; a direct API call cannot claim it.
+ */
+export function verifiedGatewayCimd(headers: Headers, secret = process.env.MCP_GATEWAY_SHARED_SECRET ?? "", now = Date.now()) {
+  if (secret.length < 32) return null
+  let id: string
+  try { id = decodeURIComponent(one(headers["x-sedra-client-cimd"])) } catch { return null }
+  const ts = one(headers["x-sedra-client-cimd-ts"]), sig = one(headers["x-sedra-client-cimd-sig"])
+  if (!id || id.length > 200 || !/^\d{9,12}$/.test(ts) || !sig) return null
+  if (Math.abs(now / 1000 - Number(ts)) > MAX_SKEW_S) return null
+  const want = Buffer.from(crypto.createHmac("sha256", secret).update(`cimd:${id}.${ts}`).digest("base64url")), got = Buffer.from(sig)
+  if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return null
+  return id
+}
+
 export function clientIp(req: Req, env: Record<string, string | undefined> = process.env): string {
   const fromGateway = verifiedGatewayIp(req.headers, env.MCP_GATEWAY_SHARED_SECRET ?? "")
   if (fromGateway) return fromGateway
