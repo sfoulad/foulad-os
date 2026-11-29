@@ -99,11 +99,13 @@ await check("invitation-only registration: no business without an invitation; no
   assert(ab.json.abandoned === true, "draft cleaned up")
 })
 
-await check("Sijilat is manual-only in production: no automatic lookup, no invented results, fixtures disabled", async () => {
+await check("registry: no invented results; Edge (within the QA budget) or manual review; key never exposed", async () => {
+  // Uses only the approved reference CR (cached after the first live call), so repeated runs spend no Edge credits.
   const r = await app(ctx.tok).post("/onboarding/registry-lookup", { country: "bh", licence_type: "cr", registration_number: "136138" })
-  assert(r.status === 200 && r.json.outcome === "manual_only" && r.json.records.length === 0 && r.json.source.mode === "manual" && r.json.source.url === "https://www.sijilat.bh/", show(r))
-  const fx = await app(ctx.tok).post("/onboarding/registry-lookup", { country: "bh", licence_type: "cr", registration_number: "9900001" })
-  assert(fx.json.outcome === "manual_only" && fx.json.records.length === 0, "test registry is off in production")
+  const s = JSON.stringify(r.json)
+  assert(r.status === 200 && !/sk_(live|test)_/.test(s) && !s.includes("api.edge.bh"), `no key or endpoint leaked ${s.slice(0, 200)}`)
+  assert((r.json.source.provider === "edge_bh" && ["found", "not_found"].includes(r.json.outcome)) || (r.json.outcome === "manual_only" && r.json.records.length === 0 && r.json.source.url === "https://www.sijilat.bh/"), show(r))
+  ctx.registry = { provider: r.json.source.provider, outcome: r.json.outcome, cached: r.json.cached }
 })
 
 await check("verification on a QA business: lifecycle state, dynamic requirements, incomplete submission refused", async () => {
@@ -139,6 +141,7 @@ await check("existing businesses keep selling: QA business checkout gate open (n
   assert(!JSON.stringify(done.json).includes("business_not_verified"), `commercial lock must not block existing businesses ${show(done)}`)
 })
 
+console.log(`registry: ${JSON.stringify(ctx.registry)}`)
 console.log(`\nfree plan offered: ${JSON.stringify(ctx.freePlan)}; eligibility reasons for an invited-less test account: ${JSON.stringify(ctx.reasons)}`)
 console.log(`${total - failed}/${total} passed`)
 process.exit(failed ? 1 : 0)
