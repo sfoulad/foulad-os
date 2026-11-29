@@ -120,6 +120,12 @@ export async function seedBlockIndex(c: C) {
 
 export const BH_ATTRIBUTION = "Block reference data derived by Sedra from Information & eGovernment Authority open datasets via www.data.gov.bh, governed by the Bahrain Open Government Data License (www.nea.gov.bh/Documents/OpenDataLicense.pdf). The government is not liable for any damage or loss caused by the use of the datasets or derived analyses."
 
+export const OFFICIAL_ATTRIBUTION = "Bahrain government locator (iGA)"
+/** Building-cache locations come from Sedra deliveries, not from government data. */
+export const COMMUNITY_ATTRIBUTION = "Sedra community-confirmed location"
+/** Building-cache statuses that resolve may reveal publicly ("single" and "disputed" never are). */
+export const PUBLIC_BUILDING_STATUSES = ["confirmed", "official"]
+
 /* ---------------------------------------------------------------- official locator (disabled until authorized) */
 
 /**
@@ -169,11 +175,13 @@ export async function resolveAddress(c: C, input: { country_code: string; block?
     const off = cc === "bh" ? await officialLocate(a as any) : null
     if (off) {
       await upsertBuilding(c, cc, a, off.lat, off.lng, "official_locator", true)
-      return { ...base, attribution: "Bahrain government locator (iGA)", status: "building_match", precision: "building", location: { ...off, accuracy_m: 25, source: "official_locator" }, area, requires_pin_confirmation: false, source: "official_locator", errors: [] }
+      return { ...base, attribution: OFFICIAL_ATTRIBUTION, status: "building_match", precision: "building", location: { ...off, accuracy_m: 25, source: "official_locator" }, area, requires_pin_confirmation: false, source: "official_locator", errors: [] }
     }
     const [b] = await svc(c).listGeoBuildings({ country_code: cc, key: buildingKey(a) }, { take: 1 })
-    if (b && b.status !== "disputed") {
-      return { ...base, attribution, status: "building_match", precision: "building", location: { lat: b.lat, lng: b.lng, accuracy_m: b.status === "official" ? 25 : 40, source: "building_cache" }, area, requires_pin_confirmation: b.status === "single", source: "building_cache", errors: [] }
+    // Only entries confirmed by at least two deliveries (or official) are revealed; a single report is never public.
+    if (b && PUBLIC_BUILDING_STATUSES.includes(b.status)) {
+      const attr = b.status === "official" ? OFFICIAL_ATTRIBUTION : COMMUNITY_ATTRIBUTION
+      return { ...base, attribution: attr, status: "building_match", precision: "building", location: { lat: b.lat, lng: b.lng, accuracy_m: b.status === "official" ? 25 : 40, source: "building_cache" }, area, requires_pin_confirmation: b.status !== "official", source: "building_cache", errors: [] }
     }
   }
   if (unit?.lat != null) {
@@ -287,6 +295,43 @@ export function sedraAddressOf(row: any): SedraAddress | null {
   }
 }
 
+
+/* ---------------------------------------------------------------- integrity of stored structured addresses */
+
+/**
+ * Every SedraAddress the server writes onto a Medusa address carries metadata.sedra_address_sig, an HMAC over its
+ * canonical JSON. Address metadata is writable through the standard Medusa store API, so an unsigned or edited
+ * sedra_address is never trusted for delivery. Key: SEDRA_ADDRESS_SIGNING_KEY, else derived from COOKIE_SECRET /
+ * JWT_SECRET (mandatory in production). Rotating the key only means carts must set their address again.
+ */
+function signingKey(): Buffer | null {
+  const base = [process.env.SEDRA_ADDRESS_SIGNING_KEY, process.env.COOKIE_SECRET, process.env.JWT_SECRET].find((v) => v && v !== "supersecret")
+  if (base) return crypto.createHmac("sha256", base).update("sedra-address-signature-v1").digest()
+  if (process.env.NODE_ENV !== "production") return crypto.createHash("sha256").update("sedra-address-development-only").digest()
+  return null
+}
+
+export function canonicalJson(v: any): string {
+  if (v === undefined || v === null) return "null"
+  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(",")}]`
+  if (typeof v === "object") return `{${Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(v[k])}`).join(",")}}`
+  return JSON.stringify(v)
+}
+
+export function addressSignature(a: SedraAddress): string | null {
+  const key = signingKey()
+  return key ? crypto.createHmac("sha256", key).update(canonicalJson(a)).digest("base64url") : null
+}
+
+/** True when metadata.sedra_address was written by this server and not changed since. */
+export function addressSignatureValid(metadata: any): boolean {
+  const a = metadata?.sedra_address, sig = metadata?.sedra_address_sig
+  if (!a || typeof sig !== "string") return false
+  const expected = addressSignature(a)
+  if (!expected || expected.length !== sig.length) return false
+  return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(sig))
+}
+
 /** Medusa address columns from a SedraAddress (keeps every Medusa field filled, so existing screens keep working). */
 export function toMedusaAddress(a: SedraAddress, extra: Record<string, any> = {}) {
   const [first, ...rest] = String(a.recipient_name ?? "").split(/\s+/)
@@ -296,7 +341,7 @@ export function toMedusaAddress(a: SedraAddress, extra: Record<string, any> = {}
     address_1: a.block ? [a.building && `Building ${a.building}`, a.road && `Road ${a.road}`, `Block ${a.block}`].filter(Boolean).join(", ") : a.address_1,
     address_2: a.block ? flatFloor || null : a.address_2, city: a.area || a.city || a.region || null, province: a.region ?? a.province, postal_code: a.postal_code,
     metadata: {
-      ...extra, sedra_address: a,
+      ...extra, sedra_address: a, sedra_address_sig: addressSignature(a),
       // Legacy keys kept for existing readers (account center, storefront).
       area: a.area, block: a.block, road: a.road, building: a.building, flat: a.flat, instructions: a.instructions, lat: a.location?.lat ?? null, lng: a.location?.lng ?? null,
     },
@@ -307,22 +352,25 @@ export const shareTokenHash = (t: string) => crypto.createHash("sha256").update(
 
 /* ---------------------------------------------------------------- stored delivery address (checkout and orders) */
 
-/** Location sources that count as a confirmed delivery point. "legacy" and "block_centre" never do. */
-export const CONFIRMED_LOCATION_SOURCES = ["pin", "device_gps", "official_locator", "building_cache"]
+/** Location sources a confirmed delivery point may have. official_locator only while the locator is authorized. */
+export const confirmedLocationSources = () => ["pin", "device_gps", "building_cache", ...(officialLocatorEnabled() ? ["official_locator"] : [])]
 
+/** Every Medusa column toMedusaAddress writes: a change to any of them after the structured address was set is stale. */
+const COLUMNS = ["first_name", "last_name", "phone", "address_1", "address_2", "city", "province", "postal_code"] as const
 const sameText = (a: unknown, b: unknown) => String(a ?? "").trim() === String(b ?? "").trim()
 
 export type StoredDeliveryStatus = {
   complete: boolean
-  reason: null | "delivery_address_missing" | "delivery_address_incomplete" | "delivery_address_stale"
+  reason: null | "delivery_address_missing" | "delivery_address_incomplete" | "delivery_address_stale" | "delivery_address_unsigned"
   address: SedraAddress | null
 }
 
 /**
- * Whether a stored delivery address (cart or order shipping address) is complete for delivery, re-derived from its
- * fields with the country schema. Address metadata is writable through the standard Medusa store API, so a stored
- * flag such as sedra_address_complete is never trusted on its own; and a structured address whose Medusa columns
- * were changed afterwards (standard cart update keeping the old metadata) is reported as stale.
+ * Whether a stored delivery address (cart or order shipping address) is complete for delivery. Nothing stored is
+ * trusted beyond what is re-checked here: the structured address must carry a valid server signature, every Medusa
+ * column must still match it, required fields and the contact number are re-validated with the country schema, and
+ * the location must be a confirmed point from a source the server can issue, inside the country.
+ * Callers that can reach the database also re-run validateAddress (see deliveryAddressCheck).
  */
 export function storedDeliveryStatus(schema: AddressSchemaT, row: any): StoredDeliveryStatus {
   if (!row) return { complete: false, reason: "delivery_address_missing", address: null }
@@ -333,33 +381,56 @@ export function storedDeliveryStatus(schema: AddressSchemaT, row: any): StoredDe
     const ok = !schema.require_location_for_delivery && !!legacy.address_text
     return { complete: ok, reason: ok ? null : "delivery_address_incomplete", address: legacy }
   }
-  const cols = toMedusaAddress(stored)
-  if (String(row.country_code ?? "").toLowerCase() !== String(stored.country_code ?? "").toLowerCase() || !sameText(row.address_1, cols.address_1)) {
+  if (!addressSignatureValid(row.metadata)) return { complete: false, reason: "delivery_address_unsigned", address: stored }
+  const cols: any = toMedusaAddress(stored)
+  if (String(row.country_code ?? "").toLowerCase() !== String(stored.country_code ?? "").toLowerCase() || COLUMNS.some((k) => !sameText(row[k], cols[k]))) {
     return { complete: false, reason: "delivery_address_stale", address: stored }
   }
   const missing = schema.fields.filter((f) => f.required_for.includes("delivery") && !clean((stored as any)[f.key]))
   const invalid = fieldErrors(schema, stored as any, schema.fields.map((f) => f.key))
+  let phoneOk = true
+  if (stored.phone) {
+    try { phoneOk = normalizePhoneLoose(stored.phone, schema.phone_country) === stored.phone } catch { phoneOk = false }
+  }
+  const official = officialLocatorEnabled()
   let located = true
   if (schema.require_location_for_delivery) {
     const l = stored.location
     const [minLat, minLng, maxLat, maxLng] = schema.bbox
-    located = !!l && l.confirmed === true && CONFIRMED_LOCATION_SOURCES.includes(l.source) && typeof l.lat === "number" && typeof l.lng === "number" &&
+    located = !!l && l.confirmed === true && confirmedLocationSources().includes(l.source) && typeof l.lat === "number" && typeof l.lng === "number" &&
       l.lat >= minLat && l.lat <= maxLat && l.lng >= minLng && l.lng <= maxLng
   }
-  const complete = !missing.length && !invalid.length && located
+  const verificationOk = stored.verification !== "verified_official" || official
+  const complete = !missing.length && !invalid.length && phoneOk && located && verificationOk
   return { complete, reason: complete ? null : "delivery_address_incomplete", address: stored }
 }
 
+/** The AddressInput that re-validates a stored structured address (official points are re-resolved, not trusted). */
+export function inputOfStored(a: SedraAddress): AddressInputT {
+  const l = a.location
+  const keep = l && l.confirmed && ["pin", "device_gps", "building_cache"].includes(l.source)
+  return {
+    country_code: a.country_code, recipient_name: a.recipient_name, phone: a.phone, area: a.area, block: a.block, road: a.road, building: a.building, flat: a.flat, floor: a.floor,
+    instructions: a.instructions, address_1: a.address_1, address_2: a.address_2, city: a.city, province: a.province, postal_code: a.postal_code,
+    location: keep ? { lat: l!.lat, lng: l!.lng, source: l!.source as any, confirmed: true } : null,
+  }
+}
+
 /**
- * Adds a delivered-to building location to the anonymous building cache. Called once per placed order (not per cart
- * edit), so repeated anonymous cart submissions cannot inflate a building's confirmations.
+ * Adds a delivered building location to the anonymous building cache. Only person-placed confirmed pins inside the
+ * country, for a block known to the official index, within the block's plausible distance. The caller decides when
+ * (after fulfilment or delivery, once per distinct customer: see contributeFromFulfilledOrder).
  */
 export async function contributeBuildingFromOrder(c: C, sa: SedraAddress | null) {
-  if (!sa?.location?.confirmed || !["pin", "device_gps"].includes(sa.location.source)) return null
+  const l = sa?.location
+  if (!sa || !l?.confirmed || !["pin", "device_gps"].includes(l.source) || typeof l.lat !== "number" || typeof l.lng !== "number") return null
   if (!sa.block || !sa.road || !sa.building) return null
   const schema = await schemaFor(c, sa.country_code)
   if (schema.geo_unit !== "block") return null
+  const [minLat, minLng, maxLat, maxLng] = schema.bbox
+  if (l.lat < minLat || l.lat > maxLat || l.lng < minLng || l.lng > maxLng) return null
   const unit: any = await geoUnit(c, sa.country_code, sa.block)
-  if (unit?.lat != null && distanceM(unit.lat, unit.lng, sa.location.lat, sa.location.lng) > schema.max_pin_distance_m + (unit.radius_m ?? 0)) return null
-  return upsertBuilding(c, sa.country_code, sa, sa.location.lat, sa.location.lng, "pin")
+  if (!unit || unit.inferred || unit.lat == null || unit.lng == null) return null
+  if (distanceM(unit.lat, unit.lng, l.lat, l.lng) > schema.max_pin_distance_m + (unit.radius_m ?? 0)) return null
+  return upsertBuilding(c, sa.country_code, sa, l.lat, l.lng, "pin")
 }

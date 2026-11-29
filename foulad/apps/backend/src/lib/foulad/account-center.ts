@@ -6,7 +6,7 @@ import { websiteUrl } from "./website-address"
 import { listSignInMethods } from "./customer-auth"
 import { OFFLINE_METHODS, OFFLINE_PROVIDER_ID, checkoutOfflineMethods } from "./offline-payments"
 import { audit } from "./admin-audit"
-import { sedraAddressOf, validateAddress } from "./address/core"
+import { addressSignature, sedraAddressOf, validateAddress } from "./address/core"
 
 /**
  * The customer's own account across every Sedra store ("My Account" on a store, and sedra.one/account).
@@ -64,7 +64,7 @@ async function withSedraAddress(c: C, a: AddressIn, base: ReturnType<typeof toMe
     country_code: a.country_code, recipient_name: a.recipient_name ?? ([a.first_name, a.last_name].filter(Boolean).join(" ") || null), phone: a.phone ?? null, area: a.area ?? null, block: a.block ?? null,
     road: a.road ?? null, building: a.building ?? null, flat: a.flat ?? null, floor: a.floor ?? null, instructions: a.instructions ?? null, address_1: a.address_1 ?? null, address_2: a.address_2 ?? null,
     city: a.city ?? null, province: a.province ?? null, postal_code: a.postal_code ?? null, location: loc ? { lat: loc.lat, lng: loc.lng, source: loc.source ?? "pin", confirmed: !!loc.confirmed } : null,
-  }, "profile", { contribute: true }).catch(() => null)
+  }, "profile").catch(() => null) // never feeds the building cache: only fulfilled orders do (contributeFromFulfilledOrder)
   if (!v) return base
   const x = v.address
   const delivery = await validateAddress(c, {
@@ -72,7 +72,7 @@ async function withSedraAddress(c: C, a: AddressIn, base: ReturnType<typeof toMe
     address_1: x.address_1, address_2: x.address_2, city: x.city, province: x.province, postal_code: x.postal_code,
     location: x.location && x.location.confirmed ? { lat: x.location.lat, lng: x.location.lng, source: "pin", confirmed: true } : null,
   }, "delivery").catch(() => null)
-  return { ...base, metadata: { ...base.metadata, ...(v.address.location ? { lat: v.address.location.lat, lng: v.address.location.lng } : {}), sedra_address: v.address, sedra_address_complete: !!delivery?.ok, sedra_address_missing: delivery?.errors ?? [] } }
+  return { ...base, metadata: { ...base.metadata, ...(v.address.location ? { lat: v.address.location.lat, lng: v.address.location.lng } : {}), sedra_address: v.address, sedra_address_sig: addressSignature(v.address), sedra_address_complete: !!delivery?.ok, sedra_address_missing: delivery?.errors ?? [] } }
 }
 
 const fromMedusa = (a: any) => ({
@@ -80,7 +80,7 @@ const fromMedusa = (a: any) => ({
   address_1: a.address_1, address_2: a.address_2, area: a.metadata?.area ?? null, block: a.metadata?.block ?? null, road: a.metadata?.road ?? null, building: a.metadata?.building ?? null,
   flat: a.metadata?.flat ?? null, instructions: a.metadata?.instructions ?? null, lat: a.metadata?.lat ?? null, lng: a.metadata?.lng ?? null, is_default: !!a.is_default_shipping,
   // Additive: the standard structured address, whether it is ready for delivery, and what is missing.
-  sedra_address: sedraAddressOf(a), ready_for_delivery: a.metadata?.sedra_address_complete === true, missing_for_delivery: a.metadata?.sedra_address_missing ?? null,
+  sedra_address: sedraAddressOf(a), ready_for_delivery: a.metadata?.sedra_address_complete === true, // the customer's own hint; checkout re-validates missing_for_delivery: a.metadata?.sedra_address_missing ?? null,
 })
 
 export async function listAddresses(c: C, customerId: string) {

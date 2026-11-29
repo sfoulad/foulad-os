@@ -16,6 +16,7 @@ const Body = z.object({ address: AddressInput.optional(), address_id: z.string()
  */
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
+    // TODO(clientIp): switch to the Core-wide clientIp() helper (MCP workstream); cf-connecting-ip and x-forwarded-for are spoofable when the origin is reached directly.
     const ip = String(req.headers["cf-connecting-ip"] ?? req.headers["x-forwarded-for"] ?? req.ip ?? "").split(",")[0]
     if (!rateLimit(`cart-addr:${ip}`, 30).allowed) throw new FouladError("rate_limited", "Too many requests")
     const p = Body.safeParse(req.body ?? {})
