@@ -6,6 +6,8 @@ import { fingerprintOf, open, seal } from "./secret-box"
 import { fmtMoney } from "./booking/engine"
 import { gatewayOf, sanitizeDetail } from "./gateways"
 import { credentialsOf } from "./gateway-runtime"
+import { TENANT_MODULE } from "../../modules/tenant"
+import { isTestBusiness } from "./test-business"
 
 /**
  * MERCHANT commerce payments: each business connects its own gateway accounts and receives its customers'
@@ -14,6 +16,12 @@ import { credentialsOf } from "./gateway-runtime"
  */
 type C = any
 const svc = (c: C) => c.resolve(MERCHANT_PAYMENTS_MODULE)
+/** Test businesses are sandbox-only, permanently: they never take real money, even once live processing is authorized. */
+async function assertNotTestLive(c: C, tenantId: string, mode: string) {
+  if (mode === "sandbox") return
+  const t = await c.resolve(TENANT_MODULE).retrieveTenant(tenantId).catch(() => null)
+  if (isTestBusiness(t)) throw new FouladError("forbidden", "Test businesses can only use sandbox payment accounts", { reason: "test_business_sandbox_only" })
+}
 const aadOf = (tenantId: string, provider: string, mode: string) => `sedra-mpa:${tenantId}:${provider}:${mode}`
 
 export function view(a: any) {
@@ -86,6 +94,7 @@ export async function createAccount(c: C, tenantId: string, actor: string, b: { 
   const def = providerOf(b.provider)
   if (!def) throw new FouladError("invalid_input", "Unknown payment provider", { provider: b.provider })
   if (!def.needs_account) throw new FouladError("invalid_input", `${def.name} needs no account`)
+  await assertNotTestLive(c, tenantId, b.mode)
   if (b.mode !== "sandbox") throw new FouladError("forbidden", "Live payment processing is not authorized on Sedra yet. Connect a sandbox account.", { reason: "live_payments_not_authorized" })
   const existing = await svc(c).listMerchantPaymentAccounts({ tenant_id: tenantId, provider: b.provider, mode: b.mode, status: { $ne: "removed" } }, { take: 1 })
   if (existing.length) throw new FouladError("conflict", "This business already has this account; update it instead", { account_id: existing[0].id })
@@ -176,6 +185,7 @@ export async function setEnabled(c: C, tenantId: string, id: string, actor: stri
   const def = providerOf(a.provider)!
   if (enabled) {
     if (def.integration !== "available" && def.implementation !== "implemented_pending_verification") throw new FouladError("conflict", `${def.name} cannot process payments on Sedra yet`, { reason: "integration_not_available" })
+    await assertNotTestLive(c, tenantId, a.mode)
     if (a.mode !== "sandbox") throw new FouladError("forbidden", "Live payment processing is not authorized on Sedra yet", { reason: "live_payments_not_authorized" })
     if (!["verified", "disabled"].includes(a.status) || !a.verified_at) throw new FouladError("conflict", "Verify the account before enabling it", { reason: "not_verified" })
   }

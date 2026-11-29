@@ -8,6 +8,7 @@ import { isTestEmail } from "../test-accounts"
 import { resolveTenant } from "../pipeline"
 import type { Actor } from "../authz"
 import { getPolicy } from "./policy"
+import { invitationEvent } from "./invitations"
 
 /**
  * Production QA reviewer: a reserved test identity listed in policy qa_reviewers may review, run expiry for and
@@ -40,20 +41,25 @@ async function audit(c: C, actorId: string, tenantId: string | null, action: str
  * Safe cleanup after QA: every self-service TEST business created by a reserved test identity is suspended (data
  * kept for audit, hidden, cannot transact), and unused QA registration invitations are revoked. Real businesses
  * and anything not created through self-service onboarding are never touched. Invitations are revoked only when asked
- * (revoke_invitations), so QA identities reserved for other testers keep theirs.
+ * (revoke_invitations: all unused QA invitations; emails: only those identities' invitations), so QA identities
+ * reserved for other testers keep theirs.
  */
-export async function qaCleanup(c: C, actor: { id: string }, opts: { dry_run?: boolean; revoke_invitations?: boolean; tenant_ids?: string[] } = {}) {
+export async function qaCleanup(c: C, actor: { id: string }, opts: { dry_run?: boolean; revoke_invitations?: boolean; tenant_ids?: string[]; emails?: string[] } = {}) {
   const tenants = c.resolve(TENANT_MODULE)
   const all = await tenants.listTenants({}, { take: 2000 })
   const targets = all.filter((t: any) => isTestBusiness(t) && t.settings?.onboarding?.self_service === true && t.settings?.onboarding?.qa_plan === true && (!opts.tenant_ids || opts.tenant_ids.includes(t.id)))
   const s = c.resolve(ONBOARDING_MODULE)
-  const invites = (await s.listRegistrationInvitations({ status: "pending" }, { take: 500 })).filter((i: any) => i.email && isTestEmail(i.email))
+  const only = opts.emails?.map((e) => e.toLowerCase())
+  const invites = (await s.listRegistrationInvitations({ status: "pending", ...(only ? { email: only } : {}) }, { take: 500 })).filter((i: any) => i.email && isTestEmail(i.email))
   if (!opts.dry_run) {
     for (const t of targets) if (t.status !== "suspended") await tenants.updateTenants({ id: t.id, status: "suspended", settings: { ...(t.settings ?? {}), qa_cleaned_up_at: new Date().toISOString() } })
-    if (opts.revoke_invitations && invites.length) await s.updateRegistrationInvitations(invites.map((i: any) => ({ id: i.id, status: "revoked" })))
+    if ((opts.revoke_invitations || only) && invites.length) {
+      await s.updateRegistrationInvitations(invites.map((i: any) => ({ id: i.id, status: "revoked" })))
+      await invitationEvent(c, `qa_reviewer:${actor.id}`, "revoked", { invitation_ids: invites.map((i: any) => i.id), emails: [...new Set(invites.map((i: any) => i.email))] })
+    }
     await audit(c, actor.id, null, "qa.cleanup", { businesses: targets.map((t: any) => t.handle), invitations: invites.length })
   }
-  return { dry_run: !!opts.dry_run, businesses: targets.map((t: any) => ({ tenant_id: t.id, handle: t.handle, status: opts.dry_run ? t.status : "suspended" })), invitations_revoked: opts.dry_run || !opts.revoke_invitations ? 0 : invites.length, invitations_pending: invites.length }
+  return { dry_run: !!opts.dry_run, businesses: targets.map((t: any) => ({ tenant_id: t.id, handle: t.handle, status: opts.dry_run ? t.status : "suspended" })), invitations_revoked: opts.dry_run || !(opts.revoke_invitations || only) ? 0 : invites.length, invitations_pending: invites.length }
 }
 
 export { audit as qaAudit }

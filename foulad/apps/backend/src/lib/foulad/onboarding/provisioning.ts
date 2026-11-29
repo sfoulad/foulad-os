@@ -19,6 +19,7 @@ import { activePhone, FICTIONAL_TEST_NUMBER, phoneView } from "./phone"
 import { isTestEmail } from "../test-accounts"
 import { TenantScope } from "../scope"
 import { lookupRegistration } from "./business-registry"
+import { consumeInvitation, invitationEvent } from "./invitations"
 import { commercialState, verificationOf } from "./verification"
 import { websiteUrl } from "../website-address"
 
@@ -149,6 +150,7 @@ export async function createRegistrationInvitation(c: C, actor: Actor, b: { emai
   if (!actor.platformAdmin) throw new FouladError("forbidden", "Platform Admin only")
   const code = `SDR-R-${crypto.randomBytes(6).toString("hex").toUpperCase()}`
   const inv = await svc(c).createRegistrationInvitations({ code_hash: hashInviteCode(code), email: b.email?.toLowerCase() ?? null, phone_e164: b.phone_e164 ?? null, note: b.note ?? null, status: "pending", expires_at: new Date(Date.now() + (b.days ?? 14) * 864e5), created_by: actor.id })
+  await invitationEvent(c, actor.id, "created", { invitation_ids: [inv.id], email: inv.email, phone: inv.phone_e164 ? "set" : null, expires_at: inv.expires_at, kind: "admin" })
   return { invitation: { id: inv.id, email: inv.email, expires_at: inv.expires_at, status: inv.status }, code }
 }
 
@@ -160,7 +162,7 @@ export async function redeemRegistrationInvitation(c: C, actor: Actor, code: str
   if (inv.status === "used") throw new FouladError("conflict", inv.used_by === actor.id ? "You already used this invitation" : "This invitation was already used", { reason: inv.used_by === actor.id ? "invitation_already_redeemed" : "invitation_used" })
   if (inv.status === "revoked") throw new FouladError("conflict", "This invitation was cancelled", { reason: "invitation_revoked" })
   if (inv.status === "expired" || new Date(inv.expires_at).getTime() < Date.now()) {
-    if (inv.status !== "expired") await s.updateRegistrationInvitations({ id: inv.id, status: "expired" })
+    if (inv.status !== "expired") { await s.updateRegistrationInvitations({ id: inv.id, status: "expired" }); await invitationEvent(c, null, "expired", { invitation_ids: [inv.id] }) }
     throw new FouladError("conflict", "This invitation has expired", { reason: "invitation_expired" })
   }
   if (inv.email || inv.phone_e164) {
@@ -170,7 +172,7 @@ export async function redeemRegistrationInvitation(c: C, actor: Actor, code: str
     const ok = (inv.email && u?.email?.toLowerCase() === inv.email) || (inv.phone_e164 && phone?.phone_e164 === inv.phone_e164)
     if (!ok) throw new FouladError("forbidden", "This invitation was sent to a different email or mobile number", { reason: "wrong_account" })
   }
-  await s.updateRegistrationInvitations({ id: inv.id, status: "used", used_by: actor.id, used_at: new Date() })
+  if (!(await consumeInvitation(c, inv.id, actor.id, { via: "code" }))) throw new FouladError("conflict", "This invitation was already used", { reason: "invitation_used" })
   return { redeemed: true, invitation_id: inv.id }
 }
 
@@ -287,8 +289,9 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     if (!fp.plan || fp.problem) throw new FouladError("conflict", "The free plan is not available", { reason: fp.problem ?? "free_plan_not_configured" })
     let invitation = await invitationFor(c, actor.id)
     if (invitation && invitation.status === "pending") {
-      // Email-bound invitation for this verified email: consumed now.
-      invitation = await svc(c).updateRegistrationInvitations({ id: invitation.id, status: "used", used_by: actor.id, used_at: new Date() })
+      // Email-bound invitation for this verified email: consumed now, atomically (single use), audited.
+      if (!(await consumeInvitation(c, invitation.id, actor.id, { application_id: app.id, via: "email" }))) throw new FouladError("forbidden", "Your registration invitation is no longer valid", { reason: "registration_invitation_required" })
+      invitation = { ...invitation, status: "used" }
     }
     // Businesses created by test identities (reserved test emails, fictional test numbers) are test businesses:
     // hidden from the public and reports, and still subject to the commercial lock so QA can exercise it.
@@ -321,7 +324,7 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     const v = await verificationOf(c, tenant.id, { country: country.code })
     if (d.business!.registration_number && d.business!.licence_type && v.status === "not_started") {
       try {
-        const lk = await lookupRegistration(c, { country: country.code, licence_type: d.business!.licence_type, registration_number: d.business!.registration_number, branch_number: d.business!.branch_number ?? null }, actor.id)
+        const lk = await lookupRegistration(c, { country: country.code, licence_type: d.business!.licence_type, registration_number: d.business!.registration_number, branch_number: d.business!.branch_number ?? null }, actor.id, { noPaid: qaIdentity })
         const rec = lk.outcome === "found" ? lk.records.find((x) => !d.business!.branch_number || x.branch_number === d.business!.branch_number) ?? null : null
         await svc(c).updateBusinessVerifications({ id: v.id, status: "in_progress", licence_type: d.business!.licence_type, registration_number: d.business!.registration_number, branch_number: d.business!.branch_number ?? rec?.branch_number ?? null, registry: lk, registry_source: lk.source.provider, registry_checked_at: new Date(lk.fetched_at), ...(rec ? { legal_name_en: rec.name_en, legal_name_ar: rec.name_ar, legal_entity_type: rec.legal_entity_type, licence_expires_at: rec.expires_at ? new Date(rec.expires_at) : null } : {}) })
       } catch {

@@ -233,7 +233,7 @@ const FOUND_TTL_MS = 24 * 3600e3, MISS_TTL_MS = 3600e3, FAIL_TTL_MS = 5 * 60e3
  * results. outcome: found | not_found | unavailable (registry error; try later or continue with manual review) |
  * manual_only (no authorized automated access: verify with documents).
  */
-export async function lookupRegistration(c: C, i: { country: string; licence_type: string; registration_number: string; branch_number?: string | null }, requestedBy: string | null, opts: { fresh?: boolean; live?: boolean } = {}): Promise<LookupResult> {
+export async function lookupRegistration(c: C, i: { country: string; licence_type: string; registration_number: string; branch_number?: string | null }, requestedBy: string | null, opts: { fresh?: boolean; live?: boolean; noPaid?: boolean } = {}): Promise<LookupResult> {
   const policy = await getPolicy(c)
   const country = countryOf(policy, i.country)
   if (!country) throw new FouladError("invalid_input", "This country is not supported", { reason: "country_not_supported" })
@@ -254,11 +254,16 @@ export async function lookupRegistration(c: C, i: { country: string; licence_typ
     return { outcome: "manual_only", records: [], source: { ...source, url: officialRegistryUrl(lt.registry) ?? source.url }, fetched_at: new Date().toISOString(), cached: false, ...(blocked.length ? { limited_by: blocked } : {}), message: "Automatic registry checks are not available for this registry yet. Your registration will be checked by the Sedra team from your certificate. You can view your record on the official registry website." }
   }
   const s = svc(c)
-  if (!opts.fresh) {
+  // Test identities and test businesses never consume paid provider units: cached results only, else manual review.
+  const noPaid = opts.noPaid === true && (p.unitCost ?? 0) > 0
+  if (!opts.fresh || noPaid) {
     const [hit] = await s.listRegistryLookups({ country_code: country.code, registration_number: reg, branch_number: branch, provider: p.id }, { take: 1, order: { fetched_at: "DESC" } })
     if (hit && new Date(hit.expires_at).getTime() > Date.now()) {
       return { outcome: hit.outcome, records: hit.result?.records ?? [], source, fetched_at: new Date(hit.fetched_at).toISOString(), cached: true, message: messageFor(hit.outcome) }
     }
+  }
+  if (noPaid) {
+    return { outcome: "manual_only", records: [], source: { ...source, mode: "manual", url: officialRegistryUrl(lt.registry) ?? source.url }, fetched_at: new Date().toISOString(), cached: false, limited_by: ["test_identity:no_paid_lookups"], message: "Test businesses are checked from cached registry results or manually; no paid registry lookup is made." } as any
   }
   // Paid providers: live calls only when authorized (reviewer decisions, scheduled rechecks) unless policy opens them.
   if ((p.unitCost ?? 0) > 0 && !opts.live && policy.registry_live_lookups !== "everyone") {

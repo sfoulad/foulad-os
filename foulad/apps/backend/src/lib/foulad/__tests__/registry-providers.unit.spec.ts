@@ -56,6 +56,19 @@ describe("registry providers", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  it("test identities and test businesses never make a paid call, even fresh and live; cached results still served", async () => {
+    const { c } = container({ registry_providers: { bh_sijilat: { providers: ["edge_bh", "manual"], daily_limit: 10, monthly_unit_budget: 1000 } } })
+    const blocked: any = await lookupRegistration(c, CR, "reviewer:qa", { fresh: true, live: true, noPaid: true })
+    expect(blocked.outcome).toBe("manual_only")
+    expect(blocked.limited_by).toEqual(["test_identity:no_paid_lookups"])
+    expect(fetchMock).not.toHaveBeenCalled()
+    await lookupRegistration(c, CR, "reviewer_1", { live: true })
+    const cached = await lookupRegistration(c, CR, "reviewer:qa", { fresh: true, live: true, noPaid: true })
+    expect(cached.cached).toBe(true)
+    expect(cached.outcome).toBe("found")
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it("daily limit and monthly budget stop paid calls and fall back to manual", async () => {
     const { c } = container({ registry_providers: { bh_sijilat: { providers: ["edge_bh", "manual"], daily_limit: 1, monthly_unit_budget: 1000 } } })
     await lookupRegistration(c, CR, "user_1", { live: true })
