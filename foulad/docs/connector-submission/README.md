@@ -9,9 +9,9 @@ read automatically; field names below follow the documented form.
 
 | Area | Status | Evidence / notes |
 | --- | --- | --- |
-| Remote HTTPS server, Streamable HTTP | Ready | `https://mcp.sedra.one/mcp` (Cloudflare Workers) |
+| Remote HTTPS server, Streamable HTTP | Ready | `https://mcp.sedra.one` (canonical, Cloudflare Workers). `https://mcp.sedra.one/mcp` remains supported for existing connections. |
 | OAuth 2.1 + PKCE S256 | Ready (code); deploy pending | `/.well-known/oauth-authorization-server`, `code_challenge_methods_supported: ["S256"]` |
-| Protected resource metadata (RFC 9728), 401 + `WWW-Authenticate resource_metadata` | Ready (live today) | `https://mcp.sedra.one/.well-known/oauth-protected-resource/mcp`, `resource` = `https://mcp.sedra.one/mcp` |
+| Protected resource metadata (RFC 9728), 401 + `WWW-Authenticate resource_metadata` | Ready (code); deploy pending for the root | `https://mcp.sedra.one/.well-known/oauth-protected-resource` (`resource` = `https://mcp.sedra.one`) and, live today, `https://mcp.sedra.one/.well-known/oauth-protected-resource/mcp` (`resource` = `https://mcp.sedra.one/mcp`). Tokens are audience-bound to one of them. |
 | Dynamic client registration | Ready (live today) | `/register`; existing DCR clients keep working |
 | Client ID Metadata Documents | Ready (code); deploy pending | `client_id_metadata_document_supported: true` and `none` in `token_endpoint_auth_methods_supported` (Claude's selection rule). Tested with Claude Code's published document and loopback redirects on any port. |
 | SSRF and malicious metadata | Ready | Metadata is fetched over the public internet only (Cloudflare `global_fetch_strictly_public`, which also applies after redirects). Limits: 5 KB, 10 s, https only. `client_id` must equal the URL; no secrets or private keys; redirect URIs validated. Client logos and links are never rendered. Private addresses and mismatched documents are refused in tests. |
@@ -43,7 +43,7 @@ read automatically; field names below follow the documented form.
 
 1. **Approve deployment** of branch `feat/mcp-oauth-login`: backend through `foulad/main`, and the gateway Worker (`npm run deploy` in `foulad/apps/mcp-gateway`).
 2. **At least one production sign-in method for reviewers and merchants.** Free options:
-   - **Google web client** (Google Cloud console, no cost). JavaScript origin `https://mcp.sedra.one`. Add its client id to Core `GOOGLE_AUDIENCES` and set gateway `GOOGLE_WEB_CLIENT_ID`.
+   - **Google web client** (Google Cloud console, no cost). JavaScript origin `https://mcp.sedra.one`, authorized redirect URI exactly `https://mcp.sedra.one/authorize/google`. Add its client id to Core `GOOGLE_AUDIENCES` and set gateway `GOOGLE_WEB_CLIENT_ID`.
    - **Sign in with Apple Services ID** (existing Apple Developer account). Domain `mcp.sedra.one`, return URL `https://mcp.sedra.one/authorize/apple`. Add to Core `APPLE_AUDIENCES` and set gateway `APPLE_SERVICES_ID`.
    - **Email codes** need an email sender (`RESEND_API_KEY`, `SEDRA_EMAIL_FROM`). This is an external service: approve it explicitly, even on a free tier.
 3. **Support contact** (above).
@@ -53,7 +53,7 @@ read automatically; field names below follow the documented form.
 ## 3. Form answers (draft)
 
 **Connection**
-- Server URL: `https://mcp.sedra.one/mcp`. Single URL (not a URL pattern).
+- Server URL: `https://mcp.sedra.one`. Single URL (not a URL pattern). (`https://mcp.sedra.one/mcp` also works, for existing connections.)
 
 **Tools**
 - Synced from the server; see `tools.md` (140 tools; read and write separated, all annotated).

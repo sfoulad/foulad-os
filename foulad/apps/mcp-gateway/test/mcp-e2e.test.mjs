@@ -39,15 +39,17 @@ test("operator: discover, select business, manage product, query inventory, repo
   assert.equal(info.name, "sedra")
   const { tools } = await c.listTools()
   const names = tools.map((t) => t.name)
-  for (const n of ["tenants_list", "select_business", "catalog_products_create", "inventory_levels_list", "reports_sales_summary", "orders_refund"]) assert.ok(names.includes(n), n)
-  assert.ok(tools.find((t) => t.name === "orders_refund").annotations.destructiveHint)
+  for (const n of ["tenants_list", "select_business", "catalog_products_create", "inventory_levels_list", "reports_sales_summary"]) assert.ok(names.includes(n), n)
+  // The operator preset never includes payments:sensitive, so refunds are not offered to it at all.
+  assert.ok(!names.includes("orders_refund"), "orders_refund must be hidden without payments:sensitive")
   assert.ok(tools.find((t) => t.name === "catalog_products_search").annotations.readOnlyHint)
 
+  // QA fixtures: operator is manager of qa-shop and viewer of noqat.
   const biz = parse(await c.callTool({ name: "tenants_list", arguments: {} }))
-  assert.deepEqual(biz.data.map((b) => b.handle).sort(), ["foulad-store", "noqat"])
+  assert.deepEqual(biz.data.map((b) => b.handle).sort(), ["noqat", "qa-shop"])
 
-  const sel = parse(await c.callTool({ name: "select_business", arguments: { tenant: "foulad-store" } }))
-  assert.equal(sel.data.selected, "foulad-store")
+  const sel = parse(await c.callTool({ name: "select_business", arguments: { tenant: "qa-shop" } }))
+  assert.equal(sel.data.selected, "qa-shop")
 
   const key = `mcp-${crypto.randomBytes(6).toString("hex")}`
   const created = parse(await c.callTool({ name: "catalog_products_create", arguments: { title: `MCP Desk Lamp ${key}`, title_ar: "مصباح مكتب", status: "draft", variants: [{ title: "Default", price: 8.5, initial_stock: 4 }], idempotency_key: key } }))
@@ -63,22 +65,34 @@ test("operator: discover, select business, manage product, query inventory, repo
 })
 
 test("unauthorized MCP operations are rejected", async () => {
-  const c = await connect(S.api_clients.midad_readonly.token)
-  const cross = await c.callTool({ name: "catalog_products_search", arguments: { tenant: "foulad-store" } })
+  // QA fixtures: isolation_readonly is a read-only viewer of arab-backup only.
+  const c = await connect(S.api_clients.isolation_readonly.token)
+  const cross = await c.callTool({ name: "catalog_products_search", arguments: { tenant: "qa-shop" } })
   assert.equal(cross.isError, true)
   assert.equal(parse(cross).error.code, "tenant_forbidden")
-  const write = await c.callTool({ name: "catalog_products_create", arguments: { tenant: "midad-store", title: "x", variants: [{ price: 1 }], idempotency_key: "mcp-ro-write-1" } })
+  const write = await c.callTool({ name: "catalog_products_create", arguments: { tenant: "arab-backup", title: "x", variants: [{ price: 1 }], idempotency_key: "mcp-ro-write-1" } })
   assert.equal(parse(write).error.code, "forbidden")
-  const sel = parse(await c.callTool({ name: "select_business", arguments: { tenant: "foulad-store" } }))
+  const sel = parse(await c.callTool({ name: "select_business", arguments: { tenant: "qa-shop" } }))
   assert.equal(sel.ok, false)
   await c.close()
 })
 
-test("sensitive MCP operation only creates an approval request", async () => {
+test("sensitive MCP operations only create approval requests; refunds stay approval-gated", async () => {
+  // QA fixtures: finance is a manager of qa-shop and arab-backup with read scopes plus payments:sensitive.
   const c = await connect(S.api_clients.finance.token)
-  const r = parse(await c.callTool({ name: "orders_list", arguments: { tenant: "midad-store" } }))
-  assert.equal(r.ok, true)
-  const fake = parse(await c.callTool({ name: "catalog_products_delete", arguments: { tenant: "midad-store", ids: ["prod_does_not_exist"], idempotency_key: `del-${Date.now()}` } }))
+  const r = parse(await c.callTool({ name: "orders_list", arguments: { tenant: "qa-shop" } }))
+  assert.equal(r.ok, true, JSON.stringify(r))
+  const fake = parse(await c.callTool({ name: "catalog_products_delete", arguments: { tenant: "qa-shop", ids: ["prod_does_not_exist"], idempotency_key: `del-${Date.now()}` } }))
   assert.equal(fake.ok, false) // finance lacks catalog:write
+  const { tools } = await c.listTools()
+  const refund = tools.find((t) => t.name === "orders_refund")
+  assert.ok(refund, "orders_refund is offered to a credential with payments:sensitive")
+  assert.ok(refund.annotations.destructiveHint)
+  const caps = JSON.parse((await c.readResource({ uri: "sedra://capabilities" })).contents[0].text)
+  assert.equal(caps.find((x) => x.name === "orders.refund").requires_approval, true)
+  // Nothing is refunded by the assistant: an unknown order is refused, and a real one would only become an approval.
+  const res = parse(await c.callTool({ name: "orders_refund", arguments: { tenant: "qa-shop", order_id: "order_does_not_exist", idempotency_key: `refund-${Date.now()}` } }))
+  assert.notEqual(res.status, "success", JSON.stringify(res))
+  assert.ok(res.ok === false || res.status === "pending_approval", JSON.stringify(res))
   await c.close()
 })
