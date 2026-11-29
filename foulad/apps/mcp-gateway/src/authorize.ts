@@ -71,6 +71,18 @@ ul.plain{margin:.5rem 0 0;padding-left:1.1rem;font-size:.8125rem;color:var(--sla
 
 /* ---------------------------------------------------------------- helpers */
 
+/** Redirect URI policy for every client (DCR and CIMD). Returns a reason, or null when acceptable. */
+export function redirectProblem(uri: string): string | null {
+  let u: URL
+  try { u = new URL(uri) } catch { return "The assistant's redirect address is not valid." }
+  if (u.username || u.password || u.hash) return "The assistant's redirect address must not contain credentials or a fragment."
+  if (u.protocol === "https:") return null
+  if (u.protocol === "http:") return ["127.0.0.1", "[::1]", "localhost"].includes(u.hostname) ? null : "The assistant's redirect address must use https."
+  // Private-use URI scheme of a native app (reverse domain, RFC 8252 7.1), for example com.example.app:/callback.
+  if (/^[a-z][a-z0-9+.-]*\.[a-z0-9+.-]+:$/i.test(u.protocol) && !/^(javascript|data|vbscript|file|blob|about|chrome|mailto):$/i.test(u.protocol)) return null
+  return "The assistant's redirect address uses an unsupported scheme."
+}
+
 const api = (env: Env) => env.FOULAD_API_URL.replace(/\/$/, "")
 async function core(env: Env, request: Request, path: string, init: { method?: string; body?: unknown; token?: string } = {}) {
   const r = await fetch(`${api(env)}${path}`, {
@@ -227,6 +239,10 @@ export const authorizeHandler = {
       } catch (e: any) {
         return page("Authorization error", `<h1>Invalid request</h1><p class="err">${esc(e?.description ?? e?.message ?? "Invalid authorization request")}</p>`, { status: 400 })
       }
+      // Strict redirect policy (on top of exact matching against the client's registered URIs): https, http only on
+      // loopback for native apps (RFC 8252), or a private-use app scheme. Anything else is refused without redirecting.
+      const bad = redirectProblem(oauthReq.redirectUri)
+      if (bad) return page("Authorization error", `<h1>Unsupported redirect</h1><p class="err">${esc(bad)}</p>`, { status: 400 })
       const client = await env.OAUTH_PROVIDER.lookupClient(oauthReq.clientId).catch(() => null)
       const s = rand(24)
       const st: AuthzState = { oauthReq, client: { name: client?.clientName ?? null, client_id: oauthReq.clientId }, csrf: rand(24) }

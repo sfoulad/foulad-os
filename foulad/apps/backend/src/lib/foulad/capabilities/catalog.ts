@@ -122,7 +122,7 @@ defineCapability({
   name: "catalog.products.get",
   vendorAware: true,
   title: "Get a product",
-  description: "Returns one product of the selected business by id or handle.",
+  description: "Returns one product of the selected business. Give either id or handle (one of them is required).",
   action: "read",
   scope: "catalog:read",
   minRole: "viewer",
