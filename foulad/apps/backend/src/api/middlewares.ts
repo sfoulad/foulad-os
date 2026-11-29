@@ -103,7 +103,12 @@ async function commercialCartGuard(req: MedusaRequest, res: MedusaResponse, next
 /** Structured delivery address at checkout (policy delivery_address_enforcement: off | warn | enforce). */
 async function deliveryAddressGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
   try {
-    const r: any = await deliveryAddressCheck(req.scope, req.params.id)
+    // Cart completion (/store/carts/:id/complete) and payment-session creation (/store/payment-collections/:id/
+    // payment-sessions): checking before the session exists keeps hosted-redirect gateways from taking money for a
+    // cart the completion hook would refuse. No-op unless the policy is "enforce".
+    const cartId = req.path.includes("/payment-collections/") ? await cartOfPaymentCollection(req.scope, req.params.id) : req.params.id
+    if (!cartId) return next()
+    const r: any = await deliveryAddressCheck(req.scope, cartId)
     if (r.ok || r.enforcement !== "enforce") return next()
     return res.status(400).json({ ok: false, status: "error", type: "invalid_data", code: "delivery_address_incomplete", message: "Complete the delivery address (building, road, block and the map location).", error: { code: "invalid_input", details: { reason: r.reason } } })
   } catch (e) {
@@ -150,7 +155,7 @@ export default defineMiddlewares({
     { matcher: "/store/sedra/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/carts/:id/promotions", methods: ["POST"], middlewares: [tenantPromotionGuard] },
     { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), commercialCartGuard, deliveryAddressGuard] },
-    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [commercialCartGuard] },
+    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [commercialCartGuard, deliveryAddressGuard] },
     { matcher: "/store/foulad/carts/*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/carts/*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
   ],

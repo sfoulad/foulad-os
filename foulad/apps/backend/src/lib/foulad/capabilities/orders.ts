@@ -145,7 +145,11 @@ defineCapability({
       note: ctx.vendorId ? null : o.metadata?.note ?? null,
       items_detail: (o.items ?? []).map((i: any) => ({ id: i.id, title: i.title, variant_title: i.variant_title ?? null, thumbnail: i.thumbnail ?? null, quantity: Number(i.quantity), unit_price: Number(i.unit_price), subtotal: Number(i.subtotal ?? 0), tax_total: Number(i.tax_total ?? 0), total: Number(i.total ?? 0), fulfilled_quantity: Number(i.detail?.fulfilled_quantity ?? 0), shipped_quantity: Number(i.detail?.shipped_quantity ?? 0) })),
       shipping_methods: ctx.vendorId ? [] : (o.shipping_methods ?? []).map((m: any) => ({ name: m.name, amount: Number(m.amount ?? 0) })),
-      ship_to: a ? (canDeliver
+      ship_to: a ? (canDeliver && ctx.actor.type !== "user"
+        // AI connections and API clients: the same redaction as orders.delivery_location.get (no name, street,
+        // flat or postal code; masked number). People in the Sedra app keep the full address.
+        ? { name: null, company: null, address_1: null, address_2: null, city: a.city ?? null, province: a.province ?? null, postal_code: null, country_code: a.country_code ?? null, phone: maskPhone(a.phone ?? null), redacted: true }
+        : canDeliver
         ? { name: [a.first_name, a.last_name].filter(Boolean).join(" ") || null, company: a.company ?? null, address_1: a.address_1 ?? null, address_2: a.address_2 ?? null, city: a.city ?? null, province: a.province ?? null, postal_code: a.postal_code ?? null, country_code: a.country_code ?? null, phone: a.phone ?? null }
         : { city: a.city ?? null, country_code: a.country_code ?? null }) : null,
       fulfillments: (o.fulfillments ?? []).map((f: any) => ({ id: f.id, created_at: f.created_at, shipped_at: f.shipped_at, delivered_at: f.delivered_at ?? null, canceled_at: f.canceled_at ?? null })),
