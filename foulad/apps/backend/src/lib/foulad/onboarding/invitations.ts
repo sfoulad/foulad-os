@@ -65,6 +65,20 @@ export async function consumeInvitation(c: C, id: string, userId: string, detail
   return !!row
 }
 
+/**
+ * Revokes the given invitations atomically: only rows that are still pending are changed (an invitation used,
+ * expired or revoked in the meantime keeps its status), and only the rows actually revoked are audited.
+ */
+export async function revokeInvitations(c: C, actorId: string, ids: string[], detail: Record<string, unknown> = {}) {
+  if (!ids.length) return [] as { id: string; email: string | null }[]
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const r = await pg.raw(`update foulad_registration_invitation set status = 'revoked', updated_at = now()
+    where id = any(?) and deleted_at is null and status = 'pending' returning id, email`, [ids])
+  const rows: { id: string; email: string | null }[] = r.rows ?? []
+  if (rows.length) await invitationEvent(c, actorId, "revoked", { invitation_ids: rows.map((x) => x.id), emails: [...new Set(rows.map((x) => x.email).filter(Boolean))], ...detail })
+  return rows
+}
+
 /** Daily (and on demand): pending invitations past their expiry become expired, with an audit entry. */
 export async function expireRegistrationInvitations(c: C) {
   const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)

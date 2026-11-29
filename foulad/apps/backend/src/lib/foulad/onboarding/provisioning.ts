@@ -162,7 +162,7 @@ export async function redeemRegistrationInvitation(c: C, actor: Actor, code: str
   if (inv.status === "used") throw new FouladError("conflict", inv.used_by === actor.id ? "You already used this invitation" : "This invitation was already used", { reason: inv.used_by === actor.id ? "invitation_already_redeemed" : "invitation_used" })
   if (inv.status === "revoked") throw new FouladError("conflict", "This invitation was cancelled", { reason: "invitation_revoked" })
   if (inv.status === "expired" || new Date(inv.expires_at).getTime() < Date.now()) {
-    if (inv.status !== "expired") { await s.updateRegistrationInvitations({ id: inv.id, status: "expired" }); await invitationEvent(c, null, "expired", { invitation_ids: [inv.id] }) }
+    if (inv.status !== "expired") { await s.updateRegistrationInvitations({ id: inv.id, status: "expired" }); await invitationEvent(c, null, "expired", { invitation_ids: [inv.id], email: inv.email }) }
     throw new FouladError("conflict", "This invitation has expired", { reason: "invitation_expired" })
   }
   if (inv.email || inv.phone_e164) {
@@ -219,6 +219,17 @@ export async function abandonDraft(c: C, actor: Actor) {
 
 const slug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 36) || "business"
 
+/**
+ * Handle for a new self-service business. A "qa-" handle marks a test business (test-business.ts) and "sedra…" is
+ * reserved (website-address.ts), so a real identity's business named e.g. "QA Consulting" or "Sedra Flowers" gets
+ * "shop-qa-consulting" / "shop-sedra-flowers" instead. Test identities keep the plain slug ("qa-…" stays a test handle).
+ */
+export function handleBaseFor(name: string, testIdentity: boolean) {
+  const base = slug(name)
+  if (testIdentity || !(/^qa(-|$)/.test(base) || base.startsWith("sedra"))) return base
+  return `shop-${base}`.slice(0, 36).replace(/-+$/, "")
+}
+
 async function claim(c: C, appId: string) {
   const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const r = await pg.raw(
@@ -273,8 +284,9 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     const tenants = c.resolve(TENANT_MODULE)
     // 1. A handle reserved for this application (stable across retries).
     let handle: string = app.data?.reserved_handle
+    const qaIdentity = await isTestIdentity(c, actor.id)
     if (!handle) {
-      const base = slug(d.business!.name!)
+      const base = handleBaseFor(d.business!.name!, qaIdentity)
       handle = base
       for (let i = 2; (await tenants.listTenants({ handle }, { take: 1 })).length; i++) handle = `${base}-${i}`
       await s.updateOnboardingApplications({ id: app.id, data: { ...app.data, reserved_handle: handle } })
@@ -284,7 +296,6 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     const tenant = r.tenant
     const owner = settingsOf(tenant).onboarding?.application_id
     if (owner && owner !== app.id) throw new FouladError("conflict", "Business address collision; retry", { reason: "handle_collision" })
-    const qaIdentity = await isTestIdentity(c, actor.id)
     const fp = await freePlan(c, policy, qaIdentity)
     if (!fp.plan || fp.problem) throw new FouladError("conflict", "The free plan is not available", { reason: fp.problem ?? "free_plan_not_configured" })
     let invitation = await invitationFor(c, actor.id)

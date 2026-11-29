@@ -8,7 +8,7 @@ import { isTestEmail } from "../test-accounts"
 import { resolveTenant } from "../pipeline"
 import type { Actor } from "../authz"
 import { getPolicy } from "./policy"
-import { invitationEvent } from "./invitations"
+import { revokeInvitations } from "./invitations"
 
 /**
  * Production QA reviewer: a reserved test identity listed in policy qa_reviewers may review, run expiry for and
@@ -51,15 +51,14 @@ export async function qaCleanup(c: C, actor: { id: string }, opts: { dry_run?: b
   const s = c.resolve(ONBOARDING_MODULE)
   const only = opts.emails?.map((e) => e.toLowerCase())
   const invites = (await s.listRegistrationInvitations({ status: "pending", ...(only ? { email: only } : {}) }, { take: 500 })).filter((i: any) => i.email && isTestEmail(i.email))
+  let revoked = 0
   if (!opts.dry_run) {
     for (const t of targets) if (t.status !== "suspended") await tenants.updateTenants({ id: t.id, status: "suspended", settings: { ...(t.settings ?? {}), qa_cleaned_up_at: new Date().toISOString() } })
-    if ((opts.revoke_invitations || only) && invites.length) {
-      await s.updateRegistrationInvitations(invites.map((i: any) => ({ id: i.id, status: "revoked" })))
-      await invitationEvent(c, `qa_reviewer:${actor.id}`, "revoked", { invitation_ids: invites.map((i: any) => i.id), emails: [...new Set(invites.map((i: any) => i.email))] })
-    }
-    await audit(c, actor.id, null, "qa.cleanup", { businesses: targets.map((t: any) => t.handle), invitations: invites.length })
+    // Conditional (pending only): an invitation used between the listing and this update keeps "used".
+    if ((opts.revoke_invitations || only) && invites.length) revoked = (await revokeInvitations(c, `qa_reviewer:${actor.id}`, invites.map((i: any) => i.id))).length
+    await audit(c, actor.id, null, "qa.cleanup", { businesses: targets.map((t: any) => t.handle), invitations: revoked })
   }
-  return { dry_run: !!opts.dry_run, businesses: targets.map((t: any) => ({ tenant_id: t.id, handle: t.handle, status: opts.dry_run ? t.status : "suspended" })), invitations_revoked: opts.dry_run || !(opts.revoke_invitations || only) ? 0 : invites.length, invitations_pending: invites.length }
+  return { dry_run: !!opts.dry_run, businesses: targets.map((t: any) => ({ tenant_id: t.id, handle: t.handle, status: opts.dry_run ? t.status : "suspended" })), invitations_revoked: revoked, invitations_pending: invites.length }
 }
 
 export { audit as qaAudit }
