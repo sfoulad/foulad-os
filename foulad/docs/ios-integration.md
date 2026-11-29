@@ -149,8 +149,10 @@ Notification payload keys: `type` = `approval` / `application` / `order`, plus `
 ## Simulator testing without Apple/Google keys
 
 Debug builds can call `POST /auth/dev { secret, email }` (the secret is in Railway
-`FOULAD_DEV_AUTH_SECRET`). Wrap it in `#if DEBUG` and never include it in release
-builds; the server-side switch will be removed before production. Demo accounts:
-`superadmin@foulad-os.test` (super admin), `owner@pearl-crafts.demo` and
-`owner@gulf-roasters.demo` (marketplace vendors), `owner@midad-store.demo` (own store);
-any other email gets the applicant experience.
+`FOULAD_DEV_AUTH_SECRET`). Wrap it in `#if DEBUG` and never include it in release builds.
+Against a local server any email works and `superadmin@foulad-os.test` is a platform admin.
+On production (since 2026-11-29) it accepts only reserved test addresses (`*.test`,
+`example.com`, …). Those sessions are never platform admin and see only test businesses.
+`superadmin@foulad-os.test` is there the owner of the test businesses (qa-shop, qa-market, …).
+Real businesses (Foulad Store, Midad Store, Sedra Marketplace) and Platform Admin are reached
+only by signing in with Apple or Google on a real account.

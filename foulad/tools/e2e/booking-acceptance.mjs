@@ -30,6 +30,12 @@ async function http(method, path, { token, pk, body, headers } = {}) {
 async function check(name, fn) {
   try { const r = await fn(); results.push({ name, ok: true, r }); console.log(`  ok   ${name}`) } catch (e) { failed++; results.push({ name, ok: false, error: String(e.message ?? e) }); console.log(`  FAIL ${name}: ${String(e.message ?? e).slice(0, 300)}`) }
 }
+
+// Production has no test platform administrator (developer sessions there are confined to test businesses),
+// so platform-admin checks run against local/CI servers only. The same build is verified there.
+const PLATFORM = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE) || process.env.PLATFORM_ADMIN_TESTS === "1"
+let skipped = 0
+const adminCheck = (name, fn) => (PLATFORM ? check(name, fn) : (skipped++, console.log(`  skip ${name} (platform admin, local only)`), Promise.resolve()))
 const assert = (c, m) => { if (!c) throw new Error(m) }
 async function signIn(email) {
   for (let i = 0; i < 8; i++) {
@@ -232,7 +238,7 @@ await check("calendar and report reflect bookings and separate collected from ou
   assert(rep.counts.completed >= 1 && rep.counts.cancelled >= 1 && rep.money.length && rep.staff_utilization.some((s) => s.booked_minutes > 0), JSON.stringify(rep).slice(0, 300))
 })
 
-await check("AI credential: can search and hold, cannot cancel directly; cancel_request needs approval; module gate applies", async () => {
+await adminCheck("AI credential: can search and hold, cannot cancel directly; cancel_request needs approval; module gate applies", async () => {
   const issued = await http("POST", "/sedra/app/admin/api-clients", { token: SA, body: { name: `QA booking AI ${rid()}`, kind: "ai_assistant", preset: "operator", tenants: [{ tenant: T, role: "manager" }], expires_in_days: 1 } })
   assert(issued.status === 200, JSON.stringify(issued.json).slice(0, 200))
   const AI = issued.json.token
@@ -293,6 +299,6 @@ await check("marketplace: a published service books through the marketplace agai
   assert(after.status === 404 || !after.json.services?.some((s) => s.id === ctx.massage.id), "service removed from the marketplace after withdrawal")
 })
 
-console.log(`\n${results.length - failed}/${results.length} passed`)
+console.log(`\n${results.length - failed}/${results.length} passed${skipped ? `, ${skipped} skipped (platform admin, local only)` : ""}`)
 if (process.env.REPORT) fs.writeFileSync(process.env.REPORT, JSON.stringify({ base_url: BASE, at: new Date().toISOString(), passed: results.length - failed, failed, results }, null, 2))
 process.exit(failed ? 1 : 0)

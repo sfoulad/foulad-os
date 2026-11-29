@@ -20,7 +20,7 @@ All responses are JSON, `Cache-Control: no-store`. Errors are always
 | --- | --- | --- |
 | `POST /auth/apple` | `identity_token`, `nonce` (raw), `full_name?`, `device_name?` | Pass `SHA256(nonce)` to `ASAuthorizationAppleIDRequest.nonce`; send the **raw** nonce here. `full_name` is only available on first Apple sign-in. |
 | `POST /auth/google` | `id_token`, `nonce?`, `device_name?` | From GoogleSignIn-iOS `user.idToken.tokenString`. |
-| `POST /auth/dev` | `secret`, `email` | Simulator and CI only. 404 unless the server has `FOULAD_DEV_AUTH_SECRET`. Never ship it in release builds. |
+| `POST /auth/dev` | `secret`, `email` | Simulator and CI only. 404 unless the server has `FOULAD_DEV_AUTH_SECRET`. Never ship it in release builds. On production it accepts only reserved test addresses (`*.test`, `example.com`, …; otherwise `403 forbidden`, reason `test_accounts_only`), its sessions are never platform admin, and they see only test businesses. Real accounts sign in with Apple or Google. |
 | `POST /auth/refresh` | `refresh_token` | Returns a **new** refresh token; the old one is dead. Reusing an old one revokes the session (theft detection). |
 | `POST /auth/logout` | – | Revokes this device's session. |
 
@@ -101,5 +101,6 @@ All additive. Send `X-Sedra-Context: merchant` for Merchant View (see api.md).
 | `catalog.products.update` | Accepts `images` (full ordered list). |
 | `catalog.variants.create` / `update` / `delete` | Variations with options such as `{"Size":"M"}`; delete is sensitive (approval) and never removes the last variant. |
 | `team.members.set_role` | Owners only; not your own role; never the last owner. |
+| `delivery.options.list` / `create` / `update` / `delete` | Delivery fees and pickup points shown at checkout. Each option: `id`, `kind` (delivery or pickup), `name`, `name_ar`, `description`, `amount` (business currency, up to 3 decimals), `currency_code`, `enabled`, and `pickup` {name, address, city, hours, phone, map_url} for pickup points. Managers and owners change them. `enabled:false` hides an option but keeps it. The last enabled option cannot be removed. Stock still ships from the business's stock location. |
 
 Recording a manual or pay-at-location payment ("mark paid") is not available: it needs an owner decision because it records money without a gateway confirmation.

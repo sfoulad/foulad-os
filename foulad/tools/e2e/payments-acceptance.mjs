@@ -49,6 +49,12 @@ async function check(name, fn) {
   total++
   try { await fn(); console.log(`  ok   ${name}`) } catch (e) { failed++; console.log(`  FAIL ${name}: ${e.message}`) }
 }
+
+// Production has no test platform administrator (developer sessions there are confined to test businesses),
+// so platform-admin checks run against local/CI servers only. The same build is verified there.
+const PLATFORM = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE) || process.env.PLATFORM_ADMIN_TESTS === "1"
+let skipped = 0
+const adminCheck = (name, fn) => (PLATFORM ? check(name, fn) : (skipped++, console.log(`  skip ${name} (platform admin, local only)`), Promise.resolve()))
 const assert = (c, m) => { if (!c) throw new Error(m) }
 const MONEY = /^-?\d+\.\d{3}$/
 const FROM = new Date(Date.now() - 360 * 864e5).toISOString()
@@ -62,9 +68,16 @@ ctx.sa = await signIn(SUPER)
 async function member(role) {
   const tok = await signIn(`pay-${role}-${rid()}@example.com`)
   const uid = (await http("GET", "/sedra/app/me", { token: tok })).json.user.id
-  const r = await http("POST", `/sedra/app/admin/users/${uid}/memberships`, { token: ctx.sa, body: { tenant: T, role } })
-  if (r.status !== 200) throw new Error(`membership ${role}: ${JSON.stringify(r.json)}`)
-  return { tok, uid }
+  if (PLATFORM) {
+    const r = await http("POST", `/sedra/app/admin/users/${uid}/memberships`, { token: ctx.sa, body: { tenant: T, role } })
+    if (r.status !== 200) throw new Error(`membership ${role}: ${JSON.stringify(r.json)}`)
+    return { tok, uid }
+  }
+  // Production: the QA owner invites the account; signing in again admits it (verified email).
+  const email = (await http("GET", "/sedra/app/me", { token: tok })).json.user.email
+  const inv = await http("POST", "/sedra/app/invoke/team.invitations.create", { token: ctx.sa, body: { tenant: T, input: { role, email }, idempotency_key: `pay-${rid()}` } })
+  if (inv.status !== 200) throw new Error(`invite ${role}: ${JSON.stringify(inv.json)}`)
+  return { tok: await signIn(email), uid }
 }
 ctx.manager = await member("manager")
 ctx.viewer = await member("viewer")
@@ -170,13 +183,13 @@ await check("merchant payment ledger: decimal amounts, merchant money (not Sedra
 // ---- Platform billing (sandbox) ----
 const before = (await http("GET", "/sedra/app/admin/billing", { token: ctx.sa })).json?.accounts?.find((a) => a.handle === T)
 ctx.restore = { plan_code: before?.plan_code, status: before?.status, cycle: before?.cycle }
-await check("a complimentary business cannot be invoiced", async () => {
+await adminCheck("a complimentary business cannot be invoiced", async () => {
   await http("POST", `/sedra/app/admin/billing/accounts/${T}`, { token: ctx.sa, body: { status: "complimentary" } })
   const r = await http("POST", "/sedra/app/admin/billing/invoices", { token: ctx.sa, body: { tenant_id: T, period: "2040-01" } })
   assert(r.status === 409 && r.json.error.details?.reason === "complimentary", JSON.stringify(r.json))
 })
 
-await check("billing: priced plan, idempotent draft invoice, issue, sandbox payment, platform ledger", async () => {
+await adminCheck("billing: priced plan, idempotent draft invoice, issue, sandbox payment, platform ledger", async () => {
   const plans = (await http("GET", "/sedra/app/admin/plans", { token: ctx.sa })).json.plans
   const dev = plans.find((p) => p.code === "development")
   if (!plans.some((p) => p.code === "qa-priced" && p.status === "active")) {
@@ -213,7 +226,7 @@ await check("billing: priced plan, idempotent draft invoice, issue, sandbox paym
   ctx.inv = inv.id
 })
 
-await check("business sees its Sedra subscription and issued invoices (managers; not viewers or other businesses)", async () => {
+await adminCheck("business sees its Sedra subscription and issued invoices (managers; not viewers or other businesses)", async () => {
   const b = await http("GET", `/sedra/app/businesses/${T}/billing`, { token: ctx.manager.tok })
   assert(b.status === 200 && b.json.plan?.code === "qa-priced" && b.json.plan.price === "12.500" && b.json.account.status === "active" && b.json.account.mode === "sandbox", JSON.stringify(b.json).slice(0, 300))
   assert(b.json.invoices.some((x) => x.id === ctx.inv && x.status === "paid"), "invoice not listed")
@@ -223,7 +236,7 @@ await check("business sees its Sedra subscription and issued invoices (managers;
   assert((await http("GET", "/sedra/app/admin/billing", { token: ctx.manager.tok })).status === 403, "admin billing is platform-only")
 })
 
-await check("draft invoice can be voided and the period invoiced again", async () => {
+await adminCheck("draft invoice can be voided and the period invoiced again", async () => {
   const period = `${2040 + Math.floor(Math.random() * 59)}-${String(1 + Math.floor(Math.random() * 12)).padStart(2, "0")}`
   const a = (await http("POST", "/sedra/app/admin/billing/invoices", { token: ctx.sa, body: { tenant_id: T, period } })).json
   if (a.replayed) return
@@ -245,5 +258,5 @@ await check("agent tools: billing.get and payments.summary", async () => {
 await http("POST", `/sedra/app/admin/billing/accounts/${T}`, { token: ctx.sa, body: { ...(ctx.restore.plan_code && ctx.restore.plan_code !== "none" ? { plan_code: ctx.restore.plan_code } : { plan_code: "development" }), status: ctx.restore.status ?? "complimentary", cycle: ctx.restore.cycle ?? "monthly" } })
 for (const m of [ctx.manager, ctx.viewer]) await http("POST", `/sedra/app/admin/users/${m.uid}/memberships`, { token: ctx.sa, body: { tenant: T, remove: true } })
 
-console.log(`\n${total - failed}/${total} passed`)
+console.log(`\n${total - failed}/${total} passed${skipped ? `, ${skipped} skipped (platform admin, local only)` : ""}`)
 process.exit(failed ? 1 : 0)

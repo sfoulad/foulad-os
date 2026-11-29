@@ -362,7 +362,7 @@ app.get("/checkout", async (c) => {
             <form class="panel" method="post" action="/checkout/complete">
               <h2>{ctx.t.delivery_method}</h2>
               {options.map((o: any, idx: number) => (
-                <label class="opt"><input type="radio" name="option_id" value={o.id} checked={idx === 0} required /> <span class="grow">{o.name}</span> <span class="price">{money(Number(o.calculated_price?.calculated_amount ?? o.amount ?? 0), cart.currency_code, ctx.locale)}</span></label>
+                <label class="opt"><input type="radio" name="option_id" value={o.id} checked={idx === 0} required /> <span class="grow">{(ctx.locale === "ar" && o.data?.name_ar) || o.name}{o.data?.pickup ? <span class="small muted" style="display:block">{[o.data.pickup.name, o.data.pickup.address, o.data.pickup.city, o.data.pickup.hours].filter(Boolean).join(" · ")}</span> : null}</span> <span class="price">{money(Number(o.calculated_price?.calculated_amount ?? o.amount ?? 0), cart.currency_code, ctx.locale)}</span></label>
               ))}
               <h2>{ctx.t.payment}</h2>
               {gateways.length || sandboxCheckout(ctx) ? (

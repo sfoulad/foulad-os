@@ -1,0 +1,206 @@
+import { z } from "zod"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { createShippingOptionsWorkflow, deleteShippingOptionsWorkflow, updateShippingOptionsWorkflow } from "@medusajs/medusa/core-flows"
+import { defineCapability } from "../registry"
+import { TenantScope } from "../scope"
+import { FouladError } from "../errors"
+import { ensurePlatformBase } from "../provision"
+import { TENANT_MODULE } from "../../../modules/tenant"
+
+/**
+ * Delivery options and pickup points a business offers at checkout (Medusa shipping options on the business's
+ * own fulfillment set). Amounts are in the business currency (major units, BHD has 3 decimals). A pickup point
+ * is a pickup option with an address; stock still ships from the business's stock location, so checkout and
+ * inventory are unchanged. Disabled options are kept but hidden from checkout.
+ */
+const Amount = z.number().min(0).max(1000).refine((n) => Math.round(n * 1000) === n * 1000, "At most 3 decimals")
+const Text = (max: number) => z.string().trim().min(1).max(max)
+const Pickup = z.object({
+  name: Text(80),
+  address: Text(200),
+  city: Text(60).optional(),
+  hours: z.string().trim().max(120).optional(),
+  phone: z.string().trim().max(30).optional(),
+  map_url: z.string().url().max(300).refine((u) => /^https:\/\//.test(u), "Use an https link").optional(),
+}).strict()
+
+const OPTION_FIELDS = ["id", "name", "price_type", "data", "service_zone_id", "type.label", "type.code", "type.description", "rules.id", "rules.attribute", "rules.value", "prices.amount", "prices.currency_code", "prices.price_rules.attribute"]
+
+async function zonesOf(ctx: any) {
+  const locIds = await TenantScope.stockLocationIds(ctx.container, ctx.tenantId!)
+  if (!locIds.length) return []
+  const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({
+    entity: "stock_location",
+    fields: ["id", "name", "fulfillment_sets.id", "fulfillment_sets.type", "fulfillment_sets.service_zones.id", "fulfillment_sets.service_zones.shipping_options.id"],
+    filters: { id: locIds },
+  })
+  const out: { location_id: string; service_zone_id: string; option_ids: string[] }[] = []
+  for (const l of data as any[]) for (const fs of l.fulfillment_sets ?? []) for (const z of fs.service_zones ?? []) out.push({ location_id: l.id, service_zone_id: z.id, option_ids: (z.shipping_options ?? []).map((o: any) => o.id) })
+  return out
+}
+
+async function listOptions(ctx: any) {
+  const zones = await zonesOf(ctx)
+  const ids = zones.flatMap((z) => z.option_ids)
+  if (!ids.length) return []
+  const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "shipping_option", fields: OPTION_FIELDS, filters: { id: ids } })
+  const cur = (await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId)).default_currency_code ?? "bhd"
+  return (data as any[])
+    .filter((o) => !(o.rules ?? []).some((r: any) => r.attribute === "is_return" && String(r.value) === "true"))
+    .map((o) => view(o, cur))
+}
+
+function view(o: any, currency: string) {
+  const price = (o.prices ?? []).find((p: any) => p.currency_code === currency && !(p.price_rules ?? []).length) ?? (o.prices ?? [])[0]
+  const enabled = (o.rules ?? []).some((r: any) => r.attribute === "enabled_in_store" && String(r.value) === "true")
+  const pickup = o.data?.pickup ?? null
+  return {
+    id: o.id,
+    kind: pickup || /-pickup(-|$)/.test(o.type?.code ?? "") ? "pickup" : "delivery",
+    name: o.name,
+    name_ar: o.data?.name_ar ?? null,
+    description: o.type?.description ?? null,
+    amount: price ? Number(price.amount) : null,
+    currency_code: currency,
+    enabled,
+    pickup,
+  }
+}
+
+async function optionOfTenant(ctx: any, id: string) {
+  const zones = await zonesOf(ctx)
+  if (!zones.some((z) => z.option_ids.includes(id))) throw new FouladError("not_found", "Delivery option not found in this business")
+  const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "shipping_option", fields: OPTION_FIELDS, filters: { id } })
+  return data[0] as any
+}
+
+const rulesFor = (enabled: boolean) => [
+  { attribute: "enabled_in_store", value: enabled ? "true" : "false", operator: "eq" },
+  { attribute: "is_return", value: "false", operator: "eq" },
+]
+
+async function pricesFor(ctx: any, amount: number) {
+  const { region } = await ensurePlatformBase(ctx.container)
+  const cur = (await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId)).default_currency_code ?? "bhd"
+  return [{ currency_code: cur, amount }, { region_id: region.id, amount }]
+}
+
+defineCapability({
+  name: "delivery.options.list",
+  title: "List delivery options",
+  description: "Lists the selected business's delivery options and pickup points with their fees (business currency) and whether checkout offers them.",
+  action: "read",
+  scope: "inventory:read",
+  minRole: "viewer",
+  tenantScoped: true,
+  returnsUntrustedContent: true,
+  input: z.object({}).strict(),
+  handler: async (ctx) => ({ options: await listOptions(ctx) }),
+})
+
+defineCapability({
+  name: "delivery.options.create",
+  title: "Add a delivery option or pickup point",
+  description: "Adds a delivery option (flat fee) or a pickup point (with address, usually free) to the selected business's checkout. Supports dry_run.",
+  action: "write",
+  scope: "inventory:write",
+  minRole: "manager",
+  tenantScoped: true,
+  input: z.object({
+    kind: z.enum(["delivery", "pickup"]),
+    name: Text(80),
+    name_ar: Text(80).optional(),
+    description: z.string().trim().max(200).optional(),
+    amount: Amount.default(0),
+    enabled: z.boolean().default(true),
+    pickup: Pickup.optional().describe("Required for kind=pickup"),
+  }).strict(),
+  preview: async (_ctx, i) => ({ will_create: { kind: i.kind, name: i.name, amount: i.amount, enabled: i.enabled, pickup: i.pickup ?? null } }),
+  handler: async (ctx, i) => {
+    if (i.kind === "pickup" && !i.pickup) throw new FouladError("invalid_input", "A pickup point needs its address (pickup.name and pickup.address)")
+    if (i.kind === "delivery" && i.pickup) throw new FouladError("invalid_input", "Only pickup points take an address")
+    const [zone] = await zonesOf(ctx)
+    if (!zone) throw new FouladError("conflict", "This business has no delivery zone")
+    if (zone.option_ids.length >= 30) throw new FouladError("invalid_input", "A business can have at most 30 delivery options")
+    const { shippingProfile } = await ensurePlatformBase(ctx.container)
+    const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId)
+    const code = `${t.handle}-${i.kind}-${Date.now().toString(36)}`
+    const { result } = await createShippingOptionsWorkflow(ctx.container).run({
+      input: [{
+        name: i.name,
+        price_type: "flat",
+        provider_id: "manual_manual",
+        service_zone_id: zone.service_zone_id,
+        shipping_profile_id: shippingProfile.id,
+        type: { label: i.name, description: i.description ?? (i.pickup ? [i.pickup.address, i.pickup.hours].filter(Boolean).join(" · ") : ""), code },
+        data: { ...(i.name_ar ? { name_ar: i.name_ar } : {}), ...(i.pickup ? { pickup: i.pickup } : {}) },
+        prices: await pricesFor(ctx, i.amount),
+        rules: rulesFor(i.enabled),
+      }] as any,
+    })
+    return { option: view(await optionOfTenant(ctx, result[0].id), t.default_currency_code ?? "bhd") }
+  },
+})
+
+defineCapability({
+  name: "delivery.options.update",
+  title: "Change a delivery option",
+  description: "Changes the name, description, fee, pickup address or availability (enabled) of a delivery option of the selected business. Supports dry_run.",
+  action: "write",
+  scope: "inventory:write",
+  minRole: "manager",
+  tenantScoped: true,
+  input: z.object({
+    id: z.string(),
+    name: Text(80).optional(),
+    name_ar: Text(80).nullable().optional(),
+    description: z.string().trim().max(200).optional(),
+    amount: Amount.optional(),
+    enabled: z.boolean().optional(),
+    pickup: Pickup.optional(),
+  }).strict(),
+  preview: async (ctx, i) => {
+    const o = await optionOfTenant(ctx, i.id)
+    return { option_id: o.id, current: { name: o.name }, changes: Object.fromEntries(Object.entries(i).filter(([k]) => k !== "id")) }
+  },
+  handler: async (ctx, i) => {
+    const o = await optionOfTenant(ctx, i.id)
+    const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId)
+    const cur = view(o, t.default_currency_code ?? "bhd")
+    if (i.pickup && cur.kind !== "pickup") throw new FouladError("invalid_input", "Only pickup points take an address")
+    const data = { ...(o.data ?? {}) }
+    if (i.name_ar !== undefined) { if (i.name_ar) data.name_ar = i.name_ar; else delete data.name_ar }
+    if (i.pickup) data.pickup = i.pickup
+    const name = i.name ?? o.name
+    await updateShippingOptionsWorkflow(ctx.container).run({
+      input: [{
+        id: o.id,
+        name,
+        data,
+        type: { label: name, code: o.type?.code ?? `${t.handle}-${cur.kind}`, description: i.description ?? (i.pickup ? [i.pickup.address, i.pickup.hours].filter(Boolean).join(" · ") : o.type?.description ?? "") },
+        ...(i.enabled !== undefined ? { rules: rulesFor(i.enabled) } : {}),
+        ...(i.amount !== undefined ? { prices: await pricesFor(ctx, i.amount) } : {}),
+      }] as any,
+    })
+    return { option: view(await optionOfTenant(ctx, o.id), t.default_currency_code ?? "bhd") }
+  },
+})
+
+defineCapability({
+  name: "delivery.options.delete",
+  title: "Remove a delivery option",
+  description: "Removes a delivery option or pickup point from the selected business's checkout. Past orders keep their delivery details. To hide it temporarily, set enabled=false instead. Supports dry_run.",
+  action: "write",
+  scope: "inventory:write",
+  minRole: "manager",
+  tenantScoped: true,
+  input: z.object({ id: z.string() }).strict(),
+  preview: async (ctx, i) => ({ will_remove: (await optionOfTenant(ctx, i.id)).name }),
+  handler: async (ctx, i) => {
+    const o = await optionOfTenant(ctx, i.id)
+    const remaining = (await listOptions(ctx)).filter((x) => x.id !== o.id && x.enabled)
+    if (!remaining.length) throw new FouladError("conflict", "Keep at least one enabled delivery option, or the website cannot take orders")
+    await deleteShippingOptionsWorkflow(ctx.container).run({ input: { ids: [o.id] } })
+    return { removed: o.id }
+  },
+})

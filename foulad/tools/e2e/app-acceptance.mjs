@@ -54,6 +54,12 @@ async function check(name, fn) {
   try { const d = await fn(); results.push({ name, ok: true, ...(d ? { detail: d } : {}) }); console.log(`  ok   ${name}`) }
   catch (e) { failed++; results.push({ name, ok: false, error: String(e.message) }); console.log(`  FAIL ${name}: ${e.message}`) }
 }
+
+// Production has no test platform administrator (developer sessions there are confined to test businesses),
+// so platform-admin checks run against local/CI servers only. The same build is verified there.
+const PLATFORM = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE) || process.env.PLATFORM_ADMIN_TESTS === "1"
+let skipped = 0
+const adminCheck = (name, fn) => (PLATFORM ? check(name, fn) : (skipped++, console.log(`  skip ${name} (platform admin, local only)`), Promise.resolve()))
 const assert = (c, m) => { if (!c) throw new Error(m) }
 const ctx = {}
 // Marketplace writes go to the QA marketplace only; the Sedra Marketplace is read, never written.
@@ -105,7 +111,7 @@ await check("setup: marketplace business has commerce and marketplace modules en
     assert(r.status === 200, `${m} -> ${r.status} ${JSON.stringify(r.json).slice(0, 120)}`)
   }
 })
-await check("super admin: experience, queue, non-admins blocked from admin API", async () => {
+await adminCheck("super admin: experience, queue, non-admins blocked from admin API", async () => {
   ctx.super = await signIn(SUPER)
   const me = (await http("GET", "/sedra/app/me", { token: ctx.super.access_token })).json
   assert(me.is_super_admin && me.experience === "super_admin" && me.businesses.length >= 5, JSON.stringify(me).slice(0, 300))
@@ -114,7 +120,7 @@ await check("super admin: experience, queue, non-admins blocked from admin API",
   const blocked = await http("GET", "/sedra/app/admin/applications", { token: ctx.applicant.access_token })
   assert(blocked.status === 403, `applicant got ${blocked.status}`)
 })
-await check("approve vendor application -> vendor seat in marketplace", async () => {
+await adminCheck("approve vendor application -> vendor seat in marketplace", async () => {
   const r = await http("POST", `/sedra/app/admin/applications/${ctx.appId}/decide`, { token: ctx.super.access_token, body: { decision: "approve", commission_rate: 15 } })
   assert(r.status === 200 && r.json.application.status === "approved" && r.json.application.result.vendor_id, JSON.stringify(r.json))
   ctx.newVendor = r.json.application.result.vendor_id
@@ -250,7 +256,7 @@ await check("vendor approval: visible and decidable only within the vendor", asy
 })
 
 // ---- own-store (option a) ----
-await check("own-store application provisions a new business owned by the applicant", async () => {
+await adminCheck("own-store application provisions a new business owned by the applicant", async () => {
   const s = await signIn(`brand-${rid()}@example.com`)
   const a = await http("POST", "/sedra/app/applications", { token: s.access_token, body: { kind: "own_store", business_name: `Sitra Sweets ${rid()}`, category: "Food" } })
   assert(a.status === 200, JSON.stringify(a.json))
@@ -262,7 +268,7 @@ await check("own-store application provisions a new business owned by the applic
   const cfg = (await http("GET", "/store/sedra/tenant", { pk })).json
   assert(cfg.tenant.handle === d.json.application.result.handle, "storefront key not working")
 })
-await check("rejected application shows rejected status", async () => {
+await adminCheck("rejected application shows rejected status", async () => {
   const s = await signIn(`reject-${rid()}@example.com`)
   const a = await http("POST", "/sedra/app/applications", { token: s.access_token, body: { kind: "own_store", business_name: "Spam Co" } })
   await http("POST", `/sedra/app/admin/applications/${a.json.application.id}/decide`, { token: ctx.super.access_token, body: { decision: "reject", note: "Incomplete" } })
@@ -298,23 +304,23 @@ await check("auth providers endpoint lists public providers only", async () => {
   const r = await http("GET", "/sedra/app/auth/providers")
   assert(r.status === 200 && Array.isArray(r.json.providers) && !r.json.providers.some((p) => p.id === "dev"), JSON.stringify(r.json))
 })
-await check("admin routes refuse non-super-admins", async () => {
+await adminCheck("admin routes refuse non-super-admins", async () => {
   for (const p of ["/sedra/app/admin/overview", "/sedra/app/admin/api-clients", "/sedra/app/admin/audit", "/sedra/app/admin/tenants", "/sedra/app/admin/health"]) {
     const r = await http("GET", p, { token: ctx.applicant.access_token })
     assert(r.status === 403, `${p} -> ${r.status}`)
   }
 })
-await check("admin overview aggregates the platform", async () => {
+await adminCheck("admin overview aggregates the platform", async () => {
   const o = (await http("GET", "/sedra/app/admin/overview?days=7", { token: ctx.super.access_token })).json
   assert(o.businesses?.total > 0 && typeof o.approvals?.pending === "number" && o.sales?.days === 7 && Array.isArray(o.legacy_api_usage), JSON.stringify(o).slice(0, 300))
 })
-await check("admin tenants are paginated with a cursor", async () => {
+await adminCheck("admin tenants are paginated with a cursor", async () => {
   const a = (await http("GET", "/sedra/app/admin/tenants?limit=1", { token: ctx.super.access_token })).json
   assert(a.tenants.length === 1 && a.count >= 2 && a.next_cursor, JSON.stringify(a))
   const b = (await http("GET", `/sedra/app/admin/tenants?limit=1&cursor=${a.next_cursor}`, { token: ctx.super.access_token })).json
   assert(b.tenants[0].id !== a.tenants[0].id, "cursor did not advance")
 })
-await check("admin audit: platform-wide, filtered and paginated", async () => {
+await adminCheck("admin audit: platform-wide, filtered and paginated", async () => {
   const a = (await http("GET", "/sedra/app/admin/audit?limit=2", { token: ctx.super.access_token })).json
   assert(a.entries.length === 2 && a.next_cursor, JSON.stringify(a).slice(0, 200))
   const b = (await http("GET", `/sedra/app/admin/audit?limit=2&cursor=${a.next_cursor}`, { token: ctx.super.access_token })).json
@@ -322,7 +328,7 @@ await check("admin audit: platform-wide, filtered and paginated", async () => {
   const p = (await http("GET", "/sedra/app/admin/audit?status=problems&limit=5", { token: ctx.super.access_token })).json
   assert(p.entries.every((e) => e.status === "failed" || e.status === "denied"), "status filter")
 })
-await check("admin API clients: issue read-only, appears in list, works, revoke kills it", async () => {
+await adminCheck("admin API clients: issue read-only, appears in list, works, revoke kills it", async () => {
   const iss = await http("POST", "/sedra/app/admin/api-clients", { token: ctx.super.access_token, body: { name: `acceptance ${rid()}`, kind: "integration", preset: "read_only", tenants: [{ tenant: MKT, role: "viewer" }], expires_in_days: 1 } })
   assert(iss.status === 200 && /^sdr_int_/.test(iss.json.token), JSON.stringify(iss.json).slice(0, 200))
   const list = (await http("GET", "/sedra/app/admin/api-clients?status=active", { token: ctx.super.access_token })).json
@@ -334,12 +340,12 @@ await check("admin API clients: issue read-only, appears in list, works, revoke 
   const dead = await http("POST", "/sedra/agent/invoke/platform.whoami", { token: iss.json.token, body: {} })
   assert(dead.status === 401, `revoked credential ${dead.status}`)
 })
-await check("admin health reports each service", async () => {
+await adminCheck("admin health reports each service", async () => {
   const h = (await http("GET", "/sedra/app/admin/health", { token: ctx.super.access_token })).json
   const names = (h.services ?? []).map((s) => s.name)
   assert(["postgres", "redis", "background_jobs", "mcp"].every((n) => names.includes(n)) && ["ok", "degraded", "down"].includes(h.overall), JSON.stringify(h).slice(0, 300))
 })
-await check("admin backup is guarded (configured: runs or is rate-limited; otherwise 409)", async () => {
+await adminCheck("admin backup is guarded (configured: runs or is rate-limited; otherwise 409)", async () => {
   const r = await http("POST", "/sedra/app/admin/backups/run", { token: ctx.applicant.access_token })
   assert(r.status === 403, `non-admin ${r.status}`)
 })
@@ -353,18 +359,18 @@ await check("legacy /foulad paths still work and are marked deprecated", async (
 })
 
 // ---- Step 1: platform administration completion ----
-await check("admin analytics: series and by-business from aggregates", async () => {
+await adminCheck("admin analytics: series and by-business from aggregates", async () => {
   const a = (await http("GET", "/sedra/app/admin/analytics?interval=week", { token: ctx.super.access_token })).json
   assert(Array.isArray(a.series) && Array.isArray(a.by_business) && a.period.interval === "week", JSON.stringify(a).slice(0, 200))
   assert(a.series.every((r) => typeof r.gross === "string" && /^-?\d+(\.\d+)?$/.test(r.gross)), "amounts are decimal strings")
   const bad = await http("GET", "/sedra/app/admin/analytics?interval=hour", { token: ctx.super.access_token })
   assert(bad.status === 400, `bad interval ${bad.status}`)
 })
-await check("admin finance keeps merchant sales, marketplace and Sedra revenue separate", async () => {
+await adminCheck("admin finance keeps merchant sales, marketplace and Sedra revenue separate", async () => {
   const f = (await http("GET", "/sedra/app/admin/finance", { token: ctx.super.access_token })).json
   assert(f.merchant_sales && f.marketplace && f.sedra_platform_revenue && /NOT Sedra revenue/.test(f.merchant_sales.description), JSON.stringify(f).slice(0, 200))
 })
-await check("admin users: list, detail, membership change audited, last owner protected", async () => {
+await adminCheck("admin users: list, detail, membership change audited, last owner protected", async () => {
   const l = (await http("GET", "/sedra/app/admin/users?limit=5&sort=-created_at", { token: ctx.super.access_token })).json
   assert(l.users.length >= 1 && typeof l.count === "number", JSON.stringify(l).slice(0, 200))
   const target = await signIn(`member-${rid()}@example.com`)
@@ -381,7 +387,7 @@ await check("admin users: list, detail, membership change audited, last owner pr
   const rv = await http("POST", `/sedra/app/admin/users/${uid}/sessions/revoke`, { token: ctx.super.access_token })
   assert(rv.json.revoked >= 1 && (await http("GET", "/sedra/app/me", { token: target.access_token })).status === 401, "sessions revoked")
 })
-await check("admin approvals, devices, mcp, domains, notifications, tenant detail respond", async () => {
+await adminCheck("admin approvals, devices, mcp, domains, notifications, tenant detail respond", async () => {
   for (const p of ["/sedra/app/admin/approvals?limit=3", "/sedra/app/admin/devices?limit=3&sort=-created_at", "/sedra/app/admin/mcp?days=7", "/sedra/app/admin/domains", "/sedra/app/admin/notifications", `/sedra/app/admin/tenants/${MKT}`]) {
     const r = await http("GET", p, { token: ctx.super.access_token })
     assert(r.status === 200, `${p} -> ${r.status} ${JSON.stringify(r.json).slice(0, 120)}`)
@@ -390,7 +396,7 @@ await check("admin approvals, devices, mcp, domains, notifications, tenant detai
     assert((await http("GET", p, { token: ctx.applicant.access_token })).status === 403, `${p} must be super admin only`)
   }
 })
-await check("notification inbox records notifications and marks them read", async () => {
+await adminCheck("notification inbox records notifications and marks them read", async () => {
   const s = await signIn(`inbox-${rid()}@example.com`)
   const app = await http("POST", "/sedra/app/applications", { token: s.access_token, body: { kind: "own_store", business_name: `Inbox Co ${rid()}` } })
   const inbox = (await http("GET", "/sedra/app/notifications", { token: ctx.super.access_token })).json
@@ -437,7 +443,7 @@ await check("only owners change modules; members can read their modules and expe
   const out = await http("GET", `/sedra/app/businesses/qa-shop/experience`, { token: ctx.applicant.access_token })
   assert(out.status === 403, `other business -> ${out.status}`)
 })
-await check("entitlements: default plan, audited override, and an un-entitled module cannot be enabled", async () => {
+await adminCheck("entitlements: default plan, audited override, and an un-entitled module cannot be enabled", async () => {
   const e = (await http("GET", `/sedra/app/businesses/${MKT}/entitlements`, { token: ctx.super.access_token })).json
   assert(e.plan?.code === "development" && e.modules["commerce.physical"] === true, JSON.stringify(e).slice(0, 200))
   const ov = await http("POST", `/sedra/app/admin/tenants/${MKT}/entitlements`, { token: ctx.super.access_token, body: { override: { key: "modules.devices.vending", value: false, reason: "acceptance: entitlement removal" } } })
@@ -562,6 +568,6 @@ await check("domains: reserved names refused, subdomain, custom domain ownership
   for (const id of [sub.json.domain.id, cust.json.domain.id]) assert((await http("POST", `/sedra/app/businesses/${W}/domains/${id}/remove`, { token: ctx.super.access_token })).status === 200, "remove")
 })
 
-console.log(`\n${results.length - failed}/${results.length} passed`)
+console.log(`\n${results.length - failed}/${results.length} passed${skipped ? `, ${skipped} skipped (platform admin, local only)` : ""}`)
 if (process.env.REPORT) fs.writeFileSync(process.env.REPORT, JSON.stringify({ base_url: BASE, at: new Date().toISOString(), passed: results.length - failed, failed, results }, null, 2))
 process.exit(failed ? 1 : 0)

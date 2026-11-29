@@ -58,6 +58,12 @@ async function check(name, fn) {
     console.log(`  FAIL ${name}: ${e.message || e}`)
   }
 }
+
+// Production has no test platform administrator (developer sessions there are confined to test businesses),
+// so platform-admin checks run against local/CI servers only. The same build is verified there.
+const PLATFORM = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE) || process.env.PLATFORM_ADMIN_TESTS === "1"
+let skipped = 0
+const adminCheck = (name, fn) => (PLATFORM ? check(name, fn) : (skipped++, console.log(`  skip ${name} (platform admin, local only)`), Promise.resolve()))
 function assert(cond, msg) { if (!cond) throw new Error(msg) }
 
 const OP = S.api_clients.operator.token
@@ -313,11 +319,18 @@ await check("AI sales reporting", async () => {
 })
 
 // ---------- human approval + admin isolation ----------
-await check("admin login (platform admin, merchant owner)", async () => {
-  const a = await http("POST", "/auth/user/emailpass", { body: S.platform_admin })
+await check("admin login (platform admin locally, merchant owner)", async () => {
   const m = await http("POST", "/auth/user/emailpass", { body: S.isolation_owner ?? S.midad_owner })
-  assert(a.json.token && m.json.token, "admin login failed")
-  ctx.adminToken = a.json.token
+  if (PLATFORM) {
+    const a = await http("POST", "/auth/user/emailpass", { body: S.platform_admin })
+    assert(a.json.token, "platform admin login failed")
+    ctx.adminToken = a.json.token
+  } else {
+    // Production: the seeded password login of the former test platform admin no longer exists.
+    const a = await http("POST", "/auth/user/emailpass", { body: S.platform_admin })
+    assert(!a.json?.token, "seeded platform-admin password login still works on production")
+  }
+  assert(m.json.token, "merchant owner login failed")
   ctx.merchantToken = m.json.token
 })
 await check("merchant owner blocked from un-scoped core Admin API", async () => {
@@ -326,14 +339,16 @@ await check("merchant owner blocked from un-scoped core Admin API", async () => 
   const ov = await http("GET", "/admin/foulad/overview", { token: ctx.merchantToken })
   const seen = (ov.json.tenants ?? []).map((t) => t.handle)
   assert(ov.status === 200 && seen.includes(OTHER) && !seen.includes("qa-shop") && !seen.includes("foulad-store"), JSON.stringify(seen))
-  const pa = await http("GET", "/admin/products?limit=1", { token: ctx.adminToken })
-  assert(pa.status === 200, `platform admin got ${pa.status}`)
+  if (PLATFORM) {
+    const pa = await http("GET", "/admin/products?limit=1", { token: ctx.adminToken })
+    assert(pa.status === 200, `platform admin got ${pa.status}`)
+  }
 })
 await check("merchant owner cannot decide another tenant's approval", async () => {
   const r = await http("POST", `/admin/foulad/approvals/${ctx.priceApproval}/decide`, { token: ctx.merchantToken, body: { decision: "approve" } })
   assert(r.status === 404, `got ${r.status}`)
 })
-await check("human approval executes the sensitive change", async () => {
+await adminCheck("human approval executes the sensitive change", async () => {
   const r = await http("POST", `/admin/foulad/approvals/${ctx.priceApproval}/decide`, { token: ctx.adminToken, body: { decision: "approve" } })
   assert(r.json.status === "executed", JSON.stringify(r.json).slice(0, 400))
   const p = (await agent(OP, "catalog.products.get", "qa-shop", { id: ctx.lamp.id })).json.data
@@ -341,7 +356,7 @@ await check("human approval executes the sensitive change", async () => {
   const again = await http("POST", `/admin/foulad/approvals/${ctx.priceApproval}/decide`, { token: ctx.adminToken, body: { decision: "approve" } })
   assert(again.status === 409, "approval executed twice")
 })
-await check("refund requires approval; executes after capture + approval", async () => {
+await adminCheck("refund requires approval; executes after capture + approval", async () => {
   const o = (await agent(OP, "orders.get", "qa-shop", { id: ctx.order.id })).json.data
   const cap = await http("POST", `/admin/payments/${o.payments[0].id}/capture`, { token: ctx.adminToken, body: {} })
   assert(cap.status === 200, `capture ${cap.status} ${JSON.stringify(cap.json)}`)
@@ -409,6 +424,6 @@ await check("AI can read device state but no actuation capability exists", async
   assert(!caps.some((n) => /dispense|actuat|unlock|motor/i.test(n)), "actuation capability exposed")
 })
 
-console.log(`\n${results.length - failed}/${results.length} passed`)
+console.log(`\n${results.length - failed}/${results.length} passed${skipped ? `, ${skipped} skipped (platform admin, local only)` : ""}`)
 if (process.env.REPORT) fs.writeFileSync(process.env.REPORT, JSON.stringify({ base_url: BASE, at: new Date().toISOString(), passed: results.length - failed, failed, results }, null, 2))
 process.exit(failed ? 1 : 0)

@@ -22,12 +22,18 @@ const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, ""
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || path.join(HERE, "../../apps/backend/.seed-secrets.json"), "utf8"))
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
 const WRITE = process.argv.includes("--write")
+// Production has no test platform administrator: developer sessions there see test businesses only. So against
+// production the check reads the QA businesses and skips platform-admin endpoints (checked locally, same build).
+const PLATFORM = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE) || process.env.PLATFORM_ADMIN_TESTS === "1"
 // Read-only (GET and read capabilities). It never writes; the baseline was recorded on these stable businesses.
-const T = process.env.COMPAT_TENANT || "midad-store"
+const T = process.env.COMPAT_TENANT || (PLATFORM ? "midad-store" : "qa-shop")
 // Publishable keys are public; Midad Store is a real business and is not in test secrets.
 const PUBLIC_PK = { "midad-store": "pk_7228499889dc4775b091c98dfcd9703734b05a3dbd98a913745ae95db545c40e" }
-const PK = S.tenants[T]?.publishable_key ?? PUBLIC_PK[T]
-const MKT = "foulad-market"
+// Public storefront reads always use a real business's public key (test businesses are hidden from the public).
+// Locally the production key does not exist, so a seeded key is used.
+const LOCAL_BASE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)
+const PK = LOCAL_BASE ? (S.tenants[T]?.publishable_key ?? S.tenants["qa-shop"].publishable_key) : PUBLIC_PK["midad-store"]
+const MKT = PLATFORM ? "foulad-market" : "qa-market"
 // Reservation reads use a QA business with reservations enabled (read only); real businesses may switch modules off.
 const BOOKING_T = process.env.COMPAT_BOOKING_TENANT || "qa-shop"
 
@@ -106,16 +112,21 @@ function shape(v, p = "$", out = new Map(), inArray = false) {
 const ser = (m) => Object.fromEntries([...m].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, { types: [...v.types].sort(), required: v.required }]))
 
 const current = {}
+// Platform-admin endpoints (and the customer detail that is found through them) are local-only.
+const adminOnly = (ep) => /\/sedra\/app\/admin\//.test(ep.path) || ep.path.includes("{customer}")
+const skippedKeys = new Set()
 const selfId = (await http("/sedra/app/me", { token: tok })).json?.user?.id
 // A customer related to the compat business (read-only detail endpoints).
 const customerId = (await http("/sedra/app/admin/customers?limit=20", { token: tok })).json?.customers?.find((c) => c.businesses_count > 0)?.id ?? "cus_none"
 const customerBusiness = (await http(`/sedra/app/admin/customers/${customerId}`, { token: tok })).json?.businesses?.[0]?.handle ?? T
 for (const ep of ENDPOINTS) {
+  if (!PLATFORM && adminOnly(ep)) { skippedKeys.add(ep.key ?? ep.path.replace(new RegExp(T, "g"), "{tenant}")); continue }
   const path = ep.path.replace("{self}", selfId).replace("{customer_business}", customerBusiness).replace("{customer}", customerId)
   const r = await http(path, { ...(ep.auth === "app" ? { token: tok } : ep.auth === "store" ? { pk: ep.pk === "booking" ? S.tenants[BOOKING_T].publishable_key : PK } : {}), method: ep.method, body: ep.body })
   current[ep.key ?? ep.path.replace(new RegExp(T, "g"), "{tenant}")] = { status: r.status, shape: r.status === 200 ? ser(shape(r.json)) : null }
 }
 
+if (WRITE && !PLATFORM) { console.error("Record the baseline against a local server (platform-admin endpoints are not readable on production)."); process.exit(2) }
 if (WRITE) {
   const old = fs.existsSync(BASELINE) ? JSON.parse(fs.readFileSync(BASELINE, "utf8")).endpoints : {}
   // Merge: keep every recorded path (types are widened, never narrowed) so data-dependent fields stay protected.
@@ -139,6 +150,7 @@ let failures = 0, warnings = 0
 const fail = (m) => { failures++; console.log(`  FAIL ${m}`) }
 for (const [ep, b] of Object.entries(base)) {
   const c = current[ep]
+  if (!c && skippedKeys.has(ep)) continue
   if (!c) { fail(`${ep}: endpoint no longer checked (removing a consumed endpoint is a breaking change)`); continue }
   if (b.status === 200 && c.status !== 200) { fail(`${ep}: status ${c.status}, was 200`); continue }
   if (!c.shape) continue
@@ -161,5 +173,5 @@ for (const [ep, b] of Object.entries(base)) {
 }
 const n = Object.keys(base).length
 console.log(`\n${failures ? `${failures} breaking change(s)` : "no breaking changes"} across ${n} endpoints${warnings ? `, ${warnings} warning(s)` : ""}`)
-console.log(`${failures ? 0 : n}/${n} passed`)
+console.log(`${failures ? 0 : n - skippedKeys.size}/${n - skippedKeys.size} passed${skippedKeys.size ? `, ${skippedKeys.size} skipped (platform admin, local only)` : ""}`)
 process.exit(failures ? 1 : 0)

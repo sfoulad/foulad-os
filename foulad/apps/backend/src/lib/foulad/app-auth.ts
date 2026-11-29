@@ -7,6 +7,8 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { actorFromUser } from "./actor"
 import { hashInviteCode } from "./invites"
+import { devSessionsRestricted, isTestEmail } from "./test-accounts"
+import { isTestBusiness } from "./test-business"
 import { identityProvider, registerIdentityProvider, type VerifiedIdentity } from "./identity"
 
 type Container = any
@@ -77,6 +79,7 @@ export function verifyDev(secret: string, email: string): VerifiedIdentity {
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) throw new FouladError("unauthenticated", "Invalid developer secret")
   const e = String(email).trim().toLowerCase()
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) throw new FouladError("invalid_input", "Valid email required")
+  if (devSessionsRestricted() && !isTestEmail(e)) throw new FouladError("forbidden", "Developer sign-in is limited to test accounts", { reason: "test_accounts_only" })
   return { provider: "dev", subject: `dev:${e}`, email: e, emailVerified: true, privateRelay: false }
 }
 
@@ -137,7 +140,7 @@ export async function userForIdentity(container: Container, id: VerifiedIdentity
   await access.updateAppIdentities({ id: identity.id, last_login_at: new Date(), ...(id.email ? { email: id.email, email_verified: id.emailVerified } : {}) })
 
   // Super-admin bootstrap from configuration (never from client input).
-  if (id.email && id.emailVerified && list(process.env.FOULAD_SUPERADMIN_EMAILS).map((e) => e.toLowerCase()).includes(id.email)) {
+  if (!(id.provider === "dev" && devSessionsRestricted()) && id.email && id.emailVerified && list(process.env.FOULAD_SUPERADMIN_EMAILS).map((e) => e.toLowerCase()).includes(id.email)) {
     const tenants = container.resolve(TENANT_MODULE)
     if (!(await tenants.listPlatformAdmins({ user_id: userId })).length) await tenants.createPlatformAdmins({ user_id: userId })
   }
@@ -235,5 +238,15 @@ export async function appActor(container: Container, authorization?: string) {
   const [s] = await container.resolve(APP_ACCESS_MODULE).listAppSessions({ id: claims.sid }, { take: 1 })
   if (!s || s.revoked_at || s.user_id !== claims.sub) throw new FouladError("unauthenticated", "Session revoked")
   const actor = await actorFromUser(container, claims.sub)
+  if (s.provider === "dev" && devSessionsRestricted()) return { actor: await confineToTestBusinesses(container, actor), sessionId: s.id }
   return { actor, sessionId: s.id }
+}
+
+/** Production developer sessions: never platform admin, and only test-business memberships. */
+async function confineToTestBusinesses(container: Container, actor: any) {
+  const ids = Object.keys(actor.memberships ?? {})
+  const tenants = ids.length ? await container.resolve(TENANT_MODULE).listTenants({ id: ids }, { take: ids.length }) : []
+  const allowed = new Set(tenants.filter((t: any) => isTestBusiness(t)).map((t: any) => t.id))
+  const keep = (o: Record<string, any> = {}) => Object.fromEntries(Object.entries(o).filter(([k]) => allowed.has(k)))
+  return { ...actor, platformAdmin: false, memberships: keep(actor.memberships), vendorScopes: keep(actor.vendorScopes) }
 }
