@@ -55,7 +55,8 @@ export const authorizeHandler = {
     if (url.pathname === "/" && request.method === "GET") {
       return page("Sedra MCP gateway", `<h1>Sedra MCP gateway</h1>
 <p>Remote MCP endpoint for authorized AI assistants (bring your own AI).</p>
-<p class="kv">Endpoint: <code>${esc(url.origin)}/mcp</code> (Streamable HTTP)<br>Auth: OAuth 2.1 with PKCE and dynamic client registration, or a Sedra API credential as a Bearer token.</p>`)
+<p class="kv">Endpoint: <code>${esc(url.origin)}/mcp</code> (Streamable HTTP)<br>Auth: OAuth 2.1 with PKCE and dynamic client registration (sign in with a one-time connect code from the Sedra app), or a Sedra API credential as a Bearer token.</p>
+<p>Guide: <a href="https://developers.sedra.one/ai/claude/">Connect Claude to Sedra</a></p>`)
     }
 
     if (url.pathname === "/authorize" && request.method === "GET") {
@@ -71,13 +72,20 @@ export const authorizeHandler = {
       return page("Connect to Sedra", `<h1>Connect an AI assistant</h1>
 <p><strong>${esc(client?.clientName ?? "An MCP client")}</strong> wants to operate Sedra on your behalf.</p>
 <p class="kv">Redirect: <code>${esc(oauthReq.redirectUri)}</code></p>
-<p>Paste a Sedra API credential. Its scopes and business roles decide what the assistant can do, and you can revoke it in the Sedra app at any time.</p>
+<p>In the Sedra app, open <strong>AI &amp; Integrations</strong>, choose <strong>Connect an AI assistant</strong> and enter the code it shows. You choose what the assistant may do there, and you can disconnect it at any time.</p>
+<form method="post" action="/authorize" autocomplete="off">
+<input type="hidden" name="state_id" value="${esc(stateId)}">
+<label for="c">Connect code</label>
+<input id="c" name="code" required placeholder="SDR-XXXX-XXXX" spellcheck="false" autocapitalize="characters" inputmode="text" maxlength="20" pattern="[A-Za-z0-9-]{8,20}">
+<button type="submit">Connect</button>
+</form>
+<details style="margin-top:1.25rem"><summary class="kv">Developers: use a Sedra API credential instead</summary>
 <form method="post" action="/authorize" autocomplete="off">
 <input type="hidden" name="state_id" value="${esc(stateId)}">
 <label for="t">Sedra API credential</label>
-<input id="t" name="token" type="password" required placeholder="sdr_ai_..." spellcheck="false">
+<input id="t" name="token" type="password" placeholder="sdr_ai_..." spellcheck="false">
 <button type="submit">Authorize</button>
-</form>`)
+</form></details>`)
     }
 
     if (url.pathname === "/authorize" && request.method === "POST") {
@@ -88,10 +96,20 @@ export const authorizeHandler = {
       if (!raw) return page("Expired", `<h1>Request expired</h1><p>Start the connection again from your AI client.</p>`, 400)
       await env.OAUTH_KV.delete(`authz:${stateId}`) // single use
       const oauthReq = JSON.parse(raw)
-      if (!isFouladToken(token)) return page("Invalid credential", `<h1>Invalid credential</h1><p class="err">That is not a Sedra API credential.</p>`, 400)
+      const code = String(form.get("code") ?? "").trim()
+      let tokenToUse = token
+      if (code) {
+        // One-time connect code from the Sedra app: Sedra mints the assistant's credential now; nobody sees it.
+        const client = await env.OAUTH_PROVIDER.lookupClient(oauthReq.clientId).catch(() => null)
+        const r = await fetch(`${env.FOULAD_API_URL.replace(/\/$/, "")}/sedra/agent/connect/redeem`, { method: "POST", headers: { "content-type": "application/json", "user-agent": "sedra-mcp-gateway/0.3", "x-forwarded-for": request.headers.get("cf-connecting-ip") ?? "" }, body: JSON.stringify({ code, client_name: client?.clientName ?? undefined }) })
+        const j: any = await r.json().catch(() => null)
+        if (!r.ok || !j?.token) return page("Code not accepted", `<h1>Code not accepted</h1><p class="err">${esc(j?.error?.user_message?.en ?? j?.error?.message ?? "This code is not valid, expired or was already used.")}</p><p>Create a new code in the Sedra app and start the connection again from your assistant.</p>`, 400)
+        tokenToUse = j.token
+      }
+      if (!isFouladToken(tokenToUse)) return page("Invalid credential", `<h1>Invalid credential</h1><p class="err">Enter the connect code from the Sedra app.</p>`, 400)
       let actor
       try {
-        actor = (await new FouladApi(env.FOULAD_API_URL, token).catalog()).actor
+        actor = (await new FouladApi(env.FOULAD_API_URL, tokenToUse).catalog()).actor
       } catch {
         return page("Invalid credential", `<h1>Credential rejected</h1><p class="err">Sedra did not accept this credential (revoked, expired or wrong).</p>`, 401)
       }
@@ -100,7 +118,7 @@ export const authorizeHandler = {
         userId: actor.id,
         metadata: { label: actor.name ?? actor.id },
         scope: oauthReq.scope ?? ["sedra"],
-        props: { apiToken: token, actorId: actor.id, actorName: actor.name },
+        props: { apiToken: tokenToUse, actorId: actor.id, actorName: actor.name },
       })
       return Response.redirect(redirectTo, 302)
     }

@@ -92,6 +92,12 @@ export default defineMiddlewares({
     { matcher: "/sedra/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },
     { matcher: "/foulad/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },
     { matcher: "/sedra/app/businesses/:tenant/media", methods: ["POST"], bodyParser: { sizeLimit: "7mb" } },
+    // Single-use image upload links: raw bytes are streamed by the route (15 MB limit enforced there).
+    { matcher: "/sedra/media/upload/:token", methods: ["PUT", "POST"], bodyParser: false },
+    { matcher: "/foulad/media/upload/:token", methods: ["PUT", "POST"], bodyParser: false },
+    // Capability calls may carry a payment receipt (base64, at most 2 MB).
+    { matcher: "/sedra/app/invoke/:capability", methods: ["POST"], bodyParser: { sizeLimit: "4mb" } },
+    { matcher: "/foulad/app/invoke/:capability", methods: ["POST"], bodyParser: { sizeLimit: "4mb" } },
     { matcher: "/foulad/app/businesses/:tenant/media", methods: ["POST"], bodyParser: { sizeLimit: "7mb" } },
     { matcher: "/foulad/*", middlewares: [legacyPath] },
     { matcher: "/store/foulad/*", middlewares: [legacyPath] },

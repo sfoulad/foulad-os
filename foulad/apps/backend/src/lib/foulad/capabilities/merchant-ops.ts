@@ -1,0 +1,305 @@
+import { z } from "zod"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
+import { createOrderShipmentWorkflow, markOrderFulfillmentAsDeliveredWorkflow, updateOrderWorkflow } from "@medusajs/medusa/core-flows"
+import { defineCapability } from "../registry"
+import { FouladError } from "../errors"
+import { TENANT_MODULE } from "../../../modules/tenant"
+import { MARKETPLACE_MODULE } from "../../../modules/marketplace"
+import { assertScopedOrder, TenantScope } from "../scope"
+import { businessCustomer, businessCustomers, updateRelationship } from "../customers"
+import { maskEmail, maskPhone } from "../redact"
+import { applyToMarketplace, setParticipationStatus, submitListing, unpublishListing } from "../participation"
+import { isTestBusiness } from "../test-business"
+import { entitlementsOf, INDUSTRIES, moduleStates } from "../business-modules"
+import { businessRoles, channelsFor, operatorOf } from "../architecture"
+import { addDomain, checkDomain, instructionsFor } from "../website"
+import { findOrderIds } from "../order-queries"
+import { periodRange } from "./intelligence"
+import { decimalsOf } from "../offline-payments"
+import { mediaUsage } from "../media-library"
+
+/**
+ * Merchant operations shared by the Sedra app and AI assistants: customers (data-minimised for AI), orders
+ * shipping and delivery, marketplace participation, promotion performance and business usage.
+ */
+const mask = (ctx: any, v: any) => {
+  if (ctx.actor.type === "user") return v
+  // AI assistants see contact details masked: they can identify and segment customers, not harvest them.
+  const walk = (o: any): any => Array.isArray(o) ? o.map(walk) : o && typeof o === "object"
+    ? Object.fromEntries(Object.entries(o).map(([k, x]) => [k, /email/i.test(k) && typeof x === "string" ? maskEmail(x) : /phone/i.test(k) && typeof x === "string" ? maskPhone(x) : walk(x)]))
+    : o
+  return walk(v)
+}
+
+/* ---------------------------------------------------------------- customers */
+
+defineCapability({
+  name: "customers.get",
+  title: "Customer profile",
+  description: "A customer of this business: profile, order and reservation history with this business only, spending, notes and communication preferences. Never shows activity with other businesses. Contact details are masked for AI assistants.",
+  action: "read", scope: "customers:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({ customer_id: z.string().min(3).max(64) }).strict(),
+  handler: async (ctx, i) => mask(ctx, await businessCustomer(ctx.container, ctx.actor, ctx.tenantId!, i.customer_id)),
+})
+
+defineCapability({
+  name: "customers.search",
+  title: "Search customers",
+  description: "Searches this business's customers (name or email) with spending and activity, for segmentation (for example repeat buyers or customers who have not ordered for a while). Contact details are masked for AI assistants.",
+  action: "read", scope: "customers:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({ q: z.string().max(100).optional(), sort: z.string().max(30).optional(), limit: z.number().int().min(1).max(100).default(25), cursor: z.string().max(200).optional() }).strict(),
+  handler: async (ctx, i) => mask(ctx, await businessCustomers(ctx.container, ctx.actor, ctx.tenantId!, i)),
+})
+
+defineCapability({
+  name: "customers.notes.update",
+  title: "Update customer notes",
+  description: "Replaces the business's private notes about a customer (visible to this business's team only). Marketing consent can only be given by the customer and is not changed here.",
+  action: "write", scope: "customers:read", minRole: "operator", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({ customer_id: z.string().min(3).max(64), notes: z.string().max(2000).nullable() }).strict(),
+  preview: async (_ctx, i) => ({ will_set_notes_for: i.customer_id }),
+  handler: async (ctx, i) => mask(ctx, await updateRelationship(ctx.container, ctx.actor, ctx.tenantId!, i.customer_id, { notes: i.notes })),
+})
+
+/* ---------------------------------------------------------------- orders: shipping, delivery, notes */
+
+async function fulfillmentOf(ctx: any, orderId: string, fulfillmentId: string) {
+  await assertScopedOrder(ctx, orderId)
+  const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "order", fields: ["id", "fulfillments.id", "fulfillments.shipped_at", "fulfillments.delivered_at", "fulfillments.canceled_at", "fulfillments.items.line_item_id", "fulfillments.items.quantity"], filters: { id: orderId } })
+  const f = ((data[0] as any)?.fulfillments ?? []).find((x: any) => x.id === fulfillmentId)
+  if (!f) throw new FouladError("not_found", "Fulfillment not found on this order")
+  if (f.canceled_at) throw new FouladError("conflict", "This fulfillment was cancelled")
+  return f
+}
+
+defineCapability({
+  name: "orders.shipment.create",
+  vendorAware: false,
+  title: "Mark a fulfillment as shipped",
+  description: "Marks an order's fulfillment as shipped (out for delivery), optionally with a tracking number and link. Supports dry_run.",
+  action: "write", scope: "orders:write", minRole: "operator", tenantScoped: true,
+  input: z.object({ order_id: z.string(), fulfillment_id: z.string(), tracking_number: z.string().max(80).optional(), tracking_url: z.string().url().max(500).refine((u) => u.startsWith("https://")).optional() }).strict(),
+  preview: async (ctx, i) => ({ will_ship: (await fulfillmentOf(ctx, i.order_id, i.fulfillment_id)).id }),
+  handler: async (ctx, i) => {
+    const f = await fulfillmentOf(ctx, i.order_id, i.fulfillment_id)
+    if (f.shipped_at) return { order_id: i.order_id, fulfillment_id: f.id, shipped_at: f.shipped_at, already: true }
+    await createOrderShipmentWorkflow(ctx.container).run({ input: {
+      order_id: i.order_id, fulfillment_id: f.id, created_by: ctx.actor.id, no_notification: true,
+      items: (f.items ?? []).map((x: any) => ({ id: x.line_item_id, quantity: Number(x.quantity) })),
+      ...(i.tracking_number || i.tracking_url ? { labels: [{ tracking_number: i.tracking_number ?? "", tracking_url: i.tracking_url ?? "", label_url: "" }] } : {}),
+    } as any })
+    return { order_id: i.order_id, fulfillment_id: f.id, status: "shipped" }
+  },
+})
+
+defineCapability({
+  name: "orders.delivery.mark_delivered",
+  title: "Mark a fulfillment as delivered",
+  description: "Marks an order's fulfillment as delivered to the customer (or collected at pickup). Payment status is separate: record cash on delivery with payments.record. Supports dry_run.",
+  action: "write", scope: "orders:write", minRole: "operator", tenantScoped: true,
+  input: z.object({ order_id: z.string(), fulfillment_id: z.string() }).strict(),
+  preview: async (ctx, i) => ({ will_mark_delivered: (await fulfillmentOf(ctx, i.order_id, i.fulfillment_id)).id }),
+  handler: async (ctx, i) => {
+    const f = await fulfillmentOf(ctx, i.order_id, i.fulfillment_id)
+    if (f.delivered_at) return { order_id: i.order_id, fulfillment_id: f.id, delivered_at: f.delivered_at, already: true }
+    await markOrderFulfillmentAsDeliveredWorkflow(ctx.container).run({ input: { orderId: i.order_id, fulfillmentId: f.id } })
+    return { order_id: i.order_id, fulfillment_id: f.id, status: "delivered" }
+  },
+})
+
+defineCapability({
+  name: "orders.note.update",
+  title: "Update the internal order note",
+  description: "Sets the team's internal note on an order (for example delivery instructions agreed by phone). Not shown to the customer.",
+  action: "write", scope: "orders:write", minRole: "operator", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({ order_id: z.string(), note: z.string().max(1000).nullable() }).strict(),
+  handler: async (ctx, i) => {
+    await assertScopedOrder(ctx, i.order_id)
+    const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "order", fields: ["id", "metadata"], filters: { id: i.order_id } })
+    await updateOrderWorkflow(ctx.container).run({ input: { id: i.order_id, user_id: ctx.actor.id, metadata: { ...((data[0] as any)?.metadata ?? {}), note: i.note } } as any })
+    return { order_id: i.order_id, note: i.note }
+  },
+})
+
+/* ---------------------------------------------------------------- marketplace participation */
+
+defineCapability({
+  name: "participation.marketplaces.list",
+  title: "Marketplaces you can join",
+  description: "Marketplaces on Sedra that accept independent businesses, with their description.",
+  action: "read", scope: "platform:read", minRole: "viewer", tenantScoped: false,
+  input: z.object({}).strict(),
+  handler: async (ctx) => {
+    const rows = await ctx.container.resolve(TENANT_MODULE).listTenants({ mode: "marketplace", status: "active" }, { take: 100, order: { name: "ASC" } })
+    return { marketplaces: rows.filter((t: any) => t.settings?.accepting_vendors !== false && !isTestBusiness(t)).map((t: any) => ({ handle: t.handle, name: t.name, description: t.content?.seo_description ?? null })) }
+  },
+})
+
+defineCapability({
+  name: "participation.list",
+  title: "Marketplace participation status",
+  description: "This business's marketplace applications and memberships with status and commission rate.",
+  action: "read", scope: "platform:read", minRole: "viewer", tenantScoped: true,
+  input: z.object({}).strict(),
+  handler: async (ctx) => ({ participations: await ctx.container.resolve(MARKETPLACE_MODULE).listMarketplaceParticipations({ merchant_tenant_id: ctx.tenantId }, { take: 100, order: { created_at: "DESC" } }) }),
+})
+
+defineCapability({
+  name: "participation.apply",
+  title: "Apply to join a marketplace",
+  description: "Applies for this business to sell in a marketplace. The marketplace operator reviews it and sets the commission. Owners only; people only.",
+  action: "write", scope: "platform:read", minRole: "owner", tenantScoped: true, humanOnly: true, mcpExempt: "Joining a marketplace is a commercial commitment made by the owner in the Sedra app.",
+  input: z.object({ marketplace: z.string().min(1).max(80), note: z.string().max(1000).optional() }).strict(),
+  handler: async (ctx, i) => ({ participation: await applyToMarketplace(ctx.container, ctx.actor, ctx.tenantId!, i.marketplace, i.note) }),
+})
+
+defineCapability({
+  name: "participation.leave",
+  title: "Leave a marketplace",
+  description: "Withdraws this business from a marketplace; its listings there are unpublished. Owners only; people only.",
+  action: "write", scope: "platform:read", minRole: "owner", tenantScoped: true, humanOnly: true, mcpExempt: "Leaving a marketplace ends a commercial relationship; done by the owner in the Sedra app.",
+  input: z.object({ participation_id: z.string() }).strict(),
+  handler: async (ctx, i) => {
+    const [p] = await ctx.container.resolve(MARKETPLACE_MODULE).listMarketplaceParticipations({ id: i.participation_id, merchant_tenant_id: ctx.tenantId }, { take: 1 })
+    if (!p) throw new FouladError("not_found", "Participation not found")
+    return { participation: await setParticipationStatus(ctx.container, ctx.actor, p.id, "withdrawn") }
+  },
+})
+
+defineCapability({
+  name: "participation.listings.list",
+  title: "Marketplace listings",
+  description: "This business's products and services listed in marketplaces, with moderation status.",
+  action: "read", scope: "catalog:read", minRole: "viewer", tenantScoped: true,
+  input: z.object({ status: z.string().max(30).optional() }).strict(),
+  handler: async (ctx, i) => ({ listings: await ctx.container.resolve(MARKETPLACE_MODULE).listMarketplaceListings({ merchant_tenant_id: ctx.tenantId, ...(i.status ? { status: i.status } : {}) }, { take: 1000, order: { created_at: "DESC" } }) }),
+})
+
+defineCapability({
+  name: "participation.listings.submit",
+  title: "List a product or service in a marketplace",
+  description: "Submits one of this business's products or services to a marketplace it participates in. The same product and stock are shared; the operator may moderate it. Supports dry_run.",
+  action: "write", scope: "catalog:write", minRole: "manager", tenantScoped: true,
+  input: z.object({ participation_id: z.string(), kind: z.enum(["product", "service"]), item_id: z.string() }).strict(),
+  preview: async (_ctx, i) => ({ will_submit: i }),
+  handler: async (ctx, i) => ({ listing: await submitListing(ctx.container, ctx.actor, ctx.tenantId!, i.participation_id, i.kind, i.item_id) }),
+})
+
+defineCapability({
+  name: "participation.listings.unpublish",
+  title: "Remove a marketplace listing",
+  description: "Removes one of this business's listings from a marketplace (the product itself is not changed). Supports dry_run.",
+  action: "write", scope: "catalog:write", minRole: "manager", tenantScoped: true,
+  input: z.object({ listing_id: z.string() }).strict(),
+  preview: async (_ctx, i) => ({ will_unpublish: i.listing_id }),
+  handler: async (ctx, i) => {
+    const [l] = await ctx.container.resolve(MARKETPLACE_MODULE).listMarketplaceListings({ id: i.listing_id, merchant_tenant_id: ctx.tenantId }, { take: 1 })
+    if (!l) throw new FouladError("not_found", "Listing not found")
+    return { listing: await unpublishListing(ctx.container, ctx.actor, l.id) }
+  },
+})
+
+/* ---------------------------------------------------------------- promotions performance */
+
+defineCapability({
+  name: "promotions.performance",
+  title: "Promotion performance",
+  description: "How each discount code performed in a period: orders that used it and the discount given, per currency, from real orders.",
+  action: "read", scope: "promotions:read", minRole: "viewer", tenantScoped: true,
+  input: z.object({ period: z.enum(["today", "this_week", "this_month", "last_7_days", "last_30_days", "last_month", "this_year"]).optional(), from: z.string().datetime({ offset: true }).optional(), to: z.string().datetime({ offset: true }).optional() }).strict(),
+  handler: async (ctx, i) => {
+    const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
+    const r = periodRange(i.period, t.timezone ?? "Asia/Bahrain", i.from, i.to)
+    const { ids } = await findOrderIds(ctx, { from: r.from.toISOString(), to: r.to.toISOString(), environment: "production" }, 2000, 0)
+    const by = new Map<string, any>()
+    const q = ctx.container.resolve(ContainerRegistrationKeys.QUERY)
+    for (let k = 0; k < ids.length; k += 200) {
+      const { data } = await q.graph({ entity: "order", fields: ["id", "status", "currency_code", "items.adjustments.code", "items.adjustments.amount", "shipping_methods.adjustments.code", "shipping_methods.adjustments.amount"], filters: { id: ids.slice(k, k + 200) } })
+      for (const o of data as any[]) {
+        if (o.status === "canceled") continue
+        const adj = [...(o.items ?? []).flatMap((x: any) => x.adjustments ?? []), ...(o.shipping_methods ?? []).flatMap((x: any) => x.adjustments ?? [])]
+        const seen = new Set<string>()
+        for (const a of adj) {
+          const key = `${a.code ?? "automatic"}:${o.currency_code}`
+          const row = by.get(key) ?? { code: a.code ?? null, currency_code: o.currency_code, orders: 0, discount_total: 0 }
+          row.discount_total += Number(a.amount ?? 0)
+          if (!seen.has(key)) { row.orders++; seen.add(key) }
+          by.set(key, row)
+        }
+      }
+    }
+    return { period: { label: r.label, from: r.from, to: r.to }, promotions: [...by.values()].map((x) => ({ ...x, discount_total: x.discount_total.toFixed(decimalsOf(x.currency_code)) })), orders_considered: ids.length }
+  },
+})
+
+/* ---------------------------------------------------------------- business */
+
+defineCapability({
+  name: "business.usage",
+  title: "Plan, features and usage",
+  description: "The business's plan, enabled features, limits and current usage (products, team, media storage).",
+  action: "read", scope: "platform:read", minRole: "viewer", tenantScoped: true,
+  input: z.object({}).strict(),
+  handler: async (ctx) => {
+    const c = ctx.container
+    const ent = await entitlementsOf(c, ctx.tenantId!)
+    const products: string[] = await TenantScope.productIds(c, ctx.tenantId!)
+    const members = await c.resolve(TENANT_MODULE).listTenantMembers({ tenant_id: ctx.tenantId, actor_type: "user" }, { take: 500 })
+    return { plan: ent.plan, modules: ent.modules, features: ent.features, limits: ent.limits, usage: { products: products.length, team_members: members.length, media: await mediaUsage(c, ctx.tenantId!) } }
+  },
+})
+
+defineCapability({
+  name: "business.profile.update",
+  title: "Update business profile",
+  description: "Sets the business's industry (descriptive; never changes features). Name, logo, contact details and opening hours are part of the website (website.update_draft). Owners only.",
+  action: "write", scope: "storefront:write", minRole: "owner", tenantScoped: true,
+  input: z.object({ industry: z.enum(INDUSTRIES as any).nullable() }).strict(),
+  handler: async (ctx, i) => {
+    const u = await ctx.container.resolve(TENANT_MODULE).updateTenants({ id: ctx.tenantId, industry: i.industry })
+    return { industry: u.industry }
+  },
+})
+
+void Modules
+
+/* ---------------------------------------------------------------- sales channels and domains */
+
+defineCapability({
+  name: "business.sales_channels",
+  title: "Sales channels",
+  description: "Every channel the business sells through (own website, marketplaces, vending machines, …) with status, and whether it operates a marketplace.",
+  action: "read", scope: "platform:read", minRole: "viewer", tenantScoped: true,
+  input: z.object({}).strict(),
+  handler: async (ctx) => {
+    const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
+    const { modules } = await moduleStates(ctx.container, t.id)
+    const sales_channels = await channelsFor(ctx.container, t, modules)
+    return { sales_channels, active_channels: sales_channels.filter((c: any) => c.active).map((c: any) => c.id), business_roles: await businessRoles(ctx.container, t, modules), marketplace_operator: await operatorOf(ctx.container, t, modules) }
+  },
+})
+
+defineCapability({
+  name: "domains.add",
+  title: "Add a website domain",
+  description: "Adds a hostname for the website (a sedra.one subdomain, or a custom domain the business owns) and returns the DNS records to create. Custom domains need the custom_domains plan feature and ownership proof (TXT record). Owners only. Supports dry_run.",
+  action: "write", scope: "storefront:write", minRole: "owner", tenantScoped: true,
+  input: z.object({ hostname: z.string().min(4).max(253) }).strict(),
+  preview: async (_ctx, i) => ({ will_add: i.hostname.toLowerCase() }),
+  handler: async (ctx, i) => {
+    const d = await addDomain(ctx.container, ctx.tenantId!, i.hostname)
+    return { domain: { id: d.id, hostname: d.hostname, kind: d.kind, status: d.status }, instructions: instructionsFor(d) }
+  },
+})
+
+defineCapability({
+  name: "domains.check",
+  title: "Check a website domain",
+  description: "Checks a domain's DNS ownership record and HTTPS and reports its status (pending_verification, verified, provisioning, active, failed).",
+  action: "write", scope: "storefront:read", minRole: "manager", tenantScoped: true,
+  input: z.object({ domain_id: z.string() }).strict(),
+  handler: async (ctx, i) => {
+    const r = await checkDomain(ctx.container, ctx.tenantId!, i.domain_id)
+    return { domain: { id: r.domain.id, hostname: r.domain.hostname, status: r.domain.status, ssl_status: r.domain.ssl_status }, provisioning: r.provisioning, note: r.note }
+  },
+})

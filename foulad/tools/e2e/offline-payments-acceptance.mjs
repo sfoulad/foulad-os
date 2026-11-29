@@ -47,6 +47,12 @@ async function signIn(email) {
 }
 const inv = (token, cap, input = {}, write = true, tenant = T) => http("POST", `/sedra/app/invoke/${cap}`, { token, body: { tenant, input, ...(write ? { idempotency_key: `off-${rid()}` } : {}) } })
 
+async function restock(token, variantId) {
+  const loc = (await http("POST", "/sedra/app/invoke/inventory.stock_locations.list", { token, body: { tenant: T, input: {} } })).json?.data?.[0]?.id
+  if (loc) await http("POST", "/sedra/app/invoke/inventory.levels.set", { token, body: { tenant: T, input: { variant_id: variantId, location_id: loc, stocked_quantity: 50 }, idempotency_key: `restock-${rid()}` } })
+}
+const NOT_SHARED = (p) => p.handle !== "qa-shop-gan-charger-65w" // the acceptance suite's fixture product
+
 console.log(`Offline payments acceptance against ${BASE}`)
 const owner = await signIn(SUPER)
 async function member(role) {
@@ -95,7 +101,8 @@ async function cartReady(kind = "delivery") {
   const tn = (await http("GET", "/store/sedra/tenant", { pk: PK })).json.tenant
   const cart = (await http("POST", "/store/carts", { pk: PK, body: { region_id: tn.region_id, email: `buyer-${rid()}@example.com` } })).json.cart
   const prods = (await http("GET", `/store/products?region_id=${tn.region_id}&limit=50&fields=*variants.calculated_price,variants.inventory_quantity,variants.manage_inventory`, { pk: PK })).json.products
-  const v = prods.flatMap((p) => p.variants).find((x) => !x.manage_inventory || x.inventory_quantity > 2)
+  const v = prods.filter(NOT_SHARED).flatMap((p) => p.variants).find((x) => !x.manage_inventory || x.inventory_quantity > 2) ?? prods.filter(NOT_SHARED)[0].variants[0]
+  await restock(owner, v.id)
   await http("POST", `/store/carts/${cart.id}/line-items`, { pk: PK, body: { variant_id: v.id, quantity: 2 } })
   const addr = { first_name: "QA", last_name: "Buyer", address_1: "Road 1", city: "Manama", country_code: "bh", phone: "+97300000000" }
   await http("POST", `/store/carts/${cart.id}`, { pk: PK, body: { shipping_address: addr, billing_address: addr } })
@@ -219,14 +226,16 @@ await check("reports: method classified, reversal excluded from paid and refunds
 
 await check("manual order: cash in store recorded without a checkout; AI credentials can never record money", async () => {
   const prods = (await inv(owner, "catalog.products.search", { limit: 20 }, false)).json.data.products
-  const v = prods.flatMap((p) => p.variants).find((x) => x.stock === null || x.stock > 1)
+  const v = prods.filter(NOT_SHARED).flatMap((p) => p.variants).find((x) => x.stock === null || x.stock > 1) ?? prods.filter(NOT_SHARED)[0].variants[0]
+  await restock(owner, v.id)
   const mo = await inv(owner, "orders.create", { items: [{ variant_id: v.id, quantity: 1 }], guest: { email: `walkin-${rid()}@example.com` } })
   assert(mo.json.ok, JSON.stringify(mo.json).slice(0, 300))
   const g = (await inv(owner, "orders.get", { id: mo.json.data.order_id }, false)).json.data
   const r = await inv(manager.tok, "payments.record", { order_id: g.id, amount: g.total, method: "cash_in_store" })
   assert(r.json.ok && r.json.data.balance.payment_state === "paid", JSON.stringify(r.json).slice(0, 300))
   const ai = await http("POST", "/sedra/agent/invoke/payments.record", { token: S.api_clients.operator.token, body: { tenant: T, input: { order_id: g.id, amount: 1, method: "cash_in_store" }, idempotency_key: `ai-${rid()}` } })
-  assert(ai.status === 403, `AI recorded money ${ai.status}`)
+  // AI may only propose: an approval request is created and nothing is recorded.
+  assert(ai.status === 202 && ai.json.status === "pending_approval", `AI call ${ai.status}`)
   const led = await inv(viewer.tok, "payments.records.list", { order_id: g.id }, false)
   assert(led.json.ok && led.json.data.records.length === 1 && led.json.data.balance.outstanding === 0, JSON.stringify(led.json).slice(0, 200))
 })

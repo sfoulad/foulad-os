@@ -1,0 +1,73 @@
+/**
+ * MCP coverage: every merchant operation of the Sedra app must be reachable by AI assistants through a governed
+ * capability, or carry a documented exemption. Enforced by __tests__/mcp-coverage.unit.spec.ts: adding a merchant
+ * route or a people-only capability without an entry here fails the build.
+ *
+ * Routes are written as "METHOD path" relative to /sedra/app/businesses/{tenant}.
+ */
+export type Coverage = { capability: string } | { exempt: string }
+
+const EX = {
+  credentials: "Issuing, connecting or revoking credentials and AI assistants is done by the owner in the Sedra app.",
+  team: "Team membership and permissions are changed by people only (privilege escalation).",
+  gatewayCreds: "Payment gateway credentials and activation are owner actions in the Sedra app; secrets never reach AI.",
+  operator: "Marketplace operator decisions (admitting, suspending, moderating sellers) are made by people in the Sedra app.",
+  domainOwner: "Changing the primary domain or removing a domain affects the live website address; owner action in the Sedra app.",
+  address: "Changing the free sedra.one address changes the public URL; owner action in the Sedra app.",
+  modules: "Switching business features on or off is an owner decision in the Sedra app.",
+  receipt: "Payment receipts are private documents downloaded by authorized staff in the Sedra app.",
+  uiOnly: "Sedra app screen configuration; not a business operation.",
+} as const
+
+export const ROUTE_COVERAGE: Record<string, Coverage> = {
+  "GET ai/activity": { capability: "operations.audit_log" },
+  "GET ai/connections": { exempt: EX.credentials }, "POST ai/connections": { exempt: EX.credentials }, "POST ai/connections/[id]/revoke": { exempt: EX.credentials },
+  "GET api-clients": { exempt: EX.credentials }, "POST api-clients": { exempt: EX.credentials }, "POST api-clients/[id]/revoke": { exempt: EX.credentials },
+  "GET billing": { capability: "billing.get" }, "GET billing/invoices/[id]": { capability: "billing.get" },
+  "GET customers": { capability: "customers.search" }, "GET customers/[id]": { capability: "customers.get" },
+  "PATCH customers/[id]": { capability: "customers.notes.update" }, "POST customers/[id]": { capability: "customers.notes.update" },
+  "GET dashboard": { capability: "reports.business_overview" },
+  "GET domains": { capability: "domains.list" }, "POST domains": { capability: "domains.add" }, "POST domains/[id]/check": { capability: "domains.check" },
+  "POST domains/[id]/primary": { exempt: EX.domainOwner }, "POST domains/[id]/remove": { exempt: EX.domainOwner },
+  "GET entitlements": { capability: "business.usage" }, "GET experience": { exempt: EX.uiOnly },
+  "GET marketplace/listings": { capability: "participation.listings.list" }, "POST marketplace/listings": { capability: "participation.listings.submit" },
+  "POST marketplace/listings/[id]/unpublish": { capability: "participation.listings.unpublish" },
+  "GET marketplace/operator/listings": { capability: "marketplace.vendors.list" }, "POST marketplace/operator/listings/[id]/moderate": { exempt: EX.operator },
+  "GET marketplace/operator/participants": { capability: "marketplace.vendors.list" },
+  "POST marketplace/operator/participants/[id]/decide": { exempt: EX.operator }, "POST marketplace/operator/participants/[id]/suspend": { exempt: EX.operator },
+  "GET marketplace/participations": { capability: "participation.list" }, "POST marketplace/participations": { capability: "participation.apply" },
+  "POST marketplace/participations/[id]/withdraw": { capability: "participation.leave" },
+  "GET media": { capability: "media.search" }, "POST media": { capability: "media.upload_url.create" },
+  "PATCH media/[id]": { capability: "media.update" }, "POST media/[id]": { capability: "media.update" }, "DELETE media/[id]": { capability: "media.delete" },
+  "POST media/cleanup/preview": { capability: "media.unused" },
+  "GET modules": { capability: "business.modules.list" }, "POST modules/[module]": { exempt: EX.modules },
+  "GET payments/accounts": { capability: "payments.accounts.list" }, "POST payments/accounts": { exempt: EX.gatewayCreds },
+  "POST payments/accounts/[id]": { exempt: EX.gatewayCreds }, "POST payments/accounts/[id]/disable": { exempt: EX.gatewayCreds }, "POST payments/accounts/[id]/enable": { exempt: EX.gatewayCreds },
+  "GET payments/accounts/[id]/events": { capability: "payments.accounts.list" }, "POST payments/accounts/[id]/remove": { exempt: EX.gatewayCreds }, "POST payments/accounts/[id]/verify": { exempt: EX.gatewayCreds },
+  "GET payments/offline-methods": { capability: "payments.offline_methods.get" }, "POST payments/offline-methods": { capability: "payments.offline_methods.set" },
+  "GET payments/reconciliation": { capability: "finance.reconciliation" }, "GET payments/records/[id]/attachment": { exempt: EX.receipt },
+  "GET payments/summary": { capability: "payments.summary" }, "GET payments/transactions": { capability: "finance.transactions" },
+  "POST profile": { capability: "business.profile.update" },
+  "GET reports/marketplace": { capability: "finance.marketplace" }, "GET reports/sales": { capability: "finance.sales_report" }, "GET reports/transactions": { capability: "finance.transactions" },
+  "GET sales-channels": { capability: "business.sales_channels" },
+  "GET website": { capability: "website.get" }, "GET website/address": { capability: "website.status" }, "POST website/address": { exempt: EX.address },
+  "GET website/diff": { capability: "website.diff" }, "POST website/draft": { capability: "website.update_draft" }, "POST website/draft/discard": { capability: "website.discard_draft" },
+  "POST website/preview-token": { capability: "website.preview_link" }, "POST website/publish": { capability: "website.publish" }, "POST website/rollback": { capability: "website.rollback" },
+  "GET website/versions": { capability: "website.versions.list" },
+}
+
+/** People-only capabilities and why AI assistants do not get them (others use approvals instead of exemption). */
+export const CAPABILITY_EXEMPT: Record<string, string> = {
+  "team.invitations.create": EX.team, "team.invitations.list": EX.team, "team.invitations.revoke": EX.team,
+  "team.members.list": "Team member contact details stay with people; AI sees the team only through activity history.",
+  "team.members.remove": EX.team, "team.members.set_role": EX.team, "team.permissions.list": EX.team, "team.permissions.set": EX.team,
+  "participation.apply": "Joining a marketplace is a commercial commitment made by the owner in the Sedra app.",
+  "participation.leave": "Leaving a marketplace ends a commercial relationship; done by the owner in the Sedra app.",
+  "payments.offline_methods.set": "Payment method settings and bank details are changed by the owner in the Sedra app.",
+  "payments.records.attach": EX.receipt,
+  "bookings.cancel": "AI assistants use bookings.cancel_request, which needs a person's approval.",
+  "bookings.payment.record": "AI assistants propose payments with payments.record, which a person approves.",
+}
+
+/** Money and irreversible actions AI can only request (they become approvals that run as the approving person). */
+export const APPROVAL_ONLY_NOTE = "Recording, confirming, refunding and reversing payments, cancelling orders, publishing the website and other sensitive changes are approvals for AI assistants."

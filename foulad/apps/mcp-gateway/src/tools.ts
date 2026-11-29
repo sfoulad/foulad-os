@@ -26,7 +26,9 @@ export function toMcpTool(c: CapabilityDescriptor) {
   }
   if (c.requires_approval) properties.reason = GATEWAY_FIELDS.reason
   const notes = [
-    c.requires_approval ? "Requires human approval: this call only creates an approval request; nothing changes until a manager approves it in the Sedra app." : null,
+    c.requires_approval ? ((c as any).approval_executes_as === "approver"
+      ? "Proposal only: nothing is recorded. A person reviews and approves it in the Sedra app, and it is then recorded under their name."
+      : "Requires human approval: this call only creates an approval request; nothing changes until a manager approves it in the Sedra app.") : null,
     c.action !== "read" ? "Supports dry_run." : null,
     `Scope: ${c.scope}; minimum role: ${c.min_role}.`,
   ].filter(Boolean)
@@ -58,7 +60,8 @@ export function toInvokeBody(c: CapabilityDescriptor, args: Record<string, any>,
 }
 
 export function toToolResult(result: any, untrusted: boolean) {
-  const text = JSON.stringify(result, null, 2)
+  // Compact JSON keeps tool results small for the assistant's context window.
+  const text = JSON.stringify(result)
   return {
     content: [{ type: "text" as const, text: untrusted ? `${UNTRUSTED_NOTICE}\n\n${text}` : text }],
     structuredContent: result,

@@ -39,7 +39,7 @@ async function zonesOf(ctx: any) {
   return out
 }
 
-async function listOptions(ctx: any) {
+export async function listOptions(ctx: any) {
   const zones = await zonesOf(ctx)
   const ids = zones.flatMap((z) => z.option_ids)
   if (!ids.length) return []

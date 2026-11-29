@@ -22,30 +22,60 @@ const href = z.string().max(500).refine((h) => /^\/[^\s]*$/.test(h) || /^https:\
 const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/)
 const id = z.string().max(60)
 
+/** Shared presentation options for every section (all optional; the renderer has sensible defaults). */
+export const SECTION_ANIMATIONS = ["none", "fade", "rise", "zoom", "slide", "stagger"] as const
+const SectionStyle = z.object({
+  background: z.enum(["default", "surface", "primary", "accent", "gradient", "dark"]).optional(),
+  align: z.enum(["start", "center"]).optional(),
+  spacing: z.enum(["compact", "normal", "spacious"]).optional(),
+  width: z.enum(["contained", "full"]).optional(),
+  animation: z.enum(SECTION_ANIMATIONS).optional(),
+}).strict()
+const sid = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/)
+const common = { id: sid.optional(), anchor: z.string().regex(/^[a-z0-9-]{1,40}$/).optional(), style: SectionStyle.optional() }
+const sec = <T extends z.ZodRawShape>(type: string, shape: T) => z.object({ type: z.literal(type), ...common, ...shape }).strict()
+const Cta = z.object({ label: L(40), href }).strict()
+const Img = z.object({ url: httpsUrl, alt: L(200).optional() }).strict()
+export const FEATURE_ICONS = ["delivery", "pickup", "payment", "quality", "gift", "leaf", "star", "heart", "clock", "shield", "chat", "location", "coffee", "sparkle"] as const
+
 export const Section = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("hero"), title: L(120), subtitle: L(300).optional(), image_url: httpsUrl.optional(), cta: z.object({ label: L(40), href }).strict().optional() }).strict(),
-  z.object({ type: z.literal("announcement"), text: L(200) }).strict(),
-  z.object({ type: z.literal("product_collection"), title: L(80).optional(), category_id: id.optional(), product_ids: z.array(id).max(48).optional(), limit: z.number().int().min(1).max(48).default(12) }).strict(),
-  z.object({ type: z.literal("service_list"), title: L(80).optional(), service_ids: z.array(id).max(48).optional(), limit: z.number().int().min(1).max(48).default(12) }).strict(),
-  z.object({ type: z.literal("booking_cta"), title: L(80), text: L(300).optional(), service_id: id.optional() }).strict(),
-  z.object({ type: z.literal("text"), title: L(120).optional(), body: L(5000) }).strict(),
-  z.object({ type: z.literal("image_banner"), image_url: httpsUrl, alt: L(200).optional(), href: href.optional() }).strict(),
-  z.object({ type: z.literal("locations"), title: L(80).optional() }).strict(),
-  z.object({ type: z.literal("contact"), title: L(80).optional() }).strict(),
-  z.object({ type: z.literal("faq"), title: L(80).optional(), items: z.array(z.object({ q: L(200), a: L(2000) }).strict()).max(30) }).strict(),
+  sec("hero", { title: L(120), subtitle: L(300).optional(), eyebrow: L(60).optional(), image_url: httpsUrl.optional(), image_alt: L(200).optional(), layout: z.enum(["center", "split", "overlay"]).optional(), cta: Cta.optional(), cta_secondary: Cta.optional() }),
+  sec("announcement", { text: L(200) }),
+  sec("product_collection", { title: L(80).optional(), subtitle: L(200).optional(), category_id: id.optional(), product_ids: z.array(id).max(48).optional(), limit: z.number().int().min(1).max(48).default(12), layout: z.enum(["grid", "carousel"]).optional(), cta: Cta.optional() }),
+  sec("service_list", { title: L(80).optional(), service_ids: z.array(id).max(48).optional(), limit: z.number().int().min(1).max(48).default(12) }),
+  sec("booking_cta", { title: L(80), text: L(300).optional(), service_id: id.optional() }),
+  sec("text", { title: L(120).optional(), body: L(5000) }),
+  sec("image_banner", { image_url: httpsUrl, alt: L(200).optional(), href: href.optional(), title: L(120).optional(), subtitle: L(200).optional() }),
+  sec("locations", { title: L(80).optional() }),
+  sec("contact", { title: L(80).optional() }),
+  sec("faq", { title: L(80).optional(), items: z.array(z.object({ q: L(200), a: L(2000) }).strict()).max(30) }),
+  // Added 2026-11-29 (additive): richer storefront components.
+  sec("gallery", { title: L(80).optional(), images: z.array(Img).min(1).max(24), layout: z.enum(["grid", "masonry", "carousel"]).optional() }),
+  sec("features", { title: L(80).optional(), items: z.array(z.object({ icon: z.enum(FEATURE_ICONS).optional(), title: L(80), text: L(300).optional() }).strict()).min(1).max(12) }),
+  sec("split", { title: L(120), text: L(1500).optional(), image_url: httpsUrl, image_alt: L(200).optional(), image_side: z.enum(["start", "end"]).optional(), cta: Cta.optional() }),
+  sec("category_grid", { title: L(80).optional(), category_ids: z.array(id).max(24).optional(), limit: z.number().int().min(1).max(24).default(8) }),
+  sec("testimonials", { title: L(80).optional(), items: z.array(z.object({ quote: L(600), author: L(80) }).strict()).min(1).max(12) }),
+  sec("cta_band", { title: L(120), text: L(300).optional(), cta: Cta }),
 ])
 export type SectionT = z.infer<typeof Section>
 
-const NavItem = z.object({ label: L(40), href }).strict()
+const NavItem = z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/).optional(), label: L(40), href }).strict()
 export const SiteConfig = z.object({
   branding: z.object({
     store_name: L(80), logo_url: httpsUrl.nullable().optional(), favicon_url: httpsUrl.nullable().optional(),
     colors: z.object({ primary: hex, accent: hex, background: hex, surface: hex, text: hex, muted: hex }).strict(),
     radius: z.string().regex(/^\d{1,2}px$/).default("8px"), font_latin: z.string().max(40).default("Figtree"), font_arabic: z.string().max(40).default("Tajawal"),
+    // Added 2026-11-29 (additive): design tokens for professional storefronts.
+    heading_font: z.string().max(40).optional(),
+    gradient: z.object({ from: hex, to: hex, angle: z.number().int().min(0).max(360).default(135) }).strict().optional(),
+    button_style: z.enum(["rounded", "pill", "square"]).optional(),
+    type_scale: z.enum(["compact", "comfortable", "large"]).optional(),
+    motion: z.enum(["none", "subtle", "expressive"]).optional(),
+    header: z.object({ style: z.enum(["solid", "light", "transparent"]).optional(), sticky: z.boolean().optional(), centered: z.boolean().optional() }).strict().optional(),
   }).strict(),
   announcement: L(200).nullable().optional(),
   seo: z.object({ title: L(70).optional(), description: L(160).optional(), image_url: httpsUrl.optional() }).strict().default({}),
-  contact: z.object({ email: z.string().email().optional(), phone: z.string().max(40).optional(), whatsapp: z.string().max(40).optional(), address: L(300).optional() }).strict().default({}),
+  contact: z.object({ email: z.string().email().optional(), phone: z.string().max(40).optional(), whatsapp: z.string().max(40).optional(), address: L(300).optional(), opening_hours: L(500).optional() }).strict().default({}),
   social: z.array(z.object({ network: z.enum(["instagram", "x", "facebook", "tiktok", "snapchat", "youtube", "linkedin", "whatsapp"]), url: httpsUrl }).strict()).max(10).default([]),
   navigation: z.object({ header: z.array(NavItem).max(12).default([]), footer: z.array(NavItem).max(20).default([]) }).strict().default({ header: [], footer: [] }),
   footer: z.object({ text: L(300).optional(), show_locations: z.boolean().default(true) }).strict().default({ show_locations: true }),
@@ -57,7 +87,7 @@ export type SiteConfigT = z.infer<typeof SiteConfig>
 /* ------------------------------------------------------------------ themes */
 
 export type Theme = { id: string; version: number; name: string; description: string; layout: "grid" | "editorial"; modules: string[]; sections: string[]; defaults: { colors: Record<string, string>; radius: string; font_latin: string; font_arabic: string } }
-const ALL = ["hero", "announcement", "product_collection", "service_list", "booking_cta", "text", "image_banner", "locations", "contact", "faq"]
+const ALL = ["hero", "announcement", "product_collection", "service_list", "booking_cta", "text", "image_banner", "locations", "contact", "faq", "gallery", "features", "split", "category_grid", "testimonials", "cta_band"]
 export const THEMES: Theme[] = [
   { id: "retail", version: 1, name: "Retail", description: "Product-first store with collections and banners.", layout: "grid", modules: ["commerce.physical"], sections: ALL.filter((s) => !["service_list", "booking_cta"].includes(s)),
     defaults: { colors: { primary: "#111111", accent: "#C9A227", background: "#FFFFFF", surface: "#F5F5F7", text: "#1D1D1F", muted: "#6E6E73" }, radius: "8px", font_latin: "Figtree", font_arabic: "Tajawal" } },
@@ -65,6 +95,12 @@ export const THEMES: Theme[] = [
     defaults: { colors: { primary: "#1E3A5F", accent: "#2E86AB", background: "#FFFFFF", surface: "#F4F7FA", text: "#14213D", muted: "#5C6B7A" }, radius: "12px", font_latin: "Figtree", font_arabic: "Tajawal" } },
   { id: "salon", version: 1, name: "Salon and wellness", description: "Soft editorial look for salons, spas and wellness studios.", layout: "editorial", modules: ["reservations"], sections: ALL,
     defaults: { colors: { primary: "#6B4E3D", accent: "#C8A27A", background: "#FBF7F3", surface: "#FFFFFF", text: "#2E2420", muted: "#8A7A70" }, radius: "16px", font_latin: "Figtree", font_arabic: "Tajawal" } },
+  { id: "boutique", version: 1, name: "Boutique", description: "Elegant serif headings, generous spacing and soft motion for premium products.", layout: "editorial", modules: ["commerce.physical"], sections: ALL.filter((s) => !["service_list", "booking_cta"].includes(s)),
+    defaults: { colors: { primary: "#1C1917", accent: "#B08D57", background: "#FAF8F5", surface: "#FFFFFF", text: "#1C1917", muted: "#78716C" }, radius: "4px", font_latin: "Playfair Display", font_arabic: "Amiri" } },
+  { id: "cafe", version: 1, name: "Cafe and food", description: "Warm, appetising layout for tea, coffee, sweets and food brands.", layout: "grid", modules: ["commerce.physical"], sections: ALL,
+    defaults: { colors: { primary: "#3F2A1D", accent: "#E0A458", background: "#FFFBF5", surface: "#F7EFE5", text: "#2B1D14", muted: "#7A6A5D" }, radius: "14px", font_latin: "DM Sans", font_arabic: "Tajawal" } },
+  { id: "noir", version: 1, name: "Noir", description: "Dark premium look with gold accents and bold imagery.", layout: "editorial", modules: ["commerce.physical"], sections: ALL,
+    defaults: { colors: { primary: "#0B0B0C", accent: "#D4AF37", background: "#111113", surface: "#1A1A1D", text: "#F4F1EA", muted: "#A9A39A" }, radius: "2px", font_latin: "Figtree", font_arabic: "Noto Kufi Arabic" } },
   { id: "hybrid", version: 1, name: "Hybrid", description: "Products and bookable services together.", layout: "grid", modules: ["commerce.physical", "reservations"], sections: ALL,
     defaults: { colors: { primary: "#000000", accent: "#5E5CE6", background: "#FFFFFF", surface: "#F5F5F7", text: "#1D1D1F", muted: "#6E6E73" }, radius: "10px", font_latin: "Figtree", font_arabic: "Tajawal" } },
 ]
@@ -92,7 +128,7 @@ export async function getSite(c: C, tenantId: string) {
   if (site) return site
   const t = await c.resolve(TENANT_MODULE).retrieveTenant(tenantId)
   const mods = await activeModules(c, tenantId)
-  const theme = mods.has("commerce.physical") && mods.has("reservations") ? THEMES[3] : mods.has("reservations") ? THEMES[1] : THEMES[0]
+  const theme = themeOf(mods.has("commerce.physical") && mods.has("reservations") ? "hybrid" : mods.has("reservations") ? "services" : "retail")!
   return svc.createWebsites({ tenant_id: tenantId, theme_id: theme.id, theme_version: theme.version, draft: defaultConfig(t, theme) })
 }
 
@@ -109,16 +145,37 @@ function checkCompat(theme: Theme, cfg: SiteConfigT, active: Set<string>) {
   return problems
 }
 
+/** Short fingerprint of a draft: clients send it back as if_revision so concurrent edits never overwrite each other. */
+export const draftRevision = (draft: unknown) => sha(JSON.stringify(draft ?? null)).slice(0, 16)
+
 /** Replaces the draft (partial top-level keys allowed: { branding }, { home }, { pages } …). Validated; never published. */
-export async function updateDraft(c: C, tenantId: string, patch: Record<string, unknown>, themeId?: string) {
+/** Every section and navigation item gets a stable id (kept across edits) so editors can reorder and delete safely. */
+export function withIds(cfg: SiteConfigT): SiteConfigT {
+  const nid = (p: string) => `${p}_${crypto.randomBytes(5).toString("hex")}`
+  const used = new Set<string>()
+  const fix = (x: any, p: string) => { if (!x.id || used.has(x.id)) x.id = nid(p); used.add(x.id); return x }
+  cfg.home.sections.forEach((x) => fix(x, "sec"))
+  cfg.pages.forEach((pg) => pg.sections.forEach((x) => fix(x, "sec")))
+  cfg.navigation.header.forEach((x) => fix(x, "nav"))
+  cfg.navigation.footer.forEach((x) => fix(x, "nav"))
+  return cfg
+}
+/** Validation issues with JSON-pointer paths (for example /home/sections/2/title/en). */
+export const issuesOf = (err: z.ZodError) => err.issues.slice(0, 50).map((x) => ({ pointer: "/" + x.path.map(String).join("/"), message: x.message, code: x.code }))
+
+export type ChangedBy = { type: string; id: string; name?: string | null; channel?: string | null }
+
+export async function updateDraft(c: C, tenantId: string, patch: Record<string, unknown>, themeId?: string, ifRevision?: string | null, changedBy?: ChangedBy) {
   const site = await getSite(c, tenantId)
+  if (ifRevision && ifRevision !== draftRevision(site.draft)) throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: draftRevision(site.draft) })
   const theme = themeOf(themeId ?? site.theme_id)
   if (!theme) throw new FouladError("invalid_input", "Unknown theme")
   const merged = SiteConfig.safeParse({ ...site.draft, ...patch })
-  if (!merged.success) throw new FouladError("invalid_input", "Invalid website configuration", z.treeifyError(merged.error))
+  if (!merged.success) throw new FouladError("invalid_input", "Invalid website configuration", { ...(z.treeifyError(merged.error) as any), issues: issuesOf(merged.error) })
+  withIds(merged.data)
   const problems = checkCompat(theme, merged.data, await activeModules(c, tenantId))
-  const updated = await c.resolve(WEBSITE_MODULE).updateWebsites({ id: site.id, draft: merged.data, ...(themeId ? { theme_id: theme.id, theme_version: theme.version } : {}) })
-  return { site: updated, warnings: problems }
+  const updated = await c.resolve(WEBSITE_MODULE).updateWebsites({ id: site.id, draft: merged.data, ...(themeId ? { theme_id: theme.id, theme_version: theme.version } : {}), ...(changedBy ? { draft_changed_by: { ...changedBy, at: new Date().toISOString() } } : {}) })
+  return { site: updated, warnings: problems, revision: draftRevision(updated.draft) }
 }
 
 export async function createPreviewToken(c: C, tenantId: string) {
@@ -294,4 +351,33 @@ export async function removeDomain(c: C, tenantId: string, domainId: string) {
   if (!d || d.status === "removed") throw new FouladError("not_found", "Domain not found")
   if (edgeConfigured() && d.provider_ref) await deprovision(d.hostname, d.provider_ref)
   return svc.updateDomains({ id: d.id, status: "removed", is_primary: false, provider_ref: null })
+}
+
+/* ------------------------------------------------------------------ review: diff and discard */
+
+const label = (x: any) => x?.title?.en ?? x?.title?.ar ?? x?.text?.en ?? x?.type
+/** Structured differences between the draft and the published website (what a reviewer needs to see). */
+export function diffDraft(draft: any, published: any) {
+  const out: any = { has_changes: JSON.stringify(draft ?? null) !== JSON.stringify(published ?? null), never_published: !published, settings: [] as string[], home: { added: [] as any[], removed: [] as any[], changed: [] as any[], reordered: false }, pages: { added: [] as string[], removed: [] as string[], changed: [] as string[] } }
+  if (!published) return out
+  for (const k of ["branding", "announcement", "seo", "contact", "social", "navigation", "footer"]) if (JSON.stringify(draft?.[k] ?? null) !== JSON.stringify(published?.[k] ?? null)) out.settings.push(k)
+  const key = (x: any, i: number) => x.id ?? `${x.type}#${i}`
+  const a = (published.home?.sections ?? []).map((x: any, i: number) => [key(x, i), x]), b = (draft.home?.sections ?? []).map((x: any, i: number) => [key(x, i), x])
+  const am = new Map(a), bm = new Map(b)
+  for (const [k, x] of b) if (!am.has(k)) out.home.added.push({ id: k, type: x.type, label: label(x) }); else if (JSON.stringify(am.get(k)) !== JSON.stringify(x)) out.home.changed.push({ id: k, type: x.type, label: label(x) })
+  for (const [k, x] of a) if (!bm.has(k)) out.home.removed.push({ id: k, type: (x as any).type, label: label(x) })
+  out.home.reordered = a.filter(([k]: any) => bm.has(k)).map(([k]: any) => k).join() !== b.filter(([k]: any) => am.has(k)).map(([k]: any) => k).join()
+  const pa = new Map((published.pages ?? []).map((p: any) => [p.slug, p])), pb = new Map((draft.pages ?? []).map((p: any) => [p.slug, p]))
+  for (const [k, p] of pb) if (!pa.has(k)) out.pages.added.push(k); else if (JSON.stringify(pa.get(k)) !== JSON.stringify(p)) out.pages.changed.push(k)
+  for (const k of pa.keys()) if (!pb.has(k)) out.pages.removed.push(k as string)
+  return out
+}
+
+/** Reverts the draft to the published website ("discard changes"). */
+export async function discardDraft(c: C, tenantId: string, changedBy?: ChangedBy) {
+  const site = await getSite(c, tenantId)
+  if (!site.published) throw new FouladError("conflict", "The website was never published; there is nothing to go back to", { reason: "never_published" })
+  const [v] = await c.resolve(WEBSITE_MODULE).listWebsiteVersions({ tenant_id: tenantId, version: site.published_version }, { take: 1 })
+  const updated = await c.resolve(WEBSITE_MODULE).updateWebsites({ id: site.id, draft: site.published, ...(v ? { theme_id: v.theme_id, theme_version: v.theme_version } : {}), draft_changed_by: changedBy ? { ...changedBy, at: new Date().toISOString(), action: "discarded" } : null })
+  return { draft_revision: draftRevision(updated.draft), published_version: site.published_version }
 }

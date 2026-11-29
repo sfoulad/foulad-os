@@ -25,8 +25,8 @@ const withTarget = <T extends z.ZodRawShape>(shape: T) =>
 defineCapability({
   name: "payments.record",
   title: "Record an offline payment",
-  description: "Records money received outside an online gateway (cash on delivery, cash at pickup, bank transfer, card terminal, cash in store) against an order or reservation. Full or partial, never more than the outstanding balance. Creates a real capture on the order, so paid and outstanding amounts and reports follow the money recorded. Duplicates are refused (same reference, or the same amount and method within 10 minutes unless allow_duplicate). People only.",
-  action: "write", scope: "orders:write", minRole: "viewer", permission: "payments.record", tenantScoped: true, humanOnly: true,
+  description: "Records money received outside an online gateway (cash on delivery, cash at pickup, bank transfer, card terminal, cash in store) against an order or reservation. Full or partial, never more than the outstanding balance. Creates a real capture on the order, so paid and outstanding amounts and reports follow the money recorded. Duplicates are refused (same reference, or the same amount and method within 10 minutes unless allow_duplicate). AI assistants can only PROPOSE it: the call creates an approval request and nothing is recorded until an authorized person approves it in the Sedra app (recorded under that person's name).",
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "payments.record", tenantScoped: true, humanApproval: true,
   input: withTarget({
     amount: z.number().positive().max(10_000_000),
     method: Method,
@@ -47,7 +47,7 @@ defineCapability({
   name: "payments.refund_record",
   title: "Record an offline refund",
   description: "Records money given back to a customer outside an online gateway (for example cash returned). Only money that was recorded offline for the order can be refunded this way; gateway payments are refunded with orders.refund. A reason (note) is required. People only.",
-  action: "write", scope: "orders:write", minRole: "viewer", permission: "payments.refund_record", tenantScoped: true, humanOnly: true,
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "payments.refund_record", tenantScoped: true, humanApproval: true,
   input: withTarget({
     amount: z.number().positive().max(10_000_000),
     method: Method,
@@ -63,7 +63,7 @@ defineCapability({
   name: "payments.reverse",
   title: "Reverse a recorded payment",
   description: "Reverses a payment that was recorded by mistake. The original entry stays; a reversal entry with the reason is added and the balance is outstanding again. Reports exclude reversals from both paid and refunds. People only (default: owners).",
-  action: "write", scope: "orders:write", minRole: "viewer", permission: "payments.reverse", tenantScoped: true, humanOnly: true,
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "payments.reverse", tenantScoped: true, humanApproval: true,
   input: z.object({ record_id: z.string().min(3).max(64), reason: z.string().trim().min(3).max(500) }).strict(),
   preview: async (ctx, i) => ({ will_reverse: i.record_id, reason: i.reason }),
   handler: async (ctx, i) => reversePayment(ctx, i.record_id, i.reason),
@@ -73,7 +73,7 @@ defineCapability({
   name: "payments.confirm",
   title: "Confirm a recorded payment",
   description: "Marks a recorded payment as checked (against the bank statement, the cash drawer or the terminal report). It does not change amounts.",
-  action: "write", scope: "orders:write", minRole: "viewer", permission: "payments.confirm", tenantScoped: true, humanOnly: true,
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "payments.confirm", tenantScoped: true, humanApproval: true,
   input: z.object({ record_id: z.string().min(3).max(64) }).strict(),
   handler: async (ctx, i) => confirmPayment(ctx, i.record_id),
 })

@@ -517,7 +517,7 @@ await check("participation: sales-by-channel report and withdrawal unpublishes f
 await check("website: themes, validated draft, incompatible sections block publishing", async () => {
   const W = "qa-shop"
   const th = (await http("GET", "/sedra/app/themes", { token: ctx.super.access_token })).json.themes
-  assert(th.length === 4 && th.some((t) => t.id === "salon"), "4 themes")
+  assert(th.length >= 4 && ["retail", "services", "salon", "hybrid"].every((id) => th.some((t) => t.id === id)), "themes")
   const site = (await http("GET", `/sedra/app/businesses/${W}/website`, { token: ctx.super.access_token })).json.website
   assert(site.draft.branding && site.theme, JSON.stringify(site).slice(0, 160))
   const bad = await http("POST", `/sedra/app/businesses/${W}/website/draft`, { token: ctx.super.access_token, body: { navigation: { header: [{ label: { en: "x" }, href: "javascript:alert(1)" }], footer: [] } } })

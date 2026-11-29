@@ -12,7 +12,8 @@ export interface Env {
 
 const ALLOWED = /^(demo|media)\/[A-Za-z0-9/_.-]{1,200}\.(svg|png|jpe?g|webp|avif)$/
 const AVATAR = /^media\/avatars\/[a-z0-9_]{6,64}\/[a-f0-9]{16,64}\.(png|jpg|webp)$/
-const MERCHANT = /^media\/[a-z0-9][a-z0-9-]{1,62}\/uploads\/[a-f0-9]{16,64}\.(png|jpg|webp)$/
+// Media library: <sha>.<ext> (legacy), <sha>-o.<ext> (optimised original), <sha>-w480|960|1600.webp (responsive sizes).
+const MERCHANT = /^media\/[a-z0-9][a-z0-9-]{1,62}\/uploads\/[a-f0-9]{16,64}(-o|-w(480|960|1600))?\.(png|jpg|webp)$/
 const maxFor = (key: string) => (AVATAR.test(key) ? 2 * 1024 * 1024 : 5 * 1024 * 1024)
 const TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", webp: "image/webp" }
 

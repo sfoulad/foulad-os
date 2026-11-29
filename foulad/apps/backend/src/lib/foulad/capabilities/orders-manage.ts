@@ -33,7 +33,6 @@ defineCapability({
   scope: "orders:write",
   minRole: "operator",
   tenantScoped: true,
-  humanOnly: true,
   input: z.object({
     customer_id: z.string().optional(),
     guest: z.object({ name: z.string().max(120).optional(), email: z.email().optional(), phone: z.string().max(40).optional() }).strict().optional(),
@@ -96,7 +95,8 @@ defineCapability({
   scope: "orders:write",
   minRole: "manager",
   tenantScoped: true,
-  humanOnly: true,
+  // AI assistants may only request a cancellation; a person approves it in the Sedra app.
+  humanApproval: true,
   input: z.object({ order_id: z.string(), reason: z.string().min(3).max(500) }).strict(),
   preview: async (ctx, i) => {
     await assertScopedOrder(ctx, i.order_id)

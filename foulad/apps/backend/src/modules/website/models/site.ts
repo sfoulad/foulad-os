@@ -16,4 +16,6 @@ export const Website = model.define("foulad_website", {
   address: model.text().unique().nullable(),
   /** Earlier addresses that now redirect (301) to the current one. */
   address_aliases: model.json().nullable(),
+  /** Who last changed the draft ({ type, id, name, at, channel }), so the team can review AI-made drafts. */
+  draft_changed_by: model.json().nullable(),
 })

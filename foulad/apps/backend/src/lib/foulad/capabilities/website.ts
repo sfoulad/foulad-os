@@ -1,27 +1,35 @@
 import { addressUrl, ensureAddress, websiteUrl } from "../website-address"
 import { z } from "zod"
 import { defineCapability } from "../registry"
-import { getSite, publish, themeOf, updateDraft, instructionsFor } from "../website"
+import { getSite, publish, themeOf, updateDraft, instructionsFor, draftRevision, diffDraft, discardDraft, createPreviewToken, rollback, THEMES, SiteConfig, Section, SECTION_ANIMATIONS, FEATURE_ICONS } from "../website"
+import { professionalDraft } from "../website-templates"
+import { FouladError } from "../errors"
 import { WEBSITE_MODULE } from "../../../modules/website"
 
 /** Website customization for the app, Agent API and MCP. Publishing is sensitive (human approval for AI). */
+export const changedBy = (ctx: any) => ({ type: ctx.actor.type === "api_client" ? "ai_assistant" : ctx.actor.type, id: ctx.actor.id, name: ctx.actor.name ?? null, channel: ctx.channel })
 defineCapability({
-  name: "website.get", title: "Get website configuration", description: "Theme, draft configuration (branding, sections, pages, navigation, SEO) and published version.",
+  name: "website.get", title: "Get website configuration", description: "Theme, draft configuration (branding, sections, pages, navigation, SEO) with its draft_revision, and the published version. Send draft_revision back as if_revision when editing.",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true, input: z.object({}).strict(),
   handler: async (ctx) => {
     const s = await ensureAddress(ctx.container, ctx.tenantId!)
-    return { theme: themeOf(s.theme_id), draft: s.draft, published_version: s.published_version, published_at: s.published_at, address: s.address, address_url: s.address ? addressUrl(s.address) : null, url: await websiteUrl(ctx.container, ctx.tenantId!) }
+    return { theme: themeOf(s.theme_id), draft: s.draft, draft_revision: draftRevision(s.draft), draft_changed_by: s.draft_changed_by ?? null, has_unpublished_changes: JSON.stringify(s.draft) !== JSON.stringify(s.published), published_version: s.published_version, published_at: s.published_at, address: s.address, address_url: s.address ? addressUrl(s.address) : null, url: await websiteUrl(ctx.container, ctx.tenantId!) }
   },
 })
 
 defineCapability({
   name: "website.update_draft", title: "Edit the website draft",
-  description: "Updates the website DRAFT (top-level keys: branding, announcement, seo, contact, social, navigation, footer, home, pages; optional theme_id). Validated; only https links; nothing is published. Supports dry_run.",
+  description: "Updates the website DRAFT in one validated step (top-level keys replace: branding, announcement, seo, contact, social, navigation, footer, home, pages; optional theme_id). A complete redesign is one call with several keys. Read website.schema for every section, field and animation. Pass if_revision (from website.get) so a concurrent edit in the Sedra app is never overwritten (409 revision_conflict). Only https links; nothing is published. Supports dry_run.",
   action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
-  input: z.object({ theme_id: z.string().optional(), patch: z.record(z.string(), z.unknown()) }).strict(),
+  input: z.object({ theme_id: z.string().optional(), patch: z.record(z.string(), z.unknown()), if_revision: z.string().max(32).optional() }).strict(),
+  preview: async (ctx, i) => {
+    const s = await getSite(ctx.container, ctx.tenantId!)
+    const merged = SiteConfig.safeParse({ ...s.draft, ...i.patch })
+    return { valid: merged.success, errors: merged.success ? null : merged.error.issues.slice(0, 20).map((x) => ({ path: x.path.join("."), message: x.message })), changes_keys: Object.keys(i.patch), revision_matches: !i.if_revision || i.if_revision === draftRevision(s.draft) }
+  },
   handler: async (ctx, i) => {
-    const r = await updateDraft(ctx.container, ctx.tenantId!, i.patch, i.theme_id)
-    return { theme_id: r.site.theme_id, warnings: r.warnings }
+    const r = await updateDraft(ctx.container, ctx.tenantId!, i.patch, i.theme_id, i.if_revision, changedBy(ctx))
+    return { theme_id: r.site.theme_id, warnings: r.warnings, draft_revision: r.revision }
   },
 })
 
@@ -45,4 +53,95 @@ defineCapability({
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true, input: z.object({}).strict(),
   handler: async (ctx) => (await ctx.container.resolve(WEBSITE_MODULE).listDomains({ tenant_id: ctx.tenantId, status: { $ne: "removed" } }, { take: 50 }))
     .map((d: any) => ({ id: d.id, hostname: d.hostname, kind: d.kind, status: d.status, is_primary: d.is_primary, ssl_status: d.ssl_status, last_checked_at: d.last_checked_at, records: instructionsFor(d).records.map((r: any) => ({ type: r.type, name: r.name, purpose: r.purpose })) })),
+})
+
+const FONTS = { latin: ["Figtree", "Inter", "DM Sans", "Playfair Display", "Lora", "Cormorant Garamond", "Montserrat"], arabic: ["Tajawal", "IBM Plex Sans Arabic", "Cairo", "Noto Kufi Arabic", "Amiri", "Readex Pro", "Noto Naskh Arabic"] }
+
+defineCapability({
+  name: "website.schema",
+  title: "Website design schema",
+  description: "Everything needed to design a website without guessing: the JSON schema of the website configuration, every section type with its fields, themes with default design tokens and supported sections, fonts, animations (CSS only, respecting reduced motion) and feature icons. Read this before a redesign.",
+  action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: false,
+  input: z.object({ part: z.enum(["all", "config", "sections", "themes"]).default("all") }).strict(),
+  handler: async (_ctx, i) => {
+    const js = (x: any) => { const o: any = z.toJSONSchema(x, { target: "draft-2020-12", io: "input" }); delete o.$schema; return o }
+    const out: any = {
+      format_version: 2,
+      notes: ["Localized text is { en, ar }; give both for a bilingual site.", "Images are https URLs, preferably from the media library (media.search, media.import_url).", "Each section accepts optional style { background, align, spacing, width, animation } and anchor.", "branding.motion sets the overall animation level (none, subtle, expressive); visitors who prefer reduced motion never see animations."],
+      animations: SECTION_ANIMATIONS, feature_icons: FEATURE_ICONS, fonts: FONTS,
+    }
+    if (i.part === "all" || i.part === "themes") out.themes = THEMES
+    if (i.part === "all" || i.part === "sections") out.sections = js(Section)
+    if (i.part === "all" || i.part === "config") out.config = js(SiteConfig)
+    return out
+  },
+})
+
+defineCapability({
+  name: "website.preview_link",
+  title: "Preview the website draft",
+  description: "Creates a private 24-hour link that shows the unpublished draft exactly as customers would see it. Share it with the owner to review before publishing.",
+  action: "write", scope: "storefront:read", minRole: "manager", tenantScoped: true,
+  input: z.object({}).strict(),
+  handler: async (ctx) => {
+    const t = await createPreviewToken(ctx.container, ctx.tenantId!)
+    const base = (await websiteUrl(ctx.container, ctx.tenantId!)) ?? null
+    return { preview_url: base ? `${base.replace(/\/$/, "")}/?preview=${t.preview_token}` : null, expires_at: t.expires_at }
+  },
+})
+
+defineCapability({
+  name: "website.versions.list",
+  title: "Website version history",
+  description: "Published versions of the website (newest first) with who published them and when.",
+  action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true,
+  input: z.object({ limit: z.number().int().min(1).max(50).default(20) }).strict(),
+  handler: async (ctx, i) => ({ versions: (await ctx.container.resolve(WEBSITE_MODULE).listWebsiteVersions({ tenant_id: ctx.tenantId }, { take: i.limit, order: { version: "DESC" } })).map((v: any) => ({ version: v.version, theme_id: v.theme_id, published_by: v.published_by, note: v.note, published_at: v.created_at })) }),
+})
+
+defineCapability({
+  name: "website.rollback",
+  title: "Restore a previous website version",
+  description: "Publishes an earlier version again (as a new version; history is kept). AI assistants only create an approval request.",
+  action: "sensitive", scope: "storefront:write", minRole: "manager", tenantScoped: true,
+  input: z.object({ version: z.number().int().min(1) }).strict(),
+  preview: async (_ctx, i) => ({ will_restore_version: i.version }),
+  handler: async (ctx, i) => ({ published_version: (await rollback(ctx.container, ctx.tenantId!, i.version, `${ctx.actor.type}:${ctx.actor.id}`)).version }),
+})
+
+defineCapability({
+  name: "website.apply_template",
+  title: "Start from a professional design",
+  description: "Builds a professional website DRAFT for a theme from the business's real data (name, categories, products, delivery options, pickup points, enabled payment methods). Nothing is invented. Use dry_run to see the proposed draft first; then refine it with website.update_draft. Nothing is published.",
+  action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({ theme_id: z.string().max(40).optional(), keep_colors: z.boolean().default(false), motion: z.enum(["none", "subtle", "expressive"]).optional(), if_revision: z.string().max(32).optional() }).strict(),
+  preview: async (ctx, i) => professionalDraft(ctx.container, ctx.tenantId!, i),
+  handler: async (ctx, i) => {
+    if (i.theme_id && !themeOf(i.theme_id)) throw new FouladError("invalid_input", "Unknown theme")
+    const p = await professionalDraft(ctx.container, ctx.tenantId!, i)
+    const r = await updateDraft(ctx.container, ctx.tenantId!, p.draft as any, p.theme_id, i.if_revision, changedBy(ctx))
+    return { theme_id: p.theme_id, facts_used: p.facts_used, sections: p.draft.home.sections.map((x: any) => x.type), warnings: r.warnings, draft_revision: r.revision }
+  },
+})
+
+defineCapability({
+  name: "website.diff",
+  title: "What changed in the draft",
+  description: "Differences between the website draft and the published website: settings changed (branding, navigation, SEO, …), home sections added, removed, changed or reordered, and pages added, removed or changed. Includes who last changed the draft.",
+  action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({}).strict(),
+  handler: async (ctx) => {
+    const s = await getSite(ctx.container, ctx.tenantId!)
+    return { ...diffDraft(s.draft, s.published), draft_changed_by: s.draft_changed_by ?? null, draft_revision: draftRevision(s.draft), published_version: s.published_version }
+  },
+})
+
+defineCapability({
+  name: "website.discard_draft",
+  title: "Discard draft changes",
+  description: "Throws away unpublished draft changes and goes back to the published website. Supports dry_run.",
+  action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true,
+  input: z.object({}).strict(),
+  preview: async (ctx) => { const s = await getSite(ctx.container, ctx.tenantId!); return diffDraft(s.draft, s.published) },
+  handler: async (ctx) => discardDraft(ctx.container, ctx.tenantId!, changedBy(ctx)),
 })

@@ -249,6 +249,9 @@ async function makeCart(pk, variantId, scenario) {
 }
 await check("cart: foreign tenant promo rejected, own promo applied", async () => {
   const v = ctx.fsProducts.find((p) => p.handle === "qa-shop-gan-charger-65w").variants[0].id
+  // Self-healing fixture: other suites also buy from QA Shop, so top the charger up before buying it.
+  const loc = (await agent(OP, "inventory.stock_locations.list", "qa-shop")).json.data[0]?.id
+  if (loc) await agent(OP, "inventory.levels.set", "qa-shop", { variant_id: v, location_id: loc, stocked_quantity: 100 }, { idempotency_key: `restock-${rid()}` })
   ctx.cartId = await makeCart(PK_F, v)
   const bad = await http("POST", `/store/carts/${ctx.cartId}/promotions`, { token: ctx.custToken, pk: PK_F, body: { promo_codes: ["MIDADSTORE-KHATT15"] } })
   assert(bad.status === 400, `foreign promo status ${bad.status}`)

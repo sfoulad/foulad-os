@@ -31,6 +31,14 @@ export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {
   vendorAware?: boolean
   /** Business permission required in addition to minRole (owners can grant or withdraw it per member). */
   permission?: import("./permissions").PermissionKey
+  /**
+   * Money actions AI may only *request*: for API clients the call creates an approval request (nothing changes);
+   * when an authorized person approves it in the Sedra app it runs as that person, with that person's
+   * permission check. People call it directly.
+   */
+  humanApproval?: boolean
+  /** Why this capability is not offered to AI assistants / MCP (documented exemption; see mcp-coverage). */
+  mcpExempt?: string
   /** Only human users (app/admin sessions) may call it; never API clients or AI credentials. */
   humanOnly?: boolean
   /** Platform operations data; only platform administrators may call it (never merchant or AI credentials). */
@@ -74,7 +82,10 @@ export function describeCapability(cap: Capability<any>) {
     vendor_aware: !!cap.vendorAware,
     human_only: !!cap.humanOnly,
     platform_only: !!cap.platformOnly,
-    requires_approval: cap.action === "sensitive",
+    requires_approval: cap.action === "sensitive" || !!cap.humanApproval,
+    ...(cap.humanApproval ? { approval_executes_as: "approver" } : {}),
+    ...(cap.permission ? { permission: cap.permission } : {}),
+    domain: cap.name.split(".")[0],
     requires_idempotency_key: cap.action !== "read",
     supports_dry_run: cap.action !== "read",
     returns_untrusted_content: !!cap.returnsUntrustedContent,

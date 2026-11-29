@@ -3,6 +3,7 @@ import { z } from "zod"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { hasPermission } from "./permissions"
+import { approvalPresentation } from "./approval-kinds"
 import { FouladError } from "./errors"
 import { Actor, hasRole, hasScope, vendorScopeIn } from "./authz"
 import { Modules } from "@medusajs/framework/utils"
@@ -126,7 +127,8 @@ export async function invoke(
       if (vendorId && !cap.vendorAware) {
         return await fail(new FouladError("forbidden", "Not available to marketplace vendor accounts"), "denied")
       }
-      if (cap.permission && !hasPermission(actor, t, cap.permission)) {
+      const proposal = !!cap.humanApproval && actor.type !== "user" && !opts.approvedExecution
+      if (cap.permission && !proposal && !hasPermission(actor, t, cap.permission)) {
         return await fail(new FouladError("forbidden", `You do not have the "${cap.permission}" permission in this business`, { reason: "missing_permission", permission: cap.permission }), "denied")
       }
       if (t.status !== "active" && cap.action !== "read") {
@@ -144,7 +146,7 @@ export async function invoke(
       return await fail(new FouladError("invalid_input", "Input failed validation", z.treeifyError(parsed.error)), "denied")
     }
     const input = parsed.data
-    const ctx: CapabilityContext = { container, actor, tenantId, vendorId, channel: opts.channel, requestId, idempotencyKey: req.idempotency_key ?? null }
+    const ctx: CapabilityContext = { container, actor, tenantId, vendorId, channel: opts.channel, requestId, idempotencyKey: req.idempotency_key ?? (opts.approvedExecution ? `approval:${opts.approvedExecution.approvalId}` : null) }
     const untrusted = cap.returnsUntrustedContent ? { untrusted_content: true, notice: UNTRUSTED_NOTICE } : {}
 
     if (cap.action !== "read" && req.dry_run) {
@@ -170,7 +172,8 @@ export async function invoke(
       }
     }
 
-    if (cap.action === "sensitive" && !opts.approvedExecution) {
+    const asProposal = !!cap.humanApproval && actor.type !== "user"
+    if ((cap.action === "sensitive" || asProposal) && !opts.approvedExecution) {
       const preview = cap.preview ? await cap.preview(ctx, input) : null
       const approval = await gov.createApprovalRequests({
         tenant_id: tenantId!,
@@ -185,7 +188,7 @@ export async function invoke(
       })
       const audit_id = await audit(container, { ...base, tenant_id: tenantId, capability: cap.name, action_class: cap.action, status: "pending_approval", input_redacted: redactDeep(input), result_summary: { approval_id: approval.id }, idempotency_key: req.idempotency_key ?? null, duration_ms: Date.now() - started })
       try {
-        await container.resolve(Modules.EVENT_BUS).emit({ name: "foulad.approval.created", data: { id: approval.id, tenant_id: tenantId, vendor_id: vendorId, capability: cap.name } })
+        await container.resolve(Modules.EVENT_BUS).emit({ name: "foulad.approval.created", data: { id: approval.id, tenant_id: tenantId, vendor_id: vendorId, capability: cap.name, ...approvalPresentation({ capability: cap.name, tenant_id: tenantId!, input }) } })
       } catch {
         /* notification is best-effort */
       }
@@ -195,7 +198,9 @@ export async function invoke(
         capability: cap.name,
         tenant_id: tenantId,
         approval_id: approval.id,
-        data: { preview, message: "A human with manager or owner role must approve this in the Sedra app before it runs." },
+        data: { preview, message: asProposal
+          ? "Proposed only. Nothing was recorded. An authorized person must review and approve it in the Sedra app; it is then recorded under their name."
+          : "A human with manager or owner role must approve this in the Sedra app before it runs." },
         meta: { audit_id, request_id: requestId },
       }
       if (requestHash) await gov.createIdempotencyRecords({ actor_id: `${actor.type}:${actor.id}`, key: req.idempotency_key!, capability: cap.name, request_hash: requestHash, response: result as any })
@@ -265,7 +270,11 @@ export async function decideApproval(
 
   // Rebuild the requesting actor at decision time so revoked clients cannot act.
   let requester: Actor
-  if (apr.requested_by_type === "api_client") {
+  const capDef = getCapability(apr.capability)
+  if (capDef?.humanApproval) {
+    // Money actions proposed by AI run as the approving person (their own permission is checked).
+    requester = approver
+  } else if (apr.requested_by_type === "api_client") {
     const [client] = await tenants.listApiClients({ id: apr.requested_by_id }, { take: 1 })
     if (!client || client.status !== "active") throw new FouladError("forbidden", "Requesting client is no longer active")
     const members = await tenants.listTenantMembers({ actor_type: "api_client", actor_id: client.id })

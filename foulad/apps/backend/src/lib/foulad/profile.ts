@@ -5,6 +5,7 @@ import { APP_ACCESS_MODULE } from "../../modules/app-access"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { identityProvider } from "./identity"
+import { ingestImage } from "./media-library"
 import { audit } from "./admin-audit"
 import type { Actor } from "./authz"
 
@@ -99,7 +100,7 @@ const MIME = { png: "image/png", jpg: "image/jpeg", webp: "image/webp" } as cons
 const ingestConfigured = () => !!(process.env.MEDIA_INGEST_URL && (process.env.MEDIA_INGEST_TOKEN ?? "").length >= 32)
 const mediaBase = () => (process.env.MEDIA_PUBLIC_URL || "https://media.sedra.one").replace(/\/$/, "")
 
-async function storeObject(c: C, key: string, body: Buffer, type: string) {
+export async function storeObject(c: C, key: string, body: Buffer, type: string) {
   if (ingestConfigured()) {
     const r = await fetch(`${process.env.MEDIA_INGEST_URL!.replace(/\/$/, "")}/${key}`, { method: "PUT", headers: { authorization: `Bearer ${process.env.MEDIA_INGEST_TOKEN}`, "content-type": type }, body: new Uint8Array(body), signal: AbortSignal.timeout(15_000) })
     if (!r.ok) throw new FouladError("conflict", "The photo could not be stored. Try again.", { reason: "media_store_failed", status: r.status })
@@ -128,10 +129,10 @@ export async function storeMerchantImage(c: C, actor: Actor, tenant: { id: strin
   const ext = sniff(body)
   if (!ext) throw new FouladError("invalid_input", "Use a PNG, JPEG or WebP image (convert HEIC to JPEG first)", { reason: "unsupported_type", allowed: Object.values(MIME) })
   if (declaredType && declaredType !== MIME[ext]) throw new FouladError("invalid_input", "The image content does not match its type", { reason: "type_mismatch" })
-  const hash = crypto.createHash("sha256").update(body).digest("hex").slice(0, 40)
-  const url = await storeObject(c, `media/${tenant.handle.toLowerCase()}/uploads/${hash}.${ext}`, body, MIME[ext])
-  await audit(c, actor, tenant.id, "media.upload", "write", { bytes: body.length, type: MIME[ext], purpose: purpose ?? null }, { url })
-  return { url, bytes: body.length, content_type: MIME[ext] }
+  // Media library: optimised (WebP sizes), deduplicated, counted against the storage allowance.
+  const r = await ingestImage(c, actor, tenant.id, body, { source: "upload", tags: purpose ? [purpose] : [] })
+  await audit(c, actor, tenant.id, "media.upload", "write", { bytes: body.length, type: MIME[ext], purpose: purpose ?? null }, { url: r.asset.url, asset_id: r.asset.id })
+  return { url: r.asset.url, bytes: r.asset.bytes, content_type: r.asset.content_type, asset: r.asset, deduplicated: r.deduplicated }
 }
 
 /** Only the signed-in user can change their own photo (the user id comes from the session, never the request). */

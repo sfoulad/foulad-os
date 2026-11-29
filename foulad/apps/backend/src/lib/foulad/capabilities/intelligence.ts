@@ -1,0 +1,244 @@
+import { z } from "zod"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { defineCapability } from "../registry"
+import { FouladError } from "../errors"
+import { TENANT_MODULE } from "../../../modules/tenant"
+import { MERCHANT_PAYMENTS_MODULE } from "../../../modules/merchant-payments"
+import { buildDashboard } from "../dashboard"
+import { commissionsReport, merchantMarketplaceSales, parseFilters, periodView, salesReport, salesTransactions } from "../reporting"
+import { findOrderIds } from "../order-queries"
+import { reconcile } from "../reconciliation"
+import { getSite, publicSite } from "../website"
+import { websiteUrl } from "../website-address"
+import { decimalsOf } from "../offline-payments"
+
+/**
+ * Business intelligence and finance for merchants and their AI assistants. Every number comes from the same
+ * reporting functions as the Sedra app (merchant money only, never Sedra revenue); amounts stay per currency and
+ * are never added across currencies. Missing data is reported as null, never estimated.
+ */
+const iso = z.string().datetime({ offset: true })
+const Period = z.enum(["today", "this_week", "this_month", "last_7_days", "last_30_days", "last_month", "this_year"])
+const tenantOf = (ctx: any) => ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
+
+function zonedStart(tz: string, d: Date) {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(d)
+  const offsetMs = new Date(d.toLocaleString("en-US", { timeZone: tz })).getTime() - new Date(d.toLocaleString("en-US", { timeZone: "UTC" })).getTime()
+  return new Date(new Date(`${parts}T00:00:00Z`).getTime() - offsetMs)
+}
+/** Resolves a named period in the business timezone (weeks start on Saturday in Bahrain retail). */
+export function periodRange(p: z.infer<typeof Period> | undefined, tz: string, from?: string, to?: string) {
+  if (from || to) {
+    const t = to ? new Date(to) : new Date(), f = from ? new Date(from) : new Date(t.getTime() - 30 * 864e5)
+    if (isNaN(+f) || isNaN(+t) || f >= t) throw new FouladError("invalid_input", "from must be before to")
+    if (t.getTime() - f.getTime() > 400 * 864e5) throw new FouladError("invalid_input", "A period can be at most 400 days")
+    return { from: f, to: t, label: "custom" }
+  }
+  const now = new Date(), today = zonedStart(tz, now)
+  const day = 864e5
+  const wd = new Date(now.toLocaleString("en-US", { timeZone: tz })).getDay() // 0 = Sunday
+  const ymd = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit" }).format(now)
+  const monthStart = zonedStart(tz, new Date(`${ymd}-01T12:00:00Z`))
+  switch (p ?? "this_month") {
+    case "today": return { from: today, to: now, label: "today" }
+    case "this_week": return { from: new Date(today.getTime() - ((wd + 1) % 7) * day), to: now, label: "this_week" }
+    case "last_7_days": return { from: new Date(now.getTime() - 7 * day), to: now, label: "last_7_days" }
+    case "last_30_days": return { from: new Date(now.getTime() - 30 * day), to: now, label: "last_30_days" }
+    case "last_month": {
+      const prev = new Date(monthStart.getTime() - day)
+      const pm = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit" }).format(prev)
+      return { from: zonedStart(tz, new Date(`${pm}-01T12:00:00Z`)), to: monthStart, label: "last_month" }
+    }
+    case "this_year": return { from: zonedStart(tz, new Date(`${ymd.slice(0, 4)}-01-01T12:00:00Z`)), to: now, label: "this_year" }
+    default: return { from: monthStart, to: now, label: "this_month" }
+  }
+}
+
+const pct = (a: number, b: number) => (b === 0 ? null : Math.round(((a - b) / Math.abs(b)) * 1000) / 10)
+function compareByCurrency(cur: any[], prev: any[]) {
+  return cur.map((c) => {
+    const p = prev.find((x) => x.currency_code === c.currency_code)
+    const n = (o: any, k: string) => (o ? Number(o[k]) : 0)
+    return {
+      currency_code: c.currency_code,
+      total_sales_change_pct: p ? pct(n(c, "total_sales"), n(p, "total_sales")) : null,
+      net_sales_change_pct: p ? pct(n(c, "net_sales"), n(p, "net_sales")) : null,
+      orders_change_pct: p ? pct(c.orders_count, p.orders_count) : null,
+      previous: p ?? null,
+    }
+  })
+}
+const withAov = (rows: any[]) => rows.map((r) => ({ ...r, average_order_value: r.orders_count + r.reservations_count ? (Number(r.total_sales) / (r.orders_count + r.reservations_count)).toFixed(decimalsOf(r.currency_code)) : null }))
+
+async function productPerformance(ctx: any, from: Date, to: Date, limit: number, sort: "revenue" | "units") {
+  const { ids } = await findOrderIds(ctx, { from: from.toISOString(), to: to.toISOString(), environment: "production" }, 2000, 0)
+  const by = new Map<string, any>()
+  const q = ctx.container.resolve(ContainerRegistrationKeys.QUERY)
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data } = await q.graph({ entity: "order", fields: ["id", "status", "currency_code", "items.product_id", "items.product_title", "items.title", "items.quantity", "items.total"], filters: { id: ids.slice(i, i + 200) } })
+    for (const o of data as any[]) {
+      if (o.status === "canceled") continue
+      for (const it of o.items ?? []) {
+        const key = `${it.product_id ?? it.title}:${o.currency_code}`
+        const r = by.get(key) ?? { product_id: it.product_id ?? null, title: it.product_title ?? it.title, currency_code: o.currency_code, units: 0, revenue: 0, orders: new Set<string>() }
+        r.units += Number(it.quantity ?? 0); r.revenue += Number(it.total ?? 0); r.orders.add(o.id)
+        by.set(key, r)
+      }
+    }
+  }
+  const rows = [...by.values()].map((r) => ({ ...r, revenue: Number(r.revenue.toFixed(decimalsOf(r.currency_code))), orders: r.orders.size }))
+  rows.sort((a, b) => (sort === "units" ? b.units - a.units : b.revenue - a.revenue))
+  return { orders_considered: ids.length, products: rows.slice(0, limit), truncated: ids.length >= 2000 }
+}
+
+async function websiteStatus(c: any, tenantId: string) {
+  const site = await getSite(c, tenantId)
+  const pub = await publicSite(c, tenantId).catch(() => null)
+  const drafted = JSON.stringify(site.draft ?? null) !== JSON.stringify(site.published ?? null)
+  return {
+    published: !!site.published, published_version: site.published_version ?? null, published_at: site.published_at ?? null,
+    draft_has_unpublished_changes: drafted, theme_id: site.theme_id, url: await websiteUrl(c, tenantId).catch(() => null), mode: pub?.mode ?? null,
+  }
+}
+
+defineCapability({
+  name: "reports.business_overview",
+  title: "Business overview",
+  description: "How the business is doing: sales per currency (gross, net, paid, outstanding, average order value) for a period with the change against the previous period of the same length, what needs attention today (unfulfilled orders, pending and offline payments, low and out-of-stock products, upcoming bookings, marketplace applications, domain or subscription issues), top products, sales channels and website status. Production data only; currencies are never added together.",
+  action: "read", scope: "reports:read", minRole: "viewer", tenantScoped: true, vendorAware: true,
+  input: z.object({ period: Period.optional(), from: iso.optional(), to: iso.optional(), compare: z.boolean().default(true), timezone: z.string().max(60).optional() }).strict(),
+  handler: async (ctx, i) => {
+    const t = await tenantOf(ctx)
+    const tz = i.timezone ?? t.timezone ?? "Asia/Bahrain"
+    const r = periodRange(i.period, tz, i.from, i.to)
+    const dash = await buildDashboard(ctx.container, ctx.actor, t, { from: r.from.toISOString(), to: r.to.toISOString(), timezone: tz })
+    if (ctx.vendorId) return { period: { ...r, timezone: tz }, attention: dash.attention, counts: dash.counts, note: "Marketplace vendor seats see their own items only." }
+    const f = await parseFilters(ctx.container, { from: r.from.toISOString(), to: r.to.toISOString(), timezone: tz }, t.id)
+    const cur = await salesReport(ctx.container, f)
+    let previous: any = null
+    if (i.compare) {
+      const len = r.to.getTime() - r.from.getTime()
+      const pf = await parseFilters(ctx.container, { from: new Date(r.from.getTime() - len).toISOString(), to: r.from.toISOString(), timezone: tz }, t.id)
+      previous = { from: pf.from, to: pf.to, comparison: compareByCurrency(withAov(cur.summary.by_currency), withAov((await salesReport(ctx.container, pf, { breakdowns: false })).summary.by_currency)) }
+    }
+    return {
+      business: { handle: t.handle, name: t.name, currency_code: t.default_currency_code, timezone: tz },
+      period: { label: r.label, from: r.from, to: r.to },
+      sales: withAov(cur.summary.by_currency), previous_period: previous,
+      by_channel: cur.breakdowns?.by_channel ?? [], by_payment_method: cur.breakdowns?.by_payment_method ?? [], by_category: cur.breakdowns?.by_category ?? [],
+      top_products: (await productPerformance(ctx, r.from, r.to, 5, "revenue")).products,
+      today: dash.today, counts: dash.counts, attention: dash.attention,
+      website: await websiteStatus(ctx.container, t.id),
+      is_sedra_revenue: false, definitions: cur.definitions,
+    }
+  },
+})
+
+defineCapability({
+  name: "reports.product_performance",
+  title: "Product performance",
+  description: "Best-selling products for a period by revenue or units, per currency, from real orders (cancelled and sandbox orders excluded).",
+  action: "read", scope: "reports:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({ period: Period.optional(), from: iso.optional(), to: iso.optional(), sort: z.enum(["revenue", "units"]).default("revenue"), limit: z.number().int().min(1).max(100).default(20) }).strict(),
+  handler: async (ctx, i) => {
+    const t = await tenantOf(ctx)
+    const r = periodRange(i.period, t.timezone ?? "Asia/Bahrain", i.from, i.to)
+    return { period: { label: r.label, from: r.from, to: r.to }, sort: i.sort, ...(await productPerformance(ctx, r.from, r.to, i.limit, i.sort)) }
+  },
+})
+
+const FinanceFilters = {
+  period: Period.optional(), from: iso.optional(), to: iso.optional(), currency: z.string().length(3).optional(),
+  channel: z.enum(["website", "marketplace", "vending"]).optional(), payment_method: z.string().max(40).optional(),
+  payment_status: z.enum(["not_paid", "partially_paid", "paid", "partially_refunded", "refunded"]).optional(),
+  category: z.enum(["product", "reservation"]).optional(), environment: z.enum(["production", "sandbox"]).default("production"),
+  interval: z.enum(["day", "week", "month"]).optional(), timezone: z.string().max(60).optional(),
+}
+async function filtersOf(ctx: any, i: any) {
+  const t = await tenantOf(ctx)
+  const tz = i.timezone ?? t.timezone ?? "Asia/Bahrain"
+  const r = periodRange(i.period, tz, i.from, i.to)
+  return parseFilters(ctx.container, { from: r.from.toISOString(), to: r.to.toISOString(), timezone: tz, currency: i.currency, channel: i.channel, payment_provider: i.payment_method, payment_status: i.payment_status, category: i.category, environment: i.environment, interval: i.interval, limit: i.limit, sort: i.sort, cursor: i.cursor }, t.id)
+}
+
+defineCapability({
+  name: "finance.sales_report",
+  title: "Sales report",
+  description: "Merchant sales for a period: gross, discounts, refunds, net, shipping, taxes, total, paid and outstanding per currency, a time series (interval), and breakdowns by category, channel, payment method (cash_on_delivery, bank_transfer, tap, …) and payment status. Filters: currency, channel, payment_method, payment_status, category, environment. Same definitions as the Sedra app; merchant money, not Sedra revenue.",
+  action: "read", scope: "reports:read", minRole: "viewer", tenantScoped: true,
+  input: z.object(FinanceFilters).strict(),
+  handler: async (ctx, i) => salesReport(ctx.container, await filtersOf(ctx, i)),
+})
+
+defineCapability({
+  name: "finance.transactions",
+  title: "Sales transactions",
+  description: "The orders and reservations behind the sales report (same filters), newest first, each with totals, paid amount, payment method and payment status. Use it to list unpaid orders (payment_status=not_paid) or to check a figure.",
+  action: "read", scope: "reports:read", minRole: "viewer", tenantScoped: true,
+  input: z.object({ ...FinanceFilters, limit: z.number().int().min(1).max(200).default(50), sort: z.enum(["created_at", "-created_at", "total", "-total"]).default("-created_at"), cursor: z.string().max(40).optional() }).strict(),
+  handler: async (ctx, i) => salesTransactions(ctx.container, await filtersOf(ctx, i)),
+})
+
+defineCapability({
+  name: "finance.offline_summary",
+  title: "Offline payments summary",
+  description: "Money recorded offline in a period (by received date), per method and currency: payments, refunds and reversals, net received, how many records are not yet confirmed, and how many orders still wait for an offline payment. Answers questions like 'how much cash did we receive this week' or 'compare cash with bank transfers'.",
+  action: "read", scope: "reports:read", minRole: "viewer", tenantScoped: true,
+  input: z.object({ period: Period.optional(), from: iso.optional(), to: iso.optional() }).strict(),
+  handler: async (ctx, i) => {
+    const t = await tenantOf(ctx)
+    const r = periodRange(i.period, t.timezone ?? "Asia/Bahrain", i.from, i.to)
+    const rows = await ctx.container.resolve(MERCHANT_PAYMENTS_MODULE).listPaymentRecords({ tenant_id: ctx.tenantId, received_at: { $gte: r.from, $lt: r.to } }, { take: 5000 })
+    const by = new Map<string, any>()
+    for (const x of rows as any[]) {
+      const k = `${x.method}:${x.currency_code}`
+      const a = by.get(k) ?? { method: x.method, currency_code: x.currency_code, payments: 0, refunds: 0, reversals: 0, net_received: 0, records: 0, unconfirmed: 0 }
+      const amt = Number(x.amount)
+      if (x.kind === "payment") { a.payments += amt; if (!x.confirmed_at && !x.reversed_by_id) a.unconfirmed++ }
+      else if (x.kind === "refund") a.refunds += amt
+      else a.reversals += amt
+      a.records++
+      by.set(k, a)
+    }
+    const methods = [...by.values()].map((a) => {
+      const d = decimalsOf(a.currency_code), fx = (n: number) => n.toFixed(d)
+      return { ...a, payments: fx(a.payments), refunds: fx(a.refunds), reversals: fx(a.reversals), net_received: fx(a.payments - a.refunds - a.reversals) }
+    })
+    const dash = await buildDashboard(ctx.container, ctx.actor, t, {})
+    return { period: { label: r.label, from: r.from, to: r.to }, by_method: methods, awaiting_offline_payment: dash.attention.find((a: any) => a.kind === "awaiting_offline_payment")?.count ?? 0, note: "Manually recorded by the business, not verified by a payment provider. Amounts per currency." }
+  },
+})
+
+defineCapability({
+  name: "finance.reconciliation",
+  title: "Gateway reconciliation",
+  description: "Compares online gateway payments with the provider's own records for a period and lists differences that need attention. Offline payments are not part of this check (use finance.offline_summary and payments.records.list).",
+  action: "read", scope: "reports:read", minRole: "manager", tenantScoped: true,
+  input: z.object({ from: iso.optional(), to: iso.optional(), limit: z.number().int().min(1).max(100).default(50) }).strict(),
+  handler: async (ctx, i) => {
+    const to = i.to ? new Date(i.to) : new Date(), from = i.from ? new Date(i.from) : new Date(to.getTime() - 30 * 864e5)
+    return reconcile(ctx.container, ctx.tenantId!, { from, to, limit: i.limit })
+  },
+})
+
+defineCapability({
+  name: "finance.marketplace",
+  title: "Marketplace earnings and commissions",
+  description: "Marketplace figures for a period: as a participating merchant (sales through marketplaces, commission charged, net earnings) and, for marketplace operators, commissions and vendor payables by settlement status. Payouts are not enabled; nothing here moves money.",
+  action: "read", scope: "reports:read", minRole: "manager", tenantScoped: true,
+  input: z.object({ period: Period.optional(), from: iso.optional(), to: iso.optional(), environment: z.enum(["production", "sandbox"]).default("production") }).strict(),
+  handler: async (ctx, i) => {
+    const t = await tenantOf(ctx)
+    const f = await filtersOf(ctx, i)
+    return { period: periodView(f), environment: f.environment, as_participant: await merchantMarketplaceSales(ctx.container, f), as_operator: t.mode === "marketplace" ? await commissionsReport(ctx.container, { ...f, tenantId: undefined, marketplaceId: t.id } as any) : null }
+  },
+})
+
+defineCapability({
+  name: "website.status",
+  title: "Website status",
+  description: "Whether the website is published, its address, theme, last publication and whether the draft has unpublished changes.",
+  action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true,
+  input: z.object({}).strict(),
+  handler: async (ctx) => websiteStatus(ctx.container, ctx.tenantId!),
+})

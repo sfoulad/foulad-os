@@ -112,7 +112,7 @@ async function sectionProducts(store: Store, ctx: Ctx, sections: any[]) {
 }
 
 const sitePage = async (c: C, store: Store, ctx: Ctx, page: { title?: any; sections: any[]; seo?: any }, isHome: boolean) => {
-  const products = await sectionProducts(store, ctx, page.sections)
+  const [products, categories] = await Promise.all([sectionProducts(store, ctx, page.sections), page.sections.some((x: any) => x.type === "category_grid") ? store.categories().catch(() => []) : Promise.resolve([])])
   const s = ctx.site
   const seoTitle = tx(ctx.locale, page.seo?.title) || (isHome ? tx(ctx.locale, s.seo?.title) : "") || (isHome ? localizedName(ctx) : `${tx(ctx.locale, page.title)} · ${localizedName(ctx)}`)
   const desc = tx(ctx.locale, page.seo?.description) || tx(ctx.locale, s.seo?.description) || undefined
@@ -120,7 +120,7 @@ const sitePage = async (c: C, store: Store, ctx: Ctx, page: { title?: any; secti
   return c.html(
     <Layout ctx={ctx} title={seoTitle} description={desc} jsonLd={jsonLd}>
       {!isHome ? <h1>{tx(ctx.locale, page.title)}</h1> : null}
-      <Sections ctx={ctx} sections={page.sections} products={products} />
+      <Sections ctx={ctx} sections={page.sections} products={products} categories={categories} />
     </Layout>
   )
 }

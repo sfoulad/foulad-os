@@ -1,7 +1,7 @@
 import type { Child, FC } from "hono/jsx"
 import { raw } from "hono/html"
 import { money, loc, fmt, type Dict, type Locale } from "./i18n"
-import { FooterSite, localizedName, tx } from "./site"
+import { FooterSite, Pic, localizedName, tx } from "./site"
 
 export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean }
 
@@ -14,15 +14,26 @@ const FONTS: Record<string, string> = {
   Tajawal: "Tajawal:wght@400;500;700",
   Cairo: "Cairo:wght@400;600;700",
   "Noto Kufi Arabic": "Noto+Kufi+Arabic:wght@400;600;700",
+  "DM Sans": "DM+Sans:wght@400;500;700",
+  "Playfair Display": "Playfair+Display:wght@500;600;700",
+  "Cormorant Garamond": "Cormorant+Garamond:wght@500;600;700",
+  Montserrat: "Montserrat:wght@400;600;700",
+  "Readex Pro": "Readex+Pro:wght@400;600;700",
+  "Noto Naskh Arabic": "Noto+Naskh+Arabic:wght@400;600;700",
 }
+const SERIF = /Lora|Amiri|Playfair|Cormorant|Naskh/
 
 /** Theme tokens come from the tenant record; dark mode is derived, not stored. */
 function themeCss(theme: any) {
   const c = { primary: "#111827", accent: "#2563eb", background: "#ffffff", surface: "#f9fafb", text: "#111827", muted: "#6b7280", ...(theme?.colors ?? {}) }
   const latin = theme?.font_latin ?? "Inter"
   const arabic = theme?.font_arabic ?? "IBM Plex Sans Arabic"
-  const serif = /Lora|Amiri/.test(latin + arabic)
-  return `:root{--primary:${c.primary};--accent:${c.accent};--bg:${c.background};--surface:${c.surface};--text:${c.text};--muted:${c.muted};--line:color-mix(in srgb,var(--text) 12%,transparent);--radius:${theme?.radius ?? "8px"};--font:"${latin}","${arabic}",${serif ? "Georgia,serif" : "system-ui,sans-serif"};--on-primary:#fff}
+  const serif = SERIF.test(latin + arabic)
+  const head = theme?.heading_font ?? latin
+  const g = theme?.gradient ?? { from: c.primary, to: c.accent, angle: 135 }
+  const btn = theme?.button_style === "pill" ? "999px" : theme?.button_style === "square" ? "0px" : "var(--radius)"
+  const scale = theme?.type_scale === "large" ? 1.12 : theme?.type_scale === "compact" ? 0.94 : 1
+  return `:root{--primary:${c.primary};--accent:${c.accent};--bg:${c.background};--surface:${c.surface};--text:${c.text};--muted:${c.muted};--line:color-mix(in srgb,var(--text) 12%,transparent);--radius:${theme?.radius ?? "8px"};--font:"${latin}","${arabic}",${serif ? "Georgia,serif" : "system-ui,sans-serif"};--head:"${head}","${arabic}",${SERIF.test(head) ? "Georgia,serif" : "system-ui,sans-serif"};--grad:linear-gradient(${g.angle ?? 135}deg,${g.from},${g.to});--btn-radius:${btn};--scale:${scale};--on-primary:#fff}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:color-mix(in srgb,${c.primary} 22%,#0a0a0a);--surface:color-mix(in srgb,${c.primary} 30%,#141414);--text:#ece8e1;--muted:#a8a29a}}
 :root[data-theme=dark]{--bg:color-mix(in srgb,${c.primary} 22%,#0a0a0a);--surface:color-mix(in srgb,${c.primary} 30%,#141414);--text:#ece8e1;--muted:#a8a29a}`
 }
@@ -63,12 +74,38 @@ footer.site{border-top:1px solid var(--line);padding:24px 0 40px;color:var(--mut
 .logo img{display:block;max-height:36px;width:auto}.alert.info{background:var(--surface)}
 .variants{display:flex;flex-wrap:wrap;gap:8px;border:0;padding:0;margin:12px 0}.variants label{border:1px solid var(--line);border-radius:var(--radius);padding:8px 12px;cursor:pointer}.variants input{margin-inline-end:6px}
 .thumbs{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}.thumbs img{width:72px;height:72px;object-fit:cover;border-radius:6px}
-:focus-visible{outline:3px solid var(--accent);outline-offset:2px}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}`
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+body{font-size:calc(16px*var(--scale))}h1,h2,h3{font-family:var(--head);letter-spacing:-.01em}.btn{border-radius:var(--btn-radius);transition:transform .2s ease,box-shadow .2s ease,background .2s}.btn:hover{transform:translateY(-1px);box-shadow:0 6px 18px color-mix(in srgb,var(--primary) 25%,transparent)}
+.sec{position:relative}.sec.sp-compact{margin:16px 0}.sec.sp-spacious{margin:64px 0}.sec.al-center{text-align:center}.sec.al-center .row,.sec.al-center .sec-head{justify-content:center}
+.sec.bg-surface,.sec.bg-primary,.sec.bg-accent,.sec.bg-gradient,.sec.bg-dark{padding:40px 24px;border-radius:var(--radius)}.sec.bg-surface{background:var(--surface)}.sec.bg-primary{background:var(--primary);color:var(--on-primary)}.sec.bg-accent{background:var(--accent);color:#111}.sec.bg-gradient{background:var(--grad);color:#fff}.sec.bg-dark{background:#0d0d0f;color:#f4f1ea}
+.sec.bg-primary .muted,.sec.bg-gradient .muted,.sec.bg-dark .muted,.sec.bg-gradient p,.hero.bg-gradient .lead{color:color-mix(in srgb,currentColor 82%,transparent)}.sec.bg-gradient .btn,.sec.bg-primary .btn{background:#fff;color:#111}.sec.bg-gradient .btn.ghost{background:transparent;color:#fff;border-color:rgba(255,255,255,.6)}
+.sec.w-full{margin-inline:calc(50% - 50vw);border-radius:0;padding-inline:max(16px,calc(50vw - 560px))}
+.hero .eyebrow{text-transform:uppercase;letter-spacing:.14em;font-size:13px;font-weight:600;margin:0 0 10px;color:var(--accent)}.hero .lead{font-size:clamp(16px,2.2vw,20px);max-width:60ch}.hero.al-center .lead{margin-inline:auto}.hero .ctas{margin-top:20px}
+.hero.bg-gradient{padding:clamp(48px,9vw,112px) 24px}.hero.bg-gradient h1{font-size:clamp(32px,6vw,58px)}
+.hero-split{display:grid;grid-template-columns:1.1fr 1fr;gap:32px;align-items:center}.hero-split img{width:100%;border-radius:var(--radius);aspect-ratio:4/3;object-fit:cover}
+.sec-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px}.sec-head .more{font-weight:600;text-decoration:none;color:var(--primary)}
+.rail{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(220px,260px);gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;padding:8px 2px 20px;margin:16px 0 32px}.rail>*{scroll-snap-align:start}
+.cats{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px;margin:16px 0}.cat{display:flex;align-items:flex-end;min-height:110px;padding:16px;border-radius:var(--radius);background:var(--grad);color:#fff;text-decoration:none;font-weight:700;font-size:17px;transition:transform .25s ease}.cat:hover{transform:translateY(-3px)}
+.features{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:20px;margin:16px 0}.feature{padding:20px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}.feature .ico{font-size:26px;display:block;margin-bottom:8px}.feature h3{margin:0 0 4px;font-size:17px}.feature p{margin:0}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:center}.split.img-start img{order:-1}.split img{width:100%;border-radius:var(--radius);aspect-ratio:4/3;object-fit:cover}
+.gallery{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));margin:16px 0}.gallery img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:var(--radius)}.g-masonry{display:block;columns:3 220px;column-gap:12px}.g-masonry img{aspect-ratio:auto;margin-bottom:12px}.g-carousel{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(260px,80%);overflow-x:auto;scroll-snap-type:x mandatory}.g-carousel img{scroll-snap-align:center}
+.quotes{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;margin:16px 0}.quote{margin:0;padding:22px;border-radius:var(--radius);background:var(--surface);border:1px solid var(--line)}.quote blockquote{margin:0 0 10px;font-size:17px}.quote figcaption{color:var(--muted);font-weight:600}
+.band{text-align:center}.band h2{font-size:clamp(24px,4vw,36px);margin:0 0 8px}.banner{position:relative}.banner-text{padding:16px 0}
+header.site.hdr-light{background:var(--bg);color:var(--text);border-bottom:1px solid var(--line)}header.site.hdr-transparent{background:transparent;color:var(--text)}header.site.sticky{position:sticky;top:0;z-index:10;backdrop-filter:saturate(1.6) blur(12px);background:color-mix(in srgb,var(--primary) 92%,transparent)}header.site.hdr-light.sticky{background:color-mix(in srgb,var(--bg) 88%,transparent)}
+.card{transition:transform .25s ease,box-shadow .25s ease}.card:hover{transform:translateY(-3px);box-shadow:0 12px 28px rgba(0,0,0,.08)}.card .img img{transition:transform .5s ease}.card:hover .img img{transform:scale(1.04)}
+@media (max-width:760px){.hero-split,.split{grid-template-columns:1fr}.split.img-start img{order:0}.sec.bg-surface,.sec.bg-primary,.sec.bg-accent,.sec.bg-gradient,.sec.bg-dark{padding:28px 16px}}
+@keyframes sd-fade{from{opacity:0}to{opacity:1}}@keyframes sd-rise{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}@keyframes sd-zoom{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}@keyframes sd-slide{from{opacity:0;transform:translateX(-28px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:no-preference){body:not(.motion-none) .anim-fade{animation:sd-fade .8s ease both}body:not(.motion-none) .anim-rise{animation:sd-rise .8s cubic-bezier(.2,.7,.2,1) both}body:not(.motion-none) .anim-zoom{animation:sd-zoom .8s ease both}body:not(.motion-none) .anim-slide{animation:sd-slide .8s ease both}
+body:not(.motion-none) .anim-stagger>*>*{animation:sd-rise .7s cubic-bezier(.2,.7,.2,1) both}body:not(.motion-none) .anim-stagger>*>*:nth-child(2){animation-delay:.08s}body:not(.motion-none) .anim-stagger>*>*:nth-child(3){animation-delay:.16s}body:not(.motion-none) .anim-stagger>*>*:nth-child(4){animation-delay:.24s}body:not(.motion-none) .anim-stagger>*>*:nth-child(n+5){animation-delay:.3s}
+body.motion-expressive .anim{animation-duration:1.1s!important}
+@supports (animation-timeline:view()){body:not(.motion-none) .anim:not(.hero){animation-timeline:view();animation-range:entry 0% cover 28%}body:not(.motion-none) .anim-stagger>*>*{animation-timeline:view();animation-range:entry 0% cover 25%}}}`
 
 export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?: object; children?: Child; canonical?: string }> = ({ ctx, title, description, jsonLd, children, canonical }) => {
   const tn = ctx.tenant
-  const theme = tn.theme ?? {}
-  const fonts = [theme.font_latin ?? "Inter", theme.font_arabic ?? "IBM Plex Sans Arabic"].map((f) => FONTS[f]).filter(Boolean)
+  // Design tokens come from the website configuration being shown (published, or the draft in a preview).
+  const b = ctx.site?.branding
+  const theme = b ? { ...(tn.theme ?? {}), colors: b.colors, radius: b.radius, font_latin: b.font_latin, font_arabic: b.font_arabic, heading_font: b.heading_font, gradient: b.gradient, button_style: b.button_style, type_scale: b.type_scale, motion: b.motion, header: b.header } : tn.theme ?? {}
+  const fonts = [...new Set([theme.font_latin ?? "Inter", theme.font_arabic ?? "IBM Plex Sans Arabic", theme.heading_font].filter(Boolean))].map((f) => FONTS[f as string]).filter(Boolean)
   const other: Locale = ctx.locale === "ar" ? "en" : "ar"
   const site = ctx.site
   const logo = site ? localizedName(ctx) : theme.logo_text?.[ctx.locale] ?? tn.name
@@ -100,11 +137,11 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         <style>{raw(themeCss(theme) + BASE_CSS)}</style>
         {jsonLd ? <script type="application/ld+json">{raw(JSON.stringify(jsonLd).replace(/</g, "\\u003c"))}</script> : null}
       </head>
-      <body class={`layout-${theme.layout ?? "grid"}`}>
+      <body class={`layout-${theme.layout ?? "grid"} motion-${theme.motion ?? "subtle"}`}>
         <a class="sr" href="#main">Skip to content</a>
         {ctx.preview ? <div class="bar preview">{ctx.locale === "ar" ? "معاينة: هذه التغييرات لم تُنشر بعد." : "Preview: these changes are not published yet."}</div> : null}
         {announce ? <div class="bar">{announce}</div> : null}
-        <header class="site">
+        <header class={`site${theme.header?.style && theme.header.style !== "solid" ? ` hdr-${theme.header.style}` : ""}${theme.header?.sticky ? " sticky" : ""}`}>
           <div class="wrap">
             <a class="logo" href="/">{logoUrl ? <img src={logoUrl} alt={logo} height="36" /> : logo}</a>
             <form class="search" action="/products" method="get" role="search">
@@ -145,7 +182,7 @@ export const ProductCard: FC<{ p: any; ctx: Ctx }> = ({ p, ctx }) => {
   const stock = variant?.manage_inventory ? Number(variant.inventory_quantity ?? 0) : null
   return (
     <a class="card" href={`/products/${p.handle}`}>
-      <div class="img">{p.thumbnail ? <img src={p.thumbnail} alt={title} loading="lazy" width="400" height="400" /> : null}</div>
+      <div class="img">{p.thumbnail ? <Pic src={p.thumbnail} alt={title} sizes="(max-width: 760px) 50vw, 260px" /> : null}</div>
       <div class="body">
         <h3>{title}</h3>
         <div class="price">{money(amount, currency, ctx.locale)}</div>
