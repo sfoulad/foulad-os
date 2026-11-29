@@ -7,7 +7,7 @@ import { TENANT_MODULE } from "../../../modules/tenant"
 import { MARKETPLACE_MODULE } from "../../../modules/marketplace"
 import { assertScopedOrder, TenantScope } from "../scope"
 import { businessCustomer, businessCustomers, updateRelationship } from "../customers"
-import { isPerson, withholdContact } from "../ai-disclosure"
+import { CUSTOMER_LOOKUP, assertAssistantLookup, isPerson, withholdContact } from "../ai-disclosure"
 import { applyToMarketplace, setParticipationStatus, submitListing, unpublishListing } from "../participation"
 import { isTestBusiness } from "../test-business"
 import { entitlementsOf, INDUSTRIES, moduleStates } from "../business-modules"
@@ -43,10 +43,13 @@ defineCapability({
 defineCapability({
   name: "customers.search",
   title: "Search customers",
-  description: "Searches this business's customers (name or email) with spending and activity, for segmentation (for example repeat buyers or customers who have not ordered for a while). For AI assistants names and contact details are withheld (has_email and has_phone say whether they exist).",
+  description: "Searches this business's customers (name or email; people only, AI assistants cannot search by name, email or phone) with spending and activity, for segmentation (for example repeat buyers or customers who have not ordered for a while). For AI assistants names and contact details are withheld (has_email and has_phone say whether they exist).",
   action: "read", scope: "customers:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({ q: z.string().max(100).optional(), sort: z.string().max(30).optional(), limit: z.number().int().min(1).max(100).default(25), cursor: z.string().max(200).optional() }).strict(),
-  handler: async (ctx, i) => mask(ctx, await businessCustomers(ctx.container, ctx.actor, ctx.tenantId!, i)),
+  handler: async (ctx, i) => {
+    assertAssistantLookup(ctx.actor, i.q, CUSTOMER_LOOKUP)
+    return mask(ctx, await businessCustomers(ctx.container, ctx.actor, ctx.tenantId!, i))
+  },
 })
 
 defineCapability({

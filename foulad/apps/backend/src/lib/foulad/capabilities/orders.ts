@@ -8,7 +8,7 @@ import { FouladError } from "../errors"
 import { maskEmail, maskPhone } from "../redact"
 import { findOrderIds, orderHistory, orderMeta } from "../order-queries"
 import { hasRole } from "../authz"
-import { assistantShipTo, isPerson, withholdContact } from "../ai-disclosure"
+import { CUSTOMER_LOOKUP, ORDER_LOOKUP, assertAssistantLookup, assistantShipTo, isPerson, withholdContact } from "../ai-disclosure"
 
 const ORDER_FIELDS = [
   "id", "display_id", "status", "payment_status", "fulfillment_status", "created_at", "currency_code", "email",
@@ -69,7 +69,7 @@ defineCapability({
   input: z.object({
     status: z.enum(["pending", "completed", "draft", "archived", "canceled", "requires_action"]).optional(),
     since: z.iso.datetime().optional(),
-    q: z.string().max(100).optional().describe("Order number (#1042), customer name or email"),
+    q: z.string().max(100).optional().describe("Order number (#1042), customer name or email. AI assistants: order number or order id only"),
     payment_status: z.enum(["not_paid", "awaiting", "authorized", "partially_authorized", "captured", "partially_captured", "partially_refunded", "refunded", "canceled", "requires_action"]).optional(),
     fulfillment_status: z.enum(["not_fulfilled", "partially_fulfilled", "fulfilled", "partially_shipped", "shipped", "partially_delivered", "delivered", "canceled"]).optional(),
     channel: z.enum(["website", "marketplace", "vending", "manual"]).optional(),
@@ -80,6 +80,7 @@ defineCapability({
     offset: z.number().int().min(0).default(0),
   }).strict(),
   handler: async (ctx, input) => {
+    assertAssistantLookup(ctx.actor, input.q, ORDER_LOOKUP)
     const computed = input.payment_status || input.fulfillment_status
     const page = computed ? { limit: 500, offset: 0 } : { limit: input.limit, offset: input.offset }
     const { ids, count } = await findOrderIds(ctx, input, page.limit, page.offset)
@@ -250,6 +251,7 @@ defineCapability({
   returnsUntrustedContent: true,
   input: z.object({ q: z.string().max(100).optional(), limit: z.number().int().min(1).max(100).default(20), offset: z.number().int().min(0).default(0) }).strict(),
   handler: async (ctx, input) => {
+    assertAssistantLookup(ctx.actor, input.q, CUSTOMER_LOOKUP)
     const ids = await TenantScope.customerIds(ctx.container, ctx.tenantId!)
     if (!ids.length) return { customers: [], count: 0 }
     const [rows, count] = await ctx.container.resolve(Modules.CUSTOMER).listAndCountCustomers({ id: ids, ...(input.q ? { q: input.q } : {}) } as any, { take: input.limit, skip: input.offset, order: { created_at: "DESC" } })
