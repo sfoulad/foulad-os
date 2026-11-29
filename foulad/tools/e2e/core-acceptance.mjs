@@ -540,8 +540,17 @@ await check("website address: assigned automatically, reserved names refused, ch
   assert(a.status === 200 && a.json.address && a.json.url.startsWith("https://sedra.one/"), JSON.stringify(a.json))
   const r = await http("GET", `/sedra/app/website-address?address=admin`, { token: admin })
   assert(r.json.available === false, "reserved admin")
-  const taken = await http("GET", `/sedra/app/website-address?address=fouladstore&tenant=${QA}`, { token: admin })
-  assert(taken.json.available === false, "fouladstore is taken by Foulad Store")
+  // Deterministic, on every target: QA Shop's own address is taken for another test business (QA Marketplace)
+  // and still available to QA Shop itself.
+  const takenForOther = await http("GET", `/sedra/app/website-address?address=${encodeURIComponent(a.json.address)}&tenant=qa-market`, { token: admin })
+  assert(takenForOther.json.available === false, `QA Shop's address is taken for QA Marketplace ${JSON.stringify(takenForOther.json)}`)
+  const ownAddress = await http("GET", `/sedra/app/website-address?address=${encodeURIComponent(a.json.address)}&tenant=${QA}`, { token: admin })
+  assert(ownAddress.json.available === true, `QA Shop's own address stays available to it ${JSON.stringify(ownAddress.json)}`)
+  // Production only (read-only): the real Foulad Store business holds fouladstore. Local databases have no such business.
+  if (!LOCAL) {
+    const taken = await http("GET", `/sedra/app/website-address?address=fouladstore&tenant=${QA}`, { token: admin })
+    assert(taken.json.available === false, "fouladstore is taken by Foulad Store")
+  }
   const next = `qashop-${rid().slice(0, 6)}`
   const ch = await http("POST", `/sedra/app/businesses/${QA}/website/address`, { token: admin, body: { address: next } })
   assert(ch.status === 200 && ch.json.address === next && ch.json.previous.includes(a.json.address), JSON.stringify(ch.json))
