@@ -1,4 +1,5 @@
 import type { MedusaContainer } from "@medusajs/framework/types"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { withHeartbeat } from "../lib/foulad/jobs"
 import { processExpiries } from "../lib/foulad/onboarding/verification"
 import { expireRegistrationInvitations } from "../lib/foulad/onboarding/invitations"
@@ -10,7 +11,8 @@ import { expireRegistrationInvitations } from "../lib/foulad/onboarding/invitati
  */
 export default async function verificationExpiry(container: MedusaContainer) {
   await withHeartbeat(container, "verification-expiry", async () => {
-    await expireRegistrationInvitations(container).catch(() => undefined)
+    // A failure here never stops licence expiry processing, but it is logged.
+    await expireRegistrationInvitations(container).catch((e: any) => container.resolve(ContainerRegistrationKeys.LOGGER)?.error?.(`[sedra] registration invitation expiry failed: ${e?.message ?? e}`))
     return processExpiries(container)
   })
 }
