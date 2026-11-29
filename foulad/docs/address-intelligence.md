@@ -133,7 +133,7 @@ People's views are unchanged, byte for byte (unit-tested). The helpers are in `l
   assistant response.
 
 **Person lookups.** Assistants cannot search for a person:
-- `orders.list` `q` accepts an order number (`#1042` or `1042`) or an order id only.
+- `orders.list` `q` accepts an order number (`#1042` or `1042`) or an order id only, matched exactly: for assistants the query never runs a partial (ILIKE) match against customer emails or names.
 - `customers.list` `q` and `customers.search` `q` accept a customer id only. Assistants use `customers.get` with an
   id, or list without `q`.
 - A name, email or phone search is refused with 403 `forbidden` and reason `person_search_not_allowed_for_assistants`.

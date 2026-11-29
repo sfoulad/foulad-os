@@ -4,6 +4,7 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { DEVICE_MODULE } from "../../modules/device"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { isTestBusiness } from "./test-business"
+import { isPerson } from "./ai-disclosure"
 
 /**
  * Merchant order search (Sedra app Orders tab). Filters run in SQL on the business's own sales channels;
@@ -44,7 +45,13 @@ export async function findOrderIds(ctx: Ctx, f: OrderFilters, limit: number, off
   const from = f.from ?? f.since
   if (from) { where.push("o.created_at >= ?"); b.push(new Date(from)) }
   if (f.to) { where.push("o.created_at < ?"); b.push(new Date(f.to)) }
-  if (f.q) {
+  if (f.q && !isPerson(ctx.actor)) {
+    // AI assistants and API clients: exact order number or order id only, never a pattern match on customer
+    // emails or names (minimum-necessary disclosure; see ai-disclosure.ts).
+    const q = f.q.trim().replace(/^#/, "")
+    where.push(`(o.display_id::text = ? or o.id = ?)`)
+    b.push(q, q)
+  } else if (f.q) {
     const q = f.q.trim().replace(/^#/, "")
     const like = `%${q.replace(/[%_\\]/g, "\\$&")}%`
     where.push(`(o.display_id::text = ? or o.email ilike ? or concat_ws(' ', sa.first_name, sa.last_name) ilike ? or concat_ws(' ', cu.first_name, cu.last_name) ilike ?)`)
