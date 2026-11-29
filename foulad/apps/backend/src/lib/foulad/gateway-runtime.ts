@@ -4,7 +4,7 @@ import { WEBSITE_MODULE } from "../../modules/website"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { open } from "./secret-box"
 import { FouladError } from "./errors"
-import type { Mode } from "./gateways"
+import { type Mode, sanitizeDetail, sha256 } from "./gateways"
 
 /**
  * Glue between Medusa payment sessions and a merchant's own gateway account. The business is always derived on
@@ -68,14 +68,45 @@ export async function assertReturnUrl(c: C, tenantId: string, raw: unknown) {
   return u.toString()
 }
 
-/** What the provider sent back when the shopper returned (stored by the return route; never card data). */
-export async function lastReturn(c: C, tenantId: string, accountId: string, sessionId: string): Promise<Record<string, string> | undefined> {
-  const rows = await c.resolve(MERCHANT_PAYMENTS_MODULE).listMerchantPaymentEvents({ tenant_id: tenantId, account_id: accountId, kind: "gateway_return" }, { take: 20, order: { created_at: "DESC" } })
-  return rows.find((e: any) => e.detail?.session_id === sessionId)?.detail?.params
+/** Parameters a provider may send back on the shopper's return (allow-list; never card data). */
+const RETURN_PARAMS = ["tap_id", "resultIndicator", "sessionVersion", "trandata", "paymentid", "PaymentID", "Error", "ErrorText"]
+export function returnParams(src: Record<string, unknown>) {
+  const params: Record<string, string> = {}
+  for (const k of RETURN_PARAMS) if (typeof src[k] === "string" && (src[k] as string).length <= 8192) params[k] = src[k] as string
+  return params
+}
+/** Same parameters, same key (order-independent): used to record a repeated return once. */
+export const returnKey = (params: Record<string, string>) => sha256(JSON.stringify(Object.keys(params).sort().map((k) => [k, params[k]])))
+
+/** Audit events of one payment session (newest first), looked up by session id rather than a recent window. */
+export async function sessionEvents(c: C, tenantId: string, accountId: string, sessionId: string, kinds: string[], limit = 20): Promise<Array<{ kind: string; detail: any; created_at: Date }>> {
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+    `select kind, detail, created_at from foulad_merchant_payment_event
+      where tenant_id = ? and account_id = ? and deleted_at is null and detail->>'session_id' = ? and kind in (${kinds.map(() => "?").join(", ")})
+      order by created_at desc limit ?`, [tenantId, accountId, sessionId, ...kinds, limit])
+  return rows
 }
 
+/** What the provider sent back when the shopper returned (stored by the return route; never card data). */
+export async function lastReturn(c: C, tenantId: string, accountId: string, sessionId: string): Promise<Record<string, string> | undefined> {
+  const [e] = await sessionEvents(c, tenantId, accountId, sessionId, ["gateway_return"], 1)
+  return e?.detail?.params
+}
+
+/** Every gateway event is sanitized: secret-looking keys are dropped and credential-like text is redacted. */
 export async function recordEvent(c: C, a: any, kind: string, detail: Record<string, unknown>) {
-  await c.resolve(MERCHANT_PAYMENTS_MODULE).createMerchantPaymentEvents({ tenant_id: a.tenant_id, account_id: a.id, kind, actor: "system:gateway", detail })
+  await c.resolve(MERCHANT_PAYMENTS_MODULE).createMerchantPaymentEvents({ tenant_id: a.tenant_id, account_id: a.id, kind, actor: "system:gateway", detail: sanitizeDetail(detail) })
+}
+
+/**
+ * Records an event only once per session and dedupe key (duplicate returns, webhook redeliveries, repeated status
+ * checks with the same outcome). Returns false when it was already recorded.
+ */
+export async function recordEventOnce(c: C, a: any, kind: string, detail: Record<string, unknown> & { session_id: string }, dedupeKey: string) {
+  const seen = await sessionEvents(c, a.tenant_id, a.id, detail.session_id, [kind], 50)
+  if (seen.some((e) => e.detail?.dedupe_key === dedupeKey)) return false
+  await recordEvent(c, a, kind, { ...detail, dedupe_key: dedupeKey })
+  return true
 }
 
 export async function sessionOf(c: C, sessionId: string) {

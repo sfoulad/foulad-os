@@ -4,7 +4,7 @@ import { FouladError } from "./errors"
 import { providerOf, PROVIDERS, type ProviderDef } from "./payment-providers"
 import { fingerprintOf, open, seal } from "./secret-box"
 import { fmtMoney } from "./booking/engine"
-import { gatewayOf } from "./gateways"
+import { gatewayOf, sanitizeDetail } from "./gateways"
 import { credentialsOf } from "./gateway-runtime"
 
 /**
@@ -191,7 +191,7 @@ export async function removeAccount(c: C, tenantId: string, id: string, actor: s
 export async function accountEvents(c: C, tenantId: string, id: string) {
   await own(c, tenantId, id)
   const rows = await svc(c).listMerchantPaymentEvents({ tenant_id: tenantId, account_id: id }, { take: 100, order: { created_at: "DESC" } })
-  return rows.map((e: any) => ({ kind: e.kind, actor: e.actor, detail: e.detail, created_at: e.created_at }))
+  return rows.map((e: any) => ({ kind: e.kind, actor: e.actor, detail: sanitizeDetail(e.detail ?? null), created_at: e.created_at }))
 }
 
 /** Payment providers a storefront of this business may offer: the platform sandbox plus its enabled accounts. */

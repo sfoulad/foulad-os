@@ -1,5 +1,5 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
-import { gatewayOf } from "./gateways"
+import { gatewayOf, redact } from "./gateways"
 import { accountById, credentialsOf, lastReturn } from "./gateway-runtime"
 
 /**
@@ -27,12 +27,29 @@ export async function reconcile(c: C, tenantId: string, o: { from: Date; to: Dat
     if (!gw || !d.account_id || !d.provider_ref) { items.push({ ...base, result: "not_checkable" }); continue }
     try {
       const a = await accountById(c, d.account_id)
-      const s = await gw.fetchStatus(credentialsOf(a), a.mode, d.provider_ref, { reference: d.reference, returned: await lastReturn(c, tenantId, a.id, d.reference), extra: d })
-      const provider = { status: s.status, captured: s.captured ?? 0, refunded: s.refunded ?? 0, raw_status: s.raw_status ?? null }
-      const match = near(provider.captured, sedra.captured) && near(provider.refunded, sedra.refunded)
+      if (a.tenant_id !== tenantId) { items.push({ ...base, result: "not_checkable" }); continue }
+      const creds = credentialsOf(a)
+      const s = await gw.fetchStatus(creds, a.mode, d.provider_ref, { reference: d.reference, returned: await lastReturn(c, tenantId, a.id, d.reference), extra: d })
+      // When the payment lookup does not report refunds (Tap's charge object, BENEFIT), each refund Sedra sent is
+      // looked up on its own where the provider allows it; otherwise refunds are reported as not checkable.
+      let refunded: number | null = s.refunded ?? null
+      let refunds_source = refunded === null ? "not_reported" : "payment"
+      if (refunded === null && gw.fetchRefund && Array.isArray(d.refunds) && d.refunds.length) {
+        refunded = 0
+        for (const x of d.refunds) {
+          const rf = await gw.fetchRefund(creds, a.mode, d.provider_ref, x.ref)
+          if (rf.status === "refunded") refunded += Number(rf.amount ?? x.amount ?? 0)
+        }
+        refunds_source = "refund_lookup"
+      } else if (refunded === null && !(Array.isArray(d.refunds) && d.refunds.length)) {
+        refunded = 0
+        refunds_source = "none_sent"
+      }
+      const provider = { status: s.status, captured: s.captured ?? 0, refunded, refunds_source, raw_status: s.raw_status ?? null }
+      const match = near(provider.captured, sedra.captured) && (refunded === null || near(refunded, sedra.refunded))
       items.push({ ...base, provider, result: match ? "matched" : "mismatch" })
     } catch (e: any) {
-      items.push({ ...base, result: "provider_unavailable", error: String(e?.message ?? e).slice(0, 200) })
+      items.push({ ...base, result: "provider_unavailable", error: redact(String(e?.message ?? e)).slice(0, 200) })
     }
   }
   const count = (k: string) => items.filter((i) => i.result === k).length
