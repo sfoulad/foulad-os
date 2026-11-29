@@ -10,7 +10,7 @@
 import fs from "node:fs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
-const FILE = process.env.SECRETS || "../../apps/backend/.seed-secrets.json"
+const FILE = process.env.SECRETS || new URL("../../apps/backend/.seed-secrets.json", import.meta.url).pathname
 const S = JSON.parse(fs.readFileSync(FILE, "utf8"))
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
 const H = "qa-shop"
@@ -70,7 +70,10 @@ if (!S.devices?.["QATM-001"]) {
 // 3b. Brand, promotion and machine stock the platform suite relies on.
 must(await inv("storefront.content.update", { theme_tokens: { primary: "#0B1F3A", accent: "#C9A227", background: "#F6F7F9", surface: "#FFFFFF", text: "#0E1726", muted: "#5B6676" } }, `qa-fixture:theme:${Date.now()}`), "theme")
 const promo = await inv("promotions.create", { code: "WELCOME10", type: "percentage", value: 10, activate: true }, "qa-fixture:promo:WELCOME10")
-if (promo.status !== 200 && promo.json?.error?.code !== "conflict") must(promo, "promotion")
+// The promotion may already exist (for example from seed:demo); promotions.create reports that as
+// invalid_input "already exists" rather than conflict, so accept both.
+const promoExists = promo.json?.error?.code === "conflict" || (promo.status === 400 && /^Promotion with code: \S*WELCOME10, already exists\.?$/.test(promo.json?.error?.message ?? ""))
+if (promo.status !== 200 && !promoExists) must(promo, "promotion")
 {
   const prods = must(await inv("catalog.products.search", { limit: 100 }), "search").data.products ?? []
   const counts = []
