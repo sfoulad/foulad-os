@@ -39,6 +39,7 @@ Owner decision (2026-11-29): subdomains are for Sedra services (api, media, mark
 - Routing: the `sedra-site` worker (sedra.one) forwards any first path segment that is not a Sedra page to the `sedra-sites` storefront worker through a service binding (no extra hosting). The storefront resolves the address (`/sedra/sites/resolve?address=`), strips the prefix, renders, and puts the prefix back on links, form actions, redirects and cookie paths.
 - HTTPS comes from the existing sedra.one certificate; no DNS records per merchant.
 - Canonical URL: the primary active custom domain, else the address URL (`website_url` on `/store/sedra/tenant`). Older hosts such as foulad.sedra.one keep working and point their canonical tags there.
+- Merchants never get subdomains of a platform domain (`POST .../domains` refuses them with `platform_subdomain_reserved`). Additional storefront networks (for example made.bh) and the platform domain registry are designed in [multi-domain-storefronts.md](multi-domain-storefronts.md).
 - Isolation on the shared origin: storefront pages run no JavaScript (CSP `script-src 'none'`), merchant content is always escaped (no raw HTML), cookies are HttpOnly and scoped to `/<address>`. Never allow merchant-supplied scripts or raw HTML on sedra.one; a merchant that needs that must use a custom domain.
 
 ## Published website rendering

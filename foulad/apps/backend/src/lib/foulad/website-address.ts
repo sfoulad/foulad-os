@@ -4,6 +4,7 @@ import { WEBSITE_MODULE } from "../../modules/website"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { getSite } from "./website"
 import { isSedraMarketplace } from "./architecture"
+import { GLOBAL_RESERVED_PATHS, SLUG_PATTERN, slugProblem } from "./storefront-routing"
 
 /** Sedra services keep their own subdomain and never take a merchant path. */
 export const SEDRA_MARKETPLACE_URL = "https://market.sedra.one"
@@ -21,20 +22,10 @@ type C = any
 export const ROOT_HOST = "sedra.one"
 export const ROOT_URL = `https://${ROOT_HOST}`
 
-/** First path segments that belong to Sedra itself (current and planned pages, services and well-known files). */
-export const RESERVED_ADDRESSES = new Set([
-  "ar", "en", "api", "app", "apps", "admin", "administrator", "root", "sedra", "foulad", "www", "web", "site", "sites",
-  "store", "stores", "shop", "shops", "market", "marketplace", "mcp", "media", "cdn", "static", "assets", "img", "images",
-  "developers", "developer", "docs", "doc", "help", "support", "status", "health", "privacy", "terms", "legal", "security",
-  "about", "contact", "pricing", "plans", "blog", "news", "careers", "jobs", "press", "partners", "affiliates",
-  "login", "logout", "signin", "signup", "sign-in", "sign-up", "register", "account", "accounts", "auth", "oauth", "sso",
-  "checkout", "cart", "orders", "pay", "payment", "payments", "billing", "invoice", "invoices", "wallet",
-  "dashboard", "console", "settings", "merchant", "merchants", "business", "businesses", "vendor", "vendors",
-  "download", "downloads", "ios", "android", "mail", "email", "webhook", "webhooks", "robots-txt", "sitemap", "favicon",
-  "well-known", "test", "qa", "demo", "example", "null", "undefined", "official", "team",
-])
+/** First path segments that belong to Sedra itself (shared with every platform domain: storefront-routing.ts). */
+export const RESERVED_ADDRESSES = GLOBAL_RESERVED_PATHS
 
-const PATTERN = /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/
+const PATTERN = SLUG_PATTERN
 
 export function normalizeAddress(raw: string) {
   return String(raw ?? "").trim().toLowerCase()
@@ -42,10 +33,7 @@ export function normalizeAddress(raw: string) {
 
 /** Why an address cannot be used, or null when it is valid (availability is checked separately). */
 export function addressProblem(a: string): string | null {
-  if (!PATTERN.test(a)) return "Use 3 to 40 lowercase letters, digits or hyphens, starting and ending with a letter or digit"
-  if (a.includes("--")) return "Use single hyphens only"
-  if (RESERVED_ADDRESSES.has(a) || a.startsWith("sedra") || a.startsWith("qa-")) return "This address is reserved"
-  return null
+  return slugProblem(a)?.message ?? null
 }
 
 export const addressUrl = (a: string) => `${ROOT_URL}/${a}`

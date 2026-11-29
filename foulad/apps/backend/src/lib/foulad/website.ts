@@ -6,6 +6,8 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { deprovision, edgeConfigured, provisionCustomHostname, provisionSubdomain } from "./edge"
 import { activeModules, entitlementsOf } from "./business-modules"
+import { merchantHostnameProblem } from "./platform-domains"
+import { PLATFORM_SERVICE_LABELS } from "./storefront-routing"
 
 /**
  * Merchant websites: configuration-driven (validated sections, no custom code), rendered by the shared storefront.
@@ -263,7 +265,8 @@ export async function publicSite(c: C, tenantId: string, previewToken?: string) 
 
 export const PLATFORM_DOMAIN = "sedra.one"
 export const SITES_TARGET = process.env.SEDRA_SITES_TARGET || "sites.sedra.one"
-export const RESERVED = new Set(["www", "api", "mcp", "media", "developers", "docs", "admin", "app", "apps", "mail", "smtp", "imap", "status", "sites", "cdn", "static", "assets", "help", "support", "billing", "pay", "payments", "checkout", "auth", "login", "id", "sso", "oauth", "market", "foulad", "midad", "dev", "staging", "test", "preview", "ns1", "ns2", "email", "privacy", "terms", "security", "abuse", "root", "sedra", "store", "shop"])
+/** Subdomain labels Sedra uses for its own services (every platform subdomain is reserved anyway). */
+export const RESERVED = PLATFORM_SERVICE_LABELS
 const HOST = /^(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/
 
 const provisioningConfigured = edgeConfigured
@@ -300,30 +303,22 @@ export async function addDomain(c: C, tenantId: string, hostnameRaw: string) {
   const hostname = hostnameRaw.trim().toLowerCase().replace(/\.$/, "")
   if (!HOST.test(hostname)) throw new FouladError("invalid_input", "Not a valid hostname")
   const svc = c.resolve(WEBSITE_MODULE)
-  let kind: "sedra_subdomain" | "custom" = "custom"
-  if (hostname === PLATFORM_DOMAIN || hostname.endsWith(`.${PLATFORM_DOMAIN}`)) {
-    const label = hostname.slice(0, -(PLATFORM_DOMAIN.length + 1))
-    if (!label || label.includes(".")) throw new FouladError("invalid_input", `Only one-level subdomains of ${PLATFORM_DOMAIN} can be used`)
-    if (RESERVED.has(label) || label.length < 3) throw new FouladError("conflict", "This name is reserved")
-    kind = "sedra_subdomain"
-  } else {
-    const ent = await entitlementsOf(c, tenantId)
-    if (ent.features.custom_domains !== true) throw new FouladError("forbidden", "Custom domains are not included in this business's plan", { feature: "custom_domains" })
-  }
+  // Owner rule (2026-11-30): merchants never get subdomains of a platform domain (sedra.one, made.bh, ...);
+  // those are reserved for Sedra services. Existing legacy sedra_subdomain rows keep working until migrated.
+  const platform = await merchantHostnameProblem(c, hostname)
+  if (platform) throw new FouladError(platform.reason === "platform_domain" ? "invalid_input" : "conflict", platform.message, { reason: platform.reason, platform_domain: platform.platform_domain })
+  const ent = await entitlementsOf(c, tenantId)
+  if (ent.features.custom_domains !== true) throw new FouladError("forbidden", "Custom domains are not included in this business's plan", { feature: "custom_domains" })
   const [existing] = await svc.listDomains({ hostname }, { take: 1 })
   const token = crypto.randomBytes(16).toString("hex")
   if (existing && existing.status !== "removed") {
     if (existing.tenant_id === tenantId) return existing
     throw new FouladError("conflict", "This hostname is already used by another business")
   }
-  const status = kind === "sedra_subdomain" ? "verified" : "pending_verification"
   const row = existing
-    ? await svc.updateDomains({ id: existing.id, tenant_id: tenantId, kind, status, verification_token: token, is_primary: false, verified_at: kind === "sedra_subdomain" ? new Date() : null, dns_status: null, ssl_status: null, provider_ref: null })
-    : await svc.createDomains({ tenant_id: tenantId, hostname, kind, status, verification_token: token, verified_at: kind === "sedra_subdomain" ? new Date() : null })
-  const others = await svc.listDomains({ tenant_id: tenantId, is_primary: true }, { take: 1 })
-  if (!others.length && kind === "sedra_subdomain") await svc.updateDomains({ id: row.id, is_primary: true })
-  const fresh = (await svc.listDomains({ id: row.id }, { take: 1 }))[0]
-  return kind === "sedra_subdomain" ? connectEdge(c, fresh) : fresh
+    ? await svc.updateDomains({ id: existing.id, tenant_id: tenantId, kind: "custom", status: "pending_verification", verification_token: token, is_primary: false, verified_at: null, dns_status: null, ssl_status: null, provider_ref: null })
+    : await svc.createDomains({ tenant_id: tenantId, hostname, kind: "custom", status: "pending_verification", verification_token: token, verified_at: null })
+  return (await svc.listDomains({ id: row.id }, { take: 1 }))[0]
 }
 
 /** Checks DNS ownership (custom domains) and reachability. Never marks a domain active without proof. */

@@ -552,12 +552,13 @@ await check("website: publish updates the live storefront; preview token; rollba
   const vendorTry = await http("POST", `/sedra/app/businesses/${MKT}/website/publish`, { token: ctx.applicant.access_token, body: {} })
   assert(vendorTry.status === 403, `vendor seat publish -> ${vendorTry.status}`)
 })
-await check("domains: reserved names refused, subdomain, custom domain ownership proof, no takeover, no secret leak", async () => {
+await check("domains: platform subdomains refused (paths only), custom domain ownership proof, no takeover, no secret leak", async () => {
   const W = "qa-shop"
   const reserved = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname: "api.sedra.one" } })
   assert(reserved.status === 409, `reserved -> ${reserved.status}`)
+  // Owner rule (2026-11-30): no merchant subdomains on platform domains; merchants use sedra.one/<address>.
   const sub = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname: `qa-${rid()}.sedra.one` } })
-  assert(sub.status === 200 && sub.json.domain.status === "verified" && sub.json.domain.kind === "sedra_subdomain", JSON.stringify(sub.json).slice(0, 200))
+  assert(sub.status === 409 && sub.json.error?.details?.reason === "platform_subdomain_reserved", JSON.stringify(sub.json).slice(0, 200))
   const host = `shop-${rid()}.example.com`
   const cust = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname: host } })
   assert(cust.status === 200 && cust.json.domain.status === "pending_verification" && cust.json.instructions.records.some((r) => r.type === "TXT" && /^sedra-verify=/.test(r.value)), JSON.stringify(cust.json).slice(0, 250))
@@ -569,7 +570,7 @@ await check("domains: reserved names refused, subdomain, custom domain ownership
   assert(!JSON.stringify(list).includes("verification_token"), "token field never returned")
   const prim = await http("POST", `/sedra/app/businesses/${W}/domains/${cust.json.domain.id}/primary`, { token: ctx.super.access_token })
   assert(prim.status === 409, "unverified domain cannot be primary")
-  for (const id of [sub.json.domain.id, cust.json.domain.id]) assert((await http("POST", `/sedra/app/businesses/${W}/domains/${id}/remove`, { token: ctx.super.access_token })).status === 200, "remove")
+  for (const id of [cust.json.domain.id]) assert((await http("POST", `/sedra/app/businesses/${W}/domains/${id}/remove`, { token: ctx.super.access_token })).status === 200, "remove")
 })
 
 console.log(`\n${results.length - failed}/${results.length} passed${skipped ? `, ${skipped} skipped (platform admin, local only)` : ""}`)

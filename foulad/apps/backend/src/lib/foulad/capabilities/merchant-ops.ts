@@ -282,7 +282,7 @@ defineCapability({
 defineCapability({
   name: "domains.add",
   title: "Add a website domain",
-  description: "Adds a hostname for the website (a sedra.one subdomain, or a custom domain the business owns) and returns the DNS records to create. Custom domains need the custom_domains plan feature and ownership proof (TXT record). Owners only. Supports dry_run.",
+  description: "Adds a custom domain the business owns to its website and returns the DNS records to create. Subdomains of Sedra platform domains (such as sedra.one) are reserved for Sedra services and are refused; the free website address is a path (https://sedra.one/<address>). Custom domains need the custom_domains plan feature and ownership proof (TXT record). Owners only. Supports dry_run.",
   action: "write", scope: "storefront:write", minRole: "owner", tenantScoped: true,
   input: z.object({ hostname: z.string().min(4).max(253) }).strict(),
   preview: async (_ctx, i) => ({ will_add: i.hostname.toLowerCase() }),
