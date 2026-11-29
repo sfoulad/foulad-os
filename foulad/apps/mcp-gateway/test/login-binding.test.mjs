@@ -48,11 +48,42 @@ const post = (env, p, body, cookie) => authorizeHandler.fetch(new Request(PROD +
 const sessionSet = (res) => /__Host-sedra_sid=[A-Za-z0-9_-]{30,}/.test(res.headers.get("set-cookie") ?? "")
 const idToken = (nonce) => `h.${Buffer.from(JSON.stringify({ nonce })).toString("base64url")}.sig`
 
-test("the sign-in page binds its authorization to this browser and keeps another tab's binding", async () => {
-  const env = await setup()
-  const res = await authorizeHandler.fetch(new Request(`${PROD}/authorize/resume?s=${A}`, { headers: { cookie: `__Host-sedra_login=${B}` } }), env)
+/** The OAuth library's helpers, enough for GET /authorize to create an authorization. */
+const provider = { parseAuthRequest: async () => ({ clientId: "c", redirectUri: "https://claude.ai/api/mcp/auth_callback", scope: ["sedra"], state: "x" }), describeConsent: async () => ({ clientName: "c", redirectIsLoopback: false }) }
+const bindingOf = (res) => ((res.headers.get("set-cookie") ?? "").match(/__Host-sedra_login=([^;]*);[^,]*/) ?? [])[0] ?? ""
+
+test("only the GET /authorize that creates an authorization binds it, keeping another tab's binding", async () => {
+  const env = { ...(await setup()), OAUTH_PROVIDER: provider }
+  const res = await authorizeHandler.fetch(new Request(`${PROD}/authorize?client_id=c`, { headers: { cookie: `__Host-sedra_login=${B}` } }), env)
   assert.equal(res.status, 200)
-  assert.match(res.headers.get("set-cookie") ?? "", new RegExp(`^__Host-sedra_login=${A}\\.${B}; Path=/; HttpOnly; Max-Age=600; SameSite=None; Secure$`))
+  const created = [...env.OAUTH_KV._m.keys()].find((k) => k.startsWith("authz:") && ![`authz:${A}`, `authz:${B}`].includes(k)).slice(6)
+  assert.match(bindingOf(res), new RegExp(`^__Host-sedra_login=${created}\\.${B}; Path=/; HttpOnly; Max-Age=600; SameSite=None; Secure$`))
+})
+
+test("pages that merely name an existing state never bind it (resume, consent without a session, sign-in errors)", async () => {
+  const env = await setup()
+  for (const p of [`/authorize/resume?s=${A}`, `/authorize/consent?s=${A}`, `/authorize/phone?s=${A}`]) {
+    const res = await authorizeHandler.fetch(new Request(PROD + p, { headers: { cookie: `__Host-sedra_login=${B}`, "sec-fetch-site": "cross-site" } }), env)
+    assert.equal(bindingOf(res), "", `${p} set a binding`)
+  }
+  const failed = await post(env, "/authorize/apple", { state: A, id_token: "x" })
+  assert.equal(bindingOf(failed), "")
+})
+
+test("'Not you?' re-binds the authorization only for the browser whose own session was consenting to it", async () => {
+  const env = await setup()
+  const SID = "S".repeat(40)
+  await env.OAUTH_KV.put(`authz:${A}`, authz({ apple_nonce: "apple-raw-nonce-A", sid: SID }))
+  const signout = (cookie) => authorizeHandler.fetch(new Request(`${PROD}/authorize/signout`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: PROD, cookie }, body: new URLSearchParams({ s: A, csrf: "x".repeat(32) }) }), env)
+  const mine = await signout(`__Host-sedra_sid=${SID}`)
+  assert.equal(mine.status, 303)
+  assert.match(bindingOf(mine), new RegExp(`^__Host-sedra_login=${A};`))
+  const other = await signout(`__Host-sedra_sid=${"T".repeat(40)}`)
+  assert.equal(other.status, 303)
+  assert.equal(bindingOf(other), "")
+  // Cross-site sign-out posts are refused outright.
+  const cross = await authorizeHandler.fetch(new Request(`${PROD}/authorize/signout`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: "https://evil.example", cookie: `__Host-sedra_sid=${SID}` }, body: new URLSearchParams({ s: A, csrf: "x".repeat(32) }) }), env)
+  assert.equal(cross.status, 403)
 })
 
 test("Apple: a token posted for an authorization this browser did not open is refused", async () => {

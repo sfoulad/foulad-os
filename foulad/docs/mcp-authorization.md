@@ -44,9 +44,13 @@ binding, belongs to `…/mcp`, where those clients started. A Sedra API credenti
    - "Not you?" is a POST with the page's CSRF token. It ends the gateway session and revokes the Sedra session
      (`POST /sedra/app/auth/logout`).
    - Every form post carries the authorization's CSRF token and must be same-origin. The exceptions are the identity
-     providers' cross-site posts, which are bound to the browser that opened the sign-in page instead: the page sets
-     a 10-minute `__Host-sedra_login` cookie (HttpOnly, SameSite=None; Secure) listing the authorizations this
-     browser opened (newest first, at most 5, so two tabs each keep theirs).
+     providers' cross-site posts, which are bound to the browser that opened the authorization instead: the
+     `GET /authorize` response that CREATES an authorization (and only that response, since its state id was just
+     generated there) adds it to a 10-minute `__Host-sedra_login` cookie (HttpOnly, SameSite=None; Secure) listing the
+     authorizations this browser opened (newest first, at most 5, so two tabs each keep theirs). Pages that merely
+     name an existing state (`/authorize/resume`, `/authorize/consent`, sign-in error pages) never add to it, so a
+     link to an attacker's state cannot plant a binding. "Not you?" re-binds the same authorization only for the
+     browser whose own session was consenting to it (same-origin post with the CSRF token).
      - Apple's form_post: its `state` must be listed in that cookie, and the ID token's nonce must match.
      - Google's post (fixed `login_uri`): the ID token's `nonce` names the authorization (looked up server-side; Core
        verifies the token and the nonce), that authorization must be listed in the cookie, and `g_csrf_token` must
@@ -159,9 +163,11 @@ curl -s https://api.sedra.one/sedra/app/diagnostics/client-ip -H "x-sedra-dev-se
   -H "X-Real-IP: 1.2.3.4" -H "X-Forwarded-For: 5.6.7.8"
 ```
 
-- Guarded like the developer sign-in: 404 unless `FOULAD_DEV_AUTH_SECRET` (32+ characters) is set, 401 for a wrong
-  secret. The secret travels in the `x-sedra-dev-secret` header, never in the URL, and is never echoed. 10 requests
-  per minute.
+- Guarded by the developer secret (`FOULAD_DEV_AUTH_SECRET`, 32+ characters), sent in the `x-sedra-dev-secret`
+  header, never in the URL, and never echoed. Without it (secret unset, header missing or wrong) the route does not
+  answer: the request falls through to the framework's own unknown-route 404, identical to a path that does not
+  exist. The developer sign-in itself keeps its 404 / 401 behaviour. 10 requests per minute, counted only after the
+  secret matched (a 429 would otherwise reveal the route).
 - Returns only this request's view: `ip`, `source` (`gateway_signed`, `trusted_header`, `x_forwarded_for_rightmost`,
   `socket`), `trusted_header`, `gateway_signature_configured`, `socket_address`, and `candidate_headers` (the
   caller's own `x-real-ip`, `x-forwarded-for`, `cf-connecting-ip`, `true-client-ip`, `forwarded`, `x-railway-edge`
