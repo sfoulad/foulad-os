@@ -23,7 +23,8 @@ async function authorize(credential) {
   assert.equal(pageRes.headers.get("x-frame-options"), "DENY")
   const html = await pageRes.text()
   const stateId = /name="s" value="([^"]+)"/.exec(html)[1]
-  const post = await fetch(`${ORIGIN}/authorize`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ state_id: stateId, token: credential }) })
+  const csrf = /name="csrf" value="([^"]+)"/.exec(html)[1]
+  const post = await fetch(`${ORIGIN}/authorize`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ state_id: stateId, csrf, token: credential }) })
   return { post, reg, verifier, state }
 }
 
@@ -53,7 +54,8 @@ test("OAuth: authorization state is single-use", async () => {
   const q = new URLSearchParams({ response_type: "code", client_id: reg.client_id, redirect_uri: REDIRECT, code_challenge: crypto.createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", state: "s", resource: MCP_URL })
   const html = await (await fetch(`${ORIGIN}/authorize?${q}`)).text()
   const stateId = /name="s" value="([^"]+)"/.exec(html)[1]
-  const body = new URLSearchParams({ state_id: stateId, token: S.api_clients.operator.token })
+  const csrf = /name="csrf" value="([^"]+)"/.exec(html)[1]
+  const body = new URLSearchParams({ state_id: stateId, csrf, token: S.api_clients.operator.token })
   const a = await fetch(`${ORIGIN}/authorize`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body })
   const b = await fetch(`${ORIGIN}/authorize`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body })
   assert.equal(a.status, 302)

@@ -43,8 +43,9 @@ function browser() {
   }
 }
 const field = (html, name) => (html.match(new RegExp(`name="${name}" value="([^"]+)"`)) ?? [])[1]
-async function mcp(token, method, params = {}, sid) {
-  const r = await fetch(`${GW}/mcp`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream", ...(sid ? { "mcp-session-id": sid } : {}) }, body: JSON.stringify({ jsonrpc: "2.0", id: Math.floor(Math.random() * 1e6), method, params }) })
+/** MCP JSON-RPC over Streamable HTTP. path "/mcp" (kept for existing connections) or "/" (canonical root). */
+async function mcp(token, method, params = {}, sid, path = "/mcp") {
+  const r = await fetch(`${GW}${path}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream", ...(sid ? { "mcp-session-id": sid } : {}) }, body: JSON.stringify({ jsonrpc: "2.0", id: Math.floor(Math.random() * 1e6), method, params }) })
   const text = await r.text()
   const data = text.includes("data:") ? JSON.parse(text.split("\n").filter((l) => l.startsWith("data:")).pop().slice(5)) : (text ? JSON.parse(text) : null)
   return { status: r.status, sid: r.headers.get("mcp-session-id"), data }
@@ -54,11 +55,11 @@ async function emailCode(email) {
   assert(s.json?.test_code, `code ${JSON.stringify(s.json)}`)
   return s.json.test_code
 }
-async function startAuthorize(clientId) {
+async function startAuthorize(clientId, resource = `${GW}/mcp`) {
   const verifier = b64u(crypto.randomBytes(32))
   const challenge = b64u(crypto.createHash("sha256").update(verifier).digest())
   const state = rid()
-  const q = new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: "S256", state, scope: "sedra", resource: `${GW}/mcp` })
+  const q = new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: "S256", state, scope: "sedra", resource })
   return { verifier, state, url: `/authorize?${q}` }
 }
 const ctx = {}
@@ -82,9 +83,11 @@ ctx.email = `mcp-owner-${rid()}@example.com`
 await check("discovery and dynamic client registration (OAuth 2.1, PKCE S256)", async () => {
   const md = await (await fetch(`${GW}/.well-known/oauth-authorization-server`)).json()
   assert(md.authorization_endpoint && md.token_endpoint && md.registration_endpoint && (md.code_challenge_methods_supported ?? []).includes("S256"), JSON.stringify(md))
-  const pr = await fetch(`${GW}/.well-known/oauth-protected-resource/mcp`)
-  // Served on https deployments (production: /.well-known/oauth-protected-resource/mcp); not on plain-http local runs.
-  if (GW.startsWith("https://")) assert(pr.status === 200, "protected resource metadata")
+  // Two protected resources: the canonical root and /mcp (RFC 9728), each with its own metadata.
+  const prMcp = await (await fetch(`${GW}/.well-known/oauth-protected-resource/mcp`)).json()
+  const prRoot = await (await fetch(`${GW}/.well-known/oauth-protected-resource`)).json()
+  assert(prMcp.resource === `${GW}/mcp` && prRoot.resource === GW && prRoot.authorization_servers?.[0] === md.issuer, `protected resource metadata ${JSON.stringify([prRoot, prMcp])}`)
+  assert((md.protected_resources ?? []).includes(GW) && md.protected_resources.includes(`${GW}/mcp`), "authorization server lists both resources")
   const reg = await (await fetch(GW + "/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: "Claude", redirect_uris: [REDIRECT], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] }) })).json()
   assert(reg.client_id, JSON.stringify(reg))
   ctx.client = reg.client_id
@@ -96,9 +99,11 @@ await check("sign in on the Sedra page with the existing identity (email code); 
   const login = await b.go("GET", a.url)
   assert(login.status === 200 && /Sign in to connect/.test(login.text) && /Claude/.test(login.text) && /127\.0\.0\.1:43123/.test(login.text), `login page ${login.status}`)
   assert(/connect code/i.test(login.text), "connect code stays available as an alternative")
+  // A registered client's name is self-declared: never the heading, never "verified".
+  assert(/Unverified app/.test(login.text) && !/Verified domain/.test(login.text) && !/<h1>[^<]*Claude/.test(login.text), "DCR client shown as unverified")
   const s = field(login.text, "s")
   const code = await emailCode(ctx.email)
-  const v = await b.go("POST", "/authorize/email/verify", { s, email: ctx.email, code })
+  const v = await b.go("POST", "/authorize/email/verify", { s, csrf: field(login.text, "csrf"), email: ctx.email, code })
   assert(v.status === 303 && /\/authorize\/consent/.test(v.location) && [...b.jar.keys()].some((k) => /sedra_sid/.test(k)), `${v.status} ${v.location}`)
   const consent = await b.go("GET", v.location)
   assert(consent.status === 200 && /Allow access\?/.test(consent.text) && consent.text.includes(ctx.tenant) && /catalog:write/.test(consent.text) && /Always yours to decide/.test(consent.text), "consent page")
@@ -191,8 +196,14 @@ await check("non-owners cannot authorize; Core refuses even a forged consent", a
 await check("sign out ends the gateway session; the next authorization asks to sign in again", async () => {
   const a = await startAuthorize(ctx.client)
   const g = await ctx.b.go("GET", a.url)
-  const s = new URL(g.location, GW).searchParams.get("s")
-  await ctx.b.go("GET", `/authorize/signout?s=${s}`)
+  const c = await ctx.b.go("GET", g.location)
+  const s = field(c.text, "s"), csrf = field(c.text, "csrf")
+  const viaGet = await ctx.b.go("GET", `/authorize/signout?s=${s}`)
+  assert(viaGet.status === 405, `sign-out by GET refused ${viaGet.status}`)
+  const forged = await ctx.b.go("POST", "/authorize/signout", { s, csrf: "forged" })
+  assert(forged.status === 400, `sign-out without the page's token refused ${forged.status}`)
+  const out = await ctx.b.go("POST", "/authorize/signout", { s, csrf })
+  assert(out.status === 303, `sign-out ${out.status}`)
   const again = await ctx.b.go("GET", (await startAuthorize(ctx.client)).url)
   assert(again.status === 200 && /Sign in to connect/.test(again.text), `sign-in required ${again.status}`)
 })
@@ -203,7 +214,7 @@ await check("connect code remains an alternative method", async () => {
   const b = browser()
   const a = await startAuthorize(ctx.client)
   const login = await b.go("GET", a.url)
-  const r = await b.go("POST", "/authorize/code", { s: field(login.text, "s"), code: cc.json.connect_code })
+  const r = await b.go("POST", "/authorize/code", { s: field(login.text, "s"), csrf: field(login.text, "csrf"), code: cc.json.connect_code })
   assert(r.status === 302 && new URL(r.location).searchParams.get("code"), `${r.status} ${r.location}`)
 })
 
@@ -221,8 +232,9 @@ await check("CIMD (Claude Code's published document): sign-in, consent, loopback
   const q = new URLSearchParams({ response_type: "code", client_id: CC, redirect_uri: redirect, code_challenge: b64u(crypto.createHash("sha256").update(verifier).digest()), code_challenge_method: "S256", state, scope: "sedra", resource: `${GW}/mcp` })
   const login = await b.go("GET", `/authorize?${q}`)
   assert(login.status === 200 && /Claude Code/.test(login.text) && login.text.includes(`localhost:${port}`), `cimd login ${login.status}`)
+  assert(/Verified domain: <strong>claude\.ai<\/strong>/.test(login.text), "CIMD client on claude.ai shown as a verified domain")
   const code = await emailCode(ctx.email)
-  const v = await b.go("POST", "/authorize/email/verify", { s: field(login.text, "s"), email: ctx.email, code })
+  const v = await b.go("POST", "/authorize/email/verify", { s: field(login.text, "s"), csrf: field(login.text, "csrf"), email: ctx.email, code })
   const c = await b.go("GET", v.location)
   const r = await b.go("POST", "/authorize/consent", { s: field(c.text, "s"), csrf: field(c.text, "csrf"), decision: "approve", tenant: ctx.tenant, access: "assistant", scope: ["platform:read", "catalog:read", "catalog:write", "reports:read", "storefront:read", "storefront:write", "operations:read"], days: "30" })
   assert(r.status === 302 && r.location.startsWith(redirect), `${r.status} ${r.location}`)
@@ -298,11 +310,126 @@ await check("malicious client metadata and redirects are refused before any cons
   assert(js.status === 400, "javascript: redirect refused at registration")
 })
 
+/** A fresh browser signed in as the fixture owner, at the consent page of a new authorization. */
+async function signedInConsent(resource = `${GW}/mcp`) {
+  const b = browser()
+  const a = await startAuthorize(ctx.client, resource)
+  const login = await b.go("GET", a.url)
+  const code = await emailCode(ctx.email)
+  const v = await b.go("POST", "/authorize/email/verify", { s: field(login.text, "s"), csrf: field(login.text, "csrf"), email: ctx.email, code })
+  assert(v.status === 303, `sign-in ${v.status}`)
+  const c = await b.go("GET", v.location)
+  assert(c.status === 200 && /Allow access\?/.test(c.text), `consent ${c.status}`)
+  return { b, a, c }
+}
+const INIT = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "acceptance", version: "1" } }
+const challengeOf = async (path, init = {}) => (await fetch(GW + path, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: INIT }), ...init })).headers.get("www-authenticate") ?? ""
+
+await check("canonical root https://<gateway>: Streamable HTTP at / (POST, GET SSE, DELETE) without redirects; the browser still gets the landing page", async () => {
+  const html = await fetch(`${GW}/`, { headers: { accept: "text/html" }, redirect: "manual" })
+  assert(html.status === 200 && /Sedra MCP gateway/.test(await html.text()), `landing ${html.status}`)
+  assert((await challengeOf("/")).includes(`resource_metadata="${GW}/.well-known/oauth-protected-resource"`), "401 at / points to the root metadata")
+  assert((await challengeOf("/mcp")).includes(`resource_metadata="${GW}/.well-known/oauth-protected-resource/mcp"`), "401 at /mcp points to the /mcp metadata")
+  const sse = await fetch(`${GW}/`, { headers: { accept: "text/event-stream" }, redirect: "manual" })
+  assert(sse.status === 401, `GET / with SSE accept needs a token ${sse.status}`)
+
+  const { b, a, c } = await signedInConsent(GW)
+  const r = await b.go("POST", "/authorize/consent", { s: field(c.text, "s"), csrf: field(c.text, "csrf"), decision: "approve", tenant: ctx.tenant, access: "read_only", scope: ["platform:read", "reports:read"], days: "30" })
+  assert(r.status === 302 && r.location.startsWith(REDIRECT), `approve ${r.status} ${r.location}`)
+  const t = await tokenCall({ grant_type: "authorization_code", code: new URL(r.location).searchParams.get("code"), redirect_uri: REDIRECT, client_id: ctx.client, code_verifier: a.verifier, resource: GW })
+  assert(t.status === 200 && t.json.access_token, JSON.stringify(t.json))
+  ctx.root = { access: t.json.access_token, refresh: t.json.refresh_token }
+  const init = await mcp(ctx.root.access, "initialize", INIT, undefined, "/")
+  assert(init.status === 200 && init.data?.result?.serverInfo?.name === "sedra" && init.sid, `initialize at / ${init.status}`)
+  const tools = await mcp(ctx.root.access, "tools/list", {}, init.sid, "/")
+  assert((tools.data?.result?.tools ?? []).length > 3, "tools at /")
+  const get = await fetch(`${GW}/`, { headers: { authorization: `Bearer ${ctx.root.access}`, accept: "text/event-stream", "mcp-session-id": init.sid } })
+  assert(get.status === 200 && (get.headers.get("content-type") ?? "").includes("text/event-stream"), `GET / SSE ${get.status}`)
+  await get.body?.cancel()
+  const del = await fetch(`${GW}/`, { method: "DELETE", headers: { authorization: `Bearer ${ctx.root.access}`, "mcp-session-id": init.sid } })
+  assert(del.status < 400, `DELETE / ${del.status}`)
+})
+
+await check("strict audience: a token for / is refused at /mcp and a token for /mcp is refused at /; refresh cannot switch resources", async () => {
+  const atMcp = await mcp(ctx.root.access, "initialize", INIT, undefined, "/mcp")
+  assert(atMcp.status === 401, `root token at /mcp ${atMcp.status}`)
+  const { b, a, c } = await signedInConsent(`${GW}/mcp`)
+  const r = await b.go("POST", "/authorize/consent", { s: field(c.text, "s"), csrf: field(c.text, "csrf"), decision: "approve", tenant: ctx.tenant, access: "read_only", scope: ["platform:read"], days: "30" })
+  const t = await tokenCall({ grant_type: "authorization_code", code: new URL(r.location).searchParams.get("code"), redirect_uri: REDIRECT, client_id: ctx.client, code_verifier: a.verifier, resource: `${GW}/mcp` })
+  assert(t.status === 200, JSON.stringify(t.json))
+  assert((await mcp(t.json.access_token, "initialize", INIT, undefined, "/mcp")).status === 200, "/mcp token works at /mcp")
+  assert((await mcp(t.json.access_token, "initialize", INIT, undefined, "/")).status === 401, "/mcp token refused at /")
+  const wrong = await tokenCall({ grant_type: "refresh_token", refresh_token: ctx.root.refresh, client_id: ctx.client, resource: `${GW}/mcp` })
+  assert(wrong.status === 400 && wrong.json.error === "invalid_target", `refresh to the other resource ${JSON.stringify(wrong.json)}`)
+  const right = await tokenCall({ grant_type: "refresh_token", refresh_token: ctx.root.refresh, client_id: ctx.client, resource: GW })
+  assert(right.status === 200 && (await mcp(right.json.access_token, "initialize", INIT, undefined, "/")).status === 200, "refresh for / stays on /")
+})
+
+await check("login CSRF: every sign-in form needs the page's token and a same-origin post; Google posts only to the fixed login_uri", async () => {
+  const b = browser()
+  const a = await startAuthorize(ctx.client)
+  const login = await b.go("GET", a.url)
+  const s = field(login.text, "s")
+  for (const [path, form] of [["/authorize/email/start", { s, email: ctx.email }], ["/authorize/email/verify", { s, email: ctx.email, code: "123456" }], ["/authorize/code", { s, code: "SDR-AAAA-BBBB" }], ["/authorize/phone", { s, id_token: "x" }], ["/authorize/consent", { s, decision: "deny" }]]) {
+    const r = await b.go("POST", path, form)
+    assert(r.status === 400, `${path} without CSRF token: ${r.status}`)
+  }
+  const foreign = await fetch(`${GW}/authorize/email/start`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", origin: "https://evil.example" }, body: new URLSearchParams({ s, csrf: field(login.text, "csrf"), email: ctx.email }) })
+  assert(foreign.status === 403, `foreign origin ${foreign.status}`)
+  const withQuery = await fetch(`${GW}/authorize/google?s=${s}`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "g_csrf_token=a&credential=b" })
+  assert(withQuery.status === 403, `google with query ${withQuery.status}`)
+  const noCookie = await fetch(`${GW}/authorize/google`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie: "g_csrf_token=a" }, body: "g_csrf_token=a&credential=b" })
+  assert(noCookie.status === 400, `google without the state cookie ${noCookie.status}`)
+})
+
+await check("double submit of consent creates one connection", async () => {
+  const before = ((await core("GET", `/sedra/app/businesses/${ctx.tenant}/ai/connections`, { token: ctx.ownerTok })).json.connections ?? []).length
+  const { b, c } = await signedInConsent()
+  const form = { s: field(c.text, "s"), csrf: field(c.text, "csrf"), decision: "approve", tenant: ctx.tenant, access: "read_only", scope: ["platform:read"], days: "30" }
+  const [x, y] = await Promise.all([b.go("POST", "/authorize/consent", form), b.go("POST", "/authorize/consent", form)])
+  assert([x.status, y.status].filter((st) => st === 302).length === 1, `one approval ${x.status} ${y.status}`)
+  const after = ((await core("GET", `/sedra/app/businesses/${ctx.tenant}/ai/connections`, { token: ctx.ownerTok })).json.connections ?? []).length
+  assert(after === before + 1, `connections ${before} -> ${after}`)
+})
+
+await check("revoking Sedra sessions (sign out everywhere) ends the gateway session before consent", async () => {
+  const { b } = await signedInConsent()
+  const rv = await core("POST", "/sedra/app/me/sessions/revoke-all", { token: ctx.ownerTok, body: { keep_current: true } })
+  assert(rv.status === 200, `revoke-all ${rv.status}`)
+  const g = await b.go("GET", (await startAuthorize(ctx.client)).url)
+  const next = g.status === 302 ? await b.go("GET", g.location) : g
+  assert(next.status === 200 && /Sign in to connect/.test(next.text) && !/Allow access\?/.test(next.text), `consent after revocation ${next.status}`)
+})
+
+// Needs the Core change on this branch (AI connections follow the authorizing person's access). Skipped against an
+// older Core: CORE_ACCESS_REVOCATION=1 to run.
+if (process.env.CORE_ACCESS_REVOCATION === "1") await check("removing an owner from the business disconnects the AI connections they authorized", async () => {
+  const email2 = `mcp-owner2-${rid()}@example.com`
+  const inv = await core("POST", "/sedra/app/invoke/team.invitations.create", { token: ctx.ownerTok, body: { tenant: ctx.tenant, input: { email: email2, role: "owner" }, idempotency_key: `i-${rid()}` } })
+  assert(inv.status === 200, JSON.stringify(inv.json).slice(0, 200))
+  const tok2 = (await core("POST", "/sedra/app/auth/dev", { body: { secret: SECRET, email: email2 } })).json.access_token
+  const me2 = (await core("GET", "/sedra/app/me", { token: tok2 })).json
+  const a = await core("POST", "/sedra/app/ai/authorizations", { token: tok2, body: { tenant: ctx.tenant, access: "read_only", client: { name: "Leaver's assistant", client_id: `leaver-${rid()}` } } })
+  assert(a.status === 200 && a.json.token, JSON.stringify(a.json).slice(0, 200))
+  const members = (await core("POST", "/sedra/app/invoke/team.members.list", { token: ctx.ownerTok, body: { tenant: ctx.tenant, input: {} } })).json
+  const m = (members.data?.members ?? members.data ?? []).find((x) => (x.user_id ?? x.actor_id) === me2.user.id)
+  assert(m, "member listed")
+  const rm = await core("POST", "/sedra/app/invoke/team.members.remove", { token: ctx.ownerTok, body: { tenant: ctx.tenant, input: { member_id: m.id ?? m.member_id }, idempotency_key: `rm-${rid()}` } })
+  assert(rm.status === 200 && rm.json.data.ai_connections_disconnected >= 1, JSON.stringify(rm.json).slice(0, 300))
+  const conns = (await core("GET", `/sedra/app/businesses/${ctx.tenant}/ai/connections`, { token: ctx.ownerTok })).json.connections
+  assert(conns.find((x) => x.id === a.json.connection.id)?.status === "revoked", "connection revoked")
+  const call = await mcp(a.json.token, "initialize", INIT)
+  assert(call.status === 401, `credential refused ${call.status}`)
+})
+else console.log("  skip removing an owner disconnects their AI connections (set CORE_ACCESS_REVOCATION=1 with this branch's Core)")
+
 await check("existing Sedra API credentials still work as Bearer tokens (developers)", async () => {
   const fs = await import("node:fs")
   const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
   const init = await mcp(S.api_clients.operator.token, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "dev", version: "1" } })
   assert(init.status === 200 && init.data?.result?.serverInfo, `api credential ${init.status}`)
+  const root = await mcp(S.api_clients.operator.token, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "dev", version: "1" } }, undefined, "/")
+  assert(root.status === 200 && root.data?.result?.serverInfo, `api credential at / ${root.status}`)
 })
 
 console.log(`\n${total - failed}/${total} passed`)

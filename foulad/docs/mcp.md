@@ -4,7 +4,7 @@ Sedra does not embed an AI assistant and needs no AI vendor account or API key.
 External assistants operate it through **MCP** (Model Context Protocol) or the
 equivalent **REST Agent API**. Both call the same governed capabilities.
 
-- MCP endpoint: `https://mcp.sedra.one/mcp` (Streamable HTTP)
+- MCP endpoint: `https://mcp.sedra.one` (Streamable HTTP). `https://mcp.sedra.one/mcp` remains supported for existing connections.
 - OAuth 2.1 authorization server on the same origin: `/.well-known/oauth-authorization-server`,
   dynamic client registration `/register`, PKCE S256, protected-resource metadata (RFC 9728)
 - REST: `POST https://api.sedra.one/sedra/agent/invoke/<capability>`
@@ -20,7 +20,7 @@ Operator), business and role → **Issue credential**. Copy the `sdr_ai_…` tok
 ## 2a. Claude (claude.ai / Claude Desktop) with your existing subscription
 
 Settings → Connectors → **Add custom connector** → URL
-`https://mcp.sedra.one/mcp`. Claude opens the Sedra
+`https://mcp.sedra.one`. Claude opens the Sedra
 authorization page; paste the credential once. Claude then holds only an OAuth
 token, never the credential. Availability of custom connectors depends on
 your Claude plan and client version.
@@ -28,7 +28,7 @@ your Claude plan and client version.
 ## 2b. Claude Code
 
 ```bash
-claude mcp add --transport http foulad-os https://mcp.sedra.one/mcp --header "Authorization: Bearer sdr_ai_..."
+claude mcp add --transport http foulad-os https://mcp.sedra.one --header "Authorization: Bearer sdr_ai_..."
 ```
 
 (Or omit `--header` and complete the OAuth flow with `/mcp` inside Claude Code.)

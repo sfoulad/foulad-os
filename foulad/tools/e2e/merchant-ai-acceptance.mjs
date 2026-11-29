@@ -175,7 +175,7 @@ await check("customers: AI sees masked contact details; consent is not changeabl
 
 await check("AI connection: one-time code, redeemed once, listed, revoked access stops working", async () => {
   const c = await http("POST", `/sedra/app/businesses/${T}/ai/connections`, { token: owner, body: { name: `QA Claude ${rid()}`, access: "read_only", expires_in_days: 1 } })
-  assert(c.status === 200 && /^SDR-[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(c.json.connect_code) && c.json.mcp_url === "https://mcp.sedra.one/mcp", JSON.stringify(c.json).slice(0, 300))
+  assert(c.status === 200 && /^SDR-[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(c.json.connect_code) && c.json.mcp_url === "https://mcp.sedra.one", JSON.stringify(c.json).slice(0, 300))
   const dead = await http("GET", "/sedra/agent/capabilities", { token: "sdr_ai_000000000000_" + "a".repeat(43) })
   assert(dead.status === 401, "dead key")
   const red = await http("POST", "/sedra/agent/connect/redeem", { body: { code: c.json.connect_code.toLowerCase(), client_name: "Claude" } })
