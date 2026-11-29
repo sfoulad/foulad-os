@@ -71,7 +71,7 @@ await pol("free_plan_code", null)
   total++
   void dev
 }
-await admin.post("/admin/plans", { code: "qa-free", name: "QA Free (test)", classification: "commercial", entitlements: { modules: { "commerce.physical": true, reservations: true }, features: { website_publishing: true }, limits: { staff: 3 } } })
+await admin.post("/admin/plans", { code: "qa-free", name: "QA Free (test)", classification: "commercial", entitlements: { modules: { "commerce.physical": true, reservations: true }, features: { website_publishing: true }, limits: { staff: 3, locations: 1 } } })
 await pol("free_plan_code", "qa-free")
 
 async function newMerchant(label, { phone = num(), invite = true, draft = {} } = {}) {
@@ -423,6 +423,24 @@ await check("employees: mandatory verified mobile when enforced; restored withou
   const ok = await app(empTok).get(`/businesses/${t}/dashboard`)
   assert(ok.status === 200, show(ok))
   await pol("phone_requirement", "onboarding_only")
+})
+
+await check("plan limits are enforced: team members (members + pending invitations) and locations", async () => {
+  const t = ctx.biz.tenant_id
+  const inv = async () => http("POST", "/sedra/app/invoke/team.invitations.create", { token: ctx.tok, body: { tenant: t, input: { email: `onb-lim-${rid()}@example.com`, role: "viewer" }, idempotency_key: `i-${rid()}` } })
+  let refused = null
+  for (let i = 0; i < 4 && !refused; i++) { const r = await inv(); if (r.status !== 200) refused = r }
+  assert(refused && JSON.stringify(refused.json).includes("plan_limit_reached") && JSON.stringify(refused.json).includes("limits.staff"), `staff limit ${refused ? show(refused) : "never refused"}`)
+  const loc = await http("POST", "/sedra/app/invoke/bookings.locations.upsert", { token: ctx.tok, body: { tenant: ctx.second.tenant_id, input: { name: "Second branch", timezone: "Asia/Bahrain" }, idempotency_key: `l-${rid()}` } })
+  assert(JSON.stringify(loc.json).includes("plan_limit_reached") && JSON.stringify(loc.json).includes("limits.locations"), `location limit ${show(loc)}`)
+  const ent = await ctx.a.get(`/businesses/${t}/entitlements`)
+  const staff = (ent.json.entitlements ?? ent.json.items ?? []).find?.((e) => e.key === "limits.staff")
+  assert(!staff || staff.enforcement === "enforced", "catalog marks staff as enforced")
+})
+
+await check("unset limits stay unlimited: existing businesses on plans without limits are never blocked", async () => {
+  const r = await http("POST", "/sedra/app/invoke/team.invitations.create", { token: await signIn(SUPER), body: { tenant: "qa-shop", input: { email: `onb-unl-${rid()}@example.com`, role: "viewer" }, idempotency_key: `i-${rid()}` } })
+  assert(r.status === 200, show(r))
 })
 
 await check("existing customer becomes a merchant: one identity, linked with proof of both accounts", async () => {

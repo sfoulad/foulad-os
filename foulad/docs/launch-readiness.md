@@ -51,16 +51,14 @@ Entitlements: every value is an **owner decision**. Nothing is pre-filled with c
 | features.ai_integrations | feature | recorded only | include? |
 | features.advanced_reporting | feature | recorded only | include? |
 | limits.media_storage_mb | limit | yes (code default 500 MB when unset) | value |
-| limits.staff | limit | **recorded only, not enforced** | value |
-| limits.locations | limit | **recorded only, not enforced** | value |
-| limits.stores | limit | **recorded only, not enforced** | value |
+| limits.staff | limit | yes: members plus pending invitations, checked when inviting and when accepting; unset = unlimited | value |
+| limits.locations | limit | yes: stock locations (except vending machines) plus booking locations; unset = unlimited | value |
+| limits.stores | limit | not needed today (one website per business) | value (informational) |
 | policy free_business_limit (per verified account) | onboarding policy | yes | value (currently 1) |
 
 Planned modules (digital, memberships, subscriptions, events, food, retail POS) cannot be granted until they exist.
 
-**Gap before launch:** the staff, locations and stores limits are stored but not enforced, so a Free plan limit on
-them would not stop anything yet. Enforcing them (team invitations and acceptance, branch creation) is a small
-change I can make once the values are approved.
+Limit enforcement is in place: a value set on the plan is refused with `plan_limit_reached` (`limit_key`, `limit`, `used`) when exceeded. An unset or null limit is unlimited, so existing businesses are never blocked by a missing value.
 
 To apply after approval (Platform Admin, in the app or by API):
 1. `POST /sedra/app/admin/plans` with the approved record.

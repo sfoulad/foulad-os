@@ -10,6 +10,9 @@ import { ACTIVE, STATUSES, fmtMoney, cancelBooking, cancellationTerms, confirmHo
 import { bookingReport, windowFor } from "../booking/reports"
 import { HHMM, isValidTimeZone, zonedToUtc } from "../booking/time"
 import { AddressInput, validateAddress } from "../address/core"
+import { assertWithinLimit } from "../business-modules"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { TenantScope } from "../scope"
 
 /**
  * Sedra Bookings capabilities (module "reservations"). One implementation serves the Sedra app (invoke),
@@ -64,6 +67,11 @@ defineCapability({
       i = { ...rest, address: { ...(i.address ?? {}), address_text: v.address.address_text, block: v.address.block ?? "", road: v.address.road ?? "", building: v.address.building ?? "", area: v.address.area ?? "", sedra_address: v.address as any } } as any
     }
     if (i.id) { await owned(ctx, "BookingLocation", [i.id]); return svcOf(ctx).updateBookingLocations(i) }
+    // Plan limit (limits.locations): business locations (stock locations except vending machines) plus booking locations.
+    const stock = await TenantScope.stockLocationIds(ctx.container, ctx.tenantId!)
+    const { data: locs } = stock.length ? await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "stock_location", fields: ["id", "metadata"], filters: { id: stock } }) : { data: [] }
+    const [, bookingLocs] = await svcOf(ctx).listAndCountBookingLocations({ tenant_id: ctx.tenantId }, { take: 1 })
+    await assertWithinLimit(ctx.container, ctx.tenantId!, "locations", (locs as any[]).filter((l) => l.metadata?.kind !== "vending_machine").length + bookingLocs)
     return svcOf(ctx).createBookingLocations({ ...i, tenant_id: ctx.tenantId })
   },
 })
