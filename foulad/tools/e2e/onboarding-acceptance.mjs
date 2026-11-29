@@ -327,7 +327,7 @@ await check("registry: branches, not found, outage and Sijilat manual-only (no i
   assert(nf.json.outcome === "not_found" && nf.json.records.length === 0, show(nf))
   const down = await ctx.a.post("/onboarding/registry-lookup", { country: "bh", licence_type: "cr", registration_number: "9900099" })
   assert(down.json.outcome === "unavailable", show(down))
-  const real = await ctx.a.post("/onboarding/registry-lookup", { country: "bh", licence_type: "cr", registration_number: "136138" })
+  const real = await ctx.a.post("/onboarding/registry-lookup", { country: "bh", licence_type: "cr", registration_number: "136137" })
   assert(real.json.outcome === "manual_only" && real.json.records.length === 0 && real.json.source.url === "https://www.sijilat.bh/", show(real))
   const fmt = await ctx.a.post("/onboarding/registry-lookup", { country: "bh", licence_type: "cr", registration_number: "12ab" })
   assert(fmt.status === 400 && reason(fmt) === "invalid_registration_number", show(fmt))

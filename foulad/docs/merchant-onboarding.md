@@ -156,7 +156,13 @@ on data.gov.bh, and no published third-party integration programme. The Sijilat 
 people. The only automated route seen is the website's private backend, reverse-engineered by a third-party
 prototype. That is not authorized access, and Sedra does not use it. Sijilat.io and other paid aggregators are not
 used (owner decision). Business verification for Bahrain runs on documents with free manual review.
-Lookup reference: CR 136138 (Foulad Trading) returns `manual_only`. No result is invented and no branch is assumed.
+Approved read-only lookup reference (owner): **CR 136137**. No branch is assumed. Edge's API defaults to branch 1 and lists any other branches.
+Edge results on 2026-11-29 (QA, within the free allowance; nothing was approved from them):
+- **136137:** "FAAZ DESIGN LINES W.L.L" / "فاز ديزاين لاينز ذ.م.م", status "Deactivated for Not Renewing the CR", registered 15/01/2020, expired 15/01/2023, With Limited Liability Company, one branch. Activities: 74109 Other Specialized Design Activities, 6312 Operations of eMarketplaces / websites / web portals, 73101 Publicity and Advertising.
+- **136138** (the earlier, wrong reference): a different company, "BARCELONA CUSTOMS CLEARANCE", cancelled. That was a wrong reference number, not an Edge error.
+
+Neither registration is named Foulad Trading. The owner should confirm Foulad Trading's CR number before it is used as a positive verification reference.
+Edge returns dates as DD/MM/YYYY; Core converts them to ISO dates and never guesses a date it cannot parse.
 Unblocking needs the owner to ask MOIC/iGA (see Owner setup). Once access is granted, set
 `SEDRA_REGISTRY_BH_SIJILAT=authorized` and implement `fetchRegistration`. Nothing else changes.
 

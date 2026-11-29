@@ -105,9 +105,22 @@ export const isTestRegistration = (reg: string) => /^99000\d{2}$/.test(reg)
 const EDGE_BASE = () => (process.env.EDGE_API_URL || "https://api.edge.bh/api/v1").replace(/\/$/, "")
 /** Enabled when the key is configured (server-side only); the policy budget decides whether it is used. Kill switch: SEDRA_REGISTRY_EDGE=disabled. */
 const edgeEnabled = () => !!process.env.EDGE_API_KEY && process.env.SEDRA_REGISTRY_EDGE !== "disabled"
+/** Edge returns dates as DD/MM/YYYY; registry records carry ISO dates (YYYY-MM-DD) or null, never a guess. */
+export function registryDate(v: unknown): string | null {
+  const s = String(v ?? "").trim()
+  const dmy = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s)
+  if (dmy) {
+    const [, d, m, y] = dmy
+    const iso = `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`
+    const t = new Date(`${iso}T00:00:00Z`)
+    return !isNaN(t.getTime()) && t.getUTCDate() === Number(d) ? iso : null
+  }
+  if (/^\d{4}-\d{2}-\d{2}/.test(s) && !isNaN(new Date(s).getTime())) return s.slice(0, 10)
+  return null
+}
 const edgeStatus = (s: string | null | undefined): RegistryRecord["status"] => {
   const v = String(s ?? "").toLowerCase()
-  return /^active|^عامل|^ساري/.test(v) ? "active" : /expir|منته/.test(v) ? "expired" : /cancel|delet|شطب|ملغ/.test(v) ? "cancelled" : /suspend|موقوف/.test(v) ? "suspended" : v ? "inactive" : "unknown"
+  return /^active|^عامل|^ساري/.test(v) ? "active" : /expir|منته|not renewing/.test(v) ? "expired" : /cancel|delet|شطب|ملغ/.test(v) ? "cancelled" : /suspend|موقوف/.test(v) ? "suspended" : v ? "inactive" : "unknown"
 }
 registerRegistryProvider({
   id: "edge_bh", name: "Edge CR Lookup (edge.bh, commercial data provider)", country: "bh", publicUrl: "https://www.sijilat.bh/", unitCost: 10,
@@ -128,14 +141,14 @@ registerRegistryProvider({
     ].filter((x) => x.name)
     const main: RegistryRecord = {
       registration_number: String(d.cr_number), branch_number: d.branch_number != null ? String(d.branch_number) : branch, name_en: d.name_en ?? null, name_ar: d.name_ar ?? null,
-      status: edgeStatus(d.status), status_label: d.status ?? null, registered_at: d.registration_date ?? null, expires_at: d.expiry_date ?? null, legal_entity_type: d.company_type ?? null,
+      status: edgeStatus(d.status), status_label: d.status ?? null, registered_at: registryDate(d.registration_date), expires_at: registryDate(d.expiry_date), legal_entity_type: d.company_type ?? null,
       activities: (d.activities ?? []).map((x: any) => ({ code: x.isic4_code ?? x.code ?? null, name: x.name ?? x.description ?? "" })),
       address: [a.flat && `Flat ${a.flat}`, a.building && `Building ${a.building}`, a.road && `Road ${a.road}`, a.block && `Block ${a.block}`, a.area].filter(Boolean).join(", ") || null,
       official_reference: `${d.cr_number}-${d.branch_number ?? branch ?? 1}`, listed_people: people,
     }
     const others: RegistryRecord[] = branch ? [] : (d.branches ?? []).filter((b: any) => String(b.branch_number) !== String(main.branch_number)).map((b: any) => ({
       registration_number: String(b.cr_number ?? d.cr_number), branch_number: String(b.branch_number), name_en: b.name ?? null, name_ar: null, status: edgeStatus(b.status), status_label: b.status ?? null,
-      registered_at: b.registration_date ?? null, expires_at: b.expiry_date ?? null, legal_entity_type: d.company_type ?? null, activities: [], address: null, official_reference: `${d.cr_number}-${b.branch_number}`,
+      registered_at: registryDate(b.registration_date), expires_at: registryDate(b.expiry_date), legal_entity_type: d.company_type ?? null, activities: [], address: null, official_reference: `${d.cr_number}-${b.branch_number}`,
     }))
     return { outcome: "found", records: [main, ...others] }
   },

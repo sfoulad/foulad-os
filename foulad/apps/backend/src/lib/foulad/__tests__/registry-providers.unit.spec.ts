@@ -1,4 +1,4 @@
-import { lookupRegistration, registryUsage } from "../onboarding/business-registry"
+import { lookupRegistration, registryDate, registryUsage } from "../onboarding/business-registry"
 import { invalidatePolicy } from "../onboarding/policy"
 
 /** Registry provider selection, budgets and the Edge adapter, with an in-memory module and a mocked Edge API. */
@@ -12,8 +12,8 @@ function container(settings: Record<string, unknown> = {}) {
   }
   return { c: { resolve: () => svc }, lookups }
 }
-const CR = { country: "bh", licence_type: "cr", registration_number: "136138" }
-const EDGE_OK = { cr_number: "136138", branch_number: "1", name_en: "Example Trading", name_ar: "مثال", company_type: "W.L.L", status: "ACTIVE", registration_date: "2020-01-01", expiry_date: "2099-01-01", address: { building: "1", road: "2", block: "322", area: "Hoora" }, activities: [{ isic4_code: "4719", name: "Retail sale" }], shareholders: [{ name_en: "A Partner" }], authorized_signatories: [{ name_en: "A Signatory" }], branches: [{ branch_number: "2", status: "ACTIVE", name: "Branch 2" }] }
+const CR = { country: "bh", licence_type: "cr", registration_number: "136137" }
+const EDGE_OK = { cr_number: "136137", branch_number: "1", name_en: "Example Trading", name_ar: "مثال", company_type: "W.L.L", status: "ACTIVE", registration_date: "15/01/2020", expiry_date: "15/01/2099", address: { building: "1", road: "2", block: "322", area: "Hoora" }, activities: [{ isic4_code: "4719", name: "Retail sale" }], shareholders: [{ name_en: "A Partner" }], authorized_signatories: [{ name_en: "A Signatory" }], branches: [{ branch_number: "2", status: "ACTIVE", name: "Branch 2" }] }
 
 describe("registry providers", () => {
   const env = { ...process.env }
@@ -46,10 +46,10 @@ describe("registry providers", () => {
     const r = await lookupRegistration(c, CR, "user_1")
     expect(r.outcome).toBe("found")
     expect(r.source.provider).toBe("edge_bh")
-    expect(r.records[0]).toMatchObject({ registration_number: "136138", branch_number: "1", name_en: "Example Trading", status: "active", expires_at: "2099-01-01" })
+    expect(r.records[0]).toMatchObject({ registration_number: "136137", branch_number: "1", name_en: "Example Trading", status: "active", registered_at: "2020-01-15", expires_at: "2099-01-15" })
     expect(r.records[0].listed_people).toEqual([{ name: "A Partner", role: "partner" }, { name: "A Signatory", role: "authorized_signatory" }])
     expect(r.records[1]).toMatchObject({ branch_number: "2", status: "active" })
-    expect(fetchMock.mock.calls[0][0]).toBe("https://api.edge.bh/api/v1/services/cr/bh/lookup/136138?branch=1&lang=EN")
+    expect(fetchMock.mock.calls[0][0]).toBe("https://api.edge.bh/api/v1/services/cr/bh/lookup/136137?branch=1&lang=EN")
     expect(fetchMock.mock.calls[0][1].headers.authorization).toBe("Bearer sk_test_unit")
     const again = await lookupRegistration(c, CR, "user_1")
     expect(again.cached).toBe(true)
@@ -85,5 +85,13 @@ describe("registry providers", () => {
     const edge = u.providers.find((p: any) => p.provider === "edge_bh")
     expect(edge).toMatchObject({ enabled: true, unit_cost: 10, provider_balance: 490 })
     expect(u.providers.find((p: any) => p.provider === "sijilat_io").enabled).toBe(false)
+  })
+
+  it("registry dates: DD/MM/YYYY becomes ISO; impossible or unknown formats become null (never guessed)", () => {
+    expect(registryDate("15/01/2023")).toBe("2023-01-15")
+    expect(registryDate("2023-01-15")).toBe("2023-01-15")
+    expect(registryDate("31/02/2023")).toBeNull()
+    expect(registryDate("Jan 2023")).toBeNull()
+    expect(registryDate(null)).toBeNull()
   })
 })
