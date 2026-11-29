@@ -5,6 +5,7 @@ import { FouladError } from "../../../lib/foulad/errors"
 import { sendError } from "../../../lib/foulad/http"
 import { rateLimit } from "../../../lib/foulad/rate-limit"
 import { withRequestContext, type Actor } from "../../../lib/foulad/authz"
+import { clientIp } from "../../../lib/foulad/client-ip"
 
 export type AppCtx = { actor: Actor; sessionId: string }
 
@@ -15,7 +16,7 @@ export function appRoute<T extends z.ZodTypeAny>(
 ) {
   return async (req: MedusaRequest, res: MedusaResponse) => {
     try {
-      const ip = String(req.headers["cf-connecting-ip"] ?? req.headers["x-forwarded-for"] ?? req.ip ?? "").split(",")[0]
+      const ip = clientIp(req as any)
       const rl = rateLimit(`app:${req.path}:${ip}`, opts.limit ?? 120)
       if (!rl.allowed) {
         res.setHeader("Retry-After", String(Math.max(1, Math.ceil((rl.retryAfterMs ?? 60_000) / 1000))))

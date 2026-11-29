@@ -2,6 +2,7 @@ import { z } from "zod"
 import { appRoute } from "../../_route"
 import { activePhone, attachVerifiedPhone, phoneHistory, phoneProviderStatus, phoneView, verifyProof } from "../../../../../lib/foulad/onboarding/phone"
 import { getPolicy } from "../../../../../lib/foulad/onboarding/policy"
+import { clientIp } from "../../../../../lib/foulad/client-ip"
 
 /** GET /sedra/app/me/phone — my verified mobile number (masked), its verification history and what requires it. */
 export const GET = appRoute({}, async (req, _b, ctx) => {
@@ -26,6 +27,6 @@ export const POST = appRoute({ limit: 10, body: z.object({
   phone: z.string().max(30).optional().describe("dev provider only: fictional test number +1 NXX 555-01XX"),
 }).strict() }, async (req, b, ctx) => {
   const { provider, ...input } = b
-  const proof = await verifyProof(req.scope, provider, input, { userId: ctx!.actor.id, ip: String(req.headers["cf-connecting-ip"] ?? req.headers["x-forwarded-for"] ?? req.ip ?? "").split(",")[0] || null })
+  const proof = await verifyProof(req.scope, provider, input, { userId: ctx!.actor.id, ip: clientIp(req as any) || null })
   return attachVerifiedPhone(req.scope, ctx!.actor.id, proof, ctx!.sessionId)
 })

@@ -266,7 +266,10 @@ defineCapability({
     if (!m || (ctx.vendorId && m.vendor_id !== ctx.vendorId)) throw new FouladError("not_found", "Member not found")
     if (m.actor_id === ctx.actor.id) throw new FouladError("conflict", "You cannot remove yourself")
     await svc.deleteTenantMembers(m.id)
-    return { removed: m.id }
+    // AI connections this person authorized for the business stop with their access.
+    const { revokeConnectionsAuthorizedBy } = require("../ai-connections")
+    const ai = await revokeConnectionsAuthorizedBy(ctx.container, ctx.tenantId!, m.actor_id, "member_removed")
+    return { removed: m.id, ai_connections_disconnected: ai.revoked.length + ai.detached.length }
   },
 })
 
@@ -291,8 +294,12 @@ defineCapability({
       const owners = (await svc.listTenantMembers({ tenant_id: ctx.tenantId!, actor_type: "user", role: "owner" }, { take: 500 })).filter((x: any) => (x.vendor_id ?? null) === (m.vendor_id ?? null))
       if (owners.length <= 1) throw new FouladError("conflict", "The last owner cannot be demoted. Make someone else an owner first.", { reason: "last_owner" })
     }
+    const previousRole = m.role
     await svc.updateTenantMembers({ id: m.id, role: input.role })
-    return { member_id: m.id, role: input.role, previous_role: m.role, changed: true }
+    // Only owners may connect AI assistants: a former owner's connections for this business stop.
+    const { losesAuthorizerRight, revokeConnectionsAuthorizedBy } = require("../ai-connections")
+    const ai = losesAuthorizerRight(previousRole, { role: input.role }) ? await revokeConnectionsAuthorizedBy(ctx.container, ctx.tenantId!, m.actor_id, "owner_role_removed") : { revoked: [], detached: [] }
+    return { member_id: m.id, role: input.role, previous_role: previousRole, changed: true, ai_connections_disconnected: ai.revoked.length + ai.detached.length }
   },
 })
 

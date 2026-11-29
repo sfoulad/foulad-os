@@ -1,6 +1,7 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { rateLimit } from "../../../../../lib/foulad/rate-limit"
 import { accountById, recordEventOnce, returnKey, returnParams, sessionEvents, sessionOf } from "../../../../../lib/foulad/gateway-runtime"
+import { clientIp } from "../../../../../lib/foulad/client-ip"
 
 /**
  * GET|POST /sedra/payments/return/:session — where Tap, CrediMax and BENEFIT send the shopper back. Records what the
@@ -11,10 +12,7 @@ import { accountById, recordEventOnce, returnKey, returnParams, sessionEvents, s
 const MAX_RETURNS = 10
 
 async function handle(req: MedusaRequest, res: MedusaResponse) {
-  // TODO(clientIp): cf-connecting-ip is client-controlled (api.sedra.one is not behind Cloudflare), so this rate
-  // limit can be sidestepped. Switch to the Core-wide clientIp() helper from the MCP workstream once it lands; do not
-  // add a second helper here.
-  const ip = String(req.headers["cf-connecting-ip"] ?? req.ip ?? "")
+  const ip = clientIp(req as any)
   if (!rateLimit(`pay-return:${ip}`, 60).allowed) return res.status(429).send("Too many requests")
   const session = await sessionOf(req.scope, String(req.params.session)).catch(() => null)
   const data: any = session?.data ?? {}

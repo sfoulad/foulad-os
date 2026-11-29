@@ -167,7 +167,13 @@ export async function acceptInvitation(container: Container, inv: any, userId: s
     const u = await staffUsage(container, inv.tenant_id)
     await assertWithinLimit(container, inv.tenant_id, "staff", u.members)
   }
-  if (existing) await tenants.updateTenantMembers({ id: existing.id, role: inv.role, vendor_id: inv.vendor_id ?? null })
+  if (existing) {
+    const previousRole = existing.role
+    await tenants.updateTenantMembers({ id: existing.id, role: inv.role, vendor_id: inv.vendor_id ?? null })
+    // An invitation that takes an owner down to another role also ends the AI connections they authorized here.
+    const { losesAuthorizerRight, revokeConnectionsAuthorizedBy } = require("./ai-connections")
+    if (losesAuthorizerRight(previousRole, { role: inv.role })) await revokeConnectionsAuthorizedBy(container, inv.tenant_id, userId, "owner_role_removed")
+  }
   else await tenants.createTenantMembers({ tenant_id: inv.tenant_id, actor_type: "user", actor_id: userId, role: inv.role, vendor_id: inv.vendor_id ?? null })
   await access.updateInvitations({ id: inv.id, status: "accepted", accepted_by: userId, accepted_at: new Date() })
   return { tenant_id: inv.tenant_id, vendor_id: inv.vendor_id, role: inv.role }
