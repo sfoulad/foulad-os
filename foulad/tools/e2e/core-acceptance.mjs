@@ -62,7 +62,8 @@ await check("sales channels: own website active, Sedra Marketplace is participat
   for (const c of r.json.sales_channels) assert(["available", "preview", "planned"].includes(c.status) && typeof c.active === "boolean" && c.name_ar, `channel ${c.id} shape`)
 })
 await check("operator mode reported separately for a marketplace", async () => {
-  const r = await http("GET", `/sedra/app/businesses/${MKT}/sales-channels`, { token: admin })
+  // Production: the QA account reads the QA marketplace (it has no access to the Sedra Marketplace).
+  const r = await http("GET", `/sedra/app/businesses/${PLATFORM ? MKT : "qa-market"}/sales-channels`, { token: admin })
   assert(r.status === 200 && r.json.marketplace_operator.enabled === true && typeof r.json.marketplace_operator.accepting_vendors === "boolean", JSON.stringify(r.json.marketplace_operator))
   assert(r.json.business_roles.marketplace_operator === true, "operator role")
 })

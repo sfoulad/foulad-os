@@ -16,7 +16,11 @@ export function appRoute<T extends z.ZodTypeAny>(
   return async (req: MedusaRequest, res: MedusaResponse) => {
     try {
       const ip = String(req.headers["cf-connecting-ip"] ?? req.headers["x-forwarded-for"] ?? req.ip ?? "").split(",")[0]
-      if (!rateLimit(`app:${req.path}:${ip}`, opts.limit ?? 120).allowed) throw new FouladError("rate_limited", "Too many requests")
+      const rl = rateLimit(`app:${req.path}:${ip}`, opts.limit ?? 120)
+      if (!rl.allowed) {
+        res.setHeader("Retry-After", String(Math.max(1, Math.ceil((rl.retryAfterMs ?? 60_000) / 1000))))
+        throw new FouladError("rate_limited", "Too many requests", { retry_after_ms: rl.retryAfterMs ?? 60_000, limit: opts.limit ?? 120, window_seconds: 60, per: "ip_and_endpoint" })
+      }
       let ctx: AppCtx | null = null
       if (opts.auth !== false) {
         ctx = await appActor(req.scope, req.headers.authorization)

@@ -111,8 +111,9 @@ await check("setup: marketplace business has commerce and marketplace modules en
     assert(r.status === 200, `${m} -> ${r.status} ${JSON.stringify(r.json).slice(0, 120)}`)
   }
 })
+// Locally SUPER is a platform admin; on production it is the owner of the test businesses (incl. qa-market).
+ctx.super = await signIn(SUPER)
 await adminCheck("super admin: experience, queue, non-admins blocked from admin API", async () => {
-  ctx.super = await signIn(SUPER)
   const me = (await http("GET", "/sedra/app/me", { token: ctx.super.access_token })).json
   assert(me.is_super_admin && me.experience === "super_admin" && me.businesses.length >= 5, JSON.stringify(me).slice(0, 300))
   const q = (await http("GET", "/sedra/app/admin/applications", { token: ctx.super.access_token })).json
@@ -128,14 +129,14 @@ await adminCheck("approve vendor application -> vendor seat in marketplace", asy
   const seat = me.businesses.find((b) => b.handle === MKT)
   assert(me.experience === "merchant" && seat?.vendor?.id === ctx.newVendor && seat.role === "owner", JSON.stringify(me))
 })
-await check("vendor creates a product; it is linked to the vendor only", async () => {
+await adminCheck("vendor creates a product; it is linked to the vendor only", async () => {
   const r = await invoke(ctx.applicant.access_token, "catalog.products.create", MKT, { title: "Oud Candle", status: "published", variants: [{ price: 6.5, initial_stock: 12 }] }, { idempotency_key: `app-${rid()}` })
   assert(r.json.ok, JSON.stringify(r.json))
   ctx.candle = r.json.data
   const mine = (await invoke(ctx.applicant.access_token, "catalog.products.search", MKT, { limit: 100 })).json.data
   assert(mine.count === 1 && mine.products[0].id === ctx.candle.id, `vendor sees ${mine.count}`)
 })
-await check("vendor isolation: other vendors' products invisible and untouchable", async () => {
+await adminCheck("vendor isolation: other vendors' products invisible and untouchable", async () => {
   ctx.pearl = await signIn(S.vendors["qa-vendor-a"].owner_email)
   const p = (await invoke(ctx.pearl.access_token, "catalog.products.search", MKT, { limit: 100 })).json.data
   assert(p.count === 2 && !p.products.some((x) => x.id === ctx.candle.id), `pearl sees ${p.count}`)
@@ -143,17 +144,18 @@ await check("vendor isolation: other vendors' products invisible and untouchable
   assert(hijack.status === 404, `got ${hijack.status}`)
   ctx.pearlProducts = p.products
 })
+ctx.pearl ??= await signIn(S.vendors["qa-vendor-a"].owner_email)
 await check("vendors are blocked from operator-only capabilities", async () => {
   for (const [cap, input] of [["customers.list", {}], ["promotions.create", { code: "X123", type: "percentage", value: 5 }], ["marketplace.vendors.list", {}], ["storefront.content.update", {}]]) {
     const r = await invoke(ctx.pearl.access_token, cap, MKT, input, { idempotency_key: `app-${rid()}` })
     assert(r.status === 403, `${cap} -> ${r.status}`)
   }
 })
-await check("operator (super admin) sees all vendors with commission", async () => {
+await adminCheck("operator (super admin) sees all vendors with commission", async () => {
   const r = (await invoke(ctx.super.access_token, "marketplace.vendors.list", MKT)).json
   assert(r.ok && r.data.length >= 3 && r.data.find((v) => v.id === ctx.newVendor).commission_rate === 15, JSON.stringify(r).slice(0, 200))
 })
-await check("team: vendor owner invites by code; invitee joins as operator of that vendor", async () => {
+await adminCheck("team: vendor owner invites by code; invitee joins as operator of that vendor", async () => {
   const inv = await invoke(ctx.applicant.access_token, "team.invitations.create", MKT, { role: "operator" }, { idempotency_key: `app-${rid()}` })
   assert(inv.json.ok && /^SDR-/.test(inv.json.data.code), JSON.stringify(inv.json))
   ctx.staff = await signIn(`staff-${rid()}@example.com`)
@@ -178,7 +180,7 @@ await check("team operations are human-only (AI credentials refused)", async () 
 })
 
 // ---- marketplace checkout + order split ----
-await check("marketplace order is split per vendor with commission", async () => {
+await adminCheck("marketplace order is split per vendor with commission", async () => {
   const pk = S.tenants[MKT].publishable_key
   const region = S.tenants[MKT].region_id || S.tenants["qa-shop"].region_id
   const prods = (await http("GET", `/store/products?limit=50&region_id=${region}&fields=id,handle,*variants,variants.inventory_quantity`, { pk })).json.products
@@ -215,11 +217,11 @@ await check("marketplace order is split per vendor with commission", async () =>
   assert(mine.subtotal === 13 && mine.commission === 1.95 && mine.payout === 11.05, JSON.stringify(mine))
   return { shares: shares.map((s) => ({ vendor: s.vendor_id.slice(-6), subtotal: s.subtotal, commission: s.commission, payout: s.payout })) }
 })
-await check("vendor sees only its own lines and payout of the shared order", async () => {
+await adminCheck("vendor sees only its own lines and payout of the shared order", async () => {
   const o = (await invoke(ctx.applicant.access_token, "orders.get", MKT, { id: ctx.order.id })).json
   assert(o.ok && o.data.items.length === 1 && o.data.items[0].title === "Oud Candle" && o.data.vendor_share.payout === 11.05 && o.data.customer_email === null, JSON.stringify(o.data).slice(0, 300))
 })
-await check("vendor fulfils own items only; cannot fulfil another vendor's", async () => {
+await adminCheck("vendor fulfils own items only; cannot fulfil another vendor's", async () => {
   const pearlView = (await invoke(ctx.pearl.access_token, "orders.get", MKT, { id: ctx.order.id })).json.data
   const theirItem = pearlView.items[0].id
   const bad = await invoke(ctx.applicant.access_token, "orders.fulfillment.create", MKT, { order_id: ctx.order.id, items: [{ id: theirItem, quantity: 1 }] }, { idempotency_key: `app-${rid()}` })
@@ -230,7 +232,7 @@ await check("vendor fulfils own items only; cannot fulfil another vendor's", asy
   const shares = (await invoke(ctx.super.access_token, "marketplace.vendor_orders.list", MKT, { limit: 10 })).json.data.filter((s) => s.order_id === ctx.order.id)
   assert(shares.find((s) => s.vendor_id === ctx.newVendor).status === "fulfilled" && shares.find((s) => s.vendor_id !== ctx.newVendor).status === "open", JSON.stringify(shares.map((s) => s.status)))
 })
-await check("vendor reports and payouts are vendor-scoped", async () => {
+await adminCheck("vendor reports and payouts are vendor-scoped", async () => {
   const s = (await invoke(ctx.applicant.access_token, "reports.sales_summary", MKT)).json.data
   assert(s.revenue === 13, `revenue ${s.revenue}`)
   const p = (await invoke(ctx.applicant.access_token, "marketplace.payouts.summary", MKT)).json.data
@@ -240,7 +242,7 @@ await check("vendor reports and payouts are vendor-scoped", async () => {
 })
 
 // ---- approvals in the app ----
-await check("vendor approval: visible and decidable only within the vendor", async () => {
+await adminCheck("vendor approval: visible and decidable only within the vendor", async () => {
   const req = await invoke(ctx.staff.access_token, "catalog.products.delete", MKT, { ids: [ctx.candle.id] }, { idempotency_key: `app-${rid()}`, reason: "discontinued" })
   assert(req.status === 403, `operator role cannot request delete: ${req.status}`)
   const req2 = await invoke(ctx.applicant.access_token, "catalog.products.delete", MKT, { ids: [ctx.candle.id] }, { idempotency_key: `app-${rid()}`, reason: "discontinued" })
@@ -430,17 +432,19 @@ await check("disabling a module gates its operations and keeps records; re-enabl
   assert(after.json.ok && after.json.data.length === before.json.data.length, "records kept across disable/enable")
 })
 await check("only owners change modules; members can read their modules and experience", async () => {
-  const vendorTry = await http("POST", `/sedra/app/businesses/${MKT}/modules/marketplace`, { token: ctx.applicant.access_token, body: { enabled: false } })
+  // A vendor seat: the newly approved vendor locally, the QA vendor on production.
+  const vendor = PLATFORM ? ctx.applicant : ctx.pearl
+  const vendorTry = await http("POST", `/sedra/app/businesses/${MKT}/modules/marketplace`, { token: vendor.access_token, body: { enabled: false } })
   assert(vendorTry.status === 403, `non-owner -> ${vendorTry.status}`)
-  const mods = (await http("GET", `/sedra/app/businesses/${MKT}/modules`, { token: ctx.applicant.access_token })).json
+  const mods = (await http("GET", `/sedra/app/businesses/${MKT}/modules`, { token: vendor.access_token })).json
   assert(mods.modules.find((m) => m.id === "marketplace")?.active === true, JSON.stringify(mods).slice(0, 200))
-  const exp = (await http("GET", `/sedra/app/businesses/${MKT}/experience`, { token: ctx.applicant.access_token })).json
+  const exp = (await http("GET", `/sedra/app/businesses/${MKT}/experience`, { token: vendor.access_token })).json
   assert(Array.isArray(exp.screens) && exp.screens.includes("products") && exp.screens.includes("payouts") && !exp.screens.includes("modules") && !exp.screens.includes("vendors") && exp.vendor_id, JSON.stringify(exp))
   const own = (await http("GET", `/sedra/app/businesses/${MKT}/experience`, { token: ctx.super.access_token })).json
   assert(own.screens.includes("modules") && own.screens.includes("vendors"), JSON.stringify(own))
-  const sc = (await http("GET", `/sedra/app/businesses/${MKT}/sales-channels`, { token: ctx.applicant.access_token })).json
+  const sc = (await http("GET", `/sedra/app/businesses/${MKT}/sales-channels`, { token: vendor.access_token })).json
   assert(sc.sales_channels.find((c) => c.id === "marketplace").active === true && sc.sales_channels.find((c) => c.id === "pos").status === "planned", JSON.stringify(sc))
-  const out = await http("GET", `/sedra/app/businesses/qa-shop/experience`, { token: ctx.applicant.access_token })
+  const out = await http("GET", `/sedra/app/businesses/qa-shop/experience`, { token: vendor.access_token })
   assert(out.status === 403, `other business -> ${out.status}`)
 })
 await adminCheck("entitlements: default plan, audited override, and an un-entitled module cannot be enabled", async () => {

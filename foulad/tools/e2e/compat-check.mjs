@@ -113,7 +113,9 @@ const ser = (m) => Object.fromEntries([...m].sort(([a], [b]) => a.localeCompare(
 
 const current = {}
 // Platform-admin endpoints (and the customer detail that is found through them) are local-only.
-const adminOnly = (ep) => /\/sedra\/app\/admin\//.test(ep.path) || ep.path.includes("{customer}")
+const adminOnly = (ep) => /\/sedra\/app\/admin\//.test(ep.path) || ep.path.includes("{customer}") || ep.key === "invoke:jobs.status"
+// Fields only platform admins receive (checked locally).
+const ADMIN_FIELDS = new Set(["/sedra/app/me $.pending_applications"])
 const skippedKeys = new Set()
 const selfId = (await http("/sedra/app/me", { token: tok })).json?.user?.id
 // A customer related to the compat business (read-only detail endpoints).
@@ -159,6 +161,7 @@ for (const [ep, b] of Object.entries(base)) {
     const parent = p.replace(/(\.[^.[{]+|\[\]|\{\})$/, "")
     if (!now) {
       if (MERCHANT_CONTENT.test(p)) continue
+      if (!PLATFORM && ADMIN_FIELDS.has(`${ep} ${p}`)) continue
       // Only a break when the containing object is present now and the field was always present before.
       if (s.required && c.shape[parent]?.types.includes("object") && !p.endsWith("[]") && !p.endsWith("{}")) fail(`${ep}: field ${p} was removed`)
       continue
