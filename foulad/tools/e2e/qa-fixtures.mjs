@@ -72,7 +72,7 @@ must(await inv("storefront.content.update", { theme_tokens: { primary: "#0B1F3A"
 const promo = await inv("promotions.create", { code: "WELCOME10", type: "percentage", value: 10, activate: true }, "qa-fixture:promo:WELCOME10")
 // The promotion may already exist (for example from seed:demo); promotions.create reports that as
 // invalid_input "already exists" rather than conflict, so accept both.
-const promoExists = promo.json?.error?.code === "conflict" || /already exists/i.test(promo.json?.error?.message ?? "")
+const promoExists = promo.json?.error?.code === "conflict" || (promo.status === 400 && /^Promotion with code: \S*WELCOME10, already exists\.?$/.test(promo.json?.error?.message ?? ""))
 if (promo.status !== 200 && !promoExists) must(promo, "promotion")
 {
   const prods = must(await inv("catalog.products.search", { limit: 100 }), "search").data.products ?? []

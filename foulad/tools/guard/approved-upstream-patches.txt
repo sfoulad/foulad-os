@@ -1,3 +1,3 @@
-# Approved modifications of original Medusa files (one repository path per line, with a reason in a comment).
-# Each entry needs owner approval and a line in foulad/docs/upstream-sync.md. Currently none.
-.claude/settings.json  # NEW file, not a modified Medusa file: Claude Code reads project hooks only from <repo>/.claude/settings.json. It only registers the cloud SessionStart hook in foulad/tools/cloud/session-start.sh. Pending owner approval (PR #29).
+# Approved exceptions outside foulad/: one per line, "<path>" or "<status> <path>" (A = added file only), with a reason.
+# Each entry needs owner approval and a line in foulad/docs/upstream-sync.md.
+A .claude/settings.json  # Added (new) file only; any upstream change to this path still fails. Claude Code reads project hooks only from <repo>/.claude/settings.json; it registers foulad/tools/cloud/session-start.sh. Approved by the owner when PR #29 is merged.
