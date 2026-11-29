@@ -5,7 +5,7 @@
 # It never fails the session: problems are reported in one line and logged under /tmp.
 [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] || exit 0
 
-REPO="${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "$0")/../.." && pwd)}"
+REPO="${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "$0")/../../.." && pwd)}"
 BACKEND="$REPO/foulad/apps/backend"
 LOG=/tmp/sedra-session-start.log
 BACKEND_LOG=/tmp/sedra-backend.log
