@@ -10,7 +10,8 @@ import { adminDecide } from "../../../../../../../lib/foulad/onboarding/verifica
 export const POST = appRoute({
   superAdmin: true,
   body: z.object({
-    decision: z.enum(["start_review", "approve", "reject", "request_info", "suspend", "revoke", "reinstate"]),
+    decision: z.enum(["start_review", "approve", "reject", "request_info", "suspend", "revoke", "reinstate", "record_registry_evidence"]),
+    registry_evidence: z.object({ attested: z.literal(true), method: z.enum(["sijilat_portal", "sijilat_certificate_qr"]), reference: z.string().min(2).max(200), status: z.enum(["active", "expired", "cancelled", "suspended", "inactive"]), expires_at: z.iso.datetime({ offset: true }).nullable().optional(), supporting_document_id: z.string().max(64).nullable().optional() }).strict().optional().describe("record_registry_evidence: what the reviewer verified on the OFFICIAL register (attested)"),
     reason: z.string().max(1000).optional(),
     message: z.string().max(1000).optional(),
     documents: z.array(z.string().max(40)).max(10).optional(),

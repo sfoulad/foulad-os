@@ -219,6 +219,9 @@ export async function publish(c: C, tenantId: string, actor: string, note?: stri
   if (entCheck) {
     const ent = await entitlementsOf(c, tenantId)
     if (ent.features.website_publishing !== true) throw new FouladError("forbidden", "Website publishing is not included in this business's plan", { feature: "website_publishing" })
+    // limits.stores: storefronts per business (one website per business today). Unset/null = unlimited.
+    const stores = ent.limits.stores
+    if (typeof stores === "number" && stores < 1) throw new FouladError("forbidden", "Your plan's storefront limit is reached", { reason: "plan_limit_reached", limit_key: "limits.stores", limit: stores, used: site.published_version ? 1 : 0, plan: ent.plan?.code ?? null })
   }
   const cfg = SiteConfig.parse(site.draft)
   const problems = checkCompat(theme, cfg, await activeModules(c, tenantId))

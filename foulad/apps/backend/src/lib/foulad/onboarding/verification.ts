@@ -99,6 +99,18 @@ async function notifyReviewers(c: C, tenantId: string, kind: string) {
   }).catch(() => undefined)
 }
 
+/* ---------------------------------------------------------------- official registry evidence */
+
+export const OFFICIAL_EVIDENCE_MAX_AGE_DAYS = 30
+/** Official registry evidence recorded by a reviewer, if recent enough to rely on. */
+export function officialEvidence(v: any) {
+  const o = v?.registry_override
+  if (!o || o.attested !== true || !o.recorded_at) return null
+  if (Date.now() - new Date(o.recorded_at).getTime() > OFFICIAL_EVIDENCE_MAX_AGE_DAYS * 864e5) return null
+  const active = o.status === "active" && !!o.expires_at && new Date(o.expires_at).getTime() > Date.now()
+  return { ...o, active }
+}
+
 /* ---------------------------------------------------------------- requirements and checks */
 
 type Ctx = { policy: Policy; country: CountryConfigT; v: any; docs: any[]; tenant: any }
@@ -121,7 +133,15 @@ export function evaluate(ctx: Ctx, applicantPhone: string | null) {
   else if (registry.outcome === "not_found" && authoritative) checks.licence_valid = { state: "fail", detail: "The registration number was not found in the official registry." }
   else checks.licence_valid = { state: "manual", detail: registry.outcome === "unavailable" ? "Registry unavailable; checked from the certificate." : "Checked by the Sedra team from the certificate." }
 
-  if (rec && authoritative) {
+  const official = officialEvidence(v)
+  if (official) {
+    checks.licence_valid = { state: "pass", detail: `Confirmed on the official register (${official.method}) by a reviewer.` }
+  }
+  if (official) {
+    checks.registration_active = official.active ? { state: "pass", detail: "The official register shows the registration active." } : { state: "fail", detail: `The official register shows the registration ${official.status}.` }
+    checks.activities_licensed = rec && authoritative ? checks.activities_licensed ?? { state: "manual", detail: "Checked from the certificate (licensed activities)." } : { state: "manual", detail: "Checked from the certificate (licensed activities)." }
+    checks.authority = { state: "manual", detail: "Authority to represent the business is checked from the documents." }
+  } else if (rec && authoritative) {
     const notExpired = !rec.expires_at || new Date(rec.expires_at).getTime() > Date.now()
     checks.registration_active = rec.status === "active" && notExpired ? { state: "pass", detail: "Registration is active." } : { state: "fail", detail: `Registration is ${rec.status === "active" ? "expired" : rec.status}.` }
     const wanted = country.activities.filter((a) => activities.includes(a.key))
@@ -218,6 +238,7 @@ export async function verificationView(c: C, tenantId: string, opts: { forAdmin?
     legal_name_en: v.legal_name_en, legal_name_ar: v.legal_name_ar, legal_entity_type: v.legal_entity_type,
     registry: v.registry ? { outcome: v.registry.outcome, source: v.registry.source, checked_at: v.registry_checked_at, record: ev.record } : null,
     official_registry_url: officialRegistryUrl(lt?.registry),
+    official_evidence: v.registry_override ? { status: v.registry_override.status, expires_at: v.registry_override.expires_at, method: v.registry_override.method, recorded_at: v.registry_override.recorded_at, current: !!officialEvidence(v), ...(opts.forAdmin ? { reference: v.registry_override.reference, recorded_by: v.registry_override.recorded_by, supporting_document_id: v.registry_override.supporting_document_id } : {}) } : null,
     authority: v.authority ? { role: v.authority.role, declaration_accepted_at: v.authority.declaration_accepted_at } : null,
     checks: ev.checks, requirements: ev.requirements, missing_documents: ev.missing_documents, blocking_checks: ev.blocking_checks,
     can_submit: EDITABLE.has(v.status) && !ev.blocking_checks.length && !ev.missing_documents.length,
@@ -384,7 +405,7 @@ export async function reviewQueue(c: C, q: { status?: string[]; country?: string
   }
 }
 
-export async function adminDecide(c: C, actor: Actor & { qaReviewer?: boolean }, tenantId: string, b: { decision: "start_review" | "approve" | "reject" | "request_info" | "suspend" | "revoke" | "reinstate"; reason?: string | null; documents?: string[]; message?: string | null; licence_expires_at?: string | null; legal_name_en?: string | null; legal_name_ar?: string | null; document_reviews?: Array<{ id: string; status: "accepted" | "rejected"; note?: string | null }> }) {
+export async function adminDecide(c: C, actor: Actor & { qaReviewer?: boolean }, tenantId: string, b: { decision: "start_review" | "approve" | "reject" | "request_info" | "suspend" | "revoke" | "reinstate" | "record_registry_evidence"; registry_evidence?: { attested: true; method: "sijilat_portal" | "sijilat_certificate_qr"; reference: string; status: "active" | "expired" | "cancelled" | "suspended" | "inactive"; expires_at?: string | null; supporting_document_id?: string | null }; reason?: string | null; documents?: string[]; message?: string | null; licence_expires_at?: string | null; legal_name_en?: string | null; legal_name_ar?: string | null; document_reviews?: Array<{ id: string; status: "accepted" | "rejected"; note?: string | null }> }) {
   if (!actor.platformAdmin && !actor.qaReviewer) throw new FouladError("forbidden", "Platform Admin only")
   const ctx = await context(c, tenantId)
   if (actor.qaReviewer && !actor.platformAdmin && !isTestBusiness(ctx.tenant)) throw new FouladError("forbidden", "QA reviewers can only review test businesses", { reason: "qa_test_business_only" })
@@ -400,6 +421,19 @@ export async function adminDecide(c: C, actor: Actor & { qaReviewer?: boolean },
   const need = (states: string[]) => { if (!states.includes(v.status)) throw new FouladError("conflict", `Cannot ${b.decision.replace("_", " ")} while verification is ${v.status}`, { reason: "invalid_transition", status: v.status }) }
   let row
   switch (b.decision) {
+    case "record_registry_evidence": {
+      // Audited reviewer attestation of the OFFICIAL register. A document can be linked as support but is never
+      // sufficient by itself: the reviewer must attest that they checked the official source.
+      const e = b.registry_evidence
+      if (!e || e.attested !== true) throw new FouladError("invalid_input", "Attest that you checked the official register", { reason: "attestation_required" })
+      if (!reason) throw new FouladError("invalid_input", "Give the reason", { reason: "reason_required" })
+      if (!v.registration_number) throw new FouladError("conflict", "No registration number to confirm", { reason: "licence_details_required" })
+      if (e.status === "active" && !(e.expires_at && new Date(e.expires_at).getTime() > Date.now())) throw new FouladError("invalid_input", "An active registration needs its future expiry date from the official register", { reason: "expiry_required" })
+      if (e.supporting_document_id && !ctx.docs.some((d: any) => d.id === e.supporting_document_id)) throw new FouladError("invalid_input", "Unknown supporting document", { reason: "unknown_document" })
+      const override = { attested: true, method: e.method, reference: String(e.reference).slice(0, 200), status: e.status, expires_at: e.expires_at ?? null, supporting_document_id: e.supporting_document_id ?? null, recorded_by: who.id, recorded_at: new Date().toISOString(), registration_number: v.registration_number, branch_number: v.branch_number }
+      row = await transition(c, v, null, "official_registry_evidence_recorded", who, { registry_override: override }, reason, { official_evidence: override, third_party_registry: v.registry ? { outcome: v.registry.outcome, provider: v.registry.source?.provider, checked_at: v.registry_checked_at } : null })
+      break
+    }
     case "start_review":
       need(["submitted"])
       row = await transition(c, v, "under_review", "review_started", who)
@@ -461,6 +495,13 @@ async function registryAtApproval(c: C, ctx: any, reviewerId: string) {
   const authoritative = fresh.source.mode === "authorized_api"
   const rec = authoritative && fresh.outcome === "found" ? pick(fresh.records) : null
   const summary = { checked: true, outcome: fresh.outcome, provider: fresh.source.provider, authoritative, status: rec?.status ?? null, expires_at: rec?.expires_at ?? null, fetched_at: fresh.fetched_at, prior_status: prior?.status ?? null }
+  // Official register evidence (reviewer-attested, audited, recent) prevails over third-party data both ways.
+  const official = officialEvidence(v)
+  if (official) {
+    const s2 = { ...summary, official_evidence: { status: official.status, expires_at: official.expires_at, method: official.method, reference: official.reference, recorded_at: official.recorded_at }, resolved_by: "official_registry_evidence" }
+    if (!official.active) throw new FouladError("conflict", "The official register shows this registration is not active.", { reason: "registration_not_active", registry: s2 })
+    return { expires_at: official.expires_at as string, snapshot: rec && !lapsed(rec) ? fresh : null, summary: s2 }
+  }
   if (authoritative && fresh.outcome === "not_found") throw new FouladError("conflict", "The registry has no record of this registration", { reason: "registration_not_found", registry: summary })
   if (authoritative && fresh.outcome === "found" && !rec) throw new FouladError("conflict", "The registry has no record of this branch", { reason: "registration_not_found", registry: summary })
   if (rec && lapsed(rec)) throw new FouladError("conflict", "The registry shows this registration is not active (expired, deactivated or cancelled). It cannot be approved until the registry shows it renewed.", { reason: "registration_not_active", registry: summary })

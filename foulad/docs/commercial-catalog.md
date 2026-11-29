@@ -1,0 +1,67 @@
+# Sedra commercial feature and entitlement catalog
+
+Generated from the code (`entitlement-catalog.ts`, `business-modules.ts`) on 2026-11-29. Every value is configurable per plan version
+(`POST /sedra/app/admin/plans`) and per business (`/sedra/app/admin/tenants/{id}/entitlements`) by Platform Admin, without code changes.
+**No prices, allowances or limits are proposed here.** Those are owner decisions.
+
+Status: `available` = built and usable. `preview` = built, not production-proven. `planned` = not built, cannot be granted.
+Enforcement: `enforced` = the platform refuses use beyond the plan. `recorded` = stored and shown, not yet enforced.
+
+## Entitlement keys
+
+| Key | Kind | Name | Availability | Enforcement | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `modules.commerce.physical` | module | Physical products (منتجات مادية) | available | enforced | Catalog, variants, inventory, orders, fulfilment, promotions and customers. |
+| `modules.marketplace` | module | Marketplace (السوق) | available | enforced | Operate a marketplace that hosts vendors (vendor applications, commission, vendor orders, payout reports). Requires: modules.commerce.physical. |
+| `modules.devices.vending` | module | Vending machines (آلات البيع) | preview | enforced | Machines with their own stock and sales channel; vend, dispense confirmation, telemetry. Simulated only; not tested on hardware. Requires: modules.commerce.physical. |
+| `modules.reservations` | module | Services and reservations (الخدمات والحجوزات) | available | enforced | Services, staff schedules, resources, availability engine, appointment booking with holds, deposits, cancellation and rescheduling policies. |
+| `modules.commerce.digital` | module | Digital products (منتجات رقمية) | planned | planned | Downloadable products and licences. |
+| `modules.memberships` | module | Memberships (العضويات) | planned | planned | Membership plans and member benefits. |
+| `modules.subscriptions` | module | Customer subscriptions (اشتراكات العملاء) | planned | planned | Recurring customer orders and billing. |
+| `modules.events` | module | Events and classes (الفعاليات والدورات) | planned | planned | Scheduled events, classes and group capacity. |
+| `modules.food` | module | Food and beverages (الأطعمة والمشروبات) | planned | planned | Menus, modifiers, kitchen orders and table service. |
+| `modules.retail.pos` | module | Physical retail and POS (البيع بالتجزئة ونقاط البيع) | planned | planned | In-store point of sale. Requires: modules.commerce.physical. |
+| `features.website_publishing` | feature | Website publishing (نشر الموقع) | available | enforced | Publish the business website to customers. |
+| `features.custom_domains` | feature | Custom website domains (نطاقات مخصصة للموقع) | available | enforced | Connect the business's own domain (for example shop.example.com) to its Sedra website. Requires: features.website_publishing. |
+| `features.marketplace_participation` | feature | Sell on marketplaces (البيع في الأسواق) | available | enforced | Apply to Sedra Marketplace or another marketplace and list selected products and services. |
+| `features.ai_integrations` | feature | AI and integrations (الذكاء الاصطناعي والتكاملات) | available | recorded | Connect AI agents and API integrations (Agent API, MCP). |
+| `features.advanced_reporting` | feature | Advanced reports (تقارير متقدمة) | available | recorded | Extended sales, channel and finance reports. |
+| `limits.staff` | limit | Team members (أعضاء الفريق) | available | enforced | People who can sign in to manage the business (members plus pending invitations; marketplace vendor seats excluded). Unset means unlimited. |
+| `limits.locations` | limit | Locations (المواقع) | available | enforced | Business and service locations (stock locations except vending machines, plus booking locations). Unset means unlimited. |
+| `limits.stores` | limit | Storefronts (واجهات المتجر) | available | enforced | Storefronts per business (one website per business today; 0 = the plan includes no storefront and publishing is refused). Unset means unlimited. |
+
+## Business modules (what a module unlocks)
+
+| Module | Status | Requires | Capabilities | App screens | Sales channels |
+| --- | --- | --- | --- | --- | --- |
+| `commerce.physical` Physical products | available | – | 6 | products, inventory, orders, customers, promotions | website, marketplace, external |
+| `marketplace` Marketplace | available | commerce.physical | 1 | vendors, vendor_orders, payouts | marketplace |
+| `devices.vending` Vending machines | preview | commerce.physical | 1 | devices | vending |
+| `reservations` Services and reservations | available | – | 1 | services, calendar, staff, resources, bookings | website, marketplace |
+| `commerce.digital` Digital products | planned | – | 0 | – | website |
+| `memberships` Memberships | planned | – | 0 | – | website |
+| `subscriptions` Customer subscriptions | planned | – | 0 | – | website |
+| `events` Events and classes | planned | – | 0 | – | website, marketplace |
+| `food` Food and beverages | planned | – | 0 | – | website, pos |
+| `retail.pos` Physical retail and POS | planned | commerce.physical | 0 | – | pos |
+
+## Platform-level allowances (onboarding policy, Platform Admin)
+
+| Setting | Meaning |
+| --- | --- |
+| `free_business_limit` | Free businesses per verified account (real identities) |
+| `free_plan_code` | The commercial Free plan offered at registration (must be active, `commercial`, unpriced) |
+| `qa_plan_code`, `qa_business_limit` | Internal QA plan and limit for reserved test identities (never offered) |
+| `registry_providers`, `registry_live_lookups` | Registry provider order, daily and monthly provider budgets, who may trigger paid live lookups |
+
+## Always included (not plan-gated today)
+
+- Account, sign-in, merchant phone verification, onboarding, business verification (free), setup checklist.
+- Sedra website address (sedra.one/<address>), basic checkout and the commercial lock rules.
+- Offline payment methods (cash on delivery, bank transfer). Online gateways need gateway credentials and live-payment approval.
+- Customer accounts, saved addresses, address intelligence, the notification inbox and the audit log.
+
+## Decisions needed for the Free plan
+
+For each `available` key above: include or not, and for each limit, a number or unlimited. `planned` keys cannot be granted.
+Owner decisions are also needed on the plan's name and description, and on whether `preview` modules (vending) may be granted.

@@ -418,6 +418,22 @@
           "enumItems": [],
           "mappedType": "json"
         },
+        "registry_override": {
+          "name": "registry_override",
+          "type": "jsonb",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "json"
+        },
         "expiry_notified": {
           "name": "expiry_notified",
           "type": "jsonb",

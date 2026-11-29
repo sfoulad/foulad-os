@@ -20,7 +20,7 @@ const FEATURES: Array<Omit<EntitlementDef, "kind" | "value_type" | "key"> & { id
 const LIMITS: Array<Omit<EntitlementDef, "kind" | "value_type" | "key"> & { id: string; maximum: number }> = [
   { id: "staff", name: { en: "Team members", ar: "أعضاء الفريق" }, description: "People who can sign in to manage the business (members plus pending invitations; marketplace vendor seats excluded). Unset means unlimited.", category: "team", availability: "available", enforcement: "enforced", depends_on: [], maximum: 10000 },
   { id: "locations", name: { en: "Locations", ar: "المواقع" }, description: "Business and service locations (stock locations except vending machines, plus booking locations). Unset means unlimited.", category: "operations", availability: "available", enforcement: "enforced", depends_on: [], maximum: 1000 },
-  { id: "stores", name: { en: "Storefronts", ar: "واجهات المتجر" }, description: "Storefronts per business (currently one website per business).", category: "website", availability: "available", enforcement: "recorded", depends_on: [], maximum: 100 },
+  { id: "stores", name: { en: "Storefronts", ar: "واجهات المتجر" }, description: "Storefronts per business (one website per business today; 0 = the plan includes no storefront and publishing is refused). Unset means unlimited.", category: "website", availability: "available", enforcement: "enforced", depends_on: [], maximum: 100 },
 ]
 
 export function entitlementCatalog(): EntitlementDef[] {

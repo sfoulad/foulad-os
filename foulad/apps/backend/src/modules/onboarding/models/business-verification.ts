@@ -34,5 +34,11 @@ export const BusinessVerification = model.define("foulad_business_verification",
   decided_at: model.dateTime().nullable(),
   decision_reason: model.text().nullable(),
   info_request: model.json().nullable(),
+  /**
+   * Official registry evidence recorded by a reviewer (audited): the reviewer checked the OFFICIAL register
+   * (Sijilat portal or the certificate's official QR verification) and attests the status and expiry. It can resolve
+   * stale or conflicting third-party registry data. It is never created from an uploaded document alone.
+   */
+  registry_override: model.json().nullable(),
   expiry_notified: model.json().nullable(),
 })

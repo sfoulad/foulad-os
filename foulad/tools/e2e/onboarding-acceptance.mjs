@@ -298,6 +298,34 @@ await check("manual review cannot approve a lapsed CR: registry re-checked at ap
   assert(a2.status === 409 && reason(a2) === "renewal_not_evidenced", show(a2))
   const v = await m.a.get(`/businesses/${t}/verification`)
   assert(v.json.status === "submitted" && v.json.commercial.can_transact === false, "still not verified, still locked")
+  // Official Sijilat evidence (reviewer-attested, audited) resolves stale third-party data; documents alone never do.
+  const noAttest = await admin.post(`/admin/verifications/${t}/decide`, { decision: "record_registry_evidence", reason: "checked", registry_evidence: { method: "sijilat_portal", reference: "portal check", status: "active", expires_at: new Date(Date.now() + 365 * 864e5).toISOString() } })
+  assert(noAttest.status === 400, `attestation required ${show(noAttest)}`)
+  const cancelled = await admin.post(`/admin/verifications/${t}/decide`, { decision: "record_registry_evidence", reason: "Official portal shows cancelled", registry_evidence: { attested: true, method: "sijilat_portal", reference: "sijilat.bh CR page", status: "cancelled" } })
+  assert(cancelled.status === 200 && cancelled.json.official_evidence?.status === "cancelled", show(cancelled))
+  const a3 = await admin.post(`/admin/verifications/${t}/decide`, { decision: "approve", reason: "docs ok" })
+  assert(a3.status === 409 && reason(a3) === "registration_not_active" && a3.json.error.details.registry.resolved_by === "official_registry_evidence", `official 'not active' prevails ${show(a3)}`)
+  const exp = new Date(Date.now() + 200 * 864e5).toISOString()
+  const active = await admin.post(`/admin/verifications/${t}/decide`, { decision: "record_registry_evidence", reason: "Renewed: confirmed on the official Sijilat portal", registry_evidence: { attested: true, method: "sijilat_portal", reference: "sijilat.bh CR page, renewed", status: "active", expires_at: exp } })
+  assert(active.status === 200 && active.json.official_evidence?.current === true, show(active))
+  const a4 = await admin.post(`/admin/verifications/${t}/decide`, { decision: "approve", reason: "official evidence of renewal" })
+  assert(a4.status === 200 && a4.json.status === "verified" && a4.json.licence_expires_at && Math.abs(new Date(a4.json.licence_expires_at).getTime() - new Date(exp).getTime()) < 1000, `official evidence resolves stale data ${show(a4)}`)
+  assert(a4.json.history.some((h) => h.kind === "official_registry_evidence_recorded" && h.actor_id), "audited")
+})
+
+await check("plan management without deploys: storefront limit enforced, plans retired and re-activated by Platform Admin", async () => {
+  const t = ctx.second?.tenant_id ?? ctx.biz.tenant_id
+  const o = await admin.post(`/admin/tenants/${t}/entitlements`, { override: { key: "limits.stores", value: 0, reason: "acceptance: no storefront" } })
+  assert(o.status === 200, show(o))
+  const pub = await ctx.a.post(`/businesses/${t}/website/publish`, {})
+  assert(pub.status === 403 && reason(pub) === "plan_limit_reached" && pub.json.error.details.limit_key === "limits.stores", `storefront limit ${show(pub)}`)
+  await admin.post(`/admin/tenants/${t}/entitlements`, { remove_override: "limits.stores" })
+  const code = `qa-retire-${rid()}`
+  await admin.post("/admin/plans", { code, name: "QA retire test", classification: "internal_test", entitlements: { modules: { "commerce.physical": true }, features: {}, limits: {} } })
+  const r = await admin.post(`/admin/plans/${code}/status`, { status: "retired", reason: "acceptance" })
+  assert(r.status === 200 && r.json.plan.status === "retired", show(r))
+  const back = await admin.post(`/admin/plans/${code}/status`, { status: "active", reason: "acceptance" })
+  assert(back.json.plan.status === "active", show(back))
 })
 
 await check("verified: commercial lock lifts, badge shows only permitted public details, notification deep-links", async () => {
