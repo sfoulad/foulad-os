@@ -1,0 +1,331 @@
+# Sedra production acceptance: the production checklist, then the full production regression, against
+# https://api.sedra.one and https://mcp.sedra.one, using dedicated QA credentials only.
+# Runbook, credential matrix and owner set-up: foulad/docs/release-and-qa-runbook.md.
+#
+# Where it lives: here, in sfoulad/sedra (PUBLIC). Not in the private sfoulad/sedra-internal-contracts: on GitHub
+# Free a private repository has no environments, environment secrets, required reviewers or deployment-branch rules,
+# so any actor with push access (including automation) could run a modified workflow on a branch and read the
+# secrets. Here, the secrets sit in the `production-qa` environment, released only to foulad/main and only after the
+# owner approves the run. Logs are PUBLIC, so every suite's output goes through the redactor below and reports are
+# uploaded only after a leak scan.
+#
+# Safety rules (do not relax without the owner):
+# - Triggers: workflow_dispatch and workflow_call only. Never pull_request / pull_request_target / push / schedule.
+# - Secrets only in the `acceptance` job (environment `production-qa`), written to a mode-600 file under
+#   $RUNNER_TEMP, removed at the end. No Railway, Cloudflare or database credential is used.
+# - One run at a time across the repository (production rate limits key on the client IP).
+# - Actions pinned to full commit SHAs.
+name: foulad-production-acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      suites:
+        description: "Which part to run"
+        type: choice
+        options: [all, checklist, regression]
+        default: all
+      wait_for_deploy:
+        description: "First wait until Railway reports this commit deployed (commit status 'Sedra - sedra-backend')"
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      suites: { type: string, default: all }
+      wait_for_deploy: { type: boolean, default: true }
+
+permissions: {}
+
+concurrency:
+  group: sedra-production-acceptance
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "22.22"
+  RAILWAY_STATUS_CONTEXT: "Sedra - sedra-backend"
+
+jobs:
+  # No secrets here. Its summary is what the reviewer reads before approving the `production-qa` deployment.
+  preflight:
+    if: github.repository == 'sfoulad/sedra'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      statuses: read
+    outputs:
+      sha: ${{ steps.ref.outputs.sha }}
+    steps:
+      - name: Only foulad/main
+        id: ref
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/foulad/main" ]; then
+            echo "::error::Production acceptance runs only on foulad/main (got $GITHUB_REF)."; exit 1
+          fi
+          echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false, fetch-depth: 50 }
+      - name: What will run (review before approving)
+        run: |
+          {
+            echo "## Production acceptance preflight"
+            echo "- commit: \`$GITHUB_SHA\` (dispatched by @$GITHUB_ACTOR, event $GITHUB_EVENT_NAME)"
+            echo "- suites: \`${{ inputs.suites }}\`, wait for deploy: \`${{ inputs.wait_for_deploy }}\`"
+            echo "- workflow file sha256: \`$(sha256sum .github/workflows/foulad-production-acceptance.yml | cut -c1-64)\`"
+            echo "- last change to this workflow: \`$(git log -1 --format='%h %an %ad %s' --date=short -- .github/workflows/foulad-production-acceptance.yml)\`"
+            echo "- last change to foulad/tools/e2e: \`$(git log -1 --format='%h %an %ad %s' --date=short -- foulad/tools/e2e)\`"
+            echo ""
+            echo "Approve only if the workflow file is the one you reviewed (compare the sha256 with the last approved run)."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Wait for the Railway deployment of this commit
+        if: inputs.wait_for_deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Railway's GitHub integration posts a commit status for every backend deployment. No Railway token needed.
+          seen=0
+          for i in $(seq 1 60); do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/statuses?per_page=100" \
+              --jq "[.[] | select(.context == \"$RAILWAY_STATUS_CONTEXT\")][0].state // \"none\"")
+            case "$state" in
+              success) echo "Railway reports $GITHUB_SHA deployed."; exit 0 ;;
+              failure|error) echo "::error::Railway deployment of $GITHUB_SHA is '$state'."; exit 1 ;;
+              none) seen=$((seen+1)); if [ "$seen" -ge 10 ]; then
+                      echo "::error::No Railway status for $GITHUB_SHA after 5 minutes (commit without backend changes?). Re-run with wait_for_deploy=false."; exit 1
+                    fi ;;
+            esac
+            sleep 30
+          done
+          echo "::error::Railway deployment still '$state' after 30 minutes."; exit 1
+
+  acceptance:
+    needs: preflight
+    if: github.repository == 'sfoulad/sedra'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    environment: production-qa
+    permissions:
+      contents: read
+    env:
+      BASE_URL: https://api.sedra.one
+      GATEWAY: https://mcp.sedra.one
+      # Production runs never claim platform-admin tests and never touch a database directly.
+      PLATFORM_ADMIN_TESTS: "0"
+      RUN_CHECKLIST: ${{ inputs.suites == 'all' || inputs.suites == 'checklist' }}
+      RUN_REGRESSION: ${{ inputs.suites == 'all' || inputs.suites == 'regression' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { ref: "${{ needs.preflight.outputs.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+
+      - name: Write the redactor and the suite runner
+        run: |
+          umask 077
+          Q="$RUNNER_TEMP/qa"; mkdir -p "$Q/logs" "$Q/reports/raw" "$Q/reports/out"
+          echo "QA_DIR=$Q" >> "$GITHUB_ENV"
+          cat > "$Q/redact.mjs" <<'JS'
+          // Redacts secrets, tokens and personal data from suite output before it reaches the public log.
+          //   node redact.mjs --log <file>      stdin -> stdout (+ the same redacted text appended to <file>)
+          //   node redact.mjs --file <in> <out> redact a file
+          //   node redact.mjs --scan <files..>  exit 1 if any file still contains secret material
+          import fs from "node:fs"
+          import readline from "node:readline"
+          const list = process.env.REDACT_LIST && fs.existsSync(process.env.REDACT_LIST) ? fs.readFileSync(process.env.REDACT_LIST, "utf8").split("\n") : []
+          const known = list.filter((v) => v.length >= 8).sort((a, b) => b.length - a.length)
+          const TEST_EMAIL = /@(?:[a-z0-9-]+\.)*(?:test|example|localhost|example\.com|example\.net|example\.org)$/i
+          const FICTIONAL = /^\+1[2-9]\d{2}55501\d{2}$/
+          const ID = /^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$/
+          const JWT = /eyJ[\w-]{6,}\.[\w-]{6,}\.[\w-]{6,}/g
+          const PREFIXED = /\b(?:fos|sdr)_[a-z]{2,4}_[\w-]{8,}/g
+          const KEYS = /("(?:[\w-]*token|[\w-]*secret|password|connect_code|test_code|code_verifier|authorization|cookie|api_key|key_hash|refresh)"\s*:\s*)"[^"]*"/gi
+          export function redact(s) {
+            for (const v of known) s = s.split(v).join("[secret]")
+            s = s.replace(JWT, "[jwt]").replace(PREFIXED, "[token]")
+            s = s.replace(/(bearer\s+)[^\s"',;]+/gi, "$1[token]").replace(KEYS, '$1"[redacted]"')
+            s = s.replace(/([?&](?:code|token|access_token|refresh_token|code_verifier|secret|s|csrf)=)[^&\s"'#]+/gi, "$1[redacted]")
+            s = s.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, (m) => (TEST_EMAIL.test(m) ? m : "[email]"))
+            s = s.replace(/\+\d[\d\s-]{7,16}\d/g, (m) => (FICTIONAL.test(m.replace(/[\s-]/g, "")) ? m : "[phone]"))
+            s = s.replace(/[A-Za-z0-9_-]{40,}/g, (m) => (ID.test(m) ? m : "[redacted-long]"))
+            return s.startsWith("::") ? ` ${s}` : s // suite output must never issue workflow commands
+          }
+          const leaks = (s) => known.some((v) => s.includes(v)) || /eyJ[\w-]{6,}\.[\w-]{6,}\.[\w-]{6,}|\b(?:fos|sdr)_[a-z]{2,4}_[\w-]{8,}/.test(s)
+          const [mode, ...args] = process.argv.slice(2)
+          if (mode === "--scan") {
+            let bad = 0
+            for (const f of args) if (leaks(fs.readFileSync(f, "utf8"))) { bad++; console.log(`leak scan: ${f} still contains secret material`) }
+            process.exit(bad ? 1 : 0)
+          } else if (mode === "--file") {
+            fs.writeFileSync(args[1], fs.readFileSync(args[0], "utf8").split("\n").map(redact).join("\n"), { mode: 0o600 })
+          } else {
+            const log = mode === "--log" ? fs.openSync(args[0], "a", 0o600) : null
+            for await (const line of readline.createInterface({ input: process.stdin, crlfDelay: Infinity })) {
+              // Runtime-derived tokens (sign-in access/refresh tokens, API credentials) are masked for the rest of the job.
+              for (const t of new Set([...(line.match(JWT) ?? []), ...(line.match(PREFIXED) ?? [])])) process.stdout.write(`::add-mask::${t}\n`)
+              const out = redact(line)
+              process.stdout.write(out + "\n")
+              if (log !== null) fs.writeSync(log, out + "\n")
+            }
+          }
+          JS
+          cat > "$Q/run-suite.sh" <<'SH'
+          #!/usr/bin/env bash
+          # run-suite.sh <suite.mjs> [--optional] : runs one suite from foulad/tools/e2e, output redacted.
+          set -uo pipefail
+          suite="$1"; optional="${2:-}"; name="${suite%.mjs}"
+          cd "$GITHUB_WORKSPACE/foulad/tools/e2e"
+          if [ ! -f "$suite" ]; then
+            if [ "$optional" = "--optional" ]; then
+              echo "| $name | not in repository (skipped) | |" >> "$QA_DIR/summary.md"; echo "$suite is not tracked in this commit; skipped."; exit 0
+            fi
+            echo "| $name | MISSING | |" >> "$QA_DIR/summary.md"; echo "::error::$suite is not in this commit."; exit 1
+          fi
+          start=$(date +%s)
+          timeout 45m node "$suite" 2>&1 < /dev/null | node "$QA_DIR/redact.mjs" --log "$QA_DIR/logs/$name.log"
+          rc=${PIPESTATUS[0]}
+          last=$(grep -E 'passed|PASS|breaking change' "$QA_DIR/logs/$name.log" | tail -1 | tr -d '|' | cut -c1-160)
+          result=$([ "$rc" = 0 ] && echo PASS || echo "FAIL (exit $rc)")
+          echo "| $name | $result | $last ($(( $(date +%s) - start ))s) |" >> "$QA_DIR/summary.md"
+          exit "$rc"
+          SH
+          chmod 700 "$Q/run-suite.sh"
+          printf '| Suite | Result | Last line |\n| --- | --- | --- |\n' > "$Q/summary.md"
+
+      - name: Materialise QA secrets (mode 600, masked)
+        id: materialise
+        env:
+          SEED: ${{ secrets.SEDRA_PROD_SEED_SECRETS_JSON }}
+          QA_SECRET: ${{ secrets.SEDRA_QA_AUTH_SECRET }}
+        run: |
+          umask 077
+          node --input-type=module - <<'JS'
+          import fs from "node:fs"
+          const Q = process.env.QA_DIR, raw = (process.env.SEED ?? "").trim(), dev = process.env.QA_SECRET ?? ""
+          const die = (m) => { console.log(`::error::${m}`); process.exit(1) }
+          if (!raw) die("Environment secret SEDRA_PROD_SEED_SECRETS_JSON is not set (environment production-qa).")
+          if (dev.length < 32) die("Environment secret SEDRA_QA_AUTH_SECRET is missing or shorter than 32 characters.")
+          let S
+          try { S = JSON.parse(raw.startsWith("{") ? raw : Buffer.from(raw, "base64").toString("utf8")) } catch { die("SEDRA_PROD_SEED_SECRETS_JSON is neither JSON nor base64 JSON.") }
+          const mask = new Set([dev])
+          const walk = (o, path) => {
+            for (const [k, v] of Object.entries(o ?? {})) {
+              const p = [...path, k]
+              if (v && typeof v === "object") walk(v, p)
+              else if (typeof v === "string" && v.length >= 8 && (p[0] === "api_clients" || /token|secret|password|key|email/i.test(k))) mask.add(v)
+            }
+          }
+          walk(S, [])
+          for (const v of mask) process.stdout.write(`::add-mask::${v}\n`)
+          const DEMO = new Set(["qa-shop", "qa-market", "noqat", "arab-backup", "foulad-market"])
+          const extra = Object.keys(S.tenants ?? {}).filter((h) => !DEMO.has(h))
+          if (extra.length) die(`The secrets file lists non-test businesses (${extra.length}); keep only qa-shop, qa-market, noqat, arab-backup, foulad-market.`)
+          for (const k of ["platform_admin", "midad_owner", "isolation_owner"]) if (S[k]) die(`The secrets file contains '${k}' (passwords); production acceptance does not use it. Remove it.`)
+          const need = [["tenants", "qa-shop", "publishable_key"], ["tenants", "qa-shop", "region_id"], ["tenants", "qa-market", "publishable_key"], ["tenants", "noqat", "publishable_key"], ["vendors", "qa-vendor-a", "owner_email"], ["api_clients", "operator", "token"]]
+          const missing = need.filter((p) => typeof p.reduce((o, k) => o?.[k], S) !== "string").map((p) => p.join("."))
+          if (missing.length) die(`The secrets file lacks: ${missing.join(", ")}`)
+          fs.writeFileSync(`${Q}/seed-secrets.json`, JSON.stringify(S), { mode: 0o600 })
+          fs.writeFileSync(`${Q}/redact.list`, [...mask].join("\n"), { mode: 0o600 })
+          console.log(`QA secrets written (${mask.size} values masked).`)
+          JS
+          echo "SECRETS=$QA_DIR/seed-secrets.json" >> "$GITHUB_ENV"
+          echo "REDACT_LIST=$QA_DIR/redact.list" >> "$GITHUB_ENV"
+
+      # ---- Production checklist -------------------------------------------------------------------------------
+      - name: "Checklist: onboarding A1-A20 and QA safeguards S1-S6"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_CHECKLIST == 'true' }}
+        timeout-minutes: 50
+        env: { DEV_AUTH_SECRET: "${{ secrets.SEDRA_QA_AUTH_SECRET }}", ALLOW_DEMO_MUTATIONS: "1" }
+        run: $QA_DIR/run-suite.sh onboarding-checklist-production.mjs
+      - name: "Checklist: MCP merchant experience M1-M8"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_CHECKLIST == 'true' }}
+        timeout-minutes: 50
+        # Reads only BASE_URL, GATEWAY and DEV_AUTH_SECRET (no secrets file).
+        env: { DEV_AUTH_SECRET: "${{ secrets.SEDRA_QA_AUTH_SECRET }}", SECRETS: "" }
+        run: $QA_DIR/run-suite.sh mcp-merchant-acceptance-production.mjs
+      - name: "Checklist: Claude production flow (only if tracked)"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_CHECKLIST == 'true' }}
+        timeout-minutes: 50
+        env: { DEV_AUTH_SECRET: "${{ secrets.SEDRA_QA_AUTH_SECRET }}", SECRETS: "" }
+        run: $QA_DIR/run-suite.sh prod-claude-flow.mjs --optional
+
+      # ---- Full production regression (sequential) ----------------------------------------------------------
+      - name: "Regression: compat-check (read-only)"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_REGRESSION == 'true' }}
+        timeout-minutes: 50
+        env: { DEV_AUTH_SECRET: "${{ secrets.SEDRA_QA_AUTH_SECRET }}" }
+        run: $QA_DIR/run-suite.sh compat-check.mjs
+      - name: "Regression: onboarding-prod-acceptance"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_REGRESSION == 'true' }}
+        timeout-minutes: 50
+        env: { DEV_AUTH_SECRET: "${{ secrets.SEDRA_QA_AUTH_SECRET }}", ALLOW_DEMO_MUTATIONS: "1" }
+        run: $QA_DIR/run-suite.sh onboarding-prod-acceptance.mjs
+      - name: "Regression: address-acceptance"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_REGRESSION == 'true' }}
+        timeout-minutes: 50
+        env: { DEV_AUTH_SECRET: "${{ secrets.SEDRA_QA_AUTH_SECRET }}", ALLOW_DEMO_MUTATIONS: "1" }
+        run: $QA_DIR/run-suite.sh address-acceptance.mjs
+      - name: "Regression: core-acceptance"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_REGRESSION == 'true' }}
+        timeout-minutes: 50
+        env: { DEV_AUTH_SECRET: "${{ secrets.SEDRA_QA_AUTH_SECRET }}", ALLOW_DEMO_MUTATIONS: "1" }
+        run: $QA_DIR/run-suite.sh core-acceptance.mjs
+      - name: "Regression: app-acceptance"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_REGRESSION == 'true' }}
+        timeout-minutes: 50
+        env: { DEV_AUTH_SECRET: "${{ secrets.SEDRA_QA_AUTH_SECRET }}", ALLOW_DEMO_MUTATIONS: "1" }
+        run: REPORT="$QA_DIR/reports/raw/app-acceptance.json" $QA_DIR/run-suite.sh app-acceptance.mjs
+      - name: "Regression: customer-accounts-acceptance"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_REGRESSION == 'true' }}
+        timeout-minutes: 50
+        env: { DEV_AUTH_SECRET: "${{ secrets.SEDRA_QA_AUTH_SECRET }}", ALLOW_DEMO_MUTATIONS: "1" }
+        run: $QA_DIR/run-suite.sh customer-accounts-acceptance.mjs
+      - name: "Regression: booking-acceptance"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_REGRESSION == 'true' }}
+        timeout-minutes: 50
+        env: { DEV_AUTH_SECRET: "${{ secrets.SEDRA_QA_AUTH_SECRET }}", ALLOW_DEMO_MUTATIONS: "1" }
+        run: REPORT="$QA_DIR/reports/raw/booking-acceptance.json" $QA_DIR/run-suite.sh booking-acceptance.mjs
+      - name: "Regression: merchant-ai-acceptance"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_REGRESSION == 'true' }}
+        timeout-minutes: 50
+        env: { DEV_AUTH_SECRET: "${{ secrets.SEDRA_QA_AUTH_SECRET }}", ALLOW_DEMO_MUTATIONS: "1" }
+        run: $QA_DIR/run-suite.sh merchant-ai-acceptance.mjs
+      - name: "Regression: offline-payments-acceptance"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_REGRESSION == 'true' }}
+        timeout-minutes: 50
+        env: { DEV_AUTH_SECRET: "${{ secrets.SEDRA_QA_AUTH_SECRET }}", ALLOW_DEMO_MUTATIONS: "1" }
+        run: $QA_DIR/run-suite.sh offline-payments-acceptance.mjs
+      - name: "Regression: payments-acceptance"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_REGRESSION == 'true' }}
+        timeout-minutes: 50
+        env: { DEV_AUTH_SECRET: "${{ secrets.SEDRA_QA_AUTH_SECRET }}", ALLOW_DEMO_MUTATIONS: "1" }
+        run: $QA_DIR/run-suite.sh payments-acceptance.mjs
+
+      # ---- Results ---------------------------------------------------------------------------------------------
+      - name: Summary and leak-scanned reports
+        id: reports
+        if: ${{ always() && env.QA_DIR != '' }}
+        run: |
+          { echo "## Production acceptance ($GITHUB_SHA)"; cat "$QA_DIR/summary.md"; echo ""
+            echo "Automated regression on QA identities and test businesses only; MANUAL real-merchant acceptance is separate."; } >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$QA_DIR/upload"
+          cp "$QA_DIR/summary.md" "$QA_DIR/upload/"
+          for f in "$QA_DIR"/reports/raw/*.json "$QA_DIR"/logs/*.log; do
+            [ -f "$f" ] || continue
+            out="$QA_DIR/upload/$(basename "$f")"
+            node "$QA_DIR/redact.mjs" --file "$f" "$out"
+            if ! node "$QA_DIR/redact.mjs" --scan "$out"; then rm -f "$out"; echo "::warning::$(basename "$f") withheld from the artifact (leak scan)."; fi
+          done
+          node "$QA_DIR/redact.mjs" --scan "$QA_DIR"/upload/* && echo "ok=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ always() && steps.reports.outputs.ok == 'true' }}
+        with:
+          name: production-acceptance-${{ github.run_id }}
+          path: ${{ env.QA_DIR }}/upload/
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Remove QA secrets
+        if: ${{ always() }}
+        run: |
+          [ -n "${QA_DIR:-}" ] || exit 0
+          shred -u "$QA_DIR/seed-secrets.json" "$QA_DIR/redact.list" 2>/dev/null || true
+          rm -rf "$QA_DIR"
