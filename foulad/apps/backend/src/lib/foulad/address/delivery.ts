@@ -9,7 +9,7 @@ import { TenantScope, assertScopedOrder } from "../scope"
 import { PUBLIC_API } from "../gateway-runtime"
 import { maskPhone } from "../redact"
 import { schemaFor } from "./schema"
-import { sedraAddressOf, shareTokenHash, toMedusaAddress, validateAddress, type AddressInputT, type SedraAddress } from "./core"
+import { contributeBuildingFromOrder, sedraAddressOf, shareTokenHash, storedDeliveryStatus, toMedusaAddress, validateAddress, type AddressInputT, type SedraAddress } from "./core"
 
 /**
  * Delivery addresses across sales channels: the cart's structured delivery address, checkout enforcement, the
@@ -40,7 +40,8 @@ export async function setCartDeliveryAddress(c: C, cartId: string, b: { address?
     }
   }
   if (!input) throw new FouladError("invalid_input", "Send an address or a saved address id", { reason: "address_required" })
-  const v = await validateAddress(c, input, "delivery", { contribute: true })
+  // No building-cache contribution here: carts are anonymous and cheap to repeat (see contributeBuildingFromOrder).
+  const v = await validateAddress(c, input, "delivery")
   const policy = await getPolicy(c)
   if (!v.ok && policy.delivery_address_enforcement === "enforce") throw new FouladError("invalid_input", "Complete the delivery address", { reason: "delivery_address_incomplete", errors: v.errors, warnings: v.warnings, address: v.address })
   const addr = toMedusaAddress(v.address, { sedra_address_complete: v.ok })
@@ -56,11 +57,11 @@ export async function deliveryAddressCheck(c: C, cartId: string) {
   if (!cart) return { ok: true, enforcement: policy.delivery_address_enforcement }
   const methods = cart.shipping_methods ?? []
   if (!methods.length || methods.every(isPickupMethod)) return { ok: true, enforcement: policy.delivery_address_enforcement, pickup: true }
-  const sa = sedraAddressOf(cart.shipping_address)
-  const schema = await schemaFor(c, sa?.country_code ?? "zz")
-  if (!sa) return { ok: false, reason: "delivery_address_missing", enforcement: policy.delivery_address_enforcement }
-  const complete = cart.shipping_address?.metadata?.sedra_address_complete === true || (!schema.require_location_for_delivery && !!sa.address_text)
-  return { ok: complete, reason: complete ? null : "delivery_address_incomplete", enforcement: policy.delivery_address_enforcement, verification: sa.verification }
+  if (!cart.shipping_address) return { ok: false, reason: "delivery_address_missing", enforcement: policy.delivery_address_enforcement }
+  // Re-derived from the stored fields: the sedra_address_complete flag is client-writable (standard cart update).
+  const schema = await schemaFor(c, String(cart.shipping_address.country_code ?? "zz"))
+  const st = storedDeliveryStatus(schema, cart.shipping_address)
+  return { ok: st.complete, reason: st.reason, enforcement: policy.delivery_address_enforcement, verification: st.address?.verification ?? null }
 }
 
 /* ---------------------------------------------------------------- immutable order snapshot */
@@ -79,6 +80,8 @@ export async function snapshotOrderDelivery(c: C, orderId: string) {
     delivery: { status: "pending", zone_id: null, driver_id: null, assigned_at: null, distance_m: null, proof: null, cod: null },
   }
   await c.resolve(Modules.ORDER).updateOrders(o.id, { metadata: { ...(o.metadata ?? {}), sedra_delivery: snapshot } })
+  // One building-cache contribution per placed order (best effort; never blocks the snapshot).
+  await contributeBuildingFromOrder(c, sa).catch(() => null)
   return snapshot
 }
 
@@ -118,10 +121,14 @@ export async function orderDeliveryLocation(c: C, ctx: { tenantId: string; vendo
 
 /* ---------------------------------------------------------------- secure location sharing */
 
-export async function createLocationShare(c: C, actor: any, tenantId: string, orderId: string, b: { hours?: number; include_contact?: boolean }) {
+/** Scope of a location-share call: the business, and the marketplace vendor when the person is vendor-scoped. */
+export type ShareScope = { tenantId: string; vendorId?: string | null }
+
+export async function createLocationShare(c: C, actor: any, scope: ShareScope, orderId: string, b: { hours?: number; include_contact?: boolean }) {
   if (actor.type !== "user") throw new FouladError("forbidden", "Location links are created by a person in the Sedra app", { reason: "human_only" })
-  await assertScopedOrder({ container: c, tenantId, vendorId: null }, orderId)
-  const loc = await orderDeliveryLocation(c, { tenantId, actor }, orderId)
+  const tenantId = scope.tenantId, vendorId = scope.vendorId ?? null
+  await assertScopedOrder({ container: c, tenantId, vendorId }, orderId)
+  const loc = await orderDeliveryLocation(c, { tenantId, vendorId, actor }, orderId)
   if (!loc.delivery_address?.location) throw new FouladError("conflict", "This order has no map location to share", { reason: "no_location" })
   const token = `sdr_loc_${crypto.randomBytes(24).toString("base64url")}`
   const hours = Math.min(Math.max(b.hours ?? 24, 1), 72)
@@ -129,16 +136,18 @@ export async function createLocationShare(c: C, actor: any, tenantId: string, or
   return { id: row.id, url: `${PUBLIC_API()}/sedra/sites/location/${token}`, expires_at: row.expires_at, include_contact: row.include_contact }
 }
 
-export async function revokeLocationShare(c: C, tenantId: string, shareId: string) {
+export async function revokeLocationShare(c: C, scope: ShareScope, orderId: string, shareId: string) {
+  await assertScopedOrder({ container: c, tenantId: scope.tenantId, vendorId: scope.vendorId ?? null }, orderId)
   const s = c.resolve(ADDRESS_MODULE)
-  const [row] = await s.listLocationShares({ id: shareId, tenant_id: tenantId }, { take: 1 })
+  const [row] = await s.listLocationShares({ id: shareId, tenant_id: scope.tenantId, order_id: orderId }, { take: 1 })
   if (!row) throw new FouladError("not_found", "Link not found")
   await s.updateLocationShares({ id: row.id, revoked_at: new Date() })
   return { id: row.id, revoked: true }
 }
 
-export async function listLocationShares(c: C, tenantId: string, orderId: string) {
-  const rows = await c.resolve(ADDRESS_MODULE).listLocationShares({ tenant_id: tenantId, order_id: orderId }, { take: 50, order: { created_at: "DESC" } })
+export async function listLocationShares(c: C, scope: ShareScope, orderId: string) {
+  await assertScopedOrder({ container: c, tenantId: scope.tenantId, vendorId: scope.vendorId ?? null }, orderId)
+  const rows = await c.resolve(ADDRESS_MODULE).listLocationShares({ tenant_id: scope.tenantId, order_id: orderId }, { take: 50, order: { created_at: "DESC" } })
   return rows.map((r: any) => ({ id: r.id, expires_at: r.expires_at, revoked_at: r.revoked_at, include_contact: r.include_contact, views: r.views, last_viewed_at: r.last_viewed_at, created_at: r.created_at }))
 }
 
