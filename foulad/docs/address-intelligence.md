@@ -122,6 +122,23 @@ an explicit scope.
 
 People's views are unchanged, byte for byte (unit-tested). The helpers are in `lib/foulad/ai-disclosure.ts`.
 
+**What counts as personal for assistants** (`withholdContact`):
+- Any key matching `(^|_)(email|phone|mobile)$` or starting with `contact_` is contact: the value becomes `null` and
+  `has_<key>` is added.
+- Any key matching `(^|_)name$` (first, last, full, customer, guest and recipient names, `name`), and `recipient`, is
+  a person name: the value becomes `null`. The exception is names inside business-owned objects (items, products,
+  variants, shipping methods, sales channels, businesses, locations, services, staff, resources, vendors,
+  promotions, categories, collections, regions), which are kept.
+- Contract tests check every AI-reachable capability below: no customer name, email or phone value appears in the
+  assistant response.
+
+**Person lookups.** Assistants cannot search for a person:
+- `orders.list` `q` accepts an order number (`#1042` or `1042`) or an order id only.
+- `customers.list` `q` and `customers.search` `q` accept a customer id only. Assistants use `customers.get` with an
+  id, or list without `q`.
+- A name, email or phone search is refused with 403 `forbidden` and reason `person_search_not_allowed_for_assistants`.
+- The owner can allow it later through an explicit scope (not added now).
+
 | Capability / surface | People (Sedra app) | Assistants and API clients |
 | --- | --- | --- |
 | `orders.delivery_location.get` | Full address, contact number, exact point, directions | `redacted: true`. Country, region, area, city, block, block-level `address_text`, a point rounded to 2 decimals (`precision: "area"`, about 1 km), `ready_for_delivery`, `missing_for_delivery`, `has_phone`, `has_recipient_name`, `has_instructions`. Name, phone, road, building, flat, floor, instructions, postal code, address lines and `directions` are `null`. |
@@ -129,6 +146,7 @@ People's views are unchanged, byte for byte (unit-tested). The helpers are in `l
 | `orders.list` | `ship_to` city and country; masked `customer_email` | `ship_to` city and country; `customer_email: null` with `has_customer_email` |
 | `customers.list` | First name, last initial, masked email and phone | `first_name`, `last_name`, `email` and `phone` are `null`; `has_email`, `has_phone`, `has_account` and dates |
 | `customers.get`, `customers.search`, `customers.notes.update` | Profile with contact (full for managers, masked otherwise) | Names and contact values `null`, with `has_email` / `has_phone`. Spending, activity, consent and the business's own notes are kept. |
+| `bookings.list`, `bookings.get`, `bookings.calendar`, and every booking write that returns a booking (`bookings.hold`, transitions, `bookings.confirm`, `bookings.reschedule`, `bookings.assign`, `bookings.cancel`, `bookings.cancel_request`) | Guest name, masked email and phone, the customer's note, internal notes and history (unchanged) | Guest `name`, `email` and `phone` are `null`, with `has_name`, `has_email` and `has_phone`. A signed-in customer appears as `customer_id` only. `customer_note`, `internal_notes` and the cancellation `reason` are `null`, with `has_*` flags. History event notes, reasons and messages are withheld the same way. The business reads them in the app. |
 | Location shares (list / create / revoke) | Managers | Not available (people only; no MCP tool) |
 | `address.resolve`, `delivery.options.*`, `inventory.stock_locations.list`, `bookings.locations.*` | Business and public reference data | The same. No customer data. |
 | `orders.create`, `orders.fulfillment.create`, `orders.shipment.create`, `orders.delivery.mark_delivered`, `orders.cancel` | Ids and statuses | The same. No customer address is returned. |
@@ -137,8 +155,6 @@ People's views are unchanged, byte for byte (unit-tested). The helpers are in `l
 
 Known exception: an order's internal `note` (`orders.note.update`) is the business's own text and is returned as written.
 
-Follow-up, outside address data: `bookings.list`, `bookings.get` and `bookings.calendar` still return the guest's name
-and a masked email and phone to assistants. This belongs to the Bookings owner.
 
 ## Checkout enforcement and migration
 
