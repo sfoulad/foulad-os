@@ -52,14 +52,14 @@ jobs:
         with: { node-version: "${{ env.NODE_VERSION }}", cache: npm, cache-dependency-path: foulad/apps/backend/package-lock.json }
       - run: npm install -g npm@11.19.1
       - run: npm ci --no-audit --no-fund
+      - name: Production build (also generates .medusa/types, which the typecheck needs)
+        run: npm run build
       - name: Typecheck
         run: npx tsc --noEmit
       - name: Unit tests
         run: npm run test:unit
       - name: Integration tests (HTTP, throwaway database)
         run: npm run test:integration:http
-      - name: Production build
-        run: npm run build
       - name: Migrate + seed demo data
         run: npx medusa db:migrate && npx medusa exec ./src/scripts/seed-demo.ts
         env: { FOULAD_SEED_OUTPUT: /tmp/seed-secrets.json }
