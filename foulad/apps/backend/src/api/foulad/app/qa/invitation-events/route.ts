@@ -19,12 +19,12 @@ export const GET = appRoute({}, async (req, _b, ctx) => {
      where capability like 'onboarding.registration_invitation.%' and deleted_at is null
        and (input_redacted->>'email' = ? or jsonb_exists(coalesce(input_redacted->'emails', '[]'::jsonb), ?))
      order by created_at desc limit 200`, [email, email])
-  // Expiry (and other multi-identity) events list invitations of several emails: only QA identities' ids are shown.
+  // Expiry (and other multi-identity) events list invitations of several emails: only the requested identity's ids are shown.
   const multi = (r.rows ?? []).filter((x: any) => Array.isArray(x.input_redacted?.emails)).flatMap((x: any) => x.input_redacted?.invitation_ids ?? [])
-  const qaIds = new Set<string>()
+  const mine = new Set<string>()
   if (multi.length) {
-    const q = await pg.raw(`select id, email from foulad_registration_invitation where id = any(?)`, [[...new Set(multi)]])
-    for (const row of q.rows ?? []) if (QA_EMAIL.test(String(row.email ?? ""))) qaIds.add(row.id)
+    const q = await pg.raw(`select id from foulad_registration_invitation where id = any(?) and lower(email) = ?`, [[...new Set(multi)], email])
+    for (const row of q.rows ?? []) mine.add(row.id)
   }
   return {
     email,
@@ -33,7 +33,7 @@ export const GET = appRoute({}, async (req, _b, ctx) => {
       event: String(x.capability).split(".").pop(), at: x.created_at,
       actor: x.actor_type === "system" ? "system" : String(x.actor_id).startsWith("qa_reviewer:") ? "qa_reviewer" : "user",
       invitation_ids: Array.isArray(x.input_redacted?.emails)
-        ? (x.input_redacted?.invitation_ids ?? []).filter((id: string) => qaIds.has(id))
+        ? (x.input_redacted?.invitation_ids ?? []).filter((id: string) => mine.has(id))
         : x.input_redacted?.invitation_ids ?? (x.input_redacted?.invitation_id ? [x.input_redacted.invitation_id] : []),
       via: x.input_redacted?.via ?? null,
     })),

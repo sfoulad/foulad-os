@@ -2,9 +2,10 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { ONBOARDING_MODULE } from "../../../modules/onboarding"
-import { consumeInvitation, issueQaInvitations, revokeInvitations, QA_INVITATIONS_PENDING_TOTAL } from "../onboarding/invitations"
+import { consumeInvitation, expireInvitation, issueQaInvitations, revokeInvitations, QA_INVITATIONS_PENDING_TOTAL } from "../onboarding/invitations"
 import { qaCleanup } from "../onboarding/qa"
-import { handleBaseFor } from "../onboarding/provisioning"
+import { handleBaseFor, usableReservedHandle } from "../onboarding/provisioning"
+import { qaHandleRealOwners } from "../onboarding/qa-handle-audit"
 
 /**
  * Registration invitation lifecycle (QA issue limits, the expired sweep, single use, conditional revocation) and the
@@ -20,7 +21,7 @@ function fakeDb(rows: Inv[]) {
     const q = sql.replace(/\s+/g, " ")
     if (/pg_advisory_xact_lock/.test(q)) return { rows: [] }
     if (/set status = 'expired'/.test(q)) {
-      const hit = rows.filter((r) => r.status === "pending" && r.expires_at.getTime() <= now && (!/like 'qa-sedra-/.test(q) || QA.test(r.email ?? "")))
+      const hit = rows.filter((r) => r.status === "pending" && r.expires_at.getTime() <= now && (!/like 'qa-sedra-/.test(q) || QA.test(r.email ?? "")) && (!/where id = \?/.test(q) || r.id === p[0]))
       hit.forEach((r) => (r.status = "expired"))
       return { rows: hit.map(({ id, email }) => ({ id, email })) }
     }
@@ -121,6 +122,23 @@ describe("revokeInvitations", () => {
   })
 })
 
+describe("expireInvitation (code redeem)", () => {
+  it("expires only a still-pending, past-expiry invitation and audits only when it changed a row", async () => {
+    const { c, rows, audit } = container({ rows: [
+      { id: "e1", email: QA1, status: "pending", expires_at: days(-1) },
+      { id: "e2", email: QA1, status: "used", expires_at: days(-1) },
+      { id: "e3", email: QA1, status: "pending", expires_at: days(1) },
+      { id: "e4", email: QA2, status: "pending", expires_at: days(-1) },
+    ] })
+    expect(await expireInvitation(c, "e1")).toBe(true)
+    expect(await expireInvitation(c, "e1")).toBe(false)
+    expect(await expireInvitation(c, "e2")).toBe(false)
+    expect(await expireInvitation(c, "e3")).toBe(false)
+    expect(rows.map((r) => r.status)).toEqual(["expired", "used", "pending", "pending"])
+    expect(events(audit, "expired").map((e) => e.input_redacted)).toEqual([{ invitation_ids: ["e1"], email: QA1 }])
+  })
+})
+
 describe("qaCleanup", () => {
   const T = (id: string, handle: string, onboarding: any, extra: any = {}) => ({ id, handle, status: "active", settings: { onboarding, ...extra } })
   const tenants = [
@@ -184,5 +202,41 @@ describe("self-service handles", () => {
   })
   it("test identities keep qa- handles", () => {
     expect(handleBaseFor("QA Onb Main 1a2b", true)).toBe("qa-onb-main-1a2b")
+  })
+})
+
+describe("reserved handles saved before the fix", () => {
+  const tenants = (rows: any[]) => ({ listTenants: async (f: any) => rows.filter((t) => t.handle === f.handle) })
+  it("a qa-/sedra… handle saved for a real identity is recomputed unless this application already owns that business", async () => {
+    expect(await usableReservedHandle(tenants([]), "qa-consulting", "app_1", false)).toBe("")
+    expect(await usableReservedHandle(tenants([]), "sedra-flowers", "app_1", false)).toBe("")
+    expect(await usableReservedHandle(tenants([{ handle: "qa-consulting", settings: { onboarding: { application_id: "app_other" } } }]), "qa-consulting", "app_1", false)).toBe("")
+    expect(await usableReservedHandle(tenants([{ handle: "qa-consulting", settings: { onboarding: { application_id: "app_1" } } }]), "qa-consulting", "app_1", false)).toBe("qa-consulting")
+  })
+  it("other handles, and test identities, keep the saved handle", async () => {
+    expect(await usableReservedHandle(tenants([]), "consulting", "app_1", false)).toBe("consulting")
+    expect(await usableReservedHandle(tenants([]), "qa-onb-main", "app_1", true)).toBe("qa-onb-main")
+    expect(await usableReservedHandle(tenants([]), undefined, "app_1", false)).toBe("")
+  })
+})
+
+describe("qaHandleRealOwners (read-only audit)", () => {
+  it("lists qa- businesses with an owner who is not a test identity, and changes nothing", async () => {
+    const users: Record<string, string> = { u_real: "owner@foulad.com", u_qa: "qa-sedra-x@example.com" }
+    const writes: any[] = []
+    const svc: any = {
+      listTenants: async () => [
+        { id: "t1", handle: "qa-consulting", status: "active", settings: { onboarding: { self_service: true } } },
+        { id: "t2", handle: "qa-onb-main", status: "active", settings: { test_business: true } },
+        { id: "t3", handle: "consulting", status: "active", settings: {} },
+      ],
+      listTenantMembers: async (f: any) => ({ t1: [{ actor_id: "u_real" }], t2: [{ actor_id: "u_qa" }], t3: [{ actor_id: "u_real" }] } as any)[f.tenant_id],
+      updateTenants: async (u: any) => writes.push(u),
+      listUsers: async (f: any) => [{ id: f.id, email: users[f.id] }],
+      listPhoneVerifications: async () => [],
+    }
+    const r = await qaHandleRealOwners({ resolve: () => svc })
+    expect(r).toEqual({ checked: 3, qa_handles: 2, real_owner_tenants: [{ tenant_id: "t1", handle: "qa-consulting", status: "active", self_service: true, test_business_flag: false, real_owner_user_ids: ["u_real"] }] })
+    expect(writes).toEqual([])
   })
 })

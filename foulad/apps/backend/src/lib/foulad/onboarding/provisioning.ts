@@ -19,7 +19,7 @@ import { activePhone, FICTIONAL_TEST_NUMBER, phoneView } from "./phone"
 import { isTestEmail } from "../test-accounts"
 import { TenantScope } from "../scope"
 import { lookupRegistration } from "./business-registry"
-import { consumeInvitation, invitationEvent } from "./invitations"
+import { consumeInvitation, expireInvitation, invitationEvent } from "./invitations"
 import { commercialState, verificationOf } from "./verification"
 import { websiteUrl } from "../website-address"
 
@@ -162,7 +162,7 @@ export async function redeemRegistrationInvitation(c: C, actor: Actor, code: str
   if (inv.status === "used") throw new FouladError("conflict", inv.used_by === actor.id ? "You already used this invitation" : "This invitation was already used", { reason: inv.used_by === actor.id ? "invitation_already_redeemed" : "invitation_used" })
   if (inv.status === "revoked") throw new FouladError("conflict", "This invitation was cancelled", { reason: "invitation_revoked" })
   if (inv.status === "expired" || new Date(inv.expires_at).getTime() < Date.now()) {
-    if (inv.status !== "expired") { await s.updateRegistrationInvitations({ id: inv.id, status: "expired" }); await invitationEvent(c, null, "expired", { invitation_ids: [inv.id], email: inv.email }) }
+    if (inv.status !== "expired") await expireInvitation(c, inv.id)
     throw new FouladError("conflict", "This invitation has expired", { reason: "invitation_expired" })
   }
   if (inv.email || inv.phone_e164) {
@@ -224,9 +224,17 @@ const slug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]
  * reserved (website-address.ts), so a real identity's business named e.g. "QA Consulting" or "Sedra Flowers" gets
  * "shop-qa-consulting" / "shop-sedra-flowers" instead. Test identities keep the plain slug ("qa-…" stays a test handle).
  */
+export const isTestOrReservedHandle = (h: string) => /^qa(-|$)/.test(h) || h.startsWith("sedra")
+/** The application's saved handle, or "" when it must be recomputed (a qa-/sedra… handle saved for a real identity). */
+export async function usableReservedHandle(tenants: any, handle: string | null | undefined, appId: string, testIdentity: boolean) {
+  if (!handle) return ""
+  if (testIdentity || !isTestOrReservedHandle(handle)) return handle
+  const [existing] = await tenants.listTenants({ handle }, { take: 1 })
+  return existing && settingsOf(existing).onboarding?.application_id === appId ? handle : ""
+}
 export function handleBaseFor(name: string, testIdentity: boolean) {
   const base = slug(name)
-  if (testIdentity || !(/^qa(-|$)/.test(base) || base.startsWith("sedra"))) return base
+  if (testIdentity || !isTestOrReservedHandle(base)) return base
   return `shop-${base}`.slice(0, 36).replace(/-+$/, "")
 }
 
@@ -285,6 +293,9 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     // 1. A handle reserved for this application (stable across retries).
     let handle: string = app.data?.reserved_handle
     const qaIdentity = await isTestIdentity(c, actor.id)
+    // A qa-/sedra… handle reserved for a real identity before handleBaseFor existed is recomputed, unless this
+    // application already created its business under it (then it is kept; src/scripts/qa-handle-real-owners.ts lists those).
+    handle = await usableReservedHandle(tenants, handle, app.id, qaIdentity)
     if (!handle) {
       const base = handleBaseFor(d.business!.name!, qaIdentity)
       handle = base

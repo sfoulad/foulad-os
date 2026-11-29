@@ -79,6 +79,16 @@ export async function revokeInvitations(c: C, actorId: string, ids: string[], de
   return rows
 }
 
+/** One invitation found past its expiry (e.g. at code redeem): expired only if still pending, audited only then. */
+export async function expireInvitation(c: C, id: string) {
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const r = await pg.raw(`update foulad_registration_invitation set status = 'expired', updated_at = now()
+    where id = ? and deleted_at is null and status = 'pending' and expires_at <= now() returning id, email`, [id])
+  const row = (r.rows ?? [])[0]
+  if (row) await invitationEvent(c, null, "expired", { invitation_ids: [row.id], email: row.email })
+  return !!row
+}
+
 /** Daily (and on demand): pending invitations past their expiry become expired, with an audit entry. */
 export async function expireRegistrationInvitations(c: C) {
   const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
