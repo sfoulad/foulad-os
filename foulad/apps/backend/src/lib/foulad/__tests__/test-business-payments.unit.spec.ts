@@ -11,12 +11,17 @@ const TENANTS: Record<string, any> = {
 }
 function container(accounts: any[] = [], opts: { tenantError?: boolean } = {}) {
   const services: Record<string, any> = {
-    [TENANT_MODULE]: { retrieveTenant: async (id: string) => { if (opts.tenantError || !TENANTS[id]) throw new Error("db unavailable"); return TENANTS[id] } },
+    [TENANT_MODULE]: { retrieveTenant: async (id: string) => {
+      if (opts.tenantError) throw new Error("connection terminated unexpectedly")
+      if (!TENANTS[id]) throw Object.assign(new Error(`Tenant with id: ${id} was not found`), { type: "not_found" })
+      return TENANTS[id]
+    } },
     [MERCHANT_PAYMENTS_MODULE]: { listMerchantPaymentAccounts: async (f: any) => accounts.filter((a) => a.tenant_id === f.tenant_id && a.status === f.status) },
   }
   return { resolve: (k: string) => services[k] }
 }
 const reason = async (p: Promise<unknown>) => p.then(() => null, (e: any) => e.details?.reason ?? e.message)
+const failure = async (p: Promise<unknown>) => p.then(() => null, (e: any) => ({ status: e.status, reason: e.details?.reason, retryable: e.details?.retryable ?? false }))
 
 describe("assertNotTestLive", () => {
   it("sandbox is always allowed", async () => {
@@ -26,9 +31,9 @@ describe("assertNotTestLive", () => {
     expect(await reason(assertNotTestLive(container(), "t_test", "live"))).toBe("test_business_sandbox_only")
     expect(await reason(assertNotTestLive(container(), "t_flag", "live"))).toBe("test_business_sandbox_only")
   })
-  it("fails closed when the business cannot be read", async () => {
-    expect(await reason(assertNotTestLive(container([], { tenantError: true }), "t_real", "live"))).toBe("test_business_sandbox_only")
-    expect(await reason(assertNotTestLive(container(), "t_missing", "live"))).toBe("test_business_sandbox_only")
+  it("fails closed when the business cannot be read: retryable 503 for a transient failure, 404 when missing", async () => {
+    expect(await failure(assertNotTestLive(container([], { tenantError: true }), "t_real", "live"))).toEqual({ status: 503, reason: "tenant_unavailable", retryable: true })
+    expect(await failure(assertNotTestLive(container(), "t_missing", "live"))).toEqual({ status: 404, reason: "tenant_not_found", retryable: false })
   })
   it("real businesses pass this check (the general live gate still applies elsewhere)", async () => {
     expect(await reason(assertNotTestLive(container(), "t_real", "live"))).toBeNull()
@@ -60,5 +65,30 @@ describe("payment sessions (assertPaymentProviderAllowed)", () => {
     expect(await reason(assertPaymentProviderAllowed(c, ["t_real", "t_flag"], "pp_tap_sedra"))).toBe("test_business_sandbox_only")
     expect(await reason(assertPaymentProviderAllowed(c, ["t_real"], "pp_tap_sedra"))).toBeNull()
     expect(await reason(assertPaymentProviderAllowed(c, [], "pp_tap_sedra"))).toBeNull()
+  })
+  it("a transient tenant failure is a retryable 503 for live gateways (fail closed), never for sandbox or offline", async () => {
+    const c = container([], { tenantError: true })
+    expect(await failure(assertPaymentProviderAllowed(c, ["t_real"], "pp_tap_sedra"))).toEqual({ status: 503, reason: "tenant_unavailable", retryable: true })
+    expect(await reason(assertPaymentProviderAllowed(c, ["t_real"], "pp_offline_sedra"))).toBeNull()
+  })
+})
+
+describe("tenantsOfCart (S4 strict mode)", () => {
+  const { tenantsOfCart } = require("../onboarding/commercial-gate")
+  const { ContainerRegistrationKeys } = require("@medusajs/framework/utils")
+  const { MARKETPLACE_MODULE } = require("../../../modules/marketplace")
+  const { TenantScope } = require("../scope")
+  const cart = (listings: () => Promise<any[]>) => ({ resolve: (k: string) => k === ContainerRegistrationKeys.QUERY
+    ? { graph: async () => ({ data: [{ id: "cart_1", sales_channel_id: "sc_1", items: [{ product_id: "prod_1" }] }] }) }
+    : k === MARKETPLACE_MODULE ? { listMarketplaceListings: listings } : null })
+  beforeEach(() => jest.spyOn(TenantScope, "tenantOfSalesChannel").mockResolvedValue("t_market"))
+  afterEach(() => jest.restoreAllMocks())
+  it("includes listed merchants", async () => {
+    expect(await tenantsOfCart(cart(async () => [{ merchant_tenant_id: "t_test" }]), "cart_1", { strict: true })).toEqual(["t_market", "t_test"])
+  })
+  it("a failed listings lookup keeps the commercial-lock behaviour (owner only) but fails closed in strict mode", async () => {
+    const c = cart(async () => { throw new Error("listings unavailable") })
+    expect(await tenantsOfCart(c, "cart_1")).toEqual(["t_market"])
+    expect(await failure(tenantsOfCart(c, "cart_1", { strict: true }))).toEqual({ status: 503, reason: "tenant_unavailable", retryable: true })
   })
 })

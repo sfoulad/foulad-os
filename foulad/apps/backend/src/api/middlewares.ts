@@ -6,7 +6,7 @@ import { TenantScope } from "../lib/foulad/scope"
 import { recordLegacyUse, successorPath } from "../lib/foulad/legacy"
 import { setRootContainer } from "../lib/foulad/root-container"
 import { assertCartCommercial, cartOfPaymentCollection, isSandboxTestCart, tenantsOfCart } from "../lib/foulad/onboarding/commercial-gate"
-import { assertPaymentProviderAllowed } from "../lib/foulad/merchant-payments"
+import { assertPaymentProviderAllowed, testBusinessMayUseProvider } from "../lib/foulad/sandbox-only"
 import { sendError } from "../lib/foulad/http"
 import { deliveryAddressCheck } from "../lib/foulad/address/delivery"
 
@@ -93,13 +93,18 @@ async function commercialCartGuard(req: MedusaRequest, res: MedusaResponse, next
     const cartId = req.params.id && req.path.includes("/carts/") ? req.params.id : await cartOfPaymentCollection(req.scope, req.params.id)
     if (!cartId) return next()
     if (req.path.endsWith("/complete") && (await isSandboxTestCart(req.scope, cartId))) return next()
+    let tenants: string[] | undefined
     if (req.path.includes("/payment-sessions")) {
       const providerId = String((req.body as any)?.provider_id ?? "")
-      // S4: test businesses never start a live gateway session (sandbox and offline only).
-      await assertPaymentProviderAllowed(req.scope, await tenantsOfCart(req.scope, cartId), providerId)
       if (/sandbox/.test(providerId)) return next()
+      if (!testBusinessMayUseProvider(providerId)) {
+        // S4: test businesses never start a live gateway session (sandbox and offline only). Strict: a failed
+        // listings lookup fails closed instead of dropping a merchant; the result is reused for the commercial lock.
+        tenants = await tenantsOfCart(req.scope, cartId, { strict: true })
+        await assertPaymentProviderAllowed(req.scope, tenants, providerId)
+      }
     }
-    await assertCartCommercial(req.scope, cartId, "checkout")
+    await assertCartCommercial(req.scope, cartId, "checkout", tenants)
     next()
   } catch (e) {
     sendError(res, e)

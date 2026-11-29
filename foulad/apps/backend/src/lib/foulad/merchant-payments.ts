@@ -6,8 +6,7 @@ import { fingerprintOf, open, seal } from "./secret-box"
 import { fmtMoney } from "./booking/engine"
 import { gatewayOf, sanitizeDetail } from "./gateways"
 import { credentialsOf } from "./gateway-runtime"
-import { TENANT_MODULE } from "../../modules/tenant"
-import { isTestBusiness } from "./test-business"
+import { assertNotTestLive, businessKind } from "./sandbox-only"
 
 /**
  * MERCHANT commerce payments: each business connects its own gateway accounts and receives its customers'
@@ -16,30 +15,7 @@ import { isTestBusiness } from "./test-business"
  */
 type C = any
 const svc = (c: C) => c.resolve(MERCHANT_PAYMENTS_MODULE)
-/** Test businesses are sandbox-only, permanently: they never take real money, even once live processing is authorized. */
-export async function assertNotTestLive(c: C, tenantId: string, mode: string) {
-  if (mode === "sandbox") return
-  // Fail closed: when the business cannot be read, it cannot be shown to be a real business.
-  if (await isTestOrUnknownBusiness(c, tenantId)) throw new FouladError("forbidden", "Test businesses can only use sandbox payment accounts", { reason: "test_business_sandbox_only" })
-}
-async function isTestOrUnknownBusiness(c: C, tenantId: string) {
-  try {
-    const t = await c.resolve(TENANT_MODULE).retrieveTenant(tenantId)
-    return !t || isTestBusiness(t)
-  } catch {
-    return true
-  }
-}
-/** Payment providers a test business may start sessions with: sandbox gateways and offline/manual (no money moves through Sedra). */
-export const testBusinessMayUseProvider = (providerId: string) => /sandbox/.test(providerId) || providerId === "pp_offline_sedra" || providerId === "pp_system_default"
-/**
- * S4 at checkout: a cart of (or listing products of) a test business may not start a payment session with a live
- * gateway. Real businesses are not affected.
- */
-export async function assertPaymentProviderAllowed(c: C, tenantIds: string[], providerId: string) {
-  if (testBusinessMayUseProvider(providerId)) return
-  for (const t of tenantIds) if (await isTestOrUnknownBusiness(c, t)) throw new FouladError("forbidden", "Test businesses can only take sandbox payments", { reason: "test_business_sandbox_only" })
-}
+export { assertNotTestLive, assertPaymentProviderAllowed, testBusinessMayUseProvider } from "./sandbox-only"
 const aadOf = (tenantId: string, provider: string, mode: string) => `sedra-mpa:${tenantId}:${provider}:${mode}`
 
 export function view(a: any) {
@@ -231,7 +207,8 @@ export async function storefrontProviders(c: C, tenantId: string) {
   const enabled = await svc(c).listMerchantPaymentAccounts({ tenant_id: tenantId, status: "enabled" }, { take: 20 })
   const out = [{ id: "pp_sedra_sandbox", provider: "sedra_sandbox", name: "Sedra sandbox", mode: "sandbox" }]
   // S4: a test business (or one that cannot be read) offers sandbox accounts only.
-  const sandboxOnly = enabled.some((a: any) => a.mode !== "sandbox") && (await isTestOrUnknownBusiness(c, tenantId))
+  // Listing only: an unreadable business quietly offers sandbox only (the payment session itself fails closed).
+  const sandboxOnly = enabled.some((a: any) => a.mode !== "sandbox") && (await businessKind(c, tenantId).catch(() => "test" as const)) === "test"
   for (const a of enabled) {
     if (sandboxOnly && a.mode !== "sandbox") continue
     const def = providerOf(a.provider)
