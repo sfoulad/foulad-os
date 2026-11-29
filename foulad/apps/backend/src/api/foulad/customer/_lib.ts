@@ -1,0 +1,49 @@
+import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
+import { Modules } from "@medusajs/framework/utils"
+import { z } from "zod"
+import { FouladError } from "../../../lib/foulad/errors"
+import { sendError } from "../../../lib/foulad/http"
+import { rateLimit } from "../../../lib/foulad/rate-limit"
+import { TenantScope } from "../../../lib/foulad/scope"
+import { TENANT_MODULE } from "../../../modules/tenant"
+
+/**
+ * Sedra customer accounts (/sedra/customer/*): shopper sign-in and "My Account" on every Sedra store and at
+ * sedra.one/account. Customer tokens are Medusa customer JWTs (separate from merchant and platform sessions).
+ * An optional x-publishable-api-key narrows a view to that store's business.
+ */
+export function route<T extends z.ZodTypeAny>(opts: { auth?: boolean; body?: T; limit?: number }, fn: (req: MedusaRequest, body: z.infer<T>, customerId: string | null, tenantId: string | null) => Promise<any>) {
+  return async (req: MedusaRequest, res: MedusaResponse) => {
+    try {
+      const ip = String(req.headers["cf-connecting-ip"] ?? req.headers["x-forwarded-for"] ?? req.ip ?? "").split(",")[0]
+      const rl = rateLimit(`cust:${req.path}:${ip}`, opts.limit ?? 120)
+      if (!rl.allowed) { res.setHeader("Retry-After", String(Math.ceil((rl.retryAfterMs ?? 60_000) / 1000))); throw new FouladError("rate_limited", "Too many requests", { retry_after_ms: rl.retryAfterMs }) }
+      const ac = (req as any).auth_context
+      const customerId = ac?.actor_type === "customer" ? ac.actor_id : null
+      if (opts.auth !== false && !customerId) throw new FouladError("unauthenticated", "Sign in to your Sedra account")
+      let body: any = req.body ?? {}
+      if (opts.body) {
+        const p = opts.body.safeParse(body)
+        if (!p.success) throw new FouladError("invalid_input", "Invalid request", z.treeifyError(p.error))
+        body = p.data
+      }
+      res.setHeader("Cache-Control", "no-store")
+      res.json(await fn(req, body, customerId, await storeTenantOf(req)))
+    } catch (e) {
+      sendError(res, e)
+    }
+  }
+}
+
+/** The business of the optional publishable key (store view), or null (central account at sedra.one/account). */
+export async function storeTenantOf(req: MedusaRequest): Promise<string | null> {
+  const pk = String(req.headers["x-publishable-api-key"] ?? "")
+  if (!/^pk_[A-Za-z0-9]{20,}$/.test(pk)) return null
+  const [key] = await (req.scope as any).resolve(Modules.API_KEY).listApiKeys({ token: pk, type: "publishable", revoked_at: null }, { take: 1 })
+  if (!key) return null
+  const t = await TenantScope.tenantOfApiKey(req.scope, key.id)
+  if (!t) return null
+  const tn = await (req.scope as any).resolve(TENANT_MODULE).retrieveTenant(t)
+  return tn.status === "active" ? t : null
+}
+

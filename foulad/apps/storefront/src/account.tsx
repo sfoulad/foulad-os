@@ -1,0 +1,553 @@
+/**
+ * Sedra customer accounts in the shared storefront engine: "Continue with Apple / Google / Email" and My Account
+ * on every store (scoped to that store), plus the central account at sedra.one/account (every store). Pages are
+ * server-rendered with no scripts (strict CSP). Sign-in between the central account and a store uses a one-time
+ * PKCE code bound to that store, never shared cookies across domains.
+ */
+import { Hono } from "hono"
+import type { Context } from "hono"
+import type { Child, FC } from "hono/jsx"
+import { raw } from "hono/html"
+import { getCookie, setCookie, deleteCookie } from "hono/cookie"
+import { secureHeaders } from "hono/secure-headers"
+import { Store, StoreApiError, type Env } from "./medusa"
+import { money, type Locale } from "./i18n"
+
+/* ------------------------------------------------------------------ text */
+
+const EN = {
+  account: "My account", sign_in: "Sign in", continue_apple: "Continue with Apple", continue_google: "Continue with Google", continue_email: "Continue with email",
+  continue_sedra: "Continue with your Sedra account", email: "Email", code: "Code", send_code: "Send code", verify: "Continue", code_sent: "We sent a 6-digit code to", wrong_email: "Use another email",
+  one_account: "One Sedra account works on every Sedra store.", or: "or", password_login: "Sign in with a password", signed_out: "Sign out", orders: "Orders", bookings: "Reservations",
+  addresses: "Addresses", wishlist: "Wishlist", profile: "Profile", security: "Sign-in and security", privacy: "Privacy", preferences: "Messages", overview: "Overview",
+  no_orders: "No orders yet.", no_bookings: "No reservations yet.", no_items: "Nothing here yet.", order: "Order", placed: "Placed", total: "Total", paid: "Paid", outstanding: "To pay",
+  delivery: "Delivery", payment: "Payment", items: "Items", request_cancel: "Request cancellation", request_return: "Request a return", reason: "Reason", send: "Send", reorder: "Buy again",
+  tracking: "Tracking", requests: "Requests", how_to_pay: "How to pay", add_address: "Add an address", label: "Label", home: "Home", work: "Work", other: "Other", area: "Area", block: "Block",
+  road: "Road", building: "Building", flat: "Flat", city: "City", country: "Country", phone: "Phone", postal: "Postal code", instructions: "Delivery instructions", default_addr: "Default address",
+  save: "Save", remove: "Remove", edit: "Edit", first_name: "First name", last_name: "Last name", language: "Preferred language", methods: "Sign-in methods", remove_method: "Remove",
+  last_method: "You cannot remove your only sign-in method.", export: "Download my data", delete_account: "Delete my account", delete_note: "Orders and receipts stay with the stores (legal records); your name, contact details and sign-in are removed.",
+  type_delete: "Type DELETE to confirm", marketing: "Offers and news from this store", transactional: "Order, payment, delivery and booking messages are always sent.",
+  all_stores: "All your Sedra stores", view_all: "See all your orders across Sedra", saved: "Saved.", save_item: "Save", saved_item: "Saved", claim: "Find my earlier guest orders", claimed: "orders added",
+  status: { received: "Received", preparing: "Being prepared", shipped: "On the way", delivered: "Delivered", canceled: "Cancelled" } as Record<string, string>,
+  pay: { not_paid: "Not paid", partially_paid: "Partly paid", paid: "Paid", partially_refunded: "Partly refunded", refunded: "Refunded" } as Record<string, string>,
+  back_to_store: "Back to the store", upcoming: "Upcoming", past: "Past", unavailable: "No longer available",
+}
+const AR: typeof EN = {
+  account: "حسابي", sign_in: "تسجيل الدخول", continue_apple: "المتابعة باستخدام Apple", continue_google: "المتابعة باستخدام Google", continue_email: "المتابعة بالبريد الإلكتروني",
+  continue_sedra: "المتابعة بحسابك في سدرة", email: "البريد الإلكتروني", code: "الرمز", send_code: "أرسل الرمز", verify: "متابعة", code_sent: "أرسلنا رمزًا من 6 أرقام إلى", wrong_email: "استخدم بريدًا آخر",
+  one_account: "حساب سدرة واحد لكل متاجر سدرة.", or: "أو", password_login: "الدخول بكلمة المرور", signed_out: "تسجيل الخروج", orders: "الطلبات", bookings: "الحجوزات",
+  addresses: "العناوين", wishlist: "المفضلة", profile: "الملف الشخصي", security: "الدخول والأمان", privacy: "الخصوصية", preferences: "الرسائل", overview: "نظرة عامة",
+  no_orders: "لا توجد طلبات بعد.", no_bookings: "لا توجد حجوزات بعد.", no_items: "لا شيء هنا بعد.", order: "الطلب", placed: "تاريخ الطلب", total: "الإجمالي", paid: "المدفوع", outstanding: "المتبقي",
+  delivery: "التوصيل", payment: "الدفع", items: "المنتجات", request_cancel: "طلب إلغاء", request_return: "طلب إرجاع", reason: "السبب", send: "إرسال", reorder: "اشترِ مرة أخرى",
+  tracking: "التتبع", requests: "الطلبات المرسلة", how_to_pay: "طريقة الدفع", add_address: "إضافة عنوان", label: "التسمية", home: "المنزل", work: "العمل", other: "أخرى", area: "المنطقة", block: "المجمع",
+  road: "الطريق", building: "المبنى", flat: "الشقة", city: "المدينة", country: "الدولة", phone: "الهاتف", postal: "الرمز البريدي", instructions: "تعليمات التوصيل", default_addr: "العنوان الافتراضي",
+  save: "حفظ", remove: "حذف", edit: "تعديل", first_name: "الاسم الأول", last_name: "اسم العائلة", language: "اللغة المفضلة", methods: "طرق الدخول", remove_method: "إزالة",
+  last_method: "لا يمكنك إزالة طريقة الدخول الوحيدة.", export: "تنزيل بياناتي", delete_account: "حذف حسابي", delete_note: "تبقى الطلبات والإيصالات لدى المتاجر (سجلات نظامية)، وتُحذف بياناتك وطرق الدخول.",
+  type_delete: "اكتب DELETE للتأكيد", marketing: "العروض والأخبار من هذا المتجر", transactional: "رسائل الطلبات والدفع والتوصيل والحجوزات تُرسل دائمًا.",
+  all_stores: "كل متاجرك في سدرة", view_all: "عرض كل طلباتك في سدرة", saved: "تم الحفظ.", save_item: "حفظ", saved_item: "محفوظ", claim: "العثور على طلباتي السابقة كضيف", claimed: "طلبات أضيفت",
+  status: { received: "تم الاستلام", preparing: "قيد التجهيز", shipped: "في الطريق", delivered: "تم التسليم", canceled: "ملغى" },
+  pay: { not_paid: "غير مدفوع", partially_paid: "مدفوع جزئيًا", paid: "مدفوع", partially_refunded: "مسترد جزئيًا", refunded: "مسترد" },
+  back_to_store: "العودة إلى المتجر", upcoming: "القادمة", past: "السابقة", unavailable: "لم يعد متاحًا",
+}
+export const accountText = (l: Locale) => (l === "ar" ? AR : EN)
+type T = typeof EN
+const date = (d: any, l: Locale) => new Date(d).toLocaleDateString(l === "ar" ? "ar-BH" : "en-BH", { timeZone: "Asia/Bahrain", year: "numeric", month: "short", day: "numeric" })
+const COOKIE = { httpOnly: true, secure: true, sameSite: "Lax" as const }
+
+/* ------------------------------------------------------------------ shared components */
+
+const PROVIDER_ICON = { apple: "", google: "G", email: "✉︎" }
+export const SignInChoices: FC<{ t: T; providers: any; base: string; next?: string; error?: string; email?: string; codeSent?: boolean; passwordHref?: string; sedraHref?: string }> = ({ t, providers, base, next, error, email, codeSent, passwordHref, sedraHref }) => (
+  <div class="auth-card">
+    <h1>{t.sign_in}</h1>
+    <p class="muted">{t.one_account}</p>
+    {error ? <div class="alert">{error}</div> : null}
+    {codeSent ? (
+      <form method="post" action={`${base}/email/verify`} class="stack">
+        <p>{t.code_sent} <strong>{email}</strong></p>
+        <input type="hidden" name="email" value={email} />
+        {next ? <input type="hidden" name="next" value={next} /> : null}
+        <label for="code">{t.code}</label>
+        <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength={6} required />
+        <button class="btn" type="submit">{t.verify}</button>
+        <a class="small" href={`${base}/login${next ? `?next=${encodeURIComponent(next)}` : ""}`}>{t.wrong_email}</a>
+      </form>
+    ) : (
+      <div class="stack">
+        {providers?.apple ? <a class="btn sso apple" href={`${base}/via/apple${next ? `?next=${encodeURIComponent(next)}` : ""}`}><span aria-hidden="true">{PROVIDER_ICON.apple}</span>{t.continue_apple}</a> : null}
+        {providers?.google ? <a class="btn sso google" href={`${base}/via/google${next ? `?next=${encodeURIComponent(next)}` : ""}`}><span aria-hidden="true">{PROVIDER_ICON.google}</span>{t.continue_google}</a> : null}
+        {sedraHref ? <a class="btn sso" href={sedraHref}>{t.continue_sedra}</a> : null}
+        <form method="post" action={`${base}/email`} class="stack">
+          {next ? <input type="hidden" name="next" value={next} /> : null}
+          <label for="em">{t.email}</label>
+          <input id="em" name="email" type="email" autocomplete="email" required value={email ?? ""} />
+          <button class="btn ghost" type="submit">{t.continue_email}</button>
+        </form>
+        {passwordHref ? <a class="small muted" href={passwordHref}>{t.password_login}</a> : null}
+      </div>
+    )}
+  </div>
+)
+
+export const AccountNav: FC<{ t: T; base: string; active: string; central?: boolean }> = ({ t, base, active, central }) => (
+  <nav class="acct-nav" aria-label={t.account}>
+    {[["", t.overview], ["/orders", t.orders], ["/bookings", t.bookings], ["/addresses", t.addresses], ["/wishlist", t.wishlist], ["/profile", t.profile], ...(central ? [["/security", t.security], ["/preferences", t.preferences]] : [])].map(([p, label]) =>
+      <a href={`${base}${p}`} class={active === p ? "on" : ""} aria-current={active === p ? "page" : undefined}>{label}</a>)}
+    <form method="post" action={`${base}/logout`}><button class="linkish" type="submit">{t.signed_out}</button></form>
+  </nav>
+)
+
+export const OrderRows: FC<{ t: T; l: Locale; orders: any[]; base: string; showMerchant?: boolean }> = ({ t, l, orders, base, showMerchant }) =>
+  orders.length ? (
+    <div class="order-list">
+      {orders.map((o) => (
+        <a class="order-row" href={`${base}/orders/${o.id}`}>
+          {o.first_item?.thumbnail ? <img src={o.first_item.thumbnail} alt="" width="56" height="56" loading="lazy" /> : <span class="ph" />}
+          <span class="grow">
+            <strong>{showMerchant && o.merchant ? `${o.merchant.name} · ` : ""}#{o.display_id}</strong>
+            <span class="small muted" style="display:block">{date(o.created_at, l)} · {t.status[o.delivery_status] ?? o.delivery_status} · {t.pay[o.payment_state] ?? o.payment_state}</span>
+          </span>
+          <span class="price">{money(o.total, o.currency_code, l)}{o.outstanding > 0 ? <span class="small muted" style="display:block">{t.outstanding}: {money(o.outstanding, o.currency_code, l)}</span> : null}</span>
+        </a>
+      ))}
+    </div>
+  ) : <p class="muted">{t.no_orders}</p>
+
+export const OrderDetail: FC<{ t: T; l: Locale; o: any; base: string; storeLink?: string | null }> = ({ t, l, o, base, storeLink }) => (
+  <>
+    <div class="row" style="justify-content:space-between">
+      <h1>{t.order} #{o.display_id}</h1>
+      <span class="chip">{t.status[o.delivery_status] ?? o.delivery_status}</span>
+    </div>
+    <p class="muted">{o.merchant?.name ? `${o.merchant.name} · ` : ""}{t.placed} {date(o.created_at, l)}</p>
+    <ol class="steps">{["received", "preparing", "shipped", "delivered"].map((s, i, a) => <li class={a.indexOf(o.delivery_status) >= i ? "done" : ""}>{t.status[s]}</li>)}</ol>
+    <div class="two">
+      <div class="panel">
+        <h2>{t.items}</h2>
+        <table class="lines">{o.items.map((i: any) => <tr><td>{i.thumbnail ? <img src={i.thumbnail} alt="" /> : null}</td><td>{i.title}{i.variant_title ? <span class="small muted" style="display:block">{i.variant_title}</span> : null}</td><td>× {i.quantity}</td><td class="price">{money(i.total, o.currency_code, l)}</td></tr>)}</table>
+        <div class="totals">
+          <div><span>{t.total}</span><span class="price">{money(o.totals.total, o.currency_code, l)}</span></div>
+          <div><span>{t.paid}</span><span class="price">{money(o.paid, o.currency_code, l)}</span></div>
+          {o.outstanding > 0 ? <div class="grand"><span>{t.outstanding}</span><span class="price">{money(o.outstanding, o.currency_code, l)}</span></div> : null}
+        </div>
+      </div>
+      <div>
+        <div class="panel">
+          <h2>{t.payment}</h2>
+          <p>{t.pay[o.payment_state] ?? o.payment_state}</p>
+          {o.payment_method?.instructions ? (
+            <>
+              <h3>{t.how_to_pay}: {l === "ar" ? o.payment_method.instructions.name_ar : o.payment_method.instructions.name_en}</h3>
+              {(l === "ar" ? o.payment_method.instructions.instructions_ar : o.payment_method.instructions.instructions_en) ? <p>{l === "ar" ? o.payment_method.instructions.instructions_ar : o.payment_method.instructions.instructions_en}</p> : null}
+              {o.payment_method.instructions.bank ? <p class="small" dir="ltr">{o.payment_method.instructions.bank.bank_name} · {o.payment_method.instructions.bank.account_name}<br />IBAN {o.payment_method.instructions.bank.iban}</p> : null}
+            </>
+          ) : null}
+        </div>
+        <div class="panel">
+          <h2>{t.delivery}</h2>
+          <p>{o.shipping_method ?? "-"}</p>
+          {o.shipping_address ? <p class="small muted">{[o.shipping_address.address_1, o.shipping_address.address_2, o.shipping_address.city].filter(Boolean).join(", ")}</p> : null}
+          {o.tracking.map((x: any) => <p class="small">{t.tracking}: {x.url ? <a href={x.url} rel="noopener">{x.number || x.url}</a> : x.number}</p>)}
+        </div>
+        {o.requests.length ? <div class="panel"><h2>{t.requests}</h2>{o.requests.map((r: any) => <p class="small">{r.kind === "cancel" ? t.request_cancel : t.request_return} · {r.status} · {date(r.at, l)}</p>)}</div> : null}
+        <div class="panel stack">
+          <form method="post" action={`${base}/orders/${o.id}/reorder`}><button class="btn" type="submit">{t.reorder}</button></form>
+          {o.can_request_cancel || o.can_request_return ? (
+            <form method="post" action={`${base}/orders/${o.id}/request`} class="stack">
+              <input type="hidden" name="kind" value={o.can_request_cancel ? "cancel" : "return"} />
+              <label for="rs">{t.reason}</label><textarea id="rs" name="reason" required minlength={3} maxlength={500} rows={2} />
+              <button class="btn ghost" type="submit">{o.can_request_cancel ? t.request_cancel : t.request_return}</button>
+            </form>
+          ) : null}
+          {storeLink ? <a class="small" href={storeLink}>{t.back_to_store}</a> : null}
+        </div>
+      </div>
+    </div>
+  </>
+)
+
+export const AddressForm: FC<{ t: T; action: string; a?: any }> = ({ t, action, a }) => (
+  <form method="post" action={action} class="panel">
+    <div class="form-grid">
+      <div><label for="lb">{t.label}</label><input id="lb" name="label" list="labels" value={a?.label ?? ""} maxlength={40} /><datalist id="labels"><option value={t.home} /><option value={t.work} /><option value={t.other} /></datalist></div>
+      <div><label for="cc">{t.country}</label><select id="cc" name="country_code">{[["bh", "Bahrain / البحرين"], ["sa", "Saudi Arabia"], ["ae", "UAE"], ["kw", "Kuwait"], ["qa", "Qatar"], ["om", "Oman"], ["gb", "United Kingdom"], ["us", "United States"]].map(([v, n]) => <option value={v} selected={(a?.country_code ?? "bh") === v}>{n}</option>)}</select></div>
+      <div><label for="fn">{t.first_name}</label><input id="fn" name="first_name" autocomplete="given-name" value={a?.first_name ?? ""} /></div>
+      <div><label for="ln">{t.last_name}</label><input id="ln" name="last_name" autocomplete="family-name" value={a?.last_name ?? ""} /></div>
+      <div><label for="ar">{t.area}</label><input id="ar" name="area" value={a?.area ?? ""} /></div>
+      <div><label for="ci">{t.city}</label><input id="ci" name="city" autocomplete="address-level2" value={a?.city ?? ""} /></div>
+      <div><label for="bl">{t.block}</label><input id="bl" name="block" inputmode="numeric" value={a?.block ?? ""} /></div>
+      <div><label for="rd">{t.road}</label><input id="rd" name="road" value={a?.road ?? ""} /></div>
+      <div><label for="bd">{t.building}</label><input id="bd" name="building" value={a?.building ?? ""} /></div>
+      <div><label for="fl">{t.flat}</label><input id="fl" name="flat" value={a?.flat ?? ""} /></div>
+      <div><label for="pc">{t.postal}</label><input id="pc" name="postal_code" autocomplete="postal-code" value={a?.postal_code ?? ""} /></div>
+      <div><label for="ph">{t.phone}</label><input id="ph" name="phone" type="tel" autocomplete="tel" value={a?.phone ?? "+973"} /></div>
+      <div class="full"><label for="ins">{t.instructions}</label><input id="ins" name="instructions" value={a?.instructions ?? ""} maxlength={300} /></div>
+      <label class="full opt"><input type="checkbox" name="is_default" value="1" checked={!!a?.is_default} /> {t.default_addr}</label>
+    </div>
+    <button class="btn" type="submit" style="margin-top:12px">{t.save}</button>
+  </form>
+)
+export const addressFromForm = (f: Record<string, any>) => {
+  const s = (k: string, n = 120) => { const v = String(f[k] ?? "").trim().slice(0, n); return v || null }
+  return { label: s("label", 40), country_code: (s("country_code", 2) ?? "bh").toLowerCase(), first_name: s("first_name", 80), last_name: s("last_name", 80), area: s("area", 80), city: s("city", 80) ?? s("area", 80), block: s("block", 20), road: s("road", 40), building: s("building", 40), flat: s("flat", 20), postal_code: s("postal_code", 20), phone: s("phone", 30), instructions: s("instructions", 300), is_default: f.is_default === "1" }
+}
+export const addressLine = (a: any) => [a.label ? `${a.label}:` : null, a.building && `Bldg ${a.building}`, a.road && `Rd ${a.road}`, a.block && `Blk ${a.block}`, a.flat && `Flat ${a.flat}`, a.area ?? a.city, a.address_1 && !a.building ? a.address_1 : null].filter(Boolean).join(" ")
+
+export const ACCOUNT_CSS = `.auth-card{max-width:420px;margin:40px auto;padding:28px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}.auth-card h1{margin:0 0 4px}
+.stack{display:grid;gap:10px}.btn.sso{width:100%;background:#000;color:#fff}.btn.sso.google{background:#fff;color:#1f1f1f;border:1px solid #dadce0}.btn.sso span{font-weight:700;margin-inline-end:6px}
+.acct{display:grid;grid-template-columns:220px 1fr;gap:28px;margin:24px 0 48px}.acct-nav{display:flex;flex-direction:column;gap:4px}.acct-nav a{padding:8px 12px;border-radius:var(--radius);text-decoration:none}.acct-nav a.on{background:var(--surface);font-weight:600}
+.linkish{background:none;border:0;padding:8px 12px;color:var(--muted);cursor:pointer;font:inherit;text-align:start}
+.order-list{display:grid;gap:8px}.order-row{display:flex;gap:12px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:var(--radius);text-decoration:none}.order-row img,.order-row .ph{width:56px;height:56px;border-radius:8px;object-fit:cover;background:var(--surface);flex:none}
+.steps{display:flex;gap:6px;list-style:none;padding:0;margin:16px 0}.steps li{flex:1;padding:8px;border-radius:999px;background:var(--surface);text-align:center;font-size:13px;color:var(--muted)}.steps li.done{background:var(--primary);color:var(--on-primary)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}.merchant-group{margin:18px 0}.merchant-group h3{margin:0 0 8px}
+@media (max-width:760px){.acct{grid-template-columns:1fr}.acct-nav{flex-direction:row;overflow-x:auto;white-space:nowrap}}`
+
+/* ------------------------------------------------------------------ store routes (My Account scoped to this store) */
+
+type C = Context<{ Bindings: Env }>
+const b64url = (b: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+async function pkce() {
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)))
+  const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)))
+  return { verifier, challenge }
+}
+export const HUB = "https://sedra.one/account"
+/** How this store identifies itself to the central account: "sedra.one/<address>" or its own hostname. */
+export const storeHostId = (c: C) => (c.env.BASE_PATH ? `sedra.one${c.env.BASE_PATH}` : new URL(c.req.url).hostname)
+
+export type StoreDeps = {
+  context: (c: C) => Promise<{ store: Store; ctx: any }>
+  Layout: FC<any>
+  signIn: (c: C, token: string) => Promise<void>
+}
+
+export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
+  const page = (ctx: any, title: string, active: string, body: Child) => (
+    <d.Layout ctx={ctx} title={title}>
+      <style>{raw(ACCOUNT_CSS)}</style>
+      <div class="acct"><AccountNav t={accountText(ctx.locale)} base="/account" active={active} /><div>{body}</div></div>
+    </d.Layout>
+  )
+  const providers = async (store: Store) => store.customer("GET", "/auth/providers", undefined, { central: true }).catch(() => ({ email: true }))
+  const loginPage = async (c: C, extra: { error?: string; email?: string; codeSent?: boolean } = {}) => {
+    const { store, ctx } = await d.context(c)
+    const t = accountText(ctx.locale)
+    return c.html(<d.Layout ctx={ctx} title={t.sign_in}><style>{raw(ACCOUNT_CSS)}</style><SignInChoices t={t} providers={await providers(store)} base="/account" next={c.req.query("next")} sedraHref="/account/via/sedra" passwordHref="/account/login?password=1" {...extra} /></d.Layout>, extra.error ? 400 : 200)
+  }
+  app.get("/account/login", async (c, next) => (c.req.query("password") ? next() : loginPage(c)))
+  app.post("/account/email", async (c) => {
+    const { store, ctx } = await d.context(c)
+    const f = await c.req.parseBody()
+    const email = String(f.email ?? "").trim().slice(0, 254)
+    try {
+      await store.customer("POST", "/auth/email/start", { email, locale: ctx.locale })
+      return loginPage(c, { email, codeSent: true })
+    } catch (e) { return loginPage(c, { email, error: e instanceof StoreApiError ? e.message : accountText(ctx.locale).sign_in }) }
+  })
+  app.post("/account/email/verify", async (c) => {
+    const { store } = await d.context(c)
+    const f = await c.req.parseBody()
+    try {
+      const r = await store.customer("POST", "/auth/email/verify", { email: String(f.email ?? ""), code: String(f.code ?? "").trim() })
+      await d.signIn(c, r.token)
+      return c.redirect(String(f.next ?? "").startsWith("/") && !String(f.next).startsWith("//") ? String(f.next) : "/account", 303)
+    } catch (e) { return loginPage(c, { email: String(f.email ?? ""), codeSent: true, error: e instanceof StoreApiError ? e.message : "Error" }) }
+  })
+  // Apple, Google and the central Sedra account: sign in at sedra.one/account, come back with a one-time code.
+  app.get("/account/via/:provider", async (c) => {
+    const { verifier, challenge } = await pkce()
+    setCookie(c, "fos_pkce", verifier, { ...COOKIE, path: "/", maxAge: 600 })
+    const origin = new URL(c.req.url).origin + (c.env.BASE_PATH ?? "")
+    const u = new URL(`${HUB}/authorize`)
+    u.searchParams.set("host", storeHostId(c)); u.searchParams.set("challenge", challenge); u.searchParams.set("return", `${origin}/account/sso`)
+    const via = c.req.param("provider")
+    if (via === "apple" || via === "google") u.searchParams.set("via", via)
+    return c.redirect(u.toString(), 302)
+  })
+  app.get("/account/sso", async (c) => {
+    const { store } = await d.context(c)
+    const code = c.req.query("code") ?? "", verifier = getCookie(c, "fos_pkce") ?? ""
+    deleteCookie(c, "fos_pkce", { path: "/" })
+    try {
+      const r = await store.exchangeHandoff(code, verifier, storeHostId(c))
+      await d.signIn(c, r.token)
+      return c.redirect("/account", 303)
+    } catch { return c.redirect("/account/login", 303) }
+  })
+  const authed = async (c: C) => {
+    const r = await d.context(c)
+    if (!r.ctx.loggedIn) return null
+    return r
+  }
+  app.get("/account", async (c) => {
+    const r = await authed(c); if (!r) return c.redirect("/account/login", 303)
+    const { store, ctx } = r, t = accountText(ctx.locale)
+    const [profile, orders, bookings] = await Promise.all([store.customer("GET", "/account/profile").catch(() => null), store.customer("GET", "/account/orders?limit=5").catch(() => ({ orders: [] })), store.customer("GET", "/account/bookings").catch(() => ({ bookings: [] }))])
+    if (!profile) { deleteCookie(c, "fos_ct", { path: "/" }); return c.redirect("/account/login", 303) }
+    return c.html(page(ctx, t.account, "", <>
+      <h1>{[profile.first_name, profile.last_name].filter(Boolean).join(" ") || t.account}</h1>
+      <p class="muted">{profile.email}</p>
+      <h2>{t.orders}</h2><OrderRows t={t} l={ctx.locale} orders={orders.orders} base="/account" />
+      {bookings.bookings.length ? <><h2>{t.bookings}</h2>{bookings.bookings.slice(0, 5).map((b: any) => <p>{b.service ?? b.reference} · {date(b.starts_at, ctx.locale)} · {b.status}</p>)}</> : null}
+      <p><a href={HUB}>{t.view_all}</a></p>
+    </>))
+  })
+  app.get("/account/orders", async (c) => {
+    const r = await authed(c); if (!r) return c.redirect("/account/login", 303)
+    const t = accountText(r.ctx.locale), o = await r.store.customer("GET", "/account/orders?limit=50").catch(() => ({ orders: [] }))
+    return c.html(page(r.ctx, t.orders, "/orders", <><h1>{t.orders}</h1><OrderRows t={t} l={r.ctx.locale} orders={o.orders} base="/account" /></>))
+  })
+  app.get("/account/orders/:id", async (c) => {
+    const r = await authed(c); if (!r) return c.redirect("/account/login", 303)
+    const o = await r.store.customer("GET", `/account/orders/${encodeURIComponent(c.req.param("id") ?? "")}`).catch(() => null)
+    if (!o) return c.redirect("/account/orders", 303)
+    return c.html(page(r.ctx, `${accountText(r.ctx.locale).order} #${o.display_id}`, "/orders", <OrderDetail t={accountText(r.ctx.locale)} l={r.ctx.locale} o={o} base="/account" />))
+  })
+  app.post("/account/orders/:id/request", async (c) => {
+    const r = await authed(c); if (!r) return c.redirect("/account/login", 303)
+    const f = await c.req.parseBody()
+    await r.store.customer("POST", `/account/orders/${encodeURIComponent(c.req.param("id") ?? "")}/request`, { kind: f.kind === "return" ? "return" : "cancel", reason: String(f.reason ?? "").slice(0, 500) }).catch(() => null)
+    return c.redirect(`/account/orders/${c.req.param("id")}`, 303)
+  })
+  app.post("/account/orders/:id/reorder", async (c) => {
+    const r = await authed(c); if (!r) return c.redirect("/account/login", 303)
+    const items = await r.store.customer("GET", `/account/orders/${encodeURIComponent(c.req.param("id") ?? "")}/reorder`).catch(() => ({ items: [] }))
+    let cartId = getCookie(c, "fos_cart")
+    if (!cartId) { const cart = await r.store.call("POST", "/store/carts", { region_id: r.ctx.tenant.region_id }, { auth: true }).catch(() => null); cartId = cart?.cart?.id; if (cartId) setCookie(c, "fos_cart", cartId, { ...COOKIE, path: "/", maxAge: 60 * 60 * 24 * 30 }) }
+    if (cartId) await r.store.addLineItems(cartId, items.items)
+    return c.redirect("/cart", 303)
+  })
+  app.get("/account/bookings", async (c) => {
+    const r = await authed(c); if (!r) return c.redirect("/account/login", 303)
+    const t = accountText(r.ctx.locale), b = await r.store.customer("GET", "/account/bookings").catch(() => ({ bookings: [] }))
+    return c.html(page(r.ctx, t.bookings, "/bookings", <><h1>{t.bookings}</h1>{b.bookings.length ? b.bookings.map((x: any) => <div class="panel"><strong>{x.service ?? x.reference}</strong><p class="small muted">{date(x.starts_at, r.ctx.locale)} · {x.status} · {t.pay[x.payment_status] ?? x.payment_status}{x.outstanding > 0 ? ` · ${t.outstanding} ${money(x.outstanding, x.currency_code, r.ctx.locale)}` : ""}</p></div>) : <p class="muted">{t.no_bookings}</p>}</>))
+  })
+  app.get("/account/addresses", async (c) => {
+    const r = await authed(c); if (!r) return c.redirect("/account/login", 303)
+    const t = accountText(r.ctx.locale), a = await r.store.customer("GET", "/account/addresses").catch(() => ({ addresses: [] }))
+    return c.html(page(r.ctx, t.addresses, "/addresses", <>
+      <h1>{t.addresses}</h1>
+      {a.addresses.map((x: any) => <div class="panel row" style="justify-content:space-between"><span>{addressLine(x)}{x.is_default ? ` · ${t.default_addr}` : ""}</span><span class="row"><a href={`/account/addresses/${x.id}`}>{t.edit}</a><form method="post" action={`/account/addresses/${x.id}/delete`}><button class="linkish" type="submit">{t.remove}</button></form></span></div>)}
+      <h2>{t.add_address}</h2><AddressForm t={t} action="/account/addresses" />
+    </>))
+  })
+  app.post("/account/addresses", async (c) => {
+    const r = await authed(c); if (!r) return c.redirect("/account/login", 303)
+    await r.store.customer("POST", "/account/addresses", addressFromForm(await c.req.parseBody())).catch(() => null)
+    return c.redirect(c.req.query("next") === "checkout" ? "/checkout" : "/account/addresses", 303)
+  })
+  app.get("/account/addresses/:id", async (c) => {
+    const r = await authed(c); if (!r) return c.redirect("/account/login", 303)
+    const t = accountText(r.ctx.locale), a = (await r.store.customer("GET", "/account/addresses").catch(() => ({ addresses: [] }))).addresses.find((x: any) => x.id === c.req.param("id"))
+    if (!a) return c.redirect("/account/addresses", 303)
+    return c.html(page(r.ctx, t.addresses, "/addresses", <><h1>{t.edit}</h1><AddressForm t={t} action={`/account/addresses/${a.id}`} a={a} /></>))
+  })
+  app.post("/account/addresses/:id", async (c) => {
+    const r = await authed(c); if (!r) return c.redirect("/account/login", 303)
+    await r.store.customer("POST", `/account/addresses/${encodeURIComponent(c.req.param("id") ?? "")}`, addressFromForm(await c.req.parseBody())).catch(() => null)
+    return c.redirect("/account/addresses", 303)
+  })
+  app.post("/account/addresses/:id/delete", async (c) => {
+    const r = await authed(c); if (!r) return c.redirect("/account/login", 303)
+    await r.store.customer("DELETE", `/account/addresses/${encodeURIComponent(c.req.param("id") ?? "")}`).catch(() => null)
+    return c.redirect("/account/addresses", 303)
+  })
+  app.get("/account/wishlist", async (c) => {
+    const r = await authed(c); if (!r) return c.redirect("/account/login", 303)
+    const t = accountText(r.ctx.locale), w = await r.store.customer("GET", "/account/wishlist").catch(() => ({ items: [] }))
+    return c.html(page(r.ctx, t.wishlist, "/wishlist", <><h1>{t.wishlist}</h1>{w.items.length ? <div class="cards">{w.items.map((x: any) => <div class="panel">{x.product?.thumbnail ? <img src={x.product.thumbnail} alt="" loading="lazy" style="border-radius:8px;aspect-ratio:1;object-fit:cover;width:100%" /> : null}<p><a href={`/products/${x.product?.handle}`}>{x.product?.title ?? t.unavailable}</a>{!x.available ? <span class="small muted"> · {t.unavailable}</span> : null}</p><form method="post" action={`/account/wishlist/${x.id}/delete`}><button class="linkish" type="submit">{t.remove}</button></form></div>)}</div> : <p class="muted">{t.no_items}</p>}</>))
+  })
+  app.post("/account/wishlist", async (c) => {
+    const r = await authed(c)
+    const f = await c.req.parseBody()
+    const back = String(f.back ?? "/account/wishlist")
+    if (!r) return c.redirect(`/account/login?next=${encodeURIComponent(back)}`, 303)
+    await r.store.customer("POST", "/account/wishlist", { product_id: String(f.product_id ?? "") }).catch(() => null)
+    return c.redirect(back.startsWith("/") && !back.startsWith("//") ? back : "/account/wishlist", 303)
+  })
+  app.post("/account/wishlist/:id/delete", async (c) => {
+    const r = await authed(c); if (!r) return c.redirect("/account/login", 303)
+    await r.store.customer("DELETE", `/account/wishlist/${encodeURIComponent(c.req.param("id") ?? "")}`).catch(() => null)
+    return c.redirect("/account/wishlist", 303)
+  })
+  app.get("/account/profile", async (c) => {
+    const r = await authed(c); if (!r) return c.redirect("/account/login", 303)
+    const t = accountText(r.ctx.locale), p = await r.store.customer("GET", "/account/profile").catch(() => null)
+    return c.html(page(r.ctx, t.profile, "/profile", <>
+      <h1>{t.profile}</h1>
+      {c.req.query("saved") ? <div class="alert ok">{t.saved}</div> : null}
+      <form method="post" action="/account/profile" class="panel"><div class="form-grid">
+        <div><label for="fn">{t.first_name}</label><input id="fn" name="first_name" value={p?.first_name ?? ""} /></div>
+        <div><label for="ln">{t.last_name}</label><input id="ln" name="last_name" value={p?.last_name ?? ""} /></div>
+        <div><label for="ph">{t.phone}</label><input id="ph" name="phone" type="tel" value={p?.phone ?? ""} /></div>
+        <div><label for="lg">{t.language}</label><select id="lg" name="preferred_language"><option value="en" selected={p?.preferred_language !== "ar"}>English</option><option value="ar" selected={p?.preferred_language === "ar"}>العربية</option></select></div>
+        <div class="full small muted">{t.email}: {p?.email ?? "-"}</div>
+      </div><button class="btn" type="submit" style="margin-top:12px">{t.save}</button></form>
+      <p><a href={`${HUB}/security`}>{t.security}</a> · <a href={`${HUB}/preferences`}>{t.preferences}</a></p>
+    </>))
+  })
+  app.post("/account/profile", async (c) => {
+    const r = await authed(c); if (!r) return c.redirect("/account/login", 303)
+    const f = await c.req.parseBody(), s = (k: string) => String(f[k] ?? "").trim().slice(0, 80) || null
+    await r.store.customer("POST", "/account/profile", { first_name: s("first_name"), last_name: s("last_name"), phone: s("phone"), preferred_language: f.preferred_language === "ar" ? "ar" : "en" }).catch(() => null)
+    return c.redirect("/account/profile?saved=1", 303)
+  })
+}
+
+/* ------------------------------------------------------------------ central account: sedra.one/account */
+
+const HubLayout: FC<{ l: Locale; title: string; children?: Child }> = ({ l, title, children }) => (
+  <>
+    {raw("<!doctype html>")}
+    <html lang={l} dir={l === "ar" ? "rtl" : "ltr"}>
+      <head>
+        <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><meta name="robots" content="noindex" />
+        <title>{title} · Sedra</title>
+        <link rel="icon" href="https://media.sedra.one/media/brand/sedra-logo-180.png" />
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&family=Tajawal:wght@400;500;700&display=swap" />
+        <style>{raw(`:root{--primary:#000;--accent:#000;--bg:#f8fafc;--surface:#fff;--text:#0f172a;--muted:#64748b;--line:#e2e8f0;--radius:12px;--on-primary:#fff}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 Figtree,Tajawal,system-ui,sans-serif}a{color:inherit}.wrap{max-width:1040px;margin:0 auto;padding:0 16px}
+header.hub{position:sticky;top:0;z-index:5;background:rgba(255,255,255,.8);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}header.hub .wrap{display:flex;align-items:center;gap:12px;min-height:60px}header.hub img{width:30px}header.hub strong{font-size:18px}.grow{flex:1}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:11px 18px;border-radius:999px;border:0;background:#000;color:#fff;font:inherit;font-weight:600;text-decoration:none;cursor:pointer}.btn.ghost{background:#fff;color:#000;border:1px solid var(--line)}
+input,select,textarea{width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;font:inherit;background:#fff}label{display:block;font-size:14px;font-weight:600;margin-bottom:4px}.panel{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:18px;margin:12px 0}
+.muted{color:var(--muted)}.small{font-size:13px}.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.two{display:grid;grid-template-columns:2fr 1fr;gap:20px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.form-grid .full{grid-column:1/-1}
+.alert{padding:12px 14px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;margin:12px 0}.alert.ok{background:#f0fdf4;border-color:#bbf7d0}.chip{padding:4px 12px;border:1px solid var(--line);border-radius:999px;font-size:13px}.price{font-weight:700;font-variant-numeric:tabular-nums}
+table.lines{width:100%;border-collapse:collapse}table.lines td{padding:10px 6px;border-bottom:1px solid var(--line)}table.lines img{width:48px;height:48px;border-radius:8px;object-fit:cover}.totals div{display:flex;justify-content:space-between;padding:4px 0}.totals .grand{font-weight:700;border-top:1px solid var(--line);margin-top:6px;padding-top:8px}
+.opt{display:flex;gap:10px;align-items:center}.opt input{width:auto}@media (max-width:760px){.two,.form-grid{grid-template-columns:1fr}}${ACCOUNT_CSS}`)}</style>
+      </head>
+      <body>
+        <header class="hub"><div class="wrap"><a href="/account" class="row" style="text-decoration:none"><img src="https://media.sedra.one/media/brand/sedra-icon-transparent-512.png" alt="" /><strong>Sedra</strong></a><span class="grow" /><a href={`/account/lang/${l === "ar" ? "en" : "ar"}`}>{l === "ar" ? "English" : "العربية"}</a></div></header>
+        <main class="wrap">{children}</main>
+      </body>
+    </html>
+  </>
+)
+
+export function hubApp() {
+  const hub = new Hono<{ Bindings: Env }>()
+  hub.use("*", secureHeaders({ xFrameOptions: "DENY", referrerPolicy: "no-referrer", contentSecurityPolicy: { defaultSrc: ["'self'"], imgSrc: ["'self'", "https:", "data:"], styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"], fontSrc: ["https://fonts.gstatic.com"], scriptSrc: ["'none'"], formAction: ["'self'", "https://api.sedra.one"], frameAncestors: ["'none'"], baseUri: ["'self'"] } }))
+  hub.use("*", async (c, next) => {
+    if (c.req.method === "POST") { const o = c.req.header("origin"); if (o && o !== new URL(c.req.url).origin) return c.text("Cross-site request blocked", 403) }
+    await next()
+    c.res.headers.set("cache-control", "private, no-store")
+  })
+  const P = { ...COOKIE, path: "/account" }
+  const L = (c: C): Locale => (getCookie(c, "sedra_lang") === "ar" ? "ar" : "en")
+  const S = (c: C) => new Store({ ...c.env, PUBLISHABLE_KEY: "" }, getCookie(c, "sedra_ct"))
+  const API = (c: C) => c.env.MEDUSA_URL.replace(/\/$/, "")
+  const safeNext = (n?: string | null) => (n && /^\/account(\/|\?|$)/.test(n) ? n : "/account")
+  const page = (c: C, title: string, active: string, body: Child) => c.html(<HubLayout l={L(c)} title={title}><div class="acct"><AccountNav t={accountText(L(c))} base="/account" active={active} central /><div>{body}</div></div></HubLayout>)
+  const signinPage = async (c: C, extra: any = {}) => c.html(<HubLayout l={L(c)} title={accountText(L(c)).sign_in}><SignInChoices t={accountText(L(c))} providers={await S(c).customer("GET", "/auth/providers", undefined, { central: true }).catch(() => ({ email: true }))} base="/account/signin" next={extra.next ?? c.req.query("next")} {...extra} /></HubLayout>, extra.error ? 400 : 200)
+
+  hub.get("/account/lang/:l", (c) => { setCookie(c, "sedra_lang", c.req.param("l") === "ar" ? "ar" : "en", { ...P, maxAge: 31536000 }); return c.redirect("/account", 303) })
+  hub.get("/account/signin", (c) => signinPage(c, { error: c.req.query("error") ? accountText(L(c)).sign_in : undefined }))
+  hub.get("/account/signin/login", (c) => signinPage(c))
+  hub.post("/account/signin/email", async (c) => {
+    const f = await c.req.parseBody(), email = String(f.email ?? "").trim().slice(0, 254), next = String(f.next ?? "")
+    try { await S(c).customer("POST", "/auth/email/start", { email, locale: L(c) }, { central: true }); return signinPage(c, { email, codeSent: true, next }) }
+    catch (e) { return signinPage(c, { email, next, error: e instanceof StoreApiError ? e.message : "Error" }) }
+  })
+  hub.post("/account/signin/email/verify", async (c) => {
+    const f = await c.req.parseBody()
+    try {
+      const r = await S(c).customer("POST", "/auth/email/verify", { email: String(f.email ?? ""), code: String(f.code ?? "").trim() }, { central: true })
+      setCookie(c, "sedra_ct", r.token, { ...P, maxAge: 60 * 60 * 24 * 14 })
+      return c.redirect(safeNext(String(f.next ?? "")), 303)
+    } catch (e) { return signinPage(c, { email: String(f.email ?? ""), codeSent: true, next: String(f.next ?? ""), error: e instanceof StoreApiError ? e.message : "Error" }) }
+  })
+  hub.get("/account/signin/via/:p", (c) => {
+    const p = c.req.param("p") === "apple" ? "apple" : "google"
+    return c.redirect(`${API(c)}/sedra/customer/auth/${p}/start?return_to=${encodeURIComponent(`${HUB.replace("/account", "")}${safeNext(c.req.query("next"))}`)}`, 302)
+  })
+  hub.get("/account/signin/complete", async (c) => {
+    try {
+      const r = await S(c).customer("POST", "/auth/complete", { code: c.req.query("code") ?? "" }, { central: true })
+      setCookie(c, "sedra_ct", r.token, { ...P, maxAge: 60 * 60 * 24 * 14 })
+      const back = r.return_to && r.return_to.startsWith(HUB.replace("/account", "")) ? new URL(r.return_to).pathname + new URL(r.return_to).search : "/account"
+      return c.redirect(safeNext(back), 303)
+    } catch { return c.redirect("/account/signin?error=expired", 303) }
+  })
+  // A store asks the central account to sign its visitor in: one-time PKCE code bound to that store.
+  hub.get("/account/authorize", async (c) => {
+    const host = c.req.query("host") ?? "", challenge = c.req.query("challenge") ?? "", ret = c.req.query("return") ?? "", via = c.req.query("via")
+    const okReturn = (/^sedra\.one\/[a-z0-9-]{3,40}$/.test(host) && ret === `https://${host}/account/sso`) || (/^[a-z0-9.-]{4,253}$/.test(host) && ret === `https://${host}/account/sso`)
+    if (!okReturn || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) return c.text("Invalid sign-in request", 400)
+    const self = `/account/authorize?${new URLSearchParams({ host, challenge, return: ret }).toString()}`
+    if (!getCookie(c, "sedra_ct")) {
+      if (via === "apple" || via === "google") return c.redirect(`/account/signin/via/${via}?next=${encodeURIComponent(self)}`, 302)
+      return c.redirect(`/account/signin?next=${encodeURIComponent(self)}`, 302)
+    }
+    try {
+      const r = await S(c).customer("POST", "/auth/handoff", { host, code_challenge: challenge }, { central: true })
+      return c.redirect(`${ret}?code=${encodeURIComponent(r.code)}`, 302)
+    } catch { deleteCookie(c, "sedra_ct", { path: "/account" }); return c.redirect(`/account/signin?next=${encodeURIComponent(self)}`, 302) }
+  })
+  hub.post("/account/logout", (c) => { deleteCookie(c, "sedra_ct", { path: "/account" }); return c.redirect("/account/signin", 303) })
+
+  const authed = async (c: C) => (getCookie(c, "sedra_ct") ? S(c) : null)
+  const guard = (fn: (c: C, s: Store, t: T, l: Locale) => Promise<Response>) => async (c: C) => {
+    const s = await authed(c)
+    if (!s) return c.redirect(`/account/signin?next=${encodeURIComponent(new URL(c.req.url).pathname)}`, 303)
+    try { return await fn(c, s, accountText(L(c)), L(c)) } catch (e) {
+      if (e instanceof StoreApiError && e.status === 401) { deleteCookie(c, "sedra_ct", { path: "/account" }); return c.redirect("/account/signin", 303) }
+      throw e
+    }
+  }
+  hub.get("/account", guard(async (c, s, t, l) => {
+    const [p, o, b, w] = await Promise.all([s.customer("GET", "/account/profile", undefined, { central: true }), s.customer("GET", "/account/orders?limit=20", undefined, { central: true }), s.customer("GET", "/account/bookings", undefined, { central: true }), s.customer("GET", "/account/wishlist", undefined, { central: true })])
+    const groups = new Map<string, any[]>()
+    for (const x of o.orders) { const k = x.merchant?.name ?? "-"; groups.set(k, [...(groups.get(k) ?? []), x]) }
+    return page(c, t.account, "", <>
+      <h1>{[p.first_name, p.last_name].filter(Boolean).join(" ") || t.account}</h1>
+      <p class="muted">{p.email} · {t.all_stores}</p>
+      <h2>{t.orders}</h2>
+      {o.orders.length ? [...groups].map(([name, list]) => <div class="merchant-group"><h3>{name}{list[0].merchant?.website_url ? <> · <a class="small" href={list[0].merchant.website_url}>{t.back_to_store}</a></> : null}</h3><OrderRows t={t} l={l} orders={list} base="/account" /></div>) : <p class="muted">{t.no_orders}</p>}
+      <h2>{t.bookings}</h2>
+      {b.bookings.length ? b.bookings.slice(0, 10).map((x: any) => <div class="panel"><strong>{x.merchant.name} · {x.service ?? x.reference}</strong><p class="small muted">{date(x.starts_at, l)} · {x.status}</p></div>) : <p class="muted">{t.no_bookings}</p>}
+      <p class="muted">{t.wishlist}: {w.items.length}</p>
+    </>)
+  }))
+  hub.get("/account/orders", guard(async (c, s, t, l) => page(c, t.orders, "/orders", <><h1>{t.orders}</h1><OrderRows t={t} l={l} orders={(await s.customer("GET", "/account/orders?limit=50", undefined, { central: true })).orders} base="/account" showMerchant /><form method="post" action="/account/claim"><button class="btn ghost" type="submit">{t.claim}</button></form></>)))
+  hub.post("/account/claim", guard(async (c, s, t) => { const r = await s.customer("POST", "/account/claim-orders", {}, { central: true }); return page(c, t.orders, "/orders", <><div class="alert ok">{r.claimed} {t.claimed}</div><a class="btn" href="/account/orders">{t.orders}</a></>) }))
+  hub.get("/account/orders/:id", guard(async (c, s, t, l) => {
+    const o = await s.customer("GET", `/account/orders/${encodeURIComponent(c.req.param("id") ?? "")}`, undefined, { central: true })
+    return page(c, `${t.order} #${o.display_id}`, "/orders", <OrderDetail t={t} l={l} o={o} base="/account" storeLink={o.merchant?.website_url} />)
+  }))
+  hub.post("/account/orders/:id/request", guard(async (c, s) => { const f = await c.req.parseBody(); await s.customer("POST", `/account/orders/${encodeURIComponent(c.req.param("id") ?? "")}/request`, { kind: f.kind === "return" ? "return" : "cancel", reason: String(f.reason ?? "").slice(0, 500) }, { central: true }).catch(() => null); return c.redirect(`/account/orders/${c.req.param("id")}`, 303) }))
+  hub.post("/account/orders/:id/reorder", guard(async (c, s) => { const o = await s.customer("GET", `/account/orders/${encodeURIComponent(c.req.param("id") ?? "")}`, undefined, { central: true }); return c.redirect(o.merchant?.website_url ? `${o.merchant.website_url}/account/orders/${o.id}` : "/account", 303) }))
+  hub.get("/account/bookings", guard(async (c, s, t, l) => { const b = await s.customer("GET", "/account/bookings", undefined, { central: true }); return page(c, t.bookings, "/bookings", <><h1>{t.bookings}</h1>{b.bookings.length ? b.bookings.map((x: any) => <div class="panel"><strong>{x.merchant.name} · {x.service ?? x.reference}</strong><p class="small muted">{date(x.starts_at, l)} · {x.status} · {t.pay[x.payment_status] ?? x.payment_status}</p></div>) : <p class="muted">{t.no_bookings}</p>}</>) }))
+  hub.get("/account/addresses", guard(async (c, s, t) => { const a = await s.customer("GET", "/account/addresses", undefined, { central: true }); return page(c, t.addresses, "/addresses", <><h1>{t.addresses}</h1>{a.addresses.map((x: any) => <div class="panel row" style="justify-content:space-between"><span>{addressLine(x)}{x.is_default ? ` · ${t.default_addr}` : ""}</span><form method="post" action={`/account/addresses/${x.id}/delete`}><button class="linkish" type="submit">{t.remove}</button></form></div>)}<h2>{t.add_address}</h2><AddressForm t={t} action="/account/addresses" /></>) }))
+  hub.post("/account/addresses", guard(async (c, s) => { await s.customer("POST", "/account/addresses", addressFromForm(await c.req.parseBody()), { central: true }).catch(() => null); return c.redirect("/account/addresses", 303) }))
+  hub.post("/account/addresses/:id/delete", guard(async (c, s) => { await s.customer("DELETE", `/account/addresses/${encodeURIComponent(c.req.param("id") ?? "")}`, undefined, { central: true }).catch(() => null); return c.redirect("/account/addresses", 303) }))
+  hub.get("/account/wishlist", guard(async (c, s, t) => { const w = await s.customer("GET", "/account/wishlist", undefined, { central: true }); return page(c, t.wishlist, "/wishlist", <><h1>{t.wishlist}</h1>{w.items.length ? <div class="cards">{w.items.map((x: any) => <div class="panel"><strong>{x.product?.title ?? t.unavailable}</strong><p class="small muted">{x.merchant?.name}</p></div>)}</div> : <p class="muted">{t.no_items}</p>}</>) }))
+  hub.get("/account/profile", guard(async (c, s, t) => { const p = await s.customer("GET", "/account/profile", undefined, { central: true }); return page(c, t.profile, "/profile", <><h1>{t.profile}</h1>{c.req.query("saved") ? <div class="alert ok">{t.saved}</div> : null}<form method="post" action="/account/profile" class="panel"><div class="form-grid"><div><label for="fn">{t.first_name}</label><input id="fn" name="first_name" value={p.first_name ?? ""} /></div><div><label for="ln">{t.last_name}</label><input id="ln" name="last_name" value={p.last_name ?? ""} /></div><div><label for="ph">{t.phone}</label><input id="ph" name="phone" type="tel" value={p.phone ?? ""} /></div><div><label for="lg">{t.language}</label><select id="lg" name="preferred_language"><option value="en" selected={p.preferred_language !== "ar"}>English</option><option value="ar" selected={p.preferred_language === "ar"}>العربية</option></select></div><div class="full small muted">{t.email}: {p.email ?? "-"}</div></div><button class="btn" type="submit" style="margin-top:12px">{t.save}</button></form></>) }))
+  hub.post("/account/profile", guard(async (c, s) => { const f = await c.req.parseBody(), v = (k: string) => String(f[k] ?? "").trim().slice(0, 80) || null; await s.customer("POST", "/account/profile", { first_name: v("first_name"), last_name: v("last_name"), phone: v("phone"), preferred_language: f.preferred_language === "ar" ? "ar" : "en" }, { central: true }).catch(() => null); return c.redirect("/account/profile?saved=1", 303) }))
+  hub.get("/account/security", guard(async (c, s, t) => {
+    const m = await s.customer("GET", "/account/sign-in-methods", undefined, { central: true })
+    return page(c, t.security, "/security", <>
+      <h1>{t.security}</h1>
+      {c.req.query("error") ? <div class="alert">{t.last_method}</div> : null}
+      <div class="panel"><h2>{t.methods}</h2>{m.methods.map((x: any) => <div class="row" style="justify-content:space-between;padding:6px 0"><span>{x.label}{x.email ? ` · ${x.email}` : ""}</span>{m.methods.length > 1 ? <form method="post" action={`/account/security/${x.id}/remove`}><button class="linkish" type="submit">{t.remove_method}</button></form> : null}</div>)}</div>
+      <div class="panel"><h2>{t.privacy}</h2><p><a href="/account/export">{t.export}</a></p><p class="small muted">{t.delete_note}</p><form method="post" action="/account/delete" class="row"><input name="confirm" placeholder={t.type_delete} style="max-width:220px" /><button class="btn ghost" type="submit">{t.delete_account}</button></form></div>
+    </>)
+  }))
+  hub.post("/account/security/:id/remove", guard(async (c, s) => { try { await s.customer("DELETE", `/account/sign-in-methods/${encodeURIComponent(c.req.param("id") ?? "")}`, undefined, { central: true }); return c.redirect("/account/security", 303) } catch { return c.redirect("/account/security?error=last", 303) } }))
+  hub.get("/account/export", guard(async (c) => {
+    const r = await fetch(`${API(c)}/sedra/customer/account/export`, { headers: { authorization: `Bearer ${getCookie(c, "sedra_ct")}` } })
+    return new Response(r.body, { status: r.status, headers: { "content-type": "application/json", "content-disposition": 'attachment; filename="sedra-account.json"', "cache-control": "no-store" } })
+  }))
+  hub.post("/account/delete", guard(async (c) => {
+    const f = await c.req.parseBody()
+    const r = await fetch(`${API(c)}/sedra/customer/account/delete`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${getCookie(c, "sedra_ct")}` }, body: JSON.stringify({ confirm: String(f.confirm ?? "") }) })
+    if (!r.ok) return c.redirect("/account/security?error=confirm", 303)
+    deleteCookie(c, "sedra_ct", { path: "/account" })
+    return c.redirect("/account/signin", 303)
+  }))
+  hub.get("/account/preferences", guard(async (c, s, t) => {
+    const p = await s.customer("GET", "/account/preferences", undefined, { central: true })
+    return page(c, t.preferences, "/preferences", <><h1>{t.preferences}</h1><p class="muted">{t.transactional}</p>{p.businesses.map((b: any) => <form method="post" action="/account/preferences" class="panel row" style="justify-content:space-between"><input type="hidden" name="tenant_id" value={b.tenant_id} /><span><strong>{b.name}</strong><span class="small muted" style="display:block">{t.marketing}</span></span><label class="opt"><input type="checkbox" name="marketing_consent" value="1" checked={b.marketing_consent} /> <button class="btn ghost" type="submit">{t.save}</button></label></form>)}</>)
+  }))
+  hub.post("/account/preferences", guard(async (c, s) => { const f = await c.req.parseBody(); await s.customer("POST", "/account/preferences", { tenant_id: String(f.tenant_id ?? ""), marketing_consent: f.marketing_consent === "1" }, { central: true }).catch(() => null); return c.redirect("/account/preferences", 303) }))
+  hub.all("*", (c) => c.redirect("/account", 302))
+  return hub
+}

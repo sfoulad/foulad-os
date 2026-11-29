@@ -1,3 +1,4 @@
+import { hubApp } from "./account"
 /**
  * Free default website addresses: https://sedra.one/<address>/… (owner decision 2026-11-29).
  *
@@ -34,11 +35,15 @@ class Prefix {
   }
 }
 
+const hub = hubApp()
+
 export async function handleAddress(app: Fetcher, req: Request, env: Env, ctx: any): Promise<Response | null> {
   if (!env.ROOT_HOST) return null
   const url = new URL(req.url)
   if (url.hostname !== env.ROOT_HOST) return null
   const [, first = ""] = url.pathname.split("/")
+  // sedra.one/account: the central Sedra customer account (every store).
+  if (first === "account") return hub.fetch(req, env, ctx)
   const address = first.toLowerCase()
   if (!/^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/.test(address)) return new Response("Not found", { status: 404 })
   let site = await resolve(env, address)

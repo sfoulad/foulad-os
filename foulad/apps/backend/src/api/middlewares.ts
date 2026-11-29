@@ -94,6 +94,9 @@ export default defineMiddlewares({
     { matcher: "/sedra/app/businesses/:tenant/media", methods: ["POST"], bodyParser: { sizeLimit: "7mb" } },
     // Single-use image upload links: raw bytes are streamed by the route (15 MB limit enforced there).
     { matcher: "/sedra/media/upload/:token", methods: ["PUT", "POST"], bodyParser: false },
+    // Sedra customer accounts: the token is optional at the edge; each route decides (sign-in routes are public).
+    { matcher: "/sedra/customer/*", middlewares: [authenticate("customer", ["bearer"], { allowUnauthenticated: true })] },
+    { matcher: "/foulad/customer/*", middlewares: [authenticate("customer", ["bearer"], { allowUnauthenticated: true })] },
     { matcher: "/foulad/media/upload/:token", methods: ["PUT", "POST"], bodyParser: false },
     // Capability calls may carry a payment receipt (base64, at most 2 MB).
     { matcher: "/sedra/app/invoke/:capability", methods: ["POST"], bodyParser: { sizeLimit: "4mb" } },

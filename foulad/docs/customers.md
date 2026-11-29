@@ -52,3 +52,64 @@ Storefront integration is pending. The storefront worker does not yet do the red
 - clears merchant notes and preferences.
 
 The customer ID, orders and bookings stay, because merchants need them for financial and tax records. Review the privacy policy and the applicable data protection rules (for example Bahrain PDPL) before commercial launch.
+
+## Sedra customer accounts (2026-11-29)
+
+One Sedra account for shoppers on every Sedra store (independent stores, marketplaces, reservation sites), in the single central customer database. Shopper sign-in methods are Medusa auth identities with actor type `customer`, separate from merchant and platform users. Foulad ID is not used.
+
+**Sign-in** (`/sedra/customer/auth/*`, no store key needed):
+
+| Method | Status | How |
+| --- | --- | --- |
+| Email code (passwordless) | Available once an email provider is set (`RESEND_API_KEY`, `SEDRA_EMAIL_FROM`). Development logs the code; reserved test addresses with the developer secret get it back (automated tests). | `POST email/start {email, locale}` then `POST email/verify {email, code}`. 6 digits, 10 minutes, 5 attempts, one code per 30 s. |
+| Apple | Pending configuration: a Services ID (`CUSTOMER_APPLE_SERVICES_ID`, also in `APPLE_AUDIENCES`), `APPLE_TEAM_ID`, `CUSTOMER_APPLE_KEY_ID`, `CUSTOMER_APPLE_PRIVATE_KEY`, and the return URL `https://api.sedra.one/sedra/customer/auth/apple/callback` | Web: `GET apple/start?return_to=` (redirect, form_post callback). Apps: `POST id-token {provider: "apple", id_token, nonce}`. |
+| Google | Pending configuration: a web OAuth client (`CUSTOMER_GOOGLE_CLIENT_ID` in `GOOGLE_AUDIENCES`, `CUSTOMER_GOOGLE_CLIENT_SECRET`), redirect `https://api.sedra.one/sedra/customer/auth/google/callback` | Web: `GET google/start?return_to=`. Apps: `POST id-token`. |
+
+`GET auth/providers` reports which methods are on. Linking rules:
+
+- A new method joins an existing account only through a provider-**verified** email that matches a registered account.
+- Apple private-relay addresses never match.
+- Nothing is merged on an unverified email.
+- The last sign-in method cannot be removed.
+
+Tokens are ordinary Medusa customer JWTs, so `/store` routes (carts, checkout) work unchanged.
+
+**Store and central sign-in.** Stores never share cookies across domains:
+
+1. A store sends the visitor to `https://sedra.one/account/authorize?host=<store>&challenge=<PKCE>&return=<store>/account/sso`. The host is `sedra.one/<address>` or the store's own domain.
+2. Once signed in, the central account creates a one-time code (`POST /sedra/customer/auth/handoff`, 120 s) bound to that store.
+3. The store exchanges it with its verifier (`POST /store/sedra/auth/handoff/exchange`).
+
+**My Account API** (`/sedra/customer/account/*`, customer token). With a store's publishable key, views are limited to that store; without one, they cover every Sedra store:
+
+| Area | Endpoints |
+| --- | --- |
+| Profile | `profile` (name, phone, preferred language, email read-only, sign-in methods) |
+| Addresses | `addresses` and `addresses/{id}`: label, area, block, road, building, flat, postal code, instructions, map point, default |
+| Orders | `orders`, `orders/{id}`: payment state, outstanding, offline payment instructions, delivery status, tracking. `orders/{id}/request {kind: cancel or return, reason}` goes to the business, which decides. `orders/{id}/reorder` |
+| Reservations | `bookings` |
+| Wishlist | `wishlist` (add on a store), `wishlist/{id}` |
+| Marketing consent | `preferences`: consent per business, set only by the customer; transactional messages are separate |
+| Cart recovery | `cart` (per store) |
+| Guest orders | `claim-orders`: attaches guest orders only for emails the customer has proved |
+| Sign-in methods | `sign-in-methods` (list, link Apple/Google, remove except the last) |
+| Privacy | `export`, `delete {confirm: "DELETE"}`: personal data erased; stores keep their order records |
+
+**Storefront.** Every store (all themes) has an account icon and the "Continue with Apple / Google / Email" sign-in, plus My Account pages:
+
+- orders with payment and delivery status, requests and buy again;
+- reservations, addresses and wishlist;
+- profile;
+- "Save to wishlist" on product pages;
+- signed-in checkout that fills in known details and offers saved addresses. Guest checkout stays.
+
+`https://sedra.one/account` is the central account: orders and reservations across stores grouped by store, addresses, wishlist, profile, sign-in and security (methods, data export, deletion), and marketing consent per store.
+
+**Merchants** keep seeing only their own customers and their own orders and bookings (`/businesses/{t}/customers`). AI assistants see the same through `customers_search` and `customers_get`, with masked contact details and no consent changes.
+
+**Not yet available**:
+
+- active-session listing and "sign out everywhere": customer tokens are stateless, so revoking needs a session store;
+- profile photos for shoppers;
+- notification sending (order and booking emails need the email provider);
+- map pickers (the coordinates fields exist).

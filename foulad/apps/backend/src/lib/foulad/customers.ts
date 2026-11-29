@@ -5,6 +5,7 @@ import { WEBSITE_MODULE } from "../../modules/website"
 import { FouladError } from "./errors"
 import { TenantScope } from "./scope"
 import { audit } from "./admin-audit"
+import { resolveAddress } from "./website-address"
 import type { Actor } from "./authz"
 
 /**
@@ -272,6 +273,9 @@ const sha256url = (v: string) => crypto.createHash("sha256").update(v).digest("b
 
 /** The destination must be a Sedra store host: a tenant's active website domain or its sedra.one subdomain. */
 export async function tenantOfHost(c: C, host: string) {
+  // Free website addresses: "sedra.one/<address>" identifies one business on the shared sedra.one origin.
+  const addr = /^sedra\.one\/([a-z0-9-]{3,40})$/.exec(host.toLowerCase())
+  if (addr) { const r = await resolveAddress(c, addr[1]); return r?.tenantId ?? null }
   const h = host.toLowerCase().replace(/:\d+$/, "")
   const [d] = await c.resolve(WEBSITE_MODULE).listDomains({ hostname: h, status: ["active", "verified", "provisioning"] }, { take: 1 })
   if (d) return d.tenant_id as string

@@ -139,6 +139,27 @@ export class Store {
     await s.call("POST", "/store/customers", { email, first_name, last_name }, { auth: true })
     return this.login(email, password)
   }
+  /** Sedra customer account API (/sedra/customer/*): this store's view (publishable key) or the central one (no key). */
+  async customer(method: string, path: string, body?: unknown, opts: { central?: boolean } = {}) {
+    const res = await fetch(`${this.env.MEDUSA_URL.replace(/\/$/, "")}/sedra/customer${path}`, {
+      method,
+      headers: { "content-type": "application/json", ...(!opts.central && this.env.PUBLISHABLE_KEY ? { "x-publishable-api-key": this.env.PUBLISHABLE_KEY } : {}), ...(this.customerToken ? { authorization: `Bearer ${this.customerToken}` } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    const json: any = await res.json().catch(() => ({}))
+    if (!res.ok) throw new StoreApiError(res.status, json?.error?.user_message?.en ?? json?.error?.message ?? `HTTP ${res.status}`, json)
+    return json
+  }
+  /** Moves a guest cart to the signed-in customer (Medusa store route). */
+  attachCart(cartId: string) {
+    return this.call("POST", `/store/carts/${cartId}/customer`, {}, { auth: true }).catch(() => null)
+  }
+  addLineItems(cartId: string, items: { variant_id: string; quantity: number }[]) {
+    return Promise.all(items.map((i) => this.call("POST", `/store/carts/${cartId}/line-items`, i, { auth: true }).catch(() => null)))
+  }
+  exchangeHandoff(code: string, verifier: string, host: string) {
+    return this.call("POST", "/store/sedra/auth/handoff/exchange", { code, code_verifier: verifier, host })
+  }
   linkCustomer() {
     return this.call("POST", "/store/sedra/customers/link", undefined, { auth: true })
   }

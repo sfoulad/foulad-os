@@ -1,0 +1,214 @@
+#!/usr/bin/env node
+/**
+ * Sedra customer accounts acceptance (test addresses and QA Shop only): passwordless email sign-in, one account across
+ * stores, profile, Bahrain-format addresses, signed-in checkout saved to the account, My Account orders (store and
+ * central views), payment and delivery status, cancellation requests, isolation between customers, wishlist,
+ * marketing consent, cart recovery, sign-in methods (last one protected), guest-order claim with a proved email,
+ * store sign-in handoff (PKCE), data export and account deletion.
+ *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... node customer-accounts-acceptance.mjs
+ */
+import fs from "node:fs"
+import crypto from "node:crypto"
+
+const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
+const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
+{
+  const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)
+  if (!local && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error(`Refusing to write against ${BASE} without ALLOW_DEMO_MUTATIONS=1`); process.exit(2) }
+  if (Object.keys(S.tenants ?? {}).includes("foulad-store")) { console.error("Refusing: foulad-store must never be used by test suites."); process.exit(2) }
+}
+const PK = S.tenants["qa-shop"].publishable_key
+const rid = () => crypto.randomBytes(6).toString("hex")
+let failed = 0, total = 0
+const assert = (c, m) => { if (!c) throw new Error(m) }
+async function check(name, fn) { total++; try { await fn(); console.log(`  ok   ${name}`) } catch (e) { failed++; console.log(`  FAIL ${name}: ${e.message}`) } }
+async function http(method, path, { token, pk, body, dev } = {}) {
+  for (let i = 0; ; i++) {
+    const r = await fetch(BASE + path, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(pk ? { "x-publishable-api-key": pk } : {}), ...(dev ? { "x-sedra-dev-secret": process.env.DEV_AUTH_SECRET } : {}) }, body: body ? JSON.stringify(body) : undefined })
+    const j = await r.json().catch(() => null)
+    if (r.status === 429 && i < 8) { await new Promise((res) => setTimeout(res, Math.min(65_000, (j?.error?.details?.retry_after_ms ?? 10_000) + 500))); continue }
+    return { status: r.status, json: j }
+  }
+}
+async function emailSignIn(email) {
+  const s = await http("POST", "/sedra/customer/auth/email/start", { body: { email }, dev: true })
+  if (!s.json?.test_code) throw new Error(`no test code ${s.status} ${JSON.stringify(s.json).slice(0, 200)}`)
+  const v = await http("POST", "/sedra/customer/auth/email/verify", { body: { email, code: s.json.test_code } })
+  if (!v.json?.token) throw new Error(`verify ${v.status} ${JSON.stringify(v.json).slice(0, 200)}`)
+  return v.json
+}
+const me = (tok, path, opts = {}) => http(opts.method ?? "GET", `/sedra/customer${path}`, { token: tok, pk: opts.store ? PK : undefined, body: opts.body })
+const ctx = {}
+// Self-healing fixture: top up the QA product this suite buys (QA operator credential, QA Shop only).
+async function restock(variantId) {
+  const OP = S.api_clients.operator.token
+  const loc = (await http("POST", "/sedra/agent/invoke/inventory.stock_locations.list", { token: OP, body: { tenant: "qa-shop", input: {} } })).json?.data?.[0]?.id
+  if (loc) await http("POST", "/sedra/agent/invoke/inventory.levels.set", { token: OP, body: { tenant: "qa-shop", input: { variant_id: variantId, location_id: loc, stocked_quantity: 50 }, idempotency_key: `restock-${rid()}` } })
+}
+async function anyVariant(tn) {
+  const prods = (await http("GET", `/store/products?region_id=${tn.region_id}&limit=50`, { pk: PK })).json.products
+  const v = prods.filter((p) => p.handle !== "qa-shop-gan-charger-65w")[0].variants[0]
+  await restock(v.id)
+  return v
+}
+console.log(`Customer accounts acceptance against ${BASE}`)
+
+await check("providers and passwordless email: real addresses need an email provider; wrong codes are limited", async () => {
+  const p = await http("GET", "/sedra/customer/auth/providers")
+  assert(p.status === 200 && "email" in p.json && "apple" in p.json && "google" in p.json, JSON.stringify(p.json))
+  const email = `cust-${rid()}@example.com`
+  const s = await http("POST", "/sedra/customer/auth/email/start", { body: { email }, dev: true })
+  assert(/^\d{6}$/.test(s.json.test_code), "test code")
+  const wrong = await http("POST", "/sedra/customer/auth/email/verify", { body: { email, code: s.json.test_code === "000000" ? "111111" : "000000" } })
+  assert(wrong.status === 401 && wrong.json.error.details.reason === "invalid_code", `wrong code ${wrong.status}`)
+  const ok = await http("POST", "/sedra/customer/auth/email/verify", { body: { email, code: s.json.test_code } })
+  assert(ok.status === 200 && ok.json.token && ok.json.customer_id, JSON.stringify(ok.json).slice(0, 200))
+  const reuse = await http("POST", "/sedra/customer/auth/email/verify", { body: { email, code: s.json.test_code } })
+  assert(reuse.status === 401, "code reused")
+  const again = await emailSignIn(email)
+  assert(again.customer_id === ok.json.customer_id, "second sign-in made a duplicate account")
+  ctx.A = { email, ...again }
+})
+
+await check("profile and Bahrain-format addresses (default, edit, delete)", async () => {
+  const up = await me(ctx.A.token, "/account/profile", { method: "POST", body: { first_name: "Layla", last_name: "QA", phone: "+97333000000", preferred_language: "ar" } })
+  assert(up.json.first_name === "Layla" && up.json.preferred_language === "ar" && up.json.sign_in_methods.length === 1, JSON.stringify(up.json).slice(0, 200))
+  const a1 = await me(ctx.A.token, "/account/addresses", { method: "POST", body: { label: "Home", country_code: "bh", area: "Seef", block: "428", road: "2803", building: "1450", flat: "21", phone: "+97333000000", instructions: "Ring twice" } })
+  assert(a1.json.address.is_default && a1.json.address.block === "428" && /Building 1450/.test(a1.json.address.address_1), JSON.stringify(a1.json).slice(0, 300))
+  const a2 = await me(ctx.A.token, "/account/addresses", { method: "POST", body: { label: "Work", country_code: "bh", area: "Manama", building: "77", road: "383", block: "316", is_default: true } })
+  const list = (await me(ctx.A.token, "/account/addresses")).json.addresses
+  assert(list.length === 2 && list.filter((x) => x.is_default).length === 1 && list.find((x) => x.id === a2.json.address.id).is_default, "one default")
+  const ed = await me(ctx.A.token, `/account/addresses/${a1.json.address.id}`, { method: "POST", body: { flat: "22" } })
+  assert(ed.json.address.flat === "22" && ed.json.address.area === "Seef", "edit kept other fields")
+  const del = await me(ctx.A.token, `/account/addresses/${a2.json.address.id}`, { method: "DELETE" })
+  assert(del.status === 200, "delete")
+  ctx.addr = a1.json.address
+})
+
+await check("signed-in checkout: the order is saved to the account, unpaid (cash on delivery), visible in My Account", async () => {
+  const tn = (await http("GET", "/store/sedra/tenant", { pk: PK })).json.tenant
+  const cart = (await http("POST", "/store/carts", { token: ctx.A.token, pk: PK, body: { region_id: tn.region_id } })).json.cart
+  assert(cart.customer_id === ctx.A.customer_id, "cart not attached to the customer")
+  const v = await anyVariant(tn)
+  await http("POST", `/store/carts/${cart.id}/line-items`, { token: ctx.A.token, pk: PK, body: { variant_id: v.id, quantity: 1 } })
+  const addr = { first_name: "Layla", last_name: "QA", address_1: ctx.addr.address_1, address_2: "Flat 22", city: "Seef", country_code: "bh", phone: "+97333000000" }
+  await http("POST", `/store/carts/${cart.id}`, { token: ctx.A.token, pk: PK, body: { shipping_address: addr, billing_address: addr } })
+  const rem = await me(ctx.A.token, "/account/cart", { method: "POST", store: true, body: { cart_id: cart.id } })
+  assert(rem.json.cart_id === cart.id, "cart remembered")
+  const saved = await me(ctx.A.token, "/account/cart", { store: true })
+  assert(saved.json.cart_id === cart.id, "cart recovered")
+  const opt = (await http("GET", `/store/shipping-options?cart_id=${cart.id}`, { pk: PK })).json.shipping_options.find((o) => !/-pickup/.test(o.type?.code ?? "") && !o.data?.pickup)
+  await http("POST", `/store/carts/${cart.id}/shipping-methods`, { token: ctx.A.token, pk: PK, body: { option_id: opt.id } })
+  const pc = (await http("POST", "/store/payment-collections", { token: ctx.A.token, pk: PK, body: { cart_id: cart.id } })).json.payment_collection
+  const ses = await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { token: ctx.A.token, pk: PK, body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
+  assert(ses.status === 200, `cash on delivery not offered ${ses.status} ${JSON.stringify(ses.json).slice(0, 200)}`)
+  const done = await http("POST", `/store/carts/${cart.id}/complete`, { token: ctx.A.token, pk: PK })
+  assert(done.json.type === "order", JSON.stringify(done.json).slice(0, 200))
+  ctx.order = done.json.order
+  const store = await me(ctx.A.token, "/account/orders", { store: true })
+  assert(store.json.orders.some((o) => o.id === ctx.order.id && o.payment_state === "not_paid" && o.outstanding > 0 && o.delivery_status === "received"), JSON.stringify(store.json).slice(0, 300))
+  const central = await me(ctx.A.token, "/account/orders")
+  const row = central.json.orders.find((o) => o.id === ctx.order.id)
+  assert(row && row.merchant?.handle === "qa-shop", "central view groups by merchant")
+  const d = await me(ctx.A.token, `/account/orders/${ctx.order.id}`, { store: true })
+  assert(d.json.payment_method?.method === "cash_on_delivery" && d.json.items.length === 1 && d.json.can_request_cancel, JSON.stringify(d.json).slice(0, 300))
+  const after = await me(ctx.A.token, "/account/cart", { store: true })
+  assert(after.json.cart_id === null, "completed cart still offered")
+})
+
+await check("cancellation request goes to the business; nothing is cancelled automatically; once only", async () => {
+  const r = await me(ctx.A.token, `/account/orders/${ctx.order.id}/request`, { method: "POST", store: true, body: { kind: "cancel", reason: "Ordered by mistake" } })
+  assert(r.status === 200 && r.json.request.status === "requested", JSON.stringify(r.json).slice(0, 200))
+  const d = (await me(ctx.A.token, `/account/orders/${ctx.order.id}`)).json
+  assert(d.requests.length === 1 && d.status !== "canceled" && d.can_request_cancel === false, "request recorded once")
+  const twice = await me(ctx.A.token, `/account/orders/${ctx.order.id}/request`, { method: "POST", body: { kind: "cancel", reason: "again" } })
+  assert(twice.status === 409, `second request ${twice.status}`)
+  const ro = await me(ctx.A.token, `/account/orders/${ctx.order.id}/reorder`)
+  assert(ro.json.items.length === 1, "reorder items")
+})
+
+await check("isolation: another customer cannot see or act on this order; no store-wide data", async () => {
+  ctx.B = { email: `cust-b-${rid()}@example.com` }
+  Object.assign(ctx.B, await emailSignIn(ctx.B.email))
+  const g = await me(ctx.B.token, `/account/orders/${ctx.order.id}`)
+  assert(g.status === 404, `other customer read the order ${g.status}`)
+  const req = await me(ctx.B.token, `/account/orders/${ctx.order.id}/request`, { method: "POST", body: { kind: "cancel", reason: "x x x" } })
+  assert(req.status === 404, `other customer requested cancel ${req.status}`)
+  const anon = await http("GET", "/sedra/customer/account/orders")
+  assert(anon.status === 401, `anonymous ${anon.status}`)
+})
+
+await check("wishlist per store, marketing consent by the customer, sign-in methods (last one protected)", async () => {
+  const tn = (await http("GET", "/store/sedra/tenant", { pk: PK })).json.tenant
+  const p = (await http("GET", `/store/products?region_id=${tn.region_id}&limit=1`, { pk: PK })).json.products[0]
+  const add = await me(ctx.A.token, "/account/wishlist", { method: "POST", store: true, body: { product_id: p.id } })
+  assert(add.status === 200, `wishlist add ${add.status}`)
+  const noStore = await me(ctx.A.token, "/account/wishlist", { method: "POST", body: { product_id: p.id } })
+  assert(noStore.status === 400, "wishlist without a store")
+  const w = await me(ctx.A.token, "/account/wishlist")
+  assert(w.json.items.some((x) => x.product_id === p.id && x.merchant?.handle === "qa-shop"), "wishlist merchant")
+  await me(ctx.A.token, `/account/wishlist/${p.id}`, { method: "DELETE" })
+  assert(!(await me(ctx.A.token, "/account/wishlist")).json.items.length, "removed")
+  const pref = (await me(ctx.A.token, "/account/preferences")).json
+  const qa = pref.businesses.find((b) => b.handle === "qa-shop")
+  assert(qa, "relationship with qa-shop after ordering")
+  const c = await me(ctx.A.token, "/account/preferences", { method: "POST", body: { tenant_id: qa.tenant_id, marketing_consent: true } })
+  assert(c.json.businesses.find((b) => b.handle === "qa-shop").marketing_consent === true, "consent")
+  const m = (await me(ctx.A.token, "/account/sign-in-methods")).json.methods
+  const last = await me(ctx.A.token, `/account/sign-in-methods/${m[0].id}`, { method: "DELETE" })
+  assert(last.status === 409 && last.json.error.details.reason === "last_method", `last method ${last.status}`)
+})
+
+await check("guest orders are claimed only after the email is proved", async () => {
+  const email = `guest-${rid()}@example.com`
+  const tn = (await http("GET", "/store/sedra/tenant", { pk: PK })).json.tenant
+  const cart = (await http("POST", "/store/carts", { pk: PK, body: { region_id: tn.region_id, email } })).json.cart
+  const v = await anyVariant(tn)
+  await http("POST", `/store/carts/${cart.id}/line-items`, { pk: PK, body: { variant_id: v.id, quantity: 1 } })
+  const addr = { first_name: "Guest", last_name: "QA", address_1: "Road 1", city: "Manama", country_code: "bh", phone: "+97300000000" }
+  await http("POST", `/store/carts/${cart.id}`, { pk: PK, body: { shipping_address: addr, billing_address: addr } })
+  const opt = (await http("GET", `/store/shipping-options?cart_id=${cart.id}`, { pk: PK })).json.shipping_options.find((o) => !/-pickup/.test(o.type?.code ?? ""))
+  await http("POST", `/store/carts/${cart.id}/shipping-methods`, { pk: PK, body: { option_id: opt.id } })
+  const pc = (await http("POST", "/store/payment-collections", { pk: PK, body: { cart_id: cart.id } })).json.payment_collection
+  await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { pk: PK, body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
+  const done = await http("POST", `/store/carts/${cart.id}/complete`, { pk: PK })
+  assert(done.json.type === "order", JSON.stringify(done.json).slice(0, 200))
+  const other = await me(ctx.B.token, "/account/claim-orders", { method: "POST" })
+  assert(!(await me(ctx.B.token, "/account/orders")).json.orders.some((o) => o.id === done.json.order.id), "claimed with a different email")
+  const owner = await emailSignIn(email)
+  const cl = await me(owner.token, "/account/claim-orders", { method: "POST" })
+  assert(cl.json.claimed >= 1, JSON.stringify(cl.json))
+  assert((await me(owner.token, "/account/orders")).json.orders.some((o) => o.id === done.json.order.id), "claimed order not in history")
+  void other
+})
+
+await check("store sign-in handoff: one-time PKCE code bound to the store, from the central account", async () => {
+  const tn = (await http("GET", "/store/sedra/tenant", { pk: PK })).json.tenant
+  const addr = tn.website_url ? new URL(tn.website_url).pathname.split("/")[1] : null
+  const host = addr ? `sedra.one/${addr}` : "localhost"
+  const verifier = crypto.randomBytes(32).toString("base64url")
+  const challenge = crypto.createHash("sha256").update(verifier).digest("base64url")
+  const h = await me(ctx.A.token, "/auth/handoff", { method: "POST", body: { host, code_challenge: challenge } })
+  assert(h.status === 200 && /^sdr_ho_/.test(h.json.code), `${h.status} ${JSON.stringify(h.json).slice(0, 200)}`)
+  const bad = await http("POST", "/store/sedra/auth/handoff/exchange", { pk: PK, body: { code: h.json.code, code_verifier: "x".repeat(43), host } })
+  assert(bad.status === 401, `wrong verifier ${bad.status}`)
+  const h2 = await me(ctx.A.token, "/auth/handoff", { method: "POST", body: { host, code_challenge: challenge } })
+  const ex = await http("POST", "/store/sedra/auth/handoff/exchange", { pk: PK, body: { code: h2.json.code, code_verifier: verifier, host } })
+  assert(ex.status === 200 && ex.json.customer_id === ctx.A.customer_id, `exchange ${ex.status}`)
+  const used = await http("POST", "/store/sedra/auth/handoff/exchange", { pk: PK, body: { code: h2.json.code, code_verifier: verifier, host } })
+  assert(used.status === 401, "handoff code reused")
+})
+
+await check("data export and account deletion (orders stay with the store; signing in again starts a new account)", async () => {
+  const exp = await me(ctx.B.token, "/account/export")
+  assert(exp.status === 200 && exp.json.format_version === 1, "export")
+  const no = await me(ctx.B.token, "/account/delete", { method: "POST", body: { confirm: "no" } })
+  assert(no.status === 400, "delete without confirmation")
+  const del = await me(ctx.B.token, "/account/delete", { method: "POST", body: { confirm: "DELETE" } })
+  assert(del.status === 200, `delete ${del.status} ${JSON.stringify(del.json).slice(0, 200)}`)
+  const fresh = await emailSignIn(ctx.B.email)
+  assert(fresh.customer_id !== ctx.B.customer_id, "deleted account came back")
+})
+
+console.log(`${total - failed}/${total} passed`)
+process.exit(failed ? 1 : 0)

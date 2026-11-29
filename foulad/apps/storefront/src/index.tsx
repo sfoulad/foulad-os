@@ -7,6 +7,7 @@ import { handleAddress } from "./address"
 import { t, loc, money, fmt, type Locale } from "./i18n"
 import { Layout, ProductCard, Totals, variantPrice, type Ctx } from "./views"
 import { Sections, collectionsOf, localizedName, tx } from "./site"
+import { storeAccountRoutes, addressLine } from "./account"
 
 type C = Context<{ Bindings: Env }>
 const app = new Hono<{ Bindings: Env }>()
@@ -244,6 +245,7 @@ app.get("/products/:handle", async (c) => {
             <input id="qty" class="qty" type="number" name="quantity" min="1" max={String(Math.max(1, Math.min(stock, 20)))} value="1" />
             <button class="btn" type="submit" disabled={variants.every((v) => stockOf(v) <= 0)}>{ctx.t.add_to_cart}</button>
           </form>
+          <form method="post" action="/account/wishlist" style="margin-top:10px"><input type="hidden" name="product_id" value={p.id} /><input type="hidden" name="back" value={`/products/${p.handle}`} /><button class="btn ghost" type="submit">♡ {ctx.locale === "ar" ? "أضف إلى المفضلة" : "Save to wishlist"}</button></form>
         </div>
       </div>
     </Layout>
@@ -334,8 +336,13 @@ app.get("/checkout", async (c) => {
   const id = getCookie(c, "fos_cart")
   const cart = id ? await store.cart(id).catch(() => null) : null
   if (!cart?.items?.length) return c.redirect("/cart", 303)
-  const a = cart.shipping_address
-  const hasAddress = !!(a?.address_1 && cart.email)
+  // Signed-in customers: known details are filled in and saved addresses can be picked (guests still check out freely).
+  const [profile, saved] = ctx.loggedIn ? await Promise.all([store.customer("GET", "/account/profile").catch(() => null), store.customer("GET", "/account/addresses").catch(() => null)]) : [null, null]
+  const savedAddresses: any[] = saved?.addresses ?? []
+  const def = savedAddresses.find((x) => x.is_default) ?? savedAddresses[0]
+  const a = cart.shipping_address?.address_1 ? cart.shipping_address : def ? { first_name: def.first_name ?? profile?.first_name, last_name: def.last_name ?? profile?.last_name, address_1: addressLine({ ...def, label: null }), city: def.city, phone: def.phone ?? profile?.phone } : profile ? { first_name: profile.first_name, last_name: profile.last_name, phone: profile.phone } : null
+  const knownEmail = cart.email ?? profile?.email ?? ""
+  const hasAddress = !!(cart.shipping_address?.address_1 && cart.email)
   const options = hasAddress ? await store.shippingOptions(cart.id) : []
   // Gateways: live accounts are offered to everyone; sandbox accounts only in a controlled test checkout.
   const gateways = (await store.paymentProviders()).filter((p) => p.provider !== "sedra_sandbox" && (p.mode === "live" || sandboxCheckout(ctx)))
@@ -348,10 +355,19 @@ app.get("/checkout", async (c) => {
       {err ? <div class="alert">{err}</div> : null}
       <div class="two">
         <div>
+          {savedAddresses.length ? (
+            <form class="panel" method="post" action="/checkout/address">
+              <h2>{ctx.locale === "ar" ? "عناويني المحفوظة" : "My saved addresses"}</h2>
+              <input type="hidden" name="email" value={knownEmail} />
+              {savedAddresses.map((x, i) => <label class="opt"><input type="radio" name="saved_address_id" value={x.id} checked={i === 0 ? true : undefined} /> <span class="grow">{addressLine(x)}</span></label>)}
+              <div class="row" style="margin-top:12px"><button class="btn" type="submit">{ctx.t.save_continue}</button><a class="small" href="/account/addresses">{ctx.locale === "ar" ? "إدارة العناوين" : "Manage addresses"}</a></div>
+            </form>
+          ) : null}
           <form class="panel" method="post" action="/checkout/address">
-            <h2>{ctx.t.delivery_details}</h2>
+            <h2>{savedAddresses.length ? (ctx.locale === "ar" ? "أو عنوان جديد" : "Or a new address") : ctx.t.delivery_details}</h2>
+            {!ctx.loggedIn ? <p class="small muted"><a href="/account/login?next=%2Fcheckout">{ctx.locale === "ar" ? "سجّل الدخول" : "Sign in"}</a> {ctx.locale === "ar" ? "لملء بياناتك تلقائيًا، أو تابع كضيف." : "to fill in your details, or continue as a guest."}</p> : null}
             <div class="form-grid">
-              <div class="full"><label for="email">{ctx.t.email}</label><input id="email" name="email" type="email" required autocomplete="email" value={cart.email ?? ""} /></div>
+              <div class="full"><label for="email">{ctx.t.email}</label><input id="email" name="email" type="email" required autocomplete="email" value={knownEmail} /></div>
               <div><label for="fn">{ctx.t.first_name}</label><input id="fn" name="first_name" required autocomplete="given-name" value={a?.first_name ?? ""} /></div>
               <div><label for="ln">{ctx.t.last_name}</label><input id="ln" name="last_name" required autocomplete="family-name" value={a?.last_name ?? ""} /></div>
               <div class="full"><label for="a1">{ctx.t.address}</label><input id="a1" name="address_1" required autocomplete="address-line1" value={a?.address_1 ?? ""} /></div>
@@ -405,7 +421,12 @@ app.post("/checkout/address", async (c) => {
   if (!id) return c.redirect("/cart", 303)
   const f = await c.req.parseBody()
   const s = (k: string, n = 120) => String(f[k] ?? "").trim().slice(0, n)
-  const addr = { first_name: s("first_name"), last_name: s("last_name"), address_1: s("address_1", 200), city: s("city"), phone: s("phone", 30), country_code: "bh" }
+  let addr: any = { first_name: s("first_name"), last_name: s("last_name"), address_1: s("address_1", 200), city: s("city"), phone: s("phone", 30), country_code: "bh" }
+  if (f.saved_address_id && ctx.loggedIn) {
+    const x = ((await store.customer("GET", "/account/addresses").catch(() => null))?.addresses ?? []).find((y: any) => y.id === String(f.saved_address_id))
+    const prof = await store.customer("GET", "/account/profile").catch(() => null)
+    if (x) addr = { first_name: x.first_name ?? prof?.first_name ?? "", last_name: x.last_name ?? prof?.last_name ?? "", address_1: addressLine({ ...x, label: null }).slice(0, 200), address_2: x.instructions ?? undefined, city: x.city ?? x.area ?? "", phone: x.phone ?? prof?.phone ?? "", country_code: x.country_code ?? "bh", postal_code: x.postal_code ?? undefined }
+  }
   try {
     await store.updateCart(id, { email: s("email", 200), shipping_address: addr, billing_address: addr })
   } catch (e) {
@@ -538,12 +559,22 @@ const authForm = (ctx: Ctx, mode: "login" | "register", err?: string) => (
   </Layout>
 )
 
+storeAccountRoutes(app, { context, Layout, signIn: (c, token) => signIn(c, token) })
 app.get("/account/login", async (c) => c.html(authForm((await context(c)).ctx, "login")))
 app.get("/account/register", async (c) => c.html(authForm((await context(c)).ctx, "register")))
 
 async function signIn(c: C, token: string) {
-  setCookie(c, "fos_ct", token, { ...COOKIE, maxAge: 60 * 60 * 24 })
-  await new Store(c.env, token).linkCustomer().catch(() => undefined)
+  setCookie(c, "fos_ct", token, { ...COOKIE, maxAge: 60 * 60 * 24 * 14 })
+  const s = new Store(c.env, token)
+  await s.linkCustomer().catch(() => undefined)
+  // Persistent cart: attach this browser's guest cart to the account, or recover the account's open cart here.
+  const guest = getCookie(c, "fos_cart")
+  if (guest) {
+    if (await s.attachCart(guest)) await s.customer("POST", "/account/cart", { cart_id: guest }).catch(() => undefined)
+  } else {
+    const saved = await s.customer("GET", "/account/cart").catch(() => null)
+    if (saved?.cart_id) setCookie(c, "fos_cart", saved.cart_id, { ...COOKIE, maxAge: 60 * 60 * 24 * 30 })
+  }
 }
 
 app.post("/account/login", async (c) => {
@@ -572,27 +603,6 @@ app.post("/account/logout", (c) => {
   deleteCookie(c, "fos_ct", { path: "/" })
   deleteCookie(c, "fos_cart", { path: "/" })
   return c.redirect("/", 303)
-})
-
-app.get("/account", async (c) => {
-  const { store, ctx } = await context(c)
-  if (!ctx.loggedIn) return c.redirect("/account/login", 303)
-  const orders = await store.myOrders().catch(() => null)
-  if (!orders) {
-    deleteCookie(c, "fos_ct", { path: "/" })
-    return c.redirect("/account/login", 303)
-  }
-  return c.html(
-    <Layout ctx={ctx} title={ctx.t.account}>
-      <section class="hero"><h1>{ctx.t.orders}</h1></section>
-      <div class="panel">
-        {orders.length ? (
-          <table class="lines">{orders.map((o: any) => <tr><td>#{o.display_id}</td><td class="small muted">{new Date(o.created_at).toLocaleDateString(ctx.locale === "ar" ? "ar-BH" : "en-BH", { timeZone: "Asia/Bahrain" })}</td><td>{o.fulfillment_status}</td><td class="price">{money(o.total, o.currency_code, ctx.locale)}</td></tr>)}</table>
-        ) : <p>{ctx.t.no_orders}</p>}
-      </div>
-      <form method="post" action="/account/logout"><button class="btn ghost" type="submit">{ctx.t.sign_out}</button></form>
-    </Layout>
-  )
 })
 
 app.get("/robots.txt", (c) => {

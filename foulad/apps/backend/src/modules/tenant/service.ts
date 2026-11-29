@@ -4,6 +4,7 @@ import { TenantMember } from "./models/tenant-member"
 import { PlatformAdmin } from "./models/platform-admin"
 import { ApiClient } from "./models/api-client"
 import { CustomerRelationship } from "./models/customer-relationship"
+import { WishlistItem } from "./models/wishlist-item"
 
 class TenantModuleService extends MedusaService({
   Tenant,
@@ -11,6 +12,7 @@ class TenantModuleService extends MedusaService({
   PlatformAdmin,
   ApiClient,
   CustomerRelationship,
+  WishlistItem,
 }) {}
 
 export default TenantModuleService

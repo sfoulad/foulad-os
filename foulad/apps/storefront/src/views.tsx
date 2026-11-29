@@ -151,7 +151,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
             <nav class="nav" aria-label="Main">
               <a href="/products">{ctx.t.shop}</a>
               {(site?.navigation?.header ?? []).map((n: any) => <a href={n.href}>{tx(ctx.locale, n.label)}</a>)}
-              <a href={ctx.loggedIn ? "/account" : "/account/login"}>{ctx.t.account}</a>
+              <a href={ctx.loggedIn ? "/account" : "/account/login"} class="acct-link" aria-label={ctx.t.account}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-3px;margin-inline-end:4px"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" /></svg>{ctx.t.account}</a>
               <a href="/cart">{ctx.t.cart} ({ctx.cartCount})</a>
               <a href={`/lang/${other}?next=${encodeURIComponent(ctx.path)}`} lang={other}>{ctx.t.language}</a>
             </nav>

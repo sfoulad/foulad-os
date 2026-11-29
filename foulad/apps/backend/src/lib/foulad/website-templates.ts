@@ -76,7 +76,7 @@ export async function professionalDraft(c: C, tenantId: string, o: { theme_id?: 
       motion: o.motion ?? "subtle", type_scale: "comfortable", header: { style: "solid", sticky: true },
     },
     home: { sections },
-    navigation: prev.navigation?.header?.length ? prev.navigation : { header: [...(productIds.length ? [{ label: { en: "Shop", ar: "المتجر" }, href: "/products" }] : []), { label: { en: "Contact", ar: "تواصل" }, href: "/#contact" }], footer: prev.navigation?.footer ?? [] },
+    navigation: prev.navigation?.header?.length ? prev.navigation : { header: [{ label: { en: "Contact", ar: "تواصل" }, href: "/#contact" }], footer: prev.navigation?.footer ?? [] },
   })
   return { theme_id: theme.id, draft, facts_used: facts }
 }

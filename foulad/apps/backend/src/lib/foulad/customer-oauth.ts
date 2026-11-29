@@ -1,0 +1,81 @@
+import crypto from "crypto"
+import { Modules } from "@medusajs/framework/utils"
+import { FouladError } from "./errors"
+import { customerProviders, issueCompletionCode, signInWithProviderToken } from "./customer-auth"
+
+/**
+ * Web sign-in with Apple and Google for shoppers, by redirect (no scripts on store pages):
+ * sedra.one/account → /sedra/customer/auth/{provider}/start → provider → /sedra/customer/auth/{provider}/callback
+ * → sedra.one/account/signin/complete?code=… (one-time, 2 minutes) → the account page exchanges it for a token.
+ * Needs, per provider (set in Railway, not in code):
+ *   Google: CUSTOMER_GOOGLE_CLIENT_ID (also listed in GOOGLE_AUDIENCES), CUSTOMER_GOOGLE_CLIENT_SECRET.
+ *   Apple: CUSTOMER_APPLE_SERVICES_ID (also in APPLE_AUDIENCES), APPLE_TEAM_ID, CUSTOMER_APPLE_KEY_ID, CUSTOMER_APPLE_PRIVATE_KEY (p8).
+ */
+type C = any
+const API = () => (process.env.SEDRA_PUBLIC_API_URL || "https://api.sedra.one").replace(/\/$/, "")
+const ACCOUNT = () => (process.env.SEDRA_ACCOUNT_URL || "https://sedra.one/account").replace(/\/$/, "")
+const b64u = (b: Buffer) => b.toString("base64url")
+const states = new Map<string, { provider: string; return_to: string | null; nonce: string; exp: number }>()
+
+async function saveState(c: C, s: any) {
+  const id = b64u(crypto.randomBytes(24))
+  try { await c.resolve(Modules.CACHE).set(`sedra:cust:oauth:${id}`, s, 600) } catch { states.set(id, { ...s, exp: Date.now() + 600_000 }) }
+  return id
+}
+async function takeState(c: C, id: string) {
+  try { const v = await c.resolve(Modules.CACHE).get(`sedra:cust:oauth:${id}`); if (v) { await c.resolve(Modules.CACHE).invalidate(`sedra:cust:oauth:${id}`); return v } } catch {}
+  const v = states.get(id); states.delete(id)
+  return v && v.exp > Date.now() ? v : null
+}
+const safeReturn = (r?: string | null) => (r && /^https:\/\/([a-z0-9-]+\.)*sedra\.one(\/[^\s]*)?$/.test(r) ? r : null)
+
+export async function startOAuth(c: C, provider: "apple" | "google", returnTo?: string | null) {
+  const cfg = customerProviders()
+  if (!cfg[provider]) throw new FouladError("conflict", `${provider === "apple" ? "Sign in with Apple" : "Google sign-in"} is not available yet`, { reason: "provider_not_configured" })
+  const nonce = b64u(crypto.randomBytes(16))
+  const state = await saveState(c, { provider, return_to: safeReturn(returnTo), nonce })
+  const redirect = `${API()}/sedra/customer/auth/${provider}/callback`
+  if (provider === "google") {
+    const u = new URL("https://accounts.google.com/o/oauth2/v2/auth")
+    Object.entries({ client_id: process.env.CUSTOMER_GOOGLE_CLIENT_ID!, redirect_uri: redirect, response_type: "code", scope: "openid email profile", state, nonce, prompt: "select_account" }).forEach(([k, v]) => u.searchParams.set(k, v))
+    return u.toString()
+  }
+  const u = new URL("https://appleid.apple.com/auth/authorize")
+  Object.entries({ client_id: process.env.CUSTOMER_APPLE_SERVICES_ID!, redirect_uri: redirect, response_type: "code id_token", response_mode: "form_post", scope: "name email", state, nonce: crypto.createHash("sha256").update(nonce).digest("hex") }).forEach(([k, v]) => u.searchParams.set(k, v))
+  return u.toString()
+}
+
+function appleClientSecret() {
+  const header = b64u(Buffer.from(JSON.stringify({ alg: "ES256", kid: process.env.CUSTOMER_APPLE_KEY_ID })))
+  const now = Math.floor(Date.now() / 1000)
+  const payload = b64u(Buffer.from(JSON.stringify({ iss: process.env.APPLE_TEAM_ID, iat: now, exp: now + 300, aud: "https://appleid.apple.com", sub: process.env.CUSTOMER_APPLE_SERVICES_ID })))
+  const sig = crypto.sign("sha256", Buffer.from(`${header}.${payload}`), { key: String(process.env.CUSTOMER_APPLE_PRIVATE_KEY).replace(/\\n/g, "\n"), dsaEncoding: "ieee-p1363" })
+  return `${header}.${payload}.${b64u(sig)}`
+}
+
+/** Handles the provider's return; responds with the URL to send the browser to (the account page with a one-time code). */
+export async function finishOAuth(c: C, provider: "apple" | "google", p: { code?: string; state?: string; id_token?: string; user?: string; error?: string }) {
+  const fail = (reason: string) => `${ACCOUNT()}/signin?error=${encodeURIComponent(reason)}`
+  if (p.error || !p.state || !p.code) return fail(p.error ?? "cancelled")
+  const st = await takeState(c, p.state)
+  if (!st || st.provider !== provider) return fail("expired")
+  const redirect = `${API()}/sedra/customer/auth/${provider}/callback`
+  try {
+    let idToken = p.id_token
+    let name: string | null = null
+    if (provider === "google") {
+      const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ code: p.code, client_id: process.env.CUSTOMER_GOOGLE_CLIENT_ID!, client_secret: process.env.CUSTOMER_GOOGLE_CLIENT_SECRET!, redirect_uri: redirect, grant_type: "authorization_code" }), signal: AbortSignal.timeout(10_000) })
+      idToken = (await r.json().catch(() => ({})))?.id_token
+    } else {
+      const r = await fetch("https://appleid.apple.com/auth/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ code: p.code, client_id: process.env.CUSTOMER_APPLE_SERVICES_ID!, client_secret: appleClientSecret(), redirect_uri: redirect, grant_type: "authorization_code" }), signal: AbortSignal.timeout(10_000) })
+      idToken = (await r.json().catch(() => ({})))?.id_token ?? idToken
+      try { const u = JSON.parse(p.user ?? "{}"); name = [u?.name?.firstName, u?.name?.lastName].filter(Boolean).join(" ") || null } catch {}
+    }
+    if (!idToken) return fail("provider_error")
+    const s = await signInWithProviderToken(c, provider, idToken, st.nonce, name)
+    const code = await issueCompletionCode(c, { token: s.token, customer_id: s.customer_id!, return_to: st.return_to })
+    return `${ACCOUNT()}/signin/complete?code=${encodeURIComponent(code)}`
+  } catch {
+    return fail("verification_failed")
+  }
+}
