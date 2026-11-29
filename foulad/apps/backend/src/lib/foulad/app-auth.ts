@@ -73,12 +73,18 @@ export async function verifyGoogle(idToken: string, nonce?: string): Promise<Ver
 }
 
 /** Development-only sign-in for simulators/CI. Enabled only when FOULAD_DEV_AUTH_SECRET (>= 32 chars) is set. */
-/** The developer-secret guard shared by dev sign-in and reserved diagnostics: 404 when unset, 401 when wrong. */
-export function assertDevSecret(secret: unknown) {
+/** True only when FOULAD_DEV_AUTH_SECRET (32+ characters) is set and `secret` equals it (constant-time). */
+export function devSecretMatches(secret: unknown) {
   const expected = process.env.FOULAD_DEV_AUTH_SECRET ?? ""
-  if (expected.length < 32) throw new FouladError("not_found", "Not found")
+  if (expected.length < 32) return false
   const a = Buffer.from(String(secret ?? "")), b = Buffer.from(expected)
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) throw new FouladError("unauthenticated", "Invalid developer secret")
+  return a.length === b.length && crypto.timingSafeEqual(a, b)
+}
+
+/** The developer sign-in guard: 404 when the secret is unset, 401 when wrong. */
+export function assertDevSecret(secret: unknown) {
+  if ((process.env.FOULAD_DEV_AUTH_SECRET ?? "").length < 32) throw new FouladError("not_found", "Not found")
+  if (!devSecretMatches(secret)) throw new FouladError("unauthenticated", "Invalid developer secret")
 }
 
 export function verifyDev(secret: string, email: string): VerifiedIdentity {

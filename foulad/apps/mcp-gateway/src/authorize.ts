@@ -306,7 +306,9 @@ ${anyLogin ? "" : `<p>In the Sedra app, open <strong>AI &amp; Integrations</stro
 <button type="submit">Authorize</button></form></details></details>
 <div class="sep">or</div><form method="post" action="/authorize/consent"><input type="hidden" name="s" value="${esc(s)}">${csrfField(st)}<input type="hidden" name="decision" value="deny"><button class="ghost" type="submit">Cancel and return to the assistant</button></form>`,
     // Binds provider sign-in (Google, Apple) for this authorization to this browser.
-    { scripts, status, headers: google || apple ? { "set-cookie": loginStateCookie(env.PUBLIC_URL, loginStates(request, env.PUBLIC_URL), s) } : undefined })
+    // The provider binding is NOT added here: this page is also reachable by naming an existing state
+    // (/authorize/resume, /authorize/consent). Only the request that created the authorization binds it.
+    { scripts, status })
 }
 
 async function consentPage(env: Env, request: Request, s: string, st: AuthzState, sess: Live, message?: string) {
@@ -396,8 +398,14 @@ export const authorizeHandler = {
       await putState(env, s, st)
       const sess = await sessionToken(env, request)
       if (sess === "unavailable") return unavailable(env)
-      if (sess) return Response.redirect(`${url.origin}/authorize/consent?s=${encodeURIComponent(s)}`, 302)
-      return loginPage(env, request, s, st)
+      // Bind provider sign-in (Apple, Google) for THIS new authorization to this browser. This is the only place a
+      // state joins the binding: the state id was just generated here, so no other party can have chosen it.
+      const bind = loginStateCookie(env.PUBLIC_URL, loginStates(request, env.PUBLIC_URL), s)
+      const res = sess
+        ? new Response(null, { status: 302, headers: { location: `${url.origin}/authorize/consent?s=${encodeURIComponent(s)}`, "cache-control": "no-store" } })
+        : await loginPage(env, request, s, st)
+      res.headers.append("set-cookie", bind)
+      return res
     }
 
     // 2a. Email code sign-in (CSRF-bound; limited per IP and per authorization).
@@ -542,7 +550,12 @@ document.getElementById("verify").onclick=function(){if(!conf){e.textContent="Se
       const fs = await formState(); if (!fs) return expired(env)
       const sid = readCookie(request, sessionCookieName(env.PUBLIC_URL))
       if (sid && /^[A-Za-z0-9_-]{30,64}$/.test(sid)) await endSession(env, request, sid, await loadSession(env, sid))
-      return new Response(null, { status: 303, headers: { location: `/authorize/resume?s=${encodeURIComponent(fs.s)}`, "set-cookie": sessionCookie(env.PUBLIC_URL, "", 0), "cache-control": "no-store" } })
+      const headers = new Headers({ location: `/authorize/resume?s=${encodeURIComponent(fs.s)}`, "cache-control": "no-store" })
+      headers.append("set-cookie", sessionCookie(env.PUBLIC_URL, "", 0))
+      // "Not you?" continues the same authorization with another account: re-bind provider sign-in, but only when
+      // this browser's own session was the one consenting to it (same-origin post, CSRF token, matching session).
+      if (sid && fs.st.sid === sid) headers.append("set-cookie", loginStateCookie(env.PUBLIC_URL, loginStates(request, env.PUBLIC_URL), fs.s))
+      return new Response(null, { status: 303, headers })
     }
     if (url.pathname === "/authorize/resume") {
       const s = url.searchParams.get("s"); const st = await getState(env, s)
