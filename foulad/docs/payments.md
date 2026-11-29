@@ -47,10 +47,10 @@ sites. Please confirm which gateways and merchant accounts each store uses.
 
 Status:
 - **Tap and CrediMax:** implemented and aligned with the providers' public documentation. Still pending confirmation with test credentials.
-- **BENEFIT:** closed at checkout. Browser-delivered results are not trusted (see "Security review" below), so a shopper who paid would get no order. Businesses can save, verify and enable BENEFIT sandbox credentials, but:
-  - BENEFIT is never offered at checkout (`checkout_blocked: "benefit_server_confirmation_pending"` in the provider catalog);
+- **BENEFIT:** server-side verification is implemented (see "BENEFIT server-side verification" below) but still **closed at checkout**. Browser-delivered results are never trusted (see "Security review" below). Businesses can save, verify and enable BENEFIT sandbox credentials, but:
+  - BENEFIT is not offered at checkout (`checkout_blocked: "benefit_server_confirmation_pending"` in the provider catalog);
   - no BENEFIT payment session can start;
-  - this lasts until a server-to-server confirmation is implemented and verified.
+  - this lasts until the inquiry is validated on BENEFIT's test terminal and the owner approves.
 
 No provider has been contacted, and live collection and vendor payouts stay off (`SEDRA_LIVE_PAYMENTS_ENABLED` unset).
 
@@ -83,7 +83,7 @@ No provider has been contacted, and live collection and vendor payouts stay off 
 4. Completing the cart runs `authorizePayment`, which asks the provider server-side about the payment this session created:
    - **Tap:** `GET /v2/charges/{id}`. The charge's `reference.transaction` must be this session. A different `tap_id` in the browser return is recorded (`return_mismatch`) and ignored.
    - **CrediMax:** `GET …/order/{id}`. A capture needs CAPTURED (or a later paid state) with a positive `totalCapturedAmount`. `resultIndicator` is compared with the stored hash and recorded as a signal; the order lookup decides.
-   - **BENEFIT:** always `pending` (see below). Checkout cannot start in the first place.
+   - **BENEFIT:** Sedra's own inquiry to BENEFIT (action 8, below), never the browser's `trandata` or `ErrorText`. Checkout is closed for now.
 5. The provider must report a finite, positive amount equal to the session amount (±0.0005) in the same currency. For a capture, the amount actually taken (`captured`, for example CrediMax `totalCapturedAmount`) must equal it as well, so a PARTIALLY_CAPTURED order never completes. Otherwise the payment fails closed and an `amount_mismatch` event asks the business to review it.
 6. A confirmed capture is final: a later report of another status is ignored and recorded (`status_regression_ignored`). Reconciliation still shows the provider's own view.
 7. Webhooks (`/hooks/payment/{provider}`):
@@ -119,6 +119,47 @@ No provider has been contacted, and live collection and vendor payouts stay off 
 - Tap's charge object does not document a refund total, so each refund Sedra sent is looked up (`GET /v2/refunds/{id}`). CrediMax uses the order totals.
 - `refunds_source` says which method was used.
 - **Watch it for later reversals (R4).** Once Sedra confirms a capture, the result is final in Sedra (see payment flow step 6). A provider reversal after that (a void, a chargeback, a refund made in the provider's portal) does not change the Sedra order by itself. It appears only as a reconciliation mismatch (and a `status_regression_ignored` event when the session is checked again). Someone must review reconciliation regularly, at least before payouts or settlement checks, and act on each mismatch.
+
+### BENEFIT server-side verification (branch `feat/benefit-server-verification`)
+
+**Why.** BENEFIT's `trandata` is AES-CBC with a fixed IV and no MAC, so anything that reaches Sedra through the shopper's browser can be forged (security review B1). That also covers BENEFIT's "merchant notification" POST to the response URL: anyone can post the same kind of `trandata` there. A capture can only come from a request Sedra itself makes to BENEFIT.
+
+**How** (`lib/foulad/gateways/benefit.ts`, `inquire`):
+- **The request.** On every status check (authorize, capture, webhook nudge, reconciliation), Sedra sends the inquiry (action 8) for the session's track id, as the BENEFIT merchant kit's `performTransaction` does:
+  - plain XML `<request>`, POSTed over HTTPS to `{BENEFIT host}/payment/tranPipe.htm?param=tranInit`;
+  - fields: `id`, `password`, `action 8`, `amt`, `currencycode 048`, `trackid`, `transid` = track id, `udf5 TrackID`;
+  - all values XML-escaped.
+- **Why the answer can be trusted.** It arrives on Sedra's own TLS connection to BENEFIT's host. Production ignores host overrides, and certificates are verified.
+- **What counts as a capture.** Result `CAPTURED` or `APPROVED`, plus:
+  - the same track id;
+  - `amt` equal to the session amount (±0.0005);
+  - currency BHD (`048`) when one is echoed;
+  - `udf1` equal to the session when echoed.
+- **Mismatches.** Any mismatch fails closed (`INQUIRY_AMOUNT_MISMATCH` / `INQUIRY_REFERENCE_MISMATCH`) and is recorded as a `provider_mismatch` event. The runtime's own amount and currency check still applies on top.
+- **Declines and cancellations.** `NOT CAPTURED`, `DENIED BY RISK`, `HOST TIMEOUT` and similar results mean failed; `CANCELED` / `VOIDED` mean canceled. Both count only when the answer is about this payment.
+- **Unclear answers.** "Transaction not found" (`IPAY0100263`), other errors, empty or unknown answers stay pending. An HTTP failure is a provider error, so Sedra retries later.
+- **Browser data.** The return route still records what the browser brought, for the audit trail only. The browser's `trandata` and `ErrorText` are never decrypted, never sent in the inquiry, and cannot complete, fail or refund a payment.
+- **Refunds** stay refused: BENEFIT certifies API refunds separately, and portal refunds work without integration.
+
+**Checkout switch.** BENEFIT opens at checkout through one reviewed code change: `BENEFIT_CHECKOUT_APPROVED` in `benefit.ts` (currently `false`). It controls:
+- the adapter's `createCheckout`;
+- Medusa `initiatePayment`;
+- the catalog's `checkout_blocked`;
+- the storefront provider list.
+
+It is deliberately not an environment variable.
+
+**Sources and what is still unconfirmed.** No BENEFIT document in Sedra's hands describes the inquiry. The implementation follows:
+- the BENEFIT merchant kit PHP pipe (`iPayBenefitPipe`): `performTransaction` sends XML to `tranPipe.htm?param=tranInit`, and `parseResponse` reads flat tags. This is a public copy, read only;
+- a third-party BENEFIT REST guide, which lists `action 8 = Inquiry`;
+- the FSS iPay convention for inquiries (`transid` + `udf5 = TrackID`).
+
+Before the owner approves, confirm on BENEFIT's test terminal:
+- the endpoint and the inquiry fields;
+- the response tag names;
+- whether the inquiry echoes `udf1` and the currency.
+
+The merchant must also get the tranportal enabled for inquiry, if BENEFIT requires that.
 
 ### Verified from public documentation (no provider contacted)
 
@@ -171,9 +212,10 @@ No provider has been contacted, and live collection and vendor payouts stay off 
   - Confirm the `totalCapturedAmount` / `totalRefundedAmount` fields.
   - Confirm the REFUND transaction and the webhook payload shape.
 - **BENEFIT** (merchant kit and test terminal):
-  - Obtain BENEFIT's documentation for a server-to-server result: the tranportal inquiry (action 8 by track id or payment id), or another channel BENEFIT documents.
-  - Implement it, test it on the test terminal, and only then let BENEFIT complete orders.
-  - Also confirm refunds (action 2).
+  - Validate the implemented inquiry (action 8) on the test terminal: endpoint, fields and response tags (see "BENEFIT server-side verification").
+  - After that, the owner decides whether to set `BENEFIT_CHECKOUT_APPROVED`.
+  - Confirm with BENEFIT, or the third-party guide, whether the hosted JSON response `result` is `paymentId:url` (the earlier format) or the whole URL. A third-party guide reports the whole URL; `buildBenefitCheckout` currently assumes `paymentId:url` for `hosted_json`.
+  - Refunds (action 2) are a separate BENEFIT certification.
   - Other facts for the integration:
     - Default request: `PaymentHTTP.htm?param=paymentInit` with a hex AES-256-CBC `trandata` parameter string (IV `PGKEYENCDECIVSPC`, 32-character resource key).
     - Optional request format: hosted JSON (`protocol: hosted_json`).
@@ -186,8 +228,13 @@ No provider has been contacted, and live collection and vendor payouts stay off 
   - `gateways-hardening.unit.spec.ts`: documentation alignment, statuses, hashstring, refunds and secret hygiene.
   - `payment-runtime.unit.spec.ts`: session data without credentials, amount fail-closed, capture finality, refund idempotency, webhook redeliveries and outages.
   - `benefit-forgery.unit.spec.ts`: the QA forgery test.
+  - `benefit-inquiry.unit.spec.ts`: the inquiry's request format, matching rules and fail-closed cases, browser data being ignored, the checkout switch, and the runtime authorizing only from the inquiry.
   All use fake fetch and fictional credentials.
-- `tools/e2e/gateways-sandbox-acceptance.mjs`: local stand-ins only. BENEFIT checks now assert that BENEFIT is not offered and no BENEFIT session can start. The forgery, replay and error-text cases moved to unit tests. Backend: `TAP_API_URL=http://localhost:9311 CREDIMAX_API_BASE=http://localhost:9313` (ignored in production). The lead must rerun it against a restarted local backend.
+- `tools/e2e/gateways-sandbox-acceptance.mjs`: local stand-ins only, including a BENEFIT tranPipe stand-in on `:9315` that answers inquiries.
+  - **While BENEFIT checkout is closed:** it checks that BENEFIT is not offered, that no session can start and that BENEFIT is not contacted. It skips the inquiry flow.
+  - **When the switch is on** (a sandbox validation build only): it checks that a browser CAPTURED result alone never completes, that a matching inquiry completes once, and that an inquiry with another amount, a decline or another track id never completes.
+  - **Backend:** `TAP_API_URL=http://localhost:9311 CREDIMAX_API_BASE=http://localhost:9313 BENEFIT_SANDBOX_HOST=http://localhost:9315`. All three are ignored in production.
+  - The lead must rerun it against a restarted local backend.
 
 **Owner setup (when the test credentials are ready).** Never send credentials in chat or email to Sedra.
 1. In the Sedra app: Business → Payments → Add gateway → choose **Sandbox**.

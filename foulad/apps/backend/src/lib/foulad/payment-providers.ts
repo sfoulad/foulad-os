@@ -9,6 +9,8 @@
  *                 confirms it (requirements lists what is outstanding).
  * No gateway is assumed to support split payments; marketplace payouts are reported, not split.
  */
+import { BENEFIT_CHECKOUT_APPROVED, BENEFIT_CHECKOUT_PENDING } from "./gateways/benefit"
+
 export type ProviderField = {
   key: string
   label: { en: string; ar: string }
@@ -66,8 +68,8 @@ export const PROVIDERS: ProviderDef[] = [
     id: "benefit", name: "BENEFIT Payment Gateway", country: ["BH"], currencies: ["BHD"], methods: ["debit_card"], integration: "planned",
     modes: ["sandbox", "live"], needs_account: true, medusa_provider_id: null,
     medusa_provider_ids: { sandbox: "pp_benefit-sandbox_sedra", live: "pp_benefit_sedra" }, implementation: "implemented_pending_verification",
-    // No server-side payment confirmation yet (security review B1), so checkout never offers BENEFIT.
-    checkout_blocked: "benefit_server_confirmation_pending",
+    // Closed at checkout until the owner approves the server-side inquiry (single switch: BENEFIT_CHECKOUT_APPROVED).
+    ...(BENEFIT_CHECKOUT_APPROVED ? {} : { checkout_blocked: BENEFIT_CHECKOUT_PENDING }),
     requirements: [{ en: "BENEFIT merchant kit and test terminal (tranportal id, password, resource key) to confirm the message format", ar: "حزمة التاجر ومحطة الاختبار من BENEFIT لتأكيد صيغة الرسائل" }, { en: "Server-side payment confirmation (BENEFIT inquiry) before BENEFIT can be offered at checkout", ar: "تأكيد الدفع من الخادم (استعلام BENEFIT) قبل عرض BENEFIT عند الدفع" },{ en: "BENEFIT approval for live payments", ar: "موافقة BENEFIT على الدفع الفعلي" }],
     supports: { refunds: true, partial_refunds: true, webhooks: false, saved_cards: false, split_payments: false },
     fields: [
