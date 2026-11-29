@@ -8,10 +8,11 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 149 merchant capabilities; 135 available to AI (13 only as approvals or proposals); 14 people only.
+Totals: 152 merchant capabilities; 138 available to AI (13 only as approvals or proposals); 14 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| address | `address.resolve` | yes (invoke) | yes | yes | viewer | - | - | address |
 | approvals | `approvals.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | billing | `billing.get` | yes (`GET billing`, `GET billing/invoices/[id]`) | yes | yes | manager | - | - | payments |
 | bookings | `bookings.approve` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | - |
@@ -81,8 +82,9 @@ Totals: 149 merchant capabilities; 135 available to AI (13 only as approvals or 
 | finance | `finance.sales_report` | yes (`GET reports/sales`) | yes | yes | viewer | - | - | merchant-ai |
 | finance | `finance.transactions` | yes (`GET payments/transactions`, `GET reports/transactions`) | yes | yes | viewer | - | - | merchant-ai |
 | inventory | `inventory.levels.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance |
-| inventory | `inventory.levels.set` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | acceptance, app, customer-accounts, merchant-ai, offline-payments |
-| inventory | `inventory.stock_locations.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, customer-accounts, merchant-ai, offline-payments |
+| inventory | `inventory.levels.set` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | acceptance, address, app, customer-accounts, merchant-ai, offline-payments |
+| inventory | `inventory.stock_locations.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, address, app, customer-accounts, merchant-ai, offline-payments |
+| locations | `locations.address.set` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | address |
 | marketplace | `marketplace.payouts.summary` | yes (invoke) | yes | yes | viewer | - | - | app, compat-check |
 | marketplace | `marketplace.vendor_orders.list` | yes (invoke) | yes | yes | viewer | - | - | app |
 | marketplace | `marketplace.vendors.list` | yes (`GET marketplace/operator/listings`, `GET marketplace/operator/participants`) | yes | yes | manager | - | - | app, compat-check |
@@ -101,6 +103,7 @@ Totals: 149 merchant capabilities; 135 available to AI (13 only as approvals or 
 | operations | `operations.failed` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | orders | `orders.cancel` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | core, merchant-ai |
 | orders | `orders.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | core, merchant-ai, offline-payments, onboarding |
+| orders | `orders.delivery_location.get` | yes (`GET orders/[id]/delivery-location`) | yes | yes | operator | - | - | address |
 | orders | `orders.delivery.mark_delivered` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | - |
 | orders | `orders.fulfillment.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | acceptance, app |
 | orders | `orders.get` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, core, gateways, merchant-ai, offline-payments |
@@ -187,6 +190,9 @@ Totals: 149 merchant capabilities; 135 available to AI (13 only as approvals or 
 | `POST payments/accounts/[id]/verify` | Payment gateway credentials and activation are owner actions in the Sedra app; secrets never reach AI. |
 | `GET payments/records/[id]/attachment` | Payment receipts are private documents downloaded by authorized staff in the Sedra app. |
 | `POST website/address` | Changing the free sedra.one address changes the public URL; owner action in the Sedra app. |
+| `GET orders/[id]/location-shares` | Shared location links reveal a customer's address; they are created and managed by people in the Sedra app. |
+| `POST orders/[id]/location-shares` | Shared location links reveal a customer's address; they are created and managed by people in the Sedra app. |
+| `POST orders/[id]/location-shares/[share]/revoke` | Shared location links reveal a customer's address; they are created and managed by people in the Sedra app. |
 | `POST verification` | Business verification (licence details, authority, legal declaration, private documents, submission) is completed by the business owner in the Sedra app; AI can read the status with business.verification.status. |
 | `POST verification/documents` | Business verification (licence details, authority, legal declaration, private documents, submission) is completed by the business owner in the Sedra app; AI can read the status with business.verification.status. |
 | `POST verification/documents/[id]/link` | Business verification (licence details, authority, legal declaration, private documents, submission) is completed by the business owner in the Sedra app; AI can read the status with business.verification.status. |

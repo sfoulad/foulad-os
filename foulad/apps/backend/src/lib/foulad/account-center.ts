@@ -6,6 +6,7 @@ import { websiteUrl } from "./website-address"
 import { listSignInMethods } from "./customer-auth"
 import { OFFLINE_METHODS, OFFLINE_PROVIDER_ID, checkoutOfflineMethods } from "./offline-payments"
 import { audit } from "./admin-audit"
+import { sedraAddressOf, validateAddress } from "./address/core"
 
 /**
  * The customer's own account across every Sedra store ("My Account" on a store, and sedra.one/account).
@@ -44,6 +45,8 @@ export type AddressIn = {
   label?: string | null; first_name?: string | null; last_name?: string | null; phone?: string | null; country_code: string; city?: string | null; area?: string | null
   block?: string | null; road?: string | null; building?: string | null; flat?: string | null; address_1?: string | null; address_2?: string | null; postal_code?: string | null
   province?: string | null; instructions?: string | null; lat?: number | null; lng?: number | null; is_default?: boolean
+  /** Additive (2026-11-29): Sedra structured address fields. */
+  recipient_name?: string | null; floor?: string | null; location?: { lat: number; lng: number; source?: "pin" | "device_gps"; confirmed?: boolean } | null
 }
 const toMedusa = (a: AddressIn) => {
   const line1 = a.address_1 || [a.building && `Building ${a.building}`, a.road && `Road ${a.road}`, a.block && `Block ${a.block}`].filter(Boolean).join(", ")
@@ -54,10 +57,30 @@ const toMedusa = (a: AddressIn) => {
     metadata: { area: a.area ?? null, block: a.block ?? null, road: a.road ?? null, building: a.building ?? null, flat: a.flat ?? null, instructions: a.instructions ?? null, lat: a.lat ?? null, lng: a.lng ?? null },
   }
 }
+/** Adds the standard SedraAddress (v1) to a saved address; every existing field is kept (additive). */
+async function withSedraAddress(c: C, a: AddressIn, base: ReturnType<typeof toMedusa>) {
+  const loc = a.location ?? (typeof a.lat === "number" && typeof a.lng === "number" ? { lat: a.lat, lng: a.lng, source: "pin" as const, confirmed: false } : null)
+  const v = await validateAddress(c, {
+    country_code: a.country_code, recipient_name: a.recipient_name ?? ([a.first_name, a.last_name].filter(Boolean).join(" ") || null), phone: a.phone ?? null, area: a.area ?? null, block: a.block ?? null,
+    road: a.road ?? null, building: a.building ?? null, flat: a.flat ?? null, floor: a.floor ?? null, instructions: a.instructions ?? null, address_1: a.address_1 ?? null, address_2: a.address_2 ?? null,
+    city: a.city ?? null, province: a.province ?? null, postal_code: a.postal_code ?? null, location: loc ? { lat: loc.lat, lng: loc.lng, source: loc.source ?? "pin", confirmed: !!loc.confirmed } : null,
+  }, "profile", { contribute: true }).catch(() => null)
+  if (!v) return base
+  const x = v.address
+  const delivery = await validateAddress(c, {
+    country_code: x.country_code, recipient_name: x.recipient_name, phone: x.phone, area: x.area, block: x.block, road: x.road, building: x.building, flat: x.flat, floor: x.floor, instructions: x.instructions,
+    address_1: x.address_1, address_2: x.address_2, city: x.city, province: x.province, postal_code: x.postal_code,
+    location: x.location && x.location.confirmed ? { lat: x.location.lat, lng: x.location.lng, source: "pin", confirmed: true } : null,
+  }, "delivery").catch(() => null)
+  return { ...base, metadata: { ...base.metadata, ...(v.address.location ? { lat: v.address.location.lat, lng: v.address.location.lng } : {}), sedra_address: v.address, sedra_address_complete: !!delivery?.ok, sedra_address_missing: delivery?.errors ?? [] } }
+}
+
 const fromMedusa = (a: any) => ({
   id: a.id, label: a.address_name, first_name: a.first_name, last_name: a.last_name, phone: a.phone, country_code: a.country_code, city: a.city, province: a.province, postal_code: a.postal_code,
   address_1: a.address_1, address_2: a.address_2, area: a.metadata?.area ?? null, block: a.metadata?.block ?? null, road: a.metadata?.road ?? null, building: a.metadata?.building ?? null,
   flat: a.metadata?.flat ?? null, instructions: a.metadata?.instructions ?? null, lat: a.metadata?.lat ?? null, lng: a.metadata?.lng ?? null, is_default: !!a.is_default_shipping,
+  // Additive: the standard structured address, whether it is ready for delivery, and what is missing.
+  sedra_address: sedraAddressOf(a), ready_for_delivery: a.metadata?.sedra_address_complete === true, missing_for_delivery: a.metadata?.sedra_address_missing ?? null,
 })
 
 export async function listAddresses(c: C, customerId: string) {
@@ -77,13 +100,15 @@ export async function addAddress(c: C, customerId: string, a: AddressIn) {
   const existing = await listAddresses(c, customerId)
   if (existing.length >= 20) throw new FouladError("invalid_input", "You can keep up to 20 addresses")
   if (a.is_default || !existing.length) await clearDefault(c, customerId)
-  const [row] = await c.resolve(Modules.CUSTOMER).createCustomerAddresses([{ customer_id: customerId, ...toMedusa({ ...a, is_default: a.is_default || !existing.length }) }])
+  const full = { ...a, is_default: a.is_default || !existing.length }
+  const [row] = await c.resolve(Modules.CUSTOMER).createCustomerAddresses([{ customer_id: customerId, ...(await withSedraAddress(c, full, toMedusa(full))) }])
   return fromMedusa(row)
 }
 export async function updateAddress(c: C, customerId: string, id: string, a: Partial<AddressIn>) {
   const cur = fromMedusa(await ownAddress(c, customerId, id))
   if (a.is_default) await clearDefault(c, customerId, id)
-  const row = await c.resolve(Modules.CUSTOMER).updateCustomerAddresses(id, toMedusa({ ...cur, ...a } as AddressIn))
+  const merged = { ...cur, ...a } as AddressIn
+  const row = await c.resolve(Modules.CUSTOMER).updateCustomerAddresses(id, await withSedraAddress(c, merged, toMedusa(merged)))
   return fromMedusa(row)
 }
 export async function removeAddress(c: C, customerId: string, id: string) {

@@ -102,6 +102,12 @@ export const POLICY_DEFAULTS = {
    * monthly_unit_budget provider units (Edge: 10 credits per lookup). Nothing buys credits automatically.
    */
   registry_providers: { bh_sijilat: { providers: ["sijilat_direct", "edge_bh", "manual"], daily_limit: 0, monthly_unit_budget: 0 } } as Record<string, { providers: string[]; daily_limit: number; monthly_unit_budget: number }>,
+  /**
+   * Structured delivery addresses (countries whose schema requires them, e.g. Bahrain building/road/block + a
+   * confirmed map point): off, warn (accept and flag the order), enforce (refuse checkout). Starts at warn until
+   * the storefront and Sedra Apple send structured addresses.
+   */
+  delivery_address_enforcement: "warn" as "off" | "warn" | "enforce",
 }
 export type Policy = typeof POLICY_DEFAULTS
 
@@ -115,6 +121,7 @@ const Schemas: Record<keyof Policy, z.ZodTypeAny> = {
   legacy_verification_deadline: z.iso.datetime({ offset: true }).nullable(),
   countries: z.array(CountryConfig).min(1),
   registry_providers: z.record(z.string().regex(/^[a-z0-9_]{2,40}$/), z.object({ providers: z.array(z.enum(["sijilat_direct", "edge_bh", "sijilat_io", "manual"])).min(1).max(5), daily_limit: z.number().int().min(0).max(10000), monthly_unit_budget: z.number().int().min(0).max(10000000) }).strict()),
+  delivery_address_enforcement: z.enum(["off", "warn", "enforce"]),
 }
 export const POLICY_KEYS = Object.keys(Schemas) as (keyof Policy)[]
 
