@@ -24,7 +24,9 @@ const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
 const WRITE = process.argv.includes("--write")
 // Read-only (GET and read capabilities). It never writes; the baseline was recorded on these stable businesses.
 const T = process.env.COMPAT_TENANT || "midad-store"
-const PK = S.tenants[T].publishable_key
+// Publishable keys are public; Midad Store is a real business and is not in test secrets.
+const PUBLIC_PK = { "midad-store": "pk_7228499889dc4775b091c98dfcd9703734b05a3dbd98a913745ae95db545c40e" }
+const PK = S.tenants[T]?.publishable_key ?? PUBLIC_PK[T]
 const MKT = "foulad-market"
 // Reservation reads use a QA business with reservations enabled (read only); real businesses may switch modules off.
 const BOOKING_T = process.env.COMPAT_BOOKING_TENANT || "qa-shop"

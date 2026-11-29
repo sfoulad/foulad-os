@@ -17,7 +17,7 @@ const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/
     process.exit(2)
   }
   if (Object.keys(S.tenants ?? {}).includes("foulad-store")) { console.error("Refusing: foulad-store is a real merchant and must never be used by test suites. Use qa-shop."); process.exit(2) }
-  const DEMO = new Set(["qa-shop", "qa-market", "midad-store", "noqat", "arab-backup", "foulad-market"])
+  const DEMO = new Set(["qa-shop", "qa-market", "noqat", "arab-backup", "foulad-market"])
   const unknown = Object.keys(S.tenants ?? {}).filter((h) => !DEMO.has(h))
   if (!local && unknown.length) { console.error(`Refusing: secrets file lists non-demo businesses: ${unknown.join(", ")}`); process.exit(2) }
 }
@@ -157,7 +157,7 @@ await check("remove erases credentials and hides the account", async () => {
 })
 
 await check("merchant payment ledger: decimal amounts, merchant money (not Sedra revenue)", async () => {
-  for (const h of ["midad-store", T]) {
+  for (const h of ["qa-shop", T]) {
     const s = await http("GET", `/sedra/app/businesses/${h}/payments/summary?from=${FROM}`, { token: ctx.sa })
     assert(s.status === 200 && /not Sedra revenue/i.test(s.json.description), JSON.stringify(s.json).slice(0, 200))
     for (const r of s.json.by_currency_and_provider) assert([r.authorized, r.captured, r.refunded, r.net].every((v) => MONEY.test(v)), JSON.stringify(r))
@@ -219,7 +219,7 @@ await check("business sees its Sedra subscription and issued invoices (managers;
   assert(b.json.invoices.some((x) => x.id === ctx.inv && x.status === "paid"), "invoice not listed")
   assert((await http("GET", `/sedra/app/businesses/${T}/billing/invoices/${ctx.inv}`, { token: ctx.manager.tok })).json.invoice?.id === ctx.inv, "invoice detail")
   assert((await http("GET", `/sedra/app/businesses/${T}/billing`, { token: ctx.viewer.tok })).status === 403, "viewer")
-  assert((await http("GET", `/sedra/app/businesses/midad-store/billing/invoices/${ctx.inv}`, { token: ctx.sa })).status === 404, "cross-business invoice")
+  assert((await http("GET", `/sedra/app/businesses/qa-shop/billing/invoices/${ctx.inv}`, { token: ctx.sa })).status === 404, "cross-business invoice")
   assert((await http("GET", "/sedra/app/admin/billing", { token: ctx.manager.tok })).status === 403, "admin billing is platform-only")
 })
 

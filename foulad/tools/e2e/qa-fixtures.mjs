@@ -3,7 +3,7 @@
  * Creates the "qa-shop" and "qa-market" test fixtures through the admin API (for environments where the seed script cannot
  * run, such as production) and records its keys in the secrets file used by the suites. Idempotent: existing
  * parts are reused; credentials are issued only when missing from the secrets file. Never writes to real
- * businesses (Foulad Store, Midad Store, the Sedra Marketplace). Marks the demo businesses as test businesses.
+ * businesses (Foulad Store, Midad Store, the Sedra Marketplace); arab-backup (a test business) is the isolation partner. Marks the demo businesses as test businesses.
  *
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... SUPERADMIN_EMAIL=... node qa-fixtures.mjs
  */
@@ -148,6 +148,45 @@ if (!S.api_clients?.finance) {
 for (const h of ["noqat", "arab-backup", ...(process.env.EXTRA_TEST_BUSINESSES ?? "").split(",").filter(Boolean)]) {
   const r = await http("POST", `/sedra/app/admin/tenants/${h}`, { token: tok, body: { test_business: true } })
   if (r.status !== 200) console.log(`could not flag ${h}: ${r.status}`)
+}
+
+// 4d. Isolation partner for the platform suite: the test business arab-backup (never a real merchant).
+{
+  const P = "arab-backup"
+  const pinv = (cap, input, key) => http("POST", `/sedra/app/invoke/${cap}`, { token: tok, body: { tenant: P, input, ...(key ? { idempotency_key: key } : {}) } })
+  const cats = must(await pinv("catalog.categories.list", {}), "partner categories").data
+  const catId = {}
+  for (const [key, name] of [["books", "Books"], ["gifts", "Gifts"]]) {
+    catId[key] = (cats.categories ?? cats).find?.((c) => c.name === name)?.id ?? must(await pinv("catalog.categories.create", { name, handle: `${P}-${key}` }, `qa-fixture:${P}:cat:${key}`), `partner category ${key}`).data.id
+  }
+  const have = new Set((must(await pinv("catalog.products.search", { limit: 100 }), "partner search").data.products ?? []).map((p) => p.handle))
+  for (const [h, title, cat, price] of [["test-notebook", "Test Notebook", "books", 2.5], ["test-gift-box", "Test Gift Box", "gifts", 7.0]]) {
+    if (!have.has(`${P}-${h}`)) must(await pinv("catalog.products.create", { title, handle: `${P}-${h}`, status: "published", category_ids: [catId[cat]], description: "Test fixture product.", variants: [{ title: "Default", price, initial_stock: 20 }] }, `qa-fixture:${P}:product:${h}`), `partner product ${h}`)
+  }
+  must(await pinv("storefront.content.update", { theme_tokens: { primary: "#5A2D82", accent: "#E0A800", background: "#FFFFFF", surface: "#F7F5FA", text: "#1E1B24", muted: "#6B6475" } }, `qa-fixture:${P}:theme:${Date.now()}`), "partner theme")
+  if (!S.api_clients?.isolation_readonly) {
+    const r = must(await http("POST", "/sedra/app/admin/api-clients", { token: tok, body: { name: "QA read-only assistant (isolation partner)", kind: "ai_assistant", preset: "read_only", tenants: [{ tenant: P, role: "viewer" }], expires_in_days: 365 } }), "api client isolation")
+    S.api_clients.isolation_readonly = { id: r.api_client.id, name: r.api_client.name, token: r.token, grants: P }
+    save()
+  }
+  // The admin-API owner used by the suite gets an owner seat here (invitation accepted by a dev sign-in with the same email).
+  const owner = S.isolation_owner ?? S.midad_owner
+  if (owner?.email) {
+    const s0 = must(await http("POST", "/sedra/app/auth/dev", { body: { secret: process.env.DEV_AUTH_SECRET, email: owner.email, device_name: "qa-fixtures" } }), "partner owner sign-in")
+    const me = must(await http("GET", "/sedra/app/me", { token: s0.access_token }), "partner owner me")
+    if (!me.businesses.some((b) => b.handle === P && b.role === "owner")) {
+      must(await pinv("team.invitations.create", { role: "owner", email: owner.email }, `qa-fixture:${P}:owner:${Date.now()}`), "partner owner invite")
+      must(await http("POST", "/sedra/app/auth/dev", { body: { secret: process.env.DEV_AUTH_SECRET, email: owner.email, device_name: "qa-fixtures" } }), "partner owner accept")
+    }
+    if (!S.isolation_owner) { S.isolation_owner = owner; save() }
+  }
+  // Midad Store is a real merchant now: its old test credential is not used any more.
+  if (S.api_clients?.midad_readonly) {
+    await http("POST", `/sedra/app/admin/api-clients/${S.api_clients.midad_readonly.id}/revoke`, { token: tok })
+    delete S.api_clients.midad_readonly
+    save()
+  }
+  if (S.tenants?.["midad-store"]) { delete S.tenants["midad-store"]; save() }
 }
 
 // 5. The real merchant must never appear in test secrets.

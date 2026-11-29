@@ -20,7 +20,7 @@ const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/
     process.exit(2)
   }
   if (Object.keys(S.tenants ?? {}).includes("foulad-store")) { console.error("Refusing: foulad-store is a real merchant and must never be used by test suites. Use qa-shop."); process.exit(2) }
-  const DEMO = new Set(["qa-shop", "qa-market", "midad-store", "noqat", "arab-backup", "foulad-market"])
+  const DEMO = new Set(["qa-shop", "qa-market", "noqat", "arab-backup", "foulad-market"])
   const unknown = Object.keys(S.tenants ?? {}).filter((h) => !DEMO.has(h))
   if (!local && unknown.length) { console.error(`Refusing: secrets file lists non-demo businesses: ${unknown.join(", ")}`); process.exit(2) }
 }
@@ -551,7 +551,7 @@ await check("domains: reserved names refused, subdomain, custom domain ownership
   const host = `shop-${rid()}.example.com`
   const cust = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname: host } })
   assert(cust.status === 200 && cust.json.domain.status === "pending_verification" && cust.json.instructions.records.some((r) => r.type === "TXT" && /^sedra-verify=/.test(r.value)), JSON.stringify(cust.json).slice(0, 250))
-  const steal = await http("POST", `/sedra/app/businesses/midad-store/domains`, { token: ctx.super.access_token, body: { hostname: host } })
+  const steal = await http("POST", `/sedra/app/businesses/noqat/domains`, { token: ctx.super.access_token, body: { hostname: host } })
   assert(steal.status === 409, `takeover -> ${steal.status}`)
   const chk = await http("POST", `/sedra/app/businesses/${W}/domains/${cust.json.domain.id}/check`, { token: ctx.super.access_token })
   assert(chk.status === 200 && chk.json.domain.status === "pending_verification" && chk.json.provisioning, "no TXT → still pending")

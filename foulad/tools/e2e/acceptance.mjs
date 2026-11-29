@@ -20,7 +20,7 @@ const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/
     process.exit(2)
   }
   if (Object.keys(S.tenants ?? {}).includes("foulad-store")) { console.error("Refusing: foulad-store is a real merchant and must never be used by test suites. Use qa-shop."); process.exit(2) }
-  const DEMO = new Set(["qa-shop", "qa-market", "midad-store", "noqat", "arab-backup", "foulad-market"])
+  const DEMO = new Set(["qa-shop", "qa-market", "noqat", "arab-backup", "foulad-market"])
   const unknown = Object.keys(S.tenants ?? {}).filter((h) => !DEMO.has(h))
   if (!local && unknown.length) { console.error(`Refusing: secrets file lists non-demo businesses: ${unknown.join(", ")}`); process.exit(2) }
 }
@@ -61,10 +61,11 @@ async function check(name, fn) {
 function assert(cond, msg) { if (!cond) throw new Error(msg) }
 
 const OP = S.api_clients.operator.token
-const RO = S.api_clients.midad_readonly.token
+const OTHER = "arab-backup" // isolation partner: a test business with no grants for the operator key (Midad Store is a real merchant)
+const RO = (S.api_clients.isolation_readonly ?? S.api_clients.midad_readonly).token
 const FIN = S.api_clients.finance.token
 const PK_F = S.tenants["qa-shop"].publishable_key
-const PK_M = S.tenants["midad-store"].publishable_key
+const PK_M = S.tenants[OTHER].publishable_key
 const REGION = S.tenants["qa-shop"].region_id
 const ctx = {}
 
@@ -98,8 +99,8 @@ await check("operator sees only its authorized businesses", async () => {
   assert(JSON.stringify(handles) === JSON.stringify(["noqat", "qa-shop"]), handles.join(","))
   return { handles }
 })
-await check("cross-tenant read denied (operator -> midad-store)", async () => {
-  const r = await agent(OP, "catalog.products.search", "midad-store")
+await check("cross-tenant read denied (operator -> another business)", async () => {
+  const r = await agent(OP, "catalog.products.search", OTHER)
   assert(r.status === 403 && r.json.error.code === "tenant_forbidden", JSON.stringify(r.json.error))
 })
 await check("unknown tenant indistinguishable from forbidden tenant", async () => {
@@ -111,7 +112,7 @@ await check("insufficient role denied (viewer on noqat cannot create)", async ()
   assert(r.status === 403, `got ${r.status}`)
 })
 await check("missing scope denied (read-only client cannot write)", async () => {
-  const r = await agent(RO, "catalog.products.create", "midad-store", { title: "x", variants: [{ price: 1 }] }, { idempotency_key: rid() })
+  const r = await agent(RO, "catalog.products.create", OTHER, { title: "x", variants: [{ price: 1 }] }, { idempotency_key: rid() })
   assert(r.status === 403 && r.json.error.code === "forbidden", JSON.stringify(r.json.error))
 })
 await check("invalid input rejected with structured details", async () => {
@@ -174,13 +175,13 @@ await check("AI inventory query + adjustment", async () => {
   return { locations: locs.length }
 })
 await check("cannot touch another tenant's product by id (not_found)", async () => {
-  const mid = (await agent(RO, "catalog.products.search", "midad-store")).json.data.products[0]
+  const mid = (await agent(RO, "catalog.products.search", OTHER)).json.data.products[0]
   ctx.midadProduct = mid
   const r = await agent(OP, "catalog.products.update", "qa-shop", { id: mid.id, title: "hijack" }, { idempotency_key: rid() })
   assert(r.status === 404, `got ${r.status}`)
 })
 await check("cannot use another tenant's stock location", async () => {
-  const midLoc = (await agent(RO, "inventory.stock_locations.list", "midad-store")).json.data[0]
+  const midLoc = (await agent(RO, "inventory.stock_locations.list", OTHER)).json.data[0]
   const r = await agent(OP, "inventory.levels.set", "qa-shop", { variant_id: ctx.lamp.variants[0].id, location_id: midLoc.id, stocked_quantity: 1 }, { idempotency_key: rid() })
   assert(r.status === 404, `got ${r.status}`)
 })
@@ -196,9 +197,9 @@ await check("sensitive bulk price change -> pending approval, nothing applied", 
 await check("storefront config resolved from publishable key", async () => {
   const a = await http("GET", "/store/sedra/tenant", { pk: PK_F })
   const b = await http("GET", "/store/sedra/tenant", { pk: PK_M })
-  assert(a.json.tenant.handle === "qa-shop" && b.json.tenant.handle === "midad-store", "wrong tenant")
+  assert(a.json.tenant.handle === "qa-shop" && b.json.tenant.handle === OTHER, "wrong tenant")
   assert(a.json.tenant.theme.colors.primary !== b.json.tenant.theme.colors.primary, "themes identical")
-  assert(b.json.tenant.default_locale === "ar", "midad default locale")
+  assert(["en", "ar"].includes(b.json.tenant.default_locale), "partner default locale")
   return { foulad_primary: a.json.tenant.theme.colors.primary, midad_primary: b.json.tenant.theme.colors.primary }
 })
 await check("separate catalogs per storefront key", async () => {
@@ -206,7 +207,7 @@ await check("separate catalogs per storefront key", async () => {
   const b = await http("GET", "/store/products?limit=100&fields=handle", { pk: PK_M })
   const ah = a.json.products.map((p) => p.id), bh = b.json.products.map((p) => p.id)
   const fsIds = (await agent(OP, "catalog.products.search", "qa-shop", { limit: 100 })).json.data.products.map((p) => p.id)
-  const mIds = (await agent(RO, "catalog.products.search", "midad-store", { limit: 100 })).json.data.products.map((p) => p.id)
+  const mIds = (await agent(RO, "catalog.products.search", OTHER, { limit: 100 })).json.data.products.map((p) => p.id)
   assert(ah.every((id) => fsIds.includes(id)) && bh.every((id) => mIds.includes(id)) && !ah.some((id) => mIds.includes(id)), "catalog leak")
   const leak = await http("GET", `/store/products/${ctx.midadProduct.id}`, { pk: PK_F })
   assert(leak.status === 404, `midad product visible via foulad key: ${leak.status}`)
@@ -215,7 +216,7 @@ await check("separate catalogs per storefront key", async () => {
 await check("storefront categories are tenant-scoped", async () => {
   const a = (await http("GET", "/store/sedra/categories", { pk: PK_F })).json.product_categories.map((c) => c.handle)
   const b = (await http("GET", "/store/sedra/categories", { pk: PK_M })).json.product_categories.map((c) => c.handle)
-  assert(a.length && b.length && a.every((h) => h.startsWith("qa-shop-")) && b.every((h) => h.startsWith("midad-store-")), `${a} | ${b}`)
+  assert(a.length && b.length && a.every((h) => h.startsWith("qa-shop-")) && b.every((h) => h.startsWith(`${OTHER}-`)), `${a} | ${b}`)
 })
 const email = `acc-${rid()}@example.com`
 await check("customer registration + login", async () => {
@@ -287,14 +288,14 @@ await check("customer order history is storefront-scoped", async () => {
 await check("order visible to tenant AI, invisible to other tenant AI", async () => {
   const a = await agent(OP, "orders.get", "qa-shop", { id: ctx.order.id })
   assert(a.json.ok && a.json.data.customer_email.includes("***"), "email not masked")
-  const b = await agent(RO, "orders.get", "midad-store", { id: ctx.order.id })
+  const b = await agent(RO, "orders.get", OTHER, { id: ctx.order.id })
   assert(b.status === 404, `midad read status ${b.status}`)
 })
 await check("background job linked customer to tenant (order.placed subscriber)", async () => {
   await new Promise((r) => setTimeout(r, 1500))
   const r = await agent(OP, "customers.list", "qa-shop", { limit: 100 })
   assert(r.json.ok && r.json.data.count >= 1, "no tenant customers")
-  const ro = await agent(RO, "customers.list", "midad-store", { limit: 100 })
+  const ro = await agent(RO, "customers.list", OTHER, { limit: 100 })
   assert(!JSON.stringify(ro.json).includes(email.slice(0, 8)), "customer leaked to midad")
 })
 await check("AI fulfillment workflow", async () => {
@@ -314,7 +315,7 @@ await check("AI sales reporting", async () => {
 // ---------- human approval + admin isolation ----------
 await check("admin login (platform admin, merchant owner)", async () => {
   const a = await http("POST", "/auth/user/emailpass", { body: S.platform_admin })
-  const m = await http("POST", "/auth/user/emailpass", { body: S.midad_owner })
+  const m = await http("POST", "/auth/user/emailpass", { body: S.isolation_owner ?? S.midad_owner })
   assert(a.json.token && m.json.token, "admin login failed")
   ctx.adminToken = a.json.token
   ctx.merchantToken = m.json.token
@@ -323,7 +324,8 @@ await check("merchant owner blocked from un-scoped core Admin API", async () => 
   const r = await http("GET", "/admin/products", { token: ctx.merchantToken })
   assert(r.status === 403, `got ${r.status}`)
   const ov = await http("GET", "/admin/foulad/overview", { token: ctx.merchantToken })
-  assert(ov.status === 200 && ov.json.tenants.length === 1 && ov.json.tenants[0].handle === "midad-store", JSON.stringify(ov.json.tenants?.map((t) => t.handle)))
+  const seen = (ov.json.tenants ?? []).map((t) => t.handle)
+  assert(ov.status === 200 && seen.includes(OTHER) && !seen.includes("qa-shop") && !seen.includes("foulad-store"), JSON.stringify(seen))
   const pa = await http("GET", "/admin/products?limit=1", { token: ctx.adminToken })
   assert(pa.status === 200, `platform admin got ${pa.status}`)
 })
