@@ -304,3 +304,62 @@ export function toMedusaAddress(a: SedraAddress, extra: Record<string, any> = {}
 }
 
 export const shareTokenHash = (t: string) => crypto.createHash("sha256").update(t).digest("hex")
+
+/* ---------------------------------------------------------------- stored delivery address (checkout and orders) */
+
+/** Location sources that count as a confirmed delivery point. "legacy" and "block_centre" never do. */
+export const CONFIRMED_LOCATION_SOURCES = ["pin", "device_gps", "official_locator", "building_cache"]
+
+const sameText = (a: unknown, b: unknown) => String(a ?? "").trim() === String(b ?? "").trim()
+
+export type StoredDeliveryStatus = {
+  complete: boolean
+  reason: null | "delivery_address_missing" | "delivery_address_incomplete" | "delivery_address_stale"
+  address: SedraAddress | null
+}
+
+/**
+ * Whether a stored delivery address (cart or order shipping address) is complete for delivery, re-derived from its
+ * fields with the country schema. Address metadata is writable through the standard Medusa store API, so a stored
+ * flag such as sedra_address_complete is never trusted on its own; and a structured address whose Medusa columns
+ * were changed afterwards (standard cart update keeping the old metadata) is reported as stale.
+ */
+export function storedDeliveryStatus(schema: AddressSchemaT, row: any): StoredDeliveryStatus {
+  if (!row) return { complete: false, reason: "delivery_address_missing", address: null }
+  const stored: SedraAddress | null = row.metadata?.sedra_address?.v === 1 ? row.metadata.sedra_address : null
+  if (!stored) {
+    // Unstructured (legacy or standard Medusa) address: acceptable only where the country needs no map location.
+    const legacy = sedraAddressOf(row)!
+    const ok = !schema.require_location_for_delivery && !!legacy.address_text
+    return { complete: ok, reason: ok ? null : "delivery_address_incomplete", address: legacy }
+  }
+  const cols = toMedusaAddress(stored)
+  if (String(row.country_code ?? "").toLowerCase() !== String(stored.country_code ?? "").toLowerCase() || !sameText(row.address_1, cols.address_1)) {
+    return { complete: false, reason: "delivery_address_stale", address: stored }
+  }
+  const missing = schema.fields.filter((f) => f.required_for.includes("delivery") && !clean((stored as any)[f.key]))
+  const invalid = fieldErrors(schema, stored as any, schema.fields.map((f) => f.key))
+  let located = true
+  if (schema.require_location_for_delivery) {
+    const l = stored.location
+    const [minLat, minLng, maxLat, maxLng] = schema.bbox
+    located = !!l && l.confirmed === true && CONFIRMED_LOCATION_SOURCES.includes(l.source) && typeof l.lat === "number" && typeof l.lng === "number" &&
+      l.lat >= minLat && l.lat <= maxLat && l.lng >= minLng && l.lng <= maxLng
+  }
+  const complete = !missing.length && !invalid.length && located
+  return { complete, reason: complete ? null : "delivery_address_incomplete", address: stored }
+}
+
+/**
+ * Adds a delivered-to building location to the anonymous building cache. Called once per placed order (not per cart
+ * edit), so repeated anonymous cart submissions cannot inflate a building's confirmations.
+ */
+export async function contributeBuildingFromOrder(c: C, sa: SedraAddress | null) {
+  if (!sa?.location?.confirmed || !["pin", "device_gps"].includes(sa.location.source)) return null
+  if (!sa.block || !sa.road || !sa.building) return null
+  const schema = await schemaFor(c, sa.country_code)
+  if (schema.geo_unit !== "block") return null
+  const unit: any = await geoUnit(c, sa.country_code, sa.block)
+  if (unit?.lat != null && distanceM(unit.lat, unit.lng, sa.location.lat, sa.location.lng) > schema.max_pin_distance_m + (unit.radius_m ?? 0)) return null
+  return upsertBuilding(c, sa.country_code, sa, sa.location.lat, sa.location.lng, "pin")
+}
