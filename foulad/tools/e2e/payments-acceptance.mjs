@@ -7,6 +7,7 @@
  */
 import fs from "node:fs"
 import crypto from "node:crypto"
+import { RUN_ID, LOCKS, holdLock } from "./lib/fixtures.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
@@ -63,10 +64,14 @@ const A = (p = "") => `/sedra/app/businesses/${T}/payments/accounts${p}`
 const SECRET = `sk_test_${rid()}${rid()}`
 const SECRET2 = `sk_test_${rid()}${rid()}`
 
-console.log(`Sedra payments acceptance against ${BASE}`)
+console.log(`Sedra payments acceptance against ${BASE} (run ${RUN_ID})`)
+// Isolation (lib/fixtures.mjs): noqat's payment accounts, plan and billing status are one shared setting; the run holds
+// them exclusively and restores the plan in finally. Members are added by the policy, so that is held shared.
+const releaseBilling = await holdLock(LOCKS.noqatBilling, { mode: "exclusive" })
+const releasePolicy = await holdLock(LOCKS.platformPolicy, { mode: "shared" })
 ctx.sa = await signIn(SUPER)
 async function member(role) {
-  const tok = await signIn(`pay-${role}-${rid()}@example.com`)
+  const tok = await signIn(`pay-${role}-${RUN_ID}-${rid()}@example.com`)
   const uid = (await http("GET", "/sedra/app/me", { token: tok })).json.user.id
   if (PLATFORM) {
     const r = await http("POST", `/sedra/app/admin/users/${uid}/memberships`, { token: ctx.sa, body: { tenant: T, role } })
@@ -82,6 +87,8 @@ async function member(role) {
 ctx.manager = await member("manager")
 ctx.viewer = await member("viewer")
 
+let before
+try {
 // Clean slate: remove leftover QA accounts from earlier runs.
 for (const a of (await http("GET", A(), { token: ctx.sa })).json?.accounts ?? []) {
   if (a.provider === "tap" && a.mode === "sandbox") await http("POST", A(`/${a.id}/remove`), { token: ctx.sa })
@@ -181,7 +188,7 @@ await check("merchant payment ledger: decimal amounts, merchant money (not Sedra
 })
 
 // ---- Platform billing (sandbox) ----
-const before = (await http("GET", "/sedra/app/admin/billing", { token: ctx.sa })).json?.accounts?.find((a) => a.handle === T)
+before = (await http("GET", "/sedra/app/admin/billing", { token: ctx.sa })).json?.accounts?.find((a) => a.handle === T)
 ctx.restore = { plan_code: before?.plan_code, status: before?.status, cycle: before?.cycle }
 await adminCheck("a complimentary business cannot be invoiced", async () => {
   await http("POST", `/sedra/app/admin/billing/accounts/${T}`, { token: ctx.sa, body: { status: "complimentary" } })
@@ -254,9 +261,14 @@ await check("agent tools: billing.get and payments.summary", async () => {
   assert(s.status === 200, JSON.stringify(s.json).slice(0, 200))
 })
 
-// Restore the demo business.
-await http("POST", `/sedra/app/admin/billing/accounts/${T}`, { token: ctx.sa, body: { ...(ctx.restore.plan_code && ctx.restore.plan_code !== "none" ? { plan_code: ctx.restore.plan_code } : { plan_code: "development" }), status: ctx.restore.status ?? "complimentary", cycle: ctx.restore.cycle ?? "monthly" } })
+} finally {
+// Restore the demo business (also when something above threw).
+if (ctx.restore) await http("POST", `/sedra/app/admin/billing/accounts/${T}`, { token: ctx.sa, body: { ...(ctx.restore.plan_code && ctx.restore.plan_code !== "none" ? { plan_code: ctx.restore.plan_code } : { plan_code: "development" }), status: ctx.restore.status ?? "complimentary", cycle: ctx.restore.cycle ?? "monthly" } })
 for (const m of [ctx.manager, ctx.viewer]) await http("POST", `/sedra/app/admin/users/${m.uid}/memberships`, { token: ctx.sa, body: { tenant: T, remove: true } })
+if (ctx.acc) await http("POST", A(`/${ctx.acc}/remove`), { token: ctx.sa })
+releasePolicy()
+releaseBilling()
+}
 
 console.log(`\n${total - failed}/${total} passed${skipped ? `, ${skipped} skipped (platform admin, local only)` : ""}`)
 process.exit(failed ? 1 : 0)

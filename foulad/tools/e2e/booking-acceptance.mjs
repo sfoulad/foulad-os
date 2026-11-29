@@ -6,6 +6,7 @@
  */
 import fs from "node:fs"
 import crypto from "node:crypto"
+import { RUN_ID, LOCKS, withLock, withLocks, holdLock } from "./lib/fixtures.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
@@ -70,13 +71,17 @@ function nextWorkday(tz, offsetDays = 2) {
 }
 const at = (ymd, hhmm, offset) => new Date(`${ymd}T${hhmm}:00${offset}`).toISOString()
 
-console.log(`Sedra Bookings acceptance against ${BASE}`)
+console.log(`Sedra Bookings acceptance against ${BASE} (run ${RUN_ID})`)
+// Isolation (lib/fixtures.mjs): every location, staff member, resource and service is created by this run. The
+// reservations module of qa-shop is shared: the run holds it shared, and the one check that switches it off takes it
+// exclusively (and switches it back on in finally).
+const releaseModules = await holdLock(LOCKS.qaShopModules, { mode: "shared" })
 
 await check("setup: super admin, reservations module, location with a lunch break, staff, resources, services", async () => {
   SA = (await signIn(SUPER)).access_token
   const en = await http("POST", `/sedra/app/businesses/${T}/modules/reservations`, { token: SA, body: { enabled: true } })
   assert(en.status === 200, `enable reservations ${en.status} ${JSON.stringify(en.json)}`)
-  const loc = ok(await inv("bookings.locations.upsert", { name: `QA Branch ${rid()}`, timezone: "Asia/Bahrain" }, { idempotency_key: key() }), "location")
+  const loc = ok(await inv("bookings.locations.upsert", { name: `QA Branch ${RUN_ID}-${rid()}`, timezone: "Asia/Bahrain" }, { idempotency_key: key() }), "location")
   ctx.loc = loc.id
   const hours = [0, 1, 2, 3, 4, 6].flatMap((weekday) => [{ weekday, start_time: "09:00", end_time: "13:00" }, { weekday, start_time: "14:00", end_time: "18:00" }])
   ok(await inv("bookings.schedule.set", { owner_type: "location", owner_id: ctx.loc, hours }, { idempotency_key: key() }), "location hours")
@@ -238,8 +243,10 @@ await check("calendar and report reflect bookings and separate collected from ou
   assert(rep.counts.completed >= 1 && rep.counts.cancelled >= 1 && rep.money.length && rep.staff_utilization.some((s) => s.booked_minutes > 0), JSON.stringify(rep).slice(0, 300))
 })
 
-await adminCheck("AI credential: can search and hold, cannot cancel directly; cancel_request needs approval; module gate applies", async () => {
-  const issued = await http("POST", "/sedra/app/admin/api-clients", { token: SA, body: { name: `QA booking AI ${rid()}`, kind: "ai_assistant", preset: "operator", tenants: [{ tenant: T, role: "manager" }], expires_in_days: 1 } })
+await adminCheck("AI credential: can search and hold, cannot cancel directly; cancel_request needs approval; module gate applies", () => withLock(LOCKS.qaShopModules, async () => {
+  let issued
+  try {
+  issued = await http("POST", "/sedra/app/admin/api-clients", { token: SA, body: { name: `QA booking AI ${RUN_ID}-${rid()}`, kind: "ai_assistant", preset: "operator", tenants: [{ tenant: T, role: "manager" }], expires_in_days: 1 } })
   assert(issued.status === 200, JSON.stringify(issued.json).slice(0, 200))
   const AI = issued.json.token
   const agent = (cap, input, extra = {}) => http("POST", `/sedra/agent/invoke/${cap}`, { token: AI, body: { tenant: T, input, ...extra } })
@@ -260,15 +267,21 @@ await adminCheck("AI credential: can search and hold, cannot cancel directly; ca
   assert(gated.status === 403 && gated.json.error.details.module === "reservations", `gate -> ${gated.status}`)
   const on = await http("POST", `/sedra/app/businesses/${T}/modules/reservations`, { token: SA, body: { enabled: true } })
   assert(on.status === 200, "re-enable")
-  await http("POST", `/sedra/app/admin/api-clients/${issued.json.api_client.id}/revoke`, { token: SA })
-})
+  } finally {
+    // Never leave the shared module off or the credential alive, whatever failed above.
+    await http("POST", `/sedra/app/businesses/${T}/modules/reservations`, { token: SA, body: { enabled: true } })
+    if (issued?.json?.api_client?.id) await http("POST", `/sedra/app/admin/api-clients/${issued.json.api_client.id}/revoke`, { token: SA })
+  }
+}))
 
 await check("another business cannot read or act on these bookings", async () => {
   const other = await http("POST", "/sedra/app/invoke/bookings.get", { token: SA, body: { tenant: OTHER, input: { id: ctx.completed } } })
   assert(other.status === 404 || other.status === 403, `cross-tenant get -> ${other.status}`)
 })
 
-await check("marketplace: a published service books through the marketplace against the business's own availability", async () => {
+// qa-shop's participation in qa-market is shared with app-acceptance (which withdraws it): exclusive for this check,
+// and the qa-market marketplace module must stay on meanwhile.
+await check("marketplace: a published service books through the marketplace against the business's own availability", () => withLocks([{ name: LOCKS.qaShopParticipation }, { name: LOCKS.qaMarketModules, mode: "shared" }], async () => {
   const MKTT = "qa-market"
   const MPK = S.tenants[MKTT].publishable_key
   // QA Shop joins the QA marketplace and publishes the massage service (operator approves).
@@ -297,7 +310,8 @@ await check("marketplace: a published service books through the marketplace agai
   await http("POST", `/sedra/app/businesses/${T}/marketplace/participations/${pid}/withdraw`, { token: SA })
   const after = (await http("GET", "/store/sedra/booking/services", { pk: MPK }))
   assert(after.status === 404 || !after.json.services?.some((s) => s.id === ctx.massage.id), "service removed from the marketplace after withdrawal")
-})
+}))
+releaseModules()
 
 console.log(`\n${results.length - failed}/${results.length} passed${skipped ? `, ${skipped} skipped (platform admin, local only)` : ""}`)
 if (process.env.REPORT) fs.writeFileSync(process.env.REPORT, JSON.stringify({ base_url: BASE, at: new Date().toISOString(), passed: results.length - failed, failed, results }, null, 2))

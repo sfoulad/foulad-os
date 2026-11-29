@@ -10,6 +10,7 @@
  */
 import fs from "node:fs"
 import crypto from "node:crypto"
+import { RUN_ID, LOCKS, holdLock } from "./lib/fixtures.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
@@ -34,7 +35,10 @@ const show = (r) => `${r.status} ${JSON.stringify(r.json).slice(0, 300)}`
 const signIn = async (email) => (await http("POST", "/sedra/app/auth/dev", { body: { secret: SECRET, email } })).json?.access_token
 const app = (t) => ({ get: (p) => http("GET", `/sedra/app${p}`, { token: t }), post: (p, b, h) => http("POST", `/sedra/app${p}`, { token: t, body: b ?? {}, headers: h }) })
 const ctx = {}
-console.log(`Onboarding production acceptance against ${BASE}`)
+console.log(`Onboarding production acceptance against ${BASE} (run ${RUN_ID})`)
+// The onboarding policy (registration mode, phone requirement) is platform-wide and the local onboarding suite changes
+// it: hold it shared so these assertions never see that suite's temporary values (lib/fixtures.mjs).
+const releasePolicy = await holdLock(LOCKS.platformPolicy, { mode: "shared" })
 
 await check("contracts are live: public countries with Bahrain licence types and activities", async () => {
   const r = await http("GET", "/sedra/app/onboarding/countries")
@@ -143,5 +147,6 @@ await check("existing businesses keep selling: QA business checkout gate open (n
 
 console.log(`registry: ${JSON.stringify(ctx.registry)}`)
 console.log(`\nfree plan offered: ${JSON.stringify(ctx.freePlan)}; eligibility reasons for an invited-less test account: ${JSON.stringify(ctx.reasons)}`)
+releasePolicy()
 console.log(`${total - failed}/${total} passed`)
 process.exit(failed ? 1 : 0)

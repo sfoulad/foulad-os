@@ -6,6 +6,7 @@
  */
 import fs from "node:fs"
 import crypto from "node:crypto"
+import { RUN_ID, LOCKS, withLock, holdLock, ensureAvailable, productByHandle, stableShippingOption } from "./lib/fixtures.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
@@ -43,8 +44,14 @@ async function http(method, path, { token, pk, body, headers = {} } = {}) {
   try { json = await res.json() } catch {}
   return { status: res.status, json }
 }
-const agent = (token, capability, tenant, input = {}, extra = {}) =>
-  http("POST", `/sedra/agent/invoke/${capability}`, { token, body: { tenant, input, ...extra } })
+// Every audit id this run produced, by status (the audit check looks for the run's own entries, not a global window).
+const ownAudit = new Map()
+const agent = async (token, capability, tenant, input = {}, extra = {}) => {
+  const r = await http("POST", `/sedra/agent/invoke/${capability}`, { token, body: { tenant, input, ...extra } })
+  const id = r.json?.meta?.audit_id ?? r.json?.error?.meta?.audit_id
+  if (id && tenant === "qa-shop") ownAudit.set(id, r.json?.status)
+  return r
+}
 
 async function check(name, fn) {
   const t0 = Date.now()
@@ -75,7 +82,9 @@ const PK_M = S.tenants[OTHER].publishable_key
 const REGION = S.tenants["qa-shop"].region_id
 const ctx = {}
 
-console.log(`Sedra acceptance against ${BASE}`)
+console.log(`Sedra acceptance against ${BASE} (run ${RUN_ID})`)
+// Checkouts depend on the platform delivery-address policy that other suites may switch: hold it shared.
+const releasePolicy = await holdLock(LOCKS.platformPolicy, { mode: "shared" })
 
 // ---------- platform ----------
 await check("liveness /health", async () => assert((await fetch(BASE + "/health")).status === 200, "health not 200"))
@@ -144,12 +153,14 @@ await check("writes require idempotency key", async () => {
   assert(r.status === 400 && r.json.error.code === "idempotency_key_required", JSON.stringify(r.json.error))
 })
 await check("dry-run returns preview and changes nothing", async () => {
-  const before = (await agent(OP, "catalog.products.search", "qa-shop", { q: "Acceptance Lamp" })).json.data.count
-  const r = await agent(OP, "catalog.products.create", "qa-shop", { title: "Acceptance Lamp", variants: [{ price: 7.125 }] }, { dry_run: true })
-  const after = (await agent(OP, "catalog.products.search", "qa-shop", { q: "Acceptance Lamp" })).json.data.count
+  // A title only this run uses: concurrent runs create their own "Acceptance Lamp <key>" products meanwhile.
+  const title = `Acceptance Dry Lamp ${RUN_ID}`
+  const before = (await agent(OP, "catalog.products.search", "qa-shop", { q: title })).json.data.count
+  const r = await agent(OP, "catalog.products.create", "qa-shop", { title, variants: [{ price: 7.125 }] }, { dry_run: true })
+  const after = (await agent(OP, "catalog.products.search", "qa-shop", { q: title })).json.data.count
   assert(r.json.status === "dry_run" && before === after, `status ${r.json.status} ${before}->${after}`)
 })
-const createKey = `acc-${rid()}`
+const createKey = `acc-${RUN_ID}-${rid()}`
 const lampInput = { title: `Acceptance Lamp ${createKey}`, title_ar: "مصباح اختبار", status: "published", variants: [{ title: "Default", sku: `ACC-${createKey}`.toUpperCase(), price: 7.125, initial_stock: 10 }] }
 await check("AI creates product (audited, idempotent)", async () => {
   const r = await agent(OP, "catalog.products.create", "qa-shop", lampInput, { idempotency_key: createKey })
@@ -181,7 +192,8 @@ await check("AI inventory query + adjustment", async () => {
   return { locations: locs.length }
 })
 await check("cannot touch another tenant's product by id (not_found)", async () => {
-  const mid = (await agent(RO, "catalog.products.search", OTHER)).json.data.products[0]
+  // A seeded partner fixture by handle (not "the first product").
+  const mid = (await agent(RO, "catalog.products.get", OTHER, { handle: `${OTHER}-test-notebook` })).json.data ?? (await agent(RO, "catalog.products.search", OTHER)).json.data.products[0]
   ctx.midadProduct = mid
   const r = await agent(OP, "catalog.products.update", "qa-shop", { id: mid.id, title: "hijack" }, { idempotency_key: rid() })
   assert(r.status === 404, `got ${r.status}`)
@@ -212,9 +224,14 @@ await check("separate catalogs per storefront key", async () => {
   const a = await http("GET", "/store/products?limit=100&fields=handle", { pk: PK_F })
   const b = await http("GET", "/store/products?limit=100&fields=handle", { pk: PK_M })
   const ah = a.json.products.map((p) => p.id), bh = b.json.products.map((p) => p.id)
+  // Both catalogs can hold more than one page (and change while they are read): a storefront product missing from the
+  // first page is looked up by id in the business it must belong to, and must be unknown to the other business.
   const fsIds = (await agent(OP, "catalog.products.search", "qa-shop", { limit: 100 })).json.data.products.map((p) => p.id)
   const mIds = (await agent(RO, "catalog.products.search", OTHER, { limit: 100 })).json.data.products.map((p) => p.id)
-  assert(ah.every((id) => fsIds.includes(id)) && bh.every((id) => mIds.includes(id)) && !ah.some((id) => mIds.includes(id)), "catalog leak")
+  const belongs = async (token, tenant, id, page) => page.includes(id) || (await agent(token, "catalog.products.get", tenant, { id })).json?.data?.id === id
+  for (const id of ah) assert(await belongs(OP, "qa-shop", id, fsIds), `qa-shop storefront shows ${id}, not a qa-shop product`)
+  for (const id of bh) assert(await belongs(RO, OTHER, id, mIds), `partner storefront shows ${id}, not a partner product`)
+  for (const id of ah) assert(!mIds.includes(id) && (await agent(RO, "catalog.products.get", OTHER, { id })).json?.data?.id !== id, "catalog leak")
   const leak = await http("GET", `/store/products/${ctx.midadProduct.id}`, { pk: PK_F })
   assert(leak.status === 404, `midad product visible via foulad key: ${leak.status}`)
   return { foulad: ah.length, midad: bh.length }
@@ -248,10 +265,12 @@ async function makeCart(pk, variantId, scenario) {
   return id
 }
 await check("cart: foreign tenant promo rejected, own promo applied", async () => {
-  const v = ctx.fsProducts.find((p) => p.handle === "qa-shop-gan-charger-65w").variants[0].id
-  // Self-healing fixture: other suites also buy from QA Shop, so top the charger up before buying it.
-  const loc = (await agent(OP, "inventory.stock_locations.list", "qa-shop")).json.data[0]?.id
-  if (loc) await agent(OP, "inventory.levels.set", "qa-shop", { variant_id: v, location_id: loc, stocked_quantity: 100 }, { idempotency_key: `restock-${rid()}` })
+  // Seeded fixture by handle. Other runs' open orders hold reservations on it, so top it up relative to what is
+  // reserved (available = stocked - reserved), never to a fixed number that may already be fully reserved.
+  const charger = (await agent(OP, "catalog.products.get", "qa-shop", { handle: "qa-shop-gan-charger-65w" })).json.data
+  const v = charger.variants[0].id
+  const opCall = (cap, input = {}, o = {}) => agent(OP, cap, "qa-shop", input, o.write ? { idempotency_key: `restock-${rid()}` } : {})
+  await ensureAvailable(opCall, { product_id: charger.id, variant_id: v, min: 4 })
   ctx.cartId = await makeCart(PK_F, v)
   const bad = await http("POST", `/store/carts/${ctx.cartId}/promotions`, { token: ctx.custToken, pk: PK_F, body: { promo_codes: ["MIDADSTORE-KHATT15"] } })
   assert(bad.status === 400, `foreign promo status ${bad.status}`)
@@ -263,7 +282,7 @@ await check("only this tenant's shipping options offered", async () => {
   const r = await http("GET", `/store/shipping-options?cart_id=${ctx.cartId}`, { token: ctx.custToken, pk: PK_F })
   const names = r.json.shipping_options.map((o) => o.name)
   assert(names.length >= 2 && !names.some((n) => /Vend/.test(n)), names.join(","))
-  ctx.shipOpt = r.json.shipping_options.find((o) => o.name === "Standard delivery").id
+  ctx.shipOpt = (r.json.shipping_options.find((o) => o.name === "Standard delivery") ?? stableShippingOption(r.json.shipping_options)).id
   return { options: names }
 })
 async function pay(cartId, pk, scenario) {
@@ -283,7 +302,9 @@ await check("sandbox payment success -> order placed (BHD, VAT)", async () => {
   return { order_id: r.json.order.id, total: Number(r.json.order.total), tax_total: Number(r.json.order.tax_total) }
 })
 await check("sandbox payment decline -> no order", async () => {
-  const v = ctx.fsProducts.find((p) => p.handle === "qa-shop-usb-c-cable-2m").variants[0].id
+  const cable = (await agent(OP, "catalog.products.get", "qa-shop", { handle: "qa-shop-usb-c-cable-2m" })).json.data
+  const v = cable.variants[0].id
+  await ensureAvailable((cap, input = {}, o = {}) => agent(OP, cap, "qa-shop", input, o.write ? { idempotency_key: `restock-${rid()}` } : {}), { product_id: cable.id, variant_id: v, min: 4 })
   const cart = await makeCart(PK_F, v)
   const r = await pay(cart, PK_F, "decline")
   assert(r.json?.type !== "order", "declined payment produced an order")
@@ -369,10 +390,15 @@ await adminCheck("refund requires approval; executes after capture + approval", 
   assert(ok.json.status === "executed", JSON.stringify(ok.json).slice(0, 400))
 })
 await check("audit log records AI actions and denials", async () => {
-  const r = await agent(OP, "operations.audit_log", "qa-shop", { limit: 200 })
-  const st = new Set(r.json.data.map((a) => a.status))
+  // Concurrent runs write many audit entries for qa-shop: look for THIS run's entries (by audit id) among the
+  // operator's latest ones; statuses this run did not record on qa-shop fall back to the latest entries.
+  const r = await agent(OP, "operations.audit_log", "qa-shop", { limit: 200, actor_id: S.api_clients.operator.id })
+  const mine = r.json.data.filter((a) => ownAudit.has(a.id))
+  const st = new Set(mine.map((a) => a.status))
+  const own = [...st]
+  for (const s of ["success", "denied", "replayed", "dry_run", "pending_approval"]) if (!st.has(s) && r.json.data.some((a) => a.status === s)) st.add(s)
   assert(st.has("success") && st.has("denied") && st.has("replayed") && st.has("dry_run") && st.has("pending_approval"), [...st].join(","))
-  return { statuses: [...st] }
+  return { statuses: [...st], from_own_entries: own }
 })
 
 // ---------- QA vending machine (simulated device) ----------
@@ -382,6 +408,8 @@ await check("device auth required", async () => {
   const r = await http("GET", "/sedra/devices/catalog")
   assert(r.status === 401, `got ${r.status}`)
 })
+// The simulated machine's stock is shared by every run: its checks hold the machine exclusively.
+const releaseMachine = await holdLock(LOCKS.vendingMachine, { mode: "exclusive" })
 await check("device catalog: machine-local stock and BHD prices", async () => {
   const r = await dev("GET", "/catalog")
   assert(r.status === 200 && r.json.items.length >= 1, JSON.stringify(r.json))
@@ -420,6 +448,7 @@ await check("device replay (reused nonce) rejected", async () => {
   const b = await dev("POST", "/telemetry", { temperature_c: 24 }, nonce)
   assert(a.status === 200 && b.status === 409, `${a.status}/${b.status}`)
 })
+releaseMachine()
 await check("AI can read device state but no actuation capability exists", async () => {
   const r = await agent(OP, "devices.list", "qa-shop")
   assert(r.json.ok && r.json.data[0].telemetry?.temperature_c === 24, "telemetry missing")
@@ -427,6 +456,13 @@ await check("AI can read device state but no actuation capability exists", async
   assert(!caps.some((n) => /dispense|actuat|unlock|motor/i.test(n)), "actuation capability exposed")
 })
 
+// Cleanup: the run's lamp leaves the storefront (deleted through an approval locally, unpublished elsewhere).
+if (ctx.lamp?.id) {
+  const del = await agent(OP, "catalog.products.delete", "qa-shop", { ids: [ctx.lamp.id] }, { idempotency_key: `cleanup-${rid()}`, reason: "automated test cleanup" })
+  const done = del.json?.approval_id && ctx.adminToken ? (await http("POST", `/admin/foulad/approvals/${del.json.approval_id}/decide`, { token: ctx.adminToken, body: { decision: "approve" } })).json?.status === "executed" : false
+  if (!done) await agent(OP, "catalog.products.update", "qa-shop", { id: ctx.lamp.id, status: "draft" }, { idempotency_key: `cleanup-${rid()}` })
+}
+releasePolicy()
 console.log(`\n${results.length - failed}/${results.length} passed${skipped ? `, ${skipped} skipped (platform admin, local only)` : ""}`)
 if (process.env.REPORT) fs.writeFileSync(process.env.REPORT, JSON.stringify({ base_url: BASE, at: new Date().toISOString(), passed: results.length - failed, failed, results }, null, 2))
 process.exit(failed ? 1 : 0)

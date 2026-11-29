@@ -6,6 +6,7 @@
  */
 import fs from "node:fs"
 import crypto from "node:crypto"
+import { RUN_ID, LOCKS, withLock, withLocks, holdLock, ensureAvailable } from "./lib/fixtures.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
@@ -65,7 +66,12 @@ const ctx = {}
 // Marketplace writes go to the QA marketplace only; the Sedra Marketplace is read, never written.
 const MKT = "qa-market", SEDRA_MKT = "foulad-market"
 
-console.log(`Sedra app acceptance against ${BASE}`)
+console.log(`Sedra app acceptance against ${BASE} (run ${RUN_ID})`)
+// Isolation (lib/fixtures.mjs): checkouts and invitations depend on the platform policy, vendor flows on qa-market's
+// marketplace module: both are held shared for the run. The checks that switch a module off, override an
+// entitlement, move qa-shop in or out of qa-market or edit the qa-shop website take the matching lock exclusively.
+const releasePolicy = await holdLock(LOCKS.platformPolicy, { mode: "shared" })
+const releaseMarket = await holdLock(LOCKS.qaMarketModules, { mode: "shared" })
 
 await check("Apple/Google endpoints reject forged tokens", async () => {
   const a = await http("POST", "/sedra/app/auth/apple", { body: { identity_token: "eyJ" + "a".repeat(60), nonce: "n".repeat(32) } })
@@ -78,7 +84,7 @@ await check("dev sign-in rejects a wrong secret", async () => {
 })
 await check("app endpoints require a session", async () => assert((await http("GET", "/sedra/app/me")).status === 401, "me without token"))
 
-const applicantEmail = `seller-${rid()}@example.com`
+const applicantEmail = `seller-${RUN_ID}-${rid()}@example.com`
 await check("new person: applicant experience, no access", async () => {
   ctx.applicant = await signIn(applicantEmail)
   assert(ctx.applicant.access_token && ctx.applicant.refresh_token, "no tokens")
@@ -184,17 +190,12 @@ await adminCheck("marketplace order is split per vendor with commission", async 
   const pk = S.tenants[MKT].publishable_key
   const region = S.tenants[MKT].region_id || S.tenants["qa-shop"].region_id
   const prods = (await http("GET", `/store/products?limit=50&region_id=${region}&fields=id,handle,*variants,variants.inventory_quantity`, { pk })).json.products
-  // Repeated runs consume demo stock: buy whichever pearl-crafts product still has stock.
+  // The seeded QA Vendor A mug (stable handle). Repeated and concurrent runs hold reservations on it: top it up
+  // relative to what is reserved instead of to a fixed number.
   const pearlIds = new Set(ctx.pearlProducts.map((x) => x.id))
-  let pearl = prods.find((p) => pearlIds.has(p.id) && Number(p.variants[0]?.inventory_quantity ?? 0) > 0)
-  if (!pearl) {
-    // Repeated runs sell the demo stock out: restock one pearl-crafts item like the business would.
-    const target = prods.find((p) => pearlIds.has(p.id))
-    const loc = (await invoke(ctx.super.access_token, "inventory.stock_locations.list", MKT)).json.data[0].id
-    const r = await invoke(ctx.super.access_token, "inventory.levels.set", MKT, { variant_id: target.variants[0].id, location_id: loc, stocked_quantity: 20, note: "acceptance restock" }, { idempotency_key: `restock-${rid()}` })
-    assert(r.json.ok, `restock ${JSON.stringify(r.json).slice(0, 160)}`)
-    pearl = { ...target, variants: [{ ...target.variants[0], inventory_quantity: 20 }] }
-  }
+  const pearl = prods.find((p) => pearlIds.has(p.id) && p.handle === `${MKT}-vendor-a-mug`) ?? prods.find((p) => pearlIds.has(p.id))
+  const superCall = (cap, input = {}, o = {}) => invoke(ctx.super.access_token, cap, MKT, input, o.write ? { idempotency_key: `restock-${rid()}` } : {})
+  await ensureAvailable(superCall, { product_id: pearl.id, variant_id: pearl.variants[0].id, min: 3 })
   ctx.pearlProduct = pearl
   const pearlV = pearl.variants[0].id
   const candleV = prods.find((p) => p.id === ctx.candle.id).variants[0].id
@@ -211,7 +212,8 @@ await adminCheck("marketplace order is split per vendor with commission", async 
   assert(done.json.type === "order", JSON.stringify(done.json).slice(0, 200))
   ctx.order = done.json.order
   await new Promise((r) => setTimeout(r, 3000))
-  const shares = (await invoke(ctx.super.access_token, "marketplace.vendor_orders.list", MKT, { limit: 10 })).json.data.filter((s) => s.order_id === ctx.order.id)
+  // Filter by this run's two vendors (other runs place marketplace orders at the same time).
+  const shares = (await Promise.all([ctx.newVendor, S.vendors["qa-vendor-a"].vendor_id].map(async (vendor_id) => (await invoke(ctx.super.access_token, "marketplace.vendor_orders.list", MKT, { vendor_id, limit: 100 })).json.data))).flat().filter((s) => s.order_id === ctx.order.id)
   assert(shares.length === 2, `shares ${shares.length}`)
   const mine = shares.find((s) => s.vendor_id === ctx.newVendor)
   assert(mine.subtotal === 13 && mine.commission === 1.95 && mine.payout === 11.05, JSON.stringify(mine))
@@ -229,7 +231,7 @@ await adminCheck("vendor fulfils own items only; cannot fulfil another vendor's"
   const ok = await invoke(ctx.applicant.access_token, "orders.fulfillment.create", MKT, { order_id: ctx.order.id }, { idempotency_key: `app-${rid()}` })
   assert(ok.json.ok, JSON.stringify(ok.json))
   await new Promise((r) => setTimeout(r, 2500))
-  const shares = (await invoke(ctx.super.access_token, "marketplace.vendor_orders.list", MKT, { limit: 10 })).json.data.filter((s) => s.order_id === ctx.order.id)
+  const shares = (await Promise.all([ctx.newVendor, S.vendors["qa-vendor-a"].vendor_id].map(async (vendor_id) => (await invoke(ctx.super.access_token, "marketplace.vendor_orders.list", MKT, { vendor_id, limit: 100 })).json.data))).flat().filter((s) => s.order_id === ctx.order.id)
   assert(shares.find((s) => s.vendor_id === ctx.newVendor).status === "fulfilled" && shares.find((s) => s.vendor_id !== ctx.newVendor).status === "open", JSON.stringify(shares.map((s) => s.status)))
 })
 await adminCheck("vendor reports and payouts are vendor-scoped", async () => {
@@ -403,8 +405,13 @@ await adminCheck("notification inbox records notifications and marks them read",
   const app = await http("POST", "/sedra/app/applications", { token: s.access_token, body: { kind: "own_store", business_name: `Inbox Co ${rid()}` } })
   const inbox = (await http("GET", "/sedra/app/notifications", { token: ctx.super.access_token })).json
   assert(inbox.notifications.some((n) => n.type === "application") && typeof inbox.unread_count === "number", JSON.stringify(inbox).slice(0, 200))
+  // Other runs keep notifying the super admin: "read all" must mark everything that existed when it was sent; only
+  // notifications created after that moment may be unread afterwards.
+  const markAt = Date.now() - 50
   const r = await http("POST", "/sedra/app/notifications/read", { token: ctx.super.access_token, body: { all: true } })
-  assert(r.status === 200 && (await http("GET", "/sedra/app/notifications?unread=1", { token: ctx.super.access_token })).json.unread_count === 0, "read-all")
+  const after = (await http("GET", "/sedra/app/notifications?unread=1&limit=100", { token: ctx.super.access_token })).json
+  const stale = after.notifications.filter((n) => Date.parse(n.created_at) < markAt)
+  assert(r.status === 200 && stale.length === 0 && (after.unread_count === 0 || after.unread_count === after.notifications.length), `read-all left ${stale.length} older unread (${after.unread_count} unread)`)
   // Leave no test application in the real waiting list.
   if (app.json?.application?.id) await http("POST", `/sedra/app/admin/applications/${app.json.application.id}/decide`, { token: ctx.super.access_token, body: { decision: "reject", note: "Automated test" } })
 })
@@ -417,7 +424,8 @@ await check("module catalog is honest: planned modules cannot be enabled", async
   const r = await http("POST", `/sedra/app/businesses/${MKT}/modules/${planned}`, { token: ctx.super.access_token, body: { enabled: true } })
   assert(r.status === 409, `planned enable -> ${r.status}`)
 })
-await check("disabling a module gates its operations and keeps records; re-enabling restores them", async () => {
+await check("disabling a module gates its operations and keeps records; re-enabling restores them", () => withLock(LOCKS.qaMarketModules, async () => {
+  try {
   const before = await invoke(ctx.super.access_token, "marketplace.vendors.list", MKT)
   assert(before.json.ok && before.json.data.length >= 1, "vendors visible")
   const dep = await http("POST", `/sedra/app/businesses/${MKT}/modules/commerce.physical`, { token: ctx.super.access_token, body: { enabled: false } })
@@ -430,7 +438,10 @@ await check("disabling a module gates its operations and keeps records; re-enabl
   assert(on.json.status === "enabled", JSON.stringify(on.json))
   const after = await invoke(ctx.super.access_token, "marketplace.vendors.list", MKT)
   assert(after.json.ok && after.json.data.length === before.json.data.length, "records kept across disable/enable")
-})
+  } finally {
+    await http("POST", `/sedra/app/businesses/${MKT}/modules/marketplace`, { token: ctx.super.access_token, body: { enabled: true } })
+  }
+}))
 await check("only owners change modules; members can read their modules and experience", async () => {
   // A vendor seat: the newly approved vendor locally, the QA vendor on production.
   const vendor = PLATFORM ? ctx.applicant : ctx.pearl
@@ -447,7 +458,8 @@ await check("only owners change modules; members can read their modules and expe
   const out = await http("GET", `/sedra/app/businesses/qa-shop/experience`, { token: vendor.access_token })
   assert(out.status === 403, `other business -> ${out.status}`)
 })
-await adminCheck("entitlements: default plan, audited override, and an un-entitled module cannot be enabled", async () => {
+await adminCheck("entitlements: default plan, audited override, and an un-entitled module cannot be enabled", () => withLock(LOCKS.qaMarketModules, async () => {
+  try {
   const e = (await http("GET", `/sedra/app/businesses/${MKT}/entitlements`, { token: ctx.super.access_token })).json
   assert(e.plan?.code === "development" && e.modules["commerce.physical"] === true, JSON.stringify(e).slice(0, 200))
   const ov = await http("POST", `/sedra/app/admin/tenants/${MKT}/entitlements`, { token: ctx.super.access_token, body: { override: { key: "modules.devices.vending", value: false, reason: "acceptance: entitlement removal" } } })
@@ -460,7 +472,10 @@ await adminCheck("entitlements: default plan, audited override, and an un-entitl
   assert(plans.plans.some((p) => p.code === "development" && p.is_default), "default plan listed")
   const aud = (await http("GET", "/sedra/app/admin/audit?capability=admin.entitlements.set&limit=2", { token: ctx.super.access_token })).json
   assert(aud.entries.length === 2, "entitlement changes audited")
-})
+  } finally {
+    await http("POST", `/sedra/app/admin/tenants/${MKT}/entitlements`, { token: ctx.super.access_token, body: { remove_override: "modules.devices.vending" } })
+  }
+}))
 await check("AI credentials can read modules but never change them", async () => {
   const cap = (await http("GET", "/sedra/app/capabilities", { token: ctx.super.access_token })).json
   assert(cap.capabilities.some((c) => c.name === "business.modules.list" && c.action === "read"), "read capability exists")
@@ -468,6 +483,8 @@ await check("AI credentials can read modules but never change them", async () =>
 })
 
 // ---- Step 4: marketplace participation (independent business sells in a marketplace) ----
+// qa-shop's participation in qa-market is shared with the bookings suite: these three checks hold it exclusively.
+await withLock(LOCKS.qaShopParticipation, async () => {
 await check("participation: independent business applies, operator approves (vendor record, shared stock)", async () => {
   const IND = "qa-shop"
   const ap = await http("POST", `/sedra/app/businesses/${IND}/marketplace/participations`, { token: ctx.super.access_token, body: { marketplace: MKT, note: "acceptance" } })
@@ -488,7 +505,9 @@ await check("participation: independent business applies, operator approves (ven
 })
 await check("participation: a published product is the SAME product with shared stock in both storefronts", async () => {
   const IND = "qa-shop"
-  const prod = (await invoke(ctx.super.access_token, "catalog.products.search", IND, { limit: 5 })).json.data.products[0]
+  // A seeded, published fixture by handle (the first product may be another run's draft).
+  const prod = (await invoke(ctx.super.access_token, "catalog.products.get", IND, { handle: `${IND}-smart-plug` })).json.data
+  assert(prod?.status === "published", `fixture ${IND}-smart-plug ${JSON.stringify(prod).slice(0, 120)}`)
   const sub = await http("POST", `/sedra/app/businesses/${IND}/marketplace/listings`, { token: ctx.super.access_token, body: { participation_id: ctx.pid, kind: "product", item_id: prod.id } })
   assert(sub.status === 200, `submit ${sub.status} ${JSON.stringify(sub.json).slice(0, 160)}`)
   if (sub.json.listing.status === "pending_review") {
@@ -512,8 +531,14 @@ await check("participation: sales-by-channel report and withdrawal unpublishes f
   assert((await http("GET", q, { pk: S.tenants[MKT].publishable_key })).json.products.length === 0, "gone from the marketplace")
   assert((await http("GET", q, { pk: S.tenants["qa-shop"].publishable_key })).json.products.length === 1, "still on the business's own website")
 })
+}).finally(async () => {
+  // Leave qa-shop out of qa-market whatever failed (another run's apply then starts from the same state).
+  if (ctx.pid) await http("POST", `/sedra/app/businesses/qa-shop/marketplace/participations/${ctx.pid}/withdraw`, { token: ctx.super.access_token })
+})
 
 // ---- Step 5: websites, themes, domains ----
+// The qa-shop website (draft, publish, rollback) is shared with core and merchant-ai acceptance: held exclusively.
+const releaseWebsite = await holdLock(LOCKS.qaShopWebsite, { mode: "exclusive" })
 await check("website: themes, validated draft, incompatible sections block publishing", async () => {
   const W = "qa-shop"
   const th = (await http("GET", "/sedra/app/themes", { token: ctx.super.access_token })).json.themes
@@ -552,13 +577,14 @@ await check("website: publish updates the live storefront; preview token; rollba
   const vendorTry = await http("POST", `/sedra/app/businesses/${MKT}/website/publish`, { token: ctx.applicant.access_token, body: {} })
   assert(vendorTry.status === 403, `vendor seat publish -> ${vendorTry.status}`)
 })
+releaseWebsite()
 await check("domains: reserved names refused, subdomain, custom domain ownership proof, no takeover, no secret leak", async () => {
   const W = "qa-shop"
   const reserved = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname: "api.sedra.one" } })
   assert(reserved.status === 409, `reserved -> ${reserved.status}`)
-  const sub = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname: `qa-${rid()}.sedra.one` } })
+  const sub = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname: `qa-${RUN_ID}-${rid()}.sedra.one` } })
   assert(sub.status === 200 && sub.json.domain.status === "verified" && sub.json.domain.kind === "sedra_subdomain", JSON.stringify(sub.json).slice(0, 200))
-  const host = `shop-${rid()}.example.com`
+  const host = `shop-${RUN_ID}-${rid()}.example.com`
   const cust = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname: host } })
   assert(cust.status === 200 && cust.json.domain.status === "pending_verification" && cust.json.instructions.records.some((r) => r.type === "TXT" && /^sedra-verify=/.test(r.value)), JSON.stringify(cust.json).slice(0, 250))
   const steal = await http("POST", `/sedra/app/businesses/noqat/domains`, { token: ctx.super.access_token, body: { hostname: host } })
@@ -572,6 +598,8 @@ await check("domains: reserved names refused, subdomain, custom domain ownership
   for (const id of [sub.json.domain.id, cust.json.domain.id]) assert((await http("POST", `/sedra/app/businesses/${W}/domains/${id}/remove`, { token: ctx.super.access_token })).status === 200, "remove")
 })
 
+releaseMarket()
+releasePolicy()
 console.log(`\n${results.length - failed}/${results.length} passed${skipped ? `, ${skipped} skipped (platform admin, local only)` : ""}`)
 if (process.env.REPORT) fs.writeFileSync(process.env.REPORT, JSON.stringify({ base_url: BASE, at: new Date().toISOString(), passed: results.length - failed, failed, results }, null, 2))
 process.exit(failed ? 1 : 0)

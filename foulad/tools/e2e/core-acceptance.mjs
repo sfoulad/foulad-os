@@ -7,6 +7,7 @@
  */
 import fs from "node:fs"
 import crypto from "node:crypto"
+import { RUN_ID, LOCKS, withLock, holdLock, cleanup, api, invoker, createRunProduct, removeMembers, consistentRead } from "./lib/fixtures.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
@@ -48,6 +49,15 @@ export const signIn = async (email, device = "core-acceptance") => {
 }
 
 const admin = (await signIn(SUPER)).access_token
+// Isolation: everything this run creates is namespaced by RUN_ID and undone in the finally block at the end; checks
+// that change a shared qa-shop setting hold an advisory lock (lib/fixtures.mjs). The onboarding suite may change the
+// platform policies these checks depend on, so the run holds them shared.
+const undo = cleanup()
+const releasePolicy = await holdLock(LOCKS.platformPolicy, { mode: "shared" })
+const client = api(BASE)
+const invitedMembers = []
+console.log(`core acceptance run ${RUN_ID}`)
+try {
 
 /* ---------------------------------------------------------------- business roles and channels */
 await check("sales channels: own website active, Sedra Marketplace is participation (not operator mode)", async () => {
@@ -305,8 +315,15 @@ await adminCheck("customer migration: dry-run report, idempotent link backfill, 
   const dry = await http("POST", "/sedra/app/admin/customers/reconcile", { token: admin, body: {} })
   assert(dry.status === 200 && dry.json.dry_run === true && dry.json.merged === 0 && typeof dry.json.ambiguous_guest_records === "number", `dry ${dry.status}`)
   if (LOCAL) {
-    await http("POST", "/sedra/app/admin/customers/reconcile", { token: admin, body: { dry_run: false } })
-    const again = await http("POST", "/sedra/app/admin/customers/reconcile", { token: admin, body: {} })
+    // Concurrent runs register customers between two reconciles; idempotency means a re-run converges to nothing left
+    // to link (each pass applies, then a dry run must find 0), not that no customer may sign up meanwhile.
+    let again
+    for (let i = 0; i < 4; i++) {
+      await http("POST", "/sedra/app/admin/customers/reconcile", { token: admin, body: { dry_run: false } })
+      again = await http("POST", "/sedra/app/admin/customers/reconcile", { token: admin, body: {} })
+      if (again.json?.relationships_to_link === 0) break
+      await sleep(1000)
+    }
     assert(again.json.relationships_to_link === 0, "idempotent")
   }
 })
@@ -324,11 +341,16 @@ await adminCheck("finance filters metadata and definitions", async () => {
 })
 await adminCheck("sales: summary, series and transaction list agree (same filters), BHD has 3 decimals", async () => {
   const p = { ...YEAR, environment: "sandbox", interval: "month", timezone: "Asia/Bahrain" }
-  const r = await http("GET", `/sedra/app/admin/finance/sales?${qs(p)}`, { token: admin })
+  // Other runs place and cancel sandbox orders all the time: compare a summary that did not move while the
+  // transactions were read (consistentRead), so the totals describe the same data.
+  const readTx = async () => {
+    const tx = []
+    let cursor = null
+    do { const t = await http("GET", `/sedra/app/admin/finance/transactions?${qs({ ...p, limit: "200", ...(cursor ? { cursor } : {}) })}`, { token: admin }); assert(t.status === 200, `tx ${t.status}`); tx.push(...t.json.transactions); cursor = t.json.next_cursor } while (cursor)
+    return tx
+  }
+  const [r, tx] = await consistentRead(() => http("GET", `/sedra/app/admin/finance/sales?${qs(p)}`, { token: admin }), readTx, { key: (x) => JSON.stringify(x.json?.summary) })
   assert(r.status === 200 && r.json.is_sedra_revenue === false && r.json.period.timezone === "Asia/Bahrain", `status ${r.status} ${JSON.stringify(r.json).slice(0, 200)}`)
-  const tx = []
-  let cursor = null
-  do { const t = await http("GET", `/sedra/app/admin/finance/transactions?${qs({ ...p, limit: "200", ...(cursor ? { cursor } : {}) })}`, { token: admin }); assert(t.status === 200, `tx ${t.status}`); tx.push(...t.json.transactions); cursor = t.json.next_cursor } while (cursor)
   for (const c of r.json.summary.by_currency) {
     const live = tx.filter((t) => !t.canceled)
     assert(sumBy(live, c.currency_code, "total_sales") === milli(c.total_sales), `total ${c.currency_code}`)
@@ -359,8 +381,7 @@ await adminCheck("sales: from inclusive, to exclusive", async () => {
 })
 await adminCheck("merchant report equals the platform report filtered to that business", async () => {
   const p = { ...YEAR, environment: "sandbox", timezone: "UTC" }
-  const m = await http("GET", `/sedra/app/businesses/${NOQAT}/reports/sales?${qs(p)}`, { token: admin })
-  const a = await http("GET", `/sedra/app/admin/finance/sales?${qs({ ...p, tenant: NOQAT })}`, { token: admin })
+  const [m, a] = await consistentRead(() => http("GET", `/sedra/app/businesses/${NOQAT}/reports/sales?${qs(p)}`, { token: admin }), () => http("GET", `/sedra/app/admin/finance/sales?${qs({ ...p, tenant: NOQAT })}`, { token: admin }), { key: (x) => JSON.stringify(x.json?.summary) })
   assert(m.status === 200 && JSON.stringify(m.json.summary) === JSON.stringify(a.json.summary), "same numbers")
   const mk = await http("GET", `/sedra/app/businesses/${NOQAT}/reports/marketplace?${qs(p)}`, { token: admin })
   assert(mk.status === 200 && Array.isArray(mk.json.as_participant) && mk.json.as_operator === null, "marketplace channel report")
@@ -409,11 +430,11 @@ await check("test businesses: flagged to the apps and storefront, real businesse
   assert(roles.json.business_roles.is_test_business === true, "business_roles flag")
 })
 await adminCheck("test businesses: excluded from merchant counts; directory filter", async () => {
-  const only = await http("GET", `/sedra/app/admin/tenants?test=only&limit=100`, { token: admin })
-  const real = await http("GET", `/sedra/app/admin/tenants?test=exclude&limit=100`, { token: admin })
+  // Other runs (onboarding, app acceptance) create businesses: the counts are compared on a snapshot that did not move.
+  const lists = async () => [await http("GET", `/sedra/app/admin/tenants?test=only&limit=100`, { token: admin }), await http("GET", `/sedra/app/admin/tenants?test=exclude&limit=100`, { token: admin })]
+  const [[only, real], ov] = await consistentRead(lists, () => http("GET", `/sedra/app/admin/overview`, { token: admin }), { key: ([o, r]) => `${o.json?.count}/${r.json?.count}` })
   assert(only.json.tenants.some((t) => t.handle === QA) && only.json.tenants.every((t) => t.is_test_business), "test=only")
   assert(real.json.tenants.every((t) => !t.is_test_business && !t.handle.startsWith("qa-")) && real.json.tenants.some((t) => t.handle === MKT), "test=exclude")
-  const ov = await http("GET", `/sedra/app/admin/overview`, { token: admin })
   assert(ov.json.businesses.total === real.json.count && ov.json.businesses.test_businesses === only.json.count, `overview ${ov.json.businesses.total}/${real.json.count} test ${ov.json.businesses.test_businesses}/${only.json.count}`)
   const an = await http("GET", `/sedra/app/admin/analytics`, { token: admin })
   assert(!an.json.by_business.some((b) => b.handle?.startsWith("qa-") || only.json.tenants.some((t) => t.id === b.tenant_id)), "analytics by_business excludes test businesses")
@@ -453,7 +474,8 @@ await adminCheck("merchant view: a platform admin without a membership gets not_
   assert(me.status === 200 && me.json.is_super_admin === false && me.json.businesses.every((b) => b.role !== undefined), `me ${me.status}`)
 })
 await check("merchant view: a member sees their membership role and context", async () => {
-  const email = `mv-${rid()}@example.com`
+  const email = `mv-${RUN_ID}-${rid()}@example.com`
+  invitedMembers.push(email)
   const inv = await http("POST", `/sedra/app/invoke/team.invitations.create`, { token: admin, body: { tenant: QA, input: { role: "manager", email }, idempotency_key: `mv-${rid()}` } })
   assert(inv.json?.ok, JSON.stringify(inv.json).slice(0, 160))
   const s = await signIn(email)
@@ -465,6 +487,13 @@ await check("merchant view: a member sees their membership role and context", as
 
 /* ---------------------------------------------------------------- merchant app build 5 (qa-shop only) */
 const inv5 = (cap, input, write = false) => http("POST", `/sedra/app/invoke/${cap}`, { token: admin, body: { tenant: QA, input, ...(write ? { idempotency_key: `b5-${rid()}` } : {}) } })
+const call = invoker(client, { token: admin, tenant: QA })
+const approveAsAdmin = (id) => http("POST", `/sedra/app/approvals/${id}/decide`, { token: admin, body: { decision: "approve" } })
+undo.defer("remove invited QA Shop members", () => removeMembers(call, invitedMembers))
+// This run's own published product with stock: never "the first product" (other runs leave drafts, sell stock out,
+// or delete their own products while this run is using them).
+let runProduct = null
+const ownProduct = async () => (runProduct ??= await createRunProduct(call, { tenant: QA, title: "QA Core item", price: 2.5, stock: 40, undo, approve: approveAsAdmin }))
 await check("orders: filters and per-order channel, sales channel and is_sandbox", async () => {
   const all = await inv5("orders.list", { limit: 5 })
   assert(all.json.ok && all.json.data.orders.every((o) => typeof o.is_sandbox === "boolean" && ["website", "marketplace", "vending", "manual"].includes(o.channel)), JSON.stringify(all.json).slice(0, 200))
@@ -474,9 +503,11 @@ await check("orders: filters and per-order channel, sales channel and is_sandbox
   assert(f.json.ok && Array.isArray(f.json.data.orders), JSON.stringify(f.json).slice(0, 200))
 })
 await check("orders: manual order is pending and not paid; detail has history; cancel needs a reason and never moves money", async () => {
-  const p = (await inv5("catalog.products.search", { limit: 20, status: "published" })).json.data.products.find((x) => x.variants.some((v) => (v.stock ?? 1) > 0))
-  assert(p, "no qa product with stock")
-  const v = p.variants.find((x) => (x.stock ?? 1) > 0)
+  const own = await ownProduct()
+  const p = (await inv5("catalog.products.get", { id: own.id })).json.data
+  assert(p?.status === "published", `run product not published: ${JSON.stringify(p).slice(0, 200)}`)
+  const v = p.variants.find((x) => x.id === own.variant_id && (x.stock ?? 1) > 0)
+  assert(v, "run product has no stock")
   const mo = await inv5("orders.create", { guest: { name: "QA Walk In", phone: "+97300000000" }, items: [{ variant_id: v.id, quantity: 1 }], note: "QA manual order" }, true)
   assert(mo.json.ok && mo.json.data.payment_status === "not_paid" && mo.json.data.channel === "manual", JSON.stringify(mo.json).slice(0, 200))
   const g = await inv5("orders.get", { id: mo.json.data.order_id })
@@ -489,7 +520,10 @@ await check("orders: manual order is pending and not paid; detail has history; c
   assert(again.status === 409, `cancel twice ${again.status}`)
 })
 await check("catalog: variants create/update, options, stock and listing status; delete needs approval", async () => {
-  const p = (await inv5("catalog.products.search", { limit: 1 })).json.data.products[0]
+  // Variants are added to this run's own product (a pending variant delete would otherwise stay on a shared product).
+  const own = await ownProduct()
+  const p = (await inv5("catalog.products.search", { q: own.title, limit: 5 })).json.data.products.find((x) => x.id === own.id)
+  assert(p, "run product not found by search")
   assert(Array.isArray(p.options) && "marketplace_listing_status" in p && "stock_state" in p && Array.isArray(p.images), "enriched fields")
   const title = `QA V ${rid()}`
   const cv = await inv5("catalog.variants.create", { product_id: p.id, title, price: 1.25, initial_stock: 2 }, true)
@@ -512,7 +546,8 @@ await check("media: merchant image upload validated by content", async () => {
   assert(bad.status === 400, `bad ${bad.status}`)
 })
 await check("team: set_role changes another member; own role refused", async () => {
-  const email = `role-${rid()}@example.com`
+  const email = `role-${RUN_ID}-${rid()}@example.com`
+  invitedMembers.push(email)
   await http("POST", `/sedra/app/invoke/team.invitations.create`, { token: admin, body: { tenant: QA, input: { role: "viewer", email }, idempotency_key: `r-${rid()}` } })
   await signIn(email)
   const list = await inv5("team.members.list", {})
@@ -535,8 +570,11 @@ await check("dashboard: per-currency sales, counts and attention (merchant sales
   const d = await http("GET", `/sedra/app/businesses/${QA}/dashboard?environment=sandbox&timezone=Asia/Bahrain`, { token: admin })
   assert(d.status === 200 && d.json.is_sedra_revenue === false && Array.isArray(d.json.period.by_currency) && typeof d.json.counts.products === "number" && Array.isArray(d.json.attention), JSON.stringify(d.json).slice(0, 200))
 })
-await check("website address: assigned automatically, reserved names refused, change keeps the old one", async () => {
+await check("website address: assigned automatically, reserved names refused, change keeps the old one", () => withLock(LOCKS.qaShopWebsite, async () => {
   const a = await http("GET", `/sedra/app/businesses/${QA}/website/address`, { token: admin })
+  // Restored even when an assertion fails half way (the address is shared by every suite that opens the storefront).
+  const restore = async () => { if (a.json?.address) await http("POST", `/sedra/app/businesses/${QA}/website/address`, { token: admin, body: { address: a.json.address } }) }
+  try {
   assert(a.status === 200 && a.json.address && a.json.url.startsWith("https://sedra.one/"), JSON.stringify(a.json))
   const r = await http("GET", `/sedra/app/website-address?address=admin`, { token: admin })
   assert(r.json.available === false, "reserved admin")
@@ -549,7 +587,8 @@ await check("website address: assigned automatically, reserved names refused, ch
   assert(back.status === 200 && back.json.address === a.json.address, "restore")
   const w = await http("GET", `/sedra/app/businesses/${QA}/website`, { token: admin })
   assert(w.json.website.address === a.json.address && "url" in w.json.website, "website carries address")
-})
+  } catch (e) { await restore(); throw e }
+}))
 
 await check("delivery: list fees, add a pickup point, change fee and availability, remove; last option protected", async () => {
   const l = await inv5("delivery.options.list", {})
@@ -559,6 +598,8 @@ await check("delivery: list fees, add a pickup point, change fee and availabilit
   const c = await inv5("delivery.options.create", { kind: "pickup", name: `QA pickup ${rid()}`, name_ar: "استلام", pickup: { name: "QA counter", address: "Building 1, Road 2", city: "Manama", hours: "9-5" } }, true)
   assert(c.json.ok && c.json.data.option.kind === "pickup" && c.json.data.option.amount === 0 && c.json.data.option.enabled && c.json.data.option.pickup.city === "Manama", JSON.stringify(c.json).slice(0, 300))
   const id = c.json.data.option.id
+  // A business may have at most 30 delivery options: a failed run must not leave its pickup point behind.
+  undo.defer(`remove delivery option ${id}`, () => inv5("delivery.options.delete", { id }, true))
   const u = await inv5("delivery.options.update", { id, amount: 0.25, enabled: false }, true)
   assert(u.json.ok && u.json.data.option.amount === 0.25 && u.json.data.option.enabled === false, JSON.stringify(u.json).slice(0, 300))
   const three = await inv5("delivery.options.update", { id, amount: 1.2345 }, true)
@@ -570,6 +611,11 @@ await check("delivery: list fees, add a pickup point, change fee and availabilit
   const after = await inv5("delivery.options.list", {})
   assert(!after.json.data.options.some((o) => o.id === id), "removed option still listed")
 })
+
+} finally {
+  await undo.run()
+  releasePolicy()
+}
 
 export const results = { failed, total }
 if (import.meta.url === `file://${process.argv[1]}`) {

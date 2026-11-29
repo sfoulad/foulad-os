@@ -8,6 +8,7 @@
  */
 import fs from "node:fs"
 import crypto from "node:crypto"
+import { RUN_ID, LOCKS, withLock, withShared, cleanup, api, invoker, createRunProduct, cancelOrders, rejectApprovals } from "./lib/fixtures.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
@@ -43,14 +44,17 @@ async function signIn(email) {
 const owner = await signIn(SUPER)
 const app = (cap, input = {}, write = false) => http("POST", `/sedra/app/invoke/${cap}`, { token: owner, body: { tenant: T, input, ...(write ? { idempotency_key: `app-${rid()}` } : {}) } })
 const ctx = {}
+// Isolation (lib/fixtures.mjs): the run buys its own product, rejects the approval requests it leaves open, revokes its
+// AI connection and holds the qa-shop website lock while it edits the shared website draft.
+const undo = cleanup()
+const client = api(BASE)
+const call = invoker(client, { token: owner, tenant: T })
+const approveAsOwner = (id) => http("POST", `/sedra/app/approvals/${id}/decide`, { token: owner, body: { decision: "approve" } })
+const openApprovals = []
+undo.defer("reject this run's open approval requests", () => rejectApprovals(client, owner, openApprovals))
 
-async function restock(token, variantId) {
-  const loc = (await http("POST", "/sedra/app/invoke/inventory.stock_locations.list", { token, body: { tenant: T, input: {} } })).json?.data?.[0]?.id
-  if (loc) await http("POST", "/sedra/app/invoke/inventory.levels.set", { token, body: { tenant: T, input: { variant_id: variantId, location_id: loc, stocked_quantity: 50 }, idempotency_key: `restock-${rid()}` } })
-}
-const NOT_SHARED = (p) => p.handle !== "qa-shop-gan-charger-65w" // the acceptance suite's fixture product
-
-console.log(`Merchant AI acceptance against ${BASE}`)
+console.log(`Merchant AI acceptance against ${BASE} (run ${RUN_ID})`)
+try {
 
 await check("catalog: new merchant tools are offered; money tools are proposals; team tools are not offered", async () => {
   const r = await http("GET", "/sedra/agent/capabilities", { token: OP })
@@ -82,12 +86,12 @@ await check("finance: sales report, unpaid transactions and offline summary from
 })
 
 await check("payment proposal: AI only proposes; nothing recorded until a person approves; recorded under the approver", async () => {
-  const prods = (await app("catalog.products.search", { limit: 20, status: "published" })).json.data.products
-  const v = prods.filter(NOT_SHARED).flatMap((p) => p.variants).find((x) => x.stock === null || x.stock > 1) ?? prods.filter(NOT_SHARED)[0].variants[0]
-  await restock(owner, v.id)
-  const mo = await app("orders.create", { items: [{ variant_id: v.id, quantity: 1 }], guest: { email: `ai-${rid()}@example.com` } }, true)
+  const own = await createRunProduct(call, { tenant: T, title: "QA AI payment item", price: 3.25, stock: 20, undo, approve: approveAsOwner })
+  const mo = await app("orders.create", { items: [{ variant_id: own.variant_id, quantity: 1 }], guest: { email: `ai-${RUN_ID}-${rid()}@example.com` } }, true)
   assert(mo.json.ok, JSON.stringify(mo.json).slice(0, 200))
   ctx.order = mo.json.data.order_id
+  // Cancelled by the owner at the end (the AI's cancel is only a proposal), releasing the reservation first.
+  undo.defer(`cancel order ${ctx.order}`, () => cancelOrders(call, [ctx.order]))
   const total = (await app("orders.get", { id: ctx.order })).json.data.total
   const p = await ai("payments.record", { order_id: ctx.order, amount: total, method: "cash_in_store" }, true)
   assert(p.status === 202 && p.json.status === "pending_approval" && /Nothing was recorded/.test(p.json.data.message), `${p.status} ${JSON.stringify(p.json).slice(0, 300)}`)
@@ -102,9 +106,10 @@ await check("payment proposal: AI only proposes; nothing recorded until a person
   assert(after.json.data.balance.payment_state === "paid" && after.json.data.records[0].recorded_by.id === me, JSON.stringify(after.json.data).slice(0, 300))
   const cancel = await ai("orders.cancel", { order_id: ctx.order, reason: "Customer changed their mind" }, true)
   assert(cancel.status === 202 && cancel.json.status === "pending_approval", `cancel ${cancel.status}`)
+  openApprovals.push(cancel.json.approval_id)
 })
 
-await check("website: schema, revision check, provenance, diff, discard", async () => {
+await check("website: schema, revision check, provenance, diff, discard", () => withLock(LOCKS.qaShopWebsite, async () => {
   const sc = await ai("website.schema", { part: "sections" })
   assert(sc.json.ok && sc.json.data.sections && sc.json.data.animations.includes("rise"), "schema")
   const g = await ai("website.get")
@@ -137,7 +142,8 @@ await check("website: schema, revision check, provenance, diff, discard", async 
   assert(pub.status === 202 && pub.json.status === "pending_approval", `publish ${pub.status}`)
   const ap = (await http("GET", "/sedra/app/approvals", { token: owner })).json.approvals.find((a) => a.id === pub.json.approval_id)
   assert(ap?.kind === "website_publish" && ap.target.type === "website", JSON.stringify(ap).slice(0, 200))
-})
+  openApprovals.push(pub.json.approval_id)
+}).finally(() => http("POST", `/sedra/app/businesses/${T}/website/draft/discard`, { token: owner, body: {} })))
 
 const IMG = "https://media.sedra.one/media/brand/sedra-logo-180.png"
 await check("media: import from a link, optimised and deduplicated; alt text; upload link; unused and safe delete", async () => {
@@ -174,7 +180,8 @@ await check("customers: AI sees masked contact details; consent is not changeabl
 })
 
 await check("AI connection: one-time code, redeemed once, listed, revoked access stops working", async () => {
-  const c = await http("POST", `/sedra/app/businesses/${T}/ai/connections`, { token: owner, body: { name: `QA Claude ${rid()}`, access: "read_only", expires_in_days: 1 } })
+  const c = await http("POST", `/sedra/app/businesses/${T}/ai/connections`, { token: owner, body: { name: `QA Claude ${RUN_ID}-${rid()}`, access: "read_only", expires_in_days: 1 } })
+  if (c.json?.connection?.id) undo.defer(`revoke AI connection ${c.json.connection.id}`, () => http("POST", `/sedra/app/businesses/${T}/ai/connections/${c.json.connection.id}/revoke`, { token: owner }))
   assert(c.status === 200 && /^SDR-[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(c.json.connect_code) && c.json.mcp_url === "https://mcp.sedra.one", JSON.stringify(c.json).slice(0, 300))
   const dead = await http("GET", "/sedra/agent/capabilities", { token: "sdr_ai_000000000000_" + "a".repeat(43) })
   assert(dead.status === 401, "dead key")
@@ -200,7 +207,8 @@ await check("read tools answer for the business (smoke: every new merchant read 
     "finance.marketplace", "finance.reconciliation", "participation.marketplaces.list", "participation.listings.list", "participation.list", "media.search", "media.usage",
     "operations.failed", "payments.offline_methods.get", "promotions.list", "promotions.performance", "website.status", "website.versions.list", "platform.capabilities"]
   const bad = []
-  for (const cap of reads) { const r = await ai(cap, cap === "promotions.performance" ? { period: "last_30_days" } : {}); if (!r.json?.ok) bad.push(`${cap}: ${r.status} ${r.json?.error?.code}`) }
+  // Bookings reads need the reservations module, which the bookings suite switches off briefly: hold it shared.
+  await withShared(LOCKS.qaShopModules, async () => { for (const cap of reads) { const r = await ai(cap, cap === "promotions.performance" ? { period: "last_30_days" } : {}); if (!r.json?.ok) bad.push(`${cap}: ${r.status} ${r.json?.error?.code}`) } })
   assert(!bad.length, bad.join("; "))
   const m = await ai("media.get", { id: ctx.asset.id })
   assert(m.json.ok && m.json.data.id === ctx.asset.id, "media.get")
@@ -209,7 +217,7 @@ await check("read tools answer for the business (smoke: every new merchant read 
   if (first) { const g = await ai("customers.get", { customer_id: first.id }); assert(g.json.ok, `customers.get ${g.status}`) }
 })
 
-await check("write tools: order note, image replacement in the draft, rollback is an approval", async () => {
+await check("write tools: order note, image replacement in the draft, rollback is an approval", () => withLock(LOCKS.qaShopWebsite, async () => {
   const n = await ai("orders.note.update", { order_id: ctx.order, note: "Call before delivery" }, true)
   assert(n.json.ok && n.json.data.note === "Call before delivery", JSON.stringify(n.json).slice(0, 200))
   const g = (await ai("website.get")).json.data
@@ -224,9 +232,12 @@ await check("write tools: order note, image replacement in the draft, rollback i
     assert(inUse.json.error?.details?.reason === "in_use", "deleted an image the draft uses")
   }
   const vs = (await ai("website.versions.list")).json.data.versions
-  if (vs.length) { const rb = await ai("website.rollback", { version: vs[0].version }, true); assert(rb.status === 202 && rb.json.status === "pending_approval", `rollback ${rb.status}`) }
-  await http("POST", `/sedra/app/businesses/${T}/website/draft/discard`, { token: owner, body: {} })
-})
+  if (vs.length) { const rb = await ai("website.rollback", { version: vs[0].version }, true); openApprovals.push(rb.json?.approval_id); assert(rb.status === 202 && rb.json.status === "pending_approval", `rollback ${rb.status}`) }
+}).finally(() => http("POST", `/sedra/app/businesses/${T}/website/draft/discard`, { token: owner, body: {} })))
+
+} finally {
+  await undo.run()
+}
 
 console.log(`${total - failed}/${total} passed`)
 process.exit(failed ? 1 : 0)

@@ -9,6 +9,7 @@
  */
 import fs from "node:fs"
 import crypto from "node:crypto"
+import { RUN_ID, LOCKS, withLock, holdLock, cleanup, api, invoker, createRunProduct, cancelOrders, stableShippingOption, ensureQaOfflineMethods } from "./lib/fixtures.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
@@ -43,11 +44,24 @@ console.log(`Address intelligence acceptance against ${BASE}`)
 const adminTok = (await http("POST", "/sedra/app/auth/dev", { body: { secret: SECRET, email: SUPER } })).json.access_token
 const IS_ADMIN = (await http("GET", "/sedra/app/me", { token: adminTok })).json?.is_super_admin === true
 const pol = (key, value) => IS_ADMIN ? http("POST", "/sedra/app/admin/onboarding/policy", { token: adminTok, body: { key, value, reason: "address acceptance" } }) : null
-await pol("delivery_address_enforcement", "warn")
+// Isolation (lib/fixtures.mjs): delivery_address_enforcement is a PLATFORM-WIDE policy; switching it to "enforce" breaks
+// every other checkout on the same database. The run holds the policy lock shared and takes it exclusively only for
+// the check that enforces, restoring "warn" in finally. The run buys its own product and cancels its own order.
+const releasePolicy = await holdLock(LOCKS.platformPolicy, { mode: "shared" })
+const undo = cleanup()
+const client = api(BASE)
+const call = invoker(client, { token: adminTok, tenant: "qa-shop" })
+await withLock(LOCKS.platformPolicy, () => pol("delivery_address_enforcement", "warn"))
+await ensureQaOfflineMethods(client, adminTok)
+const runProduct = await createRunProduct(call, { tenant: "qa-shop", title: "QA Address item", price: 1.75, stock: 20, undo, approve: (id) => http("POST", `/sedra/app/approvals/${id}/decide`, { token: adminTok, body: { decision: "approve" } }) })
+const ownOrders = []
+undo.defer("cancel this run's orders", () => cancelOrders(call, ownOrders))
+console.log(`address acceptance run ${RUN_ID}`)
 let skipped = 0
 const adminOnly = async (name, fn) => { if (IS_ADMIN) return check(name, fn); skipped++; console.log(`  skip ${name} (platform admin, local only)`) }
 const ctx = {}
 const uniqueBuilding = () => String(800 + crypto.randomInt(0, 9000))
+try {
 
 await check("schemas: Bahrain needs building, road, block, recipient and contact number for delivery; other countries fall back", async () => {
   const r = await http("GET", "/sedra/address/schemas/bh")
@@ -124,18 +138,15 @@ await check("customer address book: structured, located, ready for delivery; leg
   assert(legacy.json.address.ready_for_delivery === false && legacy.json.address.missing_for_delivery.length > 0, "incomplete addresses can be saved but are not ready for delivery")
 })
 
-await check("checkout: saved address reused; incomplete Bahrain delivery refused in enforce mode, accepted and flagged in warn", async () => {
+await check("checkout: saved address reused; incomplete Bahrain delivery refused in enforce mode, accepted and flagged in warn", () => withLock(LOCKS.platformPolicy, async () => {
+  try {
   const tn = (await http("GET", "/store/sedra/tenant", { pk: PK })).json.tenant
   const cart = (await http("POST", "/store/carts", { token: ctx.cust.token, pk: PK, body: { region_id: tn.region_id } })).json.cart
-  const prods = (await http("GET", `/store/products?region_id=${tn.region_id}&limit=50`, { pk: PK })).json.products
-  const variant = prods.filter((p) => p.handle !== "qa-shop-gan-charger-65w").flatMap((p) => p.variants)[0]
-  const OP = S.api_clients.operator.token
-  const loc = (await http("POST", "/sedra/agent/invoke/inventory.stock_locations.list", { token: OP, body: { tenant: "qa-shop", input: {} } })).json?.data?.[0]?.id
-  if (loc) await http("POST", "/sedra/agent/invoke/inventory.levels.set", { token: OP, body: { tenant: "qa-shop", input: { variant_id: variant.id, location_id: loc, stocked_quantity: 50 }, idempotency_key: `restock-${rid()}` } })
-  await http("POST", `/store/carts/${cart.id}/line-items`, { token: ctx.cust.token, pk: PK, body: { variant_id: variant.id, quantity: 1 } })
+  const li = await http("POST", `/store/carts/${cart.id}/line-items`, { token: ctx.cust.token, pk: PK, body: { variant_id: runProduct.variant_id, quantity: 1 } })
+  assert(li.status === 200 && li.json?.cart?.items?.length === 1, `add to cart ${show(li)}`)
   const bad = await http("POST", `/store/sedra/carts/${cart.id}/delivery-address`, { token: ctx.cust.token, pk: PK, body: { address: { country_code: "bh", recipient_name: "Layla QA", phone: "+97336000002", block: "322" } } })
   assert(bad.status === 200 && bad.json.ok === false && bad.json.enforcement === "warn", show(bad))
-  const opt = (await http("GET", `/store/shipping-options?cart_id=${cart.id}`, { pk: PK })).json.shipping_options.find((o) => !/-pickup/.test(o.type?.code ?? "") && !o.data?.pickup)
+  const opt = stableShippingOption((await http("GET", `/store/shipping-options?cart_id=${cart.id}`, { pk: PK })).json.shipping_options, "delivery")
   await http("POST", `/store/carts/${cart.id}/shipping-methods`, { token: ctx.cust.token, pk: PK, body: { option_id: opt.id } })
   const pc = (await http("POST", "/store/payment-collections", { token: ctx.cust.token, pk: PK, body: { cart_id: cart.id } })).json.payment_collection
   await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { token: ctx.cust.token, pk: PK, body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
@@ -153,8 +164,11 @@ await check("checkout: saved address reused; incomplete Bahrain delivery refused
   const done = await http("POST", `/store/carts/${cart.id}/complete`, { token: ctx.cust.token, pk: PK })
   assert(done.json?.type === "order" && done.json.order?.id, show(done))
   ctx.order = done.json.order
-  await pol("delivery_address_enforcement", "warn")
-})
+  ownOrders.push(ctx.order.id)
+  } finally {
+    await pol("delivery_address_enforcement", "warn")
+  }
+}))
 
 await check("order snapshot is immutable; merchant sees delivery location with free directions links", async () => {
   await new Promise((r) => setTimeout(r, 1500))
@@ -205,17 +219,25 @@ await check("branches and booking locations use the same address standard", asyn
   assert(ok.status === 200 && ["pin_confirmed", "community_confirmed"].includes(ok.json.data.address.verification), show(ok))
 })
 
-await adminOnly("admin: schemas, block index (with open-data source) and area curation", async () => {
+await adminOnly("admin: schemas, block index (with open-data source) and area curation", () => withLock(LOCKS.addressBlock322, async () => {
+  try {
   const b = await http("GET", "/sedra/app/admin/address/blocks?country=bh&q=322", { token: adminTok })
   assert(b.json.blocks[0].code === "322" && b.json.blocks[0].source === "iga_open_data_places" && b.json.count >= 1, show(b))
   const cur = await http("POST", "/sedra/app/admin/address/blocks/322", { token: adminTok, body: { area_name: "Hoora", area_name_ar: "الحورة" } })
   assert(cur.json.block.area_name === "Hoora", show(cur))
   const r = await http("POST", "/sedra/address/resolve", { body: { country_code: "bh", block: "322" } })
   assert(r.json.area.name === "Hoora" && r.json.area.name_ar === "الحورة", "curated area name is returned")
-  await http("POST", "/sedra/app/admin/address/blocks/322", { token: adminTok, body: { area_name: null, area_name_ar: null } })
   const notAdmin = await http("GET", "/sedra/app/admin/address/blocks", { token: S.api_clients.operator.token })
   assert(notAdmin.status >= 401, "admin only")
-})
+  } finally {
+    await http("POST", "/sedra/app/admin/address/blocks/322", { token: adminTok, body: { area_name: null, area_name_ar: null } })
+  }
+}))
+
+} finally {
+  await undo.run()
+  releasePolicy()
+}
 
 console.log("\nKnown public addresses (official coordinates vs. Sedra block lookup):")
 for (const e of evidence) console.log(`  ${e.place.padEnd(26)} block ${e.block}  official ${e.official.join(",")}  returned ${e.returned.map((x) => x.toFixed(6)).join(",")}  ${e.distance_m} m  (${e.region}, ±${e.accuracy_m} m)`)

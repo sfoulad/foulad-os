@@ -2,12 +2,14 @@
  * Merchant gateway flow end to end, LOCAL ONLY, against a stand-in Tap server (no provider credentials exist yet):
  * connect + verify + enable a Tap sandbox account on qa-shop, checkout through the hosted page, return, server-side
  * confirmation, refund (approval), reconciliation, and refusal of unconfirmed or mismatched payments.
- * The backend must run with TAP_API_URL=http://localhost:9311 and SEDRA_PUBLIC_API_URL=http://localhost:9000.
- *   DEV_AUTH_SECRET=... node gateways-acceptance.mjs
+ * The backend must run with TAP_API_URL=http://localhost:<TAP_PORT> and SEDRA_PUBLIC_API_URL=<its own URL>; TAP_PORT
+ * defaults to 9311 (main backend). Each concurrent backend uses its own stand-in port (see README.md, port registry).
+ *   DEV_AUTH_SECRET=... [TAP_PORT=9411] node gateways-acceptance.mjs
  */
 import http from "node:http"
 import fs from "node:fs"
 import crypto from "node:crypto"
+import { RUN_ID, LOCKS, holdLock, cleanup, api, invoker, createRunProduct, stableShippingOption } from "./lib/fixtures.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 if (!/^http:\/\/(localhost|127\.0\.0\.1)/.test(BASE)) { console.error("gateways-acceptance runs only against a local backend"); process.exit(2) }
@@ -35,7 +37,9 @@ const tap = http.createServer((req, res) => {
     if (req.method === "POST" && req.url === "/v2/refunds") { const body = JSON.parse(b); refunds.push(body); const ch = charges.get(body.charge_id); if (ch) ch.refunds = { amount: (ch.refunds?.amount ?? 0) + body.amount }; return send(200, { id: `re_${rid()}`, status: "REFUNDED" }) }
     send(404, {})
   })
-}).listen(9311)
+})
+const TAP_PORT = Number(process.env.TAP_PORT || 9311)
+await new Promise((ok, fail) => { tap.once("error", (e) => fail(new Error(`stand-in Tap server cannot listen on ${TAP_PORT} (${e.code}); another run owns it: set TAP_PORT to your backend's TAP_API_URL port`))); tap.listen(TAP_PORT, ok) })
 
 async function call(method, path, { token, pk, body, redirect } = {}) {
   for (let i = 0; i < 8; i++) {
@@ -47,6 +51,15 @@ async function call(method, path, { token, pk, body, redirect } = {}) {
 }
 const admin = (await call("POST", "/sedra/app/auth/dev", { body: { secret: process.env.DEV_AUTH_SECRET, email: process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test", device_name: "gateways" } })).json.access_token
 const T = `/sedra/app/businesses/${QA}/payments/accounts`
+// Isolation (lib/fixtures.mjs): qa-shop's Tap sandbox account is one shared setting, so the whole run holds it
+// exclusively; carts buy only this run's own product.
+const releaseTap = await holdLock(LOCKS.qaShopTapAccount, { mode: "exclusive" })
+const releasePolicy = await holdLock(LOCKS.platformPolicy, { mode: "shared" })
+const undo = cleanup()
+const client = api(BASE)
+const capCall = invoker(client, { token: admin, tenant: QA })
+const runProduct = await createRunProduct(capCall, { tenant: QA, title: "QA Gateway item", price: 6.25, stock: 20, undo, approve: (id) => call("POST", `/sedra/app/approvals/${id}/decide`, { token: admin, body: { decision: "approve" } }) })
+console.log(`gateways acceptance run ${RUN_ID} (stand-in Tap on ${TAP_PORT})`)
 
 let account
 await check("tap sandbox account: live keys refused, connect, verify with the provider, enable", async () => {
@@ -70,13 +83,12 @@ await check("tap sandbox account: live keys refused, connect, verify with the pr
 
 async function cartReady() {
   const tn = (await call("GET", "/store/sedra/tenant", { pk: PK })).json.tenant
-  const cart = (await call("POST", "/store/carts", { pk: PK, body: { region_id: tn.region_id, email: `buyer-${rid()}@example.com` } })).json.cart
-  const prods = (await call("GET", `/store/products?region_id=${tn.region_id}&limit=20&fields=*variants.calculated_price,variants.inventory_quantity,variants.manage_inventory`, { pk: PK })).json.products
-  const v = prods.flatMap((p) => p.variants).find((x) => !x.manage_inventory || x.inventory_quantity > 0)
-  await call("POST", `/store/carts/${cart.id}/line-items`, { pk: PK, body: { variant_id: v.id, quantity: 1 } })
+  const cart = (await call("POST", "/store/carts", { pk: PK, body: { region_id: tn.region_id, email: `buyer-${RUN_ID}-${rid()}@example.com` } })).json.cart
+  const li = await call("POST", `/store/carts/${cart.id}/line-items`, { pk: PK, body: { variant_id: runProduct.variant_id, quantity: 1 } })
+  assert(li.status === 200 && li.json?.cart?.items?.length === 1, `add to cart ${li.status} ${JSON.stringify(li.json).slice(0, 200)}`)
   const addr = { first_name: "QA", last_name: "Buyer", address_1: "Road 1", city: "Manama", country_code: "bh", phone: "+97300000000" }
   await call("POST", `/store/carts/${cart.id}`, { pk: PK, body: { shipping_address: addr, billing_address: addr } })
-  const opt = (await call("GET", `/store/shipping-options?cart_id=${cart.id}`, { pk: PK })).json.shipping_options[0]
+  const opt = stableShippingOption((await call("GET", `/store/shipping-options?cart_id=${cart.id}`, { pk: PK })).json.shipping_options, "delivery")
   await call("POST", `/store/carts/${cart.id}/shipping-methods`, { pk: PK, body: { option_id: opt.id } })
   const pc = (await call("POST", "/store/payment-collections", { pk: PK, body: { cart_id: cart.id } })).json.payment_collection
   return { cart, pc }
@@ -133,6 +145,9 @@ await check("account removal stops the method at checkout", async () => {
   assert(!pp.json.payment_providers.some((p) => p.id === "pp_tap-sandbox_sedra"), "still offered")
 })
 
+await undo.run()
+releasePolicy()
+releaseTap()
 tap.close()
 console.log(`${total - failed}/${total} passed`)
 process.exit(failed ? 1 : 0)

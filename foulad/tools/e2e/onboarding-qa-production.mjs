@@ -12,6 +12,7 @@
  */
 import fs from "node:fs"
 import crypto from "node:crypto"
+import { RUN_ID, LOCKS, holdLock } from "./lib/fixtures.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
@@ -57,7 +58,10 @@ async function provision(o, name, activities) {
   return p.json.business
 }
 
-console.log(`Production QA acceptance (isolated QA businesses) against ${BASE}`)
+console.log(`Production QA acceptance (isolated QA businesses) against ${BASE} (run ${RUN_ID})`)
+// The onboarding policy (registration mode, phone requirement) is platform-wide and the local onboarding suite changes
+// it: hold it shared so these assertions never see that suite's temporary values (lib/fixtures.mjs).
+const releasePolicy = await holdLock(LOCKS.platformPolicy, { mode: "shared" })
 
 await check("QA owner: phone required, email-bound invitation applies, internal QA plan (never the commercial Free plan)", async () => {
   const t = await signIn("qa-sedra-owner-1@example.com")
@@ -201,5 +205,6 @@ await check("cleanup path: dry run lists only QA businesses created by test iden
 })
 
 console.log("\nEvidence:", JSON.stringify(evidence, null, 1))
+releasePolicy()
 console.log(`${total - failed}/${total} passed`)
 process.exit(failed ? 1 : 0)

@@ -7,6 +7,7 @@
  */
 import fs from "node:fs"
 import crypto from "node:crypto"
+import { RUN_ID, LOCKS, withLock, holdLock, cleanup, api, invoker, createRunProduct, cancelOrders, removeMembers, rejectApprovals, stableShippingOption, QA_OFFLINE_METHODS } from "./lib/fixtures.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
@@ -47,16 +48,22 @@ async function signIn(email) {
 }
 const inv = (token, cap, input = {}, write = true, tenant = T) => http("POST", `/sedra/app/invoke/${cap}`, { token, body: { tenant, input, ...(write ? { idempotency_key: `off-${rid()}` } : {}) } })
 
-async function restock(token, variantId) {
-  const loc = (await http("POST", "/sedra/app/invoke/inventory.stock_locations.list", { token, body: { tenant: T, input: {} } })).json?.data?.[0]?.id
-  if (loc) await http("POST", "/sedra/app/invoke/inventory.levels.set", { token, body: { tenant: T, input: { variant_id: variantId, location_id: loc, stocked_quantity: 50 }, idempotency_key: `restock-${rid()}` } })
-}
-const NOT_SHARED = (p) => p.handle !== "qa-shop-gan-charger-65w" // the acceptance suite's fixture product
-
-console.log(`Offline payments acceptance against ${BASE}`)
+console.log(`Offline payments acceptance against ${BASE} (run ${RUN_ID})`)
 const owner = await signIn(SUPER)
+// Isolation (lib/fixtures.mjs): the run buys only its own product, cancels its own open orders, removes the members it
+// invited, rejects the approval it leaves open, and changes the offline payment settings under the qa-shop lock.
+const undo = cleanup()
+const client = api(BASE)
+const call = invoker(client, { token: owner, tenant: T })
+const releasePolicy = await holdLock(LOCKS.platformPolicy, { mode: "shared" })
+const runProduct = await createRunProduct(call, { tenant: T, title: "QA Offline item", price: 3.5, stock: 40, undo, approve: (id) => http("POST", `/sedra/app/approvals/${id}/decide`, { token: owner, body: { decision: "approve" } }) })
+const invited = [], ownOrders = [], openApprovals = []
+undo.defer("remove invited members", () => removeMembers(call, invited))
+undo.defer("cancel this run's open orders", () => cancelOrders(call, ownOrders))
+undo.defer("reject this run's open approvals", () => rejectApprovals(client, owner, openApprovals))
 async function member(role) {
-  const email = `off-${role}-${rid()}@example.com`
+  const email = `off-${role}-${RUN_ID}-${rid()}@example.com`
+  invited.push(email)
   const r = await inv(owner, "team.invitations.create", { role, email })
   if (!r.json?.ok) throw new Error(`invite ${role}: ${JSON.stringify(r.json)}`)
   const tok = await signIn(email)
@@ -68,6 +75,9 @@ const operator = await member("operator")
 const viewer = await member("viewer")
 
 const IBAN = "BH67BMAG00001299123456"
+try {
+// The settings and the checkout offer are read and written together under the qa-shop offline-methods lock.
+await withLock(LOCKS.qaShopOfflineMethods, async () => {
 await check("settings: owners only; bank transfer needs valid bank details; cash in store is never offered online", async () => {
   const byManager = await inv(manager.tok, "payments.offline_methods.set", { methods: { cash_on_delivery: { enabled: true } } })
   assert(byManager.status === 403, `manager changed methods ${byManager.status}`)
@@ -77,11 +87,7 @@ await check("settings: owners only; bank transfer needs valid bank details; cash
   assert(badIban.json.error?.details?.reason === "invalid_iban", JSON.stringify(badIban.json).slice(0, 200))
   const store = await inv(owner, "payments.offline_methods.set", { methods: { cash_in_store: { enabled: true, offer_at_checkout: true } } })
   assert(!store.json.ok, "cash in store offered online")
-  const ok = await http("POST", `/sedra/app/businesses/${T}/payments/offline-methods`, { token: owner, body: { methods: {
-    cash_on_delivery: { enabled: true, instructions_en: "Please have the exact amount ready.", instructions_ar: "يرجى تجهيز المبلغ" },
-    cash_at_pickup: { enabled: true }, card_terminal: { enabled: true }, cash_in_store: { enabled: true },
-    bank_transfer: { enabled: true, bank: { bank_name: "QA Bank", account_name: "QA Shop WLL", iban: "bh67 bmag 0000 1299 1234 56", reference_instructions_en: "Use your order number as the reference:" } },
-  } } })
+  const ok = await http("POST", `/sedra/app/businesses/${T}/payments/offline-methods`, { token: owner, body: { methods: QA_OFFLINE_METHODS } })
   assert(ok.status === 200 && ok.json.methods.find((m) => m.method === "bank_transfer").bank.iban === IBAN, `${ok.status} ${JSON.stringify(ok.json).slice(0, 300)}`)
   const read = await http("GET", `/sedra/app/businesses/${T}/payments/offline-methods`, { token: viewer.tok })
   assert(read.status === 200 && read.json.methods.length === 5, `viewer read ${read.status}`)
@@ -96,18 +102,17 @@ await check("checkout offers only enabled online methods, with instructions and 
   assert(r.json.offline_methods.find((m) => m.method === "cash_on_delivery").applies_to === "delivery", "applies_to")
   assert(Array.isArray(r.json.payment_providers), "payment_providers kept")
 })
+})
 
 async function cartReady(kind = "delivery") {
   const tn = (await http("GET", "/store/sedra/tenant", { pk: PK })).json.tenant
-  const cart = (await http("POST", "/store/carts", { pk: PK, body: { region_id: tn.region_id, email: `buyer-${rid()}@example.com` } })).json.cart
-  const prods = (await http("GET", `/store/products?region_id=${tn.region_id}&limit=50&fields=*variants.calculated_price,variants.inventory_quantity,variants.manage_inventory`, { pk: PK })).json.products
-  const v = prods.filter(NOT_SHARED).flatMap((p) => p.variants).find((x) => !x.manage_inventory || x.inventory_quantity > 2) ?? prods.filter(NOT_SHARED)[0].variants[0]
-  await restock(owner, v.id)
-  await http("POST", `/store/carts/${cart.id}/line-items`, { pk: PK, body: { variant_id: v.id, quantity: 2 } })
+  const cart = (await http("POST", "/store/carts", { pk: PK, body: { region_id: tn.region_id, email: `buyer-${RUN_ID}-${rid()}@example.com` } })).json.cart
+  const li = await http("POST", `/store/carts/${cart.id}/line-items`, { pk: PK, body: { variant_id: runProduct.variant_id, quantity: 2 } })
+  assert(li.status === 200 && li.json?.cart?.items?.length === 1, `add to cart ${li.status} ${JSON.stringify(li.json).slice(0, 200)}`)
   const addr = { first_name: "QA", last_name: "Buyer", address_1: "Road 1", city: "Manama", country_code: "bh", phone: "+97300000000" }
   await http("POST", `/store/carts/${cart.id}`, { pk: PK, body: { shipping_address: addr, billing_address: addr } })
   const opts = (await http("GET", `/store/shipping-options?cart_id=${cart.id}`, { pk: PK })).json.shipping_options
-  const opt = opts.find((o) => (kind === "pickup") === !!(o.data?.pickup || /-pickup(-|$)/.test(o.type?.code ?? "")))
+  const opt = stableShippingOption(opts, kind)
   assert(opt, `no ${kind} option`)
   await http("POST", `/store/carts/${cart.id}/shipping-methods`, { pk: PK, body: { option_id: opt.id } })
   const pc = (await http("POST", "/store/payment-collections", { pk: PK, body: { cart_id: cart.id } })).json.payment_collection
@@ -130,6 +135,7 @@ await check("cash on delivery: order placed NOT PAID; awaiting offline payment o
   const done = await http("POST", `/store/carts/${cart.id}/complete`, { pk: PK })
   assert(done.json.type === "order", JSON.stringify(done.json).slice(0, 300))
   ctx.order = done.json.order
+  ownOrders.push(ctx.order.id)
   const o = (await inv(viewer.tok, "orders.get", { id: ctx.order.id }, false)).json.data
   assert(o.payment_summary.payment_state === "not_paid" && o.payment_summary.paid === 0 && Math.abs(o.payment_summary.outstanding - o.total) < 0.0005, JSON.stringify(o.payment_summary))
   assert(o.payment_summary.awaiting_offline_method === "cash_on_delivery", "awaiting method")
@@ -215,7 +221,8 @@ await check("confirmation, then reversal by the owner keeps the original; refund
 })
 
 await check("reports: method classified, reversal excluded from paid and refunds; merchant money, not Sedra revenue", async () => {
-  const from = new Date(Date.now() - 3600e3).toISOString()
+  // From just before this run's order: concurrent runs add many transactions within the hour.
+  const from = new Date(Date.parse(ctx.order.created_at ?? Date.now()) - 60e3).toISOString()
   const tx = await http("GET", `/sedra/app/businesses/${T}/reports/transactions?environment=sandbox&from=${encodeURIComponent(from)}&limit=200`, { token: owner })
   const row = (tx.json.transactions ?? tx.json.rows ?? []).find((x) => x.id === ctx.order.id)
   assert(row, `order not in transactions ${tx.status} ${JSON.stringify(tx.json).slice(0, 200)}`)
@@ -225,20 +232,23 @@ await check("reports: method classified, reversal excluded from paid and refunds
 })
 
 await check("manual order: cash in store recorded without a checkout; AI credentials can never record money", async () => {
-  const prods = (await inv(owner, "catalog.products.search", { limit: 20 }, false)).json.data.products
-  const v = prods.filter(NOT_SHARED).flatMap((p) => p.variants).find((x) => x.stock === null || x.stock > 1) ?? prods.filter(NOT_SHARED)[0].variants[0]
-  await restock(owner, v.id)
-  const mo = await inv(owner, "orders.create", { items: [{ variant_id: v.id, quantity: 1 }], guest: { email: `walkin-${rid()}@example.com` } })
+  const mo = await inv(owner, "orders.create", { items: [{ variant_id: runProduct.variant_id, quantity: 1 }], guest: { email: `walkin-${RUN_ID}-${rid()}@example.com` } })
   assert(mo.json.ok, JSON.stringify(mo.json).slice(0, 300))
+  ownOrders.push(mo.json.data.order_id)
   const g = (await inv(owner, "orders.get", { id: mo.json.data.order_id }, false)).json.data
   const r = await inv(manager.tok, "payments.record", { order_id: g.id, amount: g.total, method: "cash_in_store" })
   assert(r.json.ok && r.json.data.balance.payment_state === "paid", JSON.stringify(r.json).slice(0, 300))
   const ai = await http("POST", "/sedra/agent/invoke/payments.record", { token: S.api_clients.operator.token, body: { tenant: T, input: { order_id: g.id, amount: 1, method: "cash_in_store" }, idempotency_key: `ai-${rid()}` } })
   // AI may only propose: an approval request is created and nothing is recorded.
+  openApprovals.push(ai.json?.approval_id)
   assert(ai.status === 202 && ai.json.status === "pending_approval", `AI call ${ai.status}`)
   const led = await inv(viewer.tok, "payments.records.list", { order_id: g.id }, false)
   assert(led.json.ok && led.json.data.records.length === 1 && led.json.data.balance.outstanding === 0, JSON.stringify(led.json).slice(0, 200))
 })
 
+} finally {
+  await undo.run()
+  releasePolicy()
+}
 console.log(`${total - failed}/${total} passed`)
 process.exit(failed ? 1 : 0)

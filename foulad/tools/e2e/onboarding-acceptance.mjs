@@ -12,6 +12,7 @@
  */
 import crypto from "node:crypto"
 import { execFileSync } from "node:child_process"
+import { RUN_ID, LOCKS, holdLock } from "./lib/fixtures.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)) { console.error("onboarding-acceptance is local-only (it edits dates in the local database)."); process.exit(2) }
@@ -20,7 +21,20 @@ if (!SECRET) { console.error("DEV_AUTH_SECRET is required"); process.exit(2) }
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
 const PG = process.env.PG_CONTAINER || "foulad-os-dev-postgres-1"
 const rid = () => crypto.randomBytes(5).toString("hex")
-const num = () => `+1${crypto.randomInt(201, 999)}55501${String(crypto.randomInt(0, 100)).padStart(2, "0")}`
+// Fictional +1 NXX 555-01XX numbers: only ~80,000 exist and every run keeps its numbers, so a random pick collides
+// more and more often ("number already verified"). num() picks one no account holds yet (checked in the database).
+const randomNum = () => `+1${crypto.randomInt(201, 999)}55501${String(crypto.randomInt(0, 100)).padStart(2, "0")}`
+const issuedNums = new Set()
+const num = () => {
+  for (let i = 0; i < 50; i++) {
+    const n = randomNum()
+    if (issuedNums.has(n)) continue
+    let used = false
+    try { used = sql(`select 1 from foulad_phone_verification where phone_e164 = '${n}' and status = 'active' limit 1`) === "1" } catch {}
+    if (!used) { issuedNums.add(n); return n }
+  }
+  throw new Error("no free fictional phone number found")
+}
 let failed = 0, total = 0
 const assert = (c, m) => { if (!c) throw new Error(m) }
 async function check(name, fn) { total++; try { await fn(); console.log(`  ok   ${name}`) } catch (e) { failed++; console.log(`  FAIL ${name}: ${e.message}`) } }
@@ -35,7 +49,10 @@ async function http(method, path, { token, body, pk, headers } = {}) {
 }
 const reason = (r) => r.json?.error?.details?.reason ?? r.json?.error?.code
 const show = (r) => `${r.status} ${JSON.stringify(r.json).slice(0, 300)}`
-const sql = (q) => execFileSync("docker", ["exec", PG, "psql", "-U", process.env.PG_USER || "foulad", "-d", "foulad_os", "-tAc", q], { encoding: "utf8" }).trim()
+// The database the backend under test uses (DATABASE_URL), so a backend with its own database is never edited by
+// mistake through the shared one.
+const PG_DB = process.env.PG_DATABASE || (() => { try { return new URL(process.env.DATABASE_URL).pathname.slice(1) } catch { return "foulad_os" } })()
+const sql = (q) => execFileSync("docker", ["exec", PG, "psql", "-U", process.env.PG_USER || "foulad", "-d", PG_DB, "-tAc", q], { encoding: "utf8" }).trim()
 
 async function signIn(email) {
   const r = await http("POST", "/sedra/app/auth/dev", { body: { secret: SECRET, email } })
@@ -50,11 +67,16 @@ const verifyPhone = (tok, phone) => app(tok).post("/me/phone", { provider: "dev"
 const pdf = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n").toString("base64")
 const TERMS = { version: "2026-11-29", accepted: true }
 
-console.log(`Onboarding & verification acceptance against ${BASE}`)
+console.log(`Onboarding & verification acceptance against ${BASE} (run ${RUN_ID}, database ${PG_DB})`)
+// Isolation (lib/fixtures.mjs): this suite changes PLATFORM-WIDE onboarding policies throughout, so it holds the policy
+// lock exclusively for the whole run (other suites hold it shared) and restores every policy in finally.
+const releasePolicy = await holdLock(LOCKS.platformPolicy, { mode: "exclusive" })
 const admin = app(await signIn(SUPER))
 const pol = (key, value) => admin.post("/admin/onboarding/policy", { key, value, reason: "acceptance suite" })
 const original = (await admin.get("/admin/onboarding/policy")).json?.policy
 assert(original, "policy readable")
+let qaPlanBefore = null, qaLimitBefore = 3, qaCaptured = false
+try {
 // Fixture registrations from earlier runs would (correctly) count as claims by other businesses: retire them.
 sql(`update foulad_business_verification set deleted_at = now() where registration_number like '99000%' and deleted_at is null`)
 await pol("registration_mode", "invitation_only"); await pol("free_business_limit", 1); await pol("phone_requirement", "onboarding_only"); await pol("verification_enforcement", "new_businesses")
@@ -73,8 +95,9 @@ await pol("free_plan_code", null)
   void dev
 }
 await admin.post("/admin/plans", { code: "qa-suite", name: "QA suite plan (internal test)", classification: "internal_test", entitlements: { modules: { "commerce.physical": true, reservations: true }, features: { website_publishing: true }, limits: { staff: 3, locations: 1 } } })
-const qaPlanBefore = (await admin.get("/admin/onboarding/policy")).json?.policy?.qa_plan_code ?? null
-const qaLimitBefore = (await admin.get("/admin/onboarding/policy")).json?.policy?.qa_business_limit ?? 3
+qaPlanBefore = (await admin.get("/admin/onboarding/policy")).json?.policy?.qa_plan_code ?? null
+qaLimitBefore = (await admin.get("/admin/onboarding/policy")).json?.policy?.qa_business_limit ?? 3
+qaCaptured = true
 await pol("qa_plan_code", "qa-suite"); await pol("qa_business_limit", 1)
 
 async function newMerchant(label, { phone = num(), invite = true, draft = {} } = {}) {
@@ -534,7 +557,11 @@ await check("existing businesses are unaffected (transition): qa-shop keeps its 
   assert(real.every((b) => b.can_transact_now), JSON.stringify(real.filter((b) => !b.can_transact_now)))
 })
 
-for (const [k, v] of Object.entries(original)) if (["registration_mode", "free_business_limit", "phone_requirement", "verification_enforcement", "free_plan_code"].includes(k)) await pol(k, v)
-await pol("qa_plan_code", qaPlanBefore); await pol("qa_business_limit", qaLimitBefore)
+} finally {
+  // Restore every policy this suite touches (countries and the phone requirement are also reset by their checks).
+  for (const [k, v] of Object.entries(original)) if (["registration_mode", "free_business_limit", "phone_requirement", "verification_enforcement", "free_plan_code", "countries", "phone_production_ready"].includes(k)) await pol(k, v)
+  if (qaCaptured) { await pol("qa_plan_code", qaPlanBefore); await pol("qa_business_limit", qaLimitBefore) }
+  releasePolicy()
+}
 console.log(`\n${total - failed}/${total} passed`)
 process.exit(failed ? 1 : 0)

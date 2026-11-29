@@ -8,6 +8,7 @@
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... SUPERADMIN_EMAIL=... node qa-fixtures.mjs
  */
 import fs from "node:fs"
+import { LOCKS, withLock } from "./lib/fixtures.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const FILE = process.env.SECRETS || "../../apps/backend/.seed-secrets.json"
@@ -80,7 +81,8 @@ if (promo.status !== 200 && promo.json?.error?.code !== "conflict") must(promo, 
     if (full?.variants?.[0]?.id) counts.push({ variant_id: full.variants[0].id, quantity: 8 })
   }
   const nonce = Math.random().toString(36).slice(2) + Date.now()
-  const r = await fetch(`${BASE}/sedra/devices/reconcile`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${S.devices["QATM-001"]}`, "x-device-timestamp": String(Date.now()), "x-device-nonce": nonce }, body: JSON.stringify({ counts }) })
+  // The machine's stock is shared with the platform suite's vending checks (lib/fixtures.mjs lock).
+  const r = await withLock(LOCKS.vendingMachine, () => fetch(`${BASE}/sedra/devices/reconcile`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${S.devices["QATM-001"]}`, "x-device-timestamp": String(Date.now()), "x-device-nonce": nonce }, body: JSON.stringify({ counts }) }))
   if (r.status !== 200) throw new Error(`machine stock ${r.status} ${await r.text()}`)
 }
 

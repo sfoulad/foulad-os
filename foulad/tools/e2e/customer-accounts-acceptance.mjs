@@ -9,6 +9,7 @@
  */
 import fs from "node:fs"
 import crypto from "node:crypto"
+import { RUN_ID, LOCKS, holdLock, cleanup, api, devSignIn, invoker, createRunProduct, cancelOrders, stableShippingOption, ensureQaOfflineMethods } from "./lib/fixtures.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
@@ -39,24 +40,31 @@ async function emailSignIn(email) {
 }
 const me = (tok, path, opts = {}) => http(opts.method ?? "GET", `/sedra/customer${path}`, { token: tok, pk: opts.store ? PK : undefined, body: opts.body })
 const ctx = {}
-// Self-healing fixture: top up the QA product this suite buys (QA operator credential, QA Shop only).
-async function restock(variantId) {
-  const OP = S.api_clients.operator.token
-  const loc = (await http("POST", "/sedra/agent/invoke/inventory.stock_locations.list", { token: OP, body: { tenant: "qa-shop", input: {} } })).json?.data?.[0]?.id
-  if (loc) await http("POST", "/sedra/agent/invoke/inventory.levels.set", { token: OP, body: { tenant: "qa-shop", input: { variant_id: variantId, location_id: loc, stocked_quantity: 50 }, idempotency_key: `restock-${rid()}` } })
+// Isolation (lib/fixtures.mjs): the run buys only its own product (created with stock, removed at the end), cancels its
+// own orders so their reservations do not pile up, and does not rely on another suite having set up cash on delivery.
+const undo = cleanup()
+const client = api(BASE)
+const owner = await devSignIn(client, process.env.DEV_AUTH_SECRET, process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test")
+const call = invoker(client, { token: owner, tenant: "qa-shop" })
+const releasePolicy = await holdLock(LOCKS.platformPolicy, { mode: "shared" })
+await ensureQaOfflineMethods(client, owner)
+const runProduct = await createRunProduct(call, { tenant: "qa-shop", title: "QA Customer item", price: 2.75, stock: 30, undo, approve: (id) => http("POST", `/sedra/app/approvals/${id}/decide`, { token: owner, body: { decision: "approve" } }) })
+const ownOrders = []
+undo.defer("cancel this run's orders", () => cancelOrders(call, ownOrders))
+async function anyVariant() {
+  return { id: runProduct.variant_id }
 }
-async function anyVariant(tn) {
-  const prods = (await http("GET", `/store/products?region_id=${tn.region_id}&limit=50`, { pk: PK })).json.products
-  const v = prods.filter((p) => p.handle !== "qa-shop-gan-charger-65w")[0].variants[0]
-  await restock(v.id)
-  return v
+async function addItem(cartId, variantId, token) {
+  const li = await http("POST", `/store/carts/${cartId}/line-items`, { token, pk: PK, body: { variant_id: variantId, quantity: 1 } })
+  assert(li.status === 200 && li.json?.cart?.items?.length >= 1, `add to cart ${li.status} ${JSON.stringify(li.json).slice(0, 200)}`)
 }
-console.log(`Customer accounts acceptance against ${BASE}`)
+console.log(`Customer accounts acceptance against ${BASE} (run ${RUN_ID})`)
+try {
 
 await check("providers and passwordless email: real addresses need an email provider; wrong codes are limited", async () => {
   const p = await http("GET", "/sedra/customer/auth/providers")
   assert(p.status === 200 && "email" in p.json && "apple" in p.json && "google" in p.json, JSON.stringify(p.json))
-  const email = `cust-${rid()}@example.com`
+  const email = `cust-${RUN_ID}-${rid()}@example.com`
   const s = await http("POST", "/sedra/customer/auth/email/start", { body: { email }, dev: true })
   assert(/^\d{6}$/.test(s.json.test_code), "test code")
   const wrong = await http("POST", "/sedra/customer/auth/email/verify", { body: { email, code: s.json.test_code === "000000" ? "111111" : "000000" } })
@@ -90,14 +98,14 @@ await check("signed-in checkout: the order is saved to the account, unpaid (cash
   const cart = (await http("POST", "/store/carts", { token: ctx.A.token, pk: PK, body: { region_id: tn.region_id } })).json.cart
   assert(cart.customer_id === ctx.A.customer_id, "cart not attached to the customer")
   const v = await anyVariant(tn)
-  await http("POST", `/store/carts/${cart.id}/line-items`, { token: ctx.A.token, pk: PK, body: { variant_id: v.id, quantity: 1 } })
+  await addItem(cart.id, v.id, ctx.A.token)
   const addr = { first_name: "Layla", last_name: "QA", address_1: ctx.addr.address_1, address_2: "Flat 22", city: "Seef", country_code: "bh", phone: "+97333000000" }
   await http("POST", `/store/carts/${cart.id}`, { token: ctx.A.token, pk: PK, body: { shipping_address: addr, billing_address: addr } })
   const rem = await me(ctx.A.token, "/account/cart", { method: "POST", store: true, body: { cart_id: cart.id } })
   assert(rem.json.cart_id === cart.id, "cart remembered")
   const saved = await me(ctx.A.token, "/account/cart", { store: true })
   assert(saved.json.cart_id === cart.id, "cart recovered")
-  const opt = (await http("GET", `/store/shipping-options?cart_id=${cart.id}`, { pk: PK })).json.shipping_options.find((o) => !/-pickup/.test(o.type?.code ?? "") && !o.data?.pickup)
+  const opt = stableShippingOption((await http("GET", `/store/shipping-options?cart_id=${cart.id}`, { pk: PK })).json.shipping_options, "delivery")
   await http("POST", `/store/carts/${cart.id}/shipping-methods`, { token: ctx.A.token, pk: PK, body: { option_id: opt.id } })
   const pc = (await http("POST", "/store/payment-collections", { token: ctx.A.token, pk: PK, body: { cart_id: cart.id } })).json.payment_collection
   const ses = await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { token: ctx.A.token, pk: PK, body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
@@ -105,6 +113,7 @@ await check("signed-in checkout: the order is saved to the account, unpaid (cash
   const done = await http("POST", `/store/carts/${cart.id}/complete`, { token: ctx.A.token, pk: PK })
   assert(done.json.type === "order", JSON.stringify(done.json).slice(0, 200))
   ctx.order = done.json.order
+  ownOrders.push(ctx.order.id)
   const store = await me(ctx.A.token, "/account/orders", { store: true })
   assert(store.json.orders.some((o) => o.id === ctx.order.id && o.payment_state === "not_paid" && o.outstanding > 0 && o.delivery_status === "received"), JSON.stringify(store.json).slice(0, 300))
   const central = await me(ctx.A.token, "/account/orders")
@@ -128,7 +137,7 @@ await check("cancellation request goes to the business; nothing is cancelled aut
 })
 
 await check("isolation: another customer cannot see or act on this order; no store-wide data", async () => {
-  ctx.B = { email: `cust-b-${rid()}@example.com` }
+  ctx.B = { email: `cust-b-${RUN_ID}-${rid()}@example.com` }
   Object.assign(ctx.B, await emailSignIn(ctx.B.email))
   const g = await me(ctx.B.token, `/account/orders/${ctx.order.id}`)
   assert(g.status === 404, `other customer read the order ${g.status}`)
@@ -140,7 +149,8 @@ await check("isolation: another customer cannot see or act on this order; no sto
 
 await check("wishlist per store, marketing consent by the customer, sign-in methods (last one protected)", async () => {
   const tn = (await http("GET", "/store/sedra/tenant", { pk: PK })).json.tenant
-  const p = (await http("GET", `/store/products?region_id=${tn.region_id}&limit=1`, { pk: PK })).json.products[0]
+  const p = (await http("GET", `/store/products?region_id=${tn.region_id}&handle=${runProduct.handle}`, { pk: PK })).json.products[0]
+  assert(p?.id === runProduct.id, "run product visible on the storefront")
   const add = await me(ctx.A.token, "/account/wishlist", { method: "POST", store: true, body: { product_id: p.id } })
   assert(add.status === 200, `wishlist add ${add.status}`)
   const noStore = await me(ctx.A.token, "/account/wishlist", { method: "POST", body: { product_id: p.id } })
@@ -160,19 +170,20 @@ await check("wishlist per store, marketing consent by the customer, sign-in meth
 })
 
 await check("guest orders are claimed only after the email is proved", async () => {
-  const email = `guest-${rid()}@example.com`
+  const email = `guest-${RUN_ID}-${rid()}@example.com`
   const tn = (await http("GET", "/store/sedra/tenant", { pk: PK })).json.tenant
   const cart = (await http("POST", "/store/carts", { pk: PK, body: { region_id: tn.region_id, email } })).json.cart
   const v = await anyVariant(tn)
-  await http("POST", `/store/carts/${cart.id}/line-items`, { pk: PK, body: { variant_id: v.id, quantity: 1 } })
+  await addItem(cart.id, v.id)
   const addr = { first_name: "Guest", last_name: "QA", address_1: "Road 1", city: "Manama", country_code: "bh", phone: "+97300000000" }
   await http("POST", `/store/carts/${cart.id}`, { pk: PK, body: { shipping_address: addr, billing_address: addr } })
-  const opt = (await http("GET", `/store/shipping-options?cart_id=${cart.id}`, { pk: PK })).json.shipping_options.find((o) => !/-pickup/.test(o.type?.code ?? ""))
+  const opt = stableShippingOption((await http("GET", `/store/shipping-options?cart_id=${cart.id}`, { pk: PK })).json.shipping_options, "delivery")
   await http("POST", `/store/carts/${cart.id}/shipping-methods`, { pk: PK, body: { option_id: opt.id } })
   const pc = (await http("POST", "/store/payment-collections", { pk: PK, body: { cart_id: cart.id } })).json.payment_collection
   await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { pk: PK, body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
   const done = await http("POST", `/store/carts/${cart.id}/complete`, { pk: PK })
   assert(done.json.type === "order", JSON.stringify(done.json).slice(0, 200))
+  ownOrders.push(done.json.order.id)
   const other = await me(ctx.B.token, "/account/claim-orders", { method: "POST" })
   assert(!(await me(ctx.B.token, "/account/orders")).json.orders.some((o) => o.id === done.json.order.id), "claimed with a different email")
   const owner = await emailSignIn(email)
@@ -210,5 +221,9 @@ await check("data export and account deletion (orders stay with the store; signi
   assert(fresh.customer_id !== ctx.B.customer_id, "deleted account came back")
 })
 
+} finally {
+  await undo.run()
+  releasePolicy()
+}
 console.log(`${total - failed}/${total} passed`)
 process.exit(failed ? 1 : 0)
