@@ -13,6 +13,17 @@ const GATEWAY_FIELDS = {
   reason: { type: "string", maxLength: 500, description: "Why this sensitive change is requested (shown to the human approver)." },
 } as const
 
+/**
+ * Destructive = may delete, cancel, reverse, overwrite or take something offline (MCP destructiveHint). Core may set
+ * `destructive` / `open_world` on a capability explicitly; otherwise the capability name decides. Additive creates and
+ * draft edits are not destructive. Enforced by test/tool-annotations.test.mjs for every current and future tool.
+ */
+const DESTRUCTIVE = /(^|[._])(delete|remove|cancel|refund|reverse|void|unpublish|revoke|rollback|discard|deactivate|disable|archive|withdraw|leave|suspend|levels[._]set|bulk[._]update|set[._]status|reschedule|no[._]show|publish|moderate)([._]|$)/
+const OPEN_WORLD = /(^|[._])(import_url|fetch_url|web_)/
+export const isDestructive = (c: Pick<CapabilityDescriptor, "name" | "action"> & { destructive?: boolean }) =>
+  c.action === "read" ? false : typeof c.destructive === "boolean" ? c.destructive : c.action === "sensitive" || DESTRUCTIVE.test(c.name)
+export const isOpenWorld = (c: { name: string; open_world?: boolean }) => (typeof c.open_world === "boolean" ? c.open_world : OPEN_WORLD.test(c.name))
+
 /** Builds an MCP tool definition from a protocol-neutral Foulad capability descriptor. */
 export function toMcpTool(c: CapabilityDescriptor) {
   const base = c.input_schema && c.input_schema.type === "object" ? c.input_schema : { type: "object", properties: {} }
@@ -40,9 +51,10 @@ export function toMcpTool(c: CapabilityDescriptor) {
     annotations: {
       title: c.title,
       readOnlyHint: c.action === "read",
-      destructiveHint: c.action === "sensitive",
-      idempotentHint: c.action !== "read",
-      openWorldHint: false,
+      destructiveHint: isDestructive(c as any),
+      // Reads are naturally idempotent; writes are idempotent per idempotency_key (a retry never repeats the change).
+      idempotentHint: true,
+      openWorldHint: isOpenWorld(c as any),
     },
   }
 }

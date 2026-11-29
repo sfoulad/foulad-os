@@ -207,5 +207,103 @@ await check("connect code remains an alternative method", async () => {
   assert(r.status === 302 && new URL(r.location).searchParams.get("code"), `${r.status} ${r.location}`)
 })
 
+const CC = "https://claude.ai/oauth/claude-code-client-metadata"
+const form = (o) => new URLSearchParams(o)
+async function tokenCall(o) {
+  const r = await fetch(GW + "/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form(o) })
+  return { status: r.status, json: await r.json().catch(() => null) }
+}
+
+await check("CIMD (Claude Code's published document): sign-in, consent, loopback redirect on any port, token exchange", async () => {
+  const b = browser()
+  const verifier = b64u(crypto.randomBytes(32)), state = rid(), port = 40000 + crypto.randomInt(0, 9999)
+  const redirect = `http://localhost:${port}/callback`
+  const q = new URLSearchParams({ response_type: "code", client_id: CC, redirect_uri: redirect, code_challenge: b64u(crypto.createHash("sha256").update(verifier).digest()), code_challenge_method: "S256", state, scope: "sedra", resource: `${GW}/mcp` })
+  const login = await b.go("GET", `/authorize?${q}`)
+  assert(login.status === 200 && /Claude Code/.test(login.text) && login.text.includes(`localhost:${port}`), `cimd login ${login.status}`)
+  const code = await emailCode(ctx.email)
+  const v = await b.go("POST", "/authorize/email/verify", { s: field(login.text, "s"), email: ctx.email, code })
+  const c = await b.go("GET", v.location)
+  const r = await b.go("POST", "/authorize/consent", { s: field(c.text, "s"), csrf: field(c.text, "csrf"), decision: "approve", tenant: ctx.tenant, access: "assistant", scope: ["platform:read", "catalog:read", "catalog:write", "reports:read", "storefront:read", "storefront:write", "operations:read"], days: "30" })
+  assert(r.status === 302 && r.location.startsWith(redirect), `${r.status} ${r.location}`)
+  const t = await tokenCall({ grant_type: "authorization_code", code: new URL(r.location).searchParams.get("code"), redirect_uri: redirect, client_id: CC, code_verifier: verifier, resource: `${GW}/mcp` })
+  assert(t.status === 200 && t.json.access_token && t.json.refresh_token && t.json.expires_in > 0, JSON.stringify(t.json))
+  ctx.cc = { access: t.json.access_token, refresh: t.json.refresh_token }
+})
+
+await check("tool discovery and authorized execution: read, write dry-run, and human approval for publishing", async () => {
+  const init = await mcp(ctx.cc.access, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude-code-like", version: "1" } })
+  const sid = init.sid
+  const list = (await mcp(ctx.cc.access, "tools/list", {}, sid)).data.result.tools
+  const bad = list.filter((t) => !t.annotations || typeof t.annotations.readOnlyHint !== "boolean" || !(t.title || t.annotations.title) || t.name.length > 64)
+  assert(list.length > 10 && bad.length === 0, `tools missing title/annotations: ${bad.map((t) => t.name).join(",")}`)
+  const read = await mcp(ctx.cc.access, "tools/call", { name: "reports_business_overview", arguments: { tenant: ctx.tenant } }, sid)
+  assert(read.data?.result && !read.data.result.isError, `read ${JSON.stringify(read.data).slice(0, 300)}`)
+  const draft = await mcp(ctx.cc.access, "tools/call", { name: "catalog_categories_create", arguments: { tenant: ctx.tenant, name: `MCP test ${rid()}`, idempotency_key: `k-${rid()}`, dry_run: true } }, sid)
+  assert(draft.data?.result && /dry_run|preview|would/i.test(JSON.stringify(draft.data.result)), `dry run ${JSON.stringify(draft.data).slice(0, 300)}`)
+  const pub = await mcp(ctx.cc.access, "tools/call", { name: "website_publish", arguments: { tenant: ctx.tenant, idempotency_key: `k-${rid()}` } }, sid)
+  assert(/pending_approval|approval/i.test(JSON.stringify(pub.data)), `publish needs approval ${JSON.stringify(pub.data).slice(0, 300)}`)
+})
+
+await check("token refresh rotates; superseded refresh tokens are refused with invalid_grant", async () => {
+  const r1 = await tokenCall({ grant_type: "refresh_token", refresh_token: ctx.cc.refresh, client_id: CC, resource: `${GW}/mcp` })
+  assert(r1.status === 200 && r1.json.access_token && r1.json.refresh_token && r1.json.refresh_token !== ctx.cc.refresh, JSON.stringify(r1.json))
+  const init = await mcp(r1.json.access_token, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "x", version: "1" } })
+  assert(init.status === 200, "new access token works")
+  // The newest refresh token rotates again; after that, the original (two generations back) is refused.
+  const r2 = await tokenCall({ grant_type: "refresh_token", refresh_token: r1.json.refresh_token, client_id: CC, resource: `${GW}/mcp` })
+  assert(r2.status === 200 && r2.json.refresh_token !== r1.json.refresh_token, JSON.stringify(r2.json))
+  const old = await tokenCall({ grant_type: "refresh_token", refresh_token: ctx.cc.refresh, client_id: CC })
+  assert(old.status === 400 && old.json.error === "invalid_grant", JSON.stringify(old.json))
+  ctx.cc = { access: r2.json.access_token, refresh: r2.json.refresh_token }
+})
+
+await check("RFC 7009 revocation of the access token ends MCP access", async () => {
+  const r = await fetch(GW + "/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form({ token: ctx.cc.access, client_id: CC }) })
+  assert(r.status === 200, `revoke ${r.status}`)
+  const after = await mcp(ctx.cc.access, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "x", version: "1" } })
+  assert(after.status === 401, `after revoke ${after.status}`)
+})
+
+await check("disconnecting in Sedra also ends the OAuth grant: refresh returns invalid_grant", async () => {
+  const conns = (await core("GET", `/sedra/app/businesses/${ctx.tenant}/ai/connections`, { token: ctx.ownerTok })).json
+  const mine = (conns.connections ?? conns).filter((x) => x.authorized_by === ctx.ownerId && x.status === "active" && x.client_name === "Claude Code")
+  assert(mine.length >= 1, "connection listed")
+  for (const m of mine) await core("POST", `/sedra/app/businesses/${ctx.tenant}/ai/connections/${m.id}/revoke`, { token: ctx.ownerTok })
+  const r = await tokenCall({ grant_type: "refresh_token", refresh_token: ctx.cc.refresh, client_id: CC })
+  assert(r.status === 400 && r.json.error === "invalid_grant", JSON.stringify(r.json))
+})
+
+await check("malicious client metadata and redirects are refused before any consent", async () => {
+  const pkce = { code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", code_challenge_method: "S256", response_type: "code", state: "x", scope: "sedra" }
+  const tryAuth = async (client_id, redirect_uri) => (await fetch(`${GW}/authorize?${new URLSearchParams({ ...pkce, client_id, redirect_uri })}`, { redirect: "manual" }))
+  const cases = [
+    ["http metadata URL", "http://claude.ai/oauth/claude-code-client-metadata", "http://localhost:5000/callback"],
+    ["private address (SSRF)", "https://127.0.0.1/metadata.json", "http://localhost:5000/callback"],
+    ["internal hostname (SSRF)", "https://169.254.169.254/latest/meta-data/x", "http://localhost:5000/callback"],
+    ["document whose client_id differs from its URL", "https://claude.ai/oauth/claude-code-client-metadata?x=1", "http://localhost:5000/callback"],
+    ["redirect not in the document", CC, "https://evil.example/callback"],
+  ]
+  for (const [name, cid, ru] of cases) {
+    const r = await tryAuth(cid, ru)
+    const body = await r.text()
+    assert(r.status >= 400 && !/Sign in to connect/.test(body) && !(r.headers.get("location") ?? "").includes("evil.example"), `${name}: ${r.status}`)
+  }
+  const reg = await (await fetch(GW + "/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: "Plain http", redirect_uris: ["http://evil.example/cb"], token_endpoint_auth_method: "none" }) })).json()
+  if (reg.client_id) {
+    const r = await tryAuth(reg.client_id, "http://evil.example/cb")
+    assert(r.status === 400 && /must use https/.test(await r.text()), "non-loopback http redirect refused")
+  }
+  const js = await (await fetch(GW + "/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: "x", redirect_uris: ["javascript:alert(1)"] }) }))
+  assert(js.status === 400, "javascript: redirect refused at registration")
+})
+
+await check("existing Sedra API credentials still work as Bearer tokens (developers)", async () => {
+  const fs = await import("node:fs")
+  const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
+  const init = await mcp(S.api_clients.operator.token, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "dev", version: "1" } })
+  assert(init.status === 200 && init.data?.result?.serverInfo, `api credential ${init.status}`)
+})
+
 console.log(`\n${total - failed}/${total} passed`)
 process.exit(failed ? 1 : 0)
