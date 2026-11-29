@@ -31,6 +31,7 @@ const EN = {
   status: { received: "Received", preparing: "Being prepared", shipped: "On the way", delivered: "Delivered", canceled: "Cancelled" } as Record<string, string>,
   pay: { not_paid: "Not paid", partially_paid: "Partly paid", paid: "Paid", partially_refunded: "Partly refunded", refunded: "Refunded" } as Record<string, string>,
   back_to_store: "Back to the store", upcoming: "Upcoming", past: "Past", unavailable: "No longer available",
+  guest: "Continue as guest", terms_note: "By continuing you agree to the", terms: "Terms", notifications: "Notifications", help: "Help and support", welcome: "Welcome",
 }
 const AR: typeof EN = {
   account: "حسابي", sign_in: "تسجيل الدخول", continue_apple: "المتابعة باستخدام Apple", continue_google: "المتابعة باستخدام Google", continue_email: "المتابعة بالبريد الإلكتروني",
@@ -48,6 +49,7 @@ const AR: typeof EN = {
   status: { received: "تم الاستلام", preparing: "قيد التجهيز", shipped: "في الطريق", delivered: "تم التسليم", canceled: "ملغى" },
   pay: { not_paid: "غير مدفوع", partially_paid: "مدفوع جزئيًا", paid: "مدفوع", partially_refunded: "مسترد جزئيًا", refunded: "مسترد" },
   back_to_store: "العودة إلى المتجر", upcoming: "القادمة", past: "السابقة", unavailable: "لم يعد متاحًا",
+  guest: "المتابعة كضيف", terms_note: "بالمتابعة فإنك توافق على", terms: "الشروط", notifications: "الإشعارات", help: "المساعدة والدعم", welcome: "أهلًا بك",
 }
 export const accountText = (l: Locale) => (l === "ar" ? AR : EN)
 type T = typeof EN
@@ -57,7 +59,7 @@ const COOKIE = { httpOnly: true, secure: true, sameSite: "Lax" as const }
 /* ------------------------------------------------------------------ shared components */
 
 const PROVIDER_ICON = { apple: "", google: "G", email: "✉︎" }
-export const SignInChoices: FC<{ t: T; providers: any; base: string; next?: string; error?: string; email?: string; codeSent?: boolean; passwordHref?: string; sedraHref?: string }> = ({ t, providers, base, next, error, email, codeSent, passwordHref, sedraHref }) => (
+export const SignInChoices: FC<{ t: T; providers: any; base: string; next?: string; error?: string; email?: string; codeSent?: boolean; passwordHref?: string; sedraHref?: string; guestHref?: string }> = ({ t, providers, base, next, error, email, codeSent, passwordHref, sedraHref, guestHref }) => (
   <div class="auth-card">
     <h1>{t.sign_in}</h1>
     <p class="muted">{t.one_account}</p>
@@ -83,7 +85,9 @@ export const SignInChoices: FC<{ t: T; providers: any; base: string; next?: stri
           <input id="em" name="email" type="email" autocomplete="email" required value={email ?? ""} />
           <button class="btn ghost" type="submit">{t.continue_email}</button>
         </form>
+        {guestHref ? <a class="btn ghost" href={guestHref}>{t.guest}</a> : null}
         {passwordHref ? <a class="small muted" href={passwordHref}>{t.password_login}</a> : null}
+        <p class="small muted">{t.terms_note} <a href="https://sedra.one/terms">{t.terms}</a> · <a href="https://sedra.one/privacy">{t.privacy}</a></p>
       </div>
     )}
   </div>
@@ -232,7 +236,7 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
   const loginPage = async (c: C, extra: { error?: string; email?: string; codeSent?: boolean } = {}) => {
     const { store, ctx } = await d.context(c)
     const t = accountText(ctx.locale)
-    return c.html(<d.Layout ctx={ctx} title={t.sign_in}><style>{raw(ACCOUNT_CSS)}</style><SignInChoices t={t} providers={await providers(store)} base="/account" next={c.req.query("next")} sedraHref="/account/via/sedra" passwordHref="/account/login?password=1" {...extra} /></d.Layout>, extra.error ? 400 : 200)
+    return c.html(<d.Layout ctx={ctx} title={t.sign_in}><style>{raw(ACCOUNT_CSS)}</style><SignInChoices t={t} providers={await providers(store)} base="/account" next={c.req.query("next")} sedraHref="/account/via/sedra" passwordHref="/account/login?password=1" guestHref={c.req.query("next") === "/checkout" ? "/checkout" : "/"} {...extra} /></d.Layout>, extra.error ? 400 : 200)
   }
   app.get("/account/login", async (c, next) => (c.req.query("password") ? next() : loginPage(c)))
   app.post("/account/email", async (c) => {
@@ -287,9 +291,11 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
     return c.html(page(ctx, t.account, "", <>
       <h1>{[profile.first_name, profile.last_name].filter(Boolean).join(" ") || t.account}</h1>
       <p class="muted">{profile.email}</p>
-      <h2>{t.orders}</h2><OrderRows t={t} l={ctx.locale} orders={orders.orders} base="/account" />
-      {bookings.bookings.length ? <><h2>{t.bookings}</h2>{bookings.bookings.slice(0, 5).map((b: any) => <p>{b.service ?? b.reference} · {date(b.starts_at, ctx.locale)} · {b.status}</p>)}</> : null}
-      <p><a href={HUB}>{t.view_all}</a></p>
+      <nav class="list-nav" aria-label={t.account}>
+        {[["/account/orders", t.orders], ...(bookings.bookings.length ? [["/account/bookings", t.bookings]] : []), ["/account/addresses", t.addresses], ["/account/wishlist", t.wishlist], ["/account/profile", t.profile], [`${HUB}/preferences`, t.notifications], [`${HUB}/security`, t.security], ["/#contact", t.help]].map(([h, l]) => <a href={h}>{l}<span aria-hidden="true">›</span></a>)}
+      </nav>
+      {orders.orders.length ? <><h2 class="sub">{t.orders}</h2><OrderRows t={t} l={ctx.locale} orders={orders.orders.slice(0, 3)} base="/account" /></> : null}
+      <p class="small"><a href={HUB}>{t.view_all}</a></p>
     </>))
   })
   app.get("/account/orders", async (c) => {

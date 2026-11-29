@@ -2,7 +2,7 @@ import crypto from "crypto"
 import { ContainerRegistrationKeys, Modules, generateJwtToken } from "@medusajs/framework/utils"
 import { createCustomersWorkflow } from "@medusajs/medusa/core-flows"
 import { FouladError } from "./errors"
-import { verifyApple, verifyGoogle } from "./app-auth"
+import { verifyApple, verifyGoogle, verifyJwt } from "./app-auth"
 import { sendEmail, emailConfigured } from "./email"
 import { isTestEmail } from "./test-accounts"
 
@@ -39,6 +39,8 @@ const list = (v?: string) => (v ?? "").split(",").map((x) => x.trim()).filter(Bo
 
 export function customerProviders() {
   return {
+    // Phone codes via Firebase Authentication (free Spark plan, test numbers only): prepared, off until approved.
+    phone: !!process.env.FIREBASE_PROJECT_ID && process.env.CUSTOMER_PHONE_SIGNIN === "1",
     email: emailConfigured() || process.env.NODE_ENV !== "production",
     apple: !!process.env.CUSTOMER_APPLE_SERVICES_ID && list(process.env.APPLE_AUDIENCES).includes(process.env.CUSTOMER_APPLE_SERVICES_ID),
     google: !!process.env.CUSTOMER_GOOGLE_CLIENT_ID && !!process.env.CUSTOMER_GOOGLE_CLIENT_SECRET && list(process.env.GOOGLE_AUDIENCES).includes(process.env.CUSTOMER_GOOGLE_CLIENT_ID),
@@ -92,7 +94,23 @@ export async function verifyEmailCode(c: C, emailRaw: string, code: string) {
 
 /* ---------------------------------------------------------------- Apple / Google ID tokens */
 
-export async function signInWithProviderToken(c: C, provider: "apple" | "google", idToken: string, nonce?: string, fullName?: string | null, linkTo?: string | null) {
+/** Firebase Authentication ID token for a verified phone number (Spark plan; real SMS stays off until approved). */
+export async function verifyFirebasePhone(idToken: string) {
+  const project = process.env.FIREBASE_PROJECT_ID
+  if (!project || process.env.CUSTOMER_PHONE_SIGNIN !== "1") throw new FouladError("conflict", "Phone sign-in is not available", { reason: "provider_not_configured" })
+  let c: any
+  try { c = await verifyJwt(idToken, "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com", { issuer: `https://securetoken.google.com/${project}`, audience: project }) }
+  catch (e: any) { throw new FouladError("unauthenticated", `Invalid phone sign-in token: ${e?.message ?? e}`) }
+  if (c.firebase?.sign_in_provider !== "phone" || !c.phone_number) throw new FouladError("unauthenticated", "Not a phone sign-in")
+  return { subject: String(c.sub), phone: String(c.phone_number) }
+}
+
+export async function signInWithProviderToken(c: C, provider: "apple" | "google" | "phone", idToken: string, nonce?: string, fullName?: string | null, linkTo?: string | null) {
+  if (provider === "phone") {
+    const p = await verifyFirebasePhone(idToken)
+    // A phone number never links to an existing account by itself (no email proof): new account, or explicit linking.
+    return signInIdentity(c, { provider: "sedra_phone", subject: p.subject, email: null, emailVerified: false, privateRelay: false }, linkTo)
+  }
   const id = provider === "apple" ? await verifyApple(idToken, nonce, fullName) : await verifyGoogle(idToken, nonce)
   return signInIdentity(c, { provider: `sedra_${provider}`, subject: id.subject, email: id.email, emailVerified: id.emailVerified, privateRelay: id.privateRelay, name: id.name ?? null }, linkTo)
 }

@@ -1,12 +1,13 @@
 import { Hono } from "hono"
 import type { Context } from "hono"
+import type { FC } from "hono/jsx"
 import { getCookie, setCookie, deleteCookie } from "hono/cookie"
 import { secureHeaders } from "hono/secure-headers"
 import { Store, StoreApiError, type Env } from "./medusa"
 import { handleAddress } from "./address"
 import { t, loc, money, fmt, type Locale } from "./i18n"
 import { Layout, ProductCard, Totals, variantPrice, type Ctx } from "./views"
-import { Sections, collectionsOf, localizedName, tx } from "./site"
+import { Pic, Sections, collectionsOf, localizedName, tx } from "./site"
 import { storeAccountRoutes, addressLine } from "./account"
 
 type C = Context<{ Bindings: Env }>
@@ -158,6 +159,7 @@ app.get("/products", async (c) => {
   const q = (c.req.query("q") ?? "").slice(0, 100)
   const category = c.req.query("category") ?? ""
   const sort = c.req.query("sort") ?? "newest"
+  if (q.trim()) setCookie(c, "fos_recent", [q.trim().replace(/\|/g, " ").slice(0, 40), ...(getCookie(c, "fos_recent") ?? "").split("|").filter((x) => x && x !== q.trim())].slice(0, 6).join("|"), { ...COOKIE, maxAge: 60 * 60 * 24 * 90 })
   const [cats, res] = await Promise.all([store.categories(), store.products(ctx.tenant.region_id, { q: q || undefined, category_id: category || undefined, limit: 48 })])
   let products = res.products
   // Calculated prices are region-specific, so price sorting happens after retrieval.
@@ -189,6 +191,24 @@ app.get("/products", async (c) => {
   )
 })
 
+app.get("/search", async (c) => {
+  const { store, ctx } = await context(c)
+  const cats = await store.categories().catch(() => [])
+  const recent = (getCookie(c, "fos_recent") ?? "").split("|").filter(Boolean).slice(0, 6)
+  const ar = ctx.locale === "ar"
+  return c.html(
+    <Layout ctx={ctx} title={ctx.t.search}>
+      <form action="/products" method="get" role="search" class="search-page">
+        <label class="sr" for="sq">{ctx.t.search}</label>
+        <input id="sq" name="q" type="search" placeholder={ar ? "ابحث..." : "Search..."} autofocus />
+      </form>
+      {recent.length ? <><h2 class="sub">{ar ? "عمليات البحث الأخيرة" : "Recent searches"}</h2><div class="chips">{recent.map((r) => <a class="chip" href={`/products?q=${encodeURIComponent(r)}`}>{r}</a>)}</div></> : null}
+      <h2 class="sub">{ar ? "تصفح الفئات" : "Browse categories"}</h2>
+      <nav class="list-nav"><a href="/products">{ctx.t.all}<span aria-hidden="true">›</span></a>{cats.map((k: any) => <a href={`/products?category=${k.id}`}>{loc(ctx.locale, k.name, k.name_ar)}<span aria-hidden="true">›</span></a>)}</nav>
+    </Layout>
+  )
+})
+
 app.get("/products/:handle", async (c) => {
   const { store, ctx } = await context(c)
   const res = await store.products(ctx.tenant.region_id, { handle: c.req.param("handle"), limit: 1 })
@@ -216,36 +236,46 @@ app.get("/products/:handle", async (c) => {
     offers: variants.map((v) => ({ "@type": "Offer", sku: v.sku ?? undefined, priceCurrency: String(priceOf(v).currency).toUpperCase(), price: priceOf(v).amount, availability: stockOf(v) > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock", url })),
   }
   const cat = p.categories?.[0]
+  const delivery = await store.deliveryOptions()
+  const ar = ctx.locale === "ar"
+  const soldOut = variants.every((v) => stockOf(v) <= 0)
   return c.html(
     <Layout ctx={ctx} title={`${title} · ${ctx.tenant.name}`} description={desc} jsonLd={jsonLd} canonical={url}>
       <div class="pdp">
-        <div>
-          <div class="img">{images[0] ? <img src={images[0]} alt={title} width="600" height="600" /> : null}</div>
-          {images.length > 1 ? <div class="thumbs">{images.slice(1, 9).map((u) => <a href={u} rel="noopener"><img src={u} alt="" loading="lazy" width="72" height="72" /></a>)}</div> : null}
+        <div class="gallery-wrap">
+          <div class="pgallery" aria-label={ar ? "الصور" : "Photos"}>{images.length ? images.map((u, i) => <figure><Pic src={u} alt={i === 0 ? title : ""} eager={i === 0} sizes="(max-width: 760px) 100vw, 560px" />{images.length > 1 ? <figcaption>{i + 1} / {images.length}</figcaption> : null}</figure>) : <figure class="noimg" />}</div>
         </div>
-        <div>
+        <div class="pinfo">
           <a class="small muted" href={cat ? `/products?category=${cat.id}` : "/products"}>{cat ? loc(ctx.locale, cat.name, cat.name_ar) : ctx.t.back}</a>
-          <h1>{title}</h1>
-          <div class="price">{money(amount, currency, ctx.locale)}</div>
-          <p>{desc}</p>
+          <div class="row" style="justify-content:space-between;align-items:flex-start;flex-wrap:nowrap">
+            <h1>{title}</h1>
+            <form method="post" action="/account/wishlist"><input type="hidden" name="product_id" value={p.id} /><input type="hidden" name="back" value={`/products/${p.handle}`} /><button class="icon heart" type="submit" aria-label={ar ? "أضف إلى المفضلة" : "Save to wishlist"}>♡</button></form>
+          </div>
+          <div class="price big">{money(amount, currency, ctx.locale)}</div>
           <p class="small muted">{stock > 0 ? (stock <= 5 ? fmt(ctx.t.only_left, stock) : ctx.t.in_stock) : ctx.t.out_of_stock}</p>
-          <form method="post" action="/cart/add" class="row" style="flex-wrap:wrap">
+          <form method="post" action="/cart/add" id="buy">
             {variants.length > 1 ? (
-              <fieldset class="variants">
-                <legend class="sr">{ctx.locale === "ar" ? "اختر" : "Choose"}</legend>
-                {variants.map((v) => (
-                  <label>
-                    <input type="radio" name="variant_id" value={v.id} checked={v.id === chosen?.id} disabled={stockOf(v) <= 0} />
-                    {vLabel(v)} · {money(priceOf(v).amount, priceOf(v).currency, ctx.locale)}{stockOf(v) <= 0 ? ` (${ctx.t.out_of_stock})` : ""}
-                  </label>
-                ))}
+              <fieldset class="opts">
+                <legend>{ar ? "اختر" : "Choose option"}</legend>
+                {variants.map((v) => <label class={stockOf(v) <= 0 ? "off" : ""}><input type="radio" name="variant_id" value={v.id} checked={v.id === chosen?.id} disabled={stockOf(v) <= 0} /><span>{vLabel(v)}</span></label>)}
               </fieldset>
             ) : <input type="hidden" name="variant_id" value={chosen?.id} />}
-            <label class="sr" for="qty">{ctx.t.quantity}</label>
-            <input id="qty" class="qty" type="number" name="quantity" min="1" max={String(Math.max(1, Math.min(stock, 20)))} value="1" />
-            <button class="btn" type="submit" disabled={variants.every((v) => stockOf(v) <= 0)}>{ctx.t.add_to_cart}</button>
+            <div class="row">
+              <label class="sr" for="qty">{ctx.t.quantity}</label>
+              <input id="qty" class="qty" type="number" name="quantity" min="1" max={String(Math.max(1, Math.min(stock, 20)))} value="1" inputmode="numeric" />
+            </div>
+            <div class="buybar">
+              <button class="btn" type="submit" disabled={soldOut}>{ctx.t.add_to_cart}</button>
+              <button class="btn ghost" type="submit" name="buy_now" value="1" disabled={soldOut}>{ar ? "اشترِ الآن" : "Buy now"}</button>
+            </div>
           </form>
-          <form method="post" action="/account/wishlist" style="margin-top:10px"><input type="hidden" name="product_id" value={p.id} /><input type="hidden" name="back" value={`/products/${p.handle}`} /><button class="btn ghost" type="submit">♡ {ctx.locale === "ar" ? "أضف إلى المفضلة" : "Save to wishlist"}</button></form>
+          {desc ? <div class="desc"><p>{desc}</p></div> : null}
+          {delivery.length ? (
+            <details class="ship" open>
+              <summary>{ar ? "التوصيل والاستلام" : "Delivery and pickup"}</summary>
+              <ul class="plain">{delivery.map((o: any) => <li><strong>{(ar && o.name_ar) || o.name}</strong> · {Number(o.amount) > 0 ? money(Number(o.amount), o.currency_code, ctx.locale) : (ar ? "مجاني" : "Free")}{o.pickup ? <span class="small muted" style="display:block">{[o.pickup.address, o.pickup.city, o.pickup.hours].filter(Boolean).join(" · ")}</span> : null}</li>)}</ul>
+            </details>
+          ) : null}
         </div>
       </div>
     </Layout>
@@ -261,7 +291,8 @@ app.post("/cart/add", async (c) => {
   } catch (e) {
     return errorPage(c, ctx, e instanceof StoreApiError ? e.message : ctx.t.error_generic, 400)
   }
-  return c.redirect("/cart", 303)
+  if (ctx.loggedIn) await store.customer("POST", "/account/cart", { cart_id: cart.id }).catch(() => undefined)
+  return c.redirect(f.buy_now ? "/checkout" : "/cart", 303)
 })
 
 app.post("/cart/update", async (c) => {
@@ -305,12 +336,12 @@ app.get("/cart", async (c) => {
                 <td style="width:64px">{i.thumbnail ? <img src={i.thumbnail} alt="" /> : null}</td>
                 <td>{loc(ctx.locale, i.product_title ?? i.title, i.variant?.product?.metadata?.title_ar)}<div class="small muted">{money(Number(i.unit_price), cart.currency_code, ctx.locale)}</div></td>
                 <td>
-                  <form method="post" action="/cart/update" class="row">
-                    <input type="hidden" name="line_id" value={i.id} />
-                    <label class="sr" for={`q-${i.id}`}>{ctx.t.quantity}</label>
-                    <input id={`q-${i.id}`} class="qty" type="number" name="quantity" min="0" max="20" value={String(i.quantity)} />
-                    <button class="btn ghost" type="submit">{ctx.t.update}</button>
-                  </form>
+                  <div class="stepper">
+                    <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value={String(Number(i.quantity) - 1)} /><button type="submit" aria-label="−">−</button></form>
+                    <span aria-label={ctx.t.quantity}>{i.quantity}</span>
+                    <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value={String(Number(i.quantity) + 1)} /><button type="submit" aria-label="+">+</button></form>
+                  </div>
+                  <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value="0" /><button class="linkish small" type="submit">{ctx.locale === "ar" ? "إزالة" : "Remove"}</button></form>
                 </td>
               </tr>
             ))}
@@ -324,114 +355,200 @@ app.get("/cart", async (c) => {
         </div>
         <div class="panel">
           <Totals o={cart} ctx={ctx} />
-          <a class="btn" style="width:100%;margin-top:16px" href="/checkout">{ctx.t.checkout}</a>
+          <p class="small muted">{ctx.locale === "ar" ? "تُحسب رسوم التوصيل والضريبة عند إتمام الطلب." : "Delivery and tax are calculated at checkout."}</p>
+          <a class="btn" style="width:100%;margin-top:8px" href="/checkout">{ctx.t.checkout}</a>
         </div>
       </div>
     </Layout>
   )
 })
 
+/**
+ * Checkout: one page with progressive sections (customer & delivery method → address or pickup point → payment →
+ * review). State lives on the Medusa cart (email, address, shipping method, metadata.sedra_checkout); totals,
+ * eligibility and stock are always computed by the server. Guests never have to create an account.
+ */
+type CheckoutState = { mode?: "delivery" | "pickup"; name?: string; phone?: string; option_id?: string; provider?: string }
+const stateOf = (cart: any): CheckoutState => cart?.metadata?.sedra_checkout ?? {}
+async function saveState(store: Store, cart: any, patch: CheckoutState) {
+  return store.updateCart(cart.id, { metadata: { ...(cart.metadata ?? {}), sedra_checkout: { ...stateOf(cart), ...patch } } })
+}
+const splitName = (n: string) => { const [f, ...r] = n.trim().split(/\s+/); return { first_name: f ?? "", last_name: r.join(" ") } }
+
 app.get("/checkout", async (c) => {
   const { store, ctx } = await context(c)
+  ctx.hideTabs = true
   const id = getCookie(c, "fos_cart")
   const cart = id ? await store.cart(id).catch(() => null) : null
   if (!cart?.items?.length) return c.redirect("/cart", 303)
-  // Signed-in customers: known details are filled in and saved addresses can be picked (guests still check out freely).
-  const [profile, saved] = ctx.loggedIn ? await Promise.all([store.customer("GET", "/account/profile").catch(() => null), store.customer("GET", "/account/addresses").catch(() => null)]) : [null, null]
+  const ar = ctx.locale === "ar"
+  const st = stateOf(cart)
+  const edit = Number(c.req.query("edit") ?? 0)
+  const [profile, saved, delivery, gatewaysAll, offlineAll] = await Promise.all([
+    ctx.loggedIn ? store.customer("GET", "/account/profile").catch(() => null) : null,
+    ctx.loggedIn ? store.customer("GET", "/account/addresses").catch(() => null) : null,
+    store.deliveryOptions(), store.paymentProviders(), store.offlineMethods(),
+  ])
   const savedAddresses: any[] = saved?.addresses ?? []
-  const def = savedAddresses.find((x) => x.is_default) ?? savedAddresses[0]
-  const a = cart.shipping_address?.address_1 ? cart.shipping_address : def ? { first_name: def.first_name ?? profile?.first_name, last_name: def.last_name ?? profile?.last_name, address_1: addressLine({ ...def, label: null }), city: def.city, phone: def.phone ?? profile?.phone } : profile ? { first_name: profile.first_name, last_name: profile.last_name, phone: profile.phone } : null
-  const knownEmail = cart.email ?? profile?.email ?? ""
-  const hasAddress = !!(cart.shipping_address?.address_1 && cart.email)
-  const options = hasAddress ? await store.shippingOptions(cart.id) : []
-  // Gateways: live accounts are offered to everyone; sandbox accounts only in a controlled test checkout.
-  const gateways = (await store.paymentProviders()).filter((p) => p.provider !== "sedra_sandbox" && (p.mode === "live" || sandboxCheckout(ctx)))
-  // Offline methods the business enabled (validated again on the server when the order is placed).
-  const offline = hasAddress ? await store.offlineMethods() : []
+  const pickups = delivery.filter((o: any) => o.kind === "pickup"), deliveries = delivery.filter((o: any) => o.kind === "delivery")
+  const gateways = gatewaysAll.filter((p) => p.provider !== "sedra_sandbox" && (p.mode === "live" || sandboxCheckout(ctx)))
+  const offline = offlineAll.filter((m) => m.applies_to === "any" || m.applies_to === st.mode)
+  const done1 = !!(cart.email && st.mode && st.name)
+  const done2 = done1 && !!(cart.shipping_address?.address_1 && st.option_id && (cart.shipping_methods ?? []).length)
+  const done3 = done2 && !!st.provider
+  const open = edit || (!done1 ? 1 : !done2 ? 2 : !done3 ? 3 : 4)
   const err = c.req.query("error")
+  const pName = profile ? [profile.first_name, profile.last_name].filter(Boolean).join(" ") : ""
+  const methodLabel = (pv?: string) => {
+    if (!pv) return ""
+    if (pv.startsWith("offline:")) { const m = offlineAll.find((x) => x.method === pv.slice(8)); return m ? (ar ? m.name_ar : m.name_en) : pv }
+    if (pv.startsWith("sandbox:")) return pv === "sandbox:decline" ? ctx.t.scenario_decline : ctx.t.scenario_success
+    return gatewaysAll.find((g) => g.id === pv)?.name ?? pv
+  }
+  const Sec: FC<{ n: number; title: string; summary?: string; children?: any }> = ({ n, title, summary, children }) => (
+    <section class={`co-sec${open === n ? " open" : ""}${n < open && !edit ? " done" : ""}`} aria-labelledby={`co-${n}`}>
+      <div class="co-head"><h2 id={`co-${n}`}><span class="co-n">{n}</span>{title}</h2>{open !== n && summary ? <a class="small" href={`/checkout?edit=${n}`}>{ar ? "تعديل" : "Edit"}</a> : null}</div>
+      {open === n ? children : summary ? <p class="small muted">{summary}</p> : null}
+    </section>
+  )
+  const canPay = gateways.length || offline.length || sandboxCheckout(ctx)
   return c.html(
     <Layout ctx={ctx} title={`${ctx.t.checkout} · ${ctx.tenant.name}`}>
-      <section class="hero"><h1>{ctx.t.checkout}</h1></section>
+      <h1 class="co-title">{ctx.t.checkout}</h1>
       {err ? <div class="alert">{err}</div> : null}
-      <div class="two">
+      <div class="two co">
         <div>
-          {savedAddresses.length ? (
-            <form class="panel" method="post" action="/checkout/address">
-              <h2>{ctx.locale === "ar" ? "عناويني المحفوظة" : "My saved addresses"}</h2>
-              <input type="hidden" name="email" value={knownEmail} />
-              {savedAddresses.map((x, i) => <label class="opt"><input type="radio" name="saved_address_id" value={x.id} checked={i === 0 ? true : undefined} /> <span class="grow">{addressLine(x)}</span></label>)}
-              <div class="row" style="margin-top:12px"><button class="btn" type="submit">{ctx.t.save_continue}</button><a class="small" href="/account/addresses">{ctx.locale === "ar" ? "إدارة العناوين" : "Manage addresses"}</a></div>
+          <Sec n={1} title={ar ? "العميل والتوصيل" : "Customer & delivery"} summary={done1 ? `${st.name} · ${cart.email} · ${st.mode === "pickup" ? (ar ? "استلام من المتجر" : "Store pickup") : (ar ? "توصيل" : "Delivery")}` : undefined}>
+            <form method="post" action="/checkout/details" class="stack">
+              {!ctx.loggedIn ? <p class="small"><a href="/account/login?next=%2Fcheckout">{ar ? "تسجيل الدخول" : "Sign in"}</a> {ar ? "أو تابع كضيف." : "or continue as a guest."}</p> : null}
+              <label for="nm">{ar ? "الاسم الكامل" : "Full name"}</label><input id="nm" name="name" required autocomplete="name" value={st.name ?? pName} />
+              <label for="ph">{ar ? "رقم الجوال" : "Mobile number"}</label><input id="ph" name="phone" type="tel" required autocomplete="tel" value={st.phone ?? profile?.phone ?? "+973"} />
+              <label for="em">{ctx.t.email}</label><input id="em" name="email" type="email" required autocomplete="email" value={cart.email ?? profile?.email ?? ""} />
+              <fieldset class="seg"><legend>{ar ? "طريقة الاستلام" : "Delivery method"}</legend>
+                {deliveries.length || !pickups.length ? <label><input type="radio" name="mode" value="delivery" checked={st.mode !== "pickup"} /> <span>{ar ? "توصيل" : "Delivery"}</span></label> : null}
+                {pickups.length ? <label><input type="radio" name="mode" value="pickup" checked={st.mode === "pickup" || !deliveries.length} /> <span>{ar ? "استلام من المتجر" : "Store pickup"}</span></label> : null}
+              </fieldset>
+              <button class="btn" type="submit">{ar ? "متابعة" : "Continue"}</button>
             </form>
-          ) : null}
-          <form class="panel" method="post" action="/checkout/address">
-            <h2>{savedAddresses.length ? (ctx.locale === "ar" ? "أو عنوان جديد" : "Or a new address") : ctx.t.delivery_details}</h2>
-            {!ctx.loggedIn ? <p class="small muted"><a href="/account/login?next=%2Fcheckout">{ctx.locale === "ar" ? "سجّل الدخول" : "Sign in"}</a> {ctx.locale === "ar" ? "لملء بياناتك تلقائيًا، أو تابع كضيف." : "to fill in your details, or continue as a guest."}</p> : null}
-            <div class="form-grid">
-              <div class="full"><label for="email">{ctx.t.email}</label><input id="email" name="email" type="email" required autocomplete="email" value={knownEmail} /></div>
-              <div><label for="fn">{ctx.t.first_name}</label><input id="fn" name="first_name" required autocomplete="given-name" value={a?.first_name ?? ""} /></div>
-              <div><label for="ln">{ctx.t.last_name}</label><input id="ln" name="last_name" required autocomplete="family-name" value={a?.last_name ?? ""} /></div>
-              <div class="full"><label for="a1">{ctx.t.address}</label><input id="a1" name="address_1" required autocomplete="address-line1" value={a?.address_1 ?? ""} /></div>
-              <div><label for="city">{ctx.t.city}</label><input id="city" name="city" required autocomplete="address-level2" value={a?.city ?? "Manama"} /></div>
-              <div><label for="ph">{ctx.t.phone}</label><input id="ph" name="phone" type="tel" autocomplete="tel" value={a?.phone ?? "+973"} /></div>
-            </div>
-            <button class="btn" style="margin-top:16px" type="submit">{ctx.t.save_continue}</button>
-          </form>
-          {hasAddress ? (
-            <form class="panel" method="post" action="/checkout/complete">
-              <h2>{ctx.t.delivery_method}</h2>
-              {options.map((o: any, idx: number) => (
-                <label class="opt"><input type="radio" name="option_id" value={o.id} checked={idx === 0} required /> <span class="grow">{(ctx.locale === "ar" && o.data?.name_ar) || o.name}{o.data?.pickup ? <span class="small muted" style="display:block">{[o.data.pickup.name, o.data.pickup.address, o.data.pickup.city, o.data.pickup.hours].filter(Boolean).join(" · ")}</span> : null}</span> <span class="price">{money(Number(o.calculated_price?.calculated_amount ?? o.amount ?? 0), cart.currency_code, ctx.locale)}</span></label>
-              ))}
-              <h2>{ctx.t.payment}</h2>
-              {gateways.length || offline.length || sandboxCheckout(ctx) ? (
+          </Sec>
+          <Sec n={2} title={st.mode === "pickup" ? (ar ? "نقطة الاستلام" : "Pickup point") : (ar ? "عنوان التوصيل" : "Delivery address")} summary={done2 ? [cart.shipping_address?.address_1, cart.shipping_address?.city].filter(Boolean).join(", ") + ` · ${cart.shipping_methods?.[0]?.name ?? ""}` : undefined}>
+            <form method="post" action="/checkout/address" class="stack">
+              {st.mode === "pickup" ? (
+                pickups.map((o: any, i: number) => <label class="opt"><input type="radio" name="option_id" value={o.id} checked={st.option_id ? st.option_id === o.id : i === 0} required /> <span class="grow"><strong>{(ar && o.name_ar) || o.name}</strong><span class="small muted" style="display:block">{[o.pickup?.address, o.pickup?.city, o.pickup?.hours].filter(Boolean).join(" · ")}</span></span><span class="price">{Number(o.amount) > 0 ? money(Number(o.amount), o.currency_code, ctx.locale) : (ar ? "مجاني" : "Free")}</span></label>)
+              ) : (
                 <>
-                  {offline.map((m, idx) => (
-                    <label class="opt"><input type="radio" name="provider" value={`offline:${m.method}`} checked={!gateways.length && !sandboxCheckout(ctx) && idx === 0} />{" "}
-                      <span class="grow">{ctx.locale === "ar" ? m.name_ar : m.name_en}{m.applies_to !== "any" ? <span class="small muted"> ({m.applies_to === "pickup" ? ctx.t.offline_pickup_only : ctx.t.offline_delivery_only})</span> : null}
-                        {(ctx.locale === "ar" ? m.instructions_ar : m.instructions_en) ? <span class="small muted" style="display:block">{ctx.locale === "ar" ? m.instructions_ar : m.instructions_en}</span> : null}
-                      </span>
-                    </label>
-                  ))}
-                  {offline.length ? <p class="small muted">{ctx.t.pay_on_receipt}</p> : null}
-                  {sandboxCheckout(ctx) ? <p class="small muted">{ctx.tenant.demo_data === false ? ctx.t.test_checkout : ctx.t.sandbox_note}</p> : null}
-                  {gateways.map((g, idx) => (
-                    <label class="opt"><input type="radio" name="provider" value={g.id} checked={idx === 0} /> {g.name}{g.mode === "sandbox" ? ` (${ctx.locale === "ar" ? "تجريبي" : "test"})` : ""}</label>
-                  ))}
-                  {sandboxCheckout(ctx) ? (
-                    <>
-                      <label class="opt"><input type="radio" name="provider" value="sandbox:success" checked={!gateways.length} /> {ctx.t.scenario_success}</label>
-                      <label class="opt"><input type="radio" name="provider" value="sandbox:decline" /> {ctx.t.scenario_decline}</label>
-                    </>
-                  ) : null}
-                  <button class="btn accent" style="width:100%;margin-top:12px" type="submit">{ctx.t.place_order}</button>
+                  {savedAddresses.map((x, i) => <label class="opt"><input type="radio" name="saved_address_id" value={x.id} checked={i === 0} /> <span class="grow">{addressLine(x)}</span></label>)}
+                  {savedAddresses.length ? <label class="opt"><input type="radio" name="saved_address_id" value="" /> <span class="grow">{ar ? "عنوان جديد" : "New address"}</span></label> : null}
+                  <div class="form-grid">
+                    <div><label for="ba">{ar ? "المجمع / المنطقة" : "Block / area"}</label><input id="ba" name="area" autocomplete="address-level3" /></div>
+                    <div><label for="rd">{ar ? "الطريق" : "Road"}</label><input id="rd" name="road" /></div>
+                    <div><label for="bd">{ar ? "المبنى / الشقة" : "Building / flat"}</label><input id="bd" name="building" /></div>
+                    <div><label for="ct">{ctx.t.city}</label><input id="ct" name="city" autocomplete="address-level2" value="Manama" /></div>
+                    <div class="full"><label for="ins">{ar ? "تعليمات التوصيل" : "Delivery instructions"}</label><input id="ins" name="instructions" maxlength={300} /></div>
+                    {ctx.loggedIn ? <label class="full opt"><input type="checkbox" name="save_address" value="1" checked /> {ar ? "احفظ هذا العنوان في حسابي" : "Save this address to my account"}</label> : null}
+                  </div>
+                  <h3>{ar ? "خيار التوصيل" : "Delivery option"}</h3>
+                  {deliveries.map((o: any, i: number) => <label class="opt"><input type="radio" name="option_id" value={o.id} checked={st.option_id ? st.option_id === o.id : i === 0} required /> <span class="grow">{(ar && o.name_ar) || o.name}{o.description ? <span class="small muted" style="display:block">{o.description}</span> : null}</span><span class="price">{Number(o.amount) > 0 ? money(Number(o.amount), o.currency_code, ctx.locale) : (ar ? "مجاني" : "Free")}</span></label>)}
                 </>
-              ) : <div class="alert info">{ctx.t.checkout_closed}</div>}
+              )}
+              <button class="btn" type="submit">{ar ? "متابعة" : "Continue"}</button>
             </form>
+          </Sec>
+          <Sec n={3} title={ctx.t.payment} summary={done3 ? methodLabel(st.provider) : undefined}>
+            {canPay ? (
+              <form method="post" action="/checkout/payment" class="stack">
+                <p class="small muted">{ar ? "اختر طريقة متاحة." : "Choose an available method."}</p>
+                {offline.map((m, i) => <label class="opt"><input type="radio" name="provider" value={`offline:${m.method}`} checked={st.provider ? st.provider === `offline:${m.method}` : i === 0} /> <span class="grow"><strong>{ar ? m.name_ar : m.name_en}</strong><span class="small muted" style="display:block">{(ar ? m.instructions_ar : m.instructions_en) || (m.method === "bank_transfer" ? (ar ? "تظهر التعليمات بعد الطلب" : "Instructions after the order") : (ar ? "ادفع عند الاستلام" : "Pay when you receive it"))}</span></span></label>)}
+                {gateways.map((g) => <label class="opt"><input type="radio" name="provider" value={g.id} checked={st.provider === g.id} /> <span class="grow">{g.name}{g.mode === "sandbox" ? ` (${ar ? "تجريبي" : "test"})` : ""}</span></label>)}
+                {sandboxCheckout(ctx) ? <><p class="small muted">{ctx.tenant.demo_data === false ? ctx.t.test_checkout : ctx.t.sandbox_note}</p><label class="opt"><input type="radio" name="provider" value="sandbox:success" checked={!st.provider && !offline.length && !gateways.length} /> {ctx.t.scenario_success}</label><label class="opt"><input type="radio" name="provider" value="sandbox:decline" /> {ctx.t.scenario_decline}</label></> : null}
+                <button class="btn" type="submit">{ar ? "مراجعة الطلب" : "Review order"}</button>
+              </form>
+            ) : <div class="alert info">{ctx.t.checkout_closed}</div>}
+          </Sec>
+          {open === 4 ? (
+            <section class="co-sec open">
+              <div class="co-head"><h2><span class="co-n">4</span>{ar ? "مراجعة الطلب" : "Review order"}</h2></div>
+              <table class="lines">{cart.items.map((i: any) => <tr><td>{loc(ctx.locale, i.product_title ?? i.title, i.variant?.product?.metadata?.title_ar)} × {i.quantity}</td><td class="price">{money(Number(i.total ?? Number(i.unit_price) * Number(i.quantity)), cart.currency_code, ctx.locale)}</td></tr>)}</table>
+              <form method="post" action="/checkout/complete">
+                <input type="hidden" name="option_id" value={st.option_id} />
+                <input type="hidden" name="provider" value={st.provider} />
+                <input type="hidden" name="submit_key" value={cart.id} />
+                <button class="btn accent big-cta" type="submit">{ctx.t.place_order}</button>
+              </form>
+              <p class="small muted">{st.provider?.startsWith("offline:") ? (ar ? "لن يُسجَّل الطلب كمدفوع حتى يستلم المتجر المبلغ." : "Your order is not marked paid until the store receives the payment.") : null}</p>
+            </section>
           ) : null}
         </div>
-        <div class="panel"><Totals o={cart} ctx={ctx} /></div>
+        <aside class="panel co-sum"><h2>{ar ? "الملخص" : "Summary"}</h2><Totals o={cart} ctx={ctx} /></aside>
       </div>
     </Layout>
   )
+})
+
+app.post("/checkout/details", async (c) => {
+  const { store, ctx } = await context(c)
+  const id = getCookie(c, "fos_cart")
+  const cart = id ? await store.cart(id).catch(() => null) : null
+  if (!cart) return c.redirect("/cart", 303)
+  const f = await c.req.parseBody()
+  const s = (k: string, n = 120) => String(f[k] ?? "").trim().slice(0, n)
+  if (!s("name") || !s("email", 200)) return c.redirect(`/checkout?edit=1&error=${encodeURIComponent(ctx.t.error_generic)}`, 303)
+  try {
+    const mode = f.mode === "pickup" ? "pickup" : "delivery"
+    const prev = stateOf(cart)
+    await store.updateCart(cart.id, { email: s("email", 200), metadata: { ...(cart.metadata ?? {}), sedra_checkout: { ...prev, name: s("name"), phone: s("phone", 30), mode, ...(prev.mode !== mode ? { option_id: undefined, provider: undefined } : {}) } } })
+  } catch (e) { return c.redirect(`/checkout?edit=1&error=${encodeURIComponent(e instanceof StoreApiError ? e.message : ctx.t.error_generic)}`, 303) }
+  return c.redirect("/checkout", 303)
 })
 
 app.post("/checkout/address", async (c) => {
   const { store, ctx } = await context(c)
   const id = getCookie(c, "fos_cart")
-  if (!id) return c.redirect("/cart", 303)
+  const cart = id ? await store.cart(id).catch(() => null) : null
+  if (!cart) return c.redirect("/cart", 303)
   const f = await c.req.parseBody()
   const s = (k: string, n = 120) => String(f[k] ?? "").trim().slice(0, n)
-  let addr: any = { first_name: s("first_name"), last_name: s("last_name"), address_1: s("address_1", 200), city: s("city"), phone: s("phone", 30), country_code: "bh" }
-  if (f.saved_address_id && ctx.loggedIn) {
+  const st = stateOf(cart)
+  const optionId = s("option_id", 64)
+  const delivery = await store.deliveryOptions()
+  const option = delivery.find((o: any) => o.id === optionId && o.kind === (st.mode === "pickup" ? "pickup" : "delivery"))
+  if (!option) return c.redirect(`/checkout?edit=2&error=${encodeURIComponent(ctx.t.error_generic)}`, 303)
+  const nm = splitName(st.name ?? "")
+  let addr: any
+  if (st.mode === "pickup") {
+    // Pickup: no delivery address; the cart carries the customer's contact and the pickup point.
+    addr = { ...nm, phone: st.phone ?? "", address_1: (option.pickup?.name ?? option.name).slice(0, 200), address_2: option.pickup?.address?.slice(0, 200), city: option.pickup?.city ?? "Manama", country_code: "bh" }
+  } else if (f.saved_address_id && ctx.loggedIn) {
     const x = ((await store.customer("GET", "/account/addresses").catch(() => null))?.addresses ?? []).find((y: any) => y.id === String(f.saved_address_id))
-    const prof = await store.customer("GET", "/account/profile").catch(() => null)
-    if (x) addr = { first_name: x.first_name ?? prof?.first_name ?? "", last_name: x.last_name ?? prof?.last_name ?? "", address_1: addressLine({ ...x, label: null }).slice(0, 200), address_2: x.instructions ?? undefined, city: x.city ?? x.area ?? "", phone: x.phone ?? prof?.phone ?? "", country_code: x.country_code ?? "bh", postal_code: x.postal_code ?? undefined }
+    if (!x) return c.redirect("/checkout?edit=2", 303)
+    addr = { first_name: x.first_name ?? nm.first_name, last_name: x.last_name ?? nm.last_name, address_1: addressLine({ ...x, label: null }).slice(0, 200), address_2: x.instructions ?? undefined, city: x.city ?? x.area ?? "", phone: x.phone ?? st.phone ?? "", country_code: x.country_code ?? "bh", postal_code: x.postal_code ?? undefined }
+  } else {
+    const line = [s("building") && `Building ${s("building")}`, s("road") && `Road ${s("road")}`, s("area") && `Block/Area ${s("area")}`].filter(Boolean).join(", ")
+    if (!line) return c.redirect(`/checkout?edit=2&error=${encodeURIComponent(ctx.locale === "ar" ? "أدخل العنوان" : "Enter the address")}`, 303)
+    addr = { ...nm, phone: st.phone ?? "", address_1: line.slice(0, 200), address_2: s("instructions", 200) || undefined, city: s("city") || s("area") || "Manama", country_code: "bh" }
+    if (ctx.loggedIn && f.save_address === "1") await store.customer("POST", "/account/addresses", { first_name: nm.first_name || null, last_name: nm.last_name || null, phone: st.phone ?? null, country_code: "bh", area: s("area") || null, road: s("road") || null, building: s("building") || null, city: s("city") || null, instructions: s("instructions", 300) || null }).catch(() => undefined)
   }
   try {
-    await store.updateCart(id, { email: s("email", 200), shipping_address: addr, billing_address: addr })
-  } catch (e) {
-    return c.redirect(`/checkout?error=${encodeURIComponent(e instanceof StoreApiError ? e.message : ctx.t.error_generic)}`, 303)
-  }
+    await store.updateCart(cart.id, { shipping_address: addr, billing_address: addr })
+    await store.call("POST", `/store/carts/${cart.id}/shipping-methods`, { option_id: option.id }, { auth: true })
+    await saveState(store, await store.cart(cart.id), { option_id: option.id })
+  } catch (e) { return c.redirect(`/checkout?edit=2&error=${encodeURIComponent(e instanceof StoreApiError ? e.message : ctx.t.error_generic)}`, 303) }
+  return c.redirect("/checkout", 303)
+})
+
+app.post("/checkout/payment", async (c) => {
+  const { store, ctx } = await context(c)
+  const id = getCookie(c, "fos_cart")
+  const cart = id ? await store.cart(id).catch(() => null) : null
+  if (!cart) return c.redirect("/cart", 303)
+  const f = await c.req.parseBody()
+  const pv = String(f.provider ?? "")
+  const st = stateOf(cart)
+  // Only methods the server reports for this business and this delivery choice are accepted.
+  const ok = pv.startsWith("offline:") ? (await store.offlineMethods()).some((m) => `offline:${m.method}` === pv && (m.applies_to === "any" || m.applies_to === st.mode))
+    : pv.startsWith("sandbox:") ? sandboxCheckout(ctx) : (await store.paymentProviders()).some((p) => p.id === pv && (p.mode === "live" || sandboxCheckout(ctx)))
+  if (!ok) return c.redirect(`/checkout?edit=3&error=${encodeURIComponent(ctx.t.checkout_closed)}`, 303)
+  await saveState(store, cart, { provider: pv })
   return c.redirect("/checkout", 303)
 })
 
@@ -514,7 +631,14 @@ app.get("/order/:id", async (c) => {
   const ar = ctx.locale === "ar"
   return c.html(
     <Layout ctx={ctx} title={`${ctx.t.order} #${o.display_id}`}>
-      <div class="alert ok">{pay ? ctx.t.awaiting_payment : ctx.t.order_placed}</div>
+      <div class="confirm">
+        <span class="ok-mark" aria-hidden="true">✓</span>
+        <h1>{ar ? "تم استلام طلبك" : "Order received"}</h1>
+        <p>{ctx.t.order} #{o.display_id}</p>
+        {pay ? <p><span class="chip">{ar ? "الدفع معلّق" : "Payment pending"}</span></p> : null}
+        {pay ? <p class="small muted">{ar ? "اتبع تعليمات الدفع أدناه. لن يُسجَّل الطلب كمدفوع حتى يستلم المتجر المبلغ." : "Follow the payment instructions below. Your order is not marked paid until the store receives it."}</p> : null}
+        <div class="row" style="justify-content:center">{ctx.loggedIn ? <a class="btn" href={`/account/orders/${o.id}`}>{ar ? "عرض الطلب" : "View order"}</a> : null}<a class="btn ghost" href="/products">{ctx.t.continue_shopping}</a></div>
+      </div>
       {pay ? (
         <div class="panel">
           <h2>{ctx.t.payment_instructions}: {ar ? pay.name_ar : pay.name_en}</h2>

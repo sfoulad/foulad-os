@@ -3,7 +3,7 @@ import { raw } from "hono/html"
 import { money, loc, fmt, type Dict, type Locale } from "./i18n"
 import { FooterSite, Pic, localizedName, tx } from "./site"
 
-export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean }
+export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean }
 
 const FONTS: Record<string, string> = {
   Inter: "Inter:wght@400;600;700",
@@ -75,6 +75,27 @@ footer.site{border-top:1px solid var(--line);padding:24px 0 40px;color:var(--mut
 .variants{display:flex;flex-wrap:wrap;gap:8px;border:0;padding:0;margin:12px 0}.variants label{border:1px solid var(--line);border-radius:var(--radius);padding:8px 12px;cursor:pointer}.variants input{margin-inline-end:6px}
 .thumbs{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}.thumbs img{width:72px;height:72px;object-fit:cover;border-radius:6px}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+header.site .wrap.hdr{display:flex;align-items:center;gap:6px;min-height:60px;flex-wrap:nowrap}.hdr .logo{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hdr .nav a{margin-inline-start:18px}.hdr .search{max-width:300px}.icon{position:relative;display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;text-decoration:none;color:inherit}.icon .lang{font-weight:700;font-size:14px}
+.badge{position:absolute;top:4px;inset-inline-end:2px;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:var(--accent);color:#111;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.tabbar{display:none}
+@media (max-width:760px){.desk{display:none!important}.tabbar{display:grid;grid-template-columns:repeat(4,1fr);position:fixed;inset-inline:0;bottom:0;z-index:20;background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:saturate(1.6) blur(14px);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+.tabbar a{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:56px;font-size:11px;text-decoration:none;color:var(--muted)}.tabbar a.on{color:var(--text);font-weight:600}.tabbar .badge{top:4px;inset-inline-end:calc(50% - 22px)}
+body:has(.tabbar){padding-bottom:calc(64px + env(safe-area-inset-bottom))}header.site .logo{font-size:18px}
+.chips{flex-wrap:nowrap;overflow-x:auto;margin:14px -16px;padding:0 16px;scrollbar-width:none}.chips .chip{white-space:nowrap;min-height:40px;display:inline-flex;align-items:center}.hero{padding:20px 0 8px}.hero h1{font-size:26px}}
+@media (min-width:761px){.mob{display:none!important}}
+.stack{display:grid;gap:10px}.linkish{background:none;border:0;padding:6px 0;color:var(--muted);cursor:pointer;font:inherit;text-decoration:underline}
+.search-page input{font-size:18px;padding:14px 16px;border-radius:999px;margin:16px 0}h2.sub{font-size:15px;color:var(--muted);font-weight:600;margin:20px 0 8px}
+.list-nav{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}.list-nav a{display:flex;justify-content:space-between;align-items:center;min-height:52px;padding:0 16px;text-decoration:none;border-bottom:1px solid var(--line)}.list-nav a:last-child{border-bottom:0}
+.pdp{grid-template-columns:1.1fr 1fr;align-items:start}.pgallery{display:grid;grid-auto-flow:column;grid-auto-columns:100%;overflow-x:auto;scroll-snap-type:x mandatory;border-radius:var(--radius);background:var(--surface)}.pgallery figure{margin:0;position:relative;scroll-snap-align:center;aspect-ratio:1}.pgallery img{width:100%;height:100%;object-fit:cover}.pgallery figcaption{position:absolute;bottom:10px;inset-inline-end:10px;padding:2px 10px;border-radius:999px;background:rgba(0,0,0,.55);color:#fff;font-size:12px}.pgallery .noimg{background:var(--surface)}
+.pinfo h1{font-size:clamp(22px,3.4vw,30px);margin:6px 0}.price.big{font-size:22px;margin:4px 0}.heart{font-size:24px;border:0;background:none;cursor:pointer;color:var(--text)}
+.opts{border:0;padding:0;margin:14px 0;display:flex;flex-wrap:wrap;gap:8px}.opts legend{font-weight:600;font-size:14px;margin-bottom:6px}.opts label{position:relative}.opts input{position:absolute;opacity:0}.opts span{display:inline-flex;min-height:44px;align-items:center;padding:0 16px;border:1px solid var(--line);border-radius:999px;cursor:pointer}.opts input:checked+span{border-color:var(--text);box-shadow:inset 0 0 0 1px var(--text);font-weight:600}.opts input:focus-visible+span{outline:3px solid var(--accent)}.opts .off span{opacity:.45;text-decoration:line-through}
+.buybar{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}.buybar .btn{min-height:48px}.desc{margin:18px 0;color:var(--text)}.ship{border-top:1px solid var(--line);padding:14px 0}.ship summary{cursor:pointer;font-weight:600}
+.stepper{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:999px}.stepper button{width:40px;height:40px;border:0;background:none;font-size:18px;cursor:pointer;color:var(--text)}.stepper span{min-width:24px;text-align:center;font-weight:600}
+.co-title{margin:20px 0 8px}.co-sec{border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;margin:12px 0;background:var(--bg)}.co-sec.open{border-color:var(--text)}.co-head{display:flex;justify-content:space-between;align-items:center}.co-head h2{font-size:17px;margin:0;display:flex;align-items:center;gap:10px}.co-n{display:inline-flex;width:26px;height:26px;border-radius:999px;align-items:center;justify-content:center;background:var(--surface);font-size:13px}.co-sec.open .co-n,.co-sec.done .co-n{background:var(--text);color:var(--bg)}.co-sec form{margin-top:12px}
+.seg{border:0;padding:0;margin:4px 0;display:grid;grid-template-columns:1fr 1fr;gap:8px}.seg legend{font-weight:600;font-size:14px;margin-bottom:6px}.seg label{display:flex;gap:8px;align-items:center;min-height:48px;padding:0 14px;border:1px solid var(--line);border-radius:var(--radius);cursor:pointer}.seg input{width:auto}.seg label:has(input:checked){border-color:var(--text);font-weight:600}
+.big-cta{width:100%;min-height:52px;font-size:17px;margin-top:14px}.co-sum{position:sticky;top:76px}
+.confirm{text-align:center;padding:28px 0}.confirm .ok-mark{width:56px;height:56px;border-radius:999px;background:var(--text);color:var(--bg);display:inline-flex;align-items:center;justify-content:center;font-size:28px}
+@media (max-width:760px){.pdp{grid-template-columns:1fr;gap:16px;padding-top:8px}.buybar{position:fixed;inset-inline:0;bottom:calc(56px + env(safe-area-inset-bottom));z-index:15;margin:0;padding:10px 16px;background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:blur(12px);border-top:1px solid var(--line)}.pinfo{padding-bottom:84px}.co-sum{position:static;order:-1}.co{display:flex;flex-direction:column}}
 body{font-size:calc(16px*var(--scale))}h1,h2,h3{font-family:var(--head);letter-spacing:-.01em}.btn{border-radius:var(--btn-radius);transition:transform .2s ease,box-shadow .2s ease,background .2s}.btn:hover{transform:translateY(-1px);box-shadow:0 6px 18px color-mix(in srgb,var(--primary) 25%,transparent)}
 .sec{position:relative}.sec.sp-compact{margin:16px 0}.sec.sp-spacious{margin:64px 0}.sec.al-center{text-align:center}.sec.al-center .row,.sec.al-center .sec-head{justify-content:center}
 .sec.bg-surface,.sec.bg-primary,.sec.bg-accent,.sec.bg-gradient,.sec.bg-dark{padding:40px 24px;border-radius:var(--radius)}.sec.bg-surface{background:var(--surface)}.sec.bg-primary{background:var(--primary);color:var(--on-primary)}.sec.bg-accent{background:var(--accent);color:#111}.sec.bg-gradient{background:var(--grad);color:#fff}.sec.bg-dark{background:#0d0d0f;color:#f4f1ea}
@@ -99,6 +120,15 @@ header.site.hdr-light{background:var(--bg);color:var(--text);border-bottom:1px s
 body:not(.motion-none) .anim-stagger>*>*{animation:sd-rise .7s cubic-bezier(.2,.7,.2,1) both}body:not(.motion-none) .anim-stagger>*>*:nth-child(2){animation-delay:.08s}body:not(.motion-none) .anim-stagger>*>*:nth-child(3){animation-delay:.16s}body:not(.motion-none) .anim-stagger>*>*:nth-child(4){animation-delay:.24s}body:not(.motion-none) .anim-stagger>*>*:nth-child(n+5){animation-delay:.3s}
 body.motion-expressive .anim{animation-duration:1.1s!important}
 @supports (animation-timeline:view()){body:not(.motion-none) .anim:not(.hero){animation-timeline:view();animation-range:entry 0% cover 28%}body:not(.motion-none) .anim-stagger>*>*{animation-timeline:view();animation-range:entry 0% cover 25%}}}`
+
+
+const I = {
+  search: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>,
+  user: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" /></svg>,
+  bag: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 8h14l-1 12H6L5 8Z" /><path d="M9 8V6a3 3 0 0 1 6 0v2" /></svg>,
+  home: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m3 11 9-7 9 7" /><path d="M5 10v10h14V10" /></svg>,
+  grid: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></svg>,
+}
 
 export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?: object; children?: Child; canonical?: string }> = ({ ctx, title, description, jsonLd, children, canonical }) => {
   const tn = ctx.tenant
@@ -141,20 +171,22 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         <a class="sr" href="#main">Skip to content</a>
         {ctx.preview ? <div class="bar preview">{ctx.locale === "ar" ? "معاينة: هذه التغييرات لم تُنشر بعد." : "Preview: these changes are not published yet."}</div> : null}
         {announce ? <div class="bar">{announce}</div> : null}
-        <header class={`site${theme.header?.style && theme.header.style !== "solid" ? ` hdr-${theme.header.style}` : ""}${theme.header?.sticky ? " sticky" : ""}`}>
-          <div class="wrap">
+        <header class={`site${theme.header?.style && theme.header.style !== "solid" ? ` hdr-${theme.header.style}` : ""}${theme.header?.sticky !== false ? " sticky" : ""}`}>
+          <div class="wrap hdr">
             <a class="logo" href="/">{logoUrl ? <img src={logoUrl} alt={logo} height="36" /> : logo}</a>
-            <form class="search" action="/products" method="get" role="search">
+            <nav class="nav desk" aria-label="Main">
+              <a href="/products">{ctx.t.shop}</a>
+              {(site?.navigation?.header ?? []).map((n: any) => <a href={n.href}>{tx(ctx.locale, n.label)}</a>)}
+            </nav>
+            <span class="grow" />
+            <form class="search desk" action="/products" method="get" role="search">
               <label class="sr" for="q">{ctx.t.search}</label>
               <input id="q" name="q" type="search" placeholder={ctx.t.search} />
             </form>
-            <nav class="nav" aria-label="Main">
-              <a href="/products">{ctx.t.shop}</a>
-              {(site?.navigation?.header ?? []).map((n: any) => <a href={n.href}>{tx(ctx.locale, n.label)}</a>)}
-              <a href={ctx.loggedIn ? "/account" : "/account/login"} class="acct-link" aria-label={ctx.t.account}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-3px;margin-inline-end:4px"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" /></svg>{ctx.t.account}</a>
-              <a href="/cart">{ctx.t.cart} ({ctx.cartCount})</a>
-              <a href={`/lang/${other}?next=${encodeURIComponent(ctx.path)}`} lang={other}>{ctx.t.language}</a>
-            </nav>
+            <a class="icon mob" href="/search" aria-label={ctx.t.search}>{I.search}</a>
+            <a class="icon" href={`/lang/${other}?next=${encodeURIComponent(ctx.path)}`} lang={other}><span class="lang">{other === "ar" ? "ع" : "EN"}</span></a>
+            <a class="icon desk" href={ctx.loggedIn ? "/account" : "/account/login"} aria-label={ctx.t.account}>{I.user}</a>
+            <a class="icon desk" href="/cart" aria-label={`${ctx.t.cart} (${ctx.cartCount})`}>{I.bag}{ctx.cartCount ? <span class="badge">{ctx.cartCount}</span> : null}</a>
           </div>
         </header>
         <main id="main" class="wrap">{children}</main>
@@ -165,6 +197,14 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
             <div class="small">{ctx.t.powered}</div>
           </div>
         </footer>
+        {!ctx.hideTabs ? (
+          <nav class="tabbar" aria-label={ctx.locale === "ar" ? "التنقل" : "Navigation"}>
+            {[["/", I.home, ctx.locale === "ar" ? "الرئيسية" : "Home"], ["/products", I.grid, ctx.locale === "ar" ? "تصفح" : "Browse"], ["/cart", I.bag, ctx.t.cart], [ctx.loggedIn ? "/account" : "/account/login", I.user, ctx.t.account]].map(([href, icon, label]: any) => {
+              const on = href === "/" ? ctx.path === "/" || ctx.path.startsWith("/?") : ctx.path.startsWith(href)
+              return <a href={href} class={on ? "on" : ""} aria-current={on ? "page" : undefined}>{icon}<span>{label}</span>{href === "/cart" && ctx.cartCount ? <span class="badge">{ctx.cartCount}</span> : null}</a>
+            })}
+          </nav>
+        ) : null}
       </body>
     </html>
     </>

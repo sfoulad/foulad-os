@@ -30,7 +30,7 @@ function jwks(uri: string) {
   return jwksClients[uri]
 }
 
-function verifyJwt(token: string, jwksUri: string, opts: jwt.VerifyOptions): Promise<any> {
+export function verifyJwt(token: string, jwksUri: string, opts: jwt.VerifyOptions): Promise<any> {
   const client = jwks(jwksUri)
   const getKey = (header: any, cb: any) => client.getSigningKey(header.kid, (err: any, key: any) => cb(err, key?.getPublicKey()))
   return new Promise((resolve, reject) => jwt.verify(token, getKey, { ...opts, algorithms: ["RS256"] }, (err, decoded) => (err ? reject(err) : resolve(decoded))))

@@ -69,7 +69,7 @@ export class Store {
   }
   // ---- private, never cached ----
   cart(id: string) {
-    return this.call("GET", `/store/carts/${id}?fields=*items,*items.variant,+items.thumbnail,*promotions,*shipping_methods,+shipping_address.*,total,subtotal,tax_total,shipping_total,discount_total,item_total,currency_code,email`, undefined, { auth: true }).then((r) => r.cart)
+    return this.call("GET", `/store/carts/${id}?fields=*items,*items.variant,+items.thumbnail,*promotions,*shipping_methods,+shipping_address.*,total,subtotal,tax_total,shipping_total,discount_total,item_total,currency_code,email,metadata`, undefined, { auth: true }).then((r) => r.cart)
   }
   createCart(regionId: string, email?: string) {
     return this.call("POST", "/store/carts", { region_id: regionId, ...(email ? { email } : {}) }, { auth: true }).then((r) => r.cart)
@@ -100,6 +100,10 @@ export class Store {
   /** Payment methods this business offers (Sedra sandbox plus its enabled gateway accounts). */
   paymentProviders() {
     return this.call("GET", "/store/sedra/payment-providers", undefined, { publicCache: true }).then((r) => r.payment_providers as { id: string; provider: string; name: string; mode: string }[]).catch(() => [])
+  }
+  /** Enabled delivery options and pickup points (public, cached briefly). */
+  deliveryOptions() {
+    return this.call("GET", "/store/sedra/delivery-options", undefined, { publicCache: true }).then((r) => (r.options ?? []) as any[]).catch(() => [] as any[])
   }
   /** Offline methods the business enabled (cash on delivery, cash at pickup, bank transfer, card on delivery). */
   offlineMethods() {
