@@ -553,13 +553,15 @@ await check("catalog: variants create/update, options, stock and listing status;
   const low = await inv5("catalog.products.search", { stock: "low_stock" })
   assert(low.json.ok && low.json.data.products.every((x) => x.stock_state === "low_stock"), "stock filter")
 })
-await check("media: merchant image upload validated by content", async () => {
+// Identical images are deduplicated into ONE qa-shop asset that merchant-ai acceptance also uploads and deletes;
+// concurrent identical uploads also race in the backend's dedupe (unique sha256): hold the qa-shop media lock.
+await check("media: merchant image upload validated by content", () => withLock(LOCKS.qaShopMedia, async () => {
   const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
   const ok = await http("POST", `/sedra/app/businesses/${QA}/media`, { token: admin, body: { image_base64: png, content_type: "image/png", purpose: "product" } })
   assert(ok.status === 200 && /^https?:\/\//.test(ok.json.url), `${ok.status} ${JSON.stringify(ok.json).slice(0, 150)}`)
   const bad = await http("POST", `/sedra/app/businesses/${QA}/media`, { token: admin, body: { image_base64: Buffer.from("not an image at all, just text").toString("base64") } })
   assert(bad.status === 400, `bad ${bad.status}`)
-})
+}))
 await check("team: set_role changes another member; own role refused", async () => {
   const email = `role-${RUN_ID}-${rid()}@example.com`
   invitedMembers.push(email)

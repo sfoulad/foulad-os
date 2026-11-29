@@ -59,6 +59,7 @@ export const LOCKS = {
   noqatBilling: "noqat.payments-and-billing", // noqat payment accounts, plan and billing status
   vendingMachine: "device.QATM-001", // the simulated vending machine's stock
   addressBlock322: "address.block-322", // curated area name of block 322
+  qaShopMedia: "qa-shop.media", // media library: identical bytes are deduplicated into one shared asset
 }
 
 const held = new Map() // name -> { mode, count, file }

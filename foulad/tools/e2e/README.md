@@ -72,6 +72,7 @@ asking for exclusive while holding shared waits for the other holders.
 | `noqatBilling` | payments-acceptance (whole run) | |
 | `vendingMachine` | acceptance (vending checks), qa-fixtures (machine stock) | |
 | `addressBlock322` | address (area curation) | |
+| `qaShopMedia` | core (merchant upload), merchant-ai (import, upload, delete) | |
 
 ## Port registry (local machine)
 

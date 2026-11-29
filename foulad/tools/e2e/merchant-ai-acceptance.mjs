@@ -146,7 +146,9 @@ await check("website: schema, revision check, provenance, diff, discard", () => 
 }).finally(() => http("POST", `/sedra/app/businesses/${T}/website/draft/discard`, { token: owner, body: {} })))
 
 const IMG = "https://media.sedra.one/media/brand/sedra-logo-180.png"
-await check("media: import from a link, optimised and deduplicated; alt text; upload link; unused and safe delete", async () => {
+// The run uploads and deletes images whose bytes other runs also upload (deduplicated into one shared asset): hold the
+// qa-shop media lock so one run never deletes the asset another run is checking.
+await check("media: import from a link, optimised and deduplicated; alt text; upload link; unused and safe delete", () => withLock(LOCKS.qaShopMedia, async () => {
   const a = await ai("media.import_url", { url: IMG, alt: { en: "Sedra logo" }, ai_generated: false }, true)
   assert(a.json.ok && a.json.data.asset.variants.length === 3 && a.json.data.asset.srcset, JSON.stringify(a.json).slice(0, 300))
   ctx.asset = a.json.data.asset
@@ -168,7 +170,7 @@ await check("media: import from a link, optimised and deduplicated; alt text; up
   assert(unused.json.data.assets.some((x) => x.id === up.asset.id), "uploaded image not reported unused")
   const del = await ai("media.delete", { id: up.asset.id }, true)
   assert(del.json.ok, JSON.stringify(del.json).slice(0, 200))
-})
+}))
 
 await check("customers: AI sees masked contact details; consent is not changeable by AI", async () => {
   const r = await ai("customers.search", { limit: 5 })
