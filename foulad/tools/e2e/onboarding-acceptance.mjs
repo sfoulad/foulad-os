@@ -58,6 +58,21 @@ assert(original, "policy readable")
 // Fixture registrations from earlier runs would (correctly) count as claims by other businesses: retire them.
 sql(`update foulad_business_verification set deleted_at = now() where registration_number like '99000%' and deleted_at is null`)
 await pol("registration_mode", "invitation_only"); await pol("free_business_limit", 1); await pol("phone_requirement", "onboarding_only"); await pol("verification_enforcement", "new_businesses")
+// Free plan isolation: the development (default) plan is never offered; a commercial, unpriced plan must be named.
+await pol("free_plan_code", null)
+{
+  const probe = app(await signIn(`onb-plan-${rid()}@example.com`))
+  const e = await probe.get("/onboarding")
+  if (!e.json?.eligibility?.reasons?.includes("free_plan_not_configured")) { console.log("  FAIL free plan isolation: development plan was offered"); failed++ } else console.log("  ok   free plan isolation: without a configured commercial Free plan, registration is refused (no development plan)")
+  total++
+  const dev = await pol("free_plan_code", "development")
+  const e2 = await probe.get("/onboarding")
+  if (!e2.json?.eligibility?.reasons?.includes("free_plan_not_commercial")) { console.log("  FAIL development plan accepted as free plan"); failed++ } else console.log("  ok   the development plan is refused as the Free plan (free_plan_not_commercial)")
+  total++
+  void dev
+}
+await admin.post("/admin/plans", { code: "qa-free", name: "QA Free (test)", classification: "commercial", entitlements: { modules: { "commerce.physical": true, reservations: true }, features: { website_publishing: true }, limits: { staff: 3, locations: 1 } } })
+await pol("free_plan_code", "qa-free")
 
 async function newMerchant(label, { phone = num(), invite = true, draft = {} } = {}) {
   const email = `onb-${label}-${rid()}@example.com`
@@ -180,7 +195,7 @@ await check("provisioned business: owner membership, free plan without card, mod
   assert(b && b.role === "owner" && me.json.routing.route === "merchant", `${me.json.routing.route} ${JSON.stringify(b)}`)
   assert(b.verification_status === "in_progress" && b.can_transact === false && b.commercial_reason === "business_not_verified", JSON.stringify(b))
   const bill = await ctx.a.get(`/businesses/${ctx.biz.tenant_id}/billing`)
-  assert(bill.status === 200 && ["complimentary", "trialing", "active"].includes(bill.json.account.status) && bill.json.plan, show(bill))
+  assert(bill.status === 200 && bill.json.account.status === "complimentary" && bill.json.plan?.code === "qa-free", show(bill))
   const setup = await ctx.a.get(`/businesses/${ctx.biz.tenant_id}/setup`)
   assert(setup.status === 200 && setup.json.ready_to_transact === false && setup.json.items.find((i) => i.key === "business_created").state === "done", show(setup))
   assert(setup.json.items.find((i) => i.key === "services_configured").state === "not_applicable" && setup.json.next_actions.length > 0, "applicability and next actions")
@@ -410,6 +425,24 @@ await check("employees: mandatory verified mobile when enforced; restored withou
   await pol("phone_requirement", "onboarding_only")
 })
 
+await check("plan limits are enforced: team members (members + pending invitations) and locations", async () => {
+  const t = ctx.biz.tenant_id
+  const inv = async () => http("POST", "/sedra/app/invoke/team.invitations.create", { token: ctx.tok, body: { tenant: t, input: { email: `onb-lim-${rid()}@example.com`, role: "viewer" }, idempotency_key: `i-${rid()}` } })
+  let refused = null
+  for (let i = 0; i < 4 && !refused; i++) { const r = await inv(); if (r.status !== 200) refused = r }
+  assert(refused && JSON.stringify(refused.json).includes("plan_limit_reached") && JSON.stringify(refused.json).includes("limits.staff"), `staff limit ${refused ? show(refused) : "never refused"}`)
+  const loc = await http("POST", "/sedra/app/invoke/bookings.locations.upsert", { token: ctx.tok, body: { tenant: ctx.second.tenant_id, input: { name: "Second branch", timezone: "Asia/Bahrain" }, idempotency_key: `l-${rid()}` } })
+  assert(JSON.stringify(loc.json).includes("plan_limit_reached") && JSON.stringify(loc.json).includes("limits.locations"), `location limit ${show(loc)}`)
+  const ent = await ctx.a.get(`/businesses/${t}/entitlements`)
+  const staff = (ent.json.entitlements ?? ent.json.items ?? []).find?.((e) => e.key === "limits.staff")
+  assert(!staff || staff.enforcement === "enforced", "catalog marks staff as enforced")
+})
+
+await check("unset limits stay unlimited: existing businesses on plans without limits are never blocked", async () => {
+  const r = await http("POST", "/sedra/app/invoke/team.invitations.create", { token: await signIn(SUPER), body: { tenant: "qa-shop", input: { email: `onb-unl-${rid()}@example.com`, role: "viewer" }, idempotency_key: `i-${rid()}` } })
+  assert(r.status === 200, show(r))
+})
+
 await check("existing customer becomes a merchant: one identity, linked with proof of both accounts", async () => {
   const email = `onb-cust-${rid()}@example.com`
   const s = await http("POST", "/sedra/customer/auth/email/start", { body: { email }, headers: { "x-sedra-dev-secret": SECRET } })
@@ -449,6 +482,6 @@ await check("existing businesses are unaffected (transition): qa-shop keeps its 
   assert(real.every((b) => b.can_transact_now), JSON.stringify(real.filter((b) => !b.can_transact_now)))
 })
 
-for (const [k, v] of Object.entries(original)) if (["registration_mode", "free_business_limit", "phone_requirement", "verification_enforcement"].includes(k)) await pol(k, v)
+for (const [k, v] of Object.entries(original)) if (["registration_mode", "free_business_limit", "phone_requirement", "verification_enforcement", "free_plan_code"].includes(k)) await pol(k, v)
 console.log(`\n${total - failed}/${total} passed`)
 process.exit(failed ? 1 : 0)

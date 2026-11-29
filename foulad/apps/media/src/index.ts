@@ -14,6 +14,8 @@ const ALLOWED = /^(demo|media)\/[A-Za-z0-9/_.-]{1,200}\.(svg|png|jpe?g|webp|avif
 const AVATAR = /^media\/avatars\/[a-z0-9_]{6,64}\/[a-f0-9]{16,64}\.(png|jpg|webp)$/
 // Media library: <sha>.<ext> (legacy), <sha>-o.<ext> (optimised original), <sha>-w480|960|1600.webp (responsive sizes).
 const MERCHANT = /^media\/[a-z0-9][a-z0-9-]{1,62}\/uploads\/[a-f0-9]{16,64}(-o|-w(480|960|1600))?\.(png|jpg|webp)$/
+// Responsive WebP sizes generated next to imported catalog photos (the originals are never overwritten).
+const PRODUCT_VARIANT = /^media\/[a-z0-9][a-z0-9-]{1,62}\/products\/[A-Za-z0-9_-]{1,120}-w(480|960|1600)\.webp$/
 const maxFor = (key: string) => (AVATAR.test(key) ? 2 * 1024 * 1024 : 5 * 1024 * 1024)
 const TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", webp: "image/webp" }
 
@@ -37,7 +39,7 @@ async function ingest(req: Request, env: Env, key: string): Promise<Response> {
   if (!env.UPLOAD_TOKEN || env.UPLOAD_TOKEN.length < 32) return new Response("Not found", { status: 404 })
   const auth = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? ""
   if (!(await safeEqual(auth, env.UPLOAD_TOKEN))) return new Response("Unauthorized", { status: 401 })
-  if (!(AVATAR.test(key) || MERCHANT.test(key)) || key.includes("..")) return new Response("Key not allowed", { status: 400 })
+  if (!(AVATAR.test(key) || MERCHANT.test(key) || PRODUCT_VARIANT.test(key)) || key.includes("..")) return new Response("Key not allowed", { status: 400 })
   if (req.method === "DELETE") { await env.MEDIA.delete(key); return Response.json({ ok: true, deleted: key }) }
   if (req.method !== "PUT") return new Response("Method not allowed", { status: 405 })
   const len = Number(req.headers.get("content-length") ?? 0)

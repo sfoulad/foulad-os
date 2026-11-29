@@ -1,0 +1,164 @@
+import { z } from "zod"
+import { TENANT_MODULE } from "../../modules/tenant"
+import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
+import { FouladError } from "./errors"
+import { ALL_SCOPES, READ_ONLY_SCOPES, hasRole, type Actor, type Scope } from "./authz"
+import { issueApiClient } from "./api-clients"
+import { ACCESS, type Access } from "./ai-connections"
+import { notifyUsers } from "./push"
+import { isTestBusiness } from "./test-business"
+import { assertStaffPhone } from "./tenant-access"
+
+/**
+ * OAuth 2.1 login and consent for AI assistants (MCP clients such as Claude and ChatGPT).
+ *
+ * The Sedra MCP gateway runs the OAuth 2.1 protocol (PKCE, dynamic client registration, tokens). The person signs
+ * in with their existing Sedra account (Apple, Google, email code, phone when available) and then, in Core, chooses
+ * the business, the access level and the permissions. Approving creates an ordinary scoped AI connection (an API
+ * client of kind ai_assistant): listed in the Sedra app, audited, editable and revocable. Human-approval policies
+ * still apply to every call (money, publishing, prices and other sensitive changes become approvals).
+ * The one-time connect code from the Sedra app remains an alternative way to authorize.
+ */
+type C = any
+
+const OPERATOR_SCOPES = ALL_SCOPES.filter((s) => s !== "payments:sensitive")
+const presetScopes = (a: Access): readonly Scope[] => (a === "read_only" ? READ_ONLY_SCOPES : OPERATOR_SCOPES)
+
+export const SCOPE_INFO: Record<Scope, { en: string; ar: string; group: string }> = {
+  "platform:read": { en: "See which businesses and features you can use", ar: "عرض الأنشطة والميزات المتاحة", group: "business" },
+  "catalog:read": { en: "Read products, categories and prices", ar: "قراءة المنتجات والفئات والأسعار", group: "catalog" },
+  "catalog:write": { en: "Create and edit products (price changes need your approval)", ar: "إنشاء المنتجات وتعديلها (تغيير الأسعار يحتاج موافقتك)", group: "catalog" },
+  "inventory:read": { en: "Read stock levels and locations", ar: "قراءة المخزون والمواقع", group: "inventory" },
+  "inventory:write": { en: "Update stock and locations", ar: "تحديث المخزون والمواقع", group: "inventory" },
+  "orders:read": { en: "Read orders (customer contacts are masked)", ar: "قراءة الطلبات (بيانات التواصل مخفية)", group: "orders" },
+  "orders:write": { en: "Update orders and shipping (cancellations need your approval)", ar: "تحديث الطلبات والشحن (الإلغاء يحتاج موافقتك)", group: "orders" },
+  "customers:read": { en: "Read customers (contact details masked)", ar: "قراءة العملاء (بيانات التواصل مخفية)", group: "customers" },
+  "promotions:read": { en: "Read promotions", ar: "قراءة العروض", group: "marketing" },
+  "promotions:write": { en: "Create and edit promotions", ar: "إنشاء العروض وتعديلها", group: "marketing" },
+  "reports:read": { en: "Read sales and business reports", ar: "قراءة التقارير", group: "reports" },
+  "storefront:read": { en: "Read the website and media", ar: "قراءة الموقع والوسائط", group: "website" },
+  "storefront:write": { en: "Edit the website draft and media (publishing needs your approval)", ar: "تعديل مسودة الموقع والوسائط (النشر يحتاج موافقتك)", group: "website" },
+  "payments:sensitive": { en: "Sensitive payment operations (never granted to AI assistants)", ar: "عمليات الدفع الحساسة (لا تمنح للمساعدين)", group: "payments" },
+  "operations:read": { en: "Read setup status, activity and approvals", ar: "قراءة حالة الإعداد والنشاط والموافقات", group: "business" },
+  "bookings:read": { en: "Read services, availability and bookings", ar: "قراءة الخدمات والمواعيد والحجوزات", group: "bookings" },
+  "bookings:write": { en: "Manage bookings (cancellations need your approval)", ar: "إدارة الحجوزات (الإلغاء يحتاج موافقتك)", group: "bookings" },
+}
+
+const HUMAN_ONLY = [
+  { en: "Recording, confirming, refunding or reversing payments: AI can only propose; you approve in the Sedra app.", ar: "تسجيل المدفوعات أو تأكيدها أو ردها: المساعد يقترح فقط وأنت توافق في تطبيق سدرة." },
+  { en: "Publishing the website, bulk price changes, deletions and cancellations need your approval.", ar: "نشر الموقع وتغيير الأسعار بالجملة والحذف والإلغاء تحتاج موافقتك." },
+  { en: "Team, credentials, payment gateway settings and business verification are never available to AI.", ar: "الفريق وبيانات الدخول وإعدادات بوابات الدفع وتوثيق النشاط لا تتاح للمساعد." },
+]
+
+export const ClientInfo = z.object({
+  name: z.string().trim().max(80).optional(),
+  client_id: z.string().max(200).optional(),
+  redirect_uri: z.string().max(500).optional(),
+}).strict()
+
+/** Human-readable assistant name and redirect host (shown on the consent page and in the Sedra app). */
+export function describeClient(ci: z.infer<typeof ClientInfo>) {
+  let host: string | null = null
+  try { host = ci.redirect_uri ? new URL(ci.redirect_uri).host : null } catch {}
+  const known = host?.endsWith("claude.ai") || host?.endsWith("anthropic.com") ? "Claude" : host?.endsWith("chatgpt.com") || host?.endsWith("openai.com") ? "ChatGPT" : null
+  return { name: (ci.name || known || "AI assistant").slice(0, 80), verified_platform: known, redirect_host: host, client_id: ci.client_id ?? null }
+}
+
+/** What the consent page offers this person: businesses, access levels, permissions, and existing connections. */
+export async function authorizationOptions(c: C, actor: Actor, ci: z.infer<typeof ClientInfo>) {
+  if (actor.type !== "user") throw new FouladError("forbidden", "Only a person can authorize an AI assistant", { reason: "human_only" })
+  const tenants = c.resolve(TENANT_MODULE)
+  const ids = actor.platformAdmin ? [] : Object.keys(actor.memberships)
+  const rows = ids.length ? await tenants.listTenants({ id: ids }, { take: 200, order: { name: "ASC" } }) : []
+  const client = describeClient(ci)
+  const members = await tenants.listTenantMembers({ actor_type: "api_client", tenant_id: rows.map((t: any) => t.id) }, { take: 2000 })
+  const apiClients = members.length ? await tenants.listApiClients({ id: members.map((m: any) => m.actor_id), status: "active" }, { take: 2000 }) : []
+  let phoneProblem: string | null = null
+  try { await assertStaffPhone(c, actor) } catch (e: any) { phoneProblem = e?.details?.reason ?? "phone_verification_required" }
+  return {
+    client,
+    businesses: rows.filter((t: any) => !actor.vendorScopes?.[t.id]).map((t: any) => {
+      const owner = hasRole(actor, t.id, "owner")
+      const existing = apiClients.filter((a: any) => members.some((m: any) => m.actor_id === a.id && m.tenant_id === t.id) && a.kind === "ai_assistant" && (a.scopes?.connected?.client === client.name))
+      return {
+        tenant_id: t.id, handle: t.handle, name: t.name, role: actor.memberships[t.id], is_test_business: isTestBusiness(t),
+        can_authorize: owner && t.status === "active" && !phoneProblem,
+        reason: !owner ? "owner_only" : t.status !== "active" ? "business_suspended" : phoneProblem,
+        existing_connections: existing
+          .map((a: any) => ({ id: a.id, name: a.name, access: a.scopes?.connected?.access ?? null, connected_at: a.scopes?.connected?.at ?? null, authorized_by_me: a.scopes?.connected?.authorized_by === actor.id }))
+          .sort((x: any, y: any) => Number(y.authorized_by_me) - Number(x.authorized_by_me) || String(y.connected_at ?? "").localeCompare(String(x.connected_at ?? ""))),
+      }
+    }),
+    access_levels: (Object.keys(ACCESS) as Access[]).map((k) => ({
+      key: k, label: ACCESS[k].label, role: ACCESS[k].role, default: k === "read_only",
+      scopes: presetScopes(k).map((s) => ({ scope: s, ...SCOPE_INFO[s] })),
+    })),
+    human_only: HUMAN_ONLY,
+    expiry_days: { default: 90, min: 1, max: 365 },
+  }
+}
+
+export const AuthorizeBody = z.object({
+  tenant: z.string().min(2).max(80),
+  access: z.enum(["read_only", "assistant"]),
+  scopes: z.array(z.enum(ALL_SCOPES)).min(1).max(ALL_SCOPES.length).optional().describe("Subset of the access level's scopes; default all of them"),
+  expires_in_days: z.number().int().min(1).max(365).default(90),
+  client: ClientInfo,
+  intersect_scopes: z.boolean().optional().describe("Keep only the listed permissions that belong to the access level (consent pages); otherwise extra permissions are an error"),
+  replace_connection_id: z.string().max(64).optional().describe("Disconnect this earlier connection of the same assistant after approving"),
+}).strict()
+
+/**
+ * Approve: creates the AI connection for ONE business and returns its credential to the MCP gateway, which keeps it
+ * inside the encrypted OAuth grant (the person never sees it). Owner only, people only, audited, notified.
+ */
+export async function authorizeAssistant(c: C, actor: Actor, b: z.infer<typeof AuthorizeBody>) {
+  if (actor.type !== "user") throw new FouladError("forbidden", "Only a person can authorize an AI assistant", { reason: "human_only" })
+  const { tenantFor } = require("./tenant-access")
+  const t = await tenantFor(c, actor, b.tenant, "owner")
+  if (t.status !== "active") throw new FouladError("conflict", "This business is not active", { reason: "business_suspended" })
+  const allowed = presetScopes(b.access)
+  let scopes = (b.scopes ?? [...allowed]).filter((s, i, a) => a.indexOf(s) === i)
+  if (b.intersect_scopes) scopes = scopes.filter((s) => allowed.includes(s))
+  if (!scopes.length) throw new FouladError("invalid_input", "Choose at least one permission", { reason: "no_scopes" })
+  const extra = scopes.filter((s) => !allowed.includes(s))
+  if (extra.length) throw new FouladError("invalid_input", "These permissions are not part of the chosen access level", { reason: "scope_not_allowed", scopes: extra })
+  const client = describeClient(b.client)
+  const r = await issueApiClient(c, actor, { name: client.name, kind: "ai_assistant", preset: "custom", scopes: scopes as any, tenants: [{ tenant: t.id, role: ACCESS[b.access].role as any }], expires_in_days: b.expires_in_days })
+  const svc = c.resolve(TENANT_MODULE)
+  const [cl] = await svc.listApiClients({ id: r.api_client.id }, { take: 1 })
+  const connected = { at: new Date().toISOString(), client: client.name, access: b.access, method: "oauth_login", authorized_by: actor.id, client_id: client.client_id, redirect_host: client.redirect_host, verified_platform: client.verified_platform }
+  await svc.updateApiClients({ id: cl.id, scopes: { ...(cl.scopes ?? {}), connected } })
+  await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: actor.id, tenant_id: t.id, capability: "ai.connections.authorize", action_class: "sensitive", status: "success", channel: "oauth", input_redacted: { access: b.access, scopes, client: client.name, redirect_host: client.redirect_host }, result_summary: { api_client_id: cl.id }, duration_ms: 0 }).catch(() => undefined)
+  const owners = await svc.listTenantMembers({ tenant_id: t.id, actor_type: "user", role: "owner" }, { take: 20 })
+  await notifyUsers(c, owners.map((o: any) => o.actor_id), {
+    title: "AI assistant connected", body: `${client.name} can now help with ${t.name} (${b.access === "read_only" ? "read only" : "assistant"}). You can change or disconnect it any time.`,
+    data: { type: "ai_connection", tenant_id: t.id, connection_id: cl.id, deep_link: `sedra://business/${t.id}/ai`, route: "business.ai" },
+  }).catch(() => undefined)
+  if (b.replace_connection_id) {
+    const { revokeConnection } = require("./ai-connections")
+    await revokeConnection(c, actor, t.id, b.replace_connection_id).catch(() => undefined)
+  }
+  return { token: r.token, connection: { id: cl.id, name: client.name, access: b.access, scopes, role: ACCESS[b.access].role, expires_at: r.api_client.expires_at, tenant: { id: t.id, handle: t.handle, name: t.name } } }
+}
+
+/** Change a connection's access level or permissions (owner). Takes effect on the assistant's next call. */
+export async function updateConnection(c: C, actor: Actor, tenantId: string, id: string, b: { access?: Access; scopes?: Scope[]; name?: string }) {
+  if (actor.type !== "user") throw new FouladError("forbidden", "Only a person can change an AI connection", { reason: "human_only" })
+  const svc = c.resolve(TENANT_MODULE)
+  const [m] = await svc.listTenantMembers({ actor_type: "api_client", actor_id: id, tenant_id: tenantId }, { take: 1 })
+  const [cl] = m ? await svc.listApiClients({ id, kind: "ai_assistant" }, { take: 1 }) : []
+  if (!cl || !hasRole(actor, tenantId, "owner")) throw new FouladError("not_found", "Connection not found")
+  if (cl.status === "revoked") throw new FouladError("conflict", "This connection was disconnected", { reason: "revoked" })
+  const access: Access = b.access ?? cl.scopes?.connected?.access ?? (m.role === "viewer" ? "read_only" : "assistant")
+  const allowed = presetScopes(access)
+  const scopes = b.scopes ?? (b.access ? [...allowed] : (cl.scopes?.scopes ?? []).filter((s: Scope) => allowed.includes(s)))
+  const extra = scopes.filter((s) => !allowed.includes(s))
+  if (extra.length || !scopes.length) throw new FouladError("invalid_input", "Choose permissions within the access level", { reason: "scope_not_allowed", scopes: extra })
+  await svc.updateApiClients({ id, ...(b.name ? { name: b.name.slice(0, 100) } : {}), scopes: { ...(cl.scopes ?? {}), scopes, connected: { ...(cl.scopes?.connected ?? {}), access } } })
+  if (ACCESS[access].role !== m.role) await svc.updateTenantMembers({ id: m.id, role: ACCESS[access].role })
+  await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: actor.id, tenant_id: tenantId, capability: "ai.connections.update", action_class: "sensitive", status: "success", channel: "app", input_redacted: { id, access, scopes }, result_summary: null, duration_ms: 0 }).catch(() => undefined)
+  return { id, access, role: ACCESS[access].role, scopes }
+}
+
+export const PERMISSION_CATALOG = () => ({ scopes: ALL_SCOPES.map((s) => ({ scope: s, ...SCOPE_INFO[s] })), access_levels: (Object.keys(ACCESS) as Access[]).map((k) => ({ key: k, label: ACCESS[k].label, role: ACCESS[k].role, scopes: presetScopes(k) })), human_only: HUMAN_ONLY })

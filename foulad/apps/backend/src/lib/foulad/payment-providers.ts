@@ -68,8 +68,9 @@ export const PROVIDERS: ProviderDef[] = [
       f("tranportal_id", "Tranportal ID", "معرف ترانسبورتال", false, true, { pattern: "^[A-Za-z0-9]{3,40}$" }),
       f("tranportal_password", "Tranportal password", "كلمة مرور ترانسبورتال", true),
       f("resource_key", "Terminal resource key", "مفتاح المورد", true, true, { pattern: "^[A-Za-z0-9]{32}$" }),
+      f("protocol", "Message format", "صيغة الرسائل", false, false, { pattern: "^(payment_init|hosted_json)$", help: { en: "payment_init (default, classic tranportal) or hosted_json", ar: "payment_init (الافتراضي) أو hosted_json" } }),
     ],
-    note: "Field names follow the BENEFIT merchant kit and will be confirmed against the provider's sandbox documentation.",
+    note: "Classic tranportal flow (PaymentHTTP.htm?param=paymentInit) by default, as in BENEFIT's merchant kit; the hosted JSON API is optional. Test host www.test.benefit-gateway.bh.",
   },
   {
     id: "credimax", name: "CrediMax", country: ["BH"], currencies: ["BHD", "USD"], methods: ["card"], integration: "planned",

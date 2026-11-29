@@ -41,9 +41,10 @@ export const Contact: FC<{ ctx: Ctx; title?: string }> = ({ ctx, title }) => {
 
 /** Responsive image: optimised library images (<sha>-o.<ext>) get WebP sizes 480/960/1600 via srcset. */
 export const Pic: FC<{ src: string; alt?: string; sizes?: string; eager?: boolean; cls?: string }> = ({ src, alt, sizes, eager, cls }) => {
-  const m = /^(.*)-o\.(png|jpg|webp)$/.exec(src)
+  // Library uploads: <sha>-o.<ext>; imported catalog photos: media/<business>/products/<name>.<png|jpg> (sizes made by Sedra).
+  const m = /^(.*)-o\.(png|jpg|webp)$/.exec(src) ?? /^(https:\/\/media\.sedra\.one\/media\/[a-z0-9-]+\/products\/[A-Za-z0-9_-]+)\.(png|jpe?g)$/i.exec(src)
   return (
-    <img src={src} alt={alt ?? ""} class={cls} loading={eager ? "eager" : "lazy"} decoding="async" {...(eager ? { fetchpriority: "high" } : {})}
+    <img src={m ? `${m[1]}-w960.webp` : src} alt={alt ?? ""} class={cls} loading={eager ? "eager" : "lazy"} decoding="async" {...(eager ? { fetchpriority: "high" } : {})}
       {...(m ? { srcset: [480, 960, 1600].map((w) => `${m[1]}-w${w}.webp ${w}w`).join(", "), sizes: sizes ?? "(max-width: 760px) 100vw, 1120px" } : {})} />
   )
 }

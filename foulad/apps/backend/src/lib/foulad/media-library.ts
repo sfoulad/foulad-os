@@ -1,3 +1,4 @@
+import { entitlementCatalog } from "./entitlement-catalog"
 import crypto from "crypto"
 import dns from "dns/promises"
 import net from "net"
@@ -25,7 +26,7 @@ type C = any
 export const VARIANT_WIDTHS = [480, 960, 1600] as const
 export const MAX_INPUT_BYTES = 15 * 1024 * 1024
 const MAX_SIDE = 2400
-const DEFAULT_ALLOWANCE_MB = 500
+const DEFAULT_ALLOWANCE_MB = entitlementCatalog().find((d) => d.key === "limits.media_storage_mb")?.default_value ?? 500
 const svc = (c: C) => c.resolve(WEBSITE_MODULE)
 
 export async function allowanceBytes(c: C, tenantId: string) {

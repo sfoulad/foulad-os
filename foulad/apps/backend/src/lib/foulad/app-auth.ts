@@ -10,6 +10,7 @@ import { hashInviteCode } from "./invites"
 import { devSessionsRestricted, isTestEmail } from "./test-accounts"
 import { isTestBusiness } from "./test-business"
 import { identityProvider, registerIdentityProvider, type VerifiedIdentity } from "./identity"
+import { assertWithinLimit, staffUsage } from "./business-modules"
 
 type Container = any
 export type { VerifiedIdentity }
@@ -161,6 +162,11 @@ export async function acceptInvitation(container: Container, inv: any, userId: s
     throw new FouladError("conflict", "Invitation expired", { reason: "invitation_expired" })
   }
   const [existing] = await tenants.listTenantMembers({ tenant_id: inv.tenant_id, actor_type: "user", actor_id: userId }, { take: 1 })
+  if (!existing && !inv.vendor_id) {
+    // Plan limit at acceptance too (this invitation is already counted as pending, so check members only).
+    const u = await staffUsage(container, inv.tenant_id)
+    await assertWithinLimit(container, inv.tenant_id, "staff", u.members)
+  }
   if (existing) await tenants.updateTenantMembers({ id: existing.id, role: inv.role, vendor_id: inv.vendor_id ?? null })
   else await tenants.createTenantMembers({ tenant_id: inv.tenant_id, actor_type: "user", actor_id: userId, role: inv.role, vendor_id: inv.vendor_id ?? null })
   await access.updateInvitations({ id: inv.id, status: "accepted", accepted_by: userId, accepted_at: new Date() })

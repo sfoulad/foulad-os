@@ -81,5 +81,6 @@ export async function handleAddress(app: Fetcher, req: Request, env: Env, ctx: a
     .on("link[href]", new Prefix(base, "href"))
     .on("form[action]", new Prefix(base, "action"))
     .on("img[src]", new Prefix(base, "src"))
+    .on("script[src]", new Prefix(base, "src"))
     .transform(out)
 }

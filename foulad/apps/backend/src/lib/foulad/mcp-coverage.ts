@@ -22,7 +22,7 @@ const EX = {
 
 export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET ai/activity": { capability: "operations.audit_log" },
-  "GET ai/connections": { exempt: EX.credentials }, "POST ai/connections": { exempt: EX.credentials }, "POST ai/connections/[id]/revoke": { exempt: EX.credentials },
+  "GET ai/connections": { exempt: EX.credentials }, "POST ai/connections": { exempt: EX.credentials }, "POST ai/connections/[id]/revoke": { exempt: EX.credentials }, "POST ai/connections/[id]": { exempt: EX.credentials },
   "GET api-clients": { exempt: EX.credentials }, "POST api-clients": { exempt: EX.credentials }, "POST api-clients/[id]/revoke": { exempt: EX.credentials },
   "GET billing": { capability: "billing.get" }, "GET billing/invoices/[id]": { capability: "billing.get" },
   "GET customers": { capability: "customers.search" }, "GET customers/[id]": { capability: "customers.get" },
@@ -49,6 +49,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET payments/reconciliation": { capability: "finance.reconciliation" }, "GET payments/records/[id]/attachment": { exempt: EX.receipt },
   "GET payments/summary": { capability: "payments.summary" }, "GET payments/transactions": { capability: "finance.transactions" },
   "POST profile": { capability: "business.profile.update" },
+  "GET checkout-settings": { capability: "checkout.settings.get" }, "POST checkout-settings": { capability: "checkout.settings.set" },
   "GET reports/marketplace": { capability: "finance.marketplace" }, "GET reports/sales": { capability: "finance.sales_report" }, "GET reports/transactions": { capability: "finance.transactions" },
   "GET sales-channels": { capability: "business.sales_channels" },
   "GET website": { capability: "website.get" }, "GET website/address": { capability: "website.status" }, "POST website/address": { exempt: EX.address },
@@ -56,6 +57,10 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "POST website/preview-token": { capability: "website.preview_link" }, "POST website/publish": { capability: "website.publish" }, "POST website/rollback": { capability: "website.rollback" },
   "GET website/versions": { capability: "website.versions.list" },
   "GET setup": { capability: "business.setup.status" },
+  "GET orders/[id]/delivery-location": { capability: "orders.delivery_location.get" },
+  "GET orders/[id]/location-shares": { exempt: "Shared location links reveal a customer's address; they are created and managed by people in the Sedra app." },
+  "POST orders/[id]/location-shares": { exempt: "Shared location links reveal a customer's address; they are created and managed by people in the Sedra app." },
+  "POST orders/[id]/location-shares/[share]/revoke": { exempt: "Shared location links reveal a customer's address; they are created and managed by people in the Sedra app." },
   "GET verification": { capability: "business.verification.status" }, "POST verification": { exempt: EX.verification },
   "POST verification/documents": { exempt: EX.verification }, "POST verification/documents/[id]/link": { exempt: EX.verification }, "POST verification/submit": { exempt: EX.verification },
 }

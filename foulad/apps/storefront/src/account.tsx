@@ -16,7 +16,7 @@ import { money, type Locale } from "./i18n"
 /* ------------------------------------------------------------------ text */
 
 const EN = {
-  account: "My account", sign_in: "Sign in", continue_apple: "Continue with Apple", continue_google: "Continue with Google", continue_email: "Continue with email",
+  account: "My account", sign_in: "Sign in", continue_apple: "Continue with Apple", continue_google: "Continue with Google", continue_email: "Continue with email", continue_phone: "Continue with mobile number",
   continue_sedra: "Continue with your Sedra account", email: "Email", code: "Code", send_code: "Send code", verify: "Continue", code_sent: "We sent a 6-digit code to", wrong_email: "Use another email",
   one_account: "One Sedra account works on every Sedra store.", or: "or", password_login: "Sign in with a password", signed_out: "Sign out", orders: "Orders", bookings: "Reservations",
   addresses: "Addresses", wishlist: "Wishlist", profile: "Profile", security: "Sign-in and security", privacy: "Privacy", preferences: "Messages", overview: "Overview",
@@ -34,7 +34,7 @@ const EN = {
   guest: "Continue as guest", terms_note: "By continuing you agree to the", terms: "Terms", notifications: "Notifications", help: "Help and support", welcome: "Welcome",
 }
 const AR: typeof EN = {
-  account: "حسابي", sign_in: "تسجيل الدخول", continue_apple: "المتابعة باستخدام Apple", continue_google: "المتابعة باستخدام Google", continue_email: "المتابعة بالبريد الإلكتروني",
+  account: "حسابي", sign_in: "تسجيل الدخول", continue_apple: "المتابعة باستخدام Apple", continue_google: "المتابعة باستخدام Google", continue_email: "المتابعة بالبريد الإلكتروني", continue_phone: "المتابعة برقم الجوال",
   continue_sedra: "المتابعة بحسابك في سدرة", email: "البريد الإلكتروني", code: "الرمز", send_code: "أرسل الرمز", verify: "متابعة", code_sent: "أرسلنا رمزًا من 6 أرقام إلى", wrong_email: "استخدم بريدًا آخر",
   one_account: "حساب سدرة واحد لكل متاجر سدرة.", or: "أو", password_login: "الدخول بكلمة المرور", signed_out: "تسجيل الخروج", orders: "الطلبات", bookings: "الحجوزات",
   addresses: "العناوين", wishlist: "المفضلة", profile: "الملف الشخصي", security: "الدخول والأمان", privacy: "الخصوصية", preferences: "الرسائل", overview: "نظرة عامة",
@@ -78,6 +78,7 @@ export const SignInChoices: FC<{ t: T; providers: any; base: string; next?: stri
       <div class="stack">
         {providers?.apple ? <a class="btn sso apple" href={`${base}/via/apple${next ? `?next=${encodeURIComponent(next)}` : ""}`}><span aria-hidden="true">{PROVIDER_ICON.apple}</span>{t.continue_apple}</a> : null}
         {providers?.google ? <a class="btn sso google" href={`${base}/via/google${next ? `?next=${encodeURIComponent(next)}` : ""}`}><span aria-hidden="true">{PROVIDER_ICON.google}</span>{t.continue_google}</a> : null}
+        {providers?.phone ? <a class="btn sso" href={`${base}/via/phone${next ? `?next=${encodeURIComponent(next)}` : ""}`}><span aria-hidden="true">☏</span>{t.continue_phone}</a> : null}
         {sedraHref ? <a class="btn sso" href={sedraHref}>{t.continue_sedra}</a> : null}
         <form method="post" action={`${base}/email`} class="stack">
           {next ? <input type="hidden" name="next" value={next} /> : null}
@@ -236,7 +237,7 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
   const loginPage = async (c: C, extra: { error?: string; email?: string; codeSent?: boolean } = {}) => {
     const { store, ctx } = await d.context(c)
     const t = accountText(ctx.locale)
-    return c.html(<d.Layout ctx={ctx} title={t.sign_in}><style>{raw(ACCOUNT_CSS)}</style><SignInChoices t={t} providers={await providers(store)} base="/account" next={c.req.query("next")} sedraHref="/account/via/sedra" passwordHref="/account/login?password=1" guestHref={c.req.query("next") === "/checkout" ? "/checkout" : "/"} {...extra} /></d.Layout>, extra.error ? 400 : 200)
+    return c.html(<d.Layout ctx={ctx} title={t.sign_in}><style>{raw(ACCOUNT_CSS)}</style><SignInChoices t={t} providers={await providers(store)} base="/account" next={c.req.query("next")} sedraHref="/account/via/sedra" passwordHref="/account/login?password=1" guestHref={c.req.query("next") === "/checkout" ? (ctx.tenant.checkout?.sign_in_required ? undefined : "/checkout?guest=1") : "/"} {...extra} /></d.Layout>, extra.error ? 400 : 200)
   }
   app.get("/account/login", async (c, next) => (c.req.query("password") ? next() : loginPage(c)))
   app.post("/account/email", async (c) => {
@@ -265,7 +266,9 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
     const u = new URL(`${HUB}/authorize`)
     u.searchParams.set("host", storeHostId(c)); u.searchParams.set("challenge", challenge); u.searchParams.set("return", `${origin}/account/sso`)
     const via = c.req.param("provider")
-    if (via === "apple" || via === "google") u.searchParams.set("via", via)
+    if (via === "apple" || via === "google" || via === "phone") u.searchParams.set("via", via)
+    const nx = c.req.query("next")
+    if (nx && nx.startsWith("/") && !nx.startsWith("//")) setCookie(c, "fos_next", nx, { ...COOKIE, path: "/", maxAge: 600 })
     return c.redirect(u.toString(), 302)
   })
   app.get("/account/sso", async (c) => {
@@ -275,7 +278,9 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
     try {
       const r = await store.exchangeHandoff(code, verifier, storeHostId(c))
       await d.signIn(c, r.token)
-      return c.redirect("/account", 303)
+      const nx = getCookie(c, "fos_next")
+      deleteCookie(c, "fos_next", { path: "/" })
+      return c.redirect(nx && nx.startsWith("/") && !nx.startsWith("//") ? nx : "/account", 303)
     } catch { return c.redirect("/account/login", 303) }
   })
   const authed = async (c: C) => {
@@ -429,8 +434,31 @@ table.lines{width:100%;border-collapse:collapse}table.lines td{padding:10px 6px;
   </>
 )
 
+const PHONE_CSP = "default-src 'self'; script-src 'self' https://www.gstatic.com https://www.google.com https://apis.google.com https://www.recaptcha.net; frame-src https://www.google.com https://www.recaptcha.net https://*.firebaseapp.com; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; img-src 'self' https: data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; form-action 'self'; frame-ancestors 'none'; base-uri 'self'"
+const FB = "https://www.gstatic.com/firebasejs/11.10.0"
+const PHONE_JS = `import { initializeApp } from "${FB}/firebase-app.js";
+import { getAuth, RecaptchaVerifier, signInWithPhoneNumber } from "${FB}/firebase-auth.js";
+const box = document.getElementById("phone-auth"), $ = (id) => document.getElementById(id);
+const app = initializeApp({ apiKey: box.dataset.apiKey, authDomain: box.dataset.authDomain, projectId: box.dataset.projectId });
+const auth = getAuth(app); auth.languageCode = box.dataset.lang;
+const err = (m) => { const e = $("ph-err"); e.textContent = m; e.hidden = !m };
+const verifier = new RecaptchaVerifier(auth, "recaptcha", { size: "invisible" });
+let confirmation = null;
+$("send").addEventListener("click", async () => {
+  err(""); $("send").disabled = true;
+  try { confirmation = await signInWithPhoneNumber(auth, $("ph").value.replace(/[^+\\d]/g, ""), verifier); $("step-number").hidden = true; $("step-code").hidden = false; $("otp").focus() }
+  catch (e) { err(box.dataset.lang === "ar" ? "تعذّر إرسال الرمز. تحقق من الرقم وحاول مرة أخرى." : "The code could not be sent. Check the number and try again."); $("send").disabled = false }
+});
+$("verify").addEventListener("click", async () => {
+  err(""); $("verify").disabled = true;
+  try { const r = await confirmation.confirm($("otp").value.trim()); const f = $("done"); f.id_token.value = await r.user.getIdToken(); f.submit() }
+  catch (e) { err(box.dataset.lang === "ar" ? "الرمز غير صحيح." : "That code is not correct."); $("verify").disabled = false }
+});`
+
 export function hubApp() {
   const hub = new Hono<{ Bindings: Env }>()
+  // Registered before secureHeaders so it runs after it: only the phone page may load Firebase and reCAPTCHA.
+  hub.use("*", async (c, next) => { await next(); if (c.req.path === "/account/signin/phone" && c.req.method === "GET") c.res.headers.set("content-security-policy", PHONE_CSP) })
   hub.use("*", secureHeaders({ xFrameOptions: "DENY", referrerPolicy: "no-referrer", contentSecurityPolicy: { defaultSrc: ["'self'"], imgSrc: ["'self'", "https:", "data:"], styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"], fontSrc: ["https://fonts.gstatic.com"], scriptSrc: ["'none'"], formAction: ["'self'", "https://api.sedra.one"], frameAncestors: ["'none'"], baseUri: ["'self'"] } }))
   hub.use("*", async (c, next) => {
     if (c.req.method === "POST") { const o = c.req.header("origin"); if (o && o !== new URL(c.req.url).origin) return c.text("Cross-site request blocked", 403) }
@@ -462,8 +490,51 @@ export function hubApp() {
     } catch (e) { return signinPage(c, { email: String(f.email ?? ""), codeSent: true, next: String(f.next ?? ""), error: e instanceof StoreApiError ? e.message : "Error" }) }
   })
   hub.get("/account/signin/via/:p", (c) => {
+    if (c.req.param("p") === "phone") return c.redirect(`/account/signin/phone?next=${encodeURIComponent(safeNext(c.req.query("next")))}`, 302)
     const p = c.req.param("p") === "apple" ? "apple" : "google"
     return c.redirect(`${API(c)}/sedra/customer/auth/${p}/start?return_to=${encodeURIComponent(`${HUB.replace("/account", "")}${safeNext(c.req.query("next"))}`)}`, 302)
+  })
+  // Mobile number codes (Firebase Authentication, free Spark plan). Only this page runs scripts: Firebase's SDK
+  // from gstatic and Google's reCAPTCHA, which Firebase requires to send a code. Sedra still issues the session.
+  hub.get("/account/signin/phone", async (c) => {
+    const l = L(c), ar = l === "ar"
+    const prov: any = await S(c).customer("GET", "/auth/providers", undefined, { central: true }).catch(() => ({}))
+    if (!prov.phone_web) return c.redirect(`/account/signin?next=${encodeURIComponent(safeNext(c.req.query("next")))}`, 302)
+    const res = await c.html(
+      <HubLayout l={l} title={ar ? "رقم الجوال" : "Mobile number"}>
+        <div class="auth-card" id="phone-auth" data-api-key={prov.phone_web.api_key} data-auth-domain={prov.phone_web.auth_domain} data-project-id={prov.phone_web.project_id} data-lang={l}>
+          <h1>{ar ? "المتابعة برقم الجوال" : "Continue with mobile number"}</h1>
+          <p class="muted">{ar ? "سنرسل رمزاً من 6 أرقام." : "We will send a 6-digit code."}</p>
+          <div class="alert" id="ph-err" hidden />
+          <div class="stack" id="step-number">
+            <label for="ph">{ar ? "رقم الجوال" : "Mobile number"}</label>
+            <input id="ph" type="tel" autocomplete="tel" inputmode="tel" value="+973" dir="ltr" />
+            <button class="btn" id="send" type="button">{ar ? "أرسل الرمز" : "Send code"}</button>
+          </div>
+          <div class="stack" id="step-code" hidden>
+            <label for="otp">{ar ? "الرمز" : "Code"}</label>
+            <input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength={6} dir="ltr" />
+            <button class="btn" id="verify" type="button">{ar ? "تحقق" : "Verify"}</button>
+          </div>
+          <form method="post" action="/account/signin/phone" id="done" hidden><input type="hidden" name="id_token" /><input type="hidden" name="next" value={safeNext(c.req.query("next"))} /></form>
+          <div id="recaptcha" />
+          <noscript><p class="alert">{ar ? "يتطلب تسجيل الدخول برقم الجوال تفعيل JavaScript. استخدم البريد الإلكتروني بدلاً من ذلك." : "Mobile number sign-in needs JavaScript. Use email instead."}</p></noscript>
+          <p class="small muted"><a href={`/account/signin?next=${encodeURIComponent(safeNext(c.req.query("next")))}`}>{ar ? "طرق أخرى" : "Other ways to sign in"}</a></p>
+        </div>
+        <script type="module" src="/account/phone.js" />
+      </HubLayout>,
+    )
+    return res
+  })
+  hub.get("/account/phone.js", (c) => c.body(PHONE_JS, 200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=3600" }))
+  hub.post("/account/signin/phone", async (c) => {
+    const f = await c.req.parseBody()
+    const next = safeNext(String(f.next ?? ""))
+    try {
+      const r = await S(c).customer("POST", "/auth/id-token", { provider: "phone", id_token: String(f.id_token ?? "") }, { central: true })
+      setCookie(c, "sedra_ct", r.token, { ...P, maxAge: 60 * 60 * 24 * 14 })
+      return c.redirect(next, 303)
+    } catch { return c.redirect(`/account/signin?error=1&next=${encodeURIComponent(next)}`, 303) }
   })
   hub.get("/account/signin/complete", async (c) => {
     try {
@@ -480,7 +551,7 @@ export function hubApp() {
     if (!okReturn || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) return c.text("Invalid sign-in request", 400)
     const self = `/account/authorize?${new URLSearchParams({ host, challenge, return: ret }).toString()}`
     if (!getCookie(c, "sedra_ct")) {
-      if (via === "apple" || via === "google") return c.redirect(`/account/signin/via/${via}?next=${encodeURIComponent(self)}`, 302)
+      if (via === "apple" || via === "google" || via === "phone") return c.redirect(`/account/signin/via/${via}?next=${encodeURIComponent(self)}`, 302)
       return c.redirect(`/account/signin?next=${encodeURIComponent(self)}`, 302)
     }
     try {

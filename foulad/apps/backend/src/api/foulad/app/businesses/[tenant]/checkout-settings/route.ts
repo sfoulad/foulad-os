@@ -1,0 +1,18 @@
+import "../../../../../../lib/foulad/capabilities"
+import { appRoute } from "../../../_route"
+import { invoke } from "../../../../../../lib/foulad/pipeline"
+import { FouladError } from "../../../../../../lib/foulad/errors"
+
+/**
+ * GET  …/checkout-settings — checkout sign-in policy (guest checkout allowed or sign-in required).
+ * POST …/checkout-settings { guest_checkout: true | false | null } — owners and managers.
+ * Thin wrappers over checkout.settings.get / .set.
+ */
+const run = async (req: any, ctx: any, capability: string, input: any, key?: string) => {
+  const r: any = await invoke(req.scope, ctx.actor, { capability, tenant: req.params.tenant, input, idempotency_key: key }, { channel: "app" })
+  if (!r.ok) throw new FouladError(r.error.code, r.error.message, r.error.details)
+  return r.data
+}
+export const GET = appRoute({}, async (req, _b, ctx) => run(req, ctx, "checkout.settings.get", {}))
+export const POST = appRoute({ limit: 30 }, async (req, b: any, ctx) =>
+  run(req, ctx, "checkout.settings.set", { guest_checkout: b?.guest_checkout ?? null }, typeof b?.idempotency_key === "string" ? b.idempotency_key : `checkout-settings-${Date.now()}-${Math.random().toString(36).slice(2)}`))

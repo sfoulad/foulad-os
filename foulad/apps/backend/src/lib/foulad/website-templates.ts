@@ -36,13 +36,18 @@ export async function professionalDraft(c: C, tenantId: string, o: { theme_id?: 
 
   const features: any[] = []
   if (delivery.length) {
-    const min = Math.min(...delivery.map((d: any) => Number(d.amount ?? 0)))
-    features.push({ icon: "delivery", title: { en: "Home delivery", ar: "توصيل للمنازل" }, text: { en: min > 0 ? `Delivery from ${fmt(min, cur)}` : "Free delivery", ar: min > 0 ? `التوصيل ابتداءً من ${fmt(min, cur)}` : "توصيل مجاني" } })
+    // Only priced options count; an option without a price never becomes a "free delivery" claim.
+    const priced = delivery.map((d: any) => d.amount).filter((a: any) => typeof a === "number" && Number.isFinite(a))
+    const min = priced.length ? Math.min(...priced) : null
+    const text = min === null ? { en: "Delivery to your address", ar: "التوصيل إلى عنوانك" }
+      : min > 0 ? { en: `Delivery from ${fmt(min, cur)}`, ar: `التوصيل ابتداءً من ${fmt(min, cur)}` }
+      : priced.every((a: number) => a === 0) ? { en: "Free delivery", ar: "توصيل مجاني" } : { en: "Free delivery option available", ar: "يتوفر خيار توصيل مجاني" }
+    features.push({ icon: "delivery", title: { en: "Home delivery", ar: "توصيل للمنازل" }, text })
     facts.push(`delivery options (${delivery.length})`)
   }
   if (pickup.length) {
     const p = pickup[0]
-    features.push({ icon: "pickup", title: { en: "Pickup available", ar: "الاستلام متاح" }, text: { en: p.pickup?.name ?? p.name, ar: p.name_ar ?? p.pickup?.name ?? p.name } })
+    features.push({ icon: "pickup", title: { en: "Pickup available", ar: "الاستلام متاح" }, text: { en: p.pickup?.name ?? p.name, ar: p.name_ar ?? p.pickup?.name_ar ?? "استلام من المتجر" } })
     facts.push(`pickup points (${pickup.length})`)
   }
   if (pay.cash_on_delivery?.enabled) { features.push({ icon: "payment", title: { en: "Cash on delivery", ar: "الدفع عند التوصيل" } }); facts.push("cash on delivery enabled") }

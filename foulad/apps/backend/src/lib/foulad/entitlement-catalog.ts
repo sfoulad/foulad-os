@@ -8,6 +8,8 @@ export type EntitlementDef = {
   key: string; kind: "module" | "feature" | "limit"; name: { en: string; ar: string }; description: string; category: string
   value_type: "boolean" | "integer_or_unlimited"; minimum?: number; maximum?: number; unlimited_value?: null
   availability: "available" | "preview" | "planned"; enforcement: "enforced" | "recorded" | "planned"; depends_on: string[]
+  /** Value used when neither the plan nor a custom allowance sets the limit (additive; absent means 0). */
+  default_value?: number; unit?: string
 }
 
 const FEATURES: Array<Omit<EntitlementDef, "kind" | "value_type" | "key"> & { id: string }> = [
@@ -18,8 +20,9 @@ const FEATURES: Array<Omit<EntitlementDef, "kind" | "value_type" | "key"> & { id
   { id: "advanced_reporting", name: { en: "Advanced reports", ar: "تقارير متقدمة" }, description: "Extended sales, channel and finance reports.", category: "reports", availability: "available", enforcement: "recorded", depends_on: [] },
 ]
 const LIMITS: Array<Omit<EntitlementDef, "kind" | "value_type" | "key"> & { id: string; maximum: number }> = [
-  { id: "staff", name: { en: "Team members", ar: "أعضاء الفريق" }, description: "People who can sign in to manage the business.", category: "team", availability: "available", enforcement: "recorded", depends_on: [], maximum: 10000 },
-  { id: "locations", name: { en: "Locations", ar: "المواقع" }, description: "Stock and service locations.", category: "operations", availability: "available", enforcement: "recorded", depends_on: [], maximum: 1000 },
+  { id: "media_storage_mb", name: { en: "Media storage (MB)", ar: "مساحة الوسائط (ميغابايت)" }, description: "Optimised image storage for the website and products. Plans and custom allowances set it; 500 MB when neither does.", category: "website", availability: "available", enforcement: "enforced", depends_on: [], maximum: 1000000, default_value: 500, unit: "MB" },
+  { id: "staff", name: { en: "Team members", ar: "أعضاء الفريق" }, description: "People who can sign in to manage the business (members plus pending invitations; marketplace vendor seats excluded). Unset means unlimited.", category: "team", availability: "available", enforcement: "enforced", depends_on: [], maximum: 10000 },
+  { id: "locations", name: { en: "Locations", ar: "المواقع" }, description: "Business and service locations (stock locations except vending machines, plus booking locations). Unset means unlimited.", category: "operations", availability: "available", enforcement: "enforced", depends_on: [], maximum: 1000 },
   { id: "stores", name: { en: "Storefronts", ar: "واجهات المتجر" }, description: "Storefronts per business (currently one website per business).", category: "website", availability: "available", enforcement: "recorded", depends_on: [], maximum: 100 },
 ]
 
@@ -68,7 +71,7 @@ export function explainEntitlements(ent: Entitlements, plan: any | null) {
     const granted = d.kind === "limit" ? value !== undefined : value === true
     return {
       key: d.key, kind: d.kind, name: d.name, category: d.category, availability: d.availability, enforcement: d.enforcement,
-      value: value === undefined ? (d.kind === "limit" ? 0 : false) : value, plan_value: planValue === undefined ? null : planValue,
+      value: value === undefined ? (d.kind === "limit" ? d.default_value ?? 0 : false) : value, plan_value: planValue === undefined ? null : planValue,
       unlimited: d.kind === "limit" && value === null,
       source: o ? "custom_allowance" : included ? "plan" : "not_included",
       state: d.availability === "planned" ? "not_implemented" : granted ? (o ? "custom_allowance" : "included") : "available_not_included",

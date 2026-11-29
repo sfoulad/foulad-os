@@ -9,7 +9,7 @@ import {
   ReadResourceRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js"
 import { PROMPTS, promptMessages } from "./prompts"
-import OAuthProvider from "@cloudflare/workers-oauth-provider"
+import OAuthProvider, { OAuthError } from "@cloudflare/workers-oauth-provider"
 import { FouladApi, isFouladToken, type Catalog } from "./foulad-api"
 import { toInvokeBody, toMcpTool, toolName, toToolResult } from "./tools"
 import { authorizeHandler } from "./authorize"
@@ -21,6 +21,10 @@ export interface Env {
   RATE_LIMITER: { limit(o: { key: string }): Promise<{ success: boolean }> }
   FOULAD_API_URL: string
   PUBLIC_URL: string
+  /** Optional: Google web client id (Google Identity Services) for sign-in on the authorization page. */
+  GOOGLE_WEB_CLIENT_ID?: string
+  /** Optional: Sign in with Apple Services ID whose return URL is <PUBLIC_URL>/authorize/apple. */
+  APPLE_SERVICES_ID?: string
 }
 
 type Props = { apiToken: string; actorId?: string; actorName?: string }
@@ -32,14 +36,14 @@ const GATEWAY_TOOLS = [
     title: "Select business context",
     description: "Sets the default business (tenant) for this session so later tools can omit the `tenant` argument. Use tenants_list to see which businesses you may operate.",
     inputSchema: { type: "object", properties: { tenant: { type: "string", description: "Business handle or id" } }, required: ["tenant"], additionalProperties: false },
-    annotations: { readOnlyHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { title: "Select business context", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "current_business",
     title: "Show selected business",
     description: "Returns the business currently selected for this session, if any.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    annotations: { title: "Show selected business", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
 ]
 
@@ -159,6 +163,28 @@ function buildProvider(env: Env) {
   clientRegistrationEndpoint: "/register",
   scopesSupported: ["sedra"],
   accessTokenTTL: 3600,
+  // Refresh tokens: 30 days, rotated on use.
+  refreshTokenTTL: 30 * 86400,
+  /**
+   * Client ID Metadata Documents (MCP 2025-11-25 / draft-ietf-oauth-client-id-metadata-document): an https URL
+   * as client_id. Fetched only over the public internet (compatibility flag global_fetch_strictly_public: no
+   * private, loopback or internal addresses, including after redirects), max 5 KB, 10 s timeout, cached; the
+   * document's client_id must equal its URL; secrets and private keys are refused. DCR keeps working.
+   */
+  clientIdMetadataDocumentEnabled: true,
+  /**
+   * Revocation follows Sedra: on every refresh the gateway asks Sedra whether the connection is still active.
+   * Disconnected, expired or narrowed-away connections fail with invalid_grant, which also revokes this grant.
+   */
+  tokenExchangeCallback: async (opts: any) => {
+    if (opts.grantType !== "refresh_token") return undefined
+    const apiToken = opts.props?.apiToken
+    if (!apiToken) throw new OAuthError("invalid_grant", { description: "This connection has no Sedra authorization" })
+    const r = await fetch(`${env.FOULAD_API_URL.replace(/\/$/, "")}/sedra/agent/capabilities`, { headers: { authorization: `Bearer ${apiToken}`, "user-agent": "sedra-mcp-gateway/0.4" } }).catch(() => null)
+    if (!r || r.status >= 500) throw new OAuthError("temporarily_unavailable", { description: "Sedra is temporarily unavailable; try again", statusCode: 503 })
+    if (r.status === 401 || r.status === 403) throw new OAuthError("invalid_grant", { description: "This Sedra connection was disconnected or expired. Connect again." })
+    return undefined
+  },
   resourceMetadata: {
     resource: `${env.PUBLIC_URL.replace(/\/$/, "")}/mcp`,
     resource_name: "Sedra",

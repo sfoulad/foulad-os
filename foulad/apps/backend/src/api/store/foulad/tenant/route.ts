@@ -5,6 +5,7 @@ import { storeTenant } from "../_tenant"
 import { isSedraMarketplace } from "../../../../lib/foulad/architecture"
 import { isTestBusiness } from "../../../../lib/foulad/test-business"
 import { websiteUrl } from "../../../../lib/foulad/website-address"
+import { checkoutPolicy } from "../../../../lib/foulad/checkout-policy"
 
 /** GET /store/foulad/tenant — public storefront configuration (explicit allow-list of fields). */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
@@ -30,6 +31,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
         content: t.content ?? {},
         // Additive: canonical public website URL (primary custom domain, else https://sedra.one/<address>).
         website_url: await websiteUrl(req.scope, t.id),
+        // Additive: checkout sign-in policy (guest checkout allowed or sign-in required) and available sign-in methods.
+        checkout: checkoutPolicy(t),
       },
     })
   } catch (e) {

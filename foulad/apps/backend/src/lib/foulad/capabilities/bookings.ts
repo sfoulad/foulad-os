@@ -9,6 +9,10 @@ import { computeSlots } from "../booking/availability"
 import { ACTIVE, STATUSES, fmtMoney, cancelBooking, cancellationTerms, confirmHold, createHold, paymentPlan, rescheduleBooking, transition } from "../booking/engine"
 import { bookingReport, windowFor } from "../booking/reports"
 import { HHMM, isValidTimeZone, zonedToUtc } from "../booking/time"
+import { AddressInput, validateAddress } from "../address/core"
+import { assertWithinLimit } from "../business-modules"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { TenantScope } from "../scope"
 
 /**
  * Sedra Bookings capabilities (module "reservations"). One implementation serves the Sedra app (invoke),
@@ -53,10 +57,21 @@ defineCapability({
 defineCapability({
   name: "bookings.locations.upsert", title: "Create or update a booking location", description: "Creates or updates a location (name, address, IANA time zone, default Asia/Bahrain). Opening hours are set with bookings.schedule.set.",
   action: "write", scope: "bookings:write", minRole: "manager", tenantScoped: true,
-  input: z.object({ id: id("bloc").optional(), ...localized, timezone: z.string().default("Asia/Bahrain"), phone: z.string().max(40).optional(), address: z.record(z.string(), z.string().max(200)).optional(), status: z.enum(["active", "inactive"]).optional() }).strict(),
+  input: z.object({ id: id("bloc").optional(), ...localized, timezone: z.string().default("Asia/Bahrain"), phone: z.string().max(40).optional(), address: z.record(z.string(), z.string().max(200)).optional(), structured_address: AddressInput.optional().describe("Sedra structured address (validated like every Sedra address; Bahrain: building, road, block and a map point)"), status: z.enum(["active", "inactive"]).optional() }).strict(),
   handler: async (ctx, i) => {
     if (!isValidTimeZone(i.timezone)) throw new FouladError("invalid_input", "Unknown time zone")
+    if (i.structured_address) {
+      const v = await validateAddress(ctx.container, i.structured_address, "location")
+      if (!v.ok) throw new FouladError("invalid_input", "Complete the location address", { reason: "location_address_incomplete", errors: v.errors })
+      const { structured_address, ...rest } = i
+      i = { ...rest, address: { ...(i.address ?? {}), address_text: v.address.address_text, block: v.address.block ?? "", road: v.address.road ?? "", building: v.address.building ?? "", area: v.address.area ?? "", sedra_address: v.address as any } } as any
+    }
     if (i.id) { await owned(ctx, "BookingLocation", [i.id]); return svcOf(ctx).updateBookingLocations(i) }
+    // Plan limit (limits.locations): business locations (stock locations except vending machines) plus booking locations.
+    const stock = await TenantScope.stockLocationIds(ctx.container, ctx.tenantId!)
+    const { data: locs } = stock.length ? await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "stock_location", fields: ["id", "metadata"], filters: { id: stock } }) : { data: [] }
+    const [, bookingLocs] = await svcOf(ctx).listAndCountBookingLocations({ tenant_id: ctx.tenantId }, { take: 1 })
+    await assertWithinLimit(ctx.container, ctx.tenantId!, "locations", (locs as any[]).filter((l) => l.metadata?.kind !== "vending_machine").length + bookingLocs)
     return svcOf(ctx).createBookingLocations({ ...i, tenant_id: ctx.tenantId })
   },
 })

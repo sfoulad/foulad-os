@@ -8,7 +8,8 @@ import { type Gateway, GatewayError, fixed, http } from "./types"
  * Sandbox and live share the API host; sk_test_ / sk_live_ keys select the environment.
  * Status: implemented from the public documentation, pending verification with Tap test credentials.
  */
-const BASE = () => (process.env.TAP_API_URL || "https://api.tap.company").replace(/\/$/, "")
+// Local stand-in only outside production: in production credentials always go to Tap.
+const BASE = () => (process.env.NODE_ENV !== "production" && process.env.TAP_API_URL ? process.env.TAP_API_URL : "https://api.tap.company").replace(/\/$/, "")
 const auth = (creds: Record<string, string>) => ({ authorization: `Bearer ${creds.secret_key}`, "content-type": "application/json", accept: "application/json" })
 const MAP: Record<string, any> = { CAPTURED: "captured", AUTHORIZED: "authorized", INITIATED: "pending", IN_PROGRESS: "pending", ABANDONED: "canceled", CANCELLED: "canceled", FAILED: "failed", DECLINED: "failed", RESTRICTED: "failed", VOID: "canceled", TIMEDOUT: "failed", UNKNOWN: "failed" }
 

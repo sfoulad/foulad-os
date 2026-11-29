@@ -173,10 +173,10 @@ defineCapability({
 defineCapability({
   name: "finance.transactions",
   title: "Sales transactions",
-  description: "The orders and reservations behind the sales report (same filters), newest first, each with totals, paid amount, payment method and payment status. Use it to list unpaid orders (payment_status=not_paid) or to check a figure.",
+  description: "The orders and reservations behind the sales report (same filters), newest first, each with totals, paid amount, payment method and payment status. Use it to list unpaid orders (payment_status=not_paid) or to check a figure. Canceled orders are left out of unpaid filters unless include_canceled is true.",
   action: "read", scope: "reports:read", minRole: "viewer", tenantScoped: true,
-  input: z.object({ ...FinanceFilters, limit: z.number().int().min(1).max(200).default(50), sort: z.enum(["created_at", "-created_at", "total", "-total"]).default("-created_at"), cursor: z.string().max(40).optional() }).strict(),
-  handler: async (ctx, i) => salesTransactions(ctx.container, await filtersOf(ctx, i)),
+  input: z.object({ ...FinanceFilters, limit: z.number().int().min(1).max(200).default(50), sort: z.enum(["created_at", "-created_at", "total", "-total"]).default("-created_at"), cursor: z.string().max(40).optional(), include_canceled: z.boolean().optional() }).strict(),
+  handler: async (ctx, i) => salesTransactions(ctx.container, await filtersOf(ctx, i), { includeCanceled: i.include_canceled }),
 })
 
 defineCapability({

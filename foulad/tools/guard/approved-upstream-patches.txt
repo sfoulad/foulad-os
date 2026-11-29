@@ -1,0 +1,2 @@
+# Approved modifications of original Medusa files (one repository path per line, with a reason in a comment).
+# Each entry needs owner approval and a line in foulad/docs/upstream-sync.md. Currently none.

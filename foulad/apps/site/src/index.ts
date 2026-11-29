@@ -228,7 +228,19 @@ export default {
   async fetch(req: Request, env: { STORES?: { fetch: (r: Request) => Promise<Response> } } = {}): Promise<Response> {
     const url = new URL(req.url)
     if (url.pathname === "/health") return Response.json({ service: "sedra-site", ok: true })
-    if (url.pathname === "/robots.txt") return new Response("User-agent: *\nAllow: /\nDisallow: /*/cart\nDisallow: /*/checkout\nDisallow: /*/account\n", { headers: { "content-type": "text/plain", "cache-control": "public, max-age=3600" } })
+    if (url.pathname === "/robots.txt") return new Response("User-agent: *\nAllow: /\nDisallow: /*/cart\nDisallow: /*/checkout\nDisallow: /*/account\nDisallow: /account\nSitemap: https://sedra.one/sitemap.xml\n", { headers: { "content-type": "text/plain", "cache-control": "public, max-age=3600" } })
+    if (url.pathname === "/sitemap.xml") {
+      // Sitemap index: Sedra's own pages plus every published merchant website on a sedra.one address.
+      const r = await fetch("https://api.sedra.one/sedra/sites/directory").catch(() => null)
+      const sites: any[] = r?.ok ? ((await r.json().catch(() => null)) as any)?.sites ?? [] : []
+      const esc = (x: string) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+      const xml = `<?xml version="1.0" encoding="UTF-8"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>https://sedra.one/sitemap-pages.xml</loc></sitemap>${sites.map((s) => `<sitemap><loc>${esc(s.sitemap)}</loc>${s.updated_at ? `<lastmod>${new Date(s.updated_at).toISOString()}</lastmod>` : ""}</sitemap>`).join("")}</sitemapindex>`
+      return new Response(xml, { headers: { "content-type": "application/xml", "cache-control": "public, max-age=3600" } })
+    }
+    if (url.pathname === "/sitemap-pages.xml") {
+      const pages = ["", "/ar", "/privacy", "/terms", "/support"]
+      return new Response(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${pages.map((p) => `<url><loc>https://sedra.one${p}</loc></url>`).join("")}</urlset>`, { headers: { "content-type": "application/xml", "cache-control": "public, max-age=86400" } })
+    }
     if (url.hostname === "www.sedra.one") return Response.redirect(`https://sedra.one${url.pathname}${url.search}`, 301)
     const first = url.pathname.split("/")[1] ?? ""
     if (env.STORES && url.hostname === "sedra.one" && !SEDRA_PAGES.has(first.toLowerCase()) && /^[A-Za-z0-9](?:[A-Za-z0-9-]{1,38}[A-Za-z0-9])$/.test(first)) {

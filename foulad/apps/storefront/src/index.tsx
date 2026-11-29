@@ -6,9 +6,10 @@ import { secureHeaders } from "hono/secure-headers"
 import { Store, StoreApiError, type Env } from "./medusa"
 import { handleAddress } from "./address"
 import { t, loc, money, fmt, type Locale } from "./i18n"
-import { Layout, ProductCard, Totals, variantPrice, type Ctx } from "./views"
+import { Layout, ProductCard, Totals, variantPrice, purchasable, stockOf, type Ctx } from "./views"
 import { Pic, Sections, collectionsOf, localizedName, tx } from "./site"
 import { storeAccountRoutes, addressLine } from "./account"
+import { feedItems, googleFeed, acpFeed } from "./feeds"
 
 type C = Context<{ Bindings: Env }>
 const app = new Hono<{ Bindings: Env }>()
@@ -33,7 +34,7 @@ app.use("*", async (c, next) => {
   return next()
 })
 
-app.use("*", secureHeaders({ xFrameOptions: "DENY", referrerPolicy: "strict-origin-when-cross-origin", contentSecurityPolicy: { defaultSrc: ["'self'"], imgSrc: ["'self'", "https:", "data:"], styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"], fontSrc: ["https://fonts.gstatic.com"], scriptSrc: ["'none'"], formAction: ["'self'"], frameAncestors: ["'none'"], baseUri: ["'self'"] } }))
+app.use("*", secureHeaders({ xFrameOptions: "DENY", referrerPolicy: "strict-origin-when-cross-origin", contentSecurityPolicy: { defaultSrc: ["'self'"], imgSrc: ["'self'", "https:", "data:"], styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"], fontSrc: ["https://fonts.gstatic.com"], scriptSrc: ["'self'"], connectSrc: ["'self'"], formAction: ["'self'"], frameAncestors: ["'none'"], baseUri: ["'self'"] } }))
 
 // CSRF: state-changing requests must come from our own origin (plus SameSite=Lax cookies).
 app.use("*", async (c, next) => {
@@ -66,7 +67,8 @@ async function context(c: C) {
     }
   }
   const url = new URL(c.req.url)
-  const ctx: Ctx = { tenant, locale, t: t(locale), path: url.pathname + url.search, cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview" }
+  const ctx: Ctx = { tenant, locale, t: t(locale), path: url.pathname + url.search.replace(/[?&]added=1/, ""), cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview" }
+  if (url.searchParams.get("added") === "1") ctx.toast = { text: locale === "ar" ? "أُضيف إلى السلة" : "Added to cart", href: "/cart", link: locale === "ar" ? "عرض السلة" : "View cart" }
   return { store, ctx }
 }
 
@@ -118,7 +120,7 @@ const sitePage = async (c: C, store: Store, ctx: Ctx, page: { title?: any; secti
   const s = ctx.site
   const seoTitle = tx(ctx.locale, page.seo?.title) || (isHome ? tx(ctx.locale, s.seo?.title) : "") || (isHome ? localizedName(ctx) : `${tx(ctx.locale, page.title)} · ${localizedName(ctx)}`)
   const desc = tx(ctx.locale, page.seo?.description) || tx(ctx.locale, s.seo?.description) || undefined
-  const jsonLd = isHome ? { "@context": "https://schema.org", "@type": "Store", name: localizedName(ctx), url: ctx.origin, ...(s.branding?.logo_url ? { logo: s.branding.logo_url } : {}), ...(s.contact?.phone ? { telephone: s.contact.phone } : {}), ...(s.contact?.email ? { email: s.contact.email } : {}), currenciesAccepted: String(ctx.tenant.currency_code ?? "bhd").toUpperCase(), sameAs: (s.social ?? []).map((x: any) => x.url) } : undefined
+  const jsonLd = isHome ? [{ "@context": "https://schema.org", "@type": "WebSite", name: localizedName(ctx), url: `${ctx.origin}/`, potentialAction: { "@type": "SearchAction", target: `${ctx.origin}/products?q={search_term_string}`, "query-input": "required name=search_term_string" } }, { "@context": "https://schema.org", "@type": "Store", name: localizedName(ctx), url: ctx.origin, ...(s.branding?.logo_url ? { logo: s.branding.logo_url } : {}), ...(s.contact?.phone ? { telephone: s.contact.phone } : {}), ...(s.contact?.email ? { email: s.contact.email } : {}), currenciesAccepted: String(ctx.tenant.currency_code ?? "bhd").toUpperCase(), sameAs: (s.social ?? []).map((x: any) => x.url) }] : undefined
   return c.html(
     <Layout ctx={ctx} title={seoTitle} description={desc} jsonLd={jsonLd}>
       {!isHome ? <h1>{tx(ctx.locale, page.title)}</h1> : null}
@@ -154,70 +156,91 @@ app.get("/", async (c) => {
   )
 })
 
+/** Product titles for native search suggestions (<datalist>, no script needed). */
+async function suggestions(store: Store, ctx: Ctx) {
+  const r = await store.products(ctx.tenant.region_id, { limit: 100 }).catch(() => ({ products: [] }))
+  return [...new Set((r.products ?? []).map((p: any) => loc(ctx.locale, p.title, p.metadata?.title_ar)))].slice(0, 100) as string[]
+}
+const Suggest = ({ id, items }: { id: string; items: string[] }) => <datalist id={id}>{items.map((x) => <option value={x} />)}</datalist>
+
 app.get("/products", async (c) => {
   const { store, ctx } = await context(c)
+  const ar = ctx.locale === "ar"
   const q = (c.req.query("q") ?? "").slice(0, 100)
   const category = c.req.query("category") ?? ""
   const sort = c.req.query("sort") ?? "newest"
+  const inStock = c.req.query("stock") === "1"
   if (q.trim()) setCookie(c, "fos_recent", [q.trim().replace(/\|/g, " ").slice(0, 40), ...(getCookie(c, "fos_recent") ?? "").split("|").filter((x) => x && x !== q.trim())].slice(0, 6).join("|"), { ...COOKIE, maxAge: 60 * 60 * 24 * 90 })
-  const [cats, res] = await Promise.all([store.categories(), store.products(ctx.tenant.region_id, { q: q || undefined, category_id: category || undefined, limit: 48 })])
-  let products = res.products
-  // Calculated prices are region-specific, so price sorting happens after retrieval.
-  if (sort !== "newest") products = [...products].sort((a: any, b: any) => (variantPrice(a).amount ?? 0) - (variantPrice(b).amount ?? 0))
+  const [cats, res, sugg] = await Promise.all([store.categories(), store.products(ctx.tenant.region_id, { q: q || undefined, category_id: category || undefined, limit: 60, order: sort === "newest" ? "-created_at" : undefined }), suggestions(store, ctx)])
+  let products: any[] = res.products
+  if (inStock) products = products.filter((p) => (p.variants ?? []).some(purchasable))
+  // Calculated prices are region-specific, so price sorting happens after retrieval. Available items come first.
+  if (sort === "price_low" || sort === "price_high") products = [...products].sort((a, b) => (variantPrice(a).amount ?? 0) - (variantPrice(b).amount ?? 0))
   if (sort === "price_high") products.reverse()
-  const qs = (extra: Record<string, string>) => "/products?" + new URLSearchParams({ ...(q ? { q } : {}), ...(category ? { category } : {}), ...(sort !== "newest" ? { sort } : {}), ...extra }).toString()
+  if (sort === "newest" || sort === "popular") products = [...products].sort((a, b) => Number((b.variants ?? []).some(purchasable)) - Number((a.variants ?? []).some(purchasable)))
+  const qs = (extra: Record<string, string>) => {
+    const v: Record<string, string> = { ...(q ? { q } : {}), ...(category ? { category } : {}), ...(sort !== "newest" ? { sort } : {}), ...(inStock ? { stock: "1" } : {}), ...extra }
+    for (const k of Object.keys(v)) if (!v[k]) delete v[k]
+    const str = new URLSearchParams(v).toString()
+    return "/products" + (str ? `?${str}` : "")
+  }
+  const catName = category ? cats.find((k: any) => k.id === category) : null
+  const heading = q ? `“${q}”` : catName ? loc(ctx.locale, catName.name, catName.name_ar) : ctx.t.shop
+  const sorts: [string, string][] = [["newest", ctx.t.newest], ["price_low", ar ? "الأقل سعراً" : "Lowest price"], ["price_high", ar ? "الأعلى سعراً" : "Highest price"]]
   return c.html(
-    <Layout ctx={ctx} title={`${ctx.t.shop} · ${ctx.tenant.name}`} description={ctx.tenant.content?.seo_description?.[ctx.locale]}>
-      <section class="hero"><h1>{q ? `“${q}”` : ctx.t.shop}</h1><p>{fmt(ctx.t.results, res.count ?? products.length)}</p></section>
-      <div class="row" style="justify-content:space-between">
-        <nav class="chips" aria-label={ctx.t.categories}>
-          <a class={`chip ${category ? "" : "on"}`} href={qs({ category: "" }).replace(/category=&?/, "")}>{ctx.t.all}</a>
-          {cats.map((k: any) => <a class={`chip ${k.id === category ? "on" : ""}`} href={qs({ category: k.id })}>{loc(ctx.locale, k.name, k.name_ar)}</a>)}
-        </nav>
-        <form method="get" action="/products" class="row">
-          {q ? <input type="hidden" name="q" value={q} /> : null}
-          {category ? <input type="hidden" name="category" value={category} /> : null}
-          <label class="sr" for="sort">{ctx.t.sort}</label>
-          <select id="sort" name="sort" style="width:auto">
-            <option value="newest" selected={sort === "newest"}>{ctx.t.newest}</option>
-            <option value="price_low" selected={sort === "price_low"}>{ctx.t.price_low}</option>
-            <option value="price_high" selected={sort === "price_high"}>{ctx.t.price_high}</option>
-          </select>
-          <button class="btn ghost" type="submit">{ctx.t.sort}</button>
-        </form>
+    <Layout ctx={ctx} title={`${heading} · ${localizedName(ctx)}`} description={tx(ctx.locale, ctx.site?.seo?.description) || ctx.tenant.content?.seo_description?.[ctx.locale]} canonical={`${ctx.origin}${category ? `/products?category=${category}` : "/products"}`}>
+      <form action="/products" method="get" role="search" class="search-page" style="margin-top:12px">
+        <label class="sr" for="pq">{ctx.t.search}</label>
+        <input id="pq" name="q" type="search" list="sugg" value={q} placeholder={ar ? "ابحث عن منتج" : "Search products"} />
+        {category ? <input type="hidden" name="category" value={category} /> : null}
+        <Suggest id="sugg" items={sugg} />
+      </form>
+      <h1 style="margin:4px 0">{heading}</h1>
+      <p class="small muted" style="margin:0">{fmt(ctx.t.results, products.length)}</p>
+      <nav class="chips" aria-label={ctx.t.categories}>
+        <a class={`chip ${category ? "" : "on"}`} href={qs({ category: "" })}>{ctx.t.all}</a>
+        {cats.map((k: any) => <a class={`chip ${k.id === category ? "on" : ""}`} href={qs({ category: k.id })}>{loc(ctx.locale, k.name, k.name_ar)}</a>)}
+      </nav>
+      <div class="tools">
+        <div class="sorts" role="group" aria-label={ctx.t.sort}>{sorts.map(([k, label]) => <a class={`chip ${sort === k ? "on" : ""}`} href={qs({ sort: k === "newest" ? "" : k })} aria-current={sort === k ? "true" : undefined}>{label}</a>)}</div>
+        <a class={`chip ${inStock ? "on" : ""}`} href={qs({ stock: inStock ? "" : "1" })}>{ar ? "المتوفر فقط" : "In stock only"}</a>
       </div>
-      <div class="grid">{products.map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div>
+      {products.length ? <div class="grid">{products.map((p: any, i: number) => <ProductCard p={p} ctx={ctx} eager={i < 4} />)}</div>
+        : <div class="notice">{ar ? "لا توجد منتجات مطابقة." : "No matching products."} <a href="/products">{ar ? "عرض الكل" : "See all products"}</a></div>}
     </Layout>
   )
 })
 
 app.get("/search", async (c) => {
   const { store, ctx } = await context(c)
-  const cats = await store.categories().catch(() => [])
+  const [cats, sugg, fresh] = await Promise.all([store.categories().catch(() => []), suggestions(store, ctx), store.products(ctx.tenant.region_id, { limit: 8, order: "-created_at" }).catch(() => ({ products: [] }))])
   const recent = (getCookie(c, "fos_recent") ?? "").split("|").filter(Boolean).slice(0, 6)
   const ar = ctx.locale === "ar"
   return c.html(
-    <Layout ctx={ctx} title={ctx.t.search}>
+    <Layout ctx={ctx} title={`${ctx.t.search} · ${localizedName(ctx)}`}>
       <form action="/products" method="get" role="search" class="search-page">
         <label class="sr" for="sq">{ctx.t.search}</label>
-        <input id="sq" name="q" type="search" placeholder={ar ? "ابحث..." : "Search..."} autofocus />
+        <input id="sq" name="q" type="search" list="sugg" placeholder={ar ? "ابحث..." : "Search..."} autofocus />
+        <Suggest id="sugg" items={sugg} />
       </form>
       {recent.length ? <><h2 class="sub">{ar ? "عمليات البحث الأخيرة" : "Recent searches"}</h2><div class="chips">{recent.map((r) => <a class="chip" href={`/products?q=${encodeURIComponent(r)}`}>{r}</a>)}</div></> : null}
       <h2 class="sub">{ar ? "تصفح الفئات" : "Browse categories"}</h2>
       <nav class="list-nav"><a href="/products">{ctx.t.all}<span aria-hidden="true">›</span></a>{cats.map((k: any) => <a href={`/products?category=${k.id}`}>{loc(ctx.locale, k.name, k.name_ar)}<span aria-hidden="true">›</span></a>)}</nav>
+      {fresh.products?.length ? <><h2 class="sub">{ar ? "وصل حديثاً" : "New arrivals"}</h2><div class="rail">{fresh.products.map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div></> : null}
     </Layout>
   )
 })
 
 app.get("/products/:handle", async (c) => {
   const { store, ctx } = await context(c)
-  const res = await store.products(ctx.tenant.region_id, { handle: c.req.param("handle"), limit: 1 })
+  const handle = c.req.param("handle")
+  const res = await store.products(ctx.tenant.region_id, { handle, limit: 1 })
   const p = res.products?.[0]
   if (!p) return errorPage(c, ctx, "404", 404)
+  const ar = ctx.locale === "ar"
   const variants: any[] = p.variants ?? []
-  const chosen = variants.find((v) => v.id === c.req.query("variant")) ?? variants[0]
+  const chosen = variants.find((v) => v.id === c.req.query("variant")) ?? variants.find(purchasable) ?? variants[0]
   const priceOf = (v: any) => ({ amount: v?.calculated_price?.calculated_amount ?? null, currency: v?.calculated_price?.currency_code ?? ctx.tenant.currency_code ?? "bhd" })
-  const stockOf = (v: any) => (v?.manage_inventory ? Number(v.inventory_quantity ?? 0) : 99)
   const { amount, currency } = priceOf(chosen)
   const stock = stockOf(chosen)
   const title = loc(ctx.locale, p.title, p.metadata?.title_ar)
@@ -225,74 +248,160 @@ app.get("/products/:handle", async (c) => {
   const images = [...new Set([p.thumbnail, ...(p.images ?? []).map((i: any) => i.url)].filter(Boolean))] as string[]
   const vLabel = (v: any) => (v.options?.length ? v.options.map((o: any) => o.value).join(" / ") : v.title)
   const url = `${ctx.origin}/products/${p.handle}`
-  const jsonLd = {
-    "@context": "https://schema.org",
-    "@type": "Product",
-    name: title,
-    description: desc,
-    sku: chosen?.sku,
-    image: images.length ? images : undefined,
-    brand: { "@type": "Brand", name: ctx.tenant.name },
-    offers: variants.map((v) => ({ "@type": "Offer", sku: v.sku ?? undefined, priceCurrency: String(priceOf(v).currency).toUpperCase(), price: priceOf(v).amount, availability: stockOf(v) > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock", url })),
-  }
   const cat = p.categories?.[0]
-  const delivery = await store.deliveryOptions()
-  const ar = ctx.locale === "ar"
-  const soldOut = variants.every((v) => stockOf(v) <= 0)
+  const soldOut = variants.length > 0 && !variants.some(purchasable)
+  // Recently viewed (this browser only): newest first, at most 12 handles.
+  const rv = (getCookie(c, "fos_rv") ?? "").split("|").filter((h) => h && h !== handle)
+  setCookie(c, "fos_rv", [handle, ...rv].slice(0, 12).join("|"), { ...COOKIE, maxAge: 60 * 60 * 24 * 60 })
+  const [delivery, relatedRes, recentRes, offline] = await Promise.all([
+    store.deliveryOptions(),
+    cat ? store.products(ctx.tenant.region_id, { category_id: cat.id, limit: 9 }).catch(() => ({ products: [] })) : Promise.resolve({ products: [] }),
+    rv.length ? Promise.all(rv.slice(0, 6).map((h) => store.products(ctx.tenant.region_id, { handle: h, limit: 1 }).then((r: any) => r.products?.[0]).catch(() => null))) : Promise.resolve([]),
+    store.offlineMethods(),
+  ])
+  const related = (relatedRes.products ?? []).filter((x: any) => x.id !== p.id).slice(0, 8)
+  const recent = (recentRes as any[]).filter(Boolean)
+  const policies = ctx.site?.policies ?? {}
+  const brand = localizedName(ctx)
+  const jsonLd = [
+    {
+      "@context": "https://schema.org", "@type": "Product", name: title, description: desc || undefined, sku: chosen?.sku ?? undefined, url,
+      image: images.length ? images : undefined, brand: { "@type": "Brand", name: brand }, category: cat ? loc(ctx.locale, cat.name, cat.name_ar) : undefined,
+      offers: variants.map((v) => ({ "@type": "Offer", sku: v.sku ?? undefined, priceCurrency: String(priceOf(v).currency).toUpperCase(), price: priceOf(v).amount, availability: purchasable(v) ? "https://schema.org/InStock" : "https://schema.org/OutOfStock", itemCondition: "https://schema.org/NewCondition", url: `${url}?variant=${v.id}`, seller: { "@type": "Organization", name: brand } })),
+    },
+    { "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: brand, item: `${ctx.origin}/` }, ...(cat ? [{ "@type": "ListItem", position: 2, name: loc(ctx.locale, cat.name, cat.name_ar), item: `${ctx.origin}/products?category=${cat.id}` }] : []), { "@type": "ListItem", position: cat ? 3 : 2, name: title, item: url }] },
+  ]
+  ctx.ogType = "product"
+  ;(ctx as any).ogImage = images[0] ?? null
+  const fee = (o: any) => (Number(o.amount) > 0 ? money(Number(o.amount), o.currency_code, ctx.locale) : (ar ? "مجاني" : "Free"))
+  const payNames = offline.filter((m) => m.method !== "cash_in_store").map((m) => (ar ? m.name_ar : m.name_en))
   return c.html(
-    <Layout ctx={ctx} title={`${title} · ${ctx.tenant.name}`} description={desc} jsonLd={jsonLd} canonical={url}>
+    <Layout ctx={ctx} title={`${title} · ${brand}`} description={(desc || title).slice(0, 160)} jsonLd={jsonLd} canonical={url}>
       <div class="pdp">
         <div class="gallery-wrap">
-          <div class="pgallery" aria-label={ar ? "الصور" : "Photos"}>{images.length ? images.map((u, i) => <figure><Pic src={u} alt={i === 0 ? title : ""} eager={i === 0} sizes="(max-width: 760px) 100vw, 560px" />{images.length > 1 ? <figcaption>{i + 1} / {images.length}</figcaption> : null}</figure>) : <figure class="noimg" />}</div>
+          <div class="pgallery" aria-label={ar ? "الصور" : "Photos"}>{images.length ? images.map((u, i) => <figure id={`img-${i + 1}`}><Pic src={u} alt={i === 0 ? title : `${title} ${i + 1}`} eager={i === 0} sizes="(max-width: 760px) 100vw, 560px" />{images.length > 1 ? <figcaption>{i + 1} / {images.length}</figcaption> : null}</figure>) : <figure class="noimg" />}</div>
+          {images.length > 1 ? <div class="thumbrow desk">{images.map((u, i) => <a href={`#img-${i + 1}`} aria-label={`${i + 1}`}><Pic src={u} alt="" sizes="64px" /></a>)}</div> : null}
         </div>
         <div class="pinfo">
-          <a class="small muted" href={cat ? `/products?category=${cat.id}` : "/products"}>{cat ? loc(ctx.locale, cat.name, cat.name_ar) : ctx.t.back}</a>
+          <nav class="small muted" aria-label={ar ? "المسار" : "Breadcrumb"}><a href="/products">{ctx.t.shop}</a>{cat ? <> › <a href={`/products?category=${cat.id}`}>{loc(ctx.locale, cat.name, cat.name_ar)}</a></> : null}</nav>
           <div class="row" style="justify-content:space-between;align-items:flex-start;flex-wrap:nowrap">
             <h1>{title}</h1>
             <form method="post" action="/account/wishlist"><input type="hidden" name="product_id" value={p.id} /><input type="hidden" name="back" value={`/products/${p.handle}`} /><button class="icon heart" type="submit" aria-label={ar ? "أضف إلى المفضلة" : "Save to wishlist"}>♡</button></form>
           </div>
           <div class="price big">{money(amount, currency, ctx.locale)}</div>
-          <p class="small muted">{stock > 0 ? (stock <= 5 ? fmt(ctx.t.only_left, stock) : ctx.t.in_stock) : ctx.t.out_of_stock}</p>
+          <p><span class={`stockline${stock === 0 || soldOut ? " out" : stock !== null && stock <= 5 ? " low" : ""}`}>{soldOut || stock === 0 ? ctx.t.out_of_stock : stock !== null && stock <= 5 ? fmt(ctx.t.only_left, stock) : ctx.t.in_stock}</span></p>
           <form method="post" action="/cart/add" id="buy">
+            <input type="hidden" name="back" value={`/products/${p.handle}`} />
             {variants.length > 1 ? (
               <fieldset class="opts">
                 <legend>{ar ? "اختر" : "Choose option"}</legend>
-                {variants.map((v) => <label class={stockOf(v) <= 0 ? "off" : ""}><input type="radio" name="variant_id" value={v.id} checked={v.id === chosen?.id} disabled={stockOf(v) <= 0} /><span>{vLabel(v)}</span></label>)}
+                {variants.map((v) => <label class={purchasable(v) ? "" : "off"}><input type="radio" name="variant_id" value={v.id} checked={v.id === chosen?.id} disabled={!purchasable(v)} /><span>{vLabel(v)}</span></label>)}
               </fieldset>
             ) : <input type="hidden" name="variant_id" value={chosen?.id} />}
-            <div class="row">
-              <label class="sr" for="qty">{ctx.t.quantity}</label>
-              <input id="qty" class="qty" type="number" name="quantity" min="1" max={String(Math.max(1, Math.min(stock, 20)))} value="1" inputmode="numeric" />
-            </div>
+            <input type="hidden" name="quantity" value="1" />
             <div class="buybar">
-              <button class="btn" type="submit" disabled={soldOut}>{ctx.t.add_to_cart}</button>
+              <button class="btn" type="submit" disabled={soldOut}>{soldOut ? (ar ? "نفدت الكمية" : "Sold out") : ctx.t.add_to_cart}</button>
               <button class="btn ghost" type="submit" name="buy_now" value="1" disabled={soldOut}>{ar ? "اشترِ الآن" : "Buy now"}</button>
             </div>
           </form>
-          {desc ? <div class="desc"><p>{desc}</p></div> : null}
-          {delivery.length ? (
-            <details class="ship" open>
-              <summary>{ar ? "التوصيل والاستلام" : "Delivery and pickup"}</summary>
-              <ul class="plain">{delivery.map((o: any) => <li><strong>{(ar && o.name_ar) || o.name}</strong> · {Number(o.amount) > 0 ? money(Number(o.amount), o.currency_code, ctx.locale) : (ar ? "مجاني" : "Free")}{o.pickup ? <span class="small muted" style="display:block">{[o.pickup.address, o.pickup.city, o.pickup.hours].filter(Boolean).join(" · ")}</span> : null}</li>)}</ul>
-            </details>
-          ) : null}
+          <ul class="meta-list">
+            {desc ? <li><details open><summary>{ar ? "الوصف" : "Description"}</summary><div class="desc">{desc.split(/\n{2,}/).map((x) => <p>{x}</p>)}</div></details></li> : null}
+            {delivery.length ? (
+              <li><details open={!desc}><summary>{ar ? "التوصيل والاستلام" : "Delivery and pickup"}</summary>
+                <ul class="plain">{delivery.map((o: any) => <li><strong>{(ar && o.name_ar) || o.name}</strong> · {fee(o)}{o.description ? <span class="small muted" style="display:block">{o.description}</span> : null}{o.pickup ? <span class="small muted" style="display:block">{[o.pickup.address, o.pickup.city, o.pickup.hours].filter(Boolean).join(" · ")}</span> : null}</li>)}</ul>
+                {payNames.length ? <p class="small muted">{ar ? "طرق الدفع: " : "Payment: "}{payNames.join(" · ")}</p> : null}
+              </details></li>
+            ) : null}
+            <li><details><summary>{ar ? "الاستبدال والإرجاع" : "Returns"}</summary><p class="small">{tx(ctx.locale, policies.returns) || (ar ? "تواصل مع المتجر بخصوص الإرجاع من صفحة طلبك." : "Request a return from your order page or contact the store.")} <a href="/policies#returns">{ar ? "السياسات" : "Policies"}</a></p></details></li>
+            <li><details><summary>{ar ? "مشاركة" : "Share"}</summary>
+              <div class="share">
+                <a href={`https://wa.me/?text=${encodeURIComponent(`${title} ${url}`)}`} rel="noopener">WhatsApp</a>
+                <a href={`https://x.com/intent/post?url=${encodeURIComponent(url)}&text=${encodeURIComponent(title)}`} rel="noopener">X</a>
+                <a href={`mailto:?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(url)}`}>{ctx.t.email}</a>
+                <button type="button" data-share data-title={title} data-url={url}>{ar ? "مشاركة…" : "More…"}</button>
+              </div>
+            </details></li>
+          </ul>
         </div>
+      </div>
+      {related.length ? <section class="block"><div class="sec-head"><h2>{ar ? "منتجات مشابهة" : "You may also like"}</h2></div><div class="rail">{related.map((x: any) => <ProductCard p={x} ctx={ctx} />)}</div></section> : null}
+      {recent.length ? <section class="block"><div class="sec-head"><h2>{ar ? "شاهدتها مؤخراً" : "Recently viewed"}</h2></div><div class="rail">{recent.map((x: any) => <ProductCard p={x} ctx={ctx} />)}</div></section> : null}
+    </Layout>
+  )
+})
+
+/** Store policies (shipping, returns, privacy, terms): merchant text from the website, plus live delivery and payment facts. */
+app.get("/policies", async (c) => {
+  const { store, ctx } = await context(c)
+  const ar = ctx.locale === "ar"
+  const [delivery, offline] = await Promise.all([store.deliveryOptions(), store.offlineMethods()])
+  const pol = ctx.site?.policies ?? {}
+  const Block = ({ id, title, text, children }: any) => <section id={id} class="block text"><h2>{title}</h2>{text ? text.split(/\n{2,}/).map((x: string) => <p>{x}</p>) : null}{children}</section>
+  return c.html(
+    <Layout ctx={ctx} title={`${ar ? "السياسات" : "Policies"} · ${localizedName(ctx)}`}>
+      <h1>{ar ? "السياسات" : "Store policies"}</h1>
+      <Block id="shipping" title={ar ? "الشحن والتوصيل" : "Shipping and delivery"} text={tx(ctx.locale, pol.shipping)}>
+        {delivery.length ? <ul class="plain">{delivery.map((o: any) => <li><strong>{(ar && o.name_ar) || o.name}</strong> · {Number(o.amount) > 0 ? money(Number(o.amount), o.currency_code, ctx.locale) : (ar ? "مجاني" : "Free")}{o.description ? ` · ${o.description}` : ""}</li>)}</ul> : null}
+        {offline.length ? <p class="small muted">{ar ? "طرق الدفع المتاحة: " : "Payment methods: "}{offline.map((m) => (ar ? m.name_ar : m.name_en)).join(" · ")}</p> : null}
+      </Block>
+      <Block id="returns" title={ar ? "الاستبدال والإرجاع" : "Returns"} text={tx(ctx.locale, pol.returns) || (ar ? "يمكنك طلب الإرجاع أو الإلغاء من صفحة الطلب في حسابك، وسيتواصل معك المتجر." : "You can request a return or cancellation from the order page in your account; the store will contact you.")} />
+      {pol.privacy ? <Block id="privacy" title={ar ? "الخصوصية" : "Privacy"} text={tx(ctx.locale, pol.privacy)} /> : <section id="privacy" class="block text"><h2>{ar ? "الخصوصية" : "Privacy"}</h2><p><a href="https://sedra.one/privacy">{ar ? "سياسة خصوصية سيدرا" : "Sedra privacy policy"}</a></p></section>}
+      {pol.terms ? <Block id="terms" title={ar ? "الشروط" : "Terms"} text={tx(ctx.locale, pol.terms)} /> : null}
+    </Layout>
+  )
+})
+
+app.get("/contact", async (c) => {
+  const { ctx } = await context(c)
+  const ar = ctx.locale === "ar"
+  const k = ctx.site?.contact ?? {}
+  return c.html(
+    <Layout ctx={ctx} title={`${ar ? "تواصل معنا" : "Contact us"} · ${localizedName(ctx)}`}>
+      <h1>{ar ? "تواصل معنا" : "Contact us"}</h1>
+      <div class="stack" style="max-width:520px">
+        {k.whatsapp ? <a class="btn" href={`https://wa.me/${String(k.whatsapp).replace(/\D/g, "")}`} rel="noopener">WhatsApp</a> : null}
+        {k.phone ? <a class="btn ghost" href={`tel:${String(k.phone).replace(/[^\d+]/g, "")}`}>{ar ? "اتصل" : "Call"} {k.phone}</a> : null}
+        {k.email ? <a class="btn ghost" href={`mailto:${k.email}`}>{k.email}</a> : null}
+        {k.address ? <p>{tx(ctx.locale, k.address)}</p> : null}
+        {k.opening_hours ? <p class="muted">{tx(ctx.locale, k.opening_hours)}</p> : null}
+        {!k.whatsapp && !k.phone && !k.email && !k.address ? <p class="muted">{ar ? "سيضيف المتجر وسائل التواصل قريباً." : "The store will add its contact details soon."}</p> : null}
+        <a class="small" href="/policies">{ar ? "السياسات" : "Store policies"}</a>
       </div>
     </Layout>
   )
 })
 
+/**
+ * Progressive enhancement (first-party, ~1 KB): add to cart without leaving the page, update the cart badge and
+ * show a toast; share through the device's share sheet. Every action also works without JavaScript.
+ */
+const ENHANCE_JS = `(()=>{const d=document;function toast(t,h,l){let e=d.querySelector('.toast');if(!e){e=d.createElement('div');e.className='toast';e.setAttribute('role','status');d.body.appendChild(e)}e.innerHTML='';const s=d.createElement('span');s.textContent=t;e.appendChild(s);if(h){const a=d.createElement('a');a.href=h;a.textContent=l;e.appendChild(a)}clearTimeout(e._t);e._t=setTimeout(()=>e.remove(),3500)}
+d.addEventListener('submit',async ev=>{const f=ev.target;if(!f.matches('form[data-add]'))return;ev.preventDefault();const b=f.querySelector('button[type=submit]');if(b)b.disabled=true;try{const r=await fetch(f.action,{method:'POST',body:new FormData(f),headers:{accept:'application/json'},credentials:'same-origin'});const j=await r.json();if(!r.ok)throw new Error(j.message||'');d.querySelectorAll('[data-cart-count]').forEach(x=>{x.textContent=j.count;x.hidden=!j.count});const sh=f.closest('details');if(sh)sh.open=false;toast(j.message,j.cart_url,j.view)}catch(e){toast(e.message||'Error')}finally{if(b)b.disabled=false}});
+d.addEventListener('click',ev=>{const b=ev.target.closest('[data-share]');if(b&&navigator.share){ev.preventDefault();navigator.share({title:b.dataset.title,url:b.dataset.url}).catch(()=>{})}})})()`
+app.get("/s.js", (c) => c.body(ENHANCE_JS, 200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=3600" }))
+
 app.post("/cart/add", async (c) => {
   const { store, ctx } = await context(c)
   const f = await c.req.parseBody()
+  const json = (c.req.header("accept") ?? "").includes("application/json")
+  const ar = ctx.locale === "ar"
   const cart = await ensureCart(c, store, ctx.tenant.region_id)
   try {
     await store.addItem(cart.id, String(f.variant_id), Math.max(1, Math.min(20, Number(f.quantity) || 1)))
   } catch (e) {
-    return errorPage(c, ctx, e instanceof StoreApiError ? e.message : ctx.t.error_generic, 400)
+    const msg = e instanceof StoreApiError ? e.message : ctx.t.error_generic
+    return json ? c.json({ message: msg }, 400) : errorPage(c, ctx, msg, 400)
   }
   if (ctx.loggedIn) await store.customer("POST", "/account/cart", { cart_id: cart.id }).catch(() => undefined)
-  return c.redirect(f.buy_now ? "/checkout" : "/cart", 303)
+  if (json) {
+    const fresh = await store.cart(cart.id).catch(() => null)
+    const count = (fresh?.items ?? []).reduce((s: number, i: any) => s + Number(i.quantity), 0)
+    return c.json({ count, message: ar ? "أُضيف إلى السلة" : "Added to cart", view: ar ? "عرض السلة" : "View cart", cart_url: `${c.env.BASE_PATH ?? ""}/cart` })
+  }
+  if (f.buy_now) return c.redirect("/checkout", 303)
+  const back = String(f.back ?? "")
+  if (back.startsWith("/") && !back.startsWith("//")) return c.redirect(back + (back.includes("?") ? "&" : "?") + "added=1", 303)
+  return c.redirect("/cart", 303)
 })
 
 app.post("/cart/update", async (c) => {
@@ -381,6 +490,8 @@ app.get("/checkout", async (c) => {
   const id = getCookie(c, "fos_cart")
   const cart = id ? await store.cart(id).catch(() => null) : null
   if (!cart?.items?.length) return c.redirect("/cart", 303)
+  // Sign-in policy (enforced again by Core when the order is placed): the cart is kept and attached on sign-in.
+  if (!ctx.loggedIn && (ctx.tenant.checkout?.sign_in_required || !c.req.query("guest") && !c.req.query("edit") && !stateOf(cart).name)) return c.redirect("/account/login?next=%2Fcheckout", 303)
   const ar = ctx.locale === "ar"
   const st = stateOf(cart)
   const edit = Number(c.req.query("edit") ?? 0)
@@ -420,7 +531,7 @@ app.get("/checkout", async (c) => {
         <div>
           <Sec n={1} title={ar ? "العميل والتوصيل" : "Customer & delivery"} summary={done1 ? `${st.name} · ${cart.email} · ${st.mode === "pickup" ? (ar ? "استلام من المتجر" : "Store pickup") : (ar ? "توصيل" : "Delivery")}` : undefined}>
             <form method="post" action="/checkout/details" class="stack">
-              {!ctx.loggedIn ? <p class="small"><a href="/account/login?next=%2Fcheckout">{ar ? "تسجيل الدخول" : "Sign in"}</a> {ar ? "أو تابع كضيف." : "or continue as a guest."}</p> : null}
+              {!ctx.loggedIn ? <p class="small">{ar ? "تتسوق كضيف." : "Checking out as a guest."} <a href="/account/login?next=%2Fcheckout">{ar ? "تسجيل الدخول" : "Sign in"}</a></p> : null}
               <label for="nm">{ar ? "الاسم الكامل" : "Full name"}</label><input id="nm" name="name" required autocomplete="name" value={st.name ?? pName} />
               <label for="ph">{ar ? "رقم الجوال" : "Mobile number"}</label><input id="ph" name="phone" type="tel" required autocomplete="tel" value={st.phone ?? profile?.phone ?? "+973"} />
               <label for="em">{ctx.t.email}</label><input id="em" name="email" type="email" required autocomplete="email" value={cart.email ?? profile?.email ?? ""} />
@@ -570,6 +681,7 @@ app.post("/checkout/complete", async (c) => {
       setCookie(c, "fos_last_method", method, { ...COOKIE, maxAge: 3600 })
       return c.redirect(`/order/${r.order.id}`, 303)
     } catch (e: any) {
+      if (e instanceof StoreApiError && e.status === 401) return c.redirect("/account/login?next=%2Fcheckout", 303)
       const mismatch = /needs a (pickup|delivery) option|method_needs/i.test(String(e?.message ?? ""))
       return c.redirect(`/checkout?error=${encodeURIComponent(mismatch ? ctx.t.error_offline_mismatch : ctx.t.error_generic)}`, 303)
     }
@@ -732,15 +844,64 @@ app.post("/account/logout", (c) => {
 app.get("/robots.txt", (c) => {
   const b = new URL(c.req.url).origin + (c.env.BASE_PATH ?? "")
   const p = c.env.BASE_PATH ?? ""
-  return c.text(`User-agent: *\nAllow: /\nDisallow: ${p}/cart\nDisallow: ${p}/checkout\nDisallow: ${p}/account\nSitemap: ${b}/sitemap.xml\n`, 200, { "cache-control": "public, max-age=3600" })
+  return c.text(`User-agent: *\nAllow: /\nDisallow: ${p}/cart\nDisallow: ${p}/checkout\nDisallow: ${p}/account\nDisallow: ${p}/order/\nSitemap: ${b}/sitemap.xml\n`, 200, { "cache-control": "public, max-age=3600" })
 })
+
+async function allProducts(store: Store, ctx: Ctx) {
+  const out: any[] = []
+  for (let offset = 0; offset < 2000; offset += 100) {
+    const r = await store.products(ctx.tenant.region_id, { limit: 100, offset })
+    out.push(...(r.products ?? []))
+    if ((r.products ?? []).length < 100) break
+  }
+  return out
+}
+const xmlEsc = (x: string) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;")
 
 app.get("/sitemap.xml", async (c) => {
   const { store, ctx } = await context(c)
-  const res = await store.products(ctx.tenant.region_id, { limit: 200 })
-  const urls = ["/", "/products", ...res.products.map((p: any) => `/products/${p.handle}`)]
-  const xml = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${ctx.origin}${u}</loc></url>`).join("")}</urlset>`
+  const [products, cats] = await Promise.all([allProducts(store, ctx), store.categories().catch(() => [])])
+  const pages = (ctx.site?.pages ?? []).map((p: any) => `/pages/${p.slug}`)
+  const urls: { loc: string; lastmod?: string; image?: string }[] = [
+    { loc: "/" }, { loc: "/products" }, { loc: "/policies" }, { loc: "/contact" }, ...pages.map((x: string) => ({ loc: x })),
+    ...cats.map((k: any) => ({ loc: `/products?category=${k.id}` })),
+    ...products.map((p: any) => ({ loc: `/products/${p.handle}`, lastmod: p.updated_at, image: p.thumbnail })),
+  ]
+  const xml = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1" xmlns:xhtml="http://www.w3.org/1999/xhtml">${urls.map((u) => {
+    const href = xmlEsc(ctx.origin + u.loc)
+    const sep = u.loc.includes("?") ? "&amp;" : "?"
+    return `<url><loc>${href}</loc>${u.lastmod ? `<lastmod>${new Date(u.lastmod).toISOString()}</lastmod>` : ""}<xhtml:link rel="alternate" hreflang="en" href="${href}${sep}lang=en"/><xhtml:link rel="alternate" hreflang="ar" href="${href}${sep}lang=ar"/>${u.image ? `<image:image><image:loc>${xmlEsc(u.image)}</image:loc></image:image>` : ""}</url>`
+  }).join("")}</urlset>`
   return c.body(xml, 200, { "content-type": "application/xml", "cache-control": "public, max-age=3600" })
+})
+
+const feedOpts = (ctx: Ctx) => ({ origin: ctx.origin, brand: localizedName(ctx), locale: ctx.locale, currency: ctx.tenant.currency_code ?? "bhd" })
+app.get("/feeds/google.xml", async (c) => {
+  const { store, ctx } = await context(c)
+  const items = feedItems(await allProducts(store, ctx), feedOpts(ctx))
+  return c.body(googleFeed(items, { title: localizedName(ctx), origin: ctx.origin }), 200, { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=1800" })
+})
+app.get("/feeds/products.json", async (c) => {
+  const { store, ctx } = await context(c)
+  const items = feedItems(await allProducts(store, ctx), feedOpts(ctx))
+  return c.json(acpFeed(items, { seller: localizedName(ctx), origin: ctx.origin, checkout: false }), 200, { "cache-control": "public, max-age=1800" })
+})
+
+/** llms.txt: a plain summary of the store for AI assistants and answer engines (GEO). */
+app.get("/llms.txt", async (c) => {
+  const { store, ctx } = await context(c)
+  const [products, cats, delivery] = await Promise.all([allProducts(store, ctx), store.categories().catch(() => []), store.deliveryOptions()])
+  const name = localizedName(ctx)
+  const desc = tx("en", ctx.site?.seo?.description) || ctx.tenant.content?.seo_description?.en || ""
+  const lines = [
+    `# ${name}`, "", desc ? `> ${desc}` : `> Online store on Sedra.`, "",
+    `- Website: ${ctx.origin}/`, `- Currency: ${String(ctx.tenant.currency_code ?? "bhd").toUpperCase()}`, `- Languages: English, Arabic`,
+    delivery.length ? `- Delivery and pickup: ${delivery.map((o: any) => `${o.name} (${Number(o.amount) > 0 ? money(Number(o.amount), o.currency_code, "en") : "free"})`).join("; ")}` : "",
+    `- Policies: ${ctx.origin}/policies`, `- Product feed: ${ctx.origin}/feeds/products.json`, `- Sitemap: ${ctx.origin}/sitemap.xml`, "",
+    "## Categories", ...cats.map((k: any) => `- [${k.name}](${ctx.origin}/products?category=${k.id})`), "",
+    "## Products", ...products.slice(0, 200).map((p: any) => { const pr = variantPrice(p); const avail = (p.variants ?? []).some(purchasable); return `- [${p.title}](${ctx.origin}/products/${p.handle}): ${money(pr.amount, pr.currency, "en")}${avail ? "" : " (out of stock)"}` }),
+  ].filter((x) => x !== null)
+  return c.text(lines.join("\n") + "\n", 200, { "cache-control": "public, max-age=3600" })
 })
 
 app.get("/health", (c) => c.json({ service: "sedra-storefront", ok: true }))

@@ -20,7 +20,7 @@ const money = z.number().nonnegative().max(1_000_000).describe("Amount in major 
 const handle = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(120)
 
 const PRODUCT_FIELDS = [
-  "id", "title", "subtitle", "handle", "status", "description", "thumbnail", "created_at", "updated_at",
+  "id", "title", "subtitle", "handle", "status", "description", "thumbnail", "metadata", "created_at", "updated_at",
   "categories.id", "categories.name",
   "variants.id", "variants.title", "variants.sku", "variants.manage_inventory",
   "variants.prices.amount", "variants.prices.currency_code",
@@ -58,6 +58,7 @@ function view(p: any) {
   return {
     id: p.id, title: p.title, subtitle: p.subtitle, handle: p.handle, status: p.status,
     description: p.description, thumbnail: p.thumbnail,
+    title_ar: p.metadata?.title_ar ?? null, description_ar: p.metadata?.description_ar ?? null,
     categories: (p.categories ?? []).map((c: any) => ({ id: c.id, name: c.name })),
     variants: (p.variants ?? []).map((v: any) => ({
       id: v.id, title: v.title, sku: v.sku, manage_inventory: v.manage_inventory,
@@ -122,7 +123,7 @@ defineCapability({
   name: "catalog.products.get",
   vendorAware: true,
   title: "Get a product",
-  description: "Returns one product of the selected business by id or handle.",
+  description: "Returns one product of the selected business. Give either id or handle (one of them is required).",
   action: "read",
   scope: "catalog:read",
   minRole: "viewer",

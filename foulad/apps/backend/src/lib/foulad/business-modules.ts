@@ -113,6 +113,32 @@ export async function entitlementsOf(container: any, tenantId: string): Promise<
   return out
 }
 
+/* ------------------------------------------------------------------ plan limits */
+
+/**
+ * Enforces a numeric plan limit (limits.staff, limits.locations). A limit that the plan and custom allowances do
+ * not set, or set to null, is unlimited, so existing businesses are never blocked by a missing value. Platform
+ * administrators acting from the admin console are not limited.
+ */
+export async function assertWithinLimit(container: any, tenantId: string, key: "staff" | "locations", used: number, adding = 1) {
+  const ent = await entitlementsOf(container, tenantId)
+  const limit = ent.limits[key]
+  if (limit === undefined || limit === null) return { limit: null, used }
+  if (used + adding > limit) {
+    throw new FouladError("forbidden", key === "staff" ? "Your plan's team member limit is reached" : "Your plan's location limit is reached", { reason: "plan_limit_reached", limit_key: `limits.${key}`, limit, used, plan: ent.plan?.code ?? null })
+  }
+  return { limit, used }
+}
+
+/** People who count toward limits.staff: human members of the business itself plus pending invitations (vendor seats excluded). */
+export async function staffUsage(container: any, tenantId: string) {
+  const members = await container.resolve(TENANT_MODULE).listTenantMembers({ tenant_id: tenantId, actor_type: "user" }, { take: 10000 })
+  const people = members.filter((m: any) => !m.vendor_id)
+  const { APP_ACCESS_MODULE } = require("../../modules/app-access")
+  const pending = await container.resolve(APP_ACCESS_MODULE).listInvitations({ tenant_id: tenantId, status: "pending", vendor_id: null }, { take: 10000 })
+  return { members: people.length, pending: pending.filter((i: any) => new Date(i.expires_at).getTime() > Date.now()).length, member_ids: new Set(people.map((m: any) => m.actor_id)) }
+}
+
 /* ------------------------------------------------------------------ module state */
 
 export async function moduleStates(container: any, tenantId: string) {

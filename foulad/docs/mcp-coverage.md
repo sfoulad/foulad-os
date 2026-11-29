@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 149 merchant capabilities; 135 available to AI (13 only as approvals or proposals); 14 people only.
+Totals: 151 merchant capabilities; 137 available to AI (14 only as approvals or proposals); 14 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -61,6 +61,8 @@ Totals: 149 merchant capabilities; 135 available to AI (13 only as approvals or 
 | catalog | `catalog.variants.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | core |
 | catalog | `catalog.variants.delete` | yes (invoke) | yes | approval | manager | AI: approval | - | core |
 | catalog | `catalog.variants.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | core |
+| checkout | `checkout.settings.get` | yes (`GET checkout-settings`) | yes | yes | viewer | - | - | - |
+| checkout | `checkout.settings.set` | yes (`POST checkout-settings`) | yes | proposal | manager | AI: approval, runs as the approving person | - | - |
 | customers | `customers.get` | yes (`GET customers/[id]`) | yes | yes | viewer | - | - | merchant-ai |
 | customers | `customers.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check |
 | customers | `customers.notes.update` | yes (`PATCH customers/[id]`, `POST customers/[id]`) | yes | yes | operator | dry_run + idempotency | - | merchant-ai |

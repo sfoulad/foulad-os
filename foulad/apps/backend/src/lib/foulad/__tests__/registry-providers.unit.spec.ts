@@ -1,0 +1,89 @@
+import { lookupRegistration, registryUsage } from "../onboarding/business-registry"
+import { invalidatePolicy } from "../onboarding/policy"
+
+/** Registry provider selection, budgets and the Edge adapter, with an in-memory module and a mocked Edge API. */
+function container(settings: Record<string, unknown> = {}) {
+  const lookups: any[] = []
+  const svc = {
+    listOnboardingSettings: async () => Object.entries(settings).map(([key, value]) => ({ key, value: { value } })),
+    listRegistryLookups: async (f: any) => lookups.filter((l) => l.registration_number === f.registration_number && l.provider === f.provider).slice(-1),
+    listAndCountRegistryLookups: async (f: any) => { const r = lookups.filter((l) => l.provider === f.provider && l.fetched_at >= f.fetched_at.$gte); return [r, r.length] },
+    createRegistryLookups: async (row: any) => { lookups.push(row); return row },
+  }
+  return { c: { resolve: () => svc }, lookups }
+}
+const CR = { country: "bh", licence_type: "cr", registration_number: "136138" }
+const EDGE_OK = { cr_number: "136138", branch_number: "1", name_en: "Example Trading", name_ar: "مثال", company_type: "W.L.L", status: "ACTIVE", registration_date: "2020-01-01", expiry_date: "2099-01-01", address: { building: "1", road: "2", block: "322", area: "Hoora" }, activities: [{ isic4_code: "4719", name: "Retail sale" }], shareholders: [{ name_en: "A Partner" }], authorized_signatories: [{ name_en: "A Signatory" }], branches: [{ branch_number: "2", status: "ACTIVE", name: "Branch 2" }] }
+
+describe("registry providers", () => {
+  const env = { ...process.env }
+  let fetchMock: jest.Mock
+  beforeEach(() => {
+    invalidatePolicy()
+    fetchMock = jest.fn(async () => ({ ok: true, status: 200, json: async () => EDGE_OK }))
+    ;(global as any).fetch = fetchMock
+    process.env.SEDRA_REGISTRY_EDGE = "enabled"
+    process.env.EDGE_API_KEY = "sk_test_unit"
+  })
+  afterEach(() => { process.env = { ...env } })
+
+  it("defaults to manual verification: no budget means no paid call", async () => {
+    const { c } = container()
+    const r = await lookupRegistration(c, CR, "user_1")
+    expect(r.outcome).toBe("manual_only")
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("Edge is never called when it is not enabled, even with a budget", async () => {
+    delete process.env.SEDRA_REGISTRY_EDGE
+    const { c } = container({ registry_providers: { bh_sijilat: { providers: ["edge_bh", "manual"], daily_limit: 10, monthly_unit_budget: 1000 } } })
+    expect((await lookupRegistration(c, CR, "user_1")).outcome).toBe("manual_only")
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("enabled Edge within budget: maps the record, branches and listed people; caches", async () => {
+    const { c } = container({ registry_providers: { bh_sijilat: { providers: ["edge_bh", "manual"], daily_limit: 10, monthly_unit_budget: 1000 } } })
+    const r = await lookupRegistration(c, CR, "user_1")
+    expect(r.outcome).toBe("found")
+    expect(r.source.provider).toBe("edge_bh")
+    expect(r.records[0]).toMatchObject({ registration_number: "136138", branch_number: "1", name_en: "Example Trading", status: "active", expires_at: "2099-01-01" })
+    expect(r.records[0].listed_people).toEqual([{ name: "A Partner", role: "partner" }, { name: "A Signatory", role: "authorized_signatory" }])
+    expect(r.records[1]).toMatchObject({ branch_number: "2", status: "active" })
+    expect(fetchMock.mock.calls[0][0]).toBe("https://api.edge.bh/api/v1/services/cr/bh/lookup/136138?branch=1&lang=EN")
+    expect(fetchMock.mock.calls[0][1].headers.authorization).toBe("Bearer sk_test_unit")
+    const again = await lookupRegistration(c, CR, "user_1")
+    expect(again.cached).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it("daily limit and monthly budget stop paid calls and fall back to manual", async () => {
+    const { c } = container({ registry_providers: { bh_sijilat: { providers: ["edge_bh", "manual"], daily_limit: 1, monthly_unit_budget: 1000 } } })
+    await lookupRegistration(c, CR, "user_1")
+    const r: any = await lookupRegistration(c, { ...CR, registration_number: "136139" }, "user_1")
+    expect(r.outcome).toBe("manual_only")
+    expect(r.limited_by).toEqual(["edge_bh:daily_limit"])
+    invalidatePolicy()
+    const { c: c2 } = container({ registry_providers: { bh_sijilat: { providers: ["edge_bh", "manual"], daily_limit: 10, monthly_unit_budget: 15 } } })
+    await lookupRegistration(c2, CR, "user_1")
+    const r2: any = await lookupRegistration(c2, { ...CR, registration_number: "136139" }, "user_1")
+    expect(r2.limited_by).toEqual(["edge_bh:monthly_budget"])
+  })
+
+  it("not found and outages are reported honestly", async () => {
+    const { c } = container({ registry_providers: { bh_sijilat: { providers: ["edge_bh", "manual"], daily_limit: 10, monthly_unit_budget: 1000 } } })
+    fetchMock.mockImplementationOnce(async () => ({ ok: false, status: 404, json: async () => ({}) }))
+    expect((await lookupRegistration(c, CR, "user_1")).outcome).toBe("not_found")
+    fetchMock.mockImplementationOnce(async () => ({ ok: false, status: 500, json: async () => ({}) }))
+    expect((await lookupRegistration(c, { ...CR, registration_number: "136139" }, "user_1")).outcome).toBe("unavailable")
+  })
+
+  it("Sijilat.io cannot be enabled; usage report lists providers and limits", async () => {
+    const { c } = container({ registry_providers: { bh_sijilat: { providers: ["sijilat_io", "manual"], daily_limit: 10, monthly_unit_budget: 1000 } } })
+    expect((await lookupRegistration(c, CR, "user_1")).outcome).toBe("manual_only")
+    fetchMock.mockImplementation(async () => ({ ok: true, status: 200, json: async () => ({ balance: 490 }) }))
+    const u = await registryUsage(c)
+    const edge = u.providers.find((p: any) => p.provider === "edge_bh")
+    expect(edge).toMatchObject({ enabled: true, unit_cost: 10, provider_balance: 490 })
+    expect(u.providers.find((p: any) => p.provider === "sijilat_io").enabled).toBe(false)
+  })
+})

@@ -73,6 +73,8 @@ export const SiteConfig = z.object({
     type_scale: z.enum(["compact", "comfortable", "large"]).optional(),
     motion: z.enum(["none", "subtle", "expressive"]).optional(),
     header: z.object({ style: z.enum(["solid", "light", "transparent"]).optional(), sticky: z.boolean().optional(), centered: z.boolean().optional() }).strict().optional(),
+    // Added 2026-11-29 (additive): "light" (default, white surfaces), "auto" (follows the shopper's device) or "dark".
+    color_scheme: z.enum(["light", "auto", "dark"]).optional(),
   }).strict(),
   announcement: L(200).nullable().optional(),
   seo: z.object({ title: L(70).optional(), description: L(160).optional(), image_url: httpsUrl.optional() }).strict().default({}),
@@ -80,6 +82,8 @@ export const SiteConfig = z.object({
   social: z.array(z.object({ network: z.enum(["instagram", "x", "facebook", "tiktok", "snapchat", "youtube", "linkedin", "whatsapp"]), url: httpsUrl }).strict()).max(10).default([]),
   navigation: z.object({ header: z.array(NavItem).max(12).default([]), footer: z.array(NavItem).max(20).default([]) }).strict().default({ header: [], footer: [] }),
   footer: z.object({ text: L(300).optional(), show_locations: z.boolean().default(true) }).strict().default({ show_locations: true }),
+  // Added 2026-11-29 (additive): store policies shown at /policies and linked from product pages and the footer.
+  policies: z.object({ shipping: L(5000).optional(), returns: L(5000).optional(), privacy: L(5000).optional(), terms: L(5000).optional() }).strict().optional(),
   home: z.object({ sections: z.array(Section).max(30) }).strict(),
   pages: z.array(z.object({ slug: z.string().regex(/^[a-z0-9-]{1,60}$/), title: L(80), sections: z.array(Section).max(30), seo: z.object({ title: L(70).optional(), description: L(160).optional() }).strict().optional() }).strict()).max(30).default([]),
 }).strict()

@@ -269,8 +269,11 @@ export async function salesReport(c: C, f: Filters, opts: { breakdowns?: boolean
 }
 
 /** Transactions behind the same report (same filters), newest first by default. sort: created_at | -created_at | total | -total. */
-export async function salesTransactions(c: C, f: Filters) {
-  const rows = await salesRows(c, f)
+export async function salesTransactions(c: C, f: Filters, opts: { includeCanceled?: boolean } = {}) {
+  // A canceled order is never "waiting for payment": unpaid filters leave canceled rows out unless asked for.
+  const unpaidFilter = f.payment_status === "not_paid" || f.payment_status === "partially_paid"
+  const include = opts.includeCanceled ?? !unpaidFilter
+  const rows = (await salesRows(c, f)).filter((r) => include || !r.canceled)
   const dir = f.sort?.startsWith("-") ? -1 : 1
   const key = (f.sort ?? "-created_at").replace(/^-/, "")
   if (!["created_at", "total"].includes(key)) throw new FouladError("invalid_input", "sort must be created_at or total (prefix - for descending)")
