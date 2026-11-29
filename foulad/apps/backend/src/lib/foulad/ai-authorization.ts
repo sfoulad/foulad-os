@@ -75,9 +75,30 @@ export function cimdDomain(clientId?: string | null): string | null {
  * serve other paths, such as an open redirect, that are not its client's document). Add an entry only from the
  * platform's own published documentation. The gateway keeps the same list (apps/mcp-gateway/src/security.ts).
  */
-export const VERIFIED_CIMD_CLIENTS: Record<string, { platform: string; domain: string }> = {
-  // Claude Code (Anthropic's published client metadata document).
-  "https://claude.ai/oauth/claude-code-client-metadata": { platform: "Claude", domain: "claude.ai" },
+export type PinnedClient = { platform: string; domain: string; redirect_uris: string[]; loopback?: boolean }
+export const VERIFIED_CIMD_CLIENTS: Record<string, PinnedClient> = {
+  // Claude (claude.ai web, desktop and mobile apps). Fetched from claude.ai over TLS with redirects refused on
+  // 2026-11-30: client_id equals its URL and the only redirect is the callback below.
+  "https://claude.ai/oauth/mcp-oauth-client-metadata": { platform: "Claude", domain: "claude.ai", redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] },
+  // Claude Code (CLI). Loopback callbacks on any port (RFC 8252), so only host and path are pinned.
+  "https://claude.ai/oauth/claude-code-client-metadata": { platform: "Claude Code", domain: "claude.ai", redirect_uris: ["http://localhost/callback", "http://127.0.0.1/callback"], loopback: true },
+}
+
+/**
+ * A pinned client is verified only when the redirect of THIS authorization is one the pin allows. The metadata
+ * document is fetched from the platform at request time; pinning the redirect too means a changed document can
+ * never send tokens somewhere else under the "verified" label.
+ */
+export function pinnedRedirectMatches(pin: PinnedClient, redirectUri: string | null | undefined): boolean {
+  if (!redirectUri) return false
+  let u: URL
+  try { u = new URL(redirectUri) } catch { return false }
+  if (u.username || u.password || u.hash || u.search) return false
+  return pin.redirect_uris.some((allowed) => {
+    const a = new URL(allowed)
+    if (pin.loopback) return u.protocol === "http:" && u.hostname === a.hostname && u.pathname === a.pathname
+    return u.href === a.href
+  })
 }
 
 /** Removes control, format and bidirectional-override characters (U+202E and friends) from a self-declared name. */
@@ -101,7 +122,8 @@ export function describeClient(ci: z.infer<typeof ClientInfo>, o: { cimdAttested
   let host: string | null = null
   try { host = ci.redirect_uri ? new URL(ci.redirect_uri).host || null : null } catch {}
   const domain = cimdDomain(ci.client_id)
-  const pinned = domain && o.cimdAttested ? VERIFIED_CIMD_CLIENTS[ci.client_id!] ?? null : null
+  const pin = domain && o.cimdAttested ? VERIFIED_CIMD_CLIENTS[ci.client_id!] ?? null : null
+  const pinned = pin && pinnedRedirectMatches(pin, ci.redirect_uri) ? pin : null
   const platform = pinned && pinned.domain === domain ? pinned.platform : null
   return {
     name: cleanClientName(ci.name) ?? platform ?? "AI assistant",

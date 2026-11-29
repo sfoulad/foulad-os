@@ -25,7 +25,12 @@ describe("AI authorization (OAuth consent)", () => {
   it("verifies only a pinned CIMD client_id URL, and only with the gateway's signed attestation", () => {
     const CC = "https://claude.ai/oauth/claude-code-client-metadata"
     const cc = describeClient({ name: "Claude Code", client_id: CC, redirect_uri: "http://localhost:4000/callback" }, { cimdAttested: true })
-    expect(cc).toMatchObject({ identity: "verified_domain", verified_domain: "claude.ai", verified_platform: "Claude", metadata_host: "claude.ai", redirect_host: "localhost:4000" })
+    expect(cc).toMatchObject({ identity: "verified_domain", verified_domain: "claude.ai", verified_platform: "Claude Code", metadata_host: "claude.ai", redirect_host: "localhost:4000" })
+    // Claude (claude.ai web and mobile): verified only with its published callback.
+    const CA = "https://claude.ai/oauth/mcp-oauth-client-metadata"
+    expect(describeClient({ name: "Claude", client_id: CA, redirect_uri: "https://claude.ai/api/mcp/auth_callback" }, { cimdAttested: true })).toMatchObject({ identity: "verified_domain", verified_platform: "Claude" })
+    for (const r of ["https://evil.example/cb", "https://claude.ai/api/mcp/auth_callback?x=1", undefined])
+      expect(describeClient({ name: "Claude", client_id: CA, redirect_uri: r }, { cimdAttested: true })).toMatchObject({ identity: "unverified", verified_platform: null })
     // A direct API call naming the pinned URL (no attestation) is not verified.
     expect(describeClient({ name: "Claude Code", client_id: CC })).toMatchObject({ identity: "unverified", verified_domain: null, verified_platform: null })
     const other = describeClient({ name: "Acme", client_id: "https://agent.acme.example/client.json" }, { cimdAttested: true })
