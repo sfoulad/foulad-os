@@ -301,6 +301,9 @@ export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, con
   const access = c.resolve(APP_ACCESS_MODULE)
   const u = await c.resolve(Modules.USER).retrieveUser(actor.id)
   if (mine.length) await tenants.deleteTenantMembers(mine.map((m: any) => m.id))
+  // AI connections this person authorized stop with the account.
+  const { revokeConnectionsAuthorizedBy } = require("./ai-connections")
+  for (const m of mine) await revokeConnectionsAuthorizedBy(c, m.tenant_id, actor.id, "account_deleted")
   const ids = await access.listAppIdentities({ user_id: actor.id }, { take: 50 })
   if (ids.length) await access.deleteAppIdentities(ids.map((i: any) => i.id))
   const sessions = await access.listAppSessions({ user_id: actor.id, revoked_at: null }, { take: 500 })

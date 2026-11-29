@@ -1,4 +1,4 @@
-import { describeClient, PERMISSION_CATALOG, SCOPE_INFO, AuthorizeBody } from "../ai-authorization"
+import { cleanClientName, describeClient, PERMISSION_CATALOG, SCOPE_INFO, AuthorizeBody } from "../ai-authorization"
 import { ALL_SCOPES } from "../authz"
 
 describe("AI authorization (OAuth consent)", () => {
@@ -12,11 +12,34 @@ describe("AI authorization (OAuth consent)", () => {
   it("every scope has an English and Arabic description", () => {
     for (const s of ALL_SCOPES) { expect(SCOPE_INFO[s].en.length).toBeGreaterThan(5); expect(SCOPE_INFO[s].ar.length).toBeGreaterThan(3) }
   })
-  it("identifies the assistant platform from the redirect host, not from the self-declared name", () => {
-    expect(describeClient({ name: "Claude", redirect_uri: "https://claude.ai/api/mcp/auth_callback" }).verified_platform).toBe("Claude")
-    expect(describeClient({ name: "Claude", redirect_uri: "https://evil.example/cb" }).verified_platform).toBeNull()
+  it("a redirect host alone never verifies an assistant (dynamically registered clients are unverified)", () => {
+    const dcr = describeClient({ name: "Claude", client_id: "Xk2c9AbQ1pLm0zR7", redirect_uri: "https://claude.ai/api/mcp/auth_callback" })
+    expect(dcr.identity).toBe("unverified")
+    expect(dcr.verified_platform).toBeNull()
+    expect(dcr.verified_domain).toBeNull()
+    expect(dcr.redirect_host).toBe("claude.ai") // still shown, as information
+    expect(dcr.name).toBe("Claude") // self-declared
+    expect(describeClient({ redirect_uri: "https://chatgpt.com/connector/oauth/x" }).name).toBe("AI assistant")
     expect(describeClient({ name: "Claude", redirect_uri: "https://evil.example/cb" }).redirect_host).toBe("evil.example")
-    expect(describeClient({ redirect_uri: "https://chatgpt.com/connector/oauth/x" }).name).toBe("ChatGPT")
+  })
+  it("verifies only Client ID Metadata Document clients on an exact allowlisted host", () => {
+    const cc = describeClient({ name: "Claude Code", client_id: "https://claude.ai/oauth/claude-code-client-metadata", redirect_uri: "http://localhost:4000/callback" })
+    expect(cc).toMatchObject({ identity: "verified_domain", verified_domain: "claude.ai", verified_platform: "Claude", metadata_host: "claude.ai", redirect_host: "localhost:4000" })
+    const other = describeClient({ name: "Acme", client_id: "https://agent.acme.example/client.json" })
+    expect(other).toMatchObject({ identity: "unverified", verified_domain: null, verified_platform: null, metadata_host: "agent.acme.example" })
+    // Look-alikes and subdomains are not the platform.
+    for (const id of ["https://evilclaude.ai/x", "https://claude.ai.evil.example/x", "https://foo.claude.ai/x", "https://xchatgpt.com/x"]) {
+      expect(describeClient({ client_id: id })).toMatchObject({ identity: "unverified", verified_platform: null, verified_domain: null })
+    }
+  })
+  it("strips control, format and bidi characters from the self-declared name", () => {
+    expect(describeClient({ name: "Cla‮ude\u0000​  Code\n" }).name).toBe("Claude Code")
+    expect(cleanClientName("‮⁦\u0007")).toBeNull()
+    expect(describeClient({ name: "‮" }).name).toBe("AI assistant")
+  })
+  it("never treats http, IP literals, userinfo or path-less ids as verified", () => {
+    for (const id of ["http://claude.ai/x", "https://127.0.0.1/x", "https://[::1]/x", "https://user@claude.ai/x", "https://claude.ai", "https://localhost/x", "client_abc", "https://claude.ai/x#f"])
+      expect(describeClient({ client_id: id }).identity).toBe("unverified")
   })
   it("rejects unknown access levels and scopes", () => {
     expect(AuthorizeBody.safeParse({ tenant: "qa", access: "owner", client: {} }).success).toBe(false)

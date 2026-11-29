@@ -56,12 +56,55 @@ export const ClientInfo = z.object({
   redirect_uri: z.string().max(500).optional(),
 }).strict()
 
-/** Human-readable assistant name and redirect host (shown on the consent page and in the Sedra app). */
+/**
+ * The domain behind a Client ID Metadata Document client: its client_id is an https URL on a domain name, and the
+ * gateway only accepts such a client_id after fetching the document from that URL. Anything else (a dynamically
+ * registered client's random id, an IP literal, http) has no verified identity.
+ */
+export function cimdDomain(clientId?: string | null): string | null {
+  if (!clientId) return null
+  let u: URL
+  try { u = new URL(clientId) } catch { return null }
+  if (u.protocol !== "https:" || u.username || u.password || u.hash || !/^https:\/\/[^/?#]+\//i.test(clientId)) return null
+  const h = u.hostname.toLowerCase()
+  if (!h.includes(".") || h.startsWith("[") || /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || h.endsWith(".")) return null
+  return h
+}
+/**
+ * Assistant platforms whose Client ID Metadata Documents Sedra recognises, by EXACT host (no look-alikes, no
+ * subdomains). The gateway keeps the same list (apps/mcp-gateway/src/authorize.ts, VERIFIED_CIMD_HOSTS).
+ */
+export const VERIFIED_CIMD_HOSTS: Record<string, string> = { "claude.ai": "Claude", "claude.com": "Claude", "anthropic.com": "Claude", "chatgpt.com": "ChatGPT", "openai.com": "ChatGPT" }
+
+/** Removes control, format and bidirectional-override characters (U+202E and friends) from a self-declared name. */
+// Built from a string: some transpilers mangle U+2028/U+2029 inside regex literals.
+const UNSAFE_NAME_CHARS = new RegExp("[\\p{Cc}\\p{Cf}\\u2028\\u2029]", "gu")
+export function cleanClientName(name?: string | null): string | null {
+  const s = String(name ?? "").normalize("NFKC").replace(UNSAFE_NAME_CHARS, "").replace(/\s+/g, " ").trim()
+  return s ? s.slice(0, 80) : null
+}
+
+/**
+ * Assistant identity for the consent page and the Sedra app. Verified ONLY for a Client ID Metadata Document client
+ * whose client_id URL is on an allowlisted host (identity "verified_domain", verified_domain, verified_platform).
+ * Any other client, including a dynamically registered one whose redirect goes to claude.ai, is "unverified": its
+ * name is self-declared and its redirect host is information, never proof. metadata_host is the CIMD URL's host
+ * (shown as information for unlisted CIMD clients).
+ */
 export function describeClient(ci: z.infer<typeof ClientInfo>) {
   let host: string | null = null
-  try { host = ci.redirect_uri ? new URL(ci.redirect_uri).host : null } catch {}
-  const known = host?.endsWith("claude.ai") || host?.endsWith("anthropic.com") ? "Claude" : host?.endsWith("chatgpt.com") || host?.endsWith("openai.com") ? "ChatGPT" : null
-  return { name: (ci.name || known || "AI assistant").slice(0, 80), verified_platform: known, redirect_host: host, client_id: ci.client_id ?? null }
+  try { host = ci.redirect_uri ? new URL(ci.redirect_uri).host || null : null } catch {}
+  const domain = cimdDomain(ci.client_id)
+  const platform = domain ? VERIFIED_CIMD_HOSTS[domain] ?? null : null
+  return {
+    name: cleanClientName(ci.name) ?? platform ?? "AI assistant",
+    identity: platform ? ("verified_domain" as const) : ("unverified" as const),
+    verified_domain: platform ? domain : null,
+    verified_platform: platform,
+    metadata_host: domain,
+    redirect_host: host,
+    client_id: ci.client_id ?? null,
+  }
 }
 
 /** What the consent page offers this person: businesses, access levels, permissions, and existing connections. */
@@ -79,7 +122,10 @@ export async function authorizationOptions(c: C, actor: Actor, ci: z.infer<typeo
     client,
     businesses: rows.filter((t: any) => !actor.vendorScopes?.[t.id]).map((t: any) => {
       const owner = hasRole(actor, t.id, "owner")
-      const existing = apiClients.filter((a: any) => members.some((m: any) => m.actor_id === a.id && m.tenant_id === t.id) && a.kind === "ai_assistant" && (a.scopes?.connected?.client === client.name))
+      // Earlier connections of the SAME client: matched on its stable client_id and redirect host, never on a
+      // self-declared name. Without a client_id nothing matches.
+      const sameClient = (a: any) => !!client.client_id && a.scopes?.connected?.client_id === client.client_id && (a.scopes?.connected?.redirect_host ?? null) === client.redirect_host
+      const existing = apiClients.filter((a: any) => members.some((m: any) => m.actor_id === a.id && m.tenant_id === t.id) && a.kind === "ai_assistant" && sameClient(a))
       return {
         tenant_id: t.id, handle: t.handle, name: t.name, role: actor.memberships[t.id], is_test_business: isTestBusiness(t),
         can_authorize: owner && t.status === "active" && !phoneProblem,
@@ -127,7 +173,7 @@ export async function authorizeAssistant(c: C, actor: Actor, b: z.infer<typeof A
   const r = await issueApiClient(c, actor, { name: client.name, kind: "ai_assistant", preset: "custom", scopes: scopes as any, tenants: [{ tenant: t.id, role: ACCESS[b.access].role as any }], expires_in_days: b.expires_in_days })
   const svc = c.resolve(TENANT_MODULE)
   const [cl] = await svc.listApiClients({ id: r.api_client.id }, { take: 1 })
-  const connected = { at: new Date().toISOString(), client: client.name, access: b.access, method: "oauth_login", authorized_by: actor.id, client_id: client.client_id, redirect_host: client.redirect_host, verified_platform: client.verified_platform }
+  const connected = { at: new Date().toISOString(), client: client.name, access: b.access, method: "oauth_login", authorized_by: actor.id, client_id: client.client_id, redirect_host: client.redirect_host, identity: client.identity, verified_domain: client.verified_domain, verified_platform: client.verified_platform, metadata_host: client.metadata_host }
   await svc.updateApiClients({ id: cl.id, scopes: { ...(cl.scopes ?? {}), connected } })
   await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: actor.id, tenant_id: t.id, capability: "ai.connections.authorize", action_class: "sensitive", status: "success", channel: "oauth", input_redacted: { access: b.access, scopes, client: client.name, redirect_host: client.redirect_host }, result_summary: { api_client_id: cl.id }, duration_ms: 0 }).catch(() => undefined)
   const owners = await svc.listTenantMembers({ tenant_id: t.id, actor_type: "user", role: "owner" }, { take: 20 })
