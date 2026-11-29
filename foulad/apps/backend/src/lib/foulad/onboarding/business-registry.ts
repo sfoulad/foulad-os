@@ -63,6 +63,8 @@ export interface RegistryProvider {
 }
 
 const providers = new Map<string, RegistryProvider>()
+/** Units charged per live call. A provider that does not declare its cost is treated as paid (fail closed). */
+const unitCostOf = (p: RegistryProvider) => p.unitCost ?? 1
 export function registerRegistryProvider(p: RegistryProvider) { providers.set(p.id, p) }
 
 registerRegistryProvider({
@@ -195,7 +197,7 @@ async function chooseProvider(c: C, registryId: string): Promise<{ p: RegistryPr
     if (id === "manual") return { p, blocked }
     if (p.enabled && !p.enabled()) continue
     if (!p.fetchRegistration || p.mode() !== "authorized_api") continue
-    const cost = p.unitCost ?? 1
+    const cost = unitCostOf(p)
     if (cost > 0) {
       const u = await usage(c, id)
       if (pol.daily_limit <= 0 || u.today >= pol.daily_limit) { blocked.push(`${id}:daily_limit`); continue }
@@ -255,7 +257,7 @@ export async function lookupRegistration(c: C, i: { country: string; licence_typ
   }
   const s = svc(c)
   // Test identities and test businesses never consume paid provider units: cached results only, else manual review.
-  const noPaid = opts.noPaid === true && (p.unitCost ?? 0) > 0
+  const noPaid = opts.noPaid === true && unitCostOf(p) > 0
   if (!opts.fresh || noPaid) {
     const [hit] = await s.listRegistryLookups({ country_code: country.code, registration_number: reg, branch_number: branch, provider: p.id }, { take: 1, order: { fetched_at: "DESC" } })
     if (hit && new Date(hit.expires_at).getTime() > Date.now()) {
@@ -266,7 +268,7 @@ export async function lookupRegistration(c: C, i: { country: string; licence_typ
     return { outcome: "manual_only", records: [], source: { ...source, mode: "manual", url: officialRegistryUrl(lt.registry) ?? source.url }, fetched_at: new Date().toISOString(), cached: false, limited_by: ["test_identity:no_paid_lookups"], message: "Test businesses are checked from cached registry results or manually; no paid registry lookup is made." } as any
   }
   // Paid providers: live calls only when authorized (reviewer decisions, scheduled rechecks) unless policy opens them.
-  if ((p.unitCost ?? 0) > 0 && !opts.live && policy.registry_live_lookups !== "everyone") {
+  if (unitCostOf(p) > 0 && !opts.live && policy.registry_live_lookups !== "everyone") {
     return { outcome: "manual_only", records: [], source: { ...source, mode: "manual", url: officialRegistryUrl(lt.registry) ?? source.url }, fetched_at: new Date().toISOString(), cached: false, limited_by: ["live_lookups:reviewers_only"], message: "Your registration will be checked by the Sedra team during review. You can view your record on the official registry website." } as any
   }
   if (requestedBy && (await kvIncr(c, `sedra:registry:${requestedBy}`, 3600)) > 30) throw new FouladError("rate_limited", "Too many registry lookups. Try again later.", { reason: "registry_rate_limited", retry_after_ms: 3600e3 })
