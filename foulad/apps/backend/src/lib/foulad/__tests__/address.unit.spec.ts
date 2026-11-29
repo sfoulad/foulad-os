@@ -172,17 +172,24 @@ describe("checkout guard (A1, A2)", () => {
 })
 
 describe("AI view of a delivery location (A4)", () => {
-  it("assistants get area and block with a point rounded to about 100 m; people get everything", async () => {
+  it("assistants get area/block-level data, readiness and has_* only; people get everything, unchanged from v1", async () => {
     const order = { id: "order_1", display_id: 7, status: "pending", metadata: { sedra_delivery: { address: complete, captured_at: "x", hash: "h" } } }
     const { c } = container({ orders: [order] })
     const ai = await orderDeliveryLocation(c, { tenantId: "ten_1", actor: { type: "api_key" } }, "order_1")
     const d: any = ai.delivery_address
-    expect(d).toMatchObject({ redacted: true, recipient_name: null, road: null, building: null, flat: null, floor: null, instructions: null, block: "322", location: { lat: 26.212, lng: 50.606, rounded: true } })
-    expect(d.phone).not.toContain("36000002")
-    expect(d.directions.google_maps).toContain("26.212,50.606")
-    expect(JSON.stringify(d)).not.toMatch(/Layla|Ring twice|26\.21234|2832/)
+    expect(d).toMatchObject({
+      redacted: true, recipient_name: null, has_recipient_name: true, phone: null, has_phone: true, road: null, building: null, flat: null, floor: null, instructions: null, has_instructions: true,
+      postal_code: null, block: "322", area: "Adliya", location: { lat: 26.21, lng: 50.61, precision: "area", rounded: true }, directions: null, ready_for_delivery: true, missing_for_delivery: [],
+    })
+    expect(JSON.stringify(d)).not.toMatch(/Layla|Ring twice|26\.212|2832|0002|\*/)
+    const incomplete = await orderDeliveryLocation(container({ orders: [{ ...order, metadata: { sedra_delivery: { address: { ...complete, building: null, location: null } } } }] }).c, { tenantId: "ten_1", actor: { type: "api_client" } }, "order_1")
+    expect(incomplete.delivery_address).toMatchObject({ ready_for_delivery: false, missing_for_delivery: ["building", "location"] })
     const person: any = (await orderDeliveryLocation(c, { tenantId: "ten_1", actor: { type: "user" } }, "order_1")).delivery_address
+    // Byte-identical to the v1 person view: same keys in the same order, full values.
+    expect(Object.keys(person)).toEqual(["recipient_name", "phone", "country_code", "area", "region", "block", "road", "building", "flat", "floor", "instructions", "address_1", "address_2", "city", "postal_code", "address_text", "location", "verification", "directions"])
+    expect(Object.keys(person.location)).toEqual(["lat", "lng", "accuracy_m", "source", "confirmed"])
     expect(person).toMatchObject({ recipient_name: "Layla QA", phone: "+97336000002", building: "9", location: { lat: 26.21234 } })
+    expect(Object.keys(await orderDeliveryLocation(c, { tenantId: "ten_1", actor: { type: "user" } }, "order_1"))).toEqual(["order_id", "display_id", "method", "snapshot", "delivery_address", "delivery"])
   })
 
   it("courier view keeps the exact point; contact only when chosen", () => {

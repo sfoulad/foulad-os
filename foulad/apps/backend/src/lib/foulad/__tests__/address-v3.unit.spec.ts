@@ -38,8 +38,10 @@ describe("orders.get delivery address", () => {
   })
   it("AI connections get the redacted view with the same keys", async () => {
     const out = await run({ type: "api_client", id: "apic_1", scopes: ["orders:read"], memberships: { ten_1: "manager" }, platformAdmin: false })
-    expect(out.ship_to).toMatchObject({ name: null, address_1: null, address_2: null, postal_code: null, city: "Adliya", country_code: "bh", redacted: true })
-    expect(out.ship_to.phone).toMatch(/^\*+0002$/)
+    expect(out.ship_to).toEqual({ name: null, company: null, address_1: null, address_2: null, city: "Adliya", province: null, postal_code: null, country_code: "bh", phone: null, has_phone: true, redacted: true })
+    expect(out.customer_email).toBeNull()
+    expect(out.has_customer_email).toBe(true)
+    expect(JSON.stringify(out)).not.toMatch(/Layla|0002|layla@|\*\*/)
   })
 })
 

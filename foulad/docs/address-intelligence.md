@@ -99,12 +99,46 @@ Share links:
 
 Capabilities (MCP and app invoke):
 - `address.resolve`
-- `orders.delivery_location.get`. For AI assistants and API clients the view is redacted (`redacted: true`, same keys): country, area, region, block, city and postal code, a map point rounded to 3 decimals (about 100 m, `rounded: true`, `accuracy_m` at least 100), directions built from the rounded point, and a masked contact number. There is no recipient name, road, building, flat, floor, instructions or address lines. People in the Sedra app see the full address.
-- `orders.get` applies the same rule to `ship_to`: for AI assistants and API clients it returns `redacted: true` with city, province and country, a masked contact number, and null name, company, address lines and postal code. People in the Sedra app keep the full `ship_to`.
+- `orders.delivery_location.get` (see the disclosure table below)
 - `locations.address.set` (branches, validated, dry_run)
 - `bookings.locations.upsert` (now accepts `structured_address`)
 
 Creating or revoking share links is human-only.
+
+## What AI assistants and API clients see (minimum-necessary disclosure)
+
+An "assistant" is any caller that is not a person signed in to the Sedra app: MCP and AI connections, and API
+clients. By default an assistant gets only what an operations task needs:
+- country, region, city, area and block-level location;
+- `ready_for_delivery` and the missing fields;
+- `has_phone`, `has_email` and similar presence flags.
+
+Assistants never get names, road, building, flat, floor, instructions, postal codes, precise coordinates or any phone
+number or email, not even masked. Withheld values are `null` (same keys as before, so clients keep working) and
+`has_<key>` says whether a value exists.
+
+No capability today has a documented need for customer contact. One that does would have to declare it and require
+an explicit scope.
+
+People's views are unchanged, byte for byte (unit-tested). The helpers are in `lib/foulad/ai-disclosure.ts`.
+
+| Capability / surface | People (Sedra app) | Assistants and API clients |
+| --- | --- | --- |
+| `orders.delivery_location.get` | Full address, contact number, exact point, directions | `redacted: true`. Country, region, area, city, block, block-level `address_text`, a point rounded to 2 decimals (`precision: "area"`, about 1 km), `ready_for_delivery`, `missing_for_delivery`, `has_phone`, `has_recipient_name`, `has_instructions`. Name, phone, road, building, flat, floor, instructions, postal code, address lines and `directions` are `null`. |
+| `orders.get` | Full `ship_to` (name, company, address lines, postal code, phone); masked `customer_email` | `ship_to`: city, province and country; `phone: null` with `has_phone`; name, company, address lines and postal code `null`. `customer_email: null` with `has_customer_email`. Every other name or contact key in the order (for example in history) is withheld the same way. |
+| `orders.list` | `ship_to` city and country; masked `customer_email` | `ship_to` city and country; `customer_email: null` with `has_customer_email` |
+| `customers.list` | First name, last initial, masked email and phone | `first_name`, `last_name`, `email` and `phone` are `null`; `has_email`, `has_phone`, `has_account` and dates |
+| `customers.get`, `customers.search`, `customers.notes.update` | Profile with contact (full for managers, masked otherwise) | Names and contact values `null`, with `has_email` / `has_phone`. Spending, activity, consent and the business's own notes are kept. |
+| Location shares (list / create / revoke) | Managers | Not available (people only; no MCP tool) |
+| `address.resolve`, `delivery.options.*`, `inventory.stock_locations.list`, `bookings.locations.*` | Business and public reference data | The same. No customer data. |
+| `orders.create`, `orders.fulfillment.create`, `orders.shipment.create`, `orders.delivery.mark_delivered`, `orders.cancel` | Ids and statuses | The same. No customer address is returned. |
+| Reports and finance (`reports.*`, `finance.*`, `marketplace.vendor_orders.list`) | Aggregates and ids | The same. No customer address or contact. |
+| Customer account (`/sedra/customer/*`, `/store/sedra/account*`) | The customer's own data | Not reachable by AI connections (customer sign-in only) |
+
+Known exception: an order's internal `note` (`orders.note.update`) is the business's own text and is returned as written.
+
+Follow-up, outside address data: `bookings.list`, `bookings.get` and `bookings.calendar` still return the guest's name
+and a masked email and phone to assistants. This belongs to the Bookings owner.
 
 ## Checkout enforcement and migration
 
@@ -183,9 +217,22 @@ contact). Business branches carry structured, located addresses, which makes the
 ## Production data cleanup (v1 → v2)
 
 - **Building cache.** Production v1 fed `foulad_geo_building` from every anonymous cart delivery-address call and from
-  customer address-book saves, so none of its entries can be trusted. Before deploying v2, soft-delete every
-  non-official entry: `update foulad_geo_building set deleted_at = now() where deleted_at is null and status <> 'official'`.
-  No official entries exist while the locator is off. The cache refills from fulfilled orders.
+  customer address-book saves (source `pin`). v2 writes only `order_delivery`, `merchant_branch` and `official_locator`.
+  The cleanup has two steps, both in `lib/foulad/address/cache-cleanup.ts`.
+  1. **Dry run at deploy.** The migration script `address-cache-audit` changes nothing. It logs counts grouped by
+     origin, source and status, and the number and hashed ids of entries that cleanup would soft-delete. It never
+     logs addresses or coordinates.
+  2. **Cleanup, run by hand.** `npx medusa exec ./src/scripts/address-cache-cleanup.ts` is not registered to run on
+     its own and is a dry run unless `SEDRA_ADDRESS_CACHE_CLEANUP=1` is set. When applied, it soft-deletes only live
+     v1 `pin` entries that are not official and whose building is referenced by none of these:
+     - an order (shipping address, delivery snapshot or v2 contribution marker);
+     - a saved customer address;
+     - a branch (stock location);
+     - a booking location.
+  - Official and verified entries, v2 entries and anything referenced are kept. Customer-confirmed buildings are
+    referenced by orders or saved addresses, so they are kept too.
+  - If any reference query fails, the cleanup stops and deletes nothing.
+  - Soft-deleted rows can be restored.
 - **Carts.** Open carts with a v1 `sedra_address` have no signature. In `warn` mode they still check out. Before
   `enforce`, those shoppers must set their address again (the client calls `/store/sedra/carts/{id}/delivery-address`).
   No data migration is needed.

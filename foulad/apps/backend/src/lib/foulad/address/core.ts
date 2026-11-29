@@ -120,7 +120,21 @@ export async function seedBlockIndex(c: C) {
 
 export const BH_ATTRIBUTION = "Block reference data derived by Sedra from Information & eGovernment Authority open datasets via www.data.gov.bh, governed by the Bahrain Open Government Data License (www.nea.gov.bh/Documents/OpenDataLicense.pdf). The government is not liable for any damage or loss caused by the use of the datasets or derived analyses."
 
-export const OFFICIAL_ATTRIBUTION = "Bahrain government locator (iGA)"
+/**
+ * Building-cache row sources. "pin" rows were written by v1 (anonymous carts, customer address-book saves and
+ * branches, indistinguishable); v2 writes only order_delivery (fulfilled delivery orders), merchant_branch (staff)
+ * and official_locator. See address/cache-cleanup.ts.
+ */
+export const BUILDING_SOURCES = { legacyV1: "pin", orderDelivery: "order_delivery", merchantBranch: "merchant_branch", official: "official_locator" } as const
+
+/** Normalized building key (block|road|building) of any address-like object, or null when incomplete. */
+export function normalizedBuildingKey(a: { block?: any; road?: any; building?: any } | null | undefined) {
+  if (!a) return null
+  const k = { block: digits(a.block == null ? null : String(a.block)), road: digits(a.road == null ? null : String(a.road)), building: digits(a.building == null ? null : String(a.building)) }
+  return k.block && k.road && k.building ? buildingKey(k) : null
+}
+
+export const OFFICIAL_ATTRIBUTION ="Bahrain government locator (iGA)"
 /** Building-cache locations come from Sedra deliveries, not from government data. */
 export const COMMUNITY_ATTRIBUTION = "Sedra community-confirmed location"
 /** Building-cache statuses that resolve may reveal publicly ("single" and "disputed" never are). */
@@ -259,7 +273,7 @@ export async function validateAddress(c: C, raw: AddressInputT, purpose: Purpose
       const confirmed = i.location.confirmed === true && (i.location.source === "pin" || i.location.source === "device_gps" || i.location.source === "building_cache")
       location = { lat: i.location.lat, lng: i.location.lng, source: i.location.source, accuracy_m: i.location.source === "device_gps" ? 30 : 20, confirmed, confirmed_at: confirmed ? new Date().toISOString() : null }
       verification = confirmed ? (resolution?.source === "building_cache" && resolution.location && distanceM(resolution.location.lat, resolution.location.lng, location.lat, location.lng) <= 75 ? "community_confirmed" : "pin_confirmed") : "approximate"
-      if (confirmed && !far && opts.contribute && a.block && a.road && a.building && schema.geo_unit === "block") await upsertBuilding(c, cc, a, location.lat, location.lng, "pin")
+      if (confirmed && !far && opts.contribute && a.block && a.road && a.building && schema.geo_unit === "block") await upsertBuilding(c, cc, a, location.lat, location.lng, BUILDING_SOURCES.merchantBranch)
     }
   } else if (resolution?.source === "official_locator" && resolution.location) {
     location = { lat: resolution.location.lat, lng: resolution.location.lng, source: "official_locator", accuracy_m: 25, confirmed: true, confirmed_at: new Date().toISOString() }
@@ -405,6 +419,14 @@ export function storedDeliveryStatus(schema: AddressSchemaT, row: any): StoredDe
   return { complete, reason: complete ? null : "delivery_address_incomplete", address: stored }
 }
 
+/** Which delivery fields a structured address still lacks ("location" when a confirmed point is required). */
+export function deliveryReadiness(schema: AddressSchemaT, a: SedraAddress) {
+  const missing = schema.fields.filter((f) => f.required_for.includes("delivery") && !clean((a as any)[f.key])).map((f) => f.key as string)
+  const l = a.location
+  if (schema.require_location_for_delivery && !(l?.confirmed && confirmedLocationSources().includes(l.source))) missing.push("location")
+  return { ready_for_delivery: missing.length === 0, missing_for_delivery: missing }
+}
+
 /** The AddressInput that re-validates a stored structured address (official points are re-resolved, not trusted). */
 export function inputOfStored(a: SedraAddress): AddressInputT {
   const l = a.location
@@ -432,5 +454,5 @@ export async function contributeBuildingFromOrder(c: C, sa: SedraAddress | null)
   const unit: any = await geoUnit(c, sa.country_code, sa.block)
   if (!unit || unit.inferred || unit.lat == null || unit.lng == null) return null
   if (distanceM(unit.lat, unit.lng, l.lat, l.lng) > schema.max_pin_distance_m + (unit.radius_m ?? 0)) return null
-  return upsertBuilding(c, sa.country_code, sa, l.lat, l.lng, "pin")
+  return upsertBuilding(c, sa.country_code, sa, l.lat, l.lng, BUILDING_SOURCES.orderDelivery)
 }
