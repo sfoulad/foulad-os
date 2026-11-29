@@ -43,6 +43,10 @@ export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {
   humanOnly?: boolean
   /** Platform operations data; only platform administrators may call it (never merchant or AI credentials). */
   platformOnly?: boolean
+  /** Explicit MCP destructiveHint (otherwise derived from the name by the gateway). Additive. */
+  destructive?: boolean
+  /** Explicit MCP openWorldHint: the call reaches an external system. Additive. */
+  openWorld?: boolean
   /** Marks outputs that contain merchant/customer-authored text (prompt-injection boundary). */
   returnsUntrustedContent?: boolean
   /** Side-effect-free description of what the call would do (dry-run / approval preview). */
@@ -89,6 +93,8 @@ export function describeCapability(cap: Capability<any>) {
     requires_idempotency_key: cap.action !== "read",
     supports_dry_run: cap.action !== "read",
     returns_untrusted_content: !!cap.returnsUntrustedContent,
+    ...(cap.destructive !== undefined ? { destructive: cap.destructive } : {}),
+    ...(cap.openWorld !== undefined ? { open_world: cap.openWorld } : {}),
     input_schema: schema,
   }
 }

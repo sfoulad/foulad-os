@@ -42,6 +42,8 @@ export const SCOPE_INFO: Record<Scope, { en: string; ar: string; group: string }
   "operations:read": { en: "Read setup status, activity and approvals", ar: "قراءة حالة الإعداد والنشاط والموافقات", group: "business" },
   "bookings:read": { en: "Read services, availability and bookings", ar: "قراءة الخدمات والمواعيد والحجوزات", group: "bookings" },
   "bookings:write": { en: "Manage bookings (cancellations need your approval)", ar: "إدارة الحجوزات (الإلغاء يحتاج موافقتك)", group: "bookings" },
+  "apps:read": { en: "See the App Store, installed apps, their permissions and health", ar: "عرض متجر التطبيقات والتطبيقات المثبتة وصلاحياتها وحالتها", group: "apps" },
+  "apps:write": { en: "Prepare app installs and settings (installing, permissions and removal need your approval)", ar: "إعداد تثبيت التطبيقات وإعداداتها (التثبيت والصلاحيات والإزالة تحتاج موافقتك)", group: "apps" },
 }
 
 const HUMAN_ONLY = [

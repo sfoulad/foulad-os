@@ -1,0 +1,918 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://developers.sedra.one/schemas/app-manifest.schema.json",
+  "title": "Sedra app manifest",
+  "description": "Declarative description of a Sedra App Store app (version 1). Generated from foulad/apps/backend/src/lib/foulad/app-store/manifest.ts; do not edit by hand.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "manifest_version": {
+      "type": "number",
+      "const": 1
+    },
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{1,48}[a-z0-9])$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z.-]+)?$"
+    },
+    "name": {
+      "type": "object",
+      "properties": {
+        "en": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "ar": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        }
+      },
+      "required": [
+        "en"
+      ],
+      "additionalProperties": false
+    },
+    "summary": {
+      "type": "object",
+      "properties": {
+        "en": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "ar": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        }
+      },
+      "required": [
+        "en"
+      ],
+      "additionalProperties": false
+    },
+    "description": {
+      "type": "object",
+      "properties": {
+        "en": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "ar": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        }
+      },
+      "required": [
+        "en"
+      ],
+      "additionalProperties": false
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "payments",
+        "accounting_erp_crm",
+        "shipping_delivery",
+        "marketing_communications",
+        "analytics",
+        "ai_mcp",
+        "sales_channels",
+        "themes_components",
+        "hardware_devices",
+        "operations",
+        "other"
+      ]
+    },
+    "tags": {
+      "default": [],
+      "maxItems": 10,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9-]{2,30}$"
+      }
+    },
+    "developer": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "website": {
+          "type": "string",
+          "maxLength": 500,
+          "format": "uri"
+        },
+        "support_email": {
+          "type": "string",
+          "maxLength": 200,
+          "format": "email",
+          "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+        },
+        "privacy_policy_url": {
+          "type": "string",
+          "maxLength": 500,
+          "format": "uri"
+        },
+        "terms_url": {
+          "type": "string",
+          "maxLength": 500,
+          "format": "uri"
+        },
+        "country": {
+          "type": "string",
+          "pattern": "^([A-Z]{2}|\\*)$"
+        }
+      },
+      "required": [
+        "name",
+        "website",
+        "support_email",
+        "privacy_policy_url"
+      ],
+      "additionalProperties": false
+    },
+    "distribution": {
+      "default": "public",
+      "type": "string",
+      "enum": [
+        "public",
+        "private",
+        "unlisted"
+      ]
+    },
+    "delivery": {
+      "type": "string",
+      "enum": [
+        "native",
+        "external",
+        "isolated"
+      ]
+    },
+    "countries": {
+      "minItems": 1,
+      "maxItems": 60,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^([A-Z]{2}|\\*)$"
+      }
+    },
+    "languages": {
+      "default": [
+        "en"
+      ],
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "en",
+          "ar"
+        ]
+      }
+    },
+    "provides": {
+      "minItems": 1,
+      "maxItems": 30,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z_]+(\\.[a-z_]+){1,2}$"
+      }
+    },
+    "permissions": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "default": "viewer",
+          "type": "string",
+          "enum": [
+            "viewer",
+            "operator",
+            "manager"
+          ]
+        },
+        "scopes": {
+          "default": [],
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "scope": {
+                "type": "string",
+                "enum": [
+                  "platform:read",
+                  "catalog:read",
+                  "catalog:write",
+                  "inventory:read",
+                  "inventory:write",
+                  "orders:read",
+                  "orders:write",
+                  "customers:read",
+                  "promotions:read",
+                  "promotions:write",
+                  "reports:read",
+                  "storefront:read",
+                  "storefront:write",
+                  "operations:read",
+                  "bookings:read",
+                  "bookings:write",
+                  "apps:read"
+                ]
+              },
+              "reason": {
+                "type": "object",
+                "properties": {
+                  "en": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  },
+                  "ar": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  }
+                },
+                "required": [
+                  "en"
+                ],
+                "additionalProperties": false
+              },
+              "optional": {
+                "default": false,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "scope",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "events": {
+          "default": [],
+          "maxItems": 30,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "enum": [
+                  "app.ping",
+                  "app.installed",
+                  "app.deactivated",
+                  "app.uninstalled",
+                  "app.permissions_changed",
+                  "app.config_changed",
+                  "order.created",
+                  "order.updated",
+                  "order.canceled",
+                  "fulfillment.created",
+                  "refund.completed",
+                  "product.created",
+                  "product.updated",
+                  "product.deleted",
+                  "inventory.low_stock",
+                  "booking.created",
+                  "booking.canceled",
+                  "customer.created",
+                  "website.published"
+                ]
+              },
+              "reason": {
+                "type": "object",
+                "properties": {
+                  "en": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  },
+                  "ar": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  }
+                },
+                "required": [
+                  "en"
+                ],
+                "additionalProperties": false
+              },
+              "optional": {
+                "default": false,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "event",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "customer_personal_data": {
+              "default": "none",
+              "type": "string",
+              "enum": [
+                "none",
+                "masked",
+                "full"
+              ]
+            },
+            "stores_data_outside_sedra": {
+              "type": "boolean"
+            },
+            "data_locations": {
+              "default": [],
+              "maxItems": 20,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^([A-Z]{2}|\\*)$"
+              }
+            },
+            "retention": {
+              "type": "object",
+              "properties": {
+                "en": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                },
+                "ar": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                }
+              },
+              "required": [
+                "en"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "stores_data_outside_sedra"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "dependencies": {
+      "default": {
+        "modules": [],
+        "apps": [],
+        "entitlements": []
+      },
+      "type": "object",
+      "properties": {
+        "modules": {
+          "default": [],
+          "maxItems": 10,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 40
+          }
+        },
+        "apps": {
+          "default": [],
+          "maxItems": 10,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "slug": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{1,48}[a-z0-9])$"
+              },
+              "version": {
+                "default": "*",
+                "type": "string",
+                "maxLength": 40
+              }
+            },
+            "required": [
+              "slug"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "entitlements": {
+          "default": [],
+          "maxItems": 10,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 80
+          }
+        },
+        "external_account": {
+          "type": "object",
+          "properties": {
+            "en": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "ar": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          "required": [
+            "en"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "configuration": {
+      "default": {
+        "fields": []
+      },
+      "type": "object",
+      "properties": {
+        "fields": {
+          "default": [],
+          "maxItems": 40,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "text",
+                  "secret",
+                  "boolean",
+                  "select",
+                  "multiselect",
+                  "number",
+                  "url",
+                  "email",
+                  "phone",
+                  "country",
+                  "currency"
+                ]
+              },
+              "label": {
+                "type": "object",
+                "properties": {
+                  "en": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "ar": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  }
+                },
+                "required": [
+                  "en"
+                ],
+                "additionalProperties": false
+              },
+              "help": {
+                "type": "object",
+                "properties": {
+                  "en": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  },
+                  "ar": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  }
+                },
+                "required": [
+                  "en"
+                ],
+                "additionalProperties": false
+              },
+              "placeholder": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "required": {
+                "default": false,
+                "type": "boolean"
+              },
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 80
+                    }
+                  }
+                ]
+              },
+              "options": {
+                "minItems": 1,
+                "maxItems": 50,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "label": {
+                      "type": "object",
+                      "properties": {
+                        "en": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80
+                        },
+                        "ar": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80
+                        }
+                      },
+                      "required": [
+                        "en"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "value",
+                    "label"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "pattern": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "min": {
+                "type": "number"
+              },
+              "max": {
+                "type": "number"
+              },
+              "max_length": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2000
+              },
+              "group": {
+                "type": "string",
+                "maxLength": 40
+              },
+              "visible_if": {
+                "type": "object",
+                "properties": {
+                  "field": {
+                    "type": "string",
+                    "maxLength": 40
+                  },
+                  "equals": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 80
+                      },
+                      {
+                        "type": "boolean"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "field",
+                  "equals"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "key",
+              "type",
+              "label"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "endpoints": {
+      "type": "object",
+      "properties": {
+        "base_url": {
+          "type": "string",
+          "maxLength": 500,
+          "format": "uri"
+        },
+        "webhook_path": {
+          "type": "string",
+          "pattern": "^\\/[A-Za-z0-9/_.-]{0,200}$"
+        },
+        "health_path": {
+          "type": "string",
+          "pattern": "^\\/[A-Za-z0-9/_.-]{0,200}$"
+        },
+        "oauth_redirect_uris": {
+          "default": [],
+          "maxItems": 5,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 500,
+            "format": "uri"
+          }
+        }
+      },
+      "required": [
+        "base_url"
+      ],
+      "additionalProperties": false
+    },
+    "ai": {
+      "type": "object",
+      "properties": {
+        "assistant_summary": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "mcp_server_url": {
+          "type": "string",
+          "maxLength": 500,
+          "format": "uri"
+        }
+      },
+      "additionalProperties": false
+    },
+    "compatibility": {
+      "default": {
+        "sedra_api": ">=1",
+        "mcp_protocol": [],
+        "config_renderer": 1
+      },
+      "type": "object",
+      "properties": {
+        "sedra_api": {
+          "default": ">=1",
+          "type": "string",
+          "maxLength": 40
+        },
+        "mcp_protocol": {
+          "default": [],
+          "maxItems": 5,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
+        },
+        "config_renderer": {
+          "default": 1,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "pricing": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string",
+          "enum": [
+            "free",
+            "included_in_plan",
+            "free_with_external_account",
+            "external_subscription",
+            "usage_based",
+            "one_time",
+            "contact_developer"
+          ]
+        },
+        "billed_by": {
+          "default": "none",
+          "type": "string",
+          "enum": [
+            "none",
+            "developer",
+            "sedra"
+          ]
+        },
+        "trial_available": {
+          "default": false,
+          "type": "boolean"
+        },
+        "notes": {
+          "type": "object",
+          "properties": {
+            "en": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "ar": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            }
+          },
+          "required": [
+            "en"
+          ],
+          "additionalProperties": false
+        },
+        "pricing_url": {
+          "type": "string",
+          "maxLength": 500,
+          "format": "uri"
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "additionalProperties": false
+    },
+    "support": {
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 200,
+          "format": "email",
+          "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 500,
+          "format": "uri"
+        },
+        "languages": {
+          "default": [
+            "en"
+          ],
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ar"
+            ]
+          }
+        },
+        "response_time": {
+          "type": "object",
+          "properties": {
+            "en": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            "ar": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          },
+          "required": [
+            "en"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "email"
+      ],
+      "additionalProperties": false
+    },
+    "listing": {
+      "default": {
+        "screenshots": []
+      },
+      "type": "object",
+      "properties": {
+        "icon_url": {
+          "type": "string",
+          "maxLength": 500,
+          "format": "uri"
+        },
+        "screenshots": {
+          "default": [],
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 500,
+            "format": "uri"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "sandbox": {
+      "default": {
+        "supported": false
+      },
+      "type": "object",
+      "properties": {
+        "supported": {
+          "type": "boolean"
+        },
+        "notes": {
+          "type": "object",
+          "properties": {
+            "en": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "ar": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            }
+          },
+          "required": [
+            "en"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "supported"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "manifest_version",
+    "slug",
+    "version",
+    "name",
+    "summary",
+    "description",
+    "category",
+    "developer",
+    "delivery",
+    "countries",
+    "provides",
+    "permissions",
+    "pricing",
+    "support"
+  ],
+  "additionalProperties": false
+}
