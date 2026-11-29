@@ -1,14 +1,19 @@
 import type { Child, FC } from "hono/jsx"
 import { raw } from "hono/html"
 import { money, loc, fmt, type Dict, type Locale } from "./i18n"
+import { FooterSite, localizedName, tx } from "./site"
 
-export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string }
+export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean }
 
 const FONTS: Record<string, string> = {
   Inter: "Inter:wght@400;600;700",
   "IBM Plex Sans Arabic": "IBM+Plex+Sans+Arabic:wght@400;600;700",
   Lora: "Lora:wght@400;600;700",
   Amiri: "Amiri:wght@400;700",
+  Figtree: "Figtree:wght@400;600;700",
+  Tajawal: "Tajawal:wght@400;500;700",
+  Cairo: "Cairo:wght@400;600;700",
+  "Noto Kufi Arabic": "Noto+Kufi+Arabic:wght@400;600;700",
 }
 
 /** Theme tokens come from the tenant record; dark mode is derived, not stored. */
@@ -51,6 +56,13 @@ label{display:block;font-size:14px;font-weight:600;margin-bottom:4px}.opt{displa
 footer.site{border-top:1px solid var(--line);padding:24px 0 40px;color:var(--muted);font-size:14px}
 .layout-editorial .hero{text-align:center;padding:64px 0 40px}.layout-editorial .grid{grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:28px}.layout-editorial .card{border:0;background:transparent}.layout-editorial .card .img{border-radius:var(--radius)}.layout-editorial .card .body{padding:12px 4px;text-align:center}.layout-editorial .chips{justify-content:center}
 @media (max-width:760px){.pdp,.two{grid-template-columns:1fr}.form-grid{grid-template-columns:1fr}.nav a{margin-inline-start:10px}.grid{grid-template-columns:repeat(2,1fr);gap:12px}.hero{padding:28px 0 16px}}
+.hero.with-image{background:linear-gradient(rgba(0,0,0,.45),rgba(0,0,0,.45)),var(--hero) center/cover;color:#fff;border-radius:var(--radius);padding:72px 24px}.hero.with-image p{color:#f1f1f1}
+.block{margin:32px 0}.block.text p{max-width:72ch}.banner img{width:100%;height:auto;border-radius:var(--radius);display:block}
+.faq details{border-bottom:1px solid var(--line);padding:12px 0}.faq summary{cursor:pointer;font-weight:600}
+.plain{list-style:none;padding:0;margin:0}.plain li{padding:2px 0}.footer-site{display:grid;gap:10px;margin-bottom:16px}.bar.preview{background:#7a5b00;color:#fff}
+.logo img{display:block;max-height:36px;width:auto}.alert.info{background:var(--surface)}
+.variants{display:flex;flex-wrap:wrap;gap:8px;border:0;padding:0;margin:12px 0}.variants label{border:1px solid var(--line);border-radius:var(--radius);padding:8px 12px;cursor:pointer}.variants input{margin-inline-end:6px}
+.thumbs{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}.thumbs img{width:72px;height:72px;object-fit:cover;border-radius:6px}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}`
 
 export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?: object; children?: Child; canonical?: string }> = ({ ctx, title, description, jsonLd, children, canonical }) => {
@@ -58,8 +70,11 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
   const theme = tn.theme ?? {}
   const fonts = [theme.font_latin ?? "Inter", theme.font_arabic ?? "IBM Plex Sans Arabic"].map((f) => FONTS[f]).filter(Boolean)
   const other: Locale = ctx.locale === "ar" ? "en" : "ar"
-  const logo = theme.logo_text?.[ctx.locale] ?? tn.name
-  const announce = tn.content?.announcement?.[ctx.locale]
+  const site = ctx.site
+  const logo = site ? localizedName(ctx) : theme.logo_text?.[ctx.locale] ?? tn.name
+  const logoUrl = site?.branding?.logo_url ?? null
+  const announce = site ? tx(ctx.locale, site.announcement) : tn.content?.announcement?.[ctx.locale]
+  const ogImage = site?.seo?.image_url ?? null
   return (
     <>
     {raw("<!doctype html>")}
@@ -75,6 +90,9 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         <link rel="canonical" href={canonical ?? ctx.origin + ctx.path} />
         <link rel="alternate" hreflang="en" href={`${ctx.origin}${ctx.path}${ctx.path.includes("?") ? "&" : "?"}lang=en`} />
         <link rel="alternate" hreflang="ar" href={`${ctx.origin}${ctx.path}${ctx.path.includes("?") ? "&" : "?"}lang=ar`} />
+        {ogImage ? <meta property="og:image" content={ogImage} /> : null}
+        {site?.branding?.favicon_url ? <link rel="icon" href={site.branding.favicon_url} /> : null}
+        {ctx.preview ? <meta name="robots" content="noindex" /> : null}
         <meta name="theme-color" content={theme.colors?.primary ?? "#111827"} />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />
@@ -84,16 +102,18 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
       </head>
       <body class={`layout-${theme.layout ?? "grid"}`}>
         <a class="sr" href="#main">Skip to content</a>
+        {ctx.preview ? <div class="bar preview">{ctx.locale === "ar" ? "معاينة: هذه التغييرات لم تُنشر بعد." : "Preview: these changes are not published yet."}</div> : null}
         {announce ? <div class="bar">{announce}</div> : null}
         <header class="site">
           <div class="wrap">
-            <a class="logo" href="/">{logo}</a>
+            <a class="logo" href="/">{logoUrl ? <img src={logoUrl} alt={logo} height="36" /> : logo}</a>
             <form class="search" action="/products" method="get" role="search">
               <label class="sr" for="q">{ctx.t.search}</label>
               <input id="q" name="q" type="search" placeholder={ctx.t.search} />
             </form>
             <nav class="nav" aria-label="Main">
               <a href="/products">{ctx.t.shop}</a>
+              {(site?.navigation?.header ?? []).map((n: any) => <a href={n.href}>{tx(ctx.locale, n.label)}</a>)}
               <a href={ctx.loggedIn ? "/account" : "/account/login"}>{ctx.t.account}</a>
               <a href="/cart">{ctx.t.cart} ({ctx.cartCount})</a>
               <a href={`/lang/${other}?next=${encodeURIComponent(ctx.path)}`} lang={other}>{ctx.t.language}</a>
@@ -103,6 +123,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         <main id="main" class="wrap">{children}</main>
         <footer class="site">
           <div class="wrap">
+            <FooterSite ctx={ctx} />
             <div>© {new Date().getFullYear()} {(ctx.locale === "ar" && tn.name_ar) || tn.name}{tn.demo_data !== false ? ` · ${ctx.t.demo}` : ""}</div>
             <div class="small">{ctx.t.powered}</div>
           </div>

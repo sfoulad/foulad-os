@@ -6,6 +6,7 @@ import { Store, StoreApiError, type Env } from "./medusa"
 import { handleAddress } from "./address"
 import { t, loc, money, fmt, type Locale } from "./i18n"
 import { Layout, ProductCard, Totals, variantPrice, type Ctx } from "./views"
+import { Sections, collectionsOf, localizedName, tx } from "./site"
 
 type C = Context<{ Bindings: Env }>
 const app = new Hono<{ Bindings: Env }>()
@@ -45,7 +46,11 @@ app.use("*", async (c, next) => {
 
 async function context(c: C) {
   const store = new Store(c.env, getCookie(c, "fos_ct"))
-  const tenant = await store.tenant()
+  // Preview links (?preview=<token>) from the Sedra app show the unpublished draft for this browser session.
+  const qPreview = c.req.query("preview")
+  if (qPreview && /^[A-Za-z0-9_-]{10,200}$/.test(qPreview)) setCookie(c, "fos_preview", qPreview, { ...COOKIE, maxAge: 60 * 60 })
+  const previewToken = qPreview ?? getCookie(c, "fos_preview")
+  const [tenant, site] = await Promise.all([store.tenant(), store.site(previewToken)])
   const qLang = c.req.query("lang")
   const locale: Locale = (qLang === "ar" || qLang === "en" ? qLang : (getCookie(c, "fos_lang") as Locale)) || tenant.default_locale || "en"
   let cartCount = 0
@@ -59,7 +64,7 @@ async function context(c: C) {
     }
   }
   const url = new URL(c.req.url)
-  const ctx: Ctx = { tenant, locale, t: t(locale), path: url.pathname + url.search, cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: siteOrigin(c, tenant) }
+  const ctx: Ctx = { tenant, locale, t: t(locale), path: url.pathname + url.search, cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview" }
   return { store, ctx }
 }
 
@@ -89,8 +94,40 @@ app.get("/lang/:l", (c) => {
   return c.redirect(next.startsWith("/") && !next.startsWith("//") ? next.replace(/([?&])lang=(en|ar)&?/, "$1") : "/")
 })
 
+/** Fetches the products each product_collection section shows. */
+async function sectionProducts(store: Store, ctx: Ctx, sections: any[]) {
+  const out: Record<number, any[]> = {}
+  await Promise.all(collectionsOf(sections).map(async (s) => {
+    const r = await store.products(ctx.tenant.region_id, { category_id: s.category_id, ids: s.product_ids, limit: s.limit, order: s.product_ids?.length ? undefined : "-created_at" })
+    out[s.i] = r.products ?? []
+  }))
+  return out
+}
+
+const sitePage = async (c: C, store: Store, ctx: Ctx, page: { title?: any; sections: any[]; seo?: any }, isHome: boolean) => {
+  const products = await sectionProducts(store, ctx, page.sections)
+  const s = ctx.site
+  const seoTitle = tx(ctx.locale, page.seo?.title) || (isHome ? tx(ctx.locale, s.seo?.title) : "") || (isHome ? localizedName(ctx) : `${tx(ctx.locale, page.title)} · ${localizedName(ctx)}`)
+  const desc = tx(ctx.locale, page.seo?.description) || tx(ctx.locale, s.seo?.description) || undefined
+  const jsonLd = isHome ? { "@context": "https://schema.org", "@type": "Store", name: localizedName(ctx), url: ctx.origin, ...(s.branding?.logo_url ? { logo: s.branding.logo_url } : {}), ...(s.contact?.phone ? { telephone: s.contact.phone } : {}), ...(s.contact?.email ? { email: s.contact.email } : {}), currenciesAccepted: String(ctx.tenant.currency_code ?? "bhd").toUpperCase(), sameAs: (s.social ?? []).map((x: any) => x.url) } : undefined
+  return c.html(
+    <Layout ctx={ctx} title={seoTitle} description={desc} jsonLd={jsonLd}>
+      {!isHome ? <h1>{tx(ctx.locale, page.title)}</h1> : null}
+      <Sections ctx={ctx} sections={page.sections} products={products} />
+    </Layout>
+  )
+}
+
+app.get("/pages/:slug", async (c) => {
+  const { store, ctx } = await context(c)
+  const page = (ctx.site?.pages ?? []).find((p: any) => p.slug === c.req.param("slug"))
+  if (!page) return errorPage(c, ctx, "404", 404)
+  return sitePage(c, store, ctx, page, false)
+})
+
 app.get("/", async (c) => {
   const { store, ctx } = await context(c)
+  if (ctx.site?.home?.sections?.length) return sitePage(c, store, ctx, ctx.site.home, true)
   const [cats, prods] = await Promise.all([store.categories(), store.products(ctx.tenant.region_id, { limit: 8, order: "-created_at" })])
   const tn = ctx.tenant
   return c.html(
@@ -149,35 +186,56 @@ app.get("/products/:handle", async (c) => {
   const res = await store.products(ctx.tenant.region_id, { handle: c.req.param("handle"), limit: 1 })
   const p = res.products?.[0]
   if (!p) return errorPage(c, ctx, "404", 404)
-  const { amount, currency, variant } = variantPrice(p)
+  const variants: any[] = p.variants ?? []
+  const chosen = variants.find((v) => v.id === c.req.query("variant")) ?? variants[0]
+  const priceOf = (v: any) => ({ amount: v?.calculated_price?.calculated_amount ?? null, currency: v?.calculated_price?.currency_code ?? ctx.tenant.currency_code ?? "bhd" })
+  const stockOf = (v: any) => (v?.manage_inventory ? Number(v.inventory_quantity ?? 0) : 99)
+  const { amount, currency } = priceOf(chosen)
+  const stock = stockOf(chosen)
   const title = loc(ctx.locale, p.title, p.metadata?.title_ar)
   const desc = loc(ctx.locale, p.description, p.metadata?.description_ar)
-  const stock = variant?.manage_inventory ? Number(variant.inventory_quantity ?? 0) : 99
+  const images = [...new Set([p.thumbnail, ...(p.images ?? []).map((i: any) => i.url)].filter(Boolean))] as string[]
+  const vLabel = (v: any) => (v.options?.length ? v.options.map((o: any) => o.value).join(" / ") : v.title)
+  const url = `${ctx.origin}/products/${p.handle}`
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "Product",
     name: title,
     description: desc,
-    sku: variant?.sku,
-    image: p.thumbnail ? [p.thumbnail] : undefined,
+    sku: chosen?.sku,
+    image: images.length ? images : undefined,
     brand: { "@type": "Brand", name: ctx.tenant.name },
-    offers: { "@type": "Offer", priceCurrency: currency.toUpperCase(), price: amount, availability: stock > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock", url: `${ctx.origin}/products/${p.handle}` },
+    offers: variants.map((v) => ({ "@type": "Offer", sku: v.sku ?? undefined, priceCurrency: String(priceOf(v).currency).toUpperCase(), price: priceOf(v).amount, availability: stockOf(v) > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock", url })),
   }
+  const cat = p.categories?.[0]
   return c.html(
-    <Layout ctx={ctx} title={`${title} · ${ctx.tenant.name}`} description={desc} jsonLd={jsonLd} canonical={`${ctx.origin}/products/${p.handle}`}>
+    <Layout ctx={ctx} title={`${title} · ${ctx.tenant.name}`} description={desc} jsonLd={jsonLd} canonical={url}>
       <div class="pdp">
-        <div class="img">{p.thumbnail ? <img src={p.thumbnail} alt={title} width="600" height="600" /> : null}</div>
         <div>
-          <a class="small muted" href="/products">{ctx.t.back}</a>
+          <div class="img">{images[0] ? <img src={images[0]} alt={title} width="600" height="600" /> : null}</div>
+          {images.length > 1 ? <div class="thumbs">{images.slice(1, 9).map((u) => <a href={u} rel="noopener"><img src={u} alt="" loading="lazy" width="72" height="72" /></a>)}</div> : null}
+        </div>
+        <div>
+          <a class="small muted" href={cat ? `/products?category=${cat.id}` : "/products"}>{cat ? loc(ctx.locale, cat.name, cat.name_ar) : ctx.t.back}</a>
           <h1>{title}</h1>
           <div class="price">{money(amount, currency, ctx.locale)}</div>
           <p>{desc}</p>
           <p class="small muted">{stock > 0 ? (stock <= 5 ? fmt(ctx.t.only_left, stock) : ctx.t.in_stock) : ctx.t.out_of_stock}</p>
-          <form method="post" action="/cart/add" class="row">
-            <input type="hidden" name="variant_id" value={variant?.id} />
+          <form method="post" action="/cart/add" class="row" style="flex-wrap:wrap">
+            {variants.length > 1 ? (
+              <fieldset class="variants">
+                <legend class="sr">{ctx.locale === "ar" ? "اختر" : "Choose"}</legend>
+                {variants.map((v) => (
+                  <label>
+                    <input type="radio" name="variant_id" value={v.id} checked={v.id === chosen?.id} disabled={stockOf(v) <= 0} />
+                    {vLabel(v)} · {money(priceOf(v).amount, priceOf(v).currency, ctx.locale)}{stockOf(v) <= 0 ? ` (${ctx.t.out_of_stock})` : ""}
+                  </label>
+                ))}
+              </fieldset>
+            ) : <input type="hidden" name="variant_id" value={chosen?.id} />}
             <label class="sr" for="qty">{ctx.t.quantity}</label>
             <input id="qty" class="qty" type="number" name="quantity" min="1" max={String(Math.max(1, Math.min(stock, 20)))} value="1" />
-            <button class="btn" type="submit" disabled={stock <= 0}>{ctx.t.add_to_cart}</button>
+            <button class="btn" type="submit" disabled={variants.every((v) => stockOf(v) <= 0)}>{ctx.t.add_to_cart}</button>
           </form>
         </div>
       </div>

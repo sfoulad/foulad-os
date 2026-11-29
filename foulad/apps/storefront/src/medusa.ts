@@ -51,15 +51,20 @@ export class Store {
   tenant() {
     return this.call("GET", "/store/sedra/tenant", undefined, { publicCache: true }).then((r) => r.tenant)
   }
+  /** Published website (or the draft, with a preview token). Never cached when previewing. */
+  site(preview?: string) {
+    return this.call("GET", `/store/sedra/site${preview ? `?preview=${encodeURIComponent(preview)}` : ""}`, undefined, { publicCache: !preview }).then((r) => r.site).catch(() => null)
+  }
   categories() {
     return this.call("GET", "/store/sedra/categories", undefined, { publicCache: true }).then((r) => r.product_categories)
   }
-  products(regionId: string, q: { q?: string; category_id?: string; order?: string; limit?: number; offset?: number; handle?: string } = {}) {
-    const p = new URLSearchParams({ region_id: regionId, limit: String(q.limit ?? 24), offset: String(q.offset ?? 0), fields: "id,title,handle,subtitle,description,thumbnail,metadata,*categories,*variants.calculated_price,variants.inventory_quantity,variants.manage_inventory,variants.sku,variants.title" })
+  products(regionId: string, q: { q?: string; category_id?: string; order?: string; limit?: number; offset?: number; handle?: string; ids?: string[] } = {}) {
+    const p = new URLSearchParams({ region_id: regionId, limit: String(q.limit ?? 24), offset: String(q.offset ?? 0), fields: "id,title,handle,subtitle,description,thumbnail,metadata,*categories,images.url,*options,*options.values,*variants.options,*variants.calculated_price,variants.inventory_quantity,variants.manage_inventory,variants.sku,variants.title" })
     if (q.q) p.set("q", q.q)
     if (q.category_id) p.append("category_id[]", q.category_id)
     if (q.order) p.set("order", q.order)
     if (q.handle) p.set("handle", q.handle)
+    for (const id of q.ids ?? []) p.append("id[]", id)
     return this.call("GET", `/store/products?${p}`, undefined, { publicCache: true })
   }
   // ---- private, never cached ----
