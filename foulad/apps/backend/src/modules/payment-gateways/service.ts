@@ -8,6 +8,7 @@ import type {
 } from "@medusajs/framework/types"
 import { gatewayOf, sanitizeDetail, stableRef, type GatewayStatus, type Mode } from "../../lib/foulad/gateways"
 import { rootContainer } from "../../lib/foulad/root-container"
+import { providerOf } from "../../lib/foulad/payment-providers"
 import { OFFLINE_METHOD_IDS, assertCheckoutMethod } from "../../lib/foulad/offline-payments"
 import {
   PUBLIC_API, accountById, assertReturnUrl, credentialsOf, enabledAccount, lastReturn, liveAllowed, recordEvent, recordEventOnce, sessionEvents, sessionOf, tenantName, tenantOfSession,
@@ -54,6 +55,9 @@ function make(gatewayId: "tap" | "credimax" | "benefit", mode: Mode) {
       const sessionId = (input.context as any)?.idempotency_key as string
       if (!sessionId) throw fail("Missing payment session")
       if (mode === "live" && !liveAllowed()) throw fail("Live payment collection is not enabled on Sedra")
+      // R2: providers that cannot confirm a payment server-side yet (BENEFIT) are never started at checkout.
+      const blocked = providerOf(gatewayId)?.checkout_blocked
+      if (blocked) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, `This payment method is not available yet (${blocked})`)
       const tenantId = await tenantOfSession(c, sessionId)
       const account = await enabledAccount(c, tenantId, gatewayId, mode)
       const returnTo = await assertReturnUrl(c, tenantId, (input.data as any)?.return_url)
@@ -94,10 +98,13 @@ function make(gatewayId: "tap" | "credimax" | "benefit", mode: Mode) {
       // The provider must confirm the exact amount and currency of this session.
       // Fail closed: a finite positive amount equal to the session amount (±0.0005) and the same currency.
       const amt = Number(s.amount)
-      const amountOk = Number.isFinite(amt) && amt > 0 && Math.abs(amt - Number(data.amount)) <= 0.0005
-      if ((s.status === "captured" || s.status === "authorized") && (!amountOk || !s.currency || s.currency !== data.currency_code)) {
+      const same = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n > 0 && Math.abs(n - Number(data.amount)) <= 0.0005 }
+      // R1: for a capture, what was actually taken must equal the session amount too (a PARTIALLY_CAPTURED order
+      // reports the requested amount in `amount` and the smaller sum in `captured`).
+      const amountOk = same(amt) && (!PAID.includes(s.status) || same(s.captured))
+      if ((PAID.includes(s.status) || s.status === "authorized") && (!amountOk || !s.currency || s.currency !== data.currency_code)) {
         // Money may have moved at the wrong amount: never completes, and the business is told to review it.
-        await recordEventOnce(c, account, "amount_mismatch", { session_id: data.reference, provider_ref: s.provider_ref, expected: { amount: Number(data.amount), currency: data.currency_code }, provider: { amount: s.amount ?? null, currency: s.currency ?? null, status: s.status } }, `${s.amount}:${s.currency}:${s.status}`).catch(() => {})
+        await recordEventOnce(c, account, "amount_mismatch", { session_id: data.reference, provider_ref: s.provider_ref, expected: { amount: Number(data.amount), currency: data.currency_code }, provider: { amount: s.amount ?? null, captured: s.captured ?? null, currency: s.currency ?? null, status: s.status, raw_status: s.raw_status ?? null } }, `${s.amount}:${s.captured}:${s.currency}:${s.status}`).catch(() => {})
         return { s: { ...s, status: "failed" as GatewayStatus, raw_status: "AMOUNT_MISMATCH" }, c, account }
       }
       // A confirmed capture is final: nothing later (another return, an error page, a provider hiccup) downgrades
@@ -181,26 +188,28 @@ function make(gatewayId: "tap" | "credimax" | "benefit", mode: Mode) {
         const headers = Object.fromEntries(Object.entries(payload.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]))
         const v = this.gw.verifyWebhook(creds, headers, body)
         if (!v || v.provider_ref !== (session.data as any).provider_ref) return { action: PaymentActions.NOT_SUPPORTED }
-        // Redeliveries (same notification id, or same payment and status) are recorded and acted on once.
+        // A notification is recorded once (same notification id, or same payment and status). R3: recording it does
+        // not make it "handled": until Sedra holds a captured payment for this session, a redelivery is processed
+        // again (Medusa may not have finished the first one). Once captured, redeliveries do nothing.
         const key = v.event_id ?? `${v.kind ?? "payment"}:${v.refund_ref ?? ""}:${v.status}`
-        const seen = await sessionEvents(c, account.tenant_id, account.id, session.id, ["webhook_received"], 50)
-        if (seen.some((e) => e.detail?.dedupe_key === key)) return { action: PaymentActions.NOT_SUPPORTED }
         const note = { session_id: session.id, provider_ref: v.provider_ref, kind: v.kind ?? "payment", status: v.status, refund_ref: v.refund_ref ?? null }
         if (v.kind === "refund") {
           await recordEventOnce(c, account, "webhook_received", note, key)
           return { action: PaymentActions.NOT_SUPPORTED }
         }
-        // Webhooks only nudge Sedra; the status is re-read from the provider before anything is recorded. The
-        // notification is marked as handled only after that lookup worked, so a redelivery can still finish the job.
+        const capturedInSedra = async () => {
+          const [p] = await c.resolve(Modules.PAYMENT).listPayments({ payment_session_id: session.id }, { take: 1, select: ["id", "captured_at"] })
+          return !!p?.captured_at
+        }
+        if (await capturedInSedra()) {
+          await recordEventOnce(c, account, "webhook_received", { ...note, ignored: "already_captured" }, key)
+          return { action: PaymentActions.NOT_SUPPORTED }
+        }
+        // Webhooks only nudge Sedra; the status is re-read from the provider before anything is recorded.
         const { s } = await this.status(session.data)
         await recordEventOnce(c, account, "webhook_received", { ...note, confirmed_status: s.status }, key)
         const data = { session_id: session.id, amount: Number((session.data as any).amount) } as any
-        if (s.status === "captured") {
-          // Already captured in Sedra (the shopper's return got there first): nothing more to do.
-          const [p] = await c.resolve(Modules.PAYMENT).listPayments({ payment_session_id: session.id }, { take: 1, select: ["id", "captured_at"] }).catch(() => [])
-          if (p?.captured_at) return { action: PaymentActions.NOT_SUPPORTED }
-          return { action: PaymentActions.SUCCESSFUL, data }
-        }
+        if (s.status === "captured") return { action: PaymentActions.SUCCESSFUL, data }
         if (s.status === "authorized") return { action: PaymentActions.AUTHORIZED, data }
         if (s.status === "failed") return { action: PaymentActions.FAILED, data }
         return { action: PaymentActions.NOT_SUPPORTED }

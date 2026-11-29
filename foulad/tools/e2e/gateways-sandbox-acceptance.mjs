@@ -4,8 +4,10 @@
  * real money or credentials are used: Tap and CrediMax run as local stand-ins, and BENEFIT's classic tranportal result
  * is posted back encrypted with a test resource key exactly as BENEFIT does.
  * For every provider: success, declined, cancelled, expired (no payment), duplicate completion and replayed results.
- * BENEFIT never completes an order here: browser-delivered results are unauthenticated (security review B1), so BENEFIT
- * stays pending until the server-to-server inquiry is implemented and verified on BENEFIT's test terminal.
+ * BENEFIT: browser-delivered results are unauthenticated (security review B1), so until the server-to-server inquiry
+ * is implemented and verified, BENEFIT accounts can be saved, verified and enabled but are never offered at checkout
+ * and no BENEFIT payment session can start (re-review R2). Those cases are checked here; the forgery, replay and
+ * error-text cases are unit tests.
  * Also: secrets are never echoed, live accounts are refused, and refunds need human approval.
  * Backend: TAP_API_URL=http://localhost:9311, CREDIMAX_API_BASE=http://localhost:9313, SEDRA_PUBLIC_API_URL=http://localhost:9000.
  *   DEV_AUTH_SECRET=... node gateways-sandbox-acceptance.mjs
@@ -95,7 +97,11 @@ await check("accounts: live refused, sandbox connected, verified and enabled; se
     assert(e.status === 200, `${p} enable ${e.status}`)
   }
   const pp = await call("GET", "/store/sedra/payment-providers", { pk: PK })
-  for (const cfg of Object.values(PROVIDERS)) assert(pp.json.payment_providers.some((x) => x.id === cfg.id), `${cfg.id} not offered`)
+  for (const [p, cfg] of Object.entries(PROVIDERS)) {
+    const offered = pp.json.payment_providers.some((x) => x.id === cfg.id)
+    // BENEFIT can be saved, verified and enabled, but is never offered at checkout until server-side confirmation exists.
+    assert(p === "benefit" ? !offered : offered, `${cfg.id} offered=${offered}`)
+  }
   const ai = await call("POST", "/sedra/agent/invoke/payments.accounts.list", { token: S.api_clients.operator.token, body: { tenant: QA, input: {} } })
   for (const cfg of Object.values(PROVIDERS)) assert(!JSON.stringify(ai.json).includes(cfg.secret), "secret visible to AI")
 })
@@ -148,13 +154,22 @@ async function provider(p, sess, outcome, opts = {}) {
 }
 const complete = (c) => call("POST", `/store/carts/${c.id}/complete`, { pk: PK })
 
-for (const p of ["benefit", "credimax", "tap"]) {
+// BENEFIT: checkout is closed until server-side confirmation exists (security review B1, re-review R2). Its
+// browser-result handling (forgery, replay, error text) is covered by the unit tests benefit-forgery.unit.spec.ts
+// and gateways.unit.spec.ts, since no BENEFIT session can be started here any more.
+await check("benefit: a payment session cannot be started (server confirmation pending); no BENEFIT call", async () => {
+  const { pc } = await cart()
+  const s = await call("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { pk: PK, body: { provider_id: PROVIDERS.benefit.id, data: { return_url: RETURN } } })
+  const sess = s.json?.payment_collection?.payment_sessions?.find((x) => x.provider_id === PROVIDERS.benefit.id)
+  assert(!sess && s.status >= 400, `benefit session ${s.status} ${JSON.stringify(s.json).slice(0, 200)}`)
+})
+
+for (const p of ["credimax", "tap"]) {
   await check(`${p}: hosted redirect points at the provider's test environment`, async () => {
     const { sess } = await session(p)
     const u = sess.data.redirect_url || ""
-    if (p === "benefit") assert(u.startsWith("https://www.test.benefit-gateway.bh/payment/PaymentHTTP.htm?param=paymentInit&trandata=") && !u.includes("qa-tranportal-pw"), u.slice(0, 120))
     if (p === "tap") assert(u.startsWith("https://checkout.payments.tap.company"), u)
-    if (p === "credimax") assert(sess.data.session_id && sess.data.gateway_host === "credimax.gateway.mastercard.com", JSON.stringify(sess.data).slice(0, 200))
+    if (p === "credimax") assert(sess.data.session_id && sess.data.gateway_host === "credimax.gateway.mastercard.com" && !("success_indicator" in sess.data), JSON.stringify(sess.data).slice(0, 200))
   })
   await check(`${p}: success completes only after the provider confirms; amount must match`, async () => {
     const { cart: c, sess } = await session(p)
@@ -163,16 +178,10 @@ for (const p of ["benefit", "credimax", "tap"]) {
     const back = await provider(p, sess, "captured")
     assert(back.status === 303, `return ${back.status}`)
     const done = await complete(c)
-    PROVIDERS[p].cart = c
-    PROVIDERS[p].sess = sess
-    if (p === "benefit") {
-      // Security review B1: a browser-delivered BENEFIT result (even a genuine CAPTURED one) is unauthenticated and
-      // never completes an order. BENEFIT stays pending until the server-to-server inquiry is implemented and verified.
-      assert(done.json?.type !== "order", "BENEFIT completed from a browser-delivered result")
-      return
-    }
     assert(done.json?.type === "order", `complete ${JSON.stringify(done.json).slice(0, 200)}`)
     PROVIDERS[p].order = done.json.order
+    PROVIDERS[p].cart = c
+    PROVIDERS[p].sess = sess
   })
   await check(`${p}: declined payment never completes the order`, async () => {
     const { cart: c, sess } = await session(p)
@@ -186,15 +195,15 @@ for (const p of ["benefit", "credimax", "tap"]) {
   })
   await check(`${p}: expired or abandoned payment (no result) never completes the order`, async () => {
     const { cart: c, sess } = await session(p)
-    await provider(p, sess, p === "benefit" ? "error" : "none")
+    await provider(p, sess, "none")
     assert((await complete(c)).json?.type !== "order", "expired completed")
   })
   await check(`${p}: wrong amount at the provider is refused`, async () => {
     const { cart: c, sess } = await session(p)
-    await provider(p, sess, "captured", { amount: p === "benefit" ? "0.001" : 0.001 })
+    await provider(p, sess, "captured", { amount: 0.001 })
     assert((await complete(c)).json?.type !== "order", "wrong amount accepted")
   })
-  if (p !== "benefit") await check(`${p}: duplicate completion returns the same order; no second order or capture`, async () => {
+  await check(`${p}: duplicate completion returns the same order; no second order or capture`, async () => {
     const again = await complete(PROVIDERS[p].cart)
     const id = again.json?.order?.id ?? again.json?.id
     assert(again.json?.type === "order" ? id === PROVIDERS[p].order.id : again.status >= 400, `duplicate ${again.status} ${JSON.stringify(again.json).slice(0, 200)}`)
@@ -203,23 +212,6 @@ for (const p of ["benefit", "credimax", "tap"]) {
   })
 }
 
-await check("benefit: a captured result replayed onto another payment is refused", async () => {
-  const { cart: c, sess } = await session("benefit")
-  await provider("benefit", sess, "captured", { trandata: PROVIDERS.benefit.sess._trandata })
-  assert((await complete(c)).json?.type !== "order", "replayed result accepted")
-})
-await check("benefit: a result forged without the resource key is refused", async () => {
-  const { cart: c, sess } = await session("benefit")
-  const wrong = crypto.createCipheriv("aes-256-cbc", Buffer.from("X".repeat(32)), Buffer.from("PGKEYENCDECIVSPC"))
-  const forged = Buffer.concat([wrong.update(`result=CAPTURED&trackid=x&udf1=${sess.id}&amt=1&`, "utf8"), wrong.final()]).toString("hex")
-  await provider("benefit", sess, "captured", { trandata: forged })
-  assert((await complete(c)).json?.type !== "order", "forged result accepted")
-})
-await check("benefit: an error posted after a result changes nothing and never completes", async () => {
-  const back = await provider("benefit", PROVIDERS.benefit.sess, "error")
-  assert(back.status === 303, `return ${back.status}`)
-  assert((await complete(PROVIDERS.benefit.cart)).json?.type !== "order", "BENEFIT completed")
-})
 await check("credimax: refund needs human approval, then reaches the gateway", async () => {
   const r = await call("POST", "/sedra/app/invoke/orders.refund", { token: admin, body: { tenant: QA, input: { order_id: PROVIDERS.credimax.order.id, amount: 0.5, note: "QA refund" }, idempotency_key: `rf-${rid()}` } })
   assert(r.status === 202 && r.json.status === "pending_approval", `refund ${r.status}`)
@@ -228,9 +220,14 @@ await check("credimax: refund needs human approval, then reaches the gateway", a
   assert(d.status === 200 && mpgsRefunds.some((x) => x.apiOperation === "REFUND" && x.transaction.amount === "0.500"), `refund ${d.status} ${JSON.stringify(mpgsRefunds)}`)
 })
 await check("gateway events are recorded without secrets (audit history)", async () => {
+  for (const p of ["tap", "credimax"]) {
+    const ev = await call("GET", `${T}/${PROVIDERS[p].account}/events`, { token: admin })
+    const t = JSON.stringify(ev.json)
+    assert(ev.status === 200 && /checkout_created/.test(t) && /gateway_return/.test(t) && /payment_checked/.test(t) && !t.includes(PROVIDERS[p].secret), `${p} events`)
+  }
   const ev = await call("GET", `${T}/${PROVIDERS.benefit.account}/events`, { token: admin })
   const t = JSON.stringify(ev.json)
-  assert(ev.status === 200 && /checkout_created/.test(t) && /gateway_return/.test(t) && !t.includes("qa-tranportal-pw") && !t.includes(BENEFIT_KEY), "events")
+  assert(ev.status === 200 && !t.includes("qa-tranportal-pw") && !t.includes(BENEFIT_KEY) && !/checkout_created/.test(t), "benefit events")
 })
 await check("cleanup: sandbox accounts removed", async () => {
   for (const cfg of Object.values(PROVIDERS)) await call("POST", `${T}/${cfg.account}/remove`, { token: admin })

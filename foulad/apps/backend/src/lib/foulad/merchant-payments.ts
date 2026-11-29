@@ -201,7 +201,8 @@ export async function storefrontProviders(c: C, tenantId: string) {
   for (const a of enabled) {
     const def = providerOf(a.provider)
     const pid = def?.medusa_provider_ids?.[a.mode as "sandbox" | "live"] ?? def?.medusa_provider_id
-    if (pid) out.push({ id: pid, provider: def!.id, name: a.display_name || def!.name, mode: a.mode })
+    // Providers whose checkout is blocked (BENEFIT until server-side confirmation exists) are never offered.
+    if (pid && !def!.checkout_blocked) out.push({ id: pid, provider: def!.id, name: a.display_name || def!.name, mode: a.mode })
   }
   return out
 }

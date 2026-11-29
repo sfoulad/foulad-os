@@ -47,7 +47,10 @@ sites. Please confirm which gateways and merchant accounts each store uses.
 
 Status:
 - **Tap and CrediMax:** implemented and aligned with the providers' public documentation. Still pending confirmation with test credentials.
-- **BENEFIT:** cannot complete orders. Browser-delivered results are not trusted (see "Security review" below). It stays pending until a server-to-server confirmation is implemented and verified.
+- **BENEFIT:** closed at checkout. Browser-delivered results are not trusted (see "Security review" below), so a shopper who paid would get no order. Businesses can save, verify and enable BENEFIT sandbox credentials, but:
+  - BENEFIT is never offered at checkout (`checkout_blocked: "benefit_server_confirmation_pending"` in the provider catalog);
+  - no BENEFIT payment session can start;
+  - this lasts until a server-to-server confirmation is implemented and verified.
 
 No provider has been contacted, and live collection and vendor payouts stay off (`SEDRA_LIVE_PAYMENTS_ENABLED` unset).
 
@@ -76,15 +79,15 @@ No provider has been contacted, and live collection and vendor payouts stay off 
 4. Completing the cart runs `authorizePayment`, which asks the provider server-side about the payment this session created:
    - **Tap:** `GET /v2/charges/{id}`. The charge's `reference.transaction` must be this session. A different `tap_id` in the browser return is recorded (`return_mismatch`) and ignored.
    - **CrediMax:** `GET …/order/{id}`. A capture needs CAPTURED (or a later paid state) with a positive `totalCapturedAmount`. `resultIndicator` is compared with the stored hash and recorded as a signal; the order lookup decides.
-   - **BENEFIT:** always `pending` (see below).
-5. The provider must report a finite, positive amount equal to the session amount (±0.0005) in the same currency. Otherwise the payment fails closed and an `amount_mismatch` event asks the business to review it.
+   - **BENEFIT:** always `pending` (see below). Checkout cannot start in the first place.
+5. The provider must report a finite, positive amount equal to the session amount (±0.0005) in the same currency. For a capture, the amount actually taken (`captured`, for example CrediMax `totalCapturedAmount`) must equal it as well, so a PARTIALLY_CAPTURED order never completes. Otherwise the payment fails closed and an `amount_mismatch` event asks the business to review it.
 6. A confirmed capture is final: a later report of another status is ignored and recorded (`status_regression_ignored`). Reconciliation still shows the provider's own view.
 7. Webhooks (`/hooks/payment/{provider}`):
    - **Verification:** Tap with the `hashstring` HMAC; CrediMax with `X-Notification-Secret`.
    - **Same rules as the return:** the status is re-read from the provider before anything changes.
-   - **Redeliveries:** recorded once and acted on once. Tap redeliveries are matched on charge id and status; CrediMax redeliveries on `X-Notification-ID`.
-   - **Already captured:** a webhook for a payment Sedra has already captured does nothing.
-   - **Provider outage:** a webhook that arrives while the provider is unreachable is not marked as handled, so a redelivery can finish the job.
+   - **Redeliveries:** recorded once (Tap matched on charge id and status, CrediMax on `X-Notification-ID`). Recording is not the same as handling: until Sedra holds a captured payment for the session, a redelivery is processed again, so a first delivery that Medusa did not finish can still complete.
+   - **Already captured:** once Sedra holds the capture, webhooks for that payment do nothing.
+   - **Provider outage:** a webhook that arrives while the provider is unreachable is not recorded, so a redelivery can finish the job.
    - **Refund notifications (Tap):** recorded only.
 
 **Audit history** (`GET …/payments/accounts/{id}/events`) covers all three providers with these events:
@@ -111,6 +114,7 @@ No provider has been contacted, and live collection and vendor payouts stay off 
 - It compares captured and refunded amounts with the provider's records.
 - Tap's charge object does not document a refund total, so each refund Sedra sent is looked up (`GET /v2/refunds/{id}`). CrediMax uses the order totals.
 - `refunds_source` says which method was used.
+- **Watch it for later reversals (R4).** Once Sedra confirms a capture, the result is final in Sedra (see payment flow step 6). A provider reversal after that (a void, a chargeback, a refund made in the provider's portal) does not change the Sedra order by itself. It appears only as a reconciliation mismatch (and a `status_regression_ignored` event when the session is checked again). Someone must review reconciliation regularly, at least before payouts or settlement checks, and act on each mismatch.
 
 ### Verified from public documentation (no provider contacted)
 
@@ -138,6 +142,16 @@ No provider has been contacted, and live collection and vendor payouts stay off 
 | **B3.** A confirmed capture could be downgraded; the rate limit keyed on spoofable `cf-connecting-ip`. | Medium | **Capture finality fixed** (runtime and return route). **Rate limit deferred:** marked `TODO(clientIp)` until the Core-wide `clientIp()` helper lands. |
 | **B4.** BENEFIT host overrides were honoured in production; test cleanup used the wrong variable. | Low-medium | **Fixed.** |
 | **B5.** Refund targets came from browser-derived data. | Low | **Fixed.** Server-side references only; BENEFIT refunds are refused. |
+
+**Re-review (2026-11-29).** QA acceptance tests: `payments-hardening-qa.unit.spec.ts` (from `qa/security-review-payments-hardening`) and `benefit-forgery.unit.spec.ts`.
+
+| Finding | Severity | Status |
+| --- | --- | --- |
+| **R1.** A CrediMax PARTIALLY_CAPTURED order counted as paid because the requested amount was compared, not the captured one. | Medium | **Fixed.** For every provider, a capture needs both the reported amount and the captured amount to equal the session amount (±0.0005). It fails closed. |
+| **R2.** BENEFIT could take money that Sedra can never confirm. | Medium | **Fixed.** `benefit.createCheckout` and `initiatePayment` refuse with `benefit_server_confirmation_pending` before any BENEFIT call, and `/store/sedra/payment-providers` never lists BENEFIT. Credentials can still be saved and verified. The request builder stays as `buildBenefitCheckout` for the inquiry work. `benefit-forgery.unit.spec.ts` now gets its request ciphertexts from that builder; the attack and its assertion are unchanged. |
+| **R3.** Webhook dedupe marked a notification handled before Medusa finished. | Low-medium | **Fixed.** A redelivery is processed again until Sedra holds a captured payment for the session. |
+| **R4.** A provider reversal after a confirmed capture is not applied automatically. | Low | **Documented** (see Reconciliation). |
+| **R5.** "Record once" was check-then-insert, not atomic. | Low | **Fixed.** Migration `Migration20261129210000` adds the partial unique index `IDX_foulad_merchant_payment_event_dedupe_unique` on (account, kind, session, dedupe key) for events that carry a dedupe key. A concurrent duplicate insert is treated as "already recorded". The migration is written by hand because the data model cannot declare jsonb expression indexes. It runs with the next `db:migrate` on deploy. |
 
 ### Still pending (provider side)
 
@@ -169,14 +183,14 @@ No provider has been contacted, and live collection and vendor payouts stay off 
   - `payment-runtime.unit.spec.ts`: session data without credentials, amount fail-closed, capture finality, refund idempotency, webhook redeliveries and outages.
   - `benefit-forgery.unit.spec.ts`: the QA forgery test.
   All use fake fetch and fictional credentials.
-- `tools/e2e/gateways-sandbox-acceptance.mjs`: local stand-ins only. BENEFIT checks now assert that no BENEFIT order completes. Backend: `TAP_API_URL=http://localhost:9311 CREDIMAX_API_BASE=http://localhost:9313` (ignored in production). The lead must rerun it against a restarted local backend.
+- `tools/e2e/gateways-sandbox-acceptance.mjs`: local stand-ins only. BENEFIT checks now assert that BENEFIT is not offered and no BENEFIT session can start. The forgery, replay and error-text cases moved to unit tests. Backend: `TAP_API_URL=http://localhost:9311 CREDIMAX_API_BASE=http://localhost:9313` (ignored in production). The lead must rerun it against a restarted local backend.
 
 **Owner setup (when the test credentials are ready).** Never send credentials in chat or email to Sedra.
 1. In the Sedra app: Business → Payments → Add gateway → choose **Sandbox**.
 2. Enter the test credentials:
    - Tap: `sk_test_…` and `pk_test_…`. Optional: payment page `src_all`, `src_card` or `src_bh.benefit`.
    - CrediMax: the `TEST…` merchant id and API password. Optional: the webhook secret from Merchant Administration → Admin → Webhook Notifications, with notifications enabled.
-   - BENEFIT: Tranportal ID, password and terminal resource key. Checkout opens, but orders stay pending until the inquiry is implemented.
+   - BENEFIT: Tranportal ID, password and terminal resource key. These can be saved and verified, but BENEFIT is not offered at checkout until the inquiry is implemented and verified.
 3. Choose **Verify**, then **Enable**. Test on the QA business or in a preview session with the providers' published test cards.
 4. Live stays disabled until the sandbox results are reviewed and the owner approves. Then set `SEDRA_LIVE_PAYMENTS_ENABLED=1` and connect each live account separately.
 

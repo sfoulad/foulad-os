@@ -65,6 +65,22 @@ describe("payment session data", () => {
   })
 })
 
+describe("BENEFIT checkout (R2)", () => {
+  it("is refused before any provider call while server-side confirmation is pending", async () => {
+    const { BenefitSandboxProvider } = require("../../../modules/payment-gateways/service")
+    await expect(new (BenefitSandboxProvider as any)({}, {}).initiatePayment({ amount: 1, currency_code: "bhd", data: { return_url: "https://shop.sedra.one/done" }, context: { idempotency_key: "payses_B1" } })).rejects.toThrow(/benefit_server_confirmation_pending/)
+    expect(fetchCalls).toHaveLength(0)
+    expect(events).toHaveLength(0)
+  })
+  it("is never offered to storefronts, while other enabled gateways are", async () => {
+    const { storefrontProviders } = jest.requireActual("../merchant-payments")
+    const accounts = [{ provider: "benefit", mode: "sandbox", display_name: null }, { provider: "tap", mode: "sandbox", display_name: null }]
+    const c = { resolve: () => ({ listMerchantPaymentAccounts: async () => accounts }) }
+    const ids = (await storefrontProviders(c, "ten_1")).map((x: any) => x.id)
+    expect(ids).toEqual(["pp_sedra_sandbox", "pp_tap-sandbox_sedra"])
+  })
+})
+
 describe("server-side confirmation", () => {
   it("records each status check once per outcome", async () => {
     const p = provider()
@@ -85,6 +101,11 @@ describe("server-side confirmation", () => {
       const r = await provider().authorizePayment({ data: sessionData })
       expect([JSON.stringify(patch), r.status]).toEqual([JSON.stringify(patch), "error"])
     }
+  })
+  it("the amount actually captured must equal the session amount (R1)", async () => {
+    // Tap reports captured = charge amount; a refunded-down charge still shows the full capture and passes.
+    charge = { ...charge, refunds: { amount: 5 } }
+    expect((await provider().authorizePayment({ data: sessionData })).status).toBe("captured")
   })
   it("a confirmed capture is final: a later failure report does not downgrade it (B3)", async () => {
     const p = provider()
@@ -125,8 +146,11 @@ describe("refunds", () => {
 
 describe("webhooks", () => {
   const hook = (b: any, headers: any = { hashstring: sign(b) }) => provider().getWebhookActionAndData({ data: b, rawData: "", headers })
-  it("a genuine notification is acted on once; redeliveries are ignored", async () => {
+  it("a genuine notification is recorded once; redeliveries are processed until Sedra holds the capture (R3)", async () => {
     expect((await hook(charge)).action).toBe("captured")
+    // Medusa has not finished yet (no captured payment): a redelivery may finish the job.
+    expect((await hook(charge)).action).toBe("captured")
+    payments.push({ id: "pay_1", captured_at: new Date() })
     expect((await hook(charge)).action).toBe("not_supported")
     expect(events.filter((e) => e.kind === "webhook_received")).toHaveLength(1)
   })

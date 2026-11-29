@@ -86,7 +86,33 @@ export const benefit: Gateway = {
     }
     return creds.tranportal_id && creds.tranportal_password ? { ok: true, message: "Credentials are well-formed. BENEFIT confirms them on the first test payment." } : { ok: false, message: "Tranportal id and password are required" }
   },
-  async createCheckout(creds, mode, i) {
+  async createCheckout() {
+    // QA re-review R2: a BENEFIT payment can never be confirmed yet (see SECURITY above), so a shopper who paid
+    // would get no order. Checkout stays closed until the server-to-server inquiry is implemented and verified.
+    throw new GatewayError("BENEFIT checkout is unavailable until server-side payment confirmation is implemented", BENEFIT_CHECKOUT_PENDING)
+  },
+  async fetchStatus(_creds, _mode, providerRef, ctx) {
+    // Browser-delivered results (trandata, ErrorText) are unauthenticated: they are not decrypted or interpreted
+    // here, and every one of them gets the same answer. Only a server-to-server inquiry may confirm a capture.
+    const ret = ctx.returned ?? {}
+    const delivered = !!(ret.trandata || ret.ErrorText || ret.Error)
+    return { status: "pending", provider_ref: providerRef, raw_status: delivered ? BENEFIT_UNVERIFIED : "NO_RESPONSE", refunded: undefined }
+  },
+  async refund() {
+    // B5: a refund needs the original transaction id confirmed server-to-server, which needs the inquiry.
+    throw new GatewayError("BENEFIT refunds need a server-confirmed transaction (pending BENEFIT inquiry support)", "not_supported")
+  },
+}
+
+/** Reason code while BENEFIT checkout is closed (no server-side confirmation yet). */
+export const BENEFIT_CHECKOUT_PENDING = "benefit_server_confirmation_pending"
+
+/**
+ * The BENEFIT checkout request as the merchant kit defines it (classic payment_init, or hosted_json). NOT reachable
+ * from checkout while BENEFIT_CHECKOUT_PENDING applies; kept for the inquiry work and for security tests.
+ */
+export const buildBenefitCheckout: Gateway["createCheckout"] = async (creds, mode, i) => {
+  {
     const tid = trackId(i.reference)
     if ((i.currency ?? "").toLowerCase() !== "bhd") throw new GatewayError("BENEFIT accepts Bahraini dinars (BHD) only", "unsupported_currency")
     if (protocolOf(creds) === "payment_init") {
@@ -105,16 +131,5 @@ export const benefit: Gateway = {
     const [paymentId, ...rest] = String(first.result).split(":")
     const page = rest.join(":")
     return { provider_ref: tid, redirect_url: `${page}${page.includes("?") ? "&" : "?"}PaymentID=${encodeURIComponent(paymentId)}`, extra: { payment_id: paymentId, protocol: "hosted_json" } }
-  },
-  async fetchStatus(_creds, _mode, providerRef, ctx) {
-    // Browser-delivered results (trandata, ErrorText) are unauthenticated: they are not decrypted or interpreted
-    // here, and every one of them gets the same answer. Only a server-to-server inquiry may confirm a capture.
-    const ret = ctx.returned ?? {}
-    const delivered = !!(ret.trandata || ret.ErrorText || ret.Error)
-    return { status: "pending", provider_ref: providerRef, raw_status: delivered ? BENEFIT_UNVERIFIED : "NO_RESPONSE", refunded: undefined }
-  },
-  async refund() {
-    // B5: a refund needs the original transaction id confirmed server-to-server, which needs the inquiry.
-    throw new GatewayError("BENEFIT refunds need a server-confirmed transaction (pending BENEFIT inquiry support)", "not_supported")
-  },
+  }
 }

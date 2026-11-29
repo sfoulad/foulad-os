@@ -93,6 +93,8 @@ export async function lastReturn(c: C, tenantId: string, accountId: string, sess
   return e?.detail?.params
 }
 
+const isUniqueViolation = (e: any) => e?.code === "23505" || e?.cause?.code === "23505" || /duplicate key|unique constraint/i.test(String(e?.message ?? ""))
+
 /** Every gateway event is sanitized: secret-looking keys are dropped and credential-like text is redacted. */
 export async function recordEvent(c: C, a: any, kind: string, detail: Record<string, unknown>) {
   await c.resolve(MERCHANT_PAYMENTS_MODULE).createMerchantPaymentEvents({ tenant_id: a.tenant_id, account_id: a.id, kind, actor: "system:gateway", detail: sanitizeDetail(detail) })
@@ -105,7 +107,13 @@ export async function recordEvent(c: C, a: any, kind: string, detail: Record<str
 export async function recordEventOnce(c: C, a: any, kind: string, detail: Record<string, unknown> & { session_id: string }, dedupeKey: string) {
   const seen = await sessionEvents(c, a.tenant_id, a.id, detail.session_id, [kind], 50)
   if (seen.some((e) => e.detail?.dedupe_key === dedupeKey)) return false
-  await recordEvent(c, a, kind, { ...detail, dedupe_key: dedupeKey })
+  try {
+    await recordEvent(c, a, kind, { ...detail, dedupe_key: dedupeKey })
+  } catch (e: any) {
+    // A concurrent request recorded it first (unique index IDX_foulad_merchant_payment_event_dedupe_unique).
+    if (isUniqueViolation(e)) return false
+    throw e
+  }
   return true
 }
 

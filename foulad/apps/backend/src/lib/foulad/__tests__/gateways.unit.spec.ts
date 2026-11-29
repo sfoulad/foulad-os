@@ -99,7 +99,7 @@ describe("BENEFIT", () => {
   })
   it("posts encrypted trandata and builds the payment page URL", async () => {
     fakeFetch(() => ({ body: [{ status: "1", result: "100202312345:https://test.benefit-gateway.bh/payment/paymentpage.htm" }] }))
-    const r = await benefit.createCheckout({ ...creds, protocol: "hosted_json" }, "sandbox", { reference: "payses_3abc", amount: 2, currency: "bhd", return_url: "https://api.sedra.one/r" })
+    const r = await require("../gateways/benefit").buildBenefitCheckout({ ...creds, protocol: "hosted_json" }, "sandbox", { reference: "payses_3abc", amount: 2, currency: "bhd", return_url: "https://api.sedra.one/r" })
     expect(calls[0].url).toBe("https://www.test.benefit-gateway.bh/payment/API/hosted.htm")
     const sent = JSON.parse(calls[0].init.body)[0]
     expect(decryptTrandata(creds, sent.trandata)[0]).toMatchObject({ amt: "2.000", action: "1", currencycode: "048", udf1: "payses_3abc" })
@@ -125,7 +125,7 @@ describe("BENEFIT classic tranportal (payment_init)", () => {
   const dec = (hex: string) => { const d = crypto.createDecipheriv("aes-256-cbc", Buffer.from(creds.resource_key), Buffer.from("PGKEYENCDECIVSPC")); return Buffer.concat([d.update(Buffer.from(hex, "hex")), d.final()]).toString("utf8") }
 
   it("redirects to paymentInit with encrypted parameter-string trandata on the www.test host", async () => {
-    const r = await benefit.createCheckout(creds, "sandbox", { reference: "payses_01ABC", amount: 12.5, currency: "bhd", return_url: "https://api.sedra.one/sedra/payments/return/payses_01ABC" })
+    const r = await require("../gateways/benefit").buildBenefitCheckout(creds, "sandbox", { reference: "payses_01ABC", amount: 12.5, currency: "bhd", return_url: "https://api.sedra.one/sedra/payments/return/payses_01ABC" })
     expect(r.redirect_url.startsWith("https://www.test.benefit-gateway.bh/payment/PaymentHTTP.htm?param=paymentInit&trandata=")).toBe(true)
     const hex = new URL(r.redirect_url).searchParams.get("trandata")!
     const plain = new URLSearchParams(dec(hex))
@@ -146,15 +146,21 @@ describe("BENEFIT classic tranportal (payment_init)", () => {
   it("refuses refunds without a server-confirmed transaction (B5)", async () => {
     await expect(benefit.refund(creds, "sandbox", "payses01ABC", 1, "bhd", { reference: "payses_01ABC", refund_reference: "rf1" })).rejects.toThrow(/server-confirmed/)
   })
+  it("refuses checkout while server-side confirmation is pending (R2), without contacting BENEFIT", async () => {
+    let fetched = false
+    ;(global as any).fetch = async () => { fetched = true; return { status: 200, ok: true, text: async () => "[]" } }
+    await expect(benefit.createCheckout({ ...creds, protocol: "hosted_json" }, "sandbox", { reference: "payses_01ABC", amount: 1, currency: "bhd", return_url: "https://api.sedra.one/r" })).rejects.toMatchObject({ reason: "benefit_server_confirmation_pending" })
+    expect(fetched).toBe(false)
+  })
   it("ignores host overrides in production (B4)", async () => {
     const env = process.env.NODE_ENV
     process.env.BENEFIT_SANDBOX_HOST = "https://evil.example"
     try {
       process.env.NODE_ENV = "production"
-      const prod = await benefit.createCheckout(creds, "sandbox", { reference: "payses_01ABC", amount: 1, currency: "bhd", return_url: "https://api.sedra.one/r" })
+      const prod = await require("../gateways/benefit").buildBenefitCheckout(creds, "sandbox", { reference: "payses_01ABC", amount: 1, currency: "bhd", return_url: "https://api.sedra.one/r" })
       expect(prod.redirect_url.startsWith("https://www.test.benefit-gateway.bh/")).toBe(true)
       process.env.NODE_ENV = "test"
-      const local = await benefit.createCheckout(creds, "sandbox", { reference: "payses_01ABC", amount: 1, currency: "bhd", return_url: "https://api.sedra.one/r" })
+      const local = await require("../gateways/benefit").buildBenefitCheckout(creds, "sandbox", { reference: "payses_01ABC", amount: 1, currency: "bhd", return_url: "https://api.sedra.one/r" })
       expect(local.redirect_url.startsWith("https://evil.example/")).toBe(true)
     } finally {
       process.env.NODE_ENV = env
@@ -166,6 +172,6 @@ describe("BENEFIT classic tranportal (payment_init)", () => {
     expect(readResponse(creds, hex)).toMatchObject({ result: "CAPTURED", trackid: "t1", udf1: "ref" })
   })
   it("refuses currencies other than BHD", async () => {
-    await expect(benefit.createCheckout(creds, "sandbox", { reference: "r", amount: 1, currency: "usd", return_url: "https://x/y" })).rejects.toThrow(/BHD/)
+    await expect(require("../gateways/benefit").buildBenefitCheckout(creds, "sandbox", { reference: "r", amount: 1, currency: "usd", return_url: "https://x/y" })).rejects.toThrow(/BHD/)
   })
 })

@@ -31,6 +31,8 @@ export type ProviderDef = {
   /** Medusa provider ids per mode for gateway integrations. */
   medusa_provider_ids?: { sandbox: string; live: string }
   implementation?: "available" | "implemented_pending_verification"
+  /** Additive: set while checkout must not offer this provider (credentials can still be saved and verified). */
+  checkout_blocked?: string
   requirements?: { en: string; ar: string }[]
   supports: { refunds: boolean; partial_refunds: boolean; webhooks: boolean; saved_cards: boolean; split_payments: false }
   fields: ProviderField[]
@@ -64,7 +66,9 @@ export const PROVIDERS: ProviderDef[] = [
     id: "benefit", name: "BENEFIT Payment Gateway", country: ["BH"], currencies: ["BHD"], methods: ["debit_card"], integration: "planned",
     modes: ["sandbox", "live"], needs_account: true, medusa_provider_id: null,
     medusa_provider_ids: { sandbox: "pp_benefit-sandbox_sedra", live: "pp_benefit_sedra" }, implementation: "implemented_pending_verification",
-    requirements: [{ en: "BENEFIT merchant kit and test terminal (tranportal id, password, resource key) to confirm the message format", ar: "حزمة التاجر ومحطة الاختبار من BENEFIT لتأكيد صيغة الرسائل" }, { en: "BENEFIT approval for live payments", ar: "موافقة BENEFIT على الدفع الفعلي" }],
+    // No server-side payment confirmation yet (security review B1), so checkout never offers BENEFIT.
+    checkout_blocked: "benefit_server_confirmation_pending",
+    requirements: [{ en: "BENEFIT merchant kit and test terminal (tranportal id, password, resource key) to confirm the message format", ar: "حزمة التاجر ومحطة الاختبار من BENEFIT لتأكيد صيغة الرسائل" }, { en: "Server-side payment confirmation (BENEFIT inquiry) before BENEFIT can be offered at checkout", ar: "تأكيد الدفع من الخادم (استعلام BENEFIT) قبل عرض BENEFIT عند الدفع" },{ en: "BENEFIT approval for live payments", ar: "موافقة BENEFIT على الدفع الفعلي" }],
     supports: { refunds: true, partial_refunds: true, webhooks: false, saved_cards: false, split_payments: false },
     fields: [
       f("tranportal_id", "Tranportal ID", "معرف ترانسبورتال", false, true, { pattern: "^[A-Za-z0-9]{3,40}$" }),
