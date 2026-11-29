@@ -1257,6 +1257,78 @@
       "string"
      ],
      "required": false
+    },
+    "$.capabilities[].input_schema.properties.category_id": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.category_id.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.channel": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.channel.description": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.channel.enum": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.channel.enum[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.channel.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.stock": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.stock.description": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.stock.enum": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.stock.enum[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.capabilities[].input_schema.properties.stock.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
     }
    }
   },
@@ -1422,6 +1494,18 @@
     "$.approvals[].vendor_id": {
      "types": [
       "null"
+     ],
+     "required": false
+    },
+    "$.approvals[].preview.product_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.approvals[].preview.variant": {
+     "types": [
+      "string"
      ],
      "required": false
     }
@@ -8196,6 +8280,12 @@
       "boolean"
      ],
      "required": true
+    },
+    "$.context": {
+     "types": [
+      "string"
+     ],
+     "required": true
     }
    }
   },
@@ -8871,6 +8961,24 @@
     "$.website.theme.version": {
      "types": [
       "number"
+     ],
+     "required": true
+    },
+    "$.website.address": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.address_url": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.website.url": {
+     "types": [
+      "string"
      ],
      "required": true
     }
@@ -10662,7 +10770,8 @@
     },
     "$.sessions[].platform": {
      "types": [
-      "null"
+      "null",
+      "string"
      ],
      "required": false
     },
@@ -11045,7 +11154,8 @@
     },
     "$.sessions[].platform": {
      "types": [
-      "null"
+      "null",
+      "string"
      ],
      "required": false
     },
@@ -15765,6 +15875,481 @@
     }
    }
   },
+  "/sedra/app/businesses/{tenant}/website/address": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.address": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.previous": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.url": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/businesses/{tenant}/dashboard": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.attention": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.attention[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.attention[].count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.attention[].kind": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.attention[].severity": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.attention[].target": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.attention[].target.filter": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.attention[].target.filter.stock": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.attention[].target.type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.counts": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.counts.customers": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.counts.open_orders": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.counts.products": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.counts.upcoming_bookings": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.environment": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.is_sedra_revenue": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.period": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.period.by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.period.by_currency[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.period.by_currency[].average_order_value": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.period.by_currency[].canceled_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.period.by_currency[].currency_code": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.period.by_currency[].discounts": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.period.by_currency[].gross_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.period.by_currency[].net_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.period.by_currency[].orders_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.period.by_currency[].outstanding": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.period.by_currency[].paid": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.period.by_currency[].processing_fees": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.period.by_currency[].refunds": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.period.by_currency[].reservations_count": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.period.by_currency[].shipping": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.period.by_currency[].taxes": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.period.by_currency[].total_sales": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.period.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.period.to": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.timezone": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.today": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.today.by_currency": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.today.from": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/app/businesses/{tenant}/api-clients": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.api_clients": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.api_clients[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.api_clients[].created_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.api_clients[].expires_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.api_clients[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.api_clients[].key_prefix": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.api_clients[].kind": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.api_clients[].last_used_at": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.api_clients[].name": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.api_clients[].scopes": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.api_clients[].scopes[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.api_clients[].status": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.api_clients[].tenants": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.api_clients[].tenants[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.api_clients[].tenants[].role": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.api_clients[].tenants[].tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    }
+   }
+  },
+  "/sedra/app/website-address?address=fouladstore": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.address": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.available": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.reason": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "/sedra/sites/resolve?address=midadstore": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.address": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.business": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.host": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.primary_host": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.publishable_key": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.redirect_to": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.website_url": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
   "/store/sedra/tenant": {
    "status": 200,
    "shape": {
@@ -16017,6 +16602,12 @@
     "$.tenant.name_ar": {
      "types": [
       "null"
+     ],
+     "required": true
+    },
+    "$.tenant.website_url": {
+     "types": [
+      "string"
      ],
      "required": true
     }
@@ -18030,6 +18621,96 @@
       "string"
      ],
      "required": true
+    },
+    "$.data.products[].images": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.data.products[].marketplace_listing_status": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.data.products[].marketplace_tenant_id": {
+     "types": [
+      "null"
+     ],
+     "required": false
+    },
+    "$.data.products[].options": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.data.products[].options[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data.products[].options[].id": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.products[].options[].title": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.products[].options[].values": {
+     "types": [
+      "array"
+     ],
+     "required": false
+    },
+    "$.data.products[].options[].values[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.products[].stock_state": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.products[].total_stock": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.products[].variants[].options": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data.products[].variants[].options.Variant": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.products[].variants[].stock": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.products[].variants[].stock_state": {
+     "types": [
+      "string"
+     ],
+     "required": false
     }
    }
   },
@@ -19575,6 +20256,562 @@
     "$.data.count": {
      "types": [
       "number"
+     ],
+     "required": true
+    },
+    "$.meta": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.meta.audit_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.notice": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.request_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.untrusted_content": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.ok": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "invoke:orders.list": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.capability": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.count": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.data.orders": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.meta": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.meta.audit_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.notice": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.request_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.meta.untrusted_content": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.ok": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.status": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.tenant_id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    }
+   }
+  },
+  "invoke:website.get": {
+   "status": 200,
+   "shape": {
+    "$": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.capability": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.address": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.address_url": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.draft": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.draft.announcement": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.draft.announcement.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.draft.announcement.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.draft.branding": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.draft.branding.colors": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.draft.branding.colors.accent": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.draft.branding.colors.background": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.draft.branding.colors.muted": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.draft.branding.colors.primary": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.draft.branding.colors.surface": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.draft.branding.colors.text": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.draft.branding.font_arabic": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.draft.branding.font_latin": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.draft.branding.radius": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.draft.branding.store_name": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.draft.branding.store_name.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.draft.branding.store_name.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.draft.contact": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.draft.footer": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.draft.footer.show_locations": {
+     "types": [
+      "boolean"
+     ],
+     "required": true
+    },
+    "$.data.draft.home": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.draft.home.sections": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.draft.home.sections[]": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data.draft.home.sections[].limit": {
+     "types": [
+      "number"
+     ],
+     "required": false
+    },
+    "$.data.draft.home.sections[].subtitle": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data.draft.home.sections[].subtitle.ar": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.draft.home.sections[].subtitle.en": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.draft.home.sections[].title": {
+     "types": [
+      "object"
+     ],
+     "required": false
+    },
+    "$.data.draft.home.sections[].title.ar": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.draft.home.sections[].title.en": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.draft.home.sections[].type": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.draft.navigation": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.draft.navigation.footer": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.draft.navigation.header": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.draft.pages": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.draft.seo": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.draft.seo.description": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.draft.seo.description.ar": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.draft.seo.description.en": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.draft.social": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.published_at": {
+     "types": [
+      "null"
+     ],
+     "required": true
+    },
+    "$.data.published_version": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.data.theme": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.theme.defaults": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.theme.defaults.colors": {
+     "types": [
+      "object"
+     ],
+     "required": true
+    },
+    "$.data.theme.defaults.colors.accent": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.defaults.colors.background": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.defaults.colors.muted": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.defaults.colors.primary": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.defaults.colors.surface": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.defaults.colors.text": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.defaults.font_arabic": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.defaults.font_latin": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.defaults.radius": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.description": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.id": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.layout": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.modules": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.theme.modules[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.theme.name": {
+     "types": [
+      "string"
+     ],
+     "required": true
+    },
+    "$.data.theme.sections": {
+     "types": [
+      "array"
+     ],
+     "required": true
+    },
+    "$.data.theme.sections[]": {
+     "types": [
+      "string"
+     ],
+     "required": false
+    },
+    "$.data.theme.version": {
+     "types": [
+      "number"
+     ],
+     "required": true
+    },
+    "$.data.url": {
+     "types": [
+      "string"
      ],
      "required": true
     },
