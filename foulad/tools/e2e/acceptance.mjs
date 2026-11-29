@@ -296,7 +296,9 @@ await check("customer order history is storefront-scoped", async () => {
 })
 await check("order visible to tenant AI, invisible to other tenant AI", async () => {
   const a = await agent(OP, "orders.get", "qa-shop", { id: ctx.order.id })
-  assert(a.json.ok && a.json.data.customer_email.includes("***"), "email not masked")
+  // Minimum-necessary disclosure: AI connections get no email at all (not even masked), only whether one exists.
+  assert(a.json.ok && a.json.data.customer_email === null && a.json.data.has_customer_email === true, `AI email not withheld ${JSON.stringify(a.json.data ?? a.json).slice(0, 200)}`)
+  assert(!JSON.stringify(a.json.data.ship_to ?? {}).match(/Buyer|\+973/) && (a.json.data.ship_to?.phone ?? null) === null, `AI ship_to withheld ${JSON.stringify(a.json.data.ship_to)}`)
   const b = await agent(RO, "orders.get", OTHER, { id: ctx.order.id })
   assert(b.status === 404, `midad read status ${b.status}`)
 })
