@@ -99,11 +99,12 @@ export const isTestRegistration = (reg: string) => /^99000\d{2}$/.test(reg)
 /**
  * Edge (edge.bh) CR Lookup: GET https://api.edge.bh/api/v1/services/cr/bh/lookup/{cr}?branch=&lang=EN, Bearer key.
  * 10 credits per lookup; 500 one-time free credits; balance at /credits/balance (free). Its terms (s.7) forbid
- * providing access to third parties without Edge's written consent, so it stays OFF until the owner has that consent
- * and sets SEDRA_REGISTRY_EDGE=enabled with EDGE_API_KEY. Edge disclaims accuracy; results never prove authority.
+ * providing access to third parties without Edge's written consent. Owner approval (2026-11-29): QA registry testing
+ * within the free allowance only; used only when EDGE_API_KEY is set AND policy registry_providers gives it a budget. Edge disclaims accuracy; results never prove authority.
  */
 const EDGE_BASE = () => (process.env.EDGE_API_URL || "https://api.edge.bh/api/v1").replace(/\/$/, "")
-const edgeEnabled = () => process.env.SEDRA_REGISTRY_EDGE === "enabled" && !!process.env.EDGE_API_KEY
+/** Enabled when the key is configured (server-side only); the policy budget decides whether it is used. Kill switch: SEDRA_REGISTRY_EDGE=disabled. */
+const edgeEnabled = () => !!process.env.EDGE_API_KEY && process.env.SEDRA_REGISTRY_EDGE !== "disabled"
 const edgeStatus = (s: string | null | undefined): RegistryRecord["status"] => {
   const v = String(s ?? "").toLowerCase()
   return /^active|^عامل|^ساري/.test(v) ? "active" : /expir|منته/.test(v) ? "expired" : /cancel|delet|شطب|ملغ/.test(v) ? "cancelled" : /suspend|موقوف/.test(v) ? "suspended" : v ? "inactive" : "unknown"

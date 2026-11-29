@@ -60,7 +60,15 @@ export type DraftDataT = z.infer<typeof DraftData>
  * and be an active COMMERCIAL plan without prices. The development, sandbox and internal test plans (including the
  * catalog default) are never used for public registration.
  */
-async function freePlan(c: C, policy: Policy) {
+async function freePlan(c: C, policy: Policy, qa = false) {
+  if (qa) {
+    // Production QA: reserved test identities get the INTERNAL-TEST plan, never the commercial Free plan.
+    if (!policy.qa_plan_code) return { plan: null, problem: "qa_plan_not_configured" as const }
+    const [p] = await c.resolve(BUSINESS_MODULE).listPlans({ code: policy.qa_plan_code, status: "active" }, { take: 1, order: { version: "DESC" } })
+    if (!p) return { plan: null, problem: "qa_plan_not_configured" as const }
+    if (classOf(p) !== "internal_test") return { plan: p, problem: "qa_plan_not_internal_test" as const }
+    return { plan: p, problem: null }
+  }
   if (!policy.free_plan_code) return { plan: null, problem: "free_plan_not_configured" as const }
   const b = c.resolve(BUSINESS_MODULE)
   const [plan] = await b.listPlans({ code: policy.free_plan_code, status: "active" }, { take: 1, order: { version: "DESC" } })
@@ -77,13 +85,29 @@ async function ownedBusinesses(c: C, userId: string) {
   return ids.length ? tenants.listTenants({ id: ids }, { take: ids.length }) : []
 }
 
+/** Reserved test identity: a reserved test email (*.test, example.com, …) or a fictional +1 NXX 555-01XX number. */
+export async function isTestIdentity(c: C, userId: string) {
+  const [me] = await c.resolve(Modules.USER).listUsers({ id: userId }, { take: 1 })
+  if (isTestEmail(String(me?.email ?? ""))) return true
+  return FICTIONAL_TEST_NUMBER.test((await activePhone(c, userId))?.phone_e164 ?? "")
+}
+
+/**
+ * An unconsumed registration invitation for this person: one they redeemed with a code, or an email-bound
+ * invitation for their verified sign-in email (applied automatically, like team invitations).
+ */
 async function invitationFor(c: C, userId: string) {
   const s = svc(c)
-  const used = await s.listRegistrationInvitations({ used_by: userId, status: "used" }, { take: 20, order: { used_at: "DESC" } })
-  if (!used.length) return null
   const apps = await s.listOnboardingApplications({ user_id: userId, status: "provisioned" }, { take: 100 })
   const consumed = new Set(apps.map((a: any) => a.data?.registration_invitation_id).filter(Boolean))
-  return used.find((i: any) => !consumed.has(i.id)) ?? null
+  const used = await s.listRegistrationInvitations({ used_by: userId, status: "used" }, { take: 20, order: { used_at: "DESC" } })
+  const mine = used.find((i: any) => !consumed.has(i.id))
+  if (mine) return mine
+  const [u] = await c.resolve(Modules.USER).listUsers({ id: userId }, { take: 1 })
+  const email = String(u?.email ?? "").toLowerCase()
+  if (!email || email.endsWith(".invalid")) return null
+  const byEmail = await s.listRegistrationInvitations({ email, status: "pending" }, { take: 5 })
+  return byEmail.find((i: any) => new Date(i.expires_at).getTime() > Date.now()) ?? null
 }
 
 /** Eligibility to create a business, with stable reason codes (all of them, so the app can guide the person). */
@@ -97,16 +121,20 @@ export async function eligibility(c: C, actor: Actor, opts: { retryOf?: string }
   const existingMerchant = realOwned.length > 0
   const invitation = policy.registration_mode === "invitation_only" && !existingMerchant ? await invitationFor(c, actor.id) : null
   if (policy.registration_mode === "invitation_only" && !existingMerchant && !invitation && !actor.platformAdmin) reasons.push("registration_invitation_required")
-  const fp = await freePlan(c, policy)
+  const qa = await isTestIdentity(c, actor.id)
+  const fp = await freePlan(c, policy, qa)
   if (fp.problem) reasons.push(fp.problem)
-  const freeUsed = owned.filter((t: any) => settingsOf(t).onboarding?.self_service === true && settingsOf(t).onboarding?.free_plan === true && settingsOf(t).onboarding?.application_id !== opts.retryOf).length
-  if (freeUsed >= policy.free_business_limit) reasons.push("free_business_limit_reached")
+  // Test identities count only their QA businesses against the QA limit; real accounts count free businesses.
+  const freeUsed = owned.filter((t: any) => settingsOf(t).onboarding?.self_service === true && settingsOf(t).onboarding?.application_id !== opts.retryOf && (qa ? settingsOf(t).onboarding?.qa_plan === true : settingsOf(t).onboarding?.free_plan === true)).length
+  const limit = qa ? policy.qa_business_limit : policy.free_business_limit
+  if (freeUsed >= limit) reasons.push("free_business_limit_reached")
   if (!publicCountries(policy).length) reasons.push("registration_unavailable")
   return {
     eligible: reasons.length === 0, reasons,
     registration_mode: policy.registration_mode,
     phone: phoneView(phone), phone_required: policy.phone_requirement !== "off",
-    free_businesses: { used: freeUsed, limit: policy.free_business_limit },
+    free_businesses: { used: freeUsed, limit },
+    qa_identity: qa || undefined,
     free_plan: fp.plan ? { code: fp.plan.code, name: fp.plan.display_name ?? fp.plan.name, card_required: false } : null,
     invitation: invitation ? { id: invitation.id, expires_at: invitation.expires_at } : null,
     existing_merchant: existingMerchant,
@@ -254,9 +282,14 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     const tenant = r.tenant
     const owner = settingsOf(tenant).onboarding?.application_id
     if (owner && owner !== app.id) throw new FouladError("conflict", "Business address collision; retry", { reason: "handle_collision" })
-    const fp = await freePlan(c, policy)
+    const qaIdentity = await isTestIdentity(c, actor.id)
+    const fp = await freePlan(c, policy, qaIdentity)
     if (!fp.plan || fp.problem) throw new FouladError("conflict", "The free plan is not available", { reason: fp.problem ?? "free_plan_not_configured" })
-    const invitation = await invitationFor(c, actor.id)
+    let invitation = await invitationFor(c, actor.id)
+    if (invitation && invitation.status === "pending") {
+      // Email-bound invitation for this verified email: consumed now.
+      invitation = await svc(c).updateRegistrationInvitations({ id: invitation.id, status: "used", used_by: actor.id, used_at: new Date() })
+    }
     // Businesses created by test identities (reserved test emails, fictional test numbers) are test businesses:
     // hidden from the public and reports, and still subject to the commercial lock so QA can exercise it.
     const [me] = await c.resolve(Modules.USER).listUsers({ id: actor.id }, { take: 1 })
@@ -264,7 +297,7 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     const testIdentity = isTestEmail(String(me?.email ?? "")) || FICTIONAL_TEST_NUMBER.test(myPhone?.phone_e164 ?? "")
     const settings = {
       ...settingsOf(tenant), ...(testIdentity ? { test_business: true, verification_gate_test: true } : {}), demo_data: false, plan_code: fp.plan.code, business_name_ar: d.business!.name_ar ?? undefined,
-      onboarding: { self_service: true, application_id: app.id, created_by: actor.id, country: country.code, activities: d.business!.activities, free_plan: true, terms_version: b.accept_terms.version, created_at: settingsOf(tenant).onboarding?.created_at ?? new Date().toISOString() },
+      onboarding: { self_service: true, application_id: app.id, created_by: actor.id, country: country.code, activities: d.business!.activities, free_plan: !qaIdentity, qa_plan: qaIdentity, terms_version: b.accept_terms.version, created_at: settingsOf(tenant).onboarding?.created_at ?? new Date().toISOString() },
     }
     await tenants.updateTenants({ id: tenant.id, settings })
     // 3. Owner membership.

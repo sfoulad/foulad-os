@@ -336,13 +336,13 @@ const linkKey = () => crypto.createHmac("sha256", process.env.APP_JWT_SECRET || 
 const LINK_TTL_S = 300
 
 /** Short-lived (5 minutes) signed link to a private verification document, for the owner or a Platform Admin reviewer. */
-export async function documentLink(c: C, actor: Actor, tenantId: string, documentId: string, baseUrl: string) {
-  if (!actor.platformAdmin) assertOwner(actor, tenantId)
+export async function documentLink(c: C, actor: Actor & { qaReviewer?: boolean }, tenantId: string, documentId: string, baseUrl: string) {
+  if (!actor.platformAdmin && !actor.qaReviewer) assertOwner(actor, tenantId)
   const [d] = await svc(c).listVerificationDocuments({ id: documentId, tenant_id: tenantId }, { take: 1 })
   if (!d) throw new FouladError("not_found", "Document not found")
   const payload = Buffer.from(JSON.stringify({ d: d.id, t: tenantId, u: actor.id, e: Math.floor(Date.now() / 1000) + LINK_TTL_S })).toString("base64url")
   const sig = crypto.createHmac("sha256", linkKey()).update(payload).digest("base64url")
-  await svc(c).createVerificationEvents({ verification_id: d.verification_id, tenant_id: tenantId, kind: "document_link_issued", from_status: null, to_status: null, actor_type: actor.platformAdmin ? "platform_admin" : "user", actor_id: actor.id, reason: null, evidence: { document_id: d.id } as any })
+  await svc(c).createVerificationEvents({ verification_id: d.verification_id, tenant_id: tenantId, kind: "document_link_issued", from_status: null, to_status: null, actor_type: actor.platformAdmin ? "platform_admin" : "user", actor_id: actor.qaReviewer && !actor.platformAdmin ? `qa_reviewer:${actor.id}` : actor.id, reason: null, evidence: { document_id: d.id } as any })
   return { url: `${baseUrl.replace(/\/$/, "")}/sedra/app/verification-documents/${payload}.${sig}`, expires_in: LINK_TTL_S }
 }
 
@@ -384,11 +384,12 @@ export async function reviewQueue(c: C, q: { status?: string[]; country?: string
   }
 }
 
-export async function adminDecide(c: C, actor: Actor, tenantId: string, b: { decision: "start_review" | "approve" | "reject" | "request_info" | "suspend" | "revoke" | "reinstate"; reason?: string | null; documents?: string[]; message?: string | null; licence_expires_at?: string | null; legal_name_en?: string | null; legal_name_ar?: string | null; document_reviews?: Array<{ id: string; status: "accepted" | "rejected"; note?: string | null }> }) {
-  if (!actor.platformAdmin) throw new FouladError("forbidden", "Platform Admin only")
+export async function adminDecide(c: C, actor: Actor & { qaReviewer?: boolean }, tenantId: string, b: { decision: "start_review" | "approve" | "reject" | "request_info" | "suspend" | "revoke" | "reinstate"; reason?: string | null; documents?: string[]; message?: string | null; licence_expires_at?: string | null; legal_name_en?: string | null; legal_name_ar?: string | null; document_reviews?: Array<{ id: string; status: "accepted" | "rejected"; note?: string | null }> }) {
+  if (!actor.platformAdmin && !actor.qaReviewer) throw new FouladError("forbidden", "Platform Admin only")
   const ctx = await context(c, tenantId)
+  if (actor.qaReviewer && !actor.platformAdmin && !isTestBusiness(ctx.tenant)) throw new FouladError("forbidden", "QA reviewers can only review test businesses", { reason: "qa_test_business_only" })
   const { v } = ctx
-  const who = { type: "platform_admin" as const, id: actor.id }
+  const who = { type: (actor.platformAdmin ? "platform_admin" : "user") as "platform_admin" | "user", id: actor.platformAdmin ? actor.id : `qa_reviewer:${actor.id}` }
   const s = svc(c)
   for (const r of b.document_reviews ?? []) {
     const d = ctx.docs.find((x: any) => x.id === r.id)
@@ -444,10 +445,10 @@ export async function adminDecide(c: C, actor: Actor, tenantId: string, b: { dec
 /* ---------------------------------------------------------------- expiry and renewal (scheduled) */
 
 /** Daily: advance expiry states, send advance notices once per threshold, apply grace periods, recheck registries. */
-export async function processExpiries(c: C, now = new Date()) {
+export async function processExpiries(c: C, now = new Date(), only?: { tenantIds?: string[] }) {
   const policy = await getPolicy(c)
   const s = svc(c)
-  const rows = await s.listBusinessVerifications({ status: ["verified", "expiring_soon", "expired"], licence_expires_at: { $ne: null } }, { take: 5000 })
+  const rows = await s.listBusinessVerifications({ status: ["verified", "expiring_soon", "expired"], licence_expires_at: { $ne: null }, ...(only?.tenantIds ? { tenant_id: only.tenantIds } : {}) }, { take: 5000 })
   const out = { expiring_soon: 0, expired: 0, renewed: 0, notices: 0 }
   for (const v of rows) {
     const country = countryOf(policy, v.country_code)

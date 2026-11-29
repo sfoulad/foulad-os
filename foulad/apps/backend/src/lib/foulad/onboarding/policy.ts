@@ -2,6 +2,7 @@ import { z } from "zod"
 import { ONBOARDING_MODULE } from "../../../modules/onboarding"
 import { FouladError } from "../errors"
 import { phoneProviderStatus } from "./phone"
+import { isTestEmail } from "../test-accounts"
 
 /**
  * Platform onboarding policy: everything Platform Admin controls about merchant registration and business
@@ -108,6 +109,14 @@ export const POLICY_DEFAULTS = {
    * the storefront and Sedra Apple send structured addresses.
    */
   delivery_address_enforcement: "warn" as "off" | "warn" | "enforce",
+  /**
+   * Production QA only. Businesses created by reserved test identities use this INTERNAL-TEST plan (never the
+   * commercial Free plan) and their own business limit, so QA never needs or touches commercial configuration.
+   */
+  qa_plan_code: null as string | null,
+  qa_business_limit: 3,
+  /** Reserved test identities allowed to make verification decisions and run expiry ON TEST BUSINESSES ONLY. */
+  qa_reviewers: [] as string[],
 }
 export type Policy = typeof POLICY_DEFAULTS
 
@@ -122,6 +131,9 @@ const Schemas: Record<keyof Policy, z.ZodTypeAny> = {
   countries: z.array(CountryConfig).min(1),
   registry_providers: z.record(z.string().regex(/^[a-z0-9_]{2,40}$/), z.object({ providers: z.array(z.enum(["sijilat_direct", "edge_bh", "sijilat_io", "manual"])).min(1).max(5), daily_limit: z.number().int().min(0).max(10000), monthly_unit_budget: z.number().int().min(0).max(10000000) }).strict()),
   delivery_address_enforcement: z.enum(["off", "warn", "enforce"]),
+  qa_plan_code: z.string().max(60).nullable(),
+  qa_business_limit: z.number().int().min(0).max(20),
+  qa_reviewers: z.array(z.string().email().max(254)).max(20),
 }
 export const POLICY_KEYS = Object.keys(Schemas) as (keyof Policy)[]
 
@@ -157,6 +169,9 @@ export async function setPolicy(c: C, actorId: string, key: string, value: unkno
   }
   if (key === "phone_production_ready" && parsed.data === true) {
     if (!phoneProviderStatus().production) throw new FouladError("conflict", "No production phone verification provider is configured", { reason: "phone_provider_not_configured" })
+  }
+  if (key === "qa_reviewers" && (parsed.data as string[]).some((e) => !isTestEmail(e))) {
+    throw new FouladError("invalid_input", "QA reviewers must be reserved test identities", { reason: "qa_reviewer_not_test_identity" })
   }
   if (key === "countries") {
     const codes = (parsed.data as CountryConfigT[]).map((x) => x.code)

@@ -22,7 +22,7 @@ describe("registry providers", () => {
     invalidatePolicy()
     fetchMock = jest.fn(async () => ({ ok: true, status: 200, json: async () => EDGE_OK }))
     ;(global as any).fetch = fetchMock
-    process.env.SEDRA_REGISTRY_EDGE = "enabled"
+    delete process.env.SEDRA_REGISTRY_EDGE
     process.env.EDGE_API_KEY = "sk_test_unit"
   })
   afterEach(() => { process.env = { ...env } })
@@ -34,8 +34,8 @@ describe("registry providers", () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it("Edge is never called when it is not enabled, even with a budget", async () => {
-    delete process.env.SEDRA_REGISTRY_EDGE
+  it("Edge is never called when switched off or without a key, even with a budget", async () => {
+    process.env.SEDRA_REGISTRY_EDGE = "disabled"
     const { c } = container({ registry_providers: { bh_sijilat: { providers: ["edge_bh", "manual"], daily_limit: 10, monthly_unit_budget: 1000 } } })
     expect((await lookupRegistration(c, CR, "user_1")).outcome).toBe("manual_only")
     expect(fetchMock).not.toHaveBeenCalled()

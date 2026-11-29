@@ -61,7 +61,8 @@ await pol("registration_mode", "invitation_only"); await pol("free_business_limi
 // Free plan isolation: the development (default) plan is never offered; a commercial, unpriced plan must be named.
 await pol("free_plan_code", null)
 {
-  const probe = app(await signIn(`onb-plan-${rid()}@example.com`))
+  // A NON-test identity (real registration path): test identities use the internal QA plan instead.
+  const probe = app(await signIn(`onb-plan-${rid()}@sedra-local.net`))
   const e = await probe.get("/onboarding")
   if (!e.json?.eligibility?.reasons?.includes("free_plan_not_configured")) { console.log("  FAIL free plan isolation: development plan was offered"); failed++ } else console.log("  ok   free plan isolation: without a configured commercial Free plan, registration is refused (no development plan)")
   total++
@@ -71,8 +72,10 @@ await pol("free_plan_code", null)
   total++
   void dev
 }
-await admin.post("/admin/plans", { code: "qa-free", name: "QA Free (test)", classification: "commercial", entitlements: { modules: { "commerce.physical": true, reservations: true }, features: { website_publishing: true }, limits: { staff: 3, locations: 1 } } })
-await pol("free_plan_code", "qa-free")
+await admin.post("/admin/plans", { code: "qa-suite", name: "QA suite plan (internal test)", classification: "internal_test", entitlements: { modules: { "commerce.physical": true, reservations: true }, features: { website_publishing: true }, limits: { staff: 3, locations: 1 } } })
+const qaPlanBefore = (await admin.get("/admin/onboarding/policy")).json?.policy?.qa_plan_code ?? null
+const qaLimitBefore = (await admin.get("/admin/onboarding/policy")).json?.policy?.qa_business_limit ?? 3
+await pol("qa_plan_code", "qa-suite"); await pol("qa_business_limit", 1)
 
 async function newMerchant(label, { phone = num(), invite = true, draft = {} } = {}) {
   const email = `onb-${label}-${rid()}@example.com`
@@ -195,7 +198,7 @@ await check("provisioned business: owner membership, free plan without card, mod
   assert(b && b.role === "owner" && me.json.routing.route === "merchant", `${me.json.routing.route} ${JSON.stringify(b)}`)
   assert(b.verification_status === "in_progress" && b.can_transact === false && b.commercial_reason === "business_not_verified", JSON.stringify(b))
   const bill = await ctx.a.get(`/businesses/${ctx.biz.tenant_id}/billing`)
-  assert(bill.status === 200 && bill.json.account.status === "complimentary" && bill.json.plan?.code === "qa-free", show(bill))
+  assert(bill.status === 200 && bill.json.account.status === "complimentary" && bill.json.plan?.code === "qa-suite", show(bill))
   const setup = await ctx.a.get(`/businesses/${ctx.biz.tenant_id}/setup`)
   assert(setup.status === 200 && setup.json.ready_to_transact === false && setup.json.items.find((i) => i.key === "business_created").state === "done", show(setup))
   assert(setup.json.items.find((i) => i.key === "services_configured").state === "not_applicable" && setup.json.next_actions.length > 0, "applicability and next actions")
@@ -374,7 +377,7 @@ await check("free-business limit: one identity, several businesses only within t
   assert(e.json.eligibility.reasons.includes("free_business_limit_reached") && e.json.eligibility.free_businesses.used === 1, JSON.stringify(e.json.eligibility))
   const p = await ctx.a.post("/onboarding/provision", { accept_terms: TERMS }, { "idempotency-key": `onb-${rid()}` })
   assert(p.status === 403 && p.json.error.details.reasons.includes("free_business_limit_reached"), show(p))
-  await pol("free_business_limit", 2)
+  await pol("qa_business_limit", 2)
   const p2 = await ctx.a.post("/onboarding/provision", { accept_terms: TERMS }, { "idempotency-key": `onb-${rid()}` })
   assert(p2.json.status === "provisioned" && p2.json.business.tenant_id !== ctx.biz.tenant_id, show(p2))
   ctx.second = p2.json.business
@@ -382,7 +385,7 @@ await check("free-business limit: one identity, several businesses only within t
   assert(me.json.routing.route === "choose_business" && me.json.businesses.length >= 2, me.json.routing.route)
   const v2 = await ctx.a.get(`/businesses/${ctx.second.tenant_id}/verification`)
   assert(v2.json.status === "not_started", "each business has its own verification")
-  await pol("free_business_limit", 1)
+  await pol("qa_business_limit", 1)
 })
 
 await check("reservations are locked for an unverified business (booking hold)", async () => {
@@ -394,7 +397,7 @@ await check("reservations are locked for an unverified business (booking hold)",
 await check("incomplete onboarding recovery: a timed-out provisioning is retried safely with the same key", async () => {
   const m = await newMerchant("recover").catch((e) => { throw e })
   const inv = await admin.post("/admin/onboarding/invitations", {})
-  await pol("free_business_limit", 2)
+  await pol("qa_business_limit", 2)
   await m.a.post("/onboarding/invitation", { code: inv.json.code })
   await m.a.post("/onboarding/draft", { personal: { first_name: "QA" }, business: { name: `QA Onb Recover ${rid()}`, country: "bh", activities: ["retail_goods"] } })
   const app0 = (await m.a.get("/onboarding")).json.application
@@ -404,7 +407,7 @@ await check("incomplete onboarding recovery: a timed-out provisioning is retried
   assert(g.json.application.status === "failed" && g.json.application.retryable && g.json.application.error.code === "provisioning_timeout", JSON.stringify(g.json.application))
   const p = await m.a.post("/onboarding/provision", { accept_terms: TERMS }, { "idempotency-key": key })
   assert(p.json.status === "provisioned" && p.json.business.tenant_id, show(p))
-  await pol("free_business_limit", 1)
+  await pol("qa_business_limit", 1)
 })
 
 await check("employees: mandatory verified mobile when enforced; restored without one when not", async () => {
@@ -483,5 +486,6 @@ await check("existing businesses are unaffected (transition): qa-shop keeps its 
 })
 
 for (const [k, v] of Object.entries(original)) if (["registration_mode", "free_business_limit", "phone_requirement", "verification_enforcement", "free_plan_code"].includes(k)) await pol(k, v)
+await pol("qa_plan_code", qaPlanBefore); await pol("qa_business_limit", qaLimitBefore)
 console.log(`\n${total - failed}/${total} passed`)
 process.exit(failed ? 1 : 0)
