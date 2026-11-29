@@ -34,9 +34,21 @@ Open a PR into `foulad/main`; after CI, deploy (see [deployment.md](deployment.m
 Also run `gh workflow list --all` and disable any **new** upstream workflows on the
 fork (they become active when first registered).
 
+## Automated boundary guard
+
+`foulad/tools/guard/upstream-boundary.sh` compares the **whole tree** with git (no GitHub 300-file limit) against
+the upstream release tag that the backend pins (`@medusajs/medusa` version, currently `v2.23.1`). It fails when any
+path outside `foulad/**` and `.github/workflows/foulad-*.yml` differs, unless that path is listed in
+`foulad/tools/guard/approved-upstream-patches.txt` (owner-approved core fixes only). It runs in
+`.github/workflows/foulad-upstream-guard.yml` on every push and pull request to `foulad/main`, with no path filter.
+Run it locally before pushing: `foulad/tools/guard/upstream-boundary.sh`.
+
+Full comparison on 2026-11-29 (foulad/main 9f81f008c5 vs v2.23.1): 878 files under `foulad/`, 2 added workflows
+(`foulad-ci.yml`, `foulad-security.yml`), **0 original Medusa files modified**.
+
 ## Upstream files modified
 
 **None.** All Foulad changes are additions:
-`foulad/**`, `.github/workflows/foulad-ci.yml`, `.github/workflows/foulad-security.yml`.
+`foulad/**`, `.github/workflows/foulad-ci.yml`, `.github/workflows/foulad-security.yml`, `.github/workflows/foulad-upstream-guard.yml`.
 Upstream GitHub workflows are disabled through the GitHub API (repository setting,
 not a file change). Keep this list current if that ever changes.

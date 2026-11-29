@@ -8,6 +8,7 @@ import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { FouladError } from "../errors"
 import { provisionTenant } from "../provision"
 import { ensureAccount, priceOf } from "../billing"
+import { classOf } from "../entitlement-catalog"
 import { INDUSTRIES, invalidateModuleGate, moduleStates } from "../business-modules"
 import { isTestBusiness } from "../test-business"
 import { hashInviteCode } from "../invites"
@@ -54,10 +55,17 @@ export type DraftDataT = z.infer<typeof DraftData>
 
 /* ---------------------------------------------------------------- eligibility */
 
+/**
+ * The merchant Free plan for self-service registration. It must be configured explicitly (policy free_plan_code)
+ * and be an active COMMERCIAL plan without prices. The development, sandbox and internal test plans (including the
+ * catalog default) are never used for public registration.
+ */
 async function freePlan(c: C, policy: Policy) {
+  if (!policy.free_plan_code) return { plan: null, problem: "free_plan_not_configured" as const }
   const b = c.resolve(BUSINESS_MODULE)
-  const [plan] = await b.listPlans(policy.free_plan_code ? { code: policy.free_plan_code, status: "active" } : { is_default: true, status: "active" }, { take: 1, order: { version: "DESC" } })
+  const [plan] = await b.listPlans({ code: policy.free_plan_code, status: "active" }, { take: 1, order: { version: "DESC" } })
   if (!plan) return { plan: null, problem: "free_plan_not_configured" as const }
+  if (classOf(plan) !== "commercial") return { plan, problem: "free_plan_not_commercial" as const }
   const priced = Object.keys(plan.prices ?? {}).some((cur) => priceOf(plan, "monthly", cur) || priceOf(plan, "yearly", cur))
   return priced ? { plan, problem: "free_plan_not_free" as const } : { plan, problem: null }
 }

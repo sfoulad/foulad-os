@@ -1,0 +1,20 @@
+# Sedra upstream boundary guard: fails when an original Medusa file differs from the upstream release that
+# foulad/main is based on (no path filter on purpose: changes outside foulad/ are exactly what it must see).
+name: foulad-upstream-guard
+on:
+  push:
+    branches: [foulad/main]
+  pull_request:
+    branches: [foulad/main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  boundary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Compare the whole tree with the pinned upstream release
+        run: foulad/tools/guard/upstream-boundary.sh HEAD
