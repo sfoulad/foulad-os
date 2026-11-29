@@ -2,8 +2,9 @@ import { FouladApi, isFouladToken } from "./foulad-api"
 import { claimAuthorization, releaseAuthorization } from "./claim"
 import type { Env } from "./index"
 import {
-  accessCacheUntil, clientIdentity, csp, FIREBASE_SCRIPTS, googleCookieName, googleLoginUri, googleStateCookie, isSameOriginPost, openSession,
-  readCookie, sealSession, sessionCookie, sessionCookieName, sessionTtl, signedClientIpHeaders, type ClientIdentity, type PageScripts,
+  accessCacheUntil, browserOpened, clientIdentity, csp, FIREBASE_SCRIPTS, googleLoginUri, isSameOriginPost, loginStateCookie, loginStates, openSession,
+  readCookie, sealSession, sessionCookie, sessionCookieName, sessionsAllowed, sessionTtl, signedCimdHeaders, signedClientIpHeaders, unverifiedIdTokenNonce,
+  type ClientIdentity, type PageScripts,
 } from "./security"
 
 /**
@@ -87,11 +88,13 @@ export function redirectProblem(uri: string): string | null {
 const origin = (env: Env) => new URL(env.PUBLIC_URL).origin
 const api = (env: Env) => env.FOULAD_API_URL.replace(/\/$/, "")
 /** Calls Sedra Core. The person's IP travels only in the signed header (MCP_GATEWAY_SHARED_SECRET), never unsigned. */
-async function core(env: Env, request: Request, path: string, init: { method?: string; body?: unknown; token?: string } = {}) {
+async function core(env: Env, request: Request, path: string, init: { method?: string; body?: unknown; token?: string; cimd?: string | null } = {}) {
   const ipHeaders = await signedClientIpHeaders(request.headers.get("cf-connecting-ip"), env.MCP_GATEWAY_SHARED_SECRET)
+  // Signed attestation that the library resolved this client through its metadata document (Core trusts no other).
+  const cimdHeaders = await signedCimdHeaders(init.cimd ?? null, env.MCP_GATEWAY_SHARED_SECRET)
   const r = await fetch(`${api(env)}${path}`, {
     method: init.method ?? (init.body ? "POST" : "GET"),
-    headers: { "content-type": "application/json", "user-agent": "sedra-mcp-gateway/0.5", ...ipHeaders, ...(init.token ? { authorization: `Bearer ${init.token}` } : {}) },
+    headers: { "content-type": "application/json", "user-agent": "sedra-mcp-gateway/0.5", ...ipHeaders, ...cimdHeaders, ...(init.token ? { authorization: `Bearer ${init.token}` } : {}) },
     body: init.body ? JSON.stringify(init.body) : undefined,
   })
   const j: any = await r.json().catch(() => null)
@@ -109,6 +112,8 @@ async function getState(env: Env, s: string | null): Promise<AuthzState | null> 
   return raw ? JSON.parse(raw) : null
 }
 const putState = (env: Env, s: string, st: AuthzState) => env.OAUTH_KV.put(`authz:${s}`, JSON.stringify(st), { expirationTtl: STATE_TTL })
+/** The client_id to attest to Core as resolved through its metadata document (CIMD), or null for a registered client. */
+const cimdOf = (st: Pick<AuthzState, "client">) => (st.client.metadata_host ? st.client.client_id : null)
 
 /** Gateway-side limit for sign-in code requests: per person's IP and per authorization (AUTH_RATE_LIMITER). */
 async function signInAllowed(env: Env, request: Request, s: string) {
@@ -187,6 +192,7 @@ async function refreshed(env: Env, request: Request, sid: string, s: Session): P
  * session and identity now. "unavailable" when Core cannot be reached.
  */
 async function sessionToken(env: Env, request: Request, o: { validate?: boolean } = {}): Promise<Live | null | "unavailable"> {
+  if (!sessionsAllowed(env.PUBLIC_URL, env.SESSION_ENCRYPTION_KEY)) return null
   const sid = readCookie(request, sessionCookieName(env.PUBLIC_URL))
   if (!sid || !/^[A-Za-z0-9_-]{30,64}$/.test(sid)) return null
   let s = await loadSession(env, sid)
@@ -212,12 +218,21 @@ async function sessionToken(env: Env, request: Request, o: { validate?: boolean 
   return { sid, access: s.access!, user_id: s.user_id ?? null, me }
 }
 async function signedIn(env: Env, request: Request, s: string, tokens: any) {
+  if (!sessionsAllowed(env.PUBLIC_URL, env.SESSION_ENCRYPTION_KEY)) {
+    // Never keep plaintext Sedra tokens: end the Sedra session that was just created.
+    await core(env, request, "/sedra/app/auth/logout", { method: "POST", body: {}, token: tokens.access_token }).catch(() => null)
+    return notConfigured(env)
+  }
   const sid = await createSession(env, request, tokens)
   const headers = new Headers({ location: `/authorize/consent?s=${encodeURIComponent(s)}`, "cache-control": "no-store" })
   headers.append("set-cookie", sessionCookie(env.PUBLIC_URL, sid))
-  headers.append("set-cookie", googleStateCookie(env.PUBLIC_URL, "", 0))
+  // The provider binding for this authorization is used up; other tabs keep theirs.
+  const rest = loginStates(request, env.PUBLIC_URL).filter((x) => x !== s)
+  headers.append("set-cookie", rest.length ? loginStateCookie(env.PUBLIC_URL, rest.slice(1), rest[0]) : loginStateCookie(env.PUBLIC_URL, [], null))
   return new Response(null, { status: 303, headers })
 }
+/** Production without SESSION_ENCRYPTION_KEY: sign-in is refused rather than storing plaintext tokens. */
+const notConfigured = (env: Env) => page(env, "Sedra", `<h1>Sign-in is not available right now</h1><p>This Sedra service is not fully configured. Try again later, or use a connect code from the Sedra app.</p>`, { status: 503 })
 
 function denyRedirect(oauthReq: any, error = "access_denied", description = "The person declined the request") {
   const u = new URL(oauthReq.redirectUri)
@@ -262,7 +277,11 @@ async function loginPage(env: Env, request: Request, s: string, st: AuthzState, 
   const anyLogin = google || apple || email || phone
   let changed = false
   if (apple && !st.apple_nonce) { st.apple_nonce = rand(24); changed = true }
-  if (google && !st.google_nonce) { st.google_nonce = rand(24); changed = true }
+  if (google && !st.google_nonce) {
+    st.google_nonce = rand(24); changed = true
+    // Google's post carries only the ID token: its nonce leads back to this authorization.
+    await env.OAUTH_KV.put(`gnonce:${st.google_nonce}`, s, { expirationTtl: STATE_TTL })
+  }
   if (changed) await putState(env, s, st)
   const appleNonce = apple ? await sha256hex(st.apple_nonce!) : ""
   const head = `${google ? `<script src="https://accounts.google.com/gsi/client" async></script>` : ""}${apple ? `<meta name="appleid-signin-client-id" content="${esc(env.APPLE_SERVICES_ID)}"><meta name="appleid-signin-scope" content="name email"><meta name="appleid-signin-redirect-uri" content="${esc(origin(env))}/authorize/apple"><meta name="appleid-signin-state" content="${esc(s)}"><meta name="appleid-signin-nonce" content="${esc(appleNonce)}"><meta name="appleid-signin-use-popup" content="false"><script src="https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js" async></script>` : ""}`
@@ -286,12 +305,13 @@ ${anyLogin ? "" : `<p>In the Sedra app, open <strong>AI &amp; Integrations</stro
 <label for="t">Sedra API credential</label><input id="t" type="password" name="token" placeholder="sdr_ai_..." spellcheck="false">
 <button type="submit">Authorize</button></form></details></details>
 <div class="sep">or</div><form method="post" action="/authorize/consent"><input type="hidden" name="s" value="${esc(s)}">${csrfField(st)}<input type="hidden" name="decision" value="deny"><button class="ghost" type="submit">Cancel and return to the assistant</button></form>`,
-    { scripts, status, headers: google ? { "set-cookie": googleStateCookie(env.PUBLIC_URL, s) } : undefined })
+    // Binds provider sign-in (Google, Apple) for this authorization to this browser.
+    { scripts, status, headers: google || apple ? { "set-cookie": loginStateCookie(env.PUBLIC_URL, loginStates(request, env.PUBLIC_URL), s) } : undefined })
 }
 
 async function consentPage(env: Env, request: Request, s: string, st: AuthzState, sess: Live, message?: string) {
   const q = new URLSearchParams({ client_name: st.client.name ?? "", client_id: st.client.client_id, redirect_uri: st.oauthReq.redirectUri })
-  const opt = await core(env, request, `/sedra/app/ai/authorization-options?${q}`, { token: sess.access })
+  const opt = await core(env, request, `/sedra/app/ai/authorization-options?${q}`, { token: sess.access, cimd: cimdOf(st) })
   if (opt.status === 401) { await endSession(env, request, sess.sid); return loginPage(env, request, s, st, "Sign in again to continue.") }
   if (opt.status >= 500) return unavailable(env)
   if (!opt.ok) return page(env, "Sedra", `<h1>Cannot continue</h1><p class="err">${esc(errText(opt.json, "Sedra could not load your businesses."))}</p>`, { status: 400 })
@@ -343,6 +363,9 @@ export const authorizeHandler = {
     // Every form post is same-origin, except the identity providers' own cross-site posts (checked below by them).
     const providerPost = url.pathname === "/authorize/apple" || url.pathname === "/authorize/google"
     if (request.method === "POST" && !providerPost && !isSameOriginPost(request, url.origin)) return blocked(env)
+    // Production without SESSION_ENCRYPTION_KEY: no sign-in at all (fail closed), before anything reaches Core.
+    const signInPost = request.method === "POST" && (providerPost || url.pathname.startsWith("/authorize/email/") || url.pathname === "/authorize/phone")
+    if (signInPost && !sessionsAllowed(env.PUBLIC_URL, env.SESSION_ENCRYPTION_KEY)) return notConfigured(env)
     /** The authorization a same-origin form belongs to, with its CSRF token checked. */
     const formState = async (key = "s") => {
       const s = f(key); const st = await getState(env, s)
@@ -399,12 +422,16 @@ export const authorizeHandler = {
       return signedIn(env, request, s, r.json)
     }
 
-    // 2b. Google (GIS redirect mode). login_uri is the fixed registered URL; the authorization comes from the
-    // browser-bound state cookie; g_csrf_token double-submit and the ID token's nonce (bound to it) are checked.
+    // 2b. Google (GIS redirect mode). login_uri is the fixed registered URL. The ID token's nonce names the
+    // authorization (Core verifies the token and the nonce); that authorization must be one this browser opened
+    // (login-binding cookie), and g_csrf_token double-submit is checked.
     if (url.pathname === "/authorize/google" && request.method === "POST") {
       if (url.search) return blocked(env)
-      const s = readCookie(request, googleCookieName(env.PUBLIC_URL)); const st = await getState(env, s)
-      if (!st || !st.google_nonce) return expired(env)
+      const nonce = unverifiedIdTokenNonce(f("credential"))
+      const s = nonce ? await env.OAUTH_KV.get(`gnonce:${nonce}`) : null
+      if (!browserOpened(request, env.PUBLIC_URL, s)) return expired(env)
+      const st = await getState(env, s)
+      if (!st || !st.google_nonce || st.google_nonce !== nonce) return expired(env)
       const csrfBody = f("g_csrf_token"), csrfCookie = readCookie(request, "g_csrf_token")
       if (!csrfBody || csrfBody !== csrfCookie) return loginPage(env, request, s!, st, "Google sign-in could not be verified. Try again.")
       const r = await core(env, request, "/sedra/app/auth/google", { body: { id_token: f("credential"), nonce: st.google_nonce, device_name: DEVICE_NAME } })
@@ -412,9 +439,12 @@ export const authorizeHandler = {
       return signedIn(env, request, s!, r.json)
     }
 
-    // 2c. Sign in with Apple (form_post with id_token; nonce bound to this authorization).
+    // 2c. Sign in with Apple (form_post with id_token; nonce bound to this authorization). The posted state must be
+    // an authorization this browser opened (login-binding cookie): a token replayed into another browser is refused.
     if (url.pathname === "/authorize/apple" && request.method === "POST") {
-      const s = f("state"); const st = await getState(env, s)
+      const s = f("state")
+      if (!browserOpened(request, env.PUBLIC_URL, s)) return expired(env)
+      const st = await getState(env, s)
       if (!st || !st.apple_nonce) return expired(env)
       let fullName: string | undefined
       try { const u = JSON.parse(f("user") || "null"); fullName = [u?.name?.firstName, u?.name?.lastName].filter(Boolean).join(" ") || undefined } catch {}
@@ -480,6 +510,7 @@ document.getElementById("verify").onclick=function(){if(!conf){e.textContent="Se
       const tenant = f("tenant")
       const scopes = (form?.getAll("scope") ?? []).map(String)
       const r = await core(env, request, "/sedra/app/ai/authorizations", {
+        cimd: cimdOf(st),
         token: sess.access,
         body: {
           tenant, access: f("access") === "assistant" ? "assistant" : "read_only",
@@ -544,7 +575,7 @@ document.getElementById("verify").onclick=function(){if(!conf){e.textContent="Se
 
 async function replaceTarget(env: Env, request: Request, token: string, st: AuthzState, tenant: string) {
   const q = new URLSearchParams({ client_name: st.client.name ?? "", client_id: st.client.client_id, redirect_uri: st.oauthReq.redirectUri })
-  const o = await core(env, request, `/sedra/app/ai/authorization-options?${q}`, { token })
+  const o = await core(env, request, `/sedra/app/ai/authorization-options?${q}`, { token, cimd: cimdOf(st) })
   const b = (o.json?.businesses ?? []).find((x: any) => x.tenant_id === tenant)
   // The person's own most recent connection of this same client (same client_id and return host; never someone else's).
   return b?.existing_connections?.find((x: any) => x.authorized_by_me)?.id

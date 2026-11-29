@@ -3,7 +3,8 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import nodeCrypto from "node:crypto"
 import {
-  accessCacheUntil, ACCESS_CACHE_MS, cimdHost, cleanClientName, clientIdentity, csp, googleCookieName, googleLoginUri, googleStateCookie, isSameOriginPost,
+  accessCacheUntil, ACCESS_CACHE_MS, browserOpened, cimdHost, cleanClientName, clientIdentity, csp, googleLoginUri, isSameOriginPost, loginStateCookie, loginStateCookieName, loginStates,
+  sessionsAllowed, signedCimdHeaders, unverifiedIdTokenNonce,
   openSession, sealSession, SESSION_ABSOLUTE_S, SESSION_IDLE_S, sessionCookie, sessionTtl, signedClientIpHeaders,
 } from "../src/security.ts"
 
@@ -13,6 +14,13 @@ test("a redirect host alone never verifies a client (DCR is unverified, even ret
   const dcr = clientIdentity({ clientId: "Xk2c9AbQ1pLm0zR7", clientName: "Claude", isCimd: false })
   assert.deepEqual([dcr.verified_domain, dcr.verified_platform, dcr.metadata_host], [null, null, null])
   assert.equal(dcr.name, "Claude")
+})
+
+test("only a pinned CIMD client_id URL is verified, not every document on that host (open redirects, user content)", () => {
+  for (const id of ["https://claude.ai/x", "https://claude.ai/oauth/claude-code-client-metadata/", "https://claude.ai/redirect?to=https://evil.example/doc.json", "https://claude.ai/oauth/claude-code-client-metadata?x=1"]) {
+    const c = clientIdentity({ clientId: id, clientName: "Claude Code", isCimd: true })
+    assert.deepEqual([c.verified_domain, c.verified_platform, c.metadata_host], [null, null, "claude.ai"], id)
+  }
 })
 
 test("only a CIMD client on an exact allowlisted host is verified", () => {
@@ -46,11 +54,21 @@ test("gateway session: 7 days idle, 30 days absolute; cached access token at mos
   assert.equal(accessCacheUntil(120, now), now + 60_000)
 })
 
-test("cookies: session is __Host-, HttpOnly, Lax; the Google state cookie is SameSite=None; Secure and short-lived", () => {
+test("cookies: session is __Host-, HttpOnly, Lax; the login binding is SameSite=None; Secure, short-lived, per authorization", () => {
   assert.match(sessionCookie(PROD, "abc"), /^__Host-sedra_sid=abc; Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+; Secure$/)
-  const g = googleStateCookie(PROD, "state123")
-  assert.match(g, /^__Host-sedra_gstate=state123; Path=\/; HttpOnly; Max-Age=600; SameSite=None; Secure$/)
-  assert.equal(googleCookieName(PROD), "__Host-sedra_gstate")
+  const A = "a".repeat(24), B = "b".repeat(24)
+  const g = loginStateCookie(PROD, [], A)
+  assert.equal(g, `__Host-sedra_login=${A}; Path=/; HttpOnly; Max-Age=600; SameSite=None; Secure`)
+  assert.equal(loginStateCookieName(PROD), "__Host-sedra_login")
+  // Two tabs, two authorizations: both stay bound to this browser.
+  const both = loginStateCookie(PROD, [A], B)
+  const req = new Request(`${PROD}/authorize/apple`, { method: "POST", headers: { cookie: both.split(";")[0] } })
+  assert.deepEqual(loginStates(req, PROD), [B, A])
+  assert.equal(browserOpened(req, PROD, A), true)
+  assert.equal(browserOpened(req, PROD, "c".repeat(24)), false)
+  assert.equal(browserOpened(new Request(`${PROD}/authorize/apple`, { method: "POST" }), PROD, A), false)
+  assert.equal(loginStates(new Request(PROD, { headers: { cookie: `__Host-sedra_login=${[1, 2, 3, 4, 5, 6, 7].map((i) => String(i).repeat(24)).join(".")}` } }), PROD).length, 5)
+  assert.match(loginStateCookie(PROD, [A], null), /^__Host-sedra_login=; Path=\/; HttpOnly; Max-Age=0;/)
   // Exactly the redirect URI registered with Google: no query string.
   assert.equal(googleLoginUri(PROD), "https://mcp.sedra.one/authorize/google")
   assert.equal(googleLoginUri(`${PROD}/`), "https://mcp.sedra.one/authorize/google")
@@ -95,4 +113,29 @@ test("the signed client-IP header matches Sedra Core's HMAC (clientIp)", async (
   assert.equal(h["x-sedra-client-ip-sig"], want)
   assert.deepEqual(await signedClientIpHeaders("203.0.113.9", undefined), {})
   assert.deepEqual(await signedClientIpHeaders(null, secret), {})
+})
+
+test("the signed CIMD attestation matches Sedra Core's HMAC; nothing is sent without the shared secret", async () => {
+  const secret = "s".repeat(40), id = "https://claude.ai/oauth/claude-code-client-metadata"
+  const h = await signedCimdHeaders(id, secret, 1_800_000_000_000)
+  assert.equal(decodeURIComponent(h["x-sedra-client-cimd"]), id)
+  const want = nodeCrypto.createHmac("sha256", secret).update(`cimd:${id}.${h["x-sedra-client-cimd-ts"]}`).digest("base64url")
+  assert.equal(h["x-sedra-client-cimd-sig"], want)
+  assert.deepEqual(await signedCimdHeaders(id, undefined), {})
+  assert.deepEqual(await signedCimdHeaders(null, secret), {})
+})
+
+test("production refuses browser sessions without SESSION_ENCRYPTION_KEY (fail closed); local http may run without", () => {
+  assert.equal(sessionsAllowed(PROD, undefined), false)
+  assert.equal(sessionsAllowed(PROD, "short"), false)
+  assert.equal(sessionsAllowed(PROD, "k".repeat(32)), true)
+  assert.equal(sessionsAllowed("http://localhost:8790", undefined), true)
+})
+
+test("the Google ID token nonce is read only to find the authorization", () => {
+  const jwt = (claims) => `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig`
+  assert.equal(unverifiedIdTokenNonce(jwt({ nonce: "n".repeat(32) })), "n".repeat(32))
+  assert.equal(unverifiedIdTokenNonce(jwt({ nonce: "bad nonce" })), null)
+  assert.equal(unverifiedIdTokenNonce("not-a-jwt"), null)
+  assert.equal(unverifiedIdTokenNonce(jwt({})), null)
 })
