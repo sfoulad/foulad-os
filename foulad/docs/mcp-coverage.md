@@ -50,7 +50,7 @@ Totals: 152 merchant capabilities; 138 available to AI (13 only as approvals or 
 | business | `business.sales_channels` | yes (`GET sales-channels`) | yes | yes | viewer | - | - | merchant-ai |
 | business | `business.setup.status` | yes (`GET setup`) | yes | yes | viewer | - | - | - |
 | business | `business.usage` | yes (`GET entitlements`) | yes | yes | viewer | - | - | merchant-ai |
-| business | `business.verification.status` | yes (`GET verification`) | yes | yes | viewer | - | - | onboarding |
+| business | `business.verification.status` | yes (`GET verification`) | yes | yes | viewer | - | - | onboarding, onboarding-prod |
 | catalog | `catalog.categories.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | qa-fixtures |
 | catalog | `catalog.categories.list` | yes (invoke) | yes | yes | viewer | - | - | qa-fixtures |
 | catalog | `catalog.prices.bulk_update` | yes (invoke) | yes | approval | manager | AI: approval | - | acceptance |
@@ -143,7 +143,7 @@ Totals: 152 merchant capabilities; 138 available to AI (13 only as approvals or 
 | reports | `reports.sales_summary` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check |
 | storefront | `storefront.content.get` | yes (invoke) | yes | yes | viewer | - | - | compat-check |
 | storefront | `storefront.content.update` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | app, qa-fixtures |
-| team | `team.invitations.create` | yes (invoke) | yes | no (exempt) | owner | dry_run + idempotency | Team membership and permissions are changed by people only (privilege escalation). | app, core, offline-payments, onboarding, payments, qa-fixtures |
+| team | `team.invitations.create` | yes (invoke) | yes | no (exempt) | owner | dry_run + idempotency | Team membership and permissions are changed by people only (privilege escalation). | app, core, mcp-oauth, offline-payments, onboarding, payments, qa-fixtures |
 | team | `team.invitations.list` | yes (invoke) | yes | no (exempt) | owner | - | Team membership and permissions are changed by people only (privilege escalation). | - |
 | team | `team.invitations.revoke` | yes (invoke) | yes | no (exempt) | owner | dry_run + idempotency | Team membership and permissions are changed by people only (privilege escalation). | - |
 | team | `team.members.list` | yes (invoke) | yes | no (exempt) | owner | - | Team member contact details stay with people; AI sees the team only through activity history. | compat-check, core, offline-payments |
@@ -172,6 +172,7 @@ Totals: 152 merchant capabilities; 138 available to AI (13 only as approvals or 
 | `GET ai/connections` | Issuing, connecting or revoking credentials and AI assistants is done by the owner in the Sedra app. |
 | `POST ai/connections` | Issuing, connecting or revoking credentials and AI assistants is done by the owner in the Sedra app. |
 | `POST ai/connections/[id]/revoke` | Issuing, connecting or revoking credentials and AI assistants is done by the owner in the Sedra app. |
+| `POST ai/connections/[id]` | Issuing, connecting or revoking credentials and AI assistants is done by the owner in the Sedra app. |
 | `GET api-clients` | Issuing, connecting or revoking credentials and AI assistants is done by the owner in the Sedra app. |
 | `POST api-clients` | Issuing, connecting or revoking credentials and AI assistants is done by the owner in the Sedra app. |
 | `POST api-clients/[id]/revoke` | Issuing, connecting or revoking credentials and AI assistants is done by the owner in the Sedra app. |

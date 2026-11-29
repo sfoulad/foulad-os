@@ -21,6 +21,10 @@ export interface Env {
   RATE_LIMITER: { limit(o: { key: string }): Promise<{ success: boolean }> }
   FOULAD_API_URL: string
   PUBLIC_URL: string
+  /** Optional: Google web client id (Google Identity Services) for sign-in on the authorization page. */
+  GOOGLE_WEB_CLIENT_ID?: string
+  /** Optional: Sign in with Apple Services ID whose return URL is <PUBLIC_URL>/authorize/apple. */
+  APPLE_SERVICES_ID?: string
 }
 
 type Props = { apiToken: string; actorId?: string; actorName?: string }
