@@ -22,7 +22,7 @@ const EX = {
 
 export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET ai/activity": { capability: "operations.audit_log" },
-  "GET ai/connections": { exempt: EX.credentials }, "POST ai/connections": { exempt: EX.credentials }, "POST ai/connections/[id]/revoke": { exempt: EX.credentials },
+  "GET ai/connections": { exempt: EX.credentials }, "POST ai/connections": { exempt: EX.credentials }, "POST ai/connections/[id]/revoke": { exempt: EX.credentials }, "POST ai/connections/[id]": { exempt: EX.credentials },
   "GET api-clients": { exempt: EX.credentials }, "POST api-clients": { exempt: EX.credentials }, "POST api-clients/[id]/revoke": { exempt: EX.credentials },
   "GET billing": { capability: "billing.get" }, "GET billing/invoices/[id]": { capability: "billing.get" },
   "GET customers": { capability: "customers.search" }, "GET customers/[id]": { capability: "customers.get" },
