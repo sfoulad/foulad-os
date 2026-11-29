@@ -101,6 +101,14 @@ Capabilities (MCP and app invoke):
 - `address.resolve`
 - `orders.delivery_location.get` (see the disclosure table below)
 - `locations.address.set` (branches, validated, dry_run)
+- `inventory.stock_locations.list`, additive: each branch also returns
+  - `sedra_address`: the SedraAddress v1 saved by `locations.address.set` (block, road, building, area or city, the
+    map point and verification), or `null` when none is saved;
+  - `address_ready` (boolean);
+  - `address_missing`: the country's location fields still missing, plus `"location"` when there is no map point, or
+    `null` when no structured address is saved.
+
+  Existing fields are unchanged. This is business-owned data, so AI callers see it too.
 - `bookings.locations.upsert` (now accepts `structured_address`)
 
 Creating or revoking share links is human-only.
@@ -148,7 +156,7 @@ People's views are unchanged, byte for byte (unit-tested). The helpers are in `l
 | `customers.get`, `customers.search`, `customers.notes.update` | Profile with contact (full for managers, masked otherwise) | Names and contact values `null`, with `has_email` / `has_phone`. Spending, activity, consent and the business's own notes are kept. |
 | `bookings.list`, `bookings.get`, `bookings.calendar`, and every booking write that returns a booking (`bookings.hold`, transitions, `bookings.confirm`, `bookings.reschedule`, `bookings.assign`, `bookings.cancel`, `bookings.cancel_request`) | Guest name, masked email and phone, the customer's note, internal notes and history (unchanged) | Guest `name`, `email` and `phone` are `null`, with `has_name`, `has_email` and `has_phone`. A signed-in customer appears as `customer_id` only. `customer_note`, `internal_notes` and the cancellation `reason` are `null`, with `has_*` flags. History event notes, reasons and messages are withheld the same way. The business reads them in the app. |
 | Location shares (list / create / revoke) | Managers | Not available (people only; no MCP tool) |
-| `address.resolve`, `delivery.options.*`, `inventory.stock_locations.list`, `bookings.locations.*` | Business and public reference data | The same. No customer data. |
+| `address.resolve`, `delivery.options.*`, `inventory.stock_locations.list` (including branch `sedra_address`), `bookings.locations.*` | Business and public reference data | The same. No customer data. |
 | `orders.create`, `orders.fulfillment.create`, `orders.shipment.create`, `orders.delivery.mark_delivered`, `orders.cancel` | Ids and statuses | The same. No customer address is returned. |
 | Reports and finance (`reports.*`, `finance.*`, `marketplace.vendor_orders.list`) | Aggregates and ids | The same. No customer address or contact. |
 | Customer account (`/sedra/customer/*`, `/store/sedra/account*`) | The customer's own data | Not reachable by AI connections (customer sign-in only) |
@@ -257,8 +265,8 @@ contact). Business branches carry structured, located addresses, which makes the
 
 ## Known limits
 
-- Per-IP rate limits read `cf-connecting-ip` / `x-forwarded-for`. Both are spoofable when the origin is reached
-  directly. The call sites are marked `TODO(clientIp)` until the Core-wide `clientIp()` helper exists.
+- Per-IP rate limits (resolve, validate, cart delivery address, shared location) use the Core-wide `clientIp()`
+  helper (`lib/foulad/client-ip.ts`), directly or through `appRoute`.
 
 ## Owner actions
 

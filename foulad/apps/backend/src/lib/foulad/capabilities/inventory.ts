@@ -4,6 +4,8 @@ import { createInventoryLevelsWorkflow, updateInventoryLevelsWorkflow } from "@m
 import { defineCapability } from "../registry"
 import { TenantScope, scopedProductIds, assertScopedProduct } from "../scope"
 import { FouladError } from "../errors"
+import { locationReadiness } from "../address/core"
+import { schemaFor } from "../address/schema"
 
 export async function tenantInventory(ctx: any, opts: { product_id?: string; low_stock_threshold?: number } = {}) {
   const c = ctx.container
@@ -47,7 +49,7 @@ defineCapability({
   name: "inventory.stock_locations.list",
   vendorAware: true,
   title: "List stock locations",
-  description: "Lists the selected business's stock locations (warehouses, shops, vending machines).",
+  description: "Lists the selected business's stock locations (warehouses, shops, vending machines). Each branch includes its saved structured address (sedra_address, as set with locations.address.set, or null) with address_ready and address_missing.",
   action: "read",
   scope: "inventory:read",
   minRole: "viewer",
@@ -57,7 +59,13 @@ defineCapability({
     const ids = await TenantScope.stockLocationIds(ctx.container, ctx.tenantId!)
     if (!ids.length) return []
     const locs = await ctx.container.resolve(Modules.STOCK_LOCATION).listStockLocations({ id: ids }, { relations: ["address"] })
-    return locs.map((l: any) => ({ id: l.id, name: l.name, city: l.address?.city ?? null, country_code: l.address?.country_code ?? null, kind: l.metadata?.kind ?? "warehouse" }))
+    // Additive (Sedra Apple branch editor): the branch's saved structured address and whether it is complete.
+    // Business-owned data, so AI callers see it too.
+    return Promise.all(locs.map(async (l: any) => {
+      const sa = l.metadata?.sedra_address?.v === 1 ? l.metadata.sedra_address : null
+      const r = sa ? locationReadiness(await schemaFor(ctx.container, sa.country_code), sa) : { address_ready: false, address_missing: null }
+      return { id: l.id, name: l.name, city: l.address?.city ?? null, country_code: l.address?.country_code ?? null, kind: l.metadata?.kind ?? "warehouse", sedra_address: sa, ...r }
+    }))
   },
 })
 

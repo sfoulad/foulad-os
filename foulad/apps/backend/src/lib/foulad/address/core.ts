@@ -427,6 +427,13 @@ export function deliveryReadiness(schema: AddressSchemaT, a: SedraAddress) {
   return { ready_for_delivery: missing.length === 0, missing_for_delivery: missing }
 }
 
+/** Whether a branch (stock location) address is complete: the country's "location" fields plus a map point. */
+export function locationReadiness(schema: AddressSchemaT, a: SedraAddress) {
+  const missing = schema.fields.filter((f) => f.required_for.includes("location") && !clean((a as any)[f.key])).map((f) => f.key as string)
+  if (schema.require_location_for_delivery && !(a.location && typeof a.location.lat === "number" && typeof a.location.lng === "number")) missing.push("location")
+  return { address_ready: missing.length === 0, address_missing: missing }
+}
+
 /** The AddressInput that re-validates a stored structured address (official points are re-resolved, not trusted). */
 export function inputOfStored(a: SedraAddress): AddressInputT {
   const l = a.location
