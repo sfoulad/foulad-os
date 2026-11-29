@@ -250,8 +250,13 @@ await item("S4", "No real money and no paid external services for test identitie
   const live = await c.o1.post(`/businesses/${c.B1.tenant_id}/payments/accounts`, { provider: "tap", mode: "live", config: {} })
   assert(live.status === 403 && reason(live) === "test_business_sandbox_only", show(live))
   const lk = await c.o1.post("/onboarding/registry-lookup", { country: "bh", licence_type: "cr", registration_number: "138139" })
-  assert(lk.status === 200 && (lk.json.cached === true || (lk.json.outcome === "manual_only" && (lk.json.limited_by ?? []).some((x) => /no_paid_lookups|reviewers_only/.test(x)))), show(lk))
-  return `live payment account refused (test_business_sandbox_only); registry: ${lk.json.cached ? "cached result, no paid call" : "manual_only, no paid call"}`
+  // business-registry.ts: every path without a provider call returns cached === true (cache hit) or outcome
+  // "manual_only" (no registry, provider not authorized, daily_limit / monthly_budget reached, test identity,
+  // reviewers-only). A non-cached found / not_found / unavailable means a live provider call was made.
+  const noCall = lk.json?.cached === true || lk.json?.outcome === "manual_only" || (lk.json?.limited_by ?? []).some((x) => /no_paid_lookups|reviewers_only/.test(x))
+  const liveCall = lk.json?.cached !== true && ["found", "not_found", "unavailable"].includes(lk.json?.outcome) && lk.json?.source?.provider !== "test_registry"
+  assert(lk.status === 200 && noCall && !liveCall, show(lk))
+  return `live payment account refused (test_business_sandbox_only); registry: ${lk.json.cached ? "cached result" : `manual_only${lk.json.limited_by ? ` (${lk.json.limited_by.join(", ")})` : ""}`}, no paid call`
 })
 await item("S5", "Invitation events are audited", async () => {
   const ev = (await c.rv.get(`/qa/invitation-events?email=${encodeURIComponent(OWNER)}`)).json?.events ?? []
