@@ -41,7 +41,15 @@ export async function handleAddress(app: Fetcher, req: Request, env: Env, ctx: a
   const [, first = ""] = url.pathname.split("/")
   const address = first.toLowerCase()
   if (!/^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/.test(address)) return new Response("Not found", { status: 404 })
-  const site = await resolve(env, address)
+  let site = await resolve(env, address)
+  if (!site) {
+    // Draft previews of internal test businesses: resolved privately with the preview token, never cached.
+    const tok = url.searchParams.get("preview") ?? /(?:^|;\s*)fos_preview=([A-Za-z0-9_-]{10,200})/.exec(req.headers.get("cookie") ?? "")?.[1]
+    if (tok && /^[A-Za-z0-9_-]{10,200}$/.test(tok)) {
+      const r = await fetch(`${env.MEDUSA_URL.replace(/\/$/, "")}/sedra/sites/resolve?address=${encodeURIComponent(address)}&preview=${encodeURIComponent(tok)}`)
+      site = r.ok ? await r.json().catch(() => null) : null
+    }
+  }
   if (!site?.publishable_key) return new Response("This website is not available.", { status: 404, headers: { "cache-control": "no-store" } })
   const rest = url.pathname.slice(first.length + 1)
   if (site.redirect_to || first !== address) {

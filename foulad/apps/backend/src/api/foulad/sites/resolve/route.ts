@@ -7,6 +7,7 @@ import { TenantScope } from "../../../../lib/foulad/scope"
 import { WEBSITE_MODULE } from "../../../../modules/website"
 import { TENANT_MODULE } from "../../../../modules/tenant"
 import { isTestBusiness } from "../../../../lib/foulad/test-business"
+import { publicSite } from "../../../../lib/foulad/website"
 import { ROOT_HOST, addressUrl, resolveAddress, websiteUrl } from "../../../../lib/foulad/website-address"
 
 /**
@@ -34,13 +35,19 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
       tenantId = d.tenant_id
     }
     const t = await (req.scope as any).resolve(TENANT_MODULE).retrieveTenant(tenantId!)
-    // Internal test businesses are never served to the public.
-    if (t.status !== "active" || isTestBusiness(t)) throw new FouladError("not_found", "Unknown hostname")
+    // Internal test businesses are never served to the public; a valid draft preview token (a private,
+    // authorized view issued by the team) may open them.
+    let privatePreview = false
+    if (isTestBusiness(t) && q.preview) {
+      await publicSite(req.scope, t.id, String(q.preview)).catch(() => { throw new FouladError("not_found", "Unknown hostname") })
+      privatePreview = true
+    }
+    if (t.status !== "active" || (isTestBusiness(t) && !privatePreview)) throw new FouladError("not_found", "Unknown hostname")
     const keyIds = await TenantScope.publishableKeyIds(req.scope, t.id)
     const keys = keyIds.length ? await (req.scope as any).resolve(Modules.API_KEY).listApiKeys({ id: keyIds, type: "publishable", revoked_at: null }, { take: 1 }) : []
     if (!keys.length) throw new FouladError("not_found", "Unknown hostname")
     const [primary] = await (req.scope as any).resolve(WEBSITE_MODULE).listDomains({ tenant_id: t.id, is_primary: true, status: { $ne: "removed" } }, { take: 1 })
-    res.setHeader("Cache-Control", "public, max-age=60")
+    res.setHeader("Cache-Control", privatePreview ? "private, no-store" : "public, max-age=60")
     res.json({
       host: address ? ROOT_HOST : String(q.host).trim().toLowerCase().replace(/\.$/, ""), business: t.handle, publishable_key: keys[0].token, primary_host: primary?.hostname ?? null,
       // Additive: address routing (base path) and the canonical public URL.
