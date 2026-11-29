@@ -47,7 +47,9 @@ const firebase: PhoneVerifier = {
   production: true,
   enabled: () => !!process.env.FIREBASE_PROJECT_ID && process.env.SEDRA_PHONE_VERIFICATION === "1",
   async verify(i: { id_token?: string }) {
-    const project = process.env.FIREBASE_PROJECT_ID!
+    const project = process.env.FIREBASE_PROJECT_ID
+    // Never verify without a pinned audience (a missing project id would accept any Firebase project's token).
+    if (!project) throw new FouladError("conflict", "Phone verification is not available yet", { reason: "provider_not_configured" })
     if (!i?.id_token || typeof i.id_token !== "string" || i.id_token.length > 4096) throw new FouladError("invalid_input", "Phone verification token required", { reason: "token_required" })
     let claims: any
     try {

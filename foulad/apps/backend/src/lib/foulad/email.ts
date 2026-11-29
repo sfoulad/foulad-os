@@ -1,5 +1,6 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { FouladError } from "./errors"
+import { isProductionRuntime } from "./runtime-env"
 
 /**
  * Transactional email (sign-in codes, order and booking notifications). Uses the Resend HTTP API when
@@ -20,7 +21,7 @@ export async function sendEmail(c: any, m: { to: string; subject: string; text: 
     if (!r.ok) throw new FouladError("conflict", "The email could not be sent. Try again in a minute.", { reason: "email_failed", status: r.status })
     return "email"
   }
-  if (process.env.NODE_ENV === "production") throw new FouladError("conflict", "Email is not available yet", { reason: "email_not_configured" })
+  if (isProductionRuntime()) throw new FouladError("conflict", "Email is not available yet", { reason: "email_not_configured" })
   c.resolve(ContainerRegistrationKeys.LOGGER).info(`[sedra:dev-email] to=${m.to} subject="${m.subject}"${m.devCode ? ` code=${m.devCode}` : ""}`)
   return "dev_log"
 }

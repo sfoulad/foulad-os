@@ -5,6 +5,7 @@ import { FouladError } from "./errors"
 import { verifyApple, verifyGoogle, verifyJwt } from "./app-auth"
 import { sendEmail, emailConfigured } from "./email"
 import { isTestEmail } from "./test-accounts"
+import { isLocalDevelopment } from "./runtime-env"
 
 /**
  * One Sedra customer account for every Sedra store (independent stores, marketplaces, reservation sites).
@@ -41,7 +42,7 @@ export function customerProviders() {
   return {
     // Phone codes via Firebase Authentication (free Spark plan, test numbers only): prepared, off until approved.
     phone: !!process.env.FIREBASE_PROJECT_ID && process.env.CUSTOMER_PHONE_SIGNIN === "1",
-    email: emailConfigured() || process.env.NODE_ENV !== "production",
+    email: emailConfigured() || isLocalDevelopment(),
     apple: !!process.env.CUSTOMER_APPLE_SERVICES_ID && list(process.env.APPLE_AUDIENCES).includes(process.env.CUSTOMER_APPLE_SERVICES_ID),
     google: !!process.env.CUSTOMER_GOOGLE_CLIENT_ID && !!process.env.CUSTOMER_GOOGLE_CLIENT_SECRET && list(process.env.GOOGLE_AUDIENCES).includes(process.env.CUSTOMER_GOOGLE_CLIENT_ID),
   }

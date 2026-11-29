@@ -7,6 +7,7 @@ import { TenantScope } from "./scope"
 import { audit } from "./admin-audit"
 import { resolveAddress } from "./website-address"
 import type { Actor } from "./authz"
+import { isLocalDevelopment } from "./runtime-env"
 
 /**
  * Central Sedra customers. One platform-wide identity: the Medusa customer (registered = has_account, signs in with
@@ -284,7 +285,7 @@ export async function tenantOfHost(c: C, host: string) {
     const [t] = await c.resolve(TENANT_MODULE).listTenants({ handle: m[1] === "foulad" ? "foulad-store" : m[1] === "midad" ? "midad-store" : m[1] === "market" ? "foulad-market" : m[1] }, { take: 1 })
     if (t) return t.id as string
   }
-  if (process.env.NODE_ENV !== "production" && /^(localhost|127\.0\.0\.1)$/.test(h)) return "local"
+  if (isLocalDevelopment() && /^(localhost|127\.0\.0\.1)$/.test(h)) return "local"
   return null
 }
 
