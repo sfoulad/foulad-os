@@ -1,11 +1,10 @@
 import crypto from "crypto"
-import fs from "fs"
-import path from "path"
 import { z } from "zod"
 import { parsePhoneNumberFromString } from "libphonenumber-js/max"
 import { ADDRESS_MODULE } from "../../../modules/address"
 import { FouladError } from "../errors"
 import { schemaFor, type AddressSchemaT } from "./schema"
+import { BH_BLOCKS } from "./bh-blocks.data"
 
 /**
  * Sedra Address Intelligence (country-independent core).
@@ -105,8 +104,7 @@ export async function geoUnit(c: C, country: string, code: string | null) {
 
 /** Seeds or refreshes Bahrain blocks from the bundled open-data index (idempotent; curated area names are kept). */
 export async function seedBlockIndex(c: C) {
-  const file = path.join(process.cwd(), "data", "bh-blocks.json")
-  const data = JSON.parse(fs.readFileSync(file, "utf8"))
+  const data = BH_BLOCKS
   const s = svc(c)
   const existing = await s.listGeoAreas({ country_code: "bh", unit: "block" }, { take: 5000 })
   const byCode = new Map(existing.map((r: any) => [r.code, r]))
