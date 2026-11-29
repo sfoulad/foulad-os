@@ -208,5 +208,6 @@ export async function signInWithPhone(c: C, providerId: string, input: any, ip: 
     await access.createAppIdentities({ provider: "phone", subject, email: null, email_verified: false, is_private_relay: false, user_id: userId, display_name: null, last_login_at: new Date() })
   }
   await attachVerifiedPhone(c, userId!, proof)
-  return issueSession(c, userId!, "phone", deviceName)
+  // Developer-provider sessions stay developer sessions: on production they are confined to test businesses.
+  return issueSession(c, userId!, proof.provider === "dev" ? "dev" : "phone", deviceName)
 }
