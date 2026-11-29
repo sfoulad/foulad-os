@@ -100,6 +100,7 @@ Share links:
 Capabilities (MCP and app invoke):
 - `address.resolve`
 - `orders.delivery_location.get`. For AI assistants and API clients the view is redacted (`redacted: true`, same keys): country, area, region, block, city and postal code, a map point rounded to 3 decimals (about 100 m, `rounded: true`, `accuracy_m` at least 100), directions built from the rounded point, and a masked contact number. There is no recipient name, road, building, flat, floor, instructions or address lines. People in the Sedra app see the full address.
+- `orders.get` applies the same rule to `ship_to`: for AI assistants and API clients it returns `redacted: true` with city, province and country, a masked contact number, and null name, company, address lines and postal code. People in the Sedra app keep the full `ship_to`.
 - `locations.address.set` (branches, validated, dry_run)
 - `bookings.locations.upsert` (now accepts `structured_address`)
 
@@ -113,6 +114,7 @@ Creating or revoking share links is human-only.
   - **Where it runs.** The check runs inside cart completion, in the `completeCartWorkflow` validate hook (`src/workflows/hooks/complete-cart-guards.ts`, `lib/foulad/address/checkout-guard.ts`). Payment webhooks (`processPaymentWorkflow`) and server-side completions are therefore checked too.
     - The same hook applies the onboarding commercial lock (`assertCartCommercial`), with the sandbox test-checkout exception (`isSandboxTestCart`).
     - The HTTP middlewares on `/store/carts/{id}/complete` stay in place for clear error responses.
+    - Under `enforce`, the delivery-address check also runs when a payment session is created (`POST /store/payment-collections/{id}/payment-sessions`, next to the commercial lock), so a hosted-redirect gateway cannot take money for a cart that completion would refuse. It does nothing under `warn` or `off`. One gap remains: an address changed through the standard cart API after the session was created is caught only at completion.
   - **Nothing stored is trusted.** Address metadata is writable through the standard Medusa `POST /store/carts/{id}`, so:
     - Every server-written `sedra_address` carries `sedra_address_sig`, an HMAC over its canonical JSON. The key is `SEDRA_ADDRESS_SIGNING_KEY`, otherwise derived from `COOKIE_SECRET` / `JWT_SECRET`. Unsigned or edited addresses are refused (`delivery_address_unsigned`).
     - Every Medusa column `toMedusaAddress` writes (first and last name, phone, `address_1`, `address_2`, city, province, postal code, country) must still match. Otherwise the reason is `delivery_address_stale`.

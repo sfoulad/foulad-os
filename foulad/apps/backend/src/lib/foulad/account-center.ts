@@ -80,7 +80,8 @@ const fromMedusa = (a: any) => ({
   address_1: a.address_1, address_2: a.address_2, area: a.metadata?.area ?? null, block: a.metadata?.block ?? null, road: a.metadata?.road ?? null, building: a.metadata?.building ?? null,
   flat: a.metadata?.flat ?? null, instructions: a.metadata?.instructions ?? null, lat: a.metadata?.lat ?? null, lng: a.metadata?.lng ?? null, is_default: !!a.is_default_shipping,
   // Additive: the standard structured address, whether it is ready for delivery, and what is missing.
-  sedra_address: sedraAddressOf(a), ready_for_delivery: a.metadata?.sedra_address_complete === true, // the customer's own hint; checkout re-validates missing_for_delivery: a.metadata?.sedra_address_missing ?? null,
+  // ready_for_delivery is the customer's own hint; checkout re-validates the address on the server.
+  sedra_address: sedraAddressOf(a), ready_for_delivery: a.metadata?.sedra_address_complete === true, missing_for_delivery: a.metadata?.sedra_address_missing ?? null,
 })
 
 export async function listAddresses(c: C, customerId: string) {
