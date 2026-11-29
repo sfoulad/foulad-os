@@ -18,7 +18,7 @@ function fakeFetch(handler: (url: string, init: any) => { status?: number; body:
 
 beforeAll(() => {
   // Use the real provider hosts in these tests (a local .env may point at a stand-in server).
-  delete process.env.TAP_API_URL; delete process.env.CREDIMAX_API_BASE; delete process.env.BENEFIT_SANDBOX_URL
+  delete process.env.TAP_API_URL; delete process.env.CREDIMAX_API_BASE; delete process.env.BENEFIT_SANDBOX_HOST; delete process.env.BENEFIT_LIVE_HOST
 })
 
 describe("amounts", () => {
@@ -63,12 +63,22 @@ describe("CrediMax (Mastercard Gateway)", () => {
     expect(calls[0].url).toBe("https://credimax.gateway.mastercard.com/api/rest/version/100/merchant/TESTFOULAD/session")
     expect(calls[0].init.headers.authorization).toBe(`Basic ${Buffer.from("merchant.TESTFOULAD:pw").toString("base64")}`)
     expect(JSON.parse(calls[0].init.body)).toMatchObject({ apiOperation: "INITIATE_CHECKOUT", interaction: { operation: "PURCHASE", returnUrl: "https://api.sedra.one/r" }, order: { id: "payses_2", amount: "7.250", currency: "BHD" } })
-    expect(r.extra).toMatchObject({ session_id: "SESSION0002", success_indicator: "abc123" })
+    // The shopper can read payment session data: only a hash of successIndicator is kept.
+    expect(r.extra).toMatchObject({ session_id: "SESSION0002", success_indicator_hash: crypto.createHash("sha256").update("abc123").digest("hex") })
+    expect(JSON.stringify(r.extra)).not.toContain("abc123")
   })
-  it("only reports captured when the order is CAPTURED and the result indicator matches", async () => {
-    fakeFetch(() => ({ body: { status: "CAPTURED", amount: 7.25, currency: "BHD", totalCapturedAmount: 7.25, totalRefundedAmount: 0 } }))
-    expect((await credimax.fetchStatus(creds, "sandbox", "payses_2", { reference: "payses_2", returned: { resultIndicator: "abc123" }, extra: { success_indicator: "abc123" } })).status).toBe("captured")
-    expect((await credimax.fetchStatus(creds, "sandbox", "payses_2", { reference: "payses_2", returned: { resultIndicator: "zzz999" }, extra: { success_indicator: "abc123" } })).status).toBe("failed")
+  it("the order lookup is authoritative; the result indicator is only a recorded signal", async () => {
+    const extra = { success_indicator_hash: crypto.createHash("sha256").update("abc123").digest("hex") }
+    fakeFetch(() => ({ body: { id: "payses_2", status: "CAPTURED", amount: 7.25, currency: "BHD", totalCapturedAmount: 7.25, totalRefundedAmount: 0 } }))
+    const ok = await credimax.fetchStatus(creds, "sandbox", "payses_2", { reference: "payses_2", returned: { resultIndicator: "abc123" }, extra })
+    expect(ok).toMatchObject({ status: "captured", detail: { indicator: "match" } })
+    const odd = await credimax.fetchStatus(creds, "sandbox", "payses_2", { reference: "payses_2", returned: { resultIndicator: "zzz999" }, extra })
+    expect(odd).toMatchObject({ status: "captured", detail: { indicator: "mismatch" } })
+    // Legacy sessions stored the raw indicator: still compared.
+    expect((await credimax.fetchStatus(creds, "sandbox", "payses_2", { reference: "payses_2", returned: { resultIndicator: "abc123" }, extra: { success_indicator: "abc123" } })).detail).toMatchObject({ indicator: "match" })
+    // A matching indicator never completes an order the gateway does not report as captured.
+    fakeFetch(() => ({ body: { id: "payses_2", status: "FAILED", amount: 7.25, currency: "BHD", totalCapturedAmount: 0 } }))
+    expect((await credimax.fetchStatus(creds, "sandbox", "payses_2", { reference: "payses_2", returned: { resultIndicator: "abc123" }, extra })).status).toBe("failed")
   })
   it("refuses any gateway host outside the Mastercard Gateway", async () => {
     await expect(credimax.createCheckout({ ...creds, gateway_host: "evil.example.com" }, "sandbox", { reference: "x", amount: 1, currency: "bhd", return_url: "https://a" })).rejects.toThrow(/Mastercard/)
@@ -95,12 +105,14 @@ describe("BENEFIT", () => {
     expect(decryptTrandata(creds, sent.trandata)[0]).toMatchObject({ amt: "2.000", action: "1", currencycode: "048", udf1: "payses_3abc" })
     expect(r.redirect_url).toBe("https://test.benefit-gateway.bh/payment/paymentpage.htm?PaymentID=100202312345")
   })
-  it("completes only on a decrypted CAPTURED result for the same track id", async () => {
+  it("never completes from a browser-delivered result, even a genuine one (B1: unauthenticated CBC)", async () => {
     const ok = encryptTrandata(creds, [{ result: "CAPTURED", trackId: "payses3abc", udf1: "payses_3abc", amt: "2.000", paymentId: "1", transId: "9" }])
-    expect((await benefit.fetchStatus(creds, "sandbox", "payses3abc", { reference: "payses_3abc", returned: { trandata: ok } })).status).toBe("captured")
     const other = encryptTrandata(creds, [{ result: "CAPTURED", trackId: "someoneelse", udf1: "payses_3abc", amt: "2.000" }])
-    expect((await benefit.fetchStatus(creds, "sandbox", "payses3abc", { reference: "payses_3abc", returned: { trandata: other } })).status).toBe("failed")
-    expect((await benefit.fetchStatus(creds, "sandbox", "payses3abc", { reference: "payses_3abc", returned: { trandata: "zz" } })).status).toBe("failed")
+    const answers: any[] = []
+    for (const trandata of [ok, other, "zz", "00".repeat(32)]) answers.push(await benefit.fetchStatus(creds, "sandbox", "payses3abc", { reference: "payses_3abc", returned: { trandata } }))
+    // Identical answers whether it decrypts, matches or not: no padding or matching oracle.
+    for (const a of answers) expect(a).toEqual(answers[0])
+    expect(answers[0]).toMatchObject({ status: "pending", raw_status: "AWAITING_SERVER_CONFIRMATION" })
     expect((await benefit.fetchStatus(creds, "sandbox", "payses3abc", { reference: "payses_3abc" })).status).toBe("pending")
   })
 })
@@ -121,20 +133,33 @@ describe("BENEFIT classic tranportal (payment_init)", () => {
     expect(plain.get("trackid")).toBe(r.provider_ref); expect(plain.get("udf1")).toBe("payses_01ABC"); expect(plain.get("id")).toBe("qatranportal01")
     expect(r.redirect_url).not.toContain("password=pw")
   })
-  it("accepts only a CAPTURED result whose track id and reference match", async () => {
-    const ok = enc(paramString([["paymentid", "1"], ["result", "CAPTURED"], ["auth", "999"], ["ref", "R"], ["tranid", "T1"], ["trackid", "payses01ABC"], ["amt", "12.500"], ["udf1", "payses_01ABC"]]))
-    const s = await benefit.fetchStatus(creds, "sandbox", "payses01ABC", { reference: "payses_01ABC", returned: { trandata: ok } })
-    expect(s.status).toBe("captured"); expect(s.amount).toBe(12.5); expect(s.detail.trans_id).toBe("T1")
-    const other = await benefit.fetchStatus(creds, "sandbox", "payses01ABC", { reference: "payses_OTHER", returned: { trandata: ok } })
-    expect(other.status).toBe("failed")
+  it("captured, declined, cancelled, error text, forged and missing responses all stay pending until a server confirmation exists", async () => {
+    const r = (result: string) => enc(paramString([["paymentid", "1"], ["result", result], ["tranid", "T1"], ["trackid", "payses01ABC"], ["amt", "12.500"], ["udf1", "payses_01ABC"]]))
+    const seen = new Set<string>()
+    for (const returned of [{ trandata: r("CAPTURED") }, { trandata: r("NOT CAPTURED") }, { trandata: r("CANCELED") }, { ErrorText: "IPAY0100114-Duplicate Record" }, { trandata: "00".repeat(32) }]) {
+      const s = await benefit.fetchStatus(creds, "sandbox", "payses01ABC", { reference: "payses_01ABC", returned })
+      seen.add(JSON.stringify(s))
+    }
+    expect([...seen]).toEqual([JSON.stringify({ status: "pending", provider_ref: "payses01ABC", raw_status: "AWAITING_SERVER_CONFIRMATION" })])
+    expect((await benefit.fetchStatus(creds, "sandbox", "t1", { reference: "ref", returned: {} })).raw_status).toBe("NO_RESPONSE")
   })
-  it("declined, cancelled, error text, forged and missing responses never complete", async () => {
-    const r = (result: string) => enc(paramString([["result", result], ["trackid", "t1"], ["udf1", "ref"], ["amt", "1.000"]]))
-    expect((await benefit.fetchStatus(creds, "sandbox", "t1", { reference: "ref", returned: { trandata: r("NOT CAPTURED") } })).status).toBe("failed")
-    expect((await benefit.fetchStatus(creds, "sandbox", "t1", { reference: "ref", returned: { trandata: r("CANCELED") } })).status).toBe("canceled")
-    expect((await benefit.fetchStatus(creds, "sandbox", "t1", { reference: "ref", returned: { ErrorText: "IPAY0100114-Duplicate Record" } })).status).toBe("failed")
-    expect((await benefit.fetchStatus(creds, "sandbox", "t1", { reference: "ref", returned: { trandata: "00".repeat(32) } })).status).toBe("failed")
-    expect((await benefit.fetchStatus(creds, "sandbox", "t1", { reference: "ref", returned: {} })).status).toBe("pending")
+  it("refuses refunds without a server-confirmed transaction (B5)", async () => {
+    await expect(benefit.refund(creds, "sandbox", "payses01ABC", 1, "bhd", { reference: "payses_01ABC", refund_reference: "rf1" })).rejects.toThrow(/server-confirmed/)
+  })
+  it("ignores host overrides in production (B4)", async () => {
+    const env = process.env.NODE_ENV
+    process.env.BENEFIT_SANDBOX_HOST = "https://evil.example"
+    try {
+      process.env.NODE_ENV = "production"
+      const prod = await benefit.createCheckout(creds, "sandbox", { reference: "payses_01ABC", amount: 1, currency: "bhd", return_url: "https://api.sedra.one/r" })
+      expect(prod.redirect_url.startsWith("https://www.test.benefit-gateway.bh/")).toBe(true)
+      process.env.NODE_ENV = "test"
+      const local = await benefit.createCheckout(creds, "sandbox", { reference: "payses_01ABC", amount: 1, currency: "bhd", return_url: "https://api.sedra.one/r" })
+      expect(local.redirect_url.startsWith("https://evil.example/")).toBe(true)
+    } finally {
+      process.env.NODE_ENV = env
+      delete process.env.BENEFIT_SANDBOX_HOST
+    }
   })
   it("reads the hosted JSON response format too", () => {
     const hex = enc(encodeURIComponent(JSON.stringify([{ result: "CAPTURED", trackId: "t1", udf1: "ref", amt: "1.000" }])))

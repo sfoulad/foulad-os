@@ -56,7 +56,9 @@ export const PROVIDERS: ProviderDef[] = [
       f("secret_key", "Secret key", "المفتاح السري", true, true, { pattern: "^sk_(test|live)_[A-Za-z0-9]{8,}$", sandbox_pattern: "^sk_test_" }),
       f("publishable_key", "Publishable key", "المفتاح العام", false, true, { pattern: "^pk_(test|live)_[A-Za-z0-9]{8,}$", sandbox_pattern: "^pk_test_" }),
       f("merchant_id", "Merchant ID", "رقم التاجر", false, false, { pattern: "^[0-9]{3,20}$" }),
+      f("payment_source", "Payment page", "صفحة الدفع", false, false, { pattern: "^(src_all|src_card|src_bh\\.benefit)$", help: { en: "src_all (default: every method enabled on your Tap account, including BENEFIT and Apple Pay), src_card (cards only) or src_bh.benefit (BENEFIT page, BHD only)", ar: "src_all (الافتراضي: كل طرق الدفع المفعلة في حساب Tap ومنها BENEFIT وApple Pay)، أو src_card (البطاقات فقط)، أو src_bh.benefit (صفحة BENEFIT، بالدينار البحريني فقط)" } }),
     ],
+    note: "Hosted payment page (POST /v2/charges). sk_test_ keys for sandbox accounts, sk_live_ keys for live accounts. Apple Pay and BENEFIT appear on Tap's page when Tap enables them on the merchant account.",
   },
   {
     id: "benefit", name: "BENEFIT Payment Gateway", country: ["BH"], currencies: ["BHD"], methods: ["debit_card"], integration: "planned",
@@ -84,7 +86,7 @@ export const PROVIDERS: ProviderDef[] = [
       f("gateway_host", "Gateway host", "عنوان البوابة", false, false, { pattern: "^[a-z0-9-]+\\.gateway\\.mastercard\\.com$", help: { en: "Default credimax.gateway.mastercard.com", ar: "الافتراضي credimax.gateway.mastercard.com" } }),
       f("webhook_secret", "Webhook notification secret", "سر إشعارات الويب", true, false, { pattern: "^[A-Za-z0-9]{16,64}$", help: { en: "Merchant Administration > Admin > Webhook Notifications", ar: "إدارة التاجر > الإدارة > إشعارات الويب" } }),
     ],
-    note: "Field names will be confirmed against the provider's sandbox documentation.",
+    note: "Mastercard Gateway Hosted Checkout, API version 100 (INITIATE_CHECKOUT, PURCHASE). Sandbox accounts use a TEST merchant id on the same host. Webhooks need Webhook Notifications enabled in Merchant Administration.",
   },
 ]
 

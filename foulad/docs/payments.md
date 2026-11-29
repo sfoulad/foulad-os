@@ -43,9 +43,13 @@ Not determined: the public WooCommerce Store API of fouladstore.com did not resp
 during this work (its migration was in progress), and nothing was changed on those
 sites. Please confirm which gateways and merchant accounts each store uses.
 
-## Merchant gateways: CrediMax, BENEFIT, Tap (2026-11-29)
+## Merchant gateways: CrediMax, BENEFIT, Tap (updated 2026-11-29, hardening)
 
-Status: **implemented, pending credentials and provider verification**. No provider has been contacted; the email drafts stay unsent until the owner approves. Live collection and vendor payouts stay off.
+Status:
+- **Tap and CrediMax:** implemented and aligned with the providers' public documentation. Still pending confirmation with test credentials.
+- **BENEFIT:** cannot complete orders. Browser-delivered results are not trusted (see "Security review" below). It stays pending until a server-to-server confirmation is implemented and verified.
+
+No provider has been contacted, and live collection and vendor payouts stay off (`SEDRA_LIVE_PAYMENTS_ENABLED` unset).
 
 **Architecture.**
 - **Providers:** each gateway is a Medusa payment provider in `src/modules/payment-gateways`, one per mode:
@@ -53,67 +57,127 @@ Status: **implemented, pending credentials and provider verification**. No provi
   - `pp_credimax-sandbox_sedra` / `pp_credimax_sedra`
   - `pp_benefit-sandbox_sedra` / `pp_benefit_sedra`
   Sandbox ids contain "sandbox", so existing reports classify them as test data with no extra logic.
-- **Whose credentials:** every payment uses the credentials of the business that owns the cart or booking. The business is derived on the server from the payment session (cart or booking, then sales channel, then business), never from client input.
-- **Adapters:** `lib/foulad/gateways/{tap,credimax,benefit}.ts` implement checkout, status lookup, refund, connection test and webhook verification.
-- **Credentials:** stored AES-256-GCM sealed (`SEDRA_SECRETS_KEY`, Railway only). They are write-only: no API, app, MCP tool or storefront ever returns them.
-- **CrediMax hosts:** limited to `*.gateway.mastercard.com`, so a merchant setting cannot send credentials elsewhere.
+- **Whose credentials:** every payment uses the credentials of the business that owns the cart or booking. The business is derived on the server from the payment session, never from client input.
+- **Adapters:** `lib/foulad/gateways/{tap,credimax,benefit}.ts` implement checkout, status lookup, refund, refund lookup, connection test and webhook verification.
+- **Credentials:** stored AES-256-GCM sealed (`SEDRA_SECRETS_KEY`, Railway only) and write-only. Beyond that:
+  - Payment session data (which the shopper can read) is sanitized.
+  - Audit events are sanitized when they are written and again when they are read.
+  - Provider error messages and reconciliation errors are redacted.
+  - CrediMax keeps only a SHA-256 of `successIndicator`.
+- **Hosts:** CrediMax is limited to `*.gateway.mastercard.com`. The `TAP_API_URL`, `CREDIMAX_API_BASE` and `BENEFIT_*_HOST` overrides are ignored in production.
 
 **Payment flow.**
 1. The storefront creates a payment session with `data.return_url`, which must be on the business's own website.
-2. The provider's hosted page takes the payment. CrediMax needs the gateway's Checkout script, so `/sedra/payments/pay/{session}` on the API host opens it; storefronts never run scripts.
-3. The provider returns the shopper to `/sedra/payments/return/{session}`. That route records only the provider's reference (Tap `tap_id`, CrediMax `resultIndicator`, BENEFIT encrypted `trandata`), then sends the shopper to the storefront's `/checkout/return`.
-4. Completing the cart runs `authorizePayment`, which asks the provider for the truth:
-   - Tap: `GET /v2/charges/{id}`.
-   - CrediMax: retrieve the order, and the result indicator must match.
-   - BENEFIT: the decrypted result with a matching track id.
-   The provider's amount and currency must equal the session's. A redirect alone never completes an order.
-5. Webhooks (`/hooks/payment/{provider}`) are verified (Tap `hashstring` HMAC with the secret key; CrediMax `X-Notification-Secret`). Even then, the status is re-read from the provider before anything is recorded.
+2. The provider's hosted page takes the payment. CrediMax needs the gateway's Checkout script, so `/sedra/payments/pay/{session}` on the API host opens it.
+3. The provider returns the shopper to `/sedra/payments/return/{session}`. That route records the allow-listed return parameters as `gateway_return`:
+   - An identical repeat is recorded once, with at most 10 returns per session.
+   - Nothing is recorded after a confirmed capture.
+   - Nothing on this route marks a payment as paid.
+4. Completing the cart runs `authorizePayment`, which asks the provider server-side about the payment this session created:
+   - **Tap:** `GET /v2/charges/{id}`. The charge's `reference.transaction` must be this session. A different `tap_id` in the browser return is recorded (`return_mismatch`) and ignored.
+   - **CrediMax:** `GET …/order/{id}`. A capture needs CAPTURED (or a later paid state) with a positive `totalCapturedAmount`. `resultIndicator` is compared with the stored hash and recorded as a signal; the order lookup decides.
+   - **BENEFIT:** always `pending` (see below).
+5. The provider must report a finite, positive amount equal to the session amount (±0.0005) in the same currency. Otherwise the payment fails closed and an `amount_mismatch` event asks the business to review it.
+6. A confirmed capture is final: a later report of another status is ignored and recorded (`status_regression_ignored`). Reconciliation still shows the provider's own view.
+7. Webhooks (`/hooks/payment/{provider}`):
+   - **Verification:** Tap with the `hashstring` HMAC; CrediMax with `X-Notification-Secret`.
+   - **Same rules as the return:** the status is re-read from the provider before anything changes.
+   - **Redeliveries:** recorded once and acted on once. Tap redeliveries are matched on charge id and status; CrediMax redeliveries on `X-Notification-ID`.
+   - **Already captured:** a webhook for a payment Sedra has already captured does nothing.
+   - **Provider outage:** a webhook that arrives while the provider is unreachable is not marked as handled, so a redelivery can finish the job.
+   - **Refund notifications (Tap):** recorded only.
 
-**Refunds, reconciliation and reporting.**
-- **Refunds:** `orders.refund` (approval required) calls the provider's refund API through Medusa's refund workflow.
-- **Reconciliation:** `GET /sedra/app/businesses/{t}/payments/reconciliation` compares each gateway payment's captured and refunded amounts with the provider's records. It is read-only.
-- **Reporting:** payments appear in the merchant ledger (`/payments/transactions`, `/payments/summary`), the sales reports and the dashboard. They are always merchant money, never Sedra revenue. Sandbox accounts produce sandbox data, which production reports exclude.
+**Audit history** (`GET …/payments/accounts/{id}/events`) covers all three providers with these events:
+- `checkout_created`
+- `gateway_return`
+- `payment_checked` (once per outcome)
+- `return_mismatch`
+- `amount_mismatch`
+- `status_regression_ignored`
+- `webhook_received`
+- `refund_requested` / `refund_failed`
+- account lifecycle events
 
-**Merchant setup in Sedra Apple.**
-- `GET /payment-providers` returns the form fields and `pending_requirements`.
-- `POST /businesses/{t}/payments/accounts` with sandbox credentials.
-- `…/verify` makes a real check with the provider, with no money moving.
-- `…/enable` works for sandbox only.
-- Live accounts are refused (`live_payments_not_authorized`). Turning live collection on later needs the owner's approval, a verified live account, and `SEDRA_LIVE_PAYMENTS_ENABLED=1`.
-- Real merchants offer sandbox gateways only in a preview session (controlled test checkout).
+**Refunds.**
+- `orders.refund` (approval required) runs Medusa's refund workflow.
+- The provider reference comes from Medusa's refund idempotency key, so a retried refund cannot refund twice. Each provider uses it as follows:
+  - **Tap:** as `reference.idempotent`.
+  - **CrediMax:** as the REFUND transaction id.
+- A refund already recorded on the payment is not sent again.
+- Refund targets come only from server-side references.
+- **BENEFIT** refunds are refused until a server-confirmed transaction id exists.
 
-**Still pending (external).**
-- **Tap:** test keys to verify; account approval for live.
-- **CrediMax:** a TEST merchant profile and API password; the webhook secret from Merchant Administration; approval for live.
-- **BENEFIT:** confirm the classic tranportal flow on the test terminal.
-  - Default flow (updated 2026-11-29, checked against the merchant's earlier WooCommerce integration):
-    - `PaymentHTTP.htm?param=paymentInit` with a hex AES-256-CBC `trandata` parameter string. The IV is `PGKEYENCDECIVSPC`; the key is the 32-character terminal resource key.
-    - The result is posted back as an encrypted parameter string (`paymentid`, `result`, `auth`, `ref`, `tranid`, `trackid`, `amt`, `udf1-5`) or as `ErrorText`.
-  - Optional: the hosted JSON API, with the account field `protocol` set to `hosted_json`.
-  - Test host: `https://www.test.benefit-gateway.bh`. Overrides: `BENEFIT_SANDBOX_HOST`, `BENEFIT_LIVE_HOST`.
-  - Still to confirm on the test terminal: refund (action 2) and inquiry (action 8).
-  - BHD only.
+**Reconciliation** (`GET /sedra/app/businesses/{t}/payments/reconciliation` and MCP `finance.reconciliation`) is read-only:
+- It compares captured and refunded amounts with the provider's records.
+- Tap's charge object does not document a refund total, so each refund Sedra sent is looked up (`GET /v2/refunds/{id}`). CrediMax uses the order totals.
+- `refunds_source` says which method was used.
+
+### Verified from public documentation (no provider contacted)
+
+| Item | Source | Result |
+| --- | --- | --- |
+| Tap API base and version | developers.tap.company (Charges, Refunds references) | `https://api.tap.company/v2`, Bearer secret key; sandbox and live share the host, `sk_test_` / `sk_live_`. Sedra now refuses a key that does not match the account mode. |
+| Tap charge fields | Create a Charge, Tap WooCommerce plugin (github.com/Tap-Payments/Tap-WooCommerce-V2) | `amount`, `currency`, `customer` (first_name, email, `phone.country_code` + `phone.number`), `source.id`, `redirect.url`, `post.url`, `reference.transaction/order/idempotent`, optional `lang_code` header. **Fixed:** the phone number previously had no country code. |
+| Tap idempotency | "Idempotency in Payment Processing" | `reference.idempotent`, valid 24 hours, for charges and refunds; no idempotency header. |
+| Tap statuses | Charges reference | INITIATED, ABANDONED, CANCELLED, FAILED, DECLINED, RESTRICTED, CAPTURED, VOID, TIMEDOUT, UNKNOWN. **Fixed:** UNKNOWN and unrecognized statuses are now pending (they were final failures); "NOT CAPTURED" (BENEFIT test cards) is a failure. |
+| Tap webhook | Webhook guide | `hashstring` = HMAC-SHA256(secret key) over `x_id…x_amount…x_currency…x_gateway_reference…x_payment_reference…x_status…x_created…`. The amount is rounded to the currency's decimals (BHD, KWD, OMR, JOD 3; others 2). `created` is `transaction.created` for charges and `created` for refunds. Matches the existing implementation; refund notifications are now verified too. Tap's own plugin does not check the hash; Sedra does. |
+| Tap refunds | Create / Retrieve a Refund | `POST /v2/refunds` {charge_id, amount, currency, reason, reference.merchant/idempotent}; `GET /v2/refunds/{id}`. |
+| Tap BENEFIT and Apple Pay | Benefit and Apple Pay guides, test cards | `src_all` shows every method enabled on the account. `src_bh.benefit` opens the BENEFIT page (BHD only), now selectable with the optional `payment_source` field. Apple Pay on the hosted page needs Tap to enable it on the account. |
+| Mastercard Gateway version and operations | API reference v100 (Initiate Checkout, Retrieve Order, Refund) | `INITIATE_CHECKOUT`; `interaction.operation` PURCHASE is valid; `merchant.name` is required (max 40); `order.id` max 40; description max 127; `successIndicator` is always provided; the gateway appends `resultIndicator` to `returnUrl` for successful payments only. **Added:** `cancelUrl` and `order.notificationUrl`. |
+| Mastercard order statuses | Retrieve Order v100 | Full status list mapped. **Fixed:** AUTHENTICATION_UNSUCCESSFUL now fails; EXCESSIVELY_REFUNDED, DISPUTED and CHARGEBACK_PROCESSED are paid states. |
+| Mastercard refunds | Refund v100 | `PUT …/order/{orderId}/transaction/{transactionId}` with `apiOperation` REFUND and `transaction.amount/currency`; result SUCCESS / PENDING / FAILURE. |
+| Mastercard webhooks | Webhook Notifications guide | `X-Notification-Secret` (32 characters), `X-Notification-ID` (shared by duplicate deliveries), up to 20 attempts over 3 days. |
+| Merchant's former CrediMax plugin (read-only) | Old WooCommerce MPGS plugin | API version 73, PURCHASE, `successIndicator` compared on return, no order lookup, no refunds, no webhooks. Nothing further to adopt. The older MIGS (VPC) plugin is a legacy, different protocol and is not relevant. |
+
+### Security review (2026-11-29)
+
+| Finding | Severity | Status |
+| --- | --- | --- |
+| **B1.** BENEFIT browser results are forgeable: AES-CBC with a fixed IV and no MAC, and the shopper sees their own encrypted request. | Critical | **Fixed.** No browser-delivered result (trandata or ErrorText) completes, fails or refunds a BENEFIT payment; every one returns `pending` / `AWAITING_SERVER_CONFIRMATION`, without decryption (no padding or matching oracle). The QA acceptance test `benefit-forgery.unit.spec.ts` passes. A capture will need the tranportal inquiry (action 8), which is **not implemented** until it is confirmed with BENEFIT. |
+| **B2.** The amount check was skipped for a 0 or missing amount. | High | **Fixed.** Requires a finite, positive, equal amount and the same currency (fails closed). |
+| **B3.** A confirmed capture could be downgraded; the rate limit keyed on spoofable `cf-connecting-ip`. | Medium | **Capture finality fixed** (runtime and return route). **Rate limit deferred:** marked `TODO(clientIp)` until the Core-wide `clientIp()` helper lands. |
+| **B4.** BENEFIT host overrides were honoured in production; test cleanup used the wrong variable. | Low-medium | **Fixed.** |
+| **B5.** Refund targets came from browser-derived data. | Low | **Fixed.** Server-side references only; BENEFIT refunds are refused. |
+
+### Still pending (provider side)
+
+- **Tap** (test keys `sk_test_` / `pk_test_` from the Tap dashboard), confirm:
+  - The charge, retrieve, refund and retrieve-refund responses, including whether a charge includes refunds.
+  - The webhook `hashstring` on a real notification, including BHD's 3 decimals.
+  - The `tap_id` redirect parameter.
+  - BENEFIT and Apple Pay availability on the account.
+  - The `/v2/charges/list` connection check.
+- **CrediMax** (TEST merchant profile, API password, webhook secret):
+  - Confirm API version 100 is enabled for the profile.
+  - Confirm the Hosted Checkout page and `resultIndicator`.
+  - Confirm the `totalCapturedAmount` / `totalRefundedAmount` fields.
+  - Confirm the REFUND transaction and the webhook payload shape.
+- **BENEFIT** (merchant kit and test terminal):
+  - Obtain BENEFIT's documentation for a server-to-server result: the tranportal inquiry (action 8 by track id or payment id), or another channel BENEFIT documents.
+  - Implement it, test it on the test terminal, and only then let BENEFIT complete orders.
+  - Also confirm refunds (action 2).
+  - Other facts for the integration:
+    - Default request: `PaymentHTTP.htm?param=paymentInit` with a hex AES-256-CBC `trandata` parameter string (IV `PGKEYENCDECIVSPC`, 32-character resource key).
+    - Optional request format: hosted JSON (`protocol: hosted_json`).
+    - Test host: `https://www.test.benefit-gateway.bh`.
+    - Currency: BHD only.
 
 **Tests.**
-- `src/lib/foulad/__tests__/gateways.unit.spec.ts` covers the adapters against fake provider responses.
-- `tools/e2e/gateways-acceptance.mjs` runs the whole flow on qa-shop against a stand-in Tap server, locally only.
-- `tools/e2e/gateways-sandbox-acceptance.mjs` covers BENEFIT, CrediMax and Tap. It runs locally only, with stand-ins and a fictional BENEFIT key, so no provider is contacted. Cases:
-  - success, declined, cancelled, expired and duplicate payments
-  - wrong amount
-  - a BENEFIT result replayed onto another payment, or forged without the key
-  - CrediMax refund only after approval
-  - secrets never echoed (including to AI)
-  - live accounts refused
-  - audit events
-  Backend: `TAP_API_URL=http://localhost:9311 CREDIMAX_API_BASE=http://localhost:9313`. Both overrides are ignored in production.
+- `src/lib/foulad/__tests__/`:
+  - `gateways.unit.spec.ts`: adapters.
+  - `gateways-hardening.unit.spec.ts`: documentation alignment, statuses, hashstring, refunds and secret hygiene.
+  - `payment-runtime.unit.spec.ts`: session data without credentials, amount fail-closed, capture finality, refund idempotency, webhook redeliveries and outages.
+  - `benefit-forgery.unit.spec.ts`: the QA forgery test.
+  All use fake fetch and fictional credentials.
+- `tools/e2e/gateways-sandbox-acceptance.mjs`: local stand-ins only. BENEFIT checks now assert that no BENEFIT order completes. Backend: `TAP_API_URL=http://localhost:9311 CREDIMAX_API_BASE=http://localhost:9313` (ignored in production). The lead must rerun it against a restarted local backend.
 
 **Owner setup (when the test credentials are ready).** Never send credentials in chat or email to Sedra.
 1. In the Sedra app: Business → Payments → Add gateway → choose **Sandbox**.
 2. Enter the test credentials:
-   - BENEFIT: Tranportal ID (test alias), Tranportal password, terminal resource key.
-   - CrediMax: the `TEST…` merchant id and API password.
-   - Tap: `sk_test_…` and `pk_test_…`.
-3. Choose **Verify**, then **Enable**. Test on the QA business or in a preview session, using the providers' published test cards.
+   - Tap: `sk_test_…` and `pk_test_…`. Optional: payment page `src_all`, `src_card` or `src_bh.benefit`.
+   - CrediMax: the `TEST…` merchant id and API password. Optional: the webhook secret from Merchant Administration → Admin → Webhook Notifications, with notifications enabled.
+   - BENEFIT: Tranportal ID, password and terminal resource key. Checkout opens, but orders stay pending until the inquiry is implemented.
+3. Choose **Verify**, then **Enable**. Test on the QA business or in a preview session with the providers' published test cards.
 4. Live stays disabled until the sandbox results are reviewed and the owner approves. Then set `SEDRA_LIVE_PAYMENTS_ENABLED=1` and connect each live account separately.
 
 Merchant ids and portal details are kept only in the encrypted account settings, never in this repository.

@@ -1,16 +1,16 @@
 import crypto from "crypto"
-import { AbstractPaymentProvider, MedusaError, PaymentActions, PaymentSessionStatus } from "@medusajs/framework/utils"
+import { AbstractPaymentProvider, MedusaError, Modules, PaymentActions, PaymentSessionStatus } from "@medusajs/framework/utils"
 import type {
   AuthorizePaymentInput, AuthorizePaymentOutput, CancelPaymentInput, CancelPaymentOutput, CapturePaymentInput, CapturePaymentOutput,
   DeletePaymentInput, DeletePaymentOutput, GetPaymentStatusInput, GetPaymentStatusOutput, InitiatePaymentInput, InitiatePaymentOutput,
   ProviderWebhookPayload, RefundPaymentInput, RefundPaymentOutput, RetrievePaymentInput, RetrievePaymentOutput, UpdatePaymentInput,
   UpdatePaymentOutput, WebhookActionResult,
 } from "@medusajs/framework/types"
-import { gatewayOf, type GatewayStatus, type Mode } from "../../lib/foulad/gateways"
+import { gatewayOf, sanitizeDetail, stableRef, type GatewayStatus, type Mode } from "../../lib/foulad/gateways"
 import { rootContainer } from "../../lib/foulad/root-container"
 import { OFFLINE_METHOD_IDS, assertCheckoutMethod } from "../../lib/foulad/offline-payments"
 import {
-  PUBLIC_API, accountById, assertReturnUrl, credentialsOf, enabledAccount, lastReturn, liveAllowed, recordEvent, sessionOf, tenantName, tenantOfSession,
+  PUBLIC_API, accountById, assertReturnUrl, credentialsOf, enabledAccount, lastReturn, liveAllowed, recordEvent, recordEventOnce, sessionEvents, sessionOf, tenantName, tenantOfSession,
 } from "../../lib/foulad/gateway-runtime"
 
 /**
@@ -35,6 +35,7 @@ const num = (v: any): number => {
   return Number(v.toString?.())
 }
 const fail = (msg: string) => new MedusaError(MedusaError.Types.NOT_ALLOWED, msg)
+const PAID: string[] = ["captured", "partially_refunded", "refunded"]
 
 function make(gatewayId: "tap" | "credimax" | "benefit", mode: Mode) {
   return class extends AbstractPaymentProvider<Record<string, unknown>> {
@@ -74,20 +75,36 @@ function make(gatewayId: "tap" | "credimax" | "benefit", mode: Mode) {
       return {
         id: r.provider_ref,
         status: PaymentSessionStatus.PENDING,
-        data: { gateway: gatewayId, mode, tenant_id: tenantId, account_id: account.id, reference: sessionId, provider_ref: r.provider_ref, redirect_url: redirect, return_url: returnTo, amount, currency_code: currency, ...(r.extra ?? {}) },
+        // Payment session data is visible to the shopper: only public references, never credentials (sanitized).
+        data: sanitizeDetail({ gateway: gatewayId, mode, tenant_id: tenantId, account_id: account.id, reference: sessionId, provider_ref: r.provider_ref, redirect_url: redirect, return_url: returnTo, amount, currency_code: currency, ...(r.extra ?? {}) }),
       }
     }
 
+    /** Server-side status of this session's payment. The provider is asked about the payment this session created. */
     private async status(data: any) {
       const { c, account, creds } = await this.ctxFor(data)
       const returned = await lastReturn(c, account.tenant_id, account.id, data.reference)
-      // Tap sends the charge id back; it must be the charge this session created.
-      const ref = gatewayId === "tap" && returned?.tap_id && returned.tap_id !== data.provider_ref ? null : data.provider_ref
-      if (!ref) return { s: { status: "failed" as GatewayStatus, provider_ref: data.provider_ref, raw_status: "REFERENCE_MISMATCH" }, c, account }
-      const s = await this.gw.fetchStatus(creds, mode, ref, { reference: data.reference, returned, extra: data })
+      const s = await this.gw.fetchStatus(creds, mode, data.provider_ref, { reference: data.reference, returned, extra: data })
+      // Tap sends a charge id back. Sedra always looks up the charge it created, so a different id in the browser
+      // return can neither complete nor fail the payment; it is recorded for review.
+      const returnMismatch = gatewayId === "tap" && !!returned?.tap_id && returned.tap_id !== data.provider_ref
+      if (returnMismatch || (s as any).detail?.indicator === "mismatch") {
+        await recordEventOnce(c, account, "return_mismatch", { session_id: data.reference, provider_ref: data.provider_ref, gateway_status: s.status }, `return:${returned?.tap_id ?? returned?.resultIndicator ?? ""}`).catch(() => {})
+      }
       // The provider must confirm the exact amount and currency of this session.
-      if ((s.status === "captured" || s.status === "authorized") && ((s.amount && Math.abs(s.amount - Number(data.amount)) > 0.0005) || (s.currency && s.currency !== data.currency_code))) {
+      // Fail closed: a finite positive amount equal to the session amount (±0.0005) and the same currency.
+      const amt = Number(s.amount)
+      const amountOk = Number.isFinite(amt) && amt > 0 && Math.abs(amt - Number(data.amount)) <= 0.0005
+      if ((s.status === "captured" || s.status === "authorized") && (!amountOk || !s.currency || s.currency !== data.currency_code)) {
+        // Money may have moved at the wrong amount: never completes, and the business is told to review it.
+        await recordEventOnce(c, account, "amount_mismatch", { session_id: data.reference, provider_ref: s.provider_ref, expected: { amount: Number(data.amount), currency: data.currency_code }, provider: { amount: s.amount ?? null, currency: s.currency ?? null, status: s.status } }, `${s.amount}:${s.currency}:${s.status}`).catch(() => {})
         return { s: { ...s, status: "failed" as GatewayStatus, raw_status: "AMOUNT_MISMATCH" }, c, account }
+      }
+      // A confirmed capture is final: nothing later (another return, an error page, a provider hiccup) downgrades
+      // it. Refunds still show (they come from the provider's own records).
+      if (data.gateway_status && PAID.includes(data.gateway_status) && !PAID.includes(s.status)) {
+        await recordEventOnce(c, account, "status_regression_ignored", { session_id: data.reference, provider_ref: data.provider_ref, confirmed: data.gateway_status, reported: s.status, raw_status: s.raw_status ?? null }, `${s.status}:${s.raw_status ?? ""}`).catch(() => {})
+        return { s: { ...s, status: data.gateway_status as GatewayStatus }, c, account }
       }
       return { s, c, account }
     }
@@ -95,8 +112,9 @@ function make(gatewayId: "tap" | "credimax" | "benefit", mode: Mode) {
     async authorizePayment(input: AuthorizePaymentInput): Promise<AuthorizePaymentOutput> {
       const data: any = input.data ?? {}
       const { s, c, account } = await this.status(data)
-      await recordEvent(c, account, "payment_checked", { session_id: data.reference, provider_ref: s.provider_ref, status: s.status, raw_status: s.raw_status ?? null })
-      return { status: toStatus(s.status), data: { ...data, gateway_status: s.status, raw_status: s.raw_status ?? null, confirmed_at: new Date().toISOString(), detail: (s as any).detail ?? null } }
+      // Repeated checks with the same outcome are recorded once.
+      await recordEventOnce(c, account, "payment_checked", { session_id: data.reference, provider_ref: s.provider_ref, status: s.status, raw_status: s.raw_status ?? null }, `${s.status}:${s.raw_status ?? ""}`)
+      return { status: toStatus(s.status), data: { ...data, gateway_status: s.status, raw_status: s.raw_status ?? null, confirmed_at: new Date().toISOString(), detail: sanitizeDetail((s as any).detail ?? null) } }
     }
 
     async capturePayment(input: CapturePaymentInput): Promise<CapturePaymentOutput> {
@@ -110,13 +128,25 @@ function make(gatewayId: "tap" | "credimax" | "benefit", mode: Mode) {
     async refundPayment(input: RefundPaymentInput): Promise<RefundPaymentOutput> {
       const data: any = input.data ?? {}
       const { c, account, creds } = await this.ctxFor(data)
-      const refundRef = `rf${crypto.randomBytes(8).toString("hex")}`
       const amount = num(input.amount)
       if (!(amount > 0) || amount - Number(data.amount) > 0.0005) throw fail("Invalid refund amount")
-      const r = await this.gw.refund(creds, mode, data.provider_ref, amount, data.currency_code, { reference: data.detail?.trans_id ?? data.reference, refund_reference: refundRef })
-      await recordEvent(c, account, "refund_requested", { session_id: data.reference, provider_ref: data.provider_ref, refund_ref: r.refund_ref, amount, status: r.status })
+      // Medusa passes the refund's idempotency key; a retry of the same refund sends the same provider reference
+      // (Tap reference.idempotent, CrediMax transaction id, BENEFIT udf1), so the provider never refunds twice.
+      const key = (input.context as any)?.idempotency_key
+      const refundRef = key ? stableRef("rf", `${data.reference}:${key}`) : `rf${crypto.randomBytes(12).toString("hex")}`
+      const existing = (data.refunds ?? []).find((x: any) => x.key === refundRef && x.status !== "failed")
+      if (existing) return { data }
+      let r
+      try {
+        // B5: the refund target is only the server-side reference this session created (never browser-delivered data).
+        r = await this.gw.refund(creds, mode, data.provider_ref, amount, data.currency_code, { reference: data.reference, refund_reference: refundRef })
+      } catch (e: any) {
+        await recordEvent(c, account, "refund_failed", { session_id: data.reference, provider_ref: data.provider_ref, refund_key: refundRef, amount, message: String(e?.message ?? "").slice(0, 200) }).catch(() => {})
+        throw fail("The provider did not accept the refund")
+      }
+      await recordEvent(c, account, "refund_requested", { session_id: data.reference, provider_ref: data.provider_ref, refund_ref: r.refund_ref, refund_key: refundRef, amount, currency: data.currency_code, status: r.status, raw_status: r.raw_status ?? null })
       if (r.status === "failed") throw fail("The provider declined the refund")
-      return { data: { ...data, refunds: [...(data.refunds ?? []), { ref: r.refund_ref, amount, status: r.status, at: new Date().toISOString() }] } }
+      return { data: { ...data, refunds: [...(data.refunds ?? []), { ref: r.refund_ref, key: refundRef, amount, status: r.status, at: new Date().toISOString() }] } }
     }
 
     async cancelPayment(input: CancelPaymentInput): Promise<CancelPaymentOutput> {
@@ -147,13 +177,30 @@ function make(gatewayId: "tap" | "credimax" | "benefit", mode: Mode) {
         const sessionId = String(body?.reference?.transaction ?? body?.metadata?.sedra_reference ?? body?.order?.id ?? "")
         const session = sessionId ? await sessionOf(c, sessionId) : null
         if (!session?.data?.account_id) return { action: PaymentActions.NOT_SUPPORTED }
-        const { creds } = await this.ctxFor(session.data)
-        const v = this.gw.verifyWebhook(creds, payload.headers ?? {}, body)
+        const { creds, account } = await this.ctxFor(session.data)
+        const headers = Object.fromEntries(Object.entries(payload.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]))
+        const v = this.gw.verifyWebhook(creds, headers, body)
         if (!v || v.provider_ref !== (session.data as any).provider_ref) return { action: PaymentActions.NOT_SUPPORTED }
-        // Webhooks only nudge Sedra; the status is re-read from the provider before anything is recorded.
+        // Redeliveries (same notification id, or same payment and status) are recorded and acted on once.
+        const key = v.event_id ?? `${v.kind ?? "payment"}:${v.refund_ref ?? ""}:${v.status}`
+        const seen = await sessionEvents(c, account.tenant_id, account.id, session.id, ["webhook_received"], 50)
+        if (seen.some((e) => e.detail?.dedupe_key === key)) return { action: PaymentActions.NOT_SUPPORTED }
+        const note = { session_id: session.id, provider_ref: v.provider_ref, kind: v.kind ?? "payment", status: v.status, refund_ref: v.refund_ref ?? null }
+        if (v.kind === "refund") {
+          await recordEventOnce(c, account, "webhook_received", note, key)
+          return { action: PaymentActions.NOT_SUPPORTED }
+        }
+        // Webhooks only nudge Sedra; the status is re-read from the provider before anything is recorded. The
+        // notification is marked as handled only after that lookup worked, so a redelivery can still finish the job.
         const { s } = await this.status(session.data)
+        await recordEventOnce(c, account, "webhook_received", { ...note, confirmed_status: s.status }, key)
         const data = { session_id: session.id, amount: Number((session.data as any).amount) } as any
-        if (s.status === "captured") return { action: PaymentActions.SUCCESSFUL, data }
+        if (s.status === "captured") {
+          // Already captured in Sedra (the shopper's return got there first): nothing more to do.
+          const [p] = await c.resolve(Modules.PAYMENT).listPayments({ payment_session_id: session.id }, { take: 1, select: ["id", "captured_at"] }).catch(() => [])
+          if (p?.captured_at) return { action: PaymentActions.NOT_SUPPORTED }
+          return { action: PaymentActions.SUCCESSFUL, data }
+        }
         if (s.status === "authorized") return { action: PaymentActions.AUTHORIZED, data }
         if (s.status === "failed") return { action: PaymentActions.FAILED, data }
         return { action: PaymentActions.NOT_SUPPORTED }

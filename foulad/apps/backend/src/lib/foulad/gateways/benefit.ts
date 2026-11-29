@@ -11,17 +11,31 @@ import { type Gateway, GatewayError, fixed, http } from "./types"
  *   the response URL as encrypted `trandata` (a parameter string: paymentid, result, auth, ref, tranid, trackid, amt,
  *   udf1-5) or `ErrorText`.
  * - hosted_json: the newer hosted API (payment/API/hosted.htm) with JSON trandata.
- * The response is authenticated by the shared resource key: only BENEFIT and the merchant can produce it. A result
- * completes a payment only when it decrypts, says CAPTURED, and its track id, reference (udf1) and amount match.
- * Status: implemented from the merchant kit; PENDING VERIFICATION on BENEFIT's test terminal.
+ *
+ * SECURITY (QA security review, finding B1): the response trandata is NOT authenticated. It is AES-256-CBC with a
+ * fixed, public IV and no MAC, and the shopper sees their own encrypted request in the redirect URL, so CBC
+ * malleability lets a shopper forge a decryptable "result=CAPTURED" for their own session without the resource key.
+ * Therefore nothing delivered through the browser (trandata, ErrorText) can complete, fail or refund a payment:
+ * fetchStatus reports every browser-delivered result as "pending" with one and the same raw status, whether it
+ * decrypts, matches, or not (no padding or matching oracle). A capture can only come from a server-to-server
+ * confirmation (the tranportal inquiry, action 8 by track id / payment id), which is NOT implemented until it is
+ * confirmed against BENEFIT's documentation and test terminal. Until then BENEFIT cannot complete orders and
+ * refunds are refused (they need a server-confirmed transaction id).
+ * Status: checkout request implemented from the merchant kit; confirmation PENDING (inquiry not implemented).
  */
 const IV = Buffer.from("PGKEYENCDECIVSPC")
 const TEST_HOST = "https://www.test.benefit-gateway.bh"
 const LIVE_HOST = "https://www.benefit-gateway.bh"
-const hostFor = (mode: string) => (mode === "live" ? process.env.BENEFIT_LIVE_HOST || LIVE_HOST : process.env.BENEFIT_SANDBOX_HOST || TEST_HOST).replace(/\/$/, "")
+// Host overrides are for local stand-ins only: production always talks to BENEFIT's own hosts.
+const hostFor = (mode: string) => {
+  const local = process.env.NODE_ENV !== "production"
+  const h = mode === "live" ? (local && process.env.BENEFIT_LIVE_HOST) || LIVE_HOST : (local && process.env.BENEFIT_SANDBOX_HOST) || TEST_HOST
+  return h.replace(/\/$/, "")
+}
+/** The one answer for any result delivered through the shopper's browser (see SECURITY above). */
+export const BENEFIT_UNVERIFIED = "AWAITING_SERVER_CONFIRMATION"
 const initUrl = (mode: string) => `${hostFor(mode)}/payment/PaymentHTTP.htm?param=paymentInit`
 const hostedUrl = (mode: string) => `${hostFor(mode)}/payment/API/hosted.htm`
-const tranportalUrl = (mode: string) => `${hostFor(mode)}/payment/API/tranportal.htm`
 const protocolOf = (creds: Record<string, string>) => (creds.protocol === "hosted_json" ? "hosted_json" : "payment_init")
 
 const key = (creds: Record<string, string>) => {
@@ -46,7 +60,7 @@ export const decryptTrandata = (creds: Record<string, string>, hex: string) => J
 export function paramString(fields: Array<[string, string]>) {
   return fields.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&") + "&"
 }
-/** Decrypts a response in either format into lower-case keys. */
+/** Decrypts a response in either format into lower-case keys. Decryption is NOT authentication: never decide a payment from it. */
 export function readResponse(creds: Record<string, string>, hex: string): Record<string, string> {
   const text = decrypt(creds, hex.trim())
   let out: Record<string, any>
@@ -60,7 +74,6 @@ export function readResponse(creds: Record<string, string>, hex: string): Record
   return Object.fromEntries(Object.entries(out).map(([k, v]) => [k.toLowerCase(), String(v ?? "")]))
 }
 const trackId = (reference: string) => reference.replace(/[^A-Za-z0-9]/g, "").slice(-20)
-const FAILED = new Set(["NOT CAPTURED", "CANCELED", "CANCELLED", "DENIED BY RISK", "HOST TIMEOUT", "VOIDED", "NOT APPROVED", "FAILURE(SUSPECT)"])
 
 export const benefit: Gateway = {
   id: "benefit",
@@ -93,32 +106,15 @@ export const benefit: Gateway = {
     const page = rest.join(":")
     return { provider_ref: tid, redirect_url: `${page}${page.includes("?") ? "&" : "?"}PaymentID=${encodeURIComponent(paymentId)}`, extra: { payment_id: paymentId, protocol: "hosted_json" } }
   },
-  async fetchStatus(creds, _mode, providerRef, ctx) {
+  async fetchStatus(_creds, _mode, providerRef, ctx) {
+    // Browser-delivered results (trandata, ErrorText) are unauthenticated: they are not decrypted or interpreted
+    // here, and every one of them gets the same answer. Only a server-to-server inquiry may confirm a capture.
     const ret = ctx.returned ?? {}
-    if (ret.ErrorText || ret.Error) return { status: "failed", provider_ref: providerRef, raw_status: `ERROR: ${String(ret.ErrorText ?? ret.Error).slice(0, 120)}` }
-    const enc = ret.trandata
-    if (!enc) return { status: "pending", provider_ref: providerRef, raw_status: "NO_RESPONSE" }
-    let r: Record<string, string>
-    try {
-      r = readResponse(creds, enc)
-    } catch {
-      return { status: "failed", provider_ref: providerRef, raw_status: "UNREADABLE_RESPONSE" }
-    }
-    const result = (r.result ?? "").toUpperCase()
-    const matches = (r.trackid ?? "") === providerRef && (r.udf1 ?? "") === ctx.reference
-    const status = !matches ? "failed" : result === "CAPTURED" ? "captured" : FAILED.has(result) ? (result.startsWith("CANCEL") ? "canceled" : "failed") : "pending"
-    const amount = Number(r.amt ?? 0)
-    return {
-      status, provider_ref: providerRef, amount, captured: status === "captured" ? amount : 0, refunded: 0, currency: "bhd", raw_status: matches ? result || "UNKNOWN" : "MISMATCHED_RESPONSE",
-      detail: { payment_id: r.paymentid ?? null, trans_id: r.tranid ?? r.transid ?? null, ref: r.ref ?? null, auth: r.auth ?? r.authrespcode ?? null, post_date: r.postdate ?? null },
-    }
+    const delivered = !!(ret.trandata || ret.ErrorText || ret.Error)
+    return { status: "pending", provider_ref: providerRef, raw_status: delivered ? BENEFIT_UNVERIFIED : "NO_RESPONSE", refunded: undefined }
   },
-  async refund(creds, mode, providerRef, amount, currency, ctx) {
-    // Refund (action 2) against the original transaction id through the tranportal API.
-    const plain = [{ amt: fixed(amount, currency), action: "2", password: creds.tranportal_password, id: creds.tranportal_id, currencycode: "048", trackId: providerRef, transId: ctx.reference, udf1: ctx.refund_reference }]
-    const r = await http(tranportalUrl(mode), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify([{ id: creds.tranportal_id, trandata: encryptTrandata(creds, plain) }]) })
-    const first = Array.isArray(r.json) ? r.json[0] : r.json
-    if (!r.ok || String(first?.status) !== "1") throw new GatewayError(first?.errorText ?? `BENEFIT answered HTTP ${r.status}`, "provider_error", r.status)
-    return { refund_ref: ctx.refund_reference, status: "pending", raw_status: "SUBMITTED" }
+  async refund() {
+    // B5: a refund needs the original transaction id confirmed server-to-server, which needs the inquiry.
+    throw new GatewayError("BENEFIT refunds need a server-confirmed transaction (pending BENEFIT inquiry support)", "not_supported")
   },
 }

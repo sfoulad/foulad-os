@@ -4,6 +4,8 @@
  * real money or credentials are used: Tap and CrediMax run as local stand-ins, and BENEFIT's classic tranportal result
  * is posted back encrypted with a test resource key exactly as BENEFIT does.
  * For every provider: success, declined, cancelled, expired (no payment), duplicate completion and replayed results.
+ * BENEFIT never completes an order here: browser-delivered results are unauthenticated (security review B1), so BENEFIT
+ * stays pending until the server-to-server inquiry is implemented and verified on BENEFIT's test terminal.
  * Also: secrets are never echoed, live accounts are refused, and refunds need human approval.
  * Backend: TAP_API_URL=http://localhost:9311, CREDIMAX_API_BASE=http://localhost:9313, SEDRA_PUBLIC_API_URL=http://localhost:9000.
  *   DEV_AUTH_SECRET=... node gateways-sandbox-acceptance.mjs
@@ -161,10 +163,16 @@ for (const p of ["benefit", "credimax", "tap"]) {
     const back = await provider(p, sess, "captured")
     assert(back.status === 303, `return ${back.status}`)
     const done = await complete(c)
-    assert(done.json?.type === "order", `complete ${JSON.stringify(done.json).slice(0, 200)}`)
-    PROVIDERS[p].order = done.json.order
     PROVIDERS[p].cart = c
     PROVIDERS[p].sess = sess
+    if (p === "benefit") {
+      // Security review B1: a browser-delivered BENEFIT result (even a genuine CAPTURED one) is unauthenticated and
+      // never completes an order. BENEFIT stays pending until the server-to-server inquiry is implemented and verified.
+      assert(done.json?.type !== "order", "BENEFIT completed from a browser-delivered result")
+      return
+    }
+    assert(done.json?.type === "order", `complete ${JSON.stringify(done.json).slice(0, 200)}`)
+    PROVIDERS[p].order = done.json.order
   })
   await check(`${p}: declined payment never completes the order`, async () => {
     const { cart: c, sess } = await session(p)
@@ -186,11 +194,12 @@ for (const p of ["benefit", "credimax", "tap"]) {
     await provider(p, sess, "captured", { amount: p === "benefit" ? "0.001" : 0.001 })
     assert((await complete(c)).json?.type !== "order", "wrong amount accepted")
   })
-  await check(`${p}: duplicate completion returns the same order; no second order or capture`, async () => {
+  if (p !== "benefit") await check(`${p}: duplicate completion returns the same order; no second order or capture`, async () => {
     const again = await complete(PROVIDERS[p].cart)
     const id = again.json?.order?.id ?? again.json?.id
     assert(again.json?.type === "order" ? id === PROVIDERS[p].order.id : again.status >= 400, `duplicate ${again.status} ${JSON.stringify(again.json).slice(0, 200)}`)
-    if (p !== "benefit") { const back = await provider(p, PROVIDERS[p].sess, "captured"); assert(back.status === 303, "duplicate return accepted harmlessly") }
+    const back = await provider(p, PROVIDERS[p].sess, "captured")
+    assert(back.status === 303, "duplicate return accepted harmlessly")
   })
 }
 
@@ -205,6 +214,11 @@ await check("benefit: a result forged without the resource key is refused", asyn
   const forged = Buffer.concat([wrong.update(`result=CAPTURED&trackid=x&udf1=${sess.id}&amt=1&`, "utf8"), wrong.final()]).toString("hex")
   await provider("benefit", sess, "captured", { trandata: forged })
   assert((await complete(c)).json?.type !== "order", "forged result accepted")
+})
+await check("benefit: an error posted after a result changes nothing and never completes", async () => {
+  const back = await provider("benefit", PROVIDERS.benefit.sess, "error")
+  assert(back.status === 303, `return ${back.status}`)
+  assert((await complete(PROVIDERS.benefit.cart)).json?.type !== "order", "BENEFIT completed")
 })
 await check("credimax: refund needs human approval, then reaches the gateway", async () => {
   const r = await call("POST", "/sedra/app/invoke/orders.refund", { token: admin, body: { tenant: QA, input: { order_id: PROVIDERS.credimax.order.id, amount: 0.5, note: "QA refund" }, idempotency_key: `rf-${rid()}` } })
