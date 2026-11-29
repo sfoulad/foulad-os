@@ -8,8 +8,9 @@ import { getPolicy } from "../onboarding/policy"
 import { TenantScope, assertScopedOrder } from "../scope"
 import { PUBLIC_API } from "../gateway-runtime"
 import { maskPhone } from "../redact"
+import { isPerson } from "../ai-disclosure"
 import { schemaFor } from "./schema"
-import { buildingKey, contributeBuildingFromOrder, inputOfStored, sedraAddressOf, shareTokenHash, storedDeliveryStatus, toMedusaAddress, validateAddress, type AddressInputT, type SedraAddress } from "./core"
+import { buildingKey, contributeBuildingFromOrder, deliveryReadiness, inputOfStored, sedraAddressOf, shareTokenHash, storedDeliveryStatus, toMedusaAddress, validateAddress, type AddressInputT, type SedraAddress } from "./core"
 
 /**
  * Delivery addresses across sales channels: the cart's structured delivery address, checkout enforcement, the
@@ -136,48 +137,56 @@ const directions = (lat: number, lng: number) => ({
 })
 
 /**
- * person: a team member in the Sedra app (everything). courier: a share link (exact point; contact only when chosen).
- * assistant: AI assistants and API clients: area and block with a point rounded to about 100 m (3 decimals), no
- * name, road, building, flat, floor or instructions, and a masked number. Same keys in every view (additive).
+ * person: a team member in the Sedra app (everything; unchanged from v1). courier: a share link (exact point; contact
+ * only when chosen). assistant: AI assistants and API clients, minimum-necessary disclosure: country, region, area,
+ * city and block, an area-level point (2 decimals, about 1 km; no directions), readiness for delivery and has_*
+ * booleans. No name, phone (not even masked), road, building, flat, floor, instructions or postal code.
  */
 export type DeliveryViewMode = "person" | "courier" | "assistant"
 
-export function deliveryView(sa: SedraAddress | null, mode: DeliveryViewMode, opts: { contact?: boolean } = {}) {
+export function deliveryView(sa: SedraAddress | null, mode: DeliveryViewMode, opts: { contact?: boolean; readiness?: { ready_for_delivery: boolean; missing_for_delivery: string[] } } = {}) {
   if (!sa) return null
   if (mode === "assistant") {
     const l = sa.location
-    const point = l && typeof l.lat === "number" && typeof l.lng === "number" ? { lat: round(l.lat), lng: round(l.lng) } : null
+    const point = l && typeof l.lat === "number" && typeof l.lng === "number" ? { lat: round(l.lat, 2), lng: round(l.lng, 2) } : null
     return {
-      redacted: true, recipient_name: null, phone: maskPhone(sa.phone),
-      country_code: sa.country_code, area: sa.area, region: sa.region, block: sa.block, road: null, building: null, flat: null, floor: null, instructions: null,
-      address_1: null, address_2: null, city: sa.city, postal_code: sa.postal_code,
+      redacted: true, recipient_name: null, has_recipient_name: !!sa.recipient_name, phone: null, has_phone: !!sa.phone,
+      country_code: sa.country_code, area: sa.area, region: sa.region, block: sa.block, road: null, building: null, flat: null, floor: null, instructions: null, has_instructions: !!sa.instructions,
+      address_1: null, address_2: null, city: sa.city, postal_code: null,
       address_text: [sa.block && `Block ${sa.block}`, sa.area, sa.region ?? sa.city].filter(Boolean).join(", ") || null,
-      location: point ? { ...point, accuracy_m: Math.max(100, l!.accuracy_m ?? 0), source: l!.source, confirmed: l!.confirmed, rounded: true } : null,
-      verification: sa.verification, directions: point ? directions(point.lat, point.lng) : null,
+      location: point ? { ...point, precision: "area", accuracy_m: 1000, confirmed: !!l!.confirmed, rounded: true } : null,
+      verification: sa.verification, ready_for_delivery: opts.readiness?.ready_for_delivery ?? null, missing_for_delivery: opts.readiness?.missing_for_delivery ?? null,
+      directions: null,
     }
   }
   const contact = mode === "person" || !!opts.contact
   return {
-    redacted: false, recipient_name: sa.recipient_name, phone: contact ? sa.phone : maskPhone(sa.phone),
+    recipient_name: sa.recipient_name, phone: contact ? sa.phone : maskPhone(sa.phone),
     country_code: sa.country_code, area: sa.area, region: sa.region, block: sa.block, road: sa.road, building: sa.building, flat: sa.flat, floor: sa.floor, instructions: sa.instructions,
     address_1: sa.address_1, address_2: sa.address_2, city: sa.city, postal_code: sa.postal_code, address_text: sa.address_text,
-    location: sa.location ? { lat: sa.location.lat, lng: sa.location.lng, accuracy_m: sa.location.accuracy_m, source: sa.location.source, confirmed: sa.location.confirmed, rounded: false } : null,
+    location: sa.location ? { lat: sa.location.lat, lng: sa.location.lng, accuracy_m: sa.location.accuracy_m, source: sa.location.source, confirmed: sa.location.confirmed } : null,
     verification: sa.verification, directions: sa.location ? directions(sa.location.lat, sa.location.lng) : null,
   }
+}
+
+async function orderStatus(c: C, orderId: string) {
+  const { data: [o] } = await query(c).graph({ entity: "order", fields: ["id", "status"], filters: { id: orderId } })
+  return o?.status ?? null
 }
 
 /** Delivery location of one of the business's own orders (tenant-isolated; snapshot when present, else live). */
 export async function orderDeliveryLocation(c: C, ctx: { tenantId: string; vendorId?: string | null; actor: any; courier?: { contact: boolean } }, orderId: string) {
   await assertScopedOrder({ container: c, tenantId: ctx.tenantId, vendorId: ctx.vendorId ?? null }, orderId)
-  const { data: [o] } = await query(c).graph({ entity: "order", fields: ["id", "display_id", "status", "metadata", "shipping_address.*", "shipping_methods.name"], filters: { id: orderId } })
+  const { data: [o] } = await query(c).graph({ entity: "order", fields: ["id", "display_id", "metadata", "shipping_address.*", "shipping_methods.name"], filters: { id: orderId } })
   if (!o) throw new FouladError("not_found", "Order not found")
   const snap = o.metadata?.sedra_delivery
   const sa: SedraAddress | null = snap?.address ?? sedraAddressOf(o.shipping_address)
-  const mode: DeliveryViewMode = ctx.courier ? "courier" : ctx.actor?.type === "user" ? "person" : "assistant"
+  const mode: DeliveryViewMode = ctx.courier ? "courier" : isPerson(ctx.actor) ? "person" : "assistant"
+  const readiness = mode === "assistant" && sa ? deliveryReadiness(await schemaFor(c, sa.country_code), sa) : undefined
   return {
-    order_id: o.id, display_id: o.display_id, status: o.status ?? null, method: snap?.method ?? o.shipping_methods?.[0]?.name ?? null,
+    order_id: o.id, display_id: o.display_id, method: snap?.method ?? o.shipping_methods?.[0]?.name ?? null,
     snapshot: snap ? { captured_at: snap.captured_at, hash: snap.hash, immutable: true } : { captured_at: null, hash: null, immutable: false, note: "Order placed before delivery snapshots; showing the stored order address." },
-    delivery_address: deliveryView(sa, mode, { contact: ctx.courier?.contact }),
+    delivery_address: deliveryView(sa, mode, { contact: ctx.courier?.contact, readiness }),
     delivery: snap?.delivery ?? null,
   }
 }
@@ -193,7 +202,7 @@ export async function createLocationShare(c: C, actor: any, tenantId: string, or
   if (actor.type !== "user") throw new FouladError("forbidden", "Location links are created by a person in the Sedra app", { reason: "human_only" })
   await assertScopedOrder({ container: c, tenantId, vendorId: null }, orderId)
   const loc = await orderDeliveryLocation(c, { tenantId, actor }, orderId)
-  if (loc.status === "canceled") throw new FouladError("conflict", "This order is canceled", { reason: "order_canceled" })
+  if ((await orderStatus(c, orderId)) === "canceled") throw new FouladError("conflict", "This order is canceled", { reason: "order_canceled" })
   if (!loc.delivery_address?.location) throw new FouladError("conflict", "This order has no map location to share", { reason: "no_location" })
   const token = `sdr_loc_${crypto.randomBytes(24).toString("base64url")}`
   const hours = Math.min(Math.max(b.hours ?? 24, 1), 72)
@@ -258,7 +267,7 @@ export async function sharedLocation(c: C, token: string) {
   )
   if (!(r?.rows ?? []).length) throw expired()
   const loc = await orderDeliveryLocation(c, { tenantId: row.tenant_id, actor: { type: "share" }, courier: { contact: !!row.include_contact } }, row.order_id)
-  if (loc.status === "canceled") throw expired()
+  if ((await orderStatus(c, row.order_id)) === "canceled") throw expired()
   const t = await c.resolve(TENANT_MODULE).retrieveTenant(row.tenant_id).catch(() => null)
   const d = loc.delivery_address!
   return {
