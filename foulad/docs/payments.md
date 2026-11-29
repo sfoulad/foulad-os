@@ -85,11 +85,38 @@ Status: **implemented, pending credentials and provider verification**. No provi
 **Still pending (external).**
 - **Tap:** test keys to verify; account approval for live.
 - **CrediMax:** a TEST merchant profile and API password; the webhook secret from Merchant Administration; approval for live.
-- **BENEFIT:** the official merchant kit and a test terminal. Its message format, hosts, refund path and inquiry action are implemented from the common BENEFIT/FSS kit format and must be confirmed. Hosts can be overridden with `BENEFIT_SANDBOX_URL` and `BENEFIT_LIVE_URL`.
+- **BENEFIT:** confirm the classic tranportal flow on the test terminal.
+  - Default flow (updated 2026-11-29, checked against the merchant's earlier WooCommerce integration):
+    - `PaymentHTTP.htm?param=paymentInit` with a hex AES-256-CBC `trandata` parameter string. The IV is `PGKEYENCDECIVSPC`; the key is the 32-character terminal resource key.
+    - The result is posted back as an encrypted parameter string (`paymentid`, `result`, `auth`, `ref`, `tranid`, `trackid`, `amt`, `udf1-5`) or as `ErrorText`.
+  - Optional: the hosted JSON API, with the account field `protocol` set to `hosted_json`.
+  - Test host: `https://www.test.benefit-gateway.bh`. Overrides: `BENEFIT_SANDBOX_HOST`, `BENEFIT_LIVE_HOST`.
+  - Still to confirm on the test terminal: refund (action 2) and inquiry (action 8).
+  - BHD only.
 
 **Tests.**
 - `src/lib/foulad/__tests__/gateways.unit.spec.ts` covers the adapters against fake provider responses.
 - `tools/e2e/gateways-acceptance.mjs` runs the whole flow on qa-shop against a stand-in Tap server, locally only.
+- `tools/e2e/gateways-sandbox-acceptance.mjs` covers BENEFIT, CrediMax and Tap. It runs locally only, with stand-ins and a fictional BENEFIT key, so no provider is contacted. Cases:
+  - success, declined, cancelled, expired and duplicate payments
+  - wrong amount
+  - a BENEFIT result replayed onto another payment, or forged without the key
+  - CrediMax refund only after approval
+  - secrets never echoed (including to AI)
+  - live accounts refused
+  - audit events
+  Backend: `TAP_API_URL=http://localhost:9311 CREDIMAX_API_BASE=http://localhost:9313`. Both overrides are ignored in production.
+
+**Owner setup (when the test credentials are ready).** Never send credentials in chat or email to Sedra.
+1. In the Sedra app: Business → Payments → Add gateway → choose **Sandbox**.
+2. Enter the test credentials:
+   - BENEFIT: Tranportal ID (test alias), Tranportal password, terminal resource key.
+   - CrediMax: the `TEST…` merchant id and API password.
+   - Tap: `sk_test_…` and `pk_test_…`.
+3. Choose **Verify**, then **Enable**. Test on the QA business or in a preview session, using the providers' published test cards.
+4. Live stays disabled until the sandbox results are reviewed and the owner approves. Then set `SEDRA_LIVE_PAYMENTS_ENABLED=1` and connect each live account separately.
+
+Merchant ids and portal details are kept only in the encrypted account settings, never in this repository.
 
 ## Offline payments (2026-11-29)
 
