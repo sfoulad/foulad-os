@@ -15,6 +15,12 @@ import { execFileSync } from "node:child_process"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)) { console.error("onboarding-acceptance is local-only (it edits dates in the local database)."); process.exit(2) }
+// SQL goes to DATABASE_URL when set: it must be a local database too.
+if (process.env.DATABASE_URL) {
+  let host = null
+  try { host = new URL(process.env.DATABASE_URL).hostname.replace(/^\[|\]$/g, "") } catch {}
+  if (!["localhost", "127.0.0.1", "::1"].includes(host)) { console.error("onboarding-acceptance is local-only: DATABASE_URL must point at localhost, 127.0.0.1 or ::1."); process.exit(2) }
+}
 const SECRET = process.env.DEV_AUTH_SECRET
 if (!SECRET) { console.error("DEV_AUTH_SECRET is required"); process.exit(2) }
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
