@@ -100,7 +100,8 @@ export const tap: Gateway = {
     if (!r.ok || !r.json?.id || !r.json?.transaction?.url) throw new GatewayError(r.json?.errors?.[0]?.description ?? `Tap answered HTTP ${r.status}`, "provider_error", r.status)
     return { provider_ref: r.json.id, redirect_url: r.json.transaction.url }
   },
-  async fetchStatus(creds, _mode, providerRef, ctx) {
+  async fetchStatus(creds, mode, providerRef, ctx) {
+    assertKeyMode(creds, mode)
     const r = await http(`${BASE()}/v2/charges/${encodeURIComponent(providerRef)}`, { headers: auth(creds) })
     if (!r.ok || !r.json?.id) throw new GatewayError(`Tap answered HTTP ${r.status}`, "provider_error", r.status)
     const c = r.json
@@ -129,7 +130,8 @@ export const tap: Gateway = {
     const raw = norm(r.json.status)
     return { refund_ref: r.json.id, status: refundStatus(raw), raw_status: raw }
   },
-  async fetchRefund(creds, _mode, _providerRef, refundRef) {
+  async fetchRefund(creds, mode, _providerRef, refundRef) {
+    assertKeyMode(creds, mode)
     const r = await http(`${BASE()}/v2/refunds/${encodeURIComponent(refundRef)}`, { headers: auth(creds) })
     if (!r.ok || !r.json?.id) throw new GatewayError(`Tap answered HTTP ${r.status}`, "provider_error", r.status)
     const raw = norm(r.json.status)

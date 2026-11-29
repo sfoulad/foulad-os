@@ -70,6 +70,10 @@ function split(def: ProviderDef, mode: "sandbox" | "live", input: Record<string,
     if (mode === "sandbox" && fd.sandbox_pattern && !new RegExp(fd.sandbox_pattern).test(v)) {
       throw new FouladError("invalid_input", `${fd.label.en} is not a test credential; only sandbox credentials are accepted`, { field: k, reason: "live_credential_in_sandbox" })
     }
+    // The reverse: a live account never holds a test credential (it would silently run test payments as "live").
+    if (mode === "live" && fd.sandbox_pattern && new RegExp(fd.sandbox_pattern).test(v)) {
+      throw new FouladError("invalid_input", `${fd.label.en} is a test credential; a live account needs live credentials`, { field: k, reason: "test_credential_in_live" })
+    }
     ;(fd.secret ? sec : pub)[k] = v
   }
   return { pub, sec }

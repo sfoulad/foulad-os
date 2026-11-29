@@ -85,7 +85,7 @@ export const PROVIDERS: ProviderDef[] = [
     requirements: [{ en: "CrediMax test merchant profile (TEST merchant id and API password) to verify the integration", ar: "ملف تاجر تجريبي من CrediMax للتحقق من التكامل" }, { en: "CrediMax approval for live payments", ar: "موافقة CrediMax على الدفع الفعلي" }],
     supports: { refunds: true, partial_refunds: true, webhooks: true, saved_cards: false, split_payments: false },
     fields: [
-      f("merchant_id", "Merchant ID", "رقم التاجر", false, true, { pattern: "^[A-Za-z0-9]{3,40}$", sandbox_pattern: "^TEST" }),
+      f("merchant_id", "Merchant ID", "رقم التاجر", false, true, { pattern: "^[A-Za-z0-9]{3,40}$", sandbox_pattern: "^[Tt][Ee][Ss][Tt]" }),
       f("api_password", "API password", "كلمة مرور الواجهة", true),
       f("gateway_host", "Gateway host", "عنوان البوابة", false, false, { pattern: "^[a-z0-9-]+\\.gateway\\.mastercard\\.com$", help: { en: "Default credimax.gateway.mastercard.com", ar: "الافتراضي credimax.gateway.mastercard.com" } }),
       f("webhook_secret", "Webhook notification secret", "سر إشعارات الويب", true, false, { pattern: "^[A-Za-z0-9]{16,64}$", help: { en: "Merchant Administration > Admin > Webhook Notifications", ar: "إدارة التاجر > الإدارة > إشعارات الويب" } }),

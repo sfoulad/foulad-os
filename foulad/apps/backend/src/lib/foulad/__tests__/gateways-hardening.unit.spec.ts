@@ -178,6 +178,54 @@ describe("CrediMax (Mastercard Gateway v100)", () => {
   })
 })
 
+describe("sandbox credentials never reach a live merchant (owner rule)", () => {
+  const input = { reference: "payses_M1", amount: 1, currency: "bhd", return_url: "https://api.sedra.one/r" }
+  const ctx = { reference: "payses_M1" }
+  const refundCtx = { reference: "payses_M1", refund_reference: "rf1" }
+  it("CrediMax: a sandbox account needs a TEST merchant id on every call, before any request", async () => {
+    const live = { merchant_id: "FICTIONLIVE01", api_password: "fictional-pw" }
+    fakeFetch(() => ({ body: { session: { id: "SESSION0000000000000000000000009" }, status: "CAPTURED" } }))
+    await expect(credimax.createCheckout(live, "sandbox", input)).rejects.toMatchObject({ reason: "invalid_credentials" })
+    await expect(credimax.fetchStatus(live, "sandbox", "o1", ctx)).rejects.toMatchObject({ reason: "invalid_credentials" })
+    await expect(credimax.refund(live, "sandbox", "o1", 1, "bhd", refundCtx)).rejects.toMatchObject({ reason: "invalid_credentials" })
+    await expect(credimax.fetchRefund!(live, "sandbox", "o1", "rf1")).rejects.toMatchObject({ reason: "invalid_credentials" })
+    expect(await credimax.testConnection(live, "sandbox")).toMatchObject({ ok: false, message: expect.stringMatching(/TEST merchant id/) })
+    expect(calls).toHaveLength(0)
+  })
+  it("CrediMax: TEST is case-insensitive for sandbox, and a live account refuses a TEST id", async () => {
+    fakeFetch(() => ({ status: 404, body: {} }))
+    expect(await credimax.testConnection({ merchant_id: "testfiction01", api_password: "x" }, "sandbox")).toEqual({ ok: true })
+    calls = []
+    await expect(credimax.createCheckout({ merchant_id: "TESTFICTION01", api_password: "x" }, "live", input)).rejects.toThrow(/cannot use a TEST merchant id/)
+    await expect(credimax.fetchStatus({ merchant_id: "TestFiction01", api_password: "x" }, "live", "o1", ctx)).rejects.toMatchObject({ reason: "invalid_credentials" })
+    expect(calls).toHaveLength(0)
+  })
+  it("Tap: the key prefix must match the mode on every call that reaches Tap", async () => {
+    fakeFetch(() => ({ body: { id: "chg_1", status: "CAPTURED", amount: 1, currency: "BHD" } }))
+    const live = { secret_key: "sk_live_fictional0001" }
+    await expect(tap.createCheckout(live, "sandbox", input)).rejects.toMatchObject({ reason: "invalid_credentials" })
+    await expect(tap.fetchStatus(live, "sandbox", "chg_1", ctx)).rejects.toMatchObject({ reason: "invalid_credentials" })
+    await expect(tap.refund(live, "sandbox", "chg_1", 1, "bhd", refundCtx)).rejects.toMatchObject({ reason: "invalid_credentials" })
+    await expect(tap.fetchRefund!(live, "sandbox", "chg_1", "re_1")).rejects.toMatchObject({ reason: "invalid_credentials" })
+    await expect(tap.fetchStatus({ secret_key: "sk_test_fictional0001" }, "live", "chg_1", ctx)).rejects.toMatchObject({ reason: "invalid_credentials" })
+    expect(calls).toHaveLength(0)
+  })
+  it("BENEFIT: sandbox uses the test host; host overrides are ignored in production", async () => {
+    const { buildBenefitCheckout } = require("../gateways/benefit")
+    const creds = { tranportal_id: "qatranportal01", tranportal_password: "pw", resource_key: "A".repeat(32) }
+    const env = process.env.NODE_ENV
+    process.env.BENEFIT_SANDBOX_HOST = "https://www.benefit-gateway.bh" // a misconfigured override pointing at live
+    try {
+      process.env.NODE_ENV = "production"
+      const r = await buildBenefitCheckout(creds, "sandbox", input)
+      expect(r.redirect_url.startsWith("https://www.test.benefit-gateway.bh/")).toBe(true)
+    } finally {
+      process.env.NODE_ENV = env
+      delete process.env.BENEFIT_SANDBOX_HOST
+    }
+  })
+})
+
 describe("BENEFIT reconciliation", () => {
   it("does not claim a refund total it cannot see", async () => {
     const s = await benefit.fetchStatus({ tranportal_id: "x", tranportal_password: "y", resource_key: "A".repeat(32) }, "sandbox", "t", { reference: "r" })

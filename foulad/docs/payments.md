@@ -67,6 +67,10 @@ No provider has been contacted, and live collection and vendor payouts stay off 
   - Audit events are sanitized when they are written and again when they are read.
   - Provider error messages and reconciliation errors are redacted.
   - CrediMax keeps only a SHA-256 of `successIndicator`.
+- **Sandbox can never transact for real (owner rule).** The adapters check this before every outbound call (checkout, status, refund, refund lookup, connection test), and credential saving checks it too: a live account refuses test credentials and a sandbox account refuses live ones.
+  - **CrediMax:** sandbox and live share the gateway host, so the merchant id decides. A sandbox account needs a Mastercard Gateway test profile (merchant id starting with `TEST`, any case), and a live account must not use one.
+  - **Tap:** `sk_test_` keys for sandbox, `sk_live_` keys for live.
+  - **BENEFIT:** a sandbox account always uses the test host, and host overrides are ignored in production.
 - **Hosts:** CrediMax is limited to `*.gateway.mastercard.com`. The `TAP_API_URL`, `CREDIMAX_API_BASE` and `BENEFIT_*_HOST` overrides are ignored in production.
 
 **Payment flow.**
