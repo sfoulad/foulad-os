@@ -63,7 +63,7 @@ export async function redeemConnectCode(c: C, code: string, clientName?: string)
   const secret = generateSecret("ai")
   const { connect: _c, ...rest } = cl.scopes ?? {}
   // connect: null explicitly (JSON updates merge keys), so the code can never be used again.
-  await svc.updateApiClients({ id: cl.id, key_prefix: secret.prefix, key_hash: secret.hash, scopes: { ...rest, connect: null, connected: { at: new Date().toISOString(), client: clientName?.slice(0, 80) ?? null, access: conn.access } } })
+  await svc.updateApiClients({ id: cl.id, key_prefix: secret.prefix, key_hash: secret.hash, scopes: { ...rest, connect: null, connected: { at: new Date().toISOString(), client: clientName?.slice(0, 80) ?? null, access: conn.access, method: "connect_code" } } })
   const [m] = await svc.listTenantMembers({ actor_type: "api_client", actor_id: cl.id }, { take: 1 })
   const t = m ? await svc.retrieveTenant(m.tenant_id) : null
   return { token: secret.token, api_client_id: cl.id, tenant: t ? { handle: t.handle, name: t.name } : null }
@@ -81,6 +81,10 @@ export async function listConnections(c: C, actor: Actor, tenantId: string) {
       access: raw?.scopes?.connected?.access ?? pending?.access ?? null, role: x.tenants.find((m: any) => m.tenant_id === tenantId)?.role, scopes: x.scopes,
       status: x.status === "revoked" ? "revoked" : pending ? (new Date(pending.expires_at).getTime() < Date.now() ? "code_expired" : "waiting_for_assistant") : x.expires_at && new Date(x.expires_at).getTime() < Date.now() ? "expired" : "active",
       connected_at: raw?.scopes?.connected?.at ?? null, last_used_at: x.last_used_at, expires_at: x.expires_at, created_at: x.created_at,
+      // Additive (OAuth login & consent): how it was authorized, by whom, and the assistant's platform.
+      method: raw?.scopes?.connected?.method ?? (raw?.scopes?.connected ? "connect_code" : pending ? "connect_code" : "api_key"),
+      platform: raw?.scopes?.connected?.verified_platform ?? null, redirect_host: raw?.scopes?.connected?.redirect_host ?? null,
+      authorized_by: raw?.scopes?.connected?.authorized_by ?? null,
     })
   }
   return out
