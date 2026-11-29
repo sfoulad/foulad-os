@@ -47,10 +47,10 @@ sites. Please confirm which gateways and merchant accounts each store uses.
 
 Status:
 - **Tap and CrediMax:** implemented and aligned with the providers' public documentation. Still pending confirmation with test credentials.
-- **BENEFIT:** server-side verification is implemented (see "BENEFIT server-side verification" below) but still **closed at checkout**. Browser-delivered results are never trusted (see "Security review" below). Businesses can save, verify and enable BENEFIT sandbox credentials, but:
-  - BENEFIT is not offered at checkout (`checkout_blocked: "benefit_server_confirmation_pending"` in the provider catalog);
-  - no BENEFIT payment session can start;
-  - this lasts until the inquiry is validated on BENEFIT's test terminal and the owner approves.
+- **BENEFIT:** server-side verification is implemented (see "BENEFIT server-side verification" below). Browser-delivered results are never trusted (see "Security review" below).
+  - **Sandbox checkout is open** for authorized testing (owner policy, TestFlight-first). It runs against BENEFIT's test host only.
+  - The catalog's `sandbox_state` reads `awaiting_benefit_test_terminal_confirmation`, and each sandbox account's `state` shows the same.
+  - **Live checkout is closed** (`checkout_blocked_modes.live: "benefit_live_not_approved"`) until the owner approves live BENEFIT.
 
 No provider has been contacted, and live collection and vendor payouts stay off (`SEDRA_LIVE_PAYMENTS_ENABLED` unset).
 
@@ -83,7 +83,7 @@ No provider has been contacted, and live collection and vendor payouts stay off 
 4. Completing the cart runs `authorizePayment`, which asks the provider server-side about the payment this session created:
    - **Tap:** `GET /v2/charges/{id}`. The charge's `reference.transaction` must be this session. A different `tap_id` in the browser return is recorded (`return_mismatch`) and ignored.
    - **CrediMax:** `GET …/order/{id}`. A capture needs CAPTURED (or a later paid state) with a positive `totalCapturedAmount`. `resultIndicator` is compared with the stored hash and recorded as a signal; the order lookup decides.
-   - **BENEFIT:** Sedra's own inquiry to BENEFIT (action 8, below), never the browser's `trandata` or `ErrorText`. Checkout is closed for now.
+   - **BENEFIT:** Sedra's own inquiry to BENEFIT (action 8, below), never the browser's `trandata` or `ErrorText`. Sandbox only for now.
 5. The provider must report a finite, positive amount equal to the session amount (±0.0005) in the same currency. For a capture, the amount actually taken (`captured`, for example CrediMax `totalCapturedAmount`) must equal it as well, so a PARTIALLY_CAPTURED order never completes. Otherwise the payment fails closed and an `amount_mismatch` event asks the business to review it.
 6. A confirmed capture is final: a later report of another status is ignored and recorded (`status_regression_ignored`). Reconciliation still shows the provider's own view.
 7. Webhooks (`/hooks/payment/{provider}`):
@@ -141,20 +141,33 @@ No provider has been contacted, and live collection and vendor payouts stay off 
 - **Browser data.** The return route still records what the browser brought, for the audit trail only. The browser's `trandata` and `ErrorText` are never decrypted, never sent in the inquiry, and cannot complete, fail or refund a payment.
 - **Refunds** stay refused: BENEFIT certifies API refunds separately, and portal refunds work without integration.
 
-**Checkout switch.** BENEFIT opens at checkout through one reviewed code change: `BENEFIT_CHECKOUT_APPROVED` in `benefit.ts` (currently `false`). It controls:
-- the adapter's `createCheckout`;
-- Medusa `initiatePayment`;
-- the catalog's `checkout_blocked`;
-- the storefront provider list.
+**Checkout gates (two, per mode).** `BENEFIT_CHECKOUT` in `benefit.ts` is `{ sandbox: true, live: false }`. Each gate is a reviewed code constant, never an environment variable.
+- **Sandbox gate (open):** implemented sandbox modes are enabled for authorized testing (owner policy, TestFlight-first).
+- **Live gate (closed):** opens only after the owner approves live BENEFIT. Even then, a live payment also needs a verified live account (live accounts are refused today) and `SEDRA_LIVE_PAYMENTS_ENABLED=1`.
 
-It is deliberately not an environment variable.
+The gates control:
+- the adapter's `createCheckout`;
+- Medusa `initiatePayment` (checked before the platform-wide live switch);
+- the catalog's `checkout_blocked_modes`;
+- the storefront provider list (BENEFIT sandbox listed, BENEFIT live never listed).
+
+In every mode, a capture still comes only from the server-side inquiry.
+
+**Transport hardening (QA V1, V5)** applies to all gateways (`http()` in `gateways/types.ts`):
+- Redirects are never followed (`redirect: "error"`). Requests carry credentials (the BENEFIT tranportal password in the body, the Basic auth or Bearer key in headers), and a redirect would resend them elsewhere. A refused redirect or a 3xx is a `provider_unavailable` error.
+- Responses are read as a stream and capped at 1 MB; the BENEFIT inquiry is capped at 64 KB.
+
+**Still to confirm on BENEFIT's test terminal (QA V2, V3, V4):**
+- **V2:** whether the inquiry echoes `amt` for every result. Today a missing amount fails closed.
+- **V3:** which attempt BENEFIT answers when a track id was paid more than once or retried. Sedra uses a new track id per payment session, so this needs confirming for retries within one session.
+- **V4:** whether `udf1` is always echoed. Once the format is confirmed, it becomes mandatory; today it is checked only when echoed.
 
 **Sources and what is still unconfirmed.** No BENEFIT document in Sedra's hands describes the inquiry. The implementation follows:
 - the BENEFIT merchant kit PHP pipe (`iPayBenefitPipe`): `performTransaction` sends XML to `tranPipe.htm?param=tranInit`, and `parseResponse` reads flat tags. This is a public copy, read only;
 - a third-party BENEFIT REST guide, which lists `action 8 = Inquiry`;
 - the FSS iPay convention for inquiries (`transid` + `udf5 = TrackID`).
 
-Before the owner approves, confirm on BENEFIT's test terminal:
+Before the owner approves live, confirm on BENEFIT's test terminal:
 - the endpoint and the inquiry fields;
 - the response tag names;
 - whether the inquiry echoes `udf1` and the currency.
@@ -213,7 +226,8 @@ The merchant must also get the tranportal enabled for inquiry, if BENEFIT requir
   - Confirm the REFUND transaction and the webhook payload shape.
 - **BENEFIT** (merchant kit and test terminal):
   - Validate the implemented inquiry (action 8) on the test terminal: endpoint, fields and response tags (see "BENEFIT server-side verification").
-  - After that, the owner decides whether to set `BENEFIT_CHECKOUT_APPROVED`.
+  - Confirm V2, V3 and V4 (amount echo, which attempt is answered, `udf1` always echoed).
+  - After that, the owner decides whether to open the live gate (`BENEFIT_CHECKOUT.live`).
   - Confirm with BENEFIT, or the third-party guide, whether the hosted JSON response `result` is `paymentId:url` (the earlier format) or the whole URL. A third-party guide reports the whole URL; `buildBenefitCheckout` currently assumes `paymentId:url` for `hosted_json`.
   - Refunds (action 2) are a separate BENEFIT certification.
   - Other facts for the integration:
@@ -228,11 +242,12 @@ The merchant must also get the tranportal enabled for inquiry, if BENEFIT requir
   - `gateways-hardening.unit.spec.ts`: documentation alignment, statuses, hashstring, refunds and secret hygiene.
   - `payment-runtime.unit.spec.ts`: session data without credentials, amount fail-closed, capture finality, refund idempotency, webhook redeliveries and outages.
   - `benefit-forgery.unit.spec.ts`: the QA forgery test.
-  - `benefit-inquiry.unit.spec.ts`: the inquiry's request format, matching rules and fail-closed cases, browser data being ignored, the checkout switch, and the runtime authorizing only from the inquiry.
+  - `benefit-inquiry.unit.spec.ts`: the inquiry's request format, matching rules and fail-closed cases, browser data being ignored, the two checkout gates, transport hardening (no redirects, size cap), and the runtime authorizing only from the inquiry.
+  - `benefit-inquiry-qa.unit.spec.ts`: QA V1 test, unchanged.
+  - `payments-hardening-qa.unit.spec.ts`: its BENEFIT case now guards the live gate. Under the new policy, sandbox checkout is open on purpose.
   All use fake fetch and fictional credentials.
 - `tools/e2e/gateways-sandbox-acceptance.mjs`: local stand-ins only, including a BENEFIT tranPipe stand-in on `:9315` that answers inquiries.
-  - **While BENEFIT checkout is closed:** it checks that BENEFIT is not offered, that no session can start and that BENEFIT is not contacted. It skips the inquiry flow.
-  - **When the switch is on** (a sandbox validation build only): it checks that a browser CAPTURED result alone never completes, that a matching inquiry completes once, and that an inquiry with another amount, a decline or another track id never completes.
+  - **BENEFIT sandbox:** it checks that BENEFIT is offered, and that a browser CAPTURED result alone never completes. A matching inquiry completes once; an inquiry with another amount, a decline or another track id never completes. Audit events carry no key and include the mismatch record.
   - **Backend:** `TAP_API_URL=http://localhost:9311 CREDIMAX_API_BASE=http://localhost:9313 BENEFIT_SANDBOX_HOST=http://localhost:9315`. All three are ignored in production.
   - The lead must rerun it against a restarted local backend.
 
@@ -241,7 +256,7 @@ The merchant must also get the tranportal enabled for inquiry, if BENEFIT requir
 2. Enter the test credentials:
    - Tap: `sk_test_…` and `pk_test_…`. Optional: payment page `src_all`, `src_card` or `src_bh.benefit`.
    - CrediMax: the `TEST…` merchant id and API password. Optional: the webhook secret from Merchant Administration → Admin → Webhook Notifications, with notifications enabled.
-   - BENEFIT: Tranportal ID, password and terminal resource key. These can be saved and verified, but BENEFIT is not offered at checkout until the inquiry is implemented and verified.
+   - BENEFIT: Tranportal ID, password and terminal resource key. Sandbox checkout is offered for testing. The account shows "awaiting BENEFIT test-terminal confirmation" until the inquiry format is confirmed. Refunds go through BENEFIT's merchant portal.
 3. Choose **Verify**, then **Enable**. Test on the QA business or in a preview session with the providers' published test cards.
 4. Live stays disabled until the sandbox results are reviewed and the owner approves. Then set `SEDRA_LIVE_PAYMENTS_ENABLED=1` and connect each live account separately.
 

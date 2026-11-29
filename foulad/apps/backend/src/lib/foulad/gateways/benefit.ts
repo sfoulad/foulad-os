@@ -20,7 +20,8 @@ import { type Gateway, type StatusResult, GatewayError, fixed, http } from "./ty
  * decrypts, matches, or not (no padding or matching oracle). A capture can only come from Sedra's own
  * server-to-server inquiry (action 8, see `inquire` below).
  * Status: checkout request and inquiry implemented from the merchant kit; both PENDING CONFIRMATION on BENEFIT's
- * test terminal. Checkout stays closed (BENEFIT_CHECKOUT_APPROVED = false) until the owner approves; refunds are
+ * test terminal. Sandbox checkout is open for authorized testing; live checkout stays closed until the owner
+ * approves (BENEFIT_CHECKOUT); refunds are
  * refused (API refunds are a separate BENEFIT certification).
  */
 const IV = Buffer.from("PGKEYENCDECIVSPC")
@@ -85,9 +86,10 @@ export const benefit: Gateway = {
     return creds.tranportal_id && creds.tranportal_password ? { ok: true, message: "Credentials are well-formed. BENEFIT confirms them on the first test payment." } : { ok: false, message: "Tranportal id and password are required" }
   },
   async createCheckout(creds, mode, i) {
-    // QA re-review R2: checkout stays closed until the owner approves BENEFIT after sandbox validation of the
-    // server-side inquiry. The single switch is BENEFIT_CHECKOUT_APPROVED below.
-    if (!BENEFIT_CHECKOUT_APPROVED) throw new GatewayError("BENEFIT checkout is unavailable until server-side payment confirmation is approved", BENEFIT_CHECKOUT_PENDING)
+    // Two independent gates (see BENEFIT_CHECKOUT): sandbox is open for authorized testing, live stays closed
+    // until the owner approves live BENEFIT. Neither depends on the environment.
+    const blocked = benefitCheckoutBlocked(mode)
+    if (blocked) throw new GatewayError(blocked === BENEFIT_LIVE_NOT_APPROVED ? "Live BENEFIT checkout is not approved" : "BENEFIT checkout is unavailable", blocked)
     return buildBenefitCheckout(creds, mode, i)
   },
   async fetchStatus(creds, mode, providerRef, ctx) {
@@ -104,15 +106,26 @@ export const benefit: Gateway = {
   },
 }
 
-/** Reason code while BENEFIT checkout is closed. */
+/** Reason codes while a BENEFIT checkout mode is closed. */
 export const BENEFIT_CHECKOUT_PENDING = "benefit_server_confirmation_pending"
+export const BENEFIT_LIVE_NOT_APPROVED = "benefit_live_not_approved"
 
 /**
- * THE switch that opens BENEFIT at checkout (adapter createCheckout, Medusa initiatePayment and the storefront
- * provider list all follow it). Keep false until the owner approves after the inquiry is validated on BENEFIT's
- * test terminal. Changing it is a reviewed code change, never an environment toggle.
+ * The two gates that open BENEFIT at checkout, per account mode. The adapter's createCheckout, Medusa
+ * initiatePayment and the storefront provider list all follow them. Changing either is a reviewed code change,
+ * never an environment toggle.
+ * - sandbox: open (owner policy, TestFlight-first: implemented sandbox modes are enabled for authorized testing).
+ *   Sandbox talks only to BENEFIT's test host, and a capture still comes only from the server-side inquiry.
+ * - live: closed until the owner approves live BENEFIT (after the inquiry is confirmed on the test terminal).
+ *   Live collection additionally needs a verified live account and SEDRA_LIVE_PAYMENTS_ENABLED=1.
  */
-export const BENEFIT_CHECKOUT_APPROVED: boolean = false
+export const BENEFIT_CHECKOUT: { readonly sandbox: boolean; readonly live: boolean } = { sandbox: true, live: false }
+/** Why checkout is closed for this mode, or null when it is open. */
+export function benefitCheckoutBlocked(mode: string): string | null {
+  if (mode === "live") return BENEFIT_CHECKOUT.live ? null : BENEFIT_LIVE_NOT_APPROVED
+  if (mode === "sandbox") return BENEFIT_CHECKOUT.sandbox ? null : BENEFIT_CHECKOUT_PENDING
+  return BENEFIT_CHECKOUT_PENDING
+}
 
 /** Results BENEFIT reports for a payment that did not go through (from the merchant kit's result codes). */
 const FAILED_RESULTS = new Set(["NOT CAPTURED", "NOT APPROVED", "DENIED BY RISK", "HOST TIMEOUT", "FAILURE(SUSPECT)", "DECLINED", "FAILED"])
@@ -139,13 +152,16 @@ const inquiryUrl = (mode: string) => `${hostFor(mode)}/payment/tranPipe.htm?para
  * is echoed; any mismatch fails closed.
  * PENDING CONFIRMATION on BENEFIT's test terminal: the endpoint, the inquiry fields (transid = track id with
  * udf5 = "TrackID") and the response tags follow the merchant kit and the FSS iPay convention, not a BENEFIT
- * document Sedra holds. Checkout stays closed (BENEFIT_CHECKOUT_APPROVED) until this is validated.
+ * document Sedra holds. Sandbox checkout is open for authorized testing; live stays closed (BENEFIT_CHECKOUT.live).
+ * Still to confirm (QA V2, V3, V4): whether the inquiry echoes the amount for every result, which attempt BENEFIT
+ * answers when a track id was tried more than once, and whether udf1 is always echoed (then it becomes mandatory).
  */
 export async function inquire(creds: Record<string, string>, mode: string, trackid: string, want: { reference: string; amount: number }): Promise<StatusResult> {
   if (!creds.tranportal_id || !creds.tranportal_password) throw new GatewayError("Tranportal id and password are required", "invalid_credentials")
   const amt = fixed(want.amount, "bhd")
   const xml = `<request><id>${xmlEscape(creds.tranportal_id)}</id><password>${xmlEscape(creds.tranportal_password)}</password><action>8</action><amt>${amt}</amt><currencycode>048</currencycode><trackid>${xmlEscape(trackid)}</trackid><transid>${xmlEscape(trackid)}</transid><udf5>TrackID</udf5></request>`
-  const r = await http(inquiryUrl(mode), { method: "POST", headers: { "content-type": "application/xml", accept: "application/xml" }, body: xml })
+  // No redirects (the body carries the password) and at most 64 KB read (http() enforces both).
+  const r = await http(inquiryUrl(mode), { method: "POST", headers: { "content-type": "application/xml", accept: "application/xml" }, body: xml, maxBytes: 65536 })
   if (!r.ok) throw new GatewayError(`BENEFIT answered HTTP ${r.status}`, "provider_error", r.status)
   const res = parseTranPipeXml(r.text)
   const base = { provider_ref: trackid, refunded: undefined, currency: "bhd" as const }
@@ -177,8 +193,8 @@ export async function inquire(creds: Record<string, string>, mode: string, track
 }
 
 /**
- * The BENEFIT checkout request as the merchant kit defines it (classic payment_init, or hosted_json). NOT reachable
- * from checkout while BENEFIT_CHECKOUT_PENDING applies; kept for the inquiry work and for security tests.
+ * The BENEFIT checkout request as the merchant kit defines it (classic payment_init, or hosted_json). Reached from
+ * checkout only through benefit.createCheckout, which applies the per-mode gates (BENEFIT_CHECKOUT).
  */
 export const buildBenefitCheckout: Gateway["createCheckout"] = async (creds, mode, i) => {
   {

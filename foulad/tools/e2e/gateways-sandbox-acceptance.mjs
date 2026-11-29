@@ -5,8 +5,8 @@
  * is posted back encrypted with a test resource key exactly as BENEFIT does.
  * For every provider: success, declined, cancelled, expired (no payment), duplicate completion and replayed results.
  * BENEFIT: browser-delivered results are unauthenticated (security review B1); a capture comes only from Sedra's
- * server-to-server inquiry (action 8), answered here by a stand-in tranPipe on :9315. Checkout stays closed until the
- * owner approves (BENEFIT_CHECKOUT_APPROVED); while closed only that is checked, and the inquiry flow is skipped.
+ * server-to-server inquiry (action 8), answered here by a stand-in tranPipe on :9315. Sandbox checkout is open for
+ * authorized testing; live stays closed until the owner approves (BENEFIT_CHECKOUT in lib/foulad/gateways/benefit.ts).
  * Also: secrets are never echoed, live accounts are refused, and refunds need human approval.
  * Backend: TAP_API_URL=http://localhost:9311, CREDIMAX_API_BASE=http://localhost:9313,
  *   BENEFIT_SANDBOX_HOST=http://localhost:9315, SEDRA_PUBLIC_API_URL=http://localhost:9000 (overrides ignored in production).
@@ -172,20 +172,14 @@ async function provider(p, sess, outcome, opts = {}) {
 }
 const complete = (c) => call("POST", `/store/carts/${c.id}/complete`, { pk: PK })
 
-// BENEFIT: checkout is closed until the owner approves the server-side inquiry (single switch
-// BENEFIT_CHECKOUT_APPROVED in lib/foulad/gateways/benefit.ts). While closed, only that is checked; when open
-// (sandbox validation build, backend env BENEFIT_SANDBOX_HOST=http://localhost:9315), the whole flow runs against
-// the stand-in tranPipe above. Forgery, replay and error-text handling are also unit-tested.
-if (!BENEFIT_OPEN) {
-  await check("benefit: a payment session cannot be started (checkout closed); no BENEFIT call", async () => {
-    const { pc } = await cart()
-    const s = await call("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { pk: PK, body: { provider_id: PROVIDERS.benefit.id, data: { return_url: RETURN } } })
-    const sess = s.json?.payment_collection?.payment_sessions?.find((x) => x.provider_id === PROVIDERS.benefit.id)
-    assert(!sess && s.status >= 400, `benefit session ${s.status} ${JSON.stringify(s.json).slice(0, 200)}`)
-    assert(benefitInquiries.length === 0, "BENEFIT contacted")
-  })
-  console.log("  skip benefit inquiry flow (checkout closed: BENEFIT_CHECKOUT_APPROVED = false)")
-} else {
+// BENEFIT: sandbox checkout is open for authorized testing (gate BENEFIT_CHECKOUT.sandbox), live is closed until the
+// owner approves (BENEFIT_CHECKOUT.live; live accounts are refused above anyway). The whole flow runs against the
+// stand-in tranPipe above (backend env BENEFIT_SANDBOX_HOST=http://localhost:9315). Forgery, replay and error-text
+// handling are also unit-tested.
+await check("benefit: sandbox is offered at checkout (owner policy: sandbox modes enabled for testing)", async () => {
+  assert(BENEFIT_OPEN, "BENEFIT sandbox not offered")
+})
+if (BENEFIT_OPEN) {
   const sentOf = (sess) => new URLSearchParams(bDec(new URL(sess.data.redirect_url).searchParams.get("trandata")))
   await check("benefit: a genuine-looking CAPTURED browser result never completes without BENEFIT's inquiry", async () => {
     const { cart: c, sess } = await session("benefit")
@@ -269,14 +263,12 @@ await check("credimax: refund needs human approval, then reaches the gateway", a
   assert(d.status === 200 && mpgsRefunds.some((x) => x.apiOperation === "REFUND" && x.transaction.amount === "0.500"), `refund ${d.status} ${JSON.stringify(mpgsRefunds)}`)
 })
 await check("gateway events are recorded without secrets (audit history)", async () => {
-  for (const p of ["tap", "credimax"]) {
+  for (const p of ["tap", "credimax", "benefit"]) {
     const ev = await call("GET", `${T}/${PROVIDERS[p].account}/events`, { token: admin })
     const t = JSON.stringify(ev.json)
     assert(ev.status === 200 && /checkout_created/.test(t) && /gateway_return/.test(t) && /payment_checked/.test(t) && !t.includes(PROVIDERS[p].secret), `${p} events`)
+    if (p === "benefit") assert(!t.includes(BENEFIT_KEY) && /provider_mismatch/.test(t), "benefit events (key or mismatch record)")
   }
-  const ev = await call("GET", `${T}/${PROVIDERS.benefit.account}/events`, { token: admin })
-  const t = JSON.stringify(ev.json)
-  assert(ev.status === 200 && !t.includes("qa-tranportal-pw") && !t.includes(BENEFIT_KEY) && !/checkout_created/.test(t), "benefit events")
 })
 await check("cleanup: sandbox accounts removed", async () => {
   for (const cfg of Object.values(PROVIDERS)) await call("POST", `${T}/${cfg.account}/remove`, { token: admin })

@@ -152,11 +152,14 @@ describe("BENEFIT classic tranportal (payment_init)", () => {
   it("refuses refunds without a server-confirmed transaction (B5)", async () => {
     await expect(benefit.refund(creds, "sandbox", "payses01ABC", 1, "bhd", { reference: "payses_01ABC", refund_reference: "rf1" })).rejects.toThrow(/server-confirmed/)
   })
-  it("refuses checkout while server-side confirmation is pending (R2), without contacting BENEFIT", async () => {
+  it("checkout gates: sandbox open on the test host, live refused before contacting BENEFIT", async () => {
     let fetched = false
     ;(global as any).fetch = async () => { fetched = true; return { status: 200, ok: true, text: async () => "[]" } }
-    await expect(benefit.createCheckout({ ...creds, protocol: "hosted_json" }, "sandbox", { reference: "payses_01ABC", amount: 1, currency: "bhd", return_url: "https://api.sedra.one/r" })).rejects.toMatchObject({ reason: "benefit_server_confirmation_pending" })
+    const input = { reference: "payses_01ABC", amount: 1, currency: "bhd", return_url: "https://api.sedra.one/r" }
+    await expect(benefit.createCheckout({ ...creds, protocol: "hosted_json" }, "live", input)).rejects.toMatchObject({ reason: "benefit_live_not_approved" })
     expect(fetched).toBe(false)
+    const s = await benefit.createCheckout(creds, "sandbox", input)
+    expect(s.redirect_url.startsWith("https://www.test.benefit-gateway.bh/payment/PaymentHTTP.htm?param=paymentInit")).toBe(true)
   })
   it("ignores host overrides in production (B4)", async () => {
     const env = process.env.NODE_ENV

@@ -29,7 +29,7 @@ jest.mock("../gateway-runtime", () => ({
 }))
 
 const B = require("../gateways/benefit")
-const { benefit, inquire, parseTranPipeXml, BENEFIT_CHECKOUT_APPROVED } = B
+const { benefit, inquire, parseTranPipeXml, BENEFIT_CHECKOUT, benefitCheckoutBlocked } = B
 
 let calls: Array<{ url: string; init: any }> = []
 let reply: { status?: number; text: string } = { text: "" }
@@ -146,15 +146,78 @@ describe("fetchStatus never uses browser data", () => {
   })
 })
 
-describe("checkout switch (owner approval)", () => {
-  it("is off: adapter, Medusa provider and catalog all keep BENEFIT closed", async () => {
-    expect(BENEFIT_CHECKOUT_APPROVED).toBe(false)
-    await expect(benefit.createCheckout(CREDS, "sandbox", { reference: "payses_B1", amount: 1, currency: "bhd", return_url: "https://api.sedra.one/r" })).rejects.toMatchObject({ reason: "benefit_server_confirmation_pending" })
-    const { providerOf } = require("../payment-providers")
-    expect(providerOf("benefit").checkout_blocked).toBe("benefit_server_confirmation_pending")
-    const { BenefitSandboxProvider } = require("../../../modules/payment-gateways/service")
-    await expect(new (BenefitSandboxProvider as any)({}, {}).initiatePayment({ amount: 1, currency_code: "bhd", data: { return_url: "https://shop.sedra.one/done" }, context: { idempotency_key: "payses_B1" } })).rejects.toThrow(/benefit_server_confirmation_pending/)
+describe("checkout gates (sandbox open for testing, live closed until owner approval)", () => {
+  const input = { reference: "payses_B1", amount: 1, currency: "bhd", return_url: "https://api.sedra.one/r" }
+  it("the two gates are independent code constants", () => {
+    expect(BENEFIT_CHECKOUT).toEqual({ sandbox: true, live: false })
+    expect(benefitCheckoutBlocked("sandbox")).toBeNull()
+    expect(benefitCheckoutBlocked("live")).toBe("benefit_live_not_approved")
+    expect(benefitCheckoutBlocked("other")).toBe("benefit_server_confirmation_pending")
+  })
+  it("environment variables cannot open live", async () => {
+    process.env.SEDRA_LIVE_PAYMENTS_ENABLED = "1"
+    process.env.BENEFIT_CHECKOUT_LIVE = "1"
+    try {
+      await expect(benefit.createCheckout(CREDS, "live", input)).rejects.toMatchObject({ reason: "benefit_live_not_approved" })
+    } finally {
+      delete process.env.SEDRA_LIVE_PAYMENTS_ENABLED; delete process.env.BENEFIT_CHECKOUT_LIVE
+    }
+  })
+  it("catalog: live blocked, sandbox open with a clear configuration state", () => {
+    const { providerOf, checkoutBlockedFor } = require("../payment-providers")
+    const def = providerOf("benefit")
+    expect(def.checkout_blocked).toBeUndefined()
+    expect(def.checkout_blocked_modes).toEqual({ live: "benefit_live_not_approved" })
+    expect(checkoutBlockedFor(def, "sandbox")).toBeNull()
+    expect(checkoutBlockedFor(def, "live")).toBe("benefit_live_not_approved")
+    expect(def.sandbox_state.code).toBe("awaiting_benefit_test_terminal_confirmation")
+    expect(def.supports.refunds).toBe(false)
+  })
+  it("sandbox checkout starts on the test host without contacting BENEFIT (payment_init); capture still needs the inquiry", async () => {
+    const r = await benefit.createCheckout(CREDS, "sandbox", input)
+    expect(r.redirect_url.startsWith("https://www.test.benefit-gateway.bh/payment/PaymentHTTP.htm?param=paymentInit")).toBe(true)
     expect(calls).toHaveLength(0)
+  })
+  it("Medusa: sandbox initiates a session, live is refused", async () => {
+    const { BenefitSandboxProvider, BenefitProvider } = require("../../../modules/payment-gateways/service")
+    const ok = await new (BenefitSandboxProvider as any)({}, {}).initiatePayment({ amount: 25, currency_code: "bhd", data: { return_url: "https://shop.sedra.one/done" }, context: { idempotency_key: "payses_B1" } })
+    expect(ok.data).toMatchObject({ gateway: "benefit", mode: "sandbox", provider_ref: expect.any(String), amount: 25, currency_code: "bhd" })
+    expect(JSON.stringify(ok)).not.toContain(CREDS.tranportal_password)
+    await expect(new (BenefitProvider as any)({}, {}).initiatePayment({ amount: 1, currency_code: "bhd", data: { return_url: "https://shop.sedra.one/done" }, context: { idempotency_key: "payses_B2" } })).rejects.toThrow(/benefit_live_not_approved/)
+    expect(calls).toHaveLength(0)
+  })
+})
+
+describe("transport hardening (QA V1, V5)", () => {
+  it("never follows redirects: the inquiry asks fetch to refuse them, and a 3xx is provider_unavailable", async () => {
+    await inquire(CREDS, "sandbox", "TRACK0001", want)
+    expect(calls[0].init.redirect).toBe("error")
+    reply = { status: 307, text: "" }
+    await expect(inquire(CREDS, "sandbox", "TRACK0001", want)).rejects.toMatchObject({ reason: "provider_unavailable" })
+    ;(global as any).fetch = async () => { throw new TypeError("fetch failed: unexpected redirect") }
+    await expect(inquire(CREDS, "sandbox", "TRACK0001", want)).rejects.toMatchObject({ reason: "provider_unavailable" })
+  })
+  it("every gateway call refuses redirects", async () => {
+    const { tap } = require("../gateways/tap")
+    const { credimax } = require("../gateways/credimax")
+    reply = { text: JSON.stringify({ id: "chg_1", status: "CAPTURED", amount: 1, currency: "BHD" }) }
+    await tap.fetchStatus({ secret_key: "sk_test_fictional0001" }, "sandbox", "chg_1", { reference: "p" })
+    await credimax.fetchStatus({ merchant_id: "TESTFICTION01", api_password: "x" }, "sandbox", "o1", { reference: "o1" })
+    expect(calls.map((c) => c.init.redirect)).toEqual(["error", "error"])
+  })
+  it("caps the response size while streaming", async () => {
+    const { http } = require("../gateways/types")
+    const big = new Uint8Array(40_000)
+    ;(global as any).fetch = async () => {
+      let n = 0
+      const stream = new ReadableStream({ pull(ctl) { n++ < 10 ? ctl.enqueue(big) : ctl.close() } })
+      return new Response(stream, { status: 200 })
+    }
+    await expect(http("https://example.invalid/x", { maxBytes: 65536 })).rejects.toMatchObject({ reason: "provider_error" })
+    ;(global as any).fetch = async () => new Response("x".repeat(10), { status: 200, headers: { "content-length": "99999999" } })
+    await expect(http("https://example.invalid/x")).rejects.toThrow(/too large/)
+    ;(global as any).fetch = async () => new Response("<result>CAPTURED</result>", { status: 200 })
+    expect((await http("https://example.invalid/x")).text).toBe("<result>CAPTURED</result>")
   })
 })
 

@@ -8,7 +8,7 @@ import type {
 } from "@medusajs/framework/types"
 import { gatewayOf, sanitizeDetail, stableRef, type GatewayStatus, type Mode } from "../../lib/foulad/gateways"
 import { rootContainer } from "../../lib/foulad/root-container"
-import { providerOf } from "../../lib/foulad/payment-providers"
+import { checkoutBlockedFor, providerOf } from "../../lib/foulad/payment-providers"
 import { OFFLINE_METHOD_IDS, assertCheckoutMethod } from "../../lib/foulad/offline-payments"
 import {
   PUBLIC_API, accountById, assertReturnUrl, credentialsOf, enabledAccount, lastReturn, liveAllowed, recordEvent, recordEventOnce, sessionEvents, sessionOf, tenantName, tenantOfSession,
@@ -54,10 +54,11 @@ function make(gatewayId: "tap" | "credimax" | "benefit", mode: Mode) {
       const c = rootContainer()
       const sessionId = (input.context as any)?.idempotency_key as string
       if (!sessionId) throw fail("Missing payment session")
-      if (mode === "live" && !liveAllowed()) throw fail("Live payment collection is not enabled on Sedra")
-      // R2: providers that cannot confirm a payment server-side yet (BENEFIT) are never started at checkout.
-      const blocked = providerOf(gatewayId)?.checkout_blocked
+      // R2: a provider, or one of its modes, that is closed at checkout never starts a payment (BENEFIT live until
+      // approved). Independent of the platform-wide live switch below: both must allow a live payment.
+      const blocked = checkoutBlockedFor(providerOf(gatewayId), mode)
       if (blocked) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, `This payment method is not available yet (${blocked})`)
+      if (mode === "live" && !liveAllowed()) throw fail("Live payment collection is not enabled on Sedra")
       const tenantId = await tenantOfSession(c, sessionId)
       const account = await enabledAccount(c, tenantId, gatewayId, mode)
       const returnTo = await assertReturnUrl(c, tenantId, (input.data as any)?.return_url)
