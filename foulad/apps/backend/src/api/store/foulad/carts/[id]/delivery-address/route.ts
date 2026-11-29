@@ -5,6 +5,7 @@ import { FouladError } from "../../../../../../lib/foulad/errors"
 import { AddressInput } from "../../../../../../lib/foulad/address/core"
 import { setCartDeliveryAddress } from "../../../../../../lib/foulad/address/delivery"
 import { rateLimit } from "../../../../../../lib/foulad/rate-limit"
+import { clientIp } from "../../../../../../lib/foulad/client-ip"
 
 const Body = z.object({ address: AddressInput.optional(), address_id: z.string().max(64).optional() }).strict()
 
@@ -16,7 +17,7 @@ const Body = z.object({ address: AddressInput.optional(), address_id: z.string()
  */
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
-    const ip = String(req.headers["cf-connecting-ip"] ?? req.headers["x-forwarded-for"] ?? req.ip ?? "").split(",")[0]
+    const ip = clientIp(req as any)
     if (!rateLimit(`cart-addr:${ip}`, 30).allowed) throw new FouladError("rate_limited", "Too many requests")
     const p = Body.safeParse(req.body ?? {})
     if (!p.success) throw new FouladError("invalid_input", "Invalid address", z.treeifyError(p.error))
