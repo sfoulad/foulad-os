@@ -1,7 +1,10 @@
 # Merchant onboarding, identity and business verification
 
-Status: implemented in Sedra Core on 2026-11-29 and tested locally (suite `tools/e2e/onboarding-acceptance.mjs`).
-Production deployment follows the rollout plan at the end of this document.
+Status: **deployed to production on 2026-11-29** (commit d4d8deaf32, Railway deployment 62c957e6). Production
+acceptance: `tools/e2e/onboarding-prod-acceptance.mjs` 10/10 (test identities only). Full lifecycle, review, expiry and
+commercial lock: `tools/e2e/onboarding-acceptance.mjs` 26/26 (local; needs Platform Admin and date changes).
+Not operational in production: merchant SMS phone verification (Firebase merchant provider off until authorized),
+automatic Sijilat lookups (manual-only), public registration (invitation-only).
 
 Base URL: `https://api.sedra.one/sedra/app`. The legacy `/foulad/app` paths stay valid. Errors use the usual
 envelope `{ ok: false, status: "error", error: { code, message, details: { reason, ... }, user_message } }`.
