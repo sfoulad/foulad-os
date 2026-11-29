@@ -163,6 +163,33 @@ Unblocking needs the owner to ask MOIC/iGA (see Owner setup). Once access is gra
 Fixture numbers `9900001`-`9900099` resolve to fictional data (test registry). This works only outside production,
 or with `SEDRA_TEST_REGISTRY=1`, and never verifies a real business.
 
+### Registry providers (2026-11-29 assessment; owner decision pending)
+
+Providers are chosen per registry, in order, by policy `registry_providers`. The default is
+`{ bh_sijilat: { providers: ["sijilat_direct","edge_bh","manual"], daily_limit: 0, monthly_unit_budget: 0 } }`.
+With a zero budget, every lookup is `manual_only`. A provider is used only when it is enabled (keys plus owner
+approval) and within the daily limit of live calls and the monthly unit budget. Cached results don't count against
+either. When a limit is reached, the response carries `limited_by` and falls back to manual review. Nothing buys
+credits or subscriptions automatically. Usage is shown at `GET /sedra/app/admin/registry/usage`: calls today and
+this month, units used, and the provider balance where it is free to check.
+
+| Provider | Free allowance | Paid | API | Terms that matter | Status |
+| --- | --- | --- | --- | --- | --- |
+| Direct Sijilat (MOIC) | n/a | n/a | No published API for third parties | Unofficial wrappers on GitHub copy the website's anonymous client (embedded HMAC key, hard-coded AES passphrase); not authorized | Slot ready (`SEDRA_REGISTRY_BH_SIJILAT=authorized`) once MOIC/iGA grant access |
+| Edge (edge.bh) | 500 credits, one time, no card (the homepage also says "50") | $8 per 1,000 credits; CR lookup costs 10 credits (about $0.80); plans $39/month or $348/year for 10k credits/month, with overage | `GET https://api.edge.bh/api/v1/services/cr/bh/lookup/{cr}?branch=&lang=`, Bearer key; free `/credits/balance`. Returns names, status, dates, activities (ISIC4), address, shareholders, authorized signatories, branches | s.7 forbids providing access to third parties without Edge's **written consent**; s.9 no accuracy guarantee; s.14 excludes liability for reliance on its data; no stated MOIC partnership; the blog's sample API differs from the official docs | Adapter implemented and tested with a mock; **off** (`SEDRA_REGISTRY_EDGE=enabled` + `EDGE_API_KEY` + a budget) |
+| Sijilat.io | None found | From $79/month billed yearly (250 queries/day); API access on the $299/month plan (public pricing) | Not public | Terms not readable (site TLS error to our fetcher) | Slot registered; **cannot be enabled** until a subscription is approved and its API and terms are reviewed |
+| Manual review | Always | Free | – | – | Active |
+
+Accuracy: none of the providers is the official register, and all of them disclaim accuracy. So registry data only
+pre-fills details and checks status, expiry and activities. Authority to represent the business is still checked
+from documents unless a source proves it.
+
+Owner decisions:
+1. Use Edge's 500 free credits for a PoC trial (about 50 lookups)? This first needs Edge's written consent for use
+   inside Sedra, and someone creating an Edge account.
+2. Set a daily limit and monthly budget before enabling it.
+3. Ask MOIC/iGA for authorized direct access.
+
 ## 6. Business verification
 
 | Endpoint | Who | Purpose |

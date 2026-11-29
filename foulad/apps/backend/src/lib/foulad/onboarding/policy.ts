@@ -96,6 +96,12 @@ export const POLICY_DEFAULTS = {
   /** Transition deadline for existing businesses when enforcement becomes "all" (ISO date) or null. */
   legacy_verification_deadline: null as string | null,
   countries: [BAHRAIN] as CountryConfigT[],
+  /**
+   * Registry provider order and spending limits per registry. Default: manual only in practice (no budget). A paid
+   * provider is used only when it is enabled (keys + owner approval), within daily_limit live calls and
+   * monthly_unit_budget provider units (Edge: 10 credits per lookup). Nothing buys credits automatically.
+   */
+  registry_providers: { bh_sijilat: { providers: ["sijilat_direct", "edge_bh", "manual"], daily_limit: 0, monthly_unit_budget: 0 } } as Record<string, { providers: string[]; daily_limit: number; monthly_unit_budget: number }>,
 }
 export type Policy = typeof POLICY_DEFAULTS
 
@@ -108,6 +114,7 @@ const Schemas: Record<keyof Policy, z.ZodTypeAny> = {
   phone_production_ready: z.boolean(),
   legacy_verification_deadline: z.iso.datetime({ offset: true }).nullable(),
   countries: z.array(CountryConfig).min(1),
+  registry_providers: z.record(z.string().regex(/^[a-z0-9_]{2,40}$/), z.object({ providers: z.array(z.enum(["sijilat_direct", "edge_bh", "sijilat_io", "manual"])).min(1).max(5), daily_limit: z.number().int().min(0).max(10000), monthly_unit_budget: z.number().int().min(0).max(10000000) }).strict()),
 }
 export const POLICY_KEYS = Object.keys(Schemas) as (keyof Policy)[]
 
