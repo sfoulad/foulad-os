@@ -43,14 +43,27 @@ binding, belongs to `…/mcp`, where those clients started. A Sedra API credenti
      different signed-in person ends the gateway session at once.
    - "Not you?" is a POST with the page's CSRF token. It ends the gateway session and revokes the Sedra session
      (`POST /sedra/app/auth/logout`).
-   - Every form post carries the authorization's CSRF token and must be same-origin. The exceptions are Apple's
-     form_post (checked with the nonce) and Google's sign-in post (checked with `g_csrf_token`, the state cookie and
-     the ID token nonce). Email sign-in codes are rate-limited per IP and per authorization.
+   - Every form post carries the authorization's CSRF token and must be same-origin. The exceptions are the identity
+     providers' cross-site posts, which are bound to the browser that opened the sign-in page instead: the page sets
+     a 10-minute `__Host-sedra_login` cookie (HttpOnly, SameSite=None; Secure) listing the authorizations this
+     browser opened (newest first, at most 5, so two tabs each keep theirs).
+     - Apple's form_post: its `state` must be listed in that cookie, and the ID token's nonce must match.
+     - Google's post (fixed `login_uri`): the ID token's `nonce` names the authorization (looked up server-side; Core
+       verifies the token and the nonce), that authorization must be listed in the cookie, and `g_csrf_token` must
+       match its cookie.
+     A provider token replayed into another browser therefore signs nobody in (no login CSRF or session swap).
+   - Email sign-in codes are rate-limited per IP and per authorization.
+   - Fail closed: on https, without `SESSION_ENCRYPTION_KEY` (32+ characters) every sign-in is refused with a 503
+     page before anything reaches Core, so production never stores plaintext Sedra tokens. Connect codes still work.
 4. **Consent** shows:
    - who is asking. The first line is something that can be checked; a self-declared name is never the heading:
-     - **Verified domain: claude.ai — Client ID Metadata Document**, only for a CIMD client whose `client_id` URL is on
-       an allowlisted host (`claude.ai`, `claude.com`, `anthropic.com`, `chatgpt.com`, `openai.com`, exact host).
-     - **Unverified app published at <host>**: a CIMD client on any other host.
+     - **Verified domain: claude.ai — Client ID Metadata Document**, only for a pinned `client_id` URL
+       (`VERIFIED_CIMD_CLIENTS` in the gateway's `security.ts` and Core's `ai-authorization.ts`, kept in sync). Today
+       that is only Claude Code's published document, `https://claude.ai/oauth/claude-code-client-metadata`. Whole
+       hosts are not trusted: another path on the same host (an open redirect, user content) could serve a
+       document that is not the platform's. Add an entry only from the platform's own published documentation.
+       Claude on the web and ChatGPT register dynamically today, so they show as unverified.
+     - **Unverified app published at <host>**: any other CIMD client, including other paths on a platform's host.
      - **Unverified app: name provided by the app itself**: a dynamically registered client, whatever its redirect host.
      - The name the app gave (control and bidi characters removed), and "Returns to: <redirect host>" as information.
        Loopback redirects get a warning. Client logos and links are never shown.
@@ -83,6 +96,12 @@ stop at once: revoked, or, for a connection that also serves another business, r
 Audited as `ai.connections.revoke_on_access_change`; the remaining owners are notified. Developer (`integration`)
 credentials are not changed.
 
+Not covered (one-off maintenance scripts, run by operators, not product paths): `migration-scripts/harden-production-access.ts`
+(it removes or re-roles memberships while hardening production access) and `lib/foulad/demo-purge.ts` (it deletes
+demo businesses' memberships). They do not revoke AI connections. An operator running them must review and revoke
+affected AI connections in the Sedra app (AI & Integrations) or the admin API afterwards. Marketplace vendor seat
+cleanup (`marketplace-cleanup.ts`) is also not covered: vendor seats cannot authorize AI connections.
+
 Unchanged: PKCE, tenant isolation, merchant phone requirements (staff phone enforcement applies to consent), business
 verification and the commercial lock (they apply to every call), and human-approval policies (money, publishing, bulk
 prices, deletions and cancellations become approvals). `payments:sensitive` can never be granted to an assistant.
@@ -106,30 +125,45 @@ Notifications: `type: "ai_connection"` with `tenant_id`, `deep_link: "sedra://bu
 
 MCP coverage: connection management is human-only (`EX.credentials`), and the consent itself happens outside MCP.
 
+### Verified identity is attested by the gateway
+
+Core records a client as verified (`identity: verified_domain`) only when the call is signed by the gateway: headers
+`x-sedra-client-cimd` (the URL-encoded client_id), `-ts` and `-sig` (HMAC-SHA256 with `MCP_GATEWAY_SHARED_SECRET` over
+`cimd:<client_id>.<unix seconds>`, at most 60 s old), meaning the OAuth library resolved that client_id through its
+metadata document. The client_id must also be pinned (`VERIFIED_CIMD_CLIENTS`). A direct API call (for example from
+the Sedra app or a script) can never claim a verified identity. Until the secret is set, Core records every client as
+unverified, although the gateway's consent page still shows its own verified line for pinned CIMD clients.
+
 ### Client IP for rate limits
 
 Core takes the caller's IP from one helper, `clientIp(req)` (`lib/foulad/client-ip.ts`), used by every limiter. It
 never trusts `cf-connecting-ip` or the left-most `x-forwarded-for` (api.sedra.one is a direct Railway CNAME, so a
 caller could choose them). Order: the gateway's forwarded IP (`x-sedra-client-ip`, `-ts`, `-sig`: HMAC-SHA256 with
-`MCP_GATEWAY_SHARED_SECRET` over `<ip>.<unix seconds>`, at most 60 s old); then Railway's `x-real-ip`
-(`SEDRA_TRUSTED_IP_HEADER` changes the header, `none` disables it); then the right-most `x-forwarded-for` entry; then
-the socket address. Until the secret is set, sign-ins through the gateway share the gateway's address budget (safe,
-but stricter). Railway documents `X-Real-IP` as the client's address but not whether it overwrites a client-sent
-value: confirm once in production by sending a forged `X-Real-IP` and checking the logged address.
+`MCP_GATEWAY_SHARED_SECRET` over `<ip>.<unix seconds>`, at most 60 s old); then Railway's `x-real-ip`; then the
+right-most `x-forwarded-for` entry; then the socket address. Until the secret is set, sign-ins through the gateway
+share the gateway's address budget (safe, but stricter).
+
+`SEDRA_TRUSTED_IP_HEADER` (Core env, default `x-real-ip`) names the proxy header to trust. Set it to `none` to stop
+trusting `x-real-ip`: Core then uses the right-most `x-forwarded-for` entry (the one added by the nearest proxy),
+then the socket address. Railway documents `X-Real-IP` as the client's address but not whether it overwrites a
+client-sent value: confirm once in production by sending a forged `X-Real-IP` and checking the logged address. If
+the forged value comes through, set `SEDRA_TRUSTED_IP_HEADER=none`.
 
 ## Gateway configuration
 
 `wrangler.jsonc` vars (optional, public identifiers):
 - `GOOGLE_WEB_CLIENT_ID`: a Google OAuth **web** client. Authorized JavaScript origin: `https://mcp.sedra.one`.
   Authorized redirect URI: exactly `https://mcp.sedra.one/authorize/google` (the sign-in page posts there, with no
-  query string; the authorization travels in a 10-minute `__Host-sedra_gstate` cookie, SameSite=None; Secure). The
-  same client id must be in Core `GOOGLE_AUDIENCES`.
+  query string; the authorization is found from the ID token's nonce and must be listed in the `__Host-sedra_login`
+  cookie). The same client id must be in Core `GOOGLE_AUDIENCES`.
 - `APPLE_SERVICES_ID`: a Sign in with Apple Services ID with domain `mcp.sedra.one` and return URL `https://mcp.sedra.one/authorize/apple`. The id must be in Core `APPLE_AUDIENCES`.
 
 Secrets (`wrangler secret put`), to be set by the owner:
-- `MCP_GATEWAY_SHARED_SECRET` (32+ characters): the same value as Core's `MCP_GATEWAY_SHARED_SECRET` (Railway).
-- `SESSION_ENCRYPTION_KEY` (32+ characters): seals the Sedra session tokens kept in KV. Without it they are stored
-  as before (unencrypted JSON in KV). Changing it signs everyone out of the gateway (not out of their assistants).
+- `MCP_GATEWAY_SHARED_SECRET` (32+ characters): the same value as Core's `MCP_GATEWAY_SHARED_SECRET` (Railway). It
+  signs the person's IP and the verified-client attestation.
+- `SESSION_ENCRYPTION_KEY` (32+ characters): seals the Sedra session tokens kept in KV. **Required in production**:
+  on https without it, sign-in is refused (503) instead of storing plaintext tokens. Changing it signs everyone out
+  of the gateway (not out of their assistants). Local http development may run without it.
 
 Bindings added: `AUTH_RATE_LIMITER` (10 per minute per key) and the `AuthzClaim` Durable Object (migration `v2`).
 

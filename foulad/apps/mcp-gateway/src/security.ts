@@ -7,10 +7,15 @@
 /* ------------------------------------------------------------ client identity */
 
 /**
- * Assistant platforms whose Client ID Metadata Documents are shown as verified, by EXACT host (no look-alikes, no
- * subdomains). Sedra Core keeps the same list (apps/backend/src/lib/foulad/ai-authorization.ts, VERIFIED_CIMD_HOSTS).
+ * Client ID Metadata Documents shown as verified: EXACT pinned client_id URLs, not whole hosts. A platform host may
+ * serve other paths (an open redirect, user content) that are not its client's document, so only a URL the platform
+ * publishes as its client_id counts. Add an entry only from the platform's own published documentation.
+ * Sedra Core keeps the same list (apps/backend/src/lib/foulad/ai-authorization.ts, VERIFIED_CIMD_CLIENTS).
  */
-export const VERIFIED_CIMD_HOSTS: Record<string, string> = { "claude.ai": "Claude", "claude.com": "Claude", "anthropic.com": "Claude", "chatgpt.com": "ChatGPT", "openai.com": "ChatGPT" }
+export const VERIFIED_CIMD_CLIENTS: Record<string, { platform: string; domain: string }> = {
+  // Claude Code (Anthropic's published client metadata document).
+  "https://claude.ai/oauth/claude-code-client-metadata": { platform: "Claude", domain: "claude.ai" },
+}
 
 /** The host of a Client ID Metadata Document client_id (https URL with a path, on a domain name), or null. */
 export function cimdHost(clientId: string): string | null {
@@ -34,7 +39,7 @@ export type ClientIdentity = {
   client_id: string
   /** Host of the CIMD URL when the library resolved the client through a metadata document. */
   metadata_host: string | null
-  /** Set only for a CIMD client on an allowlisted host. */
+  /** Set only for a pinned CIMD client_id URL (VERIFIED_CIMD_CLIENTS). */
   verified_domain: string | null
   verified_platform: string | null
   redirect_loopback: boolean
@@ -46,9 +51,9 @@ export type ClientIdentity = {
  */
 export function clientIdentity(o: { clientId: string; clientName?: string | null; isCimd: boolean; redirectIsLoopback?: boolean }): ClientIdentity {
   const host = o.isCimd ? cimdHost(o.clientId) : null
-  const platform = host ? VERIFIED_CIMD_HOSTS[host] ?? null : null
+  const pinned = host ? VERIFIED_CIMD_CLIENTS[o.clientId] ?? null : null
   const name = cleanClientName(o.clientName && o.clientName !== o.clientId ? o.clientName : null)
-  return { name, client_id: o.clientId, metadata_host: host, verified_domain: platform ? host : null, verified_platform: platform, redirect_loopback: !!o.redirectIsLoopback }
+  return { name, client_id: o.clientId, metadata_host: host, verified_domain: pinned && pinned.domain === host ? host : null, verified_platform: pinned && pinned.domain === host ? pinned.platform : null, redirect_loopback: !!o.redirectIsLoopback }
 }
 
 /* ------------------------------------------------------------ browser session */
@@ -75,16 +80,49 @@ export const sessionCookie = (publicUrl: string, sid: string, maxAge = SESSION_A
   `${sessionCookieName(publicUrl)}=${sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${isSecure(publicUrl) ? "; Secure" : ""}`
 
 /*
- * Google Identity Services (redirect mode) posts the credential to ONE fixed login_uri, which must exactly match an
- * authorized redirect URI registered with Google (no query string, no wildcards): <PUBLIC_URL>/authorize/google.
- * The authorization it belongs to travels in a short-lived cookie bound to this browser, set with the sign-in page.
- * Google's POST is a cross-site form post, so the cookie is SameSite=None; Secure (and __Host- on https).
+ * Provider sign-in (Google, Apple) is bound to the browser that opened the sign-in page. Both providers answer with a
+ * cross-site form post, so the binding is a short-lived cookie (10 minutes, HttpOnly, SameSite=None; Secure, __Host-
+ * on https) that lists the authorization state ids this browser opened (newest first, at most 5): two tabs with two
+ * authorizations each keep their own binding. A provider post is accepted only for a state id in this cookie:
+ * - Apple's form_post carries the state id; it must be listed.
+ * - Google posts to ONE fixed login_uri, exactly the redirect URI registered with Google (no query string, no
+ *   wildcards): <PUBLIC_URL>/authorize/google. The ID token's nonce names the authorization (looked up server-side,
+ *   and verified by Sedra Core); its state id must be listed. Google's g_csrf_token double-submit check also applies.
  */
-export const GOOGLE_STATE_TTL = 600
-export const googleCookieName = (publicUrl: string) => (isSecure(publicUrl) ? "__Host-sedra_gstate" : "sedra_gstate")
-export const googleStateCookie = (publicUrl: string, s: string, maxAge = GOOGLE_STATE_TTL) =>
-  `${googleCookieName(publicUrl)}=${s}; Path=/; HttpOnly; Max-Age=${maxAge}${isSecure(publicUrl) ? "; SameSite=None; Secure" : "; SameSite=Lax"}`
+export const LOGIN_STATE_TTL = 600
+export const LOGIN_STATE_MAX = 5
+export const loginStateCookieName = (publicUrl: string) => (isSecure(publicUrl) ? "__Host-sedra_login" : "sedra_login")
+const STATE_ID = /^[A-Za-z0-9_-]{20,64}$/
+/** The state ids listed in this browser's login-binding cookie. */
+export function loginStates(request: Request, publicUrl: string): string[] {
+  return (readCookie(request, loginStateCookieName(publicUrl)) ?? "").split(".").filter((x) => STATE_ID.test(x)).slice(0, LOGIN_STATE_MAX)
+}
+/** Set-Cookie that adds `s` to this browser's login binding (or, with s = null, clears it). */
+export function loginStateCookie(publicUrl: string, current: string[], s: string | null) {
+  const list = s ? [s, ...current.filter((x) => x !== s)].slice(0, LOGIN_STATE_MAX) : []
+  const attrs = `Path=/; HttpOnly; Max-Age=${list.length ? LOGIN_STATE_TTL : 0}${isSecure(publicUrl) ? "; SameSite=None; Secure" : "; SameSite=Lax"}`
+  return `${loginStateCookieName(publicUrl)}=${list.join(".")}; ${attrs}`
+}
+export const browserOpened = (request: Request, publicUrl: string, s: string | null | undefined) => !!s && loginStates(request, publicUrl).includes(s)
 export const googleLoginUri = (publicUrl: string) => `${publicUrl.replace(/\/$/, "")}/authorize/google`
+
+/** The `nonce` claim of a Google ID token, read WITHOUT verification only to find the authorization; Core verifies. */
+export function unverifiedIdTokenNonce(idToken: string): string | null {
+  const part = idToken.split(".")[1]
+  if (!part || part.length > 8000) return null
+  try {
+    const claims = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")))
+    return typeof claims?.nonce === "string" && /^[A-Za-z0-9_-]{20,64}$/.test(claims.nonce) ? claims.nonce : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Production must not keep plaintext Sedra tokens in KV: on https, browser sessions need SESSION_ENCRYPTION_KEY
+ * (32+ characters). Local http development may run without it.
+ */
+export const sessionsAllowed = (publicUrl: string, key?: string) => !isSecure(publicUrl) || (!!key && key.length >= 32)
 
 export function readCookie(request: Request, name: string) {
   const m = (request.headers.get("cookie") ?? "").split(/;\s*/).find((p) => p.startsWith(`${name}=`))
@@ -169,11 +207,25 @@ export async function openSession<T>(raw: string, secret?: string): Promise<T | 
   }
 }
 
+async function hmac(secret: string, message: string) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"])
+  return b64u(new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message))))
+}
+
 /** Headers carrying the person's IP to Sedra Core, signed with MCP_GATEWAY_SHARED_SECRET (verified by Core's clientIp). */
 export async function signedClientIpHeaders(ip: string | null, secret?: string, now = Date.now()): Promise<Record<string, string>> {
   if (!ip || !secret || secret.length < 32) return {}
   const ts = String(Math.floor(now / 1000))
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"])
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${ip}.${ts}`)))
-  return { "x-sedra-client-ip": ip, "x-sedra-client-ip-ts": ts, "x-sedra-client-ip-sig": b64u(sig) }
+  return { "x-sedra-client-ip": ip, "x-sedra-client-ip-ts": ts, "x-sedra-client-ip-sig": await hmac(secret, `${ip}.${ts}`) }
+}
+
+/**
+ * Headers attesting that the OAuth library resolved this client_id through its Client ID Metadata Document, signed
+ * with MCP_GATEWAY_SHARED_SECRET over "cimd:<client_id>.<unix seconds>". Sedra Core shows a client as verified only
+ * with this attestation (and only for a pinned client_id); a direct API call cannot claim it.
+ */
+export async function signedCimdHeaders(clientId: string | null, secret?: string, now = Date.now()): Promise<Record<string, string>> {
+  if (!clientId || !secret || secret.length < 32) return {}
+  const ts = String(Math.floor(now / 1000))
+  return { "x-sedra-client-cimd": encodeURIComponent(clientId), "x-sedra-client-cimd-ts": ts, "x-sedra-client-cimd-sig": await hmac(secret, `cimd:${clientId}.${ts}`) }
 }

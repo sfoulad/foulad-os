@@ -1,0 +1,101 @@
+/**
+ * Provider sign-in (Apple, Google) is bound to the browser that opened the sign-in page, per authorization, and
+ * production refuses sessions without SESSION_ENCRYPTION_KEY. Runs the real authorize handler (bundled with esbuild)
+ * against an in-memory KV and a stubbed Sedra Core. Offline.
+ */
+import test from "node:test"
+import assert from "node:assert/strict"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { fileURLToPath, pathToFileURL } from "node:url"
+import { build } from "esbuild"
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const outfile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "login-binding-")), "authorize.mjs")
+await build({ entryPoints: [path.join(here, "../src/authorize.ts")], bundle: true, format: "esm", platform: "neutral", outfile, logLevel: "silent" })
+const { authorizeHandler } = await import(pathToFileURL(outfile).href)
+
+const PROD = "https://mcp.sedra.one"
+const KEY = "k".repeat(40)
+const A = "stateA0123456789abcdefgh", B = "stateB0123456789abcdefgh"
+function kv() {
+  const m = new Map()
+  return { get: async (k) => m.get(k) ?? null, put: async (k, v) => { m.set(k, v) }, delete: async (k) => { m.delete(k) }, _m: m }
+}
+const authz = (extra = {}) => JSON.stringify({ oauthReq: { clientId: "c", redirectUri: "https://claude.ai/api/mcp/auth_callback", scope: [] }, client: { name: null, client_id: "c", metadata_host: null, verified_domain: null, verified_platform: null, redirect_loopback: false }, csrf: "x".repeat(32), ...extra })
+const calls = []
+globalThis.fetch = async (url, init) => {
+  const u = String(url)
+  calls.push(u)
+  if (u.endsWith("/sedra/app/auth/apple") || u.endsWith("/sedra/app/auth/google")) return Response.json({ access_token: "acc", refresh_token: "fos_rt_x", expires_in: 900 })
+  if (u.endsWith("/sedra/app/me")) return Response.json({ user: { id: "usr_1" } })
+  if (u.endsWith("/sedra/app/auth/logout")) return Response.json({ signed_out: true })
+  return Response.json({ providers: [{ id: "apple" }, { id: "google" }], email: { available: true } })
+}
+async function setup(extraEnv = {}) {
+  const env = { OAUTH_KV: kv(), PUBLIC_URL: PROD, FOULAD_API_URL: "https://api.sedra.test", APPLE_SERVICES_ID: "one.sedra.web", GOOGLE_WEB_CLIENT_ID: "g.apps.googleusercontent.com", SESSION_ENCRYPTION_KEY: KEY, ...extraEnv }
+  await env.OAUTH_KV.put(`authz:${A}`, authz({ apple_nonce: "apple-raw-nonce-A", google_nonce: "googleNonceA0123456789abc" }))
+  await env.OAUTH_KV.put(`authz:${B}`, authz({ apple_nonce: "apple-raw-nonce-B", google_nonce: "googleNonceB0123456789abc" }))
+  await env.OAUTH_KV.put("gnonce:googleNonceA0123456789abc", A)
+  await env.OAUTH_KV.put("gnonce:googleNonceB0123456789abc", B)
+  return env
+}
+const crossSite = { "content-type": "application/x-www-form-urlencoded", origin: "https://appleid.apple.com", "sec-fetch-site": "cross-site" }
+const post = (env, p, body, cookie) => authorizeHandler.fetch(new Request(PROD + p, { method: "POST", headers: { ...crossSite, ...(cookie ? { cookie } : {}) }, body: new URLSearchParams(body) }), env)
+const sessionSet = (res) => /__Host-sedra_sid=[A-Za-z0-9_-]{30,}/.test(res.headers.get("set-cookie") ?? "")
+const idToken = (nonce) => `h.${Buffer.from(JSON.stringify({ nonce })).toString("base64url")}.sig`
+
+test("the sign-in page binds its authorization to this browser and keeps another tab's binding", async () => {
+  const env = await setup()
+  const res = await authorizeHandler.fetch(new Request(`${PROD}/authorize/resume?s=${A}`, { headers: { cookie: `__Host-sedra_login=${B}` } }), env)
+  assert.equal(res.status, 200)
+  assert.match(res.headers.get("set-cookie") ?? "", new RegExp(`^__Host-sedra_login=${A}\\.${B}; Path=/; HttpOnly; Max-Age=600; SameSite=None; Secure$`))
+})
+
+test("Apple: a token posted for an authorization this browser did not open is refused", async () => {
+  const env = await setup()
+  for (const cookie of [undefined, `__Host-sedra_login=${B}`]) {
+    const res = await post(env, "/authorize/apple", { state: A, id_token: "apple.id.token" }, cookie)
+    assert.equal(res.status, 400)
+    assert.equal(sessionSet(res), false)
+  }
+})
+
+test("Apple: the browser that opened the authorization signs in; two tabs each work", async () => {
+  const env = await setup()
+  const cookie = `__Host-sedra_login=${A}.${B}`
+  const a = await post(env, "/authorize/apple", { state: A, id_token: "apple.id.token" }, cookie)
+  assert.equal(a.status, 303)
+  assert.equal(sessionSet(a), true)
+  // The used binding is dropped; the other tab's stays.
+  assert.match(a.headers.get("set-cookie") ?? "", new RegExp(`__Host-sedra_login=${B};`))
+  const b = await post(env, "/authorize/apple", { state: B, id_token: "apple.id.token" }, `__Host-sedra_login=${B}`)
+  assert.equal(b.status, 303)
+})
+
+test("Google: the ID token's nonce names the authorization, which must be bound to this browser", async () => {
+  const env = await setup()
+  const g = (nonce, login) => post(env, "/authorize/google", { credential: idToken(nonce), g_csrf_token: "t" }, [`g_csrf_token=t`, login && `__Host-sedra_login=${login}`].filter(Boolean).join("; "))
+  const foreign = await g("googleNonceA0123456789abc", B)
+  assert.equal(foreign.status, 400)
+  assert.equal(sessionSet(foreign), false)
+  assert.equal((await g("googleNonceA0123456789abc", undefined)).status, 400)
+  assert.equal((await g("unknownNonce0123456789abcd", A)).status, 400)
+  const ok = await g("googleNonceA0123456789abc", `${B}.${A}`)
+  assert.equal(ok.status, 303)
+  assert.equal(sessionSet(ok), true)
+  // The fixed login_uri takes no query string.
+  assert.equal((await post(env, `/authorize/google?s=${A}`, { credential: idToken("googleNonceA0123456789abc"), g_csrf_token: "t" }, `g_csrf_token=t; __Host-sedra_login=${A}`)).status, 403)
+})
+
+test("production without SESSION_ENCRYPTION_KEY refuses sign-in before calling Core (fail closed)", async () => {
+  const env = await setup({ SESSION_ENCRYPTION_KEY: undefined })
+  calls.length = 0
+  const res = await post(env, "/authorize/apple", { state: A, id_token: "apple.id.token" }, `__Host-sedra_login=${A}`)
+  assert.equal(res.status, 503)
+  assert.equal(sessionSet(res), false)
+  assert.ok(!calls.some((u) => u.includes("/auth/apple")), "no sign-in call reached Core")
+  const email = await authorizeHandler.fetch(new Request(`${PROD}/authorize/email/start`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: PROD }, body: new URLSearchParams({ s: A, csrf: "x".repeat(32), email: "a@b.co" }) }), env)
+  assert.equal(email.status, 503)
+})

@@ -71,10 +71,14 @@ export function cimdDomain(clientId?: string | null): string | null {
   return h
 }
 /**
- * Assistant platforms whose Client ID Metadata Documents Sedra recognises, by EXACT host (no look-alikes, no
- * subdomains). The gateway keeps the same list (apps/mcp-gateway/src/authorize.ts, VERIFIED_CIMD_HOSTS).
+ * Client ID Metadata Documents shown as verified: EXACT pinned client_id URLs, not whole hosts (a platform host may
+ * serve other paths, such as an open redirect, that are not its client's document). Add an entry only from the
+ * platform's own published documentation. The gateway keeps the same list (apps/mcp-gateway/src/security.ts).
  */
-export const VERIFIED_CIMD_HOSTS: Record<string, string> = { "claude.ai": "Claude", "claude.com": "Claude", "anthropic.com": "Claude", "chatgpt.com": "ChatGPT", "openai.com": "ChatGPT" }
+export const VERIFIED_CIMD_CLIENTS: Record<string, { platform: string; domain: string }> = {
+  // Claude Code (Anthropic's published client metadata document).
+  "https://claude.ai/oauth/claude-code-client-metadata": { platform: "Claude", domain: "claude.ai" },
+}
 
 /** Removes control, format and bidirectional-override characters (U+202E and friends) from a self-declared name. */
 // Built from a string: some transpilers mangle U+2028/U+2029 inside regex literals.
@@ -85,17 +89,20 @@ export function cleanClientName(name?: string | null): string | null {
 }
 
 /**
- * Assistant identity for the consent page and the Sedra app. Verified ONLY for a Client ID Metadata Document client
- * whose client_id URL is on an allowlisted host (identity "verified_domain", verified_domain, verified_platform).
- * Any other client, including a dynamically registered one whose redirect goes to claude.ai, is "unverified": its
- * name is self-declared and its redirect host is information, never proof. metadata_host is the CIMD URL's host
- * (shown as information for unlisted CIMD clients).
+ * Assistant identity for the consent page and the Sedra app. Verified ONLY when (1) the Sedra MCP gateway attests,
+ * in a call signed with MCP_GATEWAY_SHARED_SECRET, that it resolved this client_id through its Client ID Metadata
+ * Document (`cimdAttested`), and (2) the client_id is a pinned URL (VERIFIED_CIMD_CLIENTS). Then identity is
+ * "verified_domain" with verified_domain and verified_platform. Anything else, including a dynamically registered
+ * client whose redirect goes to claude.ai or a direct API call naming a pinned URL, is "unverified": its name is
+ * self-declared and its redirect host is information, never proof. metadata_host is the URL host of a URL-shaped
+ * client_id (information only).
  */
-export function describeClient(ci: z.infer<typeof ClientInfo>) {
+export function describeClient(ci: z.infer<typeof ClientInfo>, o: { cimdAttested?: boolean } = {}) {
   let host: string | null = null
   try { host = ci.redirect_uri ? new URL(ci.redirect_uri).host || null : null } catch {}
   const domain = cimdDomain(ci.client_id)
-  const platform = domain ? VERIFIED_CIMD_HOSTS[domain] ?? null : null
+  const pinned = domain && o.cimdAttested ? VERIFIED_CIMD_CLIENTS[ci.client_id!] ?? null : null
+  const platform = pinned && pinned.domain === domain ? pinned.platform : null
   return {
     name: cleanClientName(ci.name) ?? platform ?? "AI assistant",
     identity: platform ? ("verified_domain" as const) : ("unverified" as const),
@@ -108,12 +115,12 @@ export function describeClient(ci: z.infer<typeof ClientInfo>) {
 }
 
 /** What the consent page offers this person: businesses, access levels, permissions, and existing connections. */
-export async function authorizationOptions(c: C, actor: Actor, ci: z.infer<typeof ClientInfo>) {
+export async function authorizationOptions(c: C, actor: Actor, ci: z.infer<typeof ClientInfo>, o: { cimdAttested?: boolean } = {}) {
   if (actor.type !== "user") throw new FouladError("forbidden", "Only a person can authorize an AI assistant", { reason: "human_only" })
   const tenants = c.resolve(TENANT_MODULE)
   const ids = actor.platformAdmin ? [] : Object.keys(actor.memberships)
   const rows = ids.length ? await tenants.listTenants({ id: ids }, { take: 200, order: { name: "ASC" } }) : []
-  const client = describeClient(ci)
+  const client = describeClient(ci, o)
   const members = await tenants.listTenantMembers({ actor_type: "api_client", tenant_id: rows.map((t: any) => t.id) }, { take: 2000 })
   const apiClients = members.length ? await tenants.listApiClients({ id: members.map((m: any) => m.actor_id), status: "active" }, { take: 2000 }) : []
   let phoneProblem: string | null = null
@@ -158,7 +165,7 @@ export const AuthorizeBody = z.object({
  * Approve: creates the AI connection for ONE business and returns its credential to the MCP gateway, which keeps it
  * inside the encrypted OAuth grant (the person never sees it). Owner only, people only, audited, notified.
  */
-export async function authorizeAssistant(c: C, actor: Actor, b: z.infer<typeof AuthorizeBody>) {
+export async function authorizeAssistant(c: C, actor: Actor, b: z.infer<typeof AuthorizeBody>, o: { cimdAttested?: boolean } = {}) {
   if (actor.type !== "user") throw new FouladError("forbidden", "Only a person can authorize an AI assistant", { reason: "human_only" })
   const { tenantFor } = require("./tenant-access")
   const t = await tenantFor(c, actor, b.tenant, "owner")
@@ -169,7 +176,7 @@ export async function authorizeAssistant(c: C, actor: Actor, b: z.infer<typeof A
   if (!scopes.length) throw new FouladError("invalid_input", "Choose at least one permission", { reason: "no_scopes" })
   const extra = scopes.filter((s) => !allowed.includes(s))
   if (extra.length) throw new FouladError("invalid_input", "These permissions are not part of the chosen access level", { reason: "scope_not_allowed", scopes: extra })
-  const client = describeClient(b.client)
+  const client = describeClient(b.client, o)
   const r = await issueApiClient(c, actor, { name: client.name, kind: "ai_assistant", preset: "custom", scopes: scopes as any, tenants: [{ tenant: t.id, role: ACCESS[b.access].role as any }], expires_in_days: b.expires_in_days })
   const svc = c.resolve(TENANT_MODULE)
   const [cl] = await svc.listApiClients({ id: r.api_client.id }, { take: 1 })
