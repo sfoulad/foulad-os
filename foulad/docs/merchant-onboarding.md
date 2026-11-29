@@ -156,12 +156,15 @@ on data.gov.bh, and no published third-party integration programme. The Sijilat 
 people. The only automated route seen is the website's private backend, reverse-engineered by a third-party
 prototype. That is not authorized access, and Sedra does not use it. Sijilat.io and other paid aggregators are not
 used (owner decision). Business verification for Bahrain runs on documents with free manual review.
-Approved read-only lookup reference (owner): **CR 136137**. No branch is assumed. Edge's API defaults to branch 1 and lists any other branches.
-Edge results on 2026-11-29 (QA, within the free allowance; nothing was approved from them):
-- **136137:** "FAAZ DESIGN LINES W.L.L" / "فاز ديزاين لاينز ذ.م.م", status "Deactivated for Not Renewing the CR", registered 15/01/2020, expired 15/01/2023, With Limited Liability Company, one branch. Activities: 74109 Other Specialized Design Activities, 6312 Operations of eMarketplaces / websites / web portals, 73101 Publicity and Advertising.
-- **136138** (the earlier, wrong reference): a different company, "BARCELONA CUSTOMS CLEARANCE", cancelled. That was a wrong reference number, not an Edge error.
+Approved read-only lookup reference (owner): **CR 138139, Foulad Trading W.L.L**. No branch is assumed. Edge's API defaults to branch 1 and lists any other branches.
+Edge result on 2026-11-29 (QA, within the free allowance; nothing was approved from it):
+- **138139:** "FOULAD TRADING W.L.L" / "فولاد للتجارة ذ.م.م", With Limited Liability Company, branch 1 only, registered 2020-05-06, **expiry 2026-05-06, status "Deactivated for Not Renewing the CR"** (normalized: expired).
+  Activities: 107-1 Manufacture of other food products (workshop), 8292-2 Packaging of food, 469-1 General trade, 461 Trading on a fee or contract basis or auctions, 4791 Retail sale via Internet.
+  Under the current rules, this registration would fail the `registration_active` check until it is renewed.
 
-Neither registration is named Foulad Trading. The owner should confirm Foulad Trading's CR number before it is used as a positive verification reference.
+Earlier lookups that used wrong reference numbers (different companies, not Edge errors):
+- 136137: "FAAZ DESIGN LINES W.L.L", deactivated, expired 15/01/2023.
+- 136138: "BARCELONA CUSTOMS CLEARANCE", cancelled.
 Edge returns dates as DD/MM/YYYY; Core converts them to ISO dates and never guesses a date it cannot parse.
 Unblocking needs the owner to ask MOIC/iGA (see Owner setup). Once access is granted, set
 `SEDRA_REGISTRY_BH_SIJILAT=authorized` and implement `fetchRegistration`. Nothing else changes.

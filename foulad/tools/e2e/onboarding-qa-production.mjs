@@ -108,12 +108,12 @@ await check("employee invitation: accepted on sign-in, scoped to the business; s
 })
 
 await check("Edge registry lookup within the free allowance: real record for the approved reference CR, cached, key never exposed", async () => {
-  const r = await ctx.o1.a.post("/onboarding/registry-lookup", { country: "bh", licence_type: "cr", registration_number: "136137" })
+  const r = await ctx.o1.a.post("/onboarding/registry-lookup", { country: "bh", licence_type: "cr", registration_number: "138139" })
   const s = JSON.stringify(r.json)
   assert(r.status === 200 && !/sk_(live|test)_/.test(s) && !s.includes("api.edge.bh"), `no key or endpoint leaked ${s.slice(0, 200)}`)
   evidence.edge = { outcome: r.json.outcome, provider: r.json.source?.provider, mode: r.json.source?.mode, records: r.json.records?.length ?? 0, name_en: r.json.records?.[0]?.name_en ?? null, status: r.json.records?.[0]?.status ?? null, cached: r.json.cached, limited_by: r.json.limited_by ?? null }
   assert(r.json.source?.provider === "edge_bh" && ["found", "not_found"].includes(r.json.outcome), `Edge not used: ${JSON.stringify(evidence.edge)}`)
-  const again = await ctx.o1.a.post("/onboarding/registry-lookup", { country: "bh", licence_type: "cr", registration_number: "136137" })
+  const again = await ctx.o1.a.post("/onboarding/registry-lookup", { country: "bh", licence_type: "cr", registration_number: "138139" })
   assert(again.json.cached === true, "second lookup served from cache (no extra credits)")
 })
 

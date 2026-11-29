@@ -101,7 +101,7 @@ await check("invitation-only registration: no business without an invitation; no
 
 await check("registry: no invented results; Edge (within the QA budget) or manual review; key never exposed", async () => {
   // Uses only the approved reference CR (cached after the first live call), so repeated runs spend no Edge credits.
-  const r = await app(ctx.tok).post("/onboarding/registry-lookup", { country: "bh", licence_type: "cr", registration_number: "136137" })
+  const r = await app(ctx.tok).post("/onboarding/registry-lookup", { country: "bh", licence_type: "cr", registration_number: "138139" })
   const s = JSON.stringify(r.json)
   assert(r.status === 200 && !/sk_(live|test)_/.test(s) && !s.includes("api.edge.bh"), `no key or endpoint leaked ${s.slice(0, 200)}`)
   assert((r.json.source.provider === "edge_bh" && ["found", "not_found"].includes(r.json.outcome)) || (r.json.outcome === "manual_only" && r.json.records.length === 0 && r.json.source.url === "https://www.sijilat.bh/"), show(r))
