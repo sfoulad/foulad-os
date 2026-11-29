@@ -9,6 +9,7 @@ export type FouladErrorCode =
   | "idempotency_key_required"
   | "idempotency_conflict"
   | "conflict"
+  | "not_a_member"
   | "internal"
 
 const STATUS: Record<FouladErrorCode, number> = {
@@ -22,6 +23,7 @@ const STATUS: Record<FouladErrorCode, number> = {
   idempotency_key_required: 400,
   idempotency_conflict: 409,
   conflict: 409,
+  not_a_member: 403,
   internal: 500,
 }
 
@@ -37,6 +39,7 @@ export const USER_MESSAGE: Record<FouladErrorCode, { en: string; ar: string }> =
   idempotency_key_required: { en: "The app needs an update to do this", ar: "يحتاج التطبيق إلى تحديث للقيام بذلك" },
   idempotency_conflict: { en: "This request was already used with different details", ar: "تم استخدام هذا الطلب سابقًا ببيانات مختلفة" },
   conflict: { en: "This cannot be done in the current state", ar: "لا يمكن تنفيذ ذلك في الحالة الحالية" },
+  not_a_member: { en: "You are not a team member of this business", ar: "لست عضوًا في فريق هذا النشاط التجاري" },
   internal: { en: "Something went wrong. Try again", ar: "حدث خطأ. حاول مرة أخرى" },
 }
 

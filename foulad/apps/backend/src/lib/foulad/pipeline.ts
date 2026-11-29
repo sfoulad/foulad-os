@@ -76,7 +76,7 @@ export async function invoke(
   const cap = getCapability(req.capability)
   let tenantId: string | null = null
   let vendorId: string | null = null
-  const base = { actor_type: actor.type, actor_id: actor.id, channel: opts.channel, request_id: requestId }
+  const base = { actor_type: actor.type, actor_id: actor.id, channel: actor.context === "merchant" ? `${opts.channel}.merchant` : opts.channel, request_id: requestId }
 
   const fail = async (err: FouladError, status: "denied" | "failed", action: string = cap?.action ?? "read") => {
     const audit_id = await audit(container, {
@@ -112,6 +112,9 @@ export async function invoke(
     if (cap.tenantScoped) {
       if (!req.tenant) return await fail(new FouladError("tenant_required", "This capability requires a business (tenant) id or handle"), "denied")
       const t = await resolveTenant(container, req.tenant)
+      if (t && actor.context === "merchant" && !actor.memberships[t.id]) {
+        return await fail(new FouladError("not_a_member", `You are not a team member of "${req.tenant}"`), "denied")
+      }
       // Unknown and unauthorized tenants produce the same error to avoid tenant enumeration.
       if (!t || !hasRole(actor, t.id, cap.minRole)) {
         tenantId = t && hasRole(actor, t.id, "viewer") ? t.id : null

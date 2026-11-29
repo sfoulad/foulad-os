@@ -4,7 +4,7 @@ import { appActor } from "../../../lib/foulad/app-auth"
 import { FouladError } from "../../../lib/foulad/errors"
 import { sendError } from "../../../lib/foulad/http"
 import { rateLimit } from "../../../lib/foulad/rate-limit"
-import type { Actor } from "../../../lib/foulad/authz"
+import { withRequestContext, type Actor } from "../../../lib/foulad/authz"
 
 export type AppCtx = { actor: Actor; sessionId: string }
 
@@ -20,6 +20,7 @@ export function appRoute<T extends z.ZodTypeAny>(
       let ctx: AppCtx | null = null
       if (opts.auth !== false) {
         ctx = await appActor(req.scope, req.headers.authorization)
+        ctx = { ...ctx, actor: withRequestContext(ctx.actor, req.headers as any, req.query as any) }
         if (opts.superAdmin && !ctx.actor.platformAdmin) throw new FouladError("forbidden", "Super admin only")
       }
       let body: any = req.body ?? {}

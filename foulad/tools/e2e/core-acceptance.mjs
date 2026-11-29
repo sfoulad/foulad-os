@@ -431,6 +431,31 @@ await check("test businesses: hidden from the public and never mixed with real m
   assert(unflag.status === 400, `qa- handle unflagged: ${unflag.status}`)
 })
 
+/* ---------------------------------------------------------------- merchant view (X-Sedra-Context: merchant) */
+await check("merchant view: a platform admin without a membership gets not_a_member, no platform powers", async () => {
+  const H = { "x-sedra-context": "merchant" }
+  const plat = await http("GET", `/sedra/app/businesses/${QA}/experience`, { token: admin })
+  assert(plat.status === 200 && plat.json.role === "platform_admin" && plat.json.context === "platform", `platform ${plat.status} ${plat.json?.role}`)
+  const exp = await http("GET", `/sedra/app/businesses/${QA}/experience`, { token: admin, headers: H })
+  assert(exp.status === 403 && exp.json.error.code === "not_a_member", `experience ${exp.status} ${JSON.stringify(exp.json).slice(0, 120)}`)
+  const inv = await http("POST", `/sedra/app/invoke/orders.list`, { token: admin, headers: H, body: { tenant: QA, input: {} } })
+  assert(inv.status === 403 && inv.json.error.code === "not_a_member", `invoke ${inv.status}`)
+  const ov = await http("GET", `/sedra/app/admin/overview`, { token: admin, headers: H })
+  assert(ov.status === 403, `admin route in merchant view ${ov.status}`)
+  const me = await http("GET", `/sedra/app/me?context=merchant`, { token: admin })
+  assert(me.status === 200 && me.json.is_super_admin === false && me.json.businesses.every((b) => b.role !== undefined), `me ${me.status}`)
+})
+await check("merchant view: a member sees their membership role and context", async () => {
+  const email = `mv-${rid()}@example.com`
+  const inv = await http("POST", `/sedra/app/invoke/team.invitations.create`, { token: admin, body: { tenant: QA, input: { role: "manager", email }, idempotency_key: `mv-${rid()}` } })
+  assert(inv.json?.ok, JSON.stringify(inv.json).slice(0, 160))
+  const s = await signIn(email)
+  const exp = await http("GET", `/sedra/app/businesses/${QA}/experience`, { token: s.access_token, headers: { "x-sedra-context": "merchant" } })
+  assert(exp.status === 200 && exp.json.role === "manager" && exp.json.context === "merchant", `${exp.status} ${exp.json?.role} ${exp.json?.context}`)
+  const other = await http("GET", `/sedra/app/businesses/${NOQAT}/experience`, { token: s.access_token, headers: { "x-sedra-context": "merchant" } })
+  assert(other.status === 403 && other.json.error.code === "not_a_member", `other ${other.status}`)
+})
+
 export const results = { failed, total }
 if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`${total - failed}/${total} passed`)

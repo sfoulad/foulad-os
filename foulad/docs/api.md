@@ -28,7 +28,9 @@ Response:
   "error": { "code": "tenant_forbidden", "message": "…", "details": { } },
   "meta": { "audit_id": "aud_…", "request_id": "req_…", "untrusted_content": true } }
 ```
-HTTP: 200 success/dry-run/replay, 202 pending approval, 400 invalid, 401, 403 forbidden/tenant_forbidden, 404, 409 conflict/idempotency, 429.
+HTTP: 200 success/dry-run/replay, 202 pending approval, 400 invalid, 401, 403 forbidden/tenant_forbidden/not_a_member, 404, 409 conflict/idempotency, 429.
+
+**Merchant View.** App requests may send `X-Sedra-Context: merchant` (or `?context=merchant`). Authorization then uses only the caller's membership in the business (role and vendor seat): platform-admin powers are dropped, a caller without a membership gets 403 `not_a_member`, `/experience` returns the membership role with `context: "merchant"`, and audit rows record the channel as `app.merchant`.
 
 ## Foulad admin routes
 

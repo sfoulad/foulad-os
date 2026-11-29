@@ -202,6 +202,7 @@ export async function experienceFor(container: any, actor: Actor, tenantId: stri
   return {
     tenant_id: tenantId,
     role: actor.platformAdmin ? "platform_admin" : role,
+    context: actor.context ?? (actor.platformAdmin ? "platform" : "merchant"),
     vendor_id: vendorId,
     screens: [...new Set(screens)],
     active_modules: modules.filter((m) => m.active).map((m) => m.id),

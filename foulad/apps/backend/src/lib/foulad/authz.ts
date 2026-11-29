@@ -35,6 +35,18 @@ export type Actor = {
   memberships: Record<string, Role>
   /** tenant_id -> vendor_id for marketplace vendor seats (restricts access to that vendor's data) */
   vendorScopes?: Record<string, string>
+  /** "merchant" when the app asked for Merchant View: platform powers are dropped and only memberships count. */
+  context?: "merchant"
+}
+
+/**
+ * Merchant View (X-Sedra-Context: merchant, or ?context=merchant): the same person, evaluated only by their
+ * memberships. A platform admin keeps no platform powers in this context.
+ */
+export function withRequestContext(actor: Actor, headers: Record<string, any> = {}, query: Record<string, any> = {}): Actor {
+  const v = String(headers["x-sedra-context"] ?? query?.context ?? "").toLowerCase()
+  if (v !== "merchant" || actor.type !== "user") return actor
+  return { ...actor, platformAdmin: false, context: "merchant" }
 }
 
 export function vendorScopeIn(actor: Actor, tenantId: string): string | null {
