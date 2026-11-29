@@ -11,7 +11,7 @@ import { isTestBusiness } from "./test-business"
  */
 type Ctx = { container: any; tenantId: string | null; vendorId?: string | null; actor?: any }
 const pg = (c: any) => c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
-const SANDBOX = `exists (select 1 from order_payment_collection opc
+export const SANDBOX = `exists (select 1 from order_payment_collection opc
     left join payment p on p.payment_collection_id = opc.payment_collection_id and p.deleted_at is null
     left join payment_session ps on ps.payment_collection_id = opc.payment_collection_id and ps.deleted_at is null
    where opc.order_id = o.id and opc.deleted_at is null and (p.provider_id ilike '%sandbox%' or ps.provider_id ilike '%sandbox%'))`

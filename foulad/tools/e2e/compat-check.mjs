@@ -26,6 +26,8 @@ const WRITE = process.argv.includes("--write")
 const T = process.env.COMPAT_TENANT || "midad-store"
 const PK = S.tenants[T].publishable_key
 const MKT = "foulad-market"
+// Reservation reads use a QA business with reservations enabled (read only); real businesses may switch modules off.
+const BOOKING_T = process.env.COMPAT_BOOKING_TENANT || "qa-shop"
 
 async function http(p, { token, pk, method = "GET", body } = {}) {
   for (let i = 0; i < 6; i++) {
@@ -67,17 +69,23 @@ const ENDPOINTS = [
   // Build 5 (merchant experience) and the free website address.
   APP(`/businesses/${T}/website/address`), APP(`/businesses/${T}/dashboard`), APP(`/businesses/${T}/api-clients`), APP("/website-address?address=fouladstore"),
   { path: "/sedra/sites/resolve?address=midadstore", auth: "none" },
-  STORE("/tenant"), STORE("/categories"), STORE("/site"), STORE("/payment-providers"), STORE("/booking/services"), STORE("/booking/locations"),
+  STORE("/tenant"), STORE("/categories"), STORE("/site"), STORE("/payment-providers"), { ...STORE("/booking/services"), pk: "booking" }, { ...STORE("/booking/locations"), pk: "booking" },
   // Read-only capabilities the Sedra app calls through /sedra/app/invoke (tenant: business handle, or none).
   ...[
     ["tenants.list", null], ["tenant.config.get", T], ["team.members.list", T], ["storefront.content.get", T],
     ["reports.sales_summary", T], ["reports.compare_businesses", null], ["reports.inventory", T], ["reports.sales_by_channel", T],
     ["catalog.products.search", T], ["customers.list", T], ["marketplace.vendors.list", MKT], ["marketplace.payouts.summary", MKT],
-    ["devices.list", "qa-shop"], ["jobs.status", null], ["bookings.services.list", T], ["bookings.report", T], ["bookings.list", T],
+    ["devices.list", "qa-shop"], ["jobs.status", null], ["bookings.services.list", BOOKING_T], ["bookings.report", BOOKING_T], ["bookings.list", BOOKING_T],
     ["orders.list", T], ["website.get", T],
   ].map(([cap, tenant]) => ({ path: `/sedra/app/invoke/${cap}`, auth: "app", method: "POST", body: { tenant, input: {} }, key: `invoke:${cap}` })),
 ]
 
+/**
+ * Merchant-authored content (website draft/published config, storefront content and theme) is free-form data
+ * whose keys come and go with what the merchant writes: its inner keys are never treated as required fields.
+ * The container itself (an object) stays protected.
+ */
+const MERCHANT_CONTENT = /^\$\.(website\.(draft|published)|tenant\.(content|theme)|data\.(content|theme|draft|published|config)|site\.config)\./
 const typeOf = (v) => (v === null ? "null" : Array.isArray(v) ? "array" : typeof v)
 /** path -> { types:Set, required:boolean }. Array elements use "[]"; keys of array elements are never required. */
 function shape(v, p = "$", out = new Map(), inArray = false) {
@@ -102,7 +110,7 @@ const customerId = (await http("/sedra/app/admin/customers?limit=20", { token: t
 const customerBusiness = (await http(`/sedra/app/admin/customers/${customerId}`, { token: tok })).json?.businesses?.[0]?.handle ?? T
 for (const ep of ENDPOINTS) {
   const path = ep.path.replace("{self}", selfId).replace("{customer_business}", customerBusiness).replace("{customer}", customerId)
-  const r = await http(path, { ...(ep.auth === "app" ? { token: tok } : ep.auth === "store" ? { pk: PK } : {}), method: ep.method, body: ep.body })
+  const r = await http(path, { ...(ep.auth === "app" ? { token: tok } : ep.auth === "store" ? { pk: ep.pk === "booking" ? S.tenants[BOOKING_T].publishable_key : PK } : {}), method: ep.method, body: ep.body })
   current[ep.key ?? ep.path.replace(new RegExp(T, "g"), "{tenant}")] = { status: r.status, shape: r.status === 200 ? ser(shape(r.json)) : null }
 }
 
@@ -136,6 +144,7 @@ for (const [ep, b] of Object.entries(base)) {
     const now = c.shape[p]
     const parent = p.replace(/(\.[^.[{]+|\[\]|\{\})$/, "")
     if (!now) {
+      if (MERCHANT_CONTENT.test(p)) continue
       // Only a break when the containing object is present now and the field was always present before.
       if (s.required && c.shape[parent]?.types.includes("object") && !p.endsWith("[]") && !p.endsWith("{}")) fail(`${ep}: field ${p} was removed`)
       continue

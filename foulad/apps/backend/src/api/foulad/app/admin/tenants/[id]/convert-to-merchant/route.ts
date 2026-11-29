@@ -37,7 +37,7 @@ export const POST = appRoute({ superAdmin: true, limit: 5, body: Body }, async (
     await (req.scope as any).resolve(TENANT_MODULE).updateTenants({
       id: t.id, name: p.name, default_locale: p.default_locale, supported_locales: { locales: p.supported_locales },
       default_currency_code: p.currency_code, timezone: p.timezone, industry: p.industry ?? null,
-      domains: { hosts: [] }, content: null, settings: { ...settings, converted_to_merchant_at: new Date().toISOString() },
+      domains: { hosts: [] }, content: null, settings: { ...settings, demo_data: false, converted_to_merchant_at: new Date().toISOString() },
     })
   }
   await audit(req.scope, ctx!.actor, t.id, "admin.tenants.convert_to_merchant", "sensitive", { dry_run: b.dry_run, profile: b.profile }, r)
