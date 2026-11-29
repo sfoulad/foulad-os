@@ -95,6 +95,10 @@ function make(gatewayId: "tap" | "credimax" | "benefit", mode: Mode) {
       if (returnMismatch || (s as any).detail?.indicator === "mismatch") {
         await recordEventOnce(c, account, "return_mismatch", { session_id: data.reference, provider_ref: data.provider_ref, gateway_status: s.status }, `return:${returned?.tap_id ?? returned?.resultIndicator ?? ""}`).catch(() => {})
       }
+      // An adapter that already failed closed on a mismatch (e.g. the BENEFIT inquiry) is recorded for review too.
+      if (s.status === "failed" && /MISMATCH$/.test(String(s.raw_status ?? ""))) {
+        await recordEventOnce(c, account, "provider_mismatch", { session_id: data.reference, provider_ref: s.provider_ref, raw_status: s.raw_status, provider: { amount: s.amount ?? null, currency: s.currency ?? null } }, String(s.raw_status)).catch(() => {})
+      }
       // The provider must confirm the exact amount and currency of this session.
       // Fail closed: a finite positive amount equal to the session amount (±0.0005) and the same currency.
       const amt = Number(s.amount)
