@@ -56,12 +56,18 @@ MCP coverage: connection management is human-only (`EX.credentials`), and the co
 
 ## Gateway configuration
 
-`wrangler.jsonc` vars (optional, public identifiers):
-- `GOOGLE_WEB_CLIENT_ID`: a Google OAuth **web** client. Authorized JavaScript origin: `https://mcp.sedra.one`. The same client id must be in Core `GOOGLE_AUDIENCES`.
-- `APPLE_SERVICES_ID`: a Sign in with Apple Services ID with domain `mcp.sedra.one` and return URL `https://mcp.sedra.one/authorize/apple`. The id must be in Core `APPLE_AUDIENCES`.
+`wrangler.jsonc` vars (optional, public identifiers). Full owner instructions: [auth-configuration.md](auth-configuration.md).
+- `GOOGLE_WEB_CLIENT_ID`: a Google OAuth **web** client. Authorized JavaScript origin `https://mcp.sedra.one`,
+  authorized redirect URI `https://mcp.sedra.one/authorize/google`. The same client id must be in Core `GOOGLE_AUDIENCES`.
+  Open issue: the page currently sends `login_uri` with a per-request `?s=` query, which Google requires to match a
+  registered redirect URI exactly; the gateway must post to the fixed URI (see auth-configuration.md, 2.0).
+- `APPLE_SERVICES_ID`: a Sign in with Apple Services ID (planned `com.sedra.web`, primary App ID `com.sedra.app`) with
+  domain `mcp.sedra.one` and return URL `https://mcp.sedra.one/authorize/apple`. The id must be in Core
+  `APPLE_AUDIENCES`. No key or client secret is needed: only the `id_token` is verified; the `code` is never redeemed.
 
-Without them, those buttons are hidden and email codes still work, provided production email delivery is configured
-(`RESEND_API_KEY` and `SEDRA_EMAIL_FROM` in Core).
+Add each id to Core before setting the gateway variable. Without them, those buttons are hidden and email codes
+still work, provided production email delivery is configured (`RESEND_API_KEY` and `SEDRA_EMAIL_FROM` in Core today;
+Cloudflare Email Sending is the recommended replacement, see auth-configuration.md).
 
 Phone sign-in appears automatically when Core enables merchant phone verification (`SEDRA_PHONE_VERIFICATION=1`, with
 `FIREBASE_WEB_API_KEY` and `mcp.sedra.one` added to Firebase authorized domains). It is off in production.
