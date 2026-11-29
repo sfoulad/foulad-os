@@ -1,0 +1,173 @@
+import { z } from "zod"
+import { ONBOARDING_MODULE } from "../../../modules/onboarding"
+import { FouladError } from "../errors"
+import { phoneProviderStatus } from "./phone"
+
+/**
+ * Platform onboarding policy: everything Platform Admin controls about merchant registration and business
+ * verification. Stored as configuration (foulad_onboarding_setting) with full revision history; code holds only
+ * safe defaults. Commercial terms (plans, prices, allowances) stay in the subscription catalog, never here.
+ */
+type C = any
+
+const DocReq = z.object({
+  key: z.string().regex(/^[a-z0-9_]{2,40}$/),
+  name: z.object({ en: z.string().max(120), ar: z.string().max(120) }),
+  description: z.string().max(400).optional(),
+  formats: z.array(z.enum(["application/pdf", "image/jpeg", "image/png"])).default(["application/pdf", "image/jpeg", "image/png"]),
+  retention_days: z.number().int().min(30).max(3650).default(2555),
+})
+const LicenceType = z.object({
+  key: z.string().regex(/^[a-z0-9_]{2,40}$/),
+  name: z.object({ en: z.string().max(120), ar: z.string().max(120) }),
+  registry: z.string().max(40).nullable().default(null),
+  number_pattern: z.string().max(200).default("^[0-9]{1,8}$"),
+  branch: z.boolean().default(false),
+  documents: z.array(z.string()).default([]),
+  enabled: z.boolean().default(true),
+})
+const Activity = z.object({
+  key: z.string().regex(/^[a-z0-9_]{2,40}$/),
+  name: z.object({ en: z.string().max(120), ar: z.string().max(120) }),
+  modules: z.array(z.string().max(40)).default([]),
+  documents: z.array(z.string()).default([]),
+  /** Licensed-activity keywords (registry activity names/ISIC descriptions) that satisfy this activity. */
+  registry_keywords: z.array(z.string().max(80)).default([]),
+  enabled: z.boolean().default(true),
+})
+export const CountryConfig = z.object({
+  code: z.string().regex(/^[a-z]{2}$/),
+  name: z.object({ en: z.string().max(80), ar: z.string().max(80) }),
+  registration_enabled: z.boolean().default(false),
+  currency_code: z.string().regex(/^[a-z]{3}$/),
+  timezone: z.string().max(60),
+  default_locale: z.enum(["en", "ar"]).default("ar"),
+  phone_country: z.string().regex(/^[A-Z]{2}$/),
+  licence_types: z.array(LicenceType).min(1),
+  activities: z.array(Activity).min(1),
+  documents: z.array(DocReq),
+  /** Documents always needed to prove authority to represent the business (by declared role). */
+  authority_documents: z.record(z.string(), z.array(z.string())).default({}),
+  /** Licence expiry grace period in days. Only set a non-zero value where the law permits trading after expiry. */
+  expiry_grace_days: z.number().int().min(0).max(365).default(0),
+  expiry_notice_days: z.array(z.number().int().min(1).max(180)).default([30, 14, 7, 1]),
+  registry_public_url: z.string().max(300).nullable().default(null),
+})
+export type CountryConfigT = z.infer<typeof CountryConfig>
+
+const BAHRAIN: CountryConfigT = CountryConfig.parse({
+  code: "bh", name: { en: "Bahrain", ar: "البحرين" }, registration_enabled: true, currency_code: "bhd", timezone: "Asia/Bahrain", default_locale: "ar", phone_country: "BH",
+  licence_types: [
+    { key: "cr", name: { en: "Commercial Registration (CR)", ar: "السجل التجاري" }, registry: "bh_sijilat", number_pattern: "^[0-9]{1,7}$", branch: true, documents: ["cr_certificate"] },
+    { key: "sijili", name: { en: "Sijili virtual commercial registration", ar: "سجلي (السجل الافتراضي)" }, registry: "bh_sijilat", number_pattern: "^[0-9]{1,7}$", branch: true, documents: ["cr_certificate"] },
+    { key: "other_licence", name: { en: "Other legally permitted licence", ar: "ترخيص آخر مسموح به قانونًا" }, registry: null, number_pattern: "^[A-Za-z0-9/-]{2,30}$", branch: false, documents: ["licence_certificate"] },
+  ],
+  activities: [
+    { key: "retail_goods", name: { en: "Selling products", ar: "بيع المنتجات" }, modules: ["commerce.physical"], registry_keywords: ["retail", "trading", "sale", "بيع", "تجارة"] },
+    { key: "services_bookings", name: { en: "Services and appointments", ar: "الخدمات والمواعيد" }, modules: ["reservations"], registry_keywords: ["service", "salon", "خدمات"] },
+    { key: "food_beverage", name: { en: "Food and beverages", ar: "الأطعمة والمشروبات" }, modules: ["commerce.physical"], documents: ["food_licence"], registry_keywords: ["food", "restaurant", "cafe", "أغذية", "مطعم"] },
+  ],
+  documents: [
+    { key: "cr_certificate", name: { en: "Commercial registration certificate (Sijilat extract)", ar: "شهادة السجل التجاري (مستخرج سجلات)" }, description: "Current CR certificate or extract showing the registration number, status, expiry date and activities." },
+    { key: "licence_certificate", name: { en: "Business licence", ar: "الترخيص التجاري" } },
+    { key: "owner_identity", name: { en: "Identity card of the owner or partner (CPR)", ar: "البطاقة الشخصية للمالك أو الشريك" }, retention_days: 1095 },
+    { key: "authorization_letter", name: { en: "Authorization to represent the business", ar: "تفويض بتمثيل النشاط التجاري" }, description: "Signed authorization or power of attorney naming the applicant.", retention_days: 1095 },
+    { key: "signatory_identity", name: { en: "Identity card of the authorized signatory", ar: "البطاقة الشخصية للمفوض بالتوقيع" }, retention_days: 1095 },
+    { key: "food_licence", name: { en: "Food safety licence", ar: "ترخيص سلامة الأغذية" } },
+  ],
+  authority_documents: { owner_or_partner: ["owner_identity"], authorized_signatory: ["signatory_identity", "authorization_letter"], authorized_representative: ["owner_identity", "authorization_letter"] },
+  expiry_grace_days: 0,
+  registry_public_url: "https://www.sijilat.bh/",
+})
+
+export const POLICY_DEFAULTS = {
+  /** "public" lets any eligible verified account register; "invitation_only" needs a registration invitation. */
+  registration_mode: "invitation_only" as "public" | "invitation_only",
+  /** Maximum free businesses one verified account may own. */
+  free_business_limit: 1,
+  /** Subscription plan code for new businesses; null = the catalog's default plan. It must be free (no price). */
+  free_plan_code: null as string | null,
+  /** Staff phone requirement: off, onboarding_only (needed to create a business), enforced (all merchant staff). */
+  phone_requirement: "onboarding_only" as "off" | "onboarding_only" | "enforced",
+  /** Commercial lock for unverified businesses: off, new_businesses (self-service registrations), all. */
+  verification_enforcement: "new_businesses" as "off" | "new_businesses" | "all",
+  /** Platform Admin confirms that real (production) phone verification works; public registration needs it. */
+  phone_production_ready: false,
+  /** Transition deadline for existing businesses when enforcement becomes "all" (ISO date) or null. */
+  legacy_verification_deadline: null as string | null,
+  countries: [BAHRAIN] as CountryConfigT[],
+}
+export type Policy = typeof POLICY_DEFAULTS
+
+const Schemas: Record<keyof Policy, z.ZodTypeAny> = {
+  registration_mode: z.enum(["public", "invitation_only"]),
+  free_business_limit: z.number().int().min(0).max(100),
+  free_plan_code: z.string().max(60).nullable(),
+  phone_requirement: z.enum(["off", "onboarding_only", "enforced"]),
+  verification_enforcement: z.enum(["off", "new_businesses", "all"]),
+  phone_production_ready: z.boolean(),
+  legacy_verification_deadline: z.iso.datetime({ offset: true }).nullable(),
+  countries: z.array(CountryConfig).min(1),
+}
+export const POLICY_KEYS = Object.keys(Schemas) as (keyof Policy)[]
+
+const svc = (c: C) => c.resolve(ONBOARDING_MODULE)
+let cache: { at: number; v: Policy } | null = null
+export const invalidatePolicy = () => { cache = null }
+
+export async function getPolicy(c: C): Promise<Policy> {
+  if (cache && Date.now() - cache.at < 15_000) return cache.v
+  const rows = await svc(c).listOnboardingSettings({}, { take: 100 })
+  const v: any = { ...POLICY_DEFAULTS }
+  for (const r of rows) {
+    if (!(r.key in Schemas)) continue
+    const p = Schemas[r.key as keyof Policy].safeParse(r.value?.value)
+    if (p.success) v[r.key] = p.data
+  }
+  cache = { at: Date.now(), v }
+  return v
+}
+
+export function countryOf(p: Policy, code: string | null | undefined) {
+  return p.countries.find((x) => x.code === String(code ?? "").toLowerCase()) ?? null
+}
+
+/** Platform Admin policy change: validated, recorded with history. Guardrails protect against unsafe switches. */
+export async function setPolicy(c: C, actorId: string, key: string, value: unknown, reason?: string | null) {
+  if (!(key in Schemas)) throw new FouladError("invalid_input", `Unknown policy setting "${key}"`, { reason: "unknown_setting", allowed: POLICY_KEYS })
+  const parsed = Schemas[key as keyof Policy].safeParse(value)
+  if (!parsed.success) throw new FouladError("invalid_input", "Invalid policy value", z.treeifyError(parsed.error))
+  const current = await getPolicy(c)
+  if (key === "registration_mode" && parsed.data === "public" && !current.phone_production_ready) {
+    throw new FouladError("conflict", "Public merchant registration needs working production phone verification first", { reason: "phone_verification_not_production_ready" })
+  }
+  if (key === "phone_production_ready" && parsed.data === true) {
+    if (!phoneProviderStatus().production) throw new FouladError("conflict", "No production phone verification provider is configured", { reason: "phone_provider_not_configured" })
+  }
+  if (key === "countries") {
+    const codes = (parsed.data as CountryConfigT[]).map((x) => x.code)
+    if (new Set(codes).size !== codes.length) throw new FouladError("invalid_input", "Country codes must be unique", { reason: "duplicate_country" })
+  }
+  const s = svc(c)
+  const [row] = await s.listOnboardingSettings({ key }, { take: 1 })
+  const previous = row ? row.value?.value ?? null : (current as any)[key]
+  if (row) await s.updateOnboardingSettings({ id: row.id, value: { value: parsed.data }, updated_by: actorId })
+  else await s.createOnboardingSettings({ key, value: { value: parsed.data }, updated_by: actorId })
+  await s.createOnboardingSettingRevisions({ key, value: { value: parsed.data }, previous: { value: previous }, changed_by: actorId, reason: reason ?? null })
+  invalidatePolicy()
+  return { key, value: parsed.data, previous }
+}
+
+export async function policyHistory(c: C, key?: string, limit = 50) {
+  const rows = await svc(c).listOnboardingSettingRevisions(key ? { key } : {}, { take: Math.min(limit, 200), order: { created_at: "DESC" } })
+  return rows.map((r: any) => ({ id: r.id, key: r.key, value: r.value?.value, previous: r.previous?.value, changed_by: r.changed_by, reason: r.reason, changed_at: r.created_at }))
+}
+
+/** Public, non-sensitive view of supported registration countries (for onboarding screens). */
+export function publicCountries(p: Policy) {
+  return p.countries.filter((x) => x.registration_enabled).map((x) => ({
+    code: x.code, name: x.name, currency_code: x.currency_code, timezone: x.timezone, default_locale: x.default_locale, phone_country: x.phone_country,
+    licence_types: x.licence_types.filter((l) => l.enabled).map((l) => ({ key: l.key, name: l.name, branch: l.branch, number_pattern: l.number_pattern, registry_lookup: !!l.registry })),
+    activities: x.activities.filter((a) => a.enabled).map((a) => ({ key: a.key, name: a.name })),
+  }))
+}

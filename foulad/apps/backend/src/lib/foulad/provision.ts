@@ -63,6 +63,10 @@ export type TenantSpec = {
   handle: string
   name: string
   default_locale?: "en" | "ar"
+  /** Additive: business currency and timezone (defaults: BHD, Asia/Bahrain). */
+  currency_code?: string
+  timezone?: string
+  industry?: string | null
   theme?: Record<string, any>
   content?: Record<string, any>
   settings?: Record<string, any>
@@ -87,10 +91,11 @@ export async function provisionTenant(container: Container, spec: TenantSpec) {
   const tenant = await tenants.createTenants({
     handle: spec.handle,
     name: spec.name,
-    default_currency_code: "bhd",
+    default_currency_code: spec.currency_code ?? "bhd",
     default_locale: spec.default_locale ?? "en",
     supported_locales: { locales: ["en", "ar"] },
-    timezone: "Asia/Bahrain",
+    timezone: spec.timezone ?? "Asia/Bahrain",
+    industry: spec.industry ?? null,
     domains: { hosts: spec.domains ?? [] },
     theme: spec.theme ?? null,
     content: spec.content ?? null,

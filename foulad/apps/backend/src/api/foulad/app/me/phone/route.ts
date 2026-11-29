@@ -1,0 +1,31 @@
+import { z } from "zod"
+import { appRoute } from "../../_route"
+import { activePhone, attachVerifiedPhone, phoneHistory, phoneProviderStatus, phoneView, verifyProof } from "../../../../../lib/foulad/onboarding/phone"
+import { getPolicy } from "../../../../../lib/foulad/onboarding/policy"
+
+/** GET /sedra/app/me/phone — my verified mobile number (masked), its verification history and what requires it. */
+export const GET = appRoute({}, async (req, _b, ctx) => {
+  const policy = await getPolicy(req.scope)
+  return {
+    phone: phoneView(await activePhone(req.scope, ctx!.actor.id)), history: await phoneHistory(req.scope, ctx!.actor.id),
+    required: { create_business: policy.phone_requirement !== "off", merchant_access: policy.phone_requirement === "enforced" },
+    providers: phoneProviderStatus().providers, test_numbers_only: phoneProviderStatus().test_only,
+  }
+})
+
+/**
+ * POST /sedra/app/me/phone — verify a mobile number for the signed-in account, or change it (verifying the NEW
+ * number only). Changing signs out the account's other sessions and sends a security notification.
+ * Errors (reason): provider_not_configured, invalid_token, verification_too_old, token_reused, too_many_attempts,
+ * phone_in_use, too_many_changes, test_numbers_only.
+ */
+export const POST = appRoute({ limit: 10, body: z.object({
+  provider: z.enum(["firebase", "dev"]).default("firebase"),
+  id_token: z.string().max(4096).optional().describe("Firebase Authentication ID token from a phone (SMS code) sign-in"),
+  secret: z.string().max(200).optional().describe("dev provider only (automated tests)"),
+  phone: z.string().max(30).optional().describe("dev provider only: fictional test number +1 NXX 555-01XX"),
+}).strict() }, async (req, b, ctx) => {
+  const { provider, ...input } = b
+  const proof = await verifyProof(req.scope, provider, input, { userId: ctx!.actor.id, ip: String(req.headers["cf-connecting-ip"] ?? req.headers["x-forwarded-for"] ?? req.ip ?? "").split(",")[0] || null })
+  return attachVerifiedPhone(req.scope, ctx!.actor.id, proof, ctx!.sessionId)
+})

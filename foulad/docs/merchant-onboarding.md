@@ -1,0 +1,319 @@
+# Merchant onboarding, identity and business verification
+
+Status: implemented in Sedra Core on 2026-11-29 and tested locally (suite `tools/e2e/onboarding-acceptance.mjs`).
+Production deployment follows the rollout plan at the end of this document.
+
+Base URL: `https://api.sedra.one/sedra/app`. The legacy `/foulad/app` paths stay valid. Errors use the usual
+envelope `{ ok: false, status: "error", error: { code, message, details: { reason, ... }, user_message } }`.
+Apps should branch on `details.reason`. All changes are additive: no existing field changed name, type or meaning.
+
+## Principles
+
+- Core enforces every rule, whatever the channel (Sedra app, websites, API, MCP, POS, devices).
+- Sedra owns identity. Firebase only proves control of a phone number and can be replaced (`PhoneVerifier`).
+- Four separate things: signing in, verifying a phone number, creating a business, and verifying the business.
+- Business verification is free, including manual review.
+- Existing businesses are never interrupted silently (see Transition policy).
+
+## 1. Account routing: `GET /me` (additive `routing` object)
+
+`status`, `experience` and every existing field are unchanged. `businesses[]` gains `verification_status`,
+`can_transact` and `commercial_reason`.
+
+| `routing.route` | Meaning | App action |
+| --- | --- | --- |
+| `platform_admin` | Platform Admin | Admin experience |
+| `merchant` / `choose_business` | One business / several | Open the business, or the business picker |
+| `verify_phone` | A verified mobile is needed (to create a business, or for staff when enforced) | Phone verification screen |
+| `pending_invitation` | Team invitations addressed to this email (`pending_invitations[]`) | Accept (sign-in accepts them), or enter a code |
+| `onboarding` | Eligible to create a business | Start registration |
+| `onboarding_resume` | A saved registration exists (`onboarding`) | Resume the draft |
+| `invitation_required` | Registration is invitation-only and no invitation was redeemed | Enter a registration invitation code |
+| `application_pending` | Legacy waiting-list application | Show its status |
+| `not_eligible` | See `reasons[]` (for example `free_business_limit_reached`) | Explain; never a logout dead end |
+
+Other fields: `phone` (`verified`, `phone_masked`, `country`, `verified_at`, `provider`),
+`phone_required { create_business, merchant_access }`, `registration_mode`, `pending_invitations[]`,
+`onboarding` (draft), `pending_verification[]`, `incomplete_onboarding`, `reasons[]`, `eligibility`.
+
+## 2. Phone verification and sign-in
+
+| Endpoint | Body | Notes |
+| --- | --- | --- |
+| `POST /auth/phone` | `provider: "firebase"`, `id_token`, `device_name?` | Merchant sign-in with a phone number. The account that owns this verified number signs in. Otherwise a new account is created with the number already verified. |
+| `POST /auth/email/start` | `email`, `locale?` | 6-digit email code for merchant accounts. Its code store is separate from shoppers'. |
+| `POST /auth/email/verify` | `email`, `code`, `device_name?` | Signs in to the account with this verified email, or creates one. |
+| `GET /me/phone` | – | Masked number, history, `required`, `providers`, `test_numbers_only`. |
+| `POST /me/phone` | `provider: "firebase"`, `id_token` | Verifies a number for the signed-in account (Apple, Google or email). The same call changes the number: only the NEW number is verified. A change signs out the account's other sessions, sends a security notification and is audited. |
+
+Firebase flow: the app runs Firebase phone authentication (SMS code) and sends the Firebase ID token. Core checks:
+- signature, issuer and audience (the project)
+- `sign_in_provider = phone`
+- a recent sign-in (`auth_time` within 10 minutes)
+- one-time use of each token
+
+Firebase enforces SMS sending, resend timing and per-number quotas. Core enforces at most 5 failed attempts per
+account in 15 minutes, at most 5 number changes per day, and per-IP rate limits. Numbers are stored in E.164
+(libphonenumber) and are always masked in responses.
+
+Error reasons: `provider_not_configured`, `token_required`, `invalid_token`, `not_phone_token`,
+`verification_too_old`, `token_reused`, `too_many_attempts`, `phone_in_use` (409: the number is verified on
+another account), `too_many_changes`, `invalid_phone`, `not_a_mobile_number`, `test_numbers_only`.
+
+Developer provider (`provider: "dev"`, `secret`, `phone`): for automated tests only. It accepts only fictional
+numbers `+1 NXX 555-01XX`, in every environment.
+
+Shopper accounts are unchanged. Phone stays optional for customers.
+
+### Existing customer becomes a merchant
+
+`POST /me/customer-account { customer_token }` links the signed-in merchant account to the person's Sedra shopping
+account (`/sedra/customer` token). It needs proof of both accounts and links one to one. `GET /me/customer-account`
+shows the link. Reasons: `invalid_customer_token`, `customer_already_linked`, `account_already_linked`. Signing in to
+the merchant app with the same verified email (Apple, Google or email code) also reaches the same merchant account.
+
+## 3. Self-service registration
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /onboarding/countries` (no sign-in) | Supported countries, licence types (`cr`, `sijili`, `other_licence`), activities, `registration_mode` |
+| `GET /onboarding` | `eligibility` (all reasons) and `application` (draft, status, `retryable`, `error`) |
+| `POST /onboarding/draft` | Merge into the draft: `personal { first_name, last_name }`, `business { name, name_ar, industry, country, currency_code, timezone, default_locale, activities[], licence_type, registration_number, branch_number }`, `step` |
+| `POST /onboarding/draft/abandon` | Discard the draft |
+| `POST /onboarding/invitation { code }` | Redeem a merchant registration invitation (`SDR-R-…`) |
+| `POST /onboarding/registry-lookup` | `{ country, licence_type, registration_number, branch_number? }` (see 5) |
+| `POST /onboarding/provision` | Header `Idempotency-Key` (8-128). Body `{ accept_terms: { version: "2026-11-29", accepted: true }, declarations?: { information_accurate: true }, application_id? }` |
+
+Eligibility reasons: `phone_verification_required`, `registration_invitation_required`,
+`free_business_limit_reached`, `free_plan_not_configured`, `free_plan_not_free`, `registration_unavailable`.
+`eligibility.free_businesses { used, limit }` and `free_plan { code, name, card_required: false }` come from the
+subscription catalog.
+
+The provision response is one of:
+- `{ status: "provisioned", replayed, application, business { tenant_id, handle, name, currency_code, timezone, website_url, role, is_test_business, publishable_key } }`
+- `{ status: "provisioning" }`: another attempt is running. Poll `GET /onboarding`. After 2 minutes the attempt shows `status: "failed"`, `error.code: "provisioning_timeout"`, `retryable: true`, and the client retries with the same key.
+
+Other errors: `idempotency_key_required`, `idempotency_conflict` (same key, different request), `terms_not_accepted`,
+`no_draft`, `draft_incomplete` (`missing[]`), `draft_abandoned`, and 403 with `reasons[]` when not eligible.
+
+Provisioning is idempotent and recoverable step by step. It creates:
+- the business and tenant
+- the storefront sales channel and publishable key
+- the stock location and Bahrain shipping
+- owner membership
+- the free plan (`settings.plan_code`) and a complimentary billing account with no card
+- the modules for the chosen activities, only when the plan includes them
+- the `sedra.one/<address>` website address
+- the verification record, prefilled from the registry when a CR was entered
+- the setup checklist
+
+Businesses created by test identities (reserved test emails, fictional numbers) are marked as test businesses.
+
+Rules:
+- Existing owners of a real business may register more businesses in invitation-only mode, within the free limit.
+- One identity can own several businesses. Each has its own subscription, verification, finances, inventory and permissions.
+
+## 4. Country configuration (Platform Admin)
+
+`GET /admin/onboarding/policy` returns the current policy, the phone provider status and the change history.
+`POST /admin/onboarding/policy { key, value, reason }` changes one setting:
+
+| key | Default | Meaning |
+| --- | --- | --- |
+| `registration_mode` | `invitation_only` | `public` is refused until `phone_production_ready` is true |
+| `free_business_limit` | 1 | Free businesses per verified account |
+| `free_plan_code` | null (catalog default plan) | Must be a plan without prices. It is never silently paid. |
+| `phone_requirement` | `onboarding_only` | `off`, `onboarding_only` or `enforced` (all merchant staff) |
+| `verification_enforcement` | `new_businesses` | `off`, `new_businesses` (self-service registrations) or `all` |
+| `legacy_verification_deadline` | null | Grace date for existing businesses when enforcement is `all` |
+| `phone_production_ready` | false | Owner confirms real SMS verification works. Needs a production provider. |
+| `countries` | Bahrain | Licence types (number pattern, branch, registry), activities (modules, documents, registry keywords), documents (formats, retention), authority documents per role, `expiry_grace_days` (0 unless the law permits more), `expiry_notice_days`, currency, timezone, locale |
+
+Adding a GCC country is configuration only.
+
+## 5. Sedra Business Registry
+
+`POST /onboarding/registry-lookup` returns `outcome`, `records[]`, `source { provider, name, url, mode }`,
+`fetched_at`, `cached` and `message`. Each record has `registration_number`, `branch_number`, `name_en`,
+`name_ar`, `status`, `registered_at`, `expires_at`, `legal_entity_type`, `activities[]`, `address` and
+`official_reference`.
+
+| outcome | Meaning |
+| --- | --- |
+| `found` | One record per branch (several when no branch was given) |
+| `not_found` | Not in the official registry |
+| `unavailable` | Registry error. Retry later, or continue with manual review. |
+| `manual_only` | No authorized automated access. The Sedra team checks the documents. `source.url` links to the official site. |
+
+Lookups are on demand, cached (found 24 h, not found 1 h, errors 5 min), limited to 30 per account per hour, and
+attributed to their source. Sedra never copies the registry.
+
+**Bahrain (Sijilat) status: `manual_only`.** Research on 2026-11-29 found no official Sijilat API, no CR open dataset
+on data.gov.bh, and no published third-party integration programme. The Sijilat public search is a website for
+people. The only automated route seen is the website's private backend, reverse-engineered by a third-party
+prototype. That is not authorized access, and Sedra does not use it. Sijilat.io and other paid aggregators are not
+used (owner decision). Business verification for Bahrain runs on documents with free manual review.
+Lookup reference: CR 136138 (Foulad Trading) returns `manual_only`. No result is invented and no branch is assumed.
+Unblocking needs the owner to ask MOIC/iGA (see Owner setup). Once access is granted, set
+`SEDRA_REGISTRY_BH_SIJILAT=authorized` and implement `fetchRegistration`. Nothing else changes.
+
+Fixture numbers `9900001`-`9900099` resolve to fictional data (test registry). This works only outside production,
+or with `SEDRA_TEST_REGISTRY=1`, and never verifies a real business.
+
+## 6. Business verification
+
+| Endpoint | Who | Purpose |
+| --- | --- | --- |
+| `GET /businesses/{t}/verification` | team | `status`, `checks{}`, `requirements[]` (dynamic documents), `missing_documents`, `blocking_checks`, `can_submit`, `editable`, `info_request`, `decision`, `licence_expires_at`, `grace_until`, `documents[]` (metadata), `history[]`, `commercial`, `official_registry_url`, `fee: 0` |
+| `POST /businesses/{t}/verification` | owner | `country?`, `licence_type`, `registration_number`, `branch_number?`, `legal_name_en/ar?`, `authority_role` (`owner_or_partner`, `authorized_signatory`, `authorized_representative`), `accept_declaration: true`. Runs a registry lookup to prefill details. |
+| `POST /businesses/{t}/verification/documents` | owner | `{ requirement_key, data_base64, filename? }`: PDF, JPEG or PNG, 5 MB. Encrypted at rest (AES-256-GCM). Replaces the previous upload. |
+| `POST /businesses/{t}/verification/documents/{id}/link` | owner | 5-minute signed link (`GET /verification-documents/{token}`, private, no-store, sandboxed) |
+| `POST /businesses/{t}/verification/submit` | owner | Submit or resubmit. `verification_incomplete` (`blocking_checks`, `missing_documents`). |
+
+Lifecycle:
+`not_started → in_progress → submitted → (verified | under_review → verified | info_required | rejected)`, then
+`verified → expiring_soon → expired` (with a grace period if configured), and `suspended | revoked → reinstate`.
+
+Checks: `licence_details`, `licence_valid`, `registration_active`, `activities_licensed`, `authority`,
+`declaration`. Each is `pass`, `fail`, `manual` or `pending`.
+
+Automatic approval needs every check to pass on AUTHORIZED registry data. Authority passes only when the registry
+lists the applicant's verified mobile as an owner, partner or signatory. A lookup alone never proves authority.
+
+Documents are requested only for checks that did not pass automatically:
+- the licence certificate
+- authority documents for the declared role
+- documents required by the chosen activities
+- anything a reviewer requests
+
+A registration that another business already holds or is verifying (same country, number and branch) always goes to
+manual review, with `claimed_by_other_business` recorded in the evidence. Documents are never available to
+storefronts or MCP.
+
+## 7. Commercial readiness and the commercial lock
+
+`GET /businesses/{t}/setup` returns `items[]`, each with `key`, `title`, `state` (`done`, `todo`,
+`not_applicable` or `blocked`), `required`, `detail` and `target { screen, capability? }`. It also returns
+`ready_to_transact`, `commercial`, `next_actions[]`, `completed` and `applicable`. There is no stored percentage.
+Item keys:
+- `business_created`
+- `products_configured`
+- `services_configured`
+- `website_customized`
+- `delivery_locations`
+- `booking_locations`
+- `payment_methods`
+- `business_verification`
+- `website_published`
+- `ready_to_transact`
+
+`commercial` (also in `/me` and in the verification response) is
+`{ can_transact, reason, verification_status, grace_until, enforcement }`. `reason` is one of: `verified`,
+`licence_grace_period`, `business_not_verified`, `licence_expired`, `verification_suspended`,
+`verification_revoked`, `test_business`, `enforcement_off`, `existing_business_transition`.
+
+When `can_transact` is false, the platform refuses with 403 `reason: business_not_verified` (or the specific
+reason) and `code: business_not_commercially_active`. This applies to:
+- store cart completion and payment-session creation (own website and marketplace, checking every merchant in a marketplace cart)
+- manual, API and MCP orders (`orders.create`)
+- booking holds (website and marketplace)
+- vending devices
+
+Everything else keeps working: catalog, website editing and publishing, settings, existing orders, fulfilment,
+refunds, customers and reports.
+
+QA: a preview test checkout completes only when every payment session is a sandbox provider. The client-set marker
+alone is not enough. Test businesses are exempt unless `settings.verification_gate_test` is true (set automatically
+for businesses created by test identities).
+
+## 8. Invitations
+
+Team invitations are unchanged: email auto-accept on sign-in, or `POST /invitations/redeem { code }`. They now
+return reasons: `invalid_code`, `invitation_expired`, `invitation_revoked`, `invitation_used`,
+`invitation_already_redeemed`. Codes can be redeemed by any signed-in account, which is needed for Apple "Hide my
+email", so "wrong account" applies only to registration invitations.
+
+Registration invitations (Platform Admin):
+- `GET` / `POST /admin/onboarding/invitations { email?, phone_e164?, note?, days? }`. The code is shown once.
+- `POST /admin/onboarding/invitations/{id}/revoke`.
+
+## 9. Platform Admin review
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /admin/verifications?status=a,b&country&q&limit&offset` | Queue (default: submitted, under_review, info_required), with `counts` per status |
+| `GET /admin/verifications/{t}` | Everything, including evidence, superseded documents and reviewer ids |
+| `POST /admin/verifications/{t}/decide` | `decision`: `start_review`, `approve` (needs `licence_expires_at` unless known), `reject` (needs `reason`), `request_info` (`documents[]`, `message`), `suspend`, `revoke` (needs `reason`), `reinstate`. Optional `document_reviews[]`. |
+| `POST /admin/verifications/{t}/documents/{id}/link` | Reviewer document link (5 minutes) |
+| `POST /admin/onboarding/expiry/run` | Run expiry processing now (it also runs daily at 06:00 Bahrain time) |
+| `GET /admin/onboarding/compatibility` | Read-only audit of existing businesses and staff against the new rules |
+
+Every decision records the reviewer, time, reason and evidence in the verification history and the audit log, and
+notifies the owner and managers.
+
+## 10. Notifications
+
+`type: "business_verification"`, with data:
+- `tenant_id`
+- `status`
+- `deep_link: "sedra://business/{tenant}/verification"`
+- `route: "business.verification"`
+- `days_left?`, `grace_until?`
+
+Statuses that notify: verified, info_required, rejected, expiring_soon, expired, suspended, revoked, under_review.
+Reviewers receive `type: "verification_review"` (`sedra://admin/verifications/{tenant}`). Owners receive
+`type: "onboarding"` (`sedra://business/{tenant}/setup`) when a business is created, and
+`type: "account_security"` when a phone number changes.
+
+## 11. Public badge
+
+- `GET /store/sedra/verification` (publishable key)
+- `GET /sedra/sites/verification/{address}`
+
+Both return `{ verification: { verified, status, badge { label { en, ar } }, legal_name { en, ar }, licence { type, reference }, country, last_verified_at, official_registry_url, storefront_name } }`.
+
+The badge is computed live, so themes and AI customization cannot change it. The storefront name can differ from
+the legal name. No documents, people, contacts or notes are returned.
+
+## 12. AI and MCP
+
+- `business.setup.status` (read): the setup checklist and readiness.
+- `business.verification.status` (read): status, checks and needed document types. It never returns document contents, links or file names.
+
+Human-only, documented in `mcp-coverage.ts` (`HUMAN_ONLY_ONBOARDING` and route exemptions):
+- phone verification
+- identity and authority proof
+- documents
+- legal declarations and terms
+- verification submission and decisions
+- registration policy
+
+## Transition policy (existing businesses)
+
+- `verification_enforcement = new_businesses` (default): existing businesses keep selling. Only self-service
+  registrations need verification before their first sale.
+- `phone_requirement = onboarding_only` (default): staff are not blocked until the app ships phone verification.
+- To include existing businesses later:
+  1. Run `GET /admin/onboarding/compatibility`.
+  2. Notify the businesses.
+  3. Set `legacy_verification_deadline` at least 30 days ahead.
+  4. Set `verification_enforcement = all`.
+
+  Before the deadline nothing changes. After it, unverified businesses pause new sales only.
+- Set `phone_requirement = enforced` only after the audit shows no real staff without a verified phone.
+
+## Owner setup (exact)
+
+1. **Firebase (Spark, free).**
+   - Create (or reuse) the Firebase project and enable the Phone sign-in provider.
+   - Add the iOS app (bundle id) and the APNs auth key for silent verification.
+   - Add test phone numbers under Authentication > Sign-in method > Phone > "Phone numbers for testing". Give them to Sedra-Apple privately, never in chat.
+   - Set Railway variables: `FIREBASE_PROJECT_ID=<project id>` and `SEDRA_PHONE_VERIFICATION=1`.
+   - Do not upgrade to Blaze or enable paid SMS without approval.
+2. **Production phone verification** (needed before public registration): once real SMS delivery is approved and
+   tested, set `SEDRA_PHONE_PRODUCTION=1`, then `phone_production_ready = true`, then `registration_mode = public`.
+3. **Free plan:** make sure the catalog has an active default plan without prices (or set `free_plan_code`).
+4. **Licence grace period:** keep `expiry_grace_days = 0` unless Bahraini law permits trading after CR expiry. Confirm with counsel.
+5. **Sijilat access:** ask MOIC (Sijilat) and/or iGA whether an authorized integration for CR verification by
+   third-party platforms exists (eGovernment API/GSX). Until then verification is manual and free.
+6. **Merchant terms:** publish the merchant terms that `accept_terms.version = "2026-11-29"` refers to.

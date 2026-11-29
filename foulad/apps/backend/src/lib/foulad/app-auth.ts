@@ -155,10 +155,10 @@ export async function userForIdentity(container: Container, id: VerifiedIdentity
 export async function acceptInvitation(container: Container, inv: any, userId: string) {
   const access = container.resolve(APP_ACCESS_MODULE)
   const tenants = container.resolve(TENANT_MODULE)
-  if (inv.status !== "pending") throw new FouladError("conflict", `Invitation is ${inv.status}`)
+  if (inv.status !== "pending") throw new FouladError("conflict", `Invitation is ${inv.status}`, { reason: inv.status === "accepted" && inv.accepted_by === userId ? "invitation_already_redeemed" : `invitation_${inv.status === "accepted" ? "used" : inv.status}` })
   if (new Date(inv.expires_at).getTime() < Date.now()) {
     await access.updateInvitations({ id: inv.id, status: "expired" })
-    throw new FouladError("conflict", "Invitation expired")
+    throw new FouladError("conflict", "Invitation expired", { reason: "invitation_expired" })
   }
   const [existing] = await tenants.listTenantMembers({ tenant_id: inv.tenant_id, actor_type: "user", actor_id: userId }, { take: 1 })
   if (existing) await tenants.updateTenantMembers({ id: existing.id, role: inv.role, vendor_id: inv.vendor_id ?? null })
@@ -169,7 +169,7 @@ export async function acceptInvitation(container: Container, inv: any, userId: s
 
 export async function redeemInvitationCode(container: Container, code: string, userId: string) {
   const [inv] = await container.resolve(APP_ACCESS_MODULE).listInvitations({ code_hash: hashInviteCode(code) }, { take: 1 })
-  if (!inv) throw new FouladError("not_found", "Invalid invitation code")
+  if (!inv) throw new FouladError("not_found", "Invalid invitation code", { reason: "invalid_code" })
   return acceptInvitation(container, inv, userId)
 }
 

@@ -13,5 +13,22 @@ export async function tenantFor(container: any, actor: Actor, ref: string, min: 
   if (t && actor.context === "merchant" && !actor.memberships[t.id]) throw new FouladError("not_a_member", `You are not a team member of "${ref}"`)
   if (!t || (!actor.platformAdmin && !hasRole(actor, t.id, min))) throw new FouladError("tenant_forbidden", `Not authorized for business "${ref}" with role >= ${min}`)
   if (!actor.platformAdmin && min !== "viewer" && vendorScopeIn(actor, t.id)) throw new FouladError("forbidden", "Marketplace vendor accounts cannot change business settings")
+  await assertStaffPhone(container, actor)
   return t
+}
+
+/**
+ * Mandatory verified mobile for merchant staff (owners, managers, employees) once Platform Admin sets the phone
+ * requirement to "enforced". People only: AI connections and API clients act under an owner's authorization.
+ */
+const phoneCache = new Map<string, number>()
+export async function assertStaffPhone(container: any, actor: Actor) {
+  if (actor.platformAdmin || actor.type !== "user") return
+  const { getPolicy } = require("./onboarding/policy")
+  if ((await getPolicy(container)).phone_requirement !== "enforced") return
+  const at = phoneCache.get(actor.id)
+  if (at && Date.now() - at < 60_000) return
+  const { activePhone } = require("./onboarding/phone")
+  if (!(await activePhone(container, actor.id))) throw new FouladError("forbidden", "Verify your mobile number to manage this business", { reason: "phone_verification_required" })
+  phoneCache.set(actor.id, Date.now())
 }

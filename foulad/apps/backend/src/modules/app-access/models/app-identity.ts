@@ -4,7 +4,7 @@ import { model } from "@medusajs/framework/utils"
 export const AppIdentity = model
   .define("foulad_app_identity", {
     id: model.id({ prefix: "aid" }).primaryKey(),
-    provider: model.enum(["apple", "google", "dev"]),
+    provider: model.enum(["apple", "google", "dev", "phone", "email"]),
     subject: model.text(),
     email: model.text().nullable(),
     email_verified: model.boolean().default(false),

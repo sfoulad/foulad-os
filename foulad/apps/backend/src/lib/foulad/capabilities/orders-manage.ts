@@ -6,6 +6,7 @@ import { TenantScope, assertScopedOrder } from "../scope"
 import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { DEVICE_MODULE } from "../../../modules/device"
+import { assertCanTransact } from "../onboarding/verification"
 
 /**
  * Manual orders and cancellation for merchants (Sedra app Orders tab). A manual order is created pending and
@@ -45,6 +46,8 @@ defineCapability({
     if (ctx.vendorId) throw new FouladError("forbidden", "Marketplace vendor seats cannot create orders")
     const c = ctx.container
     const tenant = await c.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
+    // Commercial lock: an unverified or expired business cannot take new orders on any channel (app, API, MCP).
+    await assertCanTransact(c, tenant, ctx.actor.type === "user" ? "manual_order" : "api")
     const query = c.resolve(ContainerRegistrationKeys.QUERY)
     // Every variant must belong to this business.
     const productIds = new Set(await TenantScope.productIds(c, ctx.tenantId!))

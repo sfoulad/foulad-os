@@ -57,12 +57,13 @@ function testCode(email: string, devSecret?: string | null) {
   return a.length === b.length && crypto.timingSafeEqual(a, b)
 }
 
-export async function startEmailSignIn(c: C, emailRaw: string, locale: "en" | "ar" = "en", devSecret?: string | null) {
+/** ns separates code stores: "cust" for shoppers, "app" for merchant accounts (same rules, never interchangeable). */
+export async function startEmailSignIn(c: C, emailRaw: string, locale: "en" | "ar" = "en", devSecret?: string | null, ns: "cust" | "app" = "cust") {
   const email = normEmail(emailRaw)
   if (!EMAIL.test(email)) throw new FouladError("invalid_input", "Enter a valid email address", { reason: "invalid_email" })
   const test = testCode(email, devSecret)
   if (!test && !customerProviders().email) throw new FouladError("conflict", "Email sign-in is not available yet", { reason: "email_not_configured" })
-  const key = `sedra:cust:otp:${sha(email)}`
+  const key = `sedra:${ns}:otp:${sha(email)}`
   const prev = await get(c, key)
   if (prev && Date.now() - prev.sent_at < 30_000) throw new FouladError("rate_limited", "Wait a few seconds before asking for another code", { retry_after_ms: 30_000 - (Date.now() - prev.sent_at) })
   const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0")
@@ -79,8 +80,14 @@ export async function startEmailSignIn(c: C, emailRaw: string, locale: "en" | "a
 }
 
 export async function verifyEmailCode(c: C, emailRaw: string, code: string) {
+  const email = await verifyEmailCodeOnly(c, emailRaw, code, "cust")
+  return signInIdentity(c, { provider: "sedra_email", subject: email, email, emailVerified: true, privateRelay: false })
+}
+
+/** Checks (and consumes) an email code; returns the verified, normalized email. */
+export async function verifyEmailCodeOnly(c: C, emailRaw: string, code: string, ns: "cust" | "app") {
   const email = normEmail(emailRaw)
-  const key = `sedra:cust:otp:${sha(email)}`
+  const key = `sedra:${ns}:otp:${sha(email)}`
   const st = await get(c, key)
   if (!st) throw new FouladError("unauthenticated", "The code expired. Ask for a new one.", { reason: "code_expired" })
   if (st.attempts >= 5) { await drop(c, key); throw new FouladError("unauthenticated", "Too many attempts. Ask for a new code.", { reason: "too_many_attempts" }) }
@@ -89,7 +96,7 @@ export async function verifyEmailCode(c: C, emailRaw: string, code: string) {
     throw new FouladError("unauthenticated", "That code is not right", { reason: "invalid_code", attempts_left: 4 - st.attempts })
   }
   await drop(c, key)
-  return signInIdentity(c, { provider: "sedra_email", subject: email, email, emailVerified: true, privateRelay: false })
+  return email
 }
 
 /* ---------------------------------------------------------------- Apple / Google ID tokens */

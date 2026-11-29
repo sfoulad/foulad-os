@@ -3,6 +3,7 @@ import { ContainerRegistrationKeys, MathBN, Modules, generateEntityId } from "@m
 import { BOOKING_MODULE } from "../../../modules/booking"
 import { FouladError } from "../errors"
 import { blockFor, computeSlots } from "./availability"
+import { assertCanTransact } from "../onboarding/verification"
 
 /**
  * Booking engine. Invariants:
@@ -83,6 +84,8 @@ export async function createHold(c: Ctx, inp: HoldInput) {
       return { booking: prev, replayed: true, access_token: null as string | null }
     }
   }
+  // Commercial lock: new reservations need a business that may transact (rescheduling an existing booking is kept).
+  if (!inp.excludeBookingId) await assertCanTransact(c.container, c.tenantId, `booking:${inp.channel ?? "website"}`)
   const avail = await computeSlots(c, { serviceId: inp.serviceId, locationId: inp.locationId, staffId: inp.staffId, onlyStart: inp.startsAt, now: inp.now, excludeBookingId: inp.excludeBookingId })
   const slot = avail.slots.find((s) => new Date(s.starts_at).getTime() === inp.startsAt.getTime())
   if (!slot) throw new FouladError("conflict", "That time is not available", { reason: "slot_unavailable" })

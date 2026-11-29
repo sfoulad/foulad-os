@@ -17,6 +17,7 @@ const EX = {
   modules: "Switching business features on or off is an owner decision in the Sedra app.",
   receipt: "Payment receipts are private documents downloaded by authorized staff in the Sedra app.",
   uiOnly: "Sedra app screen configuration; not a business operation.",
+  verification: "Business verification (licence details, authority, legal declaration, private documents, submission) is completed by the business owner in the Sedra app; AI can read the status with business.verification.status.",
 } as const
 
 export const ROUTE_COVERAGE: Record<string, Coverage> = {
@@ -54,6 +55,9 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET website/diff": { capability: "website.diff" }, "POST website/draft": { capability: "website.update_draft" }, "POST website/draft/discard": { capability: "website.discard_draft" },
   "POST website/preview-token": { capability: "website.preview_link" }, "POST website/publish": { capability: "website.publish" }, "POST website/rollback": { capability: "website.rollback" },
   "GET website/versions": { capability: "website.versions.list" },
+  "GET setup": { capability: "business.setup.status" },
+  "GET verification": { capability: "business.verification.status" }, "POST verification": { exempt: EX.verification },
+  "POST verification/documents": { exempt: EX.verification }, "POST verification/documents/[id]/link": { exempt: EX.verification }, "POST verification/submit": { exempt: EX.verification },
 }
 
 /** People-only capabilities and why AI assistants do not get them (others use approvals instead of exemption). */
@@ -71,3 +75,18 @@ export const CAPABILITY_EXEMPT: Record<string, string> = {
 
 /** Money and irreversible actions AI can only request (they become approvals that run as the approving person). */
 export const APPROVAL_ONLY_NOTE = "Recording, confirming, refunding and reversing payments, cancelling orders, publishing the website and other sensitive changes are approvals for AI assistants."
+
+/**
+ * Onboarding and verification steps that stay human-controlled (outside /businesses/{tenant}, so listed here for
+ * documentation): phone verification, identity and authority proof, sensitive documents, legal declarations,
+ * verification decisions (Platform Admin) and platform registration policy (Platform Admin).
+ */
+export const HUMAN_ONLY_ONBOARDING: Record<string, string> = {
+  "POST /sedra/app/auth/phone": "Phone verification is completed by the person (SMS code) in the Sedra app.",
+  "POST /sedra/app/me/phone": "Phone verification is completed by the person (SMS code) in the Sedra app.",
+  "POST /sedra/app/me/customer-account": "Linking identities needs proof from the person in both accounts.",
+  "POST /sedra/app/onboarding/provision": "Creating a business includes accepting the merchant terms (legal declaration); done by the person.",
+  "POST /sedra/app/onboarding/invitation": "Registration invitations are redeemed by the invited person.",
+  "POST /sedra/app/admin/verifications/{tenant}/decide": "Verification decisions are made by Platform Admin reviewers.",
+  "POST /sedra/app/admin/onboarding/policy": "Platform registration policy is set by Platform Admin.",
+}

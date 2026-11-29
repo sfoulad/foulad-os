@@ -5,6 +5,8 @@ import { isPlatformAdmin } from "../lib/foulad/actor"
 import { TenantScope } from "../lib/foulad/scope"
 import { recordLegacyUse, successorPath } from "../lib/foulad/legacy"
 import { setRootContainer } from "../lib/foulad/root-container"
+import { assertCartCommercial, cartOfPaymentCollection, isSandboxTestCart } from "../lib/foulad/onboarding/commercial-gate"
+import { sendError } from "../lib/foulad/http"
 
 /**
  * Core Medusa Admin routes are NOT tenant-aware, so they are reserved for
@@ -83,6 +85,20 @@ async function tenantPromotionGuard(req: MedusaRequest, res: MedusaResponse, nex
   }
 }
 
+/** Commercial lock: unverified or expired businesses cannot complete checkout or start payments (every channel). */
+async function commercialCartGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
+  try {
+    const cartId = req.params.id && req.path.includes("/carts/") ? req.params.id : await cartOfPaymentCollection(req.scope, req.params.id)
+    if (!cartId) return next()
+    if (req.path.endsWith("/complete") && (await isSandboxTestCart(req.scope, cartId))) return next()
+    if (req.path.includes("/payment-sessions") && /sandbox/.test(String((req.body as any)?.provider_id ?? ""))) return next()
+    await assertCartCommercial(req.scope, cartId, "checkout")
+    next()
+  } catch (e) {
+    sendError(res, e)
+  }
+}
+
 export default defineMiddlewares({
   routes: [
     // Payment providers (inside the payment module) need the application container; see lib/foulad/root-container.
@@ -121,5 +137,7 @@ export default defineMiddlewares({
     { matcher: "/store/foulad/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/carts/:id/promotions", methods: ["POST"], middlewares: [tenantPromotionGuard] },
+    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [commercialCartGuard] },
+    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [commercialCartGuard] },
   ],
 })

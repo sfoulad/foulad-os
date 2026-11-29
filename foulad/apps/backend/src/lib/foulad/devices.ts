@@ -26,6 +26,7 @@ import { generateSecret, hashSecret, parseToken, safeEqualHex } from "./keys"
 import { TenantScope } from "./scope"
 import { SANDBOX_PROVIDER_ID, ensurePlatformBase } from "./provision"
 import { redactDeep } from "./redact"
+import { assertCanTransact } from "./onboarding/verification"
 
 type Container = any
 const CLOCK_SKEW_MS = 5 * 60 * 1000
@@ -137,6 +138,7 @@ export async function deviceCatalog(container: Container, device: any) {
 }
 
 export async function startVend(container: Container, device: any, items: { variant_id: string; quantity: number }[], scenario = "success") {
+  await assertCanTransact(container, device.tenant_id, "device")
   if (device.status !== "active") throw new FouladError("conflict", `Device is in ${device.status} mode`)
   const catalog = await deviceCatalog(container, device)
   for (const i of items) {

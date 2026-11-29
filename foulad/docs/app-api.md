@@ -31,10 +31,19 @@ Send `Authorization: Bearer <access_token>`; on 401, refresh once, then sign in 
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /me` | `user`, `status` (`active`, `application_pending`, `application_rejected`, `no_access`), `experience`, `is_super_admin`, `businesses[]` (`tenant_id, handle, name, mode, role, vendor, currency_code, primary_color`), `application`, `pending_approvals`, `pending_applications` (super admin) |
+| `GET /me` | `user`, `status` (`active`, `application_pending`, `application_rejected`, `no_access`), `experience`, `is_super_admin`, `businesses[]` (`tenant_id, handle, name, mode, role, vendor, currency_code, primary_color`), `application`, `pending_approvals`, `pending_applications` (super admin). Additive (2026-11-29): `routing` (route, reasons, phone, onboarding, pending invitations, pending verification) and per business `verification_status`, `can_transact`, `commercial_reason`. See [merchant-onboarding.md](merchant-onboarding.md). |
 | `POST /invitations/redeem` `{ code }` | Join with an invite code `SDR-XXXX-XXXX` (needed with Apple "Hide my email"; email invitations auto-accept on sign-in) |
 | `POST /push/register` `{ token, environment: sandbox\|production, app_version? }` | APNs device token (hex) |
 | `POST /push/unregister` `{ token }` | On sign-out |
+
+## Onboarding, phone and business verification (2026-11-29)
+
+Self-service registration, merchant phone verification, the Sedra Business Registry, business verification, the
+setup checklist and the commercial lock are specified in [merchant-onboarding.md](merchant-onboarding.md):
+`/auth/phone`, `/auth/email/*`, `/me/phone`, `/me/customer-account`, `/onboarding*`,
+`/businesses/{t}/verification*`, `/businesses/{t}/setup`, `/admin/verifications*`, `/admin/onboarding/*`, and the
+public `/store/sedra/verification`. Self-service provisioning replaces the waiting list as the primary path; the
+waiting list below keeps working.
 
 ## Seller waiting list
 

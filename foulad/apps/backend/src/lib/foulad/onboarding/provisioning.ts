@@ -1,0 +1,392 @@
+import crypto from "crypto"
+import { z } from "zod"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
+import { ONBOARDING_MODULE } from "../../../modules/onboarding"
+import { TENANT_MODULE } from "../../../modules/tenant"
+import { BUSINESS_MODULE } from "../../../modules/business"
+import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
+import { FouladError } from "../errors"
+import { provisionTenant } from "../provision"
+import { ensureAccount, priceOf } from "../billing"
+import { INDUSTRIES, invalidateModuleGate, moduleStates } from "../business-modules"
+import { isTestBusiness } from "../test-business"
+import { hashInviteCode } from "../invites"
+import { notifyUsers } from "../push"
+import type { Actor } from "../authz"
+import { countryOf, getPolicy, publicCountries, type Policy } from "./policy"
+import { activePhone, FICTIONAL_TEST_NUMBER, phoneView } from "./phone"
+import { isTestEmail } from "../test-accounts"
+import { TenantScope } from "../scope"
+import { lookupRegistration } from "./business-registry"
+import { commercialState, verificationOf } from "./verification"
+import { websiteUrl } from "../website-address"
+
+/**
+ * Self-service merchant registration: a resumable draft, an eligibility answer with stable reason codes, and
+ * idempotent provisioning of a complete business on the approved free plan (no card, no Platform Admin approval).
+ * Every provisioning step is idempotent, so a failed or timed-out attempt is safely retried with the same key.
+ */
+type C = any
+const svc = (c: C) => c.resolve(ONBOARDING_MODULE)
+const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex")
+const settingsOf = (t: any) => (typeof t?.settings === "string" ? JSON.parse(t.settings) : t?.settings) ?? {}
+export const TERMS_VERSION = "2026-11-29"
+const STALE_MS = 2 * 60_000
+
+export const DraftData = z.object({
+  personal: z.object({ first_name: z.string().trim().min(1).max(60).optional(), last_name: z.string().trim().max(60).optional() }).strict().optional(),
+  business: z.object({
+    name: z.string().trim().min(2).max(120).optional(),
+    name_ar: z.string().trim().max(120).optional(),
+    industry: z.enum(INDUSTRIES).optional(),
+    country: z.string().regex(/^[a-z]{2}$/).optional(),
+    currency_code: z.string().regex(/^[a-z]{3}$/).optional(),
+    timezone: z.string().max(60).optional(),
+    default_locale: z.enum(["en", "ar"]).optional(),
+    activities: z.array(z.string().regex(/^[a-z0-9_]{2,40}$/)).max(10).optional(),
+    licence_type: z.string().max(40).optional(),
+    registration_number: z.string().max(30).optional(),
+    branch_number: z.string().max(4).optional(),
+  }).strict().optional(),
+  step: z.string().max(40).optional(),
+}).strict()
+export type DraftDataT = z.infer<typeof DraftData>
+
+/* ---------------------------------------------------------------- eligibility */
+
+async function freePlan(c: C, policy: Policy) {
+  const b = c.resolve(BUSINESS_MODULE)
+  const [plan] = await b.listPlans(policy.free_plan_code ? { code: policy.free_plan_code, status: "active" } : { is_default: true, status: "active" }, { take: 1, order: { version: "DESC" } })
+  if (!plan) return { plan: null, problem: "free_plan_not_configured" as const }
+  const priced = Object.keys(plan.prices ?? {}).some((cur) => priceOf(plan, "monthly", cur) || priceOf(plan, "yearly", cur))
+  return priced ? { plan, problem: "free_plan_not_free" as const } : { plan, problem: null }
+}
+
+async function ownedBusinesses(c: C, userId: string) {
+  const tenants = c.resolve(TENANT_MODULE)
+  const ms = await tenants.listTenantMembers({ actor_type: "user", actor_id: userId, role: "owner" }, { take: 500 })
+  const ids = ms.filter((m: any) => !m.vendor_id).map((m: any) => m.tenant_id)
+  return ids.length ? tenants.listTenants({ id: ids }, { take: ids.length }) : []
+}
+
+async function invitationFor(c: C, userId: string) {
+  const s = svc(c)
+  const used = await s.listRegistrationInvitations({ used_by: userId, status: "used" }, { take: 20, order: { used_at: "DESC" } })
+  if (!used.length) return null
+  const apps = await s.listOnboardingApplications({ user_id: userId, status: "provisioned" }, { take: 100 })
+  const consumed = new Set(apps.map((a: any) => a.data?.registration_invitation_id).filter(Boolean))
+  return used.find((i: any) => !consumed.has(i.id)) ?? null
+}
+
+/** Eligibility to create a business, with stable reason codes (all of them, so the app can guide the person). */
+export async function eligibility(c: C, actor: Actor, opts: { retryOf?: string } = {}) {
+  const policy = await getPolicy(c)
+  const reasons: string[] = []
+  const phone = await activePhone(c, actor.id)
+  if (policy.phone_requirement !== "off" && !phone) reasons.push("phone_verification_required")
+  const owned = await ownedBusinesses(c, actor.id)
+  const realOwned = owned.filter((t: any) => !isTestBusiness(t))
+  const existingMerchant = realOwned.length > 0
+  const invitation = policy.registration_mode === "invitation_only" && !existingMerchant ? await invitationFor(c, actor.id) : null
+  if (policy.registration_mode === "invitation_only" && !existingMerchant && !invitation && !actor.platformAdmin) reasons.push("registration_invitation_required")
+  const fp = await freePlan(c, policy)
+  if (fp.problem) reasons.push(fp.problem)
+  const freeUsed = owned.filter((t: any) => settingsOf(t).onboarding?.self_service === true && settingsOf(t).onboarding?.free_plan === true && settingsOf(t).onboarding?.application_id !== opts.retryOf).length
+  if (freeUsed >= policy.free_business_limit) reasons.push("free_business_limit_reached")
+  if (!publicCountries(policy).length) reasons.push("registration_unavailable")
+  return {
+    eligible: reasons.length === 0, reasons,
+    registration_mode: policy.registration_mode,
+    phone: phoneView(phone), phone_required: policy.phone_requirement !== "off",
+    free_businesses: { used: freeUsed, limit: policy.free_business_limit },
+    free_plan: fp.plan ? { code: fp.plan.code, name: fp.plan.display_name ?? fp.plan.name, card_required: false } : null,
+    invitation: invitation ? { id: invitation.id, expires_at: invitation.expires_at } : null,
+    existing_merchant: existingMerchant,
+    countries: publicCountries(policy),
+    terms_version: TERMS_VERSION,
+  }
+}
+
+/* ---------------------------------------------------------------- registration invitations */
+
+export async function createRegistrationInvitation(c: C, actor: Actor, b: { email?: string | null; phone_e164?: string | null; note?: string | null; days?: number }) {
+  if (!actor.platformAdmin) throw new FouladError("forbidden", "Platform Admin only")
+  const code = `SDR-R-${crypto.randomBytes(6).toString("hex").toUpperCase()}`
+  const inv = await svc(c).createRegistrationInvitations({ code_hash: hashInviteCode(code), email: b.email?.toLowerCase() ?? null, phone_e164: b.phone_e164 ?? null, note: b.note ?? null, status: "pending", expires_at: new Date(Date.now() + (b.days ?? 14) * 864e5), created_by: actor.id })
+  return { invitation: { id: inv.id, email: inv.email, expires_at: inv.expires_at, status: inv.status }, code }
+}
+
+/** Redeem a merchant registration invitation. reason codes: invalid_code, invitation_used, invitation_expired, invitation_revoked, wrong_account. */
+export async function redeemRegistrationInvitation(c: C, actor: Actor, code: string) {
+  const s = svc(c)
+  const [inv] = await s.listRegistrationInvitations({ code_hash: hashInviteCode(String(code ?? "").trim().toUpperCase()) }, { take: 1 })
+  if (!inv) throw new FouladError("not_found", "This invitation code is not valid", { reason: "invalid_code" })
+  if (inv.status === "used") throw new FouladError("conflict", inv.used_by === actor.id ? "You already used this invitation" : "This invitation was already used", { reason: inv.used_by === actor.id ? "invitation_already_redeemed" : "invitation_used" })
+  if (inv.status === "revoked") throw new FouladError("conflict", "This invitation was cancelled", { reason: "invitation_revoked" })
+  if (inv.status === "expired" || new Date(inv.expires_at).getTime() < Date.now()) {
+    if (inv.status !== "expired") await s.updateRegistrationInvitations({ id: inv.id, status: "expired" })
+    throw new FouladError("conflict", "This invitation has expired", { reason: "invitation_expired" })
+  }
+  if (inv.email || inv.phone_e164) {
+    const users = c.resolve(Modules.USER)
+    const [u] = await users.listUsers({ id: actor.id }, { take: 1 })
+    const phone = await activePhone(c, actor.id)
+    const ok = (inv.email && u?.email?.toLowerCase() === inv.email) || (inv.phone_e164 && phone?.phone_e164 === inv.phone_e164)
+    if (!ok) throw new FouladError("forbidden", "This invitation was sent to a different email or mobile number", { reason: "wrong_account" })
+  }
+  await s.updateRegistrationInvitations({ id: inv.id, status: "used", used_by: actor.id, used_at: new Date() })
+  return { redeemed: true, invitation_id: inv.id }
+}
+
+/* ---------------------------------------------------------------- drafts */
+
+export async function currentApplication(c: C, userId: string) {
+  const [a] = await svc(c).listOnboardingApplications({ user_id: userId, status: ["draft", "provisioning", "failed"] }, { take: 1, order: { updated_at: "DESC" } })
+  return a ?? null
+}
+
+export function applicationView(a: any | null) {
+  if (!a) return null
+  const stale = a.status === "provisioning" && a.provisioning_started_at && Date.now() - new Date(a.provisioning_started_at).getTime() > STALE_MS
+  return { id: a.id, status: stale ? "failed" : a.status, data: a.data ?? {}, tenant_id: a.tenant_id, error: stale ? { code: "provisioning_timeout", retryable: true } : a.error, updated_at: a.updated_at, provisioned_at: a.provisioned_at, retryable: stale || a.status === "failed" }
+}
+
+/** Save (merge) the resumable draft. Only the person's own draft; nothing is provisioned here. */
+export async function saveDraft(c: C, actor: Actor, patch: DraftDataT) {
+  const policy = await getPolicy(c)
+  if (patch.business?.country && !countryOf(policy, patch.business.country)?.registration_enabled) throw new FouladError("invalid_input", "Registration is not available in this country yet", { reason: "country_not_supported" })
+  if (patch.business?.activities?.length) {
+    const country = countryOf(policy, patch.business.country ?? "bh")
+    const bad = patch.business.activities.filter((a) => !country?.activities.some((x) => x.key === a && x.enabled))
+    if (bad.length) throw new FouladError("invalid_input", "Choose supported business activities", { reason: "activity_not_supported", activities: bad })
+  }
+  const s = svc(c)
+  const a = await currentApplication(c, actor.id)
+  if (a?.status === "provisioning" && !applicationView(a)!.retryable) throw new FouladError("conflict", "Your business is being created", { reason: "provisioning_in_progress" })
+  const prev = a?.data ?? {}
+  const data = { ...prev, ...patch, personal: { ...(prev.personal ?? {}), ...(patch.personal ?? {}) }, business: { ...(prev.business ?? {}), ...(patch.business ?? {}) } }
+  const row = a ? await s.updateOnboardingApplications({ id: a.id, data, status: a.status === "failed" ? "draft" : a.status }) : await s.createOnboardingApplications({ user_id: actor.id, status: "draft", data })
+  return applicationView(row)
+}
+
+export async function abandonDraft(c: C, actor: Actor) {
+  const a = await currentApplication(c, actor.id)
+  if (!a) return { abandoned: false }
+  if (a.status === "provisioning") throw new FouladError("conflict", "Your business is being created", { reason: "provisioning_in_progress" })
+  await svc(c).updateOnboardingApplications({ id: a.id, status: "abandoned" })
+  return { abandoned: true }
+}
+
+/* ---------------------------------------------------------------- provisioning */
+
+const slug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 36) || "business"
+
+async function claim(c: C, appId: string) {
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const r = await pg.raw(
+    `update foulad_onboarding_application set status = 'provisioning', provisioning_started_at = now(), error = null, updated_at = now()
+      where id = ? and deleted_at is null and (status in ('draft','failed') or (status = 'provisioning' and provisioning_started_at < now() - interval '2 minutes')) returning id`, [appId])
+  return (r.rows ?? []).length === 1
+}
+
+export type ProvisionInput = { application_id?: string; accept_terms: { version: string; accepted: true }; declarations?: { information_accurate: true } }
+
+/**
+ * Creates the business. Requires an Idempotency-Key. Same key + same request returns the same business (replayed);
+ * same key + different request is idempotency_conflict. A concurrent call while provisioning returns status
+ * "provisioning" (poll GET /onboarding). Steps: business + tenant records, storefront channel and key, owner
+ * membership, free plan, modules for the chosen activities, Sedra website address, billing account (no card),
+ * verification record (prefilled from the registry when a CR was given), and the setup checklist.
+ */
+export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: string | undefined, b: ProvisionInput) {
+  if (!idempotencyKey || !/^[A-Za-z0-9_\-:.]{8,128}$/.test(idempotencyKey)) throw new FouladError("idempotency_key_required", "Send an Idempotency-Key header (8-128 characters)")
+  if (actor.type !== "user") throw new FouladError("forbidden", "Businesses are created by a person in the Sedra app", { reason: "human_only" })
+  if (b.accept_terms?.accepted !== true || b.accept_terms.version !== TERMS_VERSION) throw new FouladError("invalid_input", "Accept the current Sedra merchant terms", { reason: "terms_not_accepted", terms_version: TERMS_VERSION })
+  const s = svc(c)
+  const requestHash = sha(JSON.stringify({ a: b.application_id ?? null, t: b.accept_terms.version }))
+  const [byKey] = await s.listOnboardingApplications({ user_id: actor.id, idempotency_key: idempotencyKey }, { take: 1 })
+  if (byKey) {
+    if (byKey.request_hash && byKey.request_hash !== requestHash) throw new FouladError("idempotency_conflict", "This Idempotency-Key was used with a different request")
+    if (byKey.status === "provisioned") return { status: "provisioned", replayed: true, ...(await result(c, byKey)) }
+  }
+  let app = byKey ?? (b.application_id ? (await s.listOnboardingApplications({ id: b.application_id, user_id: actor.id }, { take: 1 }))[0] : await currentApplication(c, actor.id))
+  if (!app) throw new FouladError("not_found", "Start your registration first", { reason: "no_draft" })
+  if (app.status === "provisioned") return { status: "provisioned", replayed: true, ...(await result(c, app)) }
+  if (app.status === "abandoned") throw new FouladError("conflict", "This registration was cancelled", { reason: "draft_abandoned" })
+
+  const el = await eligibility(c, actor, { retryOf: app.id })
+  if (!el.eligible) throw new FouladError("forbidden", "You cannot create a business yet", { reason: el.reasons[0], reasons: el.reasons, eligibility: el })
+  const policy = await getPolicy(c)
+  const d: DraftDataT = app.data ?? {}
+  const missing = [!d.business?.name && "business.name", !d.business?.country && "business.country", !d.business?.activities?.length && "business.activities", !d.personal?.first_name && "personal.first_name"].filter(Boolean)
+  if (missing.length) throw new FouladError("invalid_input", "Complete your registration details first", { reason: "draft_incomplete", missing })
+  const country = countryOf(policy, d.business!.country)!
+  if (!byKey) {
+    if (app.idempotency_key && app.idempotency_key !== idempotencyKey && app.status === "provisioning") return { status: "provisioning", replayed: false, application: applicationView(app) }
+    await s.updateOnboardingApplications({ id: app.id, idempotency_key: idempotencyKey, request_hash: requestHash, terms: { version: b.accept_terms.version, accepted_at: new Date().toISOString(), declarations: b.declarations ?? null } })
+  }
+  if (!(await claim(c, app.id))) {
+    ;[app] = await s.listOnboardingApplications({ id: app.id }, { take: 1 })
+    if (app.status === "provisioned") return { status: "provisioned", replayed: true, ...(await result(c, app)) }
+    return { status: "provisioning", replayed: false, application: applicationView(app) }
+  }
+  try {
+    ;[app] = await s.listOnboardingApplications({ id: app.id }, { take: 1 })
+    const tenants = c.resolve(TENANT_MODULE)
+    // 1. A handle reserved for this application (stable across retries).
+    let handle: string = app.data?.reserved_handle
+    if (!handle) {
+      const base = slug(d.business!.name!)
+      handle = base
+      for (let i = 2; (await tenants.listTenants({ handle }, { take: 1 })).length; i++) handle = `${base}-${i}`
+      await s.updateOnboardingApplications({ id: app.id, data: { ...app.data, reserved_handle: handle } })
+    }
+    // 2. Business, storefront channel, stock location, shipping, publishable key, website address (idempotent by handle).
+    const r = await provisionTenant(c, { handle, name: d.business!.name!, default_locale: d.business!.default_locale ?? country.default_locale, currency_code: d.business!.currency_code ?? country.currency_code, timezone: d.business!.timezone ?? country.timezone, industry: d.business!.industry ?? null })
+    const tenant = r.tenant
+    const owner = settingsOf(tenant).onboarding?.application_id
+    if (owner && owner !== app.id) throw new FouladError("conflict", "Business address collision; retry", { reason: "handle_collision" })
+    const fp = await freePlan(c, policy)
+    if (!fp.plan || fp.problem) throw new FouladError("conflict", "The free plan is not available", { reason: fp.problem ?? "free_plan_not_configured" })
+    const invitation = await invitationFor(c, actor.id)
+    // Businesses created by test identities (reserved test emails, fictional test numbers) are test businesses:
+    // hidden from the public and reports, and still subject to the commercial lock so QA can exercise it.
+    const [me] = await c.resolve(Modules.USER).listUsers({ id: actor.id }, { take: 1 })
+    const myPhone = await activePhone(c, actor.id)
+    const testIdentity = isTestEmail(String(me?.email ?? "")) || FICTIONAL_TEST_NUMBER.test(myPhone?.phone_e164 ?? "")
+    const settings = {
+      ...settingsOf(tenant), ...(testIdentity ? { test_business: true, verification_gate_test: true } : {}), demo_data: false, plan_code: fp.plan.code, business_name_ar: d.business!.name_ar ?? undefined,
+      onboarding: { self_service: true, application_id: app.id, created_by: actor.id, country: country.code, activities: d.business!.activities, free_plan: true, terms_version: b.accept_terms.version, created_at: settingsOf(tenant).onboarding?.created_at ?? new Date().toISOString() },
+    }
+    await tenants.updateTenants({ id: tenant.id, settings })
+    // 3. Owner membership.
+    const [m] = await tenants.listTenantMembers({ tenant_id: tenant.id, actor_type: "user", actor_id: actor.id }, { take: 1 })
+    if (!m) await tenants.createTenantMembers({ tenant_id: tenant.id, actor_type: "user", actor_id: actor.id, role: "owner" })
+    // 4. Modules for the chosen activities, only when the plan includes them.
+    const wanted = new Set(country.activities.filter((a) => d.business!.activities!.includes(a.key)).flatMap((a) => a.modules))
+    const states = await moduleStates(c, tenant.id)
+    const bm = c.resolve(BUSINESS_MODULE)
+    for (const id of wanted) {
+      const st = states.modules.find((x: any) => x.id === id)
+      if (!st || st.enabled || !st.entitled) continue
+      const [row] = await bm.listBusinessModules({ tenant_id: tenant.id, module_id: id }, { take: 1 })
+      if (row) await bm.updateBusinessModules({ id: row.id, status: "enabled", enabled_at: new Date(), changed_by: "system:onboarding" })
+      else await bm.createBusinessModules({ tenant_id: tenant.id, module_id: id, status: "enabled", enabled_at: new Date(), changed_by: "system:onboarding" })
+    }
+    invalidateModuleGate(tenant.id)
+    // 5. Subscription account on the free plan (no card; complimentary while the plan has no price).
+    await ensureAccount(c, tenant.id)
+    // 6. Verification record, prefilled from the registry when a registration number was given.
+    const v = await verificationOf(c, tenant.id, { country: country.code })
+    if (d.business!.registration_number && d.business!.licence_type && v.status === "not_started") {
+      try {
+        const lk = await lookupRegistration(c, { country: country.code, licence_type: d.business!.licence_type, registration_number: d.business!.registration_number, branch_number: d.business!.branch_number ?? null }, actor.id)
+        const rec = lk.outcome === "found" ? lk.records.find((x) => !d.business!.branch_number || x.branch_number === d.business!.branch_number) ?? null : null
+        await svc(c).updateBusinessVerifications({ id: v.id, status: "in_progress", licence_type: d.business!.licence_type, registration_number: d.business!.registration_number, branch_number: d.business!.branch_number ?? rec?.branch_number ?? null, registry: lk, registry_source: lk.source.provider, registry_checked_at: new Date(lk.fetched_at), ...(rec ? { legal_name_en: rec.name_en, legal_name_ar: rec.name_ar, legal_entity_type: rec.legal_entity_type, licence_expires_at: rec.expires_at ? new Date(rec.expires_at) : null } : {}) })
+      } catch {
+        // A registry problem never blocks creating the business; verification continues later.
+      }
+    }
+    // 7. Personal details on the account.
+    if (d.personal?.first_name) await c.resolve(Modules.USER).updateUsers({ id: actor.id, first_name: d.personal.first_name, last_name: d.personal.last_name ?? null }).catch(() => undefined)
+    const done = await s.updateOnboardingApplications({ id: app.id, status: "provisioned", tenant_id: tenant.id, provisioned_at: new Date(), error: null, data: { ...app.data, registration_invitation_id: invitation?.id ?? app.data?.registration_invitation_id ?? null } })
+    await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: actor.id, tenant_id: tenant.id, capability: "onboarding.business.provision", action_class: "write", status: "success", channel: "app", input_redacted: { application_id: app.id, country: country.code, activities: d.business!.activities }, result_summary: { tenant_id: tenant.id, handle, plan_code: fp.plan.code }, duration_ms: 0 }).catch(() => undefined)
+    await notifyUsers(c, [actor.id], { title: "Your business is ready", body: `${d.business!.name} was created. Continue with the setup checklist.`, data: { type: "onboarding", tenant_id: tenant.id, deep_link: `sedra://business/${tenant.id}/setup`, route: "business.setup" } }).catch(() => undefined)
+    return { status: "provisioned", replayed: false, ...(await result(c, done)) }
+  } catch (e: any) {
+    await s.updateOnboardingApplications({ id: app.id, status: "failed", error: { code: e?.details?.reason ?? e?.code ?? "provisioning_failed", message: String(e?.message ?? e).slice(0, 300), retryable: true } })
+    throw e instanceof FouladError ? e : new FouladError("internal", "Creating the business failed. Retry with the same Idempotency-Key.", { reason: "provisioning_failed", retryable: true })
+  }
+}
+
+async function result(c: C, app: any) {
+  const t = app.tenant_id ? await c.resolve(TENANT_MODULE).retrieveTenant(app.tenant_id) : null
+  return {
+    application: applicationView(app),
+    business: t ? { tenant_id: t.id, handle: t.handle, name: t.name, currency_code: t.default_currency_code, timezone: t.timezone, website_url: await websiteUrl(c, t.id).catch(() => null), role: "owner", is_test_business: isTestBusiness(t), publishable_key: await publishableKey(c, t.id) } : null,
+  }
+}
+
+/* ---------------------------------------------------------------- customer identity -> merchant identity */
+
+/**
+ * One person, one Sedra identity: links an existing Sedra shopping account to this merchant account. Proof of both:
+ * the merchant session (this request) and a valid signed-in customer token. Links are one-to-one.
+ */
+export async function linkCustomerAccount(c: C, userId: string, customerToken: string) {
+  const jwt = require("jsonwebtoken")
+  const { http } = c.resolve(ContainerRegistrationKeys.CONFIG_MODULE).projectConfig
+  let claims: any
+  try { claims = jwt.verify(customerToken, http.jwtSecret, http.jwtOptions?.algorithms ? { algorithms: http.jwtOptions.algorithms } : undefined) }
+  catch { throw new FouladError("unauthenticated", "Sign in to your Sedra shopping account again", { reason: "invalid_customer_token" }) }
+  if (claims.actor_type !== "customer" || !claims.actor_id) throw new FouladError("unauthenticated", "Sign in to your Sedra shopping account again", { reason: "invalid_customer_token" })
+  const users = c.resolve(Modules.USER)
+  const customers = c.resolve(Modules.CUSTOMER)
+  const [u] = await users.listUsers({ id: userId }, { take: 1 })
+  const cu = await customers.retrieveCustomer(claims.actor_id).catch(() => null)
+  if (!cu) throw new FouladError("not_found", "Shopping account not found", { reason: "invalid_customer_token" })
+  const linkedUser = cu.metadata?.sedra_merchant_user_id
+  if (linkedUser && linkedUser !== userId) throw new FouladError("conflict", "This shopping account is linked to another merchant account", { reason: "customer_already_linked" })
+  const linkedCustomer = u?.metadata?.sedra_customer_id
+  if (linkedCustomer && linkedCustomer !== cu.id) throw new FouladError("conflict", "This merchant account is linked to another shopping account", { reason: "account_already_linked" })
+  await users.updateUsers({ id: userId, metadata: { ...(u?.metadata ?? {}), sedra_customer_id: cu.id } })
+  await customers.updateCustomers(cu.id, { metadata: { ...(cu.metadata ?? {}), sedra_merchant_user_id: userId } })
+  await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: userId, tenant_id: null, capability: "account.customer.link", action_class: "sensitive", status: "success", channel: "app", input_redacted: { customer_id: cu.id }, result_summary: null, duration_ms: 0 }).catch(() => undefined)
+  return customerLinkOf(c, userId)
+}
+
+export async function customerLinkOf(c: C, userId: string) {
+  const [u] = await c.resolve(Modules.USER).listUsers({ id: userId }, { take: 1 })
+  const id = u?.metadata?.sedra_customer_id ?? null
+  return { linked: !!id, customer_id: id }
+}
+
+/* ---------------------------------------------------------------- transition audit */
+
+/**
+ * Read-only compatibility audit of existing businesses and staff against the new rules, so enforcement never
+ * silently interrupts legitimate operations. Recommends the transition policy.
+ */
+export async function compatibilityAudit(c: C) {
+  const policy = await getPolicy(c)
+  const tenants = c.resolve(TENANT_MODULE)
+  const all = await tenants.listTenants({}, { take: 1000 })
+  const rows: any[] = []
+  for (const t of all) {
+    const members = await tenants.listTenantMembers({ tenant_id: t.id, actor_type: "user" }, { take: 500 })
+    let withoutPhone = 0
+    for (const m of members) if (!(await activePhone(c, m.actor_id))) withoutPhone++
+    const st = await commercialState(c, t)
+    const [v] = await svc(c).listBusinessVerifications({ tenant_id: t.id }, { take: 1 })
+    rows.push({
+      tenant_id: t.id, handle: t.handle, name: t.name, is_test_business: isTestBusiness(t), self_service: settingsOf(t).onboarding?.self_service === true,
+      staff: members.length, staff_without_verified_phone: withoutPhone, verification_status: v?.status ?? "not_started",
+      can_transact_now: st.can_transact, reason_now: st.reason,
+      blocked_if_enforcement_all: !isTestBusiness(t) && !["verified", "expiring_soon"].includes(v?.status ?? "not_started"),
+      blocked_if_phone_enforced: withoutPhone,
+    })
+  }
+  const real = rows.filter((r) => !r.is_test_business)
+  return {
+    policy: { phone_requirement: policy.phone_requirement, verification_enforcement: policy.verification_enforcement, legacy_verification_deadline: policy.legacy_verification_deadline },
+    summary: {
+      businesses: rows.length, real_businesses: real.length,
+      real_businesses_not_verified: real.filter((r) => r.blocked_if_enforcement_all).length,
+      real_staff_without_verified_phone: real.reduce((n, r) => n + r.staff_without_verified_phone, 0),
+    },
+    businesses: rows,
+    transition_policy: [
+      "Keep verification_enforcement = new_businesses: existing businesses keep selling; only self-service registrations need verification before selling.",
+      "Keep phone_requirement = onboarding_only until the Sedra app ships phone verification and existing staff have verified.",
+      "To bring existing businesses in: invite them to verify, set legacy_verification_deadline (at least 30 days ahead), then set verification_enforcement = all. Before the deadline they keep selling; after it, unverified businesses pause new sales only.",
+      "Switch phone_requirement to enforced only when this audit shows no real staff without a verified phone, or after notifying them.",
+    ],
+  }
+}
+
+async function publishableKey(c: C, tenantId: string) {
+  const ids = await TenantScope.publishableKeyIds(c, tenantId).catch(() => [] as string[])
+  if (!ids.length) return null
+  const [k] = await c.resolve(Modules.API_KEY).listApiKeys({ id: ids, type: "publishable", revoked_at: null }, { take: 1 })
+  return k?.token ?? null
+}

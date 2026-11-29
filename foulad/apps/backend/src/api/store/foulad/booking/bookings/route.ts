@@ -4,6 +4,7 @@ import { FouladError } from "../../../../../lib/foulad/errors"
 import { createHold } from "../../../../../lib/foulad/booking/engine"
 import { BOOKING_MODULE } from "../../../../../modules/booking"
 import { ownerTenantOfService } from "../_shared"
+import { assertCanTransact } from "../../../../../lib/foulad/onboarding/verification"
 
 const Body = z.object({
   service_id: z.string(), location_id: z.string(), staff_id: z.string().optional(), starts_at: z.iso.datetime({ offset: true }),
@@ -23,6 +24,8 @@ export const POST = bookingRoute({ limit: 10, key: "hold" }, async (req, t) => {
   const ctx = (req as any).auth_context
   const customerId = ctx?.actor_type === "customer" ? ctx.actor_id : null
   if (!customerId && !p.data.guest) throw new FouladError("invalid_input", "Sign in or provide guest details")
+  // Commercial lock (storefront business first; the service owner is checked again when the hold is created).
+  await assertCanTransact(req.scope, t, "booking")
   const who = visitorKey(req)
   const owner = await ownerTenantOfService(req, t.id, p.data.service_id)
   const [, active] = await (req.scope as any).resolve(BOOKING_MODULE).listAndCountBookings({ created_by: who, status: "hold" }, { take: 1 })

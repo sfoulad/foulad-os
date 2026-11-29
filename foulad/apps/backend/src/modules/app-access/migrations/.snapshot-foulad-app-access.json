@@ -38,7 +38,9 @@
           "enumItems": [
             "apple",
             "google",
-            "dev"
+            "dev",
+            "phone",
+            "email"
           ],
           "mappedType": "enum"
         },

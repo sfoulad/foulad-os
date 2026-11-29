@@ -5,6 +5,11 @@ import { MARKETPLACE_MODULE } from "../../../modules/marketplace"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import type { Actor } from "../../../lib/foulad/authz"
 import { isTestBusiness } from "../../../lib/foulad/test-business"
+import { ONBOARDING_MODULE } from "../../../modules/onboarding"
+import { getPolicy } from "../../../lib/foulad/onboarding/policy"
+import { activePhone, phoneView } from "../../../lib/foulad/onboarding/phone"
+import { commercialState } from "../../../lib/foulad/onboarding/verification"
+import { applicationView, currentApplication, eligibility } from "../../../lib/foulad/onboarding/provisioning"
 
 /** What the app should show for this person: super admin, merchant/vendor seats, or the waiting-list flow. */
 export async function describeAccess(container: any, actor: Actor) {
@@ -33,7 +38,10 @@ export async function describeAccess(container: any, actor: Actor) {
   const [, pending] = actor.platformAdmin || Object.keys(actor.memberships).length ? await gov.listAndCountApprovalRequests(pendingFilter, { take: 1 }) : [[], 0]
   const [, applicationsPending] = actor.platformAdmin ? await access.listAndCountVendorApplications({ status: "pending" }, { take: 1 }) : [[], 0]
   const status = actor.platformAdmin || businesses.length ? "active" : app?.status === "pending" ? "application_pending" : app?.status === "rejected" ? "application_rejected" : "no_access"
+  // Additive (2026-11-29): account routing for onboarding, phone verification and business verification.
+  const routing = await accountRouting(container, actor, businesses, app, u)
   return {
+    routing,
     user: { id: actor.id, name: [u?.first_name, u?.last_name].filter(Boolean).join(" ") || null, email: /@users\.(sedra|foulad-os)\.invalid$/.test(u?.email ?? "") ? null : u?.email ?? null },
     status,
     is_super_admin: actor.platformAdmin,
@@ -43,4 +51,59 @@ export async function describeAccess(container: any, actor: Actor) {
     pending_approvals: pending,
     pending_applications: actor.platformAdmin ? applicationsPending : undefined,
   }
+}
+
+const PENDING_VERIFICATION = new Set(["submitted", "under_review", "info_required"])
+
+/**
+ * Where the app should take this person next. route values: platform_admin, merchant (one business),
+ * choose_business (several), verify_phone, pending_invitation, onboarding (eligible to create a business),
+ * onboarding_resume (a saved registration), invitation_required, application_pending, not_eligible.
+ * Never a dead end: an account without a business is routed to onboarding or told exactly what is missing.
+ */
+async function accountRouting(container: any, actor: Actor, businesses: any[], legacyApp: any, user: any) {
+  const policy = await getPolicy(container)
+  const phone = await activePhone(container, actor.id)
+  const access = container.resolve(APP_ACCESS_MODULE)
+  const email = user?.email && !/\.invalid$/.test(user.email) ? String(user.email).toLowerCase() : null
+  const invites = email ? await access.listInvitations({ email, status: "pending" }, { take: 20 }) : []
+  const live = invites.filter((i: any) => new Date(i.expires_at).getTime() > Date.now())
+  const inviteTenants = live.length ? await container.resolve(TENANT_MODULE).listTenants({ id: live.map((i: any) => i.tenant_id) }, { take: live.length }) : []
+  const pending_invitations = live.map((i: any) => ({ id: i.id, tenant_id: i.tenant_id, business_name: inviteTenants.find((t: any) => t.id === i.tenant_id)?.name ?? null, role: i.role, expires_at: i.expires_at }))
+  const ids = businesses.map((b) => b.tenant_id)
+  const vers = ids.length && ids.length <= 200 ? await container.resolve(ONBOARDING_MODULE).listBusinessVerifications({ tenant_id: ids }, { take: ids.length }) : []
+  for (const b of businesses) {
+    const v = vers.find((x: any) => x.tenant_id === b.tenant_id)
+    b.verification_status = v?.status ?? "not_started"
+    if (businesses.length <= 25) {
+      const st = await commercialState(container, b.tenant_id).catch(() => null)
+      b.can_transact = st?.can_transact ?? null
+      b.commercial_reason = st?.reason ?? null
+    }
+  }
+  const app = await currentApplication(container, actor.id)
+  const phoneRequiredForMerchant = policy.phone_requirement === "enforced"
+  const base = {
+    phone: phoneView(phone),
+    phone_required: { create_business: policy.phone_requirement !== "off", merchant_access: phoneRequiredForMerchant },
+    registration_mode: policy.registration_mode,
+    pending_invitations,
+    onboarding: app ? applicationView(app) : null,
+    pending_verification: businesses.filter((b) => PENDING_VERIFICATION.has(b.verification_status)).map((b) => ({ tenant_id: b.tenant_id, status: b.verification_status })),
+    incomplete_onboarding: !!app,
+  }
+  if (actor.platformAdmin) return { ...base, route: "platform_admin", reasons: [] as string[], eligibility: null }
+  if (businesses.length) {
+    if (phoneRequiredForMerchant && !phone) return { ...base, route: "verify_phone", reasons: ["phone_verification_required"], eligibility: null }
+    return { ...base, route: businesses.length > 1 ? "choose_business" : "merchant", reasons: [] as string[], eligibility: null }
+  }
+  if (pending_invitations.length) return { ...base, route: "pending_invitation", reasons: [] as string[], eligibility: null }
+  const el = await eligibility(container, actor)
+  if (app) return { ...base, route: "onboarding_resume", reasons: el.reasons, eligibility: el }
+  if (legacyApp?.status === "pending") return { ...base, route: "application_pending", reasons: [] as string[], eligibility: el }
+  const route = el.eligible ? "onboarding"
+    : el.reasons.includes("phone_verification_required") ? "verify_phone"
+      : el.reasons.includes("registration_invitation_required") ? "invitation_required"
+        : "not_eligible"
+  return { ...base, route, reasons: el.reasons, eligibility: el }
 }
