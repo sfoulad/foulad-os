@@ -3,7 +3,7 @@ import { deleteProductsWorkflow } from "@medusajs/medusa/core-flows"
 import { MARKETPLACE_MODULE } from "../../modules/marketplace"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { APP_ACCESS_MODULE } from "../../modules/app-access"
-import { vendorProductIds } from "./scope"
+import { TenantScope, vendorProductIds } from "./scope"
 import { SANDBOX } from "./order-queries"
 import { FouladError } from "./errors"
 
@@ -28,6 +28,9 @@ export async function removeDemoVendors(c: C, marketplaceTenantId: string, o: { 
     `select v.vendor_id, count(*) as n from foulad_vendor_order v join "order" o on o.id = v.order_id
       where v.deleted_at is null and v.tenant_id = ? and not ${SANDBOX} group by v.vendor_id`, [marketplaceTenantId])
   const production = new Map(prodShares.map((r: any) => [r.vendor_id, Number(r.n)]))
+  // Only products the marketplace itself owns are deleted; products shared in by an independent business stay
+  // with that business (the vendor link is dismissed).
+  const ownProducts = new Set(await TenantScope.productIds(c, marketplaceTenantId))
   const plan: any[] = []
   const kept: any[] = []
   for (const v of vendors) {
@@ -35,11 +38,13 @@ export async function removeDemoVendors(c: C, marketplaceTenantId: string, o: { 
     const emails = seats.map((m: any) => emailOf.get(m.actor_id) ?? "")
     const reason = production.get(v.id) ? "has production orders" : emails.some((e) => !DEMO_EMAIL.test(e)) ? "has a real person" : null
     const products = await vendorProductIds(c, v.id)
-    const row = { vendor_id: v.id, handle: v.handle, name: v.name, status: v.status, seats: seats.length, products: products.length }
+    const own = products.filter((id) => ownProducts.has(id))
+    const shared = products.filter((id) => !ownProducts.has(id))
+    const row = { vendor_id: v.id, handle: v.handle, name: v.name, status: v.status, seats: seats.length, products: own.length, shared_products_unlinked: shared.length }
     if (reason) kept.push({ ...row, kept_because: reason })
-    else plan.push({ ...row, product_ids: products, seat_ids: seats.map((m: any) => m.id) })
+    else plan.push({ ...row, product_ids: own, shared_ids: shared, seat_ids: seats.map((m: any) => m.id) })
   }
-  if (o.dryRun) return { dry_run: true, will_remove: plan.map(({ product_ids: _p, seat_ids: _s, ...r }) => r), kept }
+  if (o.dryRun) return { dry_run: true, will_remove: plan.map(({ product_ids: _p, seat_ids: _s, shared_ids: _x, ...r }) => r), kept }
   for (const v of plan) {
     if (v.product_ids.length) {
       const { data: vars } = await c.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "variant", fields: ["inventory_items.inventory_item_id"], filters: { product_id: v.product_ids } })
@@ -51,6 +56,7 @@ export async function removeDemoVendors(c: C, marketplaceTenantId: string, o: { 
       }
       await deleteProductsWorkflow(c).run({ input: { ids: v.product_ids } })
     }
+    if (v.shared_ids.length) await c.resolve(ContainerRegistrationKeys.LINK).dismiss(v.shared_ids.map((id: string) => ({ [MARKETPLACE_MODULE]: { foulad_vendor_id: v.vendor_id }, [Modules.PRODUCT]: { product_id: id } })))
     if (v.seat_ids.length) await tenants.deleteTenantMembers(v.seat_ids)
   }
   const ids = plan.map((v) => v.vendor_id)
@@ -67,5 +73,5 @@ export async function removeDemoVendors(c: C, marketplaceTenantId: string, o: { 
     await mk.softDeleteVendors(ids)
   }
   if (!plan.length && !kept.length) throw new FouladError("not_found", "This marketplace has no vendors")
-  return { dry_run: false, removed: plan.map(({ product_ids: _p, seat_ids: _s, ...r }) => r), kept }
+  return { dry_run: false, removed: plan.map(({ product_ids: _p, seat_ids: _s, shared_ids: _x, ...r }) => r), kept }
 }
