@@ -82,3 +82,24 @@ Payload includes `type` (`approval`, `application`, `order`) and the relevant id
 Platform administration routes (`/sedra/app/admin/*`, super admins only) are documented in the private
 repository `sfoulad/sedra-internal-contracts` (contract and route guide). They are intentionally not
 described in public repositories, the developer portal or AI-readable exports.
+
+## Merchant experience (Sedra app build 5, 2026-11-29)
+
+All additive. Send `X-Sedra-Context: merchant` for Merchant View (see api.md).
+
+| Endpoint / capability | Notes |
+| --- | --- |
+| `GET/POST /businesses/{t}/website/address`, `GET /website-address?address=&tenant=` | Free sedra.one address (owner changes it). |
+| `GET /businesses/{t}/dashboard?from&to&timezone&environment` | Per-currency today and period sales with average order value, counts, and `attention[]` (unfulfilled_orders, pending_payments, low_stock, out_of_stock, upcoming_bookings, marketplace_application, domain_issue, subscription_issue). Merchant sales, never Sedra revenue; production by default. |
+| `POST /businesses/{t}/media` | Logo, banner or product photo: PNG/JPEG/WebP checked by content, at most 5 MB, stored on media.sedra.one under the business. HEIC must be converted to JPEG by the app. |
+| `GET/POST /businesses/{t}/api-clients`, `POST …/{id}/revoke` | Owners issue AI or integration credentials for their own business (not vendor seats). Token returned once. Internal contract only. |
+| `orders.list` | Filters `q`, `payment_status`, `fulfillment_status`, `channel` (website/marketplace/vending/manual), `from`/`to`, `environment`; per order `channel`, `sales_channel`, `is_sandbox`. |
+| `orders.get` | Adds `history[]`, `payments[]` with status, `refunds[]`, `tax_total`/`taxes`, `discounts[]` (codes), `shipping_methods[]`, `items_detail[]`, and the full `ship_to` for operators and above. Vendor seats see only their own lines. |
+| `orders.create` | Manual order (customer or guest): created pending and NOT PAID, stock reserved. Nothing records payment. |
+| `orders.cancel` | Reason required; refused while a captured payment is unrefunded (refund first, which needs approval). Never moves money. |
+| `catalog.products.search` / `get` | Filters `category_id`, `stock`, `channel`; per product `images`, `options`, `total_stock`, `stock_state`, `marketplace_listing_status`; per variant `stock`, `stock_state`, `options`. |
+| `catalog.products.update` | Accepts `images` (full ordered list). |
+| `catalog.variants.create` / `update` / `delete` | Variations with options such as `{"Size":"M"}`; delete is sensitive (approval) and never removes the last variant. |
+| `team.members.set_role` | Owners only; not your own role; never the last owner. |
+
+Recording a manual or pay-at-location payment ("mark paid") is not available: it needs an owner decision because it records money without a gateway confirmation.

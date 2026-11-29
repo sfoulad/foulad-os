@@ -1,0 +1,152 @@
+import { z } from "zod"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { createAndLinkProductOptionsToProductWorkflow, createInventoryLevelsWorkflow, createProductVariantsWorkflow, deleteProductVariantsWorkflow, updateProductVariantsWorkflow } from "@medusajs/medusa/core-flows"
+import { defineCapability } from "../registry"
+import { TenantScope, assertScopedProduct } from "../scope"
+import { FouladError } from "../errors"
+import { TENANT_MODULE } from "../../../modules/tenant"
+
+/**
+ * Product variations (size, colour, …) for merchants. Options are { "Size": "M", "Color": "Red" }: every
+ * variant of a product names a value for each of the product's options; new options and values are created on
+ * the product as needed. Prices are in the business currency (major units).
+ */
+const money = z.number().nonnegative().max(1_000_000)
+const Options = z.record(z.string().min(1).max(40), z.string().min(1).max(60)).refine((o) => Object.keys(o).length <= 3, "At most 3 options")
+
+async function productWithOptions(c: any, productId: string) {
+  const { data } = await c.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "product", fields: ["id", "options.id", "options.title", "options.values.id", "options.values.value", "variants.id", "variants.title"], filters: { id: productId } })
+  return data[0] as any
+}
+
+async function variantOfTenant(ctx: any, variantId: string) {
+  const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "product_variant", fields: ["id", "product_id", "title", "manage_inventory"], filters: { id: variantId } })
+  const v = data[0] as any
+  if (!v) throw new FouladError("not_found", "Variant not found in this business")
+  await assertScopedProduct(ctx, v.product_id)
+  return v
+}
+
+/** Makes sure the product has these options and values (creating them), and returns the full option map for a new variant. */
+async function resolveOptions(c: any, product: any, wanted: Record<string, string> | undefined, title: string) {
+  const existing: any[] = product.options ?? []
+  let opts = wanted
+  if (!opts) {
+    if (existing.length === 0) return undefined
+    if (existing.length > 1) throw new FouladError("invalid_input", `This product has options ${existing.map((o) => o.title).join(", ")}: give a value for each`, { options: existing.map((o) => o.title) })
+    opts = { [existing[0].title]: title }
+  }
+  const missing = existing.filter((o) => !(o.title in opts!))
+  if (missing.length) throw new FouladError("invalid_input", `Give a value for: ${missing.map((o) => o.title).join(", ")}`, { options: existing.map((o) => o.title) })
+  const add: any[] = []
+  const update: any[] = []
+  for (const [k, val] of Object.entries(opts)) {
+    const o = existing.find((x) => x.title === k)
+    if (!o) add.push({ title: k, values: [val] })
+    else if (!(o.values ?? []).some((v: any) => v.value === val)) update.push({ product_option_id: o.id, add: [{ value: val }] })
+  }
+  if (add.length && (product.variants ?? []).length) throw new FouladError("invalid_input", `New option ${add.map((a) => a.title).join(", ")}: existing variants have no value for it. Use the product's options: ${existing.map((o) => o.title).join(", ") || "none"}`)
+  if (add.length || update.length) await createAndLinkProductOptionsToProductWorkflow(c).run({ input: { product_id: product.id, ...(add.length ? { add } : {}), ...(update.length ? { update } : {}) } as any })
+  return opts
+}
+
+defineCapability({
+  name: "catalog.variants.create",
+  vendorAware: true,
+  title: "Add a product variation",
+  description: "Adds a variant (for example size M, colour red) to a product of the selected business, with its price in the business currency, optional SKU and initial stock at the first location. Supports dry_run.",
+  action: "write",
+  scope: "catalog:write",
+  minRole: "operator",
+  tenantScoped: true,
+  input: z.object({
+    product_id: z.string(),
+    title: z.string().min(1).max(100),
+    options: Options.optional().describe('e.g. {"Size":"M"}. Omit for single-option products (the title becomes the value)'),
+    sku: z.string().max(64).optional(),
+    price: money,
+    manage_inventory: z.boolean().default(true),
+    initial_stock: z.number().int().min(0).max(1_000_000).default(0),
+  }).strict(),
+  preview: async (ctx, i) => {
+    await assertScopedProduct(ctx, i.product_id)
+    return { will_create: { product_id: i.product_id, title: i.title, options: i.options ?? "from title", price: i.price, sku: i.sku ?? null } }
+  },
+  handler: async (ctx, i) => {
+    const c = ctx.container
+    await assertScopedProduct(ctx, i.product_id)
+    const product = await productWithOptions(c, i.product_id)
+    if ((product.variants ?? []).length >= 100) throw new FouladError("invalid_input", "A product can have at most 100 variants")
+    const options = await resolveOptions(c, product, i.options, i.title)
+    const currency = (await c.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)).default_currency_code
+    let created: any
+    try {
+      const { result } = await createProductVariantsWorkflow(c).run({ input: { product_variants: [{ product_id: i.product_id, title: i.title, sku: i.sku, manage_inventory: i.manage_inventory, ...(options ? { options } : {}), prices: [{ amount: i.price, currency_code: currency }] }] } as any })
+      created = (result as any[])[0]
+    } catch (e: any) {
+      throw new FouladError(/already exists/i.test(e?.message ?? "") ? "conflict" : "invalid_input", e?.message ?? "The variant could not be created")
+    }
+    if (i.manage_inventory) {
+      const { data } = await c.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "product_variant", fields: ["id", "inventory_items.inventory_item_id"], filters: { id: created.id } })
+      const item = (data[0] as any)?.inventory_items?.[0]?.inventory_item_id
+      const locs = await TenantScope.stockLocationIds(c, ctx.tenantId!)
+      if (item && locs.length) await createInventoryLevelsWorkflow(c).run({ input: { inventory_levels: locs.map((loc, n) => ({ inventory_item_id: item, location_id: loc, stocked_quantity: n === 0 ? i.initial_stock : 0 })) } })
+    }
+    return { id: created.id, product_id: i.product_id, title: created.title, sku: created.sku ?? null, options: options ?? {}, price: i.price, currency_code: currency }
+  },
+})
+
+defineCapability({
+  name: "catalog.variants.update",
+  vendorAware: true,
+  title: "Update a product variation",
+  description: "Changes a variant's title, SKU, price (business currency) or whether stock is tracked. Stock levels are changed with inventory.levels.set. Supports dry_run.",
+  action: "write",
+  scope: "catalog:write",
+  minRole: "operator",
+  tenantScoped: true,
+  input: z.object({ id: z.string(), title: z.string().min(1).max(100).optional(), sku: z.string().max(64).nullable().optional(), price: money.optional(), manage_inventory: z.boolean().optional() }).strict(),
+  preview: async (ctx, i) => {
+    await variantOfTenant(ctx, i.id)
+    return { will_update: i }
+  },
+  handler: async (ctx, i) => {
+    const c = ctx.container
+    await variantOfTenant(ctx, i.id)
+    const currency = (await c.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)).default_currency_code
+    const update: any = {}
+    if (i.title !== undefined) update.title = i.title
+    if (i.sku !== undefined) update.sku = i.sku
+    if (i.manage_inventory !== undefined) update.manage_inventory = i.manage_inventory
+    if (i.price !== undefined) update.prices = [{ amount: i.price, currency_code: currency }]
+    try {
+      await updateProductVariantsWorkflow(c).run({ input: { selector: { id: i.id }, update } })
+    } catch (e: any) {
+      throw new FouladError("invalid_input", e?.message ?? "The variant could not be updated")
+    }
+    return { id: i.id, updated: Object.keys(update) }
+  },
+})
+
+defineCapability({
+  name: "catalog.variants.delete",
+  vendorAware: true,
+  title: "Delete a product variation (approval required)",
+  description: "Deletes one variant of a product. Sensitive: creates an approval request. The last variant of a product cannot be deleted (delete or unpublish the product instead). Past orders keep their lines.",
+  action: "sensitive",
+  scope: "catalog:write",
+  minRole: "manager",
+  tenantScoped: true,
+  input: z.object({ id: z.string() }).strict(),
+  preview: async (ctx, i) => {
+    const v = await variantOfTenant(ctx, i.id)
+    return { variant: v.title, product_id: v.product_id }
+  },
+  handler: async (ctx, i) => {
+    const v = await variantOfTenant(ctx, i.id)
+    const product = await productWithOptions(ctx.container, v.product_id)
+    if ((product.variants ?? []).length <= 1) throw new FouladError("conflict", "A product needs at least one variant. Delete or unpublish the product instead.")
+    await deleteProductVariantsWorkflow(ctx.container).run({ input: { ids: [i.id] } })
+    return { id: i.id, deleted: true }
+  },
+})

@@ -88,6 +88,8 @@ export default defineMiddlewares({
     // Profile photos are sent as base64 JSON (at most 2 MB decoded); everything else keeps the default limit.
     { matcher: "/sedra/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },
     { matcher: "/foulad/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },
+    { matcher: "/sedra/app/businesses/:tenant/media", methods: ["POST"], bodyParser: { sizeLimit: "7mb" } },
+    { matcher: "/foulad/app/businesses/:tenant/media", methods: ["POST"], bodyParser: { sizeLimit: "7mb" } },
     { matcher: "/foulad/*", middlewares: [legacyPath] },
     { matcher: "/store/foulad/*", middlewares: [legacyPath] },
     { matcher: "/foulad/agent*", middlewares: [agentCors] },

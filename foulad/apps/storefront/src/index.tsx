@@ -73,6 +73,13 @@ function siteOrigin(c: C, tenant: any) {
   return String(tenant?.website_url ?? new URL(c.req.url).origin + (c.env.BASE_PATH ?? "")).replace(/\/$/, "")
 }
 
+/**
+ * Until a live payment gateway is enabled, real merchants accept no public checkout: only the sandbox exists.
+ * Sandbox checkout is open on demonstration and test businesses, and on a real merchant only inside a preview
+ * session opened from the Sedra app (controlled test checkout, marked on the order and excluded from reports).
+ */
+const sandboxCheckout = (ctx: Ctx) => ctx.tenant.is_test_business === true || ctx.tenant.demo_data !== false || ctx.preview === true
+
 async function ensureCart(c: C, store: Store, regionId: string) {
   const id = getCookie(c, "fos_cart")
   if (id) {
@@ -356,10 +363,14 @@ app.get("/checkout", async (c) => {
                 <label class="opt"><input type="radio" name="option_id" value={o.id} checked={idx === 0} required /> <span class="grow">{o.name}</span> <span class="price">{money(Number(o.calculated_price?.calculated_amount ?? o.amount ?? 0), cart.currency_code, ctx.locale)}</span></label>
               ))}
               <h2>{ctx.t.payment}</h2>
-              <p class="small muted">{ctx.t.sandbox_note}</p>
-              <label class="opt"><input type="radio" name="scenario" value="success" checked /> {ctx.t.scenario_success}</label>
-              <label class="opt"><input type="radio" name="scenario" value="decline" /> {ctx.t.scenario_decline}</label>
-              <button class="btn accent" style="width:100%;margin-top:12px" type="submit">{ctx.t.place_order}</button>
+              {sandboxCheckout(ctx) ? (
+                <>
+                  <p class="small muted">{ctx.tenant.demo_data === false ? ctx.t.test_checkout : ctx.t.sandbox_note}</p>
+                  <label class="opt"><input type="radio" name="scenario" value="success" checked /> {ctx.t.scenario_success}</label>
+                  <label class="opt"><input type="radio" name="scenario" value="decline" /> {ctx.t.scenario_decline}</label>
+                  <button class="btn accent" style="width:100%;margin-top:12px" type="submit">{ctx.t.place_order}</button>
+                </>
+              ) : <div class="alert info">{ctx.t.checkout_closed}</div>}
             </form>
           ) : null}
         </div>
@@ -390,7 +401,10 @@ app.post("/checkout/complete", async (c) => {
   if (!id) return c.redirect("/cart", 303)
   const f = await c.req.parseBody()
   const scenario = f.scenario === "decline" ? "decline" : "success"
+  if (!sandboxCheckout(ctx)) return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.checkout_closed)}`, 303)
   try {
+    // Mark controlled test orders on real merchants so staff and reports can tell them apart.
+    if (ctx.tenant.demo_data === false && !ctx.tenant.is_test_business) await store.updateCart(id, { metadata: { sedra_test_checkout: true, test_checkout_via: "preview" } })
     const r = await store.placeOrder(id, String(f.option_id), scenario)
     if (r.type !== "order") return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.error_payment)}`, 303)
     deleteCookie(c, "fos_cart", { path: "/" })

@@ -265,6 +265,32 @@ defineCapability({
   },
 })
 
+defineCapability({
+  name: "team.members.set_role",
+  title: "Change a team member's role",
+  description: "Changes a person's role in this business (or in your vendor seat): viewer, operator, manager or owner. Owners only. You cannot change your own role, and the last owner cannot be demoted.",
+  action: "write",
+  scope: "platform:read",
+  minRole: "owner",
+  tenantScoped: true,
+  vendorAware: true,
+  humanOnly: true,
+  input: z.object({ member_id: z.string(), role: z.enum(["viewer", "operator", "manager", "owner"]) }).strict(),
+  handler: async (ctx, input) => {
+    const svc = ctx.container.resolve(TENANT_MODULE)
+    const [m] = await svc.listTenantMembers({ id: input.member_id, tenant_id: ctx.tenantId!, actor_type: "user" }, { take: 1 })
+    if (!m || (ctx.vendorId && m.vendor_id !== ctx.vendorId)) throw new FouladError("not_found", "Member not found")
+    if (m.actor_id === ctx.actor.id) throw new FouladError("conflict", "You cannot change your own role")
+    if (m.role === input.role) return { member_id: m.id, role: m.role, changed: false }
+    if (m.role === "owner") {
+      const owners = (await svc.listTenantMembers({ tenant_id: ctx.tenantId!, actor_type: "user", role: "owner" }, { take: 500 })).filter((x: any) => (x.vendor_id ?? null) === (m.vendor_id ?? null))
+      if (owners.length <= 1) throw new FouladError("conflict", "The last owner cannot be demoted. Make someone else an owner first.", { reason: "last_owner" })
+    }
+    await svc.updateTenantMembers({ id: m.id, role: input.role })
+    return { member_id: m.id, role: input.role, previous_role: m.role, changed: true }
+  },
+})
+
 /* ---------------- Daily briefing ---------------- */
 
 defineCapability({

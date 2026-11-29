@@ -1,9 +1,9 @@
 /**
  * Sedra media: public delivery of images from R2, plus one narrow write path for profile photos.
  * Reads: GET/HEAD of allowed keys only; never lists.
- * Writes: PUT/DELETE /_ingest/media/avatars/<user>/<hash>.<ext>, only with the backend's ingest token
- * (UPLOAD_TOKEN secret), only image types (checked by magic bytes), at most 2 MB. Product images keep using
- * the provisioning tools.
+ * Writes: PUT/DELETE /_ingest/media/avatars/<user>/<hash>.<ext> (profile photos, at most 2 MB) and
+ * /_ingest/media/<business>/uploads/<hash>.<ext> (merchant logos and product photos, at most 5 MB), only with
+ * the backend's ingest token (UPLOAD_TOKEN secret), only image types (checked by magic bytes).
  */
 export interface Env {
   MEDIA: R2Bucket
@@ -11,8 +11,9 @@ export interface Env {
 }
 
 const ALLOWED = /^(demo|media)\/[A-Za-z0-9/_.-]{1,200}\.(svg|png|jpe?g|webp|avif)$/
-const UPLOADABLE = /^media\/avatars\/[a-z0-9_]{6,64}\/[a-f0-9]{16,64}\.(png|jpg|webp)$/
-const MAX = 2 * 1024 * 1024
+const AVATAR = /^media\/avatars\/[a-z0-9_]{6,64}\/[a-f0-9]{16,64}\.(png|jpg|webp)$/
+const MERCHANT = /^media\/[a-z0-9][a-z0-9-]{1,62}\/uploads\/[a-f0-9]{16,64}\.(png|jpg|webp)$/
+const maxFor = (key: string) => (AVATAR.test(key) ? 2 * 1024 * 1024 : 5 * 1024 * 1024)
 const TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", webp: "image/webp" }
 
 function sniff(b: Uint8Array): string | null {
@@ -35,13 +36,13 @@ async function ingest(req: Request, env: Env, key: string): Promise<Response> {
   if (!env.UPLOAD_TOKEN || env.UPLOAD_TOKEN.length < 32) return new Response("Not found", { status: 404 })
   const auth = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? ""
   if (!(await safeEqual(auth, env.UPLOAD_TOKEN))) return new Response("Unauthorized", { status: 401 })
-  if (!UPLOADABLE.test(key) || key.includes("..")) return new Response("Key not allowed", { status: 400 })
+  if (!(AVATAR.test(key) || MERCHANT.test(key)) || key.includes("..")) return new Response("Key not allowed", { status: 400 })
   if (req.method === "DELETE") { await env.MEDIA.delete(key); return Response.json({ ok: true, deleted: key }) }
   if (req.method !== "PUT") return new Response("Method not allowed", { status: 405 })
   const len = Number(req.headers.get("content-length") ?? 0)
-  if (len > MAX) return new Response("Too large", { status: 413 })
+  if (len > maxFor(key)) return new Response("Too large", { status: 413 })
   const body = new Uint8Array(await req.arrayBuffer())
-  if (!body.length || body.length > MAX) return new Response("Too large or empty", { status: 413 })
+  if (!body.length || body.length > maxFor(key)) return new Response("Too large or empty", { status: 413 })
   const ext = key.split(".").pop()!
   if (sniff(body) !== ext) return new Response("Content does not match type", { status: 415 })
   await env.MEDIA.put(key, body, { httpMetadata: { contentType: TYPES[ext], cacheControl: "public, max-age=31536000, immutable" } })

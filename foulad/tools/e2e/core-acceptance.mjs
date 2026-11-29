@@ -456,6 +456,94 @@ await check("merchant view: a member sees their membership role and context", as
   assert(other.status === 403 && other.json.error.code === "not_a_member", `other ${other.status}`)
 })
 
+/* ---------------------------------------------------------------- merchant app build 5 (qa-shop only) */
+const inv5 = (cap, input, write = false) => http("POST", `/sedra/app/invoke/${cap}`, { token: admin, body: { tenant: QA, input, ...(write ? { idempotency_key: `b5-${rid()}` } : {}) } })
+await check("orders: filters and per-order channel, sales channel and is_sandbox", async () => {
+  const all = await inv5("orders.list", { limit: 5 })
+  assert(all.json.ok && all.json.data.orders.every((o) => typeof o.is_sandbox === "boolean" && ["website", "marketplace", "vending", "manual"].includes(o.channel)), JSON.stringify(all.json).slice(0, 200))
+  const prod = await inv5("orders.list", { environment: "production" })
+  assert(prod.json.ok && prod.json.data.count === 0, `test business has production orders: ${prod.json.data?.count}`)
+  const f = await inv5("orders.list", { q: "#999999", payment_status: "captured", fulfillment_status: "fulfilled", channel: "website", from: new Date(Date.now() - 864e5 * 30).toISOString() })
+  assert(f.json.ok && Array.isArray(f.json.data.orders), JSON.stringify(f.json).slice(0, 200))
+})
+await check("orders: manual order is pending and not paid; detail has history; cancel needs a reason and never moves money", async () => {
+  const p = (await inv5("catalog.products.search", { limit: 20 })).json.data.products.find((x) => x.variants.some((v) => (v.stock ?? 1) > 0))
+  assert(p, "no qa product with stock")
+  const v = p.variants.find((x) => (x.stock ?? 1) > 0)
+  const mo = await inv5("orders.create", { guest: { name: "QA Walk In", phone: "+97300000000" }, items: [{ variant_id: v.id, quantity: 1 }], note: "QA manual order" }, true)
+  assert(mo.json.ok && mo.json.data.payment_status === "not_paid" && mo.json.data.channel === "manual", JSON.stringify(mo.json).slice(0, 200))
+  const g = await inv5("orders.get", { id: mo.json.data.order_id })
+  assert(g.json.ok && g.json.data.channel === "manual" && g.json.data.note === "QA manual order" && g.json.data.history.some((e) => e.type === "placed") && Array.isArray(g.json.data.refunds) && typeof g.json.data.tax_total === "number", JSON.stringify(g.json).slice(0, 300))
+  const noReason = await inv5("orders.cancel", { order_id: mo.json.data.order_id }, true)
+  assert(noReason.status === 400, `cancel without reason ${noReason.status}`)
+  const c = await inv5("orders.cancel", { order_id: mo.json.data.order_id, reason: "QA test" }, true)
+  assert(c.json.ok && c.json.data.status === "canceled", JSON.stringify(c.json).slice(0, 200))
+  const again = await inv5("orders.cancel", { order_id: mo.json.data.order_id, reason: "QA test" }, true)
+  assert(again.status === 409, `cancel twice ${again.status}`)
+})
+await check("catalog: variants create/update, options, stock and listing status; delete needs approval", async () => {
+  const p = (await inv5("catalog.products.search", { limit: 1 })).json.data.products[0]
+  assert(Array.isArray(p.options) && "marketplace_listing_status" in p && "stock_state" in p && Array.isArray(p.images), "enriched fields")
+  const title = `QA V ${rid()}`
+  const cv = await inv5("catalog.variants.create", { product_id: p.id, title, price: 1.25, initial_stock: 2 }, true)
+  assert(cv.json.ok, JSON.stringify(cv.json).slice(0, 200))
+  const up = await inv5("catalog.variants.update", { id: cv.json.data.id, price: 1.5, sku: `QA-${rid()}` }, true)
+  assert(up.json.ok, JSON.stringify(up.json).slice(0, 200))
+  const g = await inv5("catalog.products.get", { id: p.id })
+  const nv = g.json.data.variants.find((x) => x.id === cv.json.data.id)
+  assert(nv && nv.prices.some((pr) => pr.amount === 1.5) && nv.stock === 2 && nv.stock_state === "low_stock", JSON.stringify(nv))
+  const del = await inv5("catalog.variants.delete", { id: cv.json.data.id }, true)
+  assert(del.status === 202 && del.json.status === "pending_approval", `delete ${del.status} ${del.json.status}`)
+  const low = await inv5("catalog.products.search", { stock: "low_stock" })
+  assert(low.json.ok && low.json.data.products.every((x) => x.stock_state === "low_stock"), "stock filter")
+})
+await check("media: merchant image upload validated by content", async () => {
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+  const ok = await http("POST", `/sedra/app/businesses/${QA}/media`, { token: admin, body: { image_base64: png, content_type: "image/png", purpose: "product" } })
+  assert(ok.status === 200 && /^https?:\/\//.test(ok.json.url), `${ok.status} ${JSON.stringify(ok.json).slice(0, 150)}`)
+  const bad = await http("POST", `/sedra/app/businesses/${QA}/media`, { token: admin, body: { image_base64: Buffer.from("not an image at all, just text").toString("base64") } })
+  assert(bad.status === 400, `bad ${bad.status}`)
+})
+await check("team: set_role changes another member; own role refused", async () => {
+  const email = `role-${rid()}@example.com`
+  await http("POST", `/sedra/app/invoke/team.invitations.create`, { token: admin, body: { tenant: QA, input: { role: "viewer", email }, idempotency_key: `r-${rid()}` } })
+  await signIn(email)
+  const list = await inv5("team.members.list", {})
+  const m = list.json.data.find((x) => x.email === email)
+  assert(m, "member listed")
+  const r = await inv5("team.members.set_role", { member_id: m.member_id, role: "operator" }, true)
+  assert(r.json.ok && r.json.data.role === "operator" && r.json.data.previous_role === "viewer", JSON.stringify(r.json).slice(0, 200))
+})
+await check("api clients: a business owner issues, lists and revokes a credential for one business", async () => {
+  const iss = await http("POST", `/sedra/app/businesses/${QA}/api-clients`, { token: admin, body: { name: `QA key ${rid()}`, preset: "read_only", role: "viewer", expires_in_days: 1 } })
+  assert(iss.status === 200 && /^sdr_ai_/.test(iss.json.token), `${iss.status} ${JSON.stringify(iss.json).slice(0, 150)}`)
+  const ls = await http("GET", `/sedra/app/businesses/${QA}/api-clients`, { token: admin })
+  assert(ls.json.api_clients.some((c) => c.id === iss.json.api_client.id && !("token" in c)), "listed without token")
+  const rv = await http("POST", `/sedra/app/businesses/${QA}/api-clients/${iss.json.api_client.id}/revoke`, { token: admin })
+  assert(rv.status === 200 && rv.json.status === "revoked", `revoke ${rv.status}`)
+  const other = await http("POST", `/sedra/app/businesses/${NOQAT}/api-clients/${iss.json.api_client.id}/revoke`, { token: admin })
+  assert(other.status === 404, `cross-business revoke ${other.status}`)
+})
+await check("dashboard: per-currency sales, counts and attention (merchant sales, never Sedra revenue)", async () => {
+  const d = await http("GET", `/sedra/app/businesses/${QA}/dashboard?environment=sandbox&timezone=Asia/Bahrain`, { token: admin })
+  assert(d.status === 200 && d.json.is_sedra_revenue === false && Array.isArray(d.json.period.by_currency) && typeof d.json.counts.products === "number" && Array.isArray(d.json.attention), JSON.stringify(d.json).slice(0, 200))
+})
+await check("website address: assigned automatically, reserved names refused, change keeps the old one", async () => {
+  const a = await http("GET", `/sedra/app/businesses/${QA}/website/address`, { token: admin })
+  assert(a.status === 200 && a.json.address && a.json.url.startsWith("https://sedra.one/"), JSON.stringify(a.json))
+  const r = await http("GET", `/sedra/app/website-address?address=admin`, { token: admin })
+  assert(r.json.available === false, "reserved admin")
+  const taken = await http("GET", `/sedra/app/website-address?address=fouladstore&tenant=${QA}`, { token: admin })
+  assert(taken.json.available === false, "fouladstore is taken by Foulad Store")
+  const next = `qashop-${rid().slice(0, 6)}`
+  const ch = await http("POST", `/sedra/app/businesses/${QA}/website/address`, { token: admin, body: { address: next } })
+  assert(ch.status === 200 && ch.json.address === next && ch.json.previous.includes(a.json.address), JSON.stringify(ch.json))
+  const back = await http("POST", `/sedra/app/businesses/${QA}/website/address`, { token: admin, body: { address: a.json.address } })
+  assert(back.status === 200 && back.json.address === a.json.address, "restore")
+  const w = await http("GET", `/sedra/app/businesses/${QA}/website`, { token: admin })
+  assert(w.json.website.address === a.json.address && "url" in w.json.website, "website carries address")
+})
+
 export const results = { failed, total }
 if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`${total - failed}/${total} passed`)

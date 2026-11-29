@@ -116,6 +116,24 @@ async function dropObject(url: string | null | undefined) {
   await fetch(`${process.env.MEDIA_INGEST_URL!.replace(/\/$/, "")}/${key}`, { method: "DELETE", headers: { authorization: `Bearer ${process.env.MEDIA_INGEST_TOKEN}` }, signal: AbortSignal.timeout(10_000) }).catch(() => undefined)
 }
 
+/**
+ * Merchant images (logos, banners, product photos): PNG, JPEG or WebP checked by content, at most 5 MB,
+ * stored at media.sedra.one/media/<business>/uploads/<sha256>.<ext> (content-addressed, so re-uploads dedupe).
+ */
+export async function storeMerchantImage(c: C, actor: Actor, tenant: { id: string; handle: string }, dataBase64: string, declaredType?: string, purpose?: string) {
+  const body = Buffer.from(dataBase64.replace(/^data:[^,]*,/, ""), "base64")
+  if (!body.length) throw new FouladError("invalid_input", "Empty image")
+  const max = 5 * 1024 * 1024
+  if (body.length > max) throw new FouladError("invalid_input", "The image is larger than 5 MB", { reason: "too_large", max_bytes: max })
+  const ext = sniff(body)
+  if (!ext) throw new FouladError("invalid_input", "Use a PNG, JPEG or WebP image (convert HEIC to JPEG first)", { reason: "unsupported_type", allowed: Object.values(MIME) })
+  if (declaredType && declaredType !== MIME[ext]) throw new FouladError("invalid_input", "The image content does not match its type", { reason: "type_mismatch" })
+  const hash = crypto.createHash("sha256").update(body).digest("hex").slice(0, 40)
+  const url = await storeObject(c, `media/${tenant.handle.toLowerCase()}/uploads/${hash}.${ext}`, body, MIME[ext])
+  await audit(c, actor, tenant.id, "media.upload", "write", { bytes: body.length, type: MIME[ext], purpose: purpose ?? null }, { url })
+  return { url, bytes: body.length, content_type: MIME[ext] }
+}
+
 /** Only the signed-in user can change their own photo (the user id comes from the session, never the request). */
 export async function setAvatar(c: C, actor: Actor, dataBase64: string, declaredType?: string) {
   const body = Buffer.from(dataBase64.replace(/^data:[^,]*,/, ""), "base64")

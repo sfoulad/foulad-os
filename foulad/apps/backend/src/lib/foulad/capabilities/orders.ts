@@ -5,6 +5,8 @@ import { defineCapability } from "../registry"
 import { TenantScope, assertScopedOrder, vendorOrderShares } from "../scope"
 import { FouladError } from "../errors"
 import { maskEmail, maskPhone } from "../redact"
+import { findOrderIds, orderHistory, orderMeta } from "../order-queries"
+import { hasRole } from "../authz"
 
 const ORDER_FIELDS = [
   "id", "display_id", "status", "payment_status", "fulfillment_status", "created_at", "currency_code", "email",
@@ -65,15 +67,33 @@ defineCapability({
   input: z.object({
     status: z.enum(["pending", "completed", "draft", "archived", "canceled", "requires_action"]).optional(),
     since: z.iso.datetime().optional(),
+    q: z.string().max(100).optional().describe("Order number (#1042), customer name or email"),
+    payment_status: z.enum(["not_paid", "awaiting", "authorized", "partially_authorized", "captured", "partially_captured", "partially_refunded", "refunded", "canceled", "requires_action"]).optional(),
+    fulfillment_status: z.enum(["not_fulfilled", "partially_fulfilled", "fulfilled", "partially_shipped", "shipped", "partially_delivered", "delivered", "canceled"]).optional(),
+    channel: z.enum(["website", "marketplace", "vending", "manual"]).optional(),
+    from: z.iso.datetime().optional(),
+    to: z.iso.datetime().optional(),
+    environment: z.enum(["production", "sandbox"]).optional().describe("Omit for all orders"),
     limit: z.number().int().min(1).max(100).default(20),
     offset: z.number().int().min(0).default(0),
   }).strict(),
   handler: async (ctx, input) => {
-    const filters: any = {}
-    if (input.status) filters.status = input.status
-    if (input.since) filters.created_at = { $gte: input.since }
-    const { rows, count } = await listTenantOrders(ctx, filters, input.limit, input.offset)
-    return { orders: rows.map(orderView), count }
+    const computed = input.payment_status || input.fulfillment_status
+    const page = computed ? { limit: 500, offset: 0 } : { limit: input.limit, offset: input.offset }
+    const { ids, count } = await findOrderIds(ctx, input, page.limit, page.offset)
+    if (!ids.length) return { orders: [], count: 0 }
+    let rows: any[] = []
+    for (let i = 0; i < ids.length; i += 100) rows.push(...(await listTenantOrders(ctx, { id: ids.slice(i, i + 100) }, 100, 0)).rows)
+    const pos = new Map<string, number>(ids.map((id, i) => [id, i]))
+    rows.sort((a, b) => pos.get(a.id)! - pos.get(b.id)!)
+    let total = count
+    if (computed) {
+      rows = rows.filter((o) => (!input.payment_status || o.payment_status === input.payment_status) && (!input.fulfillment_status || o.fulfillment_status === input.fulfillment_status))
+      total = rows.length
+      rows = rows.slice(input.offset, input.offset + input.limit)
+    }
+    const meta = await orderMeta(ctx, rows.map((o) => o.id))
+    return { orders: rows.map((o) => ({ ...orderView(o), ...meta.get(o.id) })), count: total }
   },
 })
 
@@ -90,12 +110,50 @@ defineCapability({
   input: z.object({ id: z.string() }).strict(),
   handler: async (ctx, input) => {
     await assertScopedOrder(ctx, input.id)
-    const { rows } = await listTenantOrders(ctx, { id: input.id }, 1, 0, [...ORDER_FIELDS, "fulfillments.id", "fulfillments.created_at", "fulfillments.shipped_at", "payment_collections.payments.id", "payment_collections.payments.amount", "payment_collections.payments.provider_id", "payment_collections.payments.captured_at"])
+    const { rows } = await listTenantOrders(ctx, { id: input.id }, 1, 0, [
+      ...ORDER_FIELDS, "canceled_at", "metadata", "item_tax_total", "shipping_tax_total", "refunded_total", "paid_total",
+      "items.tax_total", "items.subtotal", "items.total", "items.thumbnail", "items.variant_title", "items.adjustments.code", "items.adjustments.amount",
+      "items.detail.fulfilled_quantity", "items.detail.shipped_quantity",
+      "shipping_methods.name", "shipping_methods.amount", "shipping_methods.adjustments.code", "shipping_methods.adjustments.amount",
+      "shipping_address.first_name", "shipping_address.last_name", "shipping_address.address_1", "shipping_address.address_2", "shipping_address.postal_code", "shipping_address.province", "shipping_address.phone", "shipping_address.company",
+      "fulfillments.id", "fulfillments.created_at", "fulfillments.shipped_at", "fulfillments.delivered_at", "fulfillments.canceled_at", "fulfillments.created_by",
+      "payment_collections.status", "payment_collections.payments.id", "payment_collections.payments.amount", "payment_collections.payments.provider_id", "payment_collections.payments.created_at",
+      "payment_collections.payments.captured_at", "payment_collections.payments.canceled_at",
+      "payment_collections.payments.refunds.id", "payment_collections.payments.refunds.amount", "payment_collections.payments.refunds.note", "payment_collections.payments.refunds.created_at", "payment_collections.payments.refunds.created_by",
+    ])
     const o = rows[0]
+    const meta = (await orderMeta(ctx, [o.id])).get(o.id)
+    const pays = (o.payment_collections ?? []).flatMap((pc: any) => pc.payments ?? [])
+    // Delivery details: operators and above (they fulfil orders); viewers and vendor seats see the city only.
+    const canDeliver = !ctx.vendorId && hasRole(ctx.actor, ctx.tenantId!, "operator")
+    const a = o.shipping_address
+    const discounts = new Map<string, number>()
+    for (const adj of [...(o.items ?? []).flatMap((i: any) => i.adjustments ?? []), ...(o.shipping_methods ?? []).flatMap((m: any) => m.adjustments ?? [])]) {
+      const k = adj.code ?? "discount"
+      discounts.set(k, (discounts.get(k) ?? 0) + Number(adj.amount ?? 0))
+    }
     return {
       ...orderView(o),
-      fulfillments: (o.fulfillments ?? []).map((f: any) => ({ id: f.id, created_at: f.created_at, shipped_at: f.shipped_at })),
-      payments: (o.payment_collections ?? []).flatMap((pc: any) => pc.payments ?? []).map((p: any) => ({ id: p.id, amount: Number(p.amount), provider_id: p.provider_id, captured_at: p.captured_at })),
+      ...meta,
+      tax_total: Number(o.tax_total ?? 0),
+      taxes: { items: Number(o.item_tax_total ?? 0), shipping: Number(o.shipping_tax_total ?? 0) },
+      discounts: [...discounts].map(([code, amount]) => ({ code, amount })),
+      refunded_total: Number(o.refunded_total ?? 0),
+      paid_total: Number(o.paid_total ?? 0),
+      note: ctx.vendorId ? null : o.metadata?.note ?? null,
+      items_detail: (o.items ?? []).map((i: any) => ({ id: i.id, title: i.title, variant_title: i.variant_title ?? null, thumbnail: i.thumbnail ?? null, quantity: Number(i.quantity), unit_price: Number(i.unit_price), subtotal: Number(i.subtotal ?? 0), tax_total: Number(i.tax_total ?? 0), total: Number(i.total ?? 0), fulfilled_quantity: Number(i.detail?.fulfilled_quantity ?? 0), shipped_quantity: Number(i.detail?.shipped_quantity ?? 0) })),
+      shipping_methods: ctx.vendorId ? [] : (o.shipping_methods ?? []).map((m: any) => ({ name: m.name, amount: Number(m.amount ?? 0) })),
+      ship_to: a ? (canDeliver
+        ? { name: [a.first_name, a.last_name].filter(Boolean).join(" ") || null, company: a.company ?? null, address_1: a.address_1 ?? null, address_2: a.address_2 ?? null, city: a.city ?? null, province: a.province ?? null, postal_code: a.postal_code ?? null, country_code: a.country_code ?? null, phone: a.phone ?? null }
+        : { city: a.city ?? null, country_code: a.country_code ?? null }) : null,
+      fulfillments: (o.fulfillments ?? []).map((f: any) => ({ id: f.id, created_at: f.created_at, shipped_at: f.shipped_at, delivered_at: f.delivered_at ?? null, canceled_at: f.canceled_at ?? null })),
+      payments: ctx.vendorId ? [] : pays.map((p: any) => {
+        const refunded = (p.refunds ?? []).reduce((s: number, r: any) => s + Number(r.amount ?? 0), 0)
+        const status = p.canceled_at ? "canceled" : refunded > 0 ? (refunded >= Number(p.amount) ? "refunded" : "partially_refunded") : p.captured_at ? "captured" : "authorized"
+        return { id: p.id, amount: Number(p.amount), provider_id: p.provider_id, is_sandbox: /sandbox/i.test(p.provider_id ?? ""), captured_at: p.captured_at, canceled_at: p.canceled_at ?? null, refunded_amount: refunded, status }
+      }),
+      refunds: ctx.vendorId ? [] : pays.flatMap((p: any) => (p.refunds ?? []).map((r: any) => ({ id: r.id, payment_id: p.id, amount: Number(r.amount), note: r.note ?? null, at: r.created_at }))),
+      history: ctx.vendorId ? [] : await orderHistory(ctx, o),
     }
   },
 })

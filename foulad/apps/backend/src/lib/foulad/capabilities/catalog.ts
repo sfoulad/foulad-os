@@ -14,6 +14,7 @@ import { TenantScope, tenantCategoryIds, scopedProductIds, assertScopedProduct }
 import { MARKETPLACE_MODULE } from "../../../modules/marketplace"
 import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
+import { listingStatus, stockState, variantStock } from "../catalog-extras"
 
 const money = z.number().nonnegative().max(1_000_000).describe("Amount in major units, e.g. 12.5 = 12.500 BHD")
 const handle = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(120)
@@ -23,7 +24,35 @@ const PRODUCT_FIELDS = [
   "categories.id", "categories.name",
   "variants.id", "variants.title", "variants.sku", "variants.manage_inventory",
   "variants.prices.amount", "variants.prices.currency_code",
+  "images.id", "images.url", "images.rank", "options.id", "options.title", "options.values.id", "options.values.value",
+  "variants.options.id", "variants.options.value", "variants.options.option.title",
 ]
+
+/** Additive fields per product: images, options, stock per variant and marketplace listing status. */
+async function enrich(ctx: any, rows: any[]) {
+  const vids = rows.flatMap((p) => (p.variants ?? []).map((v: any) => v.id))
+  const [stock, listing] = await Promise.all([variantStock(ctx.container, ctx.tenantId!, vids), listingStatus(ctx.container, ctx.tenantId!, rows.map((p) => p.id))])
+  return rows.map((p) => {
+    const base = view(p)
+    const variants = base.variants.map((v: any) => {
+      const raw = (p.variants ?? []).find((x: any) => x.id === v.id)
+      const qty = v.manage_inventory ? stock.get(v.id) ?? 0 : null
+      return { ...v, stock: qty, stock_state: stockState(!!v.manage_inventory, qty ?? undefined), options: Object.fromEntries((raw?.options ?? []).map((o: any) => [o.option?.title ?? "Option", o.value])) }
+    })
+    const tracked = variants.filter((v: any) => v.manage_inventory)
+    const total = tracked.length ? tracked.reduce((s: number, v: any) => s + (v.stock ?? 0), 0) : null
+    const l = listing.get(p.id)
+    return {
+      ...base, variants,
+      images: [...(p.images ?? [])].sort((a: any, b: any) => (a.rank ?? 0) - (b.rank ?? 0)).map((i: any) => i.url),
+      options: (p.options ?? []).map((o: any) => ({ id: o.id, title: o.title, values: (o.values ?? []).map((v: any) => v.value) })),
+      total_stock: total,
+      stock_state: !tracked.length ? "not_tracked" : variants.every((v: any) => !v.manage_inventory || v.stock_state === "out_of_stock") ? "out_of_stock" : variants.some((v: any) => v.stock_state === "low_stock" || v.stock_state === "out_of_stock") ? "low_stock" : "in_stock",
+      marketplace_listing_status: l?.status ?? null,
+      marketplace_tenant_id: l?.marketplace_tenant_id ?? null,
+    }
+  })
+}
 
 function view(p: any) {
   return {
@@ -62,20 +91,30 @@ defineCapability({
   input: z.object({
     q: z.string().max(200).optional(),
     status: z.enum(["draft", "proposed", "published", "rejected"]).optional(),
+    category_id: z.string().optional(),
+    stock: z.enum(["in_stock", "low_stock", "out_of_stock"]).optional().describe("low_stock = 1 to 5 left in some variant, or any variant out"),
+    channel: z.enum(["website", "marketplace"]).optional().describe("marketplace = products published in a marketplace"),
     limit: z.number().int().min(1).max(100).default(20),
     offset: z.number().int().min(0).default(0),
   }).strict(),
   handler: async (ctx, input) => {
-    const ids = await scopedProductIds(ctx)
+    let ids = await scopedProductIds(ctx)
     if (!ids.length) return { products: [], count: 0 }
+    if (input.channel === "marketplace") {
+      const l = await listingStatus(ctx.container, ctx.tenantId!, ids)
+      ids = ids.filter((id) => l.get(id)?.status === "published")
+      if (!ids.length) return { products: [], count: 0 }
+    }
     const query = ctx.container.resolve(ContainerRegistrationKeys.QUERY)
-    const { data, metadata } = await query.graph({
-      entity: "product",
-      fields: PRODUCT_FIELDS,
-      filters: { id: ids, ...(input.q ? { q: input.q } : {}), ...(input.status ? { status: input.status } : {}) } as any,
-      pagination: { take: input.limit, skip: input.offset, order: { updated_at: "DESC" } },
-    })
-    return { products: data.map(view), count: metadata?.count ?? data.length }
+    const filters = { id: ids, ...(input.q ? { q: input.q } : {}), ...(input.status ? { status: input.status } : {}), ...(input.category_id ? { categories: { id: input.category_id } } : {}) } as any
+    if (input.stock) {
+      // Stock is computed per business location, so this filter is applied after loading (up to 500 products).
+      const { data } = await query.graph({ entity: "product", fields: PRODUCT_FIELDS, filters, pagination: { take: 500, skip: 0, order: { updated_at: "DESC" } } })
+      const all = (await enrich(ctx, data)).filter((p: any) => p.stock_state === input.stock || (input.stock === "low_stock" && p.stock_state === "low_stock"))
+      return { products: all.slice(input.offset, input.offset + input.limit), count: all.length }
+    }
+    const { data, metadata } = await query.graph({ entity: "product", fields: PRODUCT_FIELDS, filters, pagination: { take: input.limit, skip: input.offset, order: { updated_at: "DESC" } } })
+    return { products: await enrich(ctx, data), count: metadata?.count ?? data.length }
   },
 })
 
@@ -96,7 +135,7 @@ defineCapability({
     const { data } = await query.graph({ entity: "product", fields: PRODUCT_FIELDS, filters: (input.id ? { id: input.id } : { id: ids, handle: input.handle }) as any })
     const p = data.find((d: any) => ids.includes(d.id))
     if (!p) throw new FouladError("not_found", "Product not found in this business")
-    return view(p)
+    return (await enrich(ctx, [p]))[0]
   },
 })
 
@@ -217,6 +256,7 @@ defineCapability({
     description_ar: z.string().max(5000).optional(),
     status: z.enum(["draft", "published"]).optional(),
     thumbnail: z.url().optional(),
+    images: z.array(z.url().refine((u) => u.startsWith("https://"), "Only https URLs")).max(20).optional().describe("Full ordered image list (replaces the current images); upload with POST /businesses/{t}/media"),
     category_ids: z.array(z.string()).max(10).optional(),
   }).strict(),
   preview: async (ctx, input) => {
@@ -231,7 +271,8 @@ defineCapability({
       for (const id of input.category_ids) if (!catIds.includes(id)) throw new FouladError("not_found", `Category ${id} not found in this business`)
     }
     const product = await c.resolve(Modules.PRODUCT).retrieveProduct(input.id)
-    const { id, title_ar, description_ar, ...rest } = input
+    const { id, title_ar, description_ar, images, ...rest } = input
+    if (images) (rest as any).images = images.map((url) => ({ url }))
     const metadata = { ...(product.metadata ?? {}), ...(title_ar !== undefined ? { title_ar } : {}), ...(description_ar !== undefined ? { description_ar } : {}) }
     const { result } = await updateProductsWorkflow(c).run({ input: { selector: { id }, update: { ...rest, metadata } as any } })
     return { id: result[0].id, status: result[0].status, title: result[0].title, updated_at: result[0].updated_at }

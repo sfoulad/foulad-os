@@ -64,6 +64,9 @@ const ENDPOINTS = [
   APP("/admin/finance/filters"), APP("/admin/finance/sales"), APP("/admin/finance/transactions"), APP("/admin/finance/subscriptions"),
   APP("/admin/finance/commissions"), APP("/admin/finance/overview"), APP(`/admin/analytics?tenant=${T}&interval=week`),
   APP(`/businesses/${T}/reports/sales`), APP(`/businesses/${T}/reports/transactions`), APP(`/businesses/${T}/reports/marketplace`),
+  // Build 5 (merchant experience) and the free website address.
+  APP(`/businesses/${T}/website/address`), APP(`/businesses/${T}/dashboard`), APP(`/businesses/${T}/api-clients`), APP("/website-address?address=fouladstore"),
+  { path: "/sedra/sites/resolve?address=midadstore", auth: "none" },
   STORE("/tenant"), STORE("/categories"), STORE("/site"), STORE("/payment-providers"), STORE("/booking/services"), STORE("/booking/locations"),
   // Read-only capabilities the Sedra app calls through /sedra/app/invoke (tenant: business handle, or none).
   ...[
@@ -71,6 +74,7 @@ const ENDPOINTS = [
     ["reports.sales_summary", T], ["reports.compare_businesses", null], ["reports.inventory", T], ["reports.sales_by_channel", T],
     ["catalog.products.search", T], ["customers.list", T], ["marketplace.vendors.list", MKT], ["marketplace.payouts.summary", MKT],
     ["devices.list", "qa-shop"], ["jobs.status", null], ["bookings.services.list", T], ["bookings.report", T], ["bookings.list", T],
+    ["orders.list", T], ["website.get", T],
   ].map(([cap, tenant]) => ({ path: `/sedra/app/invoke/${cap}`, auth: "app", method: "POST", body: { tenant, input: {} }, key: `invoke:${cap}` })),
 ]
 

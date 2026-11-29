@@ -17,6 +17,8 @@ const en = {
   error_generic: "Something went wrong. Please try again.", error_login: "Email or password is incorrect.",
   error_payment: "The payment was declined. Please try another method.", language: "العربية",
   powered: "Powered by Sedra", demo: "Demonstration store with sample data.", back: "Back",
+  checkout_closed: "Online checkout opens soon. Contact us to order in the meantime.",
+  test_checkout: "Controlled test checkout: sandbox payment, recorded as a test order and excluded from sales reports.",
 }
 const ar: typeof en = {
   shop: "المتجر", search: "ابحث عن المنتجات", search_btn: "بحث", all: "الكل", cart: "السلة", account: "حسابي",
@@ -35,6 +37,8 @@ const ar: typeof en = {
   error_generic: "حدث خطأ. يرجى المحاولة مرة أخرى.", error_login: "البريد الإلكتروني أو كلمة المرور غير صحيحة.",
   error_payment: "تم رفض الدفع. يرجى تجربة طريقة أخرى.", language: "English",
   powered: "مدعوم بواسطة سيدرا", demo: "متجر تجريبي ببيانات نموذجية.", back: "رجوع",
+  checkout_closed: "الدفع عبر الإنترنت سيتوفر قريبًا. تواصل معنا للطلب في الأثناء.",
+  test_checkout: "دفع تجريبي مراقَب: دفع تجريبي يُسجَّل كطلب تجريبي ولا يُحتسب في تقارير المبيعات.",
 }
 export const dict = { en, ar }
 export type Dict = typeof en

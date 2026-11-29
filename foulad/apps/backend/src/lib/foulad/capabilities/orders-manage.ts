@@ -1,0 +1,122 @@
+import { z } from "zod"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
+import { cancelOrderWorkflow, createOrderWorkflow, createReservationsWorkflow } from "@medusajs/medusa/core-flows"
+import { defineCapability } from "../registry"
+import { TenantScope, assertScopedOrder } from "../scope"
+import { FouladError } from "../errors"
+import { TENANT_MODULE } from "../../../modules/tenant"
+import { DEVICE_MODULE } from "../../../modules/device"
+
+/**
+ * Manual orders and cancellation for merchants (Sedra app Orders tab). A manual order is created pending and
+ * NOT PAID: Sedra never marks money as received without a confirmed payment. Cancelling never moves money:
+ * an order with a captured payment must be refunded first (orders.refund, approval required).
+ */
+
+const Address = z.object({
+  first_name: z.string().max(80).optional(), last_name: z.string().max(80).optional(), phone: z.string().max(40).optional(),
+  address_1: z.string().max(200).optional(), address_2: z.string().max(200).optional(), city: z.string().max(80).optional(),
+  postal_code: z.string().max(20).optional(), country_code: z.string().length(2).default("bh"),
+}).strict()
+
+async function websiteChannel(c: any, tenantId: string) {
+  const sc = await TenantScope.salesChannelIds(c, tenantId)
+  const devices = new Set((await c.resolve(DEVICE_MODULE).listDevices({ tenant_id: tenantId }, { take: 1000 }).catch(() => [])).map((d: any) => d.sales_channel_id))
+  return sc.find((id) => !devices.has(id)) ?? null
+}
+
+defineCapability({
+  name: "orders.create",
+  title: "Create a manual order",
+  description: "Creates an order for a customer or a guest (phone, walk-in, WhatsApp). It is created pending and NOT PAID, with stock reserved. Payment is never recorded by this operation. Supports dry_run.",
+  action: "write",
+  scope: "orders:write",
+  minRole: "operator",
+  tenantScoped: true,
+  humanOnly: true,
+  input: z.object({
+    customer_id: z.string().optional(),
+    guest: z.object({ name: z.string().max(120).optional(), email: z.email().optional(), phone: z.string().max(40).optional() }).strict().optional(),
+    items: z.array(z.object({ variant_id: z.string(), quantity: z.number().int().min(1).max(999) }).strict()).min(1).max(50),
+    shipping_address: Address.optional(),
+    note: z.string().max(1000).optional(),
+  }).strict(),
+  preview: async (ctx, i) => ({ items: i.items.length, customer: i.customer_id ?? (i.guest ? "guest" : "none"), payment: "not paid (record payment separately when it is confirmed)" }),
+  handler: async (ctx, i) => {
+    if (ctx.vendorId) throw new FouladError("forbidden", "Marketplace vendor seats cannot create orders")
+    const c = ctx.container
+    const tenant = await c.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
+    const query = c.resolve(ContainerRegistrationKeys.QUERY)
+    // Every variant must belong to this business.
+    const productIds = new Set(await TenantScope.productIds(c, ctx.tenantId!))
+    const { data: variants } = await query.graph({ entity: "product_variant", fields: ["id", "product_id", "manage_inventory", "inventory_items.inventory_item_id", "inventory_items.required_quantity"], filters: { id: i.items.map((x) => x.variant_id) } })
+    for (const x of i.items) {
+      const v = (variants as any[]).find((v) => v.id === x.variant_id)
+      if (!v || !productIds.has(v.product_id)) throw new FouladError("not_found", `Variant ${x.variant_id} not found in this business`)
+    }
+    let email = i.guest?.email ?? null
+    if (i.customer_id) {
+      if (!(await TenantScope.customerIds(c, ctx.tenantId!)).includes(i.customer_id)) throw new FouladError("not_found", "Customer not found in this business")
+      const cu = await c.resolve(Modules.CUSTOMER).retrieveCustomer(i.customer_id)
+      email = cu.email ?? email
+    }
+    const [region] = await c.resolve(Modules.REGION).listRegions({ currency_code: tenant.default_currency_code }, { take: 1 })
+    const sc = await websiteChannel(c, ctx.tenantId!)
+    if (!region || !sc) throw new FouladError("conflict", "This business has no storefront region or sales channel")
+    const [first, ...rest] = (i.guest?.name ?? "").trim().split(/\s+/)
+    const address = i.shipping_address ?? (i.guest?.name || i.guest?.phone ? { first_name: first || undefined, last_name: rest.join(" ") || undefined, phone: i.guest?.phone, country_code: "bh" } : undefined)
+    const { result: order } = await createOrderWorkflow(c).run({
+      input: {
+        region_id: region.id, sales_channel_id: sc, currency_code: tenant.default_currency_code, status: "pending",
+        ...(i.customer_id ? { customer_id: i.customer_id } : {}), ...(email ? { email } : {}),
+        items: i.items.map((x) => ({ variant_id: x.variant_id, quantity: x.quantity })),
+        ...(address ? { shipping_address: address } : {}),
+        metadata: { channel: "manual", note: i.note ?? null, created_by: `${ctx.actor.type}:${ctx.actor.id}` },
+      } as any,
+    })
+    // createOrderWorkflow does not reserve stock; reserve it so fulfilment works and stock is held.
+    const [location] = await TenantScope.stockLocationIds(c, ctx.tenantId!)
+    const { data: full } = await query.graph({ entity: "order", fields: ["id", "display_id", "items.id", "items.variant_id", "items.quantity"], filters: { id: (order as any).id } })
+    const reservations: any[] = []
+    for (const li of (full[0] as any)?.items ?? []) {
+      const v = (variants as any[]).find((v) => v.id === li.variant_id)
+      if (!v?.manage_inventory || !location) continue
+      for (const ii of v.inventory_items ?? []) reservations.push({ line_item_id: li.id, inventory_item_id: ii.inventory_item_id, location_id: location, quantity: Number(li.quantity) * Number(ii.required_quantity ?? 1), allow_backorder: false })
+    }
+    if (reservations.length) await createReservationsWorkflow(c).run({ input: { reservations } })
+    return { order_id: (order as any).id, display_id: (full[0] as any)?.display_id, status: "pending", payment_status: "not_paid", channel: "manual", reserved_items: reservations.length }
+  },
+})
+
+defineCapability({
+  name: "orders.cancel",
+  title: "Cancel an order",
+  description: "Cancels an order that has no active fulfilments, releasing reserved stock and voiding uncaptured payments. A reason is required. Orders with a captured payment must be refunded first (orders.refund needs approval); this operation never moves money. Supports dry_run.",
+  action: "write",
+  scope: "orders:write",
+  minRole: "manager",
+  tenantScoped: true,
+  humanOnly: true,
+  input: z.object({ order_id: z.string(), reason: z.string().min(3).max(500) }).strict(),
+  preview: async (ctx, i) => {
+    await assertScopedOrder(ctx, i.order_id)
+    return { order_id: i.order_id, reason: i.reason, money_movement: "none" }
+  },
+  handler: async (ctx, i) => {
+    if (ctx.vendorId) throw new FouladError("forbidden", "Marketplace vendor seats cannot cancel orders")
+    await assertScopedOrder(ctx, i.order_id)
+    const c = ctx.container
+    const { data } = await c.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "order", fields: ["id", "status", "metadata", "payment_collections.payments.amount", "payment_collections.payments.captured_at", "payment_collections.payments.refunds.amount"], filters: { id: i.order_id } })
+    const o: any = data[0]
+    if (o.status === "canceled") throw new FouladError("conflict", "This order is already canceled")
+    const unrefunded = (o.payment_collections ?? []).flatMap((pc: any) => pc.payments ?? []).some((p: any) => p.captured_at && (p.refunds ?? []).reduce((s: number, r: any) => s + Number(r.amount ?? 0), 0) < Number(p.amount))
+    if (unrefunded) throw new FouladError("conflict", "This order has a captured payment. Refund it first (orders.refund, approval required), then cancel.", { reason: "captured_payment" })
+    try {
+      await cancelOrderWorkflow(c).run({ input: { order_id: i.order_id, canceled_by: `${ctx.actor.type}:${ctx.actor.id}` } as any })
+    } catch (e: any) {
+      throw new FouladError("conflict", /fulfillment/i.test(e?.message ?? "") ? "Cancel the order's fulfilments first" : e?.message ?? "This order cannot be canceled", { reason: "not_cancelable" })
+    }
+    await c.resolve(Modules.ORDER).updateOrders(i.order_id, { metadata: { ...(o.metadata ?? {}), cancel_reason: i.reason } })
+    return { order_id: i.order_id, status: "canceled", reason: i.reason }
+  },
+})
