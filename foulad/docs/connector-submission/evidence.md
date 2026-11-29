@@ -42,6 +42,6 @@ called faster than 120 per minute, the gateway answers with a clear rate-limit e
 
 ## Still to verify in production (after deploy and sign-in configuration)
 
-1. Claude iPhone or web: add `https://mcp.sedra.one/mcp` → sign in with Google or Apple → choose the reviewer business → Allow → ask the five example prompts → check one approval in the Sedra app → disconnect in the Sedra app → confirm Claude must reconnect.
-2. Claude Code: `claude mcp add --transport http sedra https://mcp.sedra.one/mcp` → `/mcp` (CIMD path).
+1. Claude iPhone or web: add `https://mcp.sedra.one` → sign in with Google or Apple → choose the reviewer business → Allow → ask the five example prompts → check one approval in the Sedra app → disconnect in the Sedra app → confirm Claude must reconnect.
+2. Claude Code: `claude mcp add --transport http sedra https://mcp.sedra.one` → `/mcp` (CIMD path).
 3. Run `mcp-tool-audit.mjs` against production with the reviewer connection token.
