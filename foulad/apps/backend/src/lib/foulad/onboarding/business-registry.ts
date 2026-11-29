@@ -84,7 +84,7 @@ const TEST_FIXTURES: Record<string, Omit<RegistryRecord, "registration_number">[
 }
 const testRegistryEnabled = () => process.env.NODE_ENV !== "production" || process.env.SEDRA_TEST_REGISTRY === "1"
 registerRegistryProvider({
-  id: "test_registry", name: "Sedra test registry (fictional data)", country: "bh", publicUrl: null,
+  id: "test_registry", name: "Sedra test registry (fictional data)", country: "bh", publicUrl: null, unitCost: 0,
   mode: () => "authorized_api",
   async fetchRegistration(reg, branch) {
     const rows = (TEST_FIXTURES[reg] ?? []).filter((r) => !branch || r.branch_number === branch)
@@ -233,7 +233,7 @@ const FOUND_TTL_MS = 24 * 3600e3, MISS_TTL_MS = 3600e3, FAIL_TTL_MS = 5 * 60e3
  * results. outcome: found | not_found | unavailable (registry error; try later or continue with manual review) |
  * manual_only (no authorized automated access: verify with documents).
  */
-export async function lookupRegistration(c: C, i: { country: string; licence_type: string; registration_number: string; branch_number?: string | null }, requestedBy: string | null, opts: { fresh?: boolean } = {}): Promise<LookupResult> {
+export async function lookupRegistration(c: C, i: { country: string; licence_type: string; registration_number: string; branch_number?: string | null }, requestedBy: string | null, opts: { fresh?: boolean; live?: boolean } = {}): Promise<LookupResult> {
   const policy = await getPolicy(c)
   const country = countryOf(policy, i.country)
   if (!country) throw new FouladError("invalid_input", "This country is not supported", { reason: "country_not_supported" })
@@ -259,6 +259,10 @@ export async function lookupRegistration(c: C, i: { country: string; licence_typ
     if (hit && new Date(hit.expires_at).getTime() > Date.now()) {
       return { outcome: hit.outcome, records: hit.result?.records ?? [], source, fetched_at: new Date(hit.fetched_at).toISOString(), cached: true, message: messageFor(hit.outcome) }
     }
+  }
+  // Paid providers: live calls only when authorized (reviewer decisions, scheduled rechecks) unless policy opens them.
+  if ((p.unitCost ?? 0) > 0 && !opts.live && policy.registry_live_lookups !== "everyone") {
+    return { outcome: "manual_only", records: [], source: { ...source, mode: "manual", url: officialRegistryUrl(lt.registry) ?? source.url }, fetched_at: new Date().toISOString(), cached: false, limited_by: ["live_lookups:reviewers_only"], message: "Your registration will be checked by the Sedra team during review. You can view your record on the official registry website." } as any
   }
   if (requestedBy && (await kvIncr(c, `sedra:registry:${requestedBy}`, 3600)) > 30) throw new FouladError("rate_limited", "Too many registry lookups. Try again later.", { reason: "registry_rate_limited", retry_after_ms: 3600e3 })
   let outcome: LookupOutcome, records: RegistryRecord[] = []

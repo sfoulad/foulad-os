@@ -107,14 +107,16 @@ await check("employee invitation: accepted on sign-in, scoped to the business; s
   assert(refused && JSON.stringify(refused.json).includes("plan_limit_reached"), `staff limit ${refused ? show(refused) : "never refused"}`)
 })
 
-await check("Edge registry lookup within the free allowance: real record for the approved reference CR, cached, key never exposed", async () => {
+await check("registry for merchants: cached Edge result or manual review (no merchant-triggered credit spend); key never exposed", async () => {
   const r = await ctx.o1.a.post("/onboarding/registry-lookup", { country: "bh", licence_type: "cr", registration_number: "138139" })
   const s = JSON.stringify(r.json)
   assert(r.status === 200 && !/sk_(live|test)_/.test(s) && !s.includes("api.edge.bh"), `no key or endpoint leaked ${s.slice(0, 200)}`)
   evidence.edge = { outcome: r.json.outcome, provider: r.json.source?.provider, mode: r.json.source?.mode, records: r.json.records?.length ?? 0, name_en: r.json.records?.[0]?.name_en ?? null, status: r.json.records?.[0]?.status ?? null, cached: r.json.cached, limited_by: r.json.limited_by ?? null }
-  assert(r.json.source?.provider === "edge_bh" && ["found", "not_found"].includes(r.json.outcome), `Edge not used: ${JSON.stringify(evidence.edge)}`)
-  const again = await ctx.o1.a.post("/onboarding/registry-lookup", { country: "bh", licence_type: "cr", registration_number: "138139" })
-  assert(again.json.cached === true, "second lookup served from cache (no extra credits)")
+  // Merchants never trigger paid live calls (policy registry_live_lookups = reviewers_only): they get a cached
+  // result or manual review. Live Edge calls happen only for reviewer decisions and scheduled rechecks.
+  const edgeCached = r.json.source?.provider === "edge_bh" && r.json.cached === true
+  const manualForMerchants = r.json.outcome === "manual_only" && (r.json.limited_by ?? []).includes("live_lookups:reviewers_only")
+  assert(edgeCached || manualForMerchants, `merchant lookup must be cached or manual: ${JSON.stringify(evidence.edge)}`)
 })
 
 await check("manual verification: fictional licence, private documents, reviewer requests information, resubmission, approval", async () => {

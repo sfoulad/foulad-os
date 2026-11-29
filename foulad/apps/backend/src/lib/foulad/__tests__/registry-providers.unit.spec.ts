@@ -29,7 +29,7 @@ describe("registry providers", () => {
 
   it("defaults to manual verification: no budget means no paid call", async () => {
     const { c } = container()
-    const r = await lookupRegistration(c, CR, "user_1")
+    const r = await lookupRegistration(c, CR, "user_1", { live: true })
     expect(r.outcome).toBe("manual_only")
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -37,13 +37,13 @@ describe("registry providers", () => {
   it("Edge is never called when switched off or without a key, even with a budget", async () => {
     process.env.SEDRA_REGISTRY_EDGE = "disabled"
     const { c } = container({ registry_providers: { bh_sijilat: { providers: ["edge_bh", "manual"], daily_limit: 10, monthly_unit_budget: 1000 } } })
-    expect((await lookupRegistration(c, CR, "user_1")).outcome).toBe("manual_only")
+    expect((await lookupRegistration(c, CR, "user_1", { live: true })).outcome).toBe("manual_only")
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it("enabled Edge within budget: maps the record, branches and listed people; caches", async () => {
     const { c } = container({ registry_providers: { bh_sijilat: { providers: ["edge_bh", "manual"], daily_limit: 10, monthly_unit_budget: 1000 } } })
-    const r = await lookupRegistration(c, CR, "user_1")
+    const r = await lookupRegistration(c, CR, "user_1", { live: true })
     expect(r.outcome).toBe("found")
     expect(r.source.provider).toBe("edge_bh")
     expect(r.records[0]).toMatchObject({ registration_number: "136137", branch_number: "1", name_en: "Example Trading", status: "active", registered_at: "2020-01-15", expires_at: "2099-01-15" })
@@ -51,40 +51,52 @@ describe("registry providers", () => {
     expect(r.records[1]).toMatchObject({ branch_number: "2", status: "active" })
     expect(fetchMock.mock.calls[0][0]).toBe("https://api.edge.bh/api/v1/services/cr/bh/lookup/136137?branch=1&lang=EN")
     expect(fetchMock.mock.calls[0][1].headers.authorization).toBe("Bearer sk_test_unit")
-    const again = await lookupRegistration(c, CR, "user_1")
+    const again = await lookupRegistration(c, CR, "user_1", { live: true })
     expect(again.cached).toBe(true)
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it("daily limit and monthly budget stop paid calls and fall back to manual", async () => {
     const { c } = container({ registry_providers: { bh_sijilat: { providers: ["edge_bh", "manual"], daily_limit: 1, monthly_unit_budget: 1000 } } })
-    await lookupRegistration(c, CR, "user_1")
-    const r: any = await lookupRegistration(c, { ...CR, registration_number: "136139" }, "user_1")
+    await lookupRegistration(c, CR, "user_1", { live: true })
+    const r: any = await lookupRegistration(c, { ...CR, registration_number: "136139" }, "user_1", { live: true })
     expect(r.outcome).toBe("manual_only")
     expect(r.limited_by).toEqual(["edge_bh:daily_limit"])
     invalidatePolicy()
     const { c: c2 } = container({ registry_providers: { bh_sijilat: { providers: ["edge_bh", "manual"], daily_limit: 10, monthly_unit_budget: 15 } } })
-    await lookupRegistration(c2, CR, "user_1")
-    const r2: any = await lookupRegistration(c2, { ...CR, registration_number: "136139" }, "user_1")
+    await lookupRegistration(c2, CR, "user_1", { live: true })
+    const r2: any = await lookupRegistration(c2, { ...CR, registration_number: "136139" }, "user_1", { live: true })
     expect(r2.limited_by).toEqual(["edge_bh:monthly_budget"])
   })
 
   it("not found and outages are reported honestly", async () => {
     const { c } = container({ registry_providers: { bh_sijilat: { providers: ["edge_bh", "manual"], daily_limit: 10, monthly_unit_budget: 1000 } } })
     fetchMock.mockImplementationOnce(async () => ({ ok: false, status: 404, json: async () => ({}) }))
-    expect((await lookupRegistration(c, CR, "user_1")).outcome).toBe("not_found")
+    expect((await lookupRegistration(c, CR, "user_1", { live: true })).outcome).toBe("not_found")
     fetchMock.mockImplementationOnce(async () => ({ ok: false, status: 500, json: async () => ({}) }))
-    expect((await lookupRegistration(c, { ...CR, registration_number: "136139" }, "user_1")).outcome).toBe("unavailable")
+    expect((await lookupRegistration(c, { ...CR, registration_number: "136139" }, "user_1", { live: true })).outcome).toBe("unavailable")
   })
 
   it("Sijilat.io cannot be enabled; usage report lists providers and limits", async () => {
     const { c } = container({ registry_providers: { bh_sijilat: { providers: ["sijilat_io", "manual"], daily_limit: 10, monthly_unit_budget: 1000 } } })
-    expect((await lookupRegistration(c, CR, "user_1")).outcome).toBe("manual_only")
+    expect((await lookupRegistration(c, CR, "user_1", { live: true })).outcome).toBe("manual_only")
     fetchMock.mockImplementation(async () => ({ ok: true, status: 200, json: async () => ({ balance: 490 }) }))
     const u = await registryUsage(c)
     const edge = u.providers.find((p: any) => p.provider === "edge_bh")
     expect(edge).toMatchObject({ enabled: true, unit_cost: 10, provider_balance: 490 })
     expect(u.providers.find((p: any) => p.provider === "sijilat_io").enabled).toBe(false)
+  })
+
+  it("merchants never trigger paid live calls by default (reviewers only); cached results are still served", async () => {
+    const { c } = container({ registry_providers: { bh_sijilat: { providers: ["edge_bh", "manual"], daily_limit: 10, monthly_unit_budget: 1000 } } })
+    const m: any = await lookupRegistration(c, CR, "merchant_1")
+    expect(m.outcome).toBe("manual_only")
+    expect(m.limited_by).toEqual(["live_lookups:reviewers_only"])
+    expect(fetchMock).not.toHaveBeenCalled()
+    await lookupRegistration(c, CR, "reviewer_1", { live: true })
+    const cached = await lookupRegistration(c, CR, "merchant_1")
+    expect(cached.cached).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it("registry dates: DD/MM/YYYY becomes ISO; impossible or unknown formats become null (never guessed)", () => {

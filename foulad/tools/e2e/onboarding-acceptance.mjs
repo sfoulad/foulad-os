@@ -279,6 +279,27 @@ await check("admin review: queue with counts, start review, request info, resubm
   assert(ap.json.status === "verified" && ap.json.decision.decided_by && ap.json.history.some((h) => h.kind === "approved" && h.actor_id), show(ap))
 })
 
+await check("manual review cannot approve a lapsed CR: registry re-checked at approval; no renewal evidence, no approval", async () => {
+  const m = await newMerchant("lapsed", { draft: { licence_type: "cr", registration_number: "9900001", branch_number: "1" } })
+  const t = m.business.tenant_id
+  await m.a.post(`/businesses/${t}/verification`, { authority_role: "owner_or_partner", accept_declaration: true })
+  const up = await m.a.get(`/businesses/${t}/verification`)
+  for (const key of up.json.missing_documents) await m.a.post(`/businesses/${t}/verification/documents`, { requirement_key: key, data_base64: pdf, filename: `${key}.pdf` })
+  const s1 = await m.a.post(`/businesses/${t}/verification/submit`)
+  assert(["submitted", "verified"].includes(s1.json?.status), show(s1))
+  if (s1.json.status === "verified") return // auto-approved (owner listed); the refusal paths are covered below with a fresh business
+  // The registration lapses after submission (simulated: the registry now shows the expired fixture).
+  sql(`update foulad_business_verification set registration_number = '9900002' where tenant_id = '${t}'`)
+  const a1 = await admin.post(`/admin/verifications/${t}/decide`, { decision: "approve", reason: "documents look fine", licence_expires_at: new Date(Date.now() + 365 * 864e5).toISOString() })
+  assert(a1.status === 409 && reason(a1) === "registration_not_active", show(a1))
+  // Registry unreachable now, and its last authoritative record showed the CR as not active: still no approval.
+  sql(`update foulad_business_verification set registration_number = '9900099', registry = jsonb_build_object('outcome','found','source',jsonb_build_object('provider','test_registry','mode','authorized_api'),'records',jsonb_build_array(jsonb_build_object('registration_number','9900099','branch_number','1','status','expired','expires_at','2024-01-01'))) where tenant_id = '${t}'`)
+  const a2 = await admin.post(`/admin/verifications/${t}/decide`, { decision: "approve", reason: "documents look fine", licence_expires_at: new Date(Date.now() + 365 * 864e5).toISOString() })
+  assert(a2.status === 409 && reason(a2) === "renewal_not_evidenced", show(a2))
+  const v = await m.a.get(`/businesses/${t}/verification`)
+  assert(v.json.status === "submitted" && v.json.commercial.can_transact === false, "still not verified, still locked")
+})
+
 await check("verified: commercial lock lifts, badge shows only permitted public details, notification deep-links", async () => {
   const t = ctx.biz.tenant_id
   const o = await http("POST", "/sedra/app/invoke/orders.create", { token: ctx.tok, body: { tenant: t, input: { items: [{ variant_id: "variant_x", quantity: 1 }] }, idempotency_key: `o-${rid()}` } })

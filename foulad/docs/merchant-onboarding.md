@@ -191,6 +191,22 @@ this month, units used, and the provider balance where it is free to check.
 | Sijilat.io | None found | From $79/month billed yearly (250 queries/day); API access on the $299/month plan (public pricing) | Not public | Terms not readable (site TLS error to our fetcher) | Slot registered; **cannot be enabled** until a subscription is approved and its API and terms are reviewed |
 | Manual review | Always | Free | – | – | Active |
 
+**Who triggers paid live lookups.** Policy `registry_live_lookups` (default `reviewers_only`): live calls to a paid
+provider happen only for Platform Admin or QA reviewer decisions and the scheduled expiry recheck. Merchants
+(onboarding pre-fill, verification details) get a cached result or `manual_only` with
+`limited_by: ["live_lookups:reviewers_only"]`, so self-service registration never spends provider credits. Setting
+`everyone` needs owner authorization.
+
+**Approval re-checks the registry.** When a licence type has a registry, approving runs a fresh, live,
+authoritative lookup:
+- If the registry shows the registration expired, deactivated or cancelled, approval fails with 409 `registration_not_active`.
+- If the registry has no record of it, approval fails with 409 `registration_not_found`.
+- If the provider is unavailable or over budget and the last authoritative record showed it not active, approval
+  fails with 409 `renewal_not_evidenced`.
+Documents and manual review can never override negative registry evidence. When the registry shows the registration
+active, its expiry date takes precedence over a date entered by the reviewer. Renewal is restored automatically only
+from authoritative registry data (scheduled recheck).
+
 Accuracy: none of the providers is the official register, and all of them disclaim accuracy. So registry data only
 pre-fills details and checks status, expiry and activities. Authority to represent the business is still checked
 from documents unless a source proves it.

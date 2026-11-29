@@ -58,6 +58,12 @@ describe("verification evaluation", () => {
     expect(r.blocking_checks).toContain("licence_details")
   })
 
+  it("a registry record without activities or people never breaks evaluation", () => {
+    const bare = { ...REC, activities: undefined, listed_people: undefined } as any
+    const r = evaluate(ctx({ registry: found(bare) }), null)
+    expect(r.checks.activities_licensed.state).toBe("manual")
+  })
+
   it("declaration is required", () => {
     const r = evaluate(ctx({ registry: found(REC), authority: null }), "+97336000000")
     expect(r.blocking_checks).toContain("declaration")

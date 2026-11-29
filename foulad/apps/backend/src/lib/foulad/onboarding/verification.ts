@@ -125,7 +125,7 @@ export function evaluate(ctx: Ctx, applicantPhone: string | null) {
     const notExpired = !rec.expires_at || new Date(rec.expires_at).getTime() > Date.now()
     checks.registration_active = rec.status === "active" && notExpired ? { state: "pass", detail: "Registration is active." } : { state: "fail", detail: `Registration is ${rec.status === "active" ? "expired" : rec.status}.` }
     const wanted = country.activities.filter((a) => activities.includes(a.key))
-    const names = rec.activities.map((a) => a.name.toLowerCase())
+    const names = (rec.activities ?? []).map((a) => String(a?.name ?? "").toLowerCase())
     const unmatched = wanted.filter((a) => !a.registry_keywords.some((k) => names.some((n) => n.includes(k.toLowerCase()))))
     checks.activities_licensed = !wanted.length ? { state: "manual", detail: "No business activities chosen yet." } : unmatched.length ? { state: "manual", detail: `Not clearly licensed for: ${unmatched.map((a) => a.name.en).join(", ")}.` } : { state: "pass", detail: "Chosen activities match the licensed activities." }
     const listed = (rec.listed_people ?? []) as any[]
@@ -407,13 +407,19 @@ export async function adminDecide(c: C, actor: Actor & { qaReviewer?: boolean },
     case "approve": {
       need(["submitted", "under_review"])
       if (ctx.tenant && v.registration_number && isTestRegistration(v.registration_number) && !isTestBusiness(ctx.tenant)) throw new FouladError("conflict", "Test registration numbers cannot verify a real business", { reason: "test_registration" })
-      const expires = b.licence_expires_at ? new Date(b.licence_expires_at) : v.licence_expires_at ? new Date(v.licence_expires_at) : null
+      let expires = b.licence_expires_at ? new Date(b.licence_expires_at) : v.licence_expires_at ? new Date(v.licence_expires_at) : null
+      // A registered licence is re-checked against the registry at approval. Manual review can never approve a
+      // registration that the registry shows expired, deactivated or missing, nor one previously seen as not active
+      // without fresh authoritative evidence that it was renewed.
+      const regEvidence = await registryAtApproval(c, ctx, actor.id)
+      if (regEvidence.expires_at) expires = new Date(regEvidence.expires_at)
       if (!expires) throw new FouladError("invalid_input", "Enter the licence expiry date from the certificate", { reason: "licence_expiry_required" })
       if (expires.getTime() <= Date.now()) throw new FouladError("invalid_input", "The licence has already expired", { reason: "licence_expired" })
       row = await transition(c, v, "verified", "approved", who, {
         verified_at: v.verified_at ?? new Date(), last_verified_at: new Date(), decided_by: actor.id, decided_at: new Date(), decision_reason: reason, licence_expires_at: expires, grace_until: null, expiry_notified: null, info_request: null,
         ...(b.legal_name_en !== undefined ? { legal_name_en: b.legal_name_en } : {}), ...(b.legal_name_ar !== undefined ? { legal_name_ar: b.legal_name_ar } : {}),
-      }, reason, { document_reviews: b.document_reviews ?? [], checks: evaluate(ctx, null).checks })
+        ...(regEvidence.snapshot ? { registry: regEvidence.snapshot, registry_source: regEvidence.snapshot.source.provider, registry_checked_at: new Date(regEvidence.snapshot.fetched_at) } : {}),
+      }, reason, { document_reviews: b.document_reviews ?? [], checks: evaluate(ctx, null).checks, registry_at_approval: regEvidence.summary })
       break
     }
     case "reject":
@@ -442,6 +448,26 @@ export async function adminDecide(c: C, actor: Actor & { qaReviewer?: boolean },
   return verificationView(c, tenantId, { forAdmin: true })
 }
 
+/** Registry evidence at approval time (see adminDecide "approve"). Throws when approval must be refused. */
+async function registryAtApproval(c: C, ctx: any, reviewerId: string) {
+  const { v, country } = ctx
+  const lt = country.licence_types.find((l: any) => l.key === v.licence_type)
+  if (!lt?.registry || !v.registration_number) return { expires_at: null as string | null, snapshot: null as any, summary: { checked: false, reason: "no_registry_for_licence_type" } }
+  const now = Date.now()
+  const pick = (records: RegistryRecord[] = []) => records.find((r) => !v.branch_number || r.branch_number === v.branch_number) ?? null
+  const lapsed = (r: RegistryRecord | null) => !!r && (r.status !== "active" || !r.expires_at || new Date(r.expires_at).getTime() <= now)
+  const prior = v.registry?.source?.mode === "authorized_api" && v.registry?.outcome === "found" ? pick(v.registry.records) : null
+  const fresh = await lookupRegistration(c, { country: v.country_code, licence_type: v.licence_type, registration_number: v.registration_number, branch_number: v.branch_number }, `reviewer:${reviewerId}`, { fresh: true, live: true })
+  const authoritative = fresh.source.mode === "authorized_api"
+  const rec = authoritative && fresh.outcome === "found" ? pick(fresh.records) : null
+  const summary = { checked: true, outcome: fresh.outcome, provider: fresh.source.provider, authoritative, status: rec?.status ?? null, expires_at: rec?.expires_at ?? null, fetched_at: fresh.fetched_at, prior_status: prior?.status ?? null }
+  if (authoritative && fresh.outcome === "not_found") throw new FouladError("conflict", "The registry has no record of this registration", { reason: "registration_not_found", registry: summary })
+  if (authoritative && fresh.outcome === "found" && !rec) throw new FouladError("conflict", "The registry has no record of this branch", { reason: "registration_not_found", registry: summary })
+  if (rec && lapsed(rec)) throw new FouladError("conflict", "The registry shows this registration is not active (expired, deactivated or cancelled). It cannot be approved until the registry shows it renewed.", { reason: "registration_not_active", registry: summary })
+  if (!rec && lapsed(prior)) throw new FouladError("conflict", "The registry last showed this registration as not active, and its renewal cannot be confirmed right now. Approval needs authoritative evidence of renewal.", { reason: "renewal_not_evidenced", registry: summary })
+  return { expires_at: rec?.expires_at ?? null, snapshot: rec ? fresh : null, summary }
+}
+
 /* ---------------------------------------------------------------- expiry and renewal (scheduled) */
 
 /** Daily: advance expiry states, send advance notices once per threshold, apply grace periods, recheck registries. */
@@ -459,7 +485,7 @@ export async function processExpiries(c: C, now = new Date(), only?: { tenantIds
       const lt = country.licence_types.find((l) => l.key === v.licence_type)
       if (lt?.registry) {
         try {
-          const r = await lookupRegistration(c, { country: v.country_code, licence_type: v.licence_type, registration_number: v.registration_number, branch_number: v.branch_number }, null, { fresh: true })
+          const r = await lookupRegistration(c, { country: v.country_code, licence_type: v.licence_type, registration_number: v.registration_number, branch_number: v.branch_number }, null, { fresh: true, live: true })
           const rec = r.outcome === "found" && r.source.mode === "authorized_api" ? r.records.find((x) => !v.branch_number || x.branch_number === v.branch_number) : null
           if (rec?.status === "active" && rec.expires_at && new Date(rec.expires_at).getTime() > exp.getTime()) {
             await transition(c, v, "verified", "renewal_confirmed", { type: "system", id: null }, { licence_expires_at: new Date(rec.expires_at), last_verified_at: now, grace_until: null, expiry_notified: null, registry: r, registry_checked_at: now }, "Registry shows the renewed licence.")

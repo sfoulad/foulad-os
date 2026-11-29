@@ -117,6 +117,12 @@ export const POLICY_DEFAULTS = {
   qa_business_limit: 3,
   /** Reserved test identities allowed to make verification decisions and run expiry ON TEST BUSINESSES ONLY. */
   qa_reviewers: [] as string[],
+  /**
+   * Who may trigger LIVE calls to a paid registry provider (credits): reviewers_only (Platform Admin / QA reviewer
+   * decisions and the scheduled expiry recheck) or everyone (merchants during onboarding). Cached results and manual
+   * review are always available. Default reviewers_only preserves provider credits.
+   */
+  registry_live_lookups: "reviewers_only" as "reviewers_only" | "everyone",
 }
 export type Policy = typeof POLICY_DEFAULTS
 
@@ -134,6 +140,7 @@ const Schemas: Record<keyof Policy, z.ZodTypeAny> = {
   qa_plan_code: z.string().max(60).nullable(),
   qa_business_limit: z.number().int().min(0).max(20),
   qa_reviewers: z.array(z.string().email().max(254)).max(20),
+  registry_live_lookups: z.enum(["reviewers_only", "everyone"]),
 }
 export const POLICY_KEYS = Object.keys(Schemas) as (keyof Policy)[]
 
