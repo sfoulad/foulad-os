@@ -6,6 +6,7 @@ import { sendError } from "../../../lib/foulad/http"
 import { rateLimit } from "../../../lib/foulad/rate-limit"
 import { TenantScope } from "../../../lib/foulad/scope"
 import { TENANT_MODULE } from "../../../modules/tenant"
+import { clientIp } from "../../../lib/foulad/client-ip"
 
 /**
  * Sedra customer accounts (/sedra/customer/*): shopper sign-in and "My Account" on every Sedra store and at
@@ -15,7 +16,7 @@ import { TENANT_MODULE } from "../../../modules/tenant"
 export function route<T extends z.ZodTypeAny>(opts: { auth?: boolean; body?: T; limit?: number }, fn: (req: MedusaRequest, body: z.infer<T>, customerId: string | null, tenantId: string | null) => Promise<any>) {
   return async (req: MedusaRequest, res: MedusaResponse) => {
     try {
-      const ip = String(req.headers["cf-connecting-ip"] ?? req.headers["x-forwarded-for"] ?? req.ip ?? "").split(",")[0]
+      const ip = clientIp(req as any)
       const rl = rateLimit(`cust:${req.path}:${ip}`, opts.limit ?? 120)
       if (!rl.allowed) { res.setHeader("Retry-After", String(Math.ceil((rl.retryAfterMs ?? 60_000) / 1000))); throw new FouladError("rate_limited", "Too many requests", { retry_after_ms: rl.retryAfterMs }) }
       const ac = (req as any).auth_context

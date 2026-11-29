@@ -1,6 +1,7 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { rateLimit } from "../../../../../lib/foulad/rate-limit"
 import { accountById, recordEvent, sessionOf } from "../../../../../lib/foulad/gateway-runtime"
+import { clientIp } from "../../../../../lib/foulad/client-ip"
 
 /**
  * GET|POST /sedra/payments/return/:session — where Tap, CrediMax and BENEFIT send the shopper back. Records what the
@@ -11,7 +12,7 @@ import { accountById, recordEvent, sessionOf } from "../../../../../lib/foulad/g
 const PARAMS = ["tap_id", "resultIndicator", "sessionVersion", "trandata", "paymentid", "PaymentID", "Error", "ErrorText"]
 
 async function handle(req: MedusaRequest, res: MedusaResponse) {
-  const ip = String(req.headers["cf-connecting-ip"] ?? req.ip ?? "")
+  const ip = clientIp(req as any)
   if (!rateLimit(`pay-return:${ip}`, 60).allowed) return res.status(429).send("Too many requests")
   const session = await sessionOf(req.scope, String(req.params.session)).catch(() => null)
   const data: any = session?.data ?? {}
