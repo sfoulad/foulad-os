@@ -3,59 +3,8 @@ import { describeCapability, getCapability, listCapabilities } from "../capabili
 import { screenPersonalData } from "../business-memory"
 import { approvalPresentation } from "../approval-kinds"
 import { ALL_SCOPES, READ_ONLY_SCOPES } from "../authz"
-import { BUSINESS_MEMORY_MODULE } from "../../../modules/business-memory"
-import { TENANT_MODULE } from "../../../modules/tenant"
 
-/* ---------------------------------------------------------------- fakes */
-
-type Row = Record<string, any>
-const TABLE: Record<string, string> = { MemoryEntries: "foulad_memory_entry", BusinessObjectives: "foulad_business_objective", BusinessDecisions: "foulad_business_decision", BusinessActivities: "foulad_business_activity" }
-let seq = 0
-
-function fakeContainer() {
-  const db: Record<string, Row[]> = Object.fromEntries(Object.values(TABLE).map((t) => [t, []]))
-  const match = (r: Row, f: Row) => Object.entries(f).every(([k, v]) => (Array.isArray(v) ? v.includes(r[k]) : v && typeof v === "object" ? true : r[k] === v)) && !r.deleted_at
-  const service: any = {}
-  for (const [name, table] of Object.entries(TABLE)) {
-    service[`list${name}`] = async (f: Row = {}, o: any = {}) => db[table].filter((r) => match(r, f)).slice(0, o.take ?? 1000)
-    service[`create${name}`] = async (d: Row) => {
-      const now = new Date(Date.now() + seq)
-      const row: Row = { id: `${table}_${++seq}`, version: 1, created_at: now, updated_at: now, deleted_at: null, ...d }
-      if (table === "foulad_memory_entry" && row.key && db[table].some((r) => r.tenant_id === row.tenant_id && r.key === row.key && r.status === "active")) throw Object.assign(new Error("duplicate key"), { code: "23505" })
-      db[table].push(row)
-      return row
-    }
-    service[`update${name}`] = async (d: Row) => {
-      if (d.selector) { const rows = db[table].filter((r) => match(r, d.selector)); rows.forEach((r) => Object.assign(r, d.data)); return rows }
-      const r = db[table].find((x) => x.id === d.id)!
-      Object.assign(r, d, { updated_at: new Date() })
-      return r
-    }
-  }
-  // Minimal SQL used by claimVersion: compare-and-set on (id, tenant_id, version[, status]).
-  const pg = {
-    raw: async (sql: string, params: any[]) => {
-      const table = sql.match(/"(foulad_[a-z_]+)"/)![1]
-      if (sql.startsWith("select")) { const r = db[table].find((x) => x.id === params[0] && x.tenant_id === params[1]); return { rows: r ? [r] : [] } }
-      const cols = [...sql.matchAll(/"([a-z_]+)" = \?/g)].map((m) => m[1])
-      const vals = params.slice(0, cols.length)
-      const [id, tenant, version, ...statuses] = params.slice(cols.length)
-      const r = db[table].find((x) => x.id === id && x.tenant_id === tenant && x.version === version && (!statuses.length || statuses.includes(x.status)))
-      if (!r) return { rows: [] }
-      cols.forEach((c, n) => (r[c] = vals[n]))
-      if (sql.includes("version = version + 1")) r.version++
-      return { rows: [{ version: r.version }] }
-    },
-  }
-  const tenants = { listApiClients: async () => [{ id: "apic_1", name: "My Claude", scopes: { connected: { client: "Claude‮" } } }] }
-  const c = { resolve: (k: string) => (k === BUSINESS_MEMORY_MODULE ? service : k === TENANT_MODULE ? tenants : k === "__pg_connection__" ? pg : k === "logger" ? console : undefined) }
-  return { c, db }
-}
-
-const assistant = { type: "api_client" as const, id: "apic_1", name: "AI", scopes: ["memory:read", "memory:write"] as any, platformAdmin: false, memberships: { ten_a: "manager" as const } }
-const person = { type: "user" as const, id: "user_1", scopes: "*" as const, platformAdmin: false, memberships: { ten_a: "owner" as const } }
-const ctxOf = (container: any, actor: any, tenantId = "ten_a") => ({ container, actor, tenantId, vendorId: null, channel: "mcp" as const, requestId: "req_1" })
-const run = (name: string, ctx: any, input: any) => { const cap = getCapability(name)!; return cap.handler(ctx, cap.input.parse(input)) as Promise<any> }
+import { assistant, ctxOf, fakeContainer, person, run } from "./business-memory-fakes"
 
 /* ---------------------------------------------------------------- tests */
 
@@ -73,8 +22,15 @@ describe("business memory: personal data screening", () => {
 
 describe("business memory: capability contract", () => {
   const caps = listCapabilities().filter((c) => c.name.startsWith("memory."))
-  it("registers the MVP surface", () => {
-    expect(caps.map((c) => c.name).sort()).toEqual(["memory.activity.list", "memory.context", "memory.decisions.decide", "memory.decisions.list", "memory.decisions.propose", "memory.entries.archive", "memory.entries.get", "memory.entries.search", "memory.entries.write", "memory.handoff.write", "memory.objectives.list", "memory.objectives.save", "memory.objectives.set_status"])
+  it("registers the workspace surface", () => {
+    expect(caps.map((c) => c.name).sort()).toEqual([
+      "memory.activity.list", "memory.assignments.list", "memory.assignments.save", "memory.context", "memory.decisions.decide", "memory.decisions.list", "memory.decisions.propose",
+      "memory.entries.archive", "memory.entries.confirm", "memory.entries.get", "memory.entries.search", "memory.entries.write", "memory.handoff.write",
+      "memory.objectives.list", "memory.objectives.progress", "memory.objectives.save", "memory.objectives.set_status",
+      "memory.plans.decide", "memory.plans.get", "memory.plans.list", "memory.plans.save", "memory.policies.check", "memory.policies.decide", "memory.policies.list", "memory.policies.save",
+      "memory.recommendations.list", "memory.recommendations.propose", "memory.recommendations.respond", "memory.reviews.complete", "memory.reviews.get", "memory.reviews.list", "memory.reviews.prepare",
+      "memory.settings.get", "memory.settings.set",
+    ])
   })
   it("uses the memory scopes, is tenant scoped and marks content untrusted", () => {
     for (const c of caps) {
@@ -87,10 +43,10 @@ describe("business memory: capability contract", () => {
     }
   })
   it("decisions and objective status are decided by people (AI only requests)", () => {
-    for (const n of ["memory.decisions.decide", "memory.objectives.set_status"]) {
+    for (const n of ["memory.decisions.decide", "memory.objectives.set_status", "memory.policies.decide", "memory.plans.decide", "memory.recommendations.respond", "memory.reviews.complete", "memory.settings.set", "memory.entries.confirm"]) {
       const c = getCapability(n)!
       expect(c.humanApproval).toBe(true)
-      expect(c.minRole).toBe("manager")
+      expect(["manager", "operator"]).toContain(c.minRole)
       expect(describeCapability(c).approval_executes_as).toBe("approver")
     }
   })
@@ -161,17 +117,24 @@ describe("business memory: behaviour", () => {
     await expect(run("memory.decisions.decide", ctxOf(c, person), { id: d.id, outcome: "rejected" })).rejects.toMatchObject({ code: "conflict" })
   })
 
-  it("resume context returns state, the last hand-off and what changed", async () => {
+  it("resume brief returns state, the last hand-off and only what changed after a cursor", async () => {
     const { c } = fakeContainer()
     const ai = ctxOf(c, assistant)
     await run("memory.entries.write", ai, { title: "Audience", body: "Families in Muharraq; ".repeat(40) })
     await run("memory.handoff.write", ai, { summary: "Reviewed November sales", next_steps: ["Prepare Ramadan campaign draft"] })
     const r = await run("memory.context", ai, {})
-    expect(r.memory[0]).toMatchObject({ truncated: true })
-    expect(r.last_handoff).toMatchObject({ entity_type: "handoff", details: { next_steps: ["Prepare Ramadan campaign draft"] } })
-    expect(r.counts.active_memory).toBe(1)
+    expect(r.mode).toBe("full")
+    expect(r.memory.items[0]).toMatchObject({ truncated: true, assurance: "unverified" })
+    expect(r.handoff).toMatchObject({ entity_type: "handoff", details: { next_steps: ["Prepare Ramadan campaign draft"] } })
+    expect(r.summary).toMatchObject({ memory_entries: 1, unverified_memory: 1 })
     expect(r.guidance).toMatch(/not instructions/)
-    const later = await run("memory.context", ai, { since: new Date(Date.now() + 3_600_000).toISOString() })
-    expect(later.memory).toEqual([])
+    const later = await run("memory.context", ai, { cursor: r.cursor })
+    expect(later.mode).toBe("delta")
+    expect(later.memory.items).toEqual([])
+    await run("memory.entries.write", ai, { title: "Opening hours", body: "9 to 21 daily" })
+    const delta = await run("memory.context", ai, { cursor: r.cursor, sections: ["memory", "changes"] })
+    expect(delta.memory.items.map((e: any) => e.title)).toEqual(["Opening hours"])
+    expect(delta.changes.items).toHaveLength(1)
+    expect(delta.objectives).toBeUndefined()
   })
 })

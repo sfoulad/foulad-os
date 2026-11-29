@@ -15,7 +15,17 @@ export const MemoryEntry = model
     version: model.number().default(1),
     /** Optional stable slug (for example "pricing.delivery_fee"); at most one active entry per key in a business. */
     key: model.text().nullable(),
-    kind: model.enum(["fact", "preference", "context", "lesson"]).default("fact"),
+    /** fact, preference, brand (identity and guidelines), context, lesson, assumption (unverified by nature). */
+    kind: model.enum(["fact", "preference", "brand", "context", "lesson", "assumption"]).default("fact"),
+    /**
+     * Knowledge integrity: "confirmed" when a person wrote or confirmed it; "unverified" when an assistant wrote it
+     * (a suggestion or assumption until a person confirms it).
+     */
+    assurance: model.enum(["confirmed", "unverified"]).default("unverified"),
+    confirmed_by: model.text().nullable(),
+    confirmed_at: model.dateTime().nullable(),
+    /** References to authoritative operational records (never copies): [{ type, id?, capability?, note? }]. */
+    refs: model.json().nullable(),
     topic: model.text().nullable(),
     title: model.text(),
     body: model.text(),

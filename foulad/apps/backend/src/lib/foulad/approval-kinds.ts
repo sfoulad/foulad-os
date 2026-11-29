@@ -22,6 +22,12 @@ const SUMMARY: Record<string, { en: string; ar: string }> = {
 const CAP_SUMMARY: Record<string, { en: string; ar: string }> = {
   "memory.decisions.decide": { en: "Business decision proposed by an assistant: review and decide", ar: "قرار مقترح من المساعد: راجعه واتخذ القرار" },
   "memory.objectives.set_status": { en: "Change the status of a business objective", ar: "تغيير حالة هدف من أهداف النشاط" },
+  "memory.entries.confirm": { en: "Confirm business knowledge saved by an assistant", ar: "تأكيد معلومة حفظها المساعد" },
+  "memory.policies.decide": { en: "Business policy: review and decide", ar: "سياسة النشاط: راجعها واتخذ القرار" },
+  "memory.plans.decide": { en: "Plan or campaign: review and decide", ar: "خطة أو حملة: راجعها واتخذ القرار" },
+  "memory.recommendations.respond": { en: "Recommendation from an assistant: accept or reject", ar: "توصية من المساعد: اقبلها أو ارفضها" },
+  "memory.reviews.complete": { en: "Review notes proposed by an assistant", ar: "ملاحظات مراجعة مقترحة من المساعد" },
+  "memory.settings.set": { en: "Change Business Workspace settings", ar: "تغيير إعدادات مساحة العمل" },
 }
 export function approvalPresentation(r: { capability: string; tenant_id: string; input?: any; preview?: any }) {
   const kind = KIND[r.capability] ?? "config_change"

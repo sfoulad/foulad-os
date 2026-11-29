@@ -60,6 +60,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET orders/[id]/location-shares": { exempt: "Shared location links reveal a customer's address; they are created and managed by people in the Sedra app." },
   "POST orders/[id]/location-shares": { exempt: "Shared location links reveal a customer's address; they are created and managed by people in the Sedra app." },
   "POST orders/[id]/location-shares/[share]/revoke": { exempt: "Shared location links reveal a customer's address; they are created and managed by people in the Sedra app." },
+  "GET workspace": { capability: "memory.context" },
   "GET verification": { capability: "business.verification.status" }, "POST verification": { exempt: EX.verification },
   "POST verification/documents": { exempt: EX.verification }, "POST verification/documents/[id]/link": { exempt: EX.verification }, "POST verification/submit": { exempt: EX.verification },
 }

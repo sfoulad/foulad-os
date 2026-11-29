@@ -17,6 +17,9 @@ export const BusinessDecision = model
     alternatives: model.json().nullable(),
     reversible: model.boolean().default(true),
     objective_id: model.text().nullable(),
+    /** What the decision is about, when it was taken on another record (plan, policy, recommendation). */
+    subject_type: model.text().nullable(),
+    subject_id: model.text().nullable(),
     status: model.enum(["proposed", "decided", "rejected", "superseded"]).default("proposed"),
     proposed_by_type: model.enum(["person", "assistant", "system"]),
     proposed_by_id: model.text(),

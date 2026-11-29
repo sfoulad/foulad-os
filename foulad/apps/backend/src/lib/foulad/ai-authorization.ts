@@ -42,6 +42,8 @@ export const SCOPE_INFO: Record<Scope, { en: string; ar: string; group: string }
   "operations:read": { en: "Read setup status, activity and approvals", ar: "قراءة حالة الإعداد والنشاط والموافقات", group: "business" },
   "bookings:read": { en: "Read services, availability and bookings", ar: "قراءة الخدمات والمواعيد والحجوزات", group: "bookings" },
   "bookings:write": { en: "Manage bookings (cancellations need your approval)", ar: "إدارة الحجوزات (الإلغاء يحتاج موافقتك)", group: "bookings" },
+  "memory:read": { en: "Read the business workspace: memory, goals, policies, plans, decisions and reviews", ar: "قراءة مساحة العمل: الذاكرة والأهداف والسياسات والخطط والقرارات والمراجعات", group: "workspace" },
+  "memory:write": { en: "Save business memory, propose goals, plans and policies, and update tasks (decisions and policies need your approval)", ar: "حفظ ذاكرة النشاط واقتراح الأهداف والخطط والسياسات وتحديث المهام (القرارات والسياسات تحتاج موافقتك)", group: "workspace" },
 }
 
 const HUMAN_ONLY = [

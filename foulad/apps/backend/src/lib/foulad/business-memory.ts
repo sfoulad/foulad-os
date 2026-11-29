@@ -125,7 +125,11 @@ export function assertWriteBudget(tenantId: string) {
 
 /* ------------------------------------------------------------------ concurrency */
 
-const TABLES = { memory: "foulad_memory_entry", objective: "foulad_business_objective", decision: "foulad_business_decision" } as const
+const TABLES = {
+  memory: "foulad_memory_entry", objective: "foulad_business_objective", decision: "foulad_business_decision", policy: "foulad_business_policy",
+  plan: "foulad_business_plan", assignment: "foulad_business_assignment", recommendation: "foulad_business_recommendation",
+} as const
+export type EntityType = "memory" | "objective" | "decision" | "handoff" | "policy" | "plan" | "assignment" | "recommendation" | "review" | "settings"
 
 /**
  * Atomic compare-and-set on a row's version (and optional status). Returns the new version, or throws `conflict`
@@ -157,7 +161,7 @@ export const isUniqueViolation = (e: any) => e?.code === "23505" || /unique|dupl
 
 /* ------------------------------------------------------------------ activity */
 
-export async function logActivity(ctx: CapabilityContext, p: Provenance, row: { entity_type: "memory" | "objective" | "decision" | "handoff"; entity_id?: string | null; action: string; summary: string; details?: any }) {
+export async function logActivity(ctx: CapabilityContext, p: Provenance, row: { entity_type: EntityType; entity_id?: string | null; action: string; summary: string; details?: any }) {
   try {
     return await svc(ctx).createBusinessActivities({
       tenant_id: ctx.tenantId!, entity_type: row.entity_type, entity_id: row.entity_id ?? null, action: row.action, summary: row.summary.slice(0, 300), details: row.details ?? null,
@@ -180,14 +184,16 @@ export function entryView(e: any, o: { truncate?: number } = {}) {
   return {
     id: e.id, lineage_id: e.lineage_id, version: e.version, key: e.key ?? null, kind: e.kind, topic: e.topic ?? null, title: e.title,
     body: long ? `${e.body.slice(0, o.truncate)}…` : e.body, ...(long ? { truncated: true } : {}),
-    tags: e.tags ?? [], status: e.status, expires_at: at(e.expires_at), redactions: e.redactions ?? [],
+    tags: e.tags ?? [], status: e.status, assurance: e.assurance ?? "unverified", confirmed_by: e.confirmed_by ?? null, refs: e.refs ?? [], expires_at: at(e.expires_at), redactions: e.redactions ?? [],
     source: sourceView(e.source_type, e.source_actor_id, e.source_label, e.source_channel, e.created_at), updated_at: at(e.updated_at),
   }
 }
 
 export function objectiveView(o: any) {
   return {
-    id: o.id, version: o.version, title: o.title, description: o.description ?? null, metric: o.metric ?? null, unit: o.unit ?? null,
+    id: o.id, version: o.version, title: o.title, description: o.description ?? null, kpi: o.kpi ?? "manual", currency_code: o.currency_code ?? null,
+    period_start: at(o.period_start), period_end: at(o.period_end), metric: o.metric ?? null, unit: o.unit ?? null,
+    last_measured_value: o.last_measured_value ?? null, last_measured_at: at(o.last_measured_at),
     baseline_value: o.baseline_value ?? null, target_value: o.target_value ?? null, current_value: o.current_value ?? null,
     due_date: at(o.due_date), priority: o.priority, status: o.status, progress_note: o.progress_note ?? null,
     status_changed_by: o.status_changed_by ?? null, status_changed_at: at(o.status_changed_at), redactions: o.redactions ?? [],
@@ -198,10 +204,53 @@ export function objectiveView(o: any) {
 export function decisionView(d: any) {
   return {
     id: d.id, version: d.version, title: d.title, statement: d.statement, rationale: d.rationale ?? null, alternatives: d.alternatives ?? [],
-    reversible: d.reversible, objective_id: d.objective_id ?? null, status: d.status,
+    reversible: d.reversible, objective_id: d.objective_id ?? null, subject: d.subject_type ? { type: d.subject_type, id: d.subject_id } : null, status: d.status,
     proposed_by: sourceView(d.proposed_by_type, d.proposed_by_id, d.proposed_by_label, d.proposed_channel, d.created_at),
     decided_by: d.decided_by ?? null, decided_at: at(d.decided_at), decision_note: d.decision_note ?? null, supersedes_id: d.supersedes_id ?? null,
     redactions: d.redactions ?? [], updated_at: at(d.updated_at),
+  }
+}
+
+const src = (r: any) => sourceView(r.source_type, r.source_actor_id, r.source_label, r.source_channel, r.created_at)
+const decided = (r: any) => ({ decided_by: r.decided_by ?? null, decided_at: at(r.decided_at), decision_note: r.decision_note ?? null })
+
+export function policyView(p: any) {
+  return { id: p.id, version: p.version, title: p.title, statement: p.statement, rule_type: p.rule_type, params: p.params ?? null, enforcement: p.enforcement, status: p.status, supersedes_id: p.supersedes_id ?? null, ...decided(p), source: src(p), updated_at: at(p.updated_at) }
+}
+
+export function planView(p: any, o: { truncate?: number } = {}) {
+  const long = o.truncate && p.body && p.body.length > o.truncate
+  return {
+    id: p.id, version: p.version, kind: p.kind, objective_id: p.objective_id ?? null, title: p.title, summary: p.summary ?? null,
+    body: long ? `${p.body.slice(0, o.truncate)}…` : p.body ?? null, ...(long ? { truncated: true } : {}),
+    period_start: at(p.period_start), period_end: at(p.period_end), status: p.status, decided_by: p.decided_by ?? null, decided_at: at(p.decided_at), source: src(p), updated_at: at(p.updated_at),
+  }
+}
+
+export function assignmentView(a: any, doneIds?: Set<string>) {
+  const deps: string[] = a.depends_on ?? []
+  const waiting = doneIds ? deps.filter((d) => !doneIds.has(d)) : null
+  return {
+    id: a.id, version: a.version, plan_id: a.plan_id ?? null, objective_id: a.objective_id ?? null, title: a.title, detail: a.detail ?? null,
+    executor: a.executor, assignee: { type: a.assignee_type, id: a.assignee_id ?? null }, priority: a.priority, status: a.status, progress: a.progress ?? 0,
+    blocker: a.blocker ?? null, depends_on: deps, ...(waiting ? { waiting_on: waiting, ready: waiting.length === 0 && ["todo", "blocked"].includes(a.status) } : {}),
+    due_at: at(a.due_at), overdue: !!a.due_at && !["done", "cancelled"].includes(a.status) && new Date(a.due_at).getTime() < Date.now(),
+    completed_at: at(a.completed_at), result_note: a.result_note ?? null, refs: a.refs ?? [], source: src(a), updated_at: at(a.updated_at),
+  }
+}
+
+export function recommendationView(r: any) {
+  return {
+    id: r.id, version: r.version, category: r.category, title: r.title, body: r.body, evidence: r.evidence ?? [], proposed_action: r.proposed_action ?? null,
+    objective_id: r.objective_id ?? null, plan_id: r.plan_id ?? null, status: r.status, expires_at: at(r.expires_at), ...decided(r), decision_id: r.decision_id ?? null, source: src(r), updated_at: at(r.updated_at),
+  }
+}
+
+export function reviewView(r: any, o: { full?: boolean } = {}) {
+  return {
+    id: r.id, cadence: r.cadence, period_start: at(r.period_start), period_end: at(r.period_end), status: r.status,
+    ...(o.full ? { pack: r.pack } : { headline: r.pack?.headline ?? null }),
+    prepared_by: { type: r.prepared_by_type, id: r.prepared_by_id }, reviewed_by: r.reviewed_by ?? null, reviewed_at: at(r.reviewed_at), notes: r.notes ?? null, created_at: at(r.created_at),
   }
 }
 
