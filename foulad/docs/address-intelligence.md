@@ -83,7 +83,10 @@ Arabic-Indic script are accepted.
 | `/sedra/customer/account/addresses` | Existing. Additive inputs: `recipient_name`, `floor`, `location { lat, lng, source, confirmed }`. Additive outputs: `sedra_address`, `ready_for_delivery`, `missing_for_delivery`. The same address book serves every Sedra store. |
 | `GET /sedra/app/businesses/{t}/orders/{id}/delivery-location` | Operators and above, own orders only (vendors: their own shares). Returns the immutable snapshot, address, location and directions (Google Maps, Apple Maps, Waze, `geo:`). No API keys involved. |
 | `GET`/`POST /sedra/app/businesses/{t}/orders/{id}/location-shares` | Managers and above. `{ hours: 1-72, include_contact? }` creates a link `…/sedra/sites/location/{token}`: expiring, revocable, view-counted, audited. Without `include_contact`, only the first name and no phone are shown. |
-| `POST …/location-shares/{share}/revoke` | Stops a shared link immediately. |
+| `POST …/location-shares/{share}/revoke` | Stops a shared link immediately (audited). |
+
+Listing, creating and revoking share links check that the order belongs to the business and, for a vendor-scoped
+person, to their vendor; a share can only be revoked through its own order.
 | `GET /sedra/sites/location/{token}` | Courier view: `private, no-store`, `noindex`, rate-limited. |
 | `GET /sedra/app/admin/address/blocks?country&q` | Platform Admin. Block index with source and extraction date. |
 | `POST /sedra/app/admin/address/blocks/{code}` | `{ area_name, area_name_ar }`. Curate area names. |
@@ -102,9 +105,45 @@ Creating or revoking share links is human-only.
 - Policy `delivery_address_enforcement`: `off`, `warn` (default) or `enforce`. Set it with `POST /sedra/app/admin/onboarding/policy`; it is kept in history.
   - `warn` accepts the order, and `metadata.sedra_delivery.quality` shows the address quality.
   - `enforce` refuses `/store/carts/{id}/complete` for a delivery (not pickup) without a complete structured address and confirmed location (`delivery_address_incomplete`).
+  - Completeness is re-derived from the stored `sedra_address` fields at checkout (`storedDeliveryStatus`). The `metadata.sedra_address_complete` flag is informational only, because address metadata is writable through the standard Medusa `POST /store/carts/{id}`.
+  - A structured address whose Medusa columns (`address_1`, `country_code`) were changed later through the standard cart API is refused as `delivery_address_stale`. Clients must set delivery addresses through `/store/sedra/carts/{id}/delivery-address`.
+- **Building cache contributions** come from placed orders (once per order, on `order.placed`), from signed-in customers saving an address, and from merchant branch addresses. Anonymous cart edits and `/sedra/address/validate` never write to the cache.
 - **Switch to `enforce` only after** storefront checkout and Sedra Apple send structured addresses through `/store/sedra/carts/{id}/delivery-address`. Today's storefront sends one free-text line.
 - **Order snapshot.** On `order.placed`, `order.metadata.sedra_delivery` stores `{ v, captured_at, address, hash, method, quality, delivery }`. It is written once and never changed, so later edits to a saved address don't affect orders. Orders placed earlier keep their stored address and are shown with `immutable: false`.
 - **Existing addresses.** The one-time migration script `address-intelligence-setup` only loads the block index. Existing customer addresses and orders are **not written**: their structured view (`legacy_unstructured` or `unverified`) is derived on read, and an address gains a stored `sedra_address` only when its owner saves it again.
+
+## Storefront checkout: what has to change (not done yet)
+
+Today `apps/storefront/src/index.tsx` (`GET /checkout` section 2 and `POST /checkout/address`) builds one free-text
+`address_1` ("Building …, Road …, Block/Area …") and sends it with the standard `store.updateCart({ shipping_address })`.
+That address has no `sedra_address`, so it is `legacy_unstructured`: accepted in `warn`, refused in `enforce`.
+Changes needed before the policy can be switched to `enforce`:
+
+1. **Form fields.** Split the combined "Block / area" input into `block` (numeric, 3-4 digits) and an optional `area`.
+   Split "Building / flat" into `building` and `flat`, and add `floor`. Use `recipient_name` and `phone` from step 1
+   (`sedra_checkout.name` / `phone`). Read labels, patterns and required fields from
+   `GET /sedra/address/schemas/bh` instead of hard-coding them, and drop the hard-coded `city=Manama` default.
+2. **Map pin.** After block (and road and building) are entered, call `POST /sedra/address/resolve`, show a map
+   centred on `location` (or `map_centre`) using OpenStreetMap tiles or a `geo:` / Apple / Google Maps hand-off (no paid
+   map API), and have the shopper drag and confirm the pin. Send `location { lat, lng, source: "pin", confirmed: true }`.
+   Without JavaScript, offer "Use my location" only as progressive enhancement; the no-JS fallback cannot satisfy
+   `enforce`, so the form must say so. Show the iGA attribution text returned by `resolve` under the map.
+3. **Submit path.** Replace `store.updateCart(cart.id, { shipping_address: addr, billing_address: addr })` for
+   delivery with `POST /store/sedra/carts/{id}/delivery-address { address }`, or `{ address_id }` for a saved address
+   (signed-in only; the backend re-validates it). Then set `billing_address` separately if still needed (it must not
+   overwrite `shipping_address`). Show `errors[]` per field (`required`, `invalid_format`, `invalid_phone`,
+   `location_confirmation_required`, `outside_country`) and `warnings[]` (`unknown_block`, `pin_far_from_block`) next
+   to the inputs. In `warn` mode a 200 with `ok: false` must still prompt the shopper to complete the address.
+4. **Pickup.** Keep the current pickup path (the standard cart update with the pickup point). Pickup methods are
+   exempt from the check.
+5. **Saved addresses.** List them with `ready_for_delivery` and `missing_for_delivery` from
+   `/sedra/customer/account/addresses`. An address that is not ready opens the form pre-filled instead of being
+   selectable. The "save this address" checkbox must send `block`, `flat`, `floor`, `recipient_name` and the confirmed
+   `location` (today it sends `area` in place of the block and no location).
+6. **Errors at place order.** `POST /store/carts/{id}/complete` can return 400 `delivery_address_incomplete` (reason
+   `delivery_address_missing`, `delivery_address_incomplete` or `delivery_address_stale`). Redirect to
+   `/checkout?edit=2` with a localized message.
+7. **Account pages** (`account.tsx` `AddressForm`, `addressLine`): the same field split, pin and schema-driven labels.
 
 ## Prepared for Sedra Driver (not built yet)
 
