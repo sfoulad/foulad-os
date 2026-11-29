@@ -1,0 +1,179 @@
+import { z } from "zod"
+import { Modules } from "@medusajs/framework/utils"
+import { defineCapability } from "../registry"
+import { FouladError } from "../errors"
+import { TENANT_MODULE } from "../../../modules/tenant"
+import {
+  OFFLINE_METHOD_IDS, attachReceipt, balanceOf, balanceView, confirmPayment, listRecords, offlineMethodsView, recordPayment, recordRefund,
+  recordsView, reversePayment, setOfflineMethods,
+} from "../offline-payments"
+import { PERMISSION_KEYS, memberPermissions, permissionCatalog, withOverride } from "../permissions"
+
+/**
+ * Offline payments for orders and reservations (and later POS). People only: AI and integration credentials
+ * can read the ledger but never record, reverse or confirm money. Who may record is a business permission
+ * (default managers and owners; owners grant or withdraw it per team member with team.permissions.set).
+ */
+const Method = z.enum(OFFLINE_METHOD_IDS as [string, ...string[]])
+const Target = z.object({ type: z.enum(["order", "booking"]), id: z.string().min(3).max(64) }).strict()
+const Attachment = z.object({ data_base64: z.string().min(8).max(2_900_000), filename: z.string().max(120).optional() }).strict()
+const targetOf = (i: any) => i.target ?? (i.order_id ? { type: "order", id: i.order_id } : i.booking_id ? { type: "booking", id: i.booking_id } : null)
+const withTarget = <T extends z.ZodRawShape>(shape: T) =>
+  z.object({ target: Target.optional(), order_id: z.string().max(64).optional(), booking_id: z.string().max(64).optional(), ...shape }).strict()
+    .refine((i: any) => [i.target, i.order_id, i.booking_id].filter(Boolean).length === 1, "Give exactly one of target, order_id or booking_id")
+
+defineCapability({
+  name: "payments.record",
+  title: "Record an offline payment",
+  description: "Records money received outside an online gateway (cash on delivery, cash at pickup, bank transfer, card terminal, cash in store) against an order or reservation. Full or partial, never more than the outstanding balance. Creates a real capture on the order, so paid and outstanding amounts and reports follow the money recorded. Duplicates are refused (same reference, or the same amount and method within 10 minutes unless allow_duplicate). People only.",
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "payments.record", tenantScoped: true, humanOnly: true,
+  input: withTarget({
+    amount: z.number().positive().max(10_000_000),
+    method: Method,
+    reference: z.string().trim().max(120).optional(),
+    received_at: z.string().datetime({ offset: true }).optional(),
+    note: z.string().trim().max(500).optional(),
+    attachment: Attachment.optional(),
+    allow_duplicate: z.boolean().optional(),
+  }),
+  preview: async (ctx, i) => {
+    const b = balanceView(await balanceOf(ctx, targetOf(i)))
+    return { will_record: { amount: i.amount, method: i.method, reference: i.reference ?? null }, balance: b, exceeds_outstanding: i.amount - b.outstanding > 0.0005 }
+  },
+  handler: async (ctx, i) => recordPayment(ctx, { ...i, target: targetOf(i), method: i.method as any, idempotency_key: ctx.idempotencyKey ?? null }),
+})
+
+defineCapability({
+  name: "payments.refund_record",
+  title: "Record an offline refund",
+  description: "Records money given back to a customer outside an online gateway (for example cash returned). Only money that was recorded offline for the order can be refunded this way; gateway payments are refunded with orders.refund. A reason (note) is required. People only.",
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "payments.refund_record", tenantScoped: true, humanOnly: true,
+  input: withTarget({
+    amount: z.number().positive().max(10_000_000),
+    method: Method,
+    reference: z.string().trim().max(120).optional(),
+    received_at: z.string().datetime({ offset: true }).optional(),
+    note: z.string().trim().min(3).max(500),
+  }),
+  preview: async (ctx, i) => ({ will_refund: { amount: i.amount, method: i.method }, balance: balanceView(await balanceOf(ctx, targetOf(i))) }),
+  handler: async (ctx, i) => recordRefund(ctx, { ...i, target: targetOf(i), method: i.method as any, idempotency_key: ctx.idempotencyKey ?? null }),
+})
+
+defineCapability({
+  name: "payments.reverse",
+  title: "Reverse a recorded payment",
+  description: "Reverses a payment that was recorded by mistake. The original entry stays; a reversal entry with the reason is added and the balance is outstanding again. Reports exclude reversals from both paid and refunds. People only (default: owners).",
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "payments.reverse", tenantScoped: true, humanOnly: true,
+  input: z.object({ record_id: z.string().min(3).max(64), reason: z.string().trim().min(3).max(500) }).strict(),
+  preview: async (ctx, i) => ({ will_reverse: i.record_id, reason: i.reason }),
+  handler: async (ctx, i) => reversePayment(ctx, i.record_id, i.reason),
+})
+
+defineCapability({
+  name: "payments.confirm",
+  title: "Confirm a recorded payment",
+  description: "Marks a recorded payment as checked (against the bank statement, the cash drawer or the terminal report). It does not change amounts.",
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "payments.confirm", tenantScoped: true, humanOnly: true,
+  input: z.object({ record_id: z.string().min(3).max(64) }).strict(),
+  handler: async (ctx, i) => confirmPayment(ctx, i.record_id),
+})
+
+defineCapability({
+  name: "payments.records.attach",
+  title: "Attach a receipt to a recorded payment",
+  description: "Adds a receipt or proof of payment (PNG, JPEG or PDF, at most 2 MB) to a recorded payment. Kept privately with the business's records.",
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "payments.record", tenantScoped: true, humanOnly: true,
+  input: z.object({ record_id: z.string().min(3).max(64), attachment: Attachment }).strict(),
+  handler: async (ctx, i) => attachReceipt(ctx, i.record_id, i.attachment),
+})
+
+defineCapability({
+  name: "payments.records.list",
+  title: "Offline payment ledger",
+  description: "Lists recorded offline payments, refunds and reversals of the business, newest first, filtered by order or reservation, method, kind, date (received_at) or unconfirmed. With order_id or booking_id it also returns the balance (total, paid, outstanding, payment_state).",
+  action: "read", scope: "orders:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({
+    order_id: z.string().max(64).optional(), booking_id: z.string().max(64).optional(), method: Method.optional(), kind: z.enum(["payment", "refund", "reversal"]).optional(),
+    from: z.string().datetime({ offset: true }).optional(), to: z.string().datetime({ offset: true }).optional(), unconfirmed: z.boolean().optional(), limit: z.number().int().min(1).max(500).optional(),
+  }).strict(),
+  handler: async (ctx, i) => {
+    const target = i.order_id ? { type: "order" as const, id: i.order_id } : i.booking_id ? { type: "booking" as const, id: i.booking_id } : null
+    const out: any = await listRecords(ctx, { ...i, target_type: target?.type, target_id: target?.id })
+    if (target) out.balance = balanceView(await balanceOf(ctx, target))
+    return out
+  },
+})
+
+defineCapability({
+  name: "payments.offline_methods.get",
+  title: "Offline payment methods",
+  description: "The business's offline payment methods (cash on delivery, cash at pickup, bank transfer, card terminal, cash in store): enabled, offered at website checkout, labels, customer instructions and bank details for transfers.",
+  action: "read", scope: "orders:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({}).strict(),
+  handler: async (ctx) => ({ methods: offlineMethodsView(await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)) }),
+})
+
+const Bank = z.object({
+  bank_name: z.string().trim().min(2).max(80), account_name: z.string().trim().min(2).max(120), iban: z.string().trim().min(15).max(40),
+  swift: z.string().trim().regex(/^[A-Z0-9]{8}([A-Z0-9]{3})?$/).nullable().optional(),
+  reference_instructions_en: z.string().trim().max(300).nullable().optional(), reference_instructions_ar: z.string().trim().max(300).nullable().optional(),
+}).strict()
+const MethodPatch = z.object({
+  enabled: z.boolean().optional(), offer_at_checkout: z.boolean().optional(),
+  label_en: z.string().trim().max(60).nullable().optional(), label_ar: z.string().trim().max(60).nullable().optional(),
+  instructions_en: z.string().trim().max(500).nullable().optional(), instructions_ar: z.string().trim().max(500).nullable().optional(),
+  bank: Bank.nullable().optional(),
+}).strict()
+
+defineCapability({
+  name: "payments.offline_methods.set",
+  title: "Change offline payment methods",
+  description: "Turns offline payment methods on or off and sets their labels, customer instructions and bank transfer details. Only enabled methods that fit the chosen delivery option are offered at website checkout. Owners only. Supports dry_run.",
+  action: "write", scope: "orders:write", minRole: "owner", tenantScoped: true, humanOnly: true,
+  input: z.object({ methods: z.object(Object.fromEntries(OFFLINE_METHOD_IDS.map((m) => [m, MethodPatch.optional()]))).strict() }).strict(),
+  preview: async (_ctx, i) => ({ will_change: Object.keys(i.methods) }),
+  handler: async (ctx, i) => ({ methods: await setOfflineMethods(ctx.container, ctx.tenantId!, i.methods as any) }),
+})
+
+/* ---------------------------------------------------------------- team permissions */
+
+defineCapability({
+  name: "team.permissions.list",
+  title: "Team permissions",
+  description: "The business permissions (for example recording offline payments), their default role and each team member's effective permissions.",
+  action: "read", scope: "platform:read", minRole: "manager", tenantScoped: true, humanOnly: true,
+  input: z.object({}).strict(),
+  handler: async (ctx) => {
+    const c = ctx.container
+    const t = await c.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
+    const members = await c.resolve(TENANT_MODULE).listTenantMembers({ tenant_id: t.id, actor_type: "user" }, { take: 500 })
+    const users = members.length ? await c.resolve(Modules.USER).listUsers({ id: members.map((m: any) => m.actor_id) }) : []
+    return {
+      permissions: permissionCatalog(),
+      members: members.filter((m: any) => !m.vendor_id).map((m: any) => {
+        const u = users.find((x: any) => x.id === m.actor_id)
+        return { member_id: m.id, user_id: m.actor_id, name: [u?.first_name, u?.last_name].filter(Boolean).join(" ") || null, email: u?.email ?? null, role: m.role, permissions: memberPermissions(t, m.actor_id, m.role) }
+      }),
+    }
+  },
+})
+
+defineCapability({
+  name: "team.permissions.set",
+  title: "Grant or withdraw a permission",
+  description: "Grants a business permission to a team member, withdraws it, or returns it to the role default (allowed: null). Owners always hold every permission. Owners only.",
+  action: "write", scope: "platform:read", minRole: "owner", tenantScoped: true, humanOnly: true,
+  input: z.object({ member_id: z.string().min(3).max(64), permission: z.enum(PERMISSION_KEYS as [string, ...string[]]), allowed: z.boolean().nullable() }).strict(),
+  handler: async (ctx, i) => {
+    const tenants = ctx.container.resolve(TENANT_MODULE)
+    const t = await tenants.retrieveTenant(ctx.tenantId!)
+    const [m] = await tenants.listTenantMembers({ id: i.member_id, tenant_id: t.id, actor_type: "user" }, { take: 1 })
+    if (!m || m.vendor_id) throw new FouladError("not_found", "Team member not found in this business")
+    if (m.role === "owner") throw new FouladError("conflict", "Owners always hold every permission", { reason: "owner_permissions_fixed" })
+    const settings = { ...(t.settings ?? {}), permission_overrides: withOverride(t, i.permission as any, m.actor_id, i.allowed) }
+    await tenants.updateTenants({ id: t.id, settings })
+    return { member_id: m.id, user_id: m.actor_id, role: m.role, permissions: memberPermissions({ ...t, settings }, m.actor_id, m.role) }
+  },
+})
+
+void recordsView

@@ -11,6 +11,8 @@ export type CapabilityContext = {
   vendorId: string | null
   channel: "mcp" | "rest" | "admin" | "device" | "app" | "test"
   requestId: string
+  /** The caller's idempotency key for writes (also stored by handlers that keep their own ledger). */
+  idempotencyKey?: string | null
 }
 
 export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {
@@ -27,6 +29,8 @@ export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {
   input: I
   /** May run for marketplace vendor seats (handler filters to ctx.vendorId). Default: denied for vendors. */
   vendorAware?: boolean
+  /** Business permission required in addition to minRole (owners can grant or withdraw it per member). */
+  permission?: import("./permissions").PermissionKey
   /** Only human users (app/admin sessions) may call it; never API clients or AI credentials. */
   humanOnly?: boolean
   /** Platform operations data; only platform administrators may call it (never merchant or AI credentials). */

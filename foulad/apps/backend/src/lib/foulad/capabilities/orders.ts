@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { createOrderFulfillmentWorkflow, getOrdersListWorkflow, refundPaymentWorkflow } from "@medusajs/medusa/core-flows"
+import { OFFLINE_PROVIDER_ID, balanceOf, balanceView, recordsView } from "../offline-payments"
 import { defineCapability } from "../registry"
 import { TenantScope, assertScopedOrder, vendorOrderShares } from "../scope"
 import { FouladError } from "../errors"
@@ -111,14 +112,14 @@ defineCapability({
   handler: async (ctx, input) => {
     await assertScopedOrder(ctx, input.id)
     const { rows } = await listTenantOrders(ctx, { id: input.id }, 1, 0, [
-      ...ORDER_FIELDS, "canceled_at", "metadata", "item_tax_total", "shipping_tax_total", "refunded_total", "paid_total",
+      ...ORDER_FIELDS, "canceled_at", "metadata", "item_tax_total", "shipping_tax_total", "refunded_total", "paid_total", "summary.*",
       "items.tax_total", "items.subtotal", "items.total", "items.thumbnail", "items.variant_title", "items.adjustments.code", "items.adjustments.amount",
       "items.detail.fulfilled_quantity", "items.detail.shipped_quantity",
       "shipping_methods.name", "shipping_methods.amount", "shipping_methods.adjustments.code", "shipping_methods.adjustments.amount",
       "shipping_address.first_name", "shipping_address.last_name", "shipping_address.address_1", "shipping_address.address_2", "shipping_address.postal_code", "shipping_address.province", "shipping_address.phone", "shipping_address.company",
       "fulfillments.id", "fulfillments.created_at", "fulfillments.shipped_at", "fulfillments.delivered_at", "fulfillments.canceled_at", "fulfillments.created_by",
       "payment_collections.status", "payment_collections.payments.id", "payment_collections.payments.amount", "payment_collections.payments.provider_id", "payment_collections.payments.created_at",
-      "payment_collections.payments.captured_at", "payment_collections.payments.canceled_at",
+      "payment_collections.payments.captured_at", "payment_collections.payments.canceled_at", "payment_collections.payments.data", "payment_collections.payments.captures.amount",
       "payment_collections.payments.refunds.id", "payment_collections.payments.refunds.amount", "payment_collections.payments.refunds.note", "payment_collections.payments.refunds.created_at", "payment_collections.payments.refunds.created_by",
     ])
     const o = rows[0]
@@ -138,8 +139,9 @@ defineCapability({
       tax_total: Number(o.tax_total ?? 0),
       taxes: { items: Number(o.item_tax_total ?? 0), shipping: Number(o.shipping_tax_total ?? 0) },
       discounts: [...discounts].map(([code, amount]) => ({ code, amount })),
-      refunded_total: Number(o.refunded_total ?? 0),
-      paid_total: Number(o.paid_total ?? 0),
+      // From Medusa's order summary (the top-level fields are not populated by the query engine).
+      refunded_total: Number(o.summary?.refunded_total ?? o.refunded_total ?? 0),
+      paid_total: Number(o.summary?.paid_total ?? o.paid_total ?? 0),
       note: ctx.vendorId ? null : o.metadata?.note ?? null,
       items_detail: (o.items ?? []).map((i: any) => ({ id: i.id, title: i.title, variant_title: i.variant_title ?? null, thumbnail: i.thumbnail ?? null, quantity: Number(i.quantity), unit_price: Number(i.unit_price), subtotal: Number(i.subtotal ?? 0), tax_total: Number(i.tax_total ?? 0), total: Number(i.total ?? 0), fulfilled_quantity: Number(i.detail?.fulfilled_quantity ?? 0), shipped_quantity: Number(i.detail?.shipped_quantity ?? 0) })),
       shipping_methods: ctx.vendorId ? [] : (o.shipping_methods ?? []).map((m: any) => ({ name: m.name, amount: Number(m.amount ?? 0) })),
@@ -150,10 +152,18 @@ defineCapability({
       payments: ctx.vendorId ? [] : pays.map((p: any) => {
         const refunded = (p.refunds ?? []).reduce((s: number, r: any) => s + Number(r.amount ?? 0), 0)
         const status = p.canceled_at ? "canceled" : refunded > 0 ? (refunded >= Number(p.amount) ? "refunded" : "partially_refunded") : p.captured_at ? "captured" : "authorized"
-        return { id: p.id, amount: Number(p.amount), provider_id: p.provider_id, is_sandbox: /sandbox/i.test(p.provider_id ?? ""), captured_at: p.captured_at, canceled_at: p.canceled_at ?? null, refunded_amount: refunded, status }
+        const offline = p.provider_id === OFFLINE_PROVIDER_ID, sandbox = /sandbox/i.test(p.provider_id ?? "")
+        const captured = (p.captures ?? []).reduce((s: number, x: any) => s + Number(x.amount ?? 0), 0)
+        const st = offline ? (p.canceled_at ? "canceled" : captured <= 0 ? "awaiting_payment" : captured + 0.0005 < Number(p.amount) ? "partially_recorded" : "recorded") : status
+        return {
+          id: p.id, amount: Number(p.amount), provider_id: p.provider_id, is_sandbox: sandbox, captured_at: p.captured_at, canceled_at: p.canceled_at ?? null, refunded_amount: refunded, status: st,
+          // Additive: how the money was confirmed. Offline payments are recorded by staff, never verified by a provider.
+          source: offline ? "offline" : sandbox ? "sandbox" : "gateway", verification: offline ? "manually_recorded" : sandbox ? "test" : "provider_verified",
+          method: offline ? p.data?.method ?? null : null, captured_amount: captured,
+        }
       }),
       refunds: ctx.vendorId ? [] : pays.flatMap((p: any) => (p.refunds ?? []).map((r: any) => ({ id: r.id, payment_id: p.id, amount: Number(r.amount), note: r.note ?? null, at: r.created_at }))),
-      history: ctx.vendorId ? [] : await orderHistory(ctx, o),
+      ...(ctx.vendorId ? {} : await offlineDetail(ctx, o, await orderHistory(ctx, o))),
     }
   },
 })
@@ -243,3 +253,16 @@ defineCapability({
     }
   },
 })
+
+/** Offline payment ledger, money summary (independent of order and fulfillment status) and ledger events in the history. */
+async function offlineDetail(ctx: any, o: any, history: any[]) {
+  const target = { type: "order" as const, id: o.id }
+  const b = await balanceOf(ctx, target)
+  const records = recordsView(b.records)
+  const ev = [...history]
+  for (const r of records) {
+    const type = r.kind === "payment" ? "payment_recorded" : r.kind === "refund" ? "refund_recorded" : "payment_record_reversed"
+    ev.push({ type, at: new Date(r.recorded_at).toISOString(), actor: `user:${r.recorded_by.id}`, actor_name: r.recorded_by.name, amount: r.amount, method: r.method, reference: r.reference, note: r.note, id: r.id, ...(r.reverses_id ? { reverses_id: r.reverses_id } : {}) })
+  }
+  return { payment_summary: balanceView(b), payment_records: records, history: ev.sort((a, b) => String(a.at).localeCompare(String(b.at))) }
+}

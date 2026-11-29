@@ -1,0 +1,53 @@
+import { ROLE_RANK, roleIn, type Actor, type Role } from "./authz"
+
+/**
+ * Business permissions on top of team roles. Each permission has a default minimum role; a business owner can
+ * grant it to, or withdraw it from, an individual team member (per user). Owners always hold every permission.
+ * Overrides live in the business settings (`permission_overrides`), so no other configuration is needed.
+ */
+export const PERMISSIONS = {
+  "payments.record": { default_min_role: "manager", label: { en: "Record offline payments", ar: "تسجيل المدفوعات غير الإلكترونية" }, description: "Record cash, bank transfer and card terminal payments received against orders and reservations." },
+  "payments.confirm": { default_min_role: "manager", label: { en: "Confirm recorded payments", ar: "تأكيد المدفوعات المسجلة" }, description: "Mark a recorded payment as checked (for example against the bank statement or the cash drawer)." },
+  "payments.refund_record": { default_min_role: "manager", label: { en: "Record offline refunds", ar: "تسجيل المبالغ المستردة" }, description: "Record money given back to a customer outside an online gateway." },
+  "payments.reverse": { default_min_role: "owner", label: { en: "Reverse recorded payments", ar: "عكس المدفوعات المسجلة" }, description: "Reverse a payment that was recorded by mistake. The original entry and the reversal both stay in the history." },
+} as const satisfies Record<string, { default_min_role: Role; label: { en: string; ar: string }; description: string }>
+
+export type PermissionKey = keyof typeof PERMISSIONS
+export const PERMISSION_KEYS = Object.keys(PERMISSIONS) as PermissionKey[]
+
+type TenantLike = { id: string; settings?: any }
+const overridesOf = (t: TenantLike): Record<string, Record<string, boolean>> => {
+  const s = typeof t.settings === "string" ? JSON.parse(t.settings) : t.settings
+  return (s?.permission_overrides ?? {}) as Record<string, Record<string, boolean>>
+}
+
+/** Effective permission for a role plus an optional per-user override. */
+export function permissionFor(role: Role | null, override: boolean | undefined, key: PermissionKey) {
+  if (!role) return false
+  if (role === "owner") return true
+  if (override !== undefined) return override
+  return ROLE_RANK[role] >= ROLE_RANK[PERMISSIONS[key].default_min_role]
+}
+
+export function hasPermission(actor: Actor, t: TenantLike, key: PermissionKey) {
+  const role = roleIn(actor, t.id)
+  if (actor.type !== "user") return false // machines never hold people permissions
+  return permissionFor(role, overridesOf(t)[key]?.[actor.id], key)
+}
+
+/** Permissions of each member (for the team screen). */
+export function memberPermissions(t: TenantLike, userId: string, role: Role) {
+  const o = overridesOf(t)
+  return Object.fromEntries(PERMISSION_KEYS.map((k) => [k, { allowed: permissionFor(role, o[k]?.[userId], k), source: role === "owner" ? "owner" : o[k]?.[userId] !== undefined ? "granted_or_revoked" : "role_default" }]))
+}
+
+export function withOverride(t: TenantLike, key: PermissionKey, userId: string, allowed: boolean | null) {
+  const o = { ...overridesOf(t) }
+  const m = { ...(o[key] ?? {}) }
+  if (allowed === null) delete m[userId]
+  else m[userId] = allowed
+  o[key] = m
+  return o
+}
+
+export const permissionCatalog = () => PERMISSION_KEYS.map((k) => ({ key: k, ...PERMISSIONS[k] }))

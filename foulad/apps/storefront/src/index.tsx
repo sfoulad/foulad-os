@@ -339,6 +339,8 @@ app.get("/checkout", async (c) => {
   const options = hasAddress ? await store.shippingOptions(cart.id) : []
   // Gateways: live accounts are offered to everyone; sandbox accounts only in a controlled test checkout.
   const gateways = (await store.paymentProviders()).filter((p) => p.provider !== "sedra_sandbox" && (p.mode === "live" || sandboxCheckout(ctx)))
+  // Offline methods the business enabled (validated again on the server when the order is placed).
+  const offline = hasAddress ? await store.offlineMethods() : []
   const err = c.req.query("error")
   return c.html(
     <Layout ctx={ctx} title={`${ctx.t.checkout} · ${ctx.tenant.name}`}>
@@ -365,8 +367,16 @@ app.get("/checkout", async (c) => {
                 <label class="opt"><input type="radio" name="option_id" value={o.id} checked={idx === 0} required /> <span class="grow">{(ctx.locale === "ar" && o.data?.name_ar) || o.name}{o.data?.pickup ? <span class="small muted" style="display:block">{[o.data.pickup.name, o.data.pickup.address, o.data.pickup.city, o.data.pickup.hours].filter(Boolean).join(" · ")}</span> : null}</span> <span class="price">{money(Number(o.calculated_price?.calculated_amount ?? o.amount ?? 0), cart.currency_code, ctx.locale)}</span></label>
               ))}
               <h2>{ctx.t.payment}</h2>
-              {gateways.length || sandboxCheckout(ctx) ? (
+              {gateways.length || offline.length || sandboxCheckout(ctx) ? (
                 <>
+                  {offline.map((m, idx) => (
+                    <label class="opt"><input type="radio" name="provider" value={`offline:${m.method}`} checked={!gateways.length && !sandboxCheckout(ctx) && idx === 0} />{" "}
+                      <span class="grow">{ctx.locale === "ar" ? m.name_ar : m.name_en}{m.applies_to !== "any" ? <span class="small muted"> ({m.applies_to === "pickup" ? ctx.t.offline_pickup_only : ctx.t.offline_delivery_only})</span> : null}
+                        {(ctx.locale === "ar" ? m.instructions_ar : m.instructions_en) ? <span class="small muted" style="display:block">{ctx.locale === "ar" ? m.instructions_ar : m.instructions_en}</span> : null}
+                      </span>
+                    </label>
+                  ))}
+                  {offline.length ? <p class="small muted">{ctx.t.pay_on_receipt}</p> : null}
                   {sandboxCheckout(ctx) ? <p class="small muted">{ctx.tenant.demo_data === false ? ctx.t.test_checkout : ctx.t.sandbox_note}</p> : null}
                   {gateways.map((g, idx) => (
                     <label class="opt"><input type="radio" name="provider" value={g.id} checked={idx === 0} /> {g.name}{g.mode === "sandbox" ? ` (${ctx.locale === "ar" ? "تجريبي" : "test"})` : ""}</label>
@@ -410,6 +420,22 @@ app.post("/checkout/complete", async (c) => {
   if (!id) return c.redirect("/cart", 303)
   const f = await c.req.parseBody()
   const choice = String(f.provider ?? (f.scenario ? `sandbox:${f.scenario}` : "sandbox:success"))
+  if (choice.startsWith("offline:")) {
+    // Offline payment: the order is placed NOT PAID; the business records the payment when it receives it.
+    const method = choice.slice(8)
+    if (!(await store.offlineMethods()).some((m) => m.method === method)) return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.checkout_closed)}`, 303)
+    try {
+      const r = await store.placeOfflineOrder(id, String(f.option_id), method)
+      if (r.type !== "order") return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.error_generic)}`, 303)
+      deleteCookie(c, "fos_cart", { path: "/" })
+      setCookie(c, "fos_last_order", r.order.id, { ...COOKIE, maxAge: 3600 })
+      setCookie(c, "fos_last_method", method, { ...COOKIE, maxAge: 3600 })
+      return c.redirect(`/order/${r.order.id}`, 303)
+    } catch (e: any) {
+      const mismatch = /needs a (pickup|delivery) option|method_needs/i.test(String(e?.message ?? ""))
+      return c.redirect(`/checkout?error=${encodeURIComponent(mismatch ? ctx.t.error_offline_mismatch : ctx.t.error_generic)}`, 303)
+    }
+  }
   if (!choice.startsWith("sandbox:")) {
     // Gateway payment: the provider's page takes the payment; Sedra confirms it server-side on return.
     const g = (await store.paymentProviders()).find((p) => p.id === choice && p.provider !== "sedra_sandbox")
@@ -462,9 +488,27 @@ app.get("/order/:id", async (c) => {
   if (getCookie(c, "fos_last_order") !== oid && !ctx.loggedIn) return errorPage(c, ctx, "404", 404)
   const o = await store.order(oid).catch(() => null)
   if (!o) return errorPage(c, ctx, "404", 404)
+  const lastMethod = getCookie(c, "fos_last_method")
+  const pay = lastMethod ? (await store.offlineMethods()).find((m) => m.method === lastMethod) : undefined
+  const ar = ctx.locale === "ar"
   return c.html(
     <Layout ctx={ctx} title={`${ctx.t.order} #${o.display_id}`}>
-      <div class="alert ok">{ctx.t.order_placed}</div>
+      <div class="alert ok">{pay ? ctx.t.awaiting_payment : ctx.t.order_placed}</div>
+      {pay ? (
+        <div class="panel">
+          <h2>{ctx.t.payment_instructions}: {ar ? pay.name_ar : pay.name_en}</h2>
+          {(ar ? pay.instructions_ar : pay.instructions_en) ? <p>{ar ? pay.instructions_ar : pay.instructions_en}</p> : null}
+          {pay.bank ? (
+            <table class="lines">
+              <tr><td>{ctx.t.bank_name}</td><td>{pay.bank.bank_name}</td></tr>
+              <tr><td>{ctx.t.account_name}</td><td>{pay.bank.account_name}</td></tr>
+              <tr><td>{ctx.t.iban}</td><td dir="ltr">{pay.bank.iban}</td></tr>
+              {pay.bank.swift ? <tr><td>{ctx.t.swift}</td><td dir="ltr">{pay.bank.swift}</td></tr> : null}
+            </table>
+          ) : null}
+          {pay.bank && (ar ? pay.bank.reference_instructions_ar : pay.bank.reference_instructions_en) ? <p class="small">{ar ? pay.bank.reference_instructions_ar : pay.bank.reference_instructions_en} #{o.display_id}</p> : null}
+        </div>
+      ) : null}
       <div class="panel">
         <h2>{ctx.t.order} #{o.display_id}</h2>
         <table class="lines">{(o.items ?? []).map((i: any) => <tr><td>{i.title}</td><td>× {i.quantity}</td><td class="price">{money(Number(i.unit_price) * Number(i.quantity), o.currency_code, ctx.locale)}</td></tr>)}</table>

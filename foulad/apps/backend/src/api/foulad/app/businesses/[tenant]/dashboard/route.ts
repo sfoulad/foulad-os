@@ -38,9 +38,13 @@ export const GET = appRoute({ limit: 60 }, async (req, _b, ctx) => {
   // Attention: open orders (production unless environment=sandbox), stock, bookings, marketplace, domains, billing.
   const open = await findOrderIds(octx, { status: "pending", environment: env }, 300, 0)
   let unfulfilled = 0, unpaid = 0
+  const awaitingOffline: string[] = []
   for (let i = 0; i < open.ids.length; i += 100) {
-    const { rows } = await listTenantOrders(octx, { id: open.ids.slice(i, i + 100) }, 100, 0, ["id", "payment_status", "fulfillment_status"])
+    const { rows } = await listTenantOrders(octx, { id: open.ids.slice(i, i + 100) }, 100, 0, ["id", "payment_status", "fulfillment_status", "payment_collections.payments.provider_id"])
     for (const o of rows) {
+      // Offline methods (cash on delivery, bank transfer, …): money still to be recorded by the team.
+      const offline = (o.payment_collections ?? []).some((pc: any) => (pc.payments ?? []).some((p: any) => p.provider_id === "pp_offline_sedra"))
+      if (offline && ["authorized", "partially_captured", "partially_authorized", "not_paid", "awaiting"].includes(o.payment_status)) awaitingOffline.push(o.id)
       if (["not_fulfilled", "partially_fulfilled"].includes(o.fulfillment_status)) unfulfilled++
       if (["not_paid", "awaiting", "authorized", "partially_authorized", "requires_action"].includes(o.payment_status)) unpaid++
     }
@@ -61,6 +65,7 @@ export const GET = appRoute({ limit: 60 }, async (req, _b, ctx) => {
   const attention = [
     unfulfilled && { kind: "unfulfilled_orders", count: unfulfilled, severity: "high", target: { type: "orders", filter: { status: "pending", fulfillment_status: "not_fulfilled" } } },
     unpaid && { kind: "pending_payments", count: unpaid, severity: "medium", target: { type: "orders", filter: { status: "pending", payment_status: "not_paid" } } },
+    !vendorId && awaitingOffline.length && { kind: "awaiting_offline_payment", count: awaitingOffline.length, severity: "medium", target: { type: "orders", ids: awaitingOffline.slice(0, 50), filter: { status: "pending" } } },
     out && { kind: "out_of_stock", count: out, severity: "high", target: { type: "products", filter: { stock: "out_of_stock" } } },
     low && { kind: "low_stock", count: low, severity: "medium", target: { type: "products", filter: { stock: "low_stock" } } },
     bookings.length && { kind: "upcoming_bookings", count: bookings.length, severity: "info", target: { type: "bookings", id: null } },

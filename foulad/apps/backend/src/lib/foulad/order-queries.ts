@@ -100,6 +100,11 @@ export async function orderHistory(ctx: Ctx, o: any) {
   ev.push({ type: "placed", at: at(o.created_at)!, actor: o.customer_id ? "customer" : null })
   for (const pc of o.payment_collections ?? []) {
     for (const p of pc.payments ?? []) {
+      // Offline payments: the customer's choice is not a payment; recorded money comes from the payment ledger.
+      if (p.provider_id === "pp_offline_sedra") {
+        if (!p.data?.recorded) ev.push({ type: "offline_payment_selected", at: at(p.created_at)!, actor: "customer", amount: Number(p.amount), note: p.data?.method ?? null, id: p.id })
+        continue
+      }
       ev.push({ type: "payment_authorized", at: at(p.created_at)!, actor: null, amount: Number(p.amount), id: p.id })
       if (p.captured_at) ev.push({ type: "payment_captured", at: at(p.captured_at)!, actor: null, amount: Number(p.amount), id: p.id })
       if (p.canceled_at) ev.push({ type: "payment_canceled", at: at(p.canceled_at)!, actor: null, id: p.id })

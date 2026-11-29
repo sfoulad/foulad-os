@@ -101,6 +101,17 @@ export class Store {
   paymentProviders() {
     return this.call("GET", "/store/sedra/payment-providers", undefined, { publicCache: true }).then((r) => r.payment_providers as { id: string; provider: string; name: string; mode: string }[]).catch(() => [])
   }
+  /** Offline methods the business enabled (cash on delivery, cash at pickup, bank transfer, card on delivery). */
+  offlineMethods() {
+    return this.call("GET", "/store/sedra/payment-providers", undefined, { publicCache: true }).then((r) => (r.offline_methods ?? []) as OfflineMethod[]).catch(() => [] as OfflineMethod[])
+  }
+  /** Offline checkout: the order is placed unpaid; the business records the payment when it is received. */
+  async placeOfflineOrder(cartId: string, optionId: string, method: string) {
+    await this.call("POST", `/store/carts/${cartId}/shipping-methods`, { option_id: optionId }, { auth: true })
+    const pc = await this.call("POST", "/store/payment-collections", { cart_id: cartId }, { auth: true })
+    await this.call("POST", `/store/payment-collections/${pc.payment_collection.id}/payment-sessions`, { provider_id: "pp_offline_sedra", data: { method } }, { auth: true })
+    return this.call("POST", `/store/carts/${cartId}/complete`, undefined, { auth: true })
+  }
   /** Gateway checkout: sets delivery, opens a payment session and returns the provider's payment page. */
   async startGatewayPayment(cartId: string, optionId: string, providerId: string, returnUrl: string, email?: string) {
     await this.call("POST", `/store/carts/${cartId}/shipping-methods`, { option_id: optionId }, { auth: true })
@@ -131,4 +142,10 @@ export class Store {
   linkCustomer() {
     return this.call("POST", "/store/sedra/customers/link", undefined, { auth: true })
   }
+}
+
+export type OfflineMethod = {
+  id: string; provider_id: string; method: string; applies_to: "delivery" | "pickup" | "any"; name: string; name_en: string; name_ar: string
+  instructions_en: string | null; instructions_ar: string | null
+  bank: { bank_name: string; account_name: string; iban: string; swift?: string | null; reference_instructions_en?: string | null; reference_instructions_ar?: string | null } | null
 }

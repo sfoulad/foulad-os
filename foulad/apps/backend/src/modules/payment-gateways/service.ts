@@ -8,6 +8,7 @@ import type {
 } from "@medusajs/framework/types"
 import { gatewayOf, type GatewayStatus, type Mode } from "../../lib/foulad/gateways"
 import { rootContainer } from "../../lib/foulad/root-container"
+import { OFFLINE_METHOD_IDS, assertCheckoutMethod } from "../../lib/foulad/offline-payments"
 import {
   PUBLIC_API, accountById, assertReturnUrl, credentialsOf, enabledAccount, lastReturn, liveAllowed, recordEvent, sessionOf, tenantName, tenantOfSession,
 } from "../../lib/foulad/gateway-runtime"
@@ -169,3 +170,56 @@ export const CredimaxSandboxProvider = make("credimax", "sandbox")
 export const CredimaxProvider = make("credimax", "live")
 export const BenefitSandboxProvider = make("benefit", "sandbox")
 export const BenefitProvider = make("benefit", "live")
+
+/**
+ * pp_offline_sedra: cash on delivery, cash at pickup, bank transfer, card terminal and cash in store.
+ * Authorizing only records the customer's choice: nothing is paid when the order is placed. Money is recorded
+ * later by the business (payments.record), which captures this payment; refunds and reversals are records too.
+ * The method must be enabled by the business that owns the cart (checked on the server).
+ */
+export class OfflinePaymentProvider extends AbstractPaymentProvider<Record<string, unknown>> {
+  static identifier = "offline"
+
+  async initiatePayment(input: InitiatePaymentInput): Promise<InitiatePaymentOutput> {
+    const c = rootContainer()
+    const sessionId = (input.context as any)?.idempotency_key as string
+    if (!sessionId) throw fail("Missing payment session")
+    const data: any = input.data ?? {}
+    const method = String(data.method ?? "")
+    if (!(OFFLINE_METHOD_IDS as string[]).includes(method)) throw fail("Unknown offline payment method")
+    const tenantId = await tenantOfSession(c, sessionId)
+    // Recorded payments (staff, any enabled-or-not method) skip the checkout rules; customers' choices are checked.
+    if (!data.recorded) {
+      try { await assertCheckoutMethod(c, tenantId, method, sessionId) } catch (e: any) { throw fail(e?.message ?? "Payment method not available") }
+    }
+    return { id: `off_${sessionId}`, status: PaymentSessionStatus.PENDING, data: { offline: true, method, tenant_id: tenantId, recorded: !!data.recorded, amount: num(input.amount), currency_code: String(input.currency_code).toLowerCase() } }
+  }
+  async authorizePayment(input: AuthorizePaymentInput): Promise<AuthorizePaymentOutput> {
+    // A promise to pay, not a payment: authorized, never captured here.
+    return { status: PaymentSessionStatus.AUTHORIZED, data: { ...(input.data ?? {}), authorized_at: new Date().toISOString() } }
+  }
+  async capturePayment(input: CapturePaymentInput): Promise<CapturePaymentOutput> {
+    return { data: { ...(input.data ?? {}), last_recorded_at: new Date().toISOString() } }
+  }
+  async refundPayment(input: RefundPaymentInput): Promise<RefundPaymentOutput> {
+    return { data: { ...(input.data ?? {}), last_refund_recorded_at: new Date().toISOString() } }
+  }
+  async cancelPayment(input: CancelPaymentInput): Promise<CancelPaymentOutput> {
+    return { data: { ...(input.data ?? {}), canceled_at: new Date().toISOString() } }
+  }
+  async deletePayment(input: DeletePaymentInput): Promise<DeletePaymentOutput> {
+    return { data: input.data }
+  }
+  async updatePayment(input: UpdatePaymentInput): Promise<UpdatePaymentOutput> {
+    return { data: { ...(input.data ?? {}), amount: num(input.amount) } }
+  }
+  async getPaymentStatus(input: GetPaymentStatusInput): Promise<GetPaymentStatusOutput> {
+    return { status: PaymentSessionStatus.AUTHORIZED, data: input.data }
+  }
+  async retrievePayment(input: RetrievePaymentInput): Promise<RetrievePaymentOutput> {
+    return { data: input.data }
+  }
+  async getWebhookActionAndData(): Promise<WebhookActionResult> {
+    return { action: PaymentActions.NOT_SUPPORTED }
+  }
+}

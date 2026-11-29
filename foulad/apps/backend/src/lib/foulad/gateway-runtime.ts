@@ -23,7 +23,10 @@ export async function tenantOfSession(c: C, sessionId: string): Promise<string> 
         (select l.foulad_tenant_id from cart_payment_collection cpc join cart ca on ca.id = cpc.cart_id
            join foulad_tenant_foulad_tenant_sales_channel_sales_channel l on l.sales_channel_id = ca.sales_channel_id and l.deleted_at is null
           where cpc.payment_collection_id = ps.payment_collection_id and cpc.deleted_at is null limit 1),
-        (select b.tenant_id from foulad_booking b where b.payment_collection_id = ps.payment_collection_id and b.deleted_at is null limit 1)
+        (select b.tenant_id from foulad_booking b where b.payment_collection_id = ps.payment_collection_id and b.deleted_at is null limit 1),
+        (select l.foulad_tenant_id from order_payment_collection opc join "order" o on o.id = opc.order_id
+           join foulad_tenant_foulad_tenant_sales_channel_sales_channel l on l.sales_channel_id = o.sales_channel_id and l.deleted_at is null
+          where opc.payment_collection_id = ps.payment_collection_id and opc.deleted_at is null limit 1)
       ) as tenant_id
        from payment_session ps where ps.id = ?`, [sessionId])
   const id = rows[0]?.tenant_id

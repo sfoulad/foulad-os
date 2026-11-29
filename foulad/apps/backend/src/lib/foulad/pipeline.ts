@@ -2,6 +2,7 @@ import crypto from "crypto"
 import { z } from "zod"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
+import { hasPermission } from "./permissions"
 import { FouladError } from "./errors"
 import { Actor, hasRole, hasScope, vendorScopeIn } from "./authz"
 import { Modules } from "@medusajs/framework/utils"
@@ -125,6 +126,9 @@ export async function invoke(
       if (vendorId && !cap.vendorAware) {
         return await fail(new FouladError("forbidden", "Not available to marketplace vendor accounts"), "denied")
       }
+      if (cap.permission && !hasPermission(actor, t, cap.permission)) {
+        return await fail(new FouladError("forbidden", `You do not have the "${cap.permission}" permission in this business`, { reason: "missing_permission", permission: cap.permission }), "denied")
+      }
       if (t.status !== "active" && cap.action !== "read") {
         return await fail(new FouladError("forbidden", "Business is suspended; writes are disabled"), "denied")
       }
@@ -140,7 +144,7 @@ export async function invoke(
       return await fail(new FouladError("invalid_input", "Input failed validation", z.treeifyError(parsed.error)), "denied")
     }
     const input = parsed.data
-    const ctx: CapabilityContext = { container, actor, tenantId, vendorId, channel: opts.channel, requestId }
+    const ctx: CapabilityContext = { container, actor, tenantId, vendorId, channel: opts.channel, requestId, idempotencyKey: req.idempotency_key ?? null }
     const untrusted = cap.returnsUntrustedContent ? { untrusted_content: true, notice: UNTRUSTED_NOTICE } : {}
 
     if (cap.action !== "read" && req.dry_run) {

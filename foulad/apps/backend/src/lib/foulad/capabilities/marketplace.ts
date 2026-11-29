@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { Modules } from "@medusajs/framework/utils"
+import { memberPermissions } from "../permissions"
 import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
 import { roleIn } from "../authz"
@@ -167,9 +168,10 @@ defineCapability({
     const members = await ctx.container.resolve(TENANT_MODULE).listTenantMembers({ tenant_id: ctx.tenantId!, actor_type: "user" }, { take: 500 })
     const visible = members.filter((m: any) => (ctx.vendorId ? m.vendor_id === ctx.vendorId : true))
     const users = visible.length ? await ctx.container.resolve(Modules.USER).listUsers({ id: visible.map((m: any) => m.actor_id) }) : []
+    const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
     return visible.map((m: any) => {
       const u = users.find((x: any) => x.id === m.actor_id)
-      return { member_id: m.id, user_id: m.actor_id, name: [u?.first_name, u?.last_name].filter(Boolean).join(" ") || null, email: u?.email ?? null, role: m.role, vendor_id: m.vendor_id, you: m.actor_id === ctx.actor.id }
+      return { member_id: m.id, user_id: m.actor_id, name: [u?.first_name, u?.last_name].filter(Boolean).join(" ") || null, email: u?.email ?? null, role: m.role, vendor_id: m.vendor_id, you: m.actor_id === ctx.actor.id, permissions: m.vendor_id ? {} : memberPermissions(t, m.actor_id, m.role) }
     })
   },
 })

@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { recordPayment } from "../offline-payments"
 import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
 import { maskEmail, maskPhone } from "../redact"
@@ -335,18 +336,17 @@ defineCapability({
 
 defineCapability({
   name: "bookings.payment.record", title: "Record an in-person payment",
-  description: "Records money received at the location (cash or card terminal) against a booking. People only; does not move money.",
+  description: "Records money received at the location (cash or card terminal) against a booking. People only; does not move money. Kept for compatibility: payments.record is the general version (any offline method, reference, date, note, receipt).",
   action: "write", scope: "bookings:write", minRole: "operator", tenantScoped: true, humanOnly: true,
   input: z.object({ id: id("bkg"), amount: money, method: z.enum(["cash", "card_terminal", "other"]) }).strict(),
   handler: async (ctx, i) => {
-    const { MathBN } = await import("@medusajs/framework/utils")
     const [b] = await owned(ctx, "Booking", [i.id])
     if (["cancelled", "expired", "rescheduled"].includes(b.status)) throw new FouladError("conflict", `Booking is ${b.status}`)
-    const paid = MathBN.add(b.paid_amount, i.amount)
-    if (MathBN.gt(paid, b.price)) throw new FouladError("invalid_input", "Total paid cannot exceed the price")
-    await svcOf(ctx).updateBookings({ id: b.id, paid_amount: paid.toString(), payment_status: MathBN.eq(paid, b.price) ? "paid" : b.payment_status === "deposit_paid" ? "deposit_paid" : "unpaid" })
-    await svcOf(ctx).createBookingEvents({ tenant_id: ctx.tenantId, booking_id: b.id, type: "payment_recorded", actor: actorOf(ctx), data: { amount: String(i.amount), method: i.method } })
-    return { booking_id: b.id, paid_amount: fmtMoney(paid, b.currency_code) }
+    const amount = Number(i.amount)
+    if (Number(b.paid_amount) + amount - Number(b.price) > 0.0005) throw new FouladError("invalid_input", "Total paid cannot exceed the price")
+    // Same ledger as payments.record (method "cash" is cash at the location).
+    const r = await recordPayment(ctx, { target: { type: "booking", id: b.id }, amount, method: (i.method === "cash" ? "cash_in_store" : i.method === "other" ? "other" : "card_terminal") as any, allow_duplicate: true, idempotency_key: ctx.idempotencyKey ?? null })
+    return { booking_id: b.id, paid_amount: fmtMoney(String((r as any).balance?.paid ?? Number(b.paid_amount) + amount), b.currency_code), record_id: r.record.id }
   },
 })
 

@@ -4,6 +4,7 @@ import { DEVICE_MODULE } from "../../modules/device"
 import { BILLING_MODULE } from "../../modules/billing"
 import { BUSINESS_MODULE } from "../../modules/business"
 import { TENANT_MODULE } from "../../modules/tenant"
+import { reversalsByOrder } from "./offline-payments"
 import { FouladError } from "./errors"
 import { fmtMoney } from "./booking/engine"
 import { priceOf } from "./billing"
@@ -107,7 +108,7 @@ const sub = (a: any, b: any) => MathBN.sub(a ?? 0, b ?? 0)
 const gt = (a: any, b: any) => MathBN.gt(a ?? 0, b ?? 0)
 const rawOf = (o: any, k: string) => o?.[`raw_${k}`]?.value ?? o?.[k] ?? 0
 const isSandboxProvider = (p: string) => /sandbox/i.test(p)
-const methodOf = (p?: string) => (!p ? "none" : p === "pp_system_default" ? "manual" : isSandboxProvider(p) ? "sandbox" : p.replace(/^pp_/, ""))
+const methodOf = (p?: string) => (!p ? "none" : p === "pp_system_default" ? "manual" : p === "pp_offline_sedra" ? "offline" : isSandboxProvider(p) ? "sandbox" : p.replace(/^pp_/, ""))
 
 /* ================================================================== A. merchant sales */
 
@@ -133,7 +134,11 @@ export async function salesRows(c: C, f: Filters): Promise<SaleRow[]> {
               coalesce((select array_agg(distinct p.provider_id) from order_payment_collection opc join payment p on p.payment_collection_id = opc.payment_collection_id and p.deleted_at is null
                          where opc.order_id = o.id and opc.deleted_at is null), '{}') as providers,
               coalesce((select array_agg(distinct ps.provider_id) from order_payment_collection opc join payment_session ps on ps.payment_collection_id = opc.payment_collection_id and ps.deleted_at is null
-                         where opc.order_id = o.id and opc.deleted_at is null), '{}') as session_providers
+                         where opc.order_id = o.id and opc.deleted_at is null), '{}') as session_providers,
+              (select coalesce(p.data->>'method', ps.data->>'method') from order_payment_collection opc
+                 left join payment p on p.payment_collection_id = opc.payment_collection_id and p.deleted_at is null and p.provider_id = 'pp_offline_sedra'
+                 left join payment_session ps on ps.payment_collection_id = opc.payment_collection_id and ps.deleted_at is null and ps.provider_id = 'pp_offline_sedra'
+                where opc.order_id = o.id and opc.deleted_at is null and coalesce(p.id, ps.id) is not null order by opc.created_at limit 1) as offline_method
          from "order" o join ${SC_LINK} l on l.sales_channel_id = o.sales_channel_id and l.deleted_at is null join foulad_tenant t on t.id = l.foulad_tenant_id
         where o.deleted_at is null and o.is_draft_order = false and o.created_at >= ? and o.created_at < ? ${tf} ${cf}
         order by o.created_at`, binds)
@@ -142,18 +147,27 @@ export async function salesRows(c: C, f: Filters): Promise<SaleRow[]> {
     const totals = new Map<string, any>()
     const query = c.resolve(ContainerRegistrationKeys.QUERY)
     for (let i = 0; i < orders.length; i += 200) {
-      const { data } = await query.graph({ entity: "order", fields: ["id", "raw_total", "raw_item_subtotal", "raw_discount_total", "raw_shipping_total", "raw_tax_total", "raw_paid_total", "raw_refunded_total", "total", "item_subtotal", "discount_total", "shipping_total", "tax_total", "paid_total", "refunded_total"] as any, filters: { id: orders.slice(i, i + 200).map((o: any) => o.id) } })
+      const { data } = await query.graph({ entity: "order", fields: ["id", "raw_total", "raw_item_subtotal", "raw_discount_total", "raw_shipping_total", "raw_tax_total", "raw_paid_total", "raw_refunded_total", "total", "item_subtotal", "discount_total", "shipping_total", "tax_total", "paid_total", "refunded_total", "summary.*"] as any, filters: { id: orders.slice(i, i + 200).map((o: any) => o.id) } })
       for (const o of data as any[]) totals.set(o.id, o)
     }
+    // Reversals of manually recorded payments are corrections, not refunds: excluded from paid and refunds.
+    const reversals = await reversalsByOrder(c, orders.map((o: any) => o.id))
     for (const o of orders) {
       const t = totals.get(o.id) ?? {}
       const provider = (o.providers[0] ?? o.session_providers[0]) as string | undefined
       const sandbox = [...o.providers, ...o.session_providers].some(isSandboxProvider) || isTestBusiness({ handle: o.handle, settings: o.settings })
-      const total = rawOf(t, "total"), paid = rawOf(t, "paid_total"), refunded = rawOf(t, "refunded_total")
+      const rev = reversals.get(o.id) ?? 0
+      // Order money comes from Medusa's order summary (captures and refunds). Refunds lower Medusa's current
+      // total (credit lines), so sales use the original order total and refunds are reported separately.
+      const sm = t.summary ?? {}
+      const total = sm.original_order_total !== undefined ? rawOf(sm, "original_order_total") : rawOf(t, "total")
+      const paid0 = sm.paid_total !== undefined ? rawOf(sm, "paid_total") : rawOf(t, "paid_total")
+      const ref0 = sm.refunded_total !== undefined ? rawOf(sm, "refunded_total") : rawOf(t, "refunded_total")
+      const paid = rev ? MathBN.sub(paid0, rev) : paid0, refunded = rev ? MathBN.sub(ref0, rev) : ref0
       rows.push({
         kind: "order", id: o.id, reference: `#${o.display_id}`, created_at: new Date(o.created_at), tenant_id: o.tenant_id, handle: o.handle, business: o.name,
         channel: devices.has(o.sales_channel_id) ? "vending" : o.mode === "marketplace" ? "marketplace" : "website",
-        currency_code: o.currency_code, environment: sandbox ? "sandbox" : "production", payment_method: methodOf(provider),
+        currency_code: o.currency_code, environment: sandbox ? "sandbox" : "production", payment_method: o.offline_method ?? methodOf(provider),
         payment_status: gt(refunded, 0) ? (MathBN.gte(refunded, paid) ? "refunded" : "partially_refunded") : !gt(paid, 0) ? "not_paid" : MathBN.gte(paid, total) ? "paid" : "partially_paid",
         canceled: o.status === "canceled",
         gross: rawOf(t, "item_subtotal"), discounts: rawOf(t, "discount_total"), refunds: refunded, shipping: rawOf(t, "shipping_total"), tax: rawOf(t, "tax_total"), total, paid,

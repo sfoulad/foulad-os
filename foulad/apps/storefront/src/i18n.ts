@@ -19,6 +19,9 @@ const en = {
   powered: "Powered by Sedra", demo: "Demonstration store with sample data.", back: "Back",
   checkout_closed: "Online checkout opens soon. Contact us to order in the meantime.",
   test_checkout: "Controlled test checkout: sandbox payment, recorded as a test order and excluded from sales reports.",
+  offline_delivery_only: "with delivery", offline_pickup_only: "with pickup", error_offline_mismatch: "This payment method does not fit the delivery option you chose. Please choose another.",
+  pay_on_receipt: "You pay when you receive your order. Nothing is charged now.", payment_instructions: "How to pay", bank_name: "Bank", account_name: "Account name", iban: "IBAN", swift: "SWIFT",
+  awaiting_payment: "Your order is placed and waiting for payment.",
 }
 const ar: typeof en = {
   shop: "المتجر", search: "ابحث عن المنتجات", search_btn: "بحث", all: "الكل", cart: "السلة", account: "حسابي",
@@ -39,6 +42,9 @@ const ar: typeof en = {
   powered: "مدعوم بواسطة سيدرا", demo: "متجر تجريبي ببيانات نموذجية.", back: "رجوع",
   checkout_closed: "الدفع عبر الإنترنت سيتوفر قريبًا. تواصل معنا للطلب في الأثناء.",
   test_checkout: "دفع تجريبي مراقَب: دفع تجريبي يُسجَّل كطلب تجريبي ولا يُحتسب في تقارير المبيعات.",
+  offline_delivery_only: "مع التوصيل", offline_pickup_only: "مع الاستلام", error_offline_mismatch: "طريقة الدفع هذه لا تناسب خيار التوصيل الذي اخترته. يرجى اختيار طريقة أخرى.",
+  pay_on_receipt: "تدفع عند استلام طلبك. لن يتم خصم أي مبلغ الآن.", payment_instructions: "طريقة الدفع", bank_name: "البنك", account_name: "اسم الحساب", iban: "رقم الآيبان", swift: "سويفت",
+  awaiting_payment: "تم تسجيل طلبك وهو بانتظار الدفع.",
 }
 export const dict = { en, ar }
 export type Dict = typeof en

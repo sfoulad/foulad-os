@@ -90,3 +90,63 @@ Status: **implemented, pending credentials and provider verification**. No provi
 **Tests.**
 - `src/lib/foulad/__tests__/gateways.unit.spec.ts` covers the adapters against fake provider responses.
 - `tools/e2e/gateways-acceptance.mjs` runs the whole flow on qa-shop against a stand-in Tap server, locally only.
+
+## Offline payments (2026-11-29)
+
+Money a business receives outside an online gateway: cash on delivery, cash at pickup, bank transfer, card terminal and cash in store. One ledger serves orders and reservations, and later POS.
+
+**Configuration (owners).** `payments.offline_methods.set`, or `POST /sedra/app/businesses/{t}/payments/offline-methods`, enables each method and sets its labels, customer instructions (en/ar) and, for bank transfer, the bank name, account name, IBAN (validated), SWIFT and reference instructions. Website checkout offers only enabled methods that fit the delivery choice:
+- cash on delivery with delivery options;
+- cash at pickup with pickup points;
+- bank transfer with either;
+- card terminal only with `offer_at_checkout: true`;
+- cash in store never.
+
+The server checks this again when the payment session is created. The store API returns them as `offline_methods` in `GET /store/sedra/payment-providers`.
+
+**Placing an order** with an offline method (provider `pp_offline_sedra`, session data `{ method }`) creates the order with an *authorized* payment only: nothing is paid. The dashboard shows `awaiting_offline_payment`.
+
+**Recording money (people only, never AI).**
+- `payments.record` takes `{ order_id | booking_id | target, amount, method, reference?, received_at?, note?, attachment?, allow_duplicate? }`.
+- Full or partial payments are accepted, never more than the outstanding amount (`409 exceeds_outstanding`).
+- A recorded payment is refused (`409`) when:
+  - it reuses the reference of an active payment with the same method (`duplicate_reference`);
+  - it matches the same amount and method recorded within the last 10 minutes (`possible_duplicate`), unless `allow_duplicate` is set;
+  - it is dated in the future (`received_at_in_future`);
+  - it has more decimals than the currency allows.
+- For orders, each record is a real Medusa capture on the order's offline payment, so `paid_total`, `outstanding` and reports follow recorded money. Payment status stays separate from order and fulfillment status.
+
+**Corrections.**
+- `payments.reverse { record_id, reason }` adds a reversal entry; the original stays and shows `reversed {by, at, reason}`. The amount is owed again: it uses a payment refund plus an order transaction, with no credit line, so the order value is unchanged. Reports exclude reversals from both paid and refunds.
+- `payments.refund_record` records money given back offline (reason required). It is a normal Medusa refund, so the order value goes down and the refund shows in reports. It is limited to money that was recorded offline; gateway payments are refunded with `orders.refund`.
+- `payments.confirm` marks a record as checked against the bank statement or cash drawer; amounts are unchanged.
+- `payments.records.attach` adds a receipt (PNG, JPEG or PDF, at most 2 MB). Receipts are kept privately in the database and downloaded from `GET …/payments/records/{id}/attachment`. Only people who may record or confirm payments can download them.
+
+**Every record** carries:
+- business, order or reservation, kind (payment, refund or reversal) and method;
+- amount, currency, `received_at`, reference and note;
+- `recorded_by {id, name}`;
+- `source: "manual"` and `verification: "manually_recorded"`; gateway payments are `provider_verified`;
+- the Medusa payment, capture and refund ids.
+
+Records are append-only, and every action is in the audit log.
+
+**Permissions.** These are business permissions on top of roles (`lib/foulad/permissions.ts`):
+
+| Permission | Default |
+| --- | --- |
+| `payments.record` | managers |
+| `payments.confirm` | managers |
+| `payments.refund_record` | managers |
+| `payments.reverse` | owners |
+
+Owners always hold every permission. They grant or withdraw a permission per team member, or return it to the default, with `team.permissions.set { member_id, permission, allowed: true | false | null }`. `team.permissions.list` and `team.members.list` show each member's effective permissions. Overrides are stored in the business settings (`permission_overrides`).
+
+**Reports.**
+- `reports/sales` and `reports/transactions` classify orders by offline method (`cash_on_delivery`, `bank_transfer`, …).
+- Order money comes from Medusa's order summary: the original order total, captured money and refunds.
+- Reservations use the booking's paid amount.
+- All of it is merchant money, never Sedra revenue.
+- Earlier, reports read the top-level `paid_total` and `refunded_total` fields, which the query engine leaves empty, so "paid" showed 0. That is fixed.
+
+**Reservations.** `bookings.payment.record` (unchanged input) now writes to the same ledger. Prefer `payments.record { booking_id }`.
