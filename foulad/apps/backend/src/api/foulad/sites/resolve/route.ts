@@ -7,6 +7,7 @@ import { TenantScope } from "../../../../lib/foulad/scope"
 import { WEBSITE_MODULE } from "../../../../modules/website"
 import { TENANT_MODULE } from "../../../../modules/tenant"
 import { isTestBusiness } from "../../../../lib/foulad/test-business"
+import { ROOT_HOST, addressUrl, resolveAddress, websiteUrl } from "../../../../lib/foulad/website-address"
 
 /**
  * GET /sedra/sites/resolve?host=<hostname> — which business a verified website hostname belongs to, for the
@@ -16,11 +17,23 @@ import { isTestBusiness } from "../../../../lib/foulad/test-business"
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
     if (!rateLimit(`sites-resolve:${req.ip ?? "?"}`, 600).allowed) throw new FouladError("rate_limited", "Too many requests")
-    const host = String((req.query as any).host ?? "").trim().toLowerCase().replace(/\.$/, "")
-    if (!/^[a-z0-9.-]{4,253}$/.test(host)) throw new FouladError("invalid_input", "host is required")
-    const [d] = await (req.scope as any).resolve(WEBSITE_MODULE).listDomains({ hostname: host, status: ["verified", "provisioning", "active"] }, { take: 1 })
-    if (!d) throw new FouladError("not_found", "Unknown hostname")
-    const t = await (req.scope as any).resolve(TENANT_MODULE).retrieveTenant(d.tenant_id)
+    const q = req.query as any
+    let tenantId: string | null = null
+    let address: { address: string; redirect_to: string | null } | null = null
+    if (q.address !== undefined) {
+      // sedra.one/<address>: the free default website address.
+      const r = await resolveAddress(req.scope, String(q.address))
+      if (!r) throw new FouladError("not_found", "Unknown address")
+      tenantId = r.tenantId
+      address = { address: r.address, redirect_to: r.redirect_to }
+    } else {
+      const host = String(q.host ?? "").trim().toLowerCase().replace(/\.$/, "")
+      if (!/^[a-z0-9.-]{4,253}$/.test(host)) throw new FouladError("invalid_input", "host or address is required")
+      const [d] = await (req.scope as any).resolve(WEBSITE_MODULE).listDomains({ hostname: host, status: ["verified", "provisioning", "active"] }, { take: 1 })
+      if (!d) throw new FouladError("not_found", "Unknown hostname")
+      tenantId = d.tenant_id
+    }
+    const t = await (req.scope as any).resolve(TENANT_MODULE).retrieveTenant(tenantId!)
     // Internal test businesses are never served to the public.
     if (t.status !== "active" || isTestBusiness(t)) throw new FouladError("not_found", "Unknown hostname")
     const keyIds = await TenantScope.publishableKeyIds(req.scope, t.id)
@@ -28,7 +41,11 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     if (!keys.length) throw new FouladError("not_found", "Unknown hostname")
     const [primary] = await (req.scope as any).resolve(WEBSITE_MODULE).listDomains({ tenant_id: t.id, is_primary: true, status: { $ne: "removed" } }, { take: 1 })
     res.setHeader("Cache-Control", "public, max-age=60")
-    res.json({ host, business: t.handle, publishable_key: keys[0].token, primary_host: primary?.hostname ?? null })
+    res.json({
+      host: address ? ROOT_HOST : String(q.host).trim().toLowerCase().replace(/\.$/, ""), business: t.handle, publishable_key: keys[0].token, primary_host: primary?.hostname ?? null,
+      // Additive: address routing (base path) and the canonical public URL.
+      address: address?.address ?? null, redirect_to: address?.redirect_to ? addressUrl(address.redirect_to) : null, website_url: await websiteUrl(req.scope, t.id),
+    })
   } catch (e) {
     sendError(res, e)
   }

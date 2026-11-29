@@ -1,3 +1,4 @@
+import { addressUrl, ensureAddress, websiteUrl } from "../website-address"
 import { z } from "zod"
 import { defineCapability } from "../registry"
 import { getSite, publish, themeOf, updateDraft, instructionsFor } from "../website"
@@ -8,8 +9,8 @@ defineCapability({
   name: "website.get", title: "Get website configuration", description: "Theme, draft configuration (branding, sections, pages, navigation, SEO) and published version.",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true, input: z.object({}).strict(),
   handler: async (ctx) => {
-    const s = await getSite(ctx.container, ctx.tenantId!)
-    return { theme: themeOf(s.theme_id), draft: s.draft, published_version: s.published_version, published_at: s.published_at }
+    const s = await ensureAddress(ctx.container, ctx.tenantId!)
+    return { theme: themeOf(s.theme_id), draft: s.draft, published_version: s.published_version, published_at: s.published_at, address: s.address, address_url: s.address ? addressUrl(s.address) : null, url: await websiteUrl(ctx.container, ctx.tenantId!) }
   },
 })
 

@@ -4,6 +4,7 @@ import { sendError } from "../../../../lib/foulad/http"
 import { storeTenant } from "../_tenant"
 import { isSedraMarketplace } from "../../../../lib/foulad/architecture"
 import { isTestBusiness } from "../../../../lib/foulad/test-business"
+import { websiteUrl } from "../../../../lib/foulad/website-address"
 
 /** GET /store/foulad/tenant — public storefront configuration (explicit allow-list of fields). */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
@@ -27,6 +28,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
         region_id: region?.id ?? null,
         theme: t.theme ?? {},
         content: t.content ?? {},
+        // Additive: canonical public website URL (primary custom domain, else https://sedra.one/<address>).
+        website_url: await websiteUrl(req.scope, t.id),
       },
     })
   } catch (e) {

@@ -5,6 +5,10 @@ export type Env = {
   STORE_ORIGIN?: string
   /** "1" on the multi-business sites worker: the business is chosen by the request's hostname. */
   HOST_ROUTING?: string
+  /** "sedra.one" on the sites worker: requests for sedra.one/<address>/… are served by address. */
+  ROOT_HOST?: string
+  /** Set internally for address requests ("/fouladstore"); never configured. */
+  BASE_PATH?: string
 }
 
 export class StoreApiError extends Error {

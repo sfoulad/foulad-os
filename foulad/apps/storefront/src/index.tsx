@@ -3,6 +3,7 @@ import type { Context } from "hono"
 import { getCookie, setCookie, deleteCookie } from "hono/cookie"
 import { secureHeaders } from "hono/secure-headers"
 import { Store, StoreApiError, type Env } from "./medusa"
+import { handleAddress } from "./address"
 import { t, loc, money, fmt, type Locale } from "./i18n"
 import { Layout, ProductCard, Totals, variantPrice, type Ctx } from "./views"
 
@@ -14,7 +15,7 @@ const COOKIE = { httpOnly: true, secure: true, sameSite: "Lax" as const, path: "
 // Multi-business sites worker: pick the business from the hostname (verified domains only).
 const hostCache = new Map<string, { at: number; key: string | null }>()
 app.use("*", async (c, next) => {
-  if (c.env.HOST_ROUTING !== "1") return next()
+  if (c.env.HOST_ROUTING !== "1" || c.env.BASE_PATH) return next()
   const host = new URL(c.req.url).hostname.toLowerCase()
   let hit = hostCache.get(host)
   if (!hit || Date.now() - hit.at > 60_000) {
@@ -58,8 +59,13 @@ async function context(c: C) {
     }
   }
   const url = new URL(c.req.url)
-  const ctx: Ctx = { tenant, locale, t: t(locale), path: url.pathname + url.search, cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: url.origin }
+  const ctx: Ctx = { tenant, locale, t: t(locale), path: url.pathname + url.search, cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: siteOrigin(c, tenant) }
   return { store, ctx }
+}
+
+/** Canonical public base for links in SEO tags and the sitemap: the business's website URL, else where we are served. */
+function siteOrigin(c: C, tenant: any) {
+  return String(tenant?.website_url ?? new URL(c.req.url).origin + (c.env.BASE_PATH ?? "")).replace(/\/$/, "")
 }
 
 async function ensureCart(c: C, store: Store, regionId: string) {
@@ -433,7 +439,11 @@ app.get("/account", async (c) => {
   )
 })
 
-app.get("/robots.txt", (c) => c.text("User-agent: *\nAllow: /\nDisallow: /cart\nDisallow: /checkout\nDisallow: /account\nSitemap: " + new URL(c.req.url).origin + "/sitemap.xml\n", 200, { "cache-control": "public, max-age=3600" }))
+app.get("/robots.txt", (c) => {
+  const b = new URL(c.req.url).origin + (c.env.BASE_PATH ?? "")
+  const p = c.env.BASE_PATH ?? ""
+  return c.text(`User-agent: *\nAllow: /\nDisallow: ${p}/cart\nDisallow: ${p}/checkout\nDisallow: ${p}/account\nSitemap: ${b}/sitemap.xml\n`, 200, { "cache-control": "public, max-age=3600" })
+})
 
 app.get("/sitemap.xml", async (c) => {
   const { store, ctx } = await context(c)
@@ -450,4 +460,8 @@ app.onError((err, c) => {
   return c.text("Something went wrong / حدث خطأ", 500)
 })
 
-export default app
+export default {
+  async fetch(req: Request, env: Env, ctx: any) {
+    return (await handleAddress(app, req, env, ctx)) ?? app.fetch(req, env, ctx)
+  },
+}

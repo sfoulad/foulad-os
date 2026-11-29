@@ -13,6 +13,7 @@ import {
 } from "@medusajs/medusa/core-flows"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { BUSINESS_MODULE } from "../../modules/business"
+import { ensureAddress } from "./website-address"
 
 type Container = any
 
@@ -144,5 +145,11 @@ export async function provisionTenant(container: Container, spec: TenantSpec) {
   ])
   // Every new business starts with physical commerce enabled (more modules are opt-in).
   await container.resolve(BUSINESS_MODULE).createBusinessModules({ tenant_id: tenant.id, module_id: "commerce.physical", status: "enabled", enabled_at: new Date(), changed_by: "system:provision" })
+  // Free default website address (sedra.one/<address>); never blocks provisioning.
+  try {
+    await ensureAddress(container, tenant.id)
+  } catch (e: any) {
+    container.resolve(ContainerRegistrationKeys.LOGGER)?.warn?.(`[sedra] default website address for ${tenant.handle}: ${e?.message ?? e}`)
+  }
   return { tenant, created: true as const, sales_channel_id: sc.id, stock_location_id: location.id, publishable_key: pk.token, region_id: region.id }
 }

@@ -221,11 +221,20 @@ ${draft ? `<div class="draft" style="margin:0 0 1rem">${l === "ar" ? "مسودة
 }
 
 
+/** Sedra's own top-level pages; every other first segment may be a merchant's free address (sedra.one/<address>). */
+const SEDRA_PAGES = new Set(["", "ar", "privacy", "terms", "support", "developers", "health"])
+
 export default {
-  async fetch(req: Request): Promise<Response> {
+  async fetch(req: Request, env: { STORES?: { fetch: (r: Request) => Promise<Response> } } = {}): Promise<Response> {
     const url = new URL(req.url)
     if (url.pathname === "/health") return Response.json({ service: "sedra-site", ok: true })
+    if (url.pathname === "/robots.txt") return new Response("User-agent: *\nAllow: /\nDisallow: /*/cart\nDisallow: /*/checkout\nDisallow: /*/account\n", { headers: { "content-type": "text/plain", "cache-control": "public, max-age=3600" } })
     if (url.hostname === "www.sedra.one") return Response.redirect(`https://sedra.one${url.pathname}${url.search}`, 301)
+    const first = url.pathname.split("/")[1] ?? ""
+    if (env.STORES && url.hostname === "sedra.one" && !SEDRA_PAGES.has(first.toLowerCase()) && /^[A-Za-z0-9](?:[A-Za-z0-9-]{1,38}[A-Za-z0-9])$/.test(first)) {
+      // Merchant websites (shared Sedra storefront engine, via service binding; no extra hosting).
+      return env.STORES.fetch(req)
+    }
     const draft = !url.hostname.endsWith("sedra.one")
     let path = url.pathname.replace(/\/$/, "") || "/"
     let lang: Lang = "en"

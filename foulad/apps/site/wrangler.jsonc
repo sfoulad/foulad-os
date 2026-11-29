@@ -6,6 +6,8 @@
   "observability": { "enabled": true },
   // Public site, approved by the owner on 2026-11-28. www redirects to the apex in code.
   "workers_dev": true,
+  // Merchant websites at sedra.one/<address> are served by the sedra-sites storefront worker.
+  "services": [{ "binding": "STORES", "service": "sedra-sites" }],
   "routes": [
     { "pattern": "sedra.one", "custom_domain": true },
     { "pattern": "www.sedra.one", "custom_domain": true }

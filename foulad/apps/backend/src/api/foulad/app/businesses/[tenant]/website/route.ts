@@ -1,10 +1,17 @@
 import { appRoute } from "../../../_route"
 import { tenantFor } from "../../../../../../lib/foulad/tenant-access"
-import { getSite, themeOf } from "../../../../../../lib/foulad/website"
+import { themeOf } from "../../../../../../lib/foulad/website"
+import { addressUrl, ensureAddress, websiteUrl } from "../../../../../../lib/foulad/website-address"
 
 /** GET /sedra/app/businesses/:tenant/website — theme, draft and published state (members). */
 export const GET = appRoute({}, async (req, _b, ctx) => {
   const t = await tenantFor(req.scope, ctx!.actor, req.params.tenant)
-  const s = await getSite(req.scope, t.id)
-  return { website: { theme: themeOf(s.theme_id), draft: s.draft, published_version: s.published_version, published_at: s.published_at, has_unpublished_changes: JSON.stringify(s.draft) !== JSON.stringify(s.published) } }
+  const s = await ensureAddress(req.scope, t.id)
+  return {
+    website: {
+      theme: themeOf(s.theme_id), draft: s.draft, published_version: s.published_version, published_at: s.published_at, has_unpublished_changes: JSON.stringify(s.draft) !== JSON.stringify(s.published),
+      // Additive: the free sedra.one address and the canonical public URL (primary custom domain when active).
+      address: s.address, address_url: s.address ? addressUrl(s.address) : null, url: await websiteUrl(req.scope, t.id),
+    },
+  }
 })

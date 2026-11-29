@@ -12,4 +12,8 @@ export const Website = model.define("foulad_website", {
   published_at: model.dateTime().nullable(),
   preview_token_hash: model.text().nullable(),
   preview_expires_at: model.dateTime().nullable(),
+  /** Free default address: https://sedra.one/<address>. Unique across businesses. */
+  address: model.text().unique().nullable(),
+  /** Earlier addresses that now redirect (301) to the current one. */
+  address_aliases: model.json().nullable(),
 })
