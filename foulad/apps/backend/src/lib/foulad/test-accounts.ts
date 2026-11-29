@@ -14,7 +14,7 @@ export const isProduction = () => process.env.NODE_ENV === "production"
 const RESERVED = /@(?:[a-z0-9-]+\.)*(?:test|example|localhost|example\.com|example\.net|example\.org)$/
 
 /** Seeded development domains that existed before the restriction; used only to clean them up. */
-const LEGACY_SEED = /@(?:[a-z0-9-]+\.)*(?:foulad-os\.dev|midad-store\.demo)$/
+const LEGACY_SEED = /@(?:[a-z0-9-]+\.)*(?:foulad-os\.dev|foulad-os\.local|demo)$/
 
 export function isTestEmail(email?: string | null) {
   return !!email && RESERVED.test(String(email).trim().toLowerCase())

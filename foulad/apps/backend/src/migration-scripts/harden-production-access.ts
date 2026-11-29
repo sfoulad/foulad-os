@@ -31,7 +31,9 @@ export default async function hardenProductionAccess({ container }: ExecArgs) {
     const emailOf = new Map<string, string>(allUsers.map((u: any) => [u.id, String(u.email ?? "").toLowerCase()]))
 
     // 1. Platform administrators
-    for (const pa of await tenants.listPlatformAdmins({}, { take: 1000 })) {
+    const admins = await tenants.listPlatformAdmins({}, { take: 1000 })
+    logger.info(`[sedra] hardening: ${allUsers.length} users, platform admins: ${admins.map((a: any) => emailOf.get(a.user_id) ?? a.user_id).join(", ")}`)
+    for (const pa of admins) {
       const email = emailOf.get(pa.user_id)
       if (isSeedEmail(email)) {
         await tenants.deletePlatformAdmins(pa.id)
@@ -41,6 +43,7 @@ export default async function hardenProductionAccess({ container }: ExecArgs) {
 
     // 2. Seeded password logins of test accounts
     const pis = await auth.listProviderIdentities({ provider: "emailpass" }, { take: 10000 })
+    logger.info(`[sedra] hardening: ${pis.length} password logins, seeded: ${pis.filter((p: any) => isSeedEmail(p.entity_id)).map((p: any) => p.entity_id).join(", ") || "none"}`)
     for (const pi of pis) {
       if (!isSeedEmail(pi.entity_id)) continue
       const email = String(pi.entity_id).toLowerCase()
