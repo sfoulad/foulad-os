@@ -8,8 +8,9 @@ import { activeModules } from "../../../../lib/foulad/business-modules"
 import { fmtMoney, isGuestTokenValid } from "../../../../lib/foulad/booking/engine"
 import { BOOKING_MODULE } from "../../../../modules/booking"
 import { publishedServices } from "../../../../lib/foulad/participation"
+import { clientIp } from "../../../../lib/foulad/client-ip"
 
-export const ipOf = (req: MedusaRequest) => String(req.headers["cf-connecting-ip"] ?? req.headers["x-forwarded-for"] ?? req.ip ?? "").split(",")[0].trim()
+export const ipOf = (req: MedusaRequest) => clientIp(req as any)
 export const visitorKey = (req: MedusaRequest) => {
   const cust = (req as any).auth_context?.actor_type === "customer" ? (req as any).auth_context.actor_id : null
   return cust ? `customer:${cust}` : `guest:${crypto.createHash("sha256").update(ipOf(req)).digest("hex").slice(0, 16)}`

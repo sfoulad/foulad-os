@@ -19,7 +19,7 @@ export const GET = appRoute({ superAdmin: true, limit: 60 }, async (req) => {
   )
   const usage = (id: string) => rows.filter((r: any) => r.actor_id === id)
   return {
-    endpoint: "https://mcp.sedra.one/mcp",
+    endpoint: "https://mcp.sedra.one",
     window_days: days,
     credentials: clients.map((c: any) => {
       const u = usage(c.id)

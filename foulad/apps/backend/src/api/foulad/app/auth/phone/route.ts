@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { appRoute } from "../../_route"
 import { signInWithPhone } from "../../../../../lib/foulad/onboarding/phone"
+import { clientIp } from "../../../../../lib/foulad/client-ip"
 
 /**
  * POST /sedra/app/auth/phone — merchant sign-in with a verified mobile number (Firebase phone ID token). The account
@@ -13,5 +14,5 @@ export const POST = appRoute({ auth: false, limit: 10, body: z.object({
   phone: z.string().max(30).optional().describe("dev provider only: fictional test number +1 NXX 555-01XX"),
 }).strict().extend({ device_name: z.string().max(80).optional() }) }, async (req, b) => {
   const { provider, device_name, ...input } = b
-  return signInWithPhone(req.scope, provider, input, String(req.headers["cf-connecting-ip"] ?? req.headers["x-forwarded-for"] ?? req.ip ?? "").split(",")[0] || null, device_name)
+  return signInWithPhone(req.scope, provider, input, clientIp(req as any) || null, device_name)
 })
