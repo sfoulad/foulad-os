@@ -89,8 +89,8 @@ describe("BENEFIT", () => {
   })
   it("posts encrypted trandata and builds the payment page URL", async () => {
     fakeFetch(() => ({ body: [{ status: "1", result: "100202312345:https://test.benefit-gateway.bh/payment/paymentpage.htm" }] }))
-    const r = await benefit.createCheckout(creds, "sandbox", { reference: "payses_3abc", amount: 2, currency: "bhd", return_url: "https://api.sedra.one/r" })
-    expect(calls[0].url).toBe("https://test.benefit-gateway.bh/payment/API/hosted.htm")
+    const r = await benefit.createCheckout({ ...creds, protocol: "hosted_json" }, "sandbox", { reference: "payses_3abc", amount: 2, currency: "bhd", return_url: "https://api.sedra.one/r" })
+    expect(calls[0].url).toBe("https://www.test.benefit-gateway.bh/payment/API/hosted.htm")
     const sent = JSON.parse(calls[0].init.body)[0]
     expect(decryptTrandata(creds, sent.trandata)[0]).toMatchObject({ amt: "2.000", action: "1", currencycode: "048", udf1: "payses_3abc" })
     expect(r.redirect_url).toBe("https://test.benefit-gateway.bh/payment/paymentpage.htm?PaymentID=100202312345")
@@ -102,5 +102,45 @@ describe("BENEFIT", () => {
     expect((await benefit.fetchStatus(creds, "sandbox", "payses3abc", { reference: "payses_3abc", returned: { trandata: other } })).status).toBe("failed")
     expect((await benefit.fetchStatus(creds, "sandbox", "payses3abc", { reference: "payses_3abc", returned: { trandata: "zz" } })).status).toBe("failed")
     expect((await benefit.fetchStatus(creds, "sandbox", "payses3abc", { reference: "payses_3abc" })).status).toBe("pending")
+  })
+})
+
+describe("BENEFIT classic tranportal (payment_init)", () => {
+  const { benefit, readResponse, paramString } = require("../gateways/benefit")
+  const crypto = require("crypto")
+  const creds = { tranportal_id: "qatranportal01", tranportal_password: "pw", resource_key: "A".repeat(32) }
+  const enc = (text: string) => { const c = crypto.createCipheriv("aes-256-cbc", Buffer.from(creds.resource_key), Buffer.from("PGKEYENCDECIVSPC")); return Buffer.concat([c.update(text, "utf8"), c.final()]).toString("hex") }
+  const dec = (hex: string) => { const d = crypto.createDecipheriv("aes-256-cbc", Buffer.from(creds.resource_key), Buffer.from("PGKEYENCDECIVSPC")); return Buffer.concat([d.update(Buffer.from(hex, "hex")), d.final()]).toString("utf8") }
+
+  it("redirects to paymentInit with encrypted parameter-string trandata on the www.test host", async () => {
+    const r = await benefit.createCheckout(creds, "sandbox", { reference: "payses_01ABC", amount: 12.5, currency: "bhd", return_url: "https://api.sedra.one/sedra/payments/return/payses_01ABC" })
+    expect(r.redirect_url.startsWith("https://www.test.benefit-gateway.bh/payment/PaymentHTTP.htm?param=paymentInit&trandata=")).toBe(true)
+    const hex = new URL(r.redirect_url).searchParams.get("trandata")!
+    const plain = new URLSearchParams(dec(hex))
+    expect(plain.get("amt")).toBe("12.500"); expect(plain.get("action")).toBe("1"); expect(plain.get("currencycode")).toBe("048")
+    expect(plain.get("trackid")).toBe(r.provider_ref); expect(plain.get("udf1")).toBe("payses_01ABC"); expect(plain.get("id")).toBe("qatranportal01")
+    expect(r.redirect_url).not.toContain("password=pw")
+  })
+  it("accepts only a CAPTURED result whose track id and reference match", async () => {
+    const ok = enc(paramString([["paymentid", "1"], ["result", "CAPTURED"], ["auth", "999"], ["ref", "R"], ["tranid", "T1"], ["trackid", "payses01ABC"], ["amt", "12.500"], ["udf1", "payses_01ABC"]]))
+    const s = await benefit.fetchStatus(creds, "sandbox", "payses01ABC", { reference: "payses_01ABC", returned: { trandata: ok } })
+    expect(s.status).toBe("captured"); expect(s.amount).toBe(12.5); expect(s.detail.trans_id).toBe("T1")
+    const other = await benefit.fetchStatus(creds, "sandbox", "payses01ABC", { reference: "payses_OTHER", returned: { trandata: ok } })
+    expect(other.status).toBe("failed")
+  })
+  it("declined, cancelled, error text, forged and missing responses never complete", async () => {
+    const r = (result: string) => enc(paramString([["result", result], ["trackid", "t1"], ["udf1", "ref"], ["amt", "1.000"]]))
+    expect((await benefit.fetchStatus(creds, "sandbox", "t1", { reference: "ref", returned: { trandata: r("NOT CAPTURED") } })).status).toBe("failed")
+    expect((await benefit.fetchStatus(creds, "sandbox", "t1", { reference: "ref", returned: { trandata: r("CANCELED") } })).status).toBe("canceled")
+    expect((await benefit.fetchStatus(creds, "sandbox", "t1", { reference: "ref", returned: { ErrorText: "IPAY0100114-Duplicate Record" } })).status).toBe("failed")
+    expect((await benefit.fetchStatus(creds, "sandbox", "t1", { reference: "ref", returned: { trandata: "00".repeat(32) } })).status).toBe("failed")
+    expect((await benefit.fetchStatus(creds, "sandbox", "t1", { reference: "ref", returned: {} })).status).toBe("pending")
+  })
+  it("reads the hosted JSON response format too", () => {
+    const hex = enc(encodeURIComponent(JSON.stringify([{ result: "CAPTURED", trackId: "t1", udf1: "ref", amt: "1.000" }])))
+    expect(readResponse(creds, hex)).toMatchObject({ result: "CAPTURED", trackid: "t1", udf1: "ref" })
+  })
+  it("refuses currencies other than BHD", async () => {
+    await expect(benefit.createCheckout(creds, "sandbox", { reference: "r", amount: 1, currency: "usd", return_url: "https://x/y" })).rejects.toThrow(/BHD/)
   })
 })
