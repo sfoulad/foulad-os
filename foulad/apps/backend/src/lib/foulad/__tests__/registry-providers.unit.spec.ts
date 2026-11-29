@@ -1,4 +1,4 @@
-import { lookupRegistration, registerRegistryProvider, registryDate, registryUsage } from "../onboarding/business-registry"
+import { lookupRegistration, registerRegistryProvider, registryDate, registryProvider, registryUsage } from "../onboarding/business-registry"
 import { invalidatePolicy } from "../onboarding/policy"
 
 /** Registry provider selection, budgets and the Edge adapter, with an in-memory module and a mocked Edge API. */
@@ -72,6 +72,9 @@ describe("registry providers", () => {
   it("a provider without a declared unitCost (bh_sijilat once authorized) counts as paid: test identities never reach it, merchants do not trigger it", async () => {
     // bh_sijilat declares no unitCost; simulate authorized access with a fetcher (the env switch is restored after the test).
     const fetchRegistration = jest.fn(async () => ({ outcome: "found" as const, records: [] }))
+    const original = registryProvider("bh_sijilat")!
+    expect(original.unitCost).toBeUndefined()
+    try {
     registerRegistryProvider({ id: "bh_sijilat", name: "Sijilat (unit test, authorized)", country: "bh", publicUrl: null, mode: () => (process.env.SEDRA_REGISTRY_BH_SIJILAT === "authorized" ? "authorized_api" : "manual"), fetchRegistration })
     process.env.SEDRA_REGISTRY_BH_SIJILAT = "authorized"
     const { c } = container({ registry_providers: { bh_sijilat: { providers: ["sijilat_direct", "manual"], daily_limit: 10, monthly_unit_budget: 1000 } } })
@@ -84,6 +87,11 @@ describe("registry providers", () => {
     // An authorized reviewer lookup within budget still works.
     await lookupRegistration(c, CR, "reviewer_1", { live: true })
     expect(fetchRegistration).toHaveBeenCalledTimes(1)
+    expect((await registryUsage(c)).providers.find((p: any) => p.provider === "bh_sijilat").unit_cost).toBe(1)
+    } finally {
+      registerRegistryProvider(original)
+    }
+    expect(registryProvider("bh_sijilat")).toBe(original)
   })
 
   it("daily limit and monthly budget stop paid calls and fall back to manual", async () => {

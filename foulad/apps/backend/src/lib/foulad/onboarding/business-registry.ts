@@ -66,6 +66,7 @@ const providers = new Map<string, RegistryProvider>()
 /** Units charged per live call. A provider that does not declare its cost is treated as paid (fail closed). */
 const unitCostOf = (p: RegistryProvider) => p.unitCost ?? 1
 export function registerRegistryProvider(p: RegistryProvider) { providers.set(p.id, p) }
+export const registryProvider = (id: string) => providers.get(id)
 
 registerRegistryProvider({
   id: "bh_sijilat",
@@ -216,7 +217,7 @@ export async function registryUsage(c: C) {
     const u = await usage(c, p.id)
     let balance: number | null = null
     if (p.balance && (!p.enabled || p.enabled())) balance = await p.balance().catch(() => null)
-    out.push({ provider: p.id, name: p.name, enabled: p.enabled ? p.enabled() : p.mode() === "authorized_api", mode: p.mode(), unit_cost: p.unitCost ?? 0, live_calls_today: u.today, live_calls_this_month: u.this_month, units_this_month: u.this_month * (p.unitCost ?? 0), provider_balance: balance })
+    out.push({ provider: p.id, name: p.name, enabled: p.enabled ? p.enabled() : p.mode() === "authorized_api", mode: p.mode(), unit_cost: unitCostOf(p), live_calls_today: u.today, live_calls_this_month: u.this_month, units_this_month: u.this_month * unitCostOf(p), provider_balance: balance })
   }
   return { policy: pol, providers: out, note: "Cached results are not counted. Nothing buys credits or subscriptions automatically; a provider stops being used when its daily limit or monthly budget is reached." }
 }
