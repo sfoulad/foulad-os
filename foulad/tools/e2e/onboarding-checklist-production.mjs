@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Platform Admin acceptance checklist A1–A20 (docs/launch-readiness.md, section 3) in PRODUCTION, using authorized QA
- * identities only: qa-sedra-checklist-1/-2@example.com (email-bound registration invitations) and the QA reviewer
+ * identities only: fresh qa-sedra-checklist-<run>@example.com identities whose email-bound invitations the QA reviewer issues, and the QA reviewer
  * qa-sedra-reviewer@example.com (test businesses only). No Platform Admin is used. Items that need a real Platform
  * Admin or an owner decision are reported as OWNER-ONLY, never silently skipped. Uses no Edge credits.
  *   BASE_URL=https://api.sedra.one SECRETS=... DEV_AUTH_SECRET=... ALLOW_DEMO_MUTATIONS=1 node onboarding-checklist-production.mjs [--cleanup]
@@ -47,6 +47,13 @@ async function provision(a, name, acts = ["retail_goods", "services_bookings"]) 
 const c = {}
 console.log(`Platform Admin acceptance checklist A1–A20 against ${BASE}`)
 c.rv = app(await signIn("qa-sedra-reviewer@example.com"))
+// Fresh reserved QA identities for every run (single-use invitations, issued by the QA reviewer).
+const RUN = rid()
+const OWNER = `qa-sedra-checklist-${RUN}@example.com`, OTHER = `qa-sedra-checklist-${RUN}-b@example.com`
+for (const [email, count] of [[OWNER, 4], [OTHER, 1]]) {
+  const r = await c.rv.post("/qa/registration-invitations", { email, count })
+  if (r.status !== 200) { console.error(`cannot issue QA invitations: ${show(r)}`); process.exit(1) }
+}
 
 await item("A1", "Registration policy", async () => {
   const r = await c.rv.get("/qa/policy")
@@ -66,7 +73,7 @@ await item("A3", "Free plan", async () => {
   throw ownerOnly("free_plan_code is not configured (owner decision on Free plan values, docs/commercial-catalog.md); real identities get free_plan_not_configured; QA identities use the internal qa-test plan")
 })
 await item("A5", "Phone requirement", async () => {
-  c.o1t = await signIn("qa-sedra-checklist-1@example.com")
+  c.o1t = await signIn(OWNER)
   c.o1 = app(c.o1t)
   const ph = await c.o1.get("/me/phone")
   if (!ph.json.phone.verified) {
@@ -190,9 +197,9 @@ await item("A17", "Multiple businesses", async () => {
   return "separate verification, billing and permissions; business 1's employee cannot open business 2"
 })
 await item("A18", "Isolation", async () => {
-  const o2 = app(await signIn("qa-sedra-checklist-2@example.com"))
+  const o2 = app(await signIn(OTHER))
   for (const p of [`/businesses/${c.B1.tenant_id}/verification`, `/businesses/${c.B1.tenant_id}/dashboard`]) { const r = await o2.get(p); assert(r.status === 403 || r.status === 404, `${p} ${r.status}`) }
-  const ord = await http("POST", "/sedra/app/invoke/orders.list", { token: (await signIn("qa-sedra-checklist-2@example.com")), body: { tenant: c.B1.tenant_id, input: {} } })
+  const ord = await http("POST", "/sedra/app/invoke/orders.list", { token: (await signIn(OTHER)), body: { tenant: c.B1.tenant_id, input: {} } })
   assert(ord.status >= 400, "orders closed")
   assert((await c.rv.get("/qa/verifications/foulad-store")).status === 404, "the QA reviewer cannot see a real business")
   assert((await c.rv.get("/admin/verifications")).status === 403, "the QA reviewer is not Platform Admin")
