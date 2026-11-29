@@ -36,7 +36,10 @@ Export the same `DATABASE_URL` when running the suites: the advisory locks are k
   email, SKU and idempotency key a run creates (`runTag()`, `runEmail()`).
 - **Never pick "the first item".** Use what the run created (`createRunProduct()`), or a seeded fixture by its stable
   handle (`productByHandle()`, e.g. `qa-shop-gan-charger-65w`). Lists contain other runs' drafts, sold-out items and
-  products that are being deleted.
+  products that are being deleted. The charger, USB-C cable and smart plug are also stocked in the simulated vending
+  machine (a second stock location), so per-channel stock comparisons use a run product instead.
+- **Page through directories.** Test businesses, customers and orders grow with every run; never assume the first
+  page of 100 contains what you look for (follow `next_cursor`, or filter by handle / `q`).
 - **Stock is relative to reservations.** Open orders of other runs hold reservations. Top a seeded fixture up with
   `ensureAvailable()` (stocked = reserved + needed), never to a fixed number, and assert that adding to the cart worked.
 - **Clean up in `finally`.** `cleanup()` collects undo steps: delete the run's products (through an approval the test

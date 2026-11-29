@@ -6,7 +6,7 @@
  */
 import fs from "node:fs"
 import crypto from "node:crypto"
-import { RUN_ID, LOCKS, withLock, withLocks, holdLock, ensureAvailable } from "./lib/fixtures.mjs"
+import { RUN_ID, LOCKS, withLock, holdLock, ensureAvailable, api, invoker, createRunProduct, removeProducts } from "./lib/fixtures.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
@@ -72,6 +72,7 @@ console.log(`Sedra app acceptance against ${BASE} (run ${RUN_ID})`)
 // entitlement, move qa-shop in or out of qa-market or edit the qa-shop website take the matching lock exclusively.
 const releasePolicy = await holdLock(LOCKS.platformPolicy, { mode: "shared" })
 const releaseMarket = await holdLock(LOCKS.qaMarketModules, { mode: "shared" })
+const client = api(BASE)
 
 await check("Apple/Google endpoints reject forged tokens", async () => {
   const a = await http("POST", "/sedra/app/auth/apple", { body: { identity_token: "eyJ" + "a".repeat(60), nonce: "n".repeat(32) } })
@@ -505,9 +506,12 @@ await check("participation: independent business applies, operator approves (ven
 })
 await check("participation: a published product is the SAME product with shared stock in both storefronts", async () => {
   const IND = "qa-shop"
-  // A seeded, published fixture by handle (the first product may be another run's draft).
-  const prod = (await invoke(ctx.super.access_token, "catalog.products.get", IND, { handle: `${IND}-smart-plug` })).json.data
-  assert(prod?.status === "published", `fixture ${IND}-smart-plug ${JSON.stringify(prod).slice(0, 120)}`)
+  // This run's own published product (the first product may be another run's draft, and the seeded ones also stock
+  // the vending machine, whose location is not sold through the marketplace). Deleted at the end of the run.
+  const own = await createRunProduct(invoker(client, { token: ctx.super.access_token, tenant: IND }), { tenant: IND, title: "QA Listing item", price: 5.5, stock: 12 })
+  ctx.listingProduct = own.id
+  const prod = (await invoke(ctx.super.access_token, "catalog.products.get", IND, { id: own.id })).json.data
+  assert(prod?.status === "published", `run product ${JSON.stringify(prod).slice(0, 120)}`)
   const sub = await http("POST", `/sedra/app/businesses/${IND}/marketplace/listings`, { token: ctx.super.access_token, body: { participation_id: ctx.pid, kind: "product", item_id: prod.id } })
   assert(sub.status === 200, `submit ${sub.status} ${JSON.stringify(sub.json).slice(0, 160)}`)
   if (sub.json.listing.status === "pending_review") {
@@ -598,6 +602,7 @@ await check("domains: reserved names refused, subdomain, custom domain ownership
   for (const id of [sub.json.domain.id, cust.json.domain.id]) assert((await http("POST", `/sedra/app/businesses/${W}/domains/${id}/remove`, { token: ctx.super.access_token })).status === 200, "remove")
 })
 
+if (ctx.listingProduct) await removeProducts(invoker(client, { token: ctx.super.access_token, tenant: "qa-shop" }), [ctx.listingProduct], { approve: (id) => http("POST", `/sedra/app/approvals/${id}/decide`, { token: ctx.super.access_token, body: { decision: "approve" } }) })
 releaseMarket()
 releasePolicy()
 console.log(`\n${results.length - failed}/${results.length} passed${skipped ? `, ${skipped} skipped (platform admin, local only)` : ""}`)

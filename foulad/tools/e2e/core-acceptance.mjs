@@ -419,6 +419,21 @@ await adminCheck("Sedra platform overview excludes merchant sales and test data;
 })
 
 /* ---------------------------------------------------------------- internal test businesses */
+// Every page of the tenant directory (onboarding runs keep adding test businesses: more than one page of 100).
+// Returns the same shape as one page: { status, json: { tenants, count } }.
+async function allTenants(test) {
+  const tenants = []
+  let cursor = null, first = null
+  for (let i = 0; i < 100; i++) {
+    const r = await http("GET", `/sedra/app/admin/tenants?test=${test}&limit=100${cursor ? `&cursor=${cursor}` : ""}`, { token: admin })
+    first ??= r
+    if (r.status !== 200) return r
+    tenants.push(...r.json.tenants)
+    cursor = r.json.next_cursor
+    if (!cursor) break
+  }
+  return { status: first.status, json: { ...first.json, tenants, next_cursor: null } }
+}
 await check("test businesses: flagged to the apps and storefront, real businesses are not", async () => {
   const qa = await http("GET", `/store/sedra/tenant`, { pk: PK(QA) })
   const mk = await http("GET", `/store/sedra/tenant`, { pk: PK(MKT) })
@@ -431,7 +446,7 @@ await check("test businesses: flagged to the apps and storefront, real businesse
 })
 await adminCheck("test businesses: excluded from merchant counts; directory filter", async () => {
   // Other runs (onboarding, app acceptance) create businesses: the counts are compared on a snapshot that did not move.
-  const lists = async () => [await http("GET", `/sedra/app/admin/tenants?test=only&limit=100`, { token: admin }), await http("GET", `/sedra/app/admin/tenants?test=exclude&limit=100`, { token: admin })]
+  const lists = async () => [await allTenants("only"), await allTenants("exclude")]
   const [[only, real], ov] = await consistentRead(lists, () => http("GET", `/sedra/app/admin/overview`, { token: admin }), { key: ([o, r]) => `${o.json?.count}/${r.json?.count}` })
   assert(only.json.tenants.some((t) => t.handle === QA) && only.json.tenants.every((t) => t.is_test_business), "test=only")
   assert(real.json.tenants.every((t) => !t.is_test_business && !t.handle.startsWith("qa-")) && real.json.tenants.some((t) => t.handle === MKT), "test=exclude")
@@ -440,7 +455,7 @@ await adminCheck("test businesses: excluded from merchant counts; directory filt
   assert(!an.json.by_business.some((b) => b.handle?.startsWith("qa-") || only.json.tenants.some((t) => t.id === b.tenant_id)), "analytics by_business excludes test businesses")
 })
 await adminCheck("test businesses: flagged (not only qa- handles) are never in production reports", async () => {
-  const only = (await http("GET", `/sedra/app/admin/tenants?test=only&limit=100`, { token: admin })).json.tenants
+  const only = (await allTenants("only")).json.tenants
   const ids = new Set(only.map((t) => t.id))
   assert(only.some((t) => t.handle === NOQAT), "noqat is flagged as a test business")
   const p = await http("GET", `/sedra/app/admin/finance/sales?${qs({ ...YEAR, tenant: NOQAT, environment: "production" })}`, { token: admin })

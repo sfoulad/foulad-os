@@ -252,11 +252,16 @@ export async function ensureAvailable(call, { product_id, variant_id, min = 5, m
   if (!s.json?.ok) throw new Error(`top up ${variant_id}: ${s.status} ${JSON.stringify(s.json).slice(0, 200)}`)
   return min + margin
 }
-/** Cancels the run's own orders so their reservations do not pile up. Never moves money (captured orders are skipped). */
+/**
+ * Releases the reservations of the run's own orders: cancels them, or, when an order cannot be canceled because money
+ * was taken (captured or recorded payment), fulfils it instead. Never moves money.
+ */
 export async function cancelOrders(call, ids) {
-  for (const id of ids) {
+  for (const id of ids.filter(Boolean)) {
     const r = await call("orders.cancel", { order_id: id, reason: "automated test cleanup" }, { write: true })
-    if (!r.json?.ok && ![409].includes(r.status)) console.log(`  cleanup: order ${id} not canceled (${r.status} ${r.json?.error?.code ?? ""})`)
+    if (r.json?.ok || /already canceled/i.test(r.json?.error?.message ?? "")) continue
+    const f = await call("orders.fulfillment.create", { order_id: id }, { write: true })
+    if (!f.json?.ok) console.log(`  cleanup: order ${id} neither canceled (${r.status} ${r.json?.error?.message?.slice(0, 80) ?? ""}) nor fulfilled (${f.status} ${f.json?.error?.message?.slice(0, 80) ?? ""})`)
   }
 }
 /** Rejects approval requests this run created and will not decide (keeps the approvals queue clean). */

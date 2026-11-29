@@ -46,7 +46,8 @@ async function http(p, { token, pk, method = "GET", body } = {}) {
   }
   throw new Error(`${p} stayed rate limited`)
 }
-const sign = await fetch(BASE + "/sedra/app/auth/dev", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ secret: process.env.DEV_AUTH_SECRET, email: SUPER, device_name: "compat-check" }) }).then((r) => r.json())
+// The developer sign-in is rate limited per IP and other suites sign in too: wait like the other requests do.
+const sign = (await http("/sedra/app/auth/dev", { method: "POST", body: { secret: process.env.DEV_AUTH_SECRET, email: SUPER, device_name: "compat-check" } })).json ?? {}
 if (!sign.access_token) { console.error("sign-in failed", sign); process.exit(1) }
 const tok = sign.access_token
 

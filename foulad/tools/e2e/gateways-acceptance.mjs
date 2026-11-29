@@ -9,7 +9,7 @@
 import http from "node:http"
 import fs from "node:fs"
 import crypto from "node:crypto"
-import { RUN_ID, LOCKS, holdLock, cleanup, api, invoker, createRunProduct, stableShippingOption } from "./lib/fixtures.mjs"
+import { RUN_ID, LOCKS, holdLock, cleanup, api, invoker, createRunProduct, cancelOrders, stableShippingOption } from "./lib/fixtures.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 if (!/^http:\/\/(localhost|127\.0\.0\.1)/.test(BASE)) { console.error("gateways-acceptance runs only against a local backend"); process.exit(2) }
@@ -113,6 +113,7 @@ await check("hosted checkout: redirect to the provider; return alone never compl
   const done = await call("POST", `/store/carts/${cart.id}/complete`, { pk: PK })
   assert(done.json?.type === "order", `complete ${JSON.stringify(done.json).slice(0, 200)}`)
   order = done.json.order
+  undo.defer(`release order ${order.id}`, () => cancelOrders(capCall, [order.id]))
   const g = await call("POST", "/sedra/app/invoke/orders.get", { token: admin, body: { tenant: QA, input: { id: order.id } } })
   const pay = g.json.data.payments[0]
   assert(pay.provider_id === "pp_tap-sandbox_sedra" && pay.status === "captured" && pay.is_sandbox === true && g.json.data.is_sandbox === true, JSON.stringify(g.json.data.payments))
