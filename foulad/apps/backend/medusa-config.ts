@@ -124,6 +124,8 @@ module.exports = defineConfig({
             id: "sandbox",
             options: { webhookSecret: env("SANDBOX_PAYMENT_WEBHOOK_SECRET") },
           },
+          // Merchant gateways (each business's own credentials): pp_{tap|credimax|benefit}[-sandbox]_sedra.
+          { resolve: "./src/modules/payment-gateways", id: "sedra" },
           // Legacy id pp_foulad-sandbox_foulad-sandbox, kept so existing carts and payments keep working.
           {
             resolve: "./src/modules/payment-sandbox",

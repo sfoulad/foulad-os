@@ -337,6 +337,8 @@ app.get("/checkout", async (c) => {
   const a = cart.shipping_address
   const hasAddress = !!(a?.address_1 && cart.email)
   const options = hasAddress ? await store.shippingOptions(cart.id) : []
+  // Gateways: live accounts are offered to everyone; sandbox accounts only in a controlled test checkout.
+  const gateways = (await store.paymentProviders()).filter((p) => p.provider !== "sedra_sandbox" && (p.mode === "live" || sandboxCheckout(ctx)))
   const err = c.req.query("error")
   return c.html(
     <Layout ctx={ctx} title={`${ctx.t.checkout} · ${ctx.tenant.name}`}>
@@ -363,11 +365,18 @@ app.get("/checkout", async (c) => {
                 <label class="opt"><input type="radio" name="option_id" value={o.id} checked={idx === 0} required /> <span class="grow">{o.name}</span> <span class="price">{money(Number(o.calculated_price?.calculated_amount ?? o.amount ?? 0), cart.currency_code, ctx.locale)}</span></label>
               ))}
               <h2>{ctx.t.payment}</h2>
-              {sandboxCheckout(ctx) ? (
+              {gateways.length || sandboxCheckout(ctx) ? (
                 <>
-                  <p class="small muted">{ctx.tenant.demo_data === false ? ctx.t.test_checkout : ctx.t.sandbox_note}</p>
-                  <label class="opt"><input type="radio" name="scenario" value="success" checked /> {ctx.t.scenario_success}</label>
-                  <label class="opt"><input type="radio" name="scenario" value="decline" /> {ctx.t.scenario_decline}</label>
+                  {sandboxCheckout(ctx) ? <p class="small muted">{ctx.tenant.demo_data === false ? ctx.t.test_checkout : ctx.t.sandbox_note}</p> : null}
+                  {gateways.map((g, idx) => (
+                    <label class="opt"><input type="radio" name="provider" value={g.id} checked={idx === 0} /> {g.name}{g.mode === "sandbox" ? ` (${ctx.locale === "ar" ? "تجريبي" : "test"})` : ""}</label>
+                  ))}
+                  {sandboxCheckout(ctx) ? (
+                    <>
+                      <label class="opt"><input type="radio" name="provider" value="sandbox:success" checked={!gateways.length} /> {ctx.t.scenario_success}</label>
+                      <label class="opt"><input type="radio" name="provider" value="sandbox:decline" /> {ctx.t.scenario_decline}</label>
+                    </>
+                  ) : null}
                   <button class="btn accent" style="width:100%;margin-top:12px" type="submit">{ctx.t.place_order}</button>
                 </>
               ) : <div class="alert info">{ctx.t.checkout_closed}</div>}
@@ -400,7 +409,22 @@ app.post("/checkout/complete", async (c) => {
   const id = getCookie(c, "fos_cart")
   if (!id) return c.redirect("/cart", 303)
   const f = await c.req.parseBody()
-  const scenario = f.scenario === "decline" ? "decline" : "success"
+  const choice = String(f.provider ?? (f.scenario ? `sandbox:${f.scenario}` : "sandbox:success"))
+  if (!choice.startsWith("sandbox:")) {
+    // Gateway payment: the provider's page takes the payment; Sedra confirms it server-side on return.
+    const g = (await store.paymentProviders()).find((p) => p.id === choice && p.provider !== "sedra_sandbox")
+    if (!g || (g.mode !== "live" && !sandboxCheckout(ctx))) return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.checkout_closed)}`, 303)
+    try {
+      if (g.mode !== "live" && ctx.tenant.demo_data === false && !ctx.tenant.is_test_business) await store.updateCart(id, { metadata: { sedra_test_checkout: true, test_checkout_via: "preview" } })
+      const url = new URL(c.req.url)
+      const to = await store.startGatewayPayment(id, String(f.option_id), g.id, `${url.origin}${c.env.BASE_PATH ?? ""}/checkout/return`)
+      if (!to || !/^https:\/\//.test(to)) throw new Error("no payment page")
+      return c.redirect(to, 303)
+    } catch {
+      return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.error_payment)}`, 303)
+    }
+  }
+  const scenario = choice === "sandbox:decline" ? "decline" : "success"
   if (!sandboxCheckout(ctx)) return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.checkout_closed)}`, 303)
   try {
     // Mark controlled test orders on real merchants so staff and reports can tell them apart.
@@ -411,6 +435,22 @@ app.post("/checkout/complete", async (c) => {
     setCookie(c, "fos_last_order", r.order.id, { ...COOKIE, maxAge: 3600 })
     return c.redirect(`/order/${r.order.id}`, 303)
   } catch (e) {
+    return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.error_payment)}`, 303)
+  }
+})
+
+/** Back from a payment gateway: Sedra completes the cart only if the provider confirms the payment. */
+app.get("/checkout/return", async (c) => {
+  const { store, ctx } = await context(c)
+  const id = getCookie(c, "fos_cart")
+  if (!id) return c.redirect("/cart", 303)
+  try {
+    const r = await store.completeCart(id)
+    if (r.type !== "order") return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.error_payment)}`, 303)
+    deleteCookie(c, "fos_cart", { path: "/" })
+    setCookie(c, "fos_last_order", r.order.id, { ...COOKIE, maxAge: 3600 })
+    return c.redirect(`/order/${r.order.id}`, 303)
+  } catch {
     return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.error_payment)}`, 303)
   }
 })

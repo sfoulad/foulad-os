@@ -1,0 +1,85 @@
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
+import { MERCHANT_PAYMENTS_MODULE } from "../../modules/merchant-payments"
+import { WEBSITE_MODULE } from "../../modules/website"
+import { TENANT_MODULE } from "../../modules/tenant"
+import { open } from "./secret-box"
+import { FouladError } from "./errors"
+import type { Mode } from "./gateways"
+
+/**
+ * Glue between Medusa payment sessions and a merchant's own gateway account. The business is always derived on
+ * the server from the payment session (cart or booking -> sales channel -> business), never from client input.
+ */
+type C = any
+export const PUBLIC_API = () => (process.env.SEDRA_PUBLIC_API_URL || "https://api.sedra.one").replace(/\/$/, "")
+export const MODULE_PROVIDER_ID = "sedra"
+export const medusaProviderId = (gateway: string, mode: Mode) => `pp_${gateway}${mode === "sandbox" ? "-sandbox" : ""}_${MODULE_PROVIDER_ID}`
+export const liveAllowed = () => process.env.SEDRA_LIVE_PAYMENTS_ENABLED === "1"
+const aadOf = (tenantId: string, provider: string, mode: string) => `sedra-mpa:${tenantId}:${provider}:${mode}`
+
+export async function tenantOfSession(c: C, sessionId: string): Promise<string> {
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+    `select coalesce(
+        (select l.foulad_tenant_id from cart_payment_collection cpc join cart ca on ca.id = cpc.cart_id
+           join foulad_tenant_foulad_tenant_sales_channel_sales_channel l on l.sales_channel_id = ca.sales_channel_id and l.deleted_at is null
+          where cpc.payment_collection_id = ps.payment_collection_id and cpc.deleted_at is null limit 1),
+        (select b.tenant_id from foulad_booking b where b.payment_collection_id = ps.payment_collection_id and b.deleted_at is null limit 1)
+      ) as tenant_id
+       from payment_session ps where ps.id = ?`, [sessionId])
+  const id = rows[0]?.tenant_id
+  if (!id) throw new FouladError("not_found", "This payment does not belong to a Sedra business")
+  return id
+}
+
+export async function enabledAccount(c: C, tenantId: string, gateway: string, mode: Mode) {
+  const [a] = await c.resolve(MERCHANT_PAYMENTS_MODULE).listMerchantPaymentAccounts({ tenant_id: tenantId, provider: gateway, mode, status: "enabled" }, { take: 1 })
+  if (!a) throw new FouladError("conflict", "This business has not enabled this payment method", { reason: "account_not_enabled" })
+  return a
+}
+
+export async function accountById(c: C, id: string) {
+  const [a] = await c.resolve(MERCHANT_PAYMENTS_MODULE).listMerchantPaymentAccounts({ id }, { take: 1 })
+  if (!a || a.status === "removed") throw new FouladError("not_found", "Payment account not found")
+  return a
+}
+
+/** Decrypted credentials (public config + secrets). Never logged, never returned by any API. */
+export function credentialsOf(a: any): Record<string, string> {
+  const secrets = a.secret_box ? open(a.secret_box, a.secret_key_id, aadOf(a.tenant_id, a.provider, a.mode)) : {}
+  return { ...(a.config ?? {}), ...secrets }
+}
+
+/** Return URLs must point back to this business's own storefront (sedra.one, a Sedra subdomain or its domains). */
+export async function assertReturnUrl(c: C, tenantId: string, raw: unknown) {
+  let u: URL
+  try {
+    u = new URL(String(raw ?? ""))
+  } catch {
+    throw new FouladError("invalid_input", "return_url is required", { reason: "return_url" })
+  }
+  const localOk = process.env.NODE_ENV !== "production" && ["localhost", "127.0.0.1"].includes(u.hostname)
+  if (u.protocol !== "https:" && !localOk) throw new FouladError("invalid_input", "return_url must use https", { reason: "return_url" })
+  if (localOk || u.hostname === "sedra.one" || u.hostname.endsWith(".sedra.one")) return u.toString()
+  const own = await c.resolve(WEBSITE_MODULE).listDomains({ tenant_id: tenantId, hostname: u.hostname, status: ["verified", "provisioning", "active"] }, { take: 1 })
+  if (!own.length) throw new FouladError("invalid_input", "return_url must be on this business's website", { reason: "return_url" })
+  return u.toString()
+}
+
+/** What the provider sent back when the shopper returned (stored by the return route; never card data). */
+export async function lastReturn(c: C, tenantId: string, accountId: string, sessionId: string): Promise<Record<string, string> | undefined> {
+  const rows = await c.resolve(MERCHANT_PAYMENTS_MODULE).listMerchantPaymentEvents({ tenant_id: tenantId, account_id: accountId, kind: "gateway_return" }, { take: 20, order: { created_at: "DESC" } })
+  return rows.find((e: any) => e.detail?.session_id === sessionId)?.detail?.params
+}
+
+export async function recordEvent(c: C, a: any, kind: string, detail: Record<string, unknown>) {
+  await c.resolve(MERCHANT_PAYMENTS_MODULE).createMerchantPaymentEvents({ tenant_id: a.tenant_id, account_id: a.id, kind, actor: "system:gateway", detail })
+}
+
+export async function sessionOf(c: C, sessionId: string) {
+  const [s] = await c.resolve(Modules.PAYMENT).listPaymentSessions({ id: sessionId }, { take: 1 })
+  return s ?? null
+}
+
+export async function tenantName(c: C, tenantId: string) {
+  return (await c.resolve(TENANT_MODULE).retrieveTenant(tenantId)).name as string
+}

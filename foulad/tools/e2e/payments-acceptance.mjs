@@ -118,11 +118,12 @@ await check("roles: managers read (no values), managers cannot connect, viewers 
   assert((await http("POST", A(`/${ctx.acc}/remove`), { token: ctx.manager.tok })).status === 403, "manager remove")
 })
 
-await check("verify reports integration_not_available; enable is refused", async () => {
+await check("verify checks with the provider (made-up keys fail, pending verification shown); enable is refused", async () => {
   const v = await http("POST", A(`/${ctx.acc}/verify`), { token: ctx.sa })
-  assert(v.status === 200 && v.json.verified === false && v.json.reason === "integration_not_available", JSON.stringify(v.json))
+  assert(v.status === 200 && v.json.verified === false && v.json.reason === "provider_rejected" && v.json.account.implementation === "implemented_pending_verification" && v.json.account.pending_requirements.length > 0, JSON.stringify(v.json).slice(0, 300))
+  assert(!JSON.stringify(v.json).includes(SECRET), "verify echoed a secret")
   const e = await http("POST", A(`/${ctx.acc}/enable`), { token: ctx.sa })
-  assert(e.status === 409 && e.json.error.details?.reason === "integration_not_available", JSON.stringify(e.json))
+  assert(e.status === 409 && e.json.error.details?.reason === "not_verified", JSON.stringify(e.json))
 })
 
 await check("rotating a secret changes its fingerprint; history has no values", async () => {
@@ -130,7 +131,7 @@ await check("rotating a secret changes its fingerprint; history has no values", 
   assert(r.status === 200 && r.json.account.secrets.secret_key.fingerprint !== ctx.fp && r.json.account.secrets.publishable_key === undefined, JSON.stringify(r.json))
   const ev = (await http("GET", A(`/${ctx.acc}/events`), { token: ctx.sa })).json
   const kinds = ev.events.map((x) => x.kind)
-  assert(kinds.includes("created") && kinds.includes("credentials_changed") && kinds.includes("verify_skipped"), kinds.join(","))
+  assert(kinds.includes("created") && kinds.includes("credentials_changed") && kinds.includes("verify_failed"), kinds.join(","))
   const s = JSON.stringify(ev)
   assert(!s.includes(SECRET) && !s.includes(SECRET2), "history leaked a secret")
 })

@@ -97,6 +97,21 @@ export class Store {
     await this.call("POST", `/store/payment-collections/${pc.payment_collection.id}/payment-sessions`, { provider_id: "pp_sedra_sandbox", data: { scenario } }, { auth: true })
     return this.call("POST", `/store/carts/${cartId}/complete`, undefined, { auth: true })
   }
+  /** Payment methods this business offers (Sedra sandbox plus its enabled gateway accounts). */
+  paymentProviders() {
+    return this.call("GET", "/store/sedra/payment-providers", undefined, { publicCache: true }).then((r) => r.payment_providers as { id: string; provider: string; name: string; mode: string }[]).catch(() => [])
+  }
+  /** Gateway checkout: sets delivery, opens a payment session and returns the provider's payment page. */
+  async startGatewayPayment(cartId: string, optionId: string, providerId: string, returnUrl: string, email?: string) {
+    await this.call("POST", `/store/carts/${cartId}/shipping-methods`, { option_id: optionId }, { auth: true })
+    const pc = await this.call("POST", "/store/payment-collections", { cart_id: cartId }, { auth: true })
+    const r = await this.call("POST", `/store/payment-collections/${pc.payment_collection.id}/payment-sessions`, { provider_id: providerId, data: { return_url: returnUrl, email } }, { auth: true })
+    const s = (r.payment_collection?.payment_sessions ?? []).find((x: any) => x.provider_id === providerId)
+    return s?.data?.redirect_url as string | undefined
+  }
+  completeCart(cartId: string) {
+    return this.call("POST", `/store/carts/${cartId}/complete`, undefined, { auth: true })
+  }
   order(id: string) {
     return this.call("GET", `/store/orders/${id}?fields=id,display_id,status,currency_code,total,subtotal,tax_total,shipping_total,discount_total,email,created_at,*items`, undefined, { auth: true }).then((r) => r.order)
   }

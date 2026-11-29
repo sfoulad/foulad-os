@@ -2,9 +2,11 @@
  * Catalog of payment gateways a business can connect for its OWN commerce payments. The app renders the
  * connection form from `fields` (metadata-driven); secret fields are write-only.
  *
- * integration: "available"  – usable now (sandbox)
- *              "planned"    – credentials can be stored and checked for shape, but Sedra cannot process
- *                             payments with it yet, so it cannot be enabled
+ * integration: "available"  – verified with the provider and usable
+ *              "planned"    – not yet verified with the provider: no real (live) payments
+ * implementation: "implemented_pending_verification" – Sedra's integration is built from the provider's
+ *                 documentation; it can be tested with sandbox credentials, and stays pending until the provider
+ *                 confirms it (requirements lists what is outstanding).
  * No gateway is assumed to support split payments; marketplace payouts are reported, not split.
  */
 export type ProviderField = {
@@ -26,6 +28,10 @@ export type ProviderDef = {
   modes: Array<"sandbox" | "live">
   needs_account: boolean
   medusa_provider_id: string | null
+  /** Medusa provider ids per mode for gateway integrations. */
+  medusa_provider_ids?: { sandbox: string; live: string }
+  implementation?: "available" | "implemented_pending_verification"
+  requirements?: { en: string; ar: string }[]
   supports: { refunds: boolean; partial_refunds: boolean; webhooks: boolean; saved_cards: boolean; split_payments: false }
   fields: ProviderField[]
   note?: string
@@ -43,6 +49,8 @@ export const PROVIDERS: ProviderDef[] = [
   {
     id: "tap", name: "Tap Payments", country: ["BH", "SA", "AE", "KW", "QA", "OM"], currencies: ["BHD", "SAR", "AED", "KWD", "QAR", "OMR", "USD"],
     methods: ["card", "benefit", "apple_pay"], integration: "planned", modes: ["sandbox", "live"], needs_account: true, medusa_provider_id: null,
+    medusa_provider_ids: { sandbox: "pp_tap-sandbox_sedra", live: "pp_tap_sedra" }, implementation: "implemented_pending_verification",
+    requirements: [{ en: "Tap test keys (sk_test_, pk_test_) to verify the integration", ar: "مفاتيح الاختبار من Tap للتحقق من التكامل" }, { en: "Tap merchant account approval for live payments", ar: "موافقة Tap على حساب التاجر للدفع الفعلي" }],
     supports: { refunds: true, partial_refunds: true, webhooks: true, saved_cards: true, split_payments: false },
     fields: [
       f("secret_key", "Secret key", "المفتاح السري", true, true, { pattern: "^sk_(test|live)_[A-Za-z0-9]{8,}$", sandbox_pattern: "^sk_test_" }),
@@ -53,22 +61,27 @@ export const PROVIDERS: ProviderDef[] = [
   {
     id: "benefit", name: "BENEFIT Payment Gateway", country: ["BH"], currencies: ["BHD"], methods: ["debit_card"], integration: "planned",
     modes: ["sandbox", "live"], needs_account: true, medusa_provider_id: null,
+    medusa_provider_ids: { sandbox: "pp_benefit-sandbox_sedra", live: "pp_benefit_sedra" }, implementation: "implemented_pending_verification",
+    requirements: [{ en: "BENEFIT merchant kit and test terminal (tranportal id, password, resource key) to confirm the message format", ar: "حزمة التاجر ومحطة الاختبار من BENEFIT لتأكيد صيغة الرسائل" }, { en: "BENEFIT approval for live payments", ar: "موافقة BENEFIT على الدفع الفعلي" }],
     supports: { refunds: true, partial_refunds: true, webhooks: false, saved_cards: false, split_payments: false },
     fields: [
       f("tranportal_id", "Tranportal ID", "معرف ترانسبورتال", false, true, { pattern: "^[A-Za-z0-9]{3,40}$" }),
       f("tranportal_password", "Tranportal password", "كلمة مرور ترانسبورتال", true),
-      f("resource_key", "Terminal resource key", "مفتاح المورد", true, true, { pattern: "^[A-Za-z0-9]{16,64}$" }),
+      f("resource_key", "Terminal resource key", "مفتاح المورد", true, true, { pattern: "^[A-Za-z0-9]{32}$" }),
     ],
     note: "Field names follow the BENEFIT merchant kit and will be confirmed against the provider's sandbox documentation.",
   },
   {
     id: "credimax", name: "CrediMax", country: ["BH"], currencies: ["BHD", "USD"], methods: ["card"], integration: "planned",
     modes: ["sandbox", "live"], needs_account: true, medusa_provider_id: null,
+    medusa_provider_ids: { sandbox: "pp_credimax-sandbox_sedra", live: "pp_credimax_sedra" }, implementation: "implemented_pending_verification",
+    requirements: [{ en: "CrediMax test merchant profile (TEST merchant id and API password) to verify the integration", ar: "ملف تاجر تجريبي من CrediMax للتحقق من التكامل" }, { en: "CrediMax approval for live payments", ar: "موافقة CrediMax على الدفع الفعلي" }],
     supports: { refunds: true, partial_refunds: true, webhooks: true, saved_cards: false, split_payments: false },
     fields: [
-      f("merchant_id", "Merchant ID", "رقم التاجر", false, true, { pattern: "^[A-Za-z0-9]{3,40}$" }),
+      f("merchant_id", "Merchant ID", "رقم التاجر", false, true, { pattern: "^[A-Za-z0-9]{3,40}$", sandbox_pattern: "^TEST" }),
       f("api_password", "API password", "كلمة مرور الواجهة", true),
-      f("gateway_host", "Gateway host", "عنوان البوابة", false, false, { pattern: "^[a-z0-9.-]+\\.[a-z]{2,}$" }),
+      f("gateway_host", "Gateway host", "عنوان البوابة", false, false, { pattern: "^[a-z0-9-]+\\.gateway\\.mastercard\\.com$", help: { en: "Default credimax.gateway.mastercard.com", ar: "الافتراضي credimax.gateway.mastercard.com" } }),
+      f("webhook_secret", "Webhook notification secret", "سر إشعارات الويب", true, false, { pattern: "^[A-Za-z0-9]{16,64}$", help: { en: "Merchant Administration > Admin > Webhook Notifications", ar: "إدارة التاجر > الإدارة > إشعارات الويب" } }),
     ],
     note: "Field names will be confirmed against the provider's sandbox documentation.",
   },
@@ -78,7 +91,7 @@ export const providerOf = (id: string) => PROVIDERS.find((p) => p.id === id)
 
 /** Public form metadata (no internal fields). */
 export const catalog = () =>
-  PROVIDERS.map(({ medusa_provider_id: _m, ...p }) => ({
+  PROVIDERS.map(({ medusa_provider_id: _m, medusa_provider_ids: _ids, ...p }) => ({
     ...p,
     fields: p.fields.map(({ sandbox_pattern: _s, ...x }) => x),
   }))

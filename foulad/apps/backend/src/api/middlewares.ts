@@ -4,6 +4,7 @@ import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { isPlatformAdmin } from "../lib/foulad/actor"
 import { TenantScope } from "../lib/foulad/scope"
 import { recordLegacyUse, successorPath } from "../lib/foulad/legacy"
+import { setRootContainer } from "../lib/foulad/root-container"
 
 /**
  * Core Medusa Admin routes are NOT tenant-aware, so they are reserved for
@@ -84,6 +85,8 @@ async function tenantPromotionGuard(req: MedusaRequest, res: MedusaResponse, nex
 
 export default defineMiddlewares({
   routes: [
+    // Payment providers (inside the payment module) need the application container; see lib/foulad/root-container.
+    { matcher: "*", middlewares: [(req: any, _res: any, next: any) => { setRootContainer(req.scope); next() }] },
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
     // Profile photos are sent as base64 JSON (at most 2 MB decoded); everything else keeps the default limit.
     { matcher: "/sedra/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },

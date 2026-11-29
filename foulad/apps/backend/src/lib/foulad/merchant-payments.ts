@@ -4,6 +4,8 @@ import { FouladError } from "./errors"
 import { providerOf, PROVIDERS, type ProviderDef } from "./payment-providers"
 import { fingerprintOf, open, seal } from "./secret-box"
 import { fmtMoney } from "./booking/engine"
+import { gatewayOf } from "./gateways"
+import { credentialsOf } from "./gateway-runtime"
 
 /**
  * MERCHANT commerce payments: each business connects its own gateway accounts and receives its customers'
@@ -21,6 +23,9 @@ export function view(a: any) {
     provider: a.provider,
     provider_name: def?.name ?? a.provider,
     integration: def?.integration ?? "planned",
+    // Additive: implementation state and what the provider still has to supply.
+    implementation: def?.implementation ?? null,
+    pending_requirements: def?.requirements ?? [],
     mode: a.mode,
     status: a.status,
     display_name: a.display_name,
@@ -133,10 +138,29 @@ export async function verifyAccount(c: C, tenantId: string, id: string, actor: s
   const a = await own(c, tenantId, id)
   const def = providerOf(a.provider)!
   if (a.status === "draft") throw new FouladError("conflict", "Required fields are missing", { reason: "incomplete" })
-  if (def.integration !== "available") {
+  if (!["configured", "verified", "failed", "disabled", "enabled"].includes(a.status)) throw new FouladError("conflict", "This account cannot be verified now")
+  if (def.integration !== "available" && def.implementation !== "implemented_pending_verification") {
     const u = await svc(c).updateMerchantPaymentAccounts({ id: a.id, last_error: "integration_not_available" })
     await event(c, a, "verify_skipped", actor, { reason: "integration_not_available" })
     return { verified: false, reason: "integration_not_available", message: `Sedra cannot connect to ${def.name} yet. Your credentials are stored securely and will be checked when the integration is available.`, account: view(u) }
+  }
+  const gw = gatewayOf(a.provider)
+  if (gw) {
+    // Real check with the provider (no money moves). Never echoes credentials.
+    let r: { ok: boolean; message?: string }
+    try {
+      r = await gw.testConnection(credentialsOf(a), a.mode)
+    } catch (e: any) {
+      r = { ok: false, message: e?.name === "TimeoutError" ? `${def.name} did not answer` : `Could not reach ${def.name}` }
+    }
+    if (!r.ok) {
+      const u = await svc(c).updateMerchantPaymentAccounts({ id: a.id, status: "failed", verified_at: null, last_error: r.message ?? "verification_failed" })
+      await event(c, a, "verify_failed", actor, { message: r.message ?? null })
+      return { verified: false, reason: "provider_rejected", message: r.message ?? `${def.name} did not accept these credentials`, account: view(u) }
+    }
+    const u = await svc(c).updateMerchantPaymentAccounts({ id: a.id, status: "verified", verified_at: new Date(), last_error: null })
+    await event(c, a, "verified", actor, { message: r.message ?? null })
+    return { verified: true, message: r.message ?? null, pending_verification: def.implementation === "implemented_pending_verification", account: view(u) }
   }
   const u = await svc(c).updateMerchantPaymentAccounts({ id: a.id, status: "verified", verified_at: new Date(), last_error: null })
   await event(c, a, "verified", actor)
@@ -147,7 +171,7 @@ export async function setEnabled(c: C, tenantId: string, id: string, actor: stri
   const a = await own(c, tenantId, id)
   const def = providerOf(a.provider)!
   if (enabled) {
-    if (def.integration !== "available") throw new FouladError("conflict", `${def.name} cannot process payments on Sedra yet`, { reason: "integration_not_available" })
+    if (def.integration !== "available" && def.implementation !== "implemented_pending_verification") throw new FouladError("conflict", `${def.name} cannot process payments on Sedra yet`, { reason: "integration_not_available" })
     if (a.mode !== "sandbox") throw new FouladError("forbidden", "Live payment processing is not authorized on Sedra yet", { reason: "live_payments_not_authorized" })
     if (!["verified", "disabled"].includes(a.status) || !a.verified_at) throw new FouladError("conflict", "Verify the account before enabling it", { reason: "not_verified" })
   }
@@ -176,7 +200,8 @@ export async function storefrontProviders(c: C, tenantId: string) {
   const out = [{ id: "pp_sedra_sandbox", provider: "sedra_sandbox", name: "Sedra sandbox", mode: "sandbox" }]
   for (const a of enabled) {
     const def = providerOf(a.provider)
-    if (def?.medusa_provider_id) out.push({ id: def.medusa_provider_id, provider: def.id, name: a.display_name || def.name, mode: a.mode })
+    const pid = def?.medusa_provider_ids?.[a.mode as "sandbox" | "live"] ?? def?.medusa_provider_id
+    if (pid) out.push({ id: pid, provider: def!.id, name: a.display_name || def!.name, mode: a.mode })
   }
   return out
 }
