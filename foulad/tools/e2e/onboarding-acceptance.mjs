@@ -35,7 +35,10 @@ async function http(method, path, { token, body, pk, headers } = {}) {
 }
 const reason = (r) => r.json?.error?.details?.reason ?? r.json?.error?.code
 const show = (r) => `${r.status} ${JSON.stringify(r.json).slice(0, 300)}`
-const sql = (q) => execFileSync("docker", ["exec", PG, "psql", "-U", process.env.PG_USER || "foulad", "-d", "foulad_os", "-tAc", q], { encoding: "utf8" }).trim()
+// SQL against the local database: psql with DATABASE_URL (cloud VM), else the Postgres container (docker exec).
+const sql = (q) => (process.env.DATABASE_URL
+  ? execFileSync("psql", [process.env.DATABASE_URL, "-tAc", q], { encoding: "utf8" })
+  : execFileSync("docker", ["exec", PG, "psql", "-U", process.env.PG_USER || "foulad", "-d", "foulad_os", "-tAc", q], { encoding: "utf8" })).trim()
 
 async function signIn(email) {
   const r = await http("POST", "/sedra/app/auth/dev", { body: { secret: SECRET, email } })
