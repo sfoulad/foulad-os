@@ -25,9 +25,11 @@ function kv() {
 }
 const authz = (extra = {}) => JSON.stringify({ oauthReq: { clientId: "c", redirectUri: "https://claude.ai/api/mcp/auth_callback", scope: [] }, client: { name: null, client_id: "c", metadata_host: null, verified_domain: null, verified_platform: null, redirect_loopback: false }, csrf: "x".repeat(32), ...extra })
 const calls = []
+const bodies = []
 globalThis.fetch = async (url, init) => {
   const u = String(url)
   calls.push(u)
+  if (init?.body) bodies.push({ url: u, body: JSON.parse(init.body) })
   if (u.endsWith("/sedra/app/auth/apple") || u.endsWith("/sedra/app/auth/google")) return Response.json({ access_token: "acc", refresh_token: "fos_rt_x", expires_in: 900 })
   if (u.endsWith("/sedra/app/me")) return Response.json({ user: { id: "usr_1" } })
   if (u.endsWith("/sedra/app/auth/logout")) return Response.json({ signed_out: true })
@@ -65,9 +67,12 @@ test("Apple: a token posted for an authorization this browser did not open is re
 test("Apple: the browser that opened the authorization signs in; two tabs each work", async () => {
   const env = await setup()
   const cookie = `__Host-sedra_login=${A}.${B}`
+  bodies.length = 0
   const a = await post(env, "/authorize/apple", { state: A, id_token: "apple.id.token" }, cookie)
   assert.equal(a.status, 303)
   assert.equal(sessionSet(a), true)
+  // Core verifies the token against THIS authorization's nonce (and Apple's issuer and audience).
+  assert.equal(bodies.find((x) => x.url.endsWith("/auth/apple")).body.nonce, "apple-raw-nonce-A")
   // The used binding is dropped; the other tab's stays.
   assert.match(a.headers.get("set-cookie") ?? "", new RegExp(`__Host-sedra_login=${B};`))
   const b = await post(env, "/authorize/apple", { state: B, id_token: "apple.id.token" }, `__Host-sedra_login=${B}`)
@@ -82,9 +87,13 @@ test("Google: the ID token's nonce names the authorization, which must be bound 
   assert.equal(sessionSet(foreign), false)
   assert.equal((await g("googleNonceA0123456789abc", undefined)).status, 400)
   assert.equal((await g("unknownNonce0123456789abcd", A)).status, 400)
+  bodies.length = 0
   const ok = await g("googleNonceA0123456789abc", `${B}.${A}`)
   assert.equal(ok.status, 303)
   assert.equal(sessionSet(ok), true)
+  assert.equal(bodies.find((x) => x.url.endsWith("/auth/google")).body.nonce, "googleNonceA0123456789abc")
+  // A token whose nonce belongs to another authorization of this browser cannot complete this one: it completes its own.
+  assert.match(ok.headers.get("location") ?? "", new RegExp(`s=${A}$`))
   // The fixed login_uri takes no query string.
   assert.equal((await post(env, `/authorize/google?s=${A}`, { credential: idToken("googleNonceA0123456789abc"), g_csrf_token: "t" }, `g_csrf_token=t; __Host-sedra_login=${A}`)).status, 403)
 })

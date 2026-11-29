@@ -9,9 +9,11 @@ import crypto from "crypto"
  * 1. The Sedra MCP gateway's forwarded client IP, only when it carries a valid HMAC made with
  *    MCP_GATEWAY_SHARED_SECRET (Railway and Worker secret) over "<ip>.<unix seconds>", at most 60 s old. Without it
  *    every sign-in that passes through the gateway would share the gateway's egress address.
- * 2. x-real-ip, which Railway's edge sets to the connecting client's address (header name configurable with
- *    SEDRA_TRUSTED_IP_HEADER; "none" disables it).
- * 3. The right-most x-forwarded-for entry (added by the nearest proxy), then the socket address.
+ * 2. A proxy header ONLY when explicitly configured with SEDRA_TRUSTED_IP_HEADER (for example x-real-ip, once
+ *    proven in production that the platform overwrites it). By default no such header is trusted: a client may send
+ *    its own X-Real-IP.
+ * 3. The right-most x-forwarded-for entry (appended by the platform proxy), then the socket address.
+ * GET /sedra/app/diagnostics/client-ip (dev-secret guarded) shows the caller's own view, to prove this in production.
  */
 export const GATEWAY_IP_HEADER = "x-sedra-client-ip"
 export const GATEWAY_IP_TS_HEADER = "x-sedra-client-ip-ts"
@@ -56,16 +58,32 @@ export function verifiedGatewayCimd(headers: Headers, secret = process.env.MCP_G
   return id
 }
 
-export function clientIp(req: Req, env: Record<string, string | undefined> = process.env): string {
+export type ClientIpSource = "gateway_signed" | "trusted_header" | "x_forwarded_for_rightmost" | "socket" | "unknown"
+
+/** The chosen IP and where it came from (see clientIp). */
+export function clientIpDetails(req: Req, env: Record<string, string | undefined> = process.env): { ip: string; source: ClientIpSource; trusted_header: string | null } {
   const fromGateway = verifiedGatewayIp(req.headers, env.MCP_GATEWAY_SHARED_SECRET ?? "")
-  if (fromGateway) return fromGateway
-  const trusted = (env.SEDRA_TRUSTED_IP_HEADER ?? "x-real-ip").toLowerCase()
-  if (trusted !== "none") {
+  const configured = (env.SEDRA_TRUSTED_IP_HEADER ?? "").trim().toLowerCase()
+  // A proxy header is trusted only when explicitly configured (and never one a client may always set itself).
+  const trusted = configured && configured !== "none" && /^[a-z0-9-]{1,64}$/.test(configured) && !["x-forwarded-for", "cf-connecting-ip"].includes(configured) ? configured : null
+  if (fromGateway) return { ip: fromGateway, source: "gateway_signed", trusted_header: trusted }
+  if (trusted) {
     const v = one(req.headers[trusted])
-    if (v && plausibleIp(v)) return v
+    if (v && plausibleIp(v)) return { ip: v, source: "trusted_header", trusted_header: trusted }
   }
-  const xff = one(req.headers["x-forwarded-for"]).split(",").map((s) => s.trim()).filter(Boolean)
+  // The right-most entry is the one appended by the platform proxy in front of Core; entries to its left are
+  // whatever the client sent.
+  const xff = String(Array.isArray(req.headers["x-forwarded-for"]) ? req.headers["x-forwarded-for"].join(",") : req.headers["x-forwarded-for"] ?? "").split(",").map((s) => s.trim()).filter(Boolean)
   const last = xff[xff.length - 1]
-  if (last && plausibleIp(last)) return last
-  return req.ip || req.socket?.remoteAddress || "unknown"
+  if (last && plausibleIp(last)) return { ip: last, source: "x_forwarded_for_rightmost", trusted_header: trusted }
+  const socket = req.socket?.remoteAddress || req.ip
+  if (socket) return { ip: socket, source: "socket", trusted_header: trusted }
+  return { ip: "unknown", source: "unknown", trusted_header: trusted }
 }
+
+export function clientIp(req: Req, env: Record<string, string | undefined> = process.env): string {
+  return clientIpDetails(req, env).ip
+}
+
+/** Candidate headers as THIS request carried them (for the caller's own diagnostics; nothing is stored). */
+export const CLIENT_IP_CANDIDATE_HEADERS = ["x-real-ip", "x-forwarded-for", "cf-connecting-ip", "true-client-ip", "forwarded", "x-railway-edge", GATEWAY_IP_HEADER, GATEWAY_IP_TS_HEADER] as const
