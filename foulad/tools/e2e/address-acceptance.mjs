@@ -41,8 +41,11 @@ const PLACES = [
 const evidence = []
 console.log(`Address intelligence acceptance against ${BASE}`)
 const adminTok = (await http("POST", "/sedra/app/auth/dev", { body: { secret: SECRET, email: SUPER } })).json.access_token
-const pol = (key, value) => http("POST", "/sedra/app/admin/onboarding/policy", { token: adminTok, body: { key, value, reason: "address acceptance" } })
+const IS_ADMIN = (await http("GET", "/sedra/app/me", { token: adminTok })).json?.is_super_admin === true
+const pol = (key, value) => IS_ADMIN ? http("POST", "/sedra/app/admin/onboarding/policy", { token: adminTok, body: { key, value, reason: "address acceptance" } }) : null
 await pol("delivery_address_enforcement", "warn")
+let skipped = 0
+const adminOnly = async (name, fn) => { if (IS_ADMIN) return check(name, fn); skipped++; console.log(`  skip ${name} (platform admin, local only)`) }
 const ctx = {}
 const uniqueBuilding = () => String(800 + crypto.randomInt(0, 9000))
 
@@ -136,11 +139,13 @@ await check("checkout: saved address reused; incomplete Bahrain delivery refused
   await http("POST", `/store/carts/${cart.id}/shipping-methods`, { token: ctx.cust.token, pk: PK, body: { option_id: opt.id } })
   const pc = (await http("POST", "/store/payment-collections", { token: ctx.cust.token, pk: PK, body: { cart_id: cart.id } })).json.payment_collection
   await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { token: ctx.cust.token, pk: PK, body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
-  await pol("delivery_address_enforcement", "enforce")
-  const refused = await http("POST", `/store/carts/${cart.id}/complete`, { token: ctx.cust.token, pk: PK })
-  assert(refused.status === 400 && JSON.stringify(refused.json).includes("delivery_address_incomplete"), show(refused))
-  const strict = await http("POST", `/store/sedra/carts/${cart.id}/delivery-address`, { token: ctx.cust.token, pk: PK, body: { address: { country_code: "bh", block: "322" } } })
-  assert(strict.status === 400 && strict.json.error.details.reason === "delivery_address_incomplete", show(strict))
+  if (IS_ADMIN) {
+    await pol("delivery_address_enforcement", "enforce")
+    const refused = await http("POST", `/store/carts/${cart.id}/complete`, { token: ctx.cust.token, pk: PK })
+    assert(refused.status === 400 && JSON.stringify(refused.json).includes("delivery_address_incomplete"), show(refused))
+    const strict = await http("POST", `/store/sedra/carts/${cart.id}/delivery-address`, { token: ctx.cust.token, pk: PK, body: { address: { country_code: "bh", block: "322" } } })
+    assert(strict.status === 400 && strict.json.error.details.reason === "delivery_address_incomplete", show(strict))
+  } else skipped++
   const saved = await http("POST", `/store/sedra/carts/${cart.id}/delivery-address`, { token: ctx.cust.token, pk: PK, body: { address_id: ctx.addressId } })
   assert(saved.status === 200 && saved.json.ok && saved.json.address.flat === "3", show(saved))
   const other = await http("POST", `/store/sedra/carts/${cart.id}/delivery-address`, { pk: PK, body: { address_id: ctx.addressId } })
@@ -200,7 +205,7 @@ await check("branches and booking locations use the same address standard", asyn
   assert(ok.status === 200 && ["pin_confirmed", "community_confirmed"].includes(ok.json.data.address.verification), show(ok))
 })
 
-await check("admin: schemas, block index (with open-data source) and area curation", async () => {
+await adminOnly("admin: schemas, block index (with open-data source) and area curation", async () => {
   const b = await http("GET", "/sedra/app/admin/address/blocks?country=bh&q=322", { token: adminTok })
   assert(b.json.blocks[0].code === "322" && b.json.blocks[0].source === "iga_open_data_places" && b.json.count >= 1, show(b))
   const cur = await http("POST", "/sedra/app/admin/address/blocks/322", { token: adminTok, body: { area_name: "Hoora", area_name_ar: "الحورة" } })
@@ -214,5 +219,5 @@ await check("admin: schemas, block index (with open-data source) and area curati
 
 console.log("\nKnown public addresses (official coordinates vs. Sedra block lookup):")
 for (const e of evidence) console.log(`  ${e.place.padEnd(26)} block ${e.block}  official ${e.official.join(",")}  returned ${e.returned.map((x) => x.toFixed(6)).join(",")}  ${e.distance_m} m  (${e.region}, ±${e.accuracy_m} m)`)
-console.log(`\n${total - failed}/${total} passed`)
+console.log(`\n${total - failed}/${total} passed${skipped ? `, ${skipped} skipped (platform admin, local only)` : ""}`)
 process.exit(failed ? 1 : 0)

@@ -1,6 +1,6 @@
 # Sedra Address Intelligence and standard addresses
 
-Status: implemented and tested locally on 2026-11-29 (suite `tools/e2e/address-acceptance.mjs`). Not yet deployed.
+Status: implemented and tested on 2026-11-29 (suite `tools/e2e/address-acceptance.mjs`). Delivery enforcement starts in `warn` mode.
 All API changes are additive. Every existing customer address and historical order is preserved.
 
 ## Findings (government GIS, 2026-11-29)
@@ -104,7 +104,7 @@ Creating or revoking share links is human-only.
   - `enforce` refuses `/store/carts/{id}/complete` for a delivery (not pickup) without a complete structured address and confirmed location (`delivery_address_incomplete`).
 - **Switch to `enforce` only after** storefront checkout and Sedra Apple send structured addresses through `/store/sedra/carts/{id}/delivery-address`. Today's storefront sends one free-text line.
 - **Order snapshot.** On `order.placed`, `order.metadata.sedra_delivery` stores `{ v, captured_at, address, hash, method, quality, delivery }`. It is written once and never changed, so later edits to a saved address don't affect orders. Orders placed earlier keep their stored address and are shown with `immutable: false`.
-- **Existing addresses.** The one-time migration script `address-intelligence-setup` loads the block index and adds `sedra_address` to saved customer addresses without changing any existing field. Legacy addresses are marked `legacy_unstructured` or `unverified`. Nothing is guessed.
+- **Existing addresses.** The one-time migration script `address-intelligence-setup` only loads the block index. Existing customer addresses and orders are **not written**: their structured view (`legacy_unstructured` or `unverified`) is derived on read, and an address gains a stored `sedra_address` only when its owner saves it again.
 
 ## Prepared for Sedra Driver (not built yet)
 
