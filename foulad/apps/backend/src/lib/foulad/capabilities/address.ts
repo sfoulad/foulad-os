@@ -20,7 +20,7 @@ defineCapability({
 defineCapability({
   name: "orders.delivery_location.get",
   title: "Order delivery location",
-  description: "The delivery address and map location of one of this business's orders (the immutable snapshot taken when the order was placed), with directions links. Contact numbers are masked for AI assistants.",
+  description: "The delivery address and map location of one of this business's orders (the immutable snapshot taken when the order was placed), with directions links. For AI assistants and API clients the view is redacted: area and block, a map point rounded to about 100 m (directions use the rounded point), a masked contact number, and no recipient name, road, building, flat, floor or instructions.",
   action: "read", scope: "orders:read", minRole: "operator", tenantScoped: true, vendorAware: true, returnsUntrustedContent: true,
   input: z.object({ order_id: z.string().min(3).max(64) }).strict(),
   handler: async (ctx, i) => orderDeliveryLocation(ctx.container, { tenantId: ctx.tenantId!, vendorId: (ctx as any).vendorId ?? null, actor: ctx.actor }, i.order_id),

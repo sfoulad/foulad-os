@@ -21,8 +21,9 @@ locator requests `outSR=4326` and gets WGS84 directly.
 
 1. **Official locator.** The Bahrain government ArcGIS query. Off until iGA issues Sedra a token: set
    `SEDRA_BH_LOCATOR=authorized` and `BH_LOCATOR_TOKEN` (optional `BH_LOCATOR_URL`). Result: `verified_official`.
-2. **Building cache.** Map points that people confirmed for a building/road/block. Stored anonymously (no customer,
-   order or person). Two confirmations within 75 m mark an entry `confirmed`. A far-off confirmation marks it `disputed`.
+2. **Building cache.** Map points that people confirmed for a building/road/block, learned from fulfilled delivery
+   orders. Stored anonymously (no customer, order or person). Two confirmations within 75 m mark an entry `confirmed`.
+   A far-off confirmation marks it `disputed`. Only `confirmed` and `official` entries are ever returned.
 3. **Block index.** The block centre and radius from the open-data extract (`data/bh-blocks.json`: 416 blocks, 392
    with a governorate). Blocks missing from the index get a governorate only when at least 85% of neighbouring
    blocks agree. Area names are curated by Platform Admin, never guessed.
@@ -81,20 +82,24 @@ Arabic-Indic script are accepted.
 | `POST /sedra/address/validate` | `{ purpose, address }` returns `ok`, `errors[]` (field, reason), `warnings[]` (for example `pin_far_from_block`), the normalized `address` and the resolution. Nothing is stored. |
 | `POST /store/sedra/carts/{id}/delivery-address` | Publishable key; shopper sign-in optional. `{ address }` or `{ address_id }` (a saved address, owner only) sets the cart's delivery address. Returns `ok`, `errors`, `warnings`, `address`, `enforcement`. Shoppers never need phone verification. |
 | `/sedra/customer/account/addresses` | Existing. Additive inputs: `recipient_name`, `floor`, `location { lat, lng, source, confirmed }`. Additive outputs: `sedra_address`, `ready_for_delivery`, `missing_for_delivery`. The same address book serves every Sedra store. |
-| `GET /sedra/app/businesses/{t}/orders/{id}/delivery-location` | Operators and above, own orders only (vendors: their own shares). Returns the immutable snapshot, address, location and directions (Google Maps, Apple Maps, Waze, `geo:`). No API keys involved. |
+| `GET /sedra/app/businesses/{t}/orders/{id}/delivery-location` | Operators and above, own orders only (marketplace vendor seats are refused by `tenantFor`; the vendor-aware capability limits vendors to their own orders). Returns the immutable snapshot, address, location and directions (Google Maps, Apple Maps, Waze, `geo:`). No API keys involved. |
 | `GET`/`POST /sedra/app/businesses/{t}/orders/{id}/location-shares` | Managers and above. `{ hours: 1-72, include_contact? }` creates a link `…/sedra/sites/location/{token}`: expiring, revocable, view-counted, audited. Without `include_contact`, only the first name and no phone are shown. |
 | `POST …/location-shares/{share}/revoke` | Stops a shared link immediately (audited). |
-
-Listing, creating and revoking share links check that the order belongs to the business and, for a vendor-scoped
-person, to their vendor; a share can only be revoked through its own order.
 | `GET /sedra/sites/location/{token}` | Courier view: `private, no-store`, `noindex`, rate-limited. |
 | `GET /sedra/app/admin/address/blocks?country&q` | Platform Admin. Block index with source and extraction date. |
 | `POST /sedra/app/admin/address/blocks/{code}` | `{ area_name, area_name_ar }`. Curate area names. |
 | `POST /sedra/app/admin/address/blocks/refresh` | Reload the bundled open-data extract. |
 
+Share links:
+- Listing, creating and revoking check that the order belongs to the business. A share can only be revoked through its own order.
+- The routes need a manager, and `tenantFor` refuses marketplace vendor seats above viewer, so vendor seats cannot manage share links at all.
+- A link stops working when it expires or is revoked, when the order is canceled (`order.canceled`) or delivered (`delivery.created`), and when the person who created it is no longer a manager or owner of the business. The last check runs on every view, so member removal or demotion through any path stops their links.
+- Links stay valid between fulfilment and delivery, which is when a courier uses them.
+- The view counter is incremented in the same SQL statement that checks revocation and expiry.
+
 Capabilities (MCP and app invoke):
 - `address.resolve`
-- `orders.delivery_location.get` (contact numbers masked for AI)
+- `orders.delivery_location.get`. For AI assistants and API clients the view is redacted (`redacted: true`, same keys): country, area, region, block, city and postal code, a map point rounded to 3 decimals (about 100 m, `rounded: true`, `accuracy_m` at least 100), directions built from the rounded point, and a masked contact number. There is no recipient name, road, building, flat, floor, instructions or address lines. People in the Sedra app see the full address.
 - `locations.address.set` (branches, validated, dry_run)
 - `bookings.locations.upsert` (now accepts `structured_address`)
 
@@ -105,9 +110,22 @@ Creating or revoking share links is human-only.
 - Policy `delivery_address_enforcement`: `off`, `warn` (default) or `enforce`. Set it with `POST /sedra/app/admin/onboarding/policy`; it is kept in history.
   - `warn` accepts the order, and `metadata.sedra_delivery.quality` shows the address quality.
   - `enforce` refuses `/store/carts/{id}/complete` for a delivery (not pickup) without a complete structured address and confirmed location (`delivery_address_incomplete`).
-  - Completeness is re-derived from the stored `sedra_address` fields at checkout (`storedDeliveryStatus`). The `metadata.sedra_address_complete` flag is informational only, because address metadata is writable through the standard Medusa `POST /store/carts/{id}`.
-  - A structured address whose Medusa columns (`address_1`, `country_code`) were changed later through the standard cart API is refused as `delivery_address_stale`. Clients must set delivery addresses through `/store/sedra/carts/{id}/delivery-address`.
-- **Building cache contributions** come from placed orders (once per order, on `order.placed`), from signed-in customers saving an address, and from merchant branch addresses. Anonymous cart edits and `/sedra/address/validate` never write to the cache.
+  - **Where it runs.** The check runs inside cart completion, in the `completeCartWorkflow` validate hook (`src/workflows/hooks/complete-cart-guards.ts`, `lib/foulad/address/checkout-guard.ts`). Payment webhooks (`processPaymentWorkflow`) and server-side completions are therefore checked too.
+    - The same hook applies the onboarding commercial lock (`assertCartCommercial`), with the sandbox test-checkout exception (`isSandboxTestCart`).
+    - The HTTP middlewares on `/store/carts/{id}/complete` stay in place for clear error responses.
+  - **Nothing stored is trusted.** Address metadata is writable through the standard Medusa `POST /store/carts/{id}`, so:
+    - Every server-written `sedra_address` carries `sedra_address_sig`, an HMAC over its canonical JSON. The key is `SEDRA_ADDRESS_SIGNING_KEY`, otherwise derived from `COOKIE_SECRET` / `JWT_SECRET`. Unsigned or edited addresses are refused (`delivery_address_unsigned`).
+    - Every Medusa column `toMedusaAddress` writes (first and last name, phone, `address_1`, `address_2`, city, province, postal code, country) must still match. Otherwise the reason is `delivery_address_stale`.
+    - Required fields, patterns and the contact number are re-validated.
+    - The location must be a confirmed `pin`, `device_gps` or `building_cache` point inside the country. `official_locator` and `verified_official` are accepted only while the official locator is authorized.
+    - Finally, `validateAddress(stored, "delivery")` runs again on the server.
+    - `metadata.sedra_address_complete` is informational only.
+  - Clients must set delivery addresses through `/store/sedra/carts/{id}/delivery-address`. Carts whose address was set before signatures existed must set it again before `enforce`.
+- **Building cache contributions** come from two places:
+  - Fulfilled or delivered orders (`order.fulfillment_created`, `delivery.created`): delivery only, never pickup, with a signed complete address. Each order contributes at most once, and each customer at most once per building. The per-customer marker is `order.metadata.sedra_building_contribution` on the customer's own order, so the cache itself stores no person.
+  - Merchant branch addresses (`locations.address.set`, entered by staff). This was kept on purpose.
+  - The cache only accepts confirmed person-placed pins inside the country bounding box, for a block in the official index, near the block. Cart edits, customer address-book saves and `/sedra/address/validate` never write to it.
+- **Public resolve** only reveals building-cache entries that are `confirmed` (two agreeing deliveries) or `official`. They are attributed "Sedra community-confirmed location", not iGA open data, and community entries still ask for pin confirmation.
 - **Switch to `enforce` only after** storefront checkout and Sedra Apple send structured addresses through `/store/sedra/carts/{id}/delivery-address`. Today's storefront sends one free-text line.
 - **Order snapshot.** On `order.placed`, `order.metadata.sedra_delivery` stores `{ v, captured_at, address, hash, method, quality, delivery }`. It is written once and never changed, so later edits to a saved address don't affect orders. Orders placed earlier keep their stored address and are shown with `immutable: false`.
 - **Existing addresses.** The one-time migration script `address-intelligence-setup` only loads the block index. Existing customer addresses and orders are **not written**: their structured view (`legacy_unstructured` or `unverified`) is derived on read, and an address gains a stored `sedra_address` only when its owner saves it again.
@@ -141,7 +159,7 @@ Changes needed before the policy can be switched to `enforce`:
    selectable. The "save this address" checkbox must send `block`, `flat`, `floor`, `recipient_name` and the confirmed
    `location` (today it sends `area` in place of the block and no location).
 6. **Errors at place order.** `POST /store/carts/{id}/complete` can return 400 `delivery_address_incomplete` (reason
-   `delivery_address_missing`, `delivery_address_incomplete` or `delivery_address_stale`). Redirect to
+   `delivery_address_missing`, `delivery_address_incomplete`, `delivery_address_stale` or `delivery_address_unsigned`). Redirect to
    `/checkout?edit=2` with a localized message.
 7. **Account pages** (`account.tsx` `AddressForm`, `addressLine`): the same field split, pin and schema-driven labels.
 
@@ -159,6 +177,23 @@ Changes needed before the policy can be switched to `enforce`:
 Driver assignment, tracking, zones, distance pricing, proof of delivery and cash-on-delivery reconciliation will fill
 these fields, using the confirmed coordinates and the location-share mechanism (a driver link is a share with
 contact). Business branches carry structured, located addresses, which makes them the origin for distance pricing.
+
+## Production data cleanup (v1 → v2)
+
+- **Building cache.** Production v1 fed `foulad_geo_building` from every anonymous cart delivery-address call and from
+  customer address-book saves, so none of its entries can be trusted. Before deploying v2, soft-delete every
+  non-official entry: `update foulad_geo_building set deleted_at = now() where deleted_at is null and status <> 'official'`.
+  No official entries exist while the locator is off. The cache refills from fulfilled orders.
+- **Carts.** Open carts with a v1 `sedra_address` have no signature. In `warn` mode they still check out. Before
+  `enforce`, those shoppers must set their address again (the client calls `/store/sedra/carts/{id}/delivery-address`).
+  No data migration is needed.
+- **Saved addresses and orders** are not changed. Orders keep their snapshot, and saved addresses are re-validated
+  and signed when used at checkout.
+
+## Known limits
+
+- Per-IP rate limits read `cf-connecting-ip` / `x-forwarded-for`. Both are spoofable when the origin is reached
+  directly. The call sites are marked `TODO(clientIp)` until the Core-wide `clientIp()` helper exists.
 
 ## Owner actions
 
