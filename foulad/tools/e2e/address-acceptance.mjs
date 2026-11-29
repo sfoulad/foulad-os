@@ -173,8 +173,8 @@ await check("AI (MCP) sees the location with the contact number masked; other bu
   const OP = S.api_clients.operator.token
   const ai = await http("POST", "/sedra/agent/invoke/orders.delivery_location.get", { token: OP, body: { tenant: "qa-shop", input: { order_id: ctx.order.id } } })
   const s = JSON.stringify(ai.json)
-  assert(ai.status === 200 && s.includes("322") && !s.includes("36000002") && s.includes("*"), `ai ${s.slice(0, 300)}`)
-  assert(s.includes('"redacted":true') && !s.includes("Layla") && !s.includes('"flat":"3"') && s.includes('"rounded":true'), `AI view is redacted (no name, flat or exact point) ${s.slice(0, 300)}`)
+  assert(ai.status === 200 && s.includes("322") && !s.includes("36000002") && !s.includes("*") && s.includes('"has_phone":true'), `ai ${s.slice(0, 300)}`)
+  assert(s.includes('"redacted":true') && !s.includes("Layla") && !s.includes('"flat":"3"') && s.includes('"precision":"area"') && s.includes('"ready_for_delivery":true') && s.includes('"directions":null'), `AI view is minimum-necessary (no name, phone, flat or precise point) ${s.slice(0, 300)}`)
   const iso = await http("POST", "/sedra/agent/invoke/orders.delivery_location.get", { token: OP, body: { tenant: "arab-backup", input: { order_id: ctx.order.id } } })
   assert(iso.status >= 400, `isolation ${show(iso)}`)
   const share = await http("POST", "/sedra/agent/invoke/address.resolve", { token: OP, body: { tenant: "qa-shop", input: { country_code: "bh", block: "322" } } })
