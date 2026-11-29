@@ -82,7 +82,7 @@ await check("finance: sales report, unpaid transactions and offline summary from
 })
 
 await check("payment proposal: AI only proposes; nothing recorded until a person approves; recorded under the approver", async () => {
-  const prods = (await app("catalog.products.search", { limit: 20 })).json.data.products
+  const prods = (await app("catalog.products.search", { limit: 20, status: "published" })).json.data.products
   const v = prods.filter(NOT_SHARED).flatMap((p) => p.variants).find((x) => x.stock === null || x.stock > 1) ?? prods.filter(NOT_SHARED)[0].variants[0]
   await restock(owner, v.id)
   const mo = await app("orders.create", { items: [{ variant_id: v.id, quantity: 1 }], guest: { email: `ai-${rid()}@example.com` } }, true)

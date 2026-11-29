@@ -474,7 +474,7 @@ await check("orders: filters and per-order channel, sales channel and is_sandbox
   assert(f.json.ok && Array.isArray(f.json.data.orders), JSON.stringify(f.json).slice(0, 200))
 })
 await check("orders: manual order is pending and not paid; detail has history; cancel needs a reason and never moves money", async () => {
-  const p = (await inv5("catalog.products.search", { limit: 20 })).json.data.products.find((x) => x.variants.some((v) => (v.stock ?? 1) > 0))
+  const p = (await inv5("catalog.products.search", { limit: 20, status: "published" })).json.data.products.find((x) => x.variants.some((v) => (v.stock ?? 1) > 0))
   assert(p, "no qa product with stock")
   const v = p.variants.find((x) => (x.stock ?? 1) > 0)
   const mo = await inv5("orders.create", { guest: { name: "QA Walk In", phone: "+97300000000" }, items: [{ variant_id: v.id, quantity: 1 }], note: "QA manual order" }, true)
