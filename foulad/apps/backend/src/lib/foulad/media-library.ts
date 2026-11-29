@@ -9,6 +9,7 @@ import { FouladError } from "./errors"
 import { storeObject } from "./profile"
 import { entitlementsOf } from "./business-modules"
 import { TenantScope } from "./scope"
+import { writeSiteJson } from "./website"
 
 /**
  * Media library for storefront images (logos, banners, product photos, AI-generated art).
@@ -197,6 +198,6 @@ export async function replaceInDraft(c: C, tenantId: string, fromUrl: string, to
   const s = JSON.stringify(site.draft)
   const count = s.split(fromUrl).length - 1
   if (!count) return { replaced: 0 }
-  await svc(c).updateWebsites({ id: site.id, draft: JSON.parse(s.split(fromUrl).join(toUrl)) })
+  await writeSiteJson(c, site.id, { draft: JSON.parse(s.split(fromUrl).join(toUrl)) })
   return { replaced: count }
 }

@@ -1,3 +1,4 @@
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import crypto from "crypto"
 import { z } from "zod"
 import { WEBSITE_MODULE } from "../../modules/website"
@@ -122,6 +123,23 @@ function defaultConfig(t: any, theme: Theme): SiteConfigT {
 
 /* ------------------------------------------------------------------ site operations */
 
+/**
+ * Replaces the website's JSON configuration columns. The module's update merges JSON objects (removed keys would
+ * survive), so draft and published configurations are written as whole documents.
+ */
+const JSON_COLS = new Set(["draft", "published", "draft_changed_by"])
+export async function writeSiteJson(c: C, siteId: string, cols: { draft?: unknown; published?: unknown }, rest: Record<string, unknown> = {}) {
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const json: Record<string, unknown> = { ...cols }
+  if ("draft_changed_by" in rest) { json.draft_changed_by = rest.draft_changed_by; delete rest.draft_changed_by }
+  for (const [k, v] of Object.entries(json)) if (v !== undefined && JSON_COLS.has(k)) await pg.raw(`update foulad_website set "${k}" = ?::jsonb, updated_at = now() where id = ?`, [v === null ? null : JSON.stringify(v), siteId])
+  if (Object.keys(rest).length) await c.resolve(WEBSITE_MODULE).updateWebsites({ id: siteId, ...rest })
+  const [site] = await c.resolve(WEBSITE_MODULE).listWebsites({ id: siteId }, { take: 1 })
+  return site
+}
+
+
+
 export async function getSite(c: C, tenantId: string) {
   const svc = c.resolve(WEBSITE_MODULE)
   const [site] = await svc.listWebsites({ tenant_id: tenantId }, { take: 1 })
@@ -174,7 +192,7 @@ export async function updateDraft(c: C, tenantId: string, patch: Record<string, 
   if (!merged.success) throw new FouladError("invalid_input", "Invalid website configuration", { ...(z.treeifyError(merged.error) as any), issues: issuesOf(merged.error) })
   withIds(merged.data)
   const problems = checkCompat(theme, merged.data, await activeModules(c, tenantId))
-  const updated = await c.resolve(WEBSITE_MODULE).updateWebsites({ id: site.id, draft: merged.data, ...(themeId ? { theme_id: theme.id, theme_version: theme.version } : {}), ...(changedBy ? { draft_changed_by: { ...changedBy, at: new Date().toISOString() } } : {}) })
+  const updated = await writeSiteJson(c, site.id, { draft: merged.data }, { ...(themeId ? { theme_id: theme.id, theme_version: theme.version } : {}), ...(changedBy ? { draft_changed_by: { ...changedBy, at: new Date().toISOString() } } : {}) })
   return { site: updated, warnings: problems, revision: draftRevision(updated.draft) }
 }
 
@@ -208,7 +226,7 @@ export async function publish(c: C, tenantId: string, actor: string, note?: stri
   const svc = c.resolve(WEBSITE_MODULE)
   const version = (site.published_version ?? 0) + 1
   await svc.createWebsiteVersions({ tenant_id: tenantId, version, theme_id: theme.id, theme_version: theme.version, config: cfg, published_by: actor, note: note ?? null })
-  const updated = await svc.updateWebsites({ id: site.id, published: cfg, published_version: version, published_at: new Date() })
+  const updated = await writeSiteJson(c, site.id, { published: cfg }, { published_version: version, published_at: new Date() })
   const legacy = syncLegacy(cfg, theme)
   const tenants = c.resolve(TENANT_MODULE)
   const t = await tenants.retrieveTenant(tenantId)
@@ -221,7 +239,7 @@ export async function rollback(c: C, tenantId: string, version: number, actor: s
   const [v] = await svc.listWebsiteVersions({ tenant_id: tenantId, version }, { take: 1 })
   if (!v) throw new FouladError("not_found", "Version not found")
   const site = await getSite(c, tenantId)
-  await svc.updateWebsites({ id: site.id, draft: v.config, theme_id: v.theme_id, theme_version: v.theme_version })
+  await writeSiteJson(c, site.id, { draft: v.config }, { theme_id: v.theme_id, theme_version: v.theme_version })
   return publish(c, tenantId, actor, `rollback to version ${version}`)
 }
 
@@ -378,6 +396,6 @@ export async function discardDraft(c: C, tenantId: string, changedBy?: ChangedBy
   const site = await getSite(c, tenantId)
   if (!site.published) throw new FouladError("conflict", "The website was never published; there is nothing to go back to", { reason: "never_published" })
   const [v] = await c.resolve(WEBSITE_MODULE).listWebsiteVersions({ tenant_id: tenantId, version: site.published_version }, { take: 1 })
-  const updated = await c.resolve(WEBSITE_MODULE).updateWebsites({ id: site.id, draft: site.published, ...(v ? { theme_id: v.theme_id, theme_version: v.theme_version } : {}), draft_changed_by: changedBy ? { ...changedBy, at: new Date().toISOString(), action: "discarded" } : null })
+  const updated = await writeSiteJson(c, site.id, { draft: site.published }, { ...(v ? { theme_id: v.theme_id, theme_version: v.theme_version } : {}), draft_changed_by: changedBy ? { ...changedBy, at: new Date().toISOString(), action: "discarded" } : null })
   return { draft_revision: draftRevision(updated.draft), published_version: site.published_version }
 }
