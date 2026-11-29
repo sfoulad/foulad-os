@@ -243,6 +243,24 @@ await check("CIMD (Claude Code's published document): sign-in, consent, loopback
   ctx.cc = { access: t.json.access_token, refresh: t.json.refresh_token }
 })
 
+// Core records a verified identity only with the gateway's HMAC-signed CIMD attestation (MCP_GATEWAY_SHARED_SECRET on
+// both sides). Core reports whether its secret is configured on the dev-secret-guarded diagnostics route.
+{
+  const diag = await core("GET", "/sedra/app/diagnostics/client-ip", { headers: { "x-sedra-dev-secret": SECRET } })
+  if (diag.status === 200 && diag.json?.gateway_signature_configured) await check("Core records the identity the gateway attested: Claude Code (pinned CIMD) verified_domain, a registered (DCR) client unverified", async () => {
+    const list = (await core("GET", `/sedra/app/businesses/${ctx.tenant}/ai/connections`, { token: ctx.ownerTok })).json
+    const mine = (list.connections ?? list).filter((x) => x.authorized_by === ctx.ownerId && x.method === "oauth_login")
+    const cc = mine.find((x) => x.client_name === "Claude Code")
+    const dcr = mine.find((x) => x.client_name === "Claude")
+    assert(cc && cc.identity === "verified_domain" && cc.verified_domain === "claude.ai" && cc.platform === "Claude", `CIMD connection ${JSON.stringify(cc)} (gateway must also have MCP_GATEWAY_SHARED_SECRET)`)
+    assert(dcr && dcr.identity === "unverified" && dcr.verified_domain === null && dcr.platform === null, `DCR connection ${JSON.stringify(dcr)}`)
+    // A direct call to Core naming the pinned URL, without the gateway's signature, is never verified.
+    const direct = await core("GET", `/sedra/app/ai/authorization-options?${new URLSearchParams({ client_name: "Claude Code", client_id: CC, redirect_uri: "http://localhost:4000/callback" })}`, { token: ctx.ownerTok })
+    assert(direct.status === 200 && direct.json.client.identity === "unverified", `direct ${JSON.stringify(direct.json?.client)}`)
+  })
+  else console.log(`  skip Core-recorded client identity: ${diag.status === 200 ? "MCP_GATEWAY_SHARED_SECRET is not configured in Core" : `diagnostics route unavailable (HTTP ${diag.status}; needs this branch's Core and FOULAD_DEV_AUTH_SECRET)`}`)
+}
+
 await check("tool discovery and authorized execution: read, write dry-run, and human approval for publishing", async () => {
   const init = await mcp(ctx.cc.access, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude-code-like", version: "1" } })
   const sid = init.sid

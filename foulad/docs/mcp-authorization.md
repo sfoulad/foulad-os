@@ -139,15 +139,47 @@ unverified, although the gateway's consent page still shows its own verified lin
 Core takes the caller's IP from one helper, `clientIp(req)` (`lib/foulad/client-ip.ts`), used by every limiter. It
 never trusts `cf-connecting-ip` or the left-most `x-forwarded-for` (api.sedra.one is a direct Railway CNAME, so a
 caller could choose them). Order: the gateway's forwarded IP (`x-sedra-client-ip`, `-ts`, `-sig`: HMAC-SHA256 with
-`MCP_GATEWAY_SHARED_SECRET` over `<ip>.<unix seconds>`, at most 60 s old); then Railway's `x-real-ip`; then the
-right-most `x-forwarded-for` entry; then the socket address. Until the secret is set, sign-ins through the gateway
-share the gateway's address budget (safe, but stricter).
+`MCP_GATEWAY_SHARED_SECRET` over `<ip>.<unix seconds>`, at most 60 s old); then the right-most `x-forwarded-for`
+entry (the one appended by the platform proxy in front of Core; everything to its left is whatever the client sent);
+then the socket address. Until the secret is set, sign-ins through the gateway share the gateway's address budget
+(safe, but stricter).
 
-`SEDRA_TRUSTED_IP_HEADER` (Core env, default `x-real-ip`) names the proxy header to trust. Set it to `none` to stop
-trusting `x-real-ip`: Core then uses the right-most `x-forwarded-for` entry (the one added by the nearest proxy),
-then the socket address. Railway documents `X-Real-IP` as the client's address but not whether it overwrites a
-client-sent value: confirm once in production by sending a forged `X-Real-IP` and checking the logged address. If
-the forged value comes through, set `SEDRA_TRUSTED_IP_HEADER=none`.
+**An arbitrary client-supplied `X-Real-IP` is never trusted by default.** `SEDRA_TRUSTED_IP_HEADER` (Core env, unset
+by default) can name one proxy header to trust after the signed gateway IP, for example `x-real-ip`, but only once
+production has shown that the platform overwrites it (use the diagnostics route below). `cf-connecting-ip` and
+`x-forwarded-for` cannot be configured this way; `none` or unset means no such header.
+
+### Client IP diagnostics (reserved test path)
+
+`GET /sedra/app/diagnostics/client-ip` (also `/foulad/app/…`) shows how Core sees the caller's own request, to prove
+the trust order in production without assumptions:
+
+```
+curl -s https://api.sedra.one/sedra/app/diagnostics/client-ip -H "x-sedra-dev-secret: $DEV_SECRET" \
+  -H "X-Real-IP: 1.2.3.4" -H "X-Forwarded-For: 5.6.7.8"
+```
+
+- Guarded like the developer sign-in: 404 unless `FOULAD_DEV_AUTH_SECRET` (32+ characters) is set, 401 for a wrong
+  secret. The secret travels in the `x-sedra-dev-secret` header, never in the URL, and is never echoed. 10 requests
+  per minute.
+- Returns only this request's view: `ip`, `source` (`gateway_signed`, `trusted_header`, `x_forwarded_for_rightmost`,
+  `socket`), `trusted_header`, `gateway_signature_configured`, `socket_address`, and `candidate_headers` (the
+  caller's own `x-real-ip`, `x-forwarded-for`, `cf-connecting-ip`, `true-client-ip`, `forwarded`, `x-railway-edge`
+  and gateway IP headers as received). Nothing is stored or logged, and nothing about other users is returned.
+- Expected in production: the forged `1.2.3.4` and `5.6.7.8` never appear as `ip`. If `x-forwarded-for` arrives as
+  `5.6.7.8, <your real address>`, the platform appends, and the default order is correct. Only if `x-real-ip` shows
+  your real address despite the forged one may `SEDRA_TRUSTED_IP_HEADER=x-real-ip` be set.
+
+## What OAuth sign-in validates (and where it is tested)
+
+| Check | Where | Tests |
+| --- | --- | --- |
+| Authorization state: single use, bound to the browser | Gateway: KV state, atomic `AuthzClaim` claim before Core; `__Host-sedra_login` cookie for Apple and Google posts; CSRF token and same-origin check for every other post | `oauth-flow.test.mjs` (single use), `login-binding.test.mjs`, `qa-apple-login-csrf.test.mjs`, acceptance (double submit, login CSRF) |
+| Nonce bound to the authorization | Gateway sends the authorization's own Apple and Google nonce; Core compares (Apple: SHA-256 of the raw nonce; Google: the nonce claim, required) | `login-binding.test.mjs`, `provider-tokens.unit.spec.ts` |
+| Issuer | Core: Apple `https://appleid.apple.com`; Google `https://accounts.google.com` or `accounts.google.com` | `provider-tokens.unit.spec.ts` |
+| Audience of the ID token | Core: `APPLE_AUDIENCES` (Services ID and app ids), `GOOGLE_AUDIENCES` (web client id) | `provider-tokens.unit.spec.ts` |
+| Signature | Core: provider JWKS, RS256 only | `provider-tokens.unit.spec.ts` |
+| Access-token audience at the MCP resources | Gateway: exact resource match (`/` or `/mcp`); refresh cannot switch | `routing.test.mjs`, acceptance (strict audience), the compatibility run |
 
 ## Gateway configuration
 
