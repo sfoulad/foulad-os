@@ -9,6 +9,7 @@ import { resolveTenant } from "../pipeline"
 import type { Actor } from "../authz"
 import { getPolicy } from "./policy"
 import { revokeInvitations } from "./invitations"
+import { isPermanentQaBusiness, logPermanentQaRefusal, PERMANENT_QA_REASON } from "./qa-permanent"
 
 /**
  * Production QA reviewer: a reserved test identity listed in policy qa_reviewers may review, run expiry for and
@@ -69,6 +70,8 @@ export async function qaCleanup(c: C, actor: { id: string }, opts: { dry_run?: b
   for (const id of ids) {
     const t = listed.find((x: any) => x.id === id)
     const o = t?.settings?.onboarding
+    // Defence in depth on top of the suite-only rule: a designated permanent QA business is never cleaned up.
+    if (isPermanentQaBusiness(t ?? { id })) { refused.push({ tenant_id: id, reason: PERMANENT_QA_REASON }); await logPermanentQaRefusal(c, t ?? { id }, "qa.cleanup", `qa_reviewer:${actor.id}`); continue }
     if (!t || !isTestBusiness(t) || o?.self_service !== true || o?.qa_plan !== true) refused.push({ tenant_id: id, reason: "not_a_qa_business" })
     else if (!isQaSuiteIdentity(emailOf.get(o.created_by))) refused.push({ tenant_id: id, reason: "not_created_by_qa_suite_identity" })
     else targets.push(t)
@@ -78,7 +81,7 @@ export async function qaCleanup(c: C, actor: { id: string }, opts: { dry_run?: b
   const invites = only.length ? (await s.listRegistrationInvitations({ status: "pending", email: only }, { take: 500 })).filter((i: any) => i.email && isTestEmail(i.email) && isQaSuiteIdentity(i.email)) : []
   let revoked = 0
   if (!opts.dry_run) {
-    for (const t of targets) if (t.status !== "suspended") await tenants.updateTenants({ id: t.id, status: "suspended", settings: { ...(t.settings ?? {}), qa_cleaned_up_at: new Date().toISOString() } })
+    for (const t of targets) if (t.status !== "suspended" && !isPermanentQaBusiness(t)) await tenants.updateTenants({ id: t.id, status: "suspended", settings: { ...(t.settings ?? {}), qa_cleaned_up_at: new Date().toISOString() } })
     // Conditional (pending only): an invitation used between the listing and this update keeps "used".
     if (invites.length) revoked = (await revokeInvitations(c, `qa_reviewer:${actor.id}`, invites.map((i: any) => i.id))).length
     await audit(c, actor.id, null, "qa.cleanup", { businesses: targets.map((t: any) => t.handle), refused, invitations: revoked })

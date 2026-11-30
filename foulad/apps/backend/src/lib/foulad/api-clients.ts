@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { assertNotPermanentQa } from "./onboarding/qa-permanent"
 import { FouladError } from "./errors"
 import { ALL_SCOPES, READ_ONLY_SCOPES, hasRole, offeredScopes, type Actor } from "./authz"
 import { generateSecret } from "./keys"
@@ -66,6 +67,12 @@ export async function revokeApiClient(container: Container, actor: Actor, id: st
   if (!client) throw new FouladError("not_found", "API client not found")
   const members = await svc.listTenantMembers({ actor_type: "api_client", actor_id: client.id })
   if (!actor.platformAdmin && !members.some((m: any) => hasRole(actor, m.tenant_id, "owner"))) throw new FouladError("not_found", "API client not found")
+  // A QA session (QA secret) cannot revoke credentials of a permanent QA business, except a credential it issued
+  // itself (the suites' own temporary clients). Owners signed in normally and platform admins can.
+  if (actor.qaSession && !actor.platformAdmin && client.created_by !== actor.id) {
+    const tenants = members.length ? await svc.listTenants({ id: [...new Set(members.map((m: any) => m.tenant_id))] }, { take: members.length }) : []
+    for (const t of tenants) await assertNotPermanentQa(container, t, "api_client.revoke", `user.qa:${actor.id}`)
+  }
   if (client.status !== "revoked") await svc.updateApiClients({ id: client.id, status: "revoked" })
   return { id: client.id, status: "revoked" as const }
 }
