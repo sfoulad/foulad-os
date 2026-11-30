@@ -657,11 +657,29 @@ the Office dashboard keeps the workforce and consolidated performance. Checked a
 
 ## 17. Decisions log
 
-Source: relayed by Sedra-Apple on 2026-11-30, recorded in Apple's POLICY; pending direct confirmation in the Core
-session. The policy text is not restated here.
+Source: Owner approval, confirmed directly in the Core session on 2026-11-30 (also recorded in Apple's POLICY). The
+policy text is not restated here.
 
 | # | Decision | Effect on this proposal |
 | --- | --- | --- |
-| D1 | The 70-skill catalogue and this architecture are the strategic roadmap. Wave 1 (the 12 P0 skills) is approved for implementation after the current release and infrastructure obligations, reusing PR #45 with no duplicate execution systems. Wave 2 follows Wave 1's integration, verification and acceptance. No BLOCKED skill is implemented until its dependency is available and approved. | Catalogue §5 waves; capability roadmap (`living-workforce-capability-roadmap.md`) |
-| D2 | Time Sensitive notifications approved with refinements: qualification by business impact with merchant-configurable thresholds, the daily cap as a merchant preference (default 3), enumerated critical exceptions, grouping, escalation, dedupe, preferences, specialist identity | §7.1 |
-| D3 | Apple-side dashboard change: the Office dashboard becomes the workforce plus consolidated performance; alerts, approvals, assignments, activity and skill management move into each specialist's workspace (reference only) | §16 |
+| D1 | The 70-skill catalogue and this architecture are the strategic roadmap, subject to the existing security, architecture and release requirements. | The whole proposal set |
+| D2 | Wave 1 (the 12 P0 skills) is approved. Wave 2 follows Wave 1's integration, verification and acceptance. BLOCKED skills wait until their dependencies are available and approved. Existing functionality and PR #45 are reused, with no duplicate execution systems. | Catalogue §5; sequencing below |
+| D3 | Time Sensitive notifications approved: native iOS Time Sensitive, subject to Apple's notification requirements. Qualification by business impact; the daily cap is a configurable preference (default 3); dedupe, grouping, escalation, merchant preferences and enumerated critical exceptions; the specialist's personal name and avatar wherever supported. | §7, §7.1 |
+| D4 | Dashboard (Apple): the Office dashboard shows the animated workforce plus consolidated performance. Operational alerts, approvals, assignments, activity and skill management live in the specialist workspaces. Apple fixes the animation defect and the layout issues before adding visual complexity. | §16 (per-specialist filtering) |
+| D5 | Capability roadmap as briefed. No paid service and no live financial capability without explicit owner approval. | `living-workforce-capability-roadmap.md` |
+| D6 | Governance: Core is authoritative for identities, skills, permissions, events, assignments, execution history and business state. Sedra-Apple owns native presentation, animations, workspaces, configuration and notifications. Premium, with no gamification and no artificial activity. Existing release and infrastructure obligations come first. | Shared proposal index, §1, §15 |
+
+### Implementation sequencing
+
+- Wave 1 starts only after these are released:
+  - #33 (development environment isolation);
+  - #43;
+  - #32 (production acceptance workflow);
+  - #45 (the Living Office core), after its review, because Wave 1 builds on #45.
+- Wave 1 ships behind the activation gate (`living-office-contracts.md` §10), per business. It turns on only after
+  the four agreed gates:
+  1. the deployed SHA;
+  2. the Core integration checks on that business;
+  3. Sedra-Apple's confirmation;
+  4. the owner's approval.
+- Wave 2 starts only after Wave 1's acceptance.
