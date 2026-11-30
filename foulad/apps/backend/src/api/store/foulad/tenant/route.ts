@@ -5,12 +5,16 @@ import { storeTenant } from "../_tenant"
 import { isSedraMarketplace } from "../../../../lib/foulad/architecture"
 import { isTestBusiness } from "../../../../lib/foulad/test-business"
 import { websiteUrl } from "../../../../lib/foulad/website-address"
+import { storefrontCacheVersion } from "../../../../lib/foulad/storefront-cache-version"
 
 /** GET /store/foulad/tenant — public storefront configuration (explicit allow-list of fields). */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
-    const { tenant: t } = await storeTenant(req)
-    const [region] = await (req.scope as any).resolve(Modules.REGION).listRegions({ currency_code: t.default_currency_code }, { take: 1 })
+    const { tenant: t, salesChannelIds } = await storeTenant(req)
+    const [[region], cacheVersion] = await Promise.all([
+      (req.scope as any).resolve(Modules.REGION).listRegions({ currency_code: t.default_currency_code }, { take: 1 }),
+      storefrontCacheVersion(req.scope, t, salesChannelIds),
+    ])
     res.setHeader("Cache-Control", "private, max-age=60")
     // Targeted at the Sedra storefront edge cache, whose keys carry the publishable key (Vary); generic shared caches stay excluded by `private`.
     res.setHeader("Sedra-Edge-Cache-Control", "max-age=60")
@@ -32,6 +36,9 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
         content: t.content ?? {},
         // Additive: canonical public website URL (primary custom domain, else https://sedra.one/<address>).
         website_url: await websiteUrl(req.scope, t.id),
+        // Additive: changes whenever the catalog, prices, stock, categories, website or settings change (null if unknown).
+        // The storefront Worker keys its edge caches on it, so changes show without waiting for TTLs.
+        cache_version: cacheVersion,
       },
     })
   } catch (e) {
