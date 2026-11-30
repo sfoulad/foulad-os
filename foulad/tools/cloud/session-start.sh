@@ -4,6 +4,8 @@
 # database, seeds it if empty, starts the backend (medusa develop) and refreshes the QA fixtures.
 # It only ever touches LOCAL services: it refuses to run when the database, Redis or NODE_ENV
 # point anywhere else. It never fails the session: problems are reported in one line and logged.
+# Session-start pointer for every Sedra engineering agent (local and cloud); the policy itself lives in the skill.
+echo "Sedra: before work, load sedra-quality-gates; check PR ownership and existing evidence (its scripts); routine gate decisions come from the scripts."
 [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] || exit 0
 
 REPO="${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "$0")/../../.." && pwd)}"
