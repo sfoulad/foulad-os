@@ -120,7 +120,7 @@ medusaIntegrationTestRunner({
         // What approving the participation and the listing does (lib/foulad/participation.ts), set up directly.
         const vp = await invoke("catalog.products.create", { title: "Vendor Cup", status: "published", variants: [{ price: 2, initial_stock: 10 }] }, "it-dotwo-product", "dotwo")
         expect(vp.status).toBe(200)
-        await c.resolve(MARKETPLACE_MODULE).createMarketplaceListings({ participation_id: "mpp_it", marketplace_tenant_id: tenantId, merchant_tenant_id: other.tenant.id, kind: "product", item_id: vp.data.data.id, status: "published" })
+        await (c.resolve(MARKETPLACE_MODULE) as any).createMarketplaceListings({ participation_id: "mpp_it", marketplace_tenant_id: tenantId, merchant_tenant_id: other.tenant.id, kind: "product", item_id: vp.data.data.id, status: "published" })
         await linkProductsToSalesChannelWorkflow(c).run({ input: { id: t.sales_channel_id, add: [vp.data.data.id] } })
         await linkSalesChannelsToStockLocationWorkflow(c).run({ input: { id: other.stock_location_id, add: [t.sales_channel_id] } })
         const { data: [prod] } = await c.resolve("query").graph({ entity: "product", fields: ["variants.id"], filters: { id: vp.data.data.id } })
@@ -136,7 +136,7 @@ medusaIntegrationTestRunner({
         const c = getContainer()
         const { device } = await registerDevice(c, tenantId, { code: "VM1", name: "Machine 1" })
         const { data: [v] } = await c.resolve("query").graph({ entity: "variant", fields: ["inventory_items.inventory_item_id"], filters: { id: variantId } })
-        await c.resolve(Modules.INVENTORY).createInventoryLevels([{ inventory_item_id: v.inventory_items[0].inventory_item_id, location_id: device.stock_location_id, stocked_quantity: 5 }])
+        await c.resolve(Modules.INVENTORY).createInventoryLevels([{ inventory_item_id: (v as any).inventory_items[0].inventory_item_id, location_id: device.stock_location_id, stocked_quantity: 5 }])
         const vend = await startVend(c, device, [{ variant_id: variantId, quantity: 1 }])
         // Completion goes through completeCartWorkflow and its validate hook (the delivery option check included).
         const paid = await confirmVendPayment(c, device, vend.vend_id, "it-terminal-ref")
@@ -161,7 +161,7 @@ medusaIntegrationTestRunner({
         const { data: links } = await getContainer().resolve("query").graph({ entity: "order_cart", fields: ["order_id"], filters: { cart_id: cartId } })
         expect(links).toHaveLength(0)
         // Support can explain the automatic refund: the refusal is in the audit trail with cart, cause and business.
-        const audits = await getContainer().resolve(AGENT_GOVERNANCE_MODULE).listAuditLogs({ capability: "checkout.complete.delivery_option_refused" })
+        const audits = await (getContainer().resolve(AGENT_GOVERNANCE_MODULE) as any).listAuditLogs({ capability: "checkout.complete.delivery_option_refused" })
         expect(audits).toEqual(expect.arrayContaining([expect.objectContaining({ tenant_id: tenantId, status: "denied", input_redacted: expect.objectContaining({ cart_id: cartId, cause: "disabled", option_id: opts.pickup }) })]))
 
         // Re-enabled: the same cart completes.
