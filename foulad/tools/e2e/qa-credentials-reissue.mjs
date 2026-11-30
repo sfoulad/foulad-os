@@ -13,11 +13,13 @@
  *    it from then on; if the invitation needs an approval it stays with the bootstrap identity and says so.
  * 3. Read the storefront keys of qa-shop, qa-market, noqat (and arab-backup) via GET .../storefront-key (owners).
  * 4. MODE=issue: issue "QA operator (production acceptance, issued <date>)" on qa-shop as manager, preset operator
- *    (every scope except payments:sensitive), 365 days. Optional ISSUE_FINANCE=1 / ISSUE_ISOLATION=1 for the MCP
+ *    (every scope except payments:sensitive), 90 days. Optional ISSUE_FINANCE=1 / ISSUE_ISOLATION=1 for the MCP
  *    gateway tests.
  * 5. List revocation candidates (every other active client on those QA businesses): id, name, business, created.
  *    Never revokes: that is a separate, later run (MODE=revoke with REVOKE_IDS) after the new credentials pass.
- * Values go only to OUT (JSON, mode 600), which the workflow encrypts for the owner and then shreds.
+ * Values go only to OUT (JSON, mode 600), which the workflow encrypts for the owner and then shreds. OUT is rewritten
+ * after every key read and every credential issued, so a run that stops half-way still hands the owner every
+ * credential it created (none is left that nobody holds).
  */
 import fs from "node:fs"
 
@@ -72,9 +74,18 @@ if (QA_CI) {
 }
 
 const out = { tenants: {}, api_clients: {} }
+const LIFETIME_DAYS = 90
+function writeOut() {
+  if (!process.env.OUT) return
+  fs.writeFileSync(process.env.OUT, JSON.stringify({
+    QA_PK_QA_SHOP: out.tenants["qa-shop"]?.publishable_key, QA_PK_QA_MARKET: out.tenants["qa-market"]?.publishable_key,
+    QA_PK_NOQAT: out.tenants.noqat?.publishable_key, QA_PK_ARAB_BACKUP: out.tenants["arab-backup"]?.publishable_key,
+    QA_OPERATOR_TOKEN: out.api_clients.operator?.token, QA_FINANCE_TOKEN: out.api_clients.finance?.token, QA_ISOLATION_READONLY_TOKEN: out.api_clients.isolation_readonly?.token,
+  }), { mode: 0o600 })
+}
 for (const h of BUSINESSES) {
   const r = await http("GET", `/sedra/app/businesses/${h}/storefront-key`, { token: s.tok })
-  if (r.status === 200 && r.json?.publishable_key) { out.tenants[h] = { publishable_key: r.json.publishable_key }; console.log(`storefront key: ${h} ok`) }
+  if (r.status === 200 && r.json?.publishable_key) { out.tenants[h] = { publishable_key: r.json.publishable_key }; writeOut(); console.log(`storefront key: ${h} ok`) }
   else console.log(`storefront key: ${h} ${reason(r)}${h === "arab-backup" ? " (optional)" : ""}`)
 }
 if (!out.tenants["qa-shop"]) die("qa-shop storefront key not readable (is GET /sedra/app/businesses/:tenant/storefront-key deployed?)")
@@ -83,13 +94,14 @@ if (!out.tenants["qa-shop"]) die("qa-shop storefront key not readable (is GET /s
 const candidates = new Map()
 for (const h of BUSINESSES) {
   const r = await http("GET", `/sedra/app/businesses/${h}/api-clients?status=active`, { token: s.tok })
-  for (const c of r.json?.api_clients ?? []) candidates.set(c.id, { id: c.id, name: c.name, business: h, created_at: c.created_at, key_prefix: c.key_prefix })
+  for (const c of r.json?.api_clients ?? []) candidates.set(c.id, { id: c.id, name: c.name, business: h, created_at: c.created_at })
 }
 
 const issue = async (key, tenant, role, preset, name) => {
-  const r = await http("POST", `/sedra/app/businesses/${tenant}/api-clients`, { token: s.tok, body: { name, kind: "ai_assistant", preset, role, expires_in_days: 365 } })
+  const r = await http("POST", `/sedra/app/businesses/${tenant}/api-clients`, { token: s.tok, body: { name, kind: "ai_assistant", preset, role, expires_in_days: LIFETIME_DAYS } })
   if (!r.json?.token) die(`issuing ${key} on ${tenant} failed (${reason(r)})`)
   out.api_clients[key] = { id: r.json.api_client.id, name, business: tenant, token: r.json.token }
+  writeOut() // before anything else can fail: the owner receives every credential this run created
   console.log(`issued ${key}: ${r.json.api_client.id} "${name}" on ${tenant} (${role}, ${preset})`)
 }
 if (MODE === "issue") {
@@ -108,9 +120,5 @@ if (MODE === "revoke") {
 }
 
 console.log("\nRevocation candidates (active clients on QA businesses, not issued by this run):")
-for (const c of candidates.values()) if (!Object.values(out.api_clients).some((n) => n.id === c.id)) console.log(`  ${c.id}  ${c.business}  ${String(c.created_at).slice(0, 10)}  ${c.key_prefix ?? ""}  "${c.name}"`)
-if (process.env.OUT) fs.writeFileSync(process.env.OUT, JSON.stringify({
-  QA_PK_QA_SHOP: out.tenants["qa-shop"]?.publishable_key, QA_PK_QA_MARKET: out.tenants["qa-market"]?.publishable_key,
-  QA_PK_NOQAT: out.tenants.noqat?.publishable_key, QA_PK_ARAB_BACKUP: out.tenants["arab-backup"]?.publishable_key,
-  QA_OPERATOR_TOKEN: out.api_clients.operator?.token, QA_FINANCE_TOKEN: out.api_clients.finance?.token, QA_ISOLATION_READONLY_TOKEN: out.api_clients.isolation_readonly?.token,
-}), { mode: 0o600 })
+for (const c of candidates.values()) if (!Object.values(out.api_clients).some((n) => n.id === c.id)) console.log(`  ${c.id}  ${c.business}  ${String(c.created_at).slice(0, 10)}  "${c.name}"`)
+writeOut()

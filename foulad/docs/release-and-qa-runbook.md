@@ -158,7 +158,8 @@ foulad-production-acceptance → Run workflow** on `foulad/main` (or `gh workflo
 approves. On the first chained run, check that the environment's `foulad/main` branch rule accepts the
 deployment's ref; if it does not, dispatch by hand.
 
-1. `preflight` (no secrets): refuses any ref but `foulad/main`, prints the workflow file's sha256 and the last
+1. `preflight` (no secrets): refuses any ref but `foulad/main` (for a Railway `deployment_status`, the deployed
+   commit must also be on `foulad/main`: GitHub compare status `identical` or `ahead`), prints the workflow file's sha256 and the last
    commits that changed the workflow and `foulad/tools/e2e`, then waits for the Railway status of the commit
    (`wait_for_deploy=true`; use `false` for a commit without backend changes).
 2. The owner reads the preflight summary and approves the `production-qa` deployment.
@@ -172,7 +173,10 @@ deployment's ref; if it does not, dispatch by hand.
    the suites read) from `SEDRA_QA_AUTH_SECRET`, and its fixtures from the `QA_PK_*` and `QA_OPERATOR_TOKEN`
    secrets.
 4. Expected results (last known): checklist A1-A20 18 PASS + 2 OWNER-ONLY (A2, A3), S1-S6 PASS; MCP 5 PASS
-   (M1, M2, M5, M6, M7), NOT CONFIGURED M3/M4, NOT AVAILABLE M8; every regression suite passes.
+   (M1, M2, M5, M6, M7), NOT CONFIGURED M3/M4, NOT AVAILABLE M8; every regression suite passes. In
+   `onboarding-prod-acceptance` the registry check is reported as SKIP (9/9 passed, 1 skipped): it could make a
+   paid Edge registry call when the cache is cold, so remote runs skip it unless `ALLOW_PAID_EDGE_CALL=1` (never
+   set by the workflow; zero-spend rule). The backend also refuses paid lookups for test identities.
 5. Report to the owner, keeping the automated results separate from MANUAL real-merchant acceptance (the 5 manual
    Claude iPhone steps printed by the MCP suite).
 
@@ -368,7 +372,9 @@ Steps (each run waits for your approval):
    - The bootstrap identity invites that identity as owner of the QA businesses and uses it if the invitation is
      admitted. If an approval is needed, it says so and keeps the bootstrap identity.
    - It issues `QA operator (production acceptance, issued <date>)` on qa-shop: manager, preset operator
-     (every scope except `payments:sensitive`), 365 days.
+     (every scope except `payments:sensitive`), 90 days.
+   - The values file is rewritten after every key read and every credential issued, and is encrypted even when
+     the run stops half-way, so no credential is created that nobody holds.
    - The values are encrypted for you (AES-256-CBC with a random 256-bit key, encrypt-then-MAC with HMAC-SHA256,
      the key wrapped with RSA-OAEP-SHA256) and uploaded as a 1-day artifact. The commands below need OpenSSL 3
      (`brew install openssl@3` on a Mac; the system LibreSSL lacks some options).
@@ -430,8 +436,8 @@ behind the owner's approval.
     `https://market.sedra.one/lang/en?next=/%5Cexample.com` redirects on the same origin (the open-redirect fix, #52).
   - On failure the summary lists, per environment, `npx wrangler rollback --env <env> <previous version>` (run
     from `foulad/apps/storefront`).
-- **Cloudflare token `CLOUDFLARE_MCP_DEPLOY_TOKEN`** (one token for both workflows, despite its name; dashboard →
-  My Profile → API Tokens → Create custom token):
+- **Cloudflare token `CLOUDFLARE_WORKERS_DEPLOY_TOKEN`** (token name `sedra-workers-deploy`; one token for both
+  workflows; dashboard → My Profile → API Tokens → Create custom token):
   - Account → Workers Scripts → Edit, for the Sedra account only. This covers `foulad-os-mcp`,
     `foulad-os-store-foulad`, `foulad-os-store-midad`, `foulad-os-store-market` and `sedra-sites`.
   - Zone → Workers Routes → Edit, for zone `sedra.one` only (the custom-domain routes: mcp, foulad, midad, market,
@@ -464,10 +470,10 @@ behind the owner's approval.
 | --- | --- | --- | --- | --- | --- |
 | `SEDRA_QA_AUTH_SECRET` | QA sign-in secret, passed to the suites as `DEV_AUTH_SECRET` | every production suite; the credential re-issue | GitHub environment secret, `production-qa` | owner, through the P2/P3 encrypted handover (`2-apply.sh`) | with `SEDRA_QA_AUTH_SECRET_SHA256` (section "QA-scoped credentials"); at least quarterly and after any suspected log leak |
 | `QA_PK_QA_SHOP`, `QA_PK_QA_MARKET`, `QA_PK_NOQAT` (`QA_PK_ARAB_BACKUP` optional) | storefront publishable keys of the QA businesses | suites through `loadFixtures()` | GitHub environment secrets, `production-qa` (public by design; stored as secrets for masking) | owner, from the re-issue artifact | only if the key is re-created |
-| `QA_OPERATOR_TOKEN` | QA operator API client: manager on qa-shop, preset operator | onboarding-prod, address, app, customer-accounts, merchant-ai, offline-payments | GitHub environment secret, `production-qa` | owner, from the re-issue artifact | 365-day expiry; re-issue, verify, then revoke the old one |
+| `QA_OPERATOR_TOKEN` | QA operator API client: manager on qa-shop, preset operator | onboarding-prod, address, app, customer-accounts, merchant-ai, offline-payments | GitHub environment secret, `production-qa` | owner, from the re-issue artifact | 90-day expiry; re-issue, verify, then revoke the old one |
 | `QA_ISOLATION_READONLY_TOKEN`, `QA_FINANCE_TOKEN` | MCP gateway e2e tests and local `acceptance.mjs` only | not the production list | not needed now | — | — |
 | `QA_REISSUE_PUBLIC_KEY` | RSA public key the re-issue encrypts for | credential re-issue | GitHub environment **variable**, `production-qa` | owner, by `1-prepare.sh` (private key stays in `~/.sedra-handover/`) | when the private key may be exposed |
-| `CLOUDFLARE_MCP_DEPLOY_TOKEN` | Workers deploy: MCP gateway and storefronts | `foulad-mcp-gateway-deploy`, `foulad-storefront-deploy` | GitHub environment secret, `production-deploy` | owner | yearly (token TTL) or on leak |
+| `CLOUDFLARE_WORKERS_DEPLOY_TOKEN` | Workers deploy: MCP gateway and storefronts | `foulad-mcp-gateway-deploy`, `foulad-storefront-deploy` | GitHub environment secret, `production-deploy` | owner | yearly (token TTL) or on leak |
 | `CLOUDFLARE_ACCOUNT_ID` | account id for wrangler | `foulad-mcp-gateway-deploy`, `foulad-storefront-deploy` | GitHub environment secret, `production-deploy` (the workflow reads `secrets.CLOUDFLARE_ACCOUNT_ID`) | owner | — |
 | `SEDRA_QA_AUTH_SECRET_SHA256` | hash of the QA secret that the backend checks | backend (production) | Railway variable, sedra-backend | set 2026-11-30, before #43 deployed | with `SEDRA_QA_AUTH_SECRET` |
 | `FOULAD_DEV_AUTH_SECRET` | development sign-in | local development and CI (a fixed non-production value; the CI suites sign in with a per-run QA secret) | **deleted from Railway production 2026-11-30**; must never be set there again (ignored if it is) | — | — |
@@ -477,13 +483,19 @@ behind the owner's approval.
 
 ## Owner steps (values are never shown or pasted in chat)
 
+**Required before #32 is merged and before any first run.** Both `production-qa` and `production-deploy` must
+have a required reviewer (`sfoulad`, administrator bypass off) and a deployment branch policy of `foulad/main`
+only. Without them, any branch could run these workflows with production secrets. Also create a tag ruleset that
+blocks creating `foulad/*` tags, so no tag can satisfy a `foulad/main`-style rule. Sedra-Core checks the
+environment settings by name through the API before the first dispatch.
+
 P2/P3 is one session with the kit in `sfoulad/sedra-internal-contracts` `qa/github-setup/` (its README has the
 details). These workflows use exactly these environments and names, and nothing else:
 
 | Environment | Secrets | Variables |
 | --- | --- | --- |
 | `production-qa` | `SEDRA_QA_AUTH_SECRET`, `QA_PK_QA_SHOP`, `QA_PK_QA_MARKET`, `QA_PK_NOQAT`, `QA_PK_ARAB_BACKUP`, `QA_OPERATOR_TOKEN` | `QA_REISSUE_PUBLIC_KEY` |
-| `production-deploy` | `CLOUDFLARE_MCP_DEPLOY_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | none |
+| `production-deploy` | `CLOUDFLARE_WORKERS_DEPLOY_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | none |
 
 1. `1-prepare.sh`: creates `production-qa` and `production-deploy` (required reviewer `sfoulad`, administrator
    bypass off, deployments from `foulad/main` only), a one-time key pair in `~/.sedra-handover/`, and the variable
@@ -491,7 +503,7 @@ details). These workflows use exactly these environments and names, and nothing 
 2. `2-apply.sh sedra-qa-bundle.enc`: Sedra-Core sends the bundle (`make-bundle.sh`, encrypted to that key); it sets
    the six `production-qa` secrets above, printing names only. Delete the bundle afterwards.
 3. Cloudflare: create the deploy token (permissions in "Protected deployment"), then
-   `gh secret set CLOUDFLARE_MCP_DEPLOY_TOKEN --env production-deploy --repo sfoulad/sedra` and
+   `gh secret set CLOUDFLARE_WORKERS_DEPLOY_TOKEN --env production-deploy --repo sfoulad/sedra` and
    `gh secret set CLOUDFLARE_ACCOUNT_ID --env production-deploy --repo sfoulad/sedra` (both prompt for the value).
 4. Tell Sedra-Core "GitHub setup done". Sedra-Core checks the names only, then dispatches
    `foulad-production-acceptance` (`suites=all`) on `foulad/main` and you approve it in the GitHub UI. Record the

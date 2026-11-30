@@ -19,7 +19,9 @@ const S = await loadFixtures() // QA_* environment variables in production accep
     process.exit(2)
   }
   if (Object.keys(S.tenants ?? {}).includes("foulad-store")) { console.error("Refusing: foulad-store is a real merchant and must never be used by test suites. Use qa-shop."); process.exit(2) }
-  const DEMO = new Set(["qa-shop", "qa-market", "noqat", "arab-backup", "foulad-market"])
+  // Remote (production) runs: QA businesses only. The real Sedra Marketplace (foulad-market) is never a fixture
+  // there; local runs skip this check, so the local seed may still list it.
+  const DEMO = new Set(["qa-shop", "qa-market", "noqat", "arab-backup"])
   const unknown = Object.keys(S.tenants ?? {}).filter((h) => !DEMO.has(h))
   if (!local && unknown.length) { console.error(`Refusing: secrets file lists non-demo businesses: ${unknown.join(", ")}`); process.exit(2) }
 }

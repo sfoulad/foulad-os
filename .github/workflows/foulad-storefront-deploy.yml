@@ -31,6 +31,8 @@ jobs:
     permissions:
       contents: read
     defaults: { run: { working-directory: foulad/apps/storefront } }
+    env:
+      WRANGLER_SEND_METRICS: "false"
     steps:
       - name: Validate the environment list
         id: envs
@@ -49,23 +51,32 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: "22.22" } # no dependency cache in a job that holds the deploy token
-      - run: npm ci --no-audit --no-fund
+      # --ignore-scripts: no dependency install script runs in a job that later receives the deploy token.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Typecheck
         run: npm run typecheck
       - name: Unit tests (offline)
         run: npm run test:unit
+      - name: Bundle check (wrangler deploy --dry-run, no token)
+        env:
+          ENVS: ${{ steps.envs.outputs.list }}
+        run: |
+          for e in $ENVS; do
+            npx wrangler deploy --env "$e" --dry-run --outdir "$RUNNER_TEMP/dry-$e" > /dev/null || exit 1
+            echo "dry run ok: $e"
+          done
 
       - name: Record the live version of each environment (for rollback)
         id: before
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_MCP_DEPLOY_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_DEPLOY_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           ENVS: ${{ steps.envs.outputs.list }}
         run: |
-          [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || { echo "::error::Environment production-deploy lacks CLOUDFLARE_MCP_DEPLOY_TOKEN or CLOUDFLARE_ACCOUNT_ID."; exit 1; }
+          [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || { echo "::error::Environment production-deploy lacks CLOUDFLARE_WORKERS_DEPLOY_TOKEN or CLOUDFLARE_ACCOUNT_ID."; exit 1; }
           echo "## Storefront deploy (${GITHUB_SHA::10})" >> "$GITHUB_STEP_SUMMARY"
           echo "| Env | Version before |" >> "$GITHUB_STEP_SUMMARY"; echo "| --- | --- |" >> "$GITHUB_STEP_SUMMARY"
-          : > "$RUNNER_TEMP/before.txt"
+          : > "$RUNNER_TEMP/before.txt"; : > "$RUNNER_TEMP/attempted.txt"
           for e in $ENVS; do
             # Only the version id is kept (the JSON also names the deploying account's email; it is not printed).
             v=$(npx wrangler deployments status --env "$e" --json 2>/dev/null | jq -r '[.versions[]? | select((.percentage // 100) > 0) | (.version_id // .versionId)][0] // empty' || true)
@@ -74,19 +85,19 @@ jobs:
             echo "$e: live version before the deploy ${v:-unknown}"
             echo "| $e | \`${v:-unknown}\` |" >> "$GITHUB_STEP_SUMMARY"
           done
-          cp "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/rollback.txt"
 
       - name: Deploy
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_MCP_DEPLOY_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_DEPLOY_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           ENVS: ${{ steps.envs.outputs.list }}
         run: |
           for e in $ENVS; do
+            # Recorded before the attempt: a failed deploy may still have published a version.
+            echo "$e" >> "$RUNNER_TEMP/attempted.txt"
             echo "::group::wrangler deploy --env $e"
-            npx wrangler deploy --env "$e" --message "foulad/main ${GITHUB_SHA::10} (run ${GITHUB_RUN_ID})" || { echo "::endgroup::"; echo "::error::Deploy of $e failed."; exit 1; }
+            npx wrangler deploy --env "$e" --message "foulad/main ${GITHUB_SHA::10} (run ${GITHUB_RUN_ID})" || { echo "::endgroup::"; echo "::error::Deploy of $e failed; the following environments were not attempted."; exit 1; }
             echo "::endgroup::"
-            echo "deployed=$e" >> "$RUNNER_TEMP/deployed.txt"
           done
           for e in $ENVS; do
             echo "::group::wrangler deployments list --env $e"
@@ -94,12 +105,15 @@ jobs:
             echo "::endgroup::"
           done
 
-      - name: Verify the live storefronts
+      - name: Verify the deployed storefronts
         working-directory: .
+        env:
+          ENVS: ${{ steps.envs.outputs.list }}
         run: |
           fail=0
           check200() { # url
-            local code; code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$1" || true)
+            local code
+            for i in 1 2 3 4 5 6; do code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$1" || true); [ "$code" = 200 ] && break; sleep 10; done
             if [ "$code" = 200 ]; then echo "ok   200 $1"; else echo "::error::$1 returned HTTP $code (expected 200)."; fail=1; fi
           }
           # The open-redirect fix (#52): a backslash path must never send the shopper to another host.
@@ -116,23 +130,32 @@ jobs:
               echo "::error::$url redirects to '$loc' (resolved origin '$host'): open redirect."; fail=1
             fi
           }
-          for i in $(seq 1 6); do [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 https://market.sedra.one/ || true)" = 200 ] && break; sleep 10; done
-          check200 https://market.sedra.one/
-          check200 https://sedra.one/fouladstore
-          nohostjump https://market.sedra.one
-          if [ "$fail" != 0 ]; then
-            echo "Verification failed; see 'How to roll back'."; exit 1
-          fi
-          echo "- Verified: market.sedra.one 200, sedra.one/fouladstore 200, /lang redirect stays on the same origin." >> "$GITHUB_STEP_SUMMARY"
+          for e in $ENVS; do
+            case "$e" in
+              foulad|midad|market) o="https://$e.sedra.one"; check200 "$o/"; nohostjump "$o"; echo "- $e: $o/ 200, /lang redirect on the same origin" >> "$GITHUB_STEP_SUMMARY" ;;
+              # sites routes by host and path and has no default tenant at its root: page check only.
+              sites) check200 https://sedra.one/fouladstore; echo "- sites: https://sedra.one/fouladstore 200 (no redirect check: no default tenant)" >> "$GITHUB_STEP_SUMMARY" ;;
+            esac
+          done
+          [ "$fail" = 0 ] || { echo "Verification failed; see 'How to roll back'."; exit 1; }
 
       - name: How to roll back
         if: failure() && steps.before.outcome == 'success'
         working-directory: .
+        env:
+          ENVS: ${{ steps.envs.outputs.list }}
         run: |
-          echo "::error::Storefront deploy or verification failed. Roll back each deployed environment to its previous version (production-deploy token, from foulad/apps/storefront):"
           echo "### Rollback" >> "$GITHUB_STEP_SUMMARY"
-          while read -r e v; do
-            if [ "$v" = unknown ]; then line="$e: previous version unknown; run 'npx wrangler deployments list --env $e' and roll back to the version before this run"
+          if [ ! -s "$RUNNER_TEMP/attempted.txt" ]; then
+            echo "Nothing was deployed; no rollback needed."; echo "- Nothing was deployed; no rollback needed." >> "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          echo "::error::Storefront deploy or verification failed. Roll back the environments below to their previous version (production-deploy token, from foulad/apps/storefront):"
+          while read -r e; do
+            v=$(awk -v e="$e" '$1 == e { print $2 }' "$RUNNER_TEMP/before.txt")
+            if [ -z "$v" ] || [ "$v" = unknown ]; then line="$e: previous version unknown; run 'npx wrangler deployments list --env $e' and roll back to the version before this run"
             else line="npx wrangler rollback --env $e $v --message 'rollback after failed verification'"; fi
             echo "  $line"; echo "- \`$line\`" >> "$GITHUB_STEP_SUMMARY"
-          done < "$RUNNER_TEMP/rollback.txt"
+          done < "$RUNNER_TEMP/attempted.txt"
+          for e in $ENVS; do
+            grep -qx "$e" "$RUNNER_TEMP/attempted.txt" || { echo "  $e: not deployed by this run (unchanged)"; echo "- $e: not deployed by this run (unchanged)" >> "$GITHUB_STEP_SUMMARY"; }
+          done
