@@ -81,7 +81,7 @@ Office activity rows: `order_placed`, `order_fulfilled`, `payment_received`, `re
   how it is computed from genuine Sedra data (orders, payments and payment records, inventory levels, approvals,
   the continuity log, the run log), with its baseline and comparison window. "Not measurable" is stated with the
   reason where there is no honest measure. No attribution is invented; attribution rules (e.g. a payment counts as
-  recovered only if paid after the follow-up and within a configurable, disclosed window) follow core §13.
+  recovered only if paid after the follow-up and within a configurable, disclosed window) follow core §15.
 - **Audit**: the run log (core §6.3) always records the inputs, decision, outputs and cost. Only extras are listed.
 - **Prio / Cov**:
   - Priority P0-P3.
@@ -1247,3 +1247,93 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Outcome**: no open claims. **Success criteria**: claims resolved within the deadline.
 - **Metric (source)**: claim/exchange → resolution time (order events).
 - **Audit**: event ids.
+
+## 4. Dependency and gap analysis
+
+Checked against the code on `feat/living-office-core` (2026-11-30).
+
+What exists today:
+- **Payments.** BENEFIT, Credimax and Tap gateway adapters, a sandbox gateway, offline payment methods with
+  records, confirmation and reversal, refunds through `orders.refund` and `payments.refund_record`, reconciliation
+  and finance reports. Live payments are disabled (`SEDRA_LIVE_PAYMENTS_ENABLED` unset), and there is no Stripe
+  adapter.
+- **Delivery.** Delivery options, delivery address snapshots and shared location links; shipments and deliveries
+  through Medusa fulfilments (`shipment.created`, `delivery.created`).
+- **Inventory.** Medusa inventory levels, reservations and their events, `inventory.levels.*`, `reports.inventory`.
+- **Consent.** Per-business marketing consent with source and time (`foulad_customer_relationship`), set by
+  customers (`POST /sedra/customer/account/preferences`).
+- **Notifications.** Push (APNs) and the in-app inbox to the business's team.
+- **Customer requests.** Cancel and return requests from customer accounts (`foulad.customer.request`).
+
+| Missing capability | Skills it blocks | What would unblock it | Owner decision? |
+| --- | --- | --- | --- |
+| Support inbox and ticketing (inbound messages, conversations, assignment) | `support.enquiry_inbox`, `support.reply_drafts`, `support.response_sla` | A Sedra support inbox module (or an approved helpdesk integration) with inbound channels | Yes: build vs integrate, and any paid service (`sedra-cost-control`) |
+| Customer messaging channel (consent exists; the sending channel does not) | `sales.pickup_ready`, `marketing.abandoned_checkout`, `marketing.welcome_series`, `marketing.winback`, `inventory.back_in_stock_waitlist`, `support.post_delivery_feedback` | An active email sender (the Resend adapter exists but is inactive: no key; PRs #40, #46), and/or SMS or WhatsApp providers; transactional vs marketing separation and opt-out handling | Yes: provider approval and cost; SMS stays off until approved |
+| Courier integration and tracking | `sales.courier_tracking` | Courier accounts (local Bahrain couriers), tracking numbers on fulfilments, signed webhooks | Yes: which couriers, contracts |
+| Live payments, failure events and payouts | `finance.payment_failure_alert`, `finance.settlement_monitor` | Live gateway activation (owner-gated), gateway failure webhooks into an event, settlement or payout reports | Yes: live payments are an owner decision |
+| Purchasing and suppliers | `inventory.purchase_order_draft` | Supplier, purchase-order and lead-time data (module) | Yes: scope (simple PO list vs ERP integration) |
+| Back-in-stock waitlist | `inventory.back_in_stock_waitlist` (also needs a channel) | Waitlist records from the storefront ("notify me") | No for data (product); yes for the channel |
+| Feedback and review store | `support.post_delivery_feedback`, `support.negative_feedback_alert` | Feedback or review records (storefront and app) | Yes: whether Sedra hosts public reviews |
+| Cost of goods per variant | `finance.product_profitability` | A cost field per variant with history | No (product decision); owner confirms scope |
+
+Prerequisite capabilities in priority order (by how many P1/P2 skills each unblocks and the merchant value):
+1. Customer messaging channel (6 skills).
+2. Support inbox (3).
+3. Live payments with failure events and payouts (2).
+4. Feedback store (2).
+5. Courier integration (1).
+6. Purchasing and suppliers (1).
+7. Cost of goods (1).
+8. Waitlist (1, after the channel).
+
+**Do not implement BLOCKED skills.** They stay in the registry as `available: false` with the missing capability
+named, until the owner approves and the capability exists.
+
+## 5. Prioritised roll-up
+
+Counts: 70 skills (Khalid 12, Sara 12, Zain 12, Ali 12, Maryam 11, Noor 11); classification: 61 deterministic,
+6 hybrid, 3 AI; coverage: 3 EXISTS, 45 REUSE, 7 NEW, 15 BLOCKED; priority: 12 P0, 23 P1, 25 P2, 10 P3.
+
+**Wave 1: the 12 P0 skills.** All are deterministic, need no new integration and send no external communication.
+- **EXISTS or REUSE (8):** `manager.daily_briefing`, `manager.workforce_health`, `sales.new_order_check`,
+  `sales.booking_reminders`, `sales.cancellation_request`, `finance.offline_payment_confirmation`,
+  `finance.daily_reconciliation`, `support.return_request`.
+- **NEW (4), Core-internal only:**
+  - `manager.approval_expiry_watch` (the approval `viewed` fields, core §7.1);
+  - `sales.preparation_deadline` (deadline dispatch);
+  - `finance.unpaid_followup` (an activity row for offline payments);
+  - `inventory.stockout_alert` (stock-out episodes).
+
+Core prerequisites for wave 1:
+- the skill registry and parameter types (core §6.1, §6.1.1);
+- runs as assignments (core §6.2);
+- the run log (core §6.3);
+- merchant configuration (core §6.4);
+- the outbox subscriber with transactional emission (core §5);
+- the identity table and notification payload with urgency policy, quiet hours and dedupe (core §4, §7, §7.1);
+- the skill lifecycle and management contracts (core §13, §14);
+- outcome reporting (core §15).
+
+**Wave 2: P1 minus BLOCKED (20 skills).**
+- **Khalid:** `manager.weekly_review`, `manager.approval_backlog`, `manager.objective_pace_watch`,
+  `manager.large_order_review`.
+- **Sara:** `sales.fulfilment_backlog`, `sales.delivery_confirmation`, `sales.order_exception_watch`.
+- **Zain:** `finance.refund_review`, `finance.cod_collection`.
+- **Ali:** `inventory.low_stock_watch` (hybrid; AI step only on the allow-listed test business),
+  `inventory.reorder_points`, `inventory.replenishment_report`, `inventory.oversell_guard`.
+- **Maryam:** `marketing.customer_segments`, `marketing.promotion_report`, `marketing.product_content_check`,
+  `marketing.consent_hygiene`.
+- **Noor:** `support.return_received`, `support.delivery_issue`, `support.data_request`.
+
+Core prerequisites for wave 2: everything in wave 1, plus inventory-level event handling (core §5.1), dependency
+triggers (core §6.1), segment storage (business-private), and the native AI path for hybrid steps (PR #45,
+`native-ai-execution.md`).
+
+**Later.** The remaining P2 and P3 skills, and every BLOCKED skill only after its capability exists and is approved
+(§4).
+
+**Owner decisions for the roll-up.**
+- Approve wave 1 and its defaults: the time thresholds and limits in each skill's Config.
+- The attribution windows used in outcomes (core §15; e.g. 7 days for unpaid follow-up).
+- The prerequisite capabilities to fund, in the order above.
+- Delegation defaults (none) and which wave-2 skills may be delegated.
