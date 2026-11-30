@@ -1049,7 +1049,8 @@ export default {
     const url = new URL(req.url)
     if (url.pathname === "/_sedra/edge-health") return readEdgeHealth(req, env)
     const obs = new Obs(ctx)
-    const e: Env = { ...env, OBS: obs }
+    // Per-request copy: the shopper's IP (set by Cloudflare's edge) is signed on Core calls (medusa.ts, client-ip.ts).
+    const e: Env = { ...env, OBS: obs, CLIENT_IP: req.headers.get("cf-connecting-ip") ?? undefined }
     let res: Response
     try {
       res = (await handleAddress(app, req, e, ctx)) ?? (await app.fetch(req, e, ctx))

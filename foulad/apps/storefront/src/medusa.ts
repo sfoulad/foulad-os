@@ -1,5 +1,6 @@
 import type { CartCheckoutPolicy } from "./checkout-notice"
 import { coreCall, edgeRule, type Obs } from "./edge"
+import { signedClientIpHeaders } from "./client-ip"
 
 /** Minimal Medusa Store API client for Workers (no SDK dependency, fetch only). */
 export type Env = {
@@ -32,6 +33,10 @@ export type Env = {
   CF_VERSION_METADATA?: { id: string; tag?: string }
   /** Set internally on a background HTML refresh; never configured. */
   HTML_REVALIDATE?: boolean
+  /** Worker secret shared with Core: signs the shopper's IP on Core calls (client-ip.ts). */
+  SEDRA_STOREFRONT_IP_SECRET?: string
+  /** Set internally per request from cf-connecting-ip (index.tsx); never configured. */
+  CLIENT_IP?: string
 }
 
 export class StoreApiError extends Error {
@@ -89,6 +94,11 @@ export class Store {
 
   constructor(private env: Env, private customerToken?: string) {}
 
+  /** The shopper's IP, signed for Core, when the secret is configured (client-ip.ts). */
+  private ipHeaders() {
+    return signedClientIpHeaders(this.env.CLIENT_IP, this.env.SEDRA_STOREFRONT_IP_SECRET)
+  }
+
   call(method: string, path: string, body?: unknown, opts: { auth?: boolean; publicCache?: boolean } = {}): Promise<any> {
     if (method !== "GET") {
       this.memo.clear()
@@ -117,6 +127,7 @@ export class Store {
       method,
       headers: {
         "content-type": "application/json",
+        ...(await this.ipHeaders()),
         "x-publishable-api-key": this.env.PUBLISHABLE_KEY,
         ...(hasAuth ? { authorization: `Bearer ${this.customerToken}` } : {}),
       },
@@ -252,7 +263,7 @@ export class Store {
     if (method !== "GET") this.memo.clear()
     const r = await core(this.env, this.hints, `/sedra/customer${path}`, {
       method,
-      headers: { "content-type": "application/json", ...(!opts.central && this.env.PUBLISHABLE_KEY ? { "x-publishable-api-key": this.env.PUBLISHABLE_KEY } : {}), ...(this.customerToken ? { authorization: `Bearer ${this.customerToken}` } : {}) },
+      headers: { "content-type": "application/json", ...(await this.ipHeaders()), ...(!opts.central && this.env.PUBLISHABLE_KEY ? { "x-publishable-api-key": this.env.PUBLISHABLE_KEY } : {}), ...(this.customerToken ? { authorization: `Bearer ${this.customerToken}` } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     }, true)
     const json: any = r.json ?? {}

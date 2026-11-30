@@ -1,0 +1,77 @@
+import { emailConfigured } from "./email"
+import { isLocalDevelopment } from "./runtime-env"
+import { emailBudgetExhausted } from "./email-budget"
+
+/**
+ * Authoritative availability of each shopper sign-in method (owner decision 2026-11-30: Core is the source of truth
+ * for authentication availability and verification status). Pure: reads only the environment it is given.
+ *
+ * Per method:
+ * - `available`: Core accepts this method in this deployment (the same answer as the legacy booleans of
+ *   GET /sedra/customer/auth/providers, which stay unchanged for existing clients).
+ * - `production`: configured AND confirmed by the owner's switch after validation. False while the method only
+ *   works for test identities (logged email codes, Firebase test numbers) or awaits validation.
+ * - `status`: "production" | "test_only" | "off" (one word for clients and dashboards).
+ * - `proves`: what a successful sign-in verifies about the person: "email" (email code; Google or Apple only when
+ *   the provider is authoritative for the address, see the provider linking policy) or "phone".
+ * - `reason` (only when not production): "not_configured", "awaiting_validation" (configured, the owner's production
+ *   switch SEDRA_EMAIL_PRODUCTION / SEDRA_GOOGLE_PRODUCTION / SEDRA_APPLE_PRODUCTION is not 1), "test_numbers_only"
+ *   (phone without SEDRA_PHONE_PRODUCTION), "development_log_only" or
+ *   "monthly_limit_reached" (the email sending cap, email-budget.ts: email is then off until next month).
+ *
+ * Clients render a method for shoppers only when `production` is true (test tooling may use `available`). Checkout
+ * counts a method towards a business's sign-in requirement only when `production` is true
+ * (offeredSignInMethods, the same as productionSignInMethods outside local development).
+ */
+type Env = Record<string, string | undefined>
+export type ShopperMethod = "email" | "apple" | "google" | "phone"
+export type MethodReason = "not_configured" | "awaiting_validation" | "test_numbers_only" | "development_log_only" | "monthly_limit_reached"
+export type MethodStatus = { available: boolean; production: boolean; status: "production" | "test_only" | "off"; proves: "email" | "phone"; reason?: MethodReason }
+
+const list = (v?: string) => (v ?? "").split(",").map((x) => x.trim()).filter(Boolean)
+const status = (available: boolean, production: boolean): MethodStatus["status"] => (production ? "production" : available ? "test_only" : "off")
+
+const make = (available: boolean, production: boolean, proves: MethodStatus["proves"], testReason: MethodReason): MethodStatus => ({
+  available, production, status: status(available, production), proves,
+  ...(production ? {} : { reason: available ? testReason : "not_configured" }),
+})
+
+export function customerAuthStatus(env: Env = process.env): Record<ShopperMethod, MethodStatus> {
+  const emailReal = emailConfigured(env)
+  const email = emailReal || isLocalDevelopment(env)
+  const apple = !!env.CUSTOMER_APPLE_SERVICES_ID && list(env.APPLE_AUDIENCES).includes(env.CUSTOMER_APPLE_SERVICES_ID)
+  const google = !!env.CUSTOMER_GOOGLE_CLIENT_ID && !!env.CUSTOMER_GOOGLE_CLIENT_SECRET && list(env.GOOGLE_AUDIENCES).includes(env.CUSTOMER_GOOGLE_CLIENT_ID)
+  const phone = !!env.FIREBASE_PROJECT_ID && env.CUSTOMER_PHONE_SIGNIN === "1"
+  // Phone: SEDRA_PHONE_PRODUCTION is a project-level fact (Blaze plan, real-device test done), shared with merchant
+  // phone verification.
+  // Owner confirmation switches: a configured method is production only after its security and end-to-end validation
+  // passed and the owner set the switch (owner decision 2026-11-30: nothing active before validation).
+  const on = (k: string) => env[k] === "1"
+  const out: Record<ShopperMethod, MethodStatus> = {
+    email: make(email, emailReal && on("SEDRA_EMAIL_PRODUCTION"), "email", emailReal ? "awaiting_validation" : "development_log_only"),
+    apple: make(apple, apple && on("SEDRA_APPLE_PRODUCTION"), "email", "awaiting_validation"),
+    google: make(google, google && on("SEDRA_GOOGLE_PRODUCTION"), "email", "awaiting_validation"),
+    phone: make(phone, phone && on("SEDRA_PHONE_PRODUCTION"), "phone", "test_numbers_only"),
+  }
+  // Monthly sending cap reached: email codes are not operational (nothing can be sent) until next month.
+  if (emailReal && emailBudgetExhausted(env)) out.email = { available: false, production: false, status: "off", proves: "email", reason: "monthly_limit_reached" }
+  return out
+}
+
+/**
+ * Whether a method is offered to shoppers: only when it is in production. A positively identified local development
+ * or test process also offers test-only methods (logged email codes, Firebase test numbers) so it can be exercised.
+ * This is the meaning of the legacy booleans of GET /sedra/customer/auth/providers and of checkout's "live" methods.
+ */
+export function offeredSignInMethods(env: Env = process.env): Record<ShopperMethod, boolean> {
+  const s = customerAuthStatus(env)
+  const local = isLocalDevelopment(env)
+  const on = (m: MethodStatus) => m.production || (local && m.available)
+  return { email: on(s.email), apple: on(s.apple), google: on(s.google), phone: on(s.phone) }
+}
+
+/** Methods a real shopper can use now (checkout's "is a sign-in method live" question). */
+export function productionSignInMethods(env: Env = process.env): Record<ShopperMethod, boolean> {
+  const s = customerAuthStatus(env)
+  return { email: s.email.production, apple: s.apple.production, google: s.google.production, phone: s.phone.production }
+}
