@@ -77,6 +77,11 @@ Office activity rows: `order_placed`, `order_fulfilled`, `payment_received`, `re
   failures, approvals about to expire and stock-outs of selling items.
 - **Office**: the lifecycle states the run shows. Each state maps to real work. A run waiting for a deadline is
   `queued` with `next_run_at`, never "working".
+- **Outcome / Success criteria / Metric (source)**: the business value, how success is judged, and the metric with
+  how it is computed from genuine Sedra data (orders, payments and payment records, inventory levels, approvals,
+  the continuity log, the run log), with its baseline and comparison window. "Not measurable" is stated with the
+  reason where there is no honest measure. No attribution is invented; attribution rules (e.g. a payment counts as
+  recovered only if paid after the follow-up and within a configurable, disclosed window) follow core §13.
 - **Audit**: the run log (core §6.3) always records the inputs, decision, outputs and cost. Only extras are listed.
 - **Prio / Cov**:
   - Priority P0-P3.
@@ -106,6 +111,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `manager.daily_briefing:<local_date>` · **Fail**: report error → run `failed`, no partial briefing.
 - **Notify**: workforce / passive / `tpl.manager.daily_briefing.ready`
 - **Office**: queued (waiting for the time) → started → completed (reading animation).
+- **Outcome**: owner informed daily. **Success criteria**: briefing delivered by `briefing_time` on >= 95% of active business days.
+- **Metric (source)**: on-time delivery rate = briefings completed by briefing_time / active days (run log); baseline: first 30 days; window: rolling 30 days. Business effect: not measurable (no honest attribution of decisions to a briefing).
 - **Audit**: figures and their source report ids.
 
 #### `manager.weekly_review@1` · Weekly or monthly performance review
@@ -120,6 +127,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `manager.weekly_review:<period_start>` · **Fail**: retried as idempotent (unique per period).
 - **Notify**: workforce / active / `tpl.manager.review.ready`
 - **Office**: queued → started → completed (deliver one-shot to the manager's desk).
+- **Outcome**: regular performance review. **Success criteria**: pack ready the first day after each period; completed by a manager within 7 days.
+- **Metric (source)**: completion rate and days-to-complete (foulad_business_review prepared_at, reviewed_at); window: last 12 periods.
 - **Audit**: period, measured KPIs.
 
 #### `manager.approval_expiry_watch@1` · Approval about to expire
@@ -134,6 +143,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `approval_expiring:<approval_id>` · **Fail**: skipped if already decided.
 - **Notify**: approvals / time_sensitive / `tpl.manager.approval.expiring` (specialist per capability routing)
 - **Office**: queued (until deadline) → completed; the specialist shows needsMerchant while the approval is pending.
+- **Outcome**: fewer expired approvals. **Success criteria**: expired approvals fall versus baseline.
+- **Metric (source)**: expired share = approvals with status expired / approvals created (foulad_approval_request); baseline: 30 days before enabling; comparison: 30 days after.
 - **Audit**: approval id, viewed_at checked.
 
 #### `manager.approval_backlog@1` · Pending approvals digest
@@ -148,6 +159,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `manager.approval_backlog:<local_date>` · **Fail**: no digest.
 - **Notify**: approvals / active / `tpl.manager.approvals.backlog`
 - **Office**: started → completed.
+- **Outcome**: faster decisions. **Success criteria**: median time to decide falls.
+- **Metric (source)**: median decided_at − created_at (foulad_approval_request); baseline 30 days before; comparison 30 days after.
 - **Audit**: approval ids included.
 
 #### `manager.workforce_health@1` · Workforce run monitor
@@ -162,6 +175,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `workforce_health:<assignment_id>:<state>` · **Fail**: none (observe only).
 - **Notify**: workforce / active / `tpl.manager.workforce.issue`
 - **Office**: the affected specialist shows failed/stalled (EXISTS); this skill only notifies.
+- **Outcome**: automation problems resolved quickly. **Success criteria**: failed or stalled runs resolved (retried, cancelled or completed) within 24 h.
+- **Metric (source)**: median time from assignment_failed/stalled to the next lifecycle event (foulad_business_activity); rolling 30 days.
 - **Audit**: run id, state, state_since.
 
 #### `manager.objective_pace_watch@1` · Objective pace
@@ -177,6 +192,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `objective_pace:<objective_id>:<week>` · **Fail**: KPI unavailable → skipped.
 - **Notify**: workforce / active / `tpl.manager.objective.behind`
 - **Office**: started → completed.
+- **Outcome**: early correction of objectives. **Success criteria**: alerts issued while recovery is still possible (before 50% of the period).
+- **Metric (source)**: share of alerts raised before mid-period (run log + objective period). Objective attainment: not measurable as an effect of the alert (no attribution).
 - **Audit**: measured value, expected value, formula.
 
 #### `manager.sales_anomaly_watch@1` · Sales anomaly
@@ -192,6 +209,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `sales_anomaly:<local_date>` · **Fail**: insufficient history (< 4 weeks) → skipped.
 - **Notify**: workforce / active / `tpl.manager.sales.anomaly`
 - **Office**: started → completed.
+- **Outcome**: same-day detection of sales problems. **Success criteria**: true anomalies confirmed by the owner.
+- **Metric (source)**: alerts and owner dismissals (run log + recommendation responses); precision = confirmed / alerts, rolling 90 days.
 - **Audit**: series used, mean, std.
 
 #### `manager.large_order_review@1` · Large order review
@@ -206,6 +225,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `large_order:<order_id>` · **Fail**: order not found → skipped.
 - **Notify**: orders / active / `tpl.manager.order.large`
 - **Office**: queued → completed.
+- **Outcome**: costly mistakes and fraud avoided. **Success criteria**: every order above threshold reviewed before fulfilment.
+- **Metric (source)**: review coverage = large orders with a completed review before order.fulfillment_created / large orders (orders + run log); losses avoided: not measurable (counterfactual).
 - **Audit**: thresholds and values.
 
 #### `manager.setup_readiness@1` · Business setup readiness
@@ -221,6 +242,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `setup_readiness:<step>` · **Fail**: none.
 - **Notify**: workforce / passive / `tpl.manager.setup.next_step`
 - **Office**: queued → completed.
+- **Outcome**: faster time to first sale. **Success criteria**: setup steps completed sooner than baseline.
+- **Metric (source)**: days from business creation to setup complete and to first order (tenant, business.setup.status history, orders); baseline: businesses before enabling (platform-level, test businesses excluded).
 - **Audit**: open steps.
 
 #### `manager.policy_guard@1` · Policy guard
@@ -235,6 +258,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `policy_guard:<approval_id>` · **Fail**: policy check unavailable → no warning, logged.
 - **Notify**: none (shown in the approval).
 - **Office**: completed (no animation for an instant check).
+- **Outcome**: consistent policy-compliant decisions. **Success criteria**: every in-scope approval carries a policy check.
+- **Metric (source)**: coverage = in-scope approvals with a check / in-scope approvals (approvals + run log).
 - **Audit**: policy ids evaluated.
 
 #### `manager.handoff_coordinator@1` · Cross-specialist hand-off
@@ -249,6 +274,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `handoff:<from_assignment_id>:<to_skill>` · **Fail**: target skill disabled → recorded, no run.
 - **Notify**: none.
 - **Office**: Apple `handover` one-shot on the real `assignment_completed` event.
+- **Outcome**: no manual hand-offs. **Success criteria**: dependent runs start within one tick of completion.
+- **Metric (source)**: median gap between assignment_completed and the dependent run's creation (activity rows).
 - **Audit**: both run ids.
 
 #### `manager.strategic_insights@1` · Monthly strategic insights
@@ -264,6 +291,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `strategic_insights:<period>` · **Fail**: budget denied → fallback highlights.
 - **Notify**: workforce / passive / `tpl.manager.insights.ready`
 - **Office**: started → in_progress (heartbeats) → completed.
+- **Outcome**: strategic perspective. **Success criteria**: recommendations accepted by the owner.
+- **Metric (source)**: acceptance rate = accepted / proposed recommendations (foulad_business_recommendation); business impact: not measurable (no attribution).
 - **Audit**: AI run id, cost, fallback used.
 
 ### 3.2 Sara (sales): sales, orders, bookings, fulfilment, delivery, pickup, exceptions
@@ -280,6 +309,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `new_order_check:<order_id>` · **Fail**: retried (idempotent read), then failed.
 - **Notify**: orders / active / `tpl.sales.order.issue` (only on a failed check)
 - **Office**: completed on pass; blocked with the note when something is missing.
+- **Outcome**: problems found at order time. **Success criteria**: issues found before fulfilment.
+- **Metric (source)**: issues detected / orders, and share resolved before order.fulfillment_created (run log + orders); rolling 30 days.
 - **Audit**: checks and results.
 
 #### `sales.preparation_deadline@1` · Preparation deadline
@@ -294,6 +325,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `prep_deadline:<order_or_booking_id>` · **Fail**: cancelled order → cancelled run.
 - **Notify**: orders / active / `tpl.sales.prep.due`
 - **Office**: queued (deadline) → completed; the open order is shown as paper stacks, not as typing.
+- **Outcome**: orders and bookings prepared on time. **Success criteria**: on-time preparation rate rises.
+- **Metric (source)**: on-time rate = orders fulfilled before the deadline / orders (order.placed, order.fulfillment_created times); baseline 30 days before; comparison 30 days after.
 - **Audit**: deadline, stop event.
 
 #### `sales.fulfilment_backlog@1` · Fulfilment backlog
@@ -308,6 +341,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `fulfilment_backlog:<episode_start>` · **Fail**: none.
 - **Notify**: orders / active / `tpl.sales.backlog`
 - **Office**: completed; paper stacks show the count (EXISTS).
+- **Outcome**: backlog kept under control. **Success criteria**: backlog episodes shorter than baseline.
+- **Metric (source)**: episode duration from crossing above to back below threshold (run log + unfulfilled counts).
 - **Audit**: counts.
 
 #### `sales.delivery_confirmation@1` · Delivery confirmation follow-up
@@ -322,6 +357,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `delivery_confirm:<fulfillment_id>` · **Fail**: order cancelled → cancelled.
 - **Notify**: orders / active / `tpl.sales.delivery.confirm`
 - **Office**: queued → waiting for the person (assignment todo).
+- **Outcome**: accurate delivery states. **Success criteria**: share of shipments confirmed delivered within 5 days rises.
+- **Metric (source)**: shipment.created → delivery.created delay (fulfillment records); baseline 30 days before.
 - **Audit**: shipment and delivery event ids.
 
 #### `sales.courier_tracking@1` · Courier tracking sync
@@ -336,6 +373,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `tracking:<tracking_number>:<status>` · **Fail**: webhook verification failure → rejected.
 - **Notify**: orders / active / `tpl.sales.delivery.delayed`
 - **Office**: carrying/handover one-shots on real tracking events.
+- **Outcome**: proactive delay handling. **Success criteria**: delays detected before the customer asks.
+- **Metric (source)**: not measurable yet: no courier data (BLOCKED).
 - **Audit**: courier event ids.
 
 #### `sales.pickup_ready@1` · Ready for pickup
@@ -350,6 +389,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `pickup_ready:<fulfillment_id>` · **Fail**: channel unavailable → assignment for the team to call.
 - **Notify**: orders / passive / `tpl.sales.pickup.sent`
 - **Office**: waiting_approval → completed.
+- **Outcome**: faster collection. **Success criteria**: median time from ready to collected falls.
+- **Metric (source)**: fulfilment to delivery.created for pickup orders; not measurable until a channel exists (BLOCKED).
 - **Audit**: message template id and recipient channel (no message body with personal data).
 
 #### `sales.booking_reminders@1` · Booking reminders (team)
@@ -363,6 +404,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `booking_reminder:<booking_id>:<lead>` · **Fail**: booking cancelled → cancelled.
 - **Notify**: bookings / active / `tpl.sales.booking.upcoming`
 - **Office**: queued → completed.
+- **Outcome**: fewer missed appointments. **Success criteria**: no-show rate falls.
+- **Metric (source)**: no-show rate = bookings no_show / bookings (booking module); baseline 60 days before; comparison 60 days after; attribution: rate change only, not per booking.
 - **Audit**: booking id.
 
 #### `sales.order_exception_watch@1` · Order exceptions
@@ -377,6 +420,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `order_exception:<order_id>:<event>:<event_id>` · **Fail**: none.
 - **Notify**: orders / active / `tpl.sales.order.exception`
 - **Office**: queued (todo for the team) → completed when resolved.
+- **Outcome**: no forgotten exceptions. **Success criteria**: every exception resolved within 3 days.
+- **Metric (source)**: share of exception runs completed within 3 days (run log).
 - **Audit**: event ids.
 
 #### `sales.cancellation_request@1` · Customer cancellation request
@@ -391,6 +436,8 @@ exhausted; only AI steps are gated, and they fall back.
   reason, no approval.
 - **Notify**: orders / active / `tpl.sales.cancel.requested`
 - **Office**: waiting_approval → completed or cancelled.
+- **Outcome**: fast, consistent answers. **Success criteria**: decision within 24 h.
+- **Metric (source)**: median request → decision time (foulad.customer.request + approval decided_at).
 - **Audit**: request id, decision.
 
 #### `sales.booking_no_show@1` · No-show follow-up
@@ -405,6 +452,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `no_show:<booking_id>` · **Fail**: none.
 - **Notify**: bookings / passive / `tpl.sales.booking.no_show`
 - **Office**: completed.
+- **Outcome**: fewer lost slots. **Success criteria**: repeat no-shows fall after a deposit policy.
+- **Metric (source)**: repeat no-show customers per quarter (bookings); attribution only to policies the owner adopted, disclosed.
 - **Audit**: booking ids counted.
 
 #### `sales.vendor_fulfilment_sla@1` · Marketplace vendor SLA
@@ -419,6 +468,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `vendor_sla:<vendor_order_id>` · **Fail**: none.
 - **Notify**: orders / active / `tpl.sales.vendor.late`
 - **Office**: queued → completed.
+- **Outcome**: marketplace service level. **Success criteria**: vendor on-time rate rises.
+- **Metric (source)**: vendor shares fulfilled within SLA / vendor shares (marketplace vendor orders); baseline 30 days before.
 - **Audit**: vendor order ids.
 
 #### `sales.daily_demand_outlook@1` · Tomorrow's demand outlook
@@ -434,6 +485,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `demand_outlook:<local_date>` · **Fail**: fallback table.
 - **Notify**: workforce / passive / `tpl.sales.outlook.ready`
 - **Office**: started → completed.
+- **Outcome**: better preparation. **Success criteria**: forecast error within tolerance.
+- **Metric (source)**: MAPE of forecast vs actual orders next day (orders + run log outputs); rolling 30 days.
 - **Audit**: averages used, AI run id if any.
 
 ### 3.3 Zain (finance): payments, reconciliation, refunds, controls, settlement, profitability
@@ -454,6 +507,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `finance.unpaid_followup:<order_id>` · **Fail**: payment state unknown → skipped, logged.
 - **Notify**: payments / active / `tpl.finance.unpaid.reminder`
 - **Office**: queued (deadline) → completed or cancelled (paid); paper stack of unpaid orders.
+- **Outcome**: cash collected sooner. **Success criteria**: followed-up orders paid within the attribution window.
+- **Metric (source)**: recovered = orders paid after the first reminder and within `attribution_window` (default 7 days, configurable, disclosed) / orders reminded; amount = sum of those payments (payments, payment records, run log). Example statement: "12 unpaid orders followed up; 9 paid, BHD 412 collected".
 - **Audit**: reminder times; stop event.
 
 #### `finance.offline_payment_confirmation@1` · Offline payment confirmation
@@ -469,6 +524,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `offline_confirm:<payment_record_id>` · **Fail**: record reversed → cancelled.
 - **Notify**: payments / active / `tpl.finance.offline.confirm`
 - **Office**: queued → waiting for the person → completed.
+- **Outcome**: orders not stuck. **Success criteria**: median time to confirm offline payments falls.
+- **Metric (source)**: payment record created → confirmed (foulad payment records); baseline 30 days before.
 - **Audit**: record id, confirmer.
 
 #### `finance.daily_reconciliation@1` · Daily reconciliation
@@ -483,6 +540,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `reconciliation:<local_date>` · **Fail**: report error → failed, no partial result.
 - **Notify**: payments / active (only with discrepancies) else passive / `tpl.finance.reconciliation`
 - **Office**: queued → started → completed (reading).
+- **Outcome**: discrepancies found within a day. **Success criteria**: every business day reconciled; discrepancies resolved within 3 days.
+- **Metric (source)**: days reconciled / active days; discrepancy age (run log).
 - **Audit**: totals per method, discrepancy ids.
 
 #### `finance.refund_review@1` · Refund preparation
@@ -497,6 +556,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `refund_review:<return_id>` · **Fail**: amount cannot be computed → assignment with reason.
 - **Notify**: approvals / active / `tpl.finance.refund.prepare`
 - **Office**: waiting_approval → completed.
+- **Outcome**: correct, timely refunds. **Success criteria**: refund within N days of return received; no corrected refunds.
+- **Metric (source)**: return_received → payment.refunded / refund record time; count of reversed refunds (payments).
 - **Audit**: computation inputs, approver.
 
 #### `finance.payment_failure_alert@1` · Payment failure
@@ -512,6 +573,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `payment_failure:<payment_id>` · **Fail**: none.
 - **Notify**: payments / time_sensitive / `tpl.finance.payment.failed` (policy case 1)
 - **Office**: completed; finance shows a red "!" only while an assignment is open.
+- **Outcome**: sales saved after failures. **Success criteria**: failed payments later paid.
+- **Metric (source)**: not measurable yet: no failure events (BLOCKED).
 - **Audit**: gateway reference.
 
 #### `finance.settlement_monitor@1` · Settlement monitoring
@@ -525,6 +588,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `settlement:<payout_id>` · **Fail**: report missing → alert after expected delay.
 - **Notify**: payments / active / `tpl.finance.settlement.mismatch`
 - **Office**: started → completed.
+- **Outcome**: no missing payouts. **Success criteria**: all captures settled within expected delay.
+- **Metric (source)**: not measurable yet: no settlement data (BLOCKED).
 - **Audit**: payout ids.
 
 #### `finance.cod_collection@1` · Cash on delivery collection
@@ -539,6 +604,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `cod_collection:<order_id>` · **Fail**: none.
 - **Notify**: payments / active / `tpl.finance.cod.collect`
 - **Office**: queued → completed.
+- **Outcome**: cash collected from deliveries. **Success criteria**: COD orders marked paid within 2 days of delivery.
+- **Metric (source)**: delivery.created → payment confirmation for COD orders; baseline 30 days before.
 - **Audit**: delivery event id.
 
 #### `finance.refund_rate_watch@1` · Refund rate watch
@@ -552,6 +619,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `refund_rate:<week>` · **Fail**: little history → skipped.
 - **Notify**: payments / active / `tpl.finance.refund.rate`
 - **Office**: completed.
+- **Outcome**: quality or fraud issues spotted early. **Success criteria**: alerts confirmed as real by the owner.
+- **Metric (source)**: precision = confirmed / alerts (recommendation responses).
 - **Audit**: rates used.
 
 #### `finance.discount_control@1` · Discount control
@@ -565,6 +634,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `discount_control:<order_id>` · **Fail**: none.
 - **Notify**: payments / active / `tpl.finance.discount.high`
 - **Office**: completed.
+- **Outcome**: margin protection. **Success criteria**: share of orders above the discount limit falls.
+- **Metric (source)**: orders with discount share > limit / orders (order totals); baseline 30 days before.
 - **Audit**: discount lines.
 
 #### `finance.month_end_pack@1` · Month-end pack
@@ -579,6 +650,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `month_end:<period>` · **Fail**: failed, retried by a person.
 - **Notify**: payments / passive / `tpl.finance.month_end.ready`
 - **Office**: started → completed (deliver one-shot).
+- **Outcome**: faster month-end. **Success criteria**: pack ready on the first business day.
+- **Metric (source)**: on-time rate (run log).
 - **Audit**: report ids and totals.
 
 #### `finance.product_profitability@1` · Product profitability
@@ -593,6 +666,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `profitability:<period>` · **Fail**: missing costs → products listed as "cost unknown".
 - **Notify**: workforce / passive / `tpl.finance.profitability.ready`
 - **Office**: started → completed.
+- **Outcome**: margin-based decisions. **Success criteria**: products with known margin.
+- **Metric (source)**: not measurable yet: no cost data (BLOCKED).
 - **Audit**: cost sources.
 
 #### `finance.marketplace_commission_check@1` · Marketplace commission check
@@ -607,6 +682,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `commission_check:<period>` · **Fail**: none.
 - **Notify**: payments / active (only with discrepancies) / `tpl.finance.commission.check`
 - **Office**: started → completed.
+- **Outcome**: correct vendor payouts. **Success criteria**: zero unexplained discrepancies.
+- **Metric (source)**: discrepancies found and resolved per period (run log).
 - **Audit**: vendor order ids.
 
 ### 3.4 Ali (inventory): inventory, replenishment, purchasing, reservations, balancing, efficiency
@@ -623,6 +700,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `low_stock:<inventory_item_id>:<episode_start>` · **Fail**: AI denied → deterministic table.
 - **Notify**: inventory / active / `tpl.inventory.low_stock`
 - **Office**: started → completed (reading).
+- **Outcome**: fewer stock-outs. **Success criteria**: stock-out episodes of watched items fall.
+- **Metric (source)**: stock-out episodes per 100 active items (inventory levels + episode log); baseline 30 days before; comparison 30 days after.
 - **Audit**: levels, thresholds, AI run id.
 
 #### `inventory.stockout_alert@1` · Stock-out of a selling item
@@ -637,6 +716,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `stock_out:<inventory_item_id>:<episode_started_at>` · **Fail**: none.
 - **Notify**: inventory / time_sensitive / `tpl.inventory.stock_out` (policy case 3, daily cap applies)
 - **Office**: completed; inventory shows the alert while the episode lasts.
+- **Outcome**: lost sales minimised. **Success criteria**: time out of stock for selling items falls.
+- **Metric (source)**: median stock-out episode duration (episode start → back above zero; inventory levels); baseline 30 days before.
 - **Audit**: episode start, sales counted.
 
 #### `inventory.reorder_points@1` · Reorder point calculation
@@ -651,6 +732,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `reorder_points:<week>` · **Fail**: < 14 days history → item skipped.
 - **Notify**: inventory / passive / `tpl.inventory.reorder_points`
 - **Office**: started → completed.
+- **Outcome**: thresholds grounded in demand. **Success criteria**: accepted points reduce stock-outs without excess.
+- **Metric (source)**: acceptance rate; stock-outs and days of cover after acceptance (inventory levels, orders).
 - **Audit**: formula inputs per item.
 
 #### `inventory.replenishment_report@1` · Replenishment report
@@ -665,6 +748,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `replenishment:<local_date>` · **Fail**: none.
 - **Notify**: inventory / passive / `tpl.inventory.replenishment`
 - **Office**: started → completed (deliver).
+- **Outcome**: one actionable buying list. **Success criteria**: items listed restocked within lead time.
+- **Metric (source)**: share of listed items whose level rises within lead time (inventory levels).
 - **Audit**: items and quantities.
 
 #### `inventory.purchase_order_draft@1` · Purchase order draft
@@ -680,6 +765,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `po_draft:<supplier>:<date>` · **Fail**: supplier unknown → draft without supplier.
 - **Notify**: approvals / active / `tpl.inventory.po.draft`
 - **Office**: waiting_approval → completed.
+- **Outcome**: faster buying. **Success criteria**: PO cycle time.
+- **Metric (source)**: not measurable yet: no purchasing data (BLOCKED).
 - **Audit**: PO lines.
 
 #### `inventory.oversell_guard@1` · Oversell guard
@@ -694,6 +781,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `oversell:<inventory_item_id>:<episode_start>` · **Fail**: none.
 - **Notify**: inventory / active / `tpl.inventory.oversold`
 - **Office**: blocked assignment for sales until resolved.
+- **Outcome**: customers contacted before shipping fails. **Success criteria**: oversold orders resolved before fulfilment deadline.
+- **Metric (source)**: oversell episodes resolved (run log, orders).
 - **Audit**: levels, orders.
 
 #### `inventory.stale_reservations@1` · Stale reservations
@@ -707,6 +796,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `stale_reservation:<reservation_id>` · **Fail**: none.
 - **Notify**: inventory / passive / `tpl.inventory.stale_reservations`
 - **Office**: waiting_approval → completed.
+- **Outcome**: stock freed for sale. **Success criteria**: stale reservations released within 1 day.
+- **Metric (source)**: count and age of reservations for cancelled/completed orders (inventory module).
 - **Audit**: reservation ids.
 
 #### `inventory.dead_stock@1` · Slow and dead stock
@@ -721,6 +812,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `dead_stock:<month>` · **Fail**: none.
 - **Notify**: inventory / passive / `tpl.inventory.dead_stock`
 - **Office**: started → completed.
+- **Outcome**: cash released from stock. **Success criteria**: value of dead stock falls.
+- **Metric (source)**: stock value of items with no sale in N days (inventory levels x price, orders); month over month.
 - **Audit**: items and values.
 
 #### `inventory.location_balancing@1` · Stock balancing across locations
@@ -736,6 +829,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `balancing:<inventory_item_id>:<episode_start>` · **Fail**: single location → skill not offered.
 - **Notify**: inventory / passive / `tpl.inventory.balance`
 - **Office**: completed.
+- **Outcome**: fewer stock-outs without buying. **Success criteria**: recommended transfers carried out.
+- **Metric (source)**: recommendations accepted and stock-outs at the short location after transfer (levels).
 - **Audit**: levels per location.
 
 #### `inventory.back_in_stock_waitlist@1` · Back-in-stock notices
@@ -752,6 +847,8 @@ exhausted; only AI steps are gated, and they fall back.
   report only.
 - **Notify**: inventory / passive / `tpl.inventory.waitlist.sent`
 - **Office**: waiting_approval → completed.
+- **Outcome**: recovered demand. **Success criteria**: orders from notified customers.
+- **Metric (source)**: not measurable yet: no waitlist or channel (BLOCKED).
 - **Audit**: recipients count (no personal data in the log).
 
 #### `inventory.hide_out_of_stock@1` · Hide and republish out-of-stock items
@@ -766,6 +863,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `hide_oos:<product_id>:<episode_start>` · **Fail**: product edited meanwhile → no change, reported.
 - **Notify**: inventory / passive / `tpl.inventory.product.hidden`
 - **Office**: waiting_approval → completed.
+- **Outcome**: no orders for unavailable items. **Success criteria**: orders placed for items with stock <= 0 fall.
+- **Metric (source)**: oversold orders for items with this skill enabled (orders, levels); baseline 30 days before.
 - **Audit**: before and after status.
 
 #### `inventory.count_discrepancy@1` · Stock count discrepancy
@@ -781,6 +880,8 @@ exhausted; only AI steps are gated, and they fall back.
 - **Dedupe**: `count_discrepancy:<inventory_item_id>:<month>` · **Fail**: none.
 - **Notify**: inventory / passive / `tpl.inventory.recount`
 - **Office**: queued (task) → completed.
+- **Outcome**: accurate stock. **Success criteria**: fewer manual adjustments after recount.
+- **Metric (source)**: adjustments per item per month (pipeline audit of inventory.levels.set).
 - **Audit**: adjustment audit ids.
 
 ### 3.5 Maryam (marketing): marketing, retention, abandoned checkout, segmentation, campaigns, content
@@ -802,6 +903,8 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Dedupe**: `abandoned:<cart_id>` · **Fail**: no consent → skipped (recorded, no message).
 - **Notify**: marketing / passive / `tpl.marketing.abandoned.sent`
 - **Office**: queued (deadline) → waiting_approval → completed.
+- **Outcome**: recovered sales. **Success criteria**: carts recovered after the message.
+- **Metric (source)**: recovered = carts converted to orders after the message and within `attribution_window` (default 3 days, disclosed); not measurable until a channel exists (BLOCKED).
 - **Audit**: consent record id per recipient.
 
 #### `marketing.welcome_series@1` · Welcome message
@@ -816,6 +919,8 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Dedupe**: `welcome:<customer_id>` · **Fail**: no consent → skipped.
 - **Notify**: marketing / passive / `tpl.marketing.welcome.sent`
 - **Office**: queued → completed.
+- **Outcome**: second orders. **Success criteria**: second-order rate.
+- **Metric (source)**: not measurable until a channel exists (BLOCKED).
 - **Audit**: consent id.
 
 #### `marketing.winback@1` · Win-back
@@ -830,6 +935,8 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Dedupe**: `winback:<customer_id>:<last_order_id>` · **Fail**: fallback template.
 - **Notify**: marketing / passive / `tpl.marketing.winback.sent`
 - **Office**: queued → waiting_approval → completed.
+- **Outcome**: reactivated customers. **Success criteria**: win-back orders within window.
+- **Metric (source)**: not measurable until a channel exists (BLOCKED).
 - **Audit**: segment rule, AI run id if any.
 
 #### `marketing.customer_segments@1` · Customer segmentation (RFM)
@@ -844,6 +951,8 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Dedupe**: `segments:<local_date>` · **Fail**: none.
 - **Notify**: none (visible in the workspace).
 - **Office**: started → completed.
+- **Outcome**: targeted campaigns. **Success criteria**: segments current.
+- **Metric (source)**: segment counts and freshness (run log); business effect: not measurable by itself.
 - **Audit**: thresholds per segment.
 
 #### `marketing.promotion_report@1` · Promotion results
@@ -857,6 +966,8 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Dedupe**: `promotion_report:<promotion_id>` · **Fail**: none.
 - **Notify**: marketing / passive / `tpl.marketing.promotion.report`
 - **Office**: started → completed (deliver).
+- **Outcome**: decisions based on results. **Success criteria**: report for every ended promotion.
+- **Metric (source)**: coverage (promotions, run log); the report itself states orders, revenue and discount cost (promotions.performance).
 - **Audit**: promotion id, figures.
 
 #### `marketing.promotion_watch@1` · Promotion ending or unused
@@ -871,6 +982,8 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Dedupe**: `promotion_watch:<promotion_id>:<kind>` · **Fail**: none.
 - **Notify**: marketing / active / `tpl.marketing.promotion.watch`
 - **Office**: queued → completed.
+- **Outcome**: no wasted campaign. **Success criteria**: idle promotions fixed or stopped.
+- **Metric (source)**: idle promotions acted on within 2 days (promotion events).
 - **Audit**: usage counts.
 
 #### `marketing.product_content_check@1` · Product content quality
@@ -885,6 +998,8 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Dedupe**: `content_check:<product_id>:<missing_hash>` · **Fail**: none.
 - **Notify**: marketing / passive / `tpl.marketing.content.missing`
 - **Office**: queued (task) → completed when fixed.
+- **Outcome**: better conversion. **Success criteria**: share of complete product pages rises.
+- **Metric (source)**: complete products / published products (catalog); conversion effect: not measurable (no product-page analytics).
 - **Audit**: missing fields.
 
 #### `marketing.product_description_draft@1` · Product description drafts
@@ -899,6 +1014,8 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Dedupe**: `description_draft:<product_id>:<version>` · **Fail**: fallback template.
 - **Notify**: approvals / active / `tpl.marketing.description.ready`
 - **Office**: started → in_progress → waiting_approval → completed; "Sedra AI" marker on the AI step.
+- **Outcome**: content in minutes. **Success criteria**: drafts approved with few edits.
+- **Metric (source)**: approval rate, edit distance between draft and approved text (approvals, run log), AI cost per approved draft (ledger).
 - **Audit**: AI run id, cost, approved text hash.
 
 #### `marketing.website_change_review@1` · Website draft review
@@ -913,6 +1030,8 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Dedupe**: `site_review:<draft_revision>` · **Fail**: none.
 - **Notify**: marketing / active / `tpl.marketing.site.review`
 - **Office**: queued → completed.
+- **Outcome**: nothing unreviewed goes live. **Success criteria**: AI-made drafts reviewed before publishing.
+- **Metric (source)**: drafts by assistants published with a diff review / published (website versions).
 - **Audit**: revision.
 
 #### `marketing.campaign_brief@1` · Campaign brief
@@ -928,6 +1047,8 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Dedupe**: `campaign_brief:<season>:<year>` · **Fail**: fallback.
 - **Notify**: marketing / passive / `tpl.marketing.campaign.brief`
 - **Office**: started → completed.
+- **Outcome**: planned campaigns. **Success criteria**: briefs turned into approved plans.
+- **Metric (source)**: plans approved / briefs (memory plans).
 - **Audit**: data used, AI run id.
 
 #### `marketing.consent_hygiene@1` · Consent hygiene
@@ -942,6 +1063,8 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Dedupe**: `consent:<customer_id>:<consent_updated_at>` · **Fail**: none.
 - **Notify**: none.
 - **Office**: none (no animation for bookkeeping).
+- **Outcome**: compliance and trust. **Success criteria**: zero messages to non-consenting customers.
+- **Metric (source)**: messages sent to customers without consent at send time (run log consent checks) = 0.
 - **Audit**: consent source and time.
 
 ### 3.6 Noor (support): support, enquiries, returns, feedback, delivery issues, experience
@@ -959,6 +1082,8 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Dedupe**: `return_request:<order_id>:<request_id>` · **Fail**: none.
 - **Notify**: orders / active / `tpl.support.return.requested`
 - **Office**: waiting_approval → completed.
+- **Outcome**: quick, consistent answers. **Success criteria**: decision within 24 h.
+- **Metric (source)**: median request → decision (approvals).
 - **Audit**: window check.
 
 #### `support.return_received@1` · Return received
@@ -973,6 +1098,8 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Dedupe**: `return_received:<return_id>` · **Fail**: none.
 - **Notify**: orders / passive / `tpl.support.return.received`
 - **Office**: completed; Apple `handover` to finance.
+- **Outcome**: returned items processed. **Success criteria**: refund review started within 1 day of receipt.
+- **Metric (source)**: order.return_received → refund review run creation (activity).
 - **Audit**: return id.
 
 #### `support.delivery_issue@1` · Delivery issue watch
@@ -988,6 +1115,8 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Dedupe**: `delivery_issue:<order_id>:<kind>` · **Fail**: none.
 - **Notify**: orders / active / `tpl.support.delivery.issue`
 - **Office**: queued (task) → completed.
+- **Outcome**: proactive contact. **Success criteria**: issues handled before a complaint.
+- **Metric (source)**: tasks completed within 1 day; complaint reduction: not measurable (no inbox).
 - **Audit**: trigger event.
 
 #### `support.enquiry_inbox@1` · Enquiry inbox routing
@@ -1002,6 +1131,8 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Dedupe**: `enquiry:<message_id>` · **Fail**: unroutable → owner.
 - **Notify**: support / active / `tpl.support.enquiry.new`
 - **Office**: queued → completed.
+- **Outcome**: faster answers. **Success criteria**: first response time.
+- **Metric (source)**: not measurable yet: no inbox (BLOCKED).
 - **Audit**: routing rule.
 
 #### `support.reply_drafts@1` · Reply drafts
@@ -1017,6 +1148,8 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Dedupe**: `reply_draft:<message_id>` · **Fail**: template.
 - **Notify**: support / passive / `tpl.support.reply.draft`
 - **Office**: in_progress → waiting_approval → completed; AI marker.
+- **Outcome**: consistent replies. **Success criteria**: drafts sent with few edits.
+- **Metric (source)**: not measurable yet: no inbox (BLOCKED).
 - **Audit**: AI run id.
 
 #### `support.response_sla@1` · Response time watch
@@ -1030,6 +1163,8 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Dedupe**: `sla:<conversation_id>` · **Fail**: none.
 - **Notify**: support / active / `tpl.support.sla`
 - **Office**: queued → completed.
+- **Outcome**: service level kept. **Success criteria**: share answered within target.
+- **Metric (source)**: not measurable yet: no inbox (BLOCKED).
 - **Audit**: timestamps.
 
 #### `support.post_delivery_feedback@1` · Post-delivery feedback request
@@ -1044,6 +1179,8 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Dedupe**: `feedback:<order_id>` · **Fail**: skipped without consent.
 - **Notify**: support / passive / `tpl.support.feedback.sent`
 - **Office**: queued → completed.
+- **Outcome**: service quality signal. **Success criteria**: response rate.
+- **Metric (source)**: not measurable yet: no channel or feedback store (BLOCKED).
 - **Audit**: consent id.
 
 #### `support.negative_feedback_alert@1` · Negative feedback alert
@@ -1059,6 +1196,8 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Dedupe**: `negative_feedback:<feedback_id>` · **Fail**: rule only.
 - **Notify**: support / active / `tpl.support.feedback.negative`
 - **Office**: queued → completed.
+- **Outcome**: fast recovery. **Success criteria**: negative feedback answered within 1 day.
+- **Metric (source)**: not measurable yet: no feedback store (BLOCKED).
 - **Audit**: rating.
 
 #### `support.repeat_issue_customer@1` · Repeat issues
@@ -1073,6 +1212,8 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Dedupe**: `repeat_issue:<customer_id>:<quarter>` · **Fail**: none.
 - **Notify**: support / passive / `tpl.support.repeat_issue`
 - **Office**: completed.
+- **Outcome**: careful handling. **Success criteria**: repeat-issue customers flagged before the next order.
+- **Metric (source)**: flags raised / customers meeting the rule (orders, run log).
 - **Audit**: counted order ids.
 
 #### `support.data_request@1` · Customer data request
@@ -1087,6 +1228,8 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Dedupe**: `data_request:<request_id>` · **Fail**: none.
 - **Notify**: approvals / active / `tpl.support.data_request`
 - **Office**: waiting_approval → completed.
+- **Outcome**: privacy obligations met. **Success criteria**: every request answered within the deadline.
+- **Metric (source)**: requests decided before deadline / requests (approvals).
 - **Audit**: request, decision.
 
 #### `support.claim_exchange_followup@1` · Claim and exchange follow-up
@@ -1101,4 +1244,6 @@ marketing_consent`, EXISTS) and are approval_required by default.
 - **Dedupe**: `claim_followup:<claim_or_exchange_id>` · **Fail**: none.
 - **Notify**: orders / active / `tpl.support.claim.followup`
 - **Office**: queued → completed.
+- **Outcome**: no open claims. **Success criteria**: claims resolved within the deadline.
+- **Metric (source)**: claim/exchange → resolution time (order events).
 - **Audit**: event ids.
