@@ -43,6 +43,39 @@ export const PERSONALISATION = {
 /** Control and invisible formatting characters are never allowed in a display name. */
 export const UNSAFE_NAME = new RegExp("[\\p{Cc}\\p{Cf}\\u2028\\u2029]", "u") // from a string: transpilers can mangle U+2028/2029 in literals
 
+/** Invisible "filler" characters that render as blank: Hangul fillers, halfwidth Hangul filler, Braille blank. */
+export const FILLERS = new RegExp("[\\u3164\\u115F\\u1160\\uFFA0\\u2800]", "u")
+export const NAME_LIMITS = { min_graphemes: 1, max_graphemes: 24, max_code_points: 64, max_marks_per_grapheme: 3 }
+// Intl.Segmenter (Node 16+) is not in this project's TypeScript lib target.
+const segmenter = new (Intl as any).Segmenter("und", { granularity: "grapheme" })
+const HAS_LETTER_OR_NUMBER = new RegExp("[\\p{L}\\p{N}]", "u")
+const MARK = new RegExp("\\p{M}", "gu")
+
+/**
+ * Validates a merchant display name and returns it normalised (NFC, trimmed), or the reason it is refused.
+ * Rules (shared with the apps):
+ * - well-formed Unicode (no lone surrogates);
+ * - NFC normalised, trimmed;
+ * - 1-24 user-perceived characters (grapheme clusters, as iOS counts them) and at most 64 code points;
+ * - no control, format (incl. bidi controls, zero-width characters) or line/paragraph separator characters;
+ * - no invisible fillers (U+3164, U+115F, U+1160, U+FFA0, U+2800);
+ * - at least one letter or number;
+ * - at most 3 combining marks on one character (fully vowel-marked Arabic passes; "Zalgo" text does not).
+ */
+export function checkDisplayName(raw: string): { ok: true; value: string } | { ok: false; reason: string } {
+  if (typeof raw !== "string" || !(raw as any).isWellFormed()) return { ok: false, reason: "malformed" }
+  const v = raw.normalize("NFC").trim()
+  const graphemes: string[] = [...segmenter.segment(v)].map((g: any) => g.segment)
+  if (graphemes.length < NAME_LIMITS.min_graphemes) return { ok: false, reason: "too_short" }
+  if (graphemes.length > NAME_LIMITS.max_graphemes) return { ok: false, reason: "too_long" }
+  if ([...v].length > NAME_LIMITS.max_code_points) return { ok: false, reason: "too_long" }
+  if (UNSAFE_NAME.test(v)) return { ok: false, reason: "control_or_format_character" }
+  if (FILLERS.test(v)) return { ok: false, reason: "invisible_character" }
+  if (!HAS_LETTER_OR_NUMBER.test(v)) return { ok: false, reason: "no_letter_or_number" }
+  if (graphemes.some((g) => (g.match(MARK)?.length ?? 0) > NAME_LIMITS.max_marks_per_grapheme)) return { ok: false, reason: "too_many_marks" }
+  return { ok: true, value: v }
+}
+
 /** Stable per business and key, independent of renames: `spc_` + 26 chars of base32(sha256(tenant:key)). */
 export function specialistId(tenantId: string, key: string) {
   const h = crypto.createHash("sha256").update(`${tenantId}:${key}`).digest()

@@ -38,7 +38,11 @@ When #45 merges, its own copies of the personalisation capabilities and defaults
 ## API
 
 `GET /sedra/app/businesses/{t}/office/personalisation[?lang=en|ar]` (viewer and above; `/foulad` alias).
-The language comes from `lang` or `Accept-Language` and defaults to English.
+- The language comes from `lang` or `Accept-Language` and defaults to English.
+- It is readable by every channel, including MCP and API clients (scope `platform:read`), so every channel resolves
+  names from Core.
+- The result is marked untrusted content, because display names are merchant-authored.
+- Writes are people-only.
 
 ```
 {
@@ -66,15 +70,33 @@ The language comes from `lang` or `Accept-Language` and defaults to English.
   specialists?: { [key]: { display_name?: string | null, palette?: {...} | null } | null } }
 ```
 
-- **Display names.** Trimmed, 1-24 characters, any script. Control and invisible formatting characters are refused.
+- **Display names** (same rules in Core and the apps; `checkDisplayName`):
+  - well-formed Unicode (lone surrogates are refused);
+  - normalised to NFC and trimmed before storing and comparing;
+  - 1-24 user-perceived characters, counted as grapheme clusters, as iOS counts them;
+  - at most 64 code points;
+  - no control, format (including bidi controls and zero-width characters) or line/paragraph separator characters;
+  - no invisible fillers (U+3164, U+115F, U+1160, U+FFA0, U+2800);
+  - at least one letter or number;
+  - at most 3 combining marks on one character. Fully vowel-marked Arabic passes; mark-only or "Zalgo" text does
+    not.
+  - Refusals are 400 `invalid_input`, with the reason (`malformed`, `too_short`, `too_long`,
+    `control_or_format_character`, `invisible_character`, `no_letter_or_number`, `too_many_marks`).
 - **Restore.** `display_name: null` restores one name; `{ key: null }` restores all defaults for that specialist.
 - **Concurrency.** Pass `if_revision` from the last read; a stale value returns 409 `conflict` with `reason
   revision_mismatch` and `current_revision`. The store itself is a compare-and-set on the revision, so concurrent
   writers can never both succeed. `revision` increments on every write.
-- **Migration.** `only_if_default: true` is the one-time import of names the app stored locally. Each name applies
-  only where Core has no customised name; the others are skipped. Restores (null) are not allowed in this mode.
-  It is atomic per request, works with `if_revision`, and is audited with `source: app_migration`.
-- **Response.** The GET shape plus `applied: [key]` and `skipped: [{ key, reason: "core_customised" }]`.
+- **First write.** The first write for a business uses a race-safe insert on the unique index (`on conflict do
+  nothing`). Of two simultaneous first writes, one wins and the other gets 409 `revision_mismatch`. No internal
+  error text is ever returned.
+- **Migration.** `only_if_default: true` is the one-time import of values the app stored locally.
+  - Each field (`display_name`, `palette`) applies only where Core has no value for that field; the others are
+    skipped.
+  - Restores (null) are not allowed in this mode.
+  - It is atomic per request, works with `if_revision`, and is audited with `source: app_migration`.
+- **Response.** The GET shape plus `applied: [{ key, field }]` and
+  `skipped: [{ key, field, reason: "core_customised" }]`.
+- **No-op.** A request that changes nothing writes nothing: no audit row, and the revision is unchanged.
 
 ## Audit
 
@@ -88,3 +110,18 @@ display name and whether the look changed. The pipeline's own audit of the call 
 On `foulad/main`, no existing channel shows specialist names yet: notifications have no `data.specialist`, and the
 dashboard and MCP results have no names. Using the helpers in notifications, the feed and MCP is part of #45 and
 Wave 1, so no new channel is built here.
+
+## Rollback
+
+- **Rollback is code-only:** redeploy the previous release. The `office` data stays in place and is simply unused.
+- **Never run `db:rollback` of `foulad_business_memory` in production.** Its down migrations drop the `office` column
+  and the tables, deleting the merchants' specialist names.
+
+## Conditions for PR #45 when it rebases onto this
+
+- Remove #45's own `office.personalisation.get` / `.set`; registering a capability twice fails at startup. Use
+  `lib/foulad/specialist-identity.ts` and `capabilities/specialist-identity.ts`.
+- Never reintroduce #45's old set handler: it rewrites the `office` JSON without `revision`, which would reset it.
+- Never edit the three shipped business-memory migrations (`Migration20261129205916`, `Migration20261130062559`,
+  `Migration20261130090000`). New schema changes go in new migrations.
+- Keep exactly one `./src/modules/business-memory` entry in `medusa-config.ts`.
