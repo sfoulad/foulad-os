@@ -93,7 +93,7 @@ header input{border-color:transparent}
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:20px;margin:16px 0}
 table.lines{width:100%;border-collapse:collapse}table.lines td{padding:12px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
 table.lines img{width:56px;height:56px;object-fit:cover;border-radius:6px}.totals div{display:flex;justify-content:space-between;padding:4px 0}.totals .grand{font-weight:700;font-size:18px;border-top:1px solid var(--line);padding-top:10px;margin-top:6px}.totals .vat-note{margin:4px 0 0;text-align:end}
-.ordering-soon h2{margin:0 0 6px;font-size:19px}.ordering-soon p{margin:0 0 12px}.contact-actions .btn{min-height:44px}
+.coming-soon{text-align:center;padding:clamp(40px,10vw,96px) 0;max-width:560px;margin:0 auto}.coming-soon .cs-logo{max-height:72px;width:auto;margin:0 auto 16px}.coming-soon .cs-name{font-weight:600;color:var(--muted);margin:0}.coming-soon h1{font-size:clamp(30px,6vw,48px);margin:4px 0 8px}.coming-soon .lead{font-size:18px}.coming-soon .contact-actions{justify-items:center}.coming-soon .row{justify-content:center}.empty{padding:24px 0 48px}.ordering-soon h2{margin:0 0 6px;font-size:19px}.ordering-soon p{margin:0 0 12px}.contact-actions .btn{min-height:44px}
 .two{display:grid;grid-template-columns:2fr 1fr;gap:24px;margin:24px 0 48px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.form-grid .full{grid-column:1/-1}
 label{display:block;font-size:14px;font-weight:600;margin-bottom:4px}.opt{display:flex;gap:10px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:var(--radius);margin:8px 0}.opt input{width:auto}
 .alert{padding:12px 16px;border-radius:var(--radius);margin:16px 0;background:color-mix(in srgb,#d92d20 12%,transparent);border:1px solid color-mix(in srgb,#d92d20 40%,transparent)}.ok{background:color-mix(in srgb,#12b76a 12%,transparent);border-color:color-mix(in srgb,#12b76a 40%,transparent)}
@@ -160,7 +160,7 @@ const I = {
   grid: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></svg>,
 }
 
-export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?: object; children?: Child; canonical?: string }> = ({ ctx, title, description, jsonLd, children, canonical }) => {
+export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?: object; children?: Child; canonical?: string; noindex?: boolean }> = ({ ctx, title, description, jsonLd, children, canonical, noindex }) => {
   const tn = ctx.tenant
   // Design tokens come from the website configuration being shown (published, or the draft in a preview).
   const b = ctx.site?.branding
@@ -189,7 +189,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         <link rel="alternate" hreflang="ar" href={`${ctx.origin}${ctx.path}${ctx.path.includes("?") ? "&" : "?"}lang=ar`} />
         {ogImage ? <meta property="og:image" content={ogImage} /> : null}
         {site?.branding?.favicon_url ? <link rel="icon" href={site.branding.favicon_url} /> : null}
-        {ctx.preview ? <meta name="robots" content="noindex" /> : null}
+        {ctx.preview || noindex ? <meta name="robots" content="noindex" /> : null}
         <meta name="theme-color" content={theme.colors?.primary ?? "#111827"} />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />

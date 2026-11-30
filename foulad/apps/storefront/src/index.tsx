@@ -7,7 +7,7 @@ import { Store, StoreApiError, type Env } from "./medusa"
 import { handleAddress } from "./address"
 import { t, loc, money, fmt, type Locale } from "./i18n"
 import { Layout, ProductCard, Totals, lineAmount, shelfPrice, variantPrice, vatFactor, withVat, type Ctx } from "./views"
-import { OrderingSoon, Pic, Sections, collectionsOf, localizedName, tx } from "./site"
+import { ComingSoon, OrderingSoon, Pic, Sections, collectionsOf, localizedName, tx } from "./site"
 import { storeAccountRoutes, addressLine } from "./account"
 
 type C = Context<{ Bindings: Env }>
@@ -144,22 +144,35 @@ app.get("/pages/:slug", async (c) => {
   return sitePage(c, store, ctx, page, false)
 })
 
+/**
+ * A store with no product to sell (SFX-04) gets a branded coming-soon page instead of an empty home or list. A service
+ * business whose site lists services or bookings is not "empty": its sections render as usual.
+ */
+async function isEmptyStore(store: Store, ctx: Ctx, sections: any[] = []) {
+  if (sections.some((x: any) => x.type === "service_list" || x.type === "booking_cta")) return false
+  const r = await store.products(ctx.tenant.region_id, { limit: 1 })
+  return Number(r.count ?? r.products?.length ?? 0) === 0
+}
+const comingSoonPage = (c: C, ctx: Ctx) => c.html(<Layout ctx={ctx} title={`${ctx.t.coming_soon} · ${localizedName(ctx)}`} noindex><ComingSoon ctx={ctx} /></Layout>)
+
 app.get("/", async (c) => {
   const { store, ctx } = await context(c)
+  if (await isEmptyStore(store, ctx, ctx.site?.home?.sections ?? [])) return comingSoonPage(c, ctx)
   if (ctx.site?.home?.sections?.length) return sitePage(c, store, ctx, ctx.site.home, true)
   const [cats, prods] = await Promise.all([store.categories(), store.products(ctx.tenant.region_id, { limit: 8, order: "-created_at" })])
   const tn = ctx.tenant
   return c.html(
     <Layout ctx={ctx} title={tn.name} description={tn.content?.seo_description?.[ctx.locale]} jsonLd={{ "@context": "https://schema.org", "@type": "Store", name: tn.name, url: ctx.origin, currenciesAccepted: "BHD", areaServed: "BH" }}>
       <section class="hero">
-        <h1>{tn.content?.hero_title?.[ctx.locale] ?? tn.name}</h1>
+        <h1><bdi>{tn.content?.hero_title?.[ctx.locale] ?? localizedName(ctx)}</bdi></h1>
         {tn.content?.hero_subtitle?.[ctx.locale] ? <p>{tn.content.hero_subtitle[ctx.locale]}</p> : null}
       </section>
-      <nav class="chips" aria-label={ctx.t.categories}>
-        {cats.map((k: any) => <a class="chip" href={`/products?category=${k.id}`}><bdi>{loc(ctx.locale, k.name, k.name_ar)}</bdi></a>)}
-      </nav>
-      <h2>{ctx.t.featured}</h2>
-      <div class="grid">{prods.products.map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div>
+      {cats.length ? (
+        <nav class="chips" aria-label={ctx.t.categories}>
+          {cats.map((k: any) => <a class="chip" href={`/products?category=${k.id}`}><bdi>{loc(ctx.locale, k.name, k.name_ar)}</bdi></a>)}
+        </nav>
+      ) : null}
+      {prods.products.length ? <><h2>{ctx.t.featured}</h2><div class="grid">{prods.products.map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div></> : null}
     </Layout>
   )
 })
@@ -171,6 +184,7 @@ app.get("/products", async (c) => {
   const sort = c.req.query("sort") ?? "newest"
   if (q.trim()) setCookie(c, "fos_recent", [q.trim().replace(/\|/g, " ").slice(0, 40), ...(getCookie(c, "fos_recent") ?? "").split("|").filter((x) => x && x !== q.trim())].slice(0, 6).join("|"), { ...COOKIE, maxAge: 60 * 60 * 24 * 90 })
   const [cats, res] = await Promise.all([store.categories(), store.products(ctx.tenant.region_id, { q: q || undefined, category_id: category || undefined, limit: 48 })])
+  if (!q.trim() && !category && !(res.products ?? []).length && (await isEmptyStore(store, ctx))) return comingSoonPage(c, ctx)
   let products = res.products
   // Calculated prices are region-specific, so price sorting happens after retrieval.
   if (sort !== "newest") products = [...products].sort((a: any, b: any) => (variantPrice(a).amount ?? 0) - (variantPrice(b).amount ?? 0))
@@ -196,7 +210,7 @@ app.get("/products", async (c) => {
           <button class="btn ghost" type="submit">{ctx.t.sort}</button>
         </form>
       </div>
-      <div class="grid">{products.map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div>
+      {products.length ? <div class="grid">{products.map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div> : <div class="empty"><p>{ctx.t.no_results}</p><a class="btn ghost" href="/products">{ctx.t.see_all}</a></div>}
     </Layout>
   )
 })
