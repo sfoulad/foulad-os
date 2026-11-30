@@ -1,7 +1,7 @@
 import type { MedusaContainer } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../modules/tenant"
-import { AGENT_GOVERNANCE_MODULE } from "../modules/agent-governance"
+import { insertMigrationAudit, type AuditInserter } from "../lib/foulad/migration-audit"
 import { hashId } from "../lib/foulad/qa-metrics-audit"
 import { isSedraMarketplace } from "../lib/foulad/architecture"
 import { testTenantFlagSql } from "../lib/foulad/production-metrics"
@@ -19,7 +19,8 @@ import { testTenantFlagSql } from "../lib/foulad/production-metrics"
  * be flagged (same rule as the admin API).
  *
  * One platform audit row per change (capability admin.tenants.test_business, like the admin API, actor
- * system/migration). Idempotent: an already flagged business is left alone and gets no audit row. Logs handle
+ * system/migration), written in the SAME database transaction as the change: if the audit insert fails, the flag is
+ * not set either. Re-run by hand: `npx medusa exec ./src/scripts/qa-business-flags-rerun.ts`. Idempotent: an already flagged business is left alone and gets no audit row. Logs handle
  * labels and 12-character hashes only. Never fails a deploy.
  */
 export const QA_SEDRA_APP_1 = { handle: "qa-sedra-app-1", id: "ten_01M8H7213HZ8F8QN21A9WFA61M", hash: "4b6849aa4b54" }
@@ -49,9 +50,12 @@ async function resolveTarget(svc: any, t: Target): Promise<{ tenant?: any; outco
   return { tenant: byId }
 }
 
-export async function applyQaBusinessFlags(container: any, targets: Target[] = [QA_SEDRA_APP_1, ...PERMANENT_QA_HANDLES.map((handle) => ({ handle }))]): Promise<QaFlagsResult> {
+export const DEFAULT_TARGETS: Target[] = [QA_SEDRA_APP_1, ...PERMANENT_QA_HANDLES.map((handle) => ({ handle }))]
+
+export async function applyQaBusinessFlags(container: any, targets: Target[] = DEFAULT_TARGETS, opts: { insertAudit?: AuditInserter } = {}): Promise<QaFlagsResult> {
   const svc = container.resolve(TENANT_MODULE)
-  const gov = container.resolve(AGENT_GOVERNANCE_MODULE)
+  const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const insertAudit = opts.insertAudit ?? insertMigrationAudit
   const results: Outcome[] = []
   for (const target of targets) {
     try {
@@ -61,14 +65,23 @@ export async function applyQaBusinessFlags(container: any, targets: Target[] = [
       const settings = parse(tenant.settings)
       if (settings.test_business === true) { results.push({ handle: target.handle, tenant_hash, outcome: "already_flagged" }); continue }
       if (isSedraMarketplace({ ...tenant, settings })) { results.push({ handle: target.handle, tenant_hash, outcome: "refused", reason: "sedra_marketplace" }); continue }
-      // Only settings.test_business changes. Status, mode, name and every other settings key stay as they are.
-      await svc.updateTenants({ id: tenant.id, settings: { ...settings, test_business: true } })
-      await gov.createAuditLogs({
-        actor_type: "system", actor_id: ACTOR_ID, tenant_id: tenant.id, capability: "admin.tenants.test_business", action_class: "sensitive",
-        status: "success", channel: "migration", input_redacted: { test_business: true, approval: APPROVAL } as any,
-        result_summary: { tenant_id: tenant.id, handle: tenant.handle, previous_test_business: settings.test_business ?? null, status_unchanged: tenant.status } as any, duration_ms: 0,
+      // Only settings.test_business changes (jsonb_set keeps every other key). Status, mode and name are untouched.
+      // The change and its audit row commit together or not at all.
+      const changed = await pg.transaction(async (trx: any) => {
+        const r = await trx.raw(
+          `update foulad_tenant set settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{test_business}', 'true'::jsonb), updated_at = now()
+            where id = ? and handle = ? and deleted_at is null and coalesce(settings->>'test_business', 'false') <> 'true'`,
+          [tenant.id, tenant.handle]
+        )
+        if (!r.rowCount) return false
+        await insertAudit(trx, {
+          actor_id: ACTOR_ID, tenant_id: tenant.id, capability: "admin.tenants.test_business", action_class: "sensitive", channel: "migration",
+          input_redacted: { test_business: true, approval: APPROVAL },
+          result_summary: { tenant_id: tenant.id, handle: tenant.handle, previous_test_business: settings.test_business ?? null, status_unchanged: tenant.status },
+        })
+        return true
       })
-      results.push({ handle: target.handle, tenant_hash, outcome: "flagged" })
+      results.push({ handle: target.handle, tenant_hash, outcome: changed ? "flagged" : "already_flagged" })
     } catch (e: any) {
       results.push({ handle: target.handle, outcome: "refused", reason: `error:${String(e?.code ?? e?.name ?? "Error").slice(0, 40)}` })
     }
@@ -76,7 +89,7 @@ export async function applyQaBusinessFlags(container: any, targets: Target[] = [
   // For the owner: qa- handles that still lack the flag after this run (the #65 audit saw one besides qa-sedra-app-1).
   let unflagged: QaFlagsResult["unflagged_qa_handles"]
   try {
-    const { rows } = await container.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`select t.id from foulad_tenant t where t.deleted_at is null and t.handle like 'qa-%' and not ${testTenantFlagSql("t")}`)
+    const { rows } = await pg.raw(`select t.id from foulad_tenant t where t.deleted_at is null and t.handle like 'qa-%' and not ${testTenantFlagSql("t")}`)
     unflagged = { count: rows.length, tenant_hashes: rows.map((r: any) => hashId(r.id)) }
   } catch (e: any) {
     unflagged = { error: String(e?.code ?? e?.name ?? "Error").slice(0, 40) }

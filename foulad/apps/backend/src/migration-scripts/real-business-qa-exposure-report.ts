@@ -9,14 +9,15 @@ import { testBusinessSql } from "../lib/foulad/test-business"
  * READ-ONLY report (owner request 2026-11-30) on noqat and arab-backup, which are REAL businesses: who is a genuine
  * person and who is an automated-test identity among their owners, team members, customers, invitations and
  * credentials. NOTHING is changed: every query runs inside one `set transaction read only` transaction that is rolled
- * back at the end, so Postgres itself refuses any write. Never fails a deploy.
+ * back at the end, so Postgres itself refuses any write; each statement is limited to 20 seconds. Never fails a
+ * deploy. Re-run by hand: `npx medusa exec ./src/scripts/real-business-qa-exposure-report-rerun.ts`.
  *
  * Classification of a person (classifyPerson):
  *  - qa:        reserved test email (or a legacy seeded address) and no Apple/Google sign-in;
  *  - genuine:   no test signal at all (ordinary email, or the private placeholder of an Apple/Google account);
  *  - ambiguous: mixed signals (a test flag or QA session with an ordinary email, a reserved email with Apple/Google
  *               sign-in) or no email to judge by.
- * Output: masked emails (first letter + *** + domain) and 12-character sha256 hashes only. No names, no raw ids.
+ * Output: masked emails (see maskEmail: `j***@f*****.com`) and 12-character sha256 hashes only. No names, no raw ids.
  * Logged as one line per business plus one summary line, each prefixed "[sedra] real-business report".
  */
 export const REPORTED_HANDLES = ["noqat", "arab-backup"] as const
@@ -27,13 +28,21 @@ const SC_LINK = "foulad_tenant_foulad_tenant_sales_channel_sales_channel"
 
 export type Klass = "genuine" | "qa" | "ambiguous"
 
-/** j***@example.com: first character of the local part, "***", full domain. */
+/**
+ * Masked email: `john@foulad.com` -> `j***@f*****.com`. The local part keeps its first character only when it has at
+ * least 3 characters (a 1-2 character local part is never revealed: `***`). Every domain label except the top-level
+ * one keeps its first character followed by a fixed `*****` (the length is not revealed); the TLD is kept.
+ */
 export function maskEmail(email: string | null | undefined): string | null {
   const e = String(email ?? "").trim().toLowerCase()
   if (!e) return null
   const at = e.lastIndexOf("@")
-  if (at < 1) return "***"
-  return `${e[0]}***@${e.slice(at + 1)}`
+  if (at < 1 || at === e.length - 1) return "***"
+  const local = e.slice(0, at)
+  const labels = e.slice(at + 1).split(".")
+  const tld = labels.length > 1 ? labels.pop()! : null
+  const masked = labels.map((l) => (l.length > 1 ? `${l[0]}*****` : "*****"))
+  return `${local.length >= 3 ? local[0] : ""}***@${[...masked, ...(tld ? [tld] : [])].join(".")}`
 }
 
 export function classifyPerson(p: { email?: string | null; flagged?: boolean; qa_session?: boolean; apple_or_google?: boolean }): { class: Klass; signals: string[] } {
@@ -57,7 +66,7 @@ const userFacts = (idCol: string) => `
   (select u.email from "user" u where u.id = ${idCol} and u.deleted_at is null) as email,
   (select ${flaggedSql("u")} from "user" u where u.id = ${idCol}) as flagged,
   (exists (select 1 from foulad_app_session s where s.user_id = ${idCol} and s.provider = 'qa')
-    or exists (select 1 from foulad_audit_log a where a.actor_id = ${idCol} and a.capability = 'auth.qa_session.create')) as qa_session,
+    or exists (select 1 from foulad_audit_log a where a.actor_id = ${idCol} and a.capability = 'auth.qa_session.create' and a.deleted_at is null)) as qa_session,
   exists (select 1 from foulad_app_identity ident where ident.user_id = ${idCol} and ident.provider in ('apple', 'google') and ident.deleted_at is null) as apple_or_google`
 
 type Q = (sql: string, b?: any[]) => Promise<any[]>
@@ -88,7 +97,7 @@ async function businessReport(q: Q, handle: string) {
                            where i.tenant_id = m.tenant_id and i.accepted_by = m.actor_id and i.status = 'accepted' and i.deleted_at is null
                            order by i.accepted_at desc nulls last limit 1) inv on true
       where m.tenant_id = ? and m.actor_type = 'user' and m.deleted_at is null
-      order by m.created_at limit ${MAX_ROWS}`, [id])
+      order by m.created_at, m.id limit ${MAX_ROWS}`, [id])
   const people = members.map((r: any) => {
     const c = personOf(r)
     const inviter = r.inviter_id ? classifyPerson({ email: r.inviter_email, flagged: r.inviter_flagged, qa_session: r.inviter_qa_session, apple_or_google: r.inviter_apple_or_google }) : null
@@ -109,7 +118,7 @@ async function businessReport(q: Q, handle: string) {
               where l2.foulad_tenant_id = l.foulad_tenant_id and o.customer_id = cu.id and o.deleted_at is null and o.is_draft_order = false) as orders
        from ${CUST_LINK} l join customer cu on cu.id = l.customer_id and cu.deleted_at is null
       where l.foulad_tenant_id = ? and l.deleted_at is null
-      order by cu.created_at limit ${MAX_ROWS}`, [id])).map((r: any) => {
+      order by cu.created_at, cu.id limit ${MAX_ROWS}`, [id])).map((r: any) => {
     const c = classifyPerson({ email: r.email, flagged: r.flagged })
     return { has_account: !!r.has_account, email: maskEmail(r.email), created: day(r.created_at), orders: Number(r.orders ?? 0), class: c.class, signals: c.signals, customer_hash: hashId(r.id) }
   })
@@ -119,7 +128,7 @@ async function businessReport(q: Q, handle: string) {
     `select i.id, i.email as invitee_email, i.status, i.role, i.created_at, i.accepted_at, i.expires_at, i.invited_by, i.accepted_by,
             ${userFacts("i.invited_by")}
        from foulad_invitation i where i.tenant_id = ? and i.deleted_at is null and i.status in ('pending', 'accepted')
-      order by i.created_at limit ${MAX_ROWS}`, [id])).map((r: any) => {
+      order by i.created_at, i.id limit ${MAX_ROWS}`, [id])).map((r: any) => {
     const inviter = classifyPerson(r)
     const invitee = classifyPerson({ email: r.invitee_email })
     return {
@@ -137,7 +146,7 @@ async function businessReport(q: Q, handle: string) {
        from foulad_api_client ac
       where ac.deleted_at is null and exists (select 1 from foulad_tenant_member m where m.tenant_id = ? and m.actor_type = 'api_client'
                                                and m.actor_id = ac.id and m.deleted_at is null)
-      order by ac.created_at limit ${MAX_ROWS}`, [id])
+      order by ac.created_at, ac.id limit ${MAX_ROWS}`, [id])
   const seats = creds.length
     ? await q(`select m.actor_id, t.id as tenant_id, ${testBusinessSql("t")} as test_business from foulad_tenant_member m join foulad_tenant t on t.id = m.tenant_id
                 where m.actor_type = 'api_client' and m.deleted_at is null and t.deleted_at is null and m.actor_id in (${creds.map(() => "?").join(", ")})`, creds.map((c: any) => c.id))
@@ -168,6 +177,8 @@ export async function realBusinessReport(pg: any, handles: readonly string[] = R
   const trx = await pg.transaction()
   try {
     await trx.raw("set transaction read only")
+    // Bound every statement: a slow query fails (and is reported) instead of holding the deploy.
+    await trx.raw("set local statement_timeout = '20s'")
     const q: Q = async (sql, b = []) => (await trx.raw(sql, b)).rows
     const businesses: any[] = []
     for (const h of handles) {

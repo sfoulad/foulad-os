@@ -2,6 +2,9 @@ import qaBusinessFlags, { QA_SEDRA_APP_1 } from "../../../migration-scripts/qa-b
 import qaSellerApplicationsWithdraw, { decideApplication, type ApplicationFacts } from "../../../migration-scripts/qa-seller-applications-withdraw"
 import realBusinessQaExposureReport, { classifyPerson, combine, maskEmail, realBusinessReport } from "../../../migration-scripts/real-business-qa-exposure-report"
 import { hashId } from "../qa-metrics-audit"
+import flagsRerun from "../../../scripts/qa-business-flags-rerun"
+import withdrawRerun from "../../../scripts/qa-seller-applications-withdraw-rerun"
+import reportRerun from "../../../scripts/real-business-qa-exposure-report-rerun"
 
 const base: ApplicationFacts = {
   id: "vapp_1", status: "pending", target_exists: true, target_flagged: true, target_handle: "qa-market",
@@ -50,10 +53,17 @@ describe("owner-approved QA fixes (2026-11-30)", () => {
   })
 
   describe("masking and classification", () => {
-    it("masks emails keeping the first letter and the domain", () => {
-      expect(maskEmail("John.Smith@Example.com")).toBe("j***@example.com")
-      expect(maskEmail("a@b.co")).toBe("a***@b.co")
+    it("masks emails: first letter of a 3+ character local part, domain labels masked, TLD kept", () => {
+      expect(maskEmail("John.Smith@Example.com")).toBe("j***@e*****.com")
+      expect(maskEmail("john@foulad.com")).toBe("j***@f*****.com")
+      expect(maskEmail("abc@shop.co.bh")).toBe("a***@s*****.c*****.bh")
+      expect(maskEmail("apple.0123@users.sedra.invalid")).toBe("a***@u*****.s*****.invalid")
+      // A 1-2 character local part is never revealed; a 1-character label is fully masked; lengths are not revealed.
+      expect(maskEmail("a@b.co")).toBe("***@*****.co")
+      expect(maskEmail("ab@foulad.com")).toBe("***@f*****.com")
+      expect(maskEmail("abc@verylongcompanyname.com")).toBe("a***@v*****.com")
       expect(maskEmail("weird")).toBe("***")
+      expect(maskEmail("trailing@")).toBe("***")
       expect(maskEmail(null)).toBeNull()
       expect(maskEmail("")).toBeNull()
     })
@@ -91,10 +101,13 @@ describe("owner-approved QA fixes (2026-11-30)", () => {
       const sql: string[] = [], events: string[] = []
       const out = await realBusinessReport(fakePg(sql, events))
       expect(sql[0]).toBe("set transaction read only")
-      expect(sql.slice(1).every((q) => /^\s*select\b/i.test(q))).toBe(true)
+      expect(sql[1]).toBe("set local statement_timeout = '20s'")
+      expect(sql.slice(2).every((q) => /^\s*select\b/i.test(q))).toBe(true)
+      // QA-session lookups on the audit log skip soft-deleted rows (matches the partial indexes).
+      expect(sql.filter((q) => /from foulad_audit_log a where/.test(q)).every((q) => /a\.capability = 'auth\.qa_session\.create' and a\.deleted_at is null/.test(q))).toBe(true)
       expect(sql.some((q) => /\b(insert|update|delete|alter|drop|truncate)\b/i.test(q.replace(/deleted_at|updated_at/g, "")))).toBe(false)
       expect(events).toEqual(["rollback"])
-      expect(out[0].owners[0]).toMatchObject({ class: "genuine", email: "l***@gmail.com", user_hash: hashId("user_REAL0001"), added_via: "direct" })
+      expect(out[0].owners[0]).toMatchObject({ class: "genuine", email: "l***@g*****.com", user_hash: hashId("user_REAL0001"), added_via: "direct" })
       expect(out[0].credentials[0]).toMatchObject({ class: "qa", issuer_class: "qa", seats: [{ tenant_hash: hashId("ten_REAL0001"), test_business: false }] })
     })
     it("logs masked emails and hashes only, prefixed; never fails a deploy", async () => {
@@ -119,5 +132,11 @@ describe("owner-approved QA fixes (2026-11-30)", () => {
     await expect(qaBusinessFlags({ container })).resolves.toBeUndefined()
     await expect(qaSellerApplicationsWithdraw({ container })).resolves.toBeUndefined()
     expect(lines.every((l) => l.startsWith("WARN [sedra]"))).toBe(true)
+    // The medusa exec re-run scripts run the same logic and log the same lines.
+    const before = lines.length
+    await flagsRerun({ container } as any)
+    await withdrawRerun({ container } as any)
+    await reportRerun({ container: { resolve: (k: string) => (k === "logger" ? logger : { transaction: boom }) } } as any)
+    expect(lines.slice(before).map((l) => l.split(":")[0])).toEqual(lines.slice(0, before).map((l) => l.split(":")[0]).concat("WARN [sedra] real-business report skipped"))
   })
 })

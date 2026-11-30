@@ -9,7 +9,7 @@ import { TENANT_MODULE } from "../../src/modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import { APP_ACCESS_MODULE } from "../../src/modules/app-access"
 import qaBusinessFlags, { QA_SEDRA_APP_1, applyQaBusinessFlags } from "../../src/migration-scripts/qa-business-flags"
-import qaSellerApplicationsWithdraw, { withdrawQaSellerApplications } from "../../src/migration-scripts/qa-seller-applications-withdraw"
+import qaSellerApplicationsWithdraw, { CUTOFF, withdrawQaSellerApplications } from "../../src/migration-scripts/qa-seller-applications-withdraw"
 import realBusinessQaExposureReport from "../../src/migration-scripts/real-business-qa-exposure-report"
 
 jest.setTimeout(240 * 1000)
@@ -89,6 +89,21 @@ medusaIntegrationTestRunner({
         expect(await auditSnapshot()).toEqual(auditAfter)
       })
 
+      it("A: the flag and its audit row commit together: a failing audit insert leaves the business unflagged", async () => {
+        const c = getContainer()
+        const shop = (await provisionTenant(c, { handle: "qa-shop", name: "QA Shop" })).tenant
+        const before = await tenantSnapshot()
+        const auditBefore = await auditSnapshot()
+        const r = await applyQaBusinessFlags(c, [{ handle: "qa-shop" }], { insertAudit: async () => { throw Object.assign(new Error("audit down"), { code: "AUDIT_DOWN" }) } })
+        expect(r.results).toEqual([{ handle: "qa-shop", outcome: "refused", reason: "error:AUDIT_DOWN" }])
+        expect(r.changed).toBe(0)
+        expect(await tenantSnapshot()).toEqual(before)
+        expect((await tenantSnapshot()).find((t: any) => t.id === shop.id).settings?.test_business).not.toBe(true)
+        expect(await auditSnapshot()).toEqual(auditBefore)
+        // A later (manual) re-run applies it.
+        expect((await applyQaBusinessFlags(c, [{ handle: "qa-shop" }])).changed).toBe(1)
+      })
+
       it("A: changes nothing for qa-sedra-app-1 when the handle and the pinned id do not name the same row", async () => {
         const c = getContainer()
         const impostor = (await provisionTenant(c, { handle: "qa-sedra-app-1", name: "Different row" })).tenant
@@ -119,6 +134,8 @@ medusaIntegrationTestRunner({
         const flaggedOrdinary = await user("alex@partner.bh", { sedra_qa_identity: true })
         const qaWithApple = await user("seller-ddd@example.com")
         await access().createAppIdentities({ provider: "apple", subject: "apple-sub-1", email: "seller-ddd@example.com", user_id: qaWithApple })
+        const flaggedNoEmail = await user("sam@partner.bh", { sedra_qa_identity: true })
+        const qa4 = await user("seller-fff@example.com")
         const qaOnRealBiz = await user("seller-eee@example.com")
         await svc().createTenantMembers({ tenant_id: realBiz.id, actor_type: "user", actor_id: qaOnRealBiz, role: "viewer" })
 
@@ -135,7 +152,13 @@ medusaIntegrationTestRunner({
           app({ applicant_user_id: real, target_tenant_id: realMarket.id }), // 8 production: out of scope
           app({ applicant_user_id: qa1, status: "approved" }), // 9 not pending
           app({ applicant_user_id: qa1, status: "rejected" }), // 10 not pending
+          app({ applicant_user_id: flaggedNoEmail, applicant_email: null }), // 11 ambiguous: flagged, ordinary account email, no application email
+          app({ applicant_user_id: qa4, applicant_email: "seller-fff@example.com" }), // 12 eligible but created after the cutoff: out of scope
         ])
+        // Historical applications predate the cutoff; #12 was filed after it.
+        await pg().raw(`update foulad_vendor_application set created_at = '2026-11-29T10:00:00Z' where id <> ?`, [created[12].id])
+        await pg().raw(`update foulad_vendor_application set created_at = '2026-12-01T10:00:00Z' where id = ?`, [created[12].id])
+        expect(CUTOFF).toBe("2026-11-30T15:00:00Z")
         await gov().createAuditLogs({ actor_type: "user", actor_id: qa1, tenant_id: market.id, capability: "platform.applications.decide", action_class: "write", status: "success", channel: "app", duration_ms: 0 })
         const auditBefore = await auditSnapshot()
         const statusOf = async () => Object.fromEntries((await access().listVendorApplications({}, { take: 100 })).map((a: any) => [a.id, a.status]))
@@ -148,7 +171,11 @@ medusaIntegrationTestRunner({
         const r = JSON.parse(lines[0].slice(lines[0].indexOf("{")))
         expect(r.withdrawn).toBe(2)
         expect(r.withdrawn_hashes.sort()).toEqual([hashId(created[0].id), hashId(created[1].id)].sort())
-        expect(r.skipped_ambiguous.map((x: any) => x.hash).sort()).toEqual([2, 3, 4, 5].map((i) => hashId(created[i].id)).sort())
+        expect(r.skipped_ambiguous.map((x: any) => x.hash).sort()).toEqual([2, 3, 4, 5, 11].map((i) => hashId(created[i].id)).sort())
+        // The flagged applicant with an ordinary email and no application email is skipped: the flag alone is not proof.
+        expect(r.skipped_ambiguous.find((x: any) => x.hash === hashId(created[11].id)).reasons).toEqual(["applicant_email_not_reserved"])
+        expect(r).toMatchObject({ cutoff: "2026-11-30T15:00:00Z", approved_max: 38, eligible: 2 })
+        expect(r.refused).toBeUndefined()
         expect(r.skipped_not_test_target.map((x: any) => x.hash).sort()).toEqual([6, 7].map((i) => hashId(created[i].id)).sort())
 
         const after = await statusOf()
@@ -168,6 +195,33 @@ medusaIntegrationTestRunner({
         expect(again.withdrawn).toBe(0)
         expect(await statusOf()).toEqual(after)
         expect(await auditSnapshot()).toEqual(auditAfter)
+      })
+
+      it("B: withdraws NOTHING when more applications qualify than approved, and a failing audit insert leaves them pending", async () => {
+        const c = getContainer()
+        const market = (await provisionTenant(c, { handle: "qa-market", name: "QA Market" })).tenant
+        await flag(market)
+        const a1 = await user("seller-one@example.com")
+        const a2 = await user("seller-two@example.com")
+        const created = await access().createVendorApplications([a1, a2].map((u) => ({ kind: "marketplace_vendor", business_name: "Shop", status: "pending", target_tenant_id: market.id, applicant_user_id: u })))
+        await pg().raw(`update foulad_vendor_application set created_at = '2026-11-29T10:00:00Z'`)
+        const auditBefore = await auditSnapshot()
+        const pendingIds = async () => (await access().listVendorApplications({ status: "pending" }, { take: 100 })).map((a: any) => a.id).sort()
+
+        const over = await withdrawQaSellerApplications(c, { max: 1 })
+        expect(over).toMatchObject({ refused: "more_than_approved", eligible: 2, approved_max: 1, withdrawn: 0 })
+        expect(await pendingIds()).toEqual(created.map((a: any) => a.id).sort())
+        expect(await auditSnapshot()).toEqual(auditBefore)
+
+        await expect(withdrawQaSellerApplications(c, { insertAudit: async () => { throw new Error("audit down") } })).rejects.toThrow("audit down")
+        expect(await pendingIds()).toEqual(created.map((a: any) => a.id).sort())
+        expect(await auditSnapshot()).toEqual(auditBefore)
+
+        // The deploy script logs the refusal for the owner and never throws.
+        const { lines, container } = capture()
+        await qaSellerApplicationsWithdraw({ container })
+        expect(lines[0]).toMatch(/^\[sedra\] QA seller applications withdrawn/) // 2 <= 38: applied
+        expect(await pendingIds()).toEqual([])
       })
 
       it("C: the real-business report reads only (read-only transaction, selects only) and logs masked emails and hashes", async () => {
@@ -222,7 +276,8 @@ medusaIntegrationTestRunner({
 
         expect(readOnly).toBe("on")
         expect(sql[0]).toBe("set transaction read only")
-        expect(sql.slice(1).every((q) => /^\s*select\b/i.test(q))).toBe(true)
+        expect(sql[1]).toBe("set local statement_timeout = '20s'")
+        expect(sql.slice(2).every((q) => /^\s*select\b/i.test(q))).toBe(true)
         expect(await fingerprint()).toEqual(before)
 
         expect(lines).toHaveLength(3)
@@ -233,10 +288,10 @@ medusaIntegrationTestRunner({
         const nq = JSON.parse(lines[0].slice(lines[0].indexOf("{")))
         const ab = JSON.parse(lines[1].slice(lines[1].indexOf("{")))
         expect(ab).toEqual({ handle: "arab-backup", exists: false })
-        expect(nq.owners).toEqual([expect.objectContaining({ role: "owner", class: "genuine", email: "l***@gmail.com", user_hash: hashId(realOwner), added_via: "direct" })])
-        expect(nq.team_members).toEqual([expect.objectContaining({ role: "manager", class: "qa", email: "q***@example.com", added_via: "invitation", inviter_class: "genuine" })])
-        expect(nq.customers.map((x: any) => [x.email, x.class, x.orders])).toEqual([["l***@gmail.com", "genuine", 0], ["q***@sedra-qa.test", "qa", 0]])
-        expect(nq.invitations.map((x: any) => [x.status, x.inviter_class, x.invitee_email, x.class])).toEqual([["accepted", "genuine", "q***@example.com", "ambiguous"], ["pending", "qa", "n***@gmail.com", "ambiguous"]])
+        expect(nq.owners).toEqual([expect.objectContaining({ role: "owner", class: "genuine", email: "l***@g*****.com", user_hash: hashId(realOwner), added_via: "direct" })])
+        expect(nq.team_members).toEqual([expect.objectContaining({ role: "manager", class: "qa", email: "q***@e*****.com", added_via: "invitation", inviter_class: "genuine" })])
+        expect(nq.customers.map((x: any) => [x.email, x.class, x.orders]).sort()).toEqual([["l***@g*****.com", "genuine", 0], ["q***@s*****.test", "qa", 0]])
+        expect(nq.invitations.map((x: any) => [x.status, x.inviter_class, x.invitee_email, x.class]).sort()).toEqual([["accepted", "genuine", "q***@e*****.com", "ambiguous"], ["pending", "qa", "n***@g*****.com", "ambiguous"]])
         expect(nq.credentials).toEqual([expect.objectContaining({ status: "revoked", issuer_class: "qa", class: "qa", seats: [{ tenant_hash: hashId(noqat.id), test_business: false }] })])
         expect(nq.summary).toEqual({
           owners: { genuine: 1, qa: 0, ambiguous: 0 }, team_members: { genuine: 0, qa: 1, ambiguous: 0 }, customers: { genuine: 1, qa: 1, ambiguous: 0 },
