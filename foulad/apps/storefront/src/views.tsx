@@ -93,7 +93,7 @@ header input{border-color:transparent}
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:20px;margin:16px 0}
 table.lines{width:100%;border-collapse:collapse}table.lines td{padding:12px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
 table.lines img{width:56px;height:56px;object-fit:cover;border-radius:6px}.totals div{display:flex;justify-content:space-between;padding:4px 0}.totals .grand{font-weight:700;font-size:18px;border-top:1px solid var(--line);padding-top:10px;margin-top:6px}.totals .vat-note{margin:4px 0 0;text-align:end}
-.coming-soon{text-align:center;padding:clamp(40px,10vw,96px) 0;max-width:560px;margin:0 auto}.coming-soon .cs-logo{max-height:72px;width:auto;margin:0 auto 16px}.coming-soon .cs-name{font-weight:600;color:var(--muted);margin:0}.coming-soon h1{font-size:clamp(30px,6vw,48px);margin:4px 0 8px}.coming-soon .lead{font-size:18px}.coming-soon .contact-actions{justify-items:center}.coming-soon .row{justify-content:center}.empty{padding:24px 0 48px}.ordering-soon h2{margin:0 0 6px;font-size:19px}.ordering-soon p{margin:0 0 12px}.contact-actions .btn{min-height:44px}
+.coming-soon{text-align:center;padding:clamp(40px,10vw,96px) 0;max-width:560px;margin:0 auto}.coming-soon .cs-logo{max-height:72px;width:auto;margin:0 auto 16px}.coming-soon .cs-name{font-weight:600;color:var(--muted);margin:0}.coming-soon h1{font-size:clamp(30px,6vw,48px);margin:4px 0 8px}.coming-soon .lead{font-size:18px}.coming-soon .contact-actions{justify-items:center}.coming-soon .row{justify-content:center}.empty{padding:24px 0 48px}.card .img{position:relative}.card.sold .img img{opacity:.55;filter:grayscale(.6)}.sold-badge{position:absolute;top:10px;inset-inline-start:10px;padding:3px 10px;border-radius:999px;background:var(--text);color:var(--bg);font-size:13px;font-weight:700}.sold-out{border-top:1px solid var(--line);padding-top:12px;margin:12px 0}.sold-out strong{display:block;font-size:17px}.ordering-soon h2{margin:0 0 6px;font-size:19px}.ordering-soon p{margin:0 0 12px}.contact-actions .btn{min-height:44px}
 .two{display:grid;grid-template-columns:2fr 1fr;gap:24px;margin:24px 0 48px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.form-grid .full{grid-column:1/-1}
 label{display:block;font-size:14px;font-weight:600;margin-bottom:4px}.opt{display:flex;gap:10px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:var(--radius);margin:8px 0}.opt input{width:auto}
 .alert{padding:12px 16px;border-radius:var(--radius);margin:16px 0;background:color-mix(in srgb,#d92d20 12%,transparent);border:1px solid color-mix(in srgb,#d92d20 40%,transparent)}.ok{background:color-mix(in srgb,#12b76a 12%,transparent);border-color:color-mix(in srgb,#12b76a 40%,transparent)}
@@ -255,17 +255,26 @@ export function variantPrice(p: any) {
   return { ...shelfPrice(v), variant: v }
 }
 
+/** Units a variant can sell now; variants without inventory management are always available. */
+export const variantStock = (v: any) => (v?.manage_inventory ? Math.max(0, Number(v.inventory_quantity ?? 0)) : Infinity)
+/** Units the product can sell across its variants (Infinity when any variant is unmanaged). */
+export const productStock = (p: any) => (p.variants ?? []).reduce((s: number, v: any) => s + variantStock(v), 0)
+export const isSoldOut = (p: any) => productStock(p) <= 0
+/** In-stock products first, keeping the given order inside each group (SFX-05). */
+export const inStockFirst = <T,>(list: T[]) => [...list.filter((p) => !isSoldOut(p)), ...list.filter((p) => isSoldOut(p))]
+
 export const ProductCard: FC<{ p: any; ctx: Ctx }> = ({ p, ctx }) => {
-  const { amount, currency, variant } = variantPrice(p)
+  const { amount, currency } = variantPrice(p)
   const title = loc(ctx.locale, p.title, p.metadata?.title_ar)
-  const stock = variant?.manage_inventory ? Number(variant.inventory_quantity ?? 0) : null
+  const stock = productStock(p)
+  const sold = stock <= 0
   return (
-    <a class="card" href={`/products/${p.handle}`}>
-      <div class="img">{p.thumbnail ? <Pic src={p.thumbnail} alt={title} sizes="(max-width: 760px) 50vw, 260px" /> : null}</div>
+    <a class={`card${sold ? " sold" : ""}`} href={`/products/${p.handle}`}>
+      <div class="img">{p.thumbnail ? <Pic src={p.thumbnail} alt={title} sizes="(max-width: 760px) 50vw, 260px" /> : null}{sold ? <span class="sold-badge">{ctx.t.sold_out}</span> : null}</div>
       <div class="body">
         <h3><bdi>{title}</bdi></h3>
         <div class="price">{money(amount, currency, ctx.locale)}</div>
-        {stock !== null && stock <= 0 ? <div class="small muted">{ctx.t.out_of_stock}</div> : stock !== null && stock <= 5 ? <div class="small muted">{fmt(ctx.t.only_left, stock)}</div> : null}
+        {!sold && stock <= 5 ? <div class="small muted">{fmt(ctx.t.only_left, stock)}</div> : null}
       </div>
     </a>
   )
