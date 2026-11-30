@@ -1,26 +1,32 @@
 import crypto from "crypto"
 import { FouladError } from "../errors"
 import { kvDel, kvGet, kvSet } from "../onboarding/kv"
-import { isTestPhoneNumber, verifyFirebasePhone } from "../customer-auth"
-import { attributableClientIp, verifiedGatewayIp } from "../client-ip"
+import { verifyFirebasePhone } from "../customer-auth"
+import { clientIpDetails } from "../client-ip"
 import { appCheckRequired, checkAppCheck } from "./app-check"
-import { PHONE_COUNTRIES, parseShopperPhone, phoneCountry, smsLocale } from "./countries"
+import { FICTIONAL_TEST_NUMBER, PHONE_COUNTRIES, parseShopperPhone, phoneCountry, smsLocale } from "./countries"
 import { counters, endOfUtcDay, endOfUtcMonth, hashKey, inSeconds, utcDay, utcMonth, type Reservation } from "./counters"
-import { DEFINITELY_NOT_SENT, ProviderRefusal, sendVerificationCode, serverKeyConfigured, signInWithPhoneNumber, type Captcha } from "./identity-toolkit"
+import { CORE_RECAPTCHA_ACTION, DEFINITELY_NOT_SENT, ProviderRefusal, assessRecaptcha, sendVerificationCode, serverKeyConfigured, signInWithPhoneNumber, type Captcha } from "./identity-toolkit"
 import { phoneSignIn, type Choice } from "./identity"
 import { breakerOpen, loadPhoneSmsSettings, openBreaker, type Breaker, type PhoneSmsSettings } from "./settings"
 
 /**
  * Shopper phone sign-in through Core (ADR 0018). Core checks everything, then asks Firebase to send the SMS:
  *
- *   POST /sedra/customer/auth/phone/start  { phone, country?, locale?, recaptcha, device_id? }  (+ X-Firebase-AppCheck)
+ *   POST /sedra/customer/auth/phone/start  { phone, country?, locale?, recaptcha }  (+ X-Firebase-AppCheck)
  *   POST /sedra/customer/auth/phone/verify { verification_id, code } | { verification_id, choice } [, link]
  *
- * Order of checks on start (nothing is sent unless all pass): availability (off / test_only / production), number
- * and country allowlist, App Check, then ONE atomic reservation of every limit (daily and monthly spending budget,
- * per number per hour and day, per IP per hour and day, per device per day, the resend cooldown and the 10-minute
- * burst that trips the circuit breaker). Firebase's sessionInfo stays on the server; the client gets an opaque
- * verification id.
+ * Order of checks on start (nothing is sent unless all pass):
+ * 1. availability (off / test_only / production), number and country allowlist, App Check, circuit breaker;
+ * 2. abuse limits, one atomic reservation: resend cooldown, per number per hour and day, per verified client IP per
+ *    hour and day (or the single shared "unattributed" bucket when Core cannot verify the IP), and the daily cap on
+ *    reCAPTCHA assessments;
+ * 3. the server-side reCAPTCHA Enterprise assessment (production, real numbers);
+ * 4. the spending budget, its own atomic reservation: SMS per UTC day and month (only these two shared keys, so the
+ *    budget's atomicity does not depend on anything else);
+ * 5. Firebase sends. Only a CONFIRMED send counts towards usage per country and the sliding burst window that trips
+ *    the circuit breaker; a send Firebase definitely refused gives the budget back.
+ * Firebase's sessionInfo stays on the server; the client gets an opaque verification id.
  */
 type C = any
 type Env = Record<string, string | undefined>
@@ -37,11 +43,13 @@ const pvKey = (id: string) => `sedra:cust:phone:pv:${sha(id)}`
  * circuit breaker.
  */
 export function phoneMode(env: Env, s: Pick<PhoneSmsSettings, "sms_enabled" | "daily_limit" | "monthly_limit">, b: Pick<Breaker, "open_until">): { mode: PhoneMode; reasons: string[] } {
+  // (Production also needs the reCAPTCHA site key: Core assesses every real-number send before reserving budget.)
   const reasons: string[] = []
   if (!env.FIREBASE_PROJECT_ID || env.CUSTOMER_PHONE_SIGNIN !== "1") reasons.push("phone_sign_in_not_configured")
   if (!serverKeyConfigured(env)) reasons.push("server_key_missing")
   if (reasons.length) return { mode: "off", reasons }
   if (env.SEDRA_PHONE_PRODUCTION !== "1") reasons.push("production_flag_off")
+  if (!env.SEDRA_PHONE_RECAPTCHA_SITE_KEY) reasons.push("recaptcha_not_configured")
   if (!s.sms_enabled) reasons.push("sms_disabled_by_admin")
   if (s.daily_limit <= 0) reasons.push("daily_limit_zero")
   if (s.monthly_limit <= 0) reasons.push("monthly_limit_zero")
@@ -56,77 +64,108 @@ export async function currentPhoneMode(c: C, env: Env = process.env) {
 
 const unavailable = (reason: string, message = "Phone sign-in is temporarily unavailable. Use another sign-in method.") => new FouladError("unavailable", message, { reason })
 const limited = (reason: string, message: string, retryMs: number) => new FouladError("rate_limited", message, { reason, retry_after_ms: retryMs })
+const captchaFailed = () => new FouladError("unauthenticated", "We could not confirm you are not a robot. Try again.", { reason: "captcha_failed" })
 
-export type StartInput = { phone: string; country?: string | null; locale?: string | null; recaptcha: Captcha; device_id?: string | null }
+/** Firebase phone token verification (customer-auth.ts); replaceable in tests only. */
+let verifyToken: (idToken: string, c: C) => Promise<{ subject: string; phone: string }> = verifyFirebasePhone
+export function setFirebaseTokenVerifierForTests(v: typeof verifyToken | null) { verifyToken = v ?? verifyFirebasePhone }
+
 /**
- * The shopper's IP for per-IP limits, or null when Core cannot know it. Trusted only when it really identifies the
- * person: an IP forwarded by the storefront Worker and signed with SEDRA_STOREFRONT_IP_SECRET (same headers and
- * HMAC as the MCP gateway's signed IP, client-ip.ts), the MCP gateway's own signed IP, or a direct client
- * (attributableClientIp). A Worker request without a valid signature is null: per-IP limits are then skipped
- * (shared egress address), and the per-number, per-device and global limits still apply. A bare `cf-worker` header
- * is never trusted to carry a client IP.
+ * The shopper's IP for per-IP limits, or null when Core cannot verify it. Only an IP signed by a Sedra Worker (the
+ * storefront with SEDRA_STOREFRONT_IP_SECRET, or the MCP gateway; client-ip.ts) or a configured trusted proxy header
+ * counts. Anything else (a direct client, an unsigned Worker, a bare `cf-worker` header) is null and shares the
+ * single "unattributed" bucket.
  */
 export function phoneClientIp(req: { headers: Record<string, any>; ip?: string; socket?: any }, env: Env = process.env): string | null {
-  const storefront = env.SEDRA_STOREFRONT_IP_SECRET ? verifiedGatewayIp(req.headers, env.SEDRA_STOREFRONT_IP_SECRET) : null
-  return storefront ?? attributableClientIp(req as any, env)
+  const d = clientIpDetails(req as any, env)
+  return d.source === "gateway_signed" || d.source === "storefront_signed" || d.source === "trusted_header" ? d.ip : null
 }
 
+/** Sliding 10-minute window from two fixed buckets (current fully, previous weighted by the part still inside). */
+const BURST_S = 600
+const burstKeys = (now = Date.now()) => {
+  const i = Math.floor(now / (BURST_S * 1000))
+  return { cur: `g:burst:${i}`, prev: `g:burst:${i - 1}`, weight: 1 - (now - i * BURST_S * 1000) / (BURST_S * 1000) }
+}
+export async function burstEstimate(c: C) {
+  const k = burstKeys()
+  const n = await counters().read(c, [k.cur, k.prev])
+  return (n[k.cur] ?? 0) + (n[k.prev] ?? 0) * k.weight
+}
+
+export type StartInput = { phone: string; country?: string | null; locale?: string | null; recaptcha: Captcha & { assessment_token?: string | null } }
 export type StartContext = { ip: string | null; appCheckHeader?: string | string[]; env?: Env }
 
 export async function startPhoneSignIn(c: C, input: StartInput, ctx: StartContext) {
   const env = ctx.env ?? process.env
   const { mode, settings, breaker } = await currentPhoneMode(c, env)
   if (mode === "off") throw unavailable("phone_unavailable", "Phone sign-in is not available")
-  const parsed = parseShopperPhone(input.phone, input.country)
-  const phone = { ...parsed, test_number: parsed.test_number || isTestPhoneNumber(parsed.e164, env) }
+  // Only the fictional range is a test number (never an SMS); a real number listed anywhere is a real number.
+  const phone = parseShopperPhone(input.phone, input.country)
   if (mode === "test_only" && !phone.test_number) {
     // Real numbers only once production SMS is activated; until then nothing is ever sent to a real number.
     if (breakerOpen(breaker)) throw unavailable("phone_sms_paused")
     throw unavailable("phone_test_only", "Phone sign-in is not available yet. Use another sign-in method.")
   }
   const appCheck = await checkAppCheck(ctx.appCheckHeader, env)
+  const real = mode === "production" && !phone.test_number
+  if (real && (await burstEstimate(c)) >= settings.burst_limit) {
+    await openBreaker(c, settings.breaker_minutes, `${settings.burst_limit} SMS confirmed within 10 minutes`)
+    throw unavailable("phone_sms_paused")
+  }
 
+  // 2. Abuse limits (test numbers in their own scope: they never touch the real counters or budget).
   const now = new Date()
-  const p = hashKey(`p:${phone.e164}`), ip = ctx.ip ? hashKey(`ip:${ctx.ip}`) : null
-  // App Check proves the app, not the device, so the per-device limit keys on the client's device id when sent.
-  const dev = input.device_id ? hashKey(`d:${input.device_id}`) : null
-  const scope = mode === "production" ? "s" : "t"
-  const items: Reservation[] = [
+  const scope = real ? "s" : "t"
+  const p = hashKey(`p:${phone.e164}`)
+  const abuse: Reservation[] = [
     { key: `${scope}:cool:${p}`, limit: 1, windowEnd: inSeconds(settings.resend_cooldown_s) },
     { key: `${scope}:p:${p}:h`, limit: settings.per_phone_hour, windowEnd: inSeconds(3600) },
     { key: `${scope}:p:${p}:d:${utcDay(now)}`, limit: settings.per_phone_day, windowEnd: endOfUtcDay(now) },
   ]
-  if (ip) items.push(
-    { key: `${scope}:ip:${ip}:h`, limit: settings.per_ip_hour, windowEnd: inSeconds(3600) },
-    { key: `${scope}:ip:${ip}:d:${utcDay(now)}`, limit: settings.per_ip_day, windowEnd: endOfUtcDay(now) },
-  )
-  if (dev) items.push({ key: `${scope}:dev:${dev}:d:${utcDay(now)}`, limit: settings.per_device_day, windowEnd: endOfUtcDay(now) })
-  // Spending budgets and usage, all in the same atomic reservation.
-  const spend = mode === "production"
+  if (ctx.ip) {
+    const ip = hashKey(`ip:${ctx.ip}`)
+    abuse.push(
+      { key: `${scope}:ip:${ip}:h`, limit: settings.per_ip_hour, windowEnd: inSeconds(3600) },
+      { key: `${scope}:ip:${ip}:d:${utcDay(now)}`, limit: settings.per_ip_day, windowEnd: endOfUtcDay(now) },
+    )
+  } else abuse.push({ key: `${scope}:unattributed:h`, limit: settings.unattributed_per_hour, windowEnd: inSeconds(3600) })
+  if (real) abuse.push({ key: `rc:d:${utcDay(now)}`, limit: settings.assessments_per_day, windowEnd: endOfUtcDay(now) })
+  const a = await counters().reserve(c, abuse)
+  if (!a.ok) {
+    const k = a.key
+    if (k.includes(":cool:")) throw limited("resend_cooldown", "Wait a moment before asking for another code", settings.resend_cooldown_s * 1000)
+    if (k.includes(":p:")) throw limited("phone_rate_limited", "Too many codes for this number. Try again later.", k.endsWith(":h") ? 3600_000 : 86_400_000)
+    if (k.startsWith("rc:")) throw unavailable("sms_daily_limit_reached")
+    throw limited("ip_rate_limited", "Too many codes requested from this network. Try again later.", k.includes(":d:") ? 86_400_000 : 3600_000)
+  }
+
+  // 3. reCAPTCHA Enterprise assessment by Core (a token of its own; Firebase gets the other one).
+  if (real) {
+    const t = input.recaptcha.assessment_token
+    if (!t || input.recaptcha.kind !== "enterprise") throw captchaFailed()
+    let r: Awaited<ReturnType<typeof assessRecaptcha>>
+    try { r = await assessRecaptcha(t, env) } catch { throw unavailable("provider_error", "The code could not be sent. Try again later or use another sign-in method.") }
+    const hosts = (env.SEDRA_PHONE_RECAPTCHA_HOSTNAMES || "sedra.one,www.sedra.one").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)
+    const hostOk = input.recaptcha.client !== "web" || (!!r.hostname && hosts.includes(r.hostname.toLowerCase()))
+    if (!r.valid || r.action !== CORE_RECAPTCHA_ACTION || (r.score ?? 0) < settings.recaptcha_min_score || !hostOk) throw captchaFailed()
+  }
+
+  // 4. Spending budget: only the two shared budget keys in this reservation.
+  const spend: Reservation[] = real
     ? [
         { key: `g:d:${utcDay(now)}`, limit: settings.daily_limit, windowEnd: endOfUtcDay(now) },
         { key: `g:m:${utcMonth(now)}`, limit: settings.monthly_limit, windowEnd: endOfUtcMonth(now) },
-        { key: "g:burst", limit: settings.burst_limit, windowEnd: inSeconds(600) },
-        { key: `c:${phone.country}:d:${utcDay(now)}`, limit: null, windowEnd: inSeconds(40 * 86_400) },
-        { key: `c:${phone.country}:m:${utcMonth(now)}`, limit: null, windowEnd: inSeconds(400 * 86_400) },
       ]
     : [{ key: `t:g:d:${utcDay(now)}`, limit: TEST_DAILY_CAP, windowEnd: endOfUtcDay(now) }]
-  const r = await counters().reserve(c, [...items, ...spend])
+  const r = await counters().reserve(c, spend)
   if (!r.ok) {
-    const k = r.key
-    if (k === "g:burst") {
-      await openBreaker(c, settings.breaker_minutes, `more than ${settings.burst_limit} SMS within 10 minutes`)
-      throw unavailable("phone_sms_paused")
-    }
-    if (k.startsWith("g:d:") || k.startsWith("t:g:d:")) throw unavailable("sms_daily_limit_reached")
-    if (k.startsWith("g:m:")) throw unavailable("sms_monthly_limit_reached")
-    if (k.includes(":cool:")) throw limited("resend_cooldown", "Wait a moment before asking for another code", settings.resend_cooldown_s * 1000)
-    if (k.includes(":p:")) throw limited("phone_rate_limited", "Too many codes for this number. Try again later.", k.endsWith(":h") ? 3600_000 : 86_400_000)
-    if (k.includes(":ip:")) throw limited("ip_rate_limited", "Too many codes requested from this network. Try again later.", k.endsWith(":h") ? 3600_000 : 86_400_000)
-    throw limited("device_rate_limited", "Too many codes requested from this device. Try again tomorrow.", 86_400_000)
+    if (r.key.startsWith("g:m:")) throw unavailable("sms_monthly_limit_reached")
+    throw unavailable("sms_daily_limit_reached")
   }
   if (Math.random() < 0.02) counters().prune(c).catch(() => undefined)
 
+  // 5. Send.
   let sessionInfo: string
   try {
     sessionInfo = (await sendVerificationCode({ phone: phone.e164, captcha: input.recaptcha, locale: smsLocale(input.locale), appCheckToken: appCheck.token }, env)).sessionInfo
@@ -138,6 +177,15 @@ export async function startPhoneSignIn(c: C, input: StartInput, ctx: StartContex
     }
     throw unavailable("provider_error", "The code could not be sent. Try again later or use another sign-in method.")
   }
+  if (real) {
+    // Confirmed send: usage per country (cost estimate) and the sliding burst window.
+    const b = burstKeys()
+    await counters().reserve(c, [
+      { key: b.cur, limit: null, windowEnd: inSeconds(2 * BURST_S + 60) },
+      { key: `c:${phone.country}:d:${utcDay(now)}`, limit: null, windowEnd: inSeconds(40 * 86_400) },
+      { key: `c:${phone.country}:m:${utcMonth(now)}`, limit: null, windowEnd: inSeconds(400 * 86_400) },
+    ]).catch(() => undefined)
+  }
   const id = `pv_${crypto.randomBytes(18).toString("base64url")}`
   await kvSet(c, pvKey(id), { e164: phone.e164, country: phone.country, test_number: phone.test_number, sessionInfo, created_at: Date.now(), verified: null }, TTL_S)
   return { verification_id: id, phone_masked: `${"*".repeat(Math.max(0, phone.e164.length - 4))}${phone.e164.slice(-4)}`, country: phone.country, expires_in: TTL_S, resend_after_s: settings.resend_cooldown_s, code_length: 6 }
@@ -145,7 +193,7 @@ export async function startPhoneSignIn(c: C, input: StartInput, ctx: StartContex
 
 function mapSendRefusal(code: string) {
   if (code === "INVALID_PHONE_NUMBER" || code === "MISSING_PHONE_NUMBER") return new FouladError("invalid_input", "Enter a valid mobile number", { reason: "invalid_phone" })
-  if (code.includes("RECAPTCHA") || code === "CAPTCHA_CHECK_FAILED" || code === "INVALID_APP_CREDENTIAL") return new FouladError("unauthenticated", "We could not confirm you are not a robot. Try again.", { reason: "captcha_failed" })
+  if (code.includes("RECAPTCHA") || code === "CAPTCHA_CHECK_FAILED" || code === "INVALID_APP_CREDENTIAL") return captchaFailed()
   if (code === "TOO_MANY_ATTEMPTS_TRY_LATER" || code === "QUOTA_EXCEEDED") return limited("provider_rate_limited", "Too many codes. Try again later.", 3600_000)
   // OPERATION_NOT_ALLOWED: phone sign-in disabled in Firebase, or the SMS region policy refuses the number.
   return unavailable("phone_unavailable", "Phone sign-in is not available")
@@ -167,42 +215,53 @@ export async function verifyPhoneSignIn(c: C, input: VerifyInput, ctx: VerifyCon
   if (!proof) {
     const code = String(input.code ?? "")
     if (!/^\d{6}$/.test(code)) throw new FouladError("invalid_input", "Enter the 6-digit code", { reason: "invalid_code_format" })
+    // App Check on verify too (Firebase enforcement covers signInWithPhoneNumber; Core forwards the token).
+    const appCheck = await checkAppCheck(ctx.appCheckHeader, env)
     const ph = hashKey(`p:${pv.e164}`)
+    const attemptKey = `a:${sha(String(input.verification_id))}`
     const failKey = `f:${ph}:d:${utcDay()}`
-    const fails = (await counters().read(c, [failKey]))[failKey] ?? 0
-    if (fails >= settings.verify_failures_per_phone_day) throw new FouladError("unauthenticated", "Too many wrong codes for this number today. Try again tomorrow.", { reason: "too_many_attempts" })
-    const att = await counters().reserve(c, [{ key: `a:${sha(String(input.verification_id))}`, limit: settings.verify_attempts, windowEnd: inSeconds(TTL_S) }])
-    if (!att.ok) { await kvDel(c, key); throw new FouladError("unauthenticated", "Too many attempts. Ask for a new code.", { reason: "too_many_attempts" }) }
+    // Both limits are reserved atomically BEFORE the code is checked (parallel guesses cannot exceed them); a right
+    // code gives the daily wrong-code slot back.
+    const att = await counters().reserve(c, [
+      { key: attemptKey, limit: settings.verify_attempts, windowEnd: inSeconds(TTL_S) },
+      { key: failKey, limit: settings.verify_failures_per_phone_day, windowEnd: endOfUtcDay() },
+    ])
+    if (!att.ok) {
+      if (att.key === attemptKey) await kvDel(c, key)
+      throw new FouladError("unauthenticated", att.key === attemptKey ? "Too many attempts. Ask for a new code." : "Too many wrong codes for this number today. Try again tomorrow.", { reason: "too_many_attempts" })
+    }
     let idToken: string
     try {
-      idToken = (await signInWithPhoneNumber(pv.sessionInfo, code, null, env)).idToken
+      idToken = (await signInWithPhoneNumber(pv.sessionInfo, code, appCheck.token, env)).idToken
     } catch (e) {
       if (e instanceof ProviderRefusal && e.provider_code === "INVALID_CODE") {
-        await counters().reserve(c, [{ key: failKey, limit: null, windowEnd: endOfUtcDay() }])
-        const used = (await counters().read(c, [`a:${sha(String(input.verification_id))}`]))[`a:${sha(String(input.verification_id))}`] ?? settings.verify_attempts
+        const used = (await counters().read(c, [attemptKey]))[attemptKey] ?? settings.verify_attempts
         throw new FouladError("unauthenticated", "That code is not right", { reason: "invalid_code", attempts_left: Math.max(0, settings.verify_attempts - used) })
       }
+      await counters().refund(c, [failKey]).catch(() => undefined)
       if (e instanceof ProviderRefusal && (e.provider_code === "SESSION_EXPIRED" || e.provider_code === "INVALID_SESSION_INFO" || e.provider_code === "MISSING_CODE")) {
         await kvDel(c, key)
         throw new FouladError("unauthenticated", "The code expired. Ask for a new one.", { reason: "code_expired" })
       }
       throw unavailable("provider_error", "The code could not be checked. Try again later.")
     }
+    await counters().refund(c, [failKey]).catch(() => undefined)
     // Defence in depth: the token Firebase returned is verified like any phone token (signature, project, recent
     // confirmation, one-time use), and must be for the number Core sent the code to.
-    const verified = await verifyFirebasePhone(idToken, c)
+    const verified = await verifyToken(idToken, c)
     if (verified.phone !== pv.e164) throw new FouladError("unauthenticated", "The verification does not match this number", { reason: "phone_mismatch" })
     proof = { firebase_uid: verified.subject }
     await kvSet(c, key, { ...pv, verified: proof }, Math.max(1, Math.ceil((pv.created_at + TTL_S * 1000 - Date.now()) / 1000)))
   }
 
   try {
-    const out = await phoneSignIn(c, { e164: pv.e164, country: pv.country, firebase_uid: proof.firebase_uid, test_number: !!pv.test_number || isTestPhoneNumber(pv.e164, env), production: mode === "production" }, { linkTo: ctx.linkTo ?? null, choice: input.choice ?? null, recycleAfterDays: settings.recycle_after_days })
+    const testNumber = !!pv.test_number || FICTIONAL_TEST_NUMBER.test(pv.e164)
+    const out = await phoneSignIn(c, { e164: pv.e164, country: pv.country, firebase_uid: proof.firebase_uid, test_number: testNumber, production: mode === "production" }, { linkTo: ctx.linkTo ?? null, choice: input.choice ?? null, recycleAfterDays: settings.recycle_after_days })
     await kvDel(c, key)
     return { ...out, provider: "phone" }
   } catch (e: any) {
     // Waiting for the person's choice: the verification stays valid (no new SMS) until it expires.
-    if (!["phone_reassignment_check", "phone_step_up_required", "phone_race"].includes(e?.details?.reason)) await kvDel(c, key)
+    if (!["phone_reassignment_check", "phone_step_up_required"].includes(e?.details?.reason)) await kvDel(c, key)
     throw e
   }
 }
@@ -216,7 +275,9 @@ export async function phoneConfig(c: C, hints: { country: string }, env: Env = p
     default_country: phoneCountry(hints.country)?.iso2 ?? "BH",
     code_length: 6,
     resend_after_s: settings.resend_cooldown_s,
-    recaptcha: { version: "enterprise" as const, site_key: env.SEDRA_PHONE_RECAPTCHA_SITE_KEY || null, action: "sendVerificationCode" },
+    // Two tokens from the same site key: `assessment_token` with action sedra_phone_start (Core assesses it) and
+    // `token` with action sendVerificationCode (Firebase checks it). A token can be assessed only once.
+    recaptcha: { version: "enterprise" as const, site_key: env.SEDRA_PHONE_RECAPTCHA_SITE_KEY || null, action: "sendVerificationCode", assessment_action: CORE_RECAPTCHA_ACTION },
     app_check: { required: appCheckRequired(env), header: "X-Firebase-AppCheck" },
   }
 }

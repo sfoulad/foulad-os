@@ -5,7 +5,9 @@ import { customerHasVerifiedPhone } from "../../src/lib/foulad/customer-auth"
 import { pgCounterStore, setCounterStoreForTests, inSeconds } from "../../src/lib/foulad/shopper-phone/counters"
 import { setIdentityToolkitTransportForTests } from "../../src/lib/foulad/shopper-phone/identity-toolkit"
 import { setAppCheckVerifierForTests } from "../../src/lib/foulad/shopper-phone/app-check"
-import { startPhoneSignIn } from "../../src/lib/foulad/shopper-phone/flow"
+import { setFirebaseTokenVerifierForTests, startPhoneSignIn } from "../../src/lib/foulad/shopper-phone/flow"
+import { mintCustomerToken } from "../../src/lib/foulad/customer-auth"
+import jwt from "jsonwebtoken"
 import { phoneSignIn, findPhoneMethod, PHONE_PROVIDER } from "../../src/lib/foulad/shopper-phone/identity"
 import { updatePhoneSmsSettings } from "../../src/lib/foulad/shopper-phone/settings"
 
@@ -13,10 +15,12 @@ jest.setTimeout(180 * 1000)
 
 /**
  * Shopper phone sign-in on real Postgres (ADR 0018). Firebase is never called: Identity Toolkit and App Check are
- * mocked. Proves: atomic SMS limits under concurrency, the linking rules (no silent merge, no duplicates, recycled
- * numbers, order history kept) and that the admin controls answer 401/403 to anyone but a platform administrator.
+ * mocked. Proves: atomic SMS limits under concurrency (the daily budget key on its own), the linking rules (no silent
+ * merge, no duplicates or orphaned accounts, recycled numbers, order history kept), linking through the real token mint
+ * over HTTP, the phone-session gate, and that the admin controls answer 401/403 to anyone but a platform administrator.
  */
-const LIVE = { NODE_ENV: "production", FIREBASE_PROJECT_ID: "proj", FIREBASE_PROJECT_NUMBER: "123456789", CUSTOMER_PHONE_SIGNIN: "1", FIREBASE_AUTH_SERVER_API_KEY: "server-key", SEDRA_PHONE_PRODUCTION: "1" }
+const LIVE = { NODE_ENV: "production", FIREBASE_PROJECT_ID: "proj", FIREBASE_PROJECT_NUMBER: "123456789", CUSTOMER_PHONE_SIGNIN: "1", FIREBASE_AUTH_SERVER_API_KEY: "server-key", SEDRA_PHONE_PRODUCTION: "1", SEDRA_PHONE_RECAPTCHA_SITE_KEY: "site-key", FIREBASE_APP_CHECK_APP_IDS: "1:123456789:web:abc" }
+const RECAPTCHA = { kind: "enterprise" as const, token: "recaptcha-token-xxxxxxxx", assessment_token: "recaptcha-assessment-xxxxxxxx", client: "web" as const }
 const APP_CHECK = `${Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url")}.e30.sig`
 const proof = (e164: string, extra: any = {}) => ({ e164, country: "BH", firebase_uid: `fb-${e164}`, test_number: false, production: true, ...extra })
 
@@ -28,9 +32,17 @@ medusaIntegrationTestRunner({
     beforeAll(() => {
       setCounterStoreForTests(pgCounterStore)
       setAppCheckVerifierForTests(async () => ({ sub: "1:123456789:web:abc" }))
-      setIdentityToolkitTransportForTests(async () => { sends++; return { status: 200, json: async () => ({ sessionInfo: `s-${sends}` }) } })
+      setIdentityToolkitTransportForTests(async (url, init) => {
+        if (url.endsWith("/assessments")) return { status: 200, json: async () => ({ tokenProperties: { valid: true, action: "sedra_phone_start", hostname: "sedra.one" }, riskAnalysis: { score: 0.9 } }) }
+        if (url.endsWith("accounts:signInWithPhoneNumber")) return { status: 200, json: async () => ({ idToken: `fb-token-${Date.now()}-${Math.random()}`, phoneNumber: JSON.parse(init.body).phoneNumber ?? null }) }
+        sends++
+        return { status: 200, json: async () => ({ sessionInfo: `s-${sends}-${JSON.parse(init.body).phoneNumber}` }) }
+      })
+      // Firebase token verification: the number is the one in the (mocked) sessionInfo.
+      setFirebaseTokenVerifierForTests(async () => ({ subject: `fb-${lastPhone}`, phone: lastPhone }))
     })
-    afterAll(() => { setAppCheckVerifierForTests(null); setIdentityToolkitTransportForTests(null) })
+    afterAll(() => { setAppCheckVerifierForTests(null); setIdentityToolkitTransportForTests(null); setFirebaseTokenVerifierForTests(null) })
+    let lastPhone = ""
 
     describe("atomic SMS limits on Postgres", () => {
       it("40 parallel reservations of a limit of 1: exactly one passes", async () => {
@@ -46,12 +58,19 @@ medusaIntegrationTestRunner({
         expect(r).toEqual({ ok: false, key: "it:full" })
         expect(await pgCounterStore.read(c, ["it:a"])).toEqual({})
       })
-      it("30 parallel sends with a daily limit of 10: exactly 10 SMS go to Firebase", async () => {
+      it("the daily budget key alone is atomic: 40 parallel reservations of g:d with a limit of 10, exactly 10 pass", async () => {
         const c = getContainer()
-        await updatePhoneSmsSettings(c, "it-admin", { sms_enabled: true, daily_limit: 10, monthly_limit: 300, burst_limit: 1000, per_ip_hour: 100, per_ip_day: 100 }, "it")
+        const day = new Date().toISOString().slice(0, 10)
+        const r = await Promise.all(Array.from({ length: 40 }, () => pgCounterStore.reserve(c, [{ key: `g:d:${day}`, limit: 10, windowEnd: inSeconds(3600) }])))
+        expect(r.filter((x) => x.ok)).toHaveLength(10)
+        expect(await pgCounterStore.read(c, [`g:d:${day}`])).toEqual({ [`g:d:${day}`]: 10 })
+      })
+      it("30 parallel sends with a daily limit of 10: exactly 10 SMS go to Firebase (g:d and g:m are the only shared keys)", async () => {
+        const c = getContainer()
+        await updatePhoneSmsSettings(c, "it-admin", { sms_enabled: true, daily_limit: 10, monthly_limit: 300, burst_limit: 1000, per_ip_hour: 100, per_ip_day: 100, assessments_per_day: 1000 }, "it")
         sends = 0
         const results = await Promise.allSettled(Array.from({ length: 30 }, (_, i) =>
-          startPhoneSignIn(c, { phone: `+9733600${String(2000 + i)}`, recaptcha: { kind: "enterprise", token: "recaptcha-token-xxxxxxxx", client: "web" } }, { ip: `198.51.100.${i}`, appCheckHeader: APP_CHECK, env: LIVE })))
+          startPhoneSignIn(c, { phone: `+9733600${String(2000 + i)}`, recaptcha: RECAPTCHA }, { ip: `198.51.100.${i}`, appCheckHeader: APP_CHECK, env: LIVE })))
         expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(10)
         for (const r of results.filter((r) => r.status === "rejected") as PromiseRejectedResult[]) expect(r.reason).toMatchObject({ details: { reason: "sms_daily_limit_reached" } })
         expect(sends).toBe(10)
@@ -60,14 +79,14 @@ medusaIntegrationTestRunner({
         const c = getContainer()
         await updatePhoneSmsSettings(c, "it-admin", { sms_enabled: true, daily_limit: 100, monthly_limit: 300 }, "it")
         sends = 0
-        const r = await Promise.allSettled([1, 2].map(() => startPhoneSignIn(c, { phone: "+97336003000", recaptcha: { kind: "enterprise", token: "recaptcha-token-xxxxxxxx", client: "web" } }, { ip: "203.0.113.50", appCheckHeader: APP_CHECK, env: LIVE })))
+        const r = await Promise.allSettled([1, 2].map(() => startPhoneSignIn(c, { phone: "+97336003000", recaptcha: RECAPTCHA }, { ip: "203.0.113.50", appCheckHeader: APP_CHECK, env: LIVE })))
         expect(r.filter((x) => x.status === "fulfilled")).toHaveLength(1)
         expect(sends).toBe(1)
       })
     })
 
     describe("linking rules", () => {
-      const R = { recycleAfterDays: 180 }
+      const R = { recycleAfterDays: 90 }
       const order = async (customerId: string) => {
         const [o] = await getContainer().resolve(Modules.ORDER).createOrders([{ email: "it@example.com", currency_code: "bhd", customer_id: customerId, items: [{ title: "Mug", quantity: 1, unit_price: 2 }] } as any])
         return o.id as string
@@ -94,17 +113,15 @@ medusaIntegrationTestRunner({
         const t = await phoneSignIn(c, proof("+12025550199", { country: "US", test_number: true, production: false }), R)
         expect(await customerHasVerifiedPhone(c, t.customer_id)).toBe(false) // fictional test number
       })
-      it("no duplicates: 6 parallel first sign-ins with one number leave it on exactly one account", async () => {
+      it("no duplicates and no orphans: 6 parallel first sign-ins with one number make exactly one account", async () => {
         const c = getContainer()
-        const r = await Promise.allSettled(Array.from({ length: 6 }, () => phoneSignIn(c, proof("+97336004002"), R)))
-        const ok = r.filter((x) => x.status === "fulfilled").map((x: any) => x.value.customer_id)
+        const before = (await c.resolve(Modules.CUSTOMER).listCustomers({}, { take: 1000 })).length
+        const r = await Promise.all(Array.from({ length: 6 }, () => phoneSignIn(c, proof("+97336004002"), R)))
+        expect(new Set(r.map((x) => x.customer_id)).size).toBe(1)
+        expect(r.filter((x) => x.outcome === "created")).toHaveLength(1)
         const rows = await c.resolve(Modules.AUTH).listProviderIdentities({ provider: PHONE_PROVIDER, entity_id: "+97336004002" })
         expect(rows).toHaveLength(1)
-        const holder = (await findPhoneMethod(c, { e164: "+97336004002", firebase_uid: null }))!.customer_id
-        // Winners reached the holder (or created it); losers got phone_race and can retry.
-        expect(ok.filter((id) => id !== holder).length).toBeLessThanOrEqual(ok.length - 1)
-        for (const x of r.filter((x) => x.status === "rejected") as PromiseRejectedResult[]) expect(x.reason).toMatchObject({ details: { reason: "phone_race" } })
-        await expect(phoneSignIn(c, proof("+97336004002"), R)).resolves.toMatchObject({ customer_id: holder })
+        expect((await c.resolve(Modules.CUSTOMER).listCustomers({}, { take: 1000 })).length).toBe(before + 1)
       })
       it("linking from a signed-in account: no silent merge, the other account and its orders are untouched", async () => {
         const c = getContainer()
@@ -121,12 +138,13 @@ medusaIntegrationTestRunner({
         expect(await ordersOf(emailId)).toEqual([o2])
         await expect(phoneSignIn(c, proof("+97336004004"), R)).resolves.toMatchObject({ customer_id: emailId, outcome: "signed_in" })
       })
-      it("recycled number, phone-only account: asks first; a new account leaves the old account and its orders intact", async () => {
+      it("recycled number, phone-only account: never entered; only a new account, which leaves the old account and its orders intact", async () => {
         const c = getContainer()
         const old = await phoneSignIn(c, proof("+97336004005"), R)
         const o = await order(old.customer_id)
         await age("+97336004005", 400)
-        await expect(phoneSignIn(c, proof("+97336004005"), R)).rejects.toMatchObject({ details: { reason: "phone_reassignment_check", choices: ["continue", "new_account"] } })
+        await expect(phoneSignIn(c, proof("+97336004005"), R)).rejects.toMatchObject({ details: { reason: "phone_reassignment_check", choices: ["new_account"] } })
+        await expect(phoneSignIn(c, proof("+97336004005"), { ...R, choice: "continue" as any })).rejects.toMatchObject({ details: { reason: "phone_reassignment_check" } })
         const fresh = await phoneSignIn(c, proof("+97336004005"), { ...R, choice: "new_account" })
         expect(fresh.outcome).toBe("created")
         expect(fresh.customer_id).not.toBe(old.customer_id)
@@ -139,12 +157,20 @@ medusaIntegrationTestRunner({
         const acct = await emailAccount("stepup@example.com")
         await phoneSignIn(c, proof("+97336004006"), { ...R, linkTo: acct })
         await age("+97336004006", 400)
-        await expect(phoneSignIn(c, proof("+97336004006"), { ...R, choice: "continue" })).rejects.toMatchObject({ details: { reason: "phone_step_up_required" } })
+        await expect(phoneSignIn(c, proof("+97336004006"), R)).rejects.toMatchObject({ details: { reason: "phone_step_up_required", choices: ["new_account"] } })
         const fresh = await phoneSignIn(c, proof("+97336004006"), { ...R, choice: "new_account" })
         expect(fresh.customer_id).not.toBe(acct)
         // The previous owner keeps the account and the email method (no lockout).
         const ais = await c.resolve(Modules.AUTH).listAuthIdentities({ app_metadata: { customer_id: acct } } as any, { relations: ["provider_identities"] })
         expect(ais.flatMap((a: any) => a.provider_identities.map((p: any) => p.provider))).toEqual(["sedra_email"])
+      })
+      it("90 days is the dormancy threshold", async () => {
+        const c = getContainer()
+        const a = await phoneSignIn(c, proof("+97336004010"), R)
+        await age("+97336004010", 89)
+        await expect(phoneSignIn(c, proof("+97336004010"), R)).resolves.toMatchObject({ customer_id: a.customer_id })
+        await age("+97336004010", 91)
+        await expect(phoneSignIn(c, proof("+97336004010"), R)).rejects.toMatchObject({ details: { reason: "phone_reassignment_check" } })
       })
       it("a recent owner keeps the number: a dormant check never applies to an active number", async () => {
         const c = getContainer()
@@ -165,6 +191,84 @@ medusaIntegrationTestRunner({
         const caps = new Set(rows.map((r: any) => r.capability))
         for (const k of ["customer.phone.account_created", "customer.phone.linked", "customer.phone.link_refused", "customer.phone.retired", "customer.phone.step_up_required"]) expect(caps).toContain(k)
         expect(JSON.stringify(rows)).not.toMatch(/\+9733600400\d/)
+      })
+    })
+
+    describe("over HTTP: linking through the real token mint, refresh and the phone-session gate", () => {
+      const keep = { ...process.env }
+      beforeEach(async () => {
+        Object.assign(process.env, LIVE, { NODE_ENV: "test" })
+        await updatePhoneSmsSettings(getContainer(), "it-admin", { sms_enabled: true, daily_limit: 100, monthly_limit: 300, burst_limit: 100, unattributed_per_hour: 100, assessments_per_day: 100 }, "it")
+      })
+      afterEach(() => { process.env = { ...keep } })
+      const H = (token?: string) => ({ headers: { "x-firebase-appcheck": APP_CHECK, ...(token ? { authorization: `Bearer ${token}` } : {}) }, validateStatus: () => true })
+      const startHttp = async (phone: string) => {
+        lastPhone = phone
+        const r = await api.post("/sedra/customer/auth/phone/start", { phone, recaptcha: { token: RECAPTCHA.token, assessment_token: RECAPTCHA.assessment_token } }, H())
+        expect(r.status).toBe(200)
+        return r.data.verification_id as string
+      }
+      const emailAccount = async (email: string) => {
+        const c = getContainer()
+        const [cu] = await c.resolve(Modules.CUSTOMER).createCustomers([{ email, has_account: true }])
+        const ai = await c.resolve(Modules.AUTH).createAuthIdentities({ provider_identities: [{ provider: "sedra_email", entity_id: email, user_metadata: { email, email_verified: true } }], app_metadata: { customer_id: cu.id } } as any)
+        return { id: cu.id as string, ai: (Array.isArray(ai) ? ai[0] : ai).id as string }
+      }
+
+      it("link: true adds the number to the signed-in account with a token from the real mint (auth_time), and refuses an old sign-in", async () => {
+        const c = getContainer()
+        const acct = await emailAccount("http-linker@example.com")
+        const fresh = mintCustomerToken(c, acct.id, acct.ai, "sedra_email").token
+        expect((jwt.decode(fresh) as any)).toMatchObject({ sedra_amr: "email_code", auth_time: expect.any(Number) })
+        const v = await startHttp("+97336005001")
+        const r = await api.post("/sedra/customer/auth/phone/verify", { verification_id: v, code: "123456", link: true }, H(fresh))
+        expect(r.status).toBe(200)
+        expect(r.data).toMatchObject({ outcome: "linked", customer_id: acct.id })
+        // A sign-in 20 minutes old is not recent: 403 recent_auth_required.
+        const old = mintCustomerToken(c, acct.id, acct.ai, "sedra_email", { auth_time: Math.floor(Date.now() / 1000) - 1200 }).token
+        const v2 = await startHttp("+97336005002")
+        const r2 = await api.post("/sedra/customer/auth/phone/verify", { verification_id: v2, code: "123456", link: true }, H(old))
+        expect(r2.status).toBe(403)
+        expect(r2.data.error.details.reason).toBe("recent_auth_required")
+      })
+      it("refresh keeps auth_time and sedra_amr", async () => {
+        const c = getContainer()
+        const acct = await emailAccount("http-refresh@example.com")
+        const authTime = Math.floor(Date.now() / 1000) - 300
+        const t = mintCustomerToken(c, acct.id, acct.ai, "sedra_email", { auth_time: authTime }).token
+        const r = await api.post("/auth/token/refresh", {}, H(t))
+        expect(r.status).toBe(200)
+        expect(jwt.decode(r.data.token)).toMatchObject({ auth_time: authTime, sedra_amr: "email_code", actor_id: acct.id })
+      })
+      it("a phone session sees only its own new orders, cannot change the account, and the store routes refuse it", async () => {
+        const c = getContainer()
+        const v = await startHttp("+97336005003")
+        const first = await api.post("/sedra/customer/auth/phone/verify", { verification_id: v, code: "123456" }, H())
+        expect(first.status).toBe(200)
+        const customerId = first.data.customer_id
+        expect(jwt.decode(first.data.token)).toMatchObject({ sedra_amr: "phone" })
+        // An order from an earlier owner (before this session's sign-in, in an account created earlier).
+        await c.resolve(Modules.CUSTOMER).updateCustomers(customerId, {} as any)
+        await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`update customer set created_at = now() - interval '200 days' where id = ?`, [customerId])
+        const [old] = await c.resolve(Modules.ORDER).createOrders([{ email: "x@example.com", currency_code: "bhd", customer_id: customerId, items: [{ title: "Old", quantity: 1, unit_price: 2 }] } as any])
+        await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`update "order" set created_at = now() - interval '30 days' where id = ?`, [old.id])
+        const session = mintCustomerToken(c, customerId, (jwt.decode(first.data.token) as any).auth_identity_id, "sedra_phone", { auth_time: Math.floor(Date.now() / 1000) - 60 }).token
+        const list = await api.get("/sedra/customer/account/orders", H(session))
+        expect(list.status).toBe(200)
+        expect(list.data.orders.map((o: any) => o.id)).not.toContain(old.id)
+        expect(list.data).toMatchObject({ restricted: true, prompts: ["add_email"] })
+        const detail = await api.get(`/sedra/customer/account/orders/${old.id}`, H(session))
+        expect(detail.status).toBe(403)
+        expect(detail.data.error.details.reason).toBe("step_up_required")
+        const rename = await api.post("/sedra/customer/account/profile", { first_name: "Mallory" }, H(session))
+        expect(rename.status).toBe(403)
+        const profile = await api.get("/sedra/customer/account/profile", H(session))
+        expect(profile.data).toMatchObject({ restricted: true, email: null, first_name: null })
+        const [pk] = await c.resolve(Modules.API_KEY).createApiKeys([{ title: "it", type: "publishable", created_by: "it" }])
+        for (const path of ["/store/customers/me", "/store/sedra/orders", "/store/orders"]) {
+          const r = await api.get(path, { ...H(session), headers: { ...H(session).headers, "x-publishable-api-key": pk.token } })
+          expect([path, r.status, r.data?.error?.details?.reason]).toEqual([path, 403, "step_up_required"])
+        }
       })
     })
 

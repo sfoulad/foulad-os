@@ -19,7 +19,8 @@ import { phoneSmsSnapshot, smsActivated, type PhoneSmsSnapshot } from "./shopper
  *   switch SEDRA_EMAIL_PRODUCTION / SEDRA_GOOGLE_PRODUCTION / SEDRA_APPLE_PRODUCTION is not 1), "test_numbers_only"
  *   (phone without SEDRA_PHONE_PRODUCTION), "sms_not_activated" (phone with SEDRA_PHONE_PRODUCTION, but the platform
  *   admin's SMS activation is off, a daily or monthly SMS limit is 0, the SMS circuit breaker is open, or the server
- *   key FIREBASE_AUTH_SERVER_API_KEY that Core sends SMS with is missing: ADR 0018), "development_log_only" or
+ *   key FIREBASE_AUTH_SERVER_API_KEY that Core sends SMS with, or the reCAPTCHA site key Core assesses with
+ *   (SEDRA_PHONE_RECAPTCHA_SITE_KEY), is missing: ADR 0018), "development_log_only" or
  *   "monthly_limit_reached" (the email sending cap, email-budget.ts: email is then off until next month).
  *
  * Clients render a method for shoppers only when `production` is true (test tooling may use `available`). Checkout
@@ -60,7 +61,7 @@ export function customerAuthStatus(env: Env = process.env, sms: PhoneSmsSnapshot
     google: make(google, google && on("SEDRA_GOOGLE_PRODUCTION"), "email", "awaiting_validation"),
     // Phone production (ADR 0018): the owner's switch AND the platform admin's SMS activation within limits AND the
     // server key Core sends SMS with. Core is the only sender of real SMS.
-    phone: make(phone, phone && on("SEDRA_PHONE_PRODUCTION") && !!env.FIREBASE_AUTH_SERVER_API_KEY && smsActivated(sms), "phone", on("SEDRA_PHONE_PRODUCTION") ? "sms_not_activated" : "test_numbers_only"),
+    phone: make(phone, phone && on("SEDRA_PHONE_PRODUCTION") && !!env.FIREBASE_AUTH_SERVER_API_KEY && !!env.SEDRA_PHONE_RECAPTCHA_SITE_KEY && smsActivated(sms), "phone", on("SEDRA_PHONE_PRODUCTION") ? "sms_not_activated" : "test_numbers_only"),
   }
   // Monthly sending cap reached: email codes are not operational (nothing can be sent) until next month.
   if (emailReal && emailBudgetExhausted(env)) out.email = { available: false, production: false, status: "off", proves: "email", reason: "monthly_limit_reached" }

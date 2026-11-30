@@ -23,15 +23,17 @@ import { setIdentityToolkitTransportForTests } from "../shopper-phone/identity-t
 import { setAppCheckVerifierForTests } from "../shopper-phone/app-check"
 import { phoneClientIp, phoneMode, startPhoneSignIn, verifyPhoneSignIn } from "../shopper-phone/flow"
 import { PHONE_SMS_DEFAULTS, loadPhoneSmsSettings, setPhoneSmsSnapshotForTests, updatePhoneSmsSettings } from "../shopper-phone/settings"
-import { phoneSmsOverview } from "../shopper-phone/admin"
+import { adminUpdatePhoneSms, phoneSmsOverview } from "../shopper-phone/admin"
 import { requireRecentSignIn } from "../shopper-phone/identity"
 import { gatewayIpSignature } from "../client-ip"
+import { createHmac } from "crypto"
 
 /* ---------------------------------------------------------------- fixtures */
 
-const BASE = { NODE_ENV: "production", FIREBASE_PROJECT_ID: "proj", FIREBASE_PROJECT_NUMBER: "123456789", CUSTOMER_PHONE_SIGNIN: "1", FIREBASE_AUTH_SERVER_API_KEY: "server-key" }
+const WEB_APP = "1:123456789:web:abc", IOS_APP = "1:123456789:ios:def"
+const BASE = { NODE_ENV: "production", FIREBASE_PROJECT_ID: "proj", FIREBASE_PROJECT_NUMBER: "123456789", CUSTOMER_PHONE_SIGNIN: "1", FIREBASE_AUTH_SERVER_API_KEY: "server-key", SEDRA_PHONE_RECAPTCHA_SITE_KEY: "site-key", FIREBASE_APP_CHECK_APP_IDS: `${WEB_APP},${IOS_APP}` }
 const LIVE = { ...BASE, SEDRA_PHONE_PRODUCTION: "1" }
-const CAPTCHA = { kind: "enterprise" as const, token: "recaptcha-enterprise-token", client: "web" as const }
+const CAPTCHA = { kind: "enterprise" as const, token: "recaptcha-enterprise-token", client: "web" as const, assessment_token: "recaptcha-assessment-token" }
 const APP_CHECK = `${Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT", kid: "k" })).toString("base64url")}.${Buffer.from("{}").toString("base64url")}.sig`
 
 /** A container with an in-memory onboarding settings store; no cache or locking module (in-process fallbacks). */
@@ -58,31 +60,36 @@ function container(initial: Partial<typeof PHONE_SMS_DEFAULTS> | null = { sms_en
   }
 }
 
-/** Mocked Identity Toolkit: records every call; answers per path. */
-function firebase(opts: { send?: (body: any) => { status: number; json: any }; signIn?: (body: any) => { status: number; json: any } } = {}) {
-  const calls: { path: string; headers: Record<string, string>; body: any }[] = []
+/** Mocked Google APIs (Identity Toolkit and reCAPTCHA Enterprise): records every call; answers per path. */
+const GOOD_ASSESSMENT = { tokenProperties: { valid: true, action: "sedra_phone_start", hostname: "sedra.one" }, riskAnalysis: { score: 0.9 } }
+function firebase(opts: { send?: (body: any) => { status: number; json: any }; signIn?: (body: any) => { status: number; json: any }; assess?: (body: any) => { status: number; json: any } } = {}) {
+  const calls: { path: string; url: string; headers: Record<string, string>; body: any }[] = []
   setIdentityToolkitTransportForTests(async (url, init) => {
     const path = url.split("/v1/")[1].split("?")[0]
     const body = JSON.parse(init.body)
-    calls.push({ path, headers: init.headers, body })
-    const r = path === "accounts:sendVerificationCode"
+    calls.push({ path, url, headers: init.headers, body })
+    const r = path.endsWith("/assessments")
+      ? (opts.assess?.(body) ?? { status: 200, json: GOOD_ASSESSMENT })
+      : path === "accounts:sendVerificationCode"
       ? (opts.send?.(body) ?? { status: 200, json: { sessionInfo: `session-${calls.length}` } })
       : (opts.signIn?.(body) ?? { status: 200, json: { idToken: `firebase-id-token-${++tokens}`, phoneNumber: "+97336000001" } })
     return { status: r.status, json: async () => r.json }
   })
-  return { calls, sends: () => calls.filter((c) => c.path === "accounts:sendVerificationCode") }
+  return { calls, sends: () => calls.filter((c) => c.path === "accounts:sendVerificationCode"), assessments: () => calls.filter((c) => c.path.endsWith("/assessments")) }
 }
 
 let seq = 0
 let tokens = 0
 const ip = () => `198.51.100.${++seq % 250}`
 const bh = () => `+9733600${String(1000 + (++seq % 9000)).padStart(4, "0")}`
-const start = (c: any, phone: string, env: any = LIVE, extra: any = {}) =>
-  startPhoneSignIn(c, { phone, recaptcha: CAPTCHA, locale: "ar", ...extra }, { ip: extra.ip === undefined ? ip() : extra.ip, appCheckHeader: APP_CHECK, env })
+const start = (c: any, phone: string, env: any = LIVE, extra: any = {}) => {
+  const { ip: forcedIp, recaptcha, ...input } = extra
+  return startPhoneSignIn(c, { phone, recaptcha: recaptcha ?? CAPTCHA, locale: "ar", ...input }, { ip: forcedIp === undefined ? ip() : forcedIp, appCheckHeader: APP_CHECK, env })
+}
 
 beforeEach(() => {
   setCounterStoreForTests(memoryCounterStore())
-  setAppCheckVerifierForTests(async () => ({ sub: "1:123456789:web:abc", aud: ["projects/123456789"] }))
+  setAppCheckVerifierForTests(async () => ({ sub: WEB_APP, aud: ["projects/123456789"] }))
   verifyJwt.mockReset()
   phoneSignIn.mockReset()
   firebase()
@@ -143,6 +150,7 @@ describe("availability: off, test_only or production (production SMS off by defa
     const on = { sms_enabled: true, daily_limit: 10, monthly_limit: 300 }, closed = { open_until: null }
     expect(phoneMode(LIVE, on, closed)).toEqual({ mode: "production", reasons: [] })
     expect(phoneMode(BASE, on, closed)).toEqual({ mode: "test_only", reasons: ["production_flag_off"] })
+    expect(phoneMode({ ...LIVE, SEDRA_PHONE_RECAPTCHA_SITE_KEY: "" }, on, closed).reasons).toEqual(["recaptcha_not_configured"])
     expect(phoneMode(LIVE, { ...on, sms_enabled: false }, closed).reasons).toEqual(["sms_disabled_by_admin"])
     expect(phoneMode(LIVE, { ...on, daily_limit: 0 }, closed).reasons).toEqual(["daily_limit_zero"])
     expect(phoneMode(LIVE, { ...on, monthly_limit: 0 }, closed).reasons).toEqual(["monthly_limit_zero"])
@@ -218,10 +226,54 @@ describe("spending controls and abuse limits (nothing is sent once a limit is re
     await expect(start(c, bh(), LIVE, { ip: "203.0.113.9" })).rejects.toMatchObject({ details: { reason: "ip_rate_limited" } })
     await expect(start(c, bh(), LIVE, { ip: "203.0.113.10" })).resolves.toBeTruthy()
   })
-  it("per device per day", async () => {
-    const c = container({ sms_enabled: true, per_device_day: 2, burst_limit: 100 })
-    for (let i = 0; i < 2; i++) await start(c, bh(), LIVE, { device_id: "device-123456" })
-    await expect(start(c, bh(), LIVE, { device_id: "device-123456" })).rejects.toMatchObject({ details: { reason: "device_rate_limited" } })
+  it("requests without a verified client IP share ONE tight bucket (3 an hour by default)", async () => {
+    const c = container({ sms_enabled: true, burst_limit: 100 })
+    for (let i = 0; i < 3; i++) await start(c, bh(), LIVE, { ip: null })
+    await expect(start(c, bh(), LIVE, { ip: null })).rejects.toMatchObject({ code: "rate_limited", details: { reason: "ip_rate_limited" } })
+    await expect(start(c, bh(), LIVE, { ip: "203.0.113.20" })).resolves.toBeTruthy() // a verified IP has its own bucket
+  })
+  it("junk reCAPTCHA: 20 parallel starts send nothing, spend no budget and never open the breaker", async () => {
+    const c = container({ sms_enabled: true, burst_limit: 3, daily_limit: 5, per_ip_hour: 100, per_ip_day: 100 })
+    const store = memoryCounterStore(); setCounterStoreForTests(store)
+    const fb = firebase({ assess: () => ({ status: 200, json: { tokenProperties: { valid: false, invalidReason: "MALFORMED" } } }) })
+    const r = await Promise.allSettled(Array.from({ length: 20 }, () => start(c, bh())))
+    expect(r.every((x) => x.status === "rejected" && (x.reason as any).details.reason === "captcha_failed")).toBe(true)
+    expect(fb.sends()).toHaveLength(0)
+    expect([...store.rows.keys()].filter((k) => k.startsWith("g:"))).toEqual([])
+    const { breaker } = await loadPhoneSmsSettings(c)
+    expect(breaker.open_until).toBeNull()
+    // A low score, a wrong action or a foreign hostname are refused the same way.
+    for (const json of [{ ...GOOD_ASSESSMENT, riskAnalysis: { score: 0.1 } }, { ...GOOD_ASSESSMENT, tokenProperties: { ...GOOD_ASSESSMENT.tokenProperties, action: "sendVerificationCode" } }, { ...GOOD_ASSESSMENT, tokenProperties: { ...GOOD_ASSESSMENT.tokenProperties, hostname: "evil.example" } }]) {
+      firebase({ assess: () => ({ status: 200, json }) })
+      await expect(start(c, bh())).rejects.toMatchObject({ details: { reason: "captcha_failed" } })
+    }
+    // No assessment token at all.
+    await expect(start(c, bh(), LIVE, { recaptcha: { ...CAPTCHA, assessment_token: undefined } })).rejects.toMatchObject({ details: { reason: "captcha_failed" } })
+  })
+  it("Firebase refusing the captcha (no SMS) neither counts towards the burst nor spends budget", async () => {
+    const c = container({ sms_enabled: true, burst_limit: 2, daily_limit: 2, per_ip_hour: 100, per_ip_day: 100 })
+    firebase({ send: () => ({ status: 400, json: { error: { message: "CAPTCHA_CHECK_FAILED" } } }) })
+    for (let i = 0; i < 6; i++) await expect(start(c, bh())).rejects.toMatchObject({ details: { reason: "captcha_failed" } })
+    firebase()
+    await expect(start(c, bh())).resolves.toBeTruthy()
+    await expect(start(c, bh())).resolves.toBeTruthy()
+    expect((await loadPhoneSmsSettings(c)).breaker.open_until).toBeNull()
+  })
+  it("the burst window slides: the previous 10-minute bucket still counts", async () => {
+    const c = container({ sms_enabled: true, burst_limit: 2, daily_limit: 100, per_ip_hour: 100, per_ip_day: 100 })
+    const store = memoryCounterStore(); setCounterStoreForTests(store)
+    const i = Math.floor(Date.now() / 600_000)
+    store.rows.set(`g:burst:${i - 1}`, { n: 50, end: Date.now() + 600_000 }) // a burst just before this bucket
+    await expect(start(c, bh())).rejects.toMatchObject({ details: { reason: "phone_sms_paused" } })
+  })
+  it("test numbers in production use their own scope and never spend the real budget", async () => {
+    const c = container({ sms_enabled: true, daily_limit: 1, burst_limit: 100 })
+    for (let i = 0; i < 3; i++) await start(c, `+1202555010${i}`)
+    await expect(start(c, bh())).resolves.toBeTruthy() // the real budget of 1 is still free
+  })
+  it("a real number listed in FIREBASE_TEST_PHONE_NUMBERS is still a real number", async () => {
+    const env = { ...BASE, FIREBASE_TEST_PHONE_NUMBERS: "+97336000099" }
+    await expect(start(container({ sms_enabled: false }), "+97336000099", env)).rejects.toMatchObject({ details: { reason: "phone_test_only" } })
   })
   it("circuit breaker: a burst pauses ALL sending and reports phone as not production until a platform admin resets it", async () => {
     const c = container({ sms_enabled: true, burst_limit: 3, daily_limit: 100, monthly_limit: 300 }), fb = firebase()
@@ -269,26 +321,39 @@ describe("App Check, reCAPTCHA and the client IP", () => {
     await expect(start(container(), bh())).rejects.toMatchObject({ details: { reason: "app_check_invalid" } })
     expect(seen[0]).toEqual({ jwks: "https://firebaseappcheck.googleapis.com/v1/jwks", opts: { issuer: "https://firebaseappcheck.googleapis.com/123456789", audience: "projects/123456789" } })
   })
-  it("Core forwards the App Check token and the reCAPTCHA Enterprise token to Firebase, with its own key", async () => {
+  it("App Check: tokens of the web app and the iOS app (same project) pass; any other app id, or no allowlist, does not", async () => {
+    for (const sub of [WEB_APP, IOS_APP]) {
+      setAppCheckVerifierForTests(async () => ({ sub }))
+      await expect(start(container(), bh())).resolves.toBeTruthy()
+    }
+    setAppCheckVerifierForTests(async () => ({ sub: "1:123456789:web:other" }))
+    await expect(start(container(), bh())).rejects.toMatchObject({ details: { reason: "app_check_invalid" } })
+    setAppCheckVerifierForTests(async () => ({ sub: WEB_APP }))
+    await expect(start(container(), bh(), { ...LIVE, FIREBASE_APP_CHECK_APP_IDS: "" })).rejects.toMatchObject({ details: { reason: "app_check_not_configured" } })
+  })
+  it("Core forwards the App Check token and the reCAPTCHA Enterprise token to Firebase, with its own key in a header", async () => {
     const fb = firebase()
     await start(container(), "+97336000777")
+    for (const call of fb.calls) {
+      expect(call.headers["X-Goog-Api-Key"]).toBe("server-key")
+      expect(call.url).not.toMatch(/[?&]key=/)
+    }
+    expect(fb.assessments()[0].body).toEqual({ event: { token: CAPTCHA.assessment_token, siteKey: "site-key", expectedAction: "sedra_phone_start" } })
     expect(fb.sends()[0]).toMatchObject({
       headers: { "X-Firebase-AppCheck": APP_CHECK },
       body: { phoneNumber: "+97336000777", captchaResponse: CAPTCHA.token, clientType: "CLIENT_TYPE_WEB", recaptchaVersion: "RECAPTCHA_ENTERPRISE" },
     })
   })
-  it("client IP: a signed storefront forward is trusted; a bare cf-worker request is not attributed", () => {
+  it("client IP: only a signed IP counts (storefront or gateway); an unsigned Worker, a bare cf-worker header or a direct address does not", () => {
     const secret = "s".repeat(40), ts = String(Math.floor(Date.now() / 1000))
-    const signed = { headers: { "cf-worker": "sedra.one", "x-sedra-client-ip": "203.0.113.7", "x-sedra-client-ip-ts": ts, "x-sedra-client-ip-sig": gatewayIpSignature(secret, "203.0.113.7", ts), "x-forwarded-for": "104.16.0.1" } }
+    const sig = createHmac("sha256", secret).update(`storefront:203.0.113.7.${ts}`).digest("base64url")
+    const signed = { headers: { "x-sedra-client-ip": "203.0.113.7", "x-sedra-client-ip-ts": ts, "x-sedra-client-ip-sig": sig, "x-forwarded-for": "104.16.0.1" } }
     expect(phoneClientIp(signed, { SEDRA_STOREFRONT_IP_SECRET: secret })).toBe("203.0.113.7")
     expect(phoneClientIp(signed, { SEDRA_STOREFRONT_IP_SECRET: "t".repeat(40) })).toBeNull()
+    const gw = { headers: { "x-sedra-client-ip": "203.0.113.9", "x-sedra-client-ip-ts": ts, "x-sedra-client-ip-sig": gatewayIpSignature(secret, "203.0.113.9", ts) } }
+    expect(phoneClientIp(gw, { MCP_GATEWAY_SHARED_SECRET: secret })).toBe("203.0.113.9")
     expect(phoneClientIp({ headers: { "cf-worker": "x", "x-sedra-client-ip": "203.0.113.7", "x-forwarded-for": "104.16.0.1" } }, {})).toBeNull()
-    expect(phoneClientIp({ headers: { "x-forwarded-for": "203.0.113.8" } }, {})).toBe("203.0.113.8")
-  })
-  it("without an attributable IP the per-IP limits are skipped and the others still apply", async () => {
-    const c = container({ sms_enabled: true, per_ip_hour: 1, daily_limit: 3, burst_limit: 100 })
-    for (let i = 0; i < 3; i++) await start(c, bh(), LIVE, { ip: null })
-    await expect(start(c, bh(), LIVE, { ip: null })).rejects.toMatchObject({ details: { reason: "sms_daily_limit_reached" } })
+    expect(phoneClientIp({ headers: { "x-forwarded-for": "203.0.113.8" } }, {})).toBeNull()
   })
 })
 
@@ -304,41 +369,59 @@ describe("verify: attempts, expiry and the identity check", () => {
   it("signs in with the right code; the verification is single-use", async () => {
     const c = container(); goodToken()
     const { verification_id } = await start(c, "+97336000001")
-    await expect(verifyPhoneSignIn(c, { verification_id, code: "123456" }, { env: LIVE })).resolves.toMatchObject({ customer_id: "cus_1", provider: "phone" })
+    await expect(verifyPhoneSignIn(c, { verification_id, code: "123456" }, { env: LIVE, appCheckHeader: APP_CHECK })).resolves.toMatchObject({ customer_id: "cus_1", provider: "phone" })
     expect(phoneSignIn.mock.calls[0][1]).toMatchObject({ e164: "+97336000001", firebase_uid: "fb-uid-1", test_number: false, production: true })
-    await expect(verifyPhoneSignIn(c, { verification_id, code: "123456" }, { env: LIVE })).rejects.toMatchObject({ details: { reason: "code_expired" } })
+    await expect(verifyPhoneSignIn(c, { verification_id, code: "123456" }, { env: LIVE, appCheckHeader: APP_CHECK })).rejects.toMatchObject({ details: { reason: "code_expired" } })
   })
   it("5 attempts per code, then the code is gone", async () => {
     const c = container()
     firebase({ signIn: () => ({ status: 400, json: { error: { message: "INVALID_CODE" } } }) })
     const { verification_id } = await start(c, "+97336000002")
-    for (let i = 0; i < 5; i++) await expect(verifyPhoneSignIn(c, { verification_id, code: "000000" }, { env: LIVE })).rejects.toMatchObject({ details: { reason: "invalid_code", attempts_left: 4 - i } })
-    await expect(verifyPhoneSignIn(c, { verification_id, code: "000000" }, { env: LIVE })).rejects.toMatchObject({ details: { reason: "too_many_attempts" } })
-    await expect(verifyPhoneSignIn(c, { verification_id, code: "000000" }, { env: LIVE })).rejects.toMatchObject({ details: { reason: "code_expired" } })
+    for (let i = 0; i < 5; i++) await expect(verifyPhoneSignIn(c, { verification_id, code: "000000" }, { env: LIVE, appCheckHeader: APP_CHECK })).rejects.toMatchObject({ details: { reason: "invalid_code", attempts_left: 4 - i } })
+    await expect(verifyPhoneSignIn(c, { verification_id, code: "000000" }, { env: LIVE, appCheckHeader: APP_CHECK })).rejects.toMatchObject({ details: { reason: "too_many_attempts" } })
+    await expect(verifyPhoneSignIn(c, { verification_id, code: "000000" }, { env: LIVE, appCheckHeader: APP_CHECK })).rejects.toMatchObject({ details: { reason: "code_expired" } })
   })
   it("wrong codes per number per day, across verifications", async () => {
     const c = container({ sms_enabled: true, verify_failures_per_phone_day: 2, resend_cooldown_s: 30, burst_limit: 100 })
     const store = memoryCounterStore(); setCounterStoreForTests(store)
     firebase({ signIn: () => ({ status: 400, json: { error: { message: "INVALID_CODE" } } }) })
     const a = await start(c, "+97336000003")
-    await expect(verifyPhoneSignIn(c, { verification_id: a.verification_id, code: "000000" }, { env: LIVE })).rejects.toMatchObject({ details: { reason: "invalid_code" } })
-    await expect(verifyPhoneSignIn(c, { verification_id: a.verification_id, code: "000001" }, { env: LIVE })).rejects.toMatchObject({ details: { reason: "invalid_code" } })
+    await expect(verifyPhoneSignIn(c, { verification_id: a.verification_id, code: "000000" }, { env: LIVE, appCheckHeader: APP_CHECK })).rejects.toMatchObject({ details: { reason: "invalid_code" } })
+    await expect(verifyPhoneSignIn(c, { verification_id: a.verification_id, code: "000001" }, { env: LIVE, appCheckHeader: APP_CHECK })).rejects.toMatchObject({ details: { reason: "invalid_code" } })
     for (const k of store.rows.keys()) if (k.includes(":cool:")) store.rows.delete(k)
     const b = await start(c, "+97336000003")
-    await expect(verifyPhoneSignIn(c, { verification_id: b.verification_id, code: "000002" }, { env: LIVE })).rejects.toMatchObject({ details: { reason: "too_many_attempts" } })
+    await expect(verifyPhoneSignIn(c, { verification_id: b.verification_id, code: "000002" }, { env: LIVE, appCheckHeader: APP_CHECK })).rejects.toMatchObject({ details: { reason: "too_many_attempts" } })
+  })
+  it("forwards the App Check token on verify too (Firebase enforcement covers signInWithPhoneNumber)", async () => {
+    const c = container(), fb = firebase(); goodToken()
+    const { verification_id } = await start(c, "+97336000001")
+    await verifyPhoneSignIn(c, { verification_id, code: "123456" }, { env: LIVE, appCheckHeader: APP_CHECK })
+    expect(fb.calls.find((x) => x.path === "accounts:signInWithPhoneNumber")!.headers["X-Firebase-AppCheck"]).toBe(APP_CHECK)
+    const v2 = await start(c, "+97336000005")
+    await expect(verifyPhoneSignIn(c, { verification_id: v2.verification_id, code: "123456" }, { env: LIVE })).rejects.toMatchObject({ details: { reason: "app_check_required" } })
+  })
+  it("the daily wrong-code cap is atomic: 12 parallel wrong guesses on fresh verifications, at most 2 reach Firebase", async () => {
+    const c = container({ sms_enabled: true, verify_failures_per_phone_day: 2, resend_cooldown_s: 30, burst_limit: 100, per_phone_hour: 20, per_phone_day: 50, daily_limit: 100, per_ip_hour: 100, per_ip_day: 100 })
+    const store = memoryCounterStore(); setCounterStoreForTests(store)
+    const fb = firebase({ signIn: () => ({ status: 400, json: { error: { message: "INVALID_CODE" } } }) })
+    const ids: string[] = []
+    for (let i = 0; i < 12; i++) { for (const k of store.rows.keys()) if (k.includes(":cool:")) store.rows.delete(k); ids.push((await start(c, "+97336000006")).verification_id) }
+    const r = await Promise.allSettled(ids.map((verification_id) => verifyPhoneSignIn(c, { verification_id, code: "000000" }, { env: LIVE, appCheckHeader: APP_CHECK })))
+    expect(fb.calls.filter((x) => x.path === "accounts:signInWithPhoneNumber")).toHaveLength(2)
+    expect(r.filter((x) => x.status === "rejected" && (x.reason as any).details.reason === "too_many_attempts")).toHaveLength(10)
   })
   it("refuses a Firebase token for another number", async () => {
     const c = container(); goodToken()
     const { verification_id } = await start(c, "+97336000004")
-    await expect(verifyPhoneSignIn(c, { verification_id, code: "123456" }, { env: LIVE })).rejects.toMatchObject({ details: { reason: "phone_mismatch" } })
+    await expect(verifyPhoneSignIn(c, { verification_id, code: "123456" }, { env: LIVE, appCheckHeader: APP_CHECK })).rejects.toMatchObject({ details: { reason: "phone_mismatch" } })
     expect(phoneSignIn).not.toHaveBeenCalled()
   })
   it("after phone_reassignment_check the same verification answers the person's choice without a new SMS", async () => {
     const c = container(), fb = firebase(); goodToken()
     const { verification_id } = await start(c, "+97336000001")
     phoneSignIn.mockRejectedValueOnce(Object.assign(new Error("check"), { details: { reason: "phone_reassignment_check" } }))
-    await expect(verifyPhoneSignIn(c, { verification_id, code: "123456" }, { env: LIVE })).rejects.toMatchObject({ details: { reason: "phone_reassignment_check" } })
-    await expect(verifyPhoneSignIn(c, { verification_id, choice: "new_account" }, { env: LIVE })).resolves.toMatchObject({ customer_id: "cus_1" })
+    await expect(verifyPhoneSignIn(c, { verification_id, code: "123456" }, { env: LIVE, appCheckHeader: APP_CHECK })).rejects.toMatchObject({ details: { reason: "phone_reassignment_check" } })
+    await expect(verifyPhoneSignIn(c, { verification_id, choice: "new_account" }, { env: LIVE, appCheckHeader: APP_CHECK })).resolves.toMatchObject({ customer_id: "cus_1" })
     expect(phoneSignIn.mock.calls[1][2]).toMatchObject({ choice: "new_account" })
     expect(fb.sends()).toHaveLength(1)
     expect(fb.calls.filter((x) => x.path === "accounts:signInWithPhoneNumber")).toHaveLength(1)
@@ -347,7 +430,7 @@ describe("verify: attempts, expiry and the identity check", () => {
     const c = container(); goodToken()
     const { verification_id } = await start(c, "+97336000001")
     await updatePhoneSmsSettings(c, "admin", { sms_enabled: false }, "stop")
-    await expect(verifyPhoneSignIn(c, { verification_id, code: "123456" }, { env: LIVE })).rejects.toMatchObject({ details: { reason: "phone_test_only" } })
+    await expect(verifyPhoneSignIn(c, { verification_id, code: "123456" }, { env: LIVE, appCheckHeader: APP_CHECK })).rejects.toMatchObject({ details: { reason: "phone_test_only" } })
   })
 })
 
@@ -361,6 +444,14 @@ describe("no bypass of Core's limits", () => {
       verifyJwt.mockResolvedValue({ sub: "fb-direct", phone_number: "+97336009999", auth_time: Math.floor(Date.now() / 1000), firebase: { sign_in_provider: "phone" } })
       await expect(signInWithProviderToken(container() as any, "phone", "direct-token-aaaaaaaaaaaa")).rejects.toMatchObject({ code: "conflict", details: { reason: "phone_flow_required" } })
       expect(phoneSignIn).not.toHaveBeenCalled()
+    } finally { process.env = keep }
+  })
+  it("a token for a real number listed in FIREBASE_TEST_PHONE_NUMBERS is refused too (fictional range only)", async () => {
+    const keep = { ...process.env }
+    try {
+      Object.assign(process.env, LIVE, { FIREBASE_TEST_PHONE_NUMBERS: "+97336009998" })
+      verifyJwt.mockResolvedValue({ sub: "fb-listed", phone_number: "+97336009998", auth_time: Math.floor(Date.now() / 1000), firebase: { sign_in_provider: "phone" } })
+      await expect(signInWithProviderToken(container() as any, "phone", "listed-token-aaaaaaaaaaa")).rejects.toMatchObject({ details: { reason: "phone_flow_required" } })
     } finally { process.env = keep }
   })
   it("a test-number token (no SMS) still signs in for QA, recorded as a test number", async () => {
@@ -392,6 +483,12 @@ describe("platform-admin view", () => {
     expect(o.usage.day).toMatchObject({ sent: 3, limit: 10 })
     expect(o.usage.day.by_country.find((r: any) => r.country === "SA")).toEqual({ country: "SA", sent: 2, price_usd: 0.18, estimated_cost_usd: 0.36 })
     expect(o.estimated_cost).toMatchObject({ label: "estimate", currency: "USD", day_gross_usd: 0.4, prices_source: "https://cloud.google.com/identity-platform/pricing" })
+  })
+  it("activation: refused without Core's server key, warned without the owner's switch or the reCAPTCHA key", async () => {
+    const c = container(null)
+    await expect(adminUpdatePhoneSms(c, "admin", { sms_enabled: true }, "go", { ...BASE, FIREBASE_AUTH_SERVER_API_KEY: "" })).rejects.toMatchObject({ details: { reason: "server_key_missing" } })
+    await expect(adminUpdatePhoneSms(c, "admin", { sms_enabled: true }, "go", { ...BASE, SEDRA_PHONE_RECAPTCHA_SITE_KEY: "" })).resolves.toMatchObject({ warnings: ["production_flag_off", "recaptcha_not_configured"] })
+    await expect(adminUpdatePhoneSms(c, "admin", { sms_enabled: true }, "go", LIVE)).resolves.toMatchObject({ warnings: [], settings: { sms_enabled: true } })
   })
   it("settings are validated and every change is recorded", async () => {
     const c = container(null)

@@ -23,12 +23,19 @@ Facts checked on 2026-11-30 against official documentation:
 | App Check can be enforced for Authentication (Preview). It requires the upgrade to Firebase Authentication with Identity Platform. It covers SendVerificationCode and SignInWithPhoneNumber, and takes up to 15 minutes to apply. It does not stop abuse through the real app | [App Check](https://firebase.google.com/docs/app-check), [Enable enforcement](https://firebase.google.com/docs/app-check/enable-enforcement), [Identity Platform App Check](https://docs.cloud.google.com/identity-platform/docs/admin/app-check-integration), [Auth FAQ](https://firebase.google.com/docs/auth/faq-and-troubleshooting) |
 | `accounts:sendVerificationCode` takes `phoneNumber` plus one of: `recaptchaToken`; a reCAPTCHA Enterprise `captchaResponse` with `clientType` and `recaptchaVersion`; an iOS receipt; or a Play Integrity token. The SMS language comes from the `X-Firebase-Locale` header | [sendVerificationCode](https://cloud.google.com/identity-platform/docs/reference/rest/v1/accounts/sendVerificationCode), [signInWithPhoneNumber](https://cloud.google.com/identity-platform/docs/reference/rest/v1/accounts/signInWithPhoneNumber) |
 | reCAPTCHA SMS defense (Preview) scores toll-fraud risk and blocks above a threshold. The recommended starting threshold is 0.5. The Firebase web SDK uses the action name `sendVerificationCode` | [reCAPTCHA SMS defense](https://cloud.google.com/identity-platform/docs/recaptcha-tfp), Firebase JS SDK `packages/auth/src/api/index.ts` |
+| reCAPTCHA pricing: the Essentials tier is free up to 10,000 assessments per calendar month, counted per organization across all sites. Premium is free to 10,000, then a USD 8 flat fee up to 100,000, then USD 1 per 1,000. A token can be assessed only once and expires after two minutes | [Compare tiers](https://cloud.google.com/recaptcha/docs/compare-tiers), [Create assessment](https://cloud.google.com/recaptcha/docs/create-assessment-website) |
+| Identity Platform MAU pricing (tier 1: email, phone, anonymous, social), USD: 0 to 50,000 free; 50,000 to 100,000 0.0055; 100,000 to 1,000,000 0.0046; 1,000,000 to 10,000,000 0.0032; above 0.0025. Tier 2 (OIDC, SAML): 50 free, then 0.015 | [Identity Platform pricing](https://cloud.google.com/identity-platform/pricing) |
+| An API key may be sent in the `X-Goog-Api-Key` header instead of `?key=` | [System parameters](https://cloud.google.com/apis/docs/system-parameters) |
+| GCC number recycling: no regulator publishes a reuse (quarantine) period that we could verify. In 2017 Bahrain's three operators capped prepaid validity at 100 days per top-up; the TRA denied ordering it | [Daily Tribune, 12 July 2017](https://www.newsofbahrain.com/bahrain/35353.html). TRA and CST numbering documents were searched without result |
 | An App Check token is verified with the JWKS `https://firebaseappcheck.googleapis.com/v1/jwks`: RS256, typ JWT, issuer `https://firebaseappcheck.googleapis.com/<project number>`, audience including `projects/<project number>` | [Custom backend](https://firebase.google.com/docs/app-check/custom-resource-backend) |
 | API quotas cap requests per API, per minute or per day, not money. Enforcement has latency | [Capping API usage](https://cloud.google.com/apis/docs/capping-api-usage) |
 
 **Decision.**
 
-1. **Core is the only sender of real shopper SMS.**
+1. **Core is the only sender of real SMS** for every application on the Firebase project (owner decision
+   2026-11-30): shopper phone sign-in now, and merchant `/me/phone`, the MCP phone page and iOS in the follow-up PR.
+   All of them reserve from the **one global budget** (`g:d` / `g:m`, default 10 a day and 300 a month,
+   configurable by platform admins).
    - `POST /sedra/customer/auth/phone/start` runs every check, then calls Identity Toolkit
      `accounts:sendVerificationCode` server-side. It uses a key only Core holds (`FIREBASE_AUTH_SERVER_API_KEY`) and
      forwards the client's reCAPTCHA Enterprise token and App Check token.
@@ -38,22 +45,35 @@ Facts checked on 2026-11-30 against official documentation:
      checks that the token's number matches the number the code was sent to.
    - A Firebase token for a **real** number presented to `id-token` is refused (`phone_flow_required`). Fictional
      test numbers stay accepted there for QA; Firebase sends them no SMS.
-2. **Enforced limits, one atomic reservation per send.**
-   - All checks run in one Postgres transaction: conditional upserts on `foulad_sms_counter`, in key order. Of two
-     concurrent sends at a limit, exactly one passes (proven on Postgres).
-   - Limits:
-     - spending budget per UTC day (default **10**) and per UTC month (default 300);
-     - per number: 3 an hour, 5 a day;
-     - per IP: 5 an hour, 10 a day;
-     - per device: 5 a day;
-     - resend cooldown: 60 s;
-     - burst: more than 5 SMS in 10 minutes opens a **circuit breaker** that pauses all sending for 60 minutes.
-   - All values are configurable by the platform admin.
-   - A request that Firebase definitely refused gives the budget back. An unknown failure keeps it spent.
-   - Settings are read fresh before every send, so turning SMS off takes effect immediately on every instance.
-3. **Production needs four things:**
+2. **Enforced limits.** Counters are conditional upserts on `foulad_sms_counter` in one Postgres transaction per
+   reservation, in key order. Of two concurrent sends at a limit, exactly one passes (proven on Postgres). A send:
+   1. Abuse reservation:
+      - resend cooldown of 60 s;
+      - per number: 3 an hour, 5 a day;
+      - per **verified** client IP: 5 an hour, 10 a day. Verified means signed by the storefront Worker or the MCP
+        gateway (#78's `clientIpDetails`), or a configured trusted header. Every other request shares **one
+        "unattributed" bucket**: 3 an hour. A bare `cf-worker` header is never trusted;
+      - Core's daily reCAPTCHA assessment cap (300).
+
+      There is no per-device limit: an App Check token identifies the app, not the device. A client-chosen device id
+      proves nothing.
+   2. Core's own **reCAPTCHA Enterprise assessment** of a second token (action `sedra_phone_start`): valid, right
+      action, score of at least 0.5, and for web a hostname on the allowlist. This happens before any budget is
+      touched. It is free within the Essentials tier.
+   3. Budget reservation: only `g:d` and `g:m`, so the budget's atomicity does not lean on any other key.
+   4. Firebase sends. Only a **confirmed** send counts toward per-country usage and the **sliding** 10-minute burst
+      window (two buckets, the previous one weighted). That window opens the circuit breaker: more than 5 in 10
+      minutes pauses all sending for 60 minutes. Junk requests never trip it.
+
+   A request Firebase definitely refused gives the budget back. Settings are read fresh before every send.
+
+   Test numbers (fictional `+1 NXX 555-01XX` only; a real number in `FIREBASE_TEST_PHONE_NUMBERS` stays real) use
+   their own counters and never spend the real budget. On verify, the per-code attempts (5) and the per-number daily
+   wrong-code cap (10) are reserved atomically before Firebase checks the code.
+3. **Production needs all of these:**
    - `SEDRA_PHONE_PRODUCTION=1` (owner: Blaze and a real-device test done);
-   - the server key;
+   - the server key, sent in `X-Goog-Api-Key`;
+   - the reCAPTCHA site key;
    - the platform admin's activation (`sms_enabled`, default **false**);
    - daily and monthly limits above zero, with the breaker closed.
 
@@ -69,9 +89,13 @@ Facts checked on 2026-11-30 against official documentation:
    storefront region, the device or browser locale, Accept-Language, else BH. The shopper can always change it. The
    SMS language (`ar` or `en`) follows the shopper's locale, sent to Firebase as `X-Firebase-Locale`. Error messages
    carry en/ar `user_message`.
-6. **App Check.** Core verifies the `X-Firebase-AppCheck` token itself. It is required by default in production
-   (`SEDRA_PHONE_APP_CHECK=optional` relaxes it); an invalid token is always refused. Web, with reCAPTCHA
-   Enterprise, is the primary path. Native apps can send the same header later, but none is required today.
+6. **App Check.** Core verifies the `X-Firebase-AppCheck` token itself, on start AND verify (forwarded to Firebase on
+   both). It is required by default in production (`SEDRA_PHONE_APP_CHECK=optional` relaxes it); an invalid token is
+   always refused. The subject must be in `FIREBASE_APP_CHECK_APP_IDS`: the web app and the iOS app `com.sedra.app`
+   of the same project. Without the allowlist no token is accepted.
+
+   The web page that obtains the tokens is `sedra.one/account/signin/phone`: the only storefront page with scripts.
+   Its CSP has a per-response nonce and exact hosts; every other page keeps `script-src 'none'` (tested).
 7. **Identity and linking** (principles of ADR 0017):
    - The verified number in E.164 is the identity: a `sedra_phone` method with `entity_id` = the number. Older
      methods keyed by the Firebase uid are still found and never re-keyed.
@@ -85,15 +109,33 @@ Facts checked on 2026-11-30 against official documentation:
    - One number per account: a new verified number replaces the old one.
    - The `(provider, entity_id)` unique index prevents duplicates.
    - Every creation, link, refusal, replacement and move is audited with a masked number.
-8. **Recycled numbers.** A number not verified for `recycle_after_days` (180) is dormant.
-   - Signing in with a dormant number asks the person first (`phone_reassignment_check`: `continue` or
-     `new_account`). The answer is sent with the same `verification_id`, so no new SMS is needed.
-   - An account that also has another method cannot be entered with a dormant number (`phone_step_up_required`): the
-     person signs in with the other method and verifies the number again from the account.
-   - `new_account`, or linking a dormant number from another signed-in account, retires the number from the old
-     account. That account keeps its orders, addresses and other methods.
-   - Residual risk: on a dormant **phone-only** account, a new holder who answers "continue" gets in. Mitigation: ask
-     phone-only shoppers to add an email.
+8. **Recycled numbers and step-up** (owner rules of 2026-11-30: no account transfers without proof of ownership;
+   SMS ownership alone must never expose an earlier owner's data).
+   - A number not verified for **90 days** (`recycle_after_days`) is dormant. No GCC regulator publishes a reuse
+     period we could verify; Bahrain's prepaid validity of 100 days per top-up is the only published figure we found,
+     so 90 days errs on the safe side.
+   - **No account is entered with a dormant number.** Only `choice: "new_account"` is offered
+     (`phone_reassignment_check` for a phone-only account, `phone_step_up_required` when the account has another
+     method). It retires the number from the old account; that account and its orders stay untouched.
+   - The real owner recovers with another proven method, or through support-led recovery (#76).
+   - A dormant **phone-only** account is left without a sign-in method (orphaned) until support recovers it. Its data
+     is kept.
+   - **Every phone session** (token `sedra_amr: "phone"`) is limited, dormant or not:
+     - it sees only data created since its sign-in (`auth_time`): orders, addresses, bookings, wishlist, saved cart,
+       profile identity and sign-in method emails. Older items answer 403 `step_up_required` with `methods`;
+     - account changes need a step-up: name, email, adding or removing sign-in methods, editing older addresses,
+       claiming orders, linking a number;
+     - deletion and export need a step-up whose window covers the whole account, otherwise support;
+     - the stock `/store` customer, order and account routes answer 403 to such sessions.
+   - **Step-up** (`POST /sedra/customer/account/step-up`) proves an email code, Google or Apple. The new token
+     carries that method's `sedra_amr` and `sf_since`: when the method was linked to the account, so data from then on
+     becomes visible. A phone-only account adds its first method there, but that unlocks nothing older (it was linked
+     now). Another account holding the method or the email: 409 `identity_in_use` / `email_in_use`, never a merge.
+   - The gate is `requireSecondFactorFor(req, customerId, purpose)` (`shopper-phone/step-up.ts`), built on the shared
+     `requireStrongRecentSignIn(ctx)` (`lib/foulad/step-up.ts`). That file is a stub of #77's API until #77 merges.
+   - Customer tokens carry `auth_time` (as #73) and `sedra_amr` (as #77). `/auth/token/refresh` keeps them and
+     `sf_since`, so the window cannot be renewed by refreshing.
+   - Phone-only shoppers are prompted to add an email (`prompts: ["add_email"]`).
 9. **Platform admin.** `GET /admin/sedra/shopper-phone` returns:
    - true availability and its reasons;
    - activation and limits;
@@ -104,14 +146,9 @@ Facts checked on 2026-11-30 against official documentation:
    `POST .../settings` and `POST .../breaker/reset` change them; both need a reason, record a revision and are
    audited. Access: `platformAdminGuard` (`/admin*`), RBAC `authorize({ resource: "sedra_shopper_phone" })` (a no-op
    until the RBAC module is installed) and a platform-admin check in each route.
-10. **Client IP.** The storefront Worker calls Core server-side, so Core sees Cloudflare's address. Per-IP limits use
-    a client IP only when it identifies the person:
-    - an IP the Worker signs with `SEDRA_STOREFRONT_IP_SECRET` (same headers and HMAC as the MCP gateway);
-    - the gateway's own signed IP;
-    - a direct client.
-
-    Otherwise per-IP limits are skipped and the per-number, per-device and global limits still apply. A bare
-    `cf-worker` header is never trusted.
+10. **Client IP.** Per-IP limits use only an IP that #78's `clientIpDetails` verified: signed by the storefront Worker
+    (`verifiedStorefrontIp`, `SEDRA_STOREFRONT_IP_SECRET`) or by the MCP gateway, or from a configured trusted header.
+    Everything else shares the unattributed bucket (3 an hour).
 
 **Which layer enforces what.**
 
@@ -119,10 +156,10 @@ Facts checked on 2026-11-30 against official documentation:
 | --- | --- | --- |
 | Daily and monthly SMS budget | Yes, atomic, refuses before sending | No equivalent. Budgets are alerts only. The Firebase Auth 3,000/day ceiling is not a spending control |
 | Six-country allowlist | Yes | SMS region policy, allowlist-only |
-| Per number, per IP, per device, cooldown, attempts | Yes | Firebase's own per-IP and per-number limits (fixed) |
+| Per number, per verified IP or one shared unattributed bucket, cooldown, attempts | Yes | Firebase's own per-IP and per-number limits (fixed) |
 | Circuit breaker | Yes | - |
 | App Check | Verified by Core | Enforcement on Authentication (Preview, needs the Identity Platform upgrade) |
-| Bot and toll-fraud scoring | Requires the reCAPTCHA token | reCAPTCHA Enterprise / SMS defense (Preview) |
+| Bot and toll-fraud scoring | Core's own reCAPTCHA Enterprise assessment before any budget, plus the token for Firebase | reCAPTCHA Enterprise / SMS defense (Preview) |
 | No direct client sending | Refuses real-number tokens not obtained through Core | **Hard stop:** remove the Identity Toolkit API from every client API key's API restrictions, so only Core's server key can call `sendVerificationCode` |
 
 **Remaining bypass until the owner's steps are done.** Core's limits cover every SMS Core sends, and Core no longer
@@ -132,8 +169,8 @@ result is useless at Sedra. Only the API-key restriction closes that path. The r
 countries, App Check enforcement and reCAPTCHA make it harder, and lowering the Identity Toolkit quota caps all
 Identity Toolkit traffic, not SMS. Before the key restriction, check:
 - the merchant phone flows. `/me/phone` and the MCP gateway's phone page use the Firebase JS SDK with the web key
-  when `SEDRA_PHONE_VERIFICATION=1`; they must move to the Core-proxied path first (follow-up). Both are off in
-  production today;
+  when `SEDRA_PHONE_VERIFICATION=1`. They move to the Core-sent path in the follow-up PR
+  (`feat/merchant-phone-core-sms`), and the key restriction waits for that. Both are off in production today;
 - that the web key keeps the Firebase App Check API for the App Check token exchange.
 
 **Consequences.**
@@ -141,20 +178,33 @@ Identity Toolkit traffic, not SMS. Before the key restriction, check:
 - Settings live in `foulad_onboarding_setting` (key `shopper_phone_sms`, with revisions).
 - Firebase sees Core's egress IP for every proxied call, so its per-IP limits become a ceiling for Sedra as a whole:
   150 verification requests an hour, 50 SMS a minute and 500 an hour. That is far above the 10-a-day default.
-- The web flow needs a small script on the sign-in page (reCAPTCHA Enterprise and App Check). The account pages are
-  script-free today (ADR 0006), so the storefront needs a scoped exception.
+- The web flow has a scoped script exception on `sedra.one/account/signin/phone` only (owner approval; ADR 0006 still
+  holds everywhere else).
+- New stub `lib/foulad/step-up.ts` (#77's API) to be replaced by #77's file when it merges.
 - Real numbers no longer sign in through `id-token`. No client uses that path today.
 
 **Guarded by.**
-- `src/lib/foulad/__tests__/shopper-phone.unit.spec.ts`: allowlist, country selection, locale, production default
-  off, availability, every limit, breaker, refunds, App Check, reCAPTCHA forwarding, client IP, attempts, bypass
-  refusal, recent-auth for linking, admin estimate. Firebase is mocked.
+- `src/lib/foulad/__tests__/shopper-phone.unit.spec.ts`, with Firebase and reCAPTCHA mocked:
+  - allowlist, country and locale, production default off, availability;
+  - every limit and the unattributed bucket;
+  - junk reCAPTCHA (no breaker, no budget) and the sliding burst;
+  - refunds;
+  - App Check with the web and iOS allowlist, forwarded on verify;
+  - the API key in a header;
+  - the atomic wrong-code cap;
+  - test numbers kept out of the real budget;
+  - bypass refusal (fictional numbers only);
+  - admin warnings.
+- `shopper-phone-step-up.unit.spec.ts`: the gate (window, changes, delete/export), token claims, refresh.
 - `integration-tests/http/shopper-phone.spec.ts` on Postgres:
-  - parallel sends at a limit;
-  - no duplicates;
-  - no silent merge and orders kept;
-  - recycled numbers and step-up;
+  - the budget key alone is atomic, and 30 parallel sends;
+  - no duplicates or orphans;
+  - no silent merge, with orders kept;
+  - recycled numbers, step-up and the 90-day threshold;
   - audit;
-  - admin 401/403/200;
-  - public config without internals.
+  - over HTTP: `link: true` with the real token mint, refresh, and the phone-session gate on Sedra and `/store`
+    routes;
+  - admin 401/403/200.
+- Storefront `test/phone-signin.test.mjs`: the nonce CSP on the phone page only; `script-src 'none'` everywhere
+  else.
 - `shopper-auth-readiness.unit.spec.ts` (#78): availability rules.

@@ -13,6 +13,8 @@ import { kvClaimOnce, withLock } from "./onboarding/kv"
 // Used at call time only (shopper-phone/identity imports mintCustomerToken from here).
 import { phoneSignIn } from "./shopper-phone/identity"
 import { loadPhoneSmsSettings } from "./shopper-phone/settings"
+import { FICTIONAL_TEST_NUMBER } from "./shopper-phone/countries"
+import { AMR_OF_PROVIDER } from "./step-up"
 
 
 /**
@@ -182,7 +184,9 @@ export async function signInWithProviderToken(c: C, provider: "apple" | "google"
     // them. Test numbers (no SMS is ever sent) stay accepted here for QA, with the same identity rules: the number
     // (E.164) is the identity and the verification is recorded on it (phone_e164, phone_verified_at,
     // phone_production, phone_test_number).
-    if (!isTestPhoneNumber(p.phone)) throw new FouladError("conflict", "Use phone sign-in through Sedra", { reason: "phone_flow_required" })
+    // Only the fictional range counts as a test number here; a real number listed in FIREBASE_TEST_PHONE_NUMBERS is
+    // still a real number and must go through Core.
+    if (!FICTIONAL_TEST_NUMBER.test(String(p.phone))) throw new FouladError("conflict", "Use phone sign-in through Sedra", { reason: "phone_flow_required" })
     const { settings } = await loadPhoneSmsSettings(c)
     const out = await phoneSignIn(c, { e164: p.phone, country: null, firebase_uid: p.subject, test_number: true, production: false }, { linkTo: linkTo ?? null, choice: null, recycleAfterDays: settings.recycle_after_days })
     return { token: out.token, token_type: out.token_type, customer_id: out.customer_id, provider: "phone" }
@@ -225,10 +229,19 @@ export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
   return { ...mintCustomerToken(c, customerId!, authIdentityId!, id.provider), customer_id: customerId, provider: id.provider.replace(/^sedra_/, "") }
 }
 
-export function mintCustomerToken(c: C, customerId: string, authIdentityId: string, provider: string) {
+/**
+ * A Sedra customer token. `auth_time` (seconds since epoch, as #73): when the person actually signed in; a refresh
+ * keeps it (customer-token-refresh.ts), so "recent sign-in" checks and the phone-session window (shopper-phone/step-up.ts)
+ * cannot be renewed without signing in again. `sf_since` (seconds): set only after a phone session proved a second
+ * method: when that method was linked to the account (ADR 0018). `sedra_amr` (#77's claim): how the session signed in.
+ */
+export function mintCustomerToken(c: C, customerId: string, authIdentityId: string, provider: string, keep: { auth_time?: number; sf_since?: number | null; sedra_amr?: string } = {}) {
+  // sedra_amr (as #77): how this session signed in; "phone" for a phone code (ADR 0018).
+  const amr = keep.sedra_amr ?? AMR_OF_PROVIDER[provider]
   const { http } = c.resolve(ContainerRegistrationKeys.CONFIG_MODULE).projectConfig
   const token = generateJwtToken(
-    { actor_id: customerId, actor_type: "customer", auth_identity_id: authIdentityId, auth_provider: provider, mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { customer_id: customerId }, user_metadata: {} },
+    // auth_time: when this sign-in happened (seconds); refreshes do not renew it (see requireRecentCustomerSignIn).
+    { actor_id: customerId, actor_type: "customer", auth_identity_id: authIdentityId, auth_provider: provider, auth_time: keep.auth_time ?? Math.floor(Date.now() / 1000), ...(amr ? { sedra_amr: amr } : {}), ...(keep.sf_since ? { sf_since: keep.sf_since } : {}), mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { customer_id: customerId }, user_metadata: {} },
     { secret: http.jwtSecret!, expiresIn: http.jwtExpiresIn, jwtOptions: http.jwtOptions } as any
   )
   return { token, token_type: "Bearer" }

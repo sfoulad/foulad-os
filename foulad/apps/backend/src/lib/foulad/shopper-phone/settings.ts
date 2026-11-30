@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { ONBOARDING_MODULE } from "../../../modules/onboarding"
 import { FouladError } from "../errors"
+import { rootContainer } from "../root-container"
 
 /**
  * Platform-admin controls for shopper phone sign-in SMS (ADR 0018). Stored as configuration in
@@ -27,20 +28,34 @@ export const PhoneSmsSettingsSchema = z.object({
   /** Per destination number. */
   per_phone_hour: z.number().int().min(1).max(20),
   per_phone_day: z.number().int().min(1).max(50),
-  /** Per client IP address. */
+  /** Per client IP address, only when Core knows it (signed by the storefront Worker or the MCP gateway). */
   per_ip_hour: z.number().int().min(1).max(200),
   per_ip_day: z.number().int().min(1).max(2_000),
-  /** Per device (App Check app instance or client device id). */
-  per_device_day: z.number().int().min(1).max(50),
+  /**
+   * Every request whose client IP Core cannot verify shares ONE bucket (an unsigned Worker or proxy would otherwise
+   * put every shopper behind one address, or let one client rotate addresses).
+   */
+  unattributed_per_hour: z.number().int().min(0).max(200),
+  /** Server-side reCAPTCHA Enterprise assessments per UTC day (free tier: 10,000 a month per organization). */
+  assessments_per_day: z.number().int().min(0).max(5_000),
+  /** Minimum reCAPTCHA score (0.0 bot to 1.0 human) for a send. */
+  recaptcha_min_score: z.number().min(0).max(1),
   /** Minimum seconds between two codes to the same number. */
   resend_cooldown_s: z.number().int().min(30).max(3_600),
   /** Wrong codes accepted per verification, and per number per day across verifications. */
   verify_attempts: z.number().int().min(1).max(10),
   verify_failures_per_phone_day: z.number().int().min(1).max(50),
-  /** Circuit breaker: more than `burst_limit` SMS within 10 minutes pauses all sending for `breaker_minutes`. */
+  /**
+   * Circuit breaker: more than `burst_limit` SMS CONFIRMED by Firebase within a sliding 10 minutes (two 10-minute
+   * buckets, weighted) pauses all sending for `breaker_minutes`. Refused or junk requests never count.
+   */
   burst_limit: z.number().int().min(1).max(10_000),
   breaker_minutes: z.number().int().min(5).max(7 * 24 * 60),
-  /** A number not verified for this many days may have been reassigned by the carrier (recycling checks). */
+  /**
+   * A number not verified for this many days may have been reassigned by the carrier (recycling checks). 90 days:
+   * no GCC regulator publishes a reuse period we could verify; Bahrain's operators cap prepaid validity at 100 days
+   * per top-up (2017), so a shorter window errs on the safe side (ADR 0018 section 8).
+   */
   recycle_after_days: z.number().int().min(30).max(3_650),
 }).strict()
 export type PhoneSmsSettings = z.infer<typeof PhoneSmsSettingsSchema>
@@ -54,13 +69,15 @@ export const PHONE_SMS_DEFAULTS: PhoneSmsSettings = {
   per_phone_day: 5,
   per_ip_hour: 5,
   per_ip_day: 10,
-  per_device_day: 5,
+  unattributed_per_hour: 3,
+  assessments_per_day: 300,
+  recaptcha_min_score: 0.5,
   resend_cooldown_s: 60,
   verify_attempts: 5,
   verify_failures_per_phone_day: 10,
   burst_limit: 5,
   breaker_minutes: 60,
-  recycle_after_days: 180,
+  recycle_after_days: 90,
 }
 
 export type Breaker = { open_until: string | null; reason: string | null; opened_at: string | null }
@@ -142,10 +159,15 @@ export async function refreshPhoneSmsSnapshot(c: C) {
   try { await loadPhoneSmsSettings(c) } catch { /* keep the previous snapshot; null stays "not production" */ }
 }
 
-/** Synchronous view; a stale snapshot triggers a background refresh. Null until loaded once (fail closed). */
+/**
+ * Synchronous view; a stale snapshot triggers a background refresh on ANY instance (with the container of a phone
+ * route, or else the application container every request sets). Null until loaded once (fail closed).
+ */
 export function phoneSmsSnapshot(): PhoneSmsSnapshot | null {
-  if ((!snapshot || Date.now() - snapshot.loaded_at > STALE_MS) && containerForRefresh && !refreshing) {
-    refreshing = loadPhoneSmsSettings(containerForRefresh).catch(() => undefined).finally(() => { refreshing = null })
+  if ((!snapshot || Date.now() - snapshot.loaded_at > STALE_MS) && !refreshing) {
+    let c = containerForRefresh
+    if (!c) { try { c = rootContainer() } catch { c = null } }
+    if (c) refreshing = loadPhoneSmsSettings(c).catch(() => undefined).finally(() => { refreshing = null })
   }
   return snapshot
 }

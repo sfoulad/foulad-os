@@ -6,8 +6,9 @@ import { FouladError } from "../errors"
  * Firebase App Check token from the `X-Firebase-AppCheck` header, verified by Core as Firebase documents for custom
  * backends (https://firebase.google.com/docs/app-check/custom-resource-backend): RS256 signature from
  * https://firebaseappcheck.googleapis.com/v1/jwks, issuer https://firebaseappcheck.googleapis.com/<project number>,
- * audience containing projects/<project number>, not expired; the subject (the Firebase app id) optionally checked
- * against FIREBASE_APP_CHECK_APP_IDS.
+ * audience containing projects/<project number>, not expired; and the subject (the Firebase app id) must be in the
+ * allowlist FIREBASE_APP_CHECK_APP_IDS (the web app id and the iOS app id com.sedra.app of the same project,
+ * comma-separated). Without an allowlist a token is never accepted (any app registered in the project would pass).
  *
  * Policy (SEDRA_PHONE_APP_CHECK): "required" (default outside local development and tests) refuses a send without a
  * valid token; "optional" verifies a token when one is sent and lets a request without one through. An invalid token
@@ -40,7 +41,7 @@ export async function checkAppCheck(header: string | string[] | undefined, env: 
     return { verified: false, app_id: null, token: null }
   }
   const number = env.FIREBASE_PROJECT_NUMBER
-  if (!number || !/^\d{6,20}$/.test(number)) {
+  if (!number || !/^\d{6,20}$/.test(number) || !list(env.FIREBASE_APP_CHECK_APP_IDS).length) {
     if (required) throw new FouladError("unavailable", "Phone sign-in is not configured", { reason: "app_check_not_configured" })
     return { verified: false, app_id: null, token }
   }
@@ -55,6 +56,6 @@ export async function checkAppCheck(header: string | string[] | undefined, env: 
   }
   const allowed = list(env.FIREBASE_APP_CHECK_APP_IDS)
   const appId = typeof claims?.sub === "string" ? claims.sub : null
-  if (!appId || (allowed.length && !allowed.includes(appId))) throw new FouladError("unauthenticated", "This app could not be verified. Update the app or reload the page.", { reason: "app_check_invalid" })
+  if (!appId || !allowed.includes(appId)) throw new FouladError("unauthenticated", "This app could not be verified. Update the app or reload the page.", { reason: "app_check_invalid" })
   return { verified: true, app_id: appId, token }
 }

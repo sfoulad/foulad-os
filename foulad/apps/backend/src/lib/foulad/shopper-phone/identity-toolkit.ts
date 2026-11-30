@@ -9,7 +9,8 @@ import { FouladError } from "../errors"
  * - accounts:signInWithPhoneNumber https://cloud.google.com/identity-platform/docs/reference/rest/v1/accounts/signInWithPhoneNumber
  *
  * The API key is FIREBASE_AUTH_SERVER_API_KEY: a key that only Core holds (a secret), restricted to the Identity
- * Toolkit API. The public web key does not need the Identity Toolkit API once every phone flow goes through Core
+ * Toolkit API and the reCAPTCHA Enterprise API. It is sent in the X-Goog-Api-Key header
+ * (https://cloud.google.com/apis/docs/system-parameters), never in the URL, so it stays out of request logs. The public web key does not need the Identity Toolkit API once every phone flow goes through Core
  * (owner checklist), which is the hard stop against clients sending SMS around Core's limits.
  *
  * The client's App Check token is forwarded in X-Firebase-AppCheck so Firebase's App Check enforcement for
@@ -25,7 +26,7 @@ let transport: Transport = async (url, init) => {
   const r = await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) })
   return { status: r.status, json: () => r.json().catch(() => ({})) }
 }
-/** Tests only: no test may reach Firebase. */
+/** Tests only: no test may reach Firebase or reCAPTCHA (one transport for every Google call made here). */
 export function setIdentityToolkitTransportForTests(t: Transport | null) {
   transport = t ?? (async () => { throw new Error("identity toolkit transport not set") })
 }
@@ -45,10 +46,31 @@ export const DEFINITELY_NOT_SENT = new Set([
   "OPERATION_NOT_ALLOWED", "TOO_MANY_ATTEMPTS_TRY_LATER", "QUOTA_EXCEEDED",
 ])
 
-function call(path: string, body: unknown, headers: Record<string, string>, env: Env) {
+function post(url: string, body: unknown, headers: Record<string, string>, env: Env) {
   const key = env.FIREBASE_AUTH_SERVER_API_KEY
   if (!key) throw new FouladError("unavailable", "Phone sign-in is not configured", { reason: "phone_unavailable" })
-  return transport(`${BASE}/${path}?key=${encodeURIComponent(key)}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) })
+  return transport(url, { method: "POST", headers: { "content-type": "application/json", "X-Goog-Api-Key": key, ...headers }, body: JSON.stringify(body) })
+}
+const call = (path: string, body: unknown, headers: Record<string, string>, env: Env) => post(`${BASE}/${path}`, body, headers, env)
+
+/**
+ * Server-side reCAPTCHA Enterprise assessment of a token made for Core (action `sedra_phone_start`), BEFORE any
+ * budget is reserved. https://cloud.google.com/recaptcha/docs/create-assessment-website: POST
+ * projects/<project>/assessments {event: {token, siteKey, expectedAction}} returns tokenProperties (valid, action,
+ * hostname) and riskAnalysis.score. A token can be assessed only once and expires after two minutes, so the client
+ * sends a second token (action `sendVerificationCode`) for Firebase. Pricing
+ * (https://cloud.google.com/recaptcha/docs/compare-tiers): the Essentials tier is free up to 10,000 assessments a
+ * calendar month per organization; Core caps its own use (`assessments_per_day`).
+ */
+export const CORE_RECAPTCHA_ACTION = "sedra_phone_start"
+export async function assessRecaptcha(token: string, env: Env = process.env): Promise<{ valid: boolean; action: string | null; hostname: string | null; score: number | null; reason: string | null }> {
+  const project = env.FIREBASE_PROJECT_ID, siteKey = env.SEDRA_PHONE_RECAPTCHA_SITE_KEY
+  if (!project || !siteKey) throw new FouladError("unavailable", "Phone sign-in is not configured", { reason: "phone_unavailable" })
+  const r = await post(`https://recaptchaenterprise.googleapis.com/v1/projects/${encodeURIComponent(project)}/assessments`, { event: { token, siteKey, expectedAction: CORE_RECAPTCHA_ACTION } }, {}, env)
+  const json = await r.json()
+  if (r.status < 200 || r.status >= 300) throw new ProviderRefusal(providerError(json), r.status)
+  const t = json?.tokenProperties ?? {}
+  return { valid: t.valid === true, action: t.action ?? null, hostname: t.hostname ?? null, score: typeof json?.riskAnalysis?.score === "number" ? json.riskAnalysis.score : null, reason: t.invalidReason ?? null }
 }
 
 export class ProviderRefusal extends Error {

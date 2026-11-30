@@ -12,6 +12,8 @@ import { sendError } from "../lib/foulad/http"
 import { deliveryAddressCheck } from "../lib/foulad/address/delivery"
 import { assertQaBookingPaymentAllowed, assertQaCheckoutAllowed } from "../lib/foulad/qa-customer"
 import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../lib/foulad/checkout-sign-in-guards"
+import { requireSecondFactorFor, type Purpose } from "../lib/foulad/shopper-phone/step-up"
+import { customerTokenRefresh } from "../lib/foulad/customer-token-refresh"
 
 /**
  * Core Medusa Admin routes are NOT tenant-aware, so they are reserved for
@@ -146,11 +148,46 @@ async function deliveryAddressGuard(req: MedusaRequest, res: MedusaResponse, nex
 
 // Checkout authentication policy guards: lib/foulad/checkout-sign-in-guards.ts (ADR 0016).
 
+/**
+ * ADR 0018: stock and Sedra /store routes that show or change an account's history cannot filter by time, so a phone
+ * session whose window does not cover the whole account gets 403 step_up_required there (step up first).
+ */
+const phoneSessionGuard = (purpose: Purpose) => async (req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) => {
+  const ac = (req as any).auth_context
+  if (ac?.actor_type !== "customer" || !ac.actor_id) return next()
+  try {
+    // "history" here means the whole history (no filtering possible): the same rule as an export.
+    await requireSecondFactorFor(req as any, ac.actor_id, purpose === "history" ? "export" : purpose)
+    next()
+  } catch (e) {
+    sendError(res, e)
+  }
+}
+const customerAuth = authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })
+const PHONE_GATED: [string, string[], Purpose][] = [
+  ["/store/customers/me", ["GET"], "history"],
+  ["/store/customers/me", ["POST"], "change"],
+  ["/store/customers/me/addresses*", ["GET"], "history"],
+  ["/store/customers/me/addresses*", ["POST", "DELETE"], "change"],
+  ["/store/orders", ["GET"], "history"],
+  ["/store/sedra/orders", ["GET"], "history"],
+  ["/store/foulad/orders", ["GET"], "history"],
+  ["/store/sedra/account", ["GET"], "history"],
+  ["/store/foulad/account", ["GET"], "history"],
+  ["/store/sedra/account/data-export", ["GET"], "export"],
+  ["/store/foulad/account/data-export", ["GET"], "export"],
+  ["/store/sedra/account/delete-request", ["POST"], "delete"],
+  ["/store/foulad/account/delete-request", ["POST"], "delete"],
+]
+
 export default defineMiddlewares({
   routes: [
     // Payment providers (inside the payment module) need the application container; see lib/foulad/root-container.
     { matcher: "*", middlewares: [(req: any, _res: any, next: any) => { setRootContainer(req.scope); next() }] },
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
+    // Customer token refresh keeps auth_time and a phone step-up (ADR 0018); other tokens use Medusa's route.
+    { matcher: "/auth/token/refresh", methods: ["POST"], middlewares: [customerTokenRefresh] },
+    ...PHONE_GATED.map(([matcher, methods, purpose]) => ({ matcher, methods, middlewares: [customerAuth, phoneSessionGuard(purpose)] })) as any[],
     // Shopper phone SMS controls (ADR 0018): platform administrators only (platformAdminGuard above and the route's
     // own check), plus RBAC policies when the RBAC module is installed.
     { matcher: "/admin/sedra/shopper-phone", methods: ["GET"], middlewares: [authorize({ resource: "sedra_shopper_phone", operation: "read" })] },

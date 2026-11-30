@@ -2,9 +2,17 @@
 
 ## Unreleased (shopper phone OTP, lane PH1)
 
-- Shopper phone sign-in through Core (ADR 0018): `GET/POST /sedra/customer/auth/phone/{config,start,verify}`. Core sends the SMS with Identity Toolkit after atomic Postgres limits: a daily and monthly budget (default 10 a day, 300 a month), per number, IP and device, a resend cooldown and a burst circuit breaker. Numbers from BH, SA, AE, KW, QA and OM only. SMS in Arabic or English. App Check and reCAPTCHA Enterprise required.
-- Production SMS stays off: it needs `SEDRA_PHONE_PRODUCTION=1`, the server key and the platform admin's activation (`/admin/sedra/shopper-phone`, default off). Availability reports `sms_not_activated` until then.
-- The verified number (E.164) is the phone identity. Linking only from a recent signed-in session, no merge, recycled-number checks, audited.
+- Shopper phone sign-in through Core (ADR 0018): `GET/POST /sedra/customer/auth/phone/{config,start,verify}` and the web page `sedra.one/account/signin/phone` (the only page with scripts, nonce CSP).
+- Core sends the SMS with Identity Toolkit (server key in `X-Goog-Api-Key`) after:
+  - atomic Postgres limits: one global daily and monthly budget (default 10 and 300), per number, per verified IP or one shared unattributed bucket, a resend cooldown, and a sliding burst circuit breaker counting confirmed sends only;
+  - its own reCAPTCHA Enterprise assessment.
+- Numbers from BH, SA, AE, KW, QA and OM only. SMS in Arabic or English. App Check required (web and iOS app ids).
+- Production SMS stays off: it needs `SEDRA_PHONE_PRODUCTION=1`, the server and reCAPTCHA keys, and the platform admin's activation (`/admin/sedra/shopper-phone`, default off).
+- The verified number (E.164) is the phone identity.
+  - Linking only from a recent signed-in session, with no merge.
+  - A dormant number (90 days) never enters an existing account; only a new account is offered.
+- Phone sessions see only data created since they signed in and need a step-up (`POST /sedra/customer/account/step-up`) for account changes (403 `step_up_required`).
+- Customer tokens carry `auth_time` and `sedra_amr`; `/auth/token/refresh` keeps them.
 - `POST /sedra/customer/auth/id-token` no longer accepts phone tokens for real numbers (`phone_flow_required`).
 - New table `foulad_sms_counter` (onboarding module migration).
 

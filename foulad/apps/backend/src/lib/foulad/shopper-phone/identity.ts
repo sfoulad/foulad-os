@@ -5,6 +5,7 @@ import { createCustomersWorkflow } from "@medusajs/medusa/core-flows"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { FouladError } from "../errors"
 import { mintCustomerToken } from "../customer-auth"
+import { withLock } from "../onboarding/kv"
 import { maskPhone } from "../redact"
 
 /**
@@ -20,19 +21,22 @@ import { maskPhone } from "../redact"
  *   fresh SMS proof: the person proves both. A number held by another account is refused (`phone_in_use`), so
  *   nothing is merged and no order changes account.
  * - Recycled numbers (a carrier reassigns a number after it went unused): a number whose method was not verified for
- *   `recycle_after_days` is "dormant". Signing in with a dormant number asks the person first
- *   (`phone_reassignment_check`): continue into the existing account, or start a new one. An account that also has
- *   another sign-in method cannot be entered with a dormant number (`phone_step_up_required`: sign in with the other
- *   method, then verify the number again from the account). Starting a new account, or linking a dormant number to
- *   another signed-in account, retires the number from the old account; that account keeps its orders, addresses
- *   and other methods.
+ *   `recycle_after_days` (default 90) is "dormant". No account is ever entered with a dormant number (owner rule: no
+ *   account transfers without proof of ownership). The person may only start a NEW account (`choice: "new_account"`),
+ *   which retires the number from the old account; that account keeps its orders, addresses and other methods. The
+ *   real owner gets back in with another proven method (and verifies the number again from the account), or through
+ *   support-led recovery (#76). A dormant phone-ONLY account is then left without any sign-in method (orphaned) until
+ *   that recovery; its data is untouched.
+ * - SMS ownership alone never exposes earlier data: a phone session sees only what was created since its ownership
+ *   anchor and needs a second proven method for account changes (step-up.ts, requireSecondFactorFor). The sign-in
+ *   answer asks a phone-only account to add an email (`prompts: ["add_email"]`).
  * - Every link, refusal, move and creation is audited (foulad_audit_log, masked number only).
  */
 type C = any
 export const PHONE_PROVIDER = "sedra_phone"
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex")
 export type PhoneProof = { e164: string; country: string | null; firebase_uid: string | null; test_number: boolean; production: boolean }
-export type Choice = "continue" | "new_account"
+export type Choice = "new_account"
 
 async function audit(c: C, actor: string | null, capability: string, status: "success" | "denied", detail: Record<string, unknown>) {
   try {
@@ -51,11 +55,13 @@ export async function findPhoneMethod(c: C, proof: Pick<PhoneProof, "e164" | "fi
   return { pi, ai, customer_id: (ai.app_metadata?.customer_id as string) ?? null, siblings: (ai.provider_identities ?? []).length }
 }
 
-/** Sign-in methods of an account other than its phone (any of them proves the person in a step-up). */
-async function otherMethods(c: C, customerId: string) {
+/** Sign-in methods that prove the person besides the phone: an email code, Google or Apple (not a stock password). */
+export const SECOND_FACTOR_PROVIDERS = ["sedra_email", "sedra_google", "sedra_apple"]
+/** How many verified non-phone sign-in methods the account has. */
+export async function otherVerifiedMethods(c: C, customerId: string) {
   const auth = c.resolve(Modules.AUTH)
-  const ais = await auth.listAuthIdentities({ app_metadata: { customer_id: customerId } } as any, { relations: ["provider_identities"], take: 50 }).catch(() => [])
-  return ais.flatMap((a: any) => a.provider_identities ?? []).filter((p: any) => p.provider !== PHONE_PROVIDER).length
+  const ais = await auth.listAuthIdentities({ app_metadata: { customer_id: customerId } } as any, { relations: ["provider_identities"], take: 50 })
+  return ais.flatMap((a: any) => a.provider_identities ?? []).filter((p: any) => SECOND_FACTOR_PROVIDERS.includes(p.provider)).length
 }
 
 const lastVerified = (pi: any) => Date.parse(pi.user_metadata?.phone_verified_at ?? pi.created_at ?? 0) || 0
@@ -90,7 +96,8 @@ async function attach(c: C, customerId: string, proof: PhoneProof) {
     const created = await auth.createAuthIdentities({ provider_identities: [{ provider: PHONE_PROVIDER, entity_id: proof.e164, user_metadata: meta(proof) }], app_metadata: { customer_id: customerId } } as any)
     return (Array.isArray(created) ? created[0] : created).id as string
   } catch (e) {
-    // Lost a race for the same number (unique (entity_id, provider)): the caller re-reads and decides again.
+    // Unreachable while phoneSignIn holds the per-number lock; kept as a guard: the unique (entity_id, provider)
+    // index refuses a second holder.
     if (await findPhoneMethod(c, proof)) throw new FouladError("conflict", "This number was just registered. Try again.", { reason: "phone_race" })
     throw e
   }
@@ -103,6 +110,11 @@ const token = (c: C, customerId: string, authIdentityId: string) => mintCustomer
  * checked a recent sign-in). Returns a customer token for the account reached.
  */
 export async function phoneSignIn(c: C, proof: PhoneProof, opts: { linkTo?: string | null; choice?: Choice | null; recycleAfterDays: number }) {
+  // One decision per number at a time (Redis lock in production): no duplicate accounts, no orphaned customers.
+  return withLock(c, `phone-identity:${sha(proof.e164)}`, () => decide(c, proof, opts), 30)
+}
+
+async function decide(c: C, proof: PhoneProof, opts: { linkTo?: string | null; choice?: Choice | null; recycleAfterDays: number }) {
   const found = await findPhoneMethod(c, proof)
   const masked = maskPhone(proof.e164)
 
@@ -133,31 +145,32 @@ export async function phoneSignIn(c: C, proof: PhoneProof, opts: { linkTo?: stri
 
   if (found && found.customer_id) {
     if (isDormant(found.pi, opts.recycleAfterDays)) {
-      const others = await otherMethods(c, found.customer_id)
+      // No entry into an existing account with a dormant number, whatever the person answers.
       if (opts.choice === "new_account") {
         await retire(c, found, proof, null, "new_holder_started_new_account")
         const id = await newCustomer(c, proof)
         const aiId = await attach(c, id, proof)
         await audit(c, id, "customer.phone.account_created", "success", { phone: masked, country: proof.country, after_recycling: true })
-        return { ...token(c, id, aiId), customer_id: id, outcome: "created" as const }
+        return { ...token(c, id, aiId), customer_id: id, outcome: "created" as const, prompts: ["add_email"] }
       }
+      const others = await otherVerifiedMethods(c, found.customer_id)
       if (others > 0) {
         await audit(c, found.customer_id, "customer.phone.step_up_required", "denied", { phone: masked })
-        throw new FouladError("conflict", "Sign in with your other method, then verify this number again from your account", { reason: "phone_step_up_required", choices: ["new_account"] })
+        throw new FouladError("conflict", "Sign in with your other method, then verify this number again from your account. Or start a new account.", { reason: "phone_step_up_required", choices: ["new_account"] })
       }
-      if (opts.choice !== "continue") {
-        throw new FouladError("conflict", "This number has not been used for a while. Is this your account?", { reason: "phone_reassignment_check", choices: ["continue", "new_account"] })
-      }
-      await audit(c, found.customer_id, "customer.phone.dormant_continue", "success", { phone: masked })
+      await audit(c, found.customer_id, "customer.phone.reassignment_check", "denied", { phone: masked })
+      throw new FouladError("conflict", "This number has not been used for a while. Start a new account, or recover your account through Sedra support.", { reason: "phone_reassignment_check", choices: ["new_account"] })
     }
     await refresh(c, found.pi, proof)
-    return { ...token(c, found.customer_id, found.ai.id), customer_id: found.customer_id, outcome: "signed_in" as const }
+    const others = await otherVerifiedMethods(c, found.customer_id)
+    // Older data stays hidden in this phone session (step-up.ts); a phone-only account is asked to add an email.
+    return { ...token(c, found.customer_id, found.ai.id), customer_id: found.customer_id, outcome: "signed_in" as const, step_up_available: others > 0, ...(others === 0 ? { prompts: ["add_email"] } : {}) }
   }
 
   const id = await newCustomer(c, proof)
   const aiId = await attach(c, id, proof)
   await audit(c, id, "customer.phone.account_created", "success", { phone: masked, country: proof.country, test_number: proof.test_number })
-  return { ...token(c, id, aiId), customer_id: id, outcome: "created" as const }
+  return { ...token(c, id, aiId), customer_id: id, outcome: "created" as const, prompts: ["add_email"] }
 }
 
 /**

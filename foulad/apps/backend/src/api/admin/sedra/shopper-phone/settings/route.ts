@@ -19,7 +19,7 @@ export const POST = async (req: AuthenticatedMedusaRequest, res: MedusaResponse)
     requirePlatformAdmin(actor)
     const p = Body.safeParse(req.body ?? {})
     if (!p.success) throw new FouladError("invalid_input", "Invalid request", z.treeifyError(p.error))
-    res.json({ settings: await adminUpdatePhoneSms(req.scope, actor.id, p.data.settings, p.data.reason) })
+    res.json(await adminUpdatePhoneSms(req.scope, actor.id, p.data.settings, p.data.reason))
   } catch (e) {
     sendError(res, e)
   }

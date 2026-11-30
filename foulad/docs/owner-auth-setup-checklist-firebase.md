@@ -4,7 +4,8 @@ Lane PH1, 2026-11-30. Part of the consolidated [owner-auth-setup-checklist.md](o
 and evidence: [ADR 0018](adr/0018-shopper-phone-otp.md).
 
 **Every step here is owner-only.** Agents have no Firebase, Google Cloud or Railway access and change nothing there.
-**Production SMS stays disabled** until billing is set up and the end-to-end validation (step 12) passes. Real SMS
+**Production SMS stays disabled** until the security delta review of PR #80, the spending controls and the
+end-to-end validation (step 12) have all passed (owner decision 2026-11-30). Real SMS
 needs `SEDRA_PHONE_PRODUCTION=1` AND the platform-admin activation (step 13) AND limits above zero. Nothing below
 turns it on by itself.
 
@@ -19,10 +20,10 @@ raising any limit.
 | 4 | Test phone numbers: fictional range only | Firebase Auth sign-in method | A test number signs in with a fixed code |
 | 5 | Server API key for Core | Google Cloud credentials | Core sends every SMS |
 | 6 | reCAPTCHA (Identity Platform) and authorized domains | Firebase / Cloud console | `sendVerificationCode` needs a reCAPTCHA token |
-| 7 | App Check: register the web app (reCAPTCHA Enterprise) | Firebase App Check | Core verifies the token |
-| 8 | Optional: upgrade to Identity Platform, then enforce App Check on Authentication | Firebase | Required for enforcement |
+| 7 | App Check: register the web app (reCAPTCHA Enterprise) and the iOS app (App Attest) | Firebase App Check | Core verifies the token (web and iOS app ids) |
+| 8 | Identity Platform upgrade and App Check enforcement on Authentication (approved in principle; **owner activates after pricing confirmed**) | Firebase | Required for enforcement |
 | 9 | Optional: reCAPTCHA SMS defense | Google Cloud | Toll-fraud scoring (Preview) |
-| 10 | Restrict client API keys (hard stop) | Google Cloud credentials | Clients can no longer send SMS around Core |
+| 10 | Restrict client API keys (hard stop), **only after the merchant phone flows use Core** | Google Cloud credentials | Clients can no longer send SMS around Core |
 | 11 | Railway variables (names below) | Railway `sedra-backend`, storefront Worker | Core configuration |
 | 12 | End-to-end validation on a real device and number | - | Before any activation |
 | 13 | Activate: `SEDRA_PHONE_PRODUCTION=1`, then the admin switch | Railway, admin API | Last step |
@@ -74,12 +75,15 @@ If it does, QA uses Core's `test_only` mode only before the region policy is set
 ## 5. Server API key for Core (owner)
 
 Google Cloud console (same project) > APIs and services > Credentials > **Create credentials > API key**.
-- Name: "Sedra Core server, Identity Toolkit".
-- **API restrictions: Restrict key > Identity Toolkit API only.**
+- Name: "Sedra Core server, Identity Toolkit and reCAPTCHA".
+- **API restrictions: Restrict key > Identity Toolkit API and reCAPTCHA Enterprise API only.** Core calls
+  `accounts:sendVerificationCode` and `accounts:signInWithPhoneNumber`, and creates reCAPTCHA assessments.
 - Application restrictions: none. Railway has no fixed egress address. The key is a **secret**: it goes only into
   Railway (step 11), never into an app, page or repository.
+- Core sends it in the `X-Goog-Api-Key` header, never in a URL.
 
-Core calls `accounts:sendVerificationCode` and `accounts:signInWithPhoneNumber` with this key.
+Core uses this one key for every SMS in the project and reserves every SMS from one global budget. That covers
+shoppers now, and merchant `/me/phone`, the MCP phone page and iOS in the follow-up PR.
 
 ## 6. reCAPTCHA for phone sign-in and authorized domains (owner)
 
@@ -101,36 +105,58 @@ and submitted by Core server-side.
 
 ## 7. App Check registration (owner)
 
-Firebase console > Security > **App Check** > Apps:
+Firebase console (project `sedra-d53d4`) > Security > **App Check** > Apps.
 
-| Platform | Provider | Status |
-| --- | --- | --- |
-| Web (the Sedra web app used by the account page) | **reCAPTCHA Enterprise** (create a reCAPTCHA Enterprise key for `sedra.one` in Google Cloud and register it) | **Primary path, do this** |
-| iOS `com.sedra.app` (Team ID DA7932KCNX) | App Attest (DeviceCheck fallback) | **Conditional: only if the owner approves adding the Firebase iOS SDK.** Not approved yet; the iOS app has no Firebase SDK and no shopper sign-in |
-| Android | Play Integrity | Not applicable: there is no Sedra Android app |
+Web (primary path):
+1. In Google Cloud > Security > reCAPTCHA, create a reCAPTCHA Enterprise **website** key for `sedra.one`.
+2. In App Check, register the Sedra web app with the **reCAPTCHA Enterprise** provider and that key.
+3. The storefront Worker gets the key as `FIREBASE_APP_CHECK_SITE_KEY`, plus `FIREBASE_WEB_API_KEY`,
+   `FIREBASE_WEB_APP_ID` and `FIREBASE_PROJECT_ID` (step 11). All of these are public.
 
-Then give Core the project number (step 1). Optionally give it the web app's App ID (`1:<number>:web:<id>`) as
-`FIREBASE_APP_CHECK_APP_IDS`, so only that app's tokens are accepted.
+iOS (owner approved the Firebase iOS SDK; Sedra-Apple ships FirebaseCore and FirebaseAppCheck in Build 14, without
+FirebaseAuth, and sends `X-Firebase-AppCheck` only to Core):
+- **(a)** Register the iOS app `com.sedra.app` (Team ID `DA7932KCNX`) in project `sedra-d53d4`. Enable App Check
+  with the **App Attest** provider, with **DeviceCheck** as the fallback.
+- **(b)** Download `GoogleService-Info.plist`. The owner places it locally for archive builds; it is never
+  committed. Cloud injection only if a cloud archive workflow is approved later (Xcode Cloud workflows hold no
+  secrets).
+- **(c)** Register the App Check **debug token** for the QA simulators in the console. It is kept only in the Mac
+  Keychain.
 
-Core verifies the token on every send and requires it in production. You do not need to turn on Firebase's own
+Android: not applicable (no Sedra Android app).
+
+Then give Core:
+- the project number (`FIREBASE_PROJECT_NUMBER`);
+- **both** app IDs as `FIREBASE_APP_CHECK_APP_IDS` (`1:<number>:web:<id>,1:<number>:ios:<id>`). Core accepts App
+  Check tokens only for apps on this list; without it no token is accepted.
+
+Core verifies the token on every send and verify, and requires it in production. You do not need Firebase's own
 enforcement for Core's check to work.
 
-## 8. Optional: Identity Platform upgrade and App Check enforcement on Authentication (owner)
+## 8. Identity Platform upgrade and App Check enforcement on Authentication (owner; approved in principle, **owner activates after pricing confirmed**)
 
-Enforcing App Check for **Authentication** requires upgrading to "Firebase Authentication with Identity Platform"
-(Firebase Auth FAQ), and the enforcement itself is a Preview feature.
-- Upgrade cost: Identity Platform bills monthly active users; tier 1 (which includes phone) is free up to 50,000 MAU.
-  SMS prices are unchanged.
-- The upgrade also removes the 3,000 SMS a day project ceiling ("Billing instrument: No SMS/day limit"), so Core's
-  limits become the only daily ceiling.
+Enforcing App Check for **Authentication** requires "Firebase Authentication with Identity Platform" (Firebase Auth
+FAQ). The enforcement itself is Preview. Prepared configuration:
+1. Firebase console > Authentication > Settings > **Upgrade to Identity Platform**. No data migration.
+2. SMS region policy: unchanged, allowlist BH, SA, AE, KW, QA, OM (step 3). Recheck it after the upgrade.
+3. App Check > APIs > **Authentication**: watch "Verified" vs "Unverified" for at least a week, then **Enforce**
+   (takes up to 15 minutes). Core forwards the client's token on start and verify, so Core's own calls pass.
+4. Optional: reCAPTCHA SMS defense (step 9).
 
-Steps:
-1. Firebase console > Authentication > Settings > **Upgrade to Identity Platform**.
-2. App Check > APIs > **Authentication**: watch the metrics for at least a week ("Verified" vs "Unverified"), then
-   click **Enforce**. Enforcement takes up to 15 minutes to apply.
+Pricing to confirm before activating (read 2026-11-30):
 
-Core forwards the client's App Check token, so Core's own calls pass enforcement. Enforcement makes direct client
-calls harder. It does not stop them while the web key may call Identity Toolkit (step 10).
+| Item | Price (USD) | Source |
+| --- | --- | --- |
+| Monthly active users, tier 1 (email, phone, anonymous, social) | 0 to 50,000 free; 50,000 to 100,000 0.0055 each; 100,000 to 1,000,000 0.0046; 1,000,000 to 10,000,000 0.0032; above 0.0025 | https://cloud.google.com/identity-platform/pricing |
+| Tier 2 (OIDC, SAML; Sedra uses none) | 50 free, then 0.015 per MAU | same |
+| SMS per message | BH 0.04, AE 0.09, OM 0.11, SA 0.18, QA 0.19, KW 0.22. "The first ten SMS that you send per day are not billed" (scope not stated) | same |
+| reCAPTCHA assessments (Core's own check; SMS defense) | Essentials: free up to 10,000 a calendar month per organization. Premium: 10,001 to 100,000 for a USD 8 flat fee, then USD 1 per 1,000. Core caps its own assessments at 300 a day (about 9,000 a month) | https://cloud.google.com/recaptcha/docs/compare-tiers |
+
+Effect: the 3,000 SMS a day project ceiling of plain Firebase Auth goes away ("Billing instrument: No SMS/day
+limit"), so Core's limits are the only daily ceiling.
+
+Unconfirmed, check in the console: whether reCAPTCHA SMS defense needs an "extra assessment" per SMS (the tier table
+marks some features "** Requires an extra assessment").
 
 ## 9. Optional: reCAPTCHA SMS defense (owner, Preview)
 
@@ -150,7 +176,8 @@ settings shows each app's API key; Google Cloud > Credentials lists them.
   Firebase App Check API (the web App Check token exchange) and anything else in use.
 - **iOS key** (if one exists): remove the Identity Toolkit API as well while no app uses Firebase phone auth.
 
-**Before doing this**, confirm with Core:
+**Only after** the merchant phone flows have moved to Core (follow-up PR `feat/merchant-phone-core-sms`). Before
+doing this, confirm with Core:
 - the merchant phone flows have moved to the Core-proxied path. `/me/phone` and the MCP gateway phone page use the
   Firebase JS SDK with the web key when `SEDRA_PHONE_VERIFICATION=1`. They are off in production today, but would
   break and would bypass Core's limits;
@@ -160,22 +187,24 @@ Optional, not a spending control: Google Cloud > APIs and services > Identity To
 "Queries per minute" caps all Identity Toolkit traffic, sign-ins included, with enforcement latency. Use it only as an
 extra brake.
 
-## 11. Railway variables (names only; owner sets values)
+## 11. Railway and Worker variables (names only; owner sets values)
 
 Service `sedra-backend` unless noted. Secrets are marked; never paste values into chat, issues or repositories.
 
-| Variable | Value | Secret |
-| --- | --- | --- |
-| `FIREBASE_PROJECT_ID` | already set (step 1) | no |
-| `FIREBASE_PROJECT_NUMBER` | project number (step 1) | no |
-| `FIREBASE_AUTH_SERVER_API_KEY` | server key (step 5) | **yes** |
-| `SEDRA_PHONE_RECAPTCHA_SITE_KEY` | reCAPTCHA Enterprise site key for phone (step 6) | no |
-| `FIREBASE_APP_CHECK_APP_IDS` | optional, web App ID(s), comma-separated (step 7) | no |
-| `SEDRA_PHONE_APP_CHECK` | leave unset (required in production). `optional` only for a short diagnosis | no |
-| `SEDRA_STOREFRONT_IP_SECRET` | 32+ random characters, set in Core AND the storefront Worker, so per-IP limits see the shopper's IP | **yes** |
-| `CUSTOMER_PHONE_SIGNIN` | already `1` | no |
-| `FIREBASE_TEST_PHONE_NUMBERS` | optional, the fictional test numbers of step 4 (#78) | no |
-| `SEDRA_PHONE_PRODUCTION` | **leave unset** until step 13 | no |
+| Variable | Where | Value | Secret |
+| --- | --- | --- | --- |
+| `FIREBASE_PROJECT_ID` | Railway | already set (step 1) | no |
+| `FIREBASE_PROJECT_NUMBER` | Railway | project number (step 1) | no |
+| `FIREBASE_AUTH_SERVER_API_KEY` | Railway | server key (step 5) | **yes** |
+| `SEDRA_PHONE_RECAPTCHA_SITE_KEY` | Railway | reCAPTCHA Enterprise site key for phone (step 6) | no |
+| `SEDRA_PHONE_RECAPTCHA_HOSTNAMES` | Railway | optional, default `sedra.one,www.sedra.one` | no |
+| `FIREBASE_APP_CHECK_APP_IDS` | Railway | web and iOS App IDs, comma-separated (step 7). **Required** | no |
+| `SEDRA_PHONE_APP_CHECK` | Railway | leave unset (required in production). `optional` only for a short diagnosis | no |
+| `SEDRA_STOREFRONT_IP_SECRET` | Railway AND storefront Worker | already part of #78: signs the shopper's IP. Without it, every web request shares the 3-an-hour unattributed bucket | **yes** |
+| `FIREBASE_WEB_API_KEY`, `FIREBASE_WEB_APP_ID`, `FIREBASE_PROJECT_ID`, `FIREBASE_APP_CHECK_SITE_KEY` | storefront Worker (`sedra.one`) | public web configuration for the phone page (step 7) | no |
+| `CUSTOMER_PHONE_SIGNIN` | Railway | already `1` | no |
+| `FIREBASE_TEST_PHONE_NUMBERS` | Railway | optional (#78). Only fictional numbers count as test numbers | no |
+| `SEDRA_PHONE_PRODUCTION` | Railway | **leave unset** until step 13 | no |
 
 ## 12. End-to-end validation (owner with Core, before activation)
 
@@ -187,7 +216,10 @@ With `SEDRA_PHONE_PRODUCTION` still unset:
    - a number from a non-allowed country is refused by Core;
    - the 4th SMS of the day is refused;
    - the admin view shows 3 SMS and an estimated cost;
-   - Cloud Billing shows the SMS within a day.
+   - Cloud Billing shows the SMS within a day;
+   - a request with a junk reCAPTCHA token sends nothing and leaves the circuit breaker closed;
+   - signing in again by phone to that account shows no earlier orders or addresses until a step-up with an email
+     code.
 3. Turn `sms_enabled` off again and confirm `phone/config` shows `test_only` and the providers endpoint
    `"phone":false`.
 

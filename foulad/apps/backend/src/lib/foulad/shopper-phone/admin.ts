@@ -1,7 +1,9 @@
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
+import { FouladError } from "../errors"
 import { PHONE_COUNTRIES, SMS_FREE_PER_DAY_NOTE, SMS_PRICES_CHECKED_AT, SMS_PRICES_SOURCE } from "./countries"
 import { counters, utcDay, utcMonth } from "./counters"
-import { currentPhoneMode } from "./flow"
+import { burstEstimate, currentPhoneMode } from "./flow"
+import { serverKeyConfigured } from "./identity-toolkit"
 import { closeBreaker, settingsHistory, updatePhoneSmsSettings, type PhoneSmsSettings } from "./settings"
 
 /**
@@ -16,7 +18,7 @@ const round = (n: number) => Math.round(n * 10_000) / 10_000
 export async function phoneSmsOverview(c: C, env = process.env) {
   const { mode, reasons, settings, breaker } = await currentPhoneMode(c, env)
   const day = utcDay(), month = utcMonth()
-  const keys = [`g:d:${day}`, `g:m:${month}`, "g:burst", ...PHONE_COUNTRIES.flatMap((x) => [`c:${x.iso2}:d:${day}`, `c:${x.iso2}:m:${month}`])]
+  const keys = [`g:d:${day}`, `g:m:${month}`, ...PHONE_COUNTRIES.flatMap((x) => [`c:${x.iso2}:d:${day}`, `c:${x.iso2}:m:${month}`])]
   const n = await counters().read(c, keys)
   const by = (period: "d" | "m", stamp: string) => PHONE_COUNTRIES.map((x) => {
     const sent = n[`c:${x.iso2}:${period}:${stamp}`] ?? 0
@@ -28,7 +30,7 @@ export async function phoneSmsOverview(c: C, env = process.env) {
     availability: { status: mode, production: mode === "production", reasons },
     activation: { sms_enabled: settings.sms_enabled, production_flag: env.SEDRA_PHONE_PRODUCTION === "1" },
     settings,
-    circuit_breaker: { open: !!breaker.open_until && Date.parse(breaker.open_until) > Date.now(), ...breaker, sent_last_10_minutes: n["g:burst"] ?? 0 },
+    circuit_breaker: { open: !!breaker.open_until && Date.parse(breaker.open_until) > Date.now(), ...breaker, sent_last_10_minutes: Math.round(await burstEstimate(c)) },
     usage: {
       day: { date: day, sent: n[`g:d:${day}`] ?? 0, limit: settings.daily_limit, by_country: dayRows },
       month: { month, sent: n[`g:m:${month}`] ?? 0, limit: settings.monthly_limit, by_country: monthRows },
@@ -52,10 +54,21 @@ async function audit(c: C, actorId: string, capability: string, detail: Record<s
   } catch {}
 }
 
-export async function adminUpdatePhoneSms(c: C, actorId: string, patch: Partial<PhoneSmsSettings>, reason?: string | null) {
+/**
+ * Saves the settings. Activating SMS is refused while Core could not send (no server key); a missing owner switch
+ * (SEDRA_PHONE_PRODUCTION) or reCAPTCHA site key is reported as a warning: the activation is stored but phone stays
+ * test_only until they are set.
+ */
+export async function adminUpdatePhoneSms(c: C, actorId: string, patch: Partial<PhoneSmsSettings>, reason?: string | null, env = process.env) {
+  const warnings: string[] = []
+  if (patch.sms_enabled === true) {
+    if (!serverKeyConfigured(env)) throw new FouladError("conflict", "Core has no server key to send SMS with (FIREBASE_AUTH_SERVER_API_KEY)", { reason: "server_key_missing" })
+    if (env.SEDRA_PHONE_PRODUCTION !== "1") warnings.push("production_flag_off")
+    if (!env.SEDRA_PHONE_RECAPTCHA_SITE_KEY) warnings.push("recaptcha_not_configured")
+  }
   const settings = await updatePhoneSmsSettings(c, actorId, patch, reason)
-  await audit(c, actorId, "platform.shopper_phone.settings", { patch, reason: reason ?? null })
-  return settings
+  await audit(c, actorId, "platform.shopper_phone.settings", { patch, reason: reason ?? null, warnings })
+  return { settings, warnings }
 }
 
 export async function adminResetBreaker(c: C, actorId: string, reason?: string | null) {

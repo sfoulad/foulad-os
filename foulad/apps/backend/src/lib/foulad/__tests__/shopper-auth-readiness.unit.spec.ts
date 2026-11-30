@@ -30,8 +30,8 @@ const GOOGLE = { CUSTOMER_GOOGLE_CLIENT_ID: "web.apps.googleusercontent.com", CU
 const APPLE = { CUSTOMER_APPLE_SERVICES_ID: "com.sedra.web", APPLE_AUDIENCES: "com.sedra.app,com.sedra.web" }
 const PHONE = { FIREBASE_PROJECT_ID: "proj", CUSTOMER_PHONE_SIGNIN: "1" }
 const RESEND = { RESEND_API_KEY: "k", SEDRA_EMAIL_FROM: "Sedra <no-reply@example.test>" }
-/** ADR 0018: Core's Identity Toolkit key and the platform admin's SMS activation (shopper-phone/settings.ts). */
-const SMS_KEY = { FIREBASE_AUTH_SERVER_API_KEY: "server-key" }
+/** ADR 0018: Core's Identity Toolkit key, its reCAPTCHA site key and the platform admin's SMS activation (shopper-phone/settings.ts). */
+const SMS_KEY = { FIREBASE_AUTH_SERVER_API_KEY: "server-key", SEDRA_PHONE_RECAPTCHA_SITE_KEY: "site-key" }
 const SMS_ON = { loaded_at: Date.now(), sms_enabled: true, daily_limit: 10, monthly_limit: 300, breaker_open_until: null }
 /** Production as configured on 2026-11-30 (names from Railway; no email or web sign-in variables). */
 const PROD_TODAY = { ...PROD, ...PHONE, GOOGLE_AUDIENCES: "ios", APPLE_AUDIENCES: "com.sedra.app" }
