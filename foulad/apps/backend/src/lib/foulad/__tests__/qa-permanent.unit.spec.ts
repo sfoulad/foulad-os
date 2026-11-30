@@ -5,6 +5,7 @@ import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { qaCleanup } from "../onboarding/qa"
 import { adminDecide, processExpiries } from "../onboarding/verification"
 import { revokeApiClient } from "../api-clients"
+import { revokeConnectionsAuthorizedBy } from "../ai-connections"
 import { PERMANENT_QA_BUSINESSES, isPermanentQaBusiness } from "../onboarding/qa-permanent"
 
 /**
@@ -12,11 +13,13 @@ import { PERMANENT_QA_BUSINESSES, isPermanentQaBusiness } from "../onboarding/qa
  * them. Every refusal carries reason permanent_qa_business and is logged.
  */
 const SUITE = "qa-sedra-suite-checklist-r1@example.com"
+const USERS: Record<string, string> = { u_suite: SUITE, u_qa: "superadmin@foulad-os.test", u_other: "qa-sedra-app-applicant-2@example.com", u_leaving: "qa-sedra-app-manager-1@example.com" }
 const T = (id: string, handle: string, onboarding: any = {}, extra: any = {}) => ({ id, handle, status: "active", settings: { onboarding, ...extra } })
+// Defence in depth: qa-market and qa-sedra-app-1 are given a QA suite identity as creator here, so #69's suite-only
+// rule alone would suspend them. Only the permanent-business check stops it; removing that check fails these tests.
 const TENANTS = [
   T("ten_shop", "qa-shop"),
-  T("ten_market", "qa-market", {}, { test_business: true }),
-  // The Sedra-App business is a self-service QA business; even a suite identity as creator would not let clean-up touch it.
+  T("ten_market", "qa-market", { self_service: true, qa_plan: true, created_by: "u_suite" }, { test_business: true }),
   T("ten_01M8H7213HZ8F8QN21A9WFA61M", "qa-sedra-app-1", { self_service: true, qa_plan: true, created_by: "u_suite" }),
   T("ten_run", "qa-onb-run", { self_service: true, qa_plan: true, created_by: "u_suite" }),
 ]
@@ -30,13 +33,14 @@ function container() {
       listTenants: async (f: any = {}) => TENANTS.filter((t) => !f.id || ([] as string[]).concat(f.id).includes(t.id)),
       retrieveTenant: async (id: string) => { const t = TENANTS.find((x) => x.id === id); if (!t) throw new Error("not found"); return t },
       updateTenants: async (u: any) => { updates.push(u); return u },
-      listApiClients: async (f: any) => [{ id: f.id, status: "active", created_by: f.id === "apic_own" ? "u_qa" : "u_other" }],
+      // apic_suite: issued by a QA suite identity; apic_mine: issued by the QA session's own (non-suite) identity.
+      listApiClients: async (f: any) => [{ id: f.id, status: "active", created_by: f.id === "apic_suite" ? "u_suite" : f.id === "apic_mine" ? "u_qa" : "u_other" }],
       listTenantMembers: async () => [{ tenant_id: "ten_shop", actor_type: "api_client", role: "manager" }],
       updateApiClients: async (u: any) => { clientUpdates.push(u); return u },
     },
-    [Modules.USER]: { listUsers: async () => [{ id: "u_suite", email: SUITE }] },
+    [Modules.USER]: { listUsers: async (f: any) => ([] as string[]).concat(f.id).map((id) => ({ id, email: USERS[id] })).filter((u) => u.email) },
     [ONBOARDING_MODULE]: { listRegistrationInvitations: async () => [] },
-    [AGENT_GOVERNANCE_MODULE]: { createAuditLogs: async (a: any) => { audits.push(a); return a } },
+    [AGENT_GOVERNANCE_MODULE]: { createAuditLogs: async (a: any) => { audits.push(a); return a }, listAuditLogs: async (f: any) => audits.filter((a) => a.tenant_id === f.tenant_id && a.capability === f.capability) },
     logger: { warn() {}, error() {}, info() {} },
   }
   return { c: { resolve: (k: string) => services[k] }, audits, updates, clientUpdates }
@@ -79,12 +83,14 @@ describe("permanent QA businesses", () => {
     expect(updates).toEqual([])
   })
 
-  it("a QA session cannot revoke a permanent business's credentials it did not issue; its own temporary clients it can", async () => {
+  it("a QA session cannot revoke a permanent business's credentials unless a QA suite identity issued them", async () => {
     const { c, clientUpdates } = container()
     const qa = { type: "user", id: "u_qa", qaSession: true, platformAdmin: false, memberships: { ten_shop: "owner" }, scopes: "*" } as any
     await expect(revokeApiClient(c as any, qa, "apic_operator")).rejects.toMatchObject({ details: { reason: "permanent_qa_business" } })
+    // Not even a client the same identity issued: the exception is for suite identities only.
+    await expect(revokeApiClient(c as any, qa, "apic_mine")).rejects.toMatchObject({ details: { reason: "permanent_qa_business" } })
     expect(clientUpdates).toEqual([])
-    expect(await revokeApiClient(c as any, qa, "apic_own")).toEqual({ id: "apic_own", status: "revoked" })
+    expect(await revokeApiClient(c as any, qa, "apic_suite")).toEqual({ id: "apic_suite", status: "revoked" })
     // An owner signed in normally (not a QA session) is not affected.
     const ownerActor = { ...qa, qaSession: undefined }
     expect(await revokeApiClient(c as any, ownerActor, "apic_operator")).toEqual({ id: "apic_operator", status: "revoked" })
@@ -106,10 +112,57 @@ describe("permanent QA businesses", () => {
       return base(k) ?? anyModule
     } }
     const out: any = await processExpiries(cc, new Date())
+    // The next daily run skips it again but does not log it again (once per business and licence date).
+    const again: any = await processExpiries(cc, new Date())
+    expect(again.skipped_permanent_qa).toBe(1)
     expect(out.skipped_permanent_qa).toBe(1)
     expect(out.expired).toBe(1)
     expect(changed.some((u) => u.id === "ver_shop")).toBe(false)
     expect(changed.some((u) => u.id === "ver_run" && u.status === "expired")).toBe(true)
     expect(refusals(audits).map((a) => [a.input_redacted.handle, a.input_redacted.action, a.actor_id])).toEqual([["qa-shop", "verification.expire", "system:verification-expiry"]])
+  })
+})
+
+describe("AI connections on a team change by a QA session (revokeConnectionsAuthorizedBy)", () => {
+  // u_leaving authorized two connections: c_app (issued by Sedra-App's identity) and c_suite (issued by a suite identity).
+  function conn(tenantId: string) {
+    const audits: any[] = []
+    const revoked: string[] = []
+    const clients = [
+      { id: "c_app", kind: "ai_assistant", status: "active", created_by: "u_other", scopes: { connected: { authorized_by: "u_leaving" } } },
+      { id: "c_suite", kind: "ai_assistant", status: "active", created_by: "u_suite", scopes: { connected: { authorized_by: "u_leaving" } } },
+    ]
+    const services: Record<string, any> = {
+      [TENANT_MODULE]: {
+        listTenants: async (f: any) => TENANTS.filter((t) => ([] as string[]).concat(f.id).includes(t.id)),
+        listTenantMembers: async (f: any) => f.actor_id ? [{ id: `m_${f.actor_id}`, tenant_id: tenantId, actor_id: f.actor_id }] : f.actor_type === "api_client" ? clients.map((cl) => ({ id: `m_${cl.id}`, tenant_id: tenantId, actor_id: cl.id })) : [],
+        listApiClients: async () => clients,
+        updateApiClients: async (u: any) => { revoked.push(u.id); return u },
+        deleteTenantMembers: async () => undefined,
+      },
+      [Modules.USER]: { listUsers: async (f: any) => ([] as string[]).concat(f.id).map((id) => ({ id, email: USERS[id] })).filter((u) => u.email) },
+      [AGENT_GOVERNANCE_MODULE]: { createAuditLogs: async (a: any) => { audits.push(a); return a } },
+    }
+    return { c: { resolve: (k: string) => services[k] ?? new Proxy({}, { get: () => async () => [] }) }, audits, revoked }
+  }
+  const qa = { type: "user", id: "u_qa", qaSession: true, platformAdmin: false } as any
+
+  it("on a permanent business, a QA session's member removal revokes only suite-issued connections; the rest stay active and are audited", async () => {
+    const { c, audits, revoked } = conn("ten_01M8H7213HZ8F8QN21A9WFA61M")
+    const r = await revokeConnectionsAuthorizedBy(c, "ten_01M8H7213HZ8F8QN21A9WFA61M", "u_leaving", "member_removed", qa)
+    expect(revoked).toEqual(["c_suite"])
+    expect(r.skipped).toEqual(["c_app"])
+    const skip = audits.find((a) => a.capability === "qa.permanent_business.revocation_skipped")
+    expect(skip).toMatchObject({ tenant_id: "ten_01M8H7213HZ8F8QN21A9WFA61M", status: "denied", input_redacted: { kept_active: ["c_app"], handle: "qa-sedra-app-1", why: "permanent_qa_business" } })
+  })
+
+  it("real owners and platform admins keep the normal behaviour; QA sessions on other businesses too", async () => {
+    for (const [tenant, actor] of [["ten_shop", { type: "user", id: "u_owner", platformAdmin: false }], ["ten_shop", { type: "user", id: "u_admin", platformAdmin: true, qaSession: true }], ["ten_run", qa]] as const) {
+      const { c, audits, revoked } = conn(tenant)
+      const r = await revokeConnectionsAuthorizedBy(c, tenant, "u_leaving", "member_removed", actor as any)
+      expect(revoked.sort()).toEqual(["c_app", "c_suite"])
+      expect(r.skipped).toBeUndefined()
+      expect(audits.some((a) => a.capability === "qa.permanent_business.revocation_skipped")).toBe(false)
+    }
   })
 })

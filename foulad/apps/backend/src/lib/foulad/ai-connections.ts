@@ -1,4 +1,6 @@
 import crypto from "crypto"
+import { isPermanentQaBusiness, PERMANENT_QA_REASON } from "./onboarding/qa-permanent"
+import { isQaSuiteUser } from "./onboarding/qa-suite-identity"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
@@ -115,14 +117,30 @@ export function losesAuthorizerRight(previousRole: string | null | undefined, ne
  * A connection that serves only this business is revoked; one that also serves other businesses loses only this
  * business. Audited and the remaining owners are notified. Never throws into the caller's change.
  */
-export async function revokeConnectionsAuthorizedBy(c: C, tenantId: string, userId: string, reason: AuthorizerChange) {
-  const out = { revoked: [] as string[], detached: [] as string[] }
+export async function revokeConnectionsAuthorizedBy(c: C, tenantId: string, userId: string, reason: AuthorizerChange, actor?: Actor) {
+  const out: { revoked: string[]; detached: string[]; skipped?: string[] } = { revoked: [], detached: [] }
   try {
     const svc = c.resolve(TENANT_MODULE)
     const members = await svc.listTenantMembers({ actor_type: "api_client", tenant_id: tenantId }, { take: 2000 })
     if (!members.length) return out
     const clients = await svc.listApiClients({ id: members.map((m: any) => m.actor_id), kind: "ai_assistant", status: "active" }, { take: 2000 })
-    const theirs = clients.filter((cl: any) => cl.scopes?.connected?.authorized_by === userId || cl.created_by === userId)
+    let theirs = clients.filter((cl: any) => cl.scopes?.connected?.authorized_by === userId || cl.created_by === userId)
+    // A QA session changing a permanent QA business's team (member removal, role change) does not stop connections
+    // others rely on: only clients issued by a QA suite identity are revoked; the rest stay active and are audited.
+    // Real owners and platform admins keep the normal behaviour.
+    if (theirs.length && actor?.qaSession && !actor.platformAdmin) {
+      const [t] = await svc.listTenants({ id: tenantId }, { take: 1 })
+      if (isPermanentQaBusiness(t ?? { id: tenantId })) {
+        const keep: any[] = []
+        const allowed: any[] = []
+        for (const cl of theirs) ((await isQaSuiteUser(c, cl.created_by)) ? allowed : keep).push(cl)
+        if (keep.length) {
+          out.skipped = keep.map((cl: any) => cl.id)
+          await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "system", actor_id: `user.qa:${actor.id}`, tenant_id: tenantId, capability: "qa.permanent_business.revocation_skipped", action_class: "sensitive", status: "denied", channel: "app.qa", input_redacted: { user_id: userId, reason, handle: t?.handle ?? null, kept_active: out.skipped, why: PERMANENT_QA_REASON }, result_summary: null, duration_ms: 0 }).catch(() => undefined)
+        }
+        theirs = allowed
+      }
+    }
     for (const cl of theirs) {
       const seats = await svc.listTenantMembers({ actor_type: "api_client", actor_id: cl.id }, { take: 100 })
       const here = seats.filter((m: any) => m.tenant_id === tenantId)

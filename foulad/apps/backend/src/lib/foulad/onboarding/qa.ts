@@ -9,6 +9,7 @@ import { resolveTenant } from "../pipeline"
 import type { Actor } from "../authz"
 import { getPolicy } from "./policy"
 import { revokeInvitations } from "./invitations"
+import { QA_SUITE_PREFIX, QA_SUITE_EMAIL, isQaSuiteIdentity } from "./qa-suite-identity"
 import { isPermanentQaBusiness, logPermanentQaRefusal, PERMANENT_QA_REASON } from "./qa-permanent"
 
 /**
@@ -38,14 +39,7 @@ async function audit(c: C, actorId: string, tenantId: string | null, action: str
   await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: `qa_reviewer:${actorId}`, tenant_id: tenantId, capability: action, action_class: "write", status: "success", channel: "app.qa", input_redacted: detail as any, result_summary: null, duration_ms: 0 }).catch(() => undefined)
 }
 
-/**
- * Identities reserved for the automated QA suites (foulad/tools/e2e). Distinct from every other reserved QA identity
- * (qa-sedra-app-* for Sedra-App, qa-sedra-owner-*, the QA reviewer, ...), so a suite's clean-up can never reach a
- * business that another tester or app uses.
- */
-export const QA_SUITE_PREFIX = "qa-sedra-suite-"
-export const QA_SUITE_EMAIL = /^qa-sedra-suite-[a-z0-9-]{1,50}@example\.com$/
-export const isQaSuiteIdentity = (email: unknown) => typeof email === "string" && QA_SUITE_EMAIL.test(email.toLowerCase())
+export { QA_SUITE_PREFIX, QA_SUITE_EMAIL, isQaSuiteIdentity }
 
 /**
  * Safe cleanup after a QA suite run. Acts ONLY on the exact business ids the run lists (tenant_ids, recorded by the

@@ -1,5 +1,5 @@
 import crypto from "crypto"
-import { assertNotPermanentQa, isPermanentQaBusiness, logPermanentQaRefusal } from "./qa-permanent"
+import { assertNotPermanentQa, isPermanentQaBusiness, logPermanentQaRefusalOnce } from "./qa-permanent"
 import { ONBOARDING_MODULE } from "../../../modules/onboarding"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { FouladError } from "../errors"
@@ -549,7 +549,8 @@ export async function processExpiries(c: C, now = new Date(), only?: { tenantIds
     const daysLeft = Math.ceil((exp.getTime() - now.getTime()) / 864e5)
     if (exp.getTime() <= now.getTime()) {
       if (v.status !== "expired" && permanent.has(v.tenant_id)) {
-        await logPermanentQaRefusal(c, permanent.get(v.tenant_id), "verification.expire", "system:verification-expiry")
+        // Logged once per business and licence date, not on every daily run.
+        await logPermanentQaRefusalOnce(c, permanent.get(v.tenant_id), "verification.expire", "system:verification-expiry", `${v.id}:${exp.toISOString()}`)
         out.skipped_permanent_qa++
         continue
       }
