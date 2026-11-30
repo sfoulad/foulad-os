@@ -70,7 +70,7 @@ No provider has been contacted, and live collection and vendor payouts stay off 
 - **Sandbox can never transact for real (owner rule).** The adapters check this before every outbound call (checkout, status, refund, refund lookup, connection test), and credential saving checks it too: a live account refuses test credentials and a sandbox account refuses live ones.
   - **CrediMax:** sandbox and live share the gateway host, so the merchant id decides. A sandbox account needs a Mastercard Gateway test profile (merchant id starting with `TEST`, any case), and a live account must not use one.
   - **Tap:** `sk_test_` keys for sandbox, `sk_live_` keys for live.
-  - **BENEFIT:** a sandbox account always uses the test host, and host overrides are ignored in production.
+  - **BENEFIT:** a sandbox account always uses the test host. Host overrides apply only in local development and only to loopback stand-ins.
 - **Hosts:** CrediMax is limited to `*.gateway.mastercard.com`. The `TAP_API_URL`, `CREDIMAX_API_BASE` and `BENEFIT_*_HOST` overrides are ignored in production.
 
 **Payment flow.**
@@ -129,7 +129,7 @@ No provider has been contacted, and live collection and vendor payouts stay off 
   - plain XML `<request>`, POSTed over HTTPS to `{BENEFIT host}/payment/tranPipe.htm?param=tranInit`;
   - fields: `id`, `password`, `action 8`, `amt`, `currencycode 048`, `trackid`, `transid` = track id, `udf5 TrackID`;
   - all values XML-escaped.
-- **Why the answer can be trusted.** It arrives on Sedra's own TLS connection to BENEFIT's host. Production ignores host overrides, and certificates are verified.
+- **Why the answer can be trusted.** It arrives on Sedra's own TLS connection to BENEFIT's host, with certificates verified. Host overrides are honoured only in local development and only for a loopback stand-in (`localhost`, `127.0.0.1`, `::1`); anywhere else a sandbox account reaches only BENEFIT's test host. The transport never follows a redirect (the request carries the tranportal password) and reads at most 64 KB of the answer.
 - **What counts as a capture.** Result `CAPTURED` or `APPROVED`, plus:
   - the same track id;
   - `amt` equal to the session amount (±0.0005);
