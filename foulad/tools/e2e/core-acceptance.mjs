@@ -263,9 +263,12 @@ await check("one customer, several businesses: register once, link to two stores
   assert(!("notes" in acct.json.businesses[0]), "no merchant data to the customer")
 })
 await adminCheck("platform directory: unique customers vs business relationships, detail with counts only", async () => {
-  const r = await http("GET", `/sedra/app/admin/customers?q=${encodeURIComponent(shopper.email)}`, { token: admin })
-  assert(r.status === 200 && r.json.count === 1 && r.json.customers[0].businesses_count === 2, `directory ${r.status} ${JSON.stringify(r.json).slice(0, 300)}`)
-  assert(r.json.totals.unique_registered_customers >= 1 && r.json.totals.business_relationships >= 2, "totals")
+  // The shopper is a reserved test identity: hidden from the platform directory and its totals by default (#43),
+  // listed and labelled only with include_test=1.
+  const hidden = await http("GET", `/sedra/app/admin/customers?q=${encodeURIComponent(shopper.email)}`, { token: admin })
+  assert(hidden.status === 200 && hidden.json.count === 0 && hidden.json.totals.excluded_test_identities >= 1, `default directory ${hidden.status} ${JSON.stringify(hidden.json).slice(0, 300)}`)
+  const r = await http("GET", `/sedra/app/admin/customers?include_test=1&q=${encodeURIComponent(shopper.email)}`, { token: admin })
+  assert(r.status === 200 && r.json.count === 1 && r.json.customers[0].businesses_count === 2 && r.json.customers[0].is_test_identity === true, `directory ${r.status} ${JSON.stringify(r.json).slice(0, 300)}`)
   const d = await http("GET", `/sedra/app/admin/customers/${shopper.id}`, { token: admin })
   assert(d.status === 200 && d.json.businesses_count === 2 && d.json.customer.sign_in_methods.length >= 1, `detail ${d.status}`)
   assert(!JSON.stringify(d.json).includes("notes") || d.json.businesses.every((b) => !("notes" in b)), "no notes")
