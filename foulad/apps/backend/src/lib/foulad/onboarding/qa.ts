@@ -9,6 +9,8 @@ import { resolveTenant } from "../pipeline"
 import type { Actor } from "../authz"
 import { getPolicy } from "./policy"
 import { revokeInvitations } from "./invitations"
+import { QA_SUITE_PREFIX, QA_SUITE_EMAIL, isQaSuiteIdentity } from "./qa-suite-identity"
+import { isPermanentQaBusiness, logPermanentQaRefusal, PERMANENT_QA_REASON } from "./qa-permanent"
 
 /**
  * Production QA reviewer: a reserved test identity listed in policy qa_reviewers may review, run expiry for and
@@ -37,14 +39,7 @@ async function audit(c: C, actorId: string, tenantId: string | null, action: str
   await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: `qa_reviewer:${actorId}`, tenant_id: tenantId, capability: action, action_class: "write", status: "success", channel: "app.qa", input_redacted: detail as any, result_summary: null, duration_ms: 0 }).catch(() => undefined)
 }
 
-/**
- * Identities reserved for the automated QA suites (foulad/tools/e2e). Distinct from every other reserved QA identity
- * (qa-sedra-app-* for Sedra-App, qa-sedra-owner-*, the QA reviewer, ...), so a suite's clean-up can never reach a
- * business that another tester or app uses.
- */
-export const QA_SUITE_PREFIX = "qa-sedra-suite-"
-export const QA_SUITE_EMAIL = /^qa-sedra-suite-[a-z0-9-]{1,50}@example\.com$/
-export const isQaSuiteIdentity = (email: unknown) => typeof email === "string" && QA_SUITE_EMAIL.test(email.toLowerCase())
+export { QA_SUITE_PREFIX, QA_SUITE_EMAIL, isQaSuiteIdentity }
 
 /**
  * Safe cleanup after a QA suite run. Acts ONLY on the exact business ids the run lists (tenant_ids, recorded by the
@@ -69,6 +64,8 @@ export async function qaCleanup(c: C, actor: { id: string }, opts: { dry_run?: b
   for (const id of ids) {
     const t = listed.find((x: any) => x.id === id)
     const o = t?.settings?.onboarding
+    // Defence in depth on top of the suite-only rule: a designated permanent QA business is never cleaned up.
+    if (isPermanentQaBusiness(t ?? { id })) { refused.push({ tenant_id: id, reason: PERMANENT_QA_REASON }); await logPermanentQaRefusal(c, t ?? { id }, "qa.cleanup", `qa_reviewer:${actor.id}`); continue }
     if (!t || !isTestBusiness(t) || o?.self_service !== true || o?.qa_plan !== true) refused.push({ tenant_id: id, reason: "not_a_qa_business" })
     else if (!isQaSuiteIdentity(emailOf.get(o.created_by))) refused.push({ tenant_id: id, reason: "not_created_by_qa_suite_identity" })
     else targets.push(t)
@@ -78,7 +75,7 @@ export async function qaCleanup(c: C, actor: { id: string }, opts: { dry_run?: b
   const invites = only.length ? (await s.listRegistrationInvitations({ status: "pending", email: only }, { take: 500 })).filter((i: any) => i.email && isTestEmail(i.email) && isQaSuiteIdentity(i.email)) : []
   let revoked = 0
   if (!opts.dry_run) {
-    for (const t of targets) if (t.status !== "suspended") await tenants.updateTenants({ id: t.id, status: "suspended", settings: { ...(t.settings ?? {}), qa_cleaned_up_at: new Date().toISOString() } })
+    for (const t of targets) if (t.status !== "suspended" && !isPermanentQaBusiness(t)) await tenants.updateTenants({ id: t.id, status: "suspended", settings: { ...(t.settings ?? {}), qa_cleaned_up_at: new Date().toISOString() } })
     // Conditional (pending only): an invitation used between the listing and this update keeps "used".
     if (invites.length) revoked = (await revokeInvitations(c, `qa_reviewer:${actor.id}`, invites.map((i: any) => i.id))).length
     await audit(c, actor.id, null, "qa.cleanup", { businesses: targets.map((t: any) => t.handle), refused, invitations: revoked })

@@ -4,6 +4,7 @@ import { FouladError } from "./errors"
 import { hasTestIdentityFlag, isFlaggedTestBusiness } from "./production-metrics"
 import { isTestBusiness } from "./test-business"
 import type { Actor } from "./authz"
+import { PERMANENT_QA_BUSINESSES as PERMANENT_LIST } from "./onboarding/qa-permanent"
 
 /**
  * QA scope (owner decision 2026-11-30): QA activity stays inside the permanent QA businesses.
@@ -28,12 +29,12 @@ import type { Actor } from "./authz"
  */
 type C = any
 
-/** The permanent QA businesses (qa-sedra-app-1 is Sedra-App's; matched by id in production, by handle locally). */
-export const PERMANENT_QA_BUSINESSES: ReadonlyArray<{ handle: string; id?: string }> = Object.freeze([
-  { handle: "qa-shop" },
-  { handle: "qa-market" },
-  { handle: "qa-sedra-app-1", id: "ten_01M8H7213HZ8F8QN21A9WFA61M" },
-])
+/**
+ * The permanent QA businesses: the one list in onboarding/qa-permanent.ts (qa-shop, qa-market, qa-sedra-app-1 by id).
+ * Here a business must ALSO carry settings.test_business; qa-sedra-app-1 is matched by its id or, for the synthetic
+ * local seed (a different id), by its handle while flagged.
+ */
+export const PERMANENT_QA_BUSINESSES: ReadonlyArray<{ handle: string; id?: string }> = PERMANENT_LIST.map(({ handle, id }) => (id ? { handle, id } : { handle }))
 export const QA_SCOPE_REASON = "qa_credential_scope"
 
 type TenantLike = { id?: string | null; handle?: string | null; settings?: unknown } | null | undefined

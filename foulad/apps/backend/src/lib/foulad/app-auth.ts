@@ -14,6 +14,7 @@ import { audit } from "./admin-audit"
 import { isProductionRuntime } from "./runtime-env"
 import { identityProvider, registerIdentityProvider, type VerifiedIdentity } from "./identity"
 import { assertWithinLimit, staffUsage } from "./business-modules"
+import type { Actor } from "./authz"
 import { hasTestIdentityFlag, markTestIdentity } from "./production-metrics"
 import { assertQaActorMayAct, isQaScopedBusiness, partitionInvitationsForQaIdentity } from "./qa-scope"
 import { adminLinkRequired, appleEmailAuthoritative, asciiEmail, claimTrue, emailProven, googleEmailAuthoritative, identityRowProves, ilikeExact, linkRequired, PROVEN_EMAIL_KEY, providerEmail } from "./identity-policy"
@@ -344,14 +345,17 @@ export async function userForIdentity(container: Container, id: VerifiedIdentity
   // invitation addressed to it is skipped (audited) and stays pending, never accepted.
   if (proven) {
     const invites = await access.listInvitations({ email: id.email, status: "pending" }, { take: 50 })
+    // A QA sign-in accepts as a QA session (never a platform admin), so the permanent-QA-business revoke rule applies.
+    const actor: Actor | undefined = id.credential === "qa" ? { type: "user", id: userId!, scopes: "*", platformAdmin: false, memberships: {}, qaSession: true } : undefined
     const qaIdentity = id.provider === "dev" || (await hasTestIdentityFlag(container, userId!).catch(() => false))
     const { accept } = await partitionInvitationsForQaIdentity(container, userId!, qaIdentity, invites)
-    for (const inv of accept) await acceptInvitation(container, inv, userId!)
+    for (const inv of accept) await acceptInvitation(container, inv, userId!, actor)
   }
   return userId!
 }
 
-export async function acceptInvitation(container: Container, inv: any, userId: string) {
+/** `actor` is who accepts (a QA session's demotion keeps others' AI connections on a permanent QA business). */
+export async function acceptInvitation(container: Container, inv: any, userId: string, actor?: Actor) {
   const access = container.resolve(APP_ACCESS_MODULE)
   const tenants = container.resolve(TENANT_MODULE)
   if (inv.status !== "pending") throw new FouladError("conflict", `Invitation is ${inv.status}`, { reason: inv.status === "accepted" && inv.accepted_by === userId ? "invitation_already_redeemed" : `invitation_${inv.status === "accepted" ? "used" : inv.status}` })
@@ -370,19 +374,19 @@ export async function acceptInvitation(container: Container, inv: any, userId: s
     await tenants.updateTenantMembers({ id: existing.id, role: inv.role, vendor_id: inv.vendor_id ?? null })
     // An invitation that takes an owner down to another role also ends the AI connections they authorized here.
     const { losesAuthorizerRight, revokeConnectionsAuthorizedBy } = require("./ai-connections")
-    if (losesAuthorizerRight(previousRole, { role: inv.role })) await revokeConnectionsAuthorizedBy(container, inv.tenant_id, userId, "owner_role_removed")
+    if (losesAuthorizerRight(previousRole, { role: inv.role })) await revokeConnectionsAuthorizedBy(container, inv.tenant_id, userId, "owner_role_removed", actor)
   }
   else await tenants.createTenantMembers({ tenant_id: inv.tenant_id, actor_type: "user", actor_id: userId, role: inv.role, vendor_id: inv.vendor_id ?? null })
   await access.updateInvitations({ id: inv.id, status: "accepted", accepted_by: userId, accepted_at: new Date() })
   return { tenant_id: inv.tenant_id, vendor_id: inv.vendor_id, role: inv.role }
 }
 
-export async function redeemInvitationCode(container: Container, code: string, userId: string) {
+export async function redeemInvitationCode(container: Container, code: string, userId: string, actor?: Actor) {
   const [inv] = await container.resolve(APP_ACCESS_MODULE).listInvitations({ code_hash: hashInviteCode(code) }, { take: 1 })
   if (!inv) throw new FouladError("not_found", "Invalid invitation code", { reason: "invalid_code" })
   // QA scope: a test identity redeems codes into QA businesses only.
-  await assertQaActorMayAct(container, { type: "user", id: userId, scopes: "*", platformAdmin: false, memberships: {} }, inv.tenant_id, "invitations.accept")
-  return acceptInvitation(container, inv, userId)
+  await assertQaActorMayAct(container, actor ?? { type: "user", id: userId, scopes: "*", platformAdmin: false, memberships: {} }, inv.tenant_id, "invitations.accept")
+  return acceptInvitation(container, inv, userId, actor)
 }
 
 /* ---------------- Sessions ---------------- */
@@ -456,7 +460,7 @@ export async function appActor(container: Container, authorization?: string) {
   if (!s || s.revoked_at || s.user_id !== claims.sub) throw new FouladError("unauthenticated", "Session revoked")
   const actor = await actorFromUser(container, claims.sub)
   // QA sessions are confined everywhere; developer sessions wherever developer sessions are restricted.
-  if (s.provider === QA_SESSION_PROVIDER) return { actor: { ...(await confineToTestBusinesses(container, actor)), qaSession: true }, sessionId: s.id }
+  if (s.provider === QA_SESSION_PROVIDER) return { actor: { ...(await confineToTestBusinesses(container, actor)), qaSession: true, qaSessionId: s.id }, sessionId: s.id }
   if (s.provider === "dev" && devSessionsRestricted()) return { actor: await confineToTestBusinesses(container, actor), sessionId: s.id }
   return { actor, sessionId: s.id }
 }

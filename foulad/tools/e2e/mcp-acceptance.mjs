@@ -175,7 +175,9 @@ async function seededPlatformAdminToken() {
 async function ownerFixture() {
   const admin = process.env.QA_OWNER_EMAIL ? null : await seededPlatformAdminToken()
   if (admin) {
-    owner.email = `mcp-reg-${rid()}@example.com`
+    // A QA suite identity (qa-sedra-suite-*): the suite runs as a QA session on a permanent QA business, where a QA
+    // session may revoke only what a suite identity or that same session issued, so cleanup can end every connection.
+    owner.email = `qa-sedra-suite-mcp-reg-${rid()}@example.com`
     const inv = await core("POST", "/sedra/app/invoke/team.invitations.create", { token: admin, body: { tenant: TENANT, input: { email: owner.email, role: "owner" }, idempotency_key: `mcp-reg-${rid()}` } })
     assert(inv.status === 200, `owner invitation ${inv.status} ${short(inv.json)}`)
   } else owner.email = process.env.QA_OWNER_EMAIL || "superadmin@foulad-os.test"

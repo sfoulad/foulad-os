@@ -1,4 +1,6 @@
 import crypto from "crypto"
+import { assertNotPermanentQa, isPermanentQaBusiness, PERMANENT_QA_REASON } from "./onboarding/qa-permanent"
+import { qaSessionMayRevoke } from "./onboarding/qa-suite-identity"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
@@ -103,6 +105,12 @@ export async function revokeConnection(c: C, actor: Actor, tenantId: string, id:
   const [seat] = await svc.listTenantMembers({ actor_type: "api_client", actor_id: id, tenant_id: tenantId }, { take: 1 })
   const [cl] = seat ? await svc.listApiClients({ id, kind: "ai_assistant" }, { take: 1 }) : []
   if (!cl) throw new FouladError("not_found", "Connection not found")
+  // A QA session (QA secret) cannot disconnect a permanent QA business's connection, except one issued by a QA suite
+  // identity (qa-sedra-suite-*) or by this same QA session (as revokeApiClient). Normal owners and platform admins can.
+  if (actor.qaSession && !actor.platformAdmin && !(await qaSessionMayRevoke(c, actor, cl))) {
+    const [t] = await svc.listTenants({ id: tenantId }, { take: 1 })
+    await assertNotPermanentQa(c, t ?? { id: tenantId }, "api_client.revoke", `user.qa:${actor.id}`)
+  }
   // A connection that also serves other businesses loses only this business (as in revokeConnectionsAuthorizedBy):
   // one business's owner cannot disconnect another business's assistant.
   const seats = await listAllRows((f, o) => svc.listTenantMembers(f, o), { actor_type: "api_client", actor_id: cl.id })
@@ -129,12 +137,29 @@ export function losesAuthorizerRight(previousRole: string | null | undefined, ne
  * A connection that serves only this business is revoked; one that also serves other businesses loses only this
  * business. Audited and the remaining owners are notified. Never throws into the caller's change.
  */
-export async function revokeConnectionsAuthorizedBy(c: C, tenantId: string, userId: string, reason: AuthorizerChange) {
-  const out = { revoked: [] as string[], detached: [] as string[] }
+export async function revokeConnectionsAuthorizedBy(c: C, tenantId: string, userId: string, reason: AuthorizerChange, actor?: Actor) {
+  const out: { revoked: string[]; detached: string[]; skipped?: string[] } = { revoked: [], detached: [] }
   try {
     const svc = c.resolve(TENANT_MODULE)
     const { clients } = await apiClientsOfTenants(c, [tenantId], { kind: "ai_assistant", status: "active" })
-    const theirs = clients.filter((cl: any) => cl.scopes?.connected?.authorized_by === userId || cl.created_by === userId)
+    let theirs = clients.filter((cl: any) => cl.scopes?.connected?.authorized_by === userId || cl.created_by === userId)
+    // A QA session changing a permanent QA business's team (member removal, role change) does not stop connections
+    // others rely on: only clients issued by a QA suite identity or by this same QA session are revoked; the rest stay
+    // active and are audited.
+    // Real owners and platform admins keep the normal behaviour.
+    if (theirs.length && actor?.qaSession && !actor.platformAdmin) {
+      const [t] = await svc.listTenants({ id: tenantId }, { take: 1 })
+      if (isPermanentQaBusiness(t ?? { id: tenantId })) {
+        const keep: any[] = []
+        const allowed: any[] = []
+        for (const cl of theirs) ((await qaSessionMayRevoke(c, actor, cl)) ? allowed : keep).push(cl)
+        if (keep.length) {
+          out.skipped = keep.map((cl: any) => cl.id)
+          await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "system", actor_id: `user.qa:${actor.id}`, tenant_id: tenantId, capability: "qa.permanent_business.revocation_skipped", action_class: "sensitive", status: "denied", channel: "app.qa", input_redacted: { user_id: userId, reason, handle: t?.handle ?? null, kept_active: out.skipped, why: PERMANENT_QA_REASON }, result_summary: null, duration_ms: 0 }).catch(() => undefined)
+        }
+        theirs = allowed
+      }
+    }
     for (const cl of theirs) {
       const seats = await listAllRows((f, o) => svc.listTenantMembers(f, o), { actor_type: "api_client", actor_id: cl.id })
       const here = seats.filter((m: any) => m.tenant_id === tenantId)
