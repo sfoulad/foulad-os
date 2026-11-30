@@ -114,9 +114,23 @@ export async function phoneSignIn(c: C, proof: PhoneProof, opts: { linkTo?: stri
   return withLock(c, `phone-identity:${sha(proof.e164)}`, () => decide(c, proof, opts), 30)
 }
 
+/** Whether the account a phone method points to still exists (a deleted account leaves its method orphaned). */
+async function accountExists(c: C, customerId: string | null) {
+  if (!customerId) return false
+  const [cu] = await c.resolve(Modules.CUSTOMER).listCustomers({ id: customerId }, { take: 1 })
+  return !!cu
+}
+
 async function decide(c: C, proof: PhoneProof, opts: { linkTo?: string | null; choice?: Choice | null; recycleAfterDays: number }) {
-  const found = await findPhoneMethod(c, proof)
+  let found = await findPhoneMethod(c, proof)
   const masked = maskPhone(proof.e164)
+  // An orphaned phone method (no customer id, or its account was deleted) belongs to no account, so it holds no data:
+  // it is removed (audited) and the number is treated as new. Without this, creating the new method would hit the
+  // unique (provider, entity_id) index on every attempt (`phone_race` forever; security review of #80, finding 4).
+  if (found && !(await accountExists(c, found.customer_id))) {
+    await retire(c, found, proof, opts.linkTo ?? null, "orphaned_phone_method")
+    found = null
+  }
 
   if (opts.linkTo) {
     const me = opts.linkTo

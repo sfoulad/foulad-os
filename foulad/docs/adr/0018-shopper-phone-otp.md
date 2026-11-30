@@ -47,35 +47,53 @@ Facts checked on 2026-11-30 against official documentation:
      test numbers stay accepted there for QA; Firebase sends them no SMS.
 2. **Enforced limits.** Counters are conditional upserts on `foulad_sms_counter` in one Postgres transaction per
    reservation, in key order. Of two concurrent sends at a limit, exactly one passes (proven on Postgres). A send:
-   1. Abuse reservation:
-      - resend cooldown of 60 s;
-      - per number: 3 an hour, 5 a day;
-      - per **verified** client IP: 5 an hour, 10 a day. Verified means signed by the storefront Worker or the MCP
-        gateway (#78's `clientIpDetails`), or a configured trusted header. Every other request shares **one
-        "unattributed" bucket**: 3 an hour. A bare `cf-worker` header is never trusted;
-      - Core's daily reCAPTCHA assessment cap (300).
+   1. Per-source reservation: per **verified** client IP 5 an hour and 10 a day (verified means signed by the
+      storefront Worker or the MCP gateway, #78's `clientIpDetails`, or a configured trusted header), or an App
+      Attest iOS app's own bucket, or **one shared "unattributed" bucket** (3 an hour) for every other request. A bare
+      `cf-worker` header is never trusted. Given back when the request goes no further.
 
       There is no per-device limit: an App Check token identifies the app, not the device. A client-chosen device id
       proves nothing.
    2. Core's own **reCAPTCHA Enterprise assessment** of a second token (action `sedra_phone_start`): valid, right
-      action, score of at least 0.5, and for web a hostname on the allowlist. This happens before any budget is
-      touched. It is free within the Essentials tier.
-   3. Budget reservation: only `g:d` and `g:m`, so the budget's atomicity does not lean on any other key.
-   4. Firebase sends. Only a **confirmed** send counts toward per-country usage and the **sliding** 10-minute burst
+      action, score of at least 0.5, and for web a hostname on the allowlist. Every assessment Core requests is
+      billed, so each one is counted before it is made and **never given back**, whatever the verdict: 300 a UTC day
+      and 9,000 a month for the platform (the Essentials tier is free to 10,000 a month; the setting cannot exceed
+      that), 10 an hour and 30 a day per verified IP, 20 an hour for the unattributed bucket. All in Postgres, so they
+      hold across instances (the in-memory route limiter is only a first filter).
+   3. Only after the assessment passed, **per destination number**: resend cooldown of 60 s, 3 an hour, 5 a day.
+      Junk requests therefore cannot lock a victim's number out (security review finding 2).
+   4. Budget reservation: only `g:d` and `g:m`, so the budget's atomicity does not lean on any other key.
+   5. Firebase sends. Only a **confirmed** send counts toward per-country usage and the **sliding** 10-minute burst
       window (two buckets, the previous one weighted). That window opens the circuit breaker: more than 5 in 10
       minutes pauses all sending for 60 minutes. Junk requests never trip it.
 
    A request Firebase definitely refused gives the budget back. Settings are read fresh before every send.
 
-   Test numbers (fictional `+1 NXX 555-01XX` only; a real number in `FIREBASE_TEST_PHONE_NUMBERS` stays real) use
-   their own counters and never spend the real budget. On verify, the per-code attempts (5) and the per-number daily
+   Test numbers must be fictional (`+1 NXX 555-01XX`) **and** listed in `FIREBASE_TEST_PHONE_NUMBERS`, which mirrors
+   the Firebase console's test numbers (a real number in that list stays real). An unlisted fictional number is
+   refused before anything is sent (`test_number_not_configured`): Firebase would treat it as a real US number and
+   send outside the budget. Test numbers use their own counters (50 a day) and never spend the real budget. On verify, the per-code attempts (5) and the per-number daily
    wrong-code cap (10) are reserved atomically before Firebase checks the code.
 3. **Production needs all of these:**
    - `SEDRA_PHONE_PRODUCTION=1` (owner: Blaze and a real-device test done);
    - the server key, sent in `X-Goog-Api-Key`;
    - the reCAPTCHA site key;
    - the platform admin's activation (`sms_enabled`, default **false**);
-   - daily and monthly limits above zero, with the breaker closed.
+   - daily and monthly limits above zero, with the breaker closed;
+   - **a recent proof that no public client key can send SMS around Core** (`shopper-phone/key-probe.ts`, security
+     review finding 1). Core's limits only cover the SMS Core sends; a public key (in every web page and app) that
+     may call Identity Toolkit lets anyone send SMS outside them. Core probes each key it is told about
+     (`FIREBASE_WEB_API_KEY`, `FIREBASE_IOS_API_KEY`, `FIREBASE_PUBLIC_API_KEYS`) at most hourly per process with
+     `accounts:sendVerificationCode` and an **empty body** (no number, so nothing can be sent). Only
+     `API_KEY_SERVICE_BLOCKED` (API restrictions without Identity Toolkit, owner checklist step 10) or
+     `API_KEY_INVALID` (key deleted) counts as proof. An answer from Identity Toolkit (`public_key_open`), a refusal
+     by a referrer or app restriction, which are forgeable headers (`public_key_not_proven`), a network error or a
+     result older than two hours (`public_key_unknown`), and no key configured (`public_key_not_configured`) all keep
+     phone `test_only`. The admin view shows the result per masked key (`public_key_lockdown`, `?recheck=1` probes
+     now) and activation warns. Core cannot discover keys it is not told about: list every client key;
+   - **no merchant phone flow that still sends from the client** (`merchant_phone_uses_client_sdk` while
+     `SEDRA_PHONE_VERIFICATION=1` on this branch). The key restriction itself would break those flows, so production
+     waits for #81 (merchant phone through Core) **and** the owner's key restriction (checklist step 10).
 
    Otherwise phone is `test_only` (fictional numbers only, never a real SMS) or `off`. Core reports exactly this:
    - `GET /sedra/customer/auth/providers`: the `phone` boolean and `methods.phone`, with reason `sms_not_activated`.
@@ -117,9 +135,14 @@ Facts checked on 2026-11-30 against official documentation:
    - **No account is entered with a dormant number.** Only `choice: "new_account"` is offered
      (`phone_reassignment_check` for a phone-only account, `phone_step_up_required` when the account has another
      method). It retires the number from the old account; that account and its orders stay untouched.
-   - The real owner recovers with another proven method, or through support-led recovery (#76).
+   - The real owner recovers with another proven method, or through support (runbook "Shopper phone-only account
+     after a number takeover").
    - A dormant **phone-only** account is left without a sign-in method (orphaned) until support recovers it. Its data
-     is kept.
+     is kept. **Gap:** #76's support recovery moves a proven EMAIL only; there is no tool yet to give a phone-only
+     account a new sign-in method. The runbook says what support does today and what needs an owner decision.
+   - An orphaned phone method (no customer id, or its account deleted) holds no data: the next sign-in with the
+     number removes it (audited `customer.phone.retired`, reason `orphaned_phone_method`) and creates a new account,
+     instead of failing with `phone_race` forever (security review finding 4).
    - **Every phone session** (token `sedra_amr: "phone"`) is limited, dormant or not, by the shared gate of
      ADR 0017 (`lib/foulad/step-up.ts`, from #77; this ADR adds no second mechanism):
      - phone tokens carry `sf_since` = their own sign-in; refresh and the store handoff keep it;
@@ -178,6 +201,26 @@ Identity Toolkit traffic, not SMS. Before the key restriction, check:
   when `SEDRA_PHONE_VERIFICATION=1`. They move to the Core-sent path in the follow-up PR
   (`feat/merchant-phone-core-sms`), and the key restriction waits for that. Both are off in production today;
 - that the web key keeps the Firebase App Check API for the App Check token exchange.
+
+**Proposal (not built): a send ticket checked by a `beforeSmsSent` blocking function.** The key probe proves the
+keys Core knows; it cannot see other keys or other apps on the project. Firebase Authentication with Identity
+Platform has a Node.js blocking function that runs **before an SMS is sent**: `beforeSmsSent`
+(`firebase-functions/v2/identity`; https://firebase.google.com/docs/auth/extend-with-blocking-functions, "Before
+sending an SMS message (Node.js only)"). Its event carries `smsType` and `additionalUserInfo.phoneNumber` (the
+documented example), and the general blocking-event fields (`ipAddress`, `userAgent`, `eventId`, `timestamp`).
+Blocking functions must answer within 7 seconds ("After 7 seconds, Firebase Authentication returns an error, and the
+client operation fails"), and the page documents that throwing an `HttpsError` blocks registration or sign-in. The
+page does not say explicitly that throwing blocks an SMS send (its SMS example returns a reCAPTCHA override), so this
+must be verified on a test project before relying on it. Proposal:
+1. Before calling `sendVerificationCode`, Core (after all its limits) issues a one-time **send ticket**: an HMAC over
+   (E.164 number, expiry 60 s, nonce), stored in Postgres or Redis.
+2. A `beforeSmsSent` function calls a signed Core endpoint (`POST /sedra/internal/sms-ticket/consume`, HMAC secret
+   shared only with the function) with the event's phone number and `eventId`, and throws an `HttpsError` unless Core
+   consumes a matching unexpired ticket. Fail closed on a timeout (5 s budget inside the 7 s limit).
+3. Every SMS on the project, from any app or key, then needs a Core ticket, so the 10/day and 300/month budget covers
+   the whole project, whatever the keys.
+Costs: a Cloud Functions deployment (Node.js) in the Firebase project, the Identity Platform upgrade (already needed
+for App Check enforcement on Authentication), one Core round trip per SMS. Decision and a test-project proof needed.
 
 **Consequences.**
 - New table `foulad_sms_counter` (onboarding module, generated migration).

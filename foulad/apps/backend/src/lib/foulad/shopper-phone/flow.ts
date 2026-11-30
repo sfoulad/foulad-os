@@ -9,6 +9,7 @@ import { counters, endOfUtcDay, endOfUtcMonth, hashKey, inSeconds, utcDay, utcMo
 import { CORE_RECAPTCHA_ACTION, DEFINITELY_NOT_SENT, ProviderRefusal, assessRecaptcha, sendVerificationCode, serverKeyConfigured, signInWithPhoneNumber, type Captcha } from "./identity-toolkit"
 import { phoneSignIn, type Choice } from "./identity"
 import { breakerOpen, loadPhoneSmsSettings, openBreaker, type Breaker, type PhoneSmsSettings } from "./settings"
+import { ensureKeyLockdown, keyLockdown, type KeyLockdown } from "./key-probe"
 
 /**
  * Shopper phone sign-in through Core (ADR 0018). Core checks everything, then asks Firebase to send the SMS:
@@ -18,10 +19,11 @@ import { breakerOpen, loadPhoneSmsSettings, openBreaker, type Breaker, type Phon
  *
  * Order of checks on start (nothing is sent unless all pass):
  * 1. availability (off / test_only / production), number and country allowlist, App Check, circuit breaker;
- * 2. abuse limits, one atomic reservation: resend cooldown, per number per hour and day, per verified client IP per
- *    hour and day (or the single shared "unattributed" bucket when Core cannot verify the IP), and the daily cap on
- *    reCAPTCHA assessments;
- * 3. the server-side reCAPTCHA Enterprise assessment (production, real numbers);
+ * 2. abuse limits: (a) per source: verified client IP per hour and day (or the iOS app's bucket, or the single shared
+ *    "unattributed" bucket when Core cannot verify the IP); (b) the server-side reCAPTCHA Enterprise assessment
+ *    (production, real numbers), every assessment counted per day, month and source and never given back; (c) only
+ *    then per destination number: resend cooldown, per hour and per day (junk cannot lock a victim's number out);
+ * 3. (the assessment, in 2b);
  * 4. the spending budget, its own atomic reservation: SMS per UTC day and month (only these two shared keys, so the
  *    budget's atomicity does not depend on anything else);
  * 5. Firebase sends. Only a CONFIRMED send counts towards usage per country and the sliding burst window that trips
@@ -38,11 +40,16 @@ const pvKey = (id: string) => `sedra:cust:phone:pv:${sha(id)}`
 
 /**
  * True availability. off: not configured (phone flag, project id or server key missing). test_only: only fictional
- * Firebase test numbers (+1 NXX 555-01XX), which never receive an SMS. production: real numbers in the six
- * countries; needs SEDRA_PHONE_PRODUCTION=1 AND the platform admin's activation with limits above zero AND a closed
- * circuit breaker.
+ * Firebase test numbers (+1 NXX 555-01XX) listed in FIREBASE_TEST_PHONE_NUMBERS, which never receive an SMS.
+ * production: real numbers in the six countries; needs SEDRA_PHONE_PRODUCTION=1 AND the platform admin's activation
+ * with limits above zero AND a closed circuit breaker AND:
+ * - a recent proof that no public client key can make Firebase send SMS around Core (key-probe.ts): otherwise the
+ *   10/day and 300/month limits would cover only part of the project's SMS (`public_key_open`, `public_key_not_proven`,
+ *   `public_key_unknown`, `public_key_not_configured`);
+ * - no merchant phone flow that still sends SMS from the browser or app with the public key
+ *   (SEDRA_PHONE_VERIFICATION=1 on this branch: `merchant_phone_uses_client_sdk`; #81 moves those flows to Core).
  */
-export function phoneMode(env: Env, s: Pick<PhoneSmsSettings, "sms_enabled" | "daily_limit" | "monthly_limit">, b: Pick<Breaker, "open_until">): { mode: PhoneMode; reasons: string[] } {
+export function phoneMode(env: Env, s: Pick<PhoneSmsSettings, "sms_enabled" | "daily_limit" | "monthly_limit">, b: Pick<Breaker, "open_until">, lockdown: Pick<KeyLockdown, "status"> = keyLockdown(env)): { mode: PhoneMode; reasons: string[] } {
   // (Production also needs the reCAPTCHA site key: Core assesses every real-number send before reserving budget.)
   const reasons: string[] = []
   if (!env.FIREBASE_PROJECT_ID || env.CUSTOMER_PHONE_SIGNIN !== "1") reasons.push("phone_sign_in_not_configured")
@@ -56,12 +63,15 @@ export function phoneMode(env: Env, s: Pick<PhoneSmsSettings, "sms_enabled" | "d
   if (s.daily_limit <= 0) reasons.push("daily_limit_zero")
   if (s.monthly_limit <= 0) reasons.push("monthly_limit_zero")
   if (breakerOpen(b as Breaker)) reasons.push("circuit_breaker_open")
+  if (lockdown.status !== "locked") reasons.push(`public_key_${lockdown.status}`)
+  if (env.SEDRA_PHONE_VERIFICATION === "1") reasons.push("merchant_phone_uses_client_sdk")
   return { mode: reasons.length ? "test_only" : "production", reasons }
 }
 
 export async function currentPhoneMode(c: C, env: Env = process.env) {
   const { settings, breaker } = await loadPhoneSmsSettings(c)
-  return { ...phoneMode(env, settings, breaker), settings, breaker }
+  const lockdown = await ensureKeyLockdown(env).catch((): KeyLockdown => ({ status: "unknown", checked_at: null, keys: [] }))
+  return { ...phoneMode(env, settings, breaker, lockdown), settings, breaker, lockdown }
 }
 
 const unavailable = (reason: string, message = "Phone sign-in is temporarily unavailable. Use another sign-in method.") => new FouladError("unavailable", message, { reason })
@@ -103,7 +113,7 @@ export async function startPhoneSignIn(c: C, input: StartInput, ctx: StartContex
   const { mode, settings, breaker } = await currentPhoneMode(c, env)
   if (mode === "off") throw unavailable("phone_unavailable", "Phone sign-in is not available")
   // Only the fictional range is a test number (never an SMS); a real number listed anywhere is a real number.
-  const phone = parseShopperPhone(input.phone, input.country)
+  const phone = parseShopperPhone(input.phone, input.country, env)
   if (mode === "test_only" && !phone.test_number) {
     // Real numbers only once production SMS is activated; until then nothing is ever sent to a real number.
     if (breakerOpen(breaker)) throw unavailable("phone_sms_paused")
@@ -116,47 +126,70 @@ export async function startPhoneSignIn(c: C, input: StartInput, ctx: StartContex
     throw unavailable("phone_sms_paused")
   }
 
-  // 2. Abuse limits (test numbers in their own scope: they never touch the real counters or budget).
+  // Abuse limits (test numbers in their own scope: they never touch the real counters or budget), in three steps so
+  // that junk requests cannot lock out a victim's number (security review of #80, findings 2 and 3):
+  // 2a. per source: verified IP per hour and day, or the iOS app's App Attest bucket, or the ONE shared
+  //     "unattributed" bucket. Given back if the request goes no further (no SMS was sent).
   const now = new Date()
   const scope = real ? "s" : "t"
+  const source: Reservation[] = []
+  const ipKey = ctx.ip ? hashKey(`ip:${ctx.ip}`) : null
+  const appKey = !ipKey && appCheck.verified && appCheck.app_id && /:ios:/.test(appCheck.app_id) ? hashKey(`app:${appCheck.app_id}`) : null
+  if (ipKey) {
+    source.push(
+      { key: `${scope}:ip:${ipKey}:h`, limit: settings.per_ip_hour, windowEnd: inSeconds(3600) },
+      { key: `${scope}:ip:${ipKey}:d:${utcDay(now)}`, limit: settings.per_ip_day, windowEnd: endOfUtcDay(now) },
+    )
+  } else if (appKey) {
+    // An App Attest-backed iOS app has its own bucket per app id, separate from the unattributed one.
+    source.push({ key: `${scope}:app:${appKey}:h`, limit: settings.attested_app_per_hour, windowEnd: inSeconds(3600) })
+  } else source.push({ key: `${scope}:unattributed:h`, limit: settings.unattributed_per_hour, windowEnd: inSeconds(3600) })
+  const sourceKeys = source.map((k) => k.key)
+  const giveBack = (keys: string[]) => counters().refund(c, keys).catch(() => undefined)
+  const sourceRefused = (k: string) => limited("ip_rate_limited", "Too many codes requested from this network. Try again later.", k.includes(":d:") ? 86_400_000 : 3600_000)
+  const a = await counters().reserve(c, source)
+  if (!a.ok) throw sourceRefused(a.key)
+
+  // 2b. reCAPTCHA Enterprise assessment by Core (a token of its own; Firebase gets the other one). Every assessment
+  //     Core requests is billed, so each one counts and is NEVER given back: per UTC day and month for the whole
+  //     platform (inside the free 10,000 a month), and per source in Postgres (durable across instances).
+  if (real) {
+    const t = input.recaptcha.assessment_token
+    if (!t || input.recaptcha.kind !== "enterprise") { await giveBack(sourceKeys); throw captchaFailed() }
+    const assess: Reservation[] = [
+      { key: `rc:d:${utcDay(now)}`, limit: settings.assessments_per_day, windowEnd: endOfUtcDay(now) },
+      { key: `rc:m:${utcMonth(now)}`, limit: settings.assessments_per_month, windowEnd: endOfUtcMonth(now) },
+      ...(ipKey
+        ? [{ key: `rc:ip:${ipKey}:h`, limit: settings.assessments_per_ip_hour, windowEnd: inSeconds(3600) }, { key: `rc:ip:${ipKey}:d:${utcDay(now)}`, limit: settings.assessments_per_ip_day, windowEnd: endOfUtcDay(now) }]
+        : appKey
+        ? [{ key: `rc:app:${appKey}:h`, limit: settings.attested_app_per_hour, windowEnd: inSeconds(3600) }]
+        : [{ key: "rc:unattributed:h", limit: settings.assessments_unattributed_per_hour, windowEnd: inSeconds(3600) }]),
+    ]
+    const ar = await counters().reserve(c, assess)
+    if (!ar.ok) {
+      await giveBack(sourceKeys)
+      if (ar.key.startsWith("rc:d:") || ar.key.startsWith("rc:m:")) throw unavailable("sms_daily_limit_reached")
+      throw sourceRefused(ar.key)
+    }
+    let r: Awaited<ReturnType<typeof assessRecaptcha>>
+    try { r = await assessRecaptcha(t, env) } catch { await giveBack(sourceKeys); throw unavailable("provider_error", "The code could not be sent. Try again later or use another sign-in method.") }
+    const hosts = (env.SEDRA_PHONE_RECAPTCHA_HOSTNAMES || "sedra.one,www.sedra.one").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)
+    const hostOk = input.recaptcha.client !== "web" || (!!r.hostname && hosts.includes(r.hostname.toLowerCase()))
+    if (!r.valid || r.action !== CORE_RECAPTCHA_ACTION || (r.score ?? 0) < settings.recaptcha_min_score || !hostOk) { await giveBack(sourceKeys); throw captchaFailed() }
+  }
+
+  // 2c. Per destination number, only AFTER the request passed reCAPTCHA: resend cooldown, per hour and per day.
   const p = hashKey(`p:${phone.e164}`)
-  const abuse: Reservation[] = [
+  const perNumber: Reservation[] = [
     { key: `${scope}:cool:${p}`, limit: 1, windowEnd: inSeconds(settings.resend_cooldown_s) },
     { key: `${scope}:p:${p}:h`, limit: settings.per_phone_hour, windowEnd: inSeconds(3600) },
     { key: `${scope}:p:${p}:d:${utcDay(now)}`, limit: settings.per_phone_day, windowEnd: endOfUtcDay(now) },
   ]
-  if (ctx.ip) {
-    const ip = hashKey(`ip:${ctx.ip}`)
-    abuse.push(
-      { key: `${scope}:ip:${ip}:h`, limit: settings.per_ip_hour, windowEnd: inSeconds(3600) },
-      { key: `${scope}:ip:${ip}:d:${utcDay(now)}`, limit: settings.per_ip_day, windowEnd: endOfUtcDay(now) },
-    )
-  } else if (appCheck.verified && appCheck.app_id && /:ios:/.test(appCheck.app_id)) {
-    // An App Attest-backed iOS app has its own bucket per app id, separate from the unattributed one.
-    abuse.push({ key: `${scope}:app:${hashKey(`app:${appCheck.app_id}`)}:h`, limit: settings.attested_app_per_hour, windowEnd: inSeconds(3600) })
-  } else abuse.push({ key: `${scope}:unattributed:h`, limit: settings.unattributed_per_hour, windowEnd: inSeconds(3600) })
-  if (real) abuse.push({ key: `rc:d:${utcDay(now)}`, limit: settings.assessments_per_day, windowEnd: endOfUtcDay(now) })
-  // Shared slots a failed reCAPTCHA assessment gives back, so junk tokens cannot drain them for everyone.
-  const sharedSlots = abuse.filter((k) => k.key.includes(":unattributed:") || k.key.startsWith("rc:d:")).map((k) => k.key)
-  const a = await counters().reserve(c, abuse)
-  if (!a.ok) {
-    const k = a.key
-    if (k.includes(":cool:")) throw limited("resend_cooldown", "Wait a moment before asking for another code", settings.resend_cooldown_s * 1000)
-    if (k.includes(":p:")) throw limited("phone_rate_limited", "Too many codes for this number. Try again later.", k.endsWith(":h") ? 3600_000 : 86_400_000)
-    if (k.startsWith("rc:")) throw unavailable("sms_daily_limit_reached")
-    throw limited("ip_rate_limited", "Too many codes requested from this network. Try again later.", k.includes(":d:") ? 86_400_000 : 3600_000)
-  }
-
-  // 3. reCAPTCHA Enterprise assessment by Core (a token of its own; Firebase gets the other one).
-  if (real) {
-    const t = input.recaptcha.assessment_token
-    const refundShared = () => counters().refund(c, sharedSlots).catch(() => undefined)
-    if (!t || input.recaptcha.kind !== "enterprise") { await refundShared(); throw captchaFailed() }
-    let r: Awaited<ReturnType<typeof assessRecaptcha>>
-    try { r = await assessRecaptcha(t, env) } catch { await refundShared(); throw unavailable("provider_error", "The code could not be sent. Try again later or use another sign-in method.") }
-    const hosts = (env.SEDRA_PHONE_RECAPTCHA_HOSTNAMES || "sedra.one,www.sedra.one").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)
-    const hostOk = input.recaptcha.client !== "web" || (!!r.hostname && hosts.includes(r.hostname.toLowerCase()))
-    if (!r.valid || r.action !== CORE_RECAPTCHA_ACTION || (r.score ?? 0) < settings.recaptcha_min_score || !hostOk) { await refundShared(); throw captchaFailed() }
+  const pn = await counters().reserve(c, perNumber)
+  if (!pn.ok) {
+    await giveBack(sourceKeys)
+    if (pn.key.includes(":cool:")) throw limited("resend_cooldown", "Wait a moment before asking for another code", settings.resend_cooldown_s * 1000)
+    throw limited("phone_rate_limited", "Too many codes for this number. Try again later.", pn.key.endsWith(":h") ? 3600_000 : 86_400_000)
   }
 
   // 4. Spending budget: only the two shared budget keys in this reservation.
@@ -168,6 +201,8 @@ export async function startPhoneSignIn(c: C, input: StartInput, ctx: StartContex
     : [{ key: `t:g:d:${utcDay(now)}`, limit: TEST_DAILY_CAP, windowEnd: endOfUtcDay(now) }]
   const r = await counters().reserve(c, spend)
   if (!r.ok) {
+    // Nothing is sent: the source and per-number slots go back.
+    await giveBack([...sourceKeys, ...perNumber.map((k) => k.key)])
     if (r.key.startsWith("g:m:")) throw unavailable("sms_monthly_limit_reached")
     throw unavailable("sms_daily_limit_reached")
   }

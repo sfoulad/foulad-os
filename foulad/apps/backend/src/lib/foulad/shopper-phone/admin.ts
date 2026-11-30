@@ -5,6 +5,7 @@ import { counters, utcDay, utcMonth } from "./counters"
 import { burstEstimate, currentPhoneMode } from "./flow"
 import { serverKeyConfigured } from "./identity-toolkit"
 import { closeBreaker, settingsHistory, updatePhoneSmsSettings, type PhoneSmsSettings } from "./settings"
+import { ensureKeyLockdown } from "./key-probe"
 
 /**
  * Platform-admin view of shopper phone SMS (routes under /admin/sedra/shopper-phone, platform administrators only).
@@ -15,8 +16,11 @@ import { closeBreaker, settingsHistory, updatePhoneSmsSettings, type PhoneSmsSet
 type C = any
 const round = (n: number) => Math.round(n * 10_000) / 10_000
 
-export async function phoneSmsOverview(c: C, env = process.env) {
-  const { mode, reasons, settings, breaker } = await currentPhoneMode(c, env)
+export async function phoneSmsOverview(c: C, env = process.env, recheck = false) {
+  if (recheck) await ensureKeyLockdown(env, true).catch(() => undefined)
+  const { mode, reasons, settings, breaker, lockdown } = await currentPhoneMode(c, env)
+  const day0 = utcDay(), month0 = utcMonth()
+  const rc = await counters().read(c, [`rc:d:${day0}`, `rc:m:${month0}`])
   const day = utcDay(), month = utcMonth()
   const keys = [`g:d:${day}`, `g:m:${month}`, ...PHONE_COUNTRIES.flatMap((x) => [`c:${x.iso2}:d:${day}`, `c:${x.iso2}:m:${month}`])]
   const n = await counters().read(c, keys)
@@ -28,6 +32,10 @@ export async function phoneSmsOverview(c: C, env = process.env) {
   const total = (rows: { estimated_cost_usd: number }[]) => round(rows.reduce((a, r) => a + r.estimated_cost_usd, 0))
   return {
     availability: { status: mode, production: mode === "production", reasons },
+    // Production is blocked until Core proves that no public client key can send SMS around it (owner checklist step
+    // 10, which itself waits for the merchant phone flows to move to Core, #81). Masked keys only.
+    public_key_lockdown: { ...lockdown, required_for_production: true, merchant_phone_via_core: env.SEDRA_PHONE_VERIFICATION !== "1" },
+    recaptcha_assessments: { day: rc[`rc:d:${day0}`] ?? 0, day_limit: settings.assessments_per_day, month: rc[`rc:m:${month0}`] ?? 0, month_limit: settings.assessments_per_month, free_per_month: 10_000 },
     activation: { sms_enabled: settings.sms_enabled, production_flag: env.SEDRA_PHONE_PRODUCTION === "1" },
     settings,
     circuit_breaker: { open: !!breaker.open_until && Date.parse(breaker.open_until) > Date.now(), ...breaker, sent_last_10_minutes: Math.round(await burstEstimate(c)) },
@@ -65,6 +73,9 @@ export async function adminUpdatePhoneSms(c: C, actorId: string, patch: Partial<
     if (!serverKeyConfigured(env)) throw new FouladError("conflict", "Core has no server key to send SMS with (FIREBASE_AUTH_SERVER_API_KEY)", { reason: "server_key_missing" })
     if (env.SEDRA_PHONE_PRODUCTION !== "1") warnings.push("production_flag_off")
     if (!env.SEDRA_PHONE_RECAPTCHA_SITE_KEY) warnings.push("recaptcha_not_configured")
+    const lock = await ensureKeyLockdown(env).catch(() => ({ status: "unknown" as const }))
+    if (lock.status !== "locked") warnings.push(`public_key_${lock.status}`)
+    if (env.SEDRA_PHONE_VERIFICATION === "1") warnings.push("merchant_phone_uses_client_sdk")
   }
   const settings = await updatePhoneSmsSettings(c, actorId, patch, reason)
   await audit(c, actorId, "platform.shopper_phone.settings", { patch, reason: reason ?? null, warnings })

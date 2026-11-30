@@ -183,6 +183,12 @@ doing this, confirm with Core:
   break and would bypass Core's limits;
 - `curl -s https://api.sedra.one/sedra/app/auth/providers` shows `phone.available: false`.
 
+Core checks this step itself: phone stays `test_only` until every public key Core knows (`FIREBASE_WEB_API_KEY`,
+`FIREBASE_IOS_API_KEY`, `FIREBASE_PUBLIC_API_KEYS` on Railway) answers a probe with `API_KEY_SERVICE_BLOCKED`. The
+probe sends an empty request (no number, never an SMS). A key restricted only by HTTP referrer or iOS bundle id does
+NOT pass: those are headers anyone can forge. See `public_key_lockdown` in `GET /admin/sedra/shopper-phone`
+(`?recheck=1` to probe now). List every client key of the project, or Core cannot check it.
+
 Optional, not a spending control: Google Cloud > APIs and services > Identity Toolkit API > **Quotas**. Lowering
 "Queries per minute" caps all Identity Toolkit traffic, sign-ins included, with enforcement latency. Use it only as an
 extra brake.
@@ -203,7 +209,8 @@ Service `sedra-backend` unless noted. Secrets are marked; never paste values int
 | `SEDRA_STOREFRONT_IP_SECRET` | Railway AND storefront Worker | already part of #78: signs the shopper's IP (32+ characters). **Required for production phone sign-in**: without it phone stays `test_only` | **yes** |
 | `FIREBASE_WEB_API_KEY`, `FIREBASE_WEB_APP_ID`, `FIREBASE_PROJECT_ID`, `FIREBASE_APP_CHECK_SITE_KEY` | storefront Worker (`sedra.one`) | public web configuration for the phone page (step 7) | no |
 | `CUSTOMER_PHONE_SIGNIN` | Railway | already `1` | no |
-| `FIREBASE_TEST_PHONE_NUMBERS` | Railway | optional (#78). Only fictional numbers count as test numbers | no |
+| `FIREBASE_TEST_PHONE_NUMBERS` | Railway | the fictional test numbers configured in step 4, exactly (Core sends only to listed fictional numbers; an unlisted one would be a real SMS) | no |
+| `FIREBASE_WEB_API_KEY`, `FIREBASE_IOS_API_KEY`, `FIREBASE_PUBLIC_API_KEYS` | Railway | every public client key of the project, so Core can prove step 10 (public values) | no |
 | `SEDRA_PHONE_PRODUCTION` | Railway | **leave unset** until step 13 | no |
 
 ## 12. End-to-end validation (owner with Core, before activation)

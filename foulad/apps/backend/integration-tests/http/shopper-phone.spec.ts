@@ -21,7 +21,7 @@ jest.setTimeout(180 * 1000)
  * merge, no duplicates or orphaned accounts, recycled numbers, order history kept), linking through the real token mint
  * over HTTP, the phone-session gate, and that the admin controls answer 401/403 to anyone but a platform administrator.
  */
-const LIVE = { NODE_ENV: "production", FIREBASE_PROJECT_ID: "proj", FIREBASE_PROJECT_NUMBER: "123456789", CUSTOMER_PHONE_SIGNIN: "1", FIREBASE_AUTH_SERVER_API_KEY: "server-key", SEDRA_PHONE_PRODUCTION: "1", SEDRA_PHONE_RECAPTCHA_SITE_KEY: "site-key", FIREBASE_APP_CHECK_APP_IDS: "1:123456789:web:abc", SEDRA_STOREFRONT_IP_SECRET: "s".repeat(40) }
+const LIVE = { NODE_ENV: "production", FIREBASE_WEB_API_KEY: "public-web-key", FIREBASE_PROJECT_ID: "proj", FIREBASE_PROJECT_NUMBER: "123456789", CUSTOMER_PHONE_SIGNIN: "1", FIREBASE_AUTH_SERVER_API_KEY: "server-key", SEDRA_PHONE_PRODUCTION: "1", SEDRA_PHONE_RECAPTCHA_SITE_KEY: "site-key", FIREBASE_APP_CHECK_APP_IDS: "1:123456789:web:abc", SEDRA_STOREFRONT_IP_SECRET: "s".repeat(40) }
 const RECAPTCHA = { kind: "enterprise" as const, token: "recaptcha-token-xxxxxxxx", assessment_token: "recaptcha-assessment-xxxxxxxx", client: "web" as const }
 const APP_CHECK = `${Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url")}.e30.sig`
 const proof = (e164: string, extra: any = {}) => ({ e164, country: "BH", firebase_uid: `fb-${e164}`, test_number: false, production: true, ...extra })
@@ -35,6 +35,8 @@ medusaIntegrationTestRunner({
       setCounterStoreForTests(pgCounterStore)
       setAppCheckVerifierForTests(async () => ({ sub: "1:123456789:web:abc" }))
       setIdentityToolkitTransportForTests(async (url, init) => {
+        // The public-key lockdown probe (key-probe.ts): the web key's API restrictions exclude Identity Toolkit.
+        if (init.headers["X-Goog-Api-Key"] !== "server-key") return { status: 403, json: async () => ({ error: { code: 403, message: "Requests to this API identitytoolkit method are blocked.", status: "PERMISSION_DENIED", details: [{ reason: "API_KEY_SERVICE_BLOCKED" }] } }) }
         if (url.endsWith("/assessments")) return { status: 200, json: async () => ({ tokenProperties: { valid: true, action: "sedra_phone_start", hostname: "sedra.one" }, riskAnalysis: { score: 0.9 } }) }
         if (url.endsWith("accounts:signInWithPhoneNumber")) return { status: 200, json: async () => ({ idToken: `fb-token-${Date.now()}-${Math.random()}`, phoneNumber: JSON.parse(init.body).phoneNumber ?? null }) }
         sends++
@@ -114,6 +116,23 @@ medusaIntegrationTestRunner({
         expect(await customerHasVerifiedPhone(c, a.customer_id)).toBe(true)
         const t = await phoneSignIn(c, proof("+12025550199", { country: "US", test_number: true, production: false }), R)
         expect(await customerHasVerifiedPhone(c, t.customer_id)).toBe(false) // fictional test number
+      })
+      it("an orphaned phone method (no account, or its account deleted) is repaired, not a phone_race loop", async () => {
+        const c = getContainer()
+        const auth = c.resolve(Modules.AUTH)
+        // No customer id at all.
+        await auth.createAuthIdentities({ provider_identities: [{ provider: PHONE_PROVIDER, entity_id: "+97336004020", user_metadata: { phone_e164: "+97336004020" } }], app_metadata: {} } as any)
+        const a = await phoneSignIn(c, proof("+97336004020"), R)
+        expect(a.outcome).toBe("created")
+        expect(await auth.listProviderIdentities({ provider: PHONE_PROVIDER, entity_id: "+97336004020" })).toHaveLength(1)
+        // A customer id whose account was deleted.
+        const first = await phoneSignIn(c, proof("+97336004021"), R)
+        await c.resolve(Modules.CUSTOMER).deleteCustomers([first.customer_id])
+        const again = await phoneSignIn(c, proof("+97336004021"), R)
+        expect(again.outcome).toBe("created")
+        expect(again.customer_id).not.toBe(first.customer_id)
+        const caps = (await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`select input_redacted from foulad_audit_log where capability = 'customer.phone.retired'`)).rows.map((r: any) => r.input_redacted?.reason)
+        expect(caps).toContain("orphaned_phone_method")
       })
       it("no duplicates and no orphans: 6 parallel first sign-ins with one number make exactly one account", async () => {
         const c = getContainer()

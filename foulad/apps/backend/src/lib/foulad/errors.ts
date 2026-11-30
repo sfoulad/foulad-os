@@ -81,6 +81,8 @@ export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
   // Shopper phone sign-in (ADR 0018).
   phone_country_not_supported: { en: "Phone sign-in is available for Bahrain, Saudi Arabia, the UAE, Kuwait, Qatar and Oman numbers", ar: "تسجيل الدخول بالهاتف متاح لأرقام البحرين والسعودية والإمارات والكويت وقطر وعُمان" },
   invalid_phone: { en: "Enter a valid mobile number", ar: "أدخل رقم هاتف محمول صحيحًا" },
+  test_number_not_configured: { en: "This test number is not set up. Use a real mobile number", ar: "رقم الاختبار هذا غير مُعدّ. استخدم رقم هاتف محمول حقيقيًا" },
+  phone_account_unavailable: { en: "This number cannot be used to sign in right now. Contact Sedra support", ar: "لا يمكن استخدام هذا الرقم لتسجيل الدخول حاليًا. تواصل مع دعم سدرة" },
   not_a_mobile_number: { en: "Use a mobile number that can receive text messages", ar: "استخدم رقم هاتف محمول يستقبل الرسائل النصية" },
   phone_unavailable: { en: "Phone sign-in is not available. Use another sign-in method", ar: "تسجيل الدخول بالهاتف غير متاح. استخدم طريقة أخرى لتسجيل الدخول" },
   phone_test_only: { en: "Phone sign-in is not available yet. Use another sign-in method", ar: "تسجيل الدخول بالهاتف غير متاح بعد. استخدم طريقة أخرى لتسجيل الدخول" },
