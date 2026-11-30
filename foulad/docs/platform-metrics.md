@@ -112,8 +112,9 @@ never wait on it. Audit inserts:
 ## QA isolation monitor (daily)
 
 `src/jobs/qa-isolation-monitor.ts` runs daily at 02:17 UTC. It is read-only on business data and checks the designated
-businesses: qa-sedra-app-1 (by id, then by handle), qa-shop, qa-market, noqat and arab-backup. For each one it
-records:
+businesses, which are exactly the three permanent QA businesses (`PERMANENT_QA_BUSINESSES` in `lib/foulad/qa-scope.ts`):
+qa-shop, qa-market and qa-sedra-app-1 (by id, then by handle). noqat and arab-backup are real Foulad businesses
+that are not migrating to Sedra and are not test businesses (owner decision 2026-11-30) and are not monitored as QA. For each one it records:
 - `exists`, `test_business` and `status`;
 - `non_test_customers`, `orders_by_non_test_customers` and `paid_orders_by_non_test_customers` (a non-test customer is one
   without a reserved test email; customer metadata is not trusted, because shoppers can write it);
@@ -134,11 +135,12 @@ the overview at `qa_activity.isolation_monitor`.
 
 ## QA suites
 
-- `tools/e2e/qa-allowlist.mjs` is the one allowlist all suites share: `foulad-market`, `foulad-store` and
-  `midad-store` are always real (read for isolation checks, never written); `qa-shop`, `qa-market`, `noqat` and
-  `arab-backup` are the businesses suites write to. `qa-fixtures.mjs` sets the `test_business` flag only on the
-  fixtures it creates (`qa-shop`, `qa-market`). It no longer flags `noqat` or `arab-backup`: their classification
-  waits for the owner's decision on the dry-run audit below.
+- `tools/e2e/qa-allowlist.mjs` is the one allowlist all suites share. The permanent QA businesses `qa-shop`,
+  `qa-market` and `qa-sedra-app-1` are the only businesses suites write to; its fetch guard refuses any other write
+  before it is sent. `foulad-market`, `foulad-store`, `midad-store`, `noqat` and `arab-backup` are real: at most public
+  storefront GETs, never in a QA session (noqat and arab-backup not at all). `qa-fixtures.mjs` sets the
+  `test_business` flag only on the fixtures it creates (`qa-shop`, `qa-market`). Core enforces the same scope
+  (`lib/foulad/qa-scope.ts`, see the release and QA runbook).
 - `app-acceptance.mjs` withdraws its seller application at the end of every run (`POST /sedra/app/applications/:id/withdraw`,
   status `withdrawn`, nothing deleted). Other suites that file applications decide them in the same run.
 - Approvals created by suites are decided in the run or left to the `expire-approvals` job.
@@ -149,10 +151,13 @@ the overview at `qa_activity.isolation_monitor`.
 line:
 
 ```
-[sedra] QA metrics audit (dry run, nothing changed): {"businesses":[...],"qa_seller_applications":{...},"qa_handles_without_test_business_flag":{...}}
+[sedra] QA metrics audit (dry run, nothing changed): {"businesses":[...],"real_businesses_formerly_used_by_suites":[...],"qa_seller_applications":{...},"qa_handles_without_test_business_flag":{...}}
 ```
 
-- `businesses[]` for `noqat`, `arab-backup` and `qa-sedra-app-1` (looked up by id, then by handle). Each entry has:
+- `businesses[]` for the permanent QA businesses `qa-shop`, `qa-market` and `qa-sedra-app-1` (looked up by id, then by
+  handle), each with `classification: "permanent_qa"`. `real_businesses_formerly_used_by_suites[]` reports the same
+  facts for `noqat` and `arab-backup` with `classification: "real"` (QA residue review; never classified as QA).
+  Each entry has:
   - identity: `handle`, `exists`, `found_by`, `handle_matches`, `tenant_hash`, `status`, `mode`, `created_on`;
   - `flags`: test_business, demo_data, sedra_marketplace, accepting_vendors, self_service, qa_plan;
   - `plan`: settings_plan_code, billing_plan_code, billing_mode, billing_status;

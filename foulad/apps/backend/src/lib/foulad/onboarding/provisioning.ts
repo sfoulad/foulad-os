@@ -23,6 +23,7 @@ import { lookupRegistration } from "./business-registry"
 import { consumeInvitation, expireInvitation, invitationEvent } from "./invitations"
 import { commercialState, verificationOf } from "./verification"
 import { websiteUrl } from "../website-address"
+import { isReservedBusinessHandle } from "../reserved-handles"
 
 /**
  * Self-service merchant registration: a resumable draft, an eligibility answer with stable reason codes, and
@@ -302,7 +303,7 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     if (!handle) {
       const base = handleBaseFor(d.business!.name!, qaIdentity)
       handle = base
-      for (let i = 2; (await tenants.listTenants({ handle }, { take: 1 })).length; i++) handle = `${base}-${i}`
+      for (let i = 2; isReservedBusinessHandle(handle) || (await tenants.listTenants({ handle }, { take: 1 })).length; i++) handle = `${base}-${i}`
       await s.updateOnboardingApplications({ id: app.id, data: { ...app.data, reserved_handle: handle } })
     }
     // 2. Business, storefront channel, stock location, shipping, publishable key, website address (idempotent by handle).

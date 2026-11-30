@@ -6,8 +6,9 @@ footers, invitations, push messages, the API title, the GitHub repository
 (`sfoulad/sedra`, a fork of `medusajs/medusa`) and the Railway project (`Sedra`,
 service `sedra-backend`).
 
-Businesses on Sedra keep their own names (Foulad Store, Midad Store, Noqat, Arab Backup,
-Foulad Market). Foulad ATM remains a Foulad product that integrates with Sedra.
+Businesses on Sedra keep their own names (Foulad Store, Midad Store, Foulad Market).
+Noqat and Arab Backup are real Foulad businesses that are not migrating to Sedra and are not test businesses
+(owner decision 2026-11-30). Foulad ATM remains a Foulad product that integrates with Sedra.
 
 ## Internal identifiers that intentionally keep the old name
 

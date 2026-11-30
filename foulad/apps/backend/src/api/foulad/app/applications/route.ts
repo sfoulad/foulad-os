@@ -5,6 +5,7 @@ import { APP_ACCESS_MODULE } from "../../../../modules/app-access"
 import { TENANT_MODULE } from "../../../../modules/tenant"
 import { FouladError } from "../../../../lib/foulad/errors"
 import { resolveTenant } from "../../../../lib/foulad/pipeline"
+import { assertQaActorMayAct } from "../../../../lib/foulad/qa-scope"
 import { includeTestParam, pendingApplicationsSplit } from "../../../../lib/foulad/production-metrics"
 
 /**
@@ -40,6 +41,8 @@ export const POST = appRoute({ limit: 10, body: Body }, async (req, b, ctx) => {
   if (b.kind === "marketplace_vendor") {
     const t = b.marketplace ? await resolveTenant(req.scope, b.marketplace) : null
     if (!t || t.mode !== "marketplace" || t.status !== "active" || t.settings?.accepting_vendors === false) throw new FouladError("invalid_input", "Choose a marketplace that is accepting vendors")
+    // QA scope (qa-scope.ts): a QA session or test identity applies only to a QA marketplace (403 qa_credential_scope).
+    await assertQaActorMayAct(req.scope, ctx!.actor, t, "applications.create")
     target = t.id
   }
   const [u] = await (req.scope as any).resolve(Modules.USER).listUsers({ id: ctx!.actor.id }, { take: 1 })

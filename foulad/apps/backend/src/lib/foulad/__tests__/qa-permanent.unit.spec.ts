@@ -20,11 +20,12 @@ const USERS: Record<string, string> = { u_suite: SUITE, u_qa: "superadmin@foulad
 const T = (id: string, handle: string, onboarding: any = {}, extra: any = {}) => ({ id, handle, status: "active", settings: { onboarding, ...extra } })
 // Defence in depth: qa-market and qa-sedra-app-1 are given a QA suite identity as creator here, so #69's suite-only
 // rule alone would suspend them. Only the permanent-business check stops it; removing that check fails these tests.
+// All flagged test_business, as in production: QA sessions only reach flagged QA businesses (qa-scope.ts).
 const TENANTS = [
-  T("ten_shop", "qa-shop"),
+  T("ten_shop", "qa-shop", {}, { test_business: true }),
   T("ten_market", "qa-market", { self_service: true, qa_plan: true, created_by: "u_suite" }, { test_business: true }),
-  T("ten_01M8H7213HZ8F8QN21A9WFA61M", "qa-sedra-app-1", { self_service: true, qa_plan: true, created_by: "u_suite" }),
-  T("ten_run", "qa-onb-run", { self_service: true, qa_plan: true, created_by: "u_suite" }),
+  T("ten_01M8H7213HZ8F8QN21A9WFA61M", "qa-sedra-app-1", { self_service: true, qa_plan: true, created_by: "u_suite" }, { test_business: true }),
+  T("ten_run", "qa-onb-run", { self_service: true, qa_plan: true, created_by: "u_suite" }, { test_business: true }),
 ]
 
 function container() {

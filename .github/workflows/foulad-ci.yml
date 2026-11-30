@@ -93,6 +93,9 @@ jobs:
       - name: QA suite identities and clean-up scope (offline)
         working-directory: foulad/tools/e2e
         run: node --test lib/qa-suite.test.mjs
+      - name: QA allowlist and write guard (offline; permanent QA businesses only)
+        working-directory: foulad/tools/e2e
+        run: node --test lib/qa-allowlist.test.mjs
       - name: Acceptance suite (48 black-box checks)
         working-directory: foulad/tools/e2e
         run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json REPORT=/tmp/acceptance-report.json node acceptance.mjs

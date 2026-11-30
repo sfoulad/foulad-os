@@ -9,12 +9,14 @@
  */
 import fs from "node:fs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
+import { guardSecrets, QA_PARTNER } from "./qa-allowlist.mjs"
 import crypto from "node:crypto"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = await loadFixtures() // QA_* environment variables in production acceptance, else the SECRETS file (lib/env-fixtures.mjs)
 const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)
 if (!local && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error(`Refusing to write against ${BASE} without ALLOW_DEMO_MUTATIONS=1`); process.exit(2) }
+guardSecrets(S, { local }) // permanent QA businesses only; installs the write guard
 const PK = S.tenants["qa-shop"].publishable_key
 const SECRET = process.env.DEV_AUTH_SECRET
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
@@ -182,7 +184,7 @@ await check("AI (MCP) sees the location with the contact number masked; other bu
   const s = JSON.stringify(ai.json)
   assert(ai.status === 200 && s.includes("322") && !s.includes("36000002") && !s.includes("*") && s.includes('"has_phone":true'), `ai ${s.slice(0, 300)}`)
   assert(s.includes('"redacted":true') && !s.includes("Layla") && !s.includes('"flat":"3"') && s.includes('"precision":"area"') && s.includes('"ready_for_delivery":true') && s.includes('"directions":null'), `AI view is minimum-necessary (no name, phone, flat or precise point) ${s.slice(0, 300)}`)
-  const iso = await http("POST", "/sedra/agent/invoke/orders.delivery_location.get", { token: OP, body: { tenant: "arab-backup", input: { order_id: ctx.order.id } } })
+  const iso = await http("POST", "/sedra/agent/invoke/orders.delivery_location.get", { token: OP, body: { tenant: QA_PARTNER, input: { order_id: ctx.order.id } } })
   assert(iso.status >= 400, `isolation ${show(iso)}`)
   const share = await http("POST", "/sedra/agent/invoke/address.resolve", { token: OP, body: { tenant: "qa-shop", input: { country_code: "bh", block: "322" } } })
   assert(share.status === 200 && share.json.data.status === "area_match", show(share))

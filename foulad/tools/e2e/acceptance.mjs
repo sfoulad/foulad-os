@@ -5,7 +5,7 @@
  * Exits non-zero on any failure. Writes a JSON report when REPORT is set.
  */
 import fs from "node:fs"
-import { guardSecrets } from "./qa-allowlist.mjs"
+import { guardSecrets, QA_PARTNER } from "./qa-allowlist.mjs"
 import crypto from "node:crypto"
 import { seededPlatformAdmin } from "./platform-admin-session.mjs"
 
@@ -66,8 +66,8 @@ const adminCheck = (name, fn) => (PLATFORM ? check(name, fn) : (skipped++, conso
 function assert(cond, msg) { if (!cond) throw new Error(msg) }
 
 const OP = S.api_clients.operator.token
-const OTHER = "arab-backup" // isolation partner: a test business with no grants for the operator key (Midad Store is a real merchant)
-const RO = (S.api_clients.isolation_readonly ?? S.api_clients.midad_readonly).token
+const OTHER = QA_PARTNER // isolation partner: the permanent QA business qa-sedra-app-1, no grants for the operator key
+const RO = S.api_clients.isolation_readonly.token
 const FIN = S.api_clients.finance.token
 const PK_F = S.tenants["qa-shop"].publishable_key
 const PK_M = S.tenants[OTHER].publishable_key
@@ -101,7 +101,7 @@ await check("forged token rejected (401)", async () => {
 await check("operator sees only its authorized businesses", async () => {
   const r = await agent(OP, "tenants.list", null)
   const handles = r.json.data.map((t) => t.handle).sort()
-  assert(JSON.stringify(handles) === JSON.stringify(["noqat", "qa-shop"]), handles.join(","))
+  assert(JSON.stringify(handles) === JSON.stringify(["qa-market", "qa-shop"]), handles.join(","))
   return { handles }
 })
 await check("cross-tenant read denied (operator -> another business)", async () => {
@@ -112,8 +112,8 @@ await check("unknown tenant indistinguishable from forbidden tenant", async () =
   const r = await agent(OP, "catalog.products.search", "does-not-exist")
   assert(r.status === 403 && r.json.error.code === "tenant_forbidden", `got ${r.status}`)
 })
-await check("insufficient role denied (viewer on noqat cannot create)", async () => {
-  const r = await agent(OP, "catalog.products.create", "noqat", { title: "x", variants: [{ price: 1 }] }, { idempotency_key: rid() })
+await check("insufficient role denied (viewer on qa-market cannot create)", async () => {
+  const r = await agent(OP, "catalog.products.create", "qa-market", { title: "x", variants: [{ price: 1 }] }, { idempotency_key: rid() })
   assert(r.status === 403, `got ${r.status}`)
 })
 await check("missing scope denied (read-only client cannot write)", async () => {
@@ -328,13 +328,13 @@ await check("AI sales reporting", async () => {
   const r = await agent(OP, "reports.sales_summary", "qa-shop")
   assert(r.json.ok && r.json.data.orders >= 1 && r.json.data.revenue > 0, JSON.stringify(r.json.data))
   const c = await agent(OP, "reports.compare_businesses", null)
-  assert(c.json.ok && c.json.data.businesses.every((b) => ["qa-shop", "noqat"].includes(b.tenant)), "compare leaked businesses")
+  assert(c.json.ok && c.json.data.businesses.every((b) => ["qa-shop", "qa-market"].includes(b.tenant)), "compare leaked businesses")
   return { revenue_bhd: r.json.data.revenue, orders: r.json.data.orders }
 })
 
 // ---------- human approval + admin isolation ----------
 await check("admin login (platform admin locally, merchant owner)", async () => {
-  const m = await http("POST", "/auth/user/emailpass", { body: S.isolation_owner ?? S.midad_owner })
+  const m = await http("POST", "/auth/user/emailpass", { body: S.isolation_owner })
   if (PLATFORM) {
     const a = await http("POST", "/auth/user/emailpass", { body: S.platform_admin })
     assert(a.json.token, "platform admin login failed")
