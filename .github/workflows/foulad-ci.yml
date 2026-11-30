@@ -133,6 +133,9 @@ jobs:
       - name: Unit tests (offline)
         if: matrix.app == 'storefront'
         run: npm run test:unit
+      - name: Unit tests (offline; the live mcp-e2e and oauth-flow tests need a server)
+        if: matrix.app == 'mcp-gateway'
+        run: node --test $(ls test/*.test.mjs | grep -vE 'mcp-e2e|oauth-flow')
       - name: Bundle check (no deploy)
         run: npx wrangler deploy --dry-run --outdir /tmp/bundle ${{ matrix.app == 'storefront' && '--env foulad' || '' }}
 

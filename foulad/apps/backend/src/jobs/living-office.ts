@@ -30,8 +30,11 @@ export async function runLivingOffice(container: any, env: NodeJS.ProcessEnv = p
   return { businesses: tenants.length, ...due, ...conditions, approvals_cancelled: approvals.cancelled, runs_abandoned: abandoned.length }
 }
 
-export default async function livingOffice(container: MedusaContainer) {
-  await withHeartbeat(container, "living-office", () => runLivingOffice(container))
+export default async function livingOffice(container: MedusaContainer, _ctx?: { scheduledFor?: Date }, env: NodeJS.ProcessEnv = process.env) {
+  // Medusa calls a job as handler(container, { scheduledFor }); the environment is only a third, test-only argument.
+  // Release flag off: no job-health row either (no writes at all on the schedule).
+  if (!featureEnabled("living_office", env)) return
+  await withHeartbeat(container, "living-office", () => runLivingOffice(container, env))
 }
 
 export const config = { name: "sedra-living-office", schedule: "*/5 * * * *" }

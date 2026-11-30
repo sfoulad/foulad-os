@@ -347,7 +347,7 @@ The Living Office is restricted to approved internal test businesses. Deploying 
 **Release flags (unset = off).** `SEDRA_LIVING_OFFICE` must be set for any of this to exist: while it is unset the
 office capabilities from this PR (`office.feed`, `office.assignment.report`, `office.assignments.*`,
 `office.ai_run.start`, `office.ai_usage`) are refused with 403 `forbidden` (`details.reason: feature_disabled`) and
-are not listed, the commerce-event subscriber and the lifecycle job do no work at all, and no activation counts.
+are not listed, the commerce-event subscriber and the lifecycle job do no work at all (not even a job-health row), and no activation counts. A recurring Sedra AI occurrence keeps its template's source, so only a person's own instruction reaches the model as an instruction.
 `SEDRA_BUSINESS_WORKSPACE` does the same for every `memory.*` capability, the `memory:read` / `memory:write` scopes
 (not offered or granted) and the workspace housekeeping job. The specialist personalisation (`office.personalisation.*`,
 PR #48) is not behind either flag. With the flag set, background work runs only for activated businesses.
