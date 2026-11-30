@@ -159,6 +159,10 @@ medusaIntegrationTestRunner({
         await mk("claim", base("bhd", { items: [item("4.000", 3)], shipping_methods: [ship("1")] }))
         await mk("edit", base("bhd", { items: [item("4.000", 3, false, { adjustments: [{ code: "P", amount: "0.5" }] })], shipping_methods: [ship("1")] }))
         await mk("two_summaries", base("bhd", { items: [item("6.000", 1)] }))
+        // Fallback path (summary without original_order_total) with credit lines below the old fixed 0.01 threshold
+        // in the currency's own unit: the engine must not get the currency, or these totals would change.
+        await mk("jpy_credit_no_orig", base("jpy", { items: [item("19.987333", 3, true)], credit_lines: [{ amount: "-1", reference: "x", reference_id: "y" }] }))
+        await mk("bhd_credit_no_orig", base("bhd", { items: [item("5.125", 2)], credit_lines: [{ amount: "0.005", reference: "x", reference_id: "y" }] }))
 
         const steps: string[] = []
         const tryStep = async (label: string, fn: () => Promise<any>) => { try { await fn(); steps.push(`ok ${label}`) } catch (e: any) { steps.push(`FAILED ${label}: ${e.message}`) } }
@@ -171,6 +175,7 @@ medusaIntegrationTestRunner({
         await tryStep("del_adjust", () => pg.raw(`update order_line_item_adjustment set deleted_at = now() where item_id in (select item_id from order_item where order_id = ?)`, [named.del_adjust]))
         await tryStep("del_credit", () => pg.raw(`update order_credit_line set deleted_at = now() where order_id = ?`, [named.del_credit]))
         await tryStep("no_summary", () => pg.raw(`delete from order_summary where order_id = ?`, [named.no_summary]))
+        for (const n of ["jpy_credit_no_orig", "bhd_credit_no_orig"]) await tryStep(`${n} strip original total`, () => pg.raw(`update order_summary set totals = totals - 'original_order_total' - 'raw_original_order_total' where order_id = ?`, [named[n]]))
         await tryStep("two_summaries", () => pg.raw(`insert into order_summary (id, order_id, version, totals, created_at, updated_at) select 'ordsum_00000rv', order_id, version, jsonb_set(totals, '{paid_total}', '999'), now(), now() from order_summary where order_id = ?`, [named.two_summaries]))
         const itemOf = (n: string) => byId.get(named[n]).items[0].id
         for (const n of ["return", "exchange", "claim"]) await tryStep(`fulfill ${n}`, () => orderSvc.registerFulfillment({ order_id: named[n], items: [{ id: itemOf(n), quantity: 3 }] }))
@@ -192,7 +197,7 @@ medusaIntegrationTestRunner({
 
         // A real return and a real exchange cannot be seeded: the order module throws while setting them up (see the
         // steps log). Everything else must have been applied, or the comparison below would not cover it.
-        for (const label of ["refund_gt_paid", "jpy paid", "del_taxline", "del_lineitem", "del_adjust", "del_credit", "no_summary", "two_summaries", "fulfill claim", "claim", "edit", "edit paid+refund"]) {
+        for (const label of ["refund_gt_paid", "jpy paid", "del_taxline", "del_lineitem", "del_adjust", "del_credit", "no_summary", "two_summaries", "jpy_credit_no_orig strip original total", "bhd_credit_no_orig strip original total", "fulfill claim", "claim", "edit", "edit paid+refund"]) {
           expect(steps).toContain(`ok ${label}`)
         }
         expect(vers.find((v: any) => v.id === named.edit).version).toBeGreaterThan(1)
@@ -200,7 +205,9 @@ medusaIntegrationTestRunner({
         const now = Date.now()
         const q = { from: new Date(now - 864e5).toISOString(), to: new Date(now + 864e5).toISOString() }
         const diffs: string[] = []
-        for (const extra of [{}, { payment_status: "not_paid" }, { payment_status: "refunded" }, { currency: "jpy" }, { currency: "kwd" }]) {
+        const { rows: stripped } = await pg.raw(`select count(*)::int as n from order_summary where order_id = any(?) and not jsonb_exists(totals, 'original_order_total')`, [[named.jpy_credit_no_orig, named.bhd_credit_no_orig]])
+        expect(stripped[0].n).toBe(2)
+        for (const extra of [{}, { payment_status: "not_paid" }, { payment_status: "refunded" }, { currency: "jpy" }, { currency: "kwd" }, { currency: "bhd" }]) {
           const fN = await next.parseFilters(c, { ...q, ...extra } as any), fO = await ref.parseFilters(c, { ...q, ...extra } as any)
           const rn = await next.salesRows(c, fN), ro = await ref.salesRows(c, fO)
           for (const [name, id] of Object.entries(named)) {
@@ -215,6 +222,9 @@ medusaIntegrationTestRunner({
           const B = JSON.stringify({ merchant_sales: await ref.salesReport(c, fO), subscriptions: await ref.subscriptionsReport(c, fO), marketplace_commissions: await ref.commissionsReport(c, fO), sedra_platform: await ref.platformOverview(c, fO) })
           if (A !== B) diffs.push(`${JSON.stringify(extra)} admin reports differ`)
         }
+        // Both credit-line orders are in the report (so the equality above covered them).
+        const rowsAll = await next.salesRows(c, await next.parseFilters(c, q as any))
+        for (const n of ["jpy_credit_no_orig", "bhd_credit_no_orig"]) expect(rowsAll.find((r) => r.id === named[n])).toBeDefined()
         if (diffs.length) console.error("[finance-equality] edge-case diffs\n" + diffs.join("\n\n"))
         expect(diffs).toEqual([])
 

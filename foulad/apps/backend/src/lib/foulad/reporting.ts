@@ -323,7 +323,7 @@ async function orderMoney(c: C, chunk: string[]): Promise<Map<string, OrderMoney
     const k = pg(c)
     // One query at a time: the pool is small (DB_POOL_MAX 5) and shared with the store API.
     const [orders, summaries, items, shipping, credit] = await sequential([
-      () => k.raw(`select id, currency_code from "order" where id = any(?)`, [chunk]),
+      () => k.raw(`select id from "order" where id = any(?)`, [chunk]),
       () => k.raw(`select s.order_id, s.totals from order_summary s join "order" o on o.id = s.order_id and s.version = o.version
               where s.order_id = any(?) and s.deleted_at is null order by s.order_id, s.id`, [chunk]),
       () => k.raw(`select oi.order_id, oi.version, oi.item_id, oi.raw_quantity, oi.raw_unit_price as detail_raw_unit_price,
@@ -357,8 +357,11 @@ async function orderMoney(c: C, chunk: string[]): Promise<Map<string, OrderMoney
     const tick = ticker()
     for (const o of orders.rows) {
       await tick()
+      // No currency_code on purpose: the previous reports loaded orders without it, so the engine's fallback
+      // (decorateCartTotals) ignored credit lines up to its fixed 0.01 threshold. With a currency it would use the
+      // currency's smallest unit instead (1 for JPY, 0.001 for BHD, KWD, OMR) and historical totals would change.
       const order: any = {
-        id: o.id, currency_code: o.currency_code,
+        id: o.id,
         credit_lines: (creditBy.get(o.id) ?? []).map((cl: any) => ({ raw_amount: cl.raw_amount })),
         // Same shape as the order module's formatOrder: quantity and (when set) unit price come from the order item.
         items: (itemsBy.get(o.id) ?? []).map((r: any) => ({
