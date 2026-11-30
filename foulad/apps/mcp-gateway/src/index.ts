@@ -59,17 +59,19 @@ const GATEWAY_TOOLS = [
   },
 ]
 
+/** The MCP server, with the Business Workspace paragraph in its instructions only when the workspace is offered. */
+function newServer(workspace: boolean) {
+  return new Server(
+    { name: "sedra", title: "Sedra", version: "0.3.0" },
+    { capabilities: { tools: {}, resources: {}, prompts: {} }, instructions: serverInstructions(workspace) }
+  )
+}
+
 /** One Durable Object per MCP session. Holds only the selected business; no business data is cached. */
 export class FouladMCP extends McpAgent<Env, State, Props> {
   initialState: State = { tenant: null }
-  server = new Server(
-    { name: "sedra", title: "Sedra", version: "0.3.0" },
-    {
-      capabilities: { tools: {}, resources: {}, prompts: {} },
-      // Without the workspace until the catalogue shows it (init); the memory_* tools may be hidden (flag off).
-      instructions: serverInstructions(false),
-    }
-  )
+  // Replaced in init() once the catalogue is read; until then, the instructions without the workspace.
+  server = newServer(false)
   private catalog_?: { at: number; value: Catalog }
 
   private api() {
@@ -86,11 +88,14 @@ export class FouladMCP extends McpAgent<Env, State, Props> {
 
   async init() {
     // Business Workspace guidance only when this credential's catalogue offers memory.context (backend flag on).
+    // Built before any handler is registered; McpAgent connects the transport to this.server after init().
+    let offered = false
     try {
-      if (this.props?.apiToken && hasWorkspace(await this.catalog())) (this.server as any)._instructions = serverInstructions(true)
+      offered = !!this.props?.apiToken && hasWorkspace(await this.catalog())
     } catch {
-      /* keep the instructions without the workspace */
+      /* the catalogue is unavailable: no workspace text */
     }
+    this.server = newServer(offered)
     this.server.setRequestHandler(ListToolsRequestSchema, async () => {
       const cat = await this.catalog()
       // Only tools this credential can actually use: in scope, not human-only, not platform-only.

@@ -37,3 +37,13 @@ test("the workspace resource is the only resource that describes the brief", () 
   assert.equal(WORKSPACE_RESOURCE.uri, "sedra://workspace")
   assert.match(WORKSPACE_RESOURCE.description, /memory_context/)
 })
+
+test("the server is built with public API in init(), after the catalogue is read and before any handler", async () => {
+  const { readFile } = await import("node:fs/promises")
+  const src = await readFile(new URL("../src/index.ts", import.meta.url), "utf8")
+  assert.doesNotMatch(src, /_instructions/)
+  const init = src.slice(src.indexOf("async init()"))
+  const built = init.indexOf("this.server = newServer(")
+  assert.ok(built > 0 && built < init.indexOf("setRequestHandler"), "this.server is replaced before handlers are registered")
+  assert.ok(init.indexOf("hasWorkspace(await this.catalog())") < built, "the catalogue is read first")
+})

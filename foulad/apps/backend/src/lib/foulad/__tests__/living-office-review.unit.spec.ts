@@ -354,27 +354,34 @@ describe("follow-up: recurring Sedra AI occurrences keep their template's source
   })
 })
 
-describe("follow-up: with the flags unset the scheduled jobs write nothing, not even a job-health row", () => {
-  it("the living-office and business-workspace jobs return before touching the container", async () => {
-    flagsOff()
-    const livingOffice = require("../../../jobs/living-office").default
-    const businessWorkspace = require("../../../jobs/business-workspace").default
-    const resolved: string[] = []
-    const c: any = { resolve: (k: string) => { resolved.push(k); throw new Error(`unexpected resolve ${k}`) } }
-    await livingOffice(c)
-    await businessWorkspace(c)
-    expect(resolved).toEqual([])
-  })
-
-  it("with the flag on the job records its run as before", async () => {
-    const livingOffice = require("../../../jobs/living-office").default
-    const s = setup()
+describe("follow-up: the scheduled jobs, called exactly as Medusa's job loader calls them", () => {
+  // Medusa 2.23.1 (framework/dist/jobs/job-loader.js) calls handler(container, { scheduledFor }).
+  const JOBS = [["living-office", "../../../jobs/living-office"], ["business-workspace", "../../../jobs/business-workspace"]] as const
+  const medusaCall = (handler: any, c: any) => handler(c, { scheduledFor: new Date() })
+  const withJobRows = (s: any) => {
     const gov = s.c.resolve(AGENT_GOVERNANCE_MODULE)
     const runs: any[] = []
-    gov.listJobRuns = async () => runs
-    gov.createJobRuns = async (d: any) => { const r = { id: "job_1", ...d }; runs.push(r); return r }
-    gov.updateJobRuns = async (d: any) => Object.assign(runs[0], d)
-    await livingOffice(s.c)
-    expect(runs[0]).toMatchObject({ name: "living-office", status: "succeeded" })
-  })
+    gov.listJobRuns = async (f: any) => runs.filter((r) => r.name === f.name)
+    gov.createJobRuns = async (d: any) => { const r = { id: `job_${runs.length + 1}`, ...d }; runs.push(r); return r }
+    gov.updateJobRuns = async (d: any) => Object.assign(runs.find((r) => r.id === d.id)!, d)
+    return runs
+  }
+
+  for (const [name, path] of JOBS) {
+    it(`${name}: with its flag on it runs and records its run`, async () => {
+      const s = setup()
+      const runs = withJobRows(s)
+      await medusaCall(require(path).default, s.c)
+      expect(runs).toEqual([expect.objectContaining({ name, status: "succeeded", runs: 1 })])
+      expect(String(runs[0].details?.skipped ?? "")).not.toMatch(/disabled/) // it did the work, not the flag-off return
+    })
+
+    it(`${name}: with its flag off it touches nothing, not even a job-health row`, async () => {
+      flagsOff()
+      const resolved: string[] = []
+      const c: any = { resolve: (k: string) => { resolved.push(k); throw new Error(`unexpected resolve ${k}`) } }
+      await medusaCall(require(path).default, c)
+      expect(resolved).toEqual([])
+    })
+  }
 })
