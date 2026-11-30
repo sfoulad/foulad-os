@@ -35,9 +35,10 @@ A provider email is **proven** to Sedra only when it is verified AND the provide
 Only a proven (printable-ASCII) email:
 
 - links a NEW sign-in to an EXISTING account (looked up case-insensitively), and only when that account's own email
-  is proven too: a `sedra_email_proven` marker in the user's metadata (written by proven sign-ins) or one of its
-  sign-in rows judged by the domain rules (rows from before the policy included; no data change). Otherwise `409
-  link_required`;
+  is proven too: a `sedra_email_proven` marker in the user's metadata (written by proven sign-ins), one of its
+  sign-in rows judged by the domain rules (rows from before the policy included; no data change), or an address an
+  operator, a Medusa admin invitation or a seed assigned (the account was not created by a sign-in). An account
+  created by a sign-in whose email proved nothing is never joined: `409 link_required`;
 - becomes a new account's email (otherwise the account gets `<provider>.<hash>@users.sedra.invalid` and the provider
   email stays on the sign-in method, recorded with `email_verified: false`);
 - auto-accepts pending invitations addressed to it (anyone else redeems the invitation code);

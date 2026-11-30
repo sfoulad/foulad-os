@@ -223,19 +223,35 @@ export function superAdminBootstrapAllowed(id: VerifiedIdentity) {
 
 /* ---------------- Identity -> user ---------------- */
 
+/** An account counts as created BY a sign-in when its first sign-in row was made within this window of the account. */
+const CREATED_BY_SIGN_IN_MS = 60_000
+
 /**
- * Whether this user's own email is proven to Sedra (returns it lowercased) or not (null). Proven when the user's
- * `sedra_email_proven` metadata marker equals it (set when a proven sign-in carried that address), or when one of
- * the user's sign-in rows proves it by the domain rules (identityRowProves: also right for rows written before this
- * policy, with no data change). Placeholder (`*.invalid`) and non-ASCII addresses are never proven. Used before
+ * Whether this user's own email can be trusted as the person's (returns it lowercased) or not (null). Used before
  * joining an account by email, before listing invitations, and for registration invitations.
+ *
+ * - Placeholder (`*.invalid`) and non-ASCII addresses: never.
+ * - The `sedra_email_proven` metadata marker equals it (written when a proven sign-in carried that address): yes.
+ * - One of the user's sign-in rows proves it by the domain rules (identityRowProves; also right for rows written
+ *   before this policy, with no data change): yes.
+ * - Otherwise it depends on who set the email. An account CREATED BY a sign-in (its first sign-in row dates from the
+ *   account's creation) got the address from that sign-in, which proved nothing (before this policy, a third-party
+ *   Google or Apple address): no. An account created by a trusted server path (an operator, a Medusa admin
+ *   invitation, which needs the emailed invite token, or a seed) has an address an operator assigned: yes. Merchant
+ *   users cannot self-register outside these paths.
  */
-export async function userEmailProven(container: Container, user: { id: string; email?: string | null; metadata?: any } | null | undefined) {
+export async function userEmailProven(container: Container, user: { id: string; email?: string | null; metadata?: any; created_at?: any } | null | undefined) {
   const email = user?.email ? String(user.email).toLowerCase() : null
   if (!email || /\.invalid$/.test(email) || !asciiEmail(email)) return null
   if (String(user!.metadata?.[PROVEN_EMAIL_KEY] ?? "").toLowerCase() === email) return email
-  const ids = await container.resolve(APP_ACCESS_MODULE).listAppIdentities({ user_id: user!.id }, { take: 50 })
-  return ids.some((i: any) => identityRowProves(i, email)) ? email : null
+  const rows = await container.resolve(APP_ACCESS_MODULE).listAppIdentities({ user_id: user!.id }, { take: 50 })
+  if (rows.some((i: any) => identityRowProves(i, email))) return email
+  if (!rows.length) return email
+  const created = user!.created_at ? new Date(user!.created_at).getTime() : NaN
+  const first = Math.min(...rows.map((r: any) => (r.created_at ? new Date(r.created_at).getTime() : NaN)).filter((t: number) => Number.isFinite(t)))
+  // Unknown timestamps count as "created by a sign-in" (fails closed).
+  const bySignIn = !Number.isFinite(created) || !Number.isFinite(first) || first - created <= CREATED_BY_SIGN_IN_MS
+  return bySignIn ? null : email
 }
 
 /**

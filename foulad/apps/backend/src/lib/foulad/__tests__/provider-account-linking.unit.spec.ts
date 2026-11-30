@@ -571,3 +571,25 @@ describe("Security review F6: non-ASCII addresses are never proven or matched", 
     expect(created.users[0].email).toMatch(/@users\.sedra\.invalid$/)
   })
 })
+
+describe("Accounts created by a trusted server path (operator, admin invitation, seed) keep their email", () => {
+  const old = new Date(Date.now() - 864e5)
+  it("a seeded vendor owner with no sign-in rows is joined by a proven sign-in (the CI vendor flows)", async () => {
+    const w = world({ users: [{ id: "u_vendor", email: "owner@qa-vendor-a.example.com", created_at: old }], invitations: [invite("owner@qa-vendor-a.example.com", "operator")] })
+    expect(await userEmailProven(w.container, w.users[0])).toBe("owner@qa-vendor-a.example.com")
+    const userId = await userForIdentity(w.container, { provider: "email", subject: "owner@qa-vendor-a.example.com", email: "owner@qa-vendor-a.example.com", emailVerified: true, emailAuthoritative: true, privateRelay: false })
+    expect(userId).toBe("u_vendor")
+    expect(w.invitations[0]).toMatchObject({ status: "accepted", accepted_by: "u_vendor" })
+    expect(w.users[0].metadata).toEqual({ sedra_email_proven: "owner@qa-vendor-a.example.com" })
+  })
+  it("an operator-created account stays trusted after it links a third-party Google address later", async () => {
+    const w = world({ users: [{ id: "u_op", email: "ops@shop.bh", created_at: old }], identities: [{ id: "i", provider: "google", user_id: "u_op", email: "ops@shop.bh", email_verified: false, created_at: new Date() }] })
+    expect(await userEmailProven(w.container, w.users[0])).toBe("ops@shop.bh")
+  })
+  it("an account created by a third-party Google sign-in stays untrusted, even after that Google account changes its email", async () => {
+    const t = new Date(Date.now() - 3600e3)
+    const w = world({ users: [{ id: "u_att", email: "victim@company.com", created_at: t }], identities: [{ id: "i", provider: "google", user_id: "u_att", email: "elsewhere@outlook.com", email_verified: true, created_at: new Date(t.getTime() + 500) }] })
+    expect(await userEmailProven(w.container, w.users[0])).toBeNull()
+    await expect(userForIdentity(w.container, { provider: "email", subject: "victim@company.com", email: "victim@company.com", emailVerified: true, emailAuthoritative: true, privateRelay: false })).rejects.toMatchObject({ details: { reason: "link_required" } })
+  })
+})

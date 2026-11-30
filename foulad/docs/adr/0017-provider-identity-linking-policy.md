@@ -27,10 +27,13 @@ relying parties to key on `sub` ([OpenID Connect](https://developers.google.com/
 3a. Joining needs BOTH emails proven: the new sign-in's AND the existing account's own. An account whose email nobody
    proved (a stock email-and-password shopper registration, or a merchant or shopper account created before this
    policy from a third-party Google or Apple address) is never joined by email; it answers 409 link_required.
-   - Merchant: the account's email is proven by a `sedra_email_proven` marker in the user's metadata (written when a
-     proven sign-in carries that address, and at creation) or by one of its sign-in rows judged by the domain rules
-     (email code; Google Gmail; Apple relay or Apple domains). Rows from before this policy are judged the same way,
-     with no data change; a Workspace account becomes proven at its next Workspace sign-in.
+   - Merchant: the account's email counts when a `sedra_email_proven` marker in the user's metadata equals it
+     (written when a proven sign-in carries that address, and at creation), or one of its sign-in rows proves it by
+     the domain rules (email code; Google Gmail; Apple relay or Apple domains; rows from before this policy included,
+     no data change), or the account was NOT created by a sign-in: an operator, a Medusa admin invitation (emailed
+     token) or a seed assigned the address (no sign-in row within 60 s of the account's creation). An account created
+     by a sign-in whose email proved nothing stays unproven, even if that provider account changes its email later. A
+     Workspace account becomes proven at its next Workspace sign-in. Merchant users cannot self-register otherwise.
    - Shopper: by an email-code method, or a method whose `email_authoritative` (or, for older rows, the domain rules)
      proves it. Email-and-password registrations prove nothing.
 4. An unproven email at an existing account: `409 conflict`, `details.reason = "link_required"`,
