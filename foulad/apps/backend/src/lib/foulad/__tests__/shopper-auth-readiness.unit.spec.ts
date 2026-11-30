@@ -21,6 +21,7 @@ import { sendEmail } from "../email"
 import { consumeEmailCode, customerProviders, isTestPhoneNumber, methodPhoneVerified, phoneTokenUsedKey, startEmailSignIn, verifyFirebasePhone } from "../customer-auth"
 import { checkoutPolicy, liveSignInMethods } from "../checkout-policy"
 import { kvClaimOnce, kvCount } from "../onboarding/kv"
+import { setPhoneSmsSnapshotForTests } from "../shopper-phone/settings"
 import { summarizePhoneIdentities } from "../../../migration-scripts/shopper-phone-identities-audit"
 
 const LOCAL = { NODE_ENV: "test" }
@@ -29,6 +30,9 @@ const GOOGLE = { CUSTOMER_GOOGLE_CLIENT_ID: "web.apps.googleusercontent.com", CU
 const APPLE = { CUSTOMER_APPLE_SERVICES_ID: "com.sedra.web", APPLE_AUDIENCES: "com.sedra.app,com.sedra.web" }
 const PHONE = { FIREBASE_PROJECT_ID: "proj", CUSTOMER_PHONE_SIGNIN: "1" }
 const RESEND = { RESEND_API_KEY: "k", SEDRA_EMAIL_FROM: "Sedra <no-reply@example.test>" }
+/** ADR 0018: Core's Identity Toolkit key and the platform admin's SMS activation (shopper-phone/settings.ts). */
+const SMS_KEY = { FIREBASE_AUTH_SERVER_API_KEY: "server-key" }
+const SMS_ON = { loaded_at: Date.now(), sms_enabled: true, daily_limit: 10, monthly_limit: 300, breaker_open_until: null }
 /** Production as configured on 2026-11-30 (names from Railway; no email or web sign-in variables). */
 const PROD_TODAY = { ...PROD, ...PHONE, GOOGLE_AUDIENCES: "ios", APPLE_AUDIENCES: "com.sedra.app" }
 
@@ -62,7 +66,10 @@ describe("availability: Core reports operational, test-only or off", () => {
     expect(customerAuthStatus({ ...PROD, ...APPLE, SEDRA_APPLE_PRODUCTION: "1" }).apple.status).toBe("production")
     expect(customerAuthStatus({ ...PROD, ...RESEND }).email.reason).toBe("awaiting_validation")
     expect(customerAuthStatus({ ...PROD, ...RESEND, SEDRA_EMAIL_PRODUCTION: "1" }).email.status).toBe("production")
-    expect(customerAuthStatus({ ...PROD, ...PHONE, SEDRA_PHONE_PRODUCTION: "1" }).phone.status).toBe("production")
+    // Phone (ADR 0018): the owner's switch is not enough; Core's server key and the platform admin's SMS activation
+    // (with limits above zero) are needed too.
+    expect(customerAuthStatus({ ...PROD, ...PHONE, SEDRA_PHONE_PRODUCTION: "1" }, null).phone).toMatchObject({ status: "test_only", reason: "sms_not_activated" })
+    expect(customerAuthStatus({ ...PROD, ...PHONE, ...SMS_KEY, SEDRA_PHONE_PRODUCTION: "1" }, SMS_ON).phone.status).toBe("production")
     // A switch without configuration does nothing.
     expect(customerAuthStatus({ ...PROD, SEDRA_GOOGLE_PRODUCTION: "1", SEDRA_EMAIL_PRODUCTION: "1" })).toMatchObject({ google: { status: "off" }, email: { status: "off" } })
     expect(customerAuthStatus({ ...PROD, ...GOOGLE, GOOGLE_AUDIENCES: "ios", SEDRA_GOOGLE_PRODUCTION: "1" }).google.status).toBe("off")
@@ -83,7 +90,9 @@ describe("availability: Core reports operational, test-only or off", () => {
     expect(liveSignInMethods(PROD_TODAY)).toEqual({ email: false, apple: false, google: false, phone: false })
     const p = checkoutPolicy({ settings: { checkout: { guest_checkout: false } } }, liveSignInMethods(PROD_TODAY), PROD_TODAY)
     expect(p).toMatchObject({ sign_in_required: true, sign_in_available: false, checkout_blocked_reason: "sign_in_unavailable" })
-    expect(liveSignInMethods({ ...PROD_TODAY, SEDRA_PHONE_PRODUCTION: "1" }).phone).toBe(true)
+    expect(liveSignInMethods({ ...PROD_TODAY, SEDRA_PHONE_PRODUCTION: "1" }).phone).toBe(false) // SMS not activated (ADR 0018)
+    setPhoneSmsSnapshotForTests(SMS_ON)
+    try { expect(liveSignInMethods({ ...PROD_TODAY, ...SMS_KEY, SEDRA_PHONE_PRODUCTION: "1" }).phone).toBe(true) } finally { setPhoneSmsSnapshotForTests(null) }
   })
 })
 

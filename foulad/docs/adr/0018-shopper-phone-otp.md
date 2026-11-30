@@ -1,0 +1,160 @@
+# ADR 0018: Shopper phone OTP through Core, with enforced SMS spending limits
+
+Status: proposed (lane PH1, owner decision 2026-11-30). Production SMS stays **disabled**: nothing in this change
+turns it on.
+
+**Context.** The owner made phone OTP a fully supported shopper sign-in method, next to email codes, Google and Apple,
+for numbers in Bahrain, Saudi Arabia, the UAE, Kuwait, Qatar and Oman. Real SMS costs money per message
+(Firebase Authentication bills per SMS on Blaze). The owner wants spending controls that stop sending, not billing
+alerts. Before this change, a client could get a Firebase phone token by calling Firebase directly (the Firebase web
+API key is public) and Core accepted it (`POST /sedra/customer/auth/id-token {provider: "phone"}`). Any limit Core
+kept could therefore be bypassed, and Core never saw the SMS.
+
+Facts checked on 2026-11-30 against official documentation:
+
+| Fact | Source |
+| --- | --- |
+| Price per SMS sent, USD: BH 0.04, AE 0.09, OM 0.11, SA 0.18, QA 0.19, KW 0.22 (others up to 0.46) | [Identity Platform pricing](https://cloud.google.com/identity-platform/pricing), section "For phone authentication and multi-factor authentication" |
+| "The first ten SMS that you send per day are not billed." The page does not say whether this is per project or per billing account | same page |
+| SMS needs a Cloud Billing account (Blaze). Since September 2024 Spark sends no SMS | [Firebase pricing](https://firebase.google.com/pricing) ("Phone Auth: Blaze, billed per SMS sent"), [Auth FAQ](https://firebase.google.com/docs/auth/faq-and-troubleshooting) |
+| Firebase Authentication (not upgraded): 3,000 SMS a day per project. Identity Platform with billing: no SMS/day limit. Per IP: 150 verification requests an hour, 50 SMS a minute, 500 SMS an hour. Plus an unpublished per-number limit | [Auth limits](https://firebase.google.com/docs/auth/limits), [Identity Platform quotas](https://cloud.google.com/identity-platform/quotas) |
+| Budgets are alerts only and do not pause services. Spend-cap budgets exist only for AI Logic, App Hosting, Cloud Functions and Extensions, not Authentication | [Avoid surprise bills](https://firebase.google.com/docs/projects/billing/avoid-surprise-bills) |
+| SMS region policy: allowlist-only or denylist-only. Enforcement is immediate, based on the number's region code. New projects allow no regions | [SMS regions](https://docs.cloud.google.com/identity-platform/docs/admin/sms-regions), [Web phone auth](https://firebase.google.com/docs/auth/web/phone-auth) |
+| App Check can be enforced for Authentication (Preview). It requires the upgrade to Firebase Authentication with Identity Platform. It covers SendVerificationCode and SignInWithPhoneNumber, and takes up to 15 minutes to apply. It does not stop abuse through the real app | [App Check](https://firebase.google.com/docs/app-check), [Enable enforcement](https://firebase.google.com/docs/app-check/enable-enforcement), [Identity Platform App Check](https://docs.cloud.google.com/identity-platform/docs/admin/app-check-integration), [Auth FAQ](https://firebase.google.com/docs/auth/faq-and-troubleshooting) |
+| `accounts:sendVerificationCode` takes `phoneNumber` plus one of: `recaptchaToken`; a reCAPTCHA Enterprise `captchaResponse` with `clientType` and `recaptchaVersion`; an iOS receipt; or a Play Integrity token. The SMS language comes from the `X-Firebase-Locale` header | [sendVerificationCode](https://cloud.google.com/identity-platform/docs/reference/rest/v1/accounts/sendVerificationCode), [signInWithPhoneNumber](https://cloud.google.com/identity-platform/docs/reference/rest/v1/accounts/signInWithPhoneNumber) |
+| reCAPTCHA SMS defense (Preview) scores toll-fraud risk and blocks above a threshold. The recommended starting threshold is 0.5. The Firebase web SDK uses the action name `sendVerificationCode` | [reCAPTCHA SMS defense](https://cloud.google.com/identity-platform/docs/recaptcha-tfp), Firebase JS SDK `packages/auth/src/api/index.ts` |
+| An App Check token is verified with the JWKS `https://firebaseappcheck.googleapis.com/v1/jwks`: RS256, typ JWT, issuer `https://firebaseappcheck.googleapis.com/<project number>`, audience including `projects/<project number>` | [Custom backend](https://firebase.google.com/docs/app-check/custom-resource-backend) |
+| API quotas cap requests per API, per minute or per day, not money. Enforcement has latency | [Capping API usage](https://cloud.google.com/apis/docs/capping-api-usage) |
+
+**Decision.**
+
+1. **Core is the only sender of real shopper SMS.**
+   - `POST /sedra/customer/auth/phone/start` runs every check, then calls Identity Toolkit
+     `accounts:sendVerificationCode` server-side. It uses a key only Core holds (`FIREBASE_AUTH_SERVER_API_KEY`) and
+     forwards the client's reCAPTCHA Enterprise token and App Check token.
+   - The Firebase `sessionInfo` stays in Core. The client gets an opaque `verification_id`.
+   - `POST /sedra/customer/auth/phone/verify` calls `accounts:signInWithPhoneNumber`. It then verifies the returned
+     Firebase ID token the same way as before (signature, project, `auth_time` within 10 minutes, one atomic use) and
+     checks that the token's number matches the number the code was sent to.
+   - A Firebase token for a **real** number presented to `id-token` is refused (`phone_flow_required`). Fictional
+     test numbers stay accepted there for QA; Firebase sends them no SMS.
+2. **Enforced limits, one atomic reservation per send.**
+   - All checks run in one Postgres transaction: conditional upserts on `foulad_sms_counter`, in key order. Of two
+     concurrent sends at a limit, exactly one passes (proven on Postgres).
+   - Limits:
+     - spending budget per UTC day (default **10**) and per UTC month (default 300);
+     - per number: 3 an hour, 5 a day;
+     - per IP: 5 an hour, 10 a day;
+     - per device: 5 a day;
+     - resend cooldown: 60 s;
+     - burst: more than 5 SMS in 10 minutes opens a **circuit breaker** that pauses all sending for 60 minutes.
+   - All values are configurable by the platform admin.
+   - A request that Firebase definitely refused gives the budget back. An unknown failure keeps it spent.
+   - Settings are read fresh before every send, so turning SMS off takes effect immediately on every instance.
+3. **Production needs four things:**
+   - `SEDRA_PHONE_PRODUCTION=1` (owner: Blaze and a real-device test done);
+   - the server key;
+   - the platform admin's activation (`sms_enabled`, default **false**);
+   - daily and monthly limits above zero, with the breaker closed.
+
+   Otherwise phone is `test_only` (fictional numbers only, never a real SMS) or `off`. Core reports exactly this:
+   - `GET /sedra/customer/auth/providers`: the `phone` boolean and `methods.phone`, with reason `sms_not_activated`.
+     #73's checkout rule reads it through `productionSignInMethods()` / `offeredSignInMethods()`;
+   - `GET /sedra/customer/auth/phone/config`;
+   - the admin view.
+4. **Countries.** The six countries only, checked by Core before anything is sent: `phone_country_not_supported`
+   (400) for any other country. Only mobile numbers are accepted. The Firebase SMS region policy should hold the same
+   allowlist (owner step).
+5. **Country and language.** The preselected country is the first supported value of: the explicit choice, the
+   storefront region, the device or browser locale, Accept-Language, else BH. The shopper can always change it. The
+   SMS language (`ar` or `en`) follows the shopper's locale, sent to Firebase as `X-Firebase-Locale`. Error messages
+   carry en/ar `user_message`.
+6. **App Check.** Core verifies the `X-Firebase-AppCheck` token itself. It is required by default in production
+   (`SEDRA_PHONE_APP_CHECK=optional` relaxes it); an invalid token is always refused. Web, with reCAPTCHA
+   Enterprise, is the primary path. Native apps can send the same header later, but none is required today.
+7. **Identity and linking** (principles of ADR 0017):
+   - The verified number in E.164 is the identity: a `sedra_phone` method with `entity_id` = the number. Older
+     methods keyed by the Firebase uid are still found and never re-keyed.
+   - Each sign-in records `phone_e164`, `phone_verified_at`, `phone_production` and `phone_test_number`. #78's
+     `customerHasVerifiedPhone` counts only production verifications of real numbers, which satisfies mandatory
+     sign-in (#73).
+   - A phone sign-in never joins an account by anything else.
+   - Linking is only from a signed-in session with a sign-in in the last 10 minutes (`auth_time`), plus the fresh SMS
+     proof: the person proves both.
+   - A number held by another account is refused (`phone_in_use`), so nothing is merged and no order moves.
+   - One number per account: a new verified number replaces the old one.
+   - The `(provider, entity_id)` unique index prevents duplicates.
+   - Every creation, link, refusal, replacement and move is audited with a masked number.
+8. **Recycled numbers.** A number not verified for `recycle_after_days` (180) is dormant.
+   - Signing in with a dormant number asks the person first (`phone_reassignment_check`: `continue` or
+     `new_account`). The answer is sent with the same `verification_id`, so no new SMS is needed.
+   - An account that also has another method cannot be entered with a dormant number (`phone_step_up_required`): the
+     person signs in with the other method and verifies the number again from the account.
+   - `new_account`, or linking a dormant number from another signed-in account, retires the number from the old
+     account. That account keeps its orders, addresses and other methods.
+   - Residual risk: on a dormant **phone-only** account, a new holder who answers "continue" gets in. Mitigation: ask
+     phone-only shoppers to add an email.
+9. **Platform admin.** `GET /admin/sedra/shopper-phone` returns:
+   - true availability and its reasons;
+   - activation and limits;
+   - SMS sent today and this month, per country;
+   - the **estimated** cost from the verified prices;
+   - breaker state and settings history.
+
+   `POST .../settings` and `POST .../breaker/reset` change them; both need a reason, record a revision and are
+   audited. Access: `platformAdminGuard` (`/admin*`), RBAC `authorize({ resource: "sedra_shopper_phone" })` (a no-op
+   until the RBAC module is installed) and a platform-admin check in each route.
+10. **Client IP.** The storefront Worker calls Core server-side, so Core sees Cloudflare's address. Per-IP limits use
+    a client IP only when it identifies the person:
+    - an IP the Worker signs with `SEDRA_STOREFRONT_IP_SECRET` (same headers and HMAC as the MCP gateway);
+    - the gateway's own signed IP;
+    - a direct client.
+
+    Otherwise per-IP limits are skipped and the per-number, per-device and global limits still apply. A bare
+    `cf-worker` header is never trusted.
+
+**Which layer enforces what.**
+
+| Control | Core (this change, in force once deployed) | Firebase / Google Cloud (owner console steps) |
+| --- | --- | --- |
+| Daily and monthly SMS budget | Yes, atomic, refuses before sending | No equivalent. Budgets are alerts only. The Firebase Auth 3,000/day ceiling is not a spending control |
+| Six-country allowlist | Yes | SMS region policy, allowlist-only |
+| Per number, per IP, per device, cooldown, attempts | Yes | Firebase's own per-IP and per-number limits (fixed) |
+| Circuit breaker | Yes | - |
+| App Check | Verified by Core | Enforcement on Authentication (Preview, needs the Identity Platform upgrade) |
+| Bot and toll-fraud scoring | Requires the reCAPTCHA token | reCAPTCHA Enterprise / SMS defense (Preview) |
+| No direct client sending | Refuses real-number tokens not obtained through Core | **Hard stop:** remove the Identity Toolkit API from every client API key's API restrictions, so only Core's server key can call `sendVerificationCode` |
+
+**Remaining bypass until the owner's steps are done.** Core's limits cover every SMS Core sends, and Core no longer
+accepts a token for a real number that it did not issue. But while the public web key may call the Identity Toolkit
+API, anyone can still make Firebase **send** SMS (cost) by calling `sendVerificationCode` directly, even though the
+result is useless at Sedra. Only the API-key restriction closes that path. The region policy limits it to the six
+countries, App Check enforcement and reCAPTCHA make it harder, and lowering the Identity Toolkit quota caps all
+Identity Toolkit traffic, not SMS. Before the key restriction, check:
+- the merchant phone flows. `/me/phone` and the MCP gateway's phone page use the Firebase JS SDK with the web key
+  when `SEDRA_PHONE_VERIFICATION=1`; they must move to the Core-proxied path first (follow-up). Both are off in
+  production today;
+- that the web key keeps the Firebase App Check API for the App Check token exchange.
+
+**Consequences.**
+- New table `foulad_sms_counter` (onboarding module, generated migration).
+- Settings live in `foulad_onboarding_setting` (key `shopper_phone_sms`, with revisions).
+- Firebase sees Core's egress IP for every proxied call, so its per-IP limits become a ceiling for Sedra as a whole:
+  150 verification requests an hour, 50 SMS a minute and 500 an hour. That is far above the 10-a-day default.
+- The web flow needs a small script on the sign-in page (reCAPTCHA Enterprise and App Check). The account pages are
+  script-free today (ADR 0006), so the storefront needs a scoped exception.
+- Real numbers no longer sign in through `id-token`. No client uses that path today.
+
+**Guarded by.**
+- `src/lib/foulad/__tests__/shopper-phone.unit.spec.ts`: allowlist, country selection, locale, production default
+  off, availability, every limit, breaker, refunds, App Check, reCAPTCHA forwarding, client IP, attempts, bypass
+  refusal, recent-auth for linking, admin estimate. Firebase is mocked.
+- `integration-tests/http/shopper-phone.spec.ts` on Postgres:
+  - parallel sends at a limit;
+  - no duplicates;
+  - no silent merge and orders kept;
+  - recycled numbers and step-up;
+  - audit;
+  - admin 401/403/200;
+  - public config without internals.
+- `shopper-auth-readiness.unit.spec.ts` (#78): availability rules.

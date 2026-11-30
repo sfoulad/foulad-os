@@ -1,6 +1,7 @@
 import { emailConfigured } from "./email"
 import { isLocalDevelopment } from "./runtime-env"
 import { emailBudgetExhausted } from "./email-budget"
+import { phoneSmsSnapshot, smsActivated, type PhoneSmsSnapshot } from "./shopper-phone/settings"
 
 /**
  * Authoritative availability of each shopper sign-in method (owner decision 2026-11-30: Core is the source of truth
@@ -16,7 +17,9 @@ import { emailBudgetExhausted } from "./email-budget"
  *   the provider is authoritative for the address, see the provider linking policy) or "phone".
  * - `reason` (only when not production): "not_configured", "awaiting_validation" (configured, the owner's production
  *   switch SEDRA_EMAIL_PRODUCTION / SEDRA_GOOGLE_PRODUCTION / SEDRA_APPLE_PRODUCTION is not 1), "test_numbers_only"
- *   (phone without SEDRA_PHONE_PRODUCTION), "development_log_only" or
+ *   (phone without SEDRA_PHONE_PRODUCTION), "sms_not_activated" (phone with SEDRA_PHONE_PRODUCTION, but the platform
+ *   admin's SMS activation is off, a daily or monthly SMS limit is 0, the SMS circuit breaker is open, or the server
+ *   key FIREBASE_AUTH_SERVER_API_KEY that Core sends SMS with is missing: ADR 0018), "development_log_only" or
  *   "monthly_limit_reached" (the email sending cap, email-budget.ts: email is then off until next month).
  *
  * Clients render a method for shoppers only when `production` is true (test tooling may use `available`). Checkout
@@ -25,7 +28,7 @@ import { emailBudgetExhausted } from "./email-budget"
  */
 type Env = Record<string, string | undefined>
 export type ShopperMethod = "email" | "apple" | "google" | "phone"
-export type MethodReason = "not_configured" | "awaiting_validation" | "test_numbers_only" | "development_log_only" | "monthly_limit_reached"
+export type MethodReason = "not_configured" | "awaiting_validation" | "test_numbers_only" | "sms_not_activated" | "development_log_only" | "monthly_limit_reached"
 export type MethodStatus = { available: boolean; production: boolean; status: "production" | "test_only" | "off"; proves: "email" | "phone"; reason?: MethodReason }
 
 const list = (v?: string) => (v ?? "").split(",").map((x) => x.trim()).filter(Boolean)
@@ -36,7 +39,11 @@ const make = (available: boolean, production: boolean, proves: MethodStatus["pro
   ...(production ? {} : { reason: available ? testReason : "not_configured" }),
 })
 
-export function customerAuthStatus(env: Env = process.env): Record<ShopperMethod, MethodStatus> {
+/**
+ * `sms`: the platform admin's shopper SMS activation (shopper-phone/settings.ts), from a per-process snapshot
+ * refreshed at most every 30 s; null (not loaded yet) means not activated, so phone fails closed.
+ */
+export function customerAuthStatus(env: Env = process.env, sms: PhoneSmsSnapshot | null = phoneSmsSnapshot()): Record<ShopperMethod, MethodStatus> {
   const emailReal = emailConfigured(env)
   const email = emailReal || isLocalDevelopment(env)
   const apple = !!env.CUSTOMER_APPLE_SERVICES_ID && list(env.APPLE_AUDIENCES).includes(env.CUSTOMER_APPLE_SERVICES_ID)
@@ -51,7 +58,9 @@ export function customerAuthStatus(env: Env = process.env): Record<ShopperMethod
     email: make(email, emailReal && on("SEDRA_EMAIL_PRODUCTION"), "email", emailReal ? "awaiting_validation" : "development_log_only"),
     apple: make(apple, apple && on("SEDRA_APPLE_PRODUCTION"), "email", "awaiting_validation"),
     google: make(google, google && on("SEDRA_GOOGLE_PRODUCTION"), "email", "awaiting_validation"),
-    phone: make(phone, phone && on("SEDRA_PHONE_PRODUCTION"), "phone", "test_numbers_only"),
+    // Phone production (ADR 0018): the owner's switch AND the platform admin's SMS activation within limits AND the
+    // server key Core sends SMS with. Core is the only sender of real SMS.
+    phone: make(phone, phone && on("SEDRA_PHONE_PRODUCTION") && !!env.FIREBASE_AUTH_SERVER_API_KEY && smsActivated(sms), "phone", on("SEDRA_PHONE_PRODUCTION") ? "sms_not_activated" : "test_numbers_only"),
   }
   // Monthly sending cap reached: email codes are not operational (nothing can be sent) until next month.
   if (emailReal && emailBudgetExhausted(env)) out.email = { available: false, production: false, status: "off", proves: "email", reason: "monthly_limit_reached" }
@@ -63,15 +72,15 @@ export function customerAuthStatus(env: Env = process.env): Record<ShopperMethod
  * or test process also offers test-only methods (logged email codes, Firebase test numbers) so it can be exercised.
  * This is the meaning of the legacy booleans of GET /sedra/customer/auth/providers and of checkout's "live" methods.
  */
-export function offeredSignInMethods(env: Env = process.env): Record<ShopperMethod, boolean> {
-  const s = customerAuthStatus(env)
+export function offeredSignInMethods(env: Env = process.env, sms: PhoneSmsSnapshot | null = phoneSmsSnapshot()): Record<ShopperMethod, boolean> {
+  const s = customerAuthStatus(env, sms)
   const local = isLocalDevelopment(env)
   const on = (m: MethodStatus) => m.production || (local && m.available)
   return { email: on(s.email), apple: on(s.apple), google: on(s.google), phone: on(s.phone) }
 }
 
 /** Methods a real shopper can use now (checkout's "is a sign-in method live" question). */
-export function productionSignInMethods(env: Env = process.env): Record<ShopperMethod, boolean> {
-  const s = customerAuthStatus(env)
+export function productionSignInMethods(env: Env = process.env, sms: PhoneSmsSnapshot | null = phoneSmsSnapshot()): Record<ShopperMethod, boolean> {
+  const s = customerAuthStatus(env, sms)
   return { email: s.email.production, apple: s.apple.production, google: s.google.production, phone: s.phone.production }
 }

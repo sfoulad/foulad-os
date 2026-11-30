@@ -1,4 +1,5 @@
-import { authenticate, defineMiddlewares } from "@medusajs/framework/http"
+import { authenticate, authorize, defineMiddlewares } from "@medusajs/framework/http"
+import "../types/rbac"
 import type { MedusaNextFunction, MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { isPlatformAdmin } from "../lib/foulad/actor"
@@ -150,6 +151,10 @@ export default defineMiddlewares({
     // Payment providers (inside the payment module) need the application container; see lib/foulad/root-container.
     { matcher: "*", middlewares: [(req: any, _res: any, next: any) => { setRootContainer(req.scope); next() }] },
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
+    // Shopper phone SMS controls (ADR 0018): platform administrators only (platformAdminGuard above and the route's
+    // own check), plus RBAC policies when the RBAC module is installed.
+    { matcher: "/admin/sedra/shopper-phone", methods: ["GET"], middlewares: [authorize({ resource: "sedra_shopper_phone", operation: "read" })] },
+    { matcher: "/admin/sedra/shopper-phone/*", methods: ["POST"], middlewares: [authorize({ resource: "sedra_shopper_phone", operation: "update" })] },
     // Profile photos are sent as base64 JSON (at most 2 MB decoded); everything else keeps the default limit.
     { matcher: "/sedra/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },
     { matcher: "/foulad/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },

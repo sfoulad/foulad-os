@@ -44,8 +44,8 @@ record (CORE-042 A2), no sending DKIM.
     `development_log_only`, `monthly_limit_reached`.
   - `proves`: `email` or `phone`.
 
-Phone fits the same model with no change for lane PH1: `available` from its configuration, `production` from
-`SEDRA_PHONE_PRODUCTION`.
+Phone (lane PH1, ADR 0018): `available` from its configuration; `production` needs `SEDRA_PHONE_PRODUCTION` AND
+the server key AND the platform admin's SMS activation with limits above zero (reason `sms_not_activated` otherwise).
 
 | Reader | Reads | Effect |
 | --- | --- | --- |
@@ -111,6 +111,12 @@ Off in production (decision 3); built in lane PH1. Already in #78:
   method;
 - `customerHasVerifiedPhone` trusts only production verifications of real numbers;
 - a read-only deploy audit (`migration-scripts/shopper-phone-identities-audit.ts`) counts existing phone identities.
+
+Lane PH1 (ADR 0018, `adr/0018-shopper-phone-otp.md`): Core sends every shopper SMS itself (`phone/start`,
+`phone/verify`) within enforced limits (daily and monthly budget, per number, IP and device, cooldown, circuit
+breaker), for the six Gulf countries only, with App Check and reCAPTCHA Enterprise. Platform-admin controls are
+under `/admin/sedra/shopper-phone`. A real number's Firebase token is no longer accepted on `id-token`. Owner steps:
+`owner-auth-setup-checklist-firebase.md`.
 
 ## 4. Cost
 

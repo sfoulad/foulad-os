@@ -52,6 +52,32 @@ export const USER_MESSAGE: Record<FouladErrorCode, { en: string; ar: string }> =
  */
 export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
   business_suspended: { en: "This business is suspended. Changes are disabled until it is reactivated", ar: "هذا النشاط التجاري موقوف. التعديلات معطلة حتى تتم إعادة تفعيله" },
+  // Shopper phone sign-in (ADR 0018).
+  phone_country_not_supported: { en: "Phone sign-in is available for Bahrain, Saudi Arabia, the UAE, Kuwait, Qatar and Oman numbers", ar: "تسجيل الدخول بالهاتف متاح لأرقام البحرين والسعودية والإمارات والكويت وقطر وعُمان" },
+  invalid_phone: { en: "Enter a valid mobile number", ar: "أدخل رقم هاتف محمول صحيحًا" },
+  not_a_mobile_number: { en: "Use a mobile number that can receive text messages", ar: "استخدم رقم هاتف محمول يستقبل الرسائل النصية" },
+  phone_unavailable: { en: "Phone sign-in is not available. Use another sign-in method", ar: "تسجيل الدخول بالهاتف غير متاح. استخدم طريقة أخرى لتسجيل الدخول" },
+  phone_test_only: { en: "Phone sign-in is not available yet. Use another sign-in method", ar: "تسجيل الدخول بالهاتف غير متاح بعد. استخدم طريقة أخرى لتسجيل الدخول" },
+  phone_sms_paused: { en: "Phone sign-in is paused for now. Use another sign-in method", ar: "تسجيل الدخول بالهاتف متوقف حاليًا. استخدم طريقة أخرى لتسجيل الدخول" },
+  sms_daily_limit_reached: { en: "Phone sign-in is unavailable for the rest of today. Use another sign-in method", ar: "تسجيل الدخول بالهاتف غير متاح لبقية اليوم. استخدم طريقة أخرى لتسجيل الدخول" },
+  sms_monthly_limit_reached: { en: "Phone sign-in is unavailable for now. Use another sign-in method", ar: "تسجيل الدخول بالهاتف غير متاح حاليًا. استخدم طريقة أخرى لتسجيل الدخول" },
+  resend_cooldown: { en: "Wait a moment before asking for another code", ar: "انتظر قليلًا قبل طلب رمز جديد" },
+  phone_rate_limited: { en: "Too many codes for this number. Try again later", ar: "طلبات رموز كثيرة لهذا الرقم. حاول لاحقًا" },
+  ip_rate_limited: { en: "Too many codes requested from this network. Try again later", ar: "طلبات رموز كثيرة من هذه الشبكة. حاول لاحقًا" },
+  device_rate_limited: { en: "Too many codes requested from this device. Try again tomorrow", ar: "طلبات رموز كثيرة من هذا الجهاز. حاول غدًا" },
+  provider_rate_limited: { en: "Too many codes. Try again later", ar: "طلبات رموز كثيرة. حاول لاحقًا" },
+  captcha_failed: { en: "We could not confirm you are not a robot. Try again", ar: "تعذّر التأكد من أنك لست روبوتًا. حاول مرة أخرى" },
+  app_check_required: { en: "This app could not be verified. Update the app or reload the page", ar: "تعذّر التحقق من التطبيق. حدّث التطبيق أو أعد تحميل الصفحة" },
+  app_check_invalid: { en: "This app could not be verified. Update the app or reload the page", ar: "تعذّر التحقق من التطبيق. حدّث التطبيق أو أعد تحميل الصفحة" },
+  invalid_code: { en: "That code is not right", ar: "الرمز غير صحيح" },
+  invalid_code_format: { en: "Enter the 6-digit code", ar: "أدخل الرمز المكوّن من 6 أرقام" },
+  code_expired: { en: "The code expired. Ask for a new one", ar: "انتهت صلاحية الرمز. اطلب رمزًا جديدًا" },
+  too_many_attempts: { en: "Too many attempts. Ask for a new code later", ar: "محاولات كثيرة. اطلب رمزًا جديدًا لاحقًا" },
+  phone_in_use: { en: "This number is already used by another Sedra account", ar: "هذا الرقم مستخدم في حساب سدرة آخر" },
+  phone_reassignment_check: { en: "This number has not been used for a while. Is this your account?", ar: "لم يُستخدم هذا الرقم منذ مدة. هل هذا حسابك؟" },
+  phone_step_up_required: { en: "Sign in with your other method, then verify this number again from your account", ar: "سجّل الدخول بطريقتك الأخرى، ثم تحقق من هذا الرقم مرة أخرى من حسابك" },
+  recent_auth_required: { en: "Please sign in again, then add your mobile number", ar: "يرجى تسجيل الدخول مرة أخرى، ثم إضافة رقم هاتفك" },
+  phone_flow_required: { en: "Update the app to sign in with your phone", ar: "حدّث التطبيق لتسجيل الدخول برقم هاتفك" },
 }
 
 /** Predictable, machine-readable error used across REST, MCP and devices. */

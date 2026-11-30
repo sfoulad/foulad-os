@@ -10,6 +10,9 @@ import { customerAuthStatus, offeredSignInMethods } from "./customer-auth-status
 import { assertEmailBudget } from "./email-budget"
 import { EMAIL_CODE_LIMITS, emailCodeSendCheck, emailCodeVerifyCheck, lockout, recordEmailCodeFailure } from "./email-code-limits"
 import { kvClaimOnce, withLock } from "./onboarding/kv"
+// Used at call time only (shopper-phone/identity imports mintCustomerToken from here).
+import { phoneSignIn } from "./shopper-phone/identity"
+import { loadPhoneSmsSettings } from "./shopper-phone/settings"
 
 
 /**
@@ -170,25 +173,18 @@ export function isTestPhoneNumber(e164: string, env: Record<string, string | und
   return FICTIONAL_NUMBER.test(n) || list(env.FIREBASE_TEST_PHONE_NUMBERS).map((x) => x.replace(/[\s()-]/g, "")).includes(n)
 }
 
-/**
- * Records the verification on the phone sign-in method (provider identity user_metadata), refreshed at every phone
- * sign-in: phone_e164, phone_verified_at, phone_production (real SMS was live: SEDRA_PHONE_PRODUCTION=1) and
- * phone_test_number. customerHasVerifiedPhone trusts only a production verification of a real number.
- */
-async function recordPhoneVerification(c: C, subject: string, phone: string) {
-  const auth = c.resolve(Modules.AUTH)
-  const [pi] = await auth.listProviderIdentities({ provider: "sedra_phone", entity_id: subject }, { take: 1 })
-  if (!pi) return
-  await auth.updateProviderIdentities([{ id: pi.id, user_metadata: { ...(pi.user_metadata ?? {}), phone_e164: phone, phone_verified_at: new Date().toISOString(), phone_production: process.env.SEDRA_PHONE_PRODUCTION === "1", phone_test_number: isTestPhoneNumber(phone) } }])
-}
-
 export async function signInWithProviderToken(c: C, provider: "apple" | "google" | "phone", idToken: string, nonce?: string, fullName?: string | null, linkTo?: string | null) {
   if (provider === "phone") {
     const p = await verifyFirebasePhone(idToken, c)
-    // A phone number never links to an existing account by itself (no email proof): new account, or explicit linking.
-    const out = await signInIdentity(c, { provider: "sedra_phone", subject: p.subject, email: null, emailVerified: false, privateRelay: false }, linkTo)
-    await recordPhoneVerification(c, p.subject, p.phone)
-    return out
+    // ADR 0018: real numbers sign in only through Core (POST /sedra/customer/auth/phone/start and /verify), which
+    // enforces the SMS spending limits; a token for a real number obtained by calling Firebase directly would skip
+    // them. Test numbers (no SMS is ever sent) stay accepted here for QA, with the same identity rules: the number
+    // (E.164) is the identity and the verification is recorded on it (phone_e164, phone_verified_at,
+    // phone_production, phone_test_number).
+    if (!isTestPhoneNumber(p.phone)) throw new FouladError("conflict", "Use phone sign-in through Sedra", { reason: "phone_flow_required" })
+    const { settings } = await loadPhoneSmsSettings(c)
+    const out = await phoneSignIn(c, { e164: p.phone, country: null, firebase_uid: p.subject, test_number: true, production: false }, { linkTo: linkTo ?? null, choice: null, recycleAfterDays: settings.recycle_after_days })
+    return { token: out.token, token_type: out.token_type, customer_id: out.customer_id, provider: "phone" }
   }
   const id = provider === "apple" ? await verifyApple(idToken, nonce, fullName) : await verifyGoogle(idToken, nonce)
   return signInIdentity(c, { provider: `sedra_${provider}`, subject: id.subject, email: id.email, emailVerified: id.emailVerified, privateRelay: id.privateRelay, name: id.name ?? null }, linkTo)

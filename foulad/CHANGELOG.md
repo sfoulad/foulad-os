@@ -1,5 +1,13 @@
 # Sedra changelog
 
+## Unreleased (shopper phone OTP, lane PH1)
+
+- Shopper phone sign-in through Core (ADR 0018): `GET/POST /sedra/customer/auth/phone/{config,start,verify}`. Core sends the SMS with Identity Toolkit after atomic Postgres limits: a daily and monthly budget (default 10 a day, 300 a month), per number, IP and device, a resend cooldown and a burst circuit breaker. Numbers from BH, SA, AE, KW, QA and OM only. SMS in Arabic or English. App Check and reCAPTCHA Enterprise required.
+- Production SMS stays off: it needs `SEDRA_PHONE_PRODUCTION=1`, the server key and the platform admin's activation (`/admin/sedra/shopper-phone`, default off). Availability reports `sms_not_activated` until then.
+- The verified number (E.164) is the phone identity. Linking only from a recent signed-in session, no merge, recycled-number checks, audited.
+- `POST /sedra/customer/auth/id-token` no longer accepts phone tokens for real numbers (`phone_flow_required`).
+- New table `foulad_sms_counter` (onboarding module migration).
+
 ## foulad-v0.1.0 (2026-11-28)
 
 First deployed foundation on Medusa 2.23.1.
