@@ -192,6 +192,52 @@ self-service QA-plan test businesses created by a `qa-sedra-suite-*` identity; a
 business id as they provision it (`foulad/tools/e2e/lib/qa-suite.mjs`). Businesses of other reserved QA identities,
 such as Sedra-App's `qa-sedra-app-*`, are never touched. Reactivating a suspended QA business is an owner decision.
 
+### Permanent QA businesses
+
+Some QA businesses are relied on by other teams and apps and must never be disabled by automation (owner,
+2026-11-30). They are listed in one constant, `PERMANENT_QA_BUSINESSES` in
+`foulad/apps/backend/src/lib/foulad/onboarding/qa-permanent.ts`, matched by id where known and by handle otherwise:
+
+| Business | Matched by | Why |
+| --- | --- | --- |
+| `qa-shop` | handle | QA storefront and operator fixtures for the production regression |
+| `qa-market` | handle | QA marketplace for the production regression |
+| `qa-sedra-app-1` | id `ten_01M8H7213HZ8F8QN21A9WFA61M` | Sedra-App's QA business |
+
+`noqat` and `arab-backup` are not on the list; that decision is pending with the owner.
+
+Every automated or QA path refuses them with reason `permanent_qa_business` and records the refusal (audit log
+capability `qa.permanent_business.refused`, status `denied`, plus a server log line):
+
+- QA clean-up (`POST /sedra/app/qa/cleanup`): listed in `refused`, never suspended (on top of the suite-only rule).
+- QA reviewer verification decisions (`/qa/verifications/:t/decide`): `suspend`, `revoke` and `reject` are refused.
+- QA simulated expiry (`/qa/verifications/:t/expiry`): refused.
+- The daily licence-expiry job (`sedra-verification-expiry`) and the batch expiry run never move them to
+  `expired` (counted as `skipped_permanent_qa`; the refusal is logged once per business and licence date, not daily).
+- API client revocation in a QA session (QA secret): refused, except for a credential (a) issued by a QA suite
+  identity (`qa-sedra-suite-*`), or (b) issued by this same QA session. Credentials issued in a QA session carry a
+  hash of the issuing session id (`scopes.issued_in_qa_session`); another session of the same identity does not
+  match, so long-lived credentials such as Sedra-App's stay protected.
+- AI connections when a QA session removes a member or changes an owner's role on a permanent business (and on
+  account deletion): only connections allowed by the same rule (suite identity, or this same QA session) are revoked; the others stay active and the
+  decision is audited as `qa.permanent_business.revocation_skipped`. The team change itself is not blocked (Sedra-App's
+  tests invite and remove a manager on `qa-sedra-app-1`; the suites change roles on `qa-shop`).
+
+Platform-admin actions in the Admin app (tenant status, verification decisions, credential revocation) are not
+affected: the owner decides. Owners signed in normally keep the normal behaviour too.
+
+Out of scope (owner's requirement covers disabling the business): other owner actions a QA session can take on a
+permanent business, such as module, catalog, website or team changes, are not restricted by this list.
+
+**Production suites.** core-acceptance ("api clients: a business owner issues, lists and revokes a credential"),
+merchant-ai-acceptance (connection revoke) and mcp-merchant-acceptance-production (connection clean-up) issue a
+temporary client on `qa-shop` and revoke it with the same sign-in (one QA session per run), so rule (b) allows it.
+Keep it that way: a suite that signs in again between issuing and revoking will be refused.
+
+**Adding or removing a business needs the owner's approval.** Record the approval, then change the constant (id
+and handle; use the id whenever the business exists), update this table and the test
+`foulad/apps/backend/src/lib/foulad/__tests__/qa-permanent.unit.spec.ts`, and release it like any Core change.
+
 ## Credential matrix (production)
 
 Every suite also reads `BASE_URL` (`https://api.sedra.one`). None needs `DATABASE_URL` in production (booking's SQL

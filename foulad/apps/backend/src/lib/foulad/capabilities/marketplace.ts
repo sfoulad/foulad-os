@@ -270,7 +270,7 @@ defineCapability({
     await svc.deleteTenantMembers(m.id)
     // AI connections this person authorized for the business stop with their access.
     const { revokeConnectionsAuthorizedBy } = require("../ai-connections")
-    const ai = await revokeConnectionsAuthorizedBy(ctx.container, ctx.tenantId!, m.actor_id, "member_removed")
+    const ai = await revokeConnectionsAuthorizedBy(ctx.container, ctx.tenantId!, m.actor_id, "member_removed", ctx.actor)
     return { removed: m.id, ai_connections_disconnected: ai.revoked.length + ai.detached.length }
   },
 })
@@ -300,7 +300,7 @@ defineCapability({
     await svc.updateTenantMembers({ id: m.id, role: input.role })
     // Only owners may connect AI assistants: a former owner's connections for this business stop.
     const { losesAuthorizerRight, revokeConnectionsAuthorizedBy } = require("../ai-connections")
-    const ai = losesAuthorizerRight(previousRole, { role: input.role }) ? await revokeConnectionsAuthorizedBy(ctx.container, ctx.tenantId!, m.actor_id, "owner_role_removed") : { revoked: [], detached: [] }
+    const ai = losesAuthorizerRight(previousRole, { role: input.role }) ? await revokeConnectionsAuthorizedBy(ctx.container, ctx.tenantId!, m.actor_id, "owner_role_removed", ctx.actor) : { revoked: [], detached: [] }
     return { member_id: m.id, role: input.role, previous_role: previousRole, changed: true, ai_connections_disconnected: ai.revoked.length + ai.detached.length }
   },
 })
