@@ -10,6 +10,8 @@ import { QA_SESSION_PROVIDER, testCredential, testCredentialsEnabled } from "../
 import { maskPhone } from "../redact"
 import { notifyUsers } from "../push"
 import { kvClaimOnce, kvCount, kvGet, kvIncr } from "./kv"
+import { verifyMerchantPhoneCode } from "../shopper-phone/flow"
+import { phoneSmsSnapshot, smsActivated } from "../shopper-phone/settings"
 
 /**
  * Verified mobile numbers for Sedra merchant accounts (owners, managers, employees).
@@ -31,7 +33,7 @@ const MAX_FAILURES_15M = 5
 const MAX_CHANGES_24H = 5
 
 export type PhoneProof = { provider: string; subject: string | null; phone_e164: string; country: string | null; credential?: "dev" | "qa" }
-export interface PhoneVerifier { id: string; enabled(): boolean; production: boolean; verify(input: any): Promise<PhoneProof> }
+export interface PhoneVerifier { id: string; enabled(): boolean; production: boolean; verify(input: any, c?: C): Promise<PhoneProof> }
 
 export function normalizePhone(raw: string, defaultCountry?: string): { e164: string; country: string | null } {
   const s = String(raw ?? "").trim()
@@ -62,6 +64,9 @@ const firebase: PhoneVerifier = {
     const authTime = Number(claims.auth_time ?? 0)
     if (!authTime || Date.now() / 1000 - authTime > MAX_TOKEN_AGE_S) throw new FouladError("unauthenticated", "The code was confirmed too long ago. Verify again.", { reason: "verification_too_old" })
     const n = normalizePhone(String(claims.phone_number))
+    // ADR 0018: real numbers are verified only through Core-sent SMS (provider "sedra"), which enforces the shared
+    // SMS budget. A token for a real number obtained by calling Firebase directly would skip it.
+    if (!FICTIONAL_TEST_NUMBER.test(n.e164)) throw new FouladError("conflict", "Update the app to verify your mobile number", { reason: "phone_flow_required" })
     return { provider: "firebase", subject: String(claims.sub), phone_e164: n.e164, country: n.country }
   },
 }
@@ -81,16 +86,37 @@ const dev: PhoneVerifier = {
   },
 }
 
-const verifiers = new Map<string, PhoneVerifier>([[firebase.id, firebase], [dev.id, dev]])
+/**
+ * Core-sent SMS (ADR 0018, owner decision 2026-11-30): the code is sent by POST /sedra/app/auth/phone/start through
+ * the same flow, limits and global SMS budget as shopper sign-in, and checked here with
+ * `{ verification_id, code, app_check? }`. Production follows the shared SMS activation (shopper-phone/settings.ts).
+ */
+const sedra: PhoneVerifier = {
+  id: "sedra",
+  production: true,
+  enabled: () => !!process.env.FIREBASE_PROJECT_ID && process.env.SEDRA_PHONE_VERIFICATION === "1" && !!process.env.FIREBASE_AUTH_SERVER_API_KEY,
+  async verify(i: { verification_id?: string; code?: string; app_check?: string | null }, c?: C) {
+    if (!c) throw new FouladError("internal", "Phone verification needs the container")
+    if (typeof i?.verification_id !== "string" || typeof i?.code !== "string") throw new FouladError("invalid_input", "Verification id and code required", { reason: "code_required" })
+    const r = await verifyMerchantPhoneCode(c, { verification_id: i.verification_id, code: i.code }, { appCheckHeader: i.app_check ?? undefined })
+    return { provider: "sedra", subject: r.firebase_uid, phone_e164: r.e164, country: r.country }
+  },
+}
+
+const verifiers = new Map<string, PhoneVerifier>([[sedra.id, sedra], [firebase.id, firebase], [dev.id, dev]])
 export function registerPhoneVerifier(v: PhoneVerifier) { verifiers.set(v.id, v) }
 
 export function phoneProviderStatus() {
   const live = [...verifiers.values()].filter((v) => v.enabled())
+  // Real numbers: only Core-sent SMS ("sedra"), with the owner's switch, the reCAPTCHA key and the shared SMS
+  // activation within limits (the same rule as shopper phone sign-in, ADR 0018). The "firebase" client token is
+  // accepted for fictional test numbers only.
+  const production = live.some((v) => v.id === "sedra") && process.env.SEDRA_PHONE_PRODUCTION === "1" && !!process.env.SEDRA_PHONE_RECAPTCHA_SITE_KEY && smsActivated(phoneSmsSnapshot())
   return {
     providers: live.filter((v) => v.id !== "dev").map((v) => v.id),
-    /** Real numbers can be verified (a production provider is configured and the owner confirmed live SMS). */
-    production: live.some((v) => v.production) && process.env.SEDRA_PHONE_PRODUCTION === "1",
-    test_only: !live.some((v) => v.production) || process.env.SEDRA_PHONE_PRODUCTION !== "1",
+    /** Real numbers can be verified (Core-sent SMS is configured, activated and within limits). */
+    production,
+    test_only: !production,
   }
 }
 
@@ -104,7 +130,7 @@ export async function verifyProof(c: C, providerId: string, input: any, who: { u
   const tokenKey = `sedra:phone:used:${sha(String(input?.id_token ?? JSON.stringify(input ?? {})))}`
   try {
     if (providerId !== "dev" && (await kvGet(c, tokenKey))) throw new FouladError("unauthenticated", "This verification was already used. Verify again.", { reason: "token_reused" })
-    const proof = await v.verify(input)
+    const proof = await v.verify(input, c)
     if (providerId !== "dev" && !(await kvClaimOnce(c, tokenKey, 3600))) throw new FouladError("unauthenticated", "This verification was already used. Verify again.", { reason: "token_reused" })
     if (devSessionsRestricted() && providerId === "dev" && !FICTIONAL_TEST_NUMBER.test(proof.phone_e164)) throw new FouladError("forbidden", "Test numbers only", { reason: "test_numbers_only" })
     return proof

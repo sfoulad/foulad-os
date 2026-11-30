@@ -198,7 +198,11 @@ export function isSameOriginPost(request: Request, origin: string) {
 
 export type PageScripts = "none" | "google" | "apple" | "google_apple" | "phone"
 export const FIREBASE_VERSION = "10.14.1"
-export const FIREBASE_SCRIPTS = [`https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-app-compat.js`, `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-auth-compat.js`]
+/**
+ * Phone page (ADR 0018): Core sends the SMS, so no Firebase Auth. Only the Firebase app and App Check builds (for the
+ * App Check token) and Google's reCAPTCHA Enterprise loader.
+ */
+export const FIREBASE_SCRIPTS = [`https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-app-compat.js`, `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-app-check-compat.js`]
 const GOOGLE_GSI = "https://accounts.google.com/gsi/client"
 const APPLE_JS = "https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js"
 
@@ -210,10 +214,10 @@ export function csp(scripts: PageScripts, origin: string) {
   const src = [
     ...(google ? [GOOGLE_GSI] : []),
     ...(apple ? [APPLE_JS] : []),
-    ...(phone ? [...FIREBASE_SCRIPTS, `${origin}/authorize/phone.js`, "https://www.google.com/recaptcha/", "https://www.gstatic.com/recaptcha/", "https://apis.google.com/js/api.js"] : []),
+    ...(phone ? [...FIREBASE_SCRIPTS, `${origin}/authorize/phone.js`, "https://www.google.com/recaptcha/", "https://www.gstatic.com/recaptcha/"] : []),
   ]
-  const frames = [...(google ? ["https://accounts.google.com/gsi/"] : []), ...(phone ? ["https://www.google.com/recaptcha/", "https://recaptcha.google.com/recaptcha/", "https://*.firebaseapp.com/__/auth/"] : [])]
-  const connect = [...(google ? ["https://accounts.google.com/gsi/"] : []), ...(phone ? ["https://identitytoolkit.googleapis.com", "https://securetoken.googleapis.com", "https://www.googleapis.com"] : [])]
+  const frames = [...(google ? ["https://accounts.google.com/gsi/"] : []), ...(phone ? ["https://www.google.com/recaptcha/", "https://recaptcha.google.com/recaptcha/"] : [])]
+  const connect = [...(google ? ["https://accounts.google.com/gsi/"] : []), ...(phone ? ["https://firebaseappcheck.googleapis.com", "https://www.google.com/recaptcha/"] : [])]
   return [
     "default-src 'none'",
     "img-src https://media.sedra.one https://*.gstatic.com https://*.googleusercontent.com data:",

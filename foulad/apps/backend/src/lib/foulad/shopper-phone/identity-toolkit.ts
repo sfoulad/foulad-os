@@ -63,8 +63,16 @@ const call = (path: string, body: unknown, headers: Record<string, string>, env:
  * calendar month per organization; Core caps its own use (`assessments_per_day`).
  */
 export const CORE_RECAPTCHA_ACTION = "sedra_phone_start"
-export async function assessRecaptcha(token: string, env: Env = process.env): Promise<{ valid: boolean; action: string | null; hostname: string | null; score: number | null; reason: string | null }> {
-  const project = env.FIREBASE_PROJECT_ID, siteKey = env.SEDRA_PHONE_RECAPTCHA_SITE_KEY
+/**
+ * The site key a token was made with: reCAPTCHA Enterprise keys are per platform (Identity Platform provisions WEB, IOS
+ * and ANDROID keys, getRecaptchaConfig `clientType`). Web: SEDRA_PHONE_RECAPTCHA_SITE_KEY; iOS:
+ * SEDRA_PHONE_RECAPTCHA_IOS_SITE_KEY; Android: SEDRA_PHONE_RECAPTCHA_ANDROID_SITE_KEY.
+ */
+export const recaptchaSiteKey = (client: "web" | "ios" | "android", env: Env = process.env) =>
+  client === "ios" ? env.SEDRA_PHONE_RECAPTCHA_IOS_SITE_KEY : client === "android" ? env.SEDRA_PHONE_RECAPTCHA_ANDROID_SITE_KEY : env.SEDRA_PHONE_RECAPTCHA_SITE_KEY
+
+export async function assessRecaptcha(token: string, env: Env = process.env, client: "web" | "ios" | "android" = "web"): Promise<{ valid: boolean; action: string | null; hostname: string | null; score: number | null; reason: string | null }> {
+  const project = env.FIREBASE_PROJECT_ID, siteKey = recaptchaSiteKey(client, env)
   if (!project || !siteKey) throw new FouladError("unavailable", "Phone sign-in is not configured", { reason: "phone_unavailable" })
   const r = await post(`https://recaptchaenterprise.googleapis.com/v1/projects/${encodeURIComponent(project)}/assessments`, { event: { token, siteKey, expectedAction: CORE_RECAPTCHA_ACTION } }, {}, env)
   const json = await r.json()

@@ -88,20 +88,27 @@ export function redirectProblem(uri: string): string | null {
 const origin = (env: Env) => new URL(env.PUBLIC_URL).origin
 const api = (env: Env) => env.FOULAD_API_URL.replace(/\/$/, "")
 /** Calls Sedra Core. The person's IP travels only in the signed header (MCP_GATEWAY_SHARED_SECRET), never unsigned. */
-async function core(env: Env, request: Request, path: string, init: { method?: string; body?: unknown; token?: string; cimd?: string | null } = {}) {
+async function core(env: Env, request: Request, path: string, init: { method?: string; body?: unknown; token?: string; cimd?: string | null; headers?: Record<string, string> } = {}) {
   const ipHeaders = await signedClientIpHeaders(request.headers.get("cf-connecting-ip"), env.MCP_GATEWAY_SHARED_SECRET)
   // Signed attestation that the library resolved this client through its metadata document (Core trusts no other).
   const cimdHeaders = await signedCimdHeaders(init.cimd ?? null, env.MCP_GATEWAY_SHARED_SECRET)
   const r = await fetch(`${api(env)}${path}`, {
     method: init.method ?? (init.body ? "POST" : "GET"),
     // ADR 0015: consent is evaluated in Merchant View (real memberships only; Core enforces it as well).
-    headers: { "content-type": "application/json", "user-agent": "sedra-mcp-gateway/0.5", ...ipHeaders, ...cimdHeaders, ...(init.token ? { authorization: `Bearer ${init.token}` } : {}), ...(path.startsWith("/sedra/app/ai/") ? { "x-sedra-context": "merchant" } : {}) },
+    headers: { "content-type": "application/json", "user-agent": "sedra-mcp-gateway/0.5", ...ipHeaders, ...cimdHeaders, ...(init.token ? { authorization: `Bearer ${init.token}` } : {}), ...(path.startsWith("/sedra/app/ai/") ? { "x-sedra-context": "merchant" } : {}), ...(init.headers ?? {}) },
     body: init.body ? JSON.stringify(init.body) : undefined,
   })
   const j: any = await r.json().catch(() => null)
   return { ok: r.ok, status: r.status, json: j }
 }
 const errText = (j: any, fallback: string) => j?.error?.message ?? fallback
+/**
+ * The phone page script (served from /authorize/phone.js, allowed by the page's CSP): before the form is posted it
+ * fills two reCAPTCHA Enterprise tokens (action sendVerificationCode for Firebase, sedra_phone_start for Core's own
+ * assessment; a token can be assessed only once) and an App Check token. No Firebase Auth.
+ */
+export const PHONE_JS = `(function(){var d=document.getElementById("phone-app").dataset;firebase.initializeApp({apiKey:d.apiKey,appId:d.appId,projectId:d.projectId});var ac=firebase.appCheck();ac.activate(new firebase.appCheck.ReCaptchaEnterpriseProvider(d.appCheckKey),true);var f=document.getElementById("pf"),e=document.getElementById("perr");
+f.addEventListener("submit",function(ev){if(f.dataset.ready==="1")return;ev.preventDefault();e.textContent="";grecaptcha.enterprise.ready(function(){Promise.all([grecaptcha.enterprise.execute(d.siteKey,{action:"sendVerificationCode"}),grecaptcha.enterprise.execute(d.siteKey,{action:"sedra_phone_start"}),ac.getToken(false)]).then(function(r){f.elements.recaptcha_token.value=r[0];f.elements.assessment_token.value=r[1];f.elements.app_check.value=r[2].token;f.dataset.ready="1";f.submit()}).catch(function(){e.textContent="Could not prepare the check. Reload the page and try again."})})})})();`
 const rand = (n = 24) => { const b = new Uint8Array(n); crypto.getRandomValues(b); return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") }
 async function sha256hex(s: string) { const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)); return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("") }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -385,7 +392,7 @@ export const authorizeHandler = {
     const providerPost = url.pathname === "/authorize/apple" || url.pathname === "/authorize/google"
     if (request.method === "POST" && !providerPost && !isSameOriginPost(request, url.origin)) return blocked(env)
     // Production without SESSION_ENCRYPTION_KEY: no sign-in at all (fail closed), before anything reaches Core.
-    const signInPost = request.method === "POST" && (providerPost || url.pathname.startsWith("/authorize/email/") || url.pathname === "/authorize/phone")
+    const signInPost = request.method === "POST" && (providerPost || url.pathname.startsWith("/authorize/email/") || url.pathname.startsWith("/authorize/phone"))
     if (signInPost && !sessionsAllowed(env.PUBLIC_URL, env.SESSION_ENCRYPTION_KEY)) return notConfigured(env)
     /** The authorization a same-origin form belongs to, with its CSRF token checked. */
     const formState = async (key = "s") => {
@@ -487,7 +494,9 @@ export const authorizeHandler = {
       return signedIn(env, request, s, r.json)
     }
 
-    // 2d. Phone (Firebase), only when Sedra enables merchant phone sign-in.
+    // 2d. Phone, only when Sedra enables merchant phone sign-in. ADR 0018: Core sends the SMS (same flow, limits and
+    // global budget as every Sedra SMS); this page only collects a reCAPTCHA Enterprise token pair and an App Check
+    // token (no Firebase Auth), and the code is checked by Core.
     if (url.pathname === "/authorize/phone" && request.method === "GET") {
       const s = url.searchParams.get("s"); const st = await getState(env, s)
       if (!st) return expired(env)
@@ -495,23 +504,35 @@ export const authorizeHandler = {
       const web = prov.json?.phone?.available ? prov.json.phone.web : null
       if (!web) return loginPage(env, request, s!, st, "Phone sign-in is not available yet.")
       return page(env, "Sign in with your mobile", `<h1>Sign in with your mobile number</h1>${clientHeader(st)}
-<div id="phone-app" data-api-key="${esc(web.api_key)}" data-auth-domain="${esc(web.auth_domain)}" data-project-id="${esc(web.project_id)}"></div>
-<label for="pn">Mobile number</label><input id="pn" type="tel" autocomplete="tel" placeholder="+973 3XXX XXXX">
-<div id="recaptcha"></div><button id="send" type="button">Send code</button>
-<label for="pc">Code</label><input id="pc" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
-<button id="verify" type="button">Sign in</button><p id="perr" class="err"></p>
-<form id="pf" method="post" action="/authorize/phone"><input type="hidden" name="s" value="${esc(s)}">${csrfField(st)}<input type="hidden" name="id_token" id="pt"></form>
-${FIREBASE_SCRIPTS.map((src) => `<script src="${src}" crossorigin="anonymous"></script>`).join("")}<script src="/authorize/phone.js"></script>`, { scripts: "phone" })
+<div id="phone-app" data-api-key="${esc(web.api_key)}" data-app-id="${esc(web.app_id)}" data-project-id="${esc(web.project_id)}" data-app-check-key="${esc(web.app_check_site_key)}" data-site-key="${esc(web.recaptcha_site_key)}"></div>
+<form id="pf" method="post" action="/authorize/phone/start"><input type="hidden" name="s" value="${esc(s)}">${csrfField(st)}
+<input type="hidden" name="recaptcha_token"><input type="hidden" name="assessment_token"><input type="hidden" name="app_check">
+<label for="pn">Mobile number</label><input id="pn" name="phone" type="tel" autocomplete="tel" placeholder="+973 3XXX XXXX" required>
+<button type="submit">Send code</button><p id="perr" class="err"></p></form>
+${FIREBASE_SCRIPTS.map((src) => `<script src="${src}" crossorigin="anonymous"></script>`).join("")}<script src="https://www.google.com/recaptcha/enterprise.js?render=${encodeURIComponent(web.recaptcha_site_key)}"></script><script src="/authorize/phone.js"></script>`, { scripts: "phone" })
     }
     if (url.pathname === "/authorize/phone.js") {
-      return new Response(`(function(){var d=document.getElementById("phone-app").dataset;firebase.initializeApp({apiKey:d.apiKey,authDomain:d.authDomain,projectId:d.projectId});var auth=firebase.auth();var v=new firebase.auth.RecaptchaVerifier("recaptcha",{size:"invisible"});var conf=null;var e=document.getElementById("perr");
-document.getElementById("send").onclick=function(){e.textContent="";auth.signInWithPhoneNumber(document.getElementById("pn").value,v).then(function(c){conf=c}).catch(function(x){e.textContent=x.message})};
-document.getElementById("verify").onclick=function(){if(!conf){e.textContent="Send the code first";return}conf.confirm(document.getElementById("pc").value).then(function(r){return r.user.getIdToken()}).then(function(t){document.getElementById("pt").value=t;document.getElementById("pf").submit()}).catch(function(x){e.textContent=x.message})}})();`, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } })
+      return new Response(PHONE_JS, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } })
+    }
+    if (url.pathname === "/authorize/phone/start" && request.method === "POST") {
+      const fs = await formState(); if (!fs) return expired(env)
+      const { s, st } = fs
+      const appCheck = f("app_check").slice(0, 4000)
+      const r = await core(env, request, "/sedra/app/auth/phone/start", {
+        body: { phone: f("phone").slice(0, 32), recaptcha: { token: f("recaptcha_token").slice(0, 4000), assessment_token: f("assessment_token").slice(0, 4000) || undefined, version: "enterprise", client: "web" } },
+        headers: appCheck ? { "x-firebase-appcheck": appCheck } : {},
+      })
+      if (!r.ok || !r.json?.verification_id) return loginPage(env, request, s, st, errText(r.json, "The code could not be sent."))
+      return page(env, "Enter your code", `<h1>Enter the code</h1>${clientHeader(st)}<p>We sent a 6-digit code to <strong dir="ltr">${esc(r.json.phone_masked ?? "")}</strong>.</p>
+<form method="post" action="/authorize/phone"><input type="hidden" name="s" value="${esc(s)}">${csrfField(st)}<input type="hidden" name="verification_id" value="${esc(r.json.verification_id)}"><input type="hidden" name="app_check" value="${esc(appCheck)}">
+<label for="pc">Code</label><input id="pc" name="code" type="text" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code" required>
+<button type="submit">Sign in</button></form>`)
     }
     if (url.pathname === "/authorize/phone" && request.method === "POST") {
       const fs = await formState(); if (!fs) return expired(env)
       const { s, st } = fs
-      const r = await core(env, request, "/sedra/app/auth/phone", { body: { provider: "firebase", id_token: f("id_token"), device_name: DEVICE_NAME } })
+      const appCheck = f("app_check").slice(0, 4000)
+      const r = await core(env, request, "/sedra/app/auth/phone", { body: { provider: "sedra", verification_id: f("verification_id").slice(0, 64), code: f("code").slice(0, 10), device_name: DEVICE_NAME }, headers: appCheck ? { "x-firebase-appcheck": appCheck } : {} })
       if (!r.ok || !r.json?.access_token) return loginPage(env, request, s, st, errText(r.json, "Phone sign-in failed."))
       return signedIn(env, request, s, r.json)
     }

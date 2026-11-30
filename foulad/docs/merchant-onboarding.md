@@ -3,7 +3,7 @@
 Status: **deployed to production on 2026-11-29** (commit d4d8deaf32, Railway deployment 62c957e6). Production
 acceptance: `tools/e2e/onboarding-prod-acceptance.mjs` 10/10 (test identities only). Full lifecycle, review, expiry and
 commercial lock: `tools/e2e/onboarding-acceptance.mjs` 26/26 (local; needs Platform Admin and date changes).
-Not operational in production: merchant SMS phone verification (Firebase merchant provider off until authorized),
+Not operational in production: merchant SMS phone verification (Core-sent SMS, ADR 0018, off until authorized),
 automatic Sijilat lookups (manual-only), public registration (invitation-only).
 
 Base URL: `https://api.sedra.one/sedra/app`. The legacy `/foulad/app` paths stay valid. Errors use the usual
@@ -43,23 +43,36 @@ Other fields: `phone` (`verified`, `phone_masked`, `country`, `verified_at`, `pr
 
 | Endpoint | Body | Notes |
 | --- | --- | --- |
-| `POST /auth/phone` | `provider: "firebase"`, `id_token`, `device_name?` | Merchant sign-in with a phone number. The account that owns this verified number signs in. Otherwise a new account is created with the number already verified. |
+| `POST /auth/phone/start` | `phone`, `country?`, `locale?`, `recaptcha: { token, assessment_token, version, client }` + header `X-Firebase-AppCheck` | Core sends the 6-digit code (ADR 0018): the same flow, limits and global SMS budget as shopper phone sign-in. Returns `verification_id`. Public. |
+| `POST /auth/phone` | `provider: "sedra"`, `verification_id`, `code`, `device_name?` (+ `X-Firebase-AppCheck`) | Merchant sign-in with a phone number. The account that owns this verified number signs in. Otherwise a new account is created with the number already verified. |
 | `POST /auth/email/start` | `email`, `locale?` | 6-digit email code for merchant accounts. Its code store is separate from shoppers'. |
 | `POST /auth/email/verify` | `email`, `code`, `device_name?` | Signs in to the account with this verified email, or creates one. |
 | `GET /me/phone` | – | Masked number, history, `required`, `providers`, `test_numbers_only`. |
-| `POST /me/phone` | `provider: "firebase"`, `id_token` | Verifies a number for the signed-in account (Apple, Google or email). The same call changes the number: only the NEW number is verified. A change signs out the account's other sessions, sends a security notification and is audited. |
+| `POST /me/phone` | `provider: "sedra"`, `verification_id`, `code` (+ `X-Firebase-AppCheck`) | Verifies a number for the signed-in account (Apple, Google or email). The same call changes the number: only the NEW number is verified. A change signs out the account's other sessions, sends a security notification and is audited. |
 
-Firebase flow: the app runs Firebase phone authentication (SMS code) and sends the Firebase ID token. Core checks:
-- signature, issuer and audience (the project)
-- `sign_in_provider = phone`
-- a recent sign-in (`auth_time` within 10 minutes)
-- one-time use of each token
+Core-sent SMS (provider `sedra`, ADR 0018). Core checks, in this order:
+- the country allowlist (BH, SA, AE, KW, QA, OM);
+- App Check (web and iOS app ids);
+- its own reCAPTCHA Enterprise assessment;
+- per-number and per-IP limits;
+- the project's ONE SMS budget, shared with shopper phone sign-in.
 
-Firebase enforces SMS sending, resend timing and per-number quotas. Core enforces at most 5 failed attempts per
-account in 15 minutes, at most 5 number changes per day, and per-IP rate limits. Numbers are stored in E.164
-(libphonenumber) and are always masked in responses.
+Core then asks Firebase to send the code. It checks the code with Firebase and verifies the returned token:
+signature, project, a recent confirmation, one-time use, and the number.
 
-Error reasons: `provider_not_configured`, `token_required`, `invalid_token`, `not_phone_token`,
+Provider `firebase` (an ID token the client obtained from Firebase itself) is accepted for fictional test numbers
+only. A real number answers 409 `phone_flow_required`, because a client-side send would skip Core's limits.
+
+Core also enforces:
+- at most 5 failed attempts per account in 15 minutes;
+- at most 5 number changes per day;
+- per-IP rate limits.
+
+Numbers are stored in E.164 (libphonenumber) and are always masked in responses.
+
+Error reasons (plus the phone OTP reasons of ADR 0018 for `sedra`, e.g. `invalid_code`, `code_expired`, `sms_daily_limit_reached`,
+`phone_country_not_supported`, `captcha_failed`, `app_check_required`): `provider_not_configured`, `token_required`,
+`invalid_token`, `not_phone_token`, `phone_flow_required`,
 `verification_too_old`, `token_reused`, `too_many_attempts`, `phone_in_use` (409: the number is verified on
 another account), `too_many_changes`, `invalid_phone`, `not_a_mobile_number`, `test_numbers_only`.
 

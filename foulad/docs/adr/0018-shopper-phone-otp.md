@@ -150,6 +150,18 @@ Facts checked on 2026-11-30 against official documentation:
     (`verifiedStorefrontIp`, `SEDRA_STOREFRONT_IP_SECRET`) or by the MCP gateway, or from a configured trusted header.
     Everything else shares the unattributed bucket (3 an hour).
 
+11. **Every SMS path, one budget** (PR `feat/merchant-phone-core-sms`):
+    - Merchant phone verification (`POST /sedra/app/me/phone`) and merchant phone sign-in (`POST /sedra/app/auth/phone`)
+      use provider `sedra`: the code is sent by `POST /sedra/app/auth/phone/start` through the same flow, limits and
+      global budget. Shoppers need `CUSTOMER_PHONE_SIGNIN`; merchants need `SEDRA_PHONE_VERIFICATION`.
+    - A verification started for one purpose is never accepted for the other.
+    - Provider `firebase` (a client-obtained token) accepts fictional test numbers only; anything else gets 409
+      `phone_flow_required`. Merchant production readiness follows the same SMS activation.
+    - The MCP gateway page drops Firebase Auth: it collects the reCAPTCHA token pair and an App Check token, and calls
+      Core.
+    - iOS clients send `client: "ios"`; Core assesses with the iOS site key (`SEDRA_PHONE_RECAPTCHA_IOS_SITE_KEY`).
+    - Client contract: `phone-otp-client-contract.md`.
+
 **Which layer enforces what.**
 
 | Control | Core (this change, in force once deployed) | Firebase / Google Cloud (owner console steps) |

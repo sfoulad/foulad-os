@@ -42,10 +42,19 @@ const pvKey = (id: string) => `sedra:cust:phone:pv:${sha(id)}`
  * countries; needs SEDRA_PHONE_PRODUCTION=1 AND the platform admin's activation with limits above zero AND a closed
  * circuit breaker.
  */
-export function phoneMode(env: Env, s: Pick<PhoneSmsSettings, "sms_enabled" | "daily_limit" | "monthly_limit">, b: Pick<Breaker, "open_until">): { mode: PhoneMode; reasons: string[] } {
+/**
+ * Who the code is for. Every purpose shares the same flow, limits and global budget (owner decision 2026-11-30: one
+ * SMS budget for the Firebase project). Shoppers need CUSTOMER_PHONE_SIGNIN=1, merchant phone verification
+ * SEDRA_PHONE_VERIFICATION=1 (each can be switched off on its own). A verification started for one purpose is never
+ * accepted for the other.
+ */
+export type PhonePurpose = "shopper" | "merchant"
+const PURPOSE_FLAG: Record<PhonePurpose, string> = { shopper: "CUSTOMER_PHONE_SIGNIN", merchant: "SEDRA_PHONE_VERIFICATION" }
+
+export function phoneMode(env: Env, s: Pick<PhoneSmsSettings, "sms_enabled" | "daily_limit" | "monthly_limit">, b: Pick<Breaker, "open_until">, purpose: PhonePurpose = "shopper"): { mode: PhoneMode; reasons: string[] } {
   // (Production also needs the reCAPTCHA site key: Core assesses every real-number send before reserving budget.)
   const reasons: string[] = []
-  if (!env.FIREBASE_PROJECT_ID || env.CUSTOMER_PHONE_SIGNIN !== "1") reasons.push("phone_sign_in_not_configured")
+  if (!env.FIREBASE_PROJECT_ID || env[PURPOSE_FLAG[purpose]] !== "1") reasons.push("phone_sign_in_not_configured")
   if (!serverKeyConfigured(env)) reasons.push("server_key_missing")
   if (reasons.length) return { mode: "off", reasons }
   if (env.SEDRA_PHONE_PRODUCTION !== "1") reasons.push("production_flag_off")
@@ -57,9 +66,9 @@ export function phoneMode(env: Env, s: Pick<PhoneSmsSettings, "sms_enabled" | "d
   return { mode: reasons.length ? "test_only" : "production", reasons }
 }
 
-export async function currentPhoneMode(c: C, env: Env = process.env) {
+export async function currentPhoneMode(c: C, env: Env = process.env, purpose: PhonePurpose = "shopper") {
   const { settings, breaker } = await loadPhoneSmsSettings(c)
-  return { ...phoneMode(env, settings, breaker), settings, breaker }
+  return { ...phoneMode(env, settings, breaker, purpose), settings, breaker }
 }
 
 const unavailable = (reason: string, message = "Phone sign-in is temporarily unavailable. Use another sign-in method.") => new FouladError("unavailable", message, { reason })
@@ -93,12 +102,13 @@ export async function burstEstimate(c: C) {
   return (n[k.cur] ?? 0) + (n[k.prev] ?? 0) * k.weight
 }
 
-export type StartInput = { phone: string; country?: string | null; locale?: string | null; recaptcha: Captcha & { assessment_token?: string | null } }
+export type StartInput = { phone: string; country?: string | null; locale?: string | null; recaptcha: Captcha & { assessment_token?: string | null }; purpose?: PhonePurpose }
 export type StartContext = { ip: string | null; appCheckHeader?: string | string[]; env?: Env }
 
 export async function startPhoneSignIn(c: C, input: StartInput, ctx: StartContext) {
   const env = ctx.env ?? process.env
-  const { mode, settings, breaker } = await currentPhoneMode(c, env)
+  const purpose: PhonePurpose = input.purpose ?? "shopper"
+  const { mode, settings, breaker } = await currentPhoneMode(c, env, purpose)
   if (mode === "off") throw unavailable("phone_unavailable", "Phone sign-in is not available")
   // Only the fictional range is a test number (never an SMS); a real number listed anywhere is a real number.
   const phone = parseShopperPhone(input.phone, input.country)
@@ -145,7 +155,7 @@ export async function startPhoneSignIn(c: C, input: StartInput, ctx: StartContex
     const t = input.recaptcha.assessment_token
     if (!t || input.recaptcha.kind !== "enterprise") throw captchaFailed()
     let r: Awaited<ReturnType<typeof assessRecaptcha>>
-    try { r = await assessRecaptcha(t, env) } catch { throw unavailable("provider_error", "The code could not be sent. Try again later or use another sign-in method.") }
+    try { r = await assessRecaptcha(t, env, input.recaptcha.client) } catch { throw unavailable("provider_error", "The code could not be sent. Try again later or use another sign-in method.") }
     const hosts = (env.SEDRA_PHONE_RECAPTCHA_HOSTNAMES || "sedra.one,www.sedra.one").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)
     const hostOk = input.recaptcha.client !== "web" || (!!r.hostname && hosts.includes(r.hostname.toLowerCase()))
     if (!r.valid || r.action !== CORE_RECAPTCHA_ACTION || (r.score ?? 0) < settings.recaptcha_min_score || !hostOk) throw captchaFailed()
@@ -187,7 +197,7 @@ export async function startPhoneSignIn(c: C, input: StartInput, ctx: StartContex
     ]).catch(() => undefined)
   }
   const id = `pv_${crypto.randomBytes(18).toString("base64url")}`
-  await kvSet(c, pvKey(id), { e164: phone.e164, country: phone.country, test_number: phone.test_number, sessionInfo, created_at: Date.now(), verified: null }, TTL_S)
+  await kvSet(c, pvKey(id), { e164: phone.e164, country: phone.country, test_number: phone.test_number, sessionInfo, created_at: Date.now(), verified: null, purpose }, TTL_S)
   return { verification_id: id, phone_masked: `${"*".repeat(Math.max(0, phone.e164.length - 4))}${phone.e164.slice(-4)}`, country: phone.country, expires_in: TTL_S, resend_after_s: settings.resend_cooldown_s, code_length: 6 }
 }
 
@@ -202,13 +212,18 @@ function mapSendRefusal(code: string) {
 export type VerifyInput = { verification_id: string; code?: string | null; choice?: Choice | null }
 export type VerifyContext = { linkTo?: string | null; appCheckHeader?: string | string[]; env?: Env }
 
-export async function verifyPhoneSignIn(c: C, input: VerifyInput, ctx: VerifyContext) {
+/**
+ * Checks the code of a verification (attempt limits, Firebase, token verification, number match) and returns the
+ * pending verification with its proof. Shared by shoppers (verifyPhoneSignIn) and merchants (verifyMerchantPhoneCode).
+ */
+async function checkPhoneCode(c: C, input: VerifyInput, ctx: VerifyContext, purpose: PhonePurpose) {
   const env = ctx.env ?? process.env
-  const { mode, settings } = await currentPhoneMode(c, env)
+  const { mode, settings } = await currentPhoneMode(c, env, purpose)
   if (mode === "off") throw unavailable("phone_unavailable", "Phone sign-in is not available")
   const key = pvKey(String(input.verification_id ?? ""))
   const pv = await kvGet(c, key)
-  if (!pv) throw new FouladError("unauthenticated", "The code expired. Ask for a new one.", { reason: "code_expired" })
+  // A verification made for the other purpose answers like an unknown one.
+  if (!pv || (pv.purpose ?? "shopper") !== purpose) throw new FouladError("unauthenticated", "The code expired. Ask for a new one.", { reason: "code_expired" })
   if (mode === "test_only" && !pv.test_number) throw unavailable("phone_test_only", "Phone sign-in is not available yet. Use another sign-in method.")
 
   let proof = pv.verified as { firebase_uid: string } | null
@@ -253,7 +268,21 @@ export async function verifyPhoneSignIn(c: C, input: VerifyInput, ctx: VerifyCon
     proof = { firebase_uid: verified.subject }
     await kvSet(c, key, { ...pv, verified: proof }, Math.max(1, Math.ceil((pv.created_at + TTL_S * 1000 - Date.now()) / 1000)))
   }
+  return { pv, proof, mode, settings, key }
+}
 
+/**
+ * Merchant phone verification through Core (sign-in and /me/phone, provider "sedra" in onboarding/phone.ts): checks
+ * the code and returns what the merchant flow needs. The verification is used once.
+ */
+export async function verifyMerchantPhoneCode(c: C, input: { verification_id: string; code: string }, ctx: VerifyContext) {
+  const { pv, proof, mode, key } = await checkPhoneCode(c, { verification_id: input.verification_id, code: input.code }, ctx, "merchant")
+  await kvDel(c, key)
+  return { e164: pv.e164 as string, country: (pv.country as string) ?? null, firebase_uid: proof.firebase_uid, test_number: !!pv.test_number || FICTIONAL_TEST_NUMBER.test(pv.e164), production: mode === "production" }
+}
+
+export async function verifyPhoneSignIn(c: C, input: VerifyInput, ctx: VerifyContext) {
+  const { pv, proof, mode, settings, key } = await checkPhoneCode(c, input, ctx, "shopper")
   try {
     const testNumber = !!pv.test_number || FICTIONAL_TEST_NUMBER.test(pv.e164)
     const out = await phoneSignIn(c, { e164: pv.e164, country: pv.country, firebase_uid: proof.firebase_uid, test_number: testNumber, production: mode === "production" }, { linkTo: ctx.linkTo ?? null, choice: input.choice ?? null, recycleAfterDays: settings.recycle_after_days })
