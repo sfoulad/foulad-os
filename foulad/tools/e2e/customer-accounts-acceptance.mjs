@@ -8,7 +8,7 @@
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... node customer-accounts-acceptance.mjs
  */
 import fs from "node:fs"
-import { guardSecrets } from "./qa-allowlist.mjs"
+import { allowPermanentQaId, guardSecrets } from "./qa-allowlist.mjs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
 
@@ -189,6 +189,7 @@ await check("wishlist per store, marketing consent by the customer, sign-in meth
   const pref = (await me(ctx.A.token, "/account/preferences")).json
   const qa = pref.businesses.find((b) => b.handle === "qa-shop")
   assert(qa, "relationship with qa-shop after ordering")
+  allowPermanentQaId("qa-shop", qa.tenant_id) // the write below names qa-shop by the id Core reported for it
   const c = await me(ctx.A.token, "/account/preferences", { method: "POST", body: { tenant_id: qa.tenant_id, marketing_consent: true } })
   assert(c.json.businesses.find((b) => b.handle === "qa-shop").marketing_consent === true, "consent")
   const m = (await me(ctx.A.token, "/account/sign-in-methods")).json.methods

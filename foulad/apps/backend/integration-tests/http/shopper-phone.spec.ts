@@ -7,7 +7,6 @@ import { setIdentityToolkitTransportForTests } from "../../src/lib/foulad/shoppe
 import { setAppCheckVerifierForTests } from "../../src/lib/foulad/shopper-phone/app-check"
 import { setFirebaseTokenVerifierForTests, startPhoneSignIn } from "../../src/lib/foulad/shopper-phone/flow"
 import { mintCustomerToken, verifyEmailCode } from "../../src/lib/foulad/customer-auth"
-import { stepUp } from "../../src/lib/foulad/shopper-phone/step-up"
 import { exchangeHandoff, startHandoff } from "../../src/lib/foulad/customers"
 import crypto from "crypto"
 import jwt from "jsonwebtoken"
@@ -233,6 +232,14 @@ medusaIntegrationTestRunner({
         const r2 = await api.post("/sedra/customer/auth/phone/verify", { verification_id: v2, code: "123456", link: true }, H(old))
         expect(r2.status).toBe(403)
         expect(r2.data.error.details.reason).toBe("recent_auth_required")
+        // A link is an account change (#77's strong gate): a phone session cannot link another number.
+        const ph = await startHttp("+97336005004")
+        const own = await api.post("/sedra/customer/auth/phone/verify", { verification_id: ph, code: "123456" }, H())
+        expect(own.status).toBe(200)
+        const v3 = await startHttp("+97336005005")
+        const r3 = await api.post("/sedra/customer/auth/phone/verify", { verification_id: v3, code: "123456", link: true }, H(own.data.token))
+        expect(r3.status).toBe(403)
+        expect(r3.data.error.details.reason).toBe("step_up_required")
       })
       it("refresh keeps auth_time and sedra_amr", async () => {
         const c = getContainer()
@@ -256,17 +263,11 @@ medusaIntegrationTestRunner({
         const [old] = await c.resolve(Modules.ORDER).createOrders([{ email: "x@example.com", currency_code: "bhd", customer_id: customerId, items: [{ title: "Old", quantity: 1, unit_price: 2 }] } as any])
         await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`update "order" set created_at = now() - interval '30 days' where id = ?`, [old.id])
         const session = mintCustomerToken(c, customerId, (jwt.decode(first.data.token) as any).auth_identity_id, "sedra_phone", { auth_time: Math.floor(Date.now() / 1000) - 60 }).token
-        const list = await api.get("/sedra/customer/account/orders", H(session))
-        expect(list.status).toBe(200)
-        expect(list.data.orders.map((o: any) => o.id)).not.toContain(old.id)
-        expect(list.data).toMatchObject({ restricted: true, prompts: ["add_email"] })
-        const detail = await api.get(`/sedra/customer/account/orders/${old.id}`, H(session))
-        expect(detail.status).toBe(403)
-        expect(detail.data.error.details.reason).toBe("step_up_required")
-        const rename = await api.post("/sedra/customer/account/profile", { first_name: "Mallory" }, H(session))
-        expect(rename.status).toBe(403)
-        const profile = await api.get("/sedra/customer/account/profile", H(session))
-        expect(profile.data).toMatchObject({ restricted: true, email: null, first_name: null })
+        // #77's gate (lib/foulad/step-up.ts): history and changes answer 403 step_up_required while older data exists.
+        for (const [method, path, body] of [["get", "/sedra/customer/account/orders"], ["get", `/sedra/customer/account/orders/${old.id}`], ["get", "/sedra/customer/account/profile"], ["post", "/sedra/customer/account/profile", { first_name: "Mallory" }]] as const) {
+          const r = method === "get" ? await api.get(path, H(session)) : await api.post(path, body, H(session))
+          expect([path, r.status, r.data?.error?.details?.reason]).toEqual([path, 403, "step_up_required"])
+        }
         const [pk] = await c.resolve(Modules.API_KEY).createApiKeys([{ title: "it", type: "publishable", created_by: "it" }])
         for (const path of ["/store/customers/me", "/store/sedra/orders", "/store/orders"]) {
           const r = await api.get(path, { ...H(session), headers: { ...H(session).headers, "x-publishable-api-key": pk.token } })
@@ -287,7 +288,7 @@ medusaIntegrationTestRunner({
       }
       const H = (token: string, pk?: string) => ({ headers: { authorization: `Bearer ${token}`, ...(pk ? { "x-publishable-api-key": pk } : {}) }, validateStatus: () => true })
 
-      it("200-day-old phone-only account with a 100-day-old order: step-up with a new email, then email sign-in, refresh and store handoff never show the old order", async () => {
+      it("200-day-old phone-only account with a 100-day-old order: the new holder of the number sees nothing older and cannot add a method", async () => {
         const c = getContainer()
         const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
         // The earlier owner's account and order.
@@ -296,47 +297,29 @@ medusaIntegrationTestRunner({
         await pg.raw(`update customer set created_at = now() - interval '200 days' where id = ?`, [cid])
         const [old] = await c.resolve(Modules.ORDER).createOrders([{ email: "old@example.com", currency_code: "bhd", customer_id: cid, items: [{ title: "Old", quantity: 1, unit_price: 2 }] } as any])
         await pg.raw(`update "order" set created_at = now() - interval '100 days' where id = ?`, [old.id])
-        // The new holder of the number: a phone session, then a step-up that adds their own email.
+        // The new holder of the number: a phone session (sf_since = its own sign-in).
         const phoneAi = (jwt.decode(first.token) as any).auth_identity_id
         const phoneTok = mintCustomerToken(c, cid, phoneAi, "sedra_phone", { auth_time: Math.floor(Date.now() / 1000) - 30 }).token
-        const req = { scope: c, headers: { authorization: `Bearer ${phoneTok}` }, auth_context: { actor_type: "customer", actor_id: cid, auth_identity_id: phoneAi } }
-        const email = "new-holder@example.com"
-        const stepped: any = await stepUp(c, req as any, cid, { method: "email", email, code: await seedCode(email) })
-        expect(stepped.sf_since).toBeGreaterThan(Math.floor(Date.now() / 1000) - 120)
-        // The email method is permanently anchored.
-        const [pi] = await c.resolve(Modules.AUTH).listProviderIdentities({ provider: "sedra_email", entity_id: email })
-        expect(pi.user_metadata).toMatchObject({ linked_from_phone_session: true, linked_at: expect.any(String) })
-        // Later: an ordinary email sign-in. Not a phone session, but the method keeps its anchor.
-        const later: any = await verifyEmailCode(c, email, await seedCode(email))
-        expect(later.customer_id).toBe(cid)
-        expect(jwt.decode(later.token)).toMatchObject({ sedra_amr: "email_code", sf_since: expect.any(Number) })
+        expect(jwt.decode(phoneTok)).toMatchObject({ sedra_amr: "phone", sf_since: expect.any(Number) })
         const [pk] = await c.resolve(Modules.API_KEY).createApiKeys([{ title: "it", type: "publishable", created_by: "it" }])
         for (const path of ["/store/orders", "/store/sedra/orders", "/store/customers/me"]) {
-          const r = await api.get(path, H(later.token, pk.token))
-          expect([path, r.status]).toEqual([path, 403])
+          const r = await api.get(path, H(phoneTok, pk.token))
+          expect([path, r.status, r.data?.error?.details?.reason]).toEqual([path, 403, "step_up_required"])
         }
-        const list = await api.get("/sedra/customer/account/orders", H(later.token))
-        expect(list.status).toBe(200)
-        expect(list.data.orders.map((o: any) => o.id)).not.toContain(old.id)
-        expect((await api.get(`/sedra/customer/account/orders/${old.id}`, H(later.token))).status).toBe(403)
-        expect((await api.post("/sedra/customer/account/delete", { confirm: "DELETE" }, H(later.token))).status).toBe(403)
-        // Refresh keeps the anchor.
-        const refreshed = await api.post("/auth/token/refresh", {}, H(later.token))
+        expect((await api.get(`/sedra/customer/account/orders/${old.id}`, H(phoneTok))).status).toBe(403)
+        expect((await api.post("/sedra/customer/account/delete", { confirm: "DELETE" }, H(phoneTok))).status).toBe(403)
+        // Adding an email from the phone session is refused (no method can be attached on SMS ownership alone).
+        const add = await api.post("/sedra/customer/account/link/email/start", { email: "new-holder@example.com" }, H(phoneTok))
+        expect([add.status, add.data?.error?.details?.reason]).toEqual([403, "step_up_required"])
+        // Refresh and the store handoff keep the window.
+        const refreshed = await api.post("/auth/token/refresh", {}, H(phoneTok))
         expect(refreshed.status).toBe(200)
-        expect(jwt.decode(refreshed.data.token)).toMatchObject({ sf_since: (jwt.decode(later.token) as any).sf_since })
-        // The store handoff keeps it too (derived from the method), and keeps a phone method a phone session.
+        expect(jwt.decode(refreshed.data.token)).toMatchObject({ sf_since: (jwt.decode(phoneTok) as any).sf_since })
         const verifier = crypto.randomBytes(32).toString("base64url")
         const challenge = crypto.createHash("sha256").update(verifier).digest("base64url")
-        const ai = (jwt.decode(later.token) as any).auth_identity_id
-        const ho = await startHandoff(c, { actor_id: cid, auth_identity_id: ai }, "localhost", challenge, Math.floor(Date.now() / 1000))
-        const store = await exchangeHandoff(c, "local", ho.code, verifier, "localhost")
-        expect(jwt.decode(store.token)).toMatchObject({ sedra_amr: "email_code", sf_since: (jwt.decode(later.token) as any).sf_since })
-        const ho2 = await startHandoff(c, { actor_id: cid, auth_identity_id: phoneAi }, "localhost", challenge, Math.floor(Date.now() / 1000))
-        const store2: any = jwt.decode((await exchangeHandoff(c, "local", ho2.code, verifier, "localhost")).token)
-        expect(store2).toMatchObject({ sedra_amr: "phone" })
-        expect(store2.sf_since).toBeUndefined() // a step-up is never carried to another store
-        // A later Google sign-in that joins by the anchored email inherits the anchor as well.
-        // (Covered by inheritedAnchor; the email method above is the only proof of that address.)
+        const ho = await startHandoff(c, { actor_id: cid, auth_identity_id: phoneAi }, "localhost", challenge, Math.floor(Date.now() / 1000))
+        const store: any = jwt.decode((await exchangeHandoff(c, "local", ho.code, verifier, "localhost")).token)
+        expect(store).toMatchObject({ sedra_amr: "phone", sf_since: expect.any(Number) })
       })
       it("an email method that existed before the phone session lifts the restriction", async () => {
         const c = getContainer()
@@ -364,7 +347,7 @@ medusaIntegrationTestRunner({
           expect([path, r.status, r.data?.error?.details?.reason]).toEqual([path, 403, "step_up_required"])
         }
         const prefs = await api.get("/sedra/customer/account/preferences", H(tok))
-        expect(prefs.data).toMatchObject({ businesses: [], restricted: true })
+        expect([prefs.status, prefs.data?.error?.details?.reason]).toEqual([403, "step_up_required"])
       })
     })
 

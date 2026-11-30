@@ -12,9 +12,11 @@ import { sendError } from "../lib/foulad/http"
 import { deliveryAddressCheck } from "../lib/foulad/address/delivery"
 import { assertQaBookingPaymentAllowed, assertQaCheckoutAllowed } from "../lib/foulad/qa-customer"
 import { adminInviteEmailGuard } from "../lib/foulad/admin-invite-guard"
-import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../lib/foulad/checkout-sign-in-guards"
-import { phoneSessionView, requireSecondFactorFor, secondFactorRequired, type Purpose } from "../lib/foulad/shopper-phone/step-up"
 import { customerTokenRefresh } from "../lib/foulad/customer-token-refresh"
+import { markSessionEmail, phoneCartTransfer, phoneCheckoutEmailGuard } from "../lib/foulad/phone-checkout-email"
+import { phoneSessionCartRedaction, phoneSessionGuard, type PhoneGate } from "../lib/foulad/step-up"
+import { storeCustomerMetadataGuard, storeCustomerTokenGuard } from "../lib/foulad/store-customer-metadata-guard"
+import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../lib/foulad/checkout-sign-in-guards"
 import { assertDeliveryOptionsUsable, deliveryOptionRefusalBody, isDeliveryOptionRefusal } from "../lib/foulad/delivery-option-guard"
 
 /**
@@ -173,48 +175,54 @@ async function deliveryOptionGuard(req: MedusaRequest, res: MedusaResponse, next
 // Checkout authentication policy guards: lib/foulad/checkout-sign-in-guards.ts (ADR 0016).
 
 /**
- * ADR 0018: stock and Sedra /store routes that show or change an account's history cannot filter by time, so a phone
- * session whose window does not cover the whole account gets 403 step_up_required there (step up first).
+ * Phone sessions on store routes (owner rule 2026-11-30: SMS ownership alone never exposes a previous owner's data;
+ * lib/foulad/step-up.ts). Every customer-authenticated store route that returns or changes account data is listed,
+ * for the /store/sedra and /store/foulad paths and Medusa's stock routes; the route-table test
+ * (phone-session-routes.unit.spec.ts) fails when a new customer route is not covered.
  */
-const phoneSessionGuard = (purpose: Purpose) => async (req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) => {
-  const ac = (req as any).auth_context
-  if (ac?.actor_type !== "customer" || !ac.actor_id) return next()
-  try {
-    // "history" here means the whole history (no filtering possible): refused while the phone window does not cover
-    // the whole account. Other sessions pass (no recency rule on reads).
-    if (purpose === "history") {
-      const v = await phoneSessionView(req as any, ac.actor_id)
-      if (v.phone && v.since !== null) throw secondFactorRequired("history")
-    } else await requireSecondFactorFor(req as any, ac.actor_id, purpose)
-    next()
-  } catch (e) {
-    sendError(res, e)
-  }
-}
-const customerAuth = authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })
-const PHONE_GATED: [string, string[], Purpose][] = [
-  ["/store/customers/me", ["GET"], "history"],
-  ["/store/customers/me", ["POST"], "change"],
-  ["/store/customers/me/addresses*", ["GET"], "history"],
-  ["/store/customers/me/addresses*", ["POST", "DELETE"], "change"],
-  ["/store/orders", ["GET"], "history"],
-  ["/store/sedra/orders", ["GET"], "history"],
-  ["/store/foulad/orders", ["GET"], "history"],
-  ["/store/sedra/account", ["GET"], "history"],
-  ["/store/foulad/account", ["GET"], "history"],
-  ["/store/sedra/account/data-export", ["GET"], "export"],
-  ["/store/foulad/account/data-export", ["GET"], "export"],
-  ["/store/sedra/account/delete-request", ["POST"], "delete"],
-  ["/store/foulad/account/delete-request", ["POST"], "delete"],
-  // Bookings of the account (a guest booking by token is not a customer session and is not affected).
+const phoneCustomerAuth = authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })
+const profileChange = (req: any): PhoneGate | null => (["first_name", "last_name", "email", "phone", "metadata"].some((k) => req.body?.[k] !== undefined) ? "phone_strong" : "history")
+export const PHONE_GATED: [string, string[], PhoneGate | ((req: any) => PhoneGate | null)][] = [
   ...["/store/sedra", "/store/foulad"].flatMap((p) => [
+    [`${p}/account`, ["GET"], "history"],
+    [`${p}/account/data-export`, ["GET"], "phone_strong"],
+    [`${p}/account/delete-request`, ["POST"], "phone_strong"],
+    [`${p}/orders`, ["GET"], "history"],
+    [`${p}/customers/link`, ["POST"], "history"],
     [`${p}/booking/bookings`, ["GET"], "history"],
-    [`${p}/booking/bookings/:id`, ["GET"], "history"],
-    [`${p}/booking/bookings/:id/cancel`, ["POST"], "change"],
-    [`${p}/booking/bookings/:id/reschedule`, ["POST"], "change"],
-    [`${p}/booking/bookings/:id/confirm`, ["POST"], "change"],
-    [`${p}/booking/bookings/:id/payment`, ["POST"], "change"],
-  ] as [string, string[], Purpose][]),
+    [`${p}/booking/bookings/:id`, ["GET"], { table: "foulad_booking", param: "id" }],
+    [`${p}/booking/bookings/:id/cancel`, ["POST"], { table: "foulad_booking", param: "id" }],
+    [`${p}/booking/bookings/:id/reschedule`, ["POST"], { table: "foulad_booking", param: "id" }],
+    [`${p}/booking/bookings/:id/confirm`, ["POST"], { table: "foulad_booking", param: "id" }],
+    [`${p}/booking/bookings/:id/payment`, ["POST"], { table: "foulad_booking", param: "id" }],
+    // A saved address of the account: only one created during this session.
+    [`${p}/carts/:id/delivery-address`, ["POST"], { table: "customer_address", body: "address_id" }],
+  ] as [string, string[], PhoneGate][]),
+  // Stock Medusa store routes. Their responses (also of writes) include the whole customer or order.
+  ["/store/orders", ["GET"], "history"],
+  ["/store/orders/:id", ["GET"], { table: "order", param: "id" }],
+  ["/store/orders/:id/transfer/request", ["POST"], "phone_strong"],
+  ["/store/orders/:id/transfer/accept", ["POST"], "phone_strong"],
+  ["/store/orders/:id/transfer/decline", ["POST"], "phone_strong"],
+  ["/store/orders/:id/transfer/cancel", ["POST"], "phone_strong"],
+  ["/store/customers/me", ["GET"], "history"],
+  ["/store/customers/me", ["POST"], profileChange],
+  ["/store/customers/me/addresses", ["GET", "POST"], "history"],
+  ["/store/customers/me/addresses/:address_id", ["GET"], { table: "customer_address", param: "address_id" }],
+  ["/store/customers/me/addresses/:address_id", ["POST", "DELETE"], "history"],
+]
+
+/** Stock cart routes: answered with the customer reduced to its id for a phone session on an older account. */
+export const PHONE_REDACTED: [string, string[]][] = [
+  ["/store/carts", ["POST"]],
+  ["/store/carts/:id", ["GET", "POST"]],
+  ["/store/carts/:id/customer", ["POST"]],
+  ["/store/carts/:id/line-items", ["POST"]],
+  ["/store/carts/:id/line-items/:line_id", ["POST", "DELETE"]],
+  ["/store/carts/:id/promotions", ["POST", "DELETE"]],
+  ["/store/carts/:id/shipping-methods", ["POST"]],
+  ["/store/carts/:id/taxes", ["POST"]],
+  ["/store/carts/:id/complete", ["POST"]],
 ]
 
 export default defineMiddlewares({
@@ -222,15 +230,23 @@ export default defineMiddlewares({
     // Payment providers (inside the payment module) need the application container; see lib/foulad/root-container.
     { matcher: "*", middlewares: [(req: any, _res: any, next: any) => { setRootContainer(req.scope); next() }] },
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
-    // Customer token refresh keeps auth_time and a phone step-up (ADR 0018); other tokens use Medusa's route.
+    // Customer token refresh keeps auth_time and a phone session's window (sf_since); other tokens use Medusa's route.
     { matcher: "/auth/token/refresh", methods: ["POST"], middlewares: [customerTokenRefresh] },
-    ...PHONE_GATED.map(([matcher, methods, purpose]) => ({ matcher, methods, middlewares: [customerAuth, phoneSessionGuard(purpose)] })) as any[],
+    ...PHONE_GATED.map(([matcher, methods, gate]) => ({ matcher, methods, middlewares: [phoneCustomerAuth, phoneSessionGuard(gate)] })) as any[],
+    ...PHONE_REDACTED.map(([matcher, methods]) => ({ matcher, methods, middlewares: [phoneCustomerAuth, phoneSessionCartRedaction()] })) as any[],
     // Shopper phone SMS controls (ADR 0018): platform administrators only (platformAdminGuard above and the route's
     // own check), plus RBAC policies when the RBAC module is installed.
     { matcher: "/admin/sedra/shopper-phone", methods: ["GET"], middlewares: [authorize({ resource: "sedra_shopper_phone", operation: "read" })] },
     { matcher: "/admin/sedra/shopper-phone/*", methods: ["POST"], middlewares: [authorize({ resource: "sedra_shopper_phone", operation: "update" })] },
     // An accepted admin invitation always gets the invitation's email (ADR 0017).
     { matcher: "/admin/invites/accept", methods: ["POST"], middlewares: [adminInviteEmailGuard] },
+    // Shoppers cannot write Sedra's server-owned customer metadata (sedra_* / foulad_*) through stock store routes.
+    { matcher: "/store/customers", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
+    { matcher: "/store/customers/me", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
+    { matcher: "/store/customers/me/addresses", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
+    { matcher: "/store/customers/me/addresses/:address_id", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
+    // A revoked customer token (support recovery) is refused on the stock /store/customers/me routes too.
+    { matcher: "/store/customers/me*", middlewares: [storeCustomerTokenGuard] },
     // Profile photos are sent as base64 JSON (at most 2 MB decoded); everything else keeps the default limit.
     { matcher: "/sedra/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },
     { matcher: "/foulad/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },
@@ -264,8 +280,12 @@ export default defineMiddlewares({
     { matcher: "/store/foulad/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/carts/:id/promotions", methods: ["POST"], middlewares: [tenantPromotionGuard] },
-    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInGuard, deliveryOptionGuard] },
-    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInSessionGuard, deliveryOptionGuard] },
+    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInGuard, deliveryOptionGuard, phoneCheckoutEmailGuard("cart")] },
+    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInSessionGuard, deliveryOptionGuard, phoneCheckoutEmailGuard("payment_collection")] },
+    // A phone session's own email for a cart (the account's older email never reaches orders or payments).
+    { matcher: "/store/carts", methods: ["POST"], middlewares: [phoneCustomerAuth, markSessionEmail()] },
+    { matcher: "/store/carts/:id", methods: ["POST"], middlewares: [phoneCustomerAuth, markSessionEmail()] },
+    { matcher: "/store/carts/:id/customer", methods: ["POST"], middlewares: [phoneCustomerAuth, phoneCartTransfer()] },
     { matcher: "/store/carts/:id/shipping-methods", methods: ["POST"], middlewares: [deliveryOptionGuard] },
     { matcher: "/store/foulad/carts/*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/carts/*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },

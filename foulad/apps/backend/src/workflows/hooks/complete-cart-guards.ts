@@ -4,6 +4,7 @@ import { assertCartMayComplete } from "../../lib/foulad/address/checkout-guard"
 import { cartSignInCheck, signInRefusalMessage } from "../../lib/foulad/checkout-policy"
 import { assertDeliveryOptionsUsable, isDeliveryOptionRefusal, type DeliveryOptionRefusal } from "../../lib/foulad/delivery-option-guard"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
+import { assertCartEmailAllowed } from "../../lib/foulad/phone-checkout-email"
 
 /** The cart already became an order (webhook redelivery, retry): completion returns that order, nothing new is placed. */
 async function alreadyCompleted(container: any, id: string) {
@@ -25,6 +26,13 @@ export async function validateCartCompletion({ input, cart }: { input: any; cart
   // order for a registered customer account, also when a payment webhook completes it. The HTTP route also checks
   // the requester (lib/foulad/checkout-sign-in-guards.ts). Not re-checked for a cart that already has its order.
   if (await alreadyCompleted(container, id)) return
+  // A phone session's cart never completes with the account's older email it did not enter (also by webhook).
+  try {
+    await assertCartEmailAllowed(container, id)
+  } catch (e: any) {
+    if (/checkout_email_required/.test(String(e?.message))) await recordEmailRefusal(container, id)
+    throw e
+  }
   const r = await cartSignInCheck(container, id)
   if (!r.ok) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, signInRefusalMessage(r.reason))
   // Delivery option still usable (exists, enabled, the cart's business, right kind): a merchant may have disabled or
@@ -56,6 +64,23 @@ async function recordDeliveryOptionRefusal(container: any, cartId: string, e: De
     await container.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({
       actor_type: "system", actor_id: "sedra", tenant_id: tenantId, capability: "checkout.complete.delivery_option_refused", action_class: "write",
       status: "denied", channel: "checkout", input_redacted: { cart_id: cartId, cause: a.cause, option_id: a.option_id, tenant_ids: a.tenant_ids }, result_summary: null, duration_ms: 0,
+    })
+  } catch {}
+}
+
+/**
+ * Warning log + audit row for a completion refused because a phone session's cart carries the account's older email
+ * (lib/foulad/phone-checkout-email.ts). Reached at a payment webhook too, where a captured payment is then refunded
+ * by the workflow's compensation: support can explain the refund (runbook "Payment taken but checkout refused").
+ */
+async function recordEmailRefusal(container: any, cartId: string) {
+  try {
+    container.resolve(ContainerRegistrationKeys.LOGGER)?.warn?.(`[sedra] cart completion refused: Reason: checkout_email_required cart=${cartId}`)
+  } catch {}
+  try {
+    await container.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({
+      actor_type: "system", actor_id: "sedra", tenant_id: null, capability: "checkout.complete.email_refused", action_class: "write",
+      status: "denied", channel: "checkout", input_redacted: { cart_id: cartId, reason: "checkout_email_required" }, result_summary: null, duration_ms: 0,
     })
   } catch {}
 }

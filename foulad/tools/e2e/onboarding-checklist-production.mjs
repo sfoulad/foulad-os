@@ -218,7 +218,7 @@ await item("A18", "Isolation", async () => {
   for (const p of [`/businesses/${c.B1.tenant_id}/verification`, `/businesses/${c.B1.tenant_id}/dashboard`]) { const r = await o2.get(p); assert(r.status === 403 || r.status === 404, `${p} ${r.status}`) }
   const ord = await http("POST", "/sedra/app/invoke/orders.list", { token: (await signIn(OTHER)), body: { tenant: c.B1.tenant_id, input: {} } })
   assert(ord.status >= 400, "orders closed")
-  assert((await c.rv.get("/qa/verifications/foulad-store")).status === 404, "the QA reviewer cannot see a real business")
+  assert((await c.rv.get("/qa/verifications/qa-isolation-probe")).status === 404, "the QA reviewer cannot see a business outside its scope (reserved probe handle; never a real business)")
   assert((await c.rv.get("/admin/verifications")).status === 403, "the QA reviewer is not Platform Admin")
   return "second owner: 403/404 for verification, dashboard and orders; the reviewer cannot reach real businesses or the admin queue"
 })

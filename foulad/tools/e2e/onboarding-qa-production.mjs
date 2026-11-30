@@ -194,7 +194,7 @@ await check("multiple businesses per identity and tenant isolation", async () =>
   }
   const ord = await invoke(ctx.o2.t, "orders.list", ctx.A.tenant_id, {})
   assert(ord.status >= 400, "other owner cannot list orders")
-  const real = await ctx.rv.get("/qa/verifications/foulad-store")
+  const real = await ctx.rv.get("/qa/verifications/qa-isolation-probe") // reserved probe handle, never a real business
   assert(real.status === 404, "QA reviewer cannot see a real business")
   const admin = await ctx.rv.get("/admin/verifications")
   assert(admin.status === 403, "QA reviewer is not Platform Admin")

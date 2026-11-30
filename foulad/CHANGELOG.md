@@ -9,14 +9,33 @@
 - Numbers from BH, SA, AE, KW, QA and OM only. SMS in Arabic or English. App Check required (web and iOS app ids).
 - Production SMS stays off: it needs `SEDRA_PHONE_PRODUCTION=1`, the server and reCAPTCHA keys, and the platform admin's activation (`/admin/sedra/shopper-phone`, default off).
 - The verified number (E.164) is the phone identity.
-  - Linking only from a recent signed-in session, with no merge.
+  - Linking only from a strong, recent signed-in session (#77's gate), with no merge (`phone_in_use`).
   - A dormant number (90 days) never enters an existing account; only a new account is offered.
-- Phone sessions see only data created since they signed in and need a step-up (`POST /sedra/customer/account/step-up`) for account changes (403 `step_up_required`).
-- A method added from a phone session keeps a permanent anchor: later sign-ins, refreshes and store handoffs with it never show older data.
-- Deletion and export need a sign-in in the last 10 minutes.
-- Customer tokens carry `auth_time` and `sedra_amr`; `/auth/token/refresh` keeps them.
+- Phone sessions use the step-up and visibility rules of shopper account linking (#77, `lib/foulad/step-up.ts`): they see only data created since they signed in, and account changes and links answer 403 `step_up_required` until the shopper signs in with an email code, Google or Apple.
+- Linking a number (`POST /sedra/customer/auth/phone/verify` with `link: true`) needs that strong, recent sign-in.
+- `POST /sedra/customer/account/sign-in-methods` links a phone token only for the fictional test range; real numbers go through Core.
 - `POST /sedra/customer/auth/id-token` no longer accepts phone tokens for real numbers (`phone_flow_required`).
 - New table `foulad_sms_counter` (onboarding module migration).
+
+## 2026-11-30 (MCP consent: repeated Allow, pending connections, replace by default)
+
+- Fix: a second tap on Allow (or a browser re-submit) no longer shows "Your session expired". The same browser session gets the first approval's outcome again (same code, no second connection) within 60 seconds; other browsers, a wrong CSRF token or a changed login binding still get `expired`.
+- After Allow, web assistants see a "Connected, returning to <app>" page that continues to the registered redirect URI (meta refresh and a button, no script). Loopback and app-scheme redirects keep the direct 302.
+- Core creates consent connections as pending (`activate_on_exchange`); the gateway activates them at the OAuth code exchange (`POST /sedra/agent/connect/activate`). A pending credential authenticates nowhere; one never exchanged expires after 12 minutes (job `sedra-expire-pending-ai-connections`, audited `ai.connections.pending_expired`).
+- One authorization request, one connection: `idempotency_key` on `POST /sedra/app/ai/authorizations`.
+- Connecting the same app again: the consent page offers "Replace the existing connection" (pre-selected) or "Add another connection" (en/ar) and always sends it (`connection_mode`); replace takes effect when the new connection activates. Core treats a request without `connection_mode` as `add` (unchanged for older callers). Deploy Core first, then the gateway.
+- A grant the OAuth library deletes on its own (replayed code, revoked refresh token) releases its Sedra connection (`POST /sedra/agent/connect/release`, signed by the gateway), so no credential is left active and orphaned.
+- Activation is a compare-and-set, rate-limited per credential and per signed caller IP.
+- Connections list: additive `lifecycle`, `access_detail`, `permissions` (en/ar), `group_key`, `authorized_by_me`, `metadata_host`; existing keys and status values unchanged. Pending OAuth approvals are left out until the apps can show them (APL-182).
+
+## 2026-11-30 (MCP sign-in and consent pages)
+
+- Sign-in and consent pages in English and Arabic (`dir="rtl"`, Tajawal), from `?lang=`, the assistant's `ui_locales` or `Accept-Language`.
+- Google and Apple buttons in the page language with the same size and shape; the CSP lists the locale's Apple script (`en_US` or `ar_SA`) and, on those pages only, `font-src data:` for Apple's button typeface.
+- Read only switches the write permissions off on the page (CSS only); the gateway drops write scopes under read only and Core intersects again.
+- Permissions grouped by category with plain-language descriptions; scope ids under "Technical details".
+- Error pages explain the cause and show a random reference that is logged with the reason.
+- Fix: unticking every permission on the consent page no longer grants the whole access level. The gateway asks again, and Core refuses a consent request (`intersect_scopes`) without scopes, and an empty list from any caller, with `no_scopes`.
 
 ## foulad-v0.1.0 (2026-11-28)
 
@@ -45,3 +64,10 @@ First deployed foundation on Medusa 2.23.1.
 - Legacy `/foulad/*` responses carry `Deprecation` and `Link: rel="successor-version"` headers; usage is counted (overview `legacy_api_usage`) and logged (`[sedra-legacy]`).
 - Upstream licence: `/LICENSE` and `/ENTERPRISE-LICENSE.md` kept unmodified and checksum-verified in CI; `foulad/NOTICE` added and shipped in the backend image.
 - Public website sedra.one published (apex + www redirect).
+
+## 2026-11-30 (grouped notifications, CORE-105)
+
+- Notifications carry `severity` (info, warning, critical), `requires_action` and `action_resolved_at`. These are derived from the type in `notifyUsers`. Resolving an approval, a credential consent, a verification review or information request, or a seller application clears `requires_action`.
+- Every inbox item and push carries `tenant_id`, `target {kind, id}` and `data.sender {key, display_name, role, avatar_ref}`. Pushes add `aps["thread-id"]` = `<tenant_id|account>.<specialist|general>`. A flat `data.display_name` is never sent.
+- New `POST /sedra/app/notifications/unread`. Read and unread also accept the filters `tenant_id`, `specialist` and `before`, scoped to the caller. New `GET /sedra/app/notifications/summary?group_by=specialist|tenant`. The list adds the filters `requires_action`, `tenant_id` and `specialist`.
+- Contract: `docs/notifications.md`. All changes are additive, so Build 12 and Build 13 are unaffected.

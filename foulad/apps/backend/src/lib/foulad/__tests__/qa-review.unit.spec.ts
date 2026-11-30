@@ -27,7 +27,7 @@ function setEnv(vars: Record<string, string>) {
   Object.assign(process.env, vars)
 }
 afterAll(() => setEnv({}))
-const TENANTS: Record<string, any> = { t_qa: { id: "t_qa", handle: "qa-shop", settings: {} }, t_real: { id: "t_real", handle: "midad-store", settings: {} } }
+const TENANTS: Record<string, any> = { t_qa: { id: "t_qa", handle: "qa-shop", settings: { test_business: true } }, t_real: { id: "t_real", handle: "midad-store", settings: {} } }
 const tenantModule = { listTenants: async (f: any) => (Array.isArray(f.id) ? f.id : [f.id]).map((id: string) => TENANTS[id]).filter(Boolean), retrieveTenant: async (id: string) => { if (!TENANTS[id]) throw Object.assign(new Error("Tenant not found"), { type: "not_found" }); return TENANTS[id] }, listPlatformAdmins: async () => [], createPlatformAdmins: jest.fn() }
 
 describe("QA-obtained email codes, merchant app", () => {

@@ -2,13 +2,18 @@ import crypto from "crypto"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { QA_CTES, TEST_IDENTITY_FLAG, qaApplicationSql, testTenantFlagSql } from "./production-metrics"
 import { testEmailSql } from "./test-accounts"
+import { PERMANENT_QA_BUSINESSES } from "./qa-scope"
 
 /**
  * READ-ONLY report for the owner (changes nothing). Two parts:
  *
- * 1. `businesses`: for the two businesses the suites write to without a qa- handle (noqat, arab-backup), the facts
- *    the owner needs to decide their status: current flags, non-test members, non-test customers, real orders and
- *    payments, live payment accounts, published storefront and domains, creation date. Nothing about them changes.
+ * 1. `businesses`: the three permanent QA businesses (qa-shop, qa-market, qa-sedra-app-1; qa-scope.ts): current flags,
+ *    non-test members, non-test customers, real orders and payments, live payment accounts, published storefront and
+ *    domains, creation date. Nothing about them changes.
+ * 1b. `real_businesses_formerly_used_by_suites`: noqat and arab-backup are REAL businesses (owner decision 2026-11-30),
+ *    never classified as QA here. The same read-only facts are reported for them, labelled `classification: "real"`,
+ *    so the owner can review the QA residue (suite-invited members, QA credentials) in a separate step. Their
+ *    test_business flag is never changed by code.
  * 2. `qa_seller_applications`: pending seller applications that a later, owner-approved step would withdraw (QA by
  *    authoritative flags: a flagged applicant or a flagged test marketplace), by status, age, target classification
  *    and applicant classification, with short sha256 hashes of their ids.
@@ -24,16 +29,13 @@ export const hashId = (id: string) => crypto.createHash("sha256").update(String(
  * The businesses the owner asked about, reported by handle label only (no names, no raw ids). Looked up by id when one
  * is given, by handle as the fallback.
  */
-export const AUDITED_BUSINESSES: { handle: string; id?: string }[] = [
-  { handle: "noqat" },
-  { handle: "arab-backup" },
-  { handle: "qa-sedra-app-1", id: "ten_01M8H7213HZ8F8QN21A9WFA61M" },
-]
+export const AUDITED_BUSINESSES: { handle: string; id?: string }[] = PERMANENT_QA_BUSINESSES.map((b) => ({ ...b }))
+/** Real businesses the suites used before 2026-11-30: reported as real (residue review), never as QA. */
+export const FORMER_SUITE_BUSINESSES: { handle: string }[] = [{ handle: "noqat" }, { handle: "arab-backup" }]
 
 const SC_LINK = "foulad_tenant_foulad_tenant_sales_channel_sales_channel"
 const CUST_LINK = "foulad_tenant_foulad_tenant_customer_customer"
 const VALID_ORDER = `o.deleted_at is null and o.is_draft_order = false and o.status <> 'canceled'`
-const LATEST_SUMMARY = `(select distinct on (order_id) order_id, totals from order_summary where deleted_at is null order by order_id, version desc)`
 const flaggedCustomer = (alias: string) => `coalesce(${alias}.metadata->>'${TEST_IDENTITY_FLAG}', 'false') = 'true'`
 
 async function safe<T>(fn: () => Promise<T>): Promise<T | { error: string }> {
@@ -110,7 +112,7 @@ export async function auditBusiness(c: C, ref: { handle: string; id?: string }) 
                 count(*) filter (where coalesce((s.totals->'raw_paid_total'->>'value')::numeric, 0) > 0)::int as with_captured_payment,
                 min(o.created_at)::date::text as first_on, max(o.created_at)::date::text as last_on
            from (${tenantOrders}) o
-           left join ${LATEST_SUMMARY} s on s.order_id = o.id
+           left join lateral (select os.totals from order_summary os where os.order_id = o.id and os.deleted_at is null order by os.version desc limit 1) s on true
            left join customer cu on cu.id = o.customer_id`, [id])
       const byPayment = await rows(c,
         `select coalesce(pc.status, 'none') as payment_status, count(distinct o.id)::int as orders
@@ -215,9 +217,12 @@ export async function auditQaHandlesWithoutFlag(c: C) {
 
 export async function qaMetricsAudit(c: C) {
   const businesses: any[] = []
-  for (const b of AUDITED_BUSINESSES) businesses.push({ handle: b.handle, ...(await safe(() => auditBusiness(c, b))) })
+  for (const b of AUDITED_BUSINESSES) businesses.push({ handle: b.handle, classification: "permanent_qa", ...(await safe(() => auditBusiness(c, b))) })
+  const former: any[] = []
+  for (const b of FORMER_SUITE_BUSINESSES) former.push({ handle: b.handle, classification: "real", ...(await safe(() => auditBusiness(c, b))) })
   return {
     businesses,
+    real_businesses_formerly_used_by_suites: former,
     qa_seller_applications: await safe(() => auditQaSellerApplications(c)),
     qa_handles_without_test_business_flag: await safe(() => auditQaHandlesWithoutFlag(c)),
   }

@@ -10,6 +10,7 @@ import { roleIn, type Actor } from "../authz"
 import { countryOf, getPolicy, type CountryConfigT, type Policy } from "./policy"
 import { isTestRegistration, lookupRegistration, officialRegistryUrl, type LookupResult, type RegistryRecord } from "./business-registry"
 import { activePhone } from "./phone"
+import { resolveNotificationActions } from "../notification-meta"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 
 /**
@@ -349,6 +350,8 @@ export async function submitVerification(c: C, actor: Actor, tenantId: string) {
   } else {
     await notifyReviewers(c, tenantId, resubmission ? "resubmitted" : "submitted")
   }
+  // The owner answered the information request: that notification no longer requires action (CORE-105).
+  await resolveNotificationActions(c, [`business_verification:${tenantId}`])
   return verificationView(c, tenantId)
 }
 
@@ -482,6 +485,8 @@ export async function adminDecide(c: C, actor: Actor & { qaReviewer?: boolean },
       row = await transition(c, v, v.licence_expires_at && new Date(v.licence_expires_at).getTime() < Date.now() ? "expired" : "verified", "reinstated", who, { decided_by: actor.id, decided_at: new Date(), decision_reason: reason }, reason)
       break
   }
+  // A reviewer decided: the admins' "to review" notifications no longer require action (CORE-105).
+  if (b.decision !== "start_review" && b.decision !== "record_registry_evidence") await resolveNotificationActions(c, [`verification_review:${tenantId}`])
   await notifyVerification(c, tenantId, row.status)
   return verificationView(c, tenantId, { forAdmin: true })
 }

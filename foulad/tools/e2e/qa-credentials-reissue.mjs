@@ -11,10 +11,12 @@
  *    and every business it sees is a test business.
  * 2. Optionally (QA_CI_EMAIL) invite a dedicated reserved-address QA identity as owner of the QA businesses and use
  *    it from then on; if the invitation needs an approval it stays with the bootstrap identity and says so.
- * 3. Read the storefront keys of qa-shop, qa-market, noqat (and arab-backup) via GET .../storefront-key (owners).
+ * 3. Read the storefront keys of the permanent QA businesses qa-shop, qa-market (and qa-sedra-app-1, optional, only
+ *    when the QA identity owns it) via GET .../storefront-key (owners). noqat and arab-backup are real businesses
+ *    (owner decision 2026-11-30): never read, issued on or revoked from here.
  * 4. MODE=issue: issue "QA operator (production acceptance, issued <date>)" on qa-shop as manager, preset operator
- *    (every scope except payments:sensitive), 90 days. Optional ISSUE_FINANCE=1 / ISSUE_ISOLATION=1 for the MCP
- *    gateway tests.
+ *    (every scope except payments:sensitive), 90 days. Optional ISSUE_FINANCE=1 / ISSUE_ISOLATION=1 (viewer on
+ *    qa-sedra-app-1; only when the QA identity owns it) for the MCP gateway tests.
  * 5. List revocation candidates (every other active client on those QA businesses): id, name, business, created.
  *    Never revokes: that is a separate, later run (MODE=revoke with REVOKE_IDS) after the new credentials pass.
  * Values go only to OUT (JSON, mode 600), which the workflow encrypts for the owner and then shreds. OUT is rewritten
@@ -22,19 +24,21 @@
  * credential it created (none is left that nobody holds).
  */
 import fs from "node:fs"
+import { PERMANENT_QA_BUSINESSES, QA_PARTNER, assertWritable, installWriteGuard } from "./qa-allowlist.mjs"
 
 const BASE = String(process.env.BASE_URL || "").replace(/\/$/, "")
 const SECRET = process.env.DEV_AUTH_SECRET
 const MODE = process.env.MODE || "plan"
 const BOOT = process.env.BOOTSTRAP_EMAIL || "superadmin@foulad-os.test"
 const QA_CI = process.env.QA_CI_EMAIL || ""
-const BUSINESSES = ["qa-shop", "qa-market", "noqat", "arab-backup"]
+const BUSINESSES = [...PERMANENT_QA_BUSINESSES] // qa-shop, qa-market, qa-sedra-app-1 (optional)
 const TEST_EMAIL = /@(?:[a-z0-9-]+\.)*(?:test|example|localhost|example\.com|example\.net|example\.org)$/
 const today = new Date().toISOString().slice(0, 10)
 const die = (m) => { console.log(`STOP: ${m}`); process.exit(1) }
 if (!BASE || !SECRET) die("BASE_URL and DEV_AUTH_SECRET are required")
 if (!["plan", "issue", "revoke"].includes(MODE)) die(`unknown MODE ${MODE}`)
 if (MODE !== "plan" && !process.env.OUT) die("OUT is required")
+installWriteGuard({ base: BASE }) // refuses any write that names a business outside the permanent QA list
 
 async function http(method, path, { token, body } = {}) {
   for (let i = 0; ; i++) {
@@ -79,14 +83,14 @@ function writeOut() {
   if (!process.env.OUT) return
   fs.writeFileSync(process.env.OUT, JSON.stringify({
     QA_PK_QA_SHOP: out.tenants["qa-shop"]?.publishable_key, QA_PK_QA_MARKET: out.tenants["qa-market"]?.publishable_key,
-    QA_PK_NOQAT: out.tenants.noqat?.publishable_key, QA_PK_ARAB_BACKUP: out.tenants["arab-backup"]?.publishable_key,
+    QA_PK_QA_SEDRA_APP_1: out.tenants[QA_PARTNER]?.publishable_key,
     QA_OPERATOR_TOKEN: out.api_clients.operator?.token, QA_FINANCE_TOKEN: out.api_clients.finance?.token, QA_ISOLATION_READONLY_TOKEN: out.api_clients.isolation_readonly?.token,
   }), { mode: 0o600 })
 }
 for (const h of BUSINESSES) {
   const r = await http("GET", `/sedra/app/businesses/${h}/storefront-key`, { token: s.tok })
   if (r.status === 200 && r.json?.publishable_key) { out.tenants[h] = { publishable_key: r.json.publishable_key }; writeOut(); console.log(`storefront key: ${h} ok`) }
-  else console.log(`storefront key: ${h} ${reason(r)}${h === "arab-backup" ? " (optional)" : ""}`)
+  else console.log(`storefront key: ${h} ${reason(r)}${h === QA_PARTNER ? " (optional)" : ""}`)
 }
 if (!out.tenants["qa-shop"]) die("qa-shop storefront key not readable (is GET /sedra/app/businesses/:tenant/storefront-key deployed?)")
 
@@ -98,6 +102,7 @@ for (const h of BUSINESSES) {
 }
 
 const issue = async (key, tenant, role, preset, name) => {
+  assertWritable(tenant)
   const r = await http("POST", `/sedra/app/businesses/${tenant}/api-clients`, { token: s.tok, body: { name, kind: "ai_assistant", preset, role, expires_in_days: LIFETIME_DAYS } })
   if (!r.json?.token) die(`issuing ${key} on ${tenant} failed (${reason(r)})`)
   out.api_clients[key] = { id: r.json.api_client.id, name, business: tenant, token: r.json.token }
@@ -107,7 +112,10 @@ const issue = async (key, tenant, role, preset, name) => {
 if (MODE === "issue") {
   await issue("operator", "qa-shop", "manager", "operator", `QA operator (production acceptance, issued ${today})`)
   if (process.env.ISSUE_FINANCE === "1") await issue("finance", "qa-shop", "manager", "read_only", `QA finance (MCP tests, issued ${today})`)
-  if (process.env.ISSUE_ISOLATION === "1") await issue("isolation_readonly", "arab-backup", "viewer", "read_only", `QA isolation read-only (issued ${today})`)
+  if (process.env.ISSUE_ISOLATION === "1") {
+    if (s.businesses.get(QA_PARTNER)?.role === "owner") await issue("isolation_readonly", QA_PARTNER, "viewer", "read_only", `QA isolation read-only (issued ${today})`)
+    else console.log(`ISSUE_ISOLATION: skipped (the QA identity is not an owner of ${QA_PARTNER}; its owner issues it)`)
+  }
 }
 if (MODE === "revoke") {
   const ids = String(process.env.REVOKE_IDS || "").split(",").map((x) => x.trim()).filter(Boolean)

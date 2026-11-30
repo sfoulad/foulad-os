@@ -120,38 +120,19 @@ Facts checked on 2026-11-30 against official documentation:
    - The real owner recovers with another proven method, or through support-led recovery (#76).
    - A dormant **phone-only** account is left without a sign-in method (orphaned) until support recovers it. Its data
      is kept.
-   - **Every phone session** (token `sedra_amr: "phone"`) is limited, dormant or not:
-     - it sees only data created since its sign-in (`auth_time`): orders, addresses, bookings, wishlist, saved cart,
-       profile identity and sign-in method emails. Older items answer 403 `step_up_required` with `methods`;
-     - account changes need a step-up: name, email, adding or removing sign-in methods, editing older addresses,
-       claiming orders, linking a number;
-     - deletion and export need a step-up whose window covers the whole account, otherwise support;
-     - the stock `/store` customer, order and account routes answer 403 to such sessions.
-   - **Step-up** (`POST /sedra/customer/account/step-up`) proves an email code, Google or Apple. The new token
-     carries that method's `sedra_amr` and `sf_since`: when the method was linked to the account, so data from then on
-     becomes visible. Another account holding the method or the email: 409 `identity_in_use` / `email_in_use`, never a
-     merge.
-   - **Permanent anchors.** A method added from a phone-origin session carries `linked_from_phone_session: true` and
-     `linked_at` on its identity: the step-up's first method, a method linked from a stepped-up session through
-     `sign-in-methods`, and a method that later joins the account only through such a method's email. Every token
-     minted from it has `sf_since = linked_at`: an email, Google or Apple sign-in with it, a refresh, and the store
-     handoff exchange (derived from the method). So a new holder who adds their own email gets a fresh, restricted
-     view, never the old history. The restriction lifts only with a method that existed before (no anchor), or with
-     support-led recovery (#76).
-   - **Store handoff:** derived from the sign-in method, never from the session. A phone method gives a phone session
-     on the store (a step-up is not carried: the shopper steps up again on each store); an anchored method keeps its
-     anchor.
-   - **Gated routes:**
-     - addresses, orders, bookings, wishlist, saved cart, profile, sign-in methods, preferences, export and deletion;
-     - the stock `/store` customer, order and account routes;
-     - `/store/{sedra,foulad}/booking/bookings`, `:id`, `cancel`, `reschedule`, `confirm` and `payment`.
-   - **Recency:** deletion and export also need a sign-in in the last 10 minutes, for every session (the stub of #77's
-     `requireStrongRecentSignIn`).
-   - The gate is `requireSecondFactorFor(req, customerId, purpose)` (`shopper-phone/step-up.ts`), built on the shared
-     `requireStrongRecentSignIn(ctx)` (`lib/foulad/step-up.ts`). That file is a stub of #77's API until #77 merges.
-   - Customer tokens carry `auth_time` (as #73) and `sedra_amr` (as #77). `/auth/token/refresh` keeps them and
-     `sf_since`, so the window cannot be renewed by refreshing.
-   - Phone-only shoppers are prompted to add an email (`prompts: ["add_email"]`).
+   - **Every phone session** (token `sedra_amr: "phone"`) is limited, dormant or not, by the shared gate of
+     ADR 0017 (`lib/foulad/step-up.ts`, from #77; this ADR adds no second mechanism):
+     - phone tokens carry `sf_since` = their own sign-in; refresh and the store handoff keep it;
+     - on an account older than the session, history routes (orders, addresses, reservations, profile, preferences,
+       the stock `/store` customer, order and account routes) answer 403 `step_up_required` with `methods`, and a
+       single older item is refused;
+     - account changes, deletion, export and every link (including `phone/verify` with `link: true`) need a sign-in
+       within 10 minutes with a proven non-phone method (an email code, Google or Apple);
+     - a phone session can never add a sign-in method, so SMS ownership never gains a path to older data;
+     - cart responses and checkout email follow #77's redaction and `phone-checkout-email.ts`.
+   - The sign-in answer carries `step_up_available` (the account has another proven method to sign in with).
+   - Gap: a phone-only account cannot add an email, Google or Apple, because every link needs a strong session.
+     Recovery and adding methods for such accounts is support-led (#76) until an owner decision.
 9. **Platform admin.** `GET /admin/sedra/shopper-phone` returns:
    - true availability and its reasons;
    - activation and limits;
@@ -205,7 +186,7 @@ Identity Toolkit traffic, not SMS. Before the key restriction, check:
   150 verification requests an hour, 50 SMS a minute and 500 an hour. That is far above the 10-a-day default.
 - The web flow has a scoped script exception on `sedra.one/account/signin/phone` only (owner approval; ADR 0006 still
   holds everywhere else).
-- New stub `lib/foulad/step-up.ts` (#77's API) to be replaced by #77's file when it merges.
+- The phone-session gate, step-up and redaction are #77's (`lib/foulad/step-up.ts`); this PR only registers its routes with it.
 - Real numbers no longer sign in through `id-token`. No client uses that path today.
 
 **Guarded by.**
@@ -220,12 +201,12 @@ Identity Toolkit traffic, not SMS. Before the key restriction, check:
   - test numbers kept out of the real budget;
   - bypass refusal (fictional numbers only);
   - admin warnings.
-- `shopper-phone-step-up.unit.spec.ts`: the gate (window, changes, delete/export), token claims, refresh.
+- `phone-session-routes.unit.spec.ts` (#77): the phone routes are registered; `phone/verify` with `link: true` is gated.
 - `integration-tests/http/shopper-phone.spec.ts` on Postgres:
   - the budget key alone is atomic, and 30 parallel sends;
   - no duplicates or orphans;
   - no silent merge, with orders kept;
-  - recycled numbers, step-up and the 90-day threshold;
+  - recycled numbers and the 90-day threshold;
   - audit;
   - over HTTP: `link: true` with the real token mint, refresh, and the phone-session gate on Sedra and `/store`
     routes;

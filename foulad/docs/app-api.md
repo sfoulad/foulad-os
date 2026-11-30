@@ -86,6 +86,11 @@ vendor approvals, super admins); new seller application (super admins); applicat
 decided (applicant); new order (business managers/owners; each vendor for its own lines).
 Payload includes `type` (`approval`, `application`, `order`) and the relevant id for deep links.
 
+Grouped notifications (CORE-105, additive): every inbox item and push carries `tenant_id`, `severity`,
+`requires_action`, `target {kind, id}` and `data.sender {key, display_name, role, avatar_ref}`. Pushes carry
+`aps["thread-id"]`. The inbox adds `POST /notifications/unread`, mark read or unread by filter, and
+`GET /notifications/summary`. Contract: [notifications.md](notifications.md).
+
 ## Super-admin routes
 
 Platform administration routes (`/sedra/app/admin/*`, super admins only) are documented in the private

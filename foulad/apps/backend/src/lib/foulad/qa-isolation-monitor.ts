@@ -2,9 +2,10 @@ import crypto from "crypto"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { TENANT_MODULE } from "../../modules/tenant"
-import { TEST_IDENTITY_FLAG, testTenantFlagSql } from "./production-metrics"
+import { testTenantFlagSql } from "./production-metrics"
 import { testEmailSql } from "./test-accounts"
 import { notifyUsers } from "./push"
+import { PERMANENT_QA_BUSINESSES } from "./qa-scope"
 
 /**
  * QA isolation monitor (owner decision 2026-11-30). A daily, read-only check of the designated QA/test businesses:
@@ -19,13 +20,11 @@ import { notifyUsers } from "./push"
  */
 type C = any
 export const QA_ISOLATION_JOB = "qa-isolation-monitor"
-export const DESIGNATED_QA_BUSINESSES: { handle: string; id?: string }[] = [
-  { handle: "qa-sedra-app-1", id: "ten_01M8H7213HZ8F8QN21A9WFA61M" },
-  { handle: "qa-shop" },
-  { handle: "qa-market" },
-  { handle: "noqat" },
-  { handle: "arab-backup" },
-]
+/**
+ * The three permanent QA businesses only (owner decision 2026-11-30; the same list as qa-scope.ts). noqat and
+ * arab-backup are real Foulad businesses: they are not monitored as QA.
+ */
+export const DESIGNATED_QA_BUSINESSES: { handle: string; id?: string }[] = PERMANENT_QA_BUSINESSES.map((b) => ({ ...b }))
 /** Isolation counts: each should stay 0 for a business that is purely QA. */
 export const ISOLATION_KEYS = ["non_test_customers", "orders_by_non_test_customers", "paid_orders_by_non_test_customers", "live_payment_accounts", "participations_with_real_businesses", "listings_in_real_marketplaces", "credentials_on_real_businesses"] as const
 
@@ -33,9 +32,11 @@ const hash = (id: string) => crypto.createHash("sha256").update(String(id)).dige
 const pg = (c: C) => c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
 const SC_LINK = "foulad_tenant_foulad_tenant_sales_channel_sales_channel"
 const CUST_LINK = "foulad_tenant_foulad_tenant_customer_customer"
-const LATEST_SUMMARY = `(select distinct on (order_id) order_id, totals from order_summary where deleted_at is null order by order_id, version desc)`
-/** A real (non-test) shopper: neither the authoritative QA flag nor a reserved test address. */
-const realCustomer = (a: string) => `(coalesce(${a}.metadata->>'${TEST_IDENTITY_FLAG}', 'false') <> 'true' and not ${testEmailSql(`${a}.email`)})`
+/**
+ * A real (non-test) shopper: not a reserved test address. Customer metadata is NOT trusted here: shoppers can write
+ * their own metadata through the Store API, so a metadata flag could hide a real customer from this check.
+ */
+const realCustomer = (a: string) => `(not ${testEmailSql(`${a}.email`)})`
 const NOT_TEST_TENANT = (a: string) => `not ${testTenantFlagSql(a)}`
 
 export type BusinessSnapshot = { exists: boolean; tenant_hash?: string; test_business?: boolean; status?: string } & Partial<Record<(typeof ISOLATION_KEYS)[number], number>>
@@ -58,7 +59,8 @@ export async function businessSnapshot(c: C, ref: { handle: string; id?: string 
        (select count(*)::int from ${CUST_LINK} l join customer cu on cu.id = l.customer_id and cu.deleted_at is null
          where l.foulad_tenant_id = ? and l.deleted_at is null and ${realCustomer("cu")}) as non_test_customers,
        (select count(*)::int from ro) as orders_by_non_test_customers,
-       (select count(*)::int from ro join ${LATEST_SUMMARY} s on s.order_id = ro.id
+       -- latest summary of THIS business's own orders only (no scan of every order summary)
+       (select count(*)::int from ro cross join lateral (select os.totals from order_summary os where os.order_id = ro.id and os.deleted_at is null order by os.version desc limit 1) s
          where coalesce((s.totals->'raw_paid_total'->>'value')::numeric, 0) > 0) as paid_orders_by_non_test_customers,
        (select count(*)::int from foulad_merchant_payment_account a where a.tenant_id = ? and a.deleted_at is null and a.mode = 'live' and a.status <> 'removed') as live_payment_accounts,
        (select count(*)::int from foulad_marketplace_participation p
@@ -102,6 +104,15 @@ export async function runQaIsolationMonitor(c: C) {
   const gov = c.resolve(AGENT_GOVERNANCE_MODULE)
   const [row] = await gov.listJobRuns({ name: QA_ISOLATION_JOB }, { take: 1 })
   const previous = (row?.details as any)?.snapshot ?? null
+  try {
+    return await monitorFrom(c, previous)
+  } catch (e: any) {
+    // Keep the baseline: the heartbeat stores e.keep with the error, so the next run still compares and alerts.
+    throw Object.assign(e instanceof Error ? e : new Error(String(e)), { keep: { snapshot: previous } })
+  }
+}
+
+async function monitorFrom(c: C, previous: Record<string, BusinessSnapshot> | null) {
   const snapshot: Record<string, BusinessSnapshot> = {}
   const errors: Record<string, string> = {}
   for (const b of DESIGNATED_QA_BUSINESSES) {

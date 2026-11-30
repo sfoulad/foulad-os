@@ -3,7 +3,8 @@
  *
  * Production acceptance (GitHub Actions, environment `production-qa`) passes every value as an environment
  * variable, so no secrets file exists anywhere, in or out of a repository:
- *   QA_PK_QA_SHOP, QA_PK_QA_MARKET, QA_PK_NOQAT, QA_PK_ARAB_BACKUP (optional)   storefront publishable keys
+ *   QA_PK_QA_SHOP, QA_PK_QA_MARKET, QA_PK_QA_SEDRA_APP_1 (optional)   storefront publishable keys of the permanent
+ *                                         QA businesses (noqat and arab-backup are real businesses: never read)
  *   QA_OPERATOR_TOKEN                     API client: manager on qa-shop, all scopes except payments:sensitive
  *   QA_ISOLATION_READONLY_TOKEN, QA_FINANCE_TOKEN   optional (only acceptance.mjs and the MCP gateway tests read them)
  *   QA_REGION_QA_SHOP, QA_REGION_QA_MARKET           optional; otherwise read from /store/regions with the key
@@ -11,7 +12,7 @@
  */
 import fs from "node:fs"
 
-const PK = { "qa-shop": "QA_PK_QA_SHOP", "qa-market": "QA_PK_QA_MARKET", noqat: "QA_PK_NOQAT", "arab-backup": "QA_PK_ARAB_BACKUP" }
+const PK = { "qa-shop": "QA_PK_QA_SHOP", "qa-market": "QA_PK_QA_MARKET", "qa-sedra-app-1": "QA_PK_QA_SEDRA_APP_1" }
 const REGION = { "qa-shop": "QA_REGION_QA_SHOP", "qa-market": "QA_REGION_QA_MARKET" }
 const CLIENTS = { operator: "QA_OPERATOR_TOKEN", isolation_readonly: "QA_ISOLATION_READONLY_TOKEN", finance: "QA_FINANCE_TOKEN" }
 // Fixed test identities from the seed (reserved test domains; not secrets).

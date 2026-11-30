@@ -63,6 +63,58 @@ Medusa runs it once even if it is skipped on an error; it can be rerun with `med
 needs the owner's approval. A victim whose address was pre-registered by someone else gets 409 link_required and
 needs that follow-up (support) to recover the address.
 
+**Support-led recovery (owner decision, 2026-11-30).** "Support-led account recovery is approved, provided
+ownership is properly verified, recovery is audited, existing sessions are revoked where necessary, and no account
+is transferred based solely on a matching email address." Shopper accounts: the claimant creates a one-time proof
+code from a sign-in made within 10 minutes with a method that proves the address; a platform administrator (a person
+in an app session, never credentials or MCP) previews, then confirms with a reason. Never when the holder has a
+verified Google or Apple method for the address (also one stored before `email_authoritative`, such as Google
+Workspace) or a verified phone. The holder's address becomes a placeholder and nothing else of that account changes;
+its email-and-password (or unverified) methods for the address are removed and its tokens revoked (server-only marker
+on its auth identities); the claimant gets the address. The audit row is written first; the code is used atomically
+once. Audited with hashed ids; the claimant is emailed and the holder notified in
+the account. Procedure: runbook, "Shopper email recovery". Merchant accounts are not covered yet (follow-up).
+
+**Shopper step-up (owner requirement, 2026-11-30).** "SMS ownership alone must never expose a previous owner's
+sensitive data. Require additional ownership verification for account recovery, sensitive history and account
+changes." Code: `src/lib/foulad/step-up.ts` (reused by phone OTP, #80).
+
+Token claims of every Sedra customer token (stable names and meanings):
+- `auth_time`: when the person signed in (seconds). Kept unchanged by refresh (`/auth/token/refresh`, re-minted by
+  `customer-token-refresh.ts`) and the store handoff.
+- `sedra_amr`: the method of that sign-in: `email_code`, `google`, `apple`, `phone` or `emailpass`. Always derived from
+  the provider or the auth identity on the server (sign-in, refresh, handoff exchange), never copied from a token.
+- `sf_since`: for a phone sign-in, its own `auth_time`: the start of the session's visibility window. Kept by refresh
+  and handoff (a phone handoff without it gets the sign-in time, or now).
+
+A STRONG method is a proven non-phone method: an email code, Google or Apple with a proven email, or email and
+password at the account's own proven address.
+- `requireStrongRecentSignIn`: a strong sign-in within 10 minutes, for every link (web start and complete, email, app
+  token), unlink, a name or email change, account deletion, the data export and guest-order claims. Otherwise
+  `403 step_up_required` with `methods` (the strong method kinds the account has), or `403 recent_auth_required`.
+- `phoneSessionCutoff`: a PHONE session (its auth identity is a phone method) sees only data created since `sf_since`;
+  an account created inside the window shows everything. Gates (`requirePhoneGate`, the customer route option
+  `stepUp`, and the store middleware `phoneSessionGuard` with the `PHONE_GATED` table in `api/middlewares.ts`):
+  `history` (a list or the profile: refused while the account is older than the window), an item (refused when
+  created before the window), `never` (always refused: requesting a link code) and `strong`.
+- A phone session cannot add any sign-in method (every link path needs a strong session). A Firebase token from the
+  client can link only a fictional test number; a real number needs Core-sent SMS (ADR 0018, #80):
+  `409 phone_flow_required`.
+- Medusa's stock store routes are covered too (`PHONE_GATED`): orders and their transfers, `/store/customers/me` and
+  its addresses (their write responses return the whole customer, so they are gated as history). Stock cart routes
+  answer a phone session on an older account with the customer reduced to its id and the account email removed
+  (`PHONE_REDACTED`, `phoneSessionCartRedaction`). A cart's saved delivery address must be created in the session.
+- Orders and payments of such a phone session never use the account's older email (`phone-checkout-email.ts`):
+  every cart it touches is recorded as restricted (server-side); an email it supplies for a cart is recorded after the
+  update succeeded; attaching a cart to the account keeps the cart's previous email or none; before a payment session
+  and before completion, a cart carrying the account's email that the session did not supply is cleared and answered
+  `400 checkout_email_required`; its payment sessions are created without the account (the provider gets the cart's
+  email, no customer details, no account holder); and the completeCartWorkflow validate hook refuses such a cart at
+  every completion, also a payment webhook's.
+- Every customer-authenticated route is covered: `phone-session-routes.unit.spec.ts` walks Sedra's route files and
+  Medusa's installed store routes (every file and method), so a new or upgraded route fails until it is classified.
+
 **Guarded by.** `src/lib/foulad/__tests__/provider-account-linking.unit.spec.ts` (route-level: Google, Apple, session
 linking, invitations, super-admin bootstrap, shopper sign-in, guest claims, case-insensitive matching, recent
-sign-in and audit), `provider-tokens.unit.spec.ts` (token checks), `provider-linking-audit.unit.spec.ts` (the audit).
+sign-in and audit), `provider-tokens.unit.spec.ts` (token checks), `provider-linking-audit.unit.spec.ts` (the audit),
+`account-recovery.unit.spec.ts` (recovery), `shopper-account-linking.unit.spec.ts` (linking and step-up), `phone-session-routes.unit.spec.ts` (every route).
