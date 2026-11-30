@@ -33,7 +33,6 @@ export const AUDITED_BUSINESSES: { handle: string; id?: string }[] = [
 const SC_LINK = "foulad_tenant_foulad_tenant_sales_channel_sales_channel"
 const CUST_LINK = "foulad_tenant_foulad_tenant_customer_customer"
 const VALID_ORDER = `o.deleted_at is null and o.is_draft_order = false and o.status <> 'canceled'`
-const LATEST_SUMMARY = `(select distinct on (order_id) order_id, totals from order_summary where deleted_at is null order by order_id, version desc)`
 const flaggedCustomer = (alias: string) => `coalesce(${alias}.metadata->>'${TEST_IDENTITY_FLAG}', 'false') = 'true'`
 
 async function safe<T>(fn: () => Promise<T>): Promise<T | { error: string }> {
@@ -110,7 +109,7 @@ export async function auditBusiness(c: C, ref: { handle: string; id?: string }) 
                 count(*) filter (where coalesce((s.totals->'raw_paid_total'->>'value')::numeric, 0) > 0)::int as with_captured_payment,
                 min(o.created_at)::date::text as first_on, max(o.created_at)::date::text as last_on
            from (${tenantOrders}) o
-           left join ${LATEST_SUMMARY} s on s.order_id = o.id
+           left join lateral (select os.totals from order_summary os where os.order_id = o.id and os.deleted_at is null order by os.version desc limit 1) s on true
            left join customer cu on cu.id = o.customer_id`, [id])
       const byPayment = await rows(c,
         `select coalesce(pc.status, 'none') as payment_status, count(distinct o.id)::int as orders

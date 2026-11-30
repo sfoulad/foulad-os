@@ -12,7 +12,9 @@ export async function withHeartbeat(container: any, name: string, fn: () => Prom
     const details = await fn()
     await gov.updateJobRuns({ id: row.id, status: "succeeded", last_finished_at: new Date(), runs: (row.runs ?? 0) + 1, details: details ?? null })
   } catch (e: any) {
-    await gov.updateJobRuns({ id: row.id, status: "failed", last_finished_at: new Date(), runs: (row.runs ?? 0) + 1, details: { error: String(e?.message ?? e) } })
+    // A job may ask to keep state across a failed run (e.keep, e.g. a comparison baseline); it is stored with the error.
+    const keep = e && typeof e.keep === "object" && e.keep ? e.keep : {}
+    await gov.updateJobRuns({ id: row.id, status: "failed", last_finished_at: new Date(), runs: (row.runs ?? 0) + 1, details: { ...keep, error: String(e?.message ?? e) } })
     throw e
   }
 }
