@@ -8,7 +8,7 @@ import { Obs, isPrivatePage, routeOf } from "./edge"
 import { readEdgeHealth, runEdgeProbe, sameSecret } from "./edge-probe"
 import { handleAddress } from "./address"
 import { t, loc, money, fmt, type Locale } from "./i18n"
-import { Layout, ProductCard, Totals, variantPrice, type Ctx } from "./views"
+import { Layout, ProductCard, Totals, inStockFirst, variantPrice, variantStock, type Ctx } from "./views"
 import { collectionsOf, ComingSoon, localizedName, OrderingSoon, Pic, Sections, tx } from "./site"
 import { setCatalogImageSizes } from "./image-sizes"
 import { storeAccountRoutes, addressLine } from "./account"
@@ -146,7 +146,7 @@ async function sectionProducts(store: Store, ctx: Ctx, sections: any[]) {
   const out: Record<number, any[]> = {}
   await Promise.all(collectionsOf(sections).map(async (s) => {
     const r = await store.products(ctx.tenant.region_id, { category_id: s.category_id, ids: s.product_ids, limit: s.limit, order: s.product_ids?.length ? undefined : "-created_at" })
-    out[s.i] = r.products ?? []
+    out[s.i] = s.product_ids?.length ? r.products ?? [] : inStockFirst(r.products ?? [])
   }))
   return out
 }
@@ -203,7 +203,7 @@ app.get("/", async (c) => {
           {cats.map((k: any) => <a class="chip" href={`/products?category=${k.id}`}><bdi>{loc(ctx.locale, k.name, k.name_ar)}</bdi></a>)}
         </nav>
       ) : null}
-      {prods.products.length ? <><h2>{ctx.t.featured}</h2><div class="grid">{prods.products.map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div></> : null}
+      {prods.products.length ? <><h2>{ctx.t.featured}</h2><div class="grid">{inStockFirst(prods.products).map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div></> : null}
     </Layout>
   )
 })
@@ -223,6 +223,7 @@ app.get("/products", async (c) => {
   // Calculated prices are region-specific, so price sorting happens after retrieval.
   if (sort !== "newest") products = [...products].sort((a: any, b: any) => (variantPrice(a).amount ?? 0) - (variantPrice(b).amount ?? 0))
   if (sort === "price_high") products.reverse()
+  products = inStockFirst(products)
   const qs = (extra: Record<string, string>) => "/products?" + new URLSearchParams({ ...(q ? { q } : {}), ...(category ? { category } : {}), ...(sort !== "newest" ? { sort } : {}), ...extra }).toString()
   return c.html(
     <Layout ctx={ctx} title={`${ctx.t.shop} · ${ctx.tenant.name}`} description={ctx.tenant.content?.seo_description?.[ctx.locale]}>
@@ -275,9 +276,9 @@ app.get("/products/:handle", async (c) => {
   const p = res.products?.[0]
   if (!p) return errorPage(c, ctx, ctx.t.not_found, 404)
   const variants: any[] = p.variants ?? []
-  const chosen = variants.find((v) => v.id === c.req.query("variant")) ?? variants[0]
+  const chosen = variants.find((v) => v.id === c.req.query("variant")) ?? variants.find((v) => variantStock(v) > 0) ?? variants[0]
   const priceOf = (v: any) => ({ amount: v?.calculated_price?.calculated_amount ?? null, currency: v?.calculated_price?.currency_code ?? ctx.tenant.currency_code ?? "bhd" })
-  const stockOf = (v: any) => (v?.manage_inventory ? Number(v.inventory_quantity ?? 0) : 99)
+  const stockOf = (v: any) => Math.min(variantStock(v), 99)
   const { amount, currency } = priceOf(chosen)
   const stock = stockOf(chosen)
   const title = loc(ctx.locale, p.title, p.metadata?.title_ar)
@@ -312,8 +313,14 @@ app.get("/products/:handle", async (c) => {
             <form method="post" action="/account/wishlist"><input type="hidden" name="product_id" value={p.id} /><input type="hidden" name="back" value={`/products/${p.handle}`} /><button class="icon heart" type="submit" aria-label={ctx.t.save_wishlist}>♡</button></form>
           </div>
           <div class="price big">{money(amount, currency, ctx.locale)}</div>
-          <p class="small muted">{stock > 0 ? (stock <= 5 ? fmt(ctx.t.only_left, stock) : ctx.t.in_stock) : ctx.t.out_of_stock}</p>
-          {!canOrder ? <OrderingSoon ctx={ctx} about={title} /> : <form method="post" action="/cart/add" id="buy">
+          {soldOut ? null : <p class="small muted">{stock > 0 ? (stock <= 5 ? fmt(ctx.t.only_left, stock) : ctx.t.in_stock) : ctx.t.out_of_stock}</p>}
+          {!canOrder ? <OrderingSoon ctx={ctx} about={title} /> : soldOut ? (
+            <div class="sold-out">
+              <strong>{ctx.t.sold_out}</strong>
+              <p class="muted">{ctx.t.sold_out_text}</p>
+              {ctx.site?.contact?.whatsapp ? <a class="btn" href={`https://wa.me/${String(ctx.site.contact.whatsapp).replace(/\D/g, "")}?text=${encodeURIComponent(fmt(ctx.t.whatsapp_ask, title))}`} rel="noopener">{ctx.t.ask_whatsapp}</a> : <a class="btn" href={cat ? `/products?category=${cat.id}` : "/products"}>{ctx.t.see_available}</a>}
+            </div>
+          ) : <form method="post" action="/cart/add" id="buy">
             {variants.length > 1 ? (
               <fieldset class="opts">
                 <legend>{ctx.t.choose_option}</legend>
@@ -325,8 +332,8 @@ app.get("/products/:handle", async (c) => {
               <input id="qty" class="qty" type="number" name="quantity" min="1" max={String(Math.max(1, Math.min(stock, 20)))} value="1" inputmode="numeric" />
             </div>
             <div class="buybar">
-              <button class="btn" type="submit" disabled={soldOut}>{ctx.t.add_to_cart}</button>
-              <button class="btn ghost" type="submit" name="buy_now" value="1" disabled={soldOut}>{ctx.t.buy_now}</button>
+              <button class="btn" type="submit">{ctx.t.add_to_cart}</button>
+              <button class="btn ghost" type="submit" name="buy_now" value="1">{ctx.t.buy_now}</button>
             </div>
           </form>}
           {desc ? <div class="desc"><p>{desc}</p></div> : null}

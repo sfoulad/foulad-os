@@ -562,7 +562,7 @@ test("stock is always live: the cached catalog read has no stock fields and avai
   assert.match(r.res.headers.get("server-timing"), /core-stock;dur=\d+;desc="bypass"/)
   assert.match(r.body, /schema.org\/OutOfStock/)
   assert.doesNotMatch(r.body, /schema.org\/InStock/)
-  assert.match(r.body, /type="submit" disabled=""/, "buy controls disabled when the live read says sold out")
+  assert.doesNotMatch(r.body, /action="\/cart\/add"/, "no buy controls when the live read says sold out (SFX-05)")
   assert.equal(reads, 2, "one live availability read per view")
   for (const x of log.filter(isCatalog)) assert.doesNotMatch(decodeURIComponent(x.query), /inventory_quantity|manage_inventory/)
   for (const p of cache.puts) assert.doesNotMatch(p.body, /inventory_quantity|manage_inventory/, "no stock in any stored copy")
