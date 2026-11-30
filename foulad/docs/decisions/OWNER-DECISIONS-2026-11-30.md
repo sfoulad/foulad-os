@@ -71,6 +71,14 @@ Cost column: "$0" means no new recurring or one-off cost. "Approval" means it wo
 | E6 | made.bh ownership | Confirm ownership and that the zone stays on Sedra's account | $0 | n/a |
 | E7 | Google web client for MCP sign-in | Create it in the iOS client's project | $0 | Yes |
 | E8 | Apple Services ID for MCP sign-in | Create `com.sedra.web` under `com.sedra.app` | $0 | Yes |
+| SF1 | Store policies and contact pages | Ship, server-rendered, no JavaScript | $0 | Yes |
+| SF2 | Google and ACP-style product feeds | Ship, server-rendered; canonical links; no exact stock; checkout "not enabled" | $0 | Yes |
+| SF3 | `llms.txt` per store | Ship; merchant-facing text only | $0 | Yes |
+| SF4 | sedra.one sitemap index | Do not port the WIP; rebuild on the multi-domain registry | $0 | Yes |
+| SF5 | Phone sign-in page on the web (Firebase scripts) | Do not ship; phone stays in the native app; ADR 0006 unchanged | $0 (SMS would be paid) | Yes |
+| SF6 | `/s.js` add-to-cart script | Drop; the plain form already works | $0 | Yes |
+| SF7 | Browsing improvements and colour scheme | Ship, server-rendered and CSS only | $0 | Yes |
+| SF8 | Order relative to multi-domain (`website.ts`) | Land B5 after multi-domain, rebased onto it | $0 | Yes |
 
 ---
 
@@ -767,6 +775,160 @@ Facts marked "verify in dashboard" could not be confirmed with the audit's read-
 
 ---
 
+## 6. Storefront architecture (B5)
+
+Sources:
+
+- `foulad/docs/storefront-recovery-b5.md` on branch `docs/storefront-recovery-b5` (assessment of WIP group B5 from
+  `wip/main-checkout-2026-11-30`, `f838a06ad8`; nothing ported);
+- ADR 0006 on `foulad/main`.
+
+**The rule.** ADR 0006 (accepted): storefronts are server-rendered HTML with plain forms, which allows the content
+security policy `script-src 'none'`. Every store shares the `sedra.one` origin under `/<address>`, so "no script"
+is a tenant-isolation control. A bug that lets a merchant inject HTML cannot run code in another store's pages. The
+default for every B5 question below keeps ADR 0006 intact.
+
+**Code today (main).** The storefront Worker (`apps/storefront`) sends `script-src 'none'`. It has none of the B5
+features: no `/policies`, `/contact`, feeds, `llms.txt`, browse options, colour scheme or phone page. The sedra.one
+site Worker has no sitemap index. All B5 code exists only on the WIP branch, kept as an archive.
+
+### SF1. Store policies and contact pages
+
+- **Question.** Add a `/policies` page (shipping, returns, privacy, terms, live delivery options and payment facts)
+  and a `/contact` page (WhatsApp, phone, email, address) to every store?
+- **Recommendation.** Yes, as server-rendered pages with no JavaScript (branch `feat/storefront-policies-contact`).
+  Conditions:
+  - Delivery lines use the B4 truthful rule: an unpriced option is never shown as "Free"
+    (`lib/foulad/website-claims.ts`).
+  - Port it after multi-domain lands (SF8).
+- **Rationale.**
+  - Shoppers and marketplaces expect policy and contact pages, and product pages link to them.
+  - Fully compatible with ADR 0006.
+- **Alternatives.** Policies as plain footer text only; postpone.
+- **Cost.** $0.
+- **Architecture.**
+  - An additive `policies` field in the website config (`SiteConfig`).
+  - Sedra-Apple notice: new optional website fields to edit in the app.
+- **Code today.** Not on main. On the WIP branch, in `storefront/index.tsx` and `website.ts`.
+
+### SF2. Product feeds (Google Merchant Center and an ACP-style JSON feed)
+
+- **Question.** Publish `/feeds/google.xml` and `/feeds/products.json` per store?
+- **Recommendation.** Yes, server-rendered (branch `feat/storefront-feeds`), with these conditions:
+  - item links use the canonical `website_url`, not the request origin (multi-domain mirrors point to the primary);
+  - **no exact stock**: publish only in stock or out of stock;
+  - the JSON feed keeps `enable_checkout: false` and says "not enabled" until a real integration is approved.
+  This is also App Store item AS12 (Google Merchant Center first) and fixes constitution item C4.
+- **Rationale.**
+  - Free reach for merchants (Google Shopping listings) from public Store API data only.
+  - Feeds are data files, not pages, so ADR 0006 is unaffected.
+- **Alternatives.**
+  - Google feed only.
+  - Exact stock as a per-merchant opt-in.
+  - Postpone.
+- **Cost.** $0 (Worker requests within the included amounts).
+- **Architecture.** A feeds adapter in the storefront Worker, cached per store. It names the real file for C4.
+- **Code today.** Not on main. The WIP has `storefront/src/feeds.ts`, which publishes `inventory_quantity` (to be
+  removed).
+
+### SF3. `llms.txt` per store
+
+- **Question.** Serve a plain-text `/llms.txt` summarising the store for AI assistants?
+- **Recommendation.** Yes (with SF2). Merchant-facing content only: name, description, and links to policies, the
+  feed and the sitemap. No internal routes, contracts or engineering rules (owner rule). Use canonical links.
+- **Rationale.** It helps AI shopping assistants find the store at no cost. It is a text file, so ADR 0006 is
+  unaffected.
+- **Alternatives.** Skip it.
+- **Cost.** $0.
+- **Architecture.** None beyond one route.
+- **Code today.** Not on main. On the WIP branch (`storefront/index.tsx`).
+
+### SF4. sedra.one sitemap index
+
+- **Question.** Port the WIP's sitemap index of every sedra.one store?
+- **Recommendation.** Do not port the WIP. Rebuild it on the multi-domain membership registry, after multi-domain
+  slice 2 (branch `feat/platform-sitemap-index`):
+  - one index per network;
+  - only self-canonical memberships;
+  - no hard-coded hosts.
+- **Rationale.** The WIP version reads `foulad_website.address` and hard-codes `api.sedra.one` and `sedra.one`. It
+  would list stores that multi-domain marks as non-canonical (mirrors), and would have to be redone for made.bh.
+- **Alternatives.** Port the WIP now and rewrite it later (double work, wrong canonical signals meanwhile).
+- **Cost.** $0.
+- **Architecture.** It comes from the registry (multi-domain §8). The backend route name `/sedra/sites/directory`
+  must be agreed against the reserved network path `directory`.
+- **Code today.** Not on main. On the WIP branch (`apps/site/src/index.ts` plus `GET /sedra/sites/directory`).
+
+### SF5. Phone sign-in page on the web
+
+- **Question.** Add the `/account/phone` page that signs shoppers in with Firebase phone codes?
+- **Recommendation.** No, not now. Keep ADR 0006 unchanged. Phone sign-in stays in the native app; the web uses
+  email, Apple and Google.
+- **Rationale.**
+  - The page loads Google's Firebase SDK and reCAPTCHA (scripts from `gstatic.com`, `google.com`,
+    `apis.google.com`, `recaptcha.net`, frames from `firebaseapp.com`) under the **shared** `sedra.one` origin, on
+    a sign-in page. That is the riskiest place for third-party script.
+  - It also depends on real SMS, which is paid and not approved (Firebase Blaze).
+- **Alternatives.**
+  - Later, a new ADR for one sign-in page with third-party scripts on a **separate origin** (for example an
+    accounts host), after Firebase and SMS are approved.
+  - A server-side phone verification without client script: would need a different SMS provider (paid).
+- **Cost.** $0 now. Real SMS is a per-message cost and needs approval.
+- **Architecture.** Unchanged. The alternative adds an origin and an ADR.
+- **Code today.** Not on main. On the WIP branch (`storefront/account.tsx`, the backend `phone_web` provider
+  field). Merchant phone verification in the app exists on main but is off (`SEDRA_PHONE_VERIFICATION` unset).
+
+### SF6. `/s.js` add-to-cart script
+
+- **Question.** Add the small script that adds to cart without leaving the page, updates the cart badge and adds a
+  share button?
+- **Recommendation.** Drop it. The plain add-to-cart form already works.
+- **Rationale.** It changes `script-src 'none'` to `'self'` on **every** store page. Any script served from
+  `sedra.one` would then run in every store, which removes the defence that makes HTML-injection bugs harmless.
+- **Alternatives.** A new ADR allowing exactly one first-party, hash-pinned script (`script-src 'sha256-...'`) with
+  no merchant-controlled input, reviewed by QA for the shared origin.
+- **Cost.** $0.
+- **Architecture.** Unchanged. The alternative amends ADR 0006 and the multi-domain shared-origin rules.
+- **Code today.** Not on main. On the WIP branch (`/s.js`, `ENHANCE_JS`, `address.ts` script prefixing).
+
+### SF7. Browsing improvements and colour scheme
+
+- **Question.** Add the browsing improvements and the colour scheme option?
+  - Browsing: sort, "in stock" filter, stock-aware cards, search suggestions, recent searches and recently viewed
+    (HttpOnly cookies), related products, product structured data.
+  - Colour scheme: light, automatic or dark.
+- **Recommendation.** Yes. All server-rendered or CSS only (`feat/storefront-browse`,
+  `feat/storefront-color-scheme`).
+- **Rationale.**
+  - Better shopping with no script: suggestions use the HTML `<datalist>` element; dark mode uses CSS
+    `prefers-color-scheme`.
+  - ADR 0006 intact.
+- **Alternatives.** Postpone.
+- **Cost.** $0.
+- **Architecture.**
+  - Two HttpOnly cookies, path-scoped to the store (as multi-domain requires).
+  - An additive `branding.color_scheme` field, with a Sedra-Apple notice.
+- **Code today.** Not on main. On the WIP branch.
+
+### SF8. Overlap with multi-domain (`website.ts`) and order
+
+- **Question.** In what order do B5 and multi-domain land, given they touch the same files?
+- **Recommendation.** Multi-domain slice 1 first (MD1). Then the B5 branches, each rebased onto it. The sitemap
+  index (SF4) waits for multi-domain slice 2.
+- **Rationale.** The overlaps:
+  - **`lib/foulad/website.ts`:** multi-domain changes the reservation and domain logic; B5 adds `policies` and
+    `color_scheme` to `SiteConfig`. Different hunks, but the same file in the same release window.
+  - **`apps/storefront/src/address.ts`:** multi-domain changes the cache keys to `host|slug`. B5's script
+    prefixing is dropped with SF6.
+  - **Canonical URLs:** feeds and `llms.txt` must use multi-domain's canonical rules (SF2, SF3).
+  - **Path names:** multi-domain reserves `directory`, `feed` and `sitemaps` as network pages (SF4).
+- **Alternatives.** B5 first: multi-domain would then have to be re-tested and re-fitted against B5's changes.
+- **Cost.** $0.
+- **Architecture.** One storefront engine and one source of canonical URLs.
+- **Code today.** Multi-domain slice 1 is on `feat/multi-domain-storefronts` (awaiting QA). B5 is unported.
+
+---
+
 ## Reference documents (detail, not needed to decide)
 
 - [business-partner-questionnaire.md](business-partner-questionnaire.md)
@@ -779,3 +941,6 @@ Facts marked "verify in dashboard" could not be confirmed with the audit's read-
 - PR #36 (`docs/governance-ai-policy-2026-11-30`): constitution, ADR 0012-0014, continuity policy.
 - PR #32 (`chore/production-acceptance-workflow`): the `production-qa` workflow and release runbook.
 - PR #40 (`feat/email-provider-adapter`): the email provider adapter.
+- `foulad/docs/storefront-recovery-b5.md` on branch `docs/storefront-recovery-b5`: the B5 assessment and the
+  recommended branch split.
+- `foulad/docs/adr/0006-storefront-hono-ssr-no-js.md` on `foulad/main`.
