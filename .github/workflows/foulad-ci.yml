@@ -3,10 +3,10 @@ name: foulad-ci
 on:
   push:
     branches: [foulad/main]
-    paths: ["foulad/**", ".github/workflows/foulad-*.yml"]
+    paths: ["foulad/**", "!foulad/docs/**", "!foulad/**/*.md", ".github/workflows/foulad-*.yml"]
   pull_request:
     branches: [foulad/main]
-    paths: ["foulad/**", ".github/workflows/foulad-*.yml"]
+    paths: ["foulad/**", "!foulad/docs/**", "!foulad/**/*.md", ".github/workflows/foulad-*.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -62,17 +62,22 @@ jobs:
         with: { node-version: "${{ env.NODE_VERSION }}", cache: npm, cache-dependency-path: foulad/apps/backend/package-lock.json }
       - run: npm install -g npm@11.19.1
       - run: npm ci --no-audit --no-fund
+      - name: Production build (also generates .medusa/types, which the typecheck needs)
+        run: npm run build
       - name: Typecheck
         run: npx tsc --noEmit
       - name: Unit tests
         run: npm run test:unit
       - name: Integration tests (HTTP, throwaway database)
         run: npm run test:integration:http
-      - name: Production build
-        run: npm run build
       - name: Migrate + seed demo data
         run: npx medusa db:migrate && npx medusa exec ./src/scripts/seed-demo.ts
         env: { FOULAD_SEED_OUTPUT: /tmp/seed-secrets.json }
+      # The production-mode server never makes developer sign-in a platform admin, so the platform-admin checks use a
+      # seeded test admin: an ordinary app session issued at seed time, written only to the secrets file (never printed).
+      - name: Seeded test platform admin (session in the secrets file only)
+        run: npx medusa exec ./src/scripts/ci-platform-admin-session.ts
+        env: { FOULAD_SEED_OUTPUT: /tmp/seed-secrets.json, NODE_ENV: development }
       - name: Start production server
         run: |
           cp -r node_modules .medusa/server/ 2>/dev/null || true
