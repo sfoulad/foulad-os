@@ -1,11 +1,63 @@
 import { completeCartWorkflow } from "@medusajs/medusa/core-flows"
+import { ContainerRegistrationKeys, MedusaError } from "@medusajs/framework/utils"
 import { assertCartMayComplete } from "../../lib/foulad/address/checkout-guard"
+import { cartSignInCheck, signInRefusalMessage } from "../../lib/foulad/checkout-policy"
+import { assertDeliveryOptionsUsable, isDeliveryOptionRefusal, type DeliveryOptionRefusal } from "../../lib/foulad/delivery-option-guard"
+import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
+
+/** The cart already became an order (webhook redelivery, retry): completion returns that order, nothing new is placed. */
+async function alreadyCompleted(container: any, id: string) {
+  // The order link alone decides: it is the record that an order exists for this cart (completed_at is not used).
+  const { data } = await container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "order_cart", fields: ["order_id"], filters: { cart_id: id } })
+  return !!(data as any[])[0]?.order_id
+}
 
 /**
- * Enforces the commercial lock and the structured delivery address inside cart completion itself, so payment
- * webhooks and server-side completions cannot bypass the HTTP middlewares. Runs before the order is created and
- * before payment authorization; a thrown error stops the workflow.
+ * Enforces the commercial lock, the structured delivery address and the checkout authentication policy inside cart
+ * completion itself, so payment webhooks and server-side completions cannot bypass the HTTP middlewares. Runs before
+ * the order is created and before payment authorization; a thrown error stops the workflow (and its compensation
+ * reverts a payment that was already captured, see ADR 0016).
  */
-completeCartWorkflow.hooks.validate(async ({ input, cart }, { container }) => {
-  await assertCartMayComplete(container, (cart as any)?.id ?? (input as any).id)
-})
+export async function validateCartCompletion({ input, cart }: { input: any; cart: any }, { container }: { container: any }) {
+  const id = cart?.id ?? input.id
+  await assertCartMayComplete(container, id)
+  // Checkout authentication policy, cart-level: a cart that needs sign-in (strictest business in it) only becomes an
+  // order for a registered customer account, also when a payment webhook completes it. The HTTP route also checks
+  // the requester (lib/foulad/checkout-sign-in-guards.ts). Not re-checked for a cart that already has its order.
+  if (await alreadyCompleted(container, id)) return
+  const r = await cartSignInCheck(container, id)
+  if (!r.ok) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, signInRefusalMessage(r.reason))
+  // Delivery option still usable (exists, enabled, the cart's business, right kind): a merchant may have disabled or
+  // deleted it after it was added to the cart. Not re-checked once the order exists (see above).
+  // Money safety (ADR 0016): the HTTP guards refuse before a payment session exists, so this refusal is reached only
+  // when the option changed between session creation and completion. A payment webhook that already captured is
+  // then refunded by completeCartWorkflow's compensation, with no order and no message to the shopper: the refusal
+  // is logged and written to the audit trail so support can explain the refund (runbook "Payment taken but checkout
+  // refused").
+  try {
+    await assertDeliveryOptionsUsable(container, id)
+  } catch (e) {
+    if (isDeliveryOptionRefusal(e)) {
+      await recordDeliveryOptionRefusal(container, id, e)
+      throw new MedusaError(MedusaError.Types.NOT_ALLOWED, `${e.message} Reason: delivery_option_unavailable`)
+    }
+    throw e
+  }
+}
+
+/** Warning log + audit row (cart, cause, option, business) for a completion refused over its delivery option. */
+async function recordDeliveryOptionRefusal(container: any, cartId: string, e: DeliveryOptionRefusal) {
+  const a = e.audit ?? { cart_id: cartId, tenant_ids: [], cause: (e.details as any)?.cause, option_id: (e.details as any)?.option_id ?? null }
+  const tenantId = a.tenant_ids[0] ?? null
+  try {
+    container.resolve(ContainerRegistrationKeys.LOGGER)?.warn?.(`[sedra] cart completion refused: Reason: delivery_option_unavailable cart=${cartId} cause=${a.cause} option=${a.option_id ?? "-"} tenant=${tenantId ?? "-"}`)
+  } catch {}
+  try {
+    await container.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({
+      actor_type: "system", actor_id: "sedra", tenant_id: tenantId, capability: "checkout.complete.delivery_option_refused", action_class: "write",
+      status: "denied", channel: "checkout", input_redacted: { cart_id: cartId, cause: a.cause, option_id: a.option_id, tenant_ids: a.tenant_ids }, result_summary: null, duration_ms: 0,
+    })
+  } catch {}
+}
+
+completeCartWorkflow.hooks.validate(validateCartCompletion)

@@ -2,12 +2,16 @@ import { z } from "zod"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { FouladError } from "./errors"
-import { ALL_SCOPES, READ_ONLY_SCOPES, hasRole, type Actor, type Scope } from "./authz"
+import { ALL_SCOPES, READ_ONLY_SCOPES, hasRole, offeredScopes, type Actor, type Scope } from "./authz"
 import { issueApiClient } from "./api-clients"
 import { ACCESS, type Access } from "./ai-connections"
 import { notifyUsers } from "./push"
 import { isTestBusiness } from "./test-business"
 import { assertStaffPhone } from "./tenant-access"
+import { merchantOnlyActor } from "./merchant-only"
+
+/** Merchant View for consent (ADR 0015): only real memberships and roles count, never platform administration. */
+const merchantContext = (a: Actor): Actor => ({ ...merchantOnlyActor(a), context: "merchant" })
 
 /**
  * OAuth 2.1 login and consent for AI assistants (MCP clients such as Claude and ChatGPT).
@@ -22,7 +26,7 @@ import { assertStaffPhone } from "./tenant-access"
 type C = any
 
 const OPERATOR_SCOPES = ALL_SCOPES.filter((s) => s !== "payments:sensitive")
-const presetScopes = (a: Access): readonly Scope[] => (a === "read_only" ? READ_ONLY_SCOPES : OPERATOR_SCOPES)
+const presetScopes = (a: Access): readonly Scope[] => offeredScopes(a === "read_only" ? READ_ONLY_SCOPES : OPERATOR_SCOPES)
 
 export const SCOPE_INFO: Record<Scope, { en: string; ar: string; group: string }> = {
   "platform:read": { en: "See which businesses and features you can use", ar: "عرض الأنشطة والميزات المتاحة", group: "business" },
@@ -42,6 +46,8 @@ export const SCOPE_INFO: Record<Scope, { en: string; ar: string; group: string }
   "operations:read": { en: "Read setup status, activity and approvals", ar: "قراءة حالة الإعداد والنشاط والموافقات", group: "business" },
   "bookings:read": { en: "Read services, availability and bookings", ar: "قراءة الخدمات والمواعيد والحجوزات", group: "bookings" },
   "bookings:write": { en: "Manage bookings (cancellations need your approval)", ar: "إدارة الحجوزات (الإلغاء يحتاج موافقتك)", group: "bookings" },
+  "memory:read": { en: "Read the business workspace: memory, goals, policies, plans, decisions and reviews", ar: "قراءة مساحة العمل: الذاكرة والأهداف والسياسات والخطط والقرارات والمراجعات", group: "workspace" },
+  "memory:write": { en: "Save business memory, propose goals, plans and policies, and update tasks (decisions and policies need your approval)", ar: "حفظ ذاكرة النشاط واقتراح الأهداف والخطط والسياسات وتحديث المهام (القرارات والسياسات تحتاج موافقتك)", group: "workspace" },
 }
 
 const HUMAN_ONLY = [
@@ -137,10 +143,12 @@ export function describeClient(ci: z.infer<typeof ClientInfo>, o: { cimdAttested
 }
 
 /** What the consent page offers this person: businesses, access levels, permissions, and existing connections. */
-export async function authorizationOptions(c: C, actor: Actor, ci: z.infer<typeof ClientInfo>, o: { cimdAttested?: boolean } = {}) {
-  if (actor.type !== "user") throw new FouladError("forbidden", "Only a person can authorize an AI assistant", { reason: "human_only" })
+export async function authorizationOptions(c: C, actorIn: Actor, ci: z.infer<typeof ClientInfo>, o: { cimdAttested?: boolean } = {}) {
+  if (actorIn.type !== "user") throw new FouladError("forbidden", "Only a person can authorize an AI assistant", { reason: "human_only" })
+  // ADR 0015: an account that is also a platform administrator is offered exactly its own businesses.
+  const actor = merchantContext(actorIn)
   const tenants = c.resolve(TENANT_MODULE)
-  const ids = actor.platformAdmin ? [] : Object.keys(actor.memberships)
+  const ids = Object.keys(actor.memberships)
   const rows = ids.length ? await tenants.listTenants({ id: ids }, { take: 200, order: { name: "ASC" } }) : []
   const client = describeClient(ci, o)
   const members = await tenants.listTenantMembers({ actor_type: "api_client", tenant_id: rows.map((t: any) => t.id) }, { take: 2000 })
@@ -187,8 +195,10 @@ export const AuthorizeBody = z.object({
  * Approve: creates the AI connection for ONE business and returns its credential to the MCP gateway, which keeps it
  * inside the encrypted OAuth grant (the person never sees it). Owner only, people only, audited, notified.
  */
-export async function authorizeAssistant(c: C, actor: Actor, b: z.infer<typeof AuthorizeBody>, o: { cimdAttested?: boolean } = {}) {
-  if (actor.type !== "user") throw new FouladError("forbidden", "Only a person can authorize an AI assistant", { reason: "human_only" })
+export async function authorizeAssistant(c: C, actorIn: Actor, b: z.infer<typeof AuthorizeBody>, o: { cimdAttested?: boolean } = {}) {
+  if (actorIn.type !== "user") throw new FouladError("forbidden", "Only a person can authorize an AI assistant", { reason: "human_only" })
+  // ADR 0015: only an owner by membership can connect an assistant; platform administration grants nothing here.
+  const actor = merchantContext(actorIn)
   const { tenantFor } = require("./tenant-access")
   const t = await tenantFor(c, actor, b.tenant, "owner")
   if (t.status !== "active") throw new FouladError("conflict", "This business is not active", { reason: "business_suspended" })
@@ -218,8 +228,10 @@ export async function authorizeAssistant(c: C, actor: Actor, b: z.infer<typeof A
 }
 
 /** Change a connection's access level or permissions (owner). Takes effect on the assistant's next call. */
-export async function updateConnection(c: C, actor: Actor, tenantId: string, id: string, b: { access?: Access; scopes?: Scope[]; name?: string }) {
-  if (actor.type !== "user") throw new FouladError("forbidden", "Only a person can change an AI connection", { reason: "human_only" })
+export async function updateConnection(c: C, actorIn: Actor, tenantId: string, id: string, b: { access?: Access; scopes?: Scope[]; name?: string }) {
+  if (actorIn.type !== "user") throw new FouladError("forbidden", "Only a person can change an AI connection", { reason: "human_only" })
+  const actor = merchantOnlyActor(actorIn) // ADR 0015: widening a connection is an owner's decision, by membership
+
   const svc = c.resolve(TENANT_MODULE)
   const [m] = await svc.listTenantMembers({ actor_type: "api_client", actor_id: id, tenant_id: tenantId }, { take: 1 })
   const [cl] = m ? await svc.listApiClients({ id, kind: "ai_assistant" }, { take: 1 }) : []
@@ -236,4 +248,4 @@ export async function updateConnection(c: C, actor: Actor, tenantId: string, id:
   return { id, access, role: ACCESS[access].role, scopes }
 }
 
-export const PERMISSION_CATALOG = () => ({ scopes: ALL_SCOPES.map((s) => ({ scope: s, ...SCOPE_INFO[s] })), access_levels: (Object.keys(ACCESS) as Access[]).map((k) => ({ key: k, label: ACCESS[k].label, role: ACCESS[k].role, scopes: presetScopes(k) })), human_only: HUMAN_ONLY })
+export const PERMISSION_CATALOG = () => ({ scopes: offeredScopes(ALL_SCOPES).map((s) => ({ scope: s, ...SCOPE_INFO[s] })), access_levels: (Object.keys(ACCESS) as Access[]).map((k) => ({ key: k, label: ACCESS[k].label, role: ACCESS[k].role, scopes: presetScopes(k) })), human_only: HUMAN_ONLY })

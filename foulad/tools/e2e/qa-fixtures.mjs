@@ -90,9 +90,24 @@ if (promo.status !== 200 && !promoExists) must(promo, "promotion")
 }
 
 // 4. AI credentials used by the suites
+/**
+ * ADR 0015: console-issued keys wait for the owner of each business. Locally, a dedicated fixture identity is invited
+ * as owner of each QA business and approves the request exactly as an owner would in the Sedra app.
+ */
+const FIXTURE_OWNER = "qa-fixture-owner@example.com"
+let fixtureOwnerTok = null
+async function consoleIssue(body, label) {
+  const r = must(await http("POST", "/sedra/app/admin/api-clients", { token: tok, body: { purpose: `QA fixture: ${label}`, ...body } }), `api client ${label}`)
+  for (const t of body.tenants) {
+    must(await http("POST", "/sedra/app/invoke/team.invitations.create", { token: tok, body: { tenant: t.tenant, input: { role: "owner", email: FIXTURE_OWNER }, idempotency_key: `qa-fix-owner-${t.tenant}-${Date.now()}` } }), `fixture owner of ${t.tenant}`)
+    fixtureOwnerTok = must(await http("POST", "/sedra/app/auth/dev", { body: { secret: process.env.DEV_AUTH_SECRET, email: FIXTURE_OWNER, device_name: "qa-fixtures" } }), "fixture owner sign-in").access_token
+    must(await http("POST", `/sedra/app/businesses/${t.tenant}/api-clients/${r.api_client.id}/approve`, { token: fixtureOwnerTok, body: {} }), `approve ${label} for ${t.tenant}`)
+  }
+  return r
+}
 const issue = async (key, body) => {
   if (S.api_clients?.[key]?.grants === "qa-shop") return
-  const r = must(await http("POST", "/sedra/app/admin/api-clients", { token: tok, body }), `api client ${key}`)
+  const r = await consoleIssue(body, key)
   S.api_clients = { ...(S.api_clients ?? {}), [key]: { id: r.api_client.id, name: r.api_client.name, token: r.token, grants: "qa-shop" } }
   save()
 }
@@ -105,7 +120,7 @@ if (S.api_clients?.finance && S.api_clients.finance.grants !== "qa-only") {
   save()
 }
 if (!S.api_clients?.finance) {
-  const r = must(await http("POST", "/sedra/app/admin/api-clients", { token: tok, body: { name: "QA finance assistant (refund proposals)", kind: "ai_assistant", preset: "custom", scopes: [...READ, "payments:sensitive"], tenants: [{ tenant: H, role: "manager" }, { tenant: "arab-backup", role: "manager" }], expires_in_days: 365 } }), "api client finance")
+  const r = await consoleIssue({ name: "QA finance assistant (refund proposals)", kind: "ai_assistant", preset: "custom", scopes: [...READ, "payments:sensitive"], tenants: [{ tenant: H, role: "manager" }, { tenant: "arab-backup", role: "manager" }], expires_in_days: 365 }, "finance")
   S.api_clients.finance = { id: r.api_client.id, name: r.api_client.name, token: r.token, grants: "qa-only" }
   save()
 }
@@ -170,7 +185,7 @@ for (const h of ["noqat", "arab-backup", ...(process.env.EXTRA_TEST_BUSINESSES ?
   }
   must(await pinv("storefront.content.update", { theme_tokens: { primary: "#5A2D82", accent: "#E0A800", background: "#FFFFFF", surface: "#F7F5FA", text: "#1E1B24", muted: "#6B6475" } }, `qa-fixture:${P}:theme:${Date.now()}`), "partner theme")
   if (!S.api_clients?.isolation_readonly) {
-    const r = must(await http("POST", "/sedra/app/admin/api-clients", { token: tok, body: { name: "QA read-only assistant (isolation partner)", kind: "ai_assistant", preset: "read_only", tenants: [{ tenant: P, role: "viewer" }], expires_in_days: 365 } }), "api client isolation")
+    const r = await consoleIssue({ name: "QA read-only assistant (isolation partner)", kind: "ai_assistant", preset: "read_only", tenants: [{ tenant: P, role: "viewer" }], expires_in_days: 365 }, "isolation")
     S.api_clients.isolation_readonly = { id: r.api_client.id, name: r.api_client.name, token: r.token, grants: P }
     save()
   }

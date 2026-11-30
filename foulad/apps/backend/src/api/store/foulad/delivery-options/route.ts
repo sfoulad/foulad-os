@@ -13,7 +13,7 @@ import { deviceOptionIds, webDeliveryOptions } from "../../../../lib/foulad/stor
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
     const { tenant } = await storeTenant(req)
-    const [opts, devices] = await Promise.all([listOptions({ container: req.scope, tenantId: tenant.id, vendorId: null, actor: null }), deviceOptionIds(req.scope, tenant.id)])
+    const [opts, devices] = await Promise.all([listOptions({ container: req.scope, tenantId: tenant.id, vendorId: null, actor: null }, tenant), deviceOptionIds(req.scope, tenant.id)])
     res.setHeader("Cache-Control", "public, max-age=60")
     res.setHeader("Vary", "x-publishable-api-key")
     // Vending-machine options fulfil device sales only: never listed as web delivery (SFX-09).
