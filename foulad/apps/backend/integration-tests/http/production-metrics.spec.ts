@@ -331,8 +331,20 @@ medusaIntegrationTestRunner({
         const handles = (list: any[]) => list.map((t: any) => t.handle)
 
         // Merchant directory.
-        expect(handles((await get("/sedra/app/admin/tenants?limit=100")).tenants)).not.toEqual(expect.arrayContaining(["qa-shop"]))
-        expect(handles((await get("/sedra/app/admin/tenants?limit=100")).tenants)).not.toContain("qa-market")
+        // The plain list (what iOS Build 12 loads and searches on the device) carries the permanent QA businesses,
+        // labelled, and nothing else that is a test business; test=exclude is production only.
+        const otherQa = (await provisionTenant(c, { handle: "qa-historical-dir", name: "QA Historical" })).tenant
+        await flag(otherQa)
+        const plain = (await get("/sedra/app/admin/tenants?limit=100")).tenants
+        expect(handles(plain)).toEqual(expect.arrayContaining(["qa-shop", "qa-market", "realco"]))
+        expect(handles(plain)).not.toContain("qa-historical-dir")
+        expect(plain.filter((t: any) => t.handle.startsWith("qa-")).every((t: any) => t.is_test_business === true)).toBe(true)
+        expect(plain.find((t: any) => t.handle === "realco").is_test_business).toBe(false)
+        const excluded = handles((await get("/sedra/app/admin/tenants?limit=100&test=exclude")).tenants)
+        expect(excluded).not.toContain("qa-shop")
+        expect(excluded).not.toContain("qa-market")
+        expect(excluded).toContain("realco")
+        expect(handles((await get("/sedra/app/admin/tenants?limit=100&test=only")).tenants)).toContain("qa-historical-dir")
         expect(handles((await get("/sedra/app/admin/tenants?limit=100&include_test=1")).tenants)).toEqual(expect.arrayContaining(["qa-shop", "qa-market", "realco"]))
         expect(handles((await get("/sedra/app/admin/tenants?limit=100&test=only")).tenants)).toEqual(expect.arrayContaining(["qa-shop", "qa-market"]))
 
@@ -407,7 +419,7 @@ medusaIntegrationTestRunner({
         expect(ovAll.approvals.pending).toBe(6)
       })
 
-      it("merchant directory: a search finds a test business by default; the plain list and test=exclude do not", async () => {
+      it("merchant directory: a search finds a test business by default; the plain list carries the suspended permanent QA business; test=exclude does not", async () => {
         const c = getContainer()
         const tenants: any = c.resolve(TENANT_MODULE)
         const qa = (await provisionTenant(c, { handle: "qa-sedra-app-1", name: "QA Sedra App" })).tenant
@@ -415,11 +427,19 @@ medusaIntegrationTestRunner({
         const list = async (q: string) => { const r = await api.get(`/sedra/app/admin/tenants${q}`, H(ctx.admin)); expect(r.status).toBe(200); return r.data.tenants.map((t: any) => t.handle) }
         expect(await list("?q=qa-sedra-app-1")).toEqual(["qa-sedra-app-1"]) // iOS Build 12 sends no test parameter
         expect(await list("?q=QA%20Sedra")).toEqual(["qa-sedra-app-1"])
-        expect(await list("?limit=100")).not.toContain("qa-sedra-app-1")
+        // iOS Build 12 loads the plain list and searches it on the device: the suspended permanent QA business must be in it.
+        const plain = (await api.get(`/sedra/app/admin/tenants?limit=100`, H(ctx.admin))).data.tenants
+        expect(plain.find((t: any) => t.handle === "qa-sedra-app-1")).toMatchObject({ status: "suspended", is_test_business: true })
+        expect(await list("?limit=100&test=exclude")).not.toContain("qa-sedra-app-1")
+        // A flagged business that is not on the permanent list stays out of the plain list.
+        const other = (await provisionTenant(c, { handle: "qa-sedra-app-2", name: "QA Sedra App Two" })).tenant
+        await tenants.updateTenants({ id: other.id, settings: { ...(other.settings ?? {}), test_business: true } })
+        expect(await list("?limit=100")).not.toContain("qa-sedra-app-2")
+        expect(await list("?q=qa-sedra-app-2")).toEqual(["qa-sedra-app-2"])
         expect(await list("?q=qa-sedra-app-1&test=exclude")).toEqual([])
         expect(await list("?q=qa-sedra-app-1&include_test=0")).toEqual([])
         expect(await list("?q=qa-sedra-app-1&test=only")).toEqual(["qa-sedra-app-1"])
-        expect(await list("?q=%20")).not.toContain("qa-sedra-app-1") // a blank search is not a search
+        expect(await list("?q=%20")).not.toContain("qa-sedra-app-2") // a blank search is not a search: the plain list
       })
 
       it("record lookups are never filtered: a test customer's detail is 200 for the admin and for the merchant of the test business", async () => {
