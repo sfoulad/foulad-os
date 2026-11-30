@@ -1,0 +1,430 @@
+# Sedra Living Workforce: Core proposal (planning only)
+
+Status: **architecture proposal for shared Core and Apple contract alignment. No implementation.** The owner approved
+the Living Workforce for planning and contract alignment only. Implementation starts after the current releases, the
+CI repairs and the permanent QA infrastructure are done, and each phase needs the owner's approval.
+
+This is Core's half of one shared Core and Sedra-Apple proposal. Sedra-Apple writes the app half; the two together
+are the contract. It builds on the Living Office of PR #45 (`feat/living-office-core`, documented in
+`docs/living-office-contracts.md` and `docs/native-ai-execution.md`). It is an evolution of that work, not a new
+product or a replacement architecture. It reuses PR #45's existing pieces and duplicates none of them:
+- the assignment engine (one model on `foulad_business_assignment`);
+- the lease and heartbeat;
+- the AI usage ledger;
+- permissions and approvals;
+- the budget controls and the human-approval threshold;
+- the stable cursor and the activation gate.
+
+In this document, **EXISTS** means present in PR #45 today; **ADDITIVE** means a new field, table, capability or
+value that changes nothing existing, with the exact contract change given.
+
+## 1. Principles
+
+Owner:
+- Premium, professional platform, never a game: POLICY §2a (sedra-agent-skills), `sedra-apple-development` and
+  `sedra-living-office` are the authority; this proposal follows them in copy, notifications and animation.
+- Specialist names and identity defaults: the owner decision in POLICY §2b (sedra-agent-skills PR #3) is the
+  authority; §4 gives the data contract that implements it.
+- Existing specialist keys (`manager`, `sales`, `marketing`, `finance`, `inventory`, `support`) and every
+  merchant-customised name and appearance are preserved; Core never overwrites a customised identity.
+
+Shared with Sedra-Apple (its draft principles, adopted):
+- **Deterministic by default.**
+  - Skills are deterministic by default.
+  - An AI step exists only where judgment is needed, and each one has a deterministic fallback.
+  - The budget gates only AI steps.
+- **Event-driven.**
+  - Work starts from a Postgres outbox read by the existing worker.
+  - Deadlines are `next_run_at`; thresholds are evaluated when the watched record changes.
+  - There is no per-skill cron and no always-on agent.
+- **Skill runs are assignments.** Each run is an assignment with a steps cursor, `depends_on` and `collaborators`.
+- **Run log.** An append-only log records inputs, decisions, outputs, `skill@version` and cost.
+- **Skill registry.** It is versioned and has three kinds: deterministic, rule and intelligence.
+  - Triggers: event, threshold, relative deadline, dependency, manual.
+  - Merchant rule parameters are schema-validated and audited.
+  - Delegated capabilities bound what a specialist can do.
+- **Notifications.** Templates are localised, and Core applies quiet hours, preferences and dedupe before sending.
+
+## 2. What exists in PR #45 (reused as is)
+
+| Capability | Where | Used by the Workforce for |
+| --- | --- | --- |
+| One assignment model with lifecycle, status mapping, `execution_mode` (person, external_assistant, sedra_ai, workflow), `specialist`, `kind`, `collaborators`, `depends_on`, `schedule` / `next_run_at` / `recurrence_of` | `foulad_business_assignment`, `office.ts` | Skill runs and their steps |
+| Heartbeat (60 s), lease (15 min), stalled / disconnected / long_running, retry by a person only | `office.ts`, `sweepConditions` | Long deterministic steps and AI steps |
+| Living Office job (every 5 min): due occurrences, condition sweep, approval sync | `jobs/living-office.ts` | The existing worker that processes the outbox |
+| Continuity log with database-time stamps and the stable (timestamp, id) cursor | `foulad_business_activity`, `stable-cursor.ts` | The outbox source (§5) |
+| Commerce events from Core's own order and payment events | `office-commerce.ts` | Event triggers |
+| Feed, specialists view, personalisation (display name, palette), shared server state for every device | `office.feed`, workspace settings `office` | Identity migration source; shared state |
+| Capability pipeline (scopes, roles, tenancy, idempotency keys, approvals, audit) | `pipeline.ts`, `registry.ts` | Every skill action |
+| Approval routing by capability to specialists | `specialistForCapability` | Skill approvals |
+| Native AI: provider interface, fake provider, ledger (actual vs reserved vs simulated), 80% ceiling / 20% reserve, per-business and per-run caps, $0.25 approval threshold, kill switches, one allow-listed test business | `native-ai/*`, `ai-execution` module | AI steps only |
+| Activation gate per business (deployed SHA, Core checks, Apple confirmation, owner approval) | execution control `office_activations` | Rollout of each Workforce phase |
+| Notifications with `data.specialist`, per-person category preferences (`wantsPush`) | `push.ts`, `profile.ts` | Base of the personalised notifications |
+
+## 3. Architecture overview
+
+```
+Core records change  ──►  foulad_business_activity (outbox rows, DB time, stable cursor)   [EXISTS]
+Medusa order/payment/inventory events ──► office-commerce subscriber ──► activity rows      [EXISTS / ADDITIVE inventory]
+                                   │
+                                   ▼
+          Living Office job (existing worker, every 5 min + on-commit wake-up)            [EXISTS + ADDITIVE dispatch]
+          ├─ dispatch: read outbox after each subscriber's cursor; match skill triggers
+          │            (event, threshold-on-change, dependency) → create/advance runs
+          ├─ deadlines: runs whose next_run_at is due advance one step                  [EXISTS: materializeDue pattern]
+          └─ conditions: stalled / disconnected / long_running                          [EXISTS]
+                                   │
+                                   ▼
+          Skill run = assignment (kind "skill", skill_key@version, steps cursor)          [ADDITIVE fields]
+          ├─ deterministic step  → capability via pipeline as the business's workforce identity (no AI, no credits)
+          ├─ rule step           → merchant parameters (schema-validated) evaluated deterministically
+          └─ intelligence step   → native AI (ledger, threshold, ceilings); fallback on any denial   [EXISTS gate]
+                                   │
+                                   ▼
+          Run log (append-only)  +  feed events  +  notifications (templates, prefs, dedupe)   [ADDITIVE]
+```
+
+Nothing runs continuously: the existing job wakes on its schedule and when a transaction commits a trigger-bearing
+row, does bounded indexed work, and sleeps. Idle businesses cost nothing.
+
+## 4. Persistent specialist identities
+
+Core is authoritative for specialist identity. That covers stable ids independent of names, default personal names,
+merchant-customised names, appearance, roles and enabled skills. Every channel uses the same identity: the app, the
+web, MCP results, email and notifications. Clients cache it for offline use and fall back to their built-in defaults
+(the same values as below) when Core is unreachable. A merchant's `display_name` always wins, and nothing (defaults,
+migrations, new releases) overwrites a customised name or appearance.
+
+### 4.1 Contract
+
+| Field | Status | Contract |
+| --- | --- | --- |
+| `key` | EXISTS | `manager`, `sales`, `marketing`, `finance`, `inventory`, `support`. Unchanged. |
+| `specialist_id` | ADDITIVE | Stable per business and key, independent of renames: `spc_` + first 26 chars of base32(sha256(tenant_id + ":" + key)). Deterministic, so every device, channel and migration computes the same id. |
+| `name` (merchant `display_name`) | EXISTS | Merchant-chosen name, 1-24 characters. Always wins. Never overwritten. |
+| `default_name` | EXISTS field, **value changes** | `{ en, ar }` becomes the default **personal name** (table below), per POLICY §2b. Today it holds the role-style label ("Finance"); that label moves to `role`. The field's shape is unchanged; only its value changes, released together with Sedra-Apple Build 12, which reads it as the personal name. |
+| `role` | EXISTS field, **value changes** | `{ en, ar }` role label (table below), replacing today's labels ("General manager", ...). Same shape. |
+| `responsibilities` | ADDITIVE | `{ en: string[], ar: string[] }`, short and businesslike. |
+| `palette` (appearance) | EXISTS | Merchant appearance, the same validated lists (skin 0-5, hair 0-5, shirt 0-9, `hair_style`, `accessory`). Sedra-Apple calls the `hair_style` axis "headwear"; same values (`short`, `long`, `bald`, `ghutra`, `hijab`). |
+| `default_appearance` | ADDITIVE | Core's default look per key (table below), matching the app's `CharacterLook.default(for:)`. The app shows `palette ?? default_appearance`. |
+| `avatar_ref` | ADDITIVE | `"sprite:v1:<key>:<skin>-<hair>-<hair_style>-<shirt>-<accessory>"`, built from the effective appearance. It is a reference the app and web resolve to their own sprite rendering, never an uploaded image URL. |
+| `enabled_skills` | ADDITIVE | `{ [skill_key]: { enabled, version, params } }` (§6.4). |
+| `delegated_capabilities` | ADDITIVE | Capability names this specialist's skills may invoke (§8). |
+| `notification_prefs` | ADDITIVE | `{ channels: ["push","inbox"], quiet_hours: { start: "21:00", end: "08:00", timezone }, min_urgency: passive|active|time_sensitive, muted_until?: ISO, mute_categories?: string[] }`, per specialist per business. Per-person preferences (EXISTS) still apply on top. |
+| `version` | ADDITIVE | Optimistic concurrency (`if_version`), like every business-memory record. |
+
+Defaults (authority: POLICY §2b; values supplied by Sedra-Apple). Appearance is skin / hair / hair_style / shirt /
+accessory.
+
+| key | `default_name` en / ar | `role` en | `role` ar (proposed, for owner and Apple review) | `default_appearance` |
+| --- | --- | --- | --- | --- |
+| manager | Khalid / خالد | Business Partner | شريك الأعمال | 2 / 0 / ghutra / 7 / none |
+| sales | Sara / سارة | Sales and Orders | المبيعات والطلبات | 1 / 1 / short / 2 / none |
+| finance | Zain / زين | Finance and Payments | المالية والمدفوعات | 2 / 0 / short / 4 / glasses |
+| inventory | Ali / علي | Inventory and Operations | المخزون والعمليات | 4 / 3 / short / 3 / none |
+| marketing | Maryam / مريم | Marketing | التسويق | 3 / 2 / hijab / 5 / none |
+| support | Noor / نور | Customer Support | دعم العملاء | 1 / 4 / long / 6 / headset |
+
+Compatibility:
+- The only value changes are in `default_name` and `role`, and both are shape-compatible.
+- Build 11 shows the role-style label from `default_name`. After the change it would show the personal name for
+  specialists without a merchant name.
+- So Core ships the value change in the same release window as Build 12, or behind the existing activation gate.
+- Keys, merchant `name` values and `palette` values are untouched.
+- Everything else in §4.1 is additive.
+
+### 4.2 Storage (ADDITIVE)
+
+The current storage is the `office` JSON on `foulad_business_workspace_settings`. That is enough for names and
+palettes, but not for skills, delegations and preferences with versioning and audit. The proposal is a
+configuration table, `foulad_office_specialist`, in the business-memory module. It is not an agent model: it holds
+only a business's settings per specialist key.
+
+```
+id (spc_…), tenant_id, key, display_name null, appearance json null, enabled_skills json null,
+delegated_capabilities json null, notification_prefs json null, version int default 1, updated_by,
+created_at/updated_at (DB-stamped), unique (tenant_id, key) where deleted_at is null
+```
+
+Migration path:
+1. Create the table.
+2. Backfill one row per business that already has `office.specialists`, copying `display_name` and `palette`
+   verbatim (merchant names and appearances preserved; defaults are never written into these columns, so a later
+   change of defaults never overwrites a merchant choice).
+3. Rows for other keys are created lazily on first write.
+4. `office.personalisation.get/set` read and write the new table, and keep echoing the old shape.
+5. The old JSON stays readable for one release, then becomes read-only.
+
+### 4.3 Shared state across devices and views
+
+EXISTS: Core computes all office state, and every device reads the same `office.feed` and cursor. ADDITIVE: the feed's
+`specialists[]` gains `specialist_id`, `responsibilities`, `default_appearance`, `avatar_ref`, `enabled_skills` (keys
+and status only) and `notification_prefs`. The same identity block is reused by MCP results (`office.feed`), email
+and notification templates. There is no client-derived state, as in Apple's rule.
+
+## 5. Outbox and subscriber
+
+### 5.1 Outbox source
+
+EXISTS: `foulad_business_activity` is append-only for this purpose: rows are database-stamped, carry tenant,
+entity, action, details and provenance, and support the stable cursor. Commerce rows are written by the
+`office-commerce` subscriber. Using it as the outbox avoids a second event table.
+
+ADDITIVE:
+- **Transactional emission for trigger-bearing writes.** Today `logActivity` runs after the change and is
+  best-effort. For writes that can trigger a skill (assignment lifecycle, approval decisions, policy and rule
+  changes), the activity row is inserted in the same transaction as the change (`logActivity(..., { tx })`), so an
+  event exists if and only if the change committed. Narrative-only rows stay best-effort.
+- **Inventory events** (needed by the low-stock skill): subscribe to Medusa's `inventory-level.updated` and the
+  reservation events. Which flows emit them is *to verify*. The subscriber writes commerce rows `stock_low` /
+  `stock_out` only when a level crosses the business's threshold on that change, never by polling.
+- **Payment and booking events** that exist today (`payment.captured`, order and booking status) are reused.
+  Support tickets and achievements remain out of scope until Core has such records.
+
+### 5.2 Subscriber cursor (ADDITIVE)
+
+Table `foulad_skill_subscription`: `(subscriber, tenant_id) primary key, cursor text, updated_at`. `subscriber` is
+`"skills"` for the dispatcher. The cursor is the existing stable cursor (`stable-cursor.ts`), so processing is in
+(timestamp, id) order per business. Late commits within the settle window are still delivered, and nothing is
+delivered twice.
+
+### 5.3 Dispatch rules
+
+- **Ordering.** Events are processed per business in cursor order. There is no ordering guarantee across businesses
+  (none is needed). Within one run, steps execute in order (§6.2).
+- **Idempotency.**
+  - Every trigger computes a `dedupe_key`, for example `finance.unpaid_follow_up:order_123`.
+  - Unique index `(tenant_id, skill_key, dedupe_key) where lifecycle not in ('completed','cancelled')` on
+    assignments, so a redelivered event can never open a second run for the same subject.
+  - Each run step is unique on `(assignment_id, step_index, attempt)` in the run log.
+  - Capability calls use idempotency keys `skill:<assignment_id>:<step_index>:<attempt>` (EXISTS: pipeline
+    idempotency ledger).
+- **Cursor advance.** The cursor advances only after a batch has been fully dispatched, in the same transaction as
+  the run creations. A crash re-reads the batch, and the dedupe keys absorb the repeat.
+- **Retries.**
+  - Only deterministic steps that the skill manifest declares `idempotent: true` retry automatically: at most 3
+    attempts, backoff 1, 5 and 15 minutes, recorded in the run log.
+  - Rule and deterministic steps with side effects outside Core (sending a customer message) are not retried
+    automatically.
+  - AI steps are never retried (EXISTS rule).
+  - When retries are exhausted, the run is `failed` and a person retries it (EXISTS: `office.assignments.retry`).
+- **Bounds.** Each tick reads at most N events per business (proposed N = 200) and at most M runs to advance
+  (proposed 500) using indexed queries. A backlog shows up as an operational alert, not as runaway work.
+- **Wake-up.** A commit of a trigger-bearing row may enqueue an immediate tick for that business (the existing
+  job's run-now path, debounced to once per business per 10 s). Without it, the 5-minute schedule still guarantees
+  progress.
+
+## 6. Skills
+
+### 6.1 Registry (ADDITIVE, code-defined)
+
+Skills are Sedra-authored code modules registered with `defineSkill(manifest)`, which mirrors `defineCapability`.
+They are versioned with the code; the database holds no skill code.
+
+```ts
+type SkillManifest = {
+  key: string                    // "finance.unpaid_follow_up"; namespace = specialist or industry pack
+  version: string                // semver; runs record key@version
+  kind: "deterministic" | "rule" | "intelligence"
+  specialist: SpecialistKey
+  title: { en: string; ar: string }; description: { en: string; ar: string }
+  triggers: Array<
+    | { type: "event"; event: string; where?: object }            // activity/commerce event kinds
+    | { type: "threshold"; on: string; field: string; param: string } // evaluated on change of `on`
+    | { type: "deadline"; after: string; param: string }          // relative: event + param duration → next_run_at
+    | { type: "dependency"; skill: string }                       // when another run completes (depends_on)
+    | { type: "manual" }>
+  params: JSONSchema              // merchant-configurable, validated (zod), defaults included
+  requires: { capabilities: string[]; modules?: string[] }        // must be ⊆ delegated_capabilities
+  steps: Array<{ id: string; type: "deterministic" | "rule" | "intelligence"; idempotent?: boolean; fallback?: string; template?: string }>
+  templates: Record<string, { en: string; ar: string }>           // notification and message templates
+  dedupe: (subject) => string
+}
+```
+
+### 6.2 Runs as assignments (ADDITIVE fields on `foulad_business_assignment`)
+
+| Field | Contract |
+| --- | --- |
+| `kind` | EXISTS; new value `skill` |
+| `skill_key`, `skill_version` | text; the manifest the run was created with (runs never switch versions mid-run) |
+| `steps_cursor` | integer, index of the next step |
+| `trigger` | json `{ type, event_id?, subject: { type, id } }` |
+| `dedupe_key` | text, unique per open run (§5.3) |
+| `execution_mode` | EXISTS: `workflow` for deterministic and rule runs; an intelligence step reports on the same run through the native path |
+| `next_run_at` | EXISTS: the relative deadline of the next step (e.g. order placed + 2 days) |
+| `depends_on`, `collaborators` | EXISTS |
+
+Lifecycle, heartbeat, lease, conditions, feed events, cancel and retry all EXIST unchanged. A step that waits for a
+deadline leaves the run `queued` with `next_run_at`. A step that needs a person is `waiting_approval` (EXISTS).
+
+### 6.3 Run log (ADDITIVE)
+
+Table `foulad_skill_run_step`. It is append-only: no updates, and corrections are new rows.
+
+```
+id, tenant_id, assignment_id, skill_key, skill_version, step_index, step_id, attempt,
+type (deterministic|rule|intelligence), status (succeeded|skipped|failed|fallback|waiting),
+inputs json (redacted: ids and the parameters used, no customer personal data),
+decision json (rule evaluated, branch taken, threshold value, why),
+outputs json (capability results summarised, refs to changed records),
+ai_run_id null (→ foulad_ai_run: model, tokens, actual cost; EXISTS ledger), cost_usd_e4 (0 for deterministic),
+request_id, created_at (DB time)
+unique (assignment_id, step_index, attempt)
+```
+
+The ledger stays the only money record; the run log points to it. Retention follows the business's
+`retention_days` (EXISTS). Capability `office.skill_runs.get` (read, manager+) shows a run's steps.
+
+### 6.4 Merchant configuration (ADDITIVE capabilities)
+
+| Capability | Role | Contract |
+| --- | --- | --- |
+| `office.skills.list` | viewer | Registry entries available to the business (key, version, kind, title, params schema, required capabilities), plus each specialist's enabled state. |
+| `office.skills.configure` | manager, people only | `{ specialist, skill_key, enabled, params, if_version }`. Params are validated against the manifest schema, and required capabilities must be delegated. Audited by the pipeline, with a continuity-log row (`settings_skill_configured`) recording before and after values. |
+| `office.specialists.update` | manager (names, appearance, prefs); owner (delegated capabilities) | Replaces `office.personalisation.set` over time; the old capability stays. |
+| `office.skill_runs.get` | manager | Run log of one run. |
+
+### 6.5 Starter skills (from Apple's draft)
+
+1. **Finance: unpaid follow-up** (`finance.unpaid_follow_up`, deterministic).
+   - Trigger: `order_placed` with an offline or unpaid payment status. Deadline: placed + `remind_after` (default
+     2 days, merchant parameter).
+   - Step 1, at the deadline: if `payment_received` has arrived, stop (`skipped`). Otherwise notify the business
+     (finance, urgency active) with the order and amount.
+   - Step 2, optional: after `escalate_after`, notify the owner (time_sensitive).
+   - Cancelled automatically by the `payment_received` or order-cancel event, matched by dedupe key.
+   - Customer-facing reminders are a separate later step behind an approval. No AI.
+2. **Inventory: low-stock watch and reorder report** (`inventory.low_stock_watch`, rule plus optional intelligence).
+   - Trigger: a threshold on an inventory-level change (§5.1), with per-product or default thresholds as merchant
+     parameters.
+   - Step 1, deterministic: compile the low and out-of-stock list with recent sales velocity from Core reports.
+   - Step 2, optional intelligence: "reorder suggestion narrative". Fallback: a deterministic table, quantity =
+     velocity x lead time − on hand.
+   - Step 3: notify inventory (active) and store the report as a memory entry.
+3. **Sales: preparation deadline** (`sales.preparation_deadline`, deterministic).
+   - Trigger: `order_placed` (to be fulfilled) or a booking confirmed. Deadline: a relative merchant parameter
+     (e.g. 24 hours after order, or 2 hours before the booking).
+   - At the deadline, if not yet `order_fulfilled` or checked in, notify sales (time_sensitive) and show paper stacks
+     (EXISTS attention item).
+   - Stopped by `order_fulfilled`.
+
+## 7. Notifications (ADDITIVE payload)
+
+The existing push data (`type`, ids, `tenant_id`, `specialist`, `deep_link` / `route` where present) is unchanged.
+These fields are added:
+
+| Field | Contract |
+| --- | --- |
+| `specialist_id`, `specialist_key` | §4.1 (`specialist` EXISTS and stays equal to `specialist_key`) |
+| `display_name`, `avatar_ref`, `role` | Resolved at send time: `display_name` = merchant `name` ?? `default_name` (§4.1) |
+| `assignment_id` | When the notification belongs to a run |
+| `category` | Existing preference category (`orders`, `bookings`, `approvals`, ...) or `workforce` |
+| `urgency` | `passive` (inbox only) \| `active` (push) \| `time_sensitive` (push, may break quiet hours only if the person allows it in iOS) |
+| `deep_link` | `sedra://business/{t}/...` (EXISTS format) |
+| `dedupe_key` | Stable per subject; the same key within the dedupe window is not sent again |
+| `thread` | APNs `thread-id` = `specialist_id` + subject, so the notification centre groups by specialist |
+| `template_id`, `params` | Localised template (en/ar) rendered by Core for the push body; the app may re-render from the same template |
+
+Sending order in Core:
+1. Render the template in the recipient's language (EXISTS `language` on the person's profile).
+2. Apply the specialist's `notification_prefs`: mute, minimum urgency, quiet hours in business time. During quiet
+   hours, `active` becomes inbox-only and is summarised when they end.
+3. Apply the person's category preference (EXISTS `wantsPush`).
+4. Dedupe: ADDITIVE columns `dedupe_key`, `thread` on `foulad_app_notification`, with a unique
+   `(user_id, dedupe_key)` within a configurable window (default 24 hours).
+5. Send.
+
+The inbox entry is always written (EXISTS).
+
+## 8. Collaboration, delegation and permissions
+
+- **Collaboration.** EXISTS: `collaborators` and `depends_on`. A skill step can hand over to another specialist's
+  skill through a `dependency` trigger. The hand-off is a real event (`assignment_completed` of the first run),
+  shown as the Apple `handover` one-shot.
+- **Workforce identity.** ADDITIVE: one per business, an `api_client` with kind `sedra_workforce` and label "Sedra
+  workforce". Deterministic and rule steps invoke capabilities through the pipeline as this identity on channel
+  `workflow`; intelligence steps use the native identity (EXISTS, channel `sedra_ai`).
+- **Delegation.** A step's call is allowed only if the capability is in the specialist's `delegated_capabilities`
+  AND in the identity's scopes AND the identity's role allows it. Money, publishing and other `humanApproval`
+  actions remain approvals (EXISTS): a skill can prepare them but never complete them.
+- **Who may delegate.** Owners only. Every change is versioned and audited.
+- **Defaults.** No delegation at first. Each starter skill lists the capabilities it needs, and enabling it asks the
+  owner to delegate exactly those (for example notifications only, plus `finance.transactions` read).
+
+## 9. Extensibility (extension points only)
+
+- **Skill packs.** Namespaced keys (`retail.*`, `food.*`, `salon.*`) registered with `defineSkill`. A pack
+  declares `requires.modules` (EXISTS: business modules), so a skill is offered only where the business uses that
+  module.
+- **Event catalogue.** Each pack lists the event kinds it consumes; Core rejects triggers on unknown kinds at
+  registration.
+- **Params and templates.** JSON schema plus en/ar templates, so packs need no app release. The app renders generic
+  parameter forms from the schema (to align with Apple).
+- **Versioning.** Semver per skill. Runs pin the version they started with. A major version bump needs the
+  merchant to reconfirm parameters.
+- **No third-party code** in Core in any phase covered here. A future partner ecosystem would need review, signing
+  and sandboxing decisions (owner, §11).
+
+## 10. Costs, risks and phases
+
+**Costs**
+- Deterministic and rule steps spend no AI credits. Their cost is ordinary database work inside the existing job:
+  bounded indexed reads per tick, a few rows per run step, and push delivery.
+- Intelligence steps go through the existing native path: ledger, $0.25 approval threshold, 80% ceiling and 20%
+  reserve, per-business and per-run caps, one allow-listed business at first. When budget or availability denies
+  them, the deterministic fallback runs and the run log records `fallback`.
+- No new always-on service, queue or cron. Storage grows with the run log and activity rows; retention applies.
+
+**Risks and mitigations**
+
+| Risk | Mitigation |
+| --- | --- |
+| A missing event if emission stays best-effort | Transactional emission for trigger-bearing writes (§5.1); a reconciliation check in the integration checks |
+| Duplicate runs after redelivery or a crash | Dedupe keys with a unique index, cursor advanced in the run-creating transaction, idempotency keys on capability calls |
+| Notification fatigue or a "gamified" feel | Urgency levels, quiet hours, dedupe, mute; businesslike templates reviewed by the owner; no rewards or scores |
+| Over-reach of delegated powers | Owner-only delegation, intersection with scopes and role, approvals unchanged, audit |
+| Inventory events not emitted by every flow | Verify Medusa's emitters before phase 3; the dashboard attention items remain the fallback view |
+| Backlog in a busy business | Per-tick bounds, backlog alert, per-business processing |
+| Contract drift with Apple | This proposal plus Apple's half reviewed together; all fields additive; Build 11 fields unchanged |
+
+**Phases** (each needs the owner's approval and its own activation per business)
+1. Identity: the specialist table, `specialist_id`, personal default names, avatar_ref, notification prefs and the
+   additive notification payload (templates, quiet hours, dedupe). No skills yet.
+2. Skill engine: the registry, runs as assignments (fields, steps cursor), the run log, the outbox subscriber cursor
+   and transactional emission, merchant configuration. Starter skills 1 and 3 (deterministic).
+3. Inventory events and starter skill 2 (rule plus an optional intelligence step on the single allow-listed test
+   business).
+4. Delegation UI flows and skill packs (extension points only, Sedra-authored packs).
+
+## 11. Owner decisions needed
+
+1. Review of the proposed Arabic role labels (§4.1); the names themselves are decided (POLICY §2b).
+2. The specialist table (§4.2) versus keeping the JSON settings.
+3. Default quiet hours (proposed 21:00-08:00 business time) and the dedupe window (24 hours).
+4. Starter-skill defaults: unpaid follow-up after 2 days (owner escalation after 5); the low-stock default
+   threshold; the preparation deadline (24 hours for orders, 2 hours before bookings).
+5. Whether customer-facing messages (for example payment reminders to customers) are ever in scope, and behind which
+   approval.
+6. Delegation defaults: none, with explicit owner grants (proposed).
+7. Third-party skill packs: out of scope until review, signing and sandboxing are decided.
+
+## 12. For Sedra-Apple (alignment points)
+
+- **Identity.** Core is authoritative.
+  - `default_name` carries the personal name and `role` the role label (values as in §4.1, Build 12). A merchant
+    `name` always wins.
+  - `specialist_id`, `responsibilities`, `default_appearance` and `avatar_ref` (a sprite reference, never an image
+    URL) are additive.
+  - The same identity is used in every channel.
+  - Please review the proposed Arabic role labels.
+- **Notifications.** The additive payload is as in §7, with urgency `passive` | `active` | `time_sensitive`.
+  `thread` = specialist plus subject. Core applies preferences, quiet hours and dedupe; the app renders the same
+  template if it wants.
+- **Runs and events.** Runs are assignments with `kind: "skill"`, `skill_key`, `skill_version` and
+  `steps_cursor`. Feed events are unchanged in kind; skill runs emit the existing `assignment_*` events.
+- **Not a game.** The premium, professional rule applies to copy and animation on both sides.
+- **Questions for Apple.**
+  1. Do generic parameter forms rendered from JSON schema fit your design system?
+  2. Should urgency `time_sensitive` map to iOS Time Sensitive notifications (an entitlement)?
+  3. Is the `avatar_ref` format (key plus the effective appearance) what your sprite cache needs?
