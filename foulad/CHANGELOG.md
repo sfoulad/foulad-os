@@ -1,5 +1,16 @@
 # Sedra changelog
 
+## 2026-11-30 (MCP consent: repeated Allow, pending connections, replace by default)
+
+- Fix: a second tap on Allow (or a browser re-submit) no longer shows "Your session expired". The same browser session gets the first approval's outcome again (same code, no second connection) within 60 seconds; other browsers, a wrong CSRF token or a changed login binding still get `expired`.
+- After Allow, web assistants see a "Connected, returning to <app>" page that continues to the registered redirect URI (meta refresh and a button, no script). Loopback and app-scheme redirects keep the direct 302.
+- Core creates consent connections as pending (`activate_on_exchange`); the gateway activates them at the OAuth code exchange (`POST /sedra/agent/connect/activate`). A pending credential authenticates nowhere; one never exchanged expires after 12 minutes (job `sedra-expire-pending-ai-connections`, audited `ai.connections.pending_expired`).
+- One authorization request, one connection: `idempotency_key` on `POST /sedra/app/ai/authorizations`.
+- Connecting the same app again: the consent page offers "Replace the existing connection" (pre-selected) or "Add another connection" (en/ar) and always sends it (`connection_mode`); replace takes effect when the new connection activates. Core treats a request without `connection_mode` as `add` (unchanged for older callers). Deploy Core first, then the gateway.
+- A grant the OAuth library deletes on its own (replayed code, revoked refresh token) releases its Sedra connection (`POST /sedra/agent/connect/release`, signed by the gateway), so no credential is left active and orphaned.
+- Activation is a compare-and-set, rate-limited per credential and per signed caller IP.
+- Connections list: additive `lifecycle`, `access_detail`, `permissions` (en/ar), `group_key`, `authorized_by_me`, `metadata_host`; existing keys and status values unchanged. Pending OAuth approvals are left out until the apps can show them (APL-182).
+
 ## 2026-11-30 (MCP sign-in and consent pages)
 
 - Sign-in and consent pages in English and Arabic (`dir="rtl"`, Tajawal), from `?lang=`, the assistant's `ui_locales` or `Accept-Language`.

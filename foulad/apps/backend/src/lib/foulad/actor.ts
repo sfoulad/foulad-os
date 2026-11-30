@@ -31,6 +31,8 @@ export async function actorFromApiKey(container: Container, authorization?: stri
   if (client.expires_at && new Date(client.expires_at).getTime() < Date.now()) throw new FouladError("unauthenticated", "Credential expired")
   // ADR 0015: a console-issued key stays unusable until an owner of each business activates it.
   if (client.scopes?.pending?.kind === "activation") throw new FouladError("unauthenticated", "Credential awaiting approval by the business owner")
+  // An OAuth consent approval whose code the assistant has not exchanged yet never authenticates (ai-authorization.ts).
+  if (client.scopes?.connected?.pending) throw new FouladError("unauthenticated", "This AI connection is not connected yet", { reason: "connection_pending" })
   // Coarse last-used tracking (at most once a minute) to avoid a write per request.
   if (!client.last_used_at || Date.now() - new Date(client.last_used_at).getTime() > 60_000) {
     svc.updateApiClients({ id: client.id, last_used_at: new Date() }).catch(() => undefined)

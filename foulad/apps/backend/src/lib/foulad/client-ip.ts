@@ -75,6 +75,20 @@ export function verifiedGatewayCimd(headers: Headers, secret = process.env.MCP_G
   return id
 }
 
+/**
+ * The MCP gateway's signed request to release (disconnect) an AI connection whose OAuth grant it lost:
+ * x-sedra-release-ts and x-sedra-release-sig = base64url(HMAC-SHA256(MCP_GATEWAY_SHARED_SECRET,
+ * "release:<connection id>.<unix seconds>")), at most 60 s old. False without a valid signature or secret.
+ */
+export function verifiedGatewayRelease(headers: Headers, id: string, secret = process.env.MCP_GATEWAY_SHARED_SECRET ?? "", now = Date.now()) {
+  if (secret.length < 32 || !id) return false
+  const ts = one(headers["x-sedra-release-ts"]), sig = one(headers["x-sedra-release-sig"])
+  if (!/^\d{9,12}$/.test(ts) || !sig) return false
+  if (Math.abs(now / 1000 - Number(ts)) > MAX_SKEW_S) return false
+  const want = Buffer.from(crypto.createHmac("sha256", secret).update(`release:${id}.${ts}`).digest("base64url")), got = Buffer.from(sig)
+  return want.length === got.length && crypto.timingSafeEqual(want, got)
+}
+
 export type ClientIpSource = "gateway_signed" | "storefront_signed" | "trusted_header" | "x_forwarded_for_rightmost" | "socket" | "unknown"
 
 /** The chosen IP and where it came from (see clientIp). */

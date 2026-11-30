@@ -17,7 +17,11 @@
  */
 
 /** The per-request auth context: the Sedra credential behind this request and the actor it resolved to. */
-export type AuthProps = { apiToken: string; actorId?: string; actorName?: string }
+/**
+ * `activation: "pending"`: Sedra Core created the connection as pending; the token endpoint activates it when the
+ * client exchanges the code (then the flag and `authz`, the authorization state id, are dropped from the grant).
+ */
+export type AuthProps = { apiToken: string; actorId?: string; actorName?: string; activation?: "pending"; authz?: string }
 
 /** Internal header, Worker -> session object only. Any value a client sends is removed before forwarding. */
 export const SESSION_AUTH_HEADER = "x-sedra-mcp-auth"
