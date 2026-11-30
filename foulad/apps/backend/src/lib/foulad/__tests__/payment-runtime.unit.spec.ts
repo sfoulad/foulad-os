@@ -75,7 +75,7 @@ describe("BENEFIT checkout (R2)", () => {
   it("is never offered to storefronts, while other enabled gateways are", async () => {
     const { storefrontProviders } = jest.requireActual("../merchant-payments")
     const accounts = [{ provider: "benefit", mode: "sandbox", display_name: null }, { provider: "tap", mode: "sandbox", display_name: null }]
-    const c = { resolve: () => ({ listMerchantPaymentAccounts: async () => accounts }) }
+    const c = { resolve: () => ({ listMerchantPaymentAccounts: async () => accounts, listTenants: async () => [] }) }
     const ids = (await storefrontProviders(c, "ten_1")).map((x: any) => x.id)
     expect(ids).toEqual(["pp_sedra_sandbox", "pp_tap-sandbox_sedra"])
   })

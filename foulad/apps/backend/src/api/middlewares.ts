@@ -8,6 +8,7 @@ import { setRootContainer } from "../lib/foulad/root-container"
 import { assertCartCommercial, cartOfPaymentCollection, isSandboxTestCart } from "../lib/foulad/onboarding/commercial-gate"
 import { sendError } from "../lib/foulad/http"
 import { deliveryAddressCheck } from "../lib/foulad/address/delivery"
+import { assertQaCheckoutAllowed } from "../lib/foulad/qa-customer"
 
 /**
  * Core Medusa Admin routes are NOT tenant-aware, so they are reserved for
@@ -100,6 +101,17 @@ async function commercialCartGuard(req: MedusaRequest, res: MedusaResponse, next
   }
 }
 
+/** QA shoppers (QA sign-in, or reserved test emails on production) check out only at test businesses. */
+async function qaCustomerGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
+  try {
+    const cartId = req.path.includes("/payment-collections/") ? await cartOfPaymentCollection(req.scope, req.params.id) : req.params.id
+    if (cartId) await assertQaCheckoutAllowed(req.scope, cartId)
+    next()
+  } catch (e) {
+    sendError(res, e)
+  }
+}
+
 /** Structured delivery address at checkout (policy delivery_address_enforcement: off | warn | enforce). */
 async function deliveryAddressGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
   try {
@@ -154,8 +166,8 @@ export default defineMiddlewares({
     { matcher: "/store/foulad/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/carts/:id/promotions", methods: ["POST"], middlewares: [tenantPromotionGuard] },
-    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), commercialCartGuard, deliveryAddressGuard] },
-    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [commercialCartGuard, deliveryAddressGuard] },
+    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard] },
+    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [qaCustomerGuard, commercialCartGuard, deliveryAddressGuard] },
     { matcher: "/store/foulad/carts/*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/carts/*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
   ],

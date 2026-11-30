@@ -61,3 +61,6 @@ export function testCredential(secret: unknown, env: Env = process.env): TestCre
 
 /** Session provider recorded for a QA sign-in; such sessions are confined on every request. */
 export const QA_SESSION_PROVIDER = "qa"
+
+/** Customer metadata flag set when a shopper signs in with a QA-obtained code; such shoppers buy only from test businesses. */
+export const QA_CUSTOMER_FLAG = "sedra_qa_identity"

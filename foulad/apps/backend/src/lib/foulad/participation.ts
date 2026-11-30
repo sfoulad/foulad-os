@@ -213,3 +213,24 @@ export async function assertNoRealParticipations(c: C, tenantId: string) {
   const real = tenants.filter((t: any) => !isTestBusiness(t))
   if (real.length) throw new FouladError("conflict", "End this business's marketplace participations with real businesses before marking it a test business", { reason: "test_business_mismatch", real_counterparties: real.map((t: any) => t.handle) })
 }
+
+/**
+ * READ-ONLY audit: open participations (pending, approved, suspended) that mix test and real businesses, i.e. a test
+ * business (qa- handle or test_business flag) in a real marketplace, or a real business in a test marketplace.
+ * These existed if a business was marked test after joining, before the checks above. Changes nothing; reports
+ * ids, handles and statuses only.
+ */
+export async function mixedParticipations(c: C) {
+  const rows = await c.resolve(MARKETPLACE_MODULE).listMarketplaceParticipations({ status: ["pending", "approved", "suspended"] }, { take: 10000 })
+  const ids = [...new Set(rows.flatMap((p: any) => [p.marketplace_tenant_id, p.merchant_tenant_id]))]
+  const tenants = ids.length ? await c.resolve(TENANT_MODULE).listTenants({ id: ids }, { take: ids.length }) : []
+  const byId = new Map<string, any>(tenants.map((t: any) => [t.id, t]))
+  const mixed = rows
+    .filter((p: any) => byId.has(p.merchant_tenant_id) && byId.has(p.marketplace_tenant_id) && isTestBusiness(byId.get(p.merchant_tenant_id)) !== isTestBusiness(byId.get(p.marketplace_tenant_id)))
+    .map((p: any) => ({
+      participation_id: p.id, status: p.status,
+      merchant: byId.get(p.merchant_tenant_id).handle, merchant_is_test: isTestBusiness(byId.get(p.merchant_tenant_id)),
+      marketplace: byId.get(p.marketplace_tenant_id).handle, marketplace_is_test: isTestBusiness(byId.get(p.marketplace_tenant_id)),
+    }))
+  return { checked: rows.length, mixed }
+}

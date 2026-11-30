@@ -119,3 +119,23 @@ describe("marketplace listings", () => {
     await expect(assertNoRealParticipations(testOnly, "t_m")).resolves.toBeUndefined()
   })
 })
+
+describe("read-only audit of mixed participations", () => {
+  it("lists only open participations that mix test and real businesses, and writes nothing", async () => {
+    const { mixedParticipations } = require("../participation")
+    const update = jest.fn()
+    const rows = [
+      { id: "p1", status: "approved", merchant_tenant_id: "t_qa", marketplace_tenant_id: "t_real_mkt" },
+      { id: "p2", status: "approved", merchant_tenant_id: "t_qa", marketplace_tenant_id: "t_qa_mkt" },
+      { id: "p3", status: "pending", merchant_tenant_id: "t_real", marketplace_tenant_id: "t_qa_mkt" },
+      { id: "p4", status: "approved", merchant_tenant_id: "t_real", marketplace_tenant_id: "t_real_mkt" },
+    ]
+    const T: any = { t_qa: { id: "t_qa", handle: "qa-shop" }, t_qa_mkt: { id: "t_qa_mkt", handle: "qa-market" }, t_real: { id: "t_real", handle: "midad-store" }, t_real_mkt: { id: "t_real_mkt", handle: "sedra-market", settings: {} } }
+    const c = { resolve: (k: string) => (k === MARKETPLACE_MODULE ? { listMarketplaceParticipations: async () => rows, updateMarketplaceParticipations: update } : { listTenants: async (f: any) => f.id.map((id: string) => T[id]) }) }
+    const r = await mixedParticipations(c)
+    expect(r.checked).toBe(4)
+    expect(r.mixed.map((m: any) => m.participation_id)).toEqual(["p1", "p3"])
+    expect(r.mixed[0]).toMatchObject({ merchant: "qa-shop", merchant_is_test: true, marketplace: "sedra-market", marketplace_is_test: false })
+    expect(update).not.toHaveBeenCalled()
+  })
+})

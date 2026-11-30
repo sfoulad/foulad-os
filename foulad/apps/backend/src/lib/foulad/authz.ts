@@ -39,6 +39,8 @@ export type Actor = {
   context?: "merchant"
   /** Signed in with the QA secret (qa-auth.ts): always confined to test businesses, tagged in the audit log. */
   qaSession?: boolean
+  /** Confined to test businesses (QA sessions, developer sessions on production); kept across approvals. */
+  testConfined?: boolean
 }
 
 /**

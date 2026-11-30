@@ -10,6 +10,7 @@ import { hashInviteCode } from "./invites"
 import { devSessionsRestricted, isTestEmail } from "./test-accounts"
 import { QA_SESSION_PROVIDER, testCredential, testCredentialsEnabled, type TestCredential } from "./qa-auth"
 import { audit } from "./admin-audit"
+import { isProductionRuntime } from "./runtime-env"
 import { isTestBusiness } from "./test-business"
 import { identityProvider, registerIdentityProvider, type VerifiedIdentity } from "./identity"
 import { assertWithinLimit, staffUsage } from "./business-modules"
@@ -135,8 +136,24 @@ export async function signInWith(container: Container, providerId: string, input
   }
   const userId = await userForIdentity(container, id)
   const qa = id.provider === "dev" && id.credential === "qa"
-  if (qa) await audit(container, { type: "user", id: userId, qaSession: true } as any, null, "auth.qa_session.create", "sensitive", { provider: "dev", credential: "qa", email: id.email }, { qa_session: true })
+  if (qa) await auditQaSession(container, userId, "dev", id.email)
   return issueSession(container, userId, qa ? QA_SESSION_PROVIDER : id.provider, deviceName)
+}
+
+/** Audit record of a new QA session (tagged ".qa" like every row of the session). */
+export async function auditQaSession(container: Container, userId: string, provider: string, email: string | null) {
+  await audit(container, { type: "user", id: userId, qaSession: true } as any, null, "auth.qa_session.create", "sensitive", { provider, credential: "qa", email }, { qa_session: true })
+}
+
+/**
+ * The configured super-admin bootstrap never applies to a QA sign-in, nor (on production) to a reserved test address
+ * whatever the provider: production has no test platform administrators.
+ */
+export function superAdminBootstrapAllowed(id: VerifiedIdentity) {
+  if (id.credential === "qa") return false
+  if (id.provider === "dev" && devSessionsRestricted()) return false
+  if (isProductionRuntime() && isTestEmail(id.email)) return false
+  return true
 }
 
 /* ---------------- Identity -> user ---------------- */
@@ -169,7 +186,7 @@ export async function userForIdentity(container: Container, id: VerifiedIdentity
   await access.updateAppIdentities({ id: identity.id, last_login_at: new Date(), ...(id.email ? { email: id.email, email_verified: id.emailVerified } : {}) })
 
   // Super-admin bootstrap from configuration (never from client input).
-  if (!(id.provider === "dev" && (devSessionsRestricted() || id.credential === "qa")) && id.email && id.emailVerified && list(process.env.FOULAD_SUPERADMIN_EMAILS).map((e) => e.toLowerCase()).includes(id.email)) {
+  if (superAdminBootstrapAllowed(id) && id.email && id.emailVerified && list(process.env.FOULAD_SUPERADMIN_EMAILS).map((e) => e.toLowerCase()).includes(id.email)) {
     const tenants = container.resolve(TENANT_MODULE)
     if (!(await tenants.listPlatformAdmins({ user_id: userId })).length) await tenants.createPlatformAdmins({ user_id: userId })
   }
@@ -284,11 +301,11 @@ export async function appActor(container: Container, authorization?: string) {
   return { actor, sessionId: s.id }
 }
 
-/** Production developer sessions: never platform admin, and only test-business memberships. */
-async function confineToTestBusinesses(container: Container, actor: any) {
+/** Production developer sessions and QA sessions: never platform admin, and only test-business memberships. */
+export async function confineToTestBusinesses(container: Container, actor: any) {
   const ids = Object.keys(actor.memberships ?? {})
   const tenants = ids.length ? await container.resolve(TENANT_MODULE).listTenants({ id: ids }, { take: ids.length }) : []
   const allowed = new Set(tenants.filter((t: any) => isTestBusiness(t)).map((t: any) => t.id))
   const keep = (o: Record<string, any> = {}) => Object.fromEntries(Object.entries(o).filter(([k]) => allowed.has(k)))
-  return { ...actor, platformAdmin: false, memberships: keep(actor.memberships), vendorScopes: keep(actor.vendorScopes) }
+  return { ...actor, platformAdmin: false, memberships: keep(actor.memberships), vendorScopes: keep(actor.vendorScopes), testConfined: true }
 }
