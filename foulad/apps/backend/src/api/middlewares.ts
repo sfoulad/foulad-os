@@ -8,7 +8,7 @@ import { setRootContainer } from "../lib/foulad/root-container"
 import { assertCartCommercial, cartOfPaymentCollection, isSandboxTestCart } from "../lib/foulad/onboarding/commercial-gate"
 import { sendError } from "../lib/foulad/http"
 import { deliveryAddressCheck } from "../lib/foulad/address/delivery"
-import { assertQaCheckoutAllowed } from "../lib/foulad/qa-customer"
+import { assertQaBookingPaymentAllowed, assertQaCheckoutAllowed } from "../lib/foulad/qa-customer"
 
 /**
  * Core Medusa Admin routes are NOT tenant-aware, so they are reserved for
@@ -101,11 +101,14 @@ async function commercialCartGuard(req: MedusaRequest, res: MedusaResponse, next
   }
 }
 
-/** QA shoppers (QA sign-in, or reserved test emails on production) check out only at test businesses. */
+/** QA shoppers (QA sign-in, or reserved test emails on production) check out and pay deposits only at test businesses. */
 async function qaCustomerGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
   try {
-    const cartId = req.path.includes("/payment-collections/") ? await cartOfPaymentCollection(req.scope, req.params.id) : req.params.id
+    const pc = req.path.includes("/payment-collections/")
+    const cartId = pc ? await cartOfPaymentCollection(req.scope, req.params.id) : req.params.id
     if (cartId) await assertQaCheckoutAllowed(req.scope, cartId)
+    // A booking deposit's collection has no cart: its booking decides.
+    else if (pc) await assertQaBookingPaymentAllowed(req.scope, req.params.id)
     next()
   } catch (e) {
     sendError(res, e)

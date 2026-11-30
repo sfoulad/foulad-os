@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { bookingRoute, customerView, visitorKey } from "../_shared"
+import { assertQaBookingAllowed, bookingRoute, customerView, visitorKey } from "../_shared"
 import { FouladError } from "../../../../../lib/foulad/errors"
 import { createHold } from "../../../../../lib/foulad/booking/engine"
 import { BOOKING_MODULE } from "../../../../../modules/booking"
@@ -28,6 +28,7 @@ export const POST = bookingRoute({ limit: 10, key: "hold" }, async (req, t) => {
   await assertCanTransact(req.scope, t, "booking")
   const who = visitorKey(req)
   const owner = await ownerTenantOfService(req, t.id, p.data.service_id)
+  await assertQaBookingAllowed(req, owner, null, p.data.guest?.email ?? null)
   const [, active] = await (req.scope as any).resolve(BOOKING_MODULE).listAndCountBookings({ created_by: who, status: "hold" }, { take: 1 })
   if (active >= MAX_ACTIVE_HOLDS) throw new FouladError("rate_limited", "Too many unfinished bookings; complete or wait for them to expire")
   const r = await createHold({ container: req.scope, tenantId: owner }, {
