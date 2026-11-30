@@ -9,7 +9,7 @@ export const POST = async (req: AuthenticatedMedusaRequest, res: MedusaResponse)
   try {
     const { tenant } = await storeTenant(req)
     const customerId = req.auth_context.actor_id
-    if (!(await TenantScope.customerIds(req.scope, tenant.id)).includes(customerId)) {
+    if (!(await TenantScope.hasCustomer(req.scope, tenant.id, customerId))) {
       await (req.scope as any).resolve(ContainerRegistrationKeys.LINK).create({ foulad_tenant: { foulad_tenant_id: tenant.id }, [Modules.CUSTOMER]: { customer_id: customerId } })
     }
     res.json({ linked: true, tenant: tenant.handle })
