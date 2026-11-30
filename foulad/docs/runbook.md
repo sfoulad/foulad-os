@@ -42,6 +42,21 @@ at that time in the HTTP logs.
 | On-demand backup | `POST /admin/foulad/backups/run` (platform admin) |
 | Logs | `railway logs --service sedra-backend`; `npx wrangler tail foulad-os-mcp` |
 
+## Storefront IP secret (`SEDRA_STOREFRONT_IP_SECRET`): first setup and rotation
+
+Storefront Workers sign each shopper's IP for Core with this shared secret; Core's per-IP limits (for example 60 a
+minute on `GET /store/sedra/tenant`) are enforced only while Core has the secret. A Worker that does not sign (or signs
+with a different value) is seen by its Cloudflare egress address, so all its shoppers would share one limit.
+
+- **First setup:** set it on **all four** storefront Workers (`sedra-sites`, `foulad-os-store-foulad`,
+  `foulad-os-store-market`, `foulad-os-store-midad`) and deploy them; only then set it on Railway (`sedra-backend`).
+  Owner steps: `owner-auth-setup-checklist.md` §4.1.
+- **Rotation:** (1) remove the variable from Railway (Core stops enforcing; limits inert); (2) set the new value on all
+  four Workers and deploy them; (3) set the new value on Railway. Never put a new value on Core while any Worker still
+  signs with the old one.
+- **Check:** Sedra-Core confirms end to end that a shopper's IP reaches Core as `storefront_signed` (checklist §4.1
+  step 4) before anything relies on it.
+
 ## Incidents
 
 - **API down:** check Railway deployment logs; restart the deployment; roll back if a recent deploy.

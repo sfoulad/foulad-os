@@ -41,7 +41,7 @@ describe("storefront cache version", () => {
     expect(v1).toMatch(/^[0-9a-f]{16}$/)
     resetStampMemo()
     expect(await storefrontCacheVersion(container(base()), tenant, ["sc_1"])).toBe(v1)
-    expect(c1.calls[0].bindings).toEqual([["sc_1"], ["pcat_1"]])
+    expect(c1.calls[0].bindings).toEqual([["sc_1"], ["pcat_1"], ["pcat_1"]])
   })
 
   it.each(STAMP_COLUMNS)("changes when %s changes", async (k) => {

@@ -112,8 +112,9 @@ Code: `apps/storefront/src/html-cache.ts` (rules, key, middleware) and
   - at most 2 computations at a time per process; when full, the previous value or null (no HTML caching);
   - `statement_timeout` of 1.5 s on the query; on timeout, null;
   - GET /store/sedra/tenant has a per-IP limit of 60 a minute (`rate_limited`, 429), keyed on the shopper IP that
-    storefront Workers sign (#78). It is enforced only once `SEDRA_STOREFRONT_IP_SECRET` is set on Core and the
-    Workers: before that every shopper of a Worker would share its egress address. Every Worker call to Core, cached
+    storefront Workers sign (#78). It is enforced only once `SEDRA_STOREFRONT_IP_SECRET` is set on Core; set it on all four
+    storefront Workers and deploy them **first**, Core last (runbook), or every shopper of a not-yet-signing Worker
+    would share its egress address. Every Worker call to Core, cached
     reads included, carries the signed IP. A 429 never evicts a cached copy and falls back to it like a 5xx.
 - **Freshness.** Pages are fresh for 30 s, then served once more while they refresh in the background (30 s). If Core
   fails while a page is re-rendered, the last page is served for up to 6 hours.

@@ -74,7 +74,7 @@ async function computeStamp(c: C, tenant: { id: string; updated_at?: Date | stri
     const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
     const rows = await pg.transaction(async (trx: any) => {
       await trx.raw(`set local statement_timeout = ${STAMP_STATEMENT_TIMEOUT_MS}`)
-      return (await trx.raw(STAMP_SQL, [salesChannelIds, catIds])).rows
+      return (await trx.raw(STAMP_SQL, [salesChannelIds, catIds, catIds])).rows
     })
     const r = rows?.[0] ?? {}
     const parts = [
@@ -119,7 +119,7 @@ const setHash = (expr: string) => `coalesce(sum(hashtext(${expr})::bigint), 0)`
  */
 export const STAMP_COLUMNS = [
   "ch_t", "n_products", "p_h", "p_t", "v_t", "n_variants", "price_t", "n_prices", "stock_h", "n_levels",
-  "img_t", "n_images", "vimg_h", "opt_t", "n_opt_links", "n_opt_values", "vo_h", "cat_h", "cat_t",
+  "img_t", "n_images", "vimg_h", "opt_t", "n_opt_links", "n_opt_values", "vo_h", "cat_h", "cat_t", "n_cats",
 ]
 
 export const STAMP_SQL = `
@@ -171,5 +171,6 @@ select
   (select count(*) from opt_values) as n_opt_values,
   (select ${setHash("pvo.variant_id || ':' || pvo.option_value_id")} from product_variant_option pvo where pvo.variant_id in (select id from v)) as vo_h,
   (select ${setHash("pcp.product_id || ':' || pcp.product_category_id")} from product_category_product pcp where pcp.product_id in (select id from pr)) as cat_h,
-  (select max(pc.updated_at) from product_category pc where pc.id = any(?) and pc.deleted_at is null) as cat_t
+  (select max(pc.updated_at) from product_category pc where pc.id = any(?) and pc.deleted_at is null) as cat_t,
+  (select count(*) from product_category pc where pc.id = any(?) and pc.deleted_at is null) as n_cats
 `
