@@ -514,7 +514,7 @@ app.get("/checkout", async (c) => {
                 <input type="hidden" name="option_id" value={st.option_id} />
                 <input type="hidden" name="provider" value={st.provider} />
                 <input type="hidden" name="submit_key" value={cart.id} />
-                <button class="btn accent big-cta" type="submit">{ctx.t.place_order}</button>
+                <button class="btn big-cta" type="submit">{ctx.t.place_order}</button>
               </form>
               <p class="small muted">{st.provider?.startsWith("offline:") ? (ar ? "لن يُسجَّل الطلب كمدفوع حتى يستلم المتجر المبلغ." : "Your order is not marked paid until the store receives the payment.") : null}</p>
             </section>

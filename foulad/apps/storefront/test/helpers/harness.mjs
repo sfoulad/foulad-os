@@ -32,6 +32,19 @@ export async function bundle() {
   return worker
 }
 
+/** Bundles one source module (e.g. "views.tsx") and returns its exports, for unit tests of pure helpers. */
+export async function load(file) {
+  const dir = mkdtempSync(join(tmpdir(), "storefront-mod-"))
+  const out = join(dir, "mod.mjs")
+  await build({
+    entryPoints: [fileURLToPath(new URL(`../../src/${file}`, import.meta.url))],
+    bundle: true, format: "esm", platform: "neutral", target: "es2022", outfile: out, logLevel: "silent",
+    jsx: "automatic", jsxImportSource: "hono/jsx", mainFields: ["module", "main"], conditions: ["workerd", "worker", "import"],
+  })
+  process.on("exit", () => rmSync(dir, { recursive: true, force: true }))
+  return import(pathToFileURL(out).href)
+}
+
 const variant = (id, price, stock, extra = {}) => ({ id, title: "Default", sku: id.toUpperCase(), manage_inventory: true, inventory_quantity: stock, options: [], calculated_price: { calculated_amount: price, calculated_amount_with_tax: Math.round(price * 1100) / 1000, currency_code: "bhd" }, ...extra })
 export const product = (handle, price, stock, extra = {}) => ({ id: `prod_${handle}`, handle, title: handle.replace(/-/g, " "), description: `About ${handle}`, thumbnail: null, metadata: {}, categories: [], images: [], options: [], variants: [variant(`var_${handle}`, price, stock)], ...extra })
 export { variant }
