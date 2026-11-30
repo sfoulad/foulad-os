@@ -78,7 +78,9 @@ export async function invoke(
   const cap = getCapability(req.capability)
   let tenantId: string | null = null
   let vendorId: string | null = null
-  const base = { actor_type: actor.type, actor_id: actor.id, channel: actor.context === "merchant" ? `${opts.channel}.merchant` : opts.channel, request_id: requestId }
+  // QA sessions (qa-auth.ts) are tagged on every audit row with a ".qa" channel suffix.
+  const channel = `${actor.context === "merchant" ? `${opts.channel}.merchant` : opts.channel}${actor.qaSession ? ".qa" : ""}`
+  const base = { actor_type: actor.type, actor_id: actor.id, channel, request_id: requestId }
 
   const fail = async (err: FouladError, status: "denied" | "failed", action: string = cap?.action ?? "read") => {
     const audit_id = await audit(container, {

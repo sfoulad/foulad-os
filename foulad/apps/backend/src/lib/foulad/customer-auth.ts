@@ -5,6 +5,7 @@ import { FouladError } from "./errors"
 import { verifyApple, verifyGoogle, verifyJwt } from "./app-auth"
 import { sendEmail, emailConfigured } from "./email"
 import { isTestEmail } from "./test-accounts"
+import { testCredential } from "./qa-auth"
 import { isLocalDevelopment } from "./runtime-env"
 
 /**
@@ -50,12 +51,9 @@ export function customerProviders() {
 
 /* ---------------------------------------------------------------- passwordless email */
 
-/** Automated tests only: reserved test addresses with the developer secret get the code back instead of an email. */
+/** Automated tests only: reserved test addresses with a test credential (qa-auth.ts) get the code back instead of an email. */
 function testCode(email: string, devSecret?: string | null) {
-  const expected = process.env.FOULAD_DEV_AUTH_SECRET ?? ""
-  if (!devSecret || expected.length < 32 || !isTestEmail(email)) return false
-  const a = Buffer.from(String(devSecret)), b = Buffer.from(expected)
-  return a.length === b.length && crypto.timingSafeEqual(a, b)
+  return !!devSecret && isTestEmail(email) && testCredential(devSecret) !== null
 }
 
 /** ns separates code stores: "cust" for shoppers, "app" for merchant accounts (same rules, never interchangeable). */
