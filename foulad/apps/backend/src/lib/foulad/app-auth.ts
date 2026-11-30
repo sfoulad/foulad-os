@@ -135,7 +135,7 @@ export async function signInWith(container: Container, providerId: string, input
   }
   const userId = await userForIdentity(container, id)
   const qa = id.provider === "dev" && id.credential === "qa"
-  if (qa) await audit(container, { type: "user", id: userId } as any, null, "auth.qa_session.create", "sensitive", { provider: "dev", credential: "qa", email: id.email }, { qa_session: true })
+  if (qa) await audit(container, { type: "user", id: userId, qaSession: true } as any, null, "auth.qa_session.create", "sensitive", { provider: "dev", credential: "qa", email: id.email }, { qa_session: true })
   return issueSession(container, userId, qa ? QA_SESSION_PROVIDER : id.provider, deviceName)
 }
 

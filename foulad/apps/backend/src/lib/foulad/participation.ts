@@ -64,6 +64,9 @@ export async function decideParticipation(c: C, actor: Actor, participationId: s
   const decided = { decided_by: `${actor.type}:${actor.id}`, decided_at: new Date(), note: d.note ?? p.note }
   if (!d.approve) return svc.updateMarketplaceParticipations({ id: p.id, status: "rejected", ...decided })
   const merchant = await c.resolve(TENANT_MODULE).retrieveTenant(p.merchant_tenant_id)
+  // Checked again at approval: either side may have been marked a test business since the application.
+  const marketplace = await c.resolve(TENANT_MODULE).retrieveTenant(p.marketplace_tenant_id)
+  if (isTestBusiness(merchant) !== isTestBusiness(marketplace)) throw new FouladError("conflict", isTestBusiness(merchant) ? "A test business can only join a test marketplace" : "This marketplace is for internal testing only", { reason: "test_business_mismatch" })
   const rate = d.commission_rate ?? 10
   let vendorId = p.vendor_id
   if (!vendorId) {
@@ -190,4 +193,23 @@ export async function salesByChannel(c: C, merchantTenantId: string, from: Date,
        from foulad_booking where tenant_id = ? and deleted_at is null and status not in ('expired','rescheduled') and starts_at >= ? and starts_at < ?
       group by 1, 2`, [merchantTenantId, from, to])).rows
   return { period: { from: from.toISOString(), to: to.toISOString() }, own_channels: own, marketplaces: marketplace, bookings_by_channel: bookings, note: "Marketplace payouts are reported, not transferred." }
+}
+
+/**
+ * Test and real businesses never share a marketplace. Before a business is marked a test business, every open
+ * participation (pending, approved, suspended) with a real counterparty must be ended first, so its products and
+ * orders never stay listed in a real marketplace (and real vendors never stay in a test one).
+ */
+export async function assertNoRealParticipations(c: C, tenantId: string) {
+  const svc = c.resolve(MARKETPLACE_MODULE)
+  const open = ["pending", "approved", "suspended"]
+  const rows = [
+    ...(await svc.listMarketplaceParticipations({ merchant_tenant_id: tenantId, status: open }, { take: 1000 })),
+    ...(await svc.listMarketplaceParticipations({ marketplace_tenant_id: tenantId, status: open }, { take: 1000 })),
+  ]
+  const others = [...new Set(rows.map((p: any) => (p.merchant_tenant_id === tenantId ? p.marketplace_tenant_id : p.merchant_tenant_id)))]
+  if (!others.length) return
+  const tenants = await c.resolve(TENANT_MODULE).listTenants({ id: others }, { take: others.length })
+  const real = tenants.filter((t: any) => !isTestBusiness(t))
+  if (real.length) throw new FouladError("conflict", "End this business's marketplace participations with real businesses before marking it a test business", { reason: "test_business_mismatch", real_counterparties: real.map((t: any) => t.handle) })
 }
