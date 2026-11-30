@@ -23,14 +23,133 @@
 - **Security:** no client JavaScript at all (`script-src 'none'`), HttpOnly cookies,
   Origin-checked POSTs, `no-store` HTML.
 - **Caching:** HTML is never shared-cached (it can contain cart and customer state).
-  Public catalog API reads are cached for 30 s per isolate, keyed by brand. On a
-  custom domain, the Cloudflare Cache API can cache catalog fragments; the
-  workers.dev subdomain has no cache.
+  Public Store API reads are cached at the edge (see "Edge caching, resilience and
+  measurement" below); carts, customers, orders and previews are never cached.
 - **Replaceable:** any frontend (Next.js, Astro, native apps) can use the same Store
   API and Foulad store routes; nothing in the backend depends on this storefront.
 
 Demo brands: **Foulad Store** (navy and gold, grid, English default) and **Midad Store**
 (green and terracotta, editorial serif, Arabic default).
+
+## Edge caching, resilience and measurement (AR-03 phase A, AR-12, AR-13)
+
+Code: `apps/storefront/src/edge.ts` (cache, timings), `src/medusa.ts` (Store client), `src/edge-probe.ts` (health probe).
+
+- **Parallel reads.** `context()` reads tenant, site, verification and the shopper's cart together. Reads that do not
+  need the tenant start before it: delivery options and payment methods on the product page, categories on the
+  product list and search, payment methods on cart and checkout. A per-request memo shares one read between callers
+  (the cart is fetched once per page) and is cleared by any write.
+- **Edge cache (Workers Cache API, per data centre, no new binding, no cost).** Only these public GET reads, and never
+  with a customer token or a `preview`/`cart_id` parameter: tenant (30 s fresh: it carries Core's `cache_version`),
+  site, categories and site resolution (60 s), product lists and product by handle (30 s), delivery options (30 s).
+  Once the tenant is known, reads are keyed with its `cache_version` too. The cached delivery list is for
+  display only: the checkout POST handlers read delivery options live (`deliveryOptionsLive()`, no cache, no stale
+  copy), so an option the business just disabled is refused. After the fresh window a copy
+  is served once more while it refreshes in the background (same length again). A small isolate copy sits in front.
+- **Cache key.** SHA-256 of: Store API base URL, path, query (sorted by name), publishable key, shopper host, base
+  path (`/<address>`), Core's `cache_version` once known, requested locale (`lang` query or `fos_lang` cookie, else
+  `default`) and currency (`default`:
+  there is no shopper currency choice today; priced reads carry `region_id`). Stored under
+  `https://<shopper host>/__sedra-edge/v1/<hash>`.
+- **Core's directives win.** `no-store`, `no-cache`, `max-age=0`, `Set-Cookie` or any status other than 200: not
+  stored. `max-age`/`s-maxage` can only shorten our TTL. `private` keeps the copy in the isolate only, unless Core adds
+  the targeted field `Sedra-Edge-Cache-Control` (tenant, site and categories do: `max-age=60`). `EDGE_CACHE=0` turns
+  the Cache API off.
+- **Timeouts and stale fallback.** One timeout mechanism (`send`/`timeoutFor` in `medusa.ts`: 3 s reads, 10 s writes,
+  20 s order completion). When a cached public read times out or Core answers 5xx, the last copy is served for up to
+  6 hours (`stale-if-error`); site resolution (address or host to business) only for 15 minutes, so a removed domain
+  or a suspended business is not served for hours during an outage. A 4xx is never replaced by a stale copy.
+  Personalised reads never fall back; the page shows the bilingual 503 page with `Retry-After: 30`.
+- **Server-Timing.** `core-<call>;dur=<ms>;desc="hit|miss|stale|stale-if-error|bypass"` per Core call, then
+  `cache;desc="miss|stale|hit|none"` (miss if any call missed, else stale if any answer was stale), `core;dur=`
+  (slowest call) and `total;dur=`.
+- **Logs (Workers Observability).** One JSON line per request, `msg: "storefront.request"`: method, host, base,
+  route shape (`/products/:p`, no handles or queries), status, ms, `colo`, `country`, Core call count and time, cache
+  hits/misses/stale, and per-call name, ms, cache and status. No cookies, tokens, emails or query strings. Example
+  query: filter `msg = storefront.request`, group by `colo` (BAH, DXB, RUH, ...), p50/p95 of `ms`.
+- **After deploy, check `cache_hit` per host.** The Cache API is a no-op on `workers.dev`, and its behaviour on custom
+  domains and on `sedra.one/<address>` (reached through a service binding) should be confirmed from the logs:
+  `cache_hit` should be above zero on repeated views of the same page in one colo.
+### Anonymous HTML cache (AR-03 phase B, development only)
+
+Code: `apps/storefront/src/html-cache.ts` (rules, key, middleware) and
+`apps/backend/src/lib/foulad/storefront-cache-version.ts` (Core's version stamp). **Off unless `HTML_CACHE=1`**;
+`EDGE_CACHE=0` also turns it off. It needs an independent review before it is enabled in production.
+
+- **What is cached.** Only anonymous `GET`s of home, product list, product page, website pages (`/pages/<slug>`)
+  and the search form (`/search`), each with only its own parameters, each at most once, with checked values: `lang`
+  is `en` or `ar`; `sort` is `newest`, `price_low` or `price_high`; `category` is a `pcat_` id; `variant` is a
+  `variant_` id. The query string must also be in canonical form (parameters sorted by name, standard encoding, no
+  stray `&` or `=`, no percent-encoded names); any other spelling is served uncached, so it cannot create extra keys.
+  The request must carry no `Authorization` header and no cookie except a valid `fos_lang` and
+  Cloudflare's bot cookies (`__cf_bm`, `cf_clearance`, `_cfuvid`). Any `fos_*` or `sedra_*` cookie (cart, customer,
+  preview, recent searches, last order) or any unknown cookie bypasses the cache. The rendered response must be a 200
+  `text/html` without `Set-Cookie` (tested end to end through the middleware with a page that sets one).
+- **Never cached.** Account, sign-in, cart, checkout, payment return, order status, language switch, search results
+  (`q`), previews, sitemap and robots, anything with tracking, `error` or unknown parameters, and every other route:
+  they are not on the allow-list.
+- **Key.** SHA-256 of scheme, host, port, base path (`/<address>`), path, the exact query string, locale, currency,
+  build (the deploy's version id from the `CF_VERSION_METADATA` binding, else `RENDERER_VERSION`), Core's
+  `cache_version` and the publishable key, stored at `https://<host>/__sedra-html/v1/<hash>`. Canonical and hreflang
+  links are built from the request origin (or the website URL, which is in `cache_version`) and the raw path and
+  query, so every input they use is in the key. Nothing is shared across businesses, domains, addresses, schemes,
+  ports, locales or deploys.
+- **Invalidation.** Core adds `cache_version` to `GET /store/sedra/tenant`: a hash of the business record (settings,
+  theme, content, checkout policy), the published website, the public website URL (primary domain), the set of the
+  business's categories and their rows, and, for the **published** products in the storefront's sales channels:
+  membership, product, variant, price, stocked-quantity, image, variant-image and option rows, product-category links
+  (hashed, so a move between categories counts), deletions (row counts and set hashes) and counts. **Reserved quantities are not in it**, so orders never show
+  up as version changes. For a cacheable request the Worker reads the tenant first and keys the page and every Store
+  API read made while rendering it with that version. Without a version (an older Core, or a failed stamp) pages are
+  not cached.
+- **Cost of the stamp (public endpoint).** Every subquery reads live rows only (`deleted_at is null`), so Medusa's
+  partial foreign-key indexes apply. Measured on a local synthetic catalogue (20,000 products across two sales
+  channels, with soft-deleted rows): a 10-product business 1.4-1.6 ms wall time (0.7-1.7 ms under EXPLAIN ANALYZE;
+  31-34 ms before the live-row filters); a channel of 9,500 published products and 28,500 variants, prices and
+  stock levels 14-17 ms wall time (0.33-0.52 s under EXPLAIN ANALYZE, which adds instrumentation overhead). Bounds:
+  - memoised per business and sales channels for 10 s in each Core process (LRU, 1,000 entries), single flight;
+    a business-record change skips the memo;
+  - at most 2 computations at a time per process; when full, the previous value or null (no HTML caching);
+  - `statement_timeout` of 1.5 s on the query; on timeout, null;
+  - GET /store/sedra/tenant has a per-IP limit of 60 a minute (`rate_limited`, 429), keyed on the shopper IP that
+    storefront Workers sign (#78). It is enforced only once `SEDRA_STOREFRONT_IP_SECRET` is set on Core; set it on all four
+    storefront Workers and deploy them **first**, Core last (runbook), or every shopper of a not-yet-signing Worker
+    would share its egress address. Every Worker call to Core, cached
+    reads included, carries the signed IP. A 429 never evicts a cached copy and falls back to it like a 5xx.
+- **Freshness.** Pages are fresh for 30 s, then served once more while they refresh in the background (30 s). If Core
+  fails while a page is re-rendered, the last page is served for up to 6 hours.
+- **Worst-case staleness.**
+  - In the stamp (prices, merchant stock changes, catalog, images, options, categories, website, domain, business
+    settings): **70 s** (Core's 10 s memo plus the tenant copy's 30 s fresh and 30 s stale-while-revalidate), then new
+    keys everywhere, rendered from live data. Typical: under 40 s.
+  - Not in the stamp: stock reserved by orders, delivery options, payment methods, the verification badge and booking
+    services shown in sections: **120 s** (page 60 s plus the read's own 60 s window). Checkout always reads
+    delivery options live.
+  - During a Core outage, older pages and data may be served up to the stale-if-error windows, never personal data.
+- **Headers.** Shoppers always receive `Cache-Control: private, no-store` and `Vary: Cookie` for HTML, so no browser
+  or proxy shares a page between people; the Worker's keyed cache is the only shared layer. `Server-Timing` has
+  `html;desc="hit|miss|stale|stale-if-error|bypass"`; the log line has `html` and `html_reason`.
+- **Placement caveat.** The storefront Worker runs with Smart Placement (near the API), so the Cache API used is the
+  one where the Worker runs. A hit avoids Core and rendering, but not the shopper-to-placement hop. Hits at the
+  shopper's own edge would need the lookup in the front `sedra-site` Worker or a placement change (an owner decision).
+- **Cost.** None in Cloudflare (Cache API reads and writes are not billed); the stamp above in Core.
+
+### Edge health probe (B2, inert until configured)
+
+A cron trigger can run `runEdgeProbe` to measure public storefront and API endpoints from the Cloudflare edge (4 s
+timeout, degraded above 2.5 s, down on 5xx/timeout: the same thresholds as Core's platform health). It records the
+serving colo (from `cf-ray`) and keeps the latest result plus 60 runs in KV. The cron runs in whatever data centre
+Cloudflare schedules it in, which is not necessarily in the Gulf: use it for availability and relative latency, and use
+the request logs (`colo`) for shoppers' latency. Core or the admin reads them from
+`GET /_sedra/edge-health` with `Authorization: Bearer <EDGE_HEALTH_TOKEN>`; the endpoint is 404 until configured.
+
+To enable (owner confirmation first; see the commented block in `wrangler.jsonc`): create a KV namespace, bind it as
+`EDGE_HEALTH` on one environment (the `sites` worker), set `EDGE_PROBE = "1"`, add a cron (`*/2 * * * *`) and the
+secret `EDGE_HEALTH_TOKEN`. Cost on Workers Paid: none expected. A 2-minute cron is about 21,600 invocations a month;
+each run makes 7 outbound probes, about 151,200 subrequests a month, of which about 108,000 (the 5 storefront and
+website targets) are themselves Worker requests; plus 21,600 KV writes. All of it is inside the included 10 M requests
+and 1 M KV writes. Core reading the endpoint is a
+separate, later change.
 
 ## Free default website address (sedra.one/&lt;address&gt;)
 

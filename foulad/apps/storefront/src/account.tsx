@@ -29,12 +29,13 @@ const EN = {
   save: "Save", remove: "Remove", edit: "Edit", first_name: "First name", last_name: "Last name", language: "Preferred language", methods: "Sign-in methods", remove_method: "Remove",
   last_method: "You cannot remove your only sign-in method.", export: "Download my data", delete_account: "Delete my account", delete_note: "Orders and receipts stay with the stores (legal records); your name, contact details and sign-in are removed.",
   type_delete: "Type DELETE to confirm", marketing: "Offers and news from this store", transactional: "Order, payment, delivery and booking messages are always sent.",
-  all_stores: "All your Sedra stores", view_all: "See all your orders across Sedra", saved: "Saved.", save_item: "Save", saved_item: "Saved", claim: "Find my earlier guest orders", claimed: "orders added",
+  all_stores: "All your Sedra stores", view_all: "See all your orders across Sedra", saved: "Saved.", save_item: "Save", saved_item: "Saved", claim: "Find my earlier guest orders", claimed: "orders added", claim_none: "No guest orders were found for a verified email. Sign in with an email code to find orders placed with your email.",
   status: { received: "Received", preparing: "Being prepared", shipped: "On the way", delivered: "Delivered", canceled: "Cancelled" } as Record<string, string>,
   pay: { not_paid: "Not paid", partially_paid: "Partly paid", paid: "Paid", partially_refunded: "Partly refunded", refunded: "Refunded" } as Record<string, string>,
   back_to_store: "Back to the store", upcoming: "Upcoming", past: "Past", unavailable: "No longer available",
   link_required: "A Sedra account already uses this email. Sign in with the method you used before.",
-  guest: "Continue as guest", terms_note: "By continuing you agree to the", terms: "Terms", notifications: "Notifications", help: "Help and support", welcome: "Welcome",
+  signin_unavailable: "Sign-in is not available yet. You can still order as a guest.", error_wait: "Please wait a few seconds before asking for another code.",
+  error_code: "That code did not work. Check it or ask for a new one.", error_signin: "We could not sign you in. Please try again.", guest: "Continue as guest", terms_note: "By continuing you agree to the", terms: "Terms", notifications: "Notifications", help: "Help and support", welcome: "Welcome",
 }
 const AR: typeof EN = {
   account: "حسابي", sign_in: "تسجيل الدخول", continue_apple: "المتابعة باستخدام Apple", continue_google: "المتابعة باستخدام Google", continue_email: "المتابعة بالبريد الإلكتروني", no_methods: "تسجيل الدخول غير متاح حاليًا. يرجى المحاولة لاحقًا.",
@@ -48,12 +49,13 @@ const AR: typeof EN = {
   save: "حفظ", remove: "حذف", edit: "تعديل", first_name: "الاسم الأول", last_name: "اسم العائلة", language: "اللغة المفضلة", methods: "طرق الدخول", remove_method: "إزالة",
   last_method: "لا يمكنك إزالة طريقة الدخول الوحيدة.", export: "تنزيل بياناتي", delete_account: "حذف حسابي", delete_note: "تبقى الطلبات والإيصالات لدى المتاجر (سجلات نظامية)، وتُحذف بياناتك وطرق الدخول.",
   type_delete: "اكتب DELETE للتأكيد", marketing: "العروض والأخبار من هذا المتجر", transactional: "رسائل الطلبات والدفع والتوصيل والحجوزات تُرسل دائمًا.",
-  all_stores: "كل متاجرك في سدرة", view_all: "عرض كل طلباتك في سدرة", saved: "تم الحفظ.", save_item: "حفظ", saved_item: "محفوظ", claim: "العثور على طلباتي السابقة كضيف", claimed: "طلبات أضيفت",
+  all_stores: "كل متاجرك في سدرة", view_all: "عرض كل طلباتك في سدرة", saved: "تم الحفظ.", save_item: "حفظ", saved_item: "محفوظ", claim: "العثور على طلباتي السابقة كضيف", claimed: "طلبات أضيفت", claim_none: "لم نعثر على طلبات كضيف لبريد إلكتروني موثّق. سجّل الدخول برمز البريد الإلكتروني للعثور على الطلبات المسجلة ببريدك.",
   status: { received: "تم الاستلام", preparing: "قيد التجهيز", shipped: "في الطريق", delivered: "تم التسليم", canceled: "ملغى" },
   pay: { not_paid: "غير مدفوع", partially_paid: "مدفوع جزئيًا", paid: "مدفوع", partially_refunded: "مسترد جزئيًا", refunded: "مسترد" },
   back_to_store: "العودة إلى المتجر", upcoming: "القادمة", past: "السابقة", unavailable: "لم يعد متاحًا",
   link_required: "يوجد حساب في سدرة بهذا البريد الإلكتروني. سجّل الدخول بالطريقة التي استخدمتها من قبل.",
-  guest: "المتابعة كضيف", terms_note: "بالمتابعة فإنك توافق على", terms: "الشروط", notifications: "الإشعارات", help: "المساعدة والدعم", welcome: "أهلًا بك",
+  signin_unavailable: "تسجيل الدخول غير متاح بعد. يمكنك الطلب كضيف.", error_wait: "يرجى الانتظار بضع ثوانٍ قبل طلب رمز جديد.",
+  error_code: "لم ينجح هذا الرمز. تحقق منه أو اطلب رمزًا جديدًا.", error_signin: "تعذّر تسجيل دخولك. يرجى المحاولة مرة أخرى.", guest: "المتابعة كضيف", terms_note: "بالمتابعة فإنك توافق على", terms: "الشروط", notifications: "الإشعارات", help: "المساعدة والدعم", welcome: "أهلًا بك",
 }
 export const accountText = (l: Locale) => (l === "ar" ? AR : EN)
 type T = typeof EN
@@ -63,11 +65,25 @@ const COOKIE = { httpOnly: true, secure: true, sameSite: "Lax" as const }
 /* ------------------------------------------------------------------ shared components */
 
 const PROVIDER_ICON = { apple: "", google: "G", email: "✉︎" }
-export const SignInChoices: FC<{ t: T; providers: any; base: string; next?: string; error?: string; email?: string; codeSent?: boolean; passwordHref?: string; sedraHref?: string; guestHref?: string }> = ({ t, providers, base, next, error, email, codeSent, passwordHref, sedraHref, guestHref }) => (
+/**
+ * Sign-in errors in the shopper's language (SFX-15): Core's English reasons are mapped to translated messages and the
+ * original text is never shown.
+ */
+export const authError = (t: T, raw: string) =>
+  /not available|not configured/i.test(raw) ? t.signin_unavailable : /wait|too many|rate/i.test(raw) ? t.error_wait : /code|expired|invalid/i.test(raw) ? t.error_code : t.error_signin
+
+/**
+ * Only the sign-in methods the providers endpoint reports as available are shown (SFX-07): the email code form when
+ * email is configured, Apple and Google when their web clients are, the central Sedra account when it can sign anyone
+ * in, and password sign-in (store only) as the main action when email is off.
+ */
+export const SignInChoices: FC<{ t: T; providers: any; base: string; next?: string; error?: string; email?: string; codeSent?: boolean; passwordHref?: string; sedraHref?: string; guestHref?: string }> = ({ t, providers, base, next, error, email, codeSent, passwordHref, sedraHref, guestHref }) => {
+  const central = !!(providers?.email || providers?.apple || providers?.google)
+  return (
   <div class="auth-card">
     <h1>{t.sign_in}</h1>
     <p class="muted">{t.one_account}</p>
-    {error ? <div class="alert">{error}</div> : null}
+    {error ? <div class="alert" role="alert">{authError(t, error)}</div> : null}
     {codeSent ? (
       <form method="post" action={`${base}/email/verify`} class="stack">
         <p>{t.code_sent} <strong>{email}</strong></p>
@@ -82,21 +98,24 @@ export const SignInChoices: FC<{ t: T; providers: any; base: string; next?: stri
       <div class="stack">
         {providers?.apple ? <a class="btn sso apple" href={`${base}/via/apple${next ? `?next=${encodeURIComponent(next)}` : ""}`}><span aria-hidden="true">{PROVIDER_ICON.apple}</span>{t.continue_apple}</a> : null}
         {providers?.google ? <a class="btn sso google" href={`${base}/via/google${next ? `?next=${encodeURIComponent(next)}` : ""}`}><span aria-hidden="true">{PROVIDER_ICON.google}</span>{t.continue_google}</a> : null}
-        {sedraHref ? <a class="btn sso" href={sedraHref}>{t.continue_sedra}</a> : null}
-        {providers?.email ? <form method="post" action={`${base}/email`} class="stack">
-          {next ? <input type="hidden" name="next" value={next} /> : null}
-          <label for="em">{t.email}</label>
-          <input id="em" name="email" type="email" autocomplete="email" required value={email ?? ""} />
-          <button class="btn ghost" type="submit">{t.continue_email}</button>
-        </form> : null}
-        {!providers?.email && !providers?.apple && !providers?.google && !sedraHref ? <p class="muted">{t.no_methods}</p> : null}
+        {sedraHref && central ? <a class="btn sso" href={sedraHref}>{t.continue_sedra}</a> : null}
+        {providers?.email ? (
+          <form method="post" action={`${base}/email`} class="stack">
+            {next ? <input type="hidden" name="next" value={next} /> : null}
+            <label for="em">{t.email}</label>
+            <input id="em" name="email" type="email" autocomplete="email" required value={email ?? ""} />
+            <button class="btn ghost" type="submit">{t.continue_email}</button>
+          </form>
+        ) : null}
+        {passwordHref ? (providers?.email ? <a class="small muted" href={passwordHref}>{t.password_login}</a> : <a class="btn" href={passwordHref}>{t.password_login}</a>) : null}
+        {!central && !passwordHref ? <p class="muted">{t.signin_unavailable}</p> : null}
         {guestHref ? <a class="btn ghost" href={guestHref}>{t.guest}</a> : null}
-        {passwordHref ? <a class="small muted" href={passwordHref}>{t.password_login}</a> : null}
         <p class="small muted">{t.terms_note} <a href="https://sedra.one/terms">{t.terms}</a> · <a href="https://sedra.one/privacy">{t.privacy}</a></p>
       </div>
     )}
   </div>
-)
+  )
+}
 
 export const AccountNav: FC<{ t: T; base: string; active: string; central?: boolean }> = ({ t, base, active, central }) => (
   <nav class="acct-nav" aria-label={t.account}>
@@ -200,7 +219,19 @@ export const addressFromForm = (f: Record<string, any>) => {
   const s = (k: string, n = 120) => { const v = String(f[k] ?? "").trim().slice(0, n); return v || null }
   return { label: s("label", 40), country_code: (s("country_code", 2) ?? "bh").toLowerCase(), first_name: s("first_name", 80), last_name: s("last_name", 80), area: s("area", 80), city: s("city", 80) ?? s("area", 80), block: s("block", 20), road: s("road", 40), building: s("building", 40), flat: s("flat", 20), postal_code: s("postal_code", 20), phone: s("phone", 30), instructions: s("instructions", 300), is_default: f.is_default === "1" }
 }
-export const addressLine = (a: any) => [a.label ? `${a.label}:` : null, a.building && `Bldg ${a.building}`, a.road && `Rd ${a.road}`, a.block && `Blk ${a.block}`, a.flat && `Flat ${a.flat}`, a.area ?? a.city, a.address_1 && !a.building ? a.address_1 : null].filter(Boolean).join(" ")
+const ADDR_LABELS = {
+  en: { building: "Building", road: "Road", block: "Block", flat: "Flat", sep: ", " },
+  ar: { building: "مبنى", road: "طريق", block: "مجمع", flat: "شقة", sep: "، " },
+}
+const ALIASES: Record<"building" | "road" | "block" | "flat", RegExp> = { building: /^(building|bldg\.?|مبنى|بناية)\s*/i, road: /^(road|rd\.?|طريق|شارع)\s*/i, block: /^(block|blk\.?|مجمع)\s*/i, flat: /^(flat|apt\.?|apartment|شقة)\s*/i }
+/** "Building 12" stays "Building 12" (no repeated label) whichever language the shopper typed it in. */
+const labelled = (k: keyof typeof ALIASES, v: any, l: Locale) => (v ? (ALIASES[k].test(String(v).trim()) ? String(v).trim() : `${ADDR_LABELS[l][k]} ${String(v).trim()}`) : null)
+/** One-line address in the shopper's language: "Building 12, Flat 4, Road 3803, Block 338, Manama". */
+export const addressLine = (a: any, l: Locale = "en") => {
+  const L = ADDR_LABELS[l] ?? ADDR_LABELS.en
+  const parts = [labelled("building", a.building, l), labelled("flat", a.flat, l), labelled("road", a.road, l), labelled("block", a.block, l), a.area ?? a.city, a.address_1 && !a.building ? a.address_1 : null].filter(Boolean)
+  return (a.label ? `${a.label}: ` : "") + parts.join(L.sep)
+}
 
 export const ACCOUNT_CSS = `.auth-card{max-width:420px;margin:40px auto;padding:28px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}.auth-card h1{margin:0 0 4px}
 .stack{display:grid;gap:10px}.btn.sso{width:100%;background:#000;color:#fff}.btn.sso.google{background:#fff;color:#1f1f1f;border:1px solid #dadce0}.btn.sso span{font-weight:700;margin-inline-end:6px}
@@ -304,9 +335,21 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
     </>))
   })
   app.get("/account/orders", async (c) => {
-    const r = await authed(c); if (!r) return c.redirect("/account/login", 303)
+    const r = await authed(c); if (!r) return c.redirect(`/account/login?next=${encodeURIComponent("/account/orders" + (c.req.query("claim") ? "?claim=1" : ""))}`, 303)
     const t = accountText(r.ctx.locale), o = await r.store.customer("GET", "/account/orders?limit=50").catch(() => ({ orders: [] }))
-    return c.html(page(r.ctx, t.orders, "/orders", <><h1>{t.orders}</h1><OrderRows t={t} l={r.ctx.locale} orders={o.orders} base="/account" /></>))
+    const claimed = c.req.query("claimed")
+    return c.html(page(r.ctx, t.orders, "/orders", <>
+      <h1>{t.orders}</h1>
+      {claimed !== undefined ? <div class={`alert${Number(claimed) > 0 ? " ok" : " info"}`}>{Number(claimed) > 0 ? `${Number(claimed)} ${t.claimed}` : t.claim_none}</div> : null}
+      <OrderRows t={t} l={r.ctx.locale} orders={o.orders} base="/account" />
+      <form method="post" action="/account/claim" class="claim"><button class={`btn${c.req.query("claim") ? "" : " ghost"}`} type="submit">{t.claim}</button></form>
+    </>))
+  })
+  // "Save this order to your account" (SFX-08): attaches guest orders placed with an email the customer has proved.
+  app.post("/account/claim", async (c) => {
+    const r = await authed(c); if (!r) return c.redirect(`/account/login?next=${encodeURIComponent("/account/orders?claim=1")}`, 303)
+    const res = await r.store.customer("POST", "/account/claim-orders", {}).catch(() => null)
+    return c.redirect(`/account/orders?claimed=${Math.max(0, Number(res?.claimed ?? 0) || 0)}`, 303)
   })
   app.get("/account/orders/:id", async (c) => {
     const r = await authed(c); if (!r) return c.redirect("/account/login", 303)
@@ -338,7 +381,7 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
     const t = accountText(r.ctx.locale), a = await r.store.customer("GET", "/account/addresses").catch(() => ({ addresses: [] }))
     return c.html(page(r.ctx, t.addresses, "/addresses", <>
       <h1>{t.addresses}</h1>
-      {a.addresses.map((x: any) => <div class="panel row" style="justify-content:space-between"><span>{addressLine(x)}{x.is_default ? ` · ${t.default_addr}` : ""}</span><span class="row"><a href={`/account/addresses/${x.id}`}>{t.edit}</a><form method="post" action={`/account/addresses/${x.id}/delete`}><button class="linkish" type="submit">{t.remove}</button></form></span></div>)}
+      {a.addresses.map((x: any) => <div class="panel row" style="justify-content:space-between"><span><bdi>{addressLine(x, r.ctx.locale)}</bdi>{x.is_default ? ` · ${t.default_addr}` : ""}</span><span class="row"><a href={`/account/addresses/${x.id}`}>{t.edit}</a><form method="post" action={`/account/addresses/${x.id}/delete`}><button class="linkish" type="submit">{t.remove}</button></form></span></div>)}
       <h2>{t.add_address}</h2><AddressForm t={t} action="/account/addresses" />
     </>))
   })
@@ -527,7 +570,7 @@ export function hubApp() {
   hub.post("/account/orders/:id/request", guard(async (c, s) => { const f = await c.req.parseBody(); await s.customer("POST", `/account/orders/${encodeURIComponent(c.req.param("id") ?? "")}/request`, { kind: f.kind === "return" ? "return" : "cancel", reason: String(f.reason ?? "").slice(0, 500) }, { central: true }).catch(() => null); return c.redirect(`/account/orders/${c.req.param("id")}`, 303) }))
   hub.post("/account/orders/:id/reorder", guard(async (c, s) => { const o = await s.customer("GET", `/account/orders/${encodeURIComponent(c.req.param("id") ?? "")}`, undefined, { central: true }); return c.redirect(o.merchant?.website_url ? `${o.merchant.website_url}/account/orders/${o.id}` : "/account", 303) }))
   hub.get("/account/bookings", guard(async (c, s, t, l) => { const b = await s.customer("GET", "/account/bookings", undefined, { central: true }); return page(c, t.bookings, "/bookings", <><h1>{t.bookings}</h1>{b.bookings.length ? b.bookings.map((x: any) => <div class="panel"><strong>{x.merchant.name} · {x.service ?? x.reference}</strong><p class="small muted">{date(x.starts_at, l)} · {x.status} · {t.pay[x.payment_status] ?? x.payment_status}</p></div>) : <p class="muted">{t.no_bookings}</p>}</>) }))
-  hub.get("/account/addresses", guard(async (c, s, t) => { const a = await s.customer("GET", "/account/addresses", undefined, { central: true }); return page(c, t.addresses, "/addresses", <><h1>{t.addresses}</h1>{a.addresses.map((x: any) => <div class="panel row" style="justify-content:space-between"><span>{addressLine(x)}{x.is_default ? ` · ${t.default_addr}` : ""}</span><form method="post" action={`/account/addresses/${x.id}/delete`}><button class="linkish" type="submit">{t.remove}</button></form></div>)}<h2>{t.add_address}</h2><AddressForm t={t} action="/account/addresses" /></>) }))
+  hub.get("/account/addresses", guard(async (c, s, t, l) => { const a = await s.customer("GET", "/account/addresses", undefined, { central: true }); return page(c, t.addresses, "/addresses", <><h1>{t.addresses}</h1>{a.addresses.map((x: any) => <div class="panel row" style="justify-content:space-between"><span><bdi>{addressLine(x, l)}</bdi>{x.is_default ? ` · ${t.default_addr}` : ""}</span><form method="post" action={`/account/addresses/${x.id}/delete`}><button class="linkish" type="submit">{t.remove}</button></form></div>)}<h2>{t.add_address}</h2><AddressForm t={t} action="/account/addresses" /></>) }))
   hub.post("/account/addresses", guard(async (c, s) => { await s.customer("POST", "/account/addresses", addressFromForm(await c.req.parseBody()), { central: true }).catch(() => null); return c.redirect("/account/addresses", 303) }))
   hub.post("/account/addresses/:id/delete", guard(async (c, s) => { await s.customer("DELETE", `/account/addresses/${encodeURIComponent(c.req.param("id") ?? "")}`, undefined, { central: true }).catch(() => null); return c.redirect("/account/addresses", 303) }))
   hub.get("/account/wishlist", guard(async (c, s, t) => { const w = await s.customer("GET", "/account/wishlist", undefined, { central: true }); return page(c, t.wishlist, "/wishlist", <><h1>{t.wishlist}</h1>{w.items.length ? <div class="cards">{w.items.map((x: any) => <div class="panel"><strong>{x.product?.title ?? t.unavailable}</strong><p class="small muted">{x.merchant?.name}</p></div>)}</div> : <p class="muted">{t.no_items}</p>}</>) }))

@@ -7,18 +7,18 @@ import { hubApp } from "./account"
  * links, form actions, redirects and cookie paths. Pages run no JavaScript (CSP script-src 'none') and
  * cookies are HttpOnly and scoped to /<address>, so stores sharing the sedra.one origin stay apart.
  */
-import type { Env } from "./medusa"
+import { resolveSite, type Env } from "./medusa"
 
 type Fetcher = { fetch: (req: Request, env: Env, ctx?: any) => Response | Promise<Response> }
 
 const cache = new Map<string, { at: number; v: any }>()
 const TTL = 60_000
 
-async function resolve(env: Env, address: string) {
+async function resolve(env: Env, address: string, host: string) {
   const hit = cache.get(address)
   if (hit && Date.now() - hit.at < TTL) return hit.v
-  const r = await fetch(`${env.MEDUSA_URL.replace(/\/$/, "")}/sedra/sites/resolve?address=${encodeURIComponent(address)}`)
-  const v = r.ok ? await r.json().catch(() => null) : null
+  // Public resolution: cached at the edge too (see edge.ts), so a cold isolate does not pay a Core round trip.
+  const v = await resolveSite(env, { address }, { host, base: "", locale: "default", currency: "default" })
   if (cache.size > 2000) cache.clear()
   cache.set(address, { at: Date.now(), v })
   return v as null | { publishable_key: string; address: string; redirect_to: string | null }
@@ -46,13 +46,19 @@ export async function handleAddress(app: Fetcher, req: Request, env: Env, ctx: a
   if (first === "account") return hub.fetch(req, env, ctx)
   const address = first.toLowerCase()
   if (!/^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/.test(address)) return new Response("Not found", { status: 404 })
-  let site = await resolve(env, address)
+  let site
+  try {
+    site = await resolve(env, address, url.hostname)
+  } catch {
+    // Backend unreachable or slow: a temporary condition, not a missing website.
+    return new Response("Temporarily unavailable. Please try again. / غير متاح مؤقتًا. يرجى المحاولة مرة أخرى.", { status: 503, headers: { "retry-after": "30", "cache-control": "no-store", "content-type": "text/plain; charset=utf-8" } })
+  }
   if (!site) {
     // Draft previews of internal test businesses: resolved privately with the preview token, never cached.
     const tok = url.searchParams.get("preview") ?? /(?:^|;\s*)fos_preview=([A-Za-z0-9_-]{10,200})/.exec(req.headers.get("cookie") ?? "")?.[1]
     if (tok && /^[A-Za-z0-9_-]{10,200}$/.test(tok)) {
-      const r = await fetch(`${env.MEDUSA_URL.replace(/\/$/, "")}/sedra/sites/resolve?address=${encodeURIComponent(address)}&preview=${encodeURIComponent(tok)}`)
-      site = r.ok ? await r.json().catch(() => null) : null
+      // `preview` makes the read private: never cached (edge.ts PRIVATE_PARAMS).
+      site = await resolveSite(env, { address, preview: tok })
     }
   }
   if (!site?.publishable_key) return new Response("This website is not available.", { status: 404, headers: { "cache-control": "no-store" } })
@@ -62,6 +68,7 @@ export async function handleAddress(app: Fetcher, req: Request, env: Env, ctx: a
     return Response.redirect(`${site.redirect_to ?? `${url.origin}/${site.address}`}${rest}${url.search}`, 301)
   }
   const base = `/${site.address}`
+  if (env.OBS) env.OBS.base = base
   const inner = new URL(url)
   inner.pathname = rest || "/"
   const res = await app.fetch(new Request(inner, req), { ...env, PUBLISHABLE_KEY: site.publishable_key, BASE_PATH: base }, ctx)

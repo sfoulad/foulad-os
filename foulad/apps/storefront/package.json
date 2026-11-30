@@ -12,7 +12,7 @@
     "deploy:market": "wrangler deploy --env market",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.mjs",
-    "test:unit": "node --test test/redirects.test.mjs test/safe-path.test.mjs test/checkout-notice.test.mjs test/sign-in-methods.test.mjs test/client-ip.test.mjs"
+    "test:unit": "node --test test/redirects.test.mjs test/safe-path.test.mjs test/checkout-notice.test.mjs test/sign-in-methods.test.mjs test/client-ip.test.mjs test/unit/*.test.mjs"
   },
   "dependencies": {
     "hono": "4.13.23"

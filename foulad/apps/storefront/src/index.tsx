@@ -3,11 +3,14 @@ import type { Context } from "hono"
 import type { FC } from "hono/jsx"
 import { getCookie, setCookie, deleteCookie } from "hono/cookie"
 import { secureHeaders } from "hono/secure-headers"
-import { Store, StoreApiError, type Env } from "./medusa"
+import { Store, StoreApiError, resolveSite, type Env, type KeyHints } from "./medusa"
+import { Obs, routeOf } from "./edge"
+import { CLIENT_HEADERS, htmlCache } from "./html-cache"
+import { readEdgeHealth, runEdgeProbe } from "./edge-probe"
 import { handleAddress } from "./address"
 import { t, loc, money, fmt, type Locale } from "./i18n"
-import { Layout, ProductCard, Totals, variantPrice, type Ctx } from "./views"
-import { Pic, Sections, collectionsOf, localizedName, tx } from "./site"
+import { Layout, ProductCard, Totals, inStockFirst, lineAmount, shelfPrice, variantPrice, variantStock, vatFactor, withVat, type Ctx } from "./views"
+import { ComingSoon, ContactActions, OrderingSoon, Pic, Sections, collectionsOf, localizedName, tx } from "./site"
 import { setCatalogImageSizes } from "./image-sizes"
 import { storeAccountRoutes, addressLine } from "./account"
 import { safeLocalPath } from "./safe-path"
@@ -25,8 +28,12 @@ app.use("*", async (c, next) => {
   const host = new URL(c.req.url).hostname.toLowerCase()
   let hit = hostCache.get(host)
   if (!hit || Date.now() - hit.at > 60_000) {
-    const r = await fetch(`${c.env.MEDUSA_URL.replace(/\/$/, "")}/sedra/sites/resolve?host=${encodeURIComponent(host)}`)
-    const j: any = r.ok ? await r.json().catch(() => null) : null
+    let j: any
+    try {
+      j = await resolveSite(c.env, { host }, { host, base: "", locale: "default", currency: "default" })
+    } catch {
+      return c.text("Temporarily unavailable. Please try again. / غير متاح مؤقتًا. يرجى المحاولة مرة أخرى.", 503, { "retry-after": "30", "cache-control": "no-store" })
+    }
     hit = { at: Date.now(), key: j?.publishable_key ?? null }
     if (hostCache.size > 1000) hostCache.clear()
     hostCache.set(host, hit)
@@ -46,30 +53,53 @@ app.use("*", async (c, next) => {
   }
   await next()
   // Pages may include cart/customer state: never cache HTML at any shared cache.
-  if (!c.res.headers.has("cache-control")) c.res.headers.set("cache-control", "private, no-store")
+  if (!c.res.headers.has("cache-control")) c.res.headers.set("cache-control", CLIENT_HEADERS["cache-control"])
+  // Pages differ by cookie (language, cart, account): no cache downstream may share one shopper's page with another.
+  if ((c.res.headers.get("content-type") ?? "").includes("text/html")) c.res.headers.append("vary", CLIENT_HEADERS.vary)
 })
 
+// Anonymous HTML cache (phase B, development only: HTML_CACHE=1). See html-cache.ts.
+app.use("*", htmlCache({ store: (c) => storeOf(c), refetch: (req, env, ctx) => app.fetch(req, env, ctx) }))
+
+/** Inputs that scope public cache keys for this request: host, base path, requested locale and currency. */
+function keyHints(c: C): KeyHints {
+  const qLang = c.req.query("lang")
+  const cLang = getCookie(c, "fos_lang")
+  const locale = qLang === "ar" || qLang === "en" ? qLang : cLang === "ar" || cLang === "en" ? cLang : "default"
+  // No shopper currency choice exists today (the region, and so the currency, is in the query of priced reads).
+  // If one is added, it must be set here so it becomes part of every public cache key.
+  return { host: new URL(c.req.url).hostname.toLowerCase(), base: c.env.BASE_PATH ?? "", locale, currency: "default" }
+}
+
+/** One Store client per request, so independent reads can start before context() and share its per-request memo. */
+const stores = new WeakMap<object, Store>()
+function storeOf(c: C) {
+  let s = stores.get(c)
+  if (!s) {
+    s = new Store(c.env, getCookie(c, "fos_ct"))
+    s.hints = keyHints(c)
+    stores.set(c, s)
+  }
+  return s
+}
+
 async function context(c: C) {
-  const store = new Store(c.env, getCookie(c, "fos_ct"))
+  const store = storeOf(c)
   // Preview links (?preview=<token>) from the Sedra app show the unpublished draft for this browser session.
   const qPreview = c.req.query("preview")
   if (qPreview && /^[A-Za-z0-9_-]{10,200}$/.test(qPreview)) setCookie(c, "fos_preview", qPreview, { ...COOKIE, maxAge: 60 * 60 })
   const previewToken = qPreview ?? getCookie(c, "fos_preview")
-  const [tenant, site] = await Promise.all([store.tenant(), store.site(previewToken)])
+  // Tenant, site, verification and the shopper's cart are independent: one round trip instead of two.
+  const cartId = getCookie(c, "fos_cart")
+  const CART_FAILED = Symbol("cart")
+  const [tenant, site, verification, cart] = await Promise.all([store.tenant(), store.site(previewToken), store.verification(), cartId ? store.cart(cartId).catch(() => CART_FAILED) : null])
   const qLang = c.req.query("lang")
   const locale: Locale = (qLang === "ar" || qLang === "en" ? qLang : (getCookie(c, "fos_lang") as Locale)) || tenant.default_locale || "en"
   let cartCount = 0
-  const cartId = getCookie(c, "fos_cart")
-  if (cartId) {
-    try {
-      const cart = await store.cart(cartId)
-      cartCount = (cart.items ?? []).reduce((s: number, i: any) => s + Number(i.quantity), 0)
-    } catch {
-      deleteCookie(c, "fos_cart", { path: "/" })
-    }
-  }
+  if (cart === CART_FAILED) deleteCookie(c, "fos_cart", { path: "/" })
+  else if (cart) cartCount = ((cart as any).items ?? []).reduce((s: number, i: any) => s + Number(i.quantity), 0)
   const url = new URL(c.req.url)
-  const ctx: Ctx = { tenant, locale, t: t(locale), path: url.pathname + url.search, cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview" }
+  const ctx: Ctx = { tenant, locale, t: t(locale), path: url.pathname + url.search, cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview", verification }
   return { store, ctx }
 }
 
@@ -85,6 +115,22 @@ function siteOrigin(c: C, tenant: any) {
  */
 const sandboxCheckout = (ctx: Ctx) => ctx.tenant.is_test_business === true || ctx.tenant.demo_data !== false || ctx.preview === true
 
+/**
+ * Whether this store can take an order at all (SFX-01): an enabled offline method, a live gateway, or the sandbox where
+ * it is allowed. When it cannot, no buy, cart or checkout control is offered and no personal data is collected.
+ */
+/**
+ * Starts the payment-methods read before context(): canTakeOrders() needs the tenant to decide, but the read itself
+ * does not, and the per-request memo hands the same answer to canTakeOrders() later (never rejects).
+ */
+const prefetchPayments = (c: C) => void storeOf(c).paymentProviders()
+
+async function canTakeOrders(store: Store, ctx: Ctx) {
+  if (sandboxCheckout(ctx)) return true
+  const [gateways, offline] = await Promise.all([store.paymentProviders(), store.offlineMethods()])
+  return offline.length > 0 || gateways.some((p) => p.provider !== "sedra_sandbox" && p.mode === "live")
+}
+
 async function ensureCart(c: C, store: Store, regionId: string) {
   const id = getCookie(c, "fos_cart")
   if (id) {
@@ -97,7 +143,39 @@ async function ensureCart(c: C, store: Store, regionId: string) {
   return cart
 }
 
-const errorPage = (c: C, ctx: Ctx, msg: string, status = 500) => c.html(<Layout ctx={ctx} title={ctx.tenant.name}><div class="alert">{msg}</div><a class="btn ghost" href="/">{ctx.t.continue_shopping}</a></Layout>, status as any)
+const HEART = <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 20s-7-4.35-7-10a4 4 0 0 1 7-2.65A4 4 0 0 1 19 10c0 5.65-7 10-7 10Z" /></svg>
+
+/** Branded, bilingual error page inside the store layout (SFX-15): what happened, a search box and two ways back. */
+const errorPage = (c: C, ctx: Ctx, msg: string, status = 500) => {
+  const title = status === 404 ? ctx.t.err_404 : status === 503 ? ctx.t.err_503 : ctx.t.err_500
+  if (status === 503) c.header("retry-after", "30")
+  return c.html(
+    <Layout ctx={ctx} title={`${title} · ${localizedName(ctx)}`} noindex>
+      <section class="error-page" aria-labelledby="err-h">
+        <h1 id="err-h">{title}</h1>
+        <p class="lead">{msg}</p>
+        <form action="/products" method="get" role="search" class="row">
+          <label class="sr" for="eq">{ctx.t.search}</label>
+          <input id="eq" name="q" type="search" placeholder={ctx.t.search_placeholder} />
+          <button class="btn" type="submit">{ctx.t.search_btn}</button>
+        </form>
+        <div class="row"><a class="btn ghost" href="/">{ctx.t.home}</a><a class="btn ghost" href="/products">{ctx.t.see_all}</a></div>
+      </section>
+    </Layout>,
+    status as any,
+  )
+}
+
+/** Error codes travel in the query string (`?error=stock`); the text shown always comes from the dictionary. */
+const ERRORS = { generic: "error_generic", payment: "error_payment", closed: "checkout_closed", mismatch: "error_offline_mismatch", address: "enter_address", promo: "error_promo", stock: "error_stock", details: "error_details", unavailable: "error_unavailable" } as const
+type ErrorCode = keyof typeof ERRORS
+const errorText = (ctx: Ctx, code?: string | null) => (code ? ctx.t[ERRORS[(code in ERRORS ? code : "generic") as ErrorCode]] : null)
+/** Maps a Store API failure to a code; Core's own message is never shown to shoppers. */
+const codeOf = (e: unknown, fallback: ErrorCode = "generic"): ErrorCode => {
+  if (!(e instanceof StoreApiError)) return fallback
+  if (e.status === 503) return "unavailable"
+  return /inventory|stock|quantity|insufficient/i.test(e.message) ? "stock" : fallback
+}
 
 app.get("/lang/:l", (c) => {
   const l = c.req.param("l") === "ar" ? "ar" : "en"
@@ -111,13 +189,17 @@ async function sectionProducts(store: Store, ctx: Ctx, sections: any[]) {
   const out: Record<number, any[]> = {}
   await Promise.all(collectionsOf(sections).map(async (s) => {
     const r = await store.products(ctx.tenant.region_id, { category_id: s.category_id, ids: s.product_ids, limit: s.limit, order: s.product_ids?.length ? undefined : "-created_at" })
-    out[s.i] = r.products ?? []
+    out[s.i] = s.product_ids?.length ? r.products ?? [] : inStockFirst(r.products ?? [])
   }))
   return out
 }
 
 const sitePage = async (c: C, store: Store, ctx: Ctx, page: { title?: any; sections: any[]; seo?: any }, isHome: boolean) => {
-  const [products, categories] = await Promise.all([sectionProducts(store, ctx, page.sections), page.sections.some((x: any) => x.type === "category_grid") ? store.categories().catch(() => []) : Promise.resolve([])])
+  const [products, categories, services] = await Promise.all([
+    sectionProducts(store, ctx, page.sections),
+    page.sections.some((x: any) => x.type === "category_grid") ? store.categories().catch(() => []) : Promise.resolve([]),
+    page.sections.some((x: any) => x.type === "service_list" || (x.type === "booking_cta" && x.service_id)) ? store.bookingServices() : Promise.resolve([]),
+  ])
   const s = ctx.site
   const seoTitle = tx(ctx.locale, page.seo?.title) || (isHome ? tx(ctx.locale, s.seo?.title) : "") || (isHome ? localizedName(ctx) : `${tx(ctx.locale, page.title)} · ${localizedName(ctx)}`)
   const desc = tx(ctx.locale, page.seo?.description) || tx(ctx.locale, s.seo?.description) || undefined
@@ -125,7 +207,7 @@ const sitePage = async (c: C, store: Store, ctx: Ctx, page: { title?: any; secti
   return c.html(
     <Layout ctx={ctx} title={seoTitle} description={desc} jsonLd={jsonLd}>
       {!isHome ? <h1>{tx(ctx.locale, page.title)}</h1> : null}
-      <Sections ctx={ctx} sections={page.sections} products={products} categories={categories} />
+      <Sections ctx={ctx} sections={page.sections} products={products} categories={categories} services={services} />
     </Layout>
   )
 }
@@ -133,41 +215,68 @@ const sitePage = async (c: C, store: Store, ctx: Ctx, page: { title?: any; secti
 app.get("/pages/:slug", async (c) => {
   const { store, ctx } = await context(c)
   const page = (ctx.site?.pages ?? []).find((p: any) => p.slug === c.req.param("slug"))
-  if (!page) return errorPage(c, ctx, "404", 404)
+  if (!page) return errorPage(c, ctx, ctx.t.not_found, 404)
   return sitePage(c, store, ctx, page, false)
 })
 
+/**
+ * A store with no product to sell (SFX-04) gets a branded coming-soon page instead of an empty home or list. A service
+ * business whose site lists services or bookings is not "empty": its sections render as usual.
+ */
+async function isEmptyStore(store: Store, ctx: Ctx, sections: any[] = []) {
+  if (sections.some((x: any) => x.type === "service_list" || x.type === "booking_cta")) return false
+  const r = await store.products(ctx.tenant.region_id, { limit: 1 })
+  return Number(r.count ?? r.products?.length ?? 0) === 0
+}
+const comingSoonPage = (c: C, ctx: Ctx) => c.html(<Layout ctx={ctx} title={`${ctx.t.coming_soon} · ${localizedName(ctx)}`} noindex><ComingSoon ctx={ctx} /></Layout>)
+
 app.get("/", async (c) => {
   const { store, ctx } = await context(c)
-  if (ctx.site?.home?.sections?.length) return sitePage(c, store, ctx, ctx.site.home, true)
+  const sections = ctx.site?.home?.sections ?? []
+  if (sections.length) {
+    // The empty-store check and the sections' reads are independent: start both, then decide (the per-request memo
+    // hands sitePage() the reads already in flight).
+    const emptyP = isEmptyStore(store, ctx, sections)
+    sectionProducts(store, ctx, sections).catch(() => undefined)
+    if (await emptyP) return comingSoonPage(c, ctx)
+    return sitePage(c, store, ctx, ctx.site.home, true)
+  }
+  // No website sections: the featured-products read's total answers the empty-store check (same as isEmptyStore()).
   const [cats, prods] = await Promise.all([store.categories(), store.products(ctx.tenant.region_id, { limit: 8, order: "-created_at" })])
+  if (Number(prods.count ?? prods.products?.length ?? 0) === 0) return comingSoonPage(c, ctx)
   const tn = ctx.tenant
   return c.html(
     <Layout ctx={ctx} title={tn.name} description={tn.content?.seo_description?.[ctx.locale]} jsonLd={{ "@context": "https://schema.org", "@type": "Store", name: tn.name, url: ctx.origin, currenciesAccepted: "BHD", areaServed: "BH" }}>
       <section class="hero">
-        <h1>{tn.content?.hero_title?.[ctx.locale] ?? tn.name}</h1>
+        <h1><bdi>{tn.content?.hero_title?.[ctx.locale] ?? localizedName(ctx)}</bdi></h1>
         {tn.content?.hero_subtitle?.[ctx.locale] ? <p>{tn.content.hero_subtitle[ctx.locale]}</p> : null}
       </section>
-      <nav class="chips" aria-label={ctx.t.categories}>
-        {cats.map((k: any) => <a class="chip" href={`/products?category=${k.id}`}>{loc(ctx.locale, k.name, k.name_ar)}</a>)}
-      </nav>
-      <h2>{ctx.t.featured}</h2>
-      <div class="grid">{prods.products.map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div>
+      {cats.length ? (
+        <nav class="chips" aria-label={ctx.t.categories}>
+          {cats.map((k: any) => <a class="chip" href={`/products?category=${k.id}`}><bdi>{loc(ctx.locale, k.name, k.name_ar)}</bdi></a>)}
+        </nav>
+      ) : null}
+      {prods.products.length ? <><h2>{ctx.t.featured}</h2><div class="grid">{inStockFirst(prods.products).map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div></> : null}
     </Layout>
   )
 })
 
 app.get("/products", async (c) => {
+  // Independent of the tenant: starts with context(). Caught here so a failure is never an unhandled rejection
+  // while context() is awaited; the page then shows no category chips, as /search does.
+  const catsP = storeOf(c).categories().catch(() => [] as any[])
   const { store, ctx } = await context(c)
   const q = (c.req.query("q") ?? "").slice(0, 100)
   const category = c.req.query("category") ?? ""
   const sort = c.req.query("sort") ?? "newest"
   if (q.trim()) setCookie(c, "fos_recent", [q.trim().replace(/\|/g, " ").slice(0, 40), ...(getCookie(c, "fos_recent") ?? "").split("|").filter((x) => x && x !== q.trim())].slice(0, 6).join("|"), { ...COOKIE, maxAge: 60 * 60 * 24 * 90 })
-  const [cats, res] = await Promise.all([store.categories(), store.products(ctx.tenant.region_id, { q: q || undefined, category_id: category || undefined, limit: 48 })])
+  const [cats, res] = await Promise.all([catsP, store.products(ctx.tenant.region_id, { q: q || undefined, category_id: category || undefined, limit: 48 })])
+  if (!q.trim() && !category && !(res.products ?? []).length && (await isEmptyStore(store, ctx))) return comingSoonPage(c, ctx)
   let products = res.products
   // Calculated prices are region-specific, so price sorting happens after retrieval.
   if (sort !== "newest") products = [...products].sort((a: any, b: any) => (variantPrice(a).amount ?? 0) - (variantPrice(b).amount ?? 0))
   if (sort === "price_high") products.reverse()
+  products = inStockFirst(products)
   const qs = (extra: Record<string, string>) => "/products?" + new URLSearchParams({ ...(q ? { q } : {}), ...(category ? { category } : {}), ...(sort !== "newest" ? { sort } : {}), ...extra }).toString()
   return c.html(
     <Layout ctx={ctx} title={`${ctx.t.shop} · ${ctx.tenant.name}`} description={ctx.tenant.content?.seo_description?.[ctx.locale]}>
@@ -175,7 +284,7 @@ app.get("/products", async (c) => {
       <div class="row" style="justify-content:space-between">
         <nav class="chips" aria-label={ctx.t.categories}>
           <a class={`chip ${category ? "" : "on"}`} href={qs({ category: "" }).replace(/category=&?/, "")}>{ctx.t.all}</a>
-          {cats.map((k: any) => <a class={`chip ${k.id === category ? "on" : ""}`} href={qs({ category: k.id })}>{loc(ctx.locale, k.name, k.name_ar)}</a>)}
+          {cats.map((k: any) => <a class={`chip ${k.id === category ? "on" : ""}`} href={qs({ category: k.id })}><bdi>{loc(ctx.locale, k.name, k.name_ar)}</bdi></a>)}
         </nav>
         <form method="get" action="/products" class="row">
           {q ? <input type="hidden" name="q" value={q} /> : null}
@@ -189,44 +298,53 @@ app.get("/products", async (c) => {
           <button class="btn ghost" type="submit">{ctx.t.sort}</button>
         </form>
       </div>
-      <div class="grid">{products.map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div>
+      {products.length ? <h2 class="sr">{ctx.t.products}</h2> : null}
+      {products.length ? <div class="grid">{products.map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div> : <div class="empty"><p>{ctx.t.no_results}</p><a class="btn ghost" href="/products">{ctx.t.see_all}</a></div>}
     </Layout>
   )
 })
 
 app.get("/search", async (c) => {
-  const { store, ctx } = await context(c)
-  const cats = await store.categories().catch(() => [])
+  const catsP = storeOf(c).categories().catch(() => [])
+  const { ctx } = await context(c)
+  const cats = await catsP
   const recent = (getCookie(c, "fos_recent") ?? "").split("|").filter(Boolean).slice(0, 6)
   const ar = ctx.locale === "ar"
   return c.html(
     <Layout ctx={ctx} title={ctx.t.search}>
       <form action="/products" method="get" role="search" class="search-page">
         <label class="sr" for="sq">{ctx.t.search}</label>
-        <input id="sq" name="q" type="search" placeholder={ar ? "ابحث..." : "Search..."} autofocus />
+        <input id="sq" name="q" type="search" placeholder={ctx.t.search_placeholder} autofocus />
       </form>
-      {recent.length ? <><h2 class="sub">{ar ? "عمليات البحث الأخيرة" : "Recent searches"}</h2><div class="chips">{recent.map((r) => <a class="chip" href={`/products?q=${encodeURIComponent(r)}`}>{r}</a>)}</div></> : null}
-      <h2 class="sub">{ar ? "تصفح الفئات" : "Browse categories"}</h2>
+      {recent.length ? <><h2 class="sub">{ctx.t.recent_searches}</h2><div class="chips">{recent.map((r) => <a class="chip" href={`/products?q=${encodeURIComponent(r)}`}>{r}</a>)}</div></> : null}
+      <h2 class="sub">{ctx.t.browse_categories}</h2>
       <nav class="list-nav"><a href="/products">{ctx.t.all}<span aria-hidden="true">›</span></a>{cats.map((k: any) => <a href={`/products?category=${k.id}`}>{loc(ctx.locale, k.name, k.name_ar)}<span aria-hidden="true">›</span></a>)}</nav>
     </Layout>
   )
 })
 
 app.get("/products/:handle", async (c) => {
+  const deliveryP = storeOf(c).deliveryOptions() // independent of the tenant and the product (never rejects)
+  prefetchPayments(c)
   const { store, ctx } = await context(c)
+  // The payment check and the wishlist state need only the tenant: they run alongside the product read.
+  const restP = Promise.all([canTakeOrders(store, ctx), ctx.loggedIn ? store.customer("GET", "/account/wishlist").catch(() => null) : null])
+  restP.catch(() => undefined)
   const res = await store.products(ctx.tenant.region_id, { handle: c.req.param("handle"), limit: 1 })
   const p = res.products?.[0]
-  if (!p) return errorPage(c, ctx, "404", 404)
+  if (!p) return errorPage(c, ctx, ctx.t.not_found, 404)
   const variants: any[] = p.variants ?? []
-  const chosen = variants.find((v) => v.id === c.req.query("variant")) ?? variants[0]
-  const priceOf = (v: any) => ({ amount: v?.calculated_price?.calculated_amount ?? null, currency: v?.calculated_price?.currency_code ?? ctx.tenant.currency_code ?? "bhd" })
-  const stockOf = (v: any) => (v?.manage_inventory ? Number(v.inventory_quantity ?? 0) : 99)
+  const chosen = variants.find((v) => v.id === c.req.query("variant")) ?? variants.find((v) => variantStock(v) > 0) ?? variants[0]
+  const priceOf = (v: any) => ({ ...shelfPrice(v), currency: v?.calculated_price?.currency_code ?? ctx.tenant.currency_code ?? "bhd" })
+  const stockOf = (v: any) => Math.min(variantStock(v), 99)
   const { amount, currency } = priceOf(chosen)
   const stock = stockOf(chosen)
   const title = loc(ctx.locale, p.title, p.metadata?.title_ar)
   const desc = loc(ctx.locale, p.description, p.metadata?.description_ar)
-  const images = [...new Set([p.thumbnail, ...(p.images ?? []).map((i: any) => i.url)].filter(Boolean))] as string[]
-  const vLabel = (v: any) => (v.options?.length ? v.options.map((o: any) => o.value).join(" / ") : v.title)
+  // The chosen variant's own photo comes first, so the page follows the shopper's choice (SFX-13).
+  const images = [...new Set([chosen?.thumbnail, ...(chosen?.images ?? []).map((i: any) => i.url), p.thumbnail, ...(p.images ?? []).map((i: any) => i.url)].filter(Boolean))] as string[]
+  const groups = variantChoices(p, chosen)
+  const chosenOut = !!chosen && variantStock(chosen) <= 0
   const url = `${ctx.origin}/products/${p.handle}`
   const jsonLd = {
     "@context": "https://schema.org",
@@ -239,44 +357,62 @@ app.get("/products/:handle", async (c) => {
     offers: variants.map((v) => ({ "@type": "Offer", sku: v.sku ?? undefined, priceCurrency: String(priceOf(v).currency).toUpperCase(), price: priceOf(v).amount, availability: stockOf(v) > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock", url })),
   }
   const cat = p.categories?.[0]
-  const delivery = await store.deliveryOptions()
+  const [delivery, [canOrder, wish]] = await Promise.all([deliveryP, restP])
+  // One sticky bar on mobile: the product's buy bar replaces the tab bar (SFX-14).
+  ctx.hideTabs = true
+  // Wishlist state for the heart (a real toggle with aria-pressed, SFX-25).
+  const saved = (wish?.items ?? []).find((x: any) => (x.product?.id ?? x.product_id) === p.id) as { id: string } | undefined
+  const vat = vatFactor({ variants: [chosen] })
   const ar = ctx.locale === "ar"
   const soldOut = variants.every((v) => stockOf(v) <= 0)
   return c.html(
     <Layout ctx={ctx} title={`${title} · ${ctx.tenant.name}`} description={desc} jsonLd={jsonLd} canonical={url}>
       <div class="pdp">
         <div class="gallery-wrap">
-          <div class="pgallery" aria-label={ar ? "الصور" : "Photos"}>{images.length ? images.map((u, i) => <figure><Pic src={u} alt={i === 0 ? title : ""} eager={i === 0} sizes="(max-width: 760px) 100vw, 560px" />{images.length > 1 ? <figcaption>{i + 1} / {images.length}</figcaption> : null}</figure>) : <figure class="noimg" />}</div>
+          <div class="pgallery" role="region" aria-label={ctx.t.photos} tabindex={images.length > 1 ? 0 : undefined}>{images.length ? images.map((u, i) => <figure id={`m-${i + 1}`}><Pic src={u} alt={i === 0 ? title : fmt(ctx.t.photo_n, `${i + 1} / ${images.length}`)} eager={i === 0} sizes="(max-width: 760px) 100vw, 560px" />{images.length > 1 ? <figcaption aria-hidden="true"><bdi dir="ltr">{i + 1} / {images.length}</bdi></figcaption> : null}</figure>) : <figure class="noimg" />}</div>
+          {images.length > 1 ? <nav class="thumbs" aria-label={ctx.t.photos}>{images.map((u, i) => <a href={`#m-${i + 1}`} aria-label={fmt(ctx.t.photo_n, `${i + 1} / ${images.length}`)}><Pic src={u} sizes="72px" /></a>)}</nav> : null}
         </div>
         <div class="pinfo">
-          <a class="small muted" href={cat ? `/products?category=${cat.id}` : "/products"}>{cat ? loc(ctx.locale, cat.name, cat.name_ar) : ctx.t.back}</a>
+          <a class="small muted crumb" href={cat ? `/products?category=${cat.id}` : "/products"}>{cat ? <bdi>{loc(ctx.locale, cat.name, cat.name_ar)}</bdi> : ctx.t.back}</a>
           <div class="row" style="justify-content:space-between;align-items:flex-start;flex-wrap:nowrap">
-            <h1>{title}</h1>
-            <form method="post" action="/account/wishlist"><input type="hidden" name="product_id" value={p.id} /><input type="hidden" name="back" value={`/products/${p.handle}`} /><button class="icon heart" type="submit" aria-label={ar ? "أضف إلى المفضلة" : "Save to wishlist"}>♡</button></form>
+            <h1><bdi>{title}</bdi></h1>
+            {saved ? (
+              <form method="post" action={`/account/wishlist/${encodeURIComponent(saved.id)}/delete`}><button class="icon heart on" type="submit" aria-pressed="true" aria-label={ctx.t.save_wishlist}>{HEART}</button></form>
+            ) : (
+              <form method="post" action="/account/wishlist"><input type="hidden" name="product_id" value={p.id} /><input type="hidden" name="back" value={`/products/${p.handle}`} /><button class="icon heart" type="submit" aria-pressed="false" aria-label={ctx.t.save_wishlist}>{HEART}</button></form>
+            )}
           </div>
           <div class="price big">{money(amount, currency, ctx.locale)}</div>
-          <p class="small muted">{stock > 0 ? (stock <= 5 ? fmt(ctx.t.only_left, stock) : ctx.t.in_stock) : ctx.t.out_of_stock}</p>
-          <form method="post" action="/cart/add" id="buy">
-            {variants.length > 1 ? (
-              <fieldset class="opts">
-                <legend>{ar ? "اختر" : "Choose option"}</legend>
-                {variants.map((v) => <label class={stockOf(v) <= 0 ? "off" : ""}><input type="radio" name="variant_id" value={v.id} checked={v.id === chosen?.id} disabled={stockOf(v) <= 0} /><span>{vLabel(v)}</span></label>)}
-              </fieldset>
-            ) : <input type="hidden" name="variant_id" value={chosen?.id} />}
+          {soldOut ? null : <p class="small muted">{stock > 0 ? (stock <= 5 ? fmt(ctx.t.only_left, stock) : ctx.t.in_stock) : ctx.t.out_of_stock}</p>}
+          {groups.length && !soldOut ? groups.map((g, gi) => (
+            <div class="opts" role="group" aria-labelledby={`opt-${gi}`}>
+              <p class="opt-label" id={`opt-${gi}`}>{g.title ? <><bdi>{g.title}</bdi>: </> : ctx.t.choose_option}{g.title ? <strong><bdi>{g.selected}</bdi></strong> : null}</p>
+              {g.values.map((x) => <a class={`chip opt-chip${x.on ? " on" : ""}${x.out ? " off" : ""}`} href={`/products/${p.handle}?variant=${encodeURIComponent(x.variant)}`} aria-current={x.on ? "true" : undefined} rel="nofollow"><bdi>{x.value}</bdi>{x.out ? <span class="sr"> ({ctx.t.sold_out})</span> : null}</a>)}
+            </div>
+          )) : null}
+          {!canOrder ? <OrderingSoon ctx={ctx} about={title} /> : chosenOut && !soldOut ? <p class="alert info">{ctx.t.option_sold_out}</p> : soldOut ? (
+            <div class="sold-out">
+              <strong>{ctx.t.sold_out}</strong>
+              <p class="muted">{ctx.t.sold_out_text}</p>
+              {ctx.site?.contact?.whatsapp ? <a class="btn" href={`https://wa.me/${String(ctx.site.contact.whatsapp).replace(/\D/g, "")}?text=${encodeURIComponent(fmt(ctx.t.whatsapp_ask, title))}`} rel="noopener">{ctx.t.ask_whatsapp}</a> : <a class="btn" href={cat ? `/products?category=${cat.id}` : "/products"}>{ctx.t.see_available}</a>}
+            </div>
+          ) : <form method="post" action="/cart/add" id="buy">
+            <input type="hidden" name="variant_id" value={chosen?.id} />
             <div class="row">
               <label class="sr" for="qty">{ctx.t.quantity}</label>
               <input id="qty" class="qty" type="number" name="quantity" min="1" max={String(Math.max(1, Math.min(stock, 20)))} value="1" inputmode="numeric" />
             </div>
             <div class="buybar">
-              <button class="btn" type="submit" disabled={soldOut}>{ctx.t.add_to_cart}</button>
-              <button class="btn ghost" type="submit" name="buy_now" value="1" disabled={soldOut}>{ar ? "اشترِ الآن" : "Buy now"}</button>
+              <span class="price mob" aria-hidden="true">{money(amount, currency, ctx.locale)}</span>
+              <button class="btn" type="submit">{ctx.t.add_to_cart}</button>
             </div>
-          </form>
+            <button class="btn ghost buy-now" type="submit" name="buy_now" value="1">{ctx.t.buy_now}</button>
+          </form>}
           {desc ? <div class="desc"><p>{desc}</p></div> : null}
           {delivery.length ? (
             <details class="ship" open>
-              <summary>{ar ? "التوصيل والاستلام" : "Delivery and pickup"}</summary>
-              <ul class="plain">{delivery.map((o: any) => <li><strong>{(ar && o.name_ar) || o.name}</strong> · {Number(o.amount) > 0 ? money(Number(o.amount), o.currency_code, ctx.locale) : (ar ? "مجاني" : "Free")}{o.pickup ? <span class="small muted" style="display:block">{[o.pickup.address, o.pickup.city, o.pickup.hours].filter(Boolean).join(" · ")}</span> : null}</li>)}</ul>
+              <summary>{ctx.t.delivery_pickup}</summary>
+              <ul class="plain">{delivery.map((o: any) => <li><strong><bdi>{(ar && o.name_ar) || o.name}</bdi></strong> · {Number(o.amount) > 0 ? money(withVat(Number(o.amount), vat), o.currency_code, ctx.locale) : ctx.t.free}{o.pickup ? <span class="small muted" style="display:block"><bdi>{[o.pickup.address, o.pickup.city, o.pickup.hours].filter(Boolean).join(" · ")}</bdi></span> : null}</li>)}</ul>
             </details>
           ) : null}
         </div>
@@ -287,12 +423,13 @@ app.get("/products/:handle", async (c) => {
 
 app.post("/cart/add", async (c) => {
   const { store, ctx } = await context(c)
+  if (!(await canTakeOrders(store, ctx))) return c.redirect("/cart", 303)
   const f = await c.req.parseBody()
   const cart = await ensureCart(c, store, ctx.tenant.region_id)
   try {
     await store.addItem(cart.id, String(f.variant_id), Math.max(1, Math.min(20, Number(f.quantity) || 1)))
   } catch (e) {
-    return errorPage(c, ctx, e instanceof StoreApiError ? e.message : ctx.t.error_generic, 400)
+    return c.redirect(`/cart?error=${codeOf(e)}`, 303)
   }
   if (ctx.loggedIn) await store.customer("POST", "/account/cart", { cart_id: cart.id }).catch(() => undefined)
   return c.redirect(f.buy_now ? "/checkout" : "/cart", 303)
@@ -302,7 +439,11 @@ app.post("/cart/update", async (c) => {
   const { store } = await context(c)
   const f = await c.req.parseBody()
   const id = getCookie(c, "fos_cart")
-  if (id) await store.updateItem(id, String(f.line_id), Math.max(0, Math.min(20, Number(f.quantity) || 0)))
+  try {
+    if (id) await store.updateItem(id, String(f.line_id), Math.max(0, Math.min(20, Number(f.quantity) || 0)))
+  } catch (e) {
+    return c.redirect(`/cart?error=${codeOf(e, "stock")}`, 303)
+  }
   return c.redirect("/cart", 303)
 })
 
@@ -314,37 +455,42 @@ app.post("/cart/promo", async (c) => {
   try {
     await store.applyPromo(id, String(f.code ?? "").trim().toUpperCase().slice(0, 40))
   } catch (e) {
-    return c.redirect(`/cart?error=${encodeURIComponent(e instanceof StoreApiError ? e.message : ctx.t.error_generic)}`, 303)
+    return c.redirect(`/cart?error=${codeOf(e, "promo")}`, 303)
   }
   return c.redirect("/cart", 303)
 })
 
 app.get("/cart", async (c) => {
+  prefetchPayments(c)
   const { store, ctx } = await context(c)
   const id = getCookie(c, "fos_cart")
   const cart = id ? await store.cart(id).catch(() => null) : null
-  const err = c.req.query("error")
+  const err = errorText(ctx, c.req.query("error"))
+  const promoErr = c.req.query("error") === "promo"
+  const [open, lp] = await Promise.all([canTakeOrders(store, ctx), lineProducts(store, ctx, cart?.items ?? [])])
+  const titles = lp.titles
   if (!cart || !cart.items?.length) {
     return c.html(<Layout ctx={ctx} title={ctx.t.cart}><section class="hero"><h1>{ctx.t.cart}</h1><p>{ctx.t.empty_cart}</p></section><a class="btn" href="/products">{ctx.t.continue_shopping}</a></Layout>)
   }
   return c.html(
     <Layout ctx={ctx} title={`${ctx.t.cart} · ${ctx.tenant.name}`}>
       <section class="hero"><h1>{ctx.t.cart}</h1></section>
-      {err ? <div class="alert">{err}</div> : null}
+      {err && !promoErr ? <div class="alert" role="alert">{err}</div> : null}
+      {!open ? <OrderingSoon ctx={ctx} /> : null}
       <div class="two">
         <div class="panel">
           <table class="lines">
             {cart.items.map((i: any) => (
               <tr>
                 <td style="width:64px">{i.thumbnail ? <img src={i.thumbnail} alt="" /> : null}</td>
-                <td>{loc(ctx.locale, i.product_title ?? i.title, i.variant?.product?.metadata?.title_ar)}<div class="small muted">{money(Number(i.unit_price), cart.currency_code, ctx.locale)}</div></td>
+                <td><bdi>{lineTitle(ctx, i, titles)}</bdi><div class="small muted">{money(lineAmount(i).unit, cart.currency_code, ctx.locale)}</div></td>
                 <td>
                   <div class="stepper">
-                    <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value={String(Number(i.quantity) - 1)} /><button type="submit" aria-label="−">−</button></form>
-                    <span aria-label={ctx.t.quantity}>{i.quantity}</span>
-                    <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value={String(Number(i.quantity) + 1)} /><button type="submit" aria-label="+">+</button></form>
+                    <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value={String(Number(i.quantity) - 1)} /><button type="submit" aria-label={fmt(ctx.t.qty_less, lineTitle(ctx, i, titles))}><span aria-hidden="true">−</span></button></form>
+                    <output aria-label={fmt(ctx.t.qty_of, lineTitle(ctx, i, titles))}>{i.quantity}</output>
+                    {Number(i.quantity) < Math.min(20, lp.stock[i.variant_id] ?? Infinity) ? <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value={String(Number(i.quantity) + 1)} /><button type="submit" aria-label={fmt(ctx.t.qty_more, lineTitle(ctx, i, titles))}><span aria-hidden="true">+</span></button></form> : <span class="step-max" aria-hidden="true" />}
                   </div>
-                  <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value="0" /><button class="linkish small" type="submit">{ctx.locale === "ar" ? "إزالة" : "Remove"}</button></form>
+                  <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value="0" /><button class="linkish small" type="submit">{ctx.t.remove}<span class="sr"> <bdi>{lineTitle(ctx, i, titles)}</bdi></span></button></form>
                 </td>
               </tr>
             ))}
@@ -355,11 +501,12 @@ app.get("/cart", async (c) => {
             <button class="btn ghost" type="submit">{ctx.t.apply}</button>
             {(cart.promotions ?? []).map((p: any) => <span class="chip on">{p.code}</span>)}
           </form>
+          {promoErr ? <p class="field-error" id="code-err" role="alert">{err}</p> : null}
         </div>
         <div class="panel">
-          <Totals o={cart} ctx={ctx} />
-          <p class="small muted">{ctx.locale === "ar" ? "تُحسب رسوم التوصيل والضريبة عند إتمام الطلب." : "Delivery and tax are calculated at checkout."}</p>
-          <a class="btn" style="width:100%;margin-top:8px" href="/checkout">{ctx.t.checkout}</a>
+          <Totals o={cart} ctx={ctx} estimate />
+          <p class="small muted">{ctx.t.delivery_tax_at_checkout}</p>
+          {open ? <a class="btn" style="width:100%;margin-top:8px" href="/checkout">{ctx.t.checkout}</a> : null}
         </div>
       </div>
     </Layout>
@@ -371,7 +518,7 @@ app.get("/cart", async (c) => {
  * review). State lives on the Medusa cart (email, address, shipping method, metadata.sedra_checkout); totals,
  * eligibility and stock are always computed by the server. Guests never have to create an account.
  */
-type CheckoutState = { mode?: "delivery" | "pickup"; name?: string; phone?: string; option_id?: string; provider?: string }
+type CheckoutState = { mode?: "delivery" | "pickup"; name?: string; phone?: string; option_id?: string; provider?: string; addr?: Record<string, string | null> | null }
 const stateOf = (cart: any): CheckoutState => cart?.metadata?.sedra_checkout ?? {}
 async function saveState(store: Store, cart: any, patch: CheckoutState) {
   return store.updateCart(cart.id, { metadata: { ...(cart.metadata ?? {}), sedra_checkout: { ...stateOf(cart), ...patch } } })
@@ -379,7 +526,9 @@ async function saveState(store: Store, cart: any, patch: CheckoutState) {
 const splitName = (n: string) => { const [f, ...r] = n.trim().split(/\s+/); return { first_name: f ?? "", last_name: r.join(" ") } }
 
 app.get("/checkout", async (c) => {
+  prefetchPayments(c)
   const { store, ctx } = await context(c)
+  if (!(await canTakeOrders(store, ctx))) return c.redirect("/cart", 303)
   ctx.hideTabs = true
   const id = getCookie(c, "fos_cart")
   const cart = id ? await store.cart(id).catch(() => null) : null
@@ -387,14 +536,15 @@ app.get("/checkout", async (c) => {
   const ar = ctx.locale === "ar"
   const st = stateOf(cart)
   const edit = Number(c.req.query("edit") ?? 0)
-  const [profile, saved, delivery, gatewaysAll, offlineAll, policy] = await Promise.all([
+  const [profile, saved, delivery, gatewaysAll, offlineAll, titles, policy] = await Promise.all([
     ctx.loggedIn ? store.customer("GET", "/account/profile").catch(() => null) : null,
     ctx.loggedIn ? store.customer("GET", "/account/addresses").catch(() => null) : null,
-    store.deliveryOptions(), store.paymentProviders(), store.offlineMethods(), store.checkoutPolicy(cart.id),
+    store.deliveryOptions(), store.paymentProviders(), store.offlineMethods(), arabicTitles(store, ctx, cart.items), store.checkoutPolicy(cart.id),
   ])
   // Checkout authentication policy (strictest business in the cart), explained before any details are collected.
   const notice = checkoutNotice(policy, ctx.locale, ctx.loggedIn)
   const savedAddresses: any[] = saved?.addresses ?? []
+  const vat = vatFactor(cart)
   const pickups = delivery.filter((o: any) => o.kind === "pickup"), deliveries = delivery.filter((o: any) => o.kind === "delivery")
   const gateways = gatewaysAll.filter((p) => p.provider !== "sedra_sandbox" && (p.mode === "live" || sandboxCheckout(ctx)))
   const offline = offlineAll.filter((m) => m.applies_to === "any" || m.applies_to === st.mode)
@@ -402,8 +552,10 @@ app.get("/checkout", async (c) => {
   const done2 = done1 && !!(cart.shipping_address?.address_1 && st.option_id && (cart.shipping_methods ?? []).length)
   const done3 = done2 && !!st.provider
   const open = edit || (!done1 ? 1 : !done2 ? 2 : !done3 ? 3 : 4)
-  const err = c.req.query("error")
+  // Errors appear inside the step they belong to (a declined payment reopens the payment step with the message in it).
+  const err = errorText(ctx, c.req.query("error"))
   const pName = profile ? [profile.first_name, profile.last_name].filter(Boolean).join(" ") : ""
+  const optionName = (o: any) => (o ? (ar && o.name_ar) || o.name : "")
   const methodLabel = (pv?: string) => {
     if (!pv) return ""
     if (pv.startsWith("offline:")) { const m = offlineAll.find((x) => x.method === pv.slice(8)); return m ? (ar ? m.name_ar : m.name_en) : pv }
@@ -412,7 +564,8 @@ app.get("/checkout", async (c) => {
   }
   const Sec: FC<{ n: number; title: string; summary?: string; children?: any }> = ({ n, title, summary, children }) => (
     <section class={`co-sec${open === n ? " open" : ""}${n < open && !edit ? " done" : ""}`} aria-labelledby={`co-${n}`}>
-      <div class="co-head"><h2 id={`co-${n}`}><span class="co-n">{n}</span>{title}</h2>{open !== n && summary ? <a class="small" href={`/checkout?edit=${n}`}>{ar ? "تعديل" : "Edit"}</a> : null}</div>
+      <div class="co-head"><h2 id={`co-${n}`}><span class="co-n">{n}</span>{title}</h2>{open !== n && summary ? <a class="small" href={`/checkout?edit=${n}`}>{ctx.t.edit}</a> : null}</div>
+      {open === n && err ? <div class="alert" role="alert">{err}</div> : null}
       {open === n ? children : summary ? <p class="small muted">{summary}</p> : null}
     </section>
   )
@@ -420,74 +573,75 @@ app.get("/checkout", async (c) => {
   return c.html(
     <Layout ctx={ctx} title={`${ctx.t.checkout} · ${ctx.tenant.name}`}>
       <h1 class="co-title">{ctx.t.checkout}</h1>
-      {err ? <div class="alert">{err}</div> : null}
-      {notice.message ? <div class="alert info" role="status" id="co-auth">{notice.message}{notice.signIn ? <> <a href="/account/login?next=%2Fcheckout">{ar ? "تسجيل الدخول" : "Sign in"}</a></> : null}{notice.register ? <> <a href="/account/register?next=%2Fcheckout">{ar ? "إنشاء حساب" : "Create an account"}</a></> : null}</div> : null}
+      {notice.message ? <div class="alert info" role="status" id="co-auth">{notice.message}{notice.signIn ? <> <a href="/account/login?next=%2Fcheckout">{ctx.t.sign_in}</a></> : null}{notice.register ? <> <a href="/account/register?next=%2Fcheckout">{ctx.t.register}</a></> : null}</div> : null}
+      {/* With the steps hidden by the sign-in policy, a step's error would otherwise never be shown. */}
+      {notice.block && err ? <div class="alert" role="alert">{err}</div> : null}
       <div class="two co">
         <div>
           {notice.block ? null : <>
-          <Sec n={1} title={ar ? "العميل والتوصيل" : "Customer & delivery"} summary={done1 ? `${st.name} · ${cart.email} · ${st.mode === "pickup" ? (ar ? "استلام من المتجر" : "Store pickup") : (ar ? "توصيل" : "Delivery")}` : undefined}>
+          <Sec n={1} title={ctx.t.customer_delivery} summary={done1 ? `${st.name} · ${cart.email} · ${st.mode === "pickup" ? ctx.t.store_pickup : ctx.t.delivery}` : undefined}>
             <form method="post" action="/checkout/details" class="stack">
-              {!ctx.loggedIn && notice.guestAllowed ? <p class="small"><a href="/account/login?next=%2Fcheckout">{ar ? "تسجيل الدخول" : "Sign in"}</a> {ar ? "أو تابع كضيف." : "or continue as a guest."}</p> : null}
-              <label for="nm">{ar ? "الاسم الكامل" : "Full name"}</label><input id="nm" name="name" required autocomplete="name" value={st.name ?? pName} />
-              <label for="ph">{ar ? "رقم الجوال" : "Mobile number"}</label><input id="ph" name="phone" type="tel" required autocomplete="tel" value={st.phone ?? profile?.phone ?? "+973"} />
+              {!ctx.loggedIn && notice.guestAllowed ? <p class="small"><a href="/account/login?next=%2Fcheckout">{ctx.t.sign_in}</a> {ctx.t.or_guest}</p> : null}
+              <label for="nm">{ctx.t.full_name}</label><input id="nm" name="name" required autocomplete="name" value={st.name ?? pName} />
+              <label for="ph">{ctx.t.mobile}</label><input id="ph" name="phone" type="tel" required autocomplete="tel" value={st.phone ?? profile?.phone ?? "+973"} />
               <label for="em">{ctx.t.email}</label><input id="em" name="email" type="email" required autocomplete="email" value={cart.email ?? profile?.email ?? ""} />
-              <fieldset class="seg"><legend>{ar ? "طريقة الاستلام" : "Delivery method"}</legend>
-                {deliveries.length || !pickups.length ? <label><input type="radio" name="mode" value="delivery" checked={st.mode !== "pickup"} /> <span>{ar ? "توصيل" : "Delivery"}</span></label> : null}
-                {pickups.length ? <label><input type="radio" name="mode" value="pickup" checked={st.mode === "pickup" || !deliveries.length} /> <span>{ar ? "استلام من المتجر" : "Store pickup"}</span></label> : null}
+              <fieldset class="seg"><legend>{ctx.t.delivery_method}</legend>
+                {deliveries.length || !pickups.length ? <label><input type="radio" name="mode" value="delivery" checked={st.mode !== "pickup"} /> <span>{ctx.t.delivery}</span></label> : null}
+                {pickups.length ? <label><input type="radio" name="mode" value="pickup" checked={st.mode === "pickup" || !deliveries.length} /> <span>{ctx.t.store_pickup}</span></label> : null}
               </fieldset>
-              <button class="btn" type="submit">{ar ? "متابعة" : "Continue"}</button>
+              <button class="btn" type="submit">{ctx.t.continue}</button>
             </form>
           </Sec>
-          <Sec n={2} title={st.mode === "pickup" ? (ar ? "نقطة الاستلام" : "Pickup point") : (ar ? "عنوان التوصيل" : "Delivery address")} summary={done2 ? [cart.shipping_address?.address_1, cart.shipping_address?.city].filter(Boolean).join(", ") + ` · ${cart.shipping_methods?.[0]?.name ?? ""}` : undefined}>
+          <Sec n={2} title={st.mode === "pickup" ? ctx.t.pickup_point : ctx.t.delivery_address} summary={done2 ? `${st.mode === "pickup" ? "" : `${st.addr ? addressLine(st.addr, ctx.locale) : [cart.shipping_address?.address_1, cart.shipping_address?.city].filter(Boolean).join(", ")} · `}${optionName(delivery.find((o: any) => o.id === st.option_id)) || cart.shipping_methods?.[0]?.name || ""}` : undefined}>
             <form method="post" action="/checkout/address" class="stack">
               {st.mode === "pickup" ? (
-                pickups.map((o: any, i: number) => <label class="opt"><input type="radio" name="option_id" value={o.id} checked={st.option_id ? st.option_id === o.id : i === 0} required /> <span class="grow"><strong>{(ar && o.name_ar) || o.name}</strong><span class="small muted" style="display:block">{[o.pickup?.address, o.pickup?.city, o.pickup?.hours].filter(Boolean).join(" · ")}</span></span><span class="price">{Number(o.amount) > 0 ? money(Number(o.amount), o.currency_code, ctx.locale) : (ar ? "مجاني" : "Free")}</span></label>)
+                pickups.map((o: any, i: number) => <label class="opt"><input type="radio" name="option_id" value={o.id} checked={st.option_id ? st.option_id === o.id : i === 0} required /> <span class="grow"><strong><bdi>{(ar && o.name_ar) || o.name}</bdi></strong><span class="small muted" style="display:block"><bdi>{[o.pickup?.address, o.pickup?.city, o.pickup?.hours].filter(Boolean).join(" · ")}</bdi></span></span><span class="price">{Number(o.amount) > 0 ? money(withVat(Number(o.amount), vat), o.currency_code, ctx.locale) : ctx.t.free}</span></label>)
               ) : (
                 <>
-                  {savedAddresses.map((x, i) => <label class="opt"><input type="radio" name="saved_address_id" value={x.id} checked={i === 0} /> <span class="grow">{addressLine(x)}</span></label>)}
-                  {savedAddresses.length ? <label class="opt"><input type="radio" name="saved_address_id" value="" /> <span class="grow">{ar ? "عنوان جديد" : "New address"}</span></label> : null}
+                  {savedAddresses.map((x, i) => <label class="opt"><input type="radio" name="saved_address_id" value={x.id} checked={i === 0} /> <span class="grow"><bdi>{addressLine(x, ctx.locale)}</bdi></span></label>)}
+                  {savedAddresses.length ? <label class="opt"><input type="radio" name="saved_address_id" value="" /> <span class="grow">{ctx.t.new_address}</span></label> : null}
                   <div class="form-grid">
-                    <div><label for="ba">{ar ? "المجمع / المنطقة" : "Block / area"}</label><input id="ba" name="area" autocomplete="address-level3" /></div>
-                    <div><label for="rd">{ar ? "الطريق" : "Road"}</label><input id="rd" name="road" /></div>
-                    <div><label for="bd">{ar ? "المبنى / الشقة" : "Building / flat"}</label><input id="bd" name="building" /></div>
+                    <div><label for="ba">{ctx.t.block_area}</label><input id="ba" name="area" autocomplete="address-level3" /></div>
+                    <div><label for="rd">{ctx.t.road}</label><input id="rd" name="road" /></div>
+                    <div><label for="bd">{ctx.t.building_flat}</label><input id="bd" name="building" /></div>
                     <div><label for="ct">{ctx.t.city}</label><input id="ct" name="city" autocomplete="address-level2" value="Manama" /></div>
-                    <div class="full"><label for="ins">{ar ? "تعليمات التوصيل" : "Delivery instructions"}</label><input id="ins" name="instructions" maxlength={300} /></div>
-                    {ctx.loggedIn ? <label class="full opt"><input type="checkbox" name="save_address" value="1" checked /> {ar ? "احفظ هذا العنوان في حسابي" : "Save this address to my account"}</label> : null}
+                    <div class="full"><label for="ins">{ctx.t.instructions}</label><input id="ins" name="instructions" maxlength={300} /></div>
+                    {ctx.loggedIn ? <label class="full opt"><input type="checkbox" name="save_address" value="1" checked /> {ctx.t.save_address}</label> : null}
                   </div>
-                  <h3>{ar ? "خيار التوصيل" : "Delivery option"}</h3>
-                  {deliveries.map((o: any, i: number) => <label class="opt"><input type="radio" name="option_id" value={o.id} checked={st.option_id ? st.option_id === o.id : i === 0} required /> <span class="grow">{(ar && o.name_ar) || o.name}{o.description ? <span class="small muted" style="display:block">{o.description}</span> : null}</span><span class="price">{Number(o.amount) > 0 ? money(Number(o.amount), o.currency_code, ctx.locale) : (ar ? "مجاني" : "Free")}</span></label>)}
+                  <h3>{ctx.t.delivery_option}</h3>
+                  {deliveries.map((o: any, i: number) => <label class="opt"><input type="radio" name="option_id" value={o.id} checked={st.option_id ? st.option_id === o.id : i === 0} required /> <span class="grow"><bdi>{(ar && o.name_ar) || o.name}</bdi>{o.description ? <span class="small muted" style="display:block"><bdi>{o.description}</bdi></span> : null}</span><span class="price">{Number(o.amount) > 0 ? money(withVat(Number(o.amount), vat), o.currency_code, ctx.locale) : ctx.t.free}</span></label>)}
                 </>
               )}
-              <button class="btn" type="submit">{ar ? "متابعة" : "Continue"}</button>
+              <button class="btn" type="submit">{ctx.t.continue}</button>
             </form>
           </Sec>
           <Sec n={3} title={ctx.t.payment} summary={done3 ? methodLabel(st.provider) : undefined}>
             {canPay ? (
               <form method="post" action="/checkout/payment" class="stack">
-                <p class="small muted">{ar ? "اختر طريقة متاحة." : "Choose an available method."}</p>
-                {offline.map((m, i) => <label class="opt"><input type="radio" name="provider" value={`offline:${m.method}`} checked={st.provider ? st.provider === `offline:${m.method}` : i === 0} /> <span class="grow"><strong>{ar ? m.name_ar : m.name_en}</strong><span class="small muted" style="display:block">{(ar ? m.instructions_ar : m.instructions_en) || (m.method === "bank_transfer" ? (ar ? "تظهر التعليمات بعد الطلب" : "Instructions after the order") : (ar ? "ادفع عند الاستلام" : "Pay when you receive it"))}</span></span></label>)}
-                {gateways.map((g) => <label class="opt"><input type="radio" name="provider" value={g.id} checked={st.provider === g.id} /> <span class="grow">{g.name}{g.mode === "sandbox" ? ` (${ar ? "تجريبي" : "test"})` : ""}</span></label>)}
+                <p class="small muted">{ctx.t.choose_method}</p>
+                {offline.map((m, i) => <label class="opt"><input type="radio" name="provider" value={`offline:${m.method}`} checked={st.provider ? st.provider === `offline:${m.method}` : i === 0} /> <span class="grow"><strong>{ar ? m.name_ar : m.name_en}</strong><span class="small muted" style="display:block">{(ar ? m.instructions_ar : m.instructions_en) || (m.method === "bank_transfer" ? ctx.t.instructions_after : ctx.t.pay_when_received)}</span></span></label>)}
+                {gateways.map((g) => <label class="opt"><input type="radio" name="provider" value={g.id} checked={st.provider === g.id} /> <span class="grow">{g.name}{g.mode === "sandbox" ? ` (${ctx.t.test})` : ""}</span></label>)}
                 {sandboxCheckout(ctx) ? <><p class="small muted">{ctx.tenant.demo_data === false ? ctx.t.test_checkout : ctx.t.sandbox_note}</p><label class="opt"><input type="radio" name="provider" value="sandbox:success" checked={!st.provider && !offline.length && !gateways.length} /> {ctx.t.scenario_success}</label><label class="opt"><input type="radio" name="provider" value="sandbox:decline" /> {ctx.t.scenario_decline}</label></> : null}
-                <button class="btn" type="submit">{ar ? "مراجعة الطلب" : "Review order"}</button>
+                <button class="btn" type="submit">{ctx.t.review_order}</button>
               </form>
             ) : <div class="alert info">{ctx.t.checkout_closed}</div>}
           </Sec>
           {open === 4 ? (
             <section class="co-sec open">
-              <div class="co-head"><h2><span class="co-n">4</span>{ar ? "مراجعة الطلب" : "Review order"}</h2></div>
-              <table class="lines">{cart.items.map((i: any) => <tr><td>{loc(ctx.locale, i.product_title ?? i.title, i.variant?.product?.metadata?.title_ar)} × {i.quantity}</td><td class="price">{money(Number(i.total ?? Number(i.unit_price) * Number(i.quantity)), cart.currency_code, ctx.locale)}</td></tr>)}</table>
+              <div class="co-head"><h2><span class="co-n">4</span>{ctx.t.review_order}</h2></div>
+              <table class="lines">{cart.items.map((i: any) => <tr><td><bdi>{lineTitle(ctx, i, titles)}</bdi> × {i.quantity}</td><td class="price">{money(lineAmount(i).total, cart.currency_code, ctx.locale)}</td></tr>)}</table>
               <form method="post" action="/checkout/complete">
                 <input type="hidden" name="option_id" value={st.option_id} />
                 <input type="hidden" name="provider" value={st.provider} />
                 <input type="hidden" name="submit_key" value={cart.id} />
-                <button class="btn accent big-cta" type="submit">{ctx.t.place_order}</button>
+                <button class="btn big-cta" type="submit">{ctx.t.place_order}</button>
               </form>
-              <p class="small muted">{st.provider?.startsWith("offline:") ? (ar ? "لن يُسجَّل الطلب كمدفوع حتى يستلم المتجر المبلغ." : "Your order is not marked paid until the store receives the payment.") : null}</p>
+              <p class="small muted">{st.provider?.startsWith("offline:") ? ctx.t.not_paid_until : null}</p>
             </section>
           ) : null}
           </>}
         </div>
-        <aside class="panel co-sum"><h2>{ar ? "الملخص" : "Summary"}</h2><Totals o={cart} ctx={ctx} /></aside>
+        <aside class="panel co-sum"><h2>{ctx.t.summary}</h2><Totals o={cart} ctx={ctx} estimate /></aside>
       </div>
     </Layout>
   )
@@ -495,22 +649,24 @@ app.get("/checkout", async (c) => {
 
 app.post("/checkout/details", async (c) => {
   const { store, ctx } = await context(c)
+  if (!(await canTakeOrders(store, ctx))) return c.redirect("/cart", 303)
   const id = getCookie(c, "fos_cart")
   const cart = id ? await store.cart(id).catch(() => null) : null
   if (!cart) return c.redirect("/cart", 303)
   const f = await c.req.parseBody()
   const s = (k: string, n = 120) => String(f[k] ?? "").trim().slice(0, n)
-  if (!s("name") || !s("email", 200)) return c.redirect(`/checkout?edit=1&error=${encodeURIComponent(ctx.t.error_generic)}`, 303)
+  if (!s("name") || !s("email", 200)) return c.redirect("/checkout?edit=1&error=details", 303)
   try {
     const mode = f.mode === "pickup" ? "pickup" : "delivery"
     const prev = stateOf(cart)
     await store.updateCart(cart.id, { email: s("email", 200), metadata: { ...(cart.metadata ?? {}), sedra_checkout: { ...prev, name: s("name"), phone: s("phone", 30), mode, ...(prev.mode !== mode ? { option_id: undefined, provider: undefined } : {}) } } })
-  } catch (e) { return c.redirect(`/checkout?edit=1&error=${encodeURIComponent(e instanceof StoreApiError ? e.message : ctx.t.error_generic)}`, 303) }
+  } catch (e) { return c.redirect(`/checkout?edit=1&error=${codeOf(e, "details")}`, 303) }
   return c.redirect("/checkout", 303)
 })
 
 app.post("/checkout/address", async (c) => {
   const { store, ctx } = await context(c)
+  if (!(await canTakeOrders(store, ctx))) return c.redirect("/cart", 303)
   const id = getCookie(c, "fos_cart")
   const cart = id ? await store.cart(id).catch(() => null) : null
   if (!cart) return c.redirect("/cart", 303)
@@ -518,34 +674,41 @@ app.post("/checkout/address", async (c) => {
   const s = (k: string, n = 120) => String(f[k] ?? "").trim().slice(0, n)
   const st = stateOf(cart)
   const optionId = s("option_id", 64)
-  const delivery = await store.deliveryOptions()
+  // Live, never cached or stale: a just-disabled option must not be accepted.
+  const delivery = await store.deliveryOptionsLive().catch(() => [] as any[])
   const option = delivery.find((o: any) => o.id === optionId && o.kind === (st.mode === "pickup" ? "pickup" : "delivery"))
-  if (!option) return c.redirect(`/checkout?edit=2&error=${encodeURIComponent(ctx.t.error_generic)}`, 303)
+  if (!option) return c.redirect("/checkout?edit=2&error=generic", 303)
   const nm = splitName(st.name ?? "")
   let addr: any
+  let addrState: CheckoutState["addr"] = null
   if (st.mode === "pickup") {
     // Pickup: no delivery address; the cart carries the customer's contact and the pickup point.
     addr = { ...nm, phone: st.phone ?? "", address_1: (option.pickup?.name ?? option.name).slice(0, 200), address_2: option.pickup?.address?.slice(0, 200), city: option.pickup?.city ?? "Manama", country_code: "bh" }
   } else if (f.saved_address_id && ctx.loggedIn) {
     const x = ((await store.customer("GET", "/account/addresses").catch(() => null))?.addresses ?? []).find((y: any) => y.id === String(f.saved_address_id))
     if (!x) return c.redirect("/checkout?edit=2", 303)
+    addrState = { building: x.building ?? null, flat: x.flat ?? null, road: x.road ?? null, block: x.block ?? null, area: x.area ?? x.city ?? null }
     addr = { first_name: x.first_name ?? nm.first_name, last_name: x.last_name ?? nm.last_name, address_1: addressLine({ ...x, label: null }).slice(0, 200), address_2: x.instructions ?? undefined, city: x.city ?? x.area ?? "", phone: x.phone ?? st.phone ?? "", country_code: x.country_code ?? "bh", postal_code: x.postal_code ?? undefined }
   } else {
-    const line = [s("building") && `Building ${s("building")}`, s("road") && `Road ${s("road")}`, s("area") && `Block/Area ${s("area")}`].filter(Boolean).join(", ")
-    if (!line) return c.redirect(`/checkout?edit=2&error=${encodeURIComponent(ctx.locale === "ar" ? "أدخل العنوان" : "Enter the address")}`, 303)
+    const typed = { building: s("building") || null, road: s("road") || null, area: s("area") || null }
+    // Stored for the merchant in one language; the shopper's summary is rendered from the fields in their language.
+    const line = addressLine(typed, "en")
+    if (!line) return c.redirect("/checkout?edit=2&error=address", 303)
+    addrState = typed
     addr = { ...nm, phone: st.phone ?? "", address_1: line.slice(0, 200), address_2: s("instructions", 200) || undefined, city: s("city") || s("area") || "Manama", country_code: "bh" }
     if (ctx.loggedIn && f.save_address === "1") await store.customer("POST", "/account/addresses", { first_name: nm.first_name || null, last_name: nm.last_name || null, phone: st.phone ?? null, country_code: "bh", area: s("area") || null, road: s("road") || null, building: s("building") || null, city: s("city") || null, instructions: s("instructions", 300) || null }).catch(() => undefined)
   }
   try {
     await store.updateCart(cart.id, { shipping_address: addr, billing_address: addr })
     await store.call("POST", `/store/carts/${cart.id}/shipping-methods`, { option_id: option.id }, { auth: true })
-    await saveState(store, await store.cart(cart.id), { option_id: option.id })
-  } catch (e) { return c.redirect(`/checkout?edit=2&error=${encodeURIComponent(e instanceof StoreApiError ? e.message : ctx.t.error_generic)}`, 303) }
+    await saveState(store, await store.cart(cart.id), { option_id: option.id, addr: st.mode === "pickup" ? null : addrState })
+  } catch (e) { return c.redirect(`/checkout?edit=2&error=${codeOf(e)}`, 303) }
   return c.redirect("/checkout", 303)
 })
 
 app.post("/checkout/payment", async (c) => {
   const { store, ctx } = await context(c)
+  if (!(await canTakeOrders(store, ctx))) return c.redirect("/cart", 303)
   const id = getCookie(c, "fos_cart")
   const cart = id ? await store.cart(id).catch(() => null) : null
   if (!cart) return c.redirect("/cart", 303)
@@ -555,37 +718,45 @@ app.post("/checkout/payment", async (c) => {
   // Only methods the server reports for this business and this delivery choice are accepted.
   const ok = pv.startsWith("offline:") ? (await store.offlineMethods()).some((m) => `offline:${m.method}` === pv && (m.applies_to === "any" || m.applies_to === st.mode))
     : pv.startsWith("sandbox:") ? sandboxCheckout(ctx) : (await store.paymentProviders()).some((p) => p.id === pv && (p.mode === "live" || sandboxCheckout(ctx)))
-  if (!ok) return c.redirect(`/checkout?edit=3&error=${encodeURIComponent(ctx.t.checkout_closed)}`, 303)
+  if (!ok) return c.redirect("/checkout?edit=3&error=closed", 303)
   await saveState(store, cart, { provider: pv })
   return c.redirect("/checkout", 303)
 })
 
 app.post("/checkout/complete", async (c) => {
   const { store, ctx } = await context(c)
+  if (!(await canTakeOrders(store, ctx))) return c.redirect("/cart", 303)
   const id = getCookie(c, "fos_cart")
   if (!id) return c.redirect("/cart", 303)
   const f = await c.req.parseBody()
+  // The cart's own delivery choice (saved state and shipping method), and the posted one, must still be enabled,
+  // read live (never a cached or stale list).
+  const cart = await store.cart(id).catch(() => null)
+  if (!cart) return c.redirect("/cart", 303)
+  const live = await store.deliveryOptionsLive().catch(() => [] as any[])
+  const chosen = [String(f.option_id ?? ""), stateOf(cart).option_id, ...(cart.shipping_methods ?? []).map((m: any) => m.shipping_option_id)].filter(Boolean) as string[]
+  if (!chosen.length || !chosen.every((o) => live.some((x: any) => x.id === o))) return c.redirect("/checkout?edit=2&error=generic", 303)
   const choice = String(f.provider ?? (f.scenario ? `sandbox:${f.scenario}` : "sandbox:success"))
   if (choice.startsWith("offline:")) {
     // Offline payment: the order is placed NOT PAID; the business records the payment when it receives it.
     const method = choice.slice(8)
-    if (!(await store.offlineMethods()).some((m) => m.method === method)) return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.checkout_closed)}`, 303)
+    if (!(await store.offlineMethods()).some((m) => m.method === method)) return c.redirect("/checkout?edit=3&error=closed", 303)
     try {
       const r = await store.placeOfflineOrder(id, String(f.option_id), method)
-      if (r.type !== "order") return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.error_generic)}`, 303)
+      if (r.type !== "order") return c.redirect("/checkout?edit=3&error=generic", 303)
       deleteCookie(c, "fos_cart", { path: "/" })
       setCookie(c, "fos_last_order", r.order.id, { ...COOKIE, maxAge: 3600 })
       setCookie(c, "fos_last_method", method, { ...COOKIE, maxAge: 3600 })
       return c.redirect(`/order/${r.order.id}`, 303)
     } catch (e: any) {
       const mismatch = /needs a (pickup|delivery) option|method_needs/i.test(String(e?.message ?? ""))
-      return c.redirect(`/checkout?error=${encodeURIComponent(mismatch ? ctx.t.error_offline_mismatch : ctx.t.error_generic)}`, 303)
+      return c.redirect(`/checkout?edit=3&error=${mismatch ? "mismatch" : codeOf(e)}`, 303)
     }
   }
   if (!choice.startsWith("sandbox:")) {
     // Gateway payment: the provider's page takes the payment; Sedra confirms it server-side on return.
     const g = (await store.paymentProviders()).find((p) => p.id === choice && p.provider !== "sedra_sandbox")
-    if (!g || (g.mode !== "live" && !sandboxCheckout(ctx))) return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.checkout_closed)}`, 303)
+    if (!g || (g.mode !== "live" && !sandboxCheckout(ctx))) return c.redirect("/checkout?edit=3&error=closed", 303)
     try {
       if (g.mode !== "live" && ctx.tenant.demo_data === false && !ctx.tenant.is_test_business) await store.updateCart(id, { metadata: { sedra_test_checkout: true, test_checkout_via: "preview" } })
       const url = new URL(c.req.url)
@@ -593,21 +764,21 @@ app.post("/checkout/complete", async (c) => {
       if (!to || !/^https:\/\//.test(to)) throw new Error("no payment page")
       return c.redirect(to, 303)
     } catch {
-      return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.error_payment)}`, 303)
+      return c.redirect("/checkout?edit=3&error=payment", 303)
     }
   }
   const scenario = choice === "sandbox:decline" ? "decline" : "success"
-  if (!sandboxCheckout(ctx)) return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.checkout_closed)}`, 303)
+  if (!sandboxCheckout(ctx)) return c.redirect("/checkout?edit=3&error=closed", 303)
   try {
     // Mark controlled test orders on real merchants so staff and reports can tell them apart.
     if (ctx.tenant.demo_data === false && !ctx.tenant.is_test_business) await store.updateCart(id, { metadata: { sedra_test_checkout: true, test_checkout_via: "preview" } })
     const r = await store.placeOrder(id, String(f.option_id), scenario)
-    if (r.type !== "order") return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.error_payment)}`, 303)
+    if (r.type !== "order") return c.redirect("/checkout?edit=3&error=payment", 303)
     deleteCookie(c, "fos_cart", { path: "/" })
     setCookie(c, "fos_last_order", r.order.id, { ...COOKIE, maxAge: 3600 })
     return c.redirect(`/order/${r.order.id}`, 303)
   } catch (e) {
-    return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.error_payment)}`, 303)
+    return c.redirect("/checkout?edit=3&error=payment", 303)
   }
 })
 
@@ -618,56 +789,146 @@ app.get("/checkout/return", async (c) => {
   if (!id) return c.redirect("/cart", 303)
   try {
     const r = await store.completeCart(id)
-    if (r.type !== "order") return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.error_payment)}`, 303)
+    if (r.type !== "order") return c.redirect("/checkout?edit=3&error=payment", 303)
     deleteCookie(c, "fos_cart", { path: "/" })
     setCookie(c, "fos_last_order", r.order.id, { ...COOKIE, maxAge: 3600 })
     return c.redirect(`/order/${r.order.id}`, 303)
   } catch {
-    return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.error_payment)}`, 303)
+    return c.redirect("/checkout?edit=3&error=payment", 303)
   }
 })
 
+/**
+ * Variant choices as links (SFX-13): one group per product option, or one group of variants when the product has no
+ * options. Each value links to the variant that keeps the other current choices (else the first with that value), so
+ * the server renders that variant's price, stock and photo without JavaScript.
+ */
+type Choice = { value: string; variant: string; on: boolean; out: boolean }
+function variantChoices(p: any, chosen: any): { title: string; selected: string; values: Choice[] }[] {
+  const variants: any[] = p.variants ?? []
+  if (variants.length < 2) return []
+  const val = (v: any, optId: string) => (v.options ?? []).find((x: any) => x.option_id === optId || x.option?.id === optId)?.value
+  const options = (p.options ?? []).filter((o: any) => variants.some((v) => val(v, o.id) != null))
+  if (!options.length) return [{ title: "", selected: "", values: variants.map((v) => ({ value: v.title ?? "", variant: v.id, on: v.id === chosen?.id, out: variantStock(v) <= 0 })) }]
+  return options.map((o: any) => {
+    const values = [...new Set(variants.map((v) => val(v, o.id)).filter((x) => x != null))] as string[]
+    return {
+      title: o.title ?? "",
+      selected: val(chosen, o.id) ?? "",
+      values: values.map((value) => {
+        const keep = (v: any) => options.every((x: any) => (x.id === o.id ? val(v, x.id) === value : val(v, x.id) === val(chosen, x.id)))
+        const target = variants.find(keep) ?? variants.find((v) => val(v, o.id) === value)
+        return { value, variant: target.id, on: val(chosen, o.id) === value, out: variantStock(target) <= 0 }
+      }),
+    }
+  })
+}
+
+/**
+ * The products behind cart and order lines (one cached catalogue read): Arabic titles, which live on the product and
+ * not on the line, and each variant's stock, so the cart stepper never offers more than can be bought (SFX-15).
+ */
+async function lineProducts(store: Store, ctx: Ctx, items: any[]): Promise<{ titles: Record<string, string>; stock: Record<string, number> }> {
+  const ids = [...new Set(items.map((i) => i.product_id ?? i.variant?.product_id).filter(Boolean))] as string[]
+  if (!ids.length) return { titles: {}, stock: {} }
+  const r = await store.products(ctx.tenant.region_id, { ids, limit: ids.length }).catch(() => ({ products: [] }))
+  const list: any[] = r.products ?? []
+  return {
+    titles: ctx.locale === "ar" ? Object.fromEntries(list.filter((p) => p.metadata?.title_ar).map((p) => [p.id, p.metadata.title_ar])) : {},
+    stock: Object.fromEntries(list.flatMap((p) => (p.variants ?? []).map((v: any) => [v.id, variantStock(v)]))),
+  }
+}
+const arabicTitles = async (store: Store, ctx: Ctx, items: any[]) => (await lineProducts(store, ctx, items)).titles
+const lineTitle = (ctx: Ctx, i: any, ar: Record<string, string>) => loc(ctx.locale, i.product_title ?? i.title, ar[i.product_id ?? i.variant?.product_id] ?? i.variant?.product?.metadata?.title_ar)
+
+/**
+ * Order confirmation (SFX-08): what happens next, the payment state in plain words, delivery or pickup details, how to
+ * reach the store, a printable receipt, and "save this order to your account" through the existing guest-order claim.
+ */
 app.get("/order/:id", async (c) => {
   const { store, ctx } = await context(c)
   const oid = c.req.param("id")
   // Only the buyer's browser (cookie) or a logged-in customer can view the confirmation page.
-  if (getCookie(c, "fos_last_order") !== oid && !ctx.loggedIn) return errorPage(c, ctx, "404", 404)
+  if (getCookie(c, "fos_last_order") !== oid && !ctx.loggedIn) return errorPage(c, ctx, ctx.t.not_found, 404)
   const o = await store.order(oid).catch(() => null)
-  if (!o) return errorPage(c, ctx, "404", 404)
+  if (!o) return errorPage(c, ctx, ctx.t.not_found, 404)
   const lastMethod = getCookie(c, "fos_last_method")
-  const pay = lastMethod ? (await store.offlineMethods()).find((m) => m.method === lastMethod) : undefined
+  const [offline, delivery, titles] = await Promise.all([store.offlineMethods(), store.deliveryOptions(), arabicTitles(store, ctx, o.items ?? [])])
+  const pay = lastMethod ? offline.find((m) => m.method === lastMethod) : undefined
   const ar = ctx.locale === "ar"
+  const sm = (o.shipping_methods ?? [])[0]
+  const opt = delivery.find((x: any) => x.id === sm?.shipping_option_id)
+  const pickup = opt?.kind === "pickup"
+  const methodName = opt ? (ar && opt.name_ar) || opt.name : sm?.name
+  const ps = String(o.payment_status ?? "")
+  const payState = pay ? ctx.t.payment_pending : ["captured", "paid"].includes(ps) ? ctx.t.pay_paid : ps === "authorized" ? ctx.t.pay_authorized : ctx.t.pay_not_yet
+  const test = ctx.tenant.demo_data !== false || ctx.tenant.is_test_business === true || ctx.preview === true
+  const a = o.shipping_address
+  const steps = [ctx.t.st_received, ctx.t.st_preparing, pickup ? ctx.t.st_ready : ctx.t.st_on_the_way, pickup ? ctx.t.st_collected : ctx.t.st_delivered]
   return c.html(
-    <Layout ctx={ctx} title={`${ctx.t.order} #${o.display_id}`}>
+    <Layout ctx={ctx} title={`${ctx.t.order} #${o.display_id}`} noindex>
       <div class="confirm">
         <span class="ok-mark" aria-hidden="true">✓</span>
-        <h1>{ar ? "تم استلام طلبك" : "Order received"}</h1>
+        <h1>{ctx.t.order_received}</h1>
         <p>{ctx.t.order} #{o.display_id}</p>
-        {pay ? <p><span class="chip">{ar ? "الدفع معلّق" : "Payment pending"}</span></p> : null}
-        {pay ? <p class="small muted">{ar ? "اتبع تعليمات الدفع أدناه. لن يُسجَّل الطلب كمدفوع حتى يستلم المتجر المبلغ." : "Follow the payment instructions below. Your order is not marked paid until the store receives it."}</p> : null}
-        <div class="row" style="justify-content:center">{ctx.loggedIn ? <a class="btn" href={`/account/orders/${o.id}`}>{ar ? "عرض الطلب" : "View order"}</a> : null}<a class="btn ghost" href="/products">{ctx.t.continue_shopping}</a></div>
+        <ol class="timeline" aria-label={ctx.t.next_steps}>{steps.map((x, i) => <li class={i === 0 ? "done" : ""} aria-current={i === 0 ? "step" : undefined}>{x}</li>)}</ol>
       </div>
-      {pay ? (
-        <div class="panel">
-          <h2>{ctx.t.payment_instructions}: {ar ? pay.name_ar : pay.name_en}</h2>
-          {(ar ? pay.instructions_ar : pay.instructions_en) ? <p>{ar ? pay.instructions_ar : pay.instructions_en}</p> : null}
-          {pay.bank ? (
-            <table class="lines">
-              <tr><td>{ctx.t.bank_name}</td><td>{pay.bank.bank_name}</td></tr>
-              <tr><td>{ctx.t.account_name}</td><td>{pay.bank.account_name}</td></tr>
-              <tr><td>{ctx.t.iban}</td><td dir="ltr">{pay.bank.iban}</td></tr>
-              {pay.bank.swift ? <tr><td>{ctx.t.swift}</td><td dir="ltr">{pay.bank.swift}</td></tr> : null}
-            </table>
-          ) : null}
-          {pay.bank && (ar ? pay.bank.reference_instructions_ar : pay.bank.reference_instructions_en) ? <p class="small">{ar ? pay.bank.reference_instructions_ar : pay.bank.reference_instructions_en} #{o.display_id}</p> : null}
+      <div class="two confirm-grid">
+        <div>
+          <section class="panel" aria-labelledby="pay-h">
+            <h2 id="pay-h">{ctx.t.payment}</h2>
+            <p><span class="chip">{payState}</span>{!pay && test && ps ? <span class="small muted"> · {ctx.t.pay_test}</span> : null}</p>
+            {pay ? <p class="small muted">{ctx.t.follow_instructions}</p> : null}
+            {pay ? (
+              <>
+                <h3>{ctx.t.payment_instructions}: {ar ? pay.name_ar : pay.name_en}</h3>
+                {(ar ? pay.instructions_ar : pay.instructions_en) ? <p><bdi>{ar ? pay.instructions_ar : pay.instructions_en}</bdi></p> : null}
+                {pay.bank ? (
+                  <table class="lines">
+                    <tr><td>{ctx.t.bank_name}</td><td><bdi>{pay.bank.bank_name}</bdi></td></tr>
+                    <tr><td>{ctx.t.account_name}</td><td><bdi>{pay.bank.account_name}</bdi></td></tr>
+                    <tr><td>{ctx.t.iban}</td><td dir="ltr">{pay.bank.iban}</td></tr>
+                    {pay.bank.swift ? <tr><td>{ctx.t.swift}</td><td dir="ltr">{pay.bank.swift}</td></tr> : null}
+                  </table>
+                ) : null}
+                {pay.bank && (ar ? pay.bank.reference_instructions_ar : pay.bank.reference_instructions_en) ? <p class="small"><bdi>{ar ? pay.bank.reference_instructions_ar : pay.bank.reference_instructions_en}</bdi> #{o.display_id}</p> : null}
+              </>
+            ) : null}
+          </section>
+          <section class="panel" aria-labelledby="del-h">
+            <h2 id="del-h">{pickup ? ctx.t.pickup_details : ctx.t.delivery_details}</h2>
+            {methodName ? <p><strong><bdi>{methodName}</bdi></strong></p> : null}
+            {pickup && opt?.pickup ? <p class="small muted"><bdi>{[opt.pickup.name, opt.pickup.address, opt.pickup.city, opt.pickup.hours].filter(Boolean).join(" · ")}</bdi></p> : null}
+            {!pickup && a ? <p class="small muted"><bdi>{[a.address_1, a.address_2, a.city].filter(Boolean).join(ctx.t.list_sep)}</bdi></p> : null}
+            <p class="small">{pickup ? ctx.t.next_pickup : ctx.t.next_delivery}</p>
+          </section>
+          <section class="panel no-print" aria-labelledby="help-h">
+            <h2 id="help-h">{ctx.t.questions}</h2>
+            <ContactActions ctx={ctx} about={`${ctx.t.order} #${o.display_id}`} />
+            {!ctx.site?.contact?.whatsapp && !ctx.site?.contact?.phone && !ctx.site?.contact?.email ? <p class="small muted">{ctx.t.keep_number}</p> : null}
+          </section>
         </div>
-      ) : null}
-      <div class="panel">
-        <h2>{ctx.t.order} #{o.display_id}</h2>
-        <table class="lines">{(o.items ?? []).map((i: any) => <tr><td>{i.title}</td><td>× {i.quantity}</td><td class="price">{money(Number(i.unit_price) * Number(i.quantity), o.currency_code, ctx.locale)}</td></tr>)}</table>
-        <Totals o={o} ctx={ctx} />
+        <div>
+          <section class="panel receipt" aria-labelledby="rc-h">
+            <h2 id="rc-h">{ctx.t.order} #{o.display_id}</h2>
+            <table class="lines">{(o.items ?? []).map((i: any) => <tr><td><bdi>{lineTitle(ctx, i, titles)}</bdi></td><td>× {i.quantity}</td><td class="price">{money(lineAmount(i).total, o.currency_code, ctx.locale)}</td></tr>)}</table>
+            <Totals o={o} ctx={ctx} />
+            <p class="small muted no-print">{ctx.t.print_hint}</p>
+          </section>
+          <section class="panel no-print" aria-labelledby="save-h">
+            <h2 id="save-h">{ctx.t.save_order}</h2>
+            {ctx.loggedIn ? (
+              <form method="post" action="/account/claim"><button class="btn" type="submit">{ctx.t.save_order_btn}</button></form>
+            ) : (
+              <>
+                <p class="small">{ctx.t.save_order_text}</p>
+                <a class="btn" href={`/account/login?next=${encodeURIComponent("/account/orders?claim=1")}`}>{ctx.t.save_order_signin}</a>
+              </>
+            )}
+          </section>
+        </div>
       </div>
-      <a class="btn ghost" href="/products">{ctx.t.continue_shopping}</a>
+      <a class="btn ghost no-print" href="/products">{ctx.t.continue_shopping}</a>
     </Layout>
   )
 })
@@ -731,7 +992,7 @@ app.post("/account/register", async (c) => {
     await signIn(c, await store.register(String(f.email), String(f.password), String(f.first_name).slice(0, 60), String(f.last_name).slice(0, 60)))
     return c.redirect(registerNext(c, f.next) || "/account", 303)
   } catch (e) {
-    return c.html(authForm(ctx, "register", e instanceof StoreApiError ? e.message : ctx.t.error_generic, registerNext(c, f.next)), 400)
+    return c.html(authForm(ctx, "register", e instanceof StoreApiError && e.status < 500 ? ctx.t.error_register : ctx.t.error_generic, registerNext(c, f.next)), 400)
   }
 })
 
@@ -757,16 +1018,51 @@ app.get("/sitemap.xml", async (c) => {
 
 app.get("/health", (c) => c.json({ service: "sedra-storefront", ok: true }))
 
-app.onError((err, c) => {
+app.notFound(async (c) => {
+  const { ctx } = await context(c)
+  return errorPage(c, ctx, ctx.t.not_found, 404)
+})
+
+/** Standalone page when even the store's own settings cannot be loaded (backend down or restarting). */
+const unavailablePage = (c: C) =>
+  c.html(
+    `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>المتجر غير متاح مؤقتًا · Temporarily unavailable</title><style>body{margin:0;font:17px/1.6 system-ui,sans-serif;background:#fff;color:#111;display:grid;place-items:center;min-height:100vh;padding:24px;text-align:center}main{max-width:480px}h1{font-size:24px;margin:0 0 8px}p{margin:0 0 20px}a{display:inline-block;padding:12px 20px;border-radius:8px;background:#111;color:#fff;text-decoration:none}a:focus-visible{outline:3px solid #111;outline-offset:2px;box-shadow:0 0 0 2px #fff}hr{margin:28px 0;border:0;border-top:1px solid #ddd}</style></head><body><main><h1>المتجر غير متاح مؤقتًا</h1><p>نعمل على إعادته خلال لحظات. يرجى المحاولة مرة أخرى.</p><a href="./">حاول مرة أخرى</a><hr><div lang="en" dir="ltr"><h1>This store is temporarily unavailable</h1><p>It should be back in a moment. Please try again.</p><a href="./">Try again</a></div></main></body></html>`,
+    503,
+    { "retry-after": "30", "cache-control": "no-store" },
+  )
+
+app.onError(async (err, c) => {
   console.error(err)
-  return c.text("Something went wrong / حدث خطأ", 500)
+  // Backend unreachable or timed out: say so with Retry-After; never a bare status or an internal message.
+  if (err instanceof StoreApiError && err.status === 503) return unavailablePage(c)
+  try {
+    const { ctx } = await context(c)
+    return errorPage(c, ctx, ctx.t.error_generic, 500)
+  } catch {
+    return unavailablePage(c)
+  }
 })
 
 export default {
   async fetch(req: Request, env: Env, ctx: any) {
     setCatalogImageSizes(env.CATALOG_IMAGE_SIZES === "1")
+    const url = new URL(req.url)
+    if (url.pathname === "/_sedra/edge-health") return readEdgeHealth(req, env)
+    const obs = new Obs(ctx)
     // Per-request copy: the shopper's IP (set by Cloudflare's edge) is signed on Core calls (medusa.ts, client-ip.ts).
-    const e: Env = { ...env, CLIENT_IP: req.headers.get("cf-connecting-ip") ?? undefined }
-    return (await handleAddress(app, req, e, ctx)) ?? app.fetch(req, e, ctx)
+    const e: Env = { ...env, OBS: obs, CLIENT_IP: req.headers.get("cf-connecting-ip") ?? undefined }
+    let res: Response
+    try {
+      res = (await handleAddress(app, req, e, ctx)) ?? (await app.fetch(req, e, ctx))
+    } catch (err) {
+      // Outside the app (address resolution): same answer as the app's unavailable page, never an internal message.
+      console.error(JSON.stringify({ msg: "storefront.error", kind: err instanceof StoreApiError ? `core_${err.status}` : "error" }))
+      res = new Response("Temporarily unavailable. Please try again. / غير متاح مؤقتًا. يرجى المحاولة مرة أخرى.", { status: 503, headers: { "retry-after": "30", "cache-control": "no-store", "content-type": "text/plain; charset=utf-8" } })
+    }
+    const inner = env.ROOT_HOST && url.hostname === env.ROOT_HOST ? "/" + url.pathname.split("/").slice(2).join("/") : url.pathname
+    return obs.finish(req, res, routeOf(inner))
+  },
+  async scheduled(event: { cron?: string }, env: Env, ctx: { waitUntil: (p: Promise<unknown>) => void }) {
+    ctx.waitUntil(runEdgeProbe(env, event?.cron))
   },
 }
