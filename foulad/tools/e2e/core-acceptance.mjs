@@ -563,10 +563,12 @@ await check("api clients: a business owner issues, lists and revokes a credentia
   assert(asApp.status === 403 && asApp.json?.error?.details?.reason === "api_credential_not_allowed", `credential on app API ${asApp.status}`)
 })
 await adminCheck("api clients: a platform administrator without membership cannot issue a merchant credential (ADR 0015)", async () => {
-  const r = await http("POST", `/sedra/app/businesses/${NOQAT}/api-clients`, { token: admin, body: { name: `QA key ${rid()}`, preset: "read_only", role: "viewer", expires_in_days: 1 } })
   const me = (await http("GET", "/sedra/app/me", { token: admin })).json
-  if (me?.businesses?.some((b) => b.handle === NOQAT && b.role === "owner")) return // an owner by membership may
-  assert(r.status === 403, `platform admin issued a merchant credential: ${r.status}`)
+  const own = new Set((me?.businesses ?? []).filter((b) => b.role === "owner").map((b) => b.handle))
+  const target = [NOQAT, MKT, "arab-backup", "qa-market", "midad-store", QA].find((h) => !own.has(h))
+  assert(target, "the platform administrator owns every candidate business")
+  const r = await http("POST", `/sedra/app/businesses/${target}/api-clients`, { token: admin, body: { name: `QA key ${rid()}`, preset: "read_only", role: "viewer", expires_in_days: 1 } })
+  assert(r.status === 403, `platform admin issued a merchant credential for ${target}: ${r.status}`)
 })
 await check("dashboard: per-currency sales, counts and attention (merchant sales, never Sedra revenue)", async () => {
   const d = await http("GET", `/sedra/app/businesses/${QA}/dashboard?environment=sandbox&timezone=Asia/Bahrain`, { token: admin })

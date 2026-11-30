@@ -117,13 +117,16 @@ export async function merchantOnlyChecks(h) {
     const offered = (opts.json?.businesses ?? []).map((b) => b.handle)
     const outside = offered.filter((x) => !(me?.businesses ?? []).some((b) => b.handle === x))
     assert(!outside.length, `consent offers businesses outside the admin's memberships: ${outside.join(",")}`)
-    if (own.has(TENANT)) throw skip(`the platform administrator is an owner of ${TENANT}; the refusals below need a business they do not own`)
-    const az = await core("POST", "/sedra/app/ai/authorizations", { token: admin, body: { tenant: TENANT, access: "read_only", client: { name: "ADR 0015 check" } } })
-    assert(az.status === 403, `admin authorized an assistant for ${TENANT}: ${az.status}`)
-    const cc = await core("POST", `/sedra/app/businesses/${TENANT}/ai/connections`, { token: admin, body: { access: "read_only", expires_in_days: 1 } })
-    assert(cc.status === 403, `admin created a connect code for ${TENANT}: ${cc.status}`)
-    const key = await core("POST", `/sedra/app/businesses/${TENANT}/api-clients`, { token: admin, body: { name: "ADR 0015 check", preset: "read_only", role: "viewer", expires_in_days: 1 } })
-    assert(key.status === 403, `admin issued a merchant credential for ${TENANT}: ${key.status}`)
+    // A local business the administrator does not own (the seeded administrator may own the QA business).
+    const target = [OTHER_TEST, REAL, "noqat", "qa-market", "midad-store", TENANT].find((x) => x && !own.has(x))
+    if (!target) throw skip("the platform administrator owns every candidate business")
+    const az = await core("POST", "/sedra/app/ai/authorizations", { token: admin, body: { tenant: target, access: "read_only", client: { name: "ADR 0015 check" } } })
+    assert(az.status === 403, `admin authorized an assistant for ${target}: ${az.status}`)
+    const cc = await core("POST", `/sedra/app/businesses/${target}/ai/connections`, { token: admin, body: { access: "read_only", expires_in_days: 1 } })
+    assert(cc.status === 403, `admin created a connect code for ${target}: ${cc.status}`)
+    const key = await core("POST", `/sedra/app/businesses/${target}/api-clients`, { token: admin, body: { name: "ADR 0015 check", preset: "read_only", role: "viewer", expires_in_days: 1 } })
+    assert(key.status === 403, `admin issued a merchant credential for ${target}: ${key.status}`)
+    return `refused on ${target}`
   })
 
   // Cleanup: the credential issued in MO3.
