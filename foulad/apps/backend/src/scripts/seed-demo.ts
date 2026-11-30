@@ -122,6 +122,9 @@ export default async function seedDemo({ container }: ExecArgs) {
   }
   await ensureClient("operator", "QA operator (QA Shop + Noqat)", ALL_SCOPES.filter((s) => s !== "payments:sensitive"), [["qa-shop", "manager"], ["noqat", "viewer"]])
   await ensureClient("midad_readonly", "Midad read-only assistant", READ_ONLY_SCOPES, [["midad-store", "viewer"]])
+  // Read-only key for the isolation partner (arab-backup, a test business) used by the acceptance suite.
+  // qa-fixtures.mjs creates the same key on targets where this seed cannot run (production).
+  await ensureClient("isolation_readonly", "QA read-only assistant (isolation partner)", READ_ONLY_SCOPES, [["arab-backup", "viewer"]])
   await ensureClient("finance", "Finance assistant (refund proposals)", [...READ_ONLY_SCOPES, "payments:sensitive"], [["qa-shop", "manager"], ["arab-backup", "manager"]])
 
   // A merchant (non-platform) owner for Midad, used to verify admin isolation.
@@ -130,6 +133,13 @@ export default async function seedDemo({ container }: ExecArgs) {
   if (!(await tenants.listTenantMembers({ actor_type: "user", actor_id: midadOwner.user.id })).length) {
     await tenants.createTenantMembers({ tenant_id: provisioned["midad-store"].tenant_id, actor_type: "user", actor_id: midadOwner.user.id, role: "owner" })
   }
+  // The acceptance suite's isolation partner is arab-backup (a test business): the same merchant owner holds an
+  // owner seat there, as qa-fixtures.mjs arranges on targets where this seed cannot run.
+  const isolationPartner = provisioned["arab-backup"]?.tenant_id
+  if (isolationPartner && !(await tenants.listTenantMembers({ tenant_id: isolationPartner, actor_type: "user", actor_id: midadOwner.user.id })).length) {
+    await tenants.createTenantMembers({ tenant_id: isolationPartner, actor_type: "user", actor_id: midadOwner.user.id, role: "owner" })
+  }
+  if (secrets.midad_owner && !secrets.isolation_owner) { secrets.isolation_owner = secrets.midad_owner; save() }
 
   // Option (b): marketplaces with vendors. Vendor products are created BY the vendor accounts (exercises vendor scoping).
   // The Sedra Marketplace keeps its sample vendors for local development; the suites use the QA marketplace.
