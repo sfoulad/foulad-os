@@ -66,6 +66,15 @@ are affected.
    the note); actions taken in a provider portal exist only there and in the ticket. Tell the business which
    shopper was refunded so they can ask them to sign in and order again.
 
+**Same procedure for a refused delivery option** (`Reason: delivery_option_unavailable`): the shopper paid, then
+the business disabled or removed the chosen delivery option (or pickup point) before the webhook completed the
+cart. The backend logs a warning `cart completion refused: Reason: delivery_option_unavailable cart=… cause=…
+option=… tenant=…` and writes an audit row (`capability = 'checkout.complete.delivery_option_refused'`,
+`status = 'denied'`, `input_redacted` holds the cart id, cause and option id, `tenant_id` the business). Find it
+with the query in step 1 or in the audit log, follow steps 2 to 4 (refund note "Checkout refused: delivery option
+no longer available"), and tell the business which shopper was refunded so they can order again with another
+option.
+
 ## Restore
 
 ```bash

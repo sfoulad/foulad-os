@@ -250,7 +250,7 @@ describe("AI connections on an invitation demotion by a QA session (acceptInvita
 
   it("a QA sign-in that applies a demoting invitation on a permanent business keeps others' connections and audits the skip", async () => {
     const f = inviteFixture(PERM)
-    await userForIdentity(f.c as any, { provider: "dev", subject: `dev:${USERS.u_leaving}`, email: USERS.u_leaving, emailVerified: true, privateRelay: false, credential: "qa" } as any)
+    await userForIdentity(f.c as any, { provider: "dev", subject: `dev:${USERS.u_leaving}`, email: USERS.u_leaving, emailVerified: true, emailAuthoritative: true, privateRelay: false, credential: "qa" } as any)
     expect(f.accepted).toEqual([expect.objectContaining({ id: "inv_1", status: "accepted" })])
     // No session exists yet at sign-in, so only suite-issued connections may go.
     expect(f.revoked).toEqual(["c_suite"])
@@ -267,7 +267,7 @@ describe("AI connections on an invitation demotion by a QA session (acceptInvita
       expect(skipped(f.audits)).toEqual([])
     }
     const f = inviteFixture(PERM)
-    await userForIdentity(f.c as any, { provider: "apple", subject: "apple-sub", email: USERS.u_leaving, emailVerified: true, privateRelay: false } as any)
+    await userForIdentity(f.c as any, { provider: "apple", subject: "apple-sub", email: USERS.u_leaving, emailVerified: true, emailAuthoritative: true, privateRelay: false } as any)
     expect(f.revoked.sort()).toEqual(["c_app", "c_session", "c_suite"])
     expect(skipped(f.audits)).toEqual([])
     // A QA session on a business that is not permanent keeps the normal behaviour too.

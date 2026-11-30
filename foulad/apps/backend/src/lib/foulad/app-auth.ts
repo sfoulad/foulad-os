@@ -1,8 +1,9 @@
 import crypto from "crypto"
 import jwt from "jsonwebtoken"
 import { Modules } from "@medusajs/framework/utils"
-import { createUsersWorkflow } from "@medusajs/medusa/core-flows"
+import { createUsersWorkflow, updateUsersWorkflow } from "@medusajs/medusa/core-flows"
 import { APP_ACCESS_MODULE } from "../../modules/app-access"
+import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { actorFromUser } from "./actor"
@@ -15,6 +16,8 @@ import { isTestBusiness } from "./test-business"
 import { identityProvider, registerIdentityProvider, type VerifiedIdentity } from "./identity"
 import { assertWithinLimit, staffUsage } from "./business-modules"
 import type { Actor } from "./authz"
+import { adminLinkRequired, appleEmailAuthoritative, asciiEmail, claimTrue, emailProven, googleEmailAuthoritative, identityRowProves, ilikeExact, linkRequired, PROVEN_EMAIL_KEY, providerEmail } from "./identity-policy"
+export { adminLinkRequired, appleEmailAuthoritative, emailProven, googleEmailAuthoritative, ilikeExact, linkRequired } from "./identity-policy"
 
 type Container = any
 export type { VerifiedIdentity }
@@ -59,9 +62,11 @@ export async function verifyApple(identityToken: string, rawNonce: string | unde
   if (typeof rawNonce !== "string" || !rawNonce || rawNonce.length > 512) throw new FouladError("unauthenticated", "Apple nonce mismatch")
   if (typeof c.nonce !== "string" || !safeEqual(c.nonce, nonceCommitment(rawNonce))) throw new FouladError("unauthenticated", "Apple nonce mismatch")
   return {
-    provider: "apple", subject: String(c.sub), email: c.email ? String(c.email).toLowerCase() : null,
-    emailVerified: c.email_verified === true || c.email_verified === "true",
-    privateRelay: c.is_private_email === true || c.is_private_email === "true", name: fullName ?? null,
+    provider: "apple", subject: String(c.sub), email: providerEmail(c.email),
+    emailVerified: claimTrue(c.email_verified),
+    // Apple is authoritative only for its private relay addresses and Apple-owned domains (identity-policy.ts).
+    emailAuthoritative: appleEmailAuthoritative(providerEmail(c.email), claimTrue(c.email_verified), claimTrue(c.is_private_email)),
+    privateRelay: claimTrue(c.is_private_email) || /@privaterelay\.appleid\.com$/i.test(String(c.email ?? "")), name: fullName ?? null,
   }
 }
 
@@ -113,7 +118,10 @@ export async function verifyGoogle(idToken: string, nonce?: string): Promise<Ver
   } else if (nonce && (typeof c.nonce !== "string" || !safeEqual(c.nonce, nonce))) {
     throw mismatch()
   }
-  return { provider: "google", subject: String(c.sub), email: c.email ? String(c.email).toLowerCase() : null, emailVerified: c.email_verified === true, privateRelay: false, name: c.name ?? null }
+  const email = providerEmail(c.email)
+  const emailVerified = claimTrue(c.email_verified)
+  // The verified `sub` is the identity; the email is only a hint for linking, and only when Google is authoritative.
+  return { provider: "google", subject: String(c.sub), email, emailVerified, emailAuthoritative: googleEmailAuthoritative(email, emailVerified, c.hd), privateRelay: false, name: c.name ?? null }
 }
 
 function safeEqual(a: string, b: string) {
@@ -162,9 +170,9 @@ export const restrictedTestCredential = (kind: TestCredential) => kind === "qa" 
 export function verifyDev(secret: string, email: string): VerifiedIdentity {
   const kind = assertDevSecret(secret)
   const e = String(email).trim().toLowerCase()
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) throw new FouladError("invalid_input", "Valid email required")
+  if (!/^[\x21-\x3f\x41-\x7e]+@[\x21-\x3f\x41-\x7e]+\.[\x21-\x3f\x41-\x7e]+$/.test(e)) throw new FouladError("invalid_input", "Valid email required")
   if (restrictedTestCredential(kind) && !isTestEmail(e)) throw new FouladError("forbidden", "Developer sign-in is limited to test accounts", { reason: "test_accounts_only" })
-  return { provider: "dev", subject: `dev:${e}`, email: e, emailVerified: true, privateRelay: false, credential: kind }
+  return { provider: "dev", subject: `dev:${e}`, email: e, emailVerified: true, emailAuthoritative: true, privateRelay: false, credential: kind }
 }
 
 /* ---------------- Registered sign-in providers ---------------- */
@@ -224,40 +232,115 @@ export function superAdminBootstrapAllowed(id: VerifiedIdentity) {
 
 /* ---------------- Identity -> user ---------------- */
 
+/** An account counts as created BY a sign-in when its first sign-in row was made within this window of the account. */
+const CREATED_BY_SIGN_IN_MS = 60_000
+
+/**
+ * Whether this user's own email can be trusted as the person's (returns it lowercased) or not (null). Used before
+ * joining an account by email, before listing invitations, and for registration invitations.
+ *
+ * - Placeholder (`*.invalid`) and non-ASCII addresses: never.
+ * - The `sedra_email_proven` metadata marker equals it (written when a proven sign-in carried that address): yes.
+ * - One of the user's sign-in rows proves it by the domain rules (identityRowProves; also right for rows written
+ *   before this policy, with no data change): yes.
+ * - Otherwise it depends on who set the email. An account CREATED BY a sign-in (its first sign-in row dates from the
+ *   account's creation) got the address from that sign-in, which proved nothing (before this policy, a third-party
+ *   Google or Apple address): no. An account created by a trusted server path (an operator, a Medusa admin
+ *   invitation, which needs the emailed invite token, or a seed) has an address an operator assigned: yes. Merchant
+ *   users cannot self-register outside these paths.
+ */
+export async function userEmailProven(container: Container, user: { id: string; email?: string | null; metadata?: any; created_at?: any } | null | undefined) {
+  const email = user?.email ? String(user.email).toLowerCase() : null
+  if (!email || /\.invalid$/.test(email) || !asciiEmail(email)) return null
+  if (String(user!.metadata?.[PROVEN_EMAIL_KEY] ?? "").toLowerCase() === email) return email
+  const access = container.resolve(APP_ACCESS_MODULE)
+  const rows = await access.listAppIdentities({ user_id: user!.id }, { take: 50 })
+  if (rows.some((i: any) => identityRowProves(i, email))) return email
+  // Sign-in rows can be unlinked (hard delete), so "created by a sign-in" also looks at the account's sessions, which
+  // are only ever revoked, never deleted, and at any audited unlink: an account that has unlinked a sign-in method is
+  // judged as created by a sign-in (otherwise unlinking the original row would make a hijacked account look
+  // operator-made).
+  const [firstSession] = await access.listAppSessions({ user_id: user!.id }, { take: 1, order: { created_at: "ASC" } })
+  const times = [...rows, ...(firstSession ? [firstSession] : [])].map((r: any) => (r.created_at ? new Date(r.created_at).getTime() : NaN))
+  if (await hasUnlinked(container, user!.id)) return null
+  if (!times.length) return email
+  const created = user!.created_at ? new Date(user!.created_at).getTime() : NaN
+  const known = times.filter((t) => Number.isFinite(t))
+  // Unknown timestamps count as "created by a sign-in" (fails closed).
+  const bySignIn = !Number.isFinite(created) || known.length < times.length || Math.min(...known) - created <= CREATED_BY_SIGN_IN_MS
+  return bySignIn ? null : email
+}
+
+/** Whether the user ever unlinked a sign-in method (audited as me.identities.unlink). Fails closed on errors. */
+async function hasUnlinked(container: Container, userId: string) {
+  try {
+    const [row] = await container.resolve(AGENT_GOVERNANCE_MODULE).listAuditLogs({ actor_id: userId, capability: "me.identities.unlink" }, { take: 1 })
+    return !!row
+  } catch {
+    return true
+  }
+}
+
+/**
+ * Records that a proven sign-in carried this user's own email (the marker userEmailProven reads). Best effort: the
+ * marker only ever ADDS proof, so a failed write leaves the account judged by its sign-in rows and never blocks sign-in.
+ */
+async function markEmailProven(container: Container, userId: string, email: string) {
+  try {
+    const [u] = await container.resolve(Modules.USER).listUsers({ id: userId }, { take: 1 })
+    if (!u || String(u.email ?? "").toLowerCase() !== email || u.metadata?.[PROVEN_EMAIL_KEY] === email) return
+    await updateUsersWorkflow(container).run({ input: { updates: [{ id: userId, metadata: { ...(u.metadata ?? {}), [PROVEN_EMAIL_KEY]: email } }] } as any })
+  } catch (e: any) {
+    console.warn(`[sedra] proven-email marker not written: ${e?.name ?? "Error"}`)
+  }
+}
+
 export async function userForIdentity(container: Container, id: VerifiedIdentity) {
   const access = container.resolve(APP_ACCESS_MODULE)
   const users = container.resolve(Modules.USER)
+  const proven = emailProven(id)
   let [identity] = await access.listAppIdentities({ provider: id.provider, subject: id.subject }, { take: 1 })
   let userId: string | undefined = identity?.user_id
   if (!userId) {
-    // Link to an existing account only by a provider-verified email.
-    if (id.email && id.emailVerified) {
-      const [existing] = await users.listUsers({ email: id.email }, { take: 1 })
-      // Never merge a new sign-in into a privileged account automatically: platform administrators link
-      // additional methods from My Profile (proof of both identities). Configured super admins are exempt.
-      const configured = list(process.env.FOULAD_SUPERADMIN_EMAILS).map((e) => e.toLowerCase()).includes(id.email)
-      if (existing && !configured && (await container.resolve(TENANT_MODULE).listPlatformAdmins({ user_id: existing.id })).length) {
-        throw new FouladError("conflict", "Sign in with your existing method, then link this one from My Profile", { reason: "link_required" })
+    // Join an existing account only by a provider-verified ASCII email (compared case-insensitively).
+    if (id.email && id.emailVerified && asciiEmail(id.email)) {
+      const [existing] = await users.listUsers({ email: { $ilike: ilikeExact(id.email) } }, { take: 1 })
+      if (existing) {
+        // 1. This sign-in's email must be proven (Google: Gmail or Workspace with a matching `hd`; Apple: relay or
+        //    Apple domains). Checked first, so a platform administrator's account answers like any other.
+        if (!proven) throw linkRequired(id.provider)
+        // 2. Never merge a new sign-in into a privileged account automatically: platform administrators link
+        //    additional methods from My Profile (proof of both identities). Configured super admins are exempt.
+        const configured = list(process.env.FOULAD_SUPERADMIN_EMAILS).map((e) => e.toLowerCase()).includes(id.email)
+        if (!configured && (await container.resolve(TENANT_MODULE).listPlatformAdmins({ user_id: existing.id })).length) throw adminLinkRequired()
+        // 3. The account's OWN email must be proven too. An account created with an address its creator never
+        //    proved (before this policy, a third-party Google or Apple address) is never joined by the real owner's
+        //    sign-in: that would hand them an account someone else controls. No link, no second account.
+        if (!(await userEmailProven(container, existing))) throw linkRequired(id.provider)
+        userId = existing.id
       }
-      userId = existing?.id
     }
     if (!userId) {
       const [first, ...rest] = (id.name ?? "").split(" ")
-      const email = id.email && id.emailVerified ? id.email : `${id.provider}.${crypto.createHash("sha256").update(id.subject).digest("hex").slice(0, 16)}@users.sedra.invalid`
-      const { result } = await createUsersWorkflow(container).run({ input: { users: [{ email, first_name: first || null, last_name: rest.join(" ") || null }] } as any })
+      // Only a proven email becomes the account's email. A verified but non-authoritative one (a Google account on a
+      // third-party address) stays on the identity only, so it can never be found by email later (email-code sign-in,
+      // invitations, the super-admin list) and the address's real owner gets their own account.
+      const email = proven ? id.email! : `${id.provider}.${crypto.createHash("sha256").update(id.subject).digest("hex").slice(0, 16)}@users.sedra.invalid`
+      const { result } = await createUsersWorkflow(container).run({ input: { users: [{ email, first_name: first || null, last_name: rest.join(" ") || null, ...(proven ? { metadata: { [PROVEN_EMAIL_KEY]: email } } : {}) }] } as any })
       userId = result[0].id
     }
-    identity = await access.createAppIdentities({ provider: id.provider, subject: id.subject, email: id.email, email_verified: id.emailVerified, is_private_relay: id.privateRelay, user_id: userId, display_name: id.name ?? null })
+    identity = await access.createAppIdentities({ provider: id.provider, subject: id.subject, email: id.email, email_verified: proven, is_private_relay: id.privateRelay, user_id: userId, display_name: id.name ?? null })
   }
-  await access.updateAppIdentities({ id: identity.id, last_login_at: new Date(), ...(id.email ? { email: id.email, email_verified: id.emailVerified } : {}) })
+  await access.updateAppIdentities({ id: identity.id, last_login_at: new Date(), ...(id.email ? { email: id.email, email_verified: proven } : {}) })
+  if (proven) await markEmailProven(container, userId!, id.email!)
 
-  // Super-admin bootstrap from configuration (never from client input).
-  if (superAdminBootstrapAllowed(id) && id.email && id.emailVerified && list(process.env.FOULAD_SUPERADMIN_EMAILS).map((e) => e.toLowerCase()).includes(id.email)) {
+  // Super-admin bootstrap from configuration (never from client input), only for a proven email.
+  if (superAdminBootstrapAllowed(id) && proven && list(process.env.FOULAD_SUPERADMIN_EMAILS).map((e) => e.toLowerCase()).includes(id.email!)) {
     const tenants = container.resolve(TENANT_MODULE)
     if (!(await tenants.listPlatformAdmins({ user_id: userId })).length) await tenants.createPlatformAdmins({ user_id: userId })
   }
-  // Auto-accept pending invitations addressed to this verified, non-relay email.
-  if (id.email && id.emailVerified) {
+  // Auto-accept pending invitations addressed to this proven email. Anyone else redeems the invitation code.
+  if (proven) {
     const invites = await access.listInvitations({ email: id.email, status: "pending" }, { take: 50 })
     // A QA sign-in accepts as a QA session (never a platform admin), so the permanent-QA-business revoke rule applies.
     const actor: Actor | undefined = id.credential === "qa" ? { type: "user", id: userId!, scopes: "*", platformAdmin: false, memberships: {}, qaSession: true } : undefined
@@ -355,6 +438,8 @@ export async function revokeSession(container: Container, sessionId: string) {
 export async function appActor(container: Container, authorization?: string) {
   const token = authorization?.replace(/^Bearer\s+/i, "")
   if (!token) throw new FouladError("unauthenticated", "Sign in required")
+  // ADR 0015: API and AI connection credentials never use the Sedra app API (403 on every app route).
+  if (/^(fos|sdr)_(ai|int)_/.test(token.trim())) throw new FouladError("forbidden", "API and AI connection credentials cannot use the Sedra app API", { reason: "api_credential_not_allowed" })
   let claims: any
   try {
     claims = jwt.verify(token, signingKey(), { algorithms: ["HS256"], issuer: "foulad-os", audience: "foulad-app" })

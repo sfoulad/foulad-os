@@ -260,10 +260,20 @@ const storedKeys = (sid) => {
   try { return db.prepare("SELECT key FROM _cf_KV").all().map((r) => r.key) } finally { db.close() }
 }
 
+/** Every stored value of a session (keys and V8-serialized values) searched for a text, e.g. a plaintext credential. */
+const storageContains = (sid, text) => {
+  const db = sessionDb(sid)
+  try {
+    const needle = Buffer.from(text)
+    return db.prepare("SELECT key, value FROM _cf_KV").all().some((r) => String(r.key).includes(text) || (r.value != null && Buffer.from(r.value).includes(needle)) || (r.value != null && Buffer.from(r.value).includes(Buffer.from(text, "utf16le"))))
+  } finally { db.close() }
+}
+
 test("a plaintext credential left in session storage by pre-binding sessions is deleted", async () => {
   const bound = await open(A)
   const legacy = await open(A)
   assert.ok(!storedKeys(bound).includes("props"), "new sessions never store props")
+  assert.equal(storageContains(bound, A), false, "new sessions never store the credential text")
   await stopWorker()
   // Recreate what sessions opened before this change hold: start-time props with the plaintext Sedra credential.
   const legacyProps = v8.serialize({ apiToken: A, actorId: "apic_victim", actorName: "Victim connection" })
@@ -275,12 +285,15 @@ test("a plaintext credential left in session storage by pre-binding sessions is 
     db.close()
   }
   assert.ok(storedKeys(bound).includes("props") && storedKeys(legacy).includes("props"))
+  assert.ok(storageContains(bound, A) && storageContains(legacy, A), "the search finds the planted credential")
   await startWorker()
   assert.equal(executedAs(await echo(A, bound)), "apic_victim")
   // An unbound (pre-binding) session is not adopted, even by the credential that opened it: the client re-initializes.
   assert.equal((await echo(A, legacy)).status, 404)
   await stopWorker()
   for (const sid of [bound, legacy]) assert.ok(!storedKeys(sid).includes("props"), `props left in session ${sid}`)
+  // Not only the props key: no stored value of either session holds the credential text anywhere.
+  for (const sid of [bound, legacy]) assert.equal(storageContains(sid, A), false, `credential text left in session ${sid}`)
   await startWorker()
 })
 
