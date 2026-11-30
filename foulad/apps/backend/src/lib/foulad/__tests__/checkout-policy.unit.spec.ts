@@ -7,7 +7,7 @@ jest.mock("../onboarding/commercial-gate", () => ({ tenantsOfCart: (...a: any[])
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { DEVICE_MODULE } from "../../../modules/device"
-import { CHECKOUT_AUTH_COPY, checkoutPolicySummary, cartCheckoutNotice, cartSignInCheck, checkoutPolicy, checkoutPolicyOfCart, mayCompleteCart, resolveCheckoutPolicy, setGuestCheckout, signInRefusal, signInRefusalMessage, signInRequiredBody } from "../checkout-policy"
+import { CHECKOUT_AUTH_COPY, PHONE_SIGN_IN_ON_WEB, checkoutPolicySummary, cartCheckoutNotice, cartSignInCheck, checkoutPolicy, checkoutPolicyOfCart, mayCompleteCart, resolveCheckoutPolicy, setGuestCheckout, signInRefusal, signInRefusalMessage, signInRequiredBody } from "../checkout-policy"
 
 const LIVE = { email: true, apple: false, google: false, phone: false }
 const NONE = { email: false, apple: false, google: false, phone: false }
@@ -31,14 +31,21 @@ describe("checkout sign-in policy", () => {
   it("a requirement is never dropped while no sign-in method is live: checkout is blocked instead (decision 2)", () => {
     const p: any = resolveCheckoutPolicy({ checkout: { guest_checkout: false } }, NONE, false)
     expect(p).toMatchObject({ guest_checkout: false, sign_in_required: true, sign_in_available: false, checkout_blocked_reason: "sign_in_unavailable" })
-    expect(p.warning).toBe(CHECKOUT_AUTH_COPY.merchant_unavailable)
-    expect(p.warning).toMatch(/no eligible customer sign-in method .* is operational right now, so checkout is refused/)
+    expect(p.warning).toBe(CHECKOUT_AUTH_COPY.merchant_unavailable.en)
+    expect(p.warning).toMatch(/new or unverified shoppers can't check out\. Signed-in customers with a verified email or phone still can/)
+    expect(p.warning_user_message).toEqual(CHECKOUT_AUTH_COPY.merchant_unavailable)
+    expect(p.warning_user_message.ar).toMatch(/لا يستطيع المتسوقون الجدد أو غير الموثّقين إتمام الشراء/)
     expect(p.not_enforced_reason).toBeUndefined()
   })
-  it("an operational (production) phone method makes a requirement satisfiable (decision 2)", () => {
-    const p: any = resolveCheckoutPolicy({ checkout: { guest_checkout: false } }, { email: false, apple: false, google: false, phone: true }, false)
-    expect(p).toMatchObject({ sign_in_required: true, sign_in_available: true })
-    expect(p.checkout_blocked_reason).toBeUndefined()
+  it("phone alone does not make sign-in available while the web storefront has no phone sign-in (safe option)", async () => {
+    const phoneOnly = { email: false, apple: false, google: false, phone: true }
+    expect(PHONE_SIGN_IN_ON_WEB).toBe(false)
+    const p: any = resolveCheckoutPolicy({ checkout: { guest_checkout: false } }, phoneOnly, false)
+    expect(p).toMatchObject({ sign_in_required: true, sign_in_available: false, checkout_blocked_reason: "sign_in_unavailable" })
+    // ...so activation is refused, but phone still counts next to another method
+    const tenants = { retrieveTenant: async () => ({ id: "t1", settings: {} }), updateTenants: async () => undefined }
+    await expect(setGuestCheckout({ resolve: () => tenants }, "t1", false, phoneOnly)).rejects.toMatchObject({ details: { reason: "no_eligible_sign_in_method" } })
+    expect(resolveCheckoutPolicy({ checkout: { guest_checkout: false } }, { ...phoneOnly, google: true }, false).sign_in_available).toBe(true)
   })
   it("operational methods come from Core: in production, test-number-only phone does not count (decision 2)", () => {
     const real = jest.requireActual("../customer-auth-status")
@@ -95,14 +102,14 @@ describe("setGuestCheckout", () => {
     expect(f.updates).toHaveLength(2)
   })
   it("decision 4: platform admins see the persistent warning on the business detail", () => {
-    expect(checkoutPolicySummary({ settings: { checkout: { guest_checkout: false } } }, NONE)).toEqual({ sign_in_required: true, sign_in_available: false, source: "business", checkout_blocked_reason: "sign_in_unavailable", warning: CHECKOUT_AUTH_COPY.merchant_unavailable })
-    expect(checkoutPolicySummary({ settings: {} }, NONE)).toMatchObject({ sign_in_required: false, checkout_blocked_reason: null, warning: null })
+    expect(checkoutPolicySummary({ settings: { checkout: { guest_checkout: false } } }, NONE)).toEqual({ sign_in_required: true, sign_in_available: false, source: "business", checkout_blocked_reason: "sign_in_unavailable", warning: CHECKOUT_AUTH_COPY.merchant_unavailable.en, warning_user_message: CHECKOUT_AUTH_COPY.merchant_unavailable })
+    expect(checkoutPolicySummary({ settings: {} }, NONE)).toMatchObject({ sign_in_required: false, checkout_blocked_reason: null, warning: null, warning_user_message: null })
   })
   it("decision 4: an existing stored requirement is kept as is and reported with a persistent warning (never rewritten)", () => {
     const stored = { checkout: { guest_checkout: false } }
     const p: any = checkoutPolicy({ settings: stored }, NONE, {})
     expect(stored).toEqual({ checkout: { guest_checkout: false } })
-    expect(p).toMatchObject({ sign_in_required: true, sign_in_available: false, checkout_blocked_reason: "sign_in_unavailable", warning: CHECKOUT_AUTH_COPY.merchant_unavailable })
+    expect(p).toMatchObject({ sign_in_required: true, sign_in_available: false, checkout_blocked_reason: "sign_in_unavailable", warning: CHECKOUT_AUTH_COPY.merchant_unavailable.en, warning_user_message: CHECKOUT_AUTH_COPY.merchant_unavailable })
   })
 })
 

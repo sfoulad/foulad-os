@@ -32,12 +32,12 @@ describe("checkout policy audit (predeploy, read-only)", () => {
     expect(out).toMatch(/checkout policy audit \(read-only, nothing changed\)/)
     expect(out).not.toMatch(/SECRET|ten_/)
     const summary = JSON.parse(out.slice(out.indexOf("{")))
-    expect(summary).toMatchObject({ businesses: 4, requiring_sign_in: 2, blocked_no_eligible_method: 2, blocked_hashes: [hashId("ten_SECRET_REQ"), hashId("ten_SECRET_STR")] })
+    expect(summary).toMatchObject({ businesses: 4, requiring_sign_in: 2, requiring_without_eligible_method: 2, requiring_without_eligible_method_hashes: [hashId("ten_SECRET_REQ"), hashId("ten_SECRET_STR")] })
   })
   it("with an operational method nothing is blocked; the platform default switch counts businesses without a choice", async () => {
     const live = { email: true, apple: false, google: false, phone: false }
-    expect(await auditCheckoutPolicies(container(ROWS).c, live, {})).toMatchObject({ requiring_sign_in: 2, blocked_no_eligible_method: 0, blocked_hashes: [] })
-    expect(await auditCheckoutPolicies(container(ROWS).c, { ...live, email: false }, { SEDRA_SIGN_IN_REQUIRED_DEFAULT: "1" })).toMatchObject({ requiring_sign_in: 3, blocked_no_eligible_method: 3 })
+    expect(await auditCheckoutPolicies(container(ROWS).c, live, {})).toMatchObject({ requiring_sign_in: 2, requiring_without_eligible_method: 0, requiring_without_eligible_method_hashes: [] })
+    expect(await auditCheckoutPolicies(container(ROWS).c, { ...live, email: false }, { SEDRA_SIGN_IN_REQUIRED_DEFAULT: "1" })).toMatchObject({ requiring_sign_in: 3, requiring_without_eligible_method: 3 })
   })
   it("never fails a deploy: a database error is logged as skipped", async () => {
     const { c, logs } = container([], true)

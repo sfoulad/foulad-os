@@ -51,23 +51,34 @@ How they are implemented:
    development or test process also counts test-only methods so local flows can be exercised. Clients
    read `methods.<m>.production` and `methods.<m>.status` on `GET /sedra/customer/auth/providers` and
    never decide availability from their own configuration.
+   **Phone and the web storefront (safe option).** The Sedra web storefront has no phone sign-in yet
+   (no client JavaScript; #80 adds it on sedra.one/account). Until it does, phone does not count
+   towards a requirement being satisfiable (`PHONE_SIGN_IN_ON_WEB = false` in `checkout-policy.ts`):
+   with phone as the only operational method, `sign_in_available` is false, activation is refused,
+   and existing requirements behave as in 7. A verified phone on an account still satisfies a
+   requirement (decision 2), for example for app shoppers. Flip the constant when web phone sign-in
+   ships.
 6. **Activation guard (decision 4).** Setting a business to "sign-in required"
    (`checkout.settings.set { guest_checkout: false }`, app route `POST .../checkout-settings`) while
    no eligible method is operational is refused: `409 conflict`, reason `no_eligible_sign_in_method`,
    with an en/ar message ("You can't require customers to sign in yet: no eligible sign-in method
-   (email code, Google, Apple or phone code) is available for customers. Guest checkout stays on.").
+   (email code, Google or Apple) is available for customers. Guest checkout stays on.").
    Allowing guests (`true`) or returning to the default (`null`) is always accepted.
 7. **Existing configurations (decision 4).** A stored setting is never rewritten. A business that
    already requires sign-in while no eligible method is operational keeps its requirement, and it is
-   still enforced: checkout is refused with `sign_in_unavailable`, never opened to guests. A
-   persistent warning is shown to the merchant (`checkout.settings.get` and the app's settings screen:
-   `checkout_blocked_reason: "sign_in_unavailable"` and `warning`: "This business requires customers to
-   sign in, but no eligible customer sign-in method (email code, Google, Apple or phone code) is
-   operational right now, so checkout is refused. Turn off the requirement, or wait until a method is
-   available.") and to platform admins (`checkout_policy` on `GET /sedra/app/admin/tenants/{id}`). A
-   read-only predeploy script (`migration-scripts/checkout-policy-audit.ts`) logs one line,
+   still enforced: new or unverified shoppers can't check out (`sign_in_unavailable`, never opened to
+   guests); signed-in customers who already have a verified email or phone still can. A persistent
+   warning is shown to the merchant (`checkout.settings.get` and the app's settings screen:
+   `checkout_blocked_reason: "sign_in_unavailable"`, `warning` (English) and `warning_user_message`
+   `{ en, ar }`: "This business requires customers to sign in, but no eligible customer sign-in
+   method (email code, Google or Apple) is available to shoppers right now, so new or unverified
+   shoppers can't check out. Signed-in customers with a verified email or phone still can. Turn off
+   the requirement, or wait until a method is available.") and to platform admins (`checkout_policy`
+   on `GET /sedra/app/admin/tenants/{id}`, with the same fields). A read-only predeploy script
+   (`migration-scripts/checkout-policy-audit.ts`) logs one line,
    `[sedra] checkout policy audit (read-only, nothing changed): {...}`, with the operational methods,
-   the number of businesses requiring sign-in and of those blocked, and 12-character hashed ids only.
+   `requiring_sign_in`, `requiring_without_eligible_method` (businesses where new or unverified
+   shoppers can't check out) and their 12-character hashed ids only.
 
 **Enforcement points** (`foulad/apps/backend/src/lib/foulad/checkout-policy.ts`):
 
@@ -137,7 +148,10 @@ Google or Apple). Today `methods.phone.status` is `test_only`.
 | `contact_unverified` | 403 | `forbidden` | Signed-in owner without a verified contact: "Verify your email or phone number to place your order: sign in with an email code, Google, Apple or a phone code." (lists only the operational methods; with none, says verification isn't available and to contact the store). |
 
 Setting refusal: `checkout.settings.set` answers `409 conflict` with reason `no_eligible_sign_in_method`
-(decision 4).
+(decision 4). `no_eligible_sign_in_method`, `sign_in_unavailable` and `contact_unverified` are in
+`REASON_USER_MESSAGE` (`lib/foulad/errors.ts`), and the app routes pass the capability's
+`user_message` through (`_cap.ts` and the routes that call the pipeline directly), so the app always
+receives the en/ar text.
 
 `error.details` also carries `sign_in_methods`, `password_registration` and, when known, `businesses: [{ handle, name }]`
 (the businesses that require sign-in). The completion hook throws `not_allowed` with
@@ -195,6 +209,8 @@ writes an audit row (`checkout.complete.delivery_option_refused`, status `denied
   registered middleware chain (customer authentication before both guards), session and completion
   guards (only the signed-in owner with a verified contact starts a session or completes), and the
   cart policy route (`contact_unverified` before checkout details).
+- `foulad/apps/backend/src/api/__tests__/app-error-user-message.unit.spec.ts`: the app's
+  checkout-settings route and `runCap` keep the en/ar `user_message` (Arabic activation refusal).
 - `foulad/apps/storefront/test/checkout-notice.test.mjs`: the storefront notice.
 
 **Consequences.** Clients (storefront, Sedra Apple, future apps) read the cart policy and Core's

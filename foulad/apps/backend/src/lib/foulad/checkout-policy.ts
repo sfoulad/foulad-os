@@ -4,7 +4,7 @@ import { DEVICE_MODULE } from "../../modules/device"
 import { tenantsOfCart } from "./onboarding/commercial-gate"
 import { customerHasVerifiedContact } from "./customer-auth"
 import { offeredSignInMethods } from "./customer-auth-status"
-import { FouladError } from "./errors"
+import { FouladError, REASON_USER_MESSAGE } from "./errors"
 
 /**
  * Checkout authentication policy (ADR 0016): a Core rule, enforced for every channel on payment-session creation,
@@ -33,7 +33,16 @@ const settingsOf = (t: any) => (typeof t?.settings === "string" ? JSON.parse(t.s
  * Whether a new shopper can satisfy a requirement: an operational sign-in method that verifies a contact (email code,
  * Google, Apple, or production phone codes). `m` is always the operational set (liveSignInMethods).
  */
-const anyMethod = (m: SignInMethods) => m.email || m.apple || m.google || m.phone
+const anyMethod = (m: SignInMethods) => m.email || m.apple || m.google || (PHONE_SIGN_IN_ON_WEB && m.phone)
+
+/**
+ * Whether phone counts towards a requirement being satisfiable (`sign_in_available`). The Sedra web storefront has
+ * no phone sign-in yet (no client JavaScript), so while phone is the only operational method a web shopper could
+ * not meet the requirement: phone does not count until the storefront offers it (#80 adds it on sedra.one/account).
+ * A verified phone on the account still satisfies a requirement (customerHasVerifiedContact); this only decides
+ * whether a business may turn the requirement on and whether new shoppers are told sign-in is available.
+ */
+export const PHONE_SIGN_IN_ON_WEB = false
 
 export function platformDefaultRequiresSignIn(env: Record<string, string | undefined> = process.env) {
   return env.SEDRA_SIGN_IN_REQUIRED_DEFAULT === "1"
@@ -78,16 +87,19 @@ const orJoin = (xs: string[], or: string) => (xs.length <= 1 ? xs.join("") : `${
  */
 export const CHECKOUT_AUTH_COPY = {
   /** To merchants (app, assistants): sign-in required while no counted customer sign-in method is live. */
-  merchant_unavailable: "This business requires customers to sign in, but no eligible customer sign-in method (email code, Google, Apple or phone code) is operational right now, so checkout is refused. Turn off the requirement, or wait until a method is available.",
+  merchant_unavailable: {
+    en: "This business requires customers to sign in, but no eligible customer sign-in method (email code, Google or Apple) is available to shoppers right now, so new or unverified shoppers can't check out. Signed-in customers with a verified email or phone still can. Turn off the requirement, or wait until a method is available.",
+    ar: "يشترط هذا النشاط التجاري تسجيل دخول العملاء، لكن لا توجد حاليًا طريقة دخول مؤهلة (رمز البريد أو Google أو Apple) متاحة للمتسوقين، لذا لا يستطيع المتسوقون الجدد أو غير الموثّقين إتمام الشراء. يستطيع العملاء المسجّلون ببريد أو هاتف مؤكد إتمامه. أوقف هذا الاشتراط، أو انتظر حتى تتوفر طريقة دخول.",
+  } as Bi,
   /** Refusal when a merchant tries to require sign-in while no eligible method is operational (decision 4). */
-  activation_refused: { en: "You can't require customers to sign in yet: no eligible sign-in method (email code, Google, Apple or phone code) is available for customers. Guest checkout stays on.", ar: "لا يمكنك اشتراط تسجيل دخول العملاء بعد: لا توجد طريقة دخول مؤهلة (رمز البريد أو Google أو Apple أو رمز الهاتف) متاحة للعملاء. يبقى الشراء كضيف مفعّلًا." } as Bi,
+  activation_refused: REASON_USER_MESSAGE.no_eligible_sign_in_method as Bi,
   /** Shown with a sign-in request while password registration is open: a new password account is not enough on its own. */
   registration_note: { en: "You can create an account with a password, but you need to verify an email or phone number before you order.", ar: "يمكنك إنشاء حساب بكلمة مرور، لكن يلزم تأكيد بريد إلكتروني أو رقم هاتف قبل الطلب." } as Bi,
   shopper: {
     sign_in_required: (_m: SignInMethods) => ({ message: "Please sign in to complete your order.", user_message: { en: "Sign in to place your order", ar: "سجّل الدخول لإتمام طلبك" } }),
     cart_not_signed_in: (_m: SignInMethods) => ({ message: "Sign in with the account this cart belongs to, then place your order.", user_message: { en: "Sign in with your account to place your order", ar: "سجّل الدخول بحسابك لإتمام طلبك" } }),
     sign_in_unavailable: (_m: SignInMethods) => {
-      const user_message = { en: "This store requires a verified account to order, and account verification isn't available right now. Please contact the store.", ar: "يتطلب هذا المتجر حسابًا موثّقًا لإتمام الطلب، وتوثيق الحساب غير متاح حاليًا. يرجى التواصل مع المتجر." }
+      const user_message = { ...REASON_USER_MESSAGE.sign_in_unavailable }
       return { message: user_message.en, user_message }
     },
     contact_unverified: (m: SignInMethods) => {
@@ -106,11 +118,11 @@ export const CHECKOUT_AUTH_COPY = {
  */
 export function checkoutPolicySummary(t: any, methods: SignInMethods = liveSignInMethods()) {
   const p: any = checkoutPolicy(t, methods)
-  return { sign_in_required: p.sign_in_required, sign_in_available: p.sign_in_available, source: p.source, checkout_blocked_reason: p.checkout_blocked_reason ?? null, warning: p.warning ?? null }
+  return { sign_in_required: p.sign_in_required, sign_in_available: p.sign_in_available, source: p.source, checkout_blocked_reason: p.checkout_blocked_reason ?? null, warning: p.warning ?? null, warning_user_message: p.warning_user_message ?? null }
 }
 
-/** @deprecated name kept for callers; see CHECKOUT_AUTH_COPY.merchant_unavailable. */
-export const SIGN_IN_UNAVAILABLE_WARNING = CHECKOUT_AUTH_COPY.merchant_unavailable
+/** @deprecated name kept for callers; see CHECKOUT_AUTH_COPY.merchant_unavailable (en). */
+export const SIGN_IN_UNAVAILABLE_WARNING = CHECKOUT_AUTH_COPY.merchant_unavailable.en
 
 /** Pure policy resolution (unit-tested). The merchant's requirement is reported and enforced as set, never dropped. */
 export function resolveCheckoutPolicy(settings: any, methods: SignInMethods, requireByDefault: boolean) {
@@ -125,7 +137,7 @@ export function resolveCheckoutPolicy(settings: any, methods: SignInMethods, req
     business_setting: typeof explicit === "boolean" ? explicit : null,
     platform_default: requireByDefault ? ("sign_in_required" as const) : ("guest_allowed" as const),
     // Checkout is refused (not opened to guests) until a sign-in method is live.
-    ...(signInRequired && !available ? { checkout_blocked_reason: "sign_in_unavailable" as const, warning: SIGN_IN_UNAVAILABLE_WARNING } : {}),
+    ...(signInRequired && !available ? { checkout_blocked_reason: "sign_in_unavailable" as const, warning: SIGN_IN_UNAVAILABLE_WARNING, warning_user_message: { ...CHECKOUT_AUTH_COPY.merchant_unavailable } } : {}),
     sign_in_methods: methods,
   }
 }
