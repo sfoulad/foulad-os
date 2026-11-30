@@ -1,10 +1,11 @@
 import { z } from "zod"
-import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { createAndLinkProductOptionsToProductWorkflow, createInventoryLevelsWorkflow, createProductVariantsWorkflow, deleteProductVariantsWorkflow, updateProductVariantsWorkflow } from "@medusajs/medusa/core-flows"
 import { defineCapability } from "../registry"
 import { TenantScope, assertScopedProduct } from "../scope"
 import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
+import { assertPriceUnchangedSinceRequest } from "../price-approval"
 
 /**
  * Product variations (size, colour, …) for merchants. Options are { "Size": "M", "Color": "Red" }: every
@@ -25,6 +26,20 @@ async function variantOfTenant(ctx: any, variantId: string) {
   if (!v) throw new FouladError("not_found", "Variant not found in this business")
   await assertScopedProduct(ctx, v.product_id)
   return v
+}
+
+/** The variant's current price in the business currency (null when it has none). */
+async function currentPrice(ctx: any, variantId: string, currency: string) {
+  const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "product_variant", fields: ["id", "prices.amount", "prices.currency_code"], filters: { id: variantId } })
+  const p = ((data[0] as any)?.prices ?? []).find((x: any) => x.currency_code === currency)
+  return p ? Number(p.amount) : null
+}
+
+/** Whether customers can see the product (published). Throws not_found for another business's product. */
+async function productIsPublished(ctx: any, productId: string) {
+  await assertScopedProduct(ctx, productId)
+  const [p] = await ctx.container.resolve(Modules.PRODUCT).listProducts({ id: productId }, { select: ["id", "status"], take: 1 })
+  return p?.status === "published"
 }
 
 /** Makes sure the product has these options and values (creating them), and returns the full option map for a new variant. */
@@ -54,7 +69,7 @@ defineCapability({
   name: "catalog.variants.create",
   vendorAware: true,
   title: "Add a product variation",
-  description: "Adds a variant (for example size M, colour red) to a product of the selected business, with its price in the business currency, optional SKU and initial stock at the first location. Supports dry_run.",
+  description: "Adds a variant (for example size M, colour red) to a product of the selected business, with its price in the business currency, optional SKU and initial stock at the first location. On a published product, a variant added by an AI assistant or integration only creates an approval request for a manager or owner. Supports dry_run.",
   action: "write",
   scope: "catalog:write",
   minRole: "operator",
@@ -68,6 +83,8 @@ defineCapability({
     manage_inventory: z.boolean().default(true),
     initial_stock: z.number().int().min(0).max(1_000_000).default(0),
   }).strict(),
+  // A new variant of a published product is a new price customers see at once (create-then-swap, MCP-S-02 review).
+  apiClientApproval: { reason: "new variants of a published product", when: (ctx, i) => productIsPublished(ctx, i.product_id) },
   preview: async (ctx, i) => {
     await assertScopedProduct(ctx, i.product_id)
     return { will_create: { product_id: i.product_id, title: i.title, options: i.options ?? "from title", price: i.price, sku: i.sku ?? null } }
@@ -113,9 +130,8 @@ defineCapability({
     if (i.price === undefined) return { will_update: i }
     // A price change is shown to the approver with the current price (same shape as catalog.prices.bulk_update).
     const currency = (await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)).default_currency_code
-    const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "product_variant", fields: ["id", "prices.amount", "prices.currency_code"], filters: { id: i.id } })
-    const old = ((data[0] as any)?.prices ?? []).find((p: any) => p.currency_code === currency)
-    return { will_update: i, changes: [{ variant_id: v.id, variant: v.title, currency_code: currency, old_amount: old ? Number(old.amount) : null, new_amount: i.price }] }
+    const old = await currentPrice(ctx, i.id, currency)
+    return { will_update: i, changes: [{ variant_id: v.id, variant: v.title, currency_code: currency, old_amount: old, new_amount: i.price }], price_check: { currency_code: currency, amount: old } }
   },
   handler: async (ctx, i) => {
     const c = ctx.container
@@ -125,7 +141,10 @@ defineCapability({
     if (i.title !== undefined) update.title = i.title
     if (i.sku !== undefined) update.sku = i.sku
     if (i.manage_inventory !== undefined) update.manage_inventory = i.manage_inventory
-    if (i.price !== undefined) update.prices = [{ amount: i.price, currency_code: currency }]
+    if (i.price !== undefined) {
+      await assertPriceUnchangedSinceRequest(ctx, "catalog.variants.update", { currency_code: currency, amount: await currentPrice(ctx, i.id, currency) })
+      update.prices = [{ amount: i.price, currency_code: currency }]
+    }
     try {
       await updateProductVariantsWorkflow(c).run({ input: { selector: { id: i.id }, update } })
     } catch (e: any) {

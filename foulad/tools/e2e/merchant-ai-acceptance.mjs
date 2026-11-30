@@ -202,6 +202,39 @@ await check("price change (MCP-S-02): AI only proposes a variant price; other va
   if (del.json.approval_id) await http("POST", `/sedra/app/approvals/${del.json.approval_id}/decide`, { token: owner, body: { decision: "approve" } })
 })
 
+await check("approver consent (MCP-S-02): an approved price change is refused when the price changed since the request", async () => {
+  const p = (await app("catalog.products.search", { limit: 20 })).json.data.products.filter(NOT_SHARED)[0]
+  const cv = await app("catalog.variants.create", { product_id: p.id, title: `QA consent ${rid()}`, price: 2, manage_inventory: false }, true)
+  const id = cv.json.data.id
+  const pr = await ai("catalog.variants.update", { id, price: 1 }, true)
+  assert(pr.json.status === "pending_approval", JSON.stringify(pr.json).slice(0, 200))
+  const ap = (await http("GET", "/sedra/app/approvals", { token: owner })).json.approvals.find((a) => a.id === pr.json.approval_id)
+  assert(ap.preview.changes[0].old_amount === 2 && ap.preview.changes[0].new_amount === 1, JSON.stringify(ap.preview))
+  await app("catalog.variants.update", { id, price: 5 }, true)
+  const d = await http("POST", `/sedra/app/approvals/${pr.json.approval_id}/decide`, { token: owner, body: { decision: "approve" } })
+  assert(d.json.status === "failed" && d.json.result?.error?.details?.reason === "price_changed" && /price changed since this was requested/.test(d.json.result.error.message), JSON.stringify(d.json).slice(0, 300))
+  const now = (await app("catalog.products.get", { id: p.id })).json.data.variants.find((x) => x.id === id).prices.map((x) => x.amount)
+  assert(now.includes(5) && !now.includes(1), `price after refused approval: ${now}`)
+  const del = await app("catalog.variants.delete", { id }, true)
+  if (del.json.approval_id) await http("POST", `/sedra/app/approvals/${del.json.approval_id}/decide`, { token: owner, body: { decision: "approve" } })
+})
+
+await check("create-then-swap (MCP-S-02): visible creates, enabling and activation are proposals; hidden ones are free", async () => {
+  const en = await ai("delivery.options.create", { kind: "delivery", name: `QA free ${rid()}`, amount: 0, enabled: true }, true)
+  assert(en.status === 202 && en.json.status === "pending_approval", `enabled create ${en.status}`)
+  const off = await ai("delivery.options.create", { kind: "delivery", name: `QA hidden ${rid()}`, amount: 0, enabled: false }, true)
+  assert(off.json.status === "success", `disabled create ${off.status} ${JSON.stringify(off.json).slice(0, 200)}`)
+  const on = await ai("delivery.options.update", { id: off.json.data.option.id, enabled: true }, true)
+  assert(on.status === 202 && on.json.status === "pending_approval", `enable ${on.status}`)
+  const promo = await ai("promotions.create", { code: `QA${rid().slice(0, 6).toUpperCase()}`, type: "percentage", value: 90, activate: true }, true)
+  assert(promo.status === 202 && promo.json.status === "pending_approval", `active promotion ${promo.status}`)
+  const draft = await ai("promotions.create", { code: `QD${rid().slice(0, 6).toUpperCase()}`, type: "percentage", value: 5 }, true)
+  assert(draft.json.status === "success", `draft promotion ${draft.status}`)
+  const act = await ai("promotions.set_status", { id: draft.json.data.id, status: "active" }, true)
+  assert(act.status === 202 && act.json.status === "pending_approval", `activate ${act.status}`)
+  await app("delivery.options.delete", { id: off.json.data.option.id }, true)
+})
+
 await check("AI connection: one-time code, redeemed once, listed, revoked access stops working", async () => {
   const c = await http("POST", `/sedra/app/businesses/${T}/ai/connections`, { token: owner, body: { name: `QA Claude ${rid()}`, access: "read_only", expires_in_days: 1 } })
   assert(c.status === 200 && /^SDR-[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(c.json.connect_code) && c.json.mcp_url === "https://mcp.sedra.one", JSON.stringify(c.json).slice(0, 300))

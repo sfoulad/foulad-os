@@ -1,4 +1,4 @@
-jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
+jest.mock("../scope", () => ({ TenantScope: { stockLocationIds: async () => ["sloc_1"] }, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
 import { z } from "zod"
 import { Modules } from "@medusajs/framework/utils"
 import { listCapabilities, getCapability } from "../capabilities"
@@ -11,17 +11,21 @@ import { BOOKING_MODULE } from "../../../modules/booking"
 
 /**
  * MCP-S-02 contract: the consent screen promises that price changes by AI assistants need the owner's approval
- * (ai-authorization.ts SCOPE_INFO "catalog:write" and HUMAN_ONLY). Every capability whose input has a price or
- * amount field must therefore be approval-gated for API clients, or be exempted here with a reason.
+ * (ai-authorization.ts SCOPE_INFO "catalog:write" and HUMAN_ONLY). Every capability whose input has a money field
+ * (price, amount, value, fee, deposit, discount, rate, cost, total, tax-inclusive) must therefore be
+ * approval-gated for API clients, or be exempted here with a reason.
  */
-const PRICE_FIELD = /(^|_)(price|prices|amount|amounts)($|_)/i
+const MONEY_FIELD = /(^|_)(price|prices|amount|amounts|value|values|fee|fees|deposit|deposits|discount|discounts|rate|rates|cost|costs|total|totals|tax|inclusive)($|_)/i
 
-/** Documented exemptions: capabilities whose price/amount input never changes an existing price. */
+/** Documented exemptions: capabilities whose money-named input never changes what customers pay. */
 const PRICE_EXEMPT: Record<string, string> = {
-  "catalog.products.create": "Creates a new product with the first prices of its new variants; no existing price is changed.",
-  "catalog.variants.create": "Adds a new variant with its first price; no existing price is changed (changing it later needs approval).",
-  "delivery.options.create": "Creates a new delivery option with its first fee; no existing fee is changed (changing it later needs approval).",
 }
+
+/**
+ * Capabilities that change what customers pay without a money field: activation, publishing and hiding
+ * (create-then-swap). They must be gated for API clients too.
+ */
+const VISIBILITY_GATED = ["promotions.set_status", "catalog.products.update", "delivery.options.delete"]
 
 function fieldNames(schema: any, path = ""): string[] {
   if (!schema || typeof schema !== "object") return []
@@ -32,28 +36,34 @@ function fieldNames(schema: any, path = ""): string[] {
   if (schema.additionalProperties && typeof schema.additionalProperties === "object") out.push(...fieldNames(schema.additionalProperties, `${path}*.`))
   return out
 }
-const priceFields = (c: Capability<any>) =>
-  fieldNames(z.toJSONSchema(c.input, { io: "input" } as any)).filter((f) => PRICE_FIELD.test(f.split(".").pop()!))
+const moneyFields = (c: Capability<any>) =>
+  fieldNames(z.toJSONSchema(c.input, { io: "input" } as any)).filter((f) => MONEY_FIELD.test(f.split(".").pop()!))
 const gatedForApiClients = (c: Capability<any>) => c.action === "sensitive" || !!c.humanApproval || !!c.humanOnly || !!c.platformOnly || !!c.apiClientApproval
+const when = (name: string) => getCapability(name)!.apiClientApproval!.when
 
-describe("MCP-S-02: price and amount changes by API clients need approval", () => {
+describe("MCP-S-02: money changes by API clients need approval", () => {
   const caps = listCapabilities()
 
-  it("finds the capabilities with price or amount input (the scan works)", () => {
-    const names = caps.filter((c) => priceFields(c).length).map((c) => c.name)
-    for (const n of ["catalog.variants.update", "catalog.prices.bulk_update", "orders.refund", "payments.record", "delivery.options.update", "bookings.services.upsert"]) expect(names).toContain(n)
+  it("the scan finds money fields (price, amount, value, fee_value, deposit.value, tax_inclusive)", () => {
+    const hits = Object.fromEntries(caps.map((c) => [c.name, moneyFields(c)]))
+    for (const n of ["catalog.variants.update", "catalog.prices.bulk_update", "orders.refund", "payments.record", "delivery.options.update", "promotions.create"]) expect(hits[n].length).toBeGreaterThan(0)
+    expect(hits["bookings.services.upsert"]).toEqual(expect.arrayContaining(["price", "tax_inclusive", "deposit.value", "cancellation_policy.fee_value"]))
   })
 
-  it("every capability with price or amount input is approval-gated for API clients or exempted with a reason", () => {
-    const ungated = caps.filter((c) => priceFields(c).length && !gatedForApiClients(c) && !PRICE_EXEMPT[c.name]).map((c) => `${c.name} (${priceFields(c).join(", ")})`)
+  it("every capability with a money field is approval-gated for API clients or exempted with a reason", () => {
+    const ungated = caps.filter((c) => moneyFields(c).length && !gatedForApiClients(c) && !PRICE_EXEMPT[c.name]).map((c) => `${c.name} (${moneyFields(c).join(", ")})`)
     expect(ungated).toEqual([])
+  })
+
+  it("activation, publishing and hiding capabilities are gated for API clients", () => {
+    for (const n of VISIBILITY_GATED) expect(getCapability(n)?.apiClientApproval).toBeDefined()
   })
 
   it("exemptions are current, needed and explained", () => {
     for (const [name, reason] of Object.entries(PRICE_EXEMPT)) {
       const c = getCapability(name)
       expect(c).toBeDefined()
-      expect(priceFields(c!).length).toBeGreaterThan(0)
+      expect(moneyFields(c!).length).toBeGreaterThan(0)
       expect(gatedForApiClients(c!)).toBe(false)
       expect(reason.length).toBeGreaterThan(30)
     }
@@ -67,34 +77,137 @@ describe("MCP-S-02: price and amount changes by API clients need approval", () =
   })
 
   it("catalog.variants.update: only a price change is gated", async () => {
-    const when = getCapability("catalog.variants.update")!.apiClientApproval!.when
-    expect(await when({} as any, { id: "variant_1", price: 0.01 })).toBe(true)
-    expect(await when({} as any, { id: "variant_1", price: 0 })).toBe(true)
-    expect(await when({} as any, { id: "variant_1", title: "Large", sku: "L-1", manage_inventory: false })).toBe(false)
+    expect(await when("catalog.variants.update")({} as any, { id: "variant_1", price: 0.01 })).toBe(true)
+    expect(await when("catalog.variants.update")({} as any, { id: "variant_1", price: 0 })).toBe(true)
+    expect(await when("catalog.variants.update")({} as any, { id: "variant_1", title: "Large", sku: "L-1", manage_inventory: false })).toBe(false)
   })
 
-  it("delivery.options.update: only a fee change is gated", async () => {
-    const when = getCapability("delivery.options.update")!.apiClientApproval!.when
-    expect(await when({} as any, { id: "so_1", amount: 0 })).toBe(true)
-    expect(await when({} as any, { id: "so_1", name: "Express", enabled: false })).toBe(false)
+  it("promotions: creating active and activating are gated; drafts and deactivation are not", async () => {
+    expect(await when("promotions.create")({} as any, { code: "X10", type: "percentage", value: 90, activate: true })).toBe(true)
+    expect(await when("promotions.create")({} as any, { code: "X10", type: "percentage", value: 90, activate: false })).toBe(false)
+    expect(await when("promotions.set_status")({} as any, { id: "promo_1", status: "active" })).toBe(true)
+    expect(await when("promotions.set_status")({} as any, { id: "promo_1", status: "inactive" })).toBe(false)
+    expect(await when("promotions.set_status")({} as any, { id: "promo_1", status: "draft" })).toBe(false)
   })
 
-  it("bookings.services.upsert: changing an existing service's price, deposit or fee is gated; other edits and new services are not", async () => {
-    const stored = { id: "bsvc_1", tenant_id: "ten_a", price: "10.000", currency_code: "bhd", deposit: { type: "fixed", value: 2 }, cancellation_policy: { fee_type: "none" } }
-    const listBookingServices = jest.fn(async (f: any) => (f.id === stored.id && f.tenant_id === stored.tenant_id ? [stored] : []))
+  describe("create-then-swap: products and variants", () => {
+    const productCtx = (status: string) => ({ tenantId: "ten_a", vendorId: null, container: { resolve: (k: string) => (k === Modules.PRODUCT ? { listProducts: async () => [{ id: "prod_1", status }] } : null) } }) as any
+    it("a new variant of a published product is gated; of a draft it is not", async () => {
+      expect(await when("catalog.variants.create")(productCtx("published"), { product_id: "prod_1", title: "XS", price: 0.001 } as any)).toBe(true)
+      expect(await when("catalog.variants.create")(productCtx("draft"), { product_id: "prod_1", title: "XS", price: 0.001 } as any)).toBe(false)
+    })
+    it("creating a published product is gated; a draft is not", async () => {
+      expect(await when("catalog.products.create")({} as any, { title: "x", status: "published", variants: [{ price: 0.001 }] } as any)).toBe(true)
+      expect(await when("catalog.products.create")({} as any, { title: "x", status: "draft", variants: [{ price: 0.001 }] } as any)).toBe(false)
+    })
+    it("publishing a draft is gated; other product edits and re-saving a published product are not", async () => {
+      expect(await when("catalog.products.update")(productCtx("draft"), { id: "prod_1", status: "published" })).toBe(true)
+      expect(await when("catalog.products.update")(productCtx("published"), { id: "prod_1", status: "published" })).toBe(false)
+      expect(await when("catalog.products.update")(productCtx("draft"), { id: "prod_1", title: "New name" })).toBe(false)
+      expect(await when("catalog.products.update")(productCtx("published"), { id: "prod_1", status: "draft" })).toBe(false)
+    })
+  })
+
+  describe("create-then-swap: delivery options", () => {
+    // paid: 2.5 enabled; cheap: 0 enabled; hidden: 0 disabled; dear: 5 enabled.
+    const opts = [
+      { id: "so_paid", amount: 2.5, enabled: true }, { id: "so_cheap", amount: 0, enabled: true },
+      { id: "so_hidden", amount: 0, enabled: false }, { id: "so_dear", amount: 5, enabled: true },
+    ]
+    const ctx = {
+      tenantId: "ten_a",
+      container: { resolve: (k: string) => {
+        if (k === TENANT_MODULE) return { retrieveTenant: async () => ({ id: "ten_a", handle: "shop", default_currency_code: "bhd" }) }
+        if (k === "query") return { graph: async ({ entity, filters }: any) => {
+          if (entity === "stock_location") return { data: [{ id: "sloc_1", fulfillment_sets: [{ id: "fs_1", service_zones: [{ id: "sz_1", shipping_options: opts.map((o) => ({ id: o.id })) }] }] }] }
+          const ids = [].concat(filters.id)
+          return { data: opts.filter((o) => ids.includes(o.id as never)).map((o) => ({ id: o.id, name: o.id, type: { code: "shop-delivery" }, prices: [{ amount: o.amount, currency_code: "bhd" }], rules: [{ attribute: "enabled_in_store", value: String(o.enabled) }] })) }
+        } }
+        return null
+      } },
+    } as any
+    it("an enabled new option is gated; a disabled one is not", async () => {
+      expect(await when("delivery.options.create")({} as any, { kind: "delivery", name: "Free", amount: 0, enabled: true } as any)).toBe(true)
+      expect(await when("delivery.options.create")({} as any, { kind: "delivery", name: "Free", amount: 0, enabled: false } as any)).toBe(false)
+    })
+    it("fee changes and enabling a hidden option are gated", async () => {
+      expect(await when("delivery.options.update")(ctx, { id: "so_paid", amount: 0 })).toBe(true)
+      expect(await when("delivery.options.update")(ctx, { id: "so_hidden", enabled: true })).toBe(true)
+    })
+    it("hiding or removing a paid option while a cheaper one stays visible is gated; the cheapest, a free one, or a name change is not", async () => {
+      expect(await when("delivery.options.update")(ctx, { id: "so_paid", enabled: false })).toBe(true)
+      expect(await when("delivery.options.update")(ctx, { id: "so_dear", enabled: false })).toBe(true)
+      expect(await when("delivery.options.update")(ctx, { id: "so_cheap", enabled: false })).toBe(false)
+      expect(await when("delivery.options.update")(ctx, { id: "so_paid", name: "Express" } as any)).toBe(false)
+      expect(await when("delivery.options.delete")(ctx, { id: "so_paid" })).toBe(true)
+      expect(await when("delivery.options.delete")(ctx, { id: "so_cheap" })).toBe(false)
+      expect(await when("delivery.options.delete")(ctx, { id: "so_hidden" })).toBe(false)
+    })
+    it("the fee approval shows the old and new fee and records what it was requested against", async () => {
+      const p: any = await getCapability("delivery.options.update")!.preview!(ctx, { id: "so_paid", amount: 1 })
+      expect(p.fee).toEqual({ currency_code: "bhd", old_amount: 2.5, new_amount: 1 })
+      expect(p.price_check).toEqual({ currency_code: "bhd", amount: 2.5 })
+    })
+  })
+
+  describe("bookings.services.upsert", () => {
+    const stored: Record<string, any> = {
+      bsvc_paid: { id: "bsvc_paid", tenant_id: "ten_a", price: "10.000", currency_code: "bhd", tax_inclusive: true, deposit: { type: "fixed", value: 2 }, cancellation_policy: { fee_type: "none" }, status: "active", online_bookable: true, marketplace_visible: false },
+      bsvc_free: { id: "bsvc_free", tenant_id: "ten_a", price: "0", currency_code: "bhd", tax_inclusive: true, deposit: null, cancellation_policy: null, status: "active", online_bookable: true, marketplace_visible: false },
+      bsvc_hidden: { id: "bsvc_hidden", tenant_id: "ten_a", price: "0.001", currency_code: "bhd", tax_inclusive: true, deposit: null, cancellation_policy: null, status: "inactive", online_bookable: true, marketplace_visible: false },
+    }
+    const listBookingServices = jest.fn(async (f: any) => (stored[f.id] && stored[f.id].tenant_id === f.tenant_id ? [stored[f.id]] : []))
     const ctx: any = { tenantId: "ten_a", container: { resolve: (k: string) => (k === BOOKING_MODULE ? { listBookingServices } : null) } }
-    const when = getCapability("bookings.services.upsert")!.apiClientApproval!.when
-    const base = { id: "bsvc_1", name: "Cut", price: 10, currency_code: "bhd", duration_min: 30, location_ids: ["bloc_1"] }
-    expect(await when(ctx, base)).toBe(false)
-    expect(await when(ctx, { ...base, name: "Haircut", deposit: { type: "fixed", value: 2 }, cancellation_policy: { fee_type: "none" } })).toBe(false)
-    expect(await when(ctx, { ...base, price: 1 })).toBe(true)
-    expect(await when(ctx, { ...base, currency_code: "usd" })).toBe(true)
-    expect(await when(ctx, { ...base, deposit: { type: "fixed", value: 0 } })).toBe(true)
-    expect(await when(ctx, { ...base, cancellation_policy: { fee_type: "fixed", fee_value: 50 } })).toBe(true)
-    const { id: _id, ...create } = base
-    expect(await when(ctx, create)).toBe(false)
-    // Another business's service: not gated here, the handler answers not_found.
-    expect(await when({ ...ctx, tenantId: "ten_b" }, base)).toBe(false)
+    const w = when("bookings.services.upsert")
+    const base = { id: "bsvc_paid", name: "Cut", price: 10, currency_code: "bhd", duration_min: 30, location_ids: ["bloc_1"] } as any
+    it("money terms of an existing service: price, currency, tax-inclusive, deposit and cancellation fee are gated; other edits are not", async () => {
+      expect(await w(ctx, base)).toBe(false)
+      expect(await w(ctx, { ...base, name: "Haircut", deposit: { type: "fixed", value: 2 }, cancellation_policy: { fee_type: "none" } })).toBe(false)
+      expect(await w(ctx, { ...base, price: 1 })).toBe(true)
+      expect(await w(ctx, { ...base, currency_code: "usd" })).toBe(true)
+      expect(await w(ctx, { ...base, tax_inclusive: false })).toBe(true)
+      expect(await w(ctx, { ...base, deposit: { type: "fixed", value: 0 } })).toBe(true)
+      expect(await w(ctx, { ...base, cancellation_policy: { fee_type: "fixed", fee_value: 50 } })).toBe(true)
+      // Another business's service: not gated here, the handler answers not_found.
+      expect(await w({ ...ctx, tenantId: "ten_b" }, base)).toBe(false)
+    })
+    it("create-then-swap: a bookable new service is gated; a hidden one is not", async () => {
+      const { id: _id, ...create } = base
+      expect(await w(ctx, { ...create, price: 0 })).toBe(true)
+      expect(await w(ctx, { ...create, price: 0, status: "inactive" })).toBe(false)
+      expect(await w(ctx, { ...create, price: 0, online_bookable: false })).toBe(false)
+      expect(await w(ctx, { ...create, price: 0, online_bookable: false, marketplace_visible: true })).toBe(true)
+    })
+    it("create-then-swap: making a hidden service bookable and hiding a paid one are gated; hiding a free one is not", async () => {
+      expect(await w(ctx, { ...base, id: "bsvc_hidden", price: 0.001, status: "active" })).toBe(true)
+      expect(await w(ctx, { ...base, status: "inactive" })).toBe(true)
+      expect(await w(ctx, { ...base, online_bookable: false })).toBe(true)
+      expect(await w(ctx, { ...base, id: "bsvc_free", price: 0, deposit: undefined, status: "inactive" })).toBe(false)
+    })
+    it("the approval shows the old and new money terms and records what it was requested against", async () => {
+      const p: any = await getCapability("bookings.services.upsert")!.preview!(ctx, { ...base, price: 8 })
+      expect(p.money.old.price).toBe(10)
+      expect(p.money.new.price).toBe(8)
+      expect(p.price_check).toEqual(p.money.old)
+    })
+  })
+})
+
+describe("approver consent: the price is re-read when the approved change runs", () => {
+  const { assertPriceUnchangedSinceRequest } = require("../price-approval")
+  const apr = { id: "apr_1", tenant_id: "ten_a", capability: "delivery.options.update", status: "approved", preview: { price_check: { currency_code: "bhd", amount: 2.5 } } }
+  const ctxFor = (key: string | null, tenantId = "ten_a") => ({ tenantId, idempotencyKey: key, container: { resolve: () => ({ listApprovalRequests: async (f: any) => (f.id === apr.id ? [apr] : []) }) } })
+  it("runs when the price is what the person approved against", async () => {
+    await expect(assertPriceUnchangedSinceRequest(ctxFor("approval:apr_1"), "delivery.options.update", { currency_code: "bhd", amount: 2.5 })).resolves.toBeUndefined()
+  })
+  it("refuses with price_changed when the price changed since the request", async () => {
+    await expect(assertPriceUnchangedSinceRequest(ctxFor("approval:apr_1"), "delivery.options.update", { currency_code: "bhd", amount: 4 })).rejects.toMatchObject({ code: "conflict", details: { reason: "price_changed" }, message: expect.stringMatching(/price changed since this was requested/) })
+  })
+  it("does nothing outside an approved execution, or for another business's or capability's approval", async () => {
+    await expect(assertPriceUnchangedSinceRequest(ctxFor(null), "delivery.options.update", { amount: 9 })).resolves.toBeUndefined()
+    await expect(assertPriceUnchangedSinceRequest(ctxFor("client-key-123"), "delivery.options.update", { amount: 9 })).resolves.toBeUndefined()
+    await expect(assertPriceUnchangedSinceRequest(ctxFor("approval:apr_1", "ten_b"), "delivery.options.update", { amount: 9 })).resolves.toBeUndefined()
+    await expect(assertPriceUnchangedSinceRequest(ctxFor("approval:apr_1"), "catalog.variants.update", { amount: 9 })).resolves.toBeUndefined()
   })
 })
 
