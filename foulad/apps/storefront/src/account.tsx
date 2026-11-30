@@ -31,7 +31,7 @@ const EN = {
   status: { received: "Received", preparing: "Being prepared", shipped: "On the way", delivered: "Delivered", canceled: "Cancelled" } as Record<string, string>,
   pay: { not_paid: "Not paid", partially_paid: "Partly paid", paid: "Paid", partially_refunded: "Partly refunded", refunded: "Refunded" } as Record<string, string>,
   back_to_store: "Back to the store", upcoming: "Upcoming", past: "Past", unavailable: "No longer available",
-  guest: "Continue as guest", terms_note: "By continuing you agree to the", terms: "Terms", notifications: "Notifications", help: "Help and support", welcome: "Welcome",
+  signin_unavailable: "Sign-in is not available yet. You can still order as a guest.", guest: "Continue as guest", terms_note: "By continuing you agree to the", terms: "Terms", notifications: "Notifications", help: "Help and support", welcome: "Welcome",
 }
 const AR: typeof EN = {
   account: "حسابي", sign_in: "تسجيل الدخول", continue_apple: "المتابعة باستخدام Apple", continue_google: "المتابعة باستخدام Google", continue_email: "المتابعة بالبريد الإلكتروني",
@@ -49,7 +49,7 @@ const AR: typeof EN = {
   status: { received: "تم الاستلام", preparing: "قيد التجهيز", shipped: "في الطريق", delivered: "تم التسليم", canceled: "ملغى" },
   pay: { not_paid: "غير مدفوع", partially_paid: "مدفوع جزئيًا", paid: "مدفوع", partially_refunded: "مسترد جزئيًا", refunded: "مسترد" },
   back_to_store: "العودة إلى المتجر", upcoming: "القادمة", past: "السابقة", unavailable: "لم يعد متاحًا",
-  guest: "المتابعة كضيف", terms_note: "بالمتابعة فإنك توافق على", terms: "الشروط", notifications: "الإشعارات", help: "المساعدة والدعم", welcome: "أهلًا بك",
+  signin_unavailable: "تسجيل الدخول غير متاح بعد. يمكنك الطلب كضيف.", guest: "المتابعة كضيف", terms_note: "بالمتابعة فإنك توافق على", terms: "الشروط", notifications: "الإشعارات", help: "المساعدة والدعم", welcome: "أهلًا بك",
 }
 export const accountText = (l: Locale) => (l === "ar" ? AR : EN)
 type T = typeof EN
@@ -59,7 +59,14 @@ const COOKIE = { httpOnly: true, secure: true, sameSite: "Lax" as const }
 /* ------------------------------------------------------------------ shared components */
 
 const PROVIDER_ICON = { apple: "", google: "G", email: "✉︎" }
-export const SignInChoices: FC<{ t: T; providers: any; base: string; next?: string; error?: string; email?: string; codeSent?: boolean; passwordHref?: string; sedraHref?: string; guestHref?: string }> = ({ t, providers, base, next, error, email, codeSent, passwordHref, sedraHref, guestHref }) => (
+/**
+ * Only the sign-in methods the providers endpoint reports as available are shown (SFX-07): the email code form when
+ * email is configured, Apple and Google when their web clients are, the central Sedra account when it can sign anyone
+ * in, and password sign-in (store only) as the main action when email is off.
+ */
+export const SignInChoices: FC<{ t: T; providers: any; base: string; next?: string; error?: string; email?: string; codeSent?: boolean; passwordHref?: string; sedraHref?: string; guestHref?: string }> = ({ t, providers, base, next, error, email, codeSent, passwordHref, sedraHref, guestHref }) => {
+  const central = !!(providers?.email || providers?.apple || providers?.google)
+  return (
   <div class="auth-card">
     <h1>{t.sign_in}</h1>
     <p class="muted">{t.one_account}</p>
@@ -78,20 +85,24 @@ export const SignInChoices: FC<{ t: T; providers: any; base: string; next?: stri
       <div class="stack">
         {providers?.apple ? <a class="btn sso apple" href={`${base}/via/apple${next ? `?next=${encodeURIComponent(next)}` : ""}`}><span aria-hidden="true">{PROVIDER_ICON.apple}</span>{t.continue_apple}</a> : null}
         {providers?.google ? <a class="btn sso google" href={`${base}/via/google${next ? `?next=${encodeURIComponent(next)}` : ""}`}><span aria-hidden="true">{PROVIDER_ICON.google}</span>{t.continue_google}</a> : null}
-        {sedraHref ? <a class="btn sso" href={sedraHref}>{t.continue_sedra}</a> : null}
-        <form method="post" action={`${base}/email`} class="stack">
-          {next ? <input type="hidden" name="next" value={next} /> : null}
-          <label for="em">{t.email}</label>
-          <input id="em" name="email" type="email" autocomplete="email" required value={email ?? ""} />
-          <button class="btn ghost" type="submit">{t.continue_email}</button>
-        </form>
+        {sedraHref && central ? <a class="btn sso" href={sedraHref}>{t.continue_sedra}</a> : null}
+        {providers?.email ? (
+          <form method="post" action={`${base}/email`} class="stack">
+            {next ? <input type="hidden" name="next" value={next} /> : null}
+            <label for="em">{t.email}</label>
+            <input id="em" name="email" type="email" autocomplete="email" required value={email ?? ""} />
+            <button class="btn ghost" type="submit">{t.continue_email}</button>
+          </form>
+        ) : null}
+        {passwordHref ? (providers?.email ? <a class="small muted" href={passwordHref}>{t.password_login}</a> : <a class="btn" href={passwordHref}>{t.password_login}</a>) : null}
+        {!central && !passwordHref ? <p class="muted">{t.signin_unavailable}</p> : null}
         {guestHref ? <a class="btn ghost" href={guestHref}>{t.guest}</a> : null}
-        {passwordHref ? <a class="small muted" href={passwordHref}>{t.password_login}</a> : null}
         <p class="small muted">{t.terms_note} <a href="https://sedra.one/terms">{t.terms}</a> · <a href="https://sedra.one/privacy">{t.privacy}</a></p>
       </div>
     )}
   </div>
-)
+  )
+}
 
 export const AccountNav: FC<{ t: T; base: string; active: string; central?: boolean }> = ({ t, base, active, central }) => (
   <nav class="acct-nav" aria-label={t.account}>
@@ -244,7 +255,8 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
       <div class="acct"><AccountNav t={accountText(ctx.locale)} base="/account" active={active} /><div>{body}</div></div>
     </d.Layout>
   )
-  const providers = async (store: Store) => store.customer("GET", "/auth/providers", undefined, { central: true }).catch(() => ({ email: true }))
+  // Unknown providers (endpoint unreachable): offer nothing that may fail; password sign-in stays available.
+  const providers = async (store: Store) => store.customer("GET", "/auth/providers", undefined, { central: true }).catch(() => ({}))
   const loginPage = async (c: C, extra: { error?: string; email?: string; codeSent?: boolean } = {}) => {
     const { store, ctx } = await d.context(c)
     const t = accountText(ctx.locale)
@@ -455,7 +467,7 @@ export function hubApp() {
   const API = (c: C) => c.env.MEDUSA_URL.replace(/\/$/, "")
   const safeNext = (n?: string | null) => (n && /^\/account(\/|\?|$)/.test(n) ? n : "/account")
   const page = (c: C, title: string, active: string, body: Child) => c.html(<HubLayout l={L(c)} title={title}><div class="acct"><AccountNav t={accountText(L(c))} base="/account" active={active} central /><div>{body}</div></div></HubLayout>)
-  const signinPage = async (c: C, extra: any = {}) => c.html(<HubLayout l={L(c)} title={accountText(L(c)).sign_in}><SignInChoices t={accountText(L(c))} providers={await S(c).customer("GET", "/auth/providers", undefined, { central: true }).catch(() => ({ email: true }))} base="/account/signin" next={extra.next ?? c.req.query("next")} {...extra} /></HubLayout>, extra.error ? 400 : 200)
+  const signinPage = async (c: C, extra: any = {}) => c.html(<HubLayout l={L(c)} title={accountText(L(c)).sign_in}><SignInChoices t={accountText(L(c))} providers={await S(c).customer("GET", "/auth/providers", undefined, { central: true }).catch(() => ({}))} base="/account/signin" next={extra.next ?? c.req.query("next")} {...extra} /></HubLayout>, extra.error ? 400 : 200)
 
   hub.get("/account/lang/:l", (c) => { setCookie(c, "sedra_lang", c.req.param("l") === "ar" ? "ar" : "en", { ...P, maxAge: 31536000 }); return c.redirect("/account", 303) })
   hub.get("/account/signin", (c) => signinPage(c, { error: c.req.query("error") ? accountText(L(c)).sign_in : undefined }))
