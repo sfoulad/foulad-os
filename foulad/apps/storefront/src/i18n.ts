@@ -5,7 +5,7 @@ const en = {
   sign_in: "Sign in", sign_out: "Sign out", register: "Create account", email: "Email", password: "Password",
   first_name: "First name", last_name: "Last name", phone: "Phone", address: "Address", city: "City",
   add_to_cart: "Add to cart", out_of_stock: "Out of stock", in_stock: "In stock", only_left: "Only {n} left",
-  quantity: "Quantity", subtotal: "Subtotal", shipping: "Shipping", tax: "VAT", discount: "Discount", total: "Total",
+  quantity: "Quantity", subtotal: "Subtotal", shipping: "Delivery", tax: "VAT", discount: "Discount", total: "Total",
   checkout: "Checkout", continue_shopping: "Continue shopping", empty_cart: "Your cart is empty.",
   promo: "Promo code", apply: "Apply", remove: "Remove", update: "Update",
   delivery_details: "Delivery details", save_continue: "Save and continue", delivery_method: "Delivery method",
@@ -36,7 +36,7 @@ const en = {
   view_order: "View order", not_found: "We could not find this page.", skip: "Skip to content",
   preview: "Preview: these changes are not published yet.", main_nav: "Main", tab_nav: "Navigation", home: "Home", browse: "Browse",
   switch_lang: "التبديل إلى العربية", footer_nav: "Footer", social: "Social", faq: "Frequently asked questions", contact_us: "Contact us",
-  delivery_tax_at_checkout: "Delivery and tax are calculated at checkout.", lang_short: "ع", whatsapp: "WhatsApp", building: "Building", block: "Block", flat: "Flat", area: "Area",
+  delivery_tax_at_checkout: "Prices include VAT. Delivery is calculated at checkout.", vat_included: "Includes VAT {n}", delivery_at_checkout: "At checkout", credit: "Credit", lang_short: "ع", whatsapp: "WhatsApp", building: "Building", block: "Block", flat: "Flat", area: "Area",
 }
 const ar: typeof en = {
   shop: "المتجر", search: "ابحث عن المنتجات", search_btn: "بحث", all: "الكل", cart: "السلة", account: "حسابي",
@@ -74,7 +74,7 @@ const ar: typeof en = {
   view_order: "عرض الطلب", not_found: "لم نعثر على هذه الصفحة.", skip: "انتقل إلى المحتوى",
   preview: "معاينة: هذه التغييرات لم تُنشر بعد.", main_nav: "القائمة الرئيسية", tab_nav: "التنقل", home: "الرئيسية", browse: "تصفح",
   switch_lang: "Switch to English", footer_nav: "تذييل الصفحة", social: "التواصل الاجتماعي", faq: "الأسئلة الشائعة", contact_us: "تواصل معنا",
-  delivery_tax_at_checkout: "تُحسب رسوم التوصيل والضريبة عند إتمام الطلب.", lang_short: "EN", whatsapp: "واتساب", building: "مبنى", block: "مجمع", flat: "شقة", area: "منطقة",
+  delivery_tax_at_checkout: "الأسعار شاملة ضريبة القيمة المضافة. تُحسب رسوم التوصيل عند إتمام الطلب.", vat_included: "شامل ضريبة القيمة المضافة {n}", delivery_at_checkout: "عند إتمام الطلب", credit: "رصيد", lang_short: "EN", whatsapp: "واتساب", building: "مبنى", block: "مجمع", flat: "شقة", area: "منطقة",
 }
 export const dict = { en, ar }
 export type Dict = typeof en

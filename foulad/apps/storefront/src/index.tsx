@@ -6,7 +6,7 @@ import { secureHeaders } from "hono/secure-headers"
 import { Store, StoreApiError, type Env } from "./medusa"
 import { handleAddress } from "./address"
 import { t, loc, money, fmt, type Locale } from "./i18n"
-import { Layout, ProductCard, Totals, variantPrice, type Ctx } from "./views"
+import { Layout, ProductCard, Totals, lineAmount, shelfPrice, variantPrice, vatFactor, withVat, type Ctx } from "./views"
 import { Pic, Sections, collectionsOf, localizedName, tx } from "./site"
 import { storeAccountRoutes, addressLine } from "./account"
 
@@ -216,7 +216,7 @@ app.get("/products/:handle", async (c) => {
   if (!p) return errorPage(c, ctx, ctx.t.not_found, 404)
   const variants: any[] = p.variants ?? []
   const chosen = variants.find((v) => v.id === c.req.query("variant")) ?? variants[0]
-  const priceOf = (v: any) => ({ amount: v?.calculated_price?.calculated_amount ?? null, currency: v?.calculated_price?.currency_code ?? ctx.tenant.currency_code ?? "bhd" })
+  const priceOf = (v: any) => ({ ...shelfPrice(v), currency: v?.calculated_price?.currency_code ?? ctx.tenant.currency_code ?? "bhd" })
   const stockOf = (v: any) => (v?.manage_inventory ? Number(v.inventory_quantity ?? 0) : 99)
   const { amount, currency } = priceOf(chosen)
   const stock = stockOf(chosen)
@@ -237,6 +237,7 @@ app.get("/products/:handle", async (c) => {
   }
   const cat = p.categories?.[0]
   const delivery = await store.deliveryOptions()
+  const vat = vatFactor({ variants: [chosen] })
   const ar = ctx.locale === "ar"
   const soldOut = variants.every((v) => stockOf(v) <= 0)
   return c.html(
@@ -273,7 +274,7 @@ app.get("/products/:handle", async (c) => {
           {delivery.length ? (
             <details class="ship" open>
               <summary>{ctx.t.delivery_pickup}</summary>
-              <ul class="plain">{delivery.map((o: any) => <li><strong><bdi>{(ar && o.name_ar) || o.name}</bdi></strong> · {Number(o.amount) > 0 ? money(Number(o.amount), o.currency_code, ctx.locale) : ctx.t.free}{o.pickup ? <span class="small muted" style="display:block"><bdi>{[o.pickup.address, o.pickup.city, o.pickup.hours].filter(Boolean).join(" · ")}</bdi></span> : null}</li>)}</ul>
+              <ul class="plain">{delivery.map((o: any) => <li><strong><bdi>{(ar && o.name_ar) || o.name}</bdi></strong> · {Number(o.amount) > 0 ? money(withVat(Number(o.amount), vat), o.currency_code, ctx.locale) : ctx.t.free}{o.pickup ? <span class="small muted" style="display:block"><bdi>{[o.pickup.address, o.pickup.city, o.pickup.hours].filter(Boolean).join(" · ")}</bdi></span> : null}</li>)}</ul>
             </details>
           ) : null}
         </div>
@@ -334,7 +335,7 @@ app.get("/cart", async (c) => {
             {cart.items.map((i: any) => (
               <tr>
                 <td style="width:64px">{i.thumbnail ? <img src={i.thumbnail} alt="" /> : null}</td>
-                <td><bdi>{loc(ctx.locale, i.product_title ?? i.title, i.variant?.product?.metadata?.title_ar)}</bdi><div class="small muted">{money(Number(i.unit_price), cart.currency_code, ctx.locale)}</div></td>
+                <td><bdi>{loc(ctx.locale, i.product_title ?? i.title, i.variant?.product?.metadata?.title_ar)}</bdi><div class="small muted">{money(lineAmount(i).unit, cart.currency_code, ctx.locale)}</div></td>
                 <td>
                   <div class="stepper">
                     <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value={String(Number(i.quantity) - 1)} /><button type="submit" aria-label="−">−</button></form>
@@ -354,7 +355,7 @@ app.get("/cart", async (c) => {
           </form>
         </div>
         <div class="panel">
-          <Totals o={cart} ctx={ctx} />
+          <Totals o={cart} ctx={ctx} estimate />
           <p class="small muted">{ctx.t.delivery_tax_at_checkout}</p>
           <a class="btn" style="width:100%;margin-top:8px" href="/checkout">{ctx.t.checkout}</a>
         </div>
@@ -390,6 +391,7 @@ app.get("/checkout", async (c) => {
     store.deliveryOptions(), store.paymentProviders(), store.offlineMethods(),
   ])
   const savedAddresses: any[] = saved?.addresses ?? []
+  const vat = vatFactor(cart)
   const pickups = delivery.filter((o: any) => o.kind === "pickup"), deliveries = delivery.filter((o: any) => o.kind === "delivery")
   const gateways = gatewaysAll.filter((p) => p.provider !== "sedra_sandbox" && (p.mode === "live" || sandboxCheckout(ctx)))
   const offline = offlineAll.filter((m) => m.applies_to === "any" || m.applies_to === st.mode)
@@ -435,7 +437,7 @@ app.get("/checkout", async (c) => {
           <Sec n={2} title={st.mode === "pickup" ? ctx.t.pickup_point : ctx.t.delivery_address} summary={done2 ? `${st.mode === "pickup" ? "" : `${st.addr ? addressLine(st.addr, ctx.locale) : [cart.shipping_address?.address_1, cart.shipping_address?.city].filter(Boolean).join(", ")} · `}${optionName(delivery.find((o: any) => o.id === st.option_id)) || cart.shipping_methods?.[0]?.name || ""}` : undefined}>
             <form method="post" action="/checkout/address" class="stack">
               {st.mode === "pickup" ? (
-                pickups.map((o: any, i: number) => <label class="opt"><input type="radio" name="option_id" value={o.id} checked={st.option_id ? st.option_id === o.id : i === 0} required /> <span class="grow"><strong><bdi>{(ar && o.name_ar) || o.name}</bdi></strong><span class="small muted" style="display:block"><bdi>{[o.pickup?.address, o.pickup?.city, o.pickup?.hours].filter(Boolean).join(" · ")}</bdi></span></span><span class="price">{Number(o.amount) > 0 ? money(Number(o.amount), o.currency_code, ctx.locale) : ctx.t.free}</span></label>)
+                pickups.map((o: any, i: number) => <label class="opt"><input type="radio" name="option_id" value={o.id} checked={st.option_id ? st.option_id === o.id : i === 0} required /> <span class="grow"><strong><bdi>{(ar && o.name_ar) || o.name}</bdi></strong><span class="small muted" style="display:block"><bdi>{[o.pickup?.address, o.pickup?.city, o.pickup?.hours].filter(Boolean).join(" · ")}</bdi></span></span><span class="price">{Number(o.amount) > 0 ? money(withVat(Number(o.amount), vat), o.currency_code, ctx.locale) : ctx.t.free}</span></label>)
               ) : (
                 <>
                   {savedAddresses.map((x, i) => <label class="opt"><input type="radio" name="saved_address_id" value={x.id} checked={i === 0} /> <span class="grow"><bdi>{addressLine(x, ctx.locale)}</bdi></span></label>)}
@@ -449,7 +451,7 @@ app.get("/checkout", async (c) => {
                     {ctx.loggedIn ? <label class="full opt"><input type="checkbox" name="save_address" value="1" checked /> {ctx.t.save_address}</label> : null}
                   </div>
                   <h3>{ctx.t.delivery_option}</h3>
-                  {deliveries.map((o: any, i: number) => <label class="opt"><input type="radio" name="option_id" value={o.id} checked={st.option_id ? st.option_id === o.id : i === 0} required /> <span class="grow"><bdi>{(ar && o.name_ar) || o.name}</bdi>{o.description ? <span class="small muted" style="display:block"><bdi>{o.description}</bdi></span> : null}</span><span class="price">{Number(o.amount) > 0 ? money(Number(o.amount), o.currency_code, ctx.locale) : ctx.t.free}</span></label>)}
+                  {deliveries.map((o: any, i: number) => <label class="opt"><input type="radio" name="option_id" value={o.id} checked={st.option_id ? st.option_id === o.id : i === 0} required /> <span class="grow"><bdi>{(ar && o.name_ar) || o.name}</bdi>{o.description ? <span class="small muted" style="display:block"><bdi>{o.description}</bdi></span> : null}</span><span class="price">{Number(o.amount) > 0 ? money(withVat(Number(o.amount), vat), o.currency_code, ctx.locale) : ctx.t.free}</span></label>)}
                 </>
               )}
               <button class="btn" type="submit">{ctx.t.continue}</button>
@@ -469,7 +471,7 @@ app.get("/checkout", async (c) => {
           {open === 4 ? (
             <section class="co-sec open">
               <div class="co-head"><h2><span class="co-n">4</span>{ctx.t.review_order}</h2></div>
-              <table class="lines">{cart.items.map((i: any) => <tr><td>{loc(ctx.locale, i.product_title ?? i.title, i.variant?.product?.metadata?.title_ar)} × {i.quantity}</td><td class="price">{money(Number(i.total ?? Number(i.unit_price) * Number(i.quantity)), cart.currency_code, ctx.locale)}</td></tr>)}</table>
+              <table class="lines">{cart.items.map((i: any) => <tr><td>{loc(ctx.locale, i.product_title ?? i.title, i.variant?.product?.metadata?.title_ar)} × {i.quantity}</td><td class="price">{money(lineAmount(i).total, cart.currency_code, ctx.locale)}</td></tr>)}</table>
               <form method="post" action="/checkout/complete">
                 <input type="hidden" name="option_id" value={st.option_id} />
                 <input type="hidden" name="provider" value={st.provider} />
@@ -480,7 +482,7 @@ app.get("/checkout", async (c) => {
             </section>
           ) : null}
         </div>
-        <aside class="panel co-sum"><h2>{ctx.t.summary}</h2><Totals o={cart} ctx={ctx} /></aside>
+        <aside class="panel co-sum"><h2>{ctx.t.summary}</h2><Totals o={cart} ctx={ctx} estimate /></aside>
       </div>
     </Layout>
   )
@@ -662,7 +664,7 @@ app.get("/order/:id", async (c) => {
       ) : null}
       <div class="panel">
         <h2>{ctx.t.order} #{o.display_id}</h2>
-        <table class="lines">{(o.items ?? []).map((i: any) => <tr><td><bdi>{loc(ctx.locale, i.product_title ?? i.title, i.variant?.product?.metadata?.title_ar)}</bdi></td><td>× {i.quantity}</td><td class="price">{money(Number(i.unit_price) * Number(i.quantity), o.currency_code, ctx.locale)}</td></tr>)}</table>
+        <table class="lines">{(o.items ?? []).map((i: any) => <tr><td><bdi>{loc(ctx.locale, i.product_title ?? i.title, i.variant?.product?.metadata?.title_ar)}</bdi></td><td>× {i.quantity}</td><td class="price">{money(lineAmount(i).total, o.currency_code, ctx.locale)}</td></tr>)}</table>
         <Totals o={o} ctx={ctx} />
       </div>
       <a class="btn ghost" href="/products">{ctx.t.continue_shopping}</a>

@@ -59,7 +59,8 @@ export class Store {
     return this.call("GET", "/store/sedra/categories", undefined, { publicCache: true }).then((r) => r.product_categories)
   }
   products(regionId: string, q: { q?: string; category_id?: string; order?: string; limit?: number; offset?: number; handle?: string; ids?: string[] } = {}) {
-    const p = new URLSearchParams({ region_id: regionId, limit: String(q.limit ?? 24), offset: String(q.offset ?? 0), fields: "id,title,handle,subtitle,description,thumbnail,metadata,*categories,images.url,*options,*options.values,*variants.options,*variants.calculated_price,variants.inventory_quantity,variants.manage_inventory,variants.sku,variants.title" })
+    // country_code lets the Store API return VAT-inclusive prices (calculated_amount_with_tax) for Bahrain.
+    const p = new URLSearchParams({ region_id: regionId, country_code: "bh", limit: String(q.limit ?? 24), offset: String(q.offset ?? 0), fields: "id,title,handle,subtitle,description,thumbnail,metadata,*categories,images.url,*options,*options.values,*variants.options,*variants.calculated_price,variants.inventory_quantity,variants.manage_inventory,variants.sku,variants.title" })
     if (q.q) p.set("q", q.q)
     if (q.category_id) p.append("category_id[]", q.category_id)
     if (q.order) p.set("order", q.order)
@@ -69,7 +70,7 @@ export class Store {
   }
   // ---- private, never cached ----
   cart(id: string) {
-    return this.call("GET", `/store/carts/${id}?fields=*items,*items.variant,+items.thumbnail,*promotions,*shipping_methods,+shipping_address.*,total,subtotal,tax_total,shipping_total,discount_total,item_total,currency_code,email,metadata`, undefined, { auth: true }).then((r) => r.cart)
+    return this.call("GET", `/store/carts/${id}?fields=*items,*items.variant,+items.thumbnail,*promotions,*shipping_methods,+shipping_address.*,total,subtotal,tax_total,shipping_total,discount_total,item_total,item_discount_total,credit_line_total,currency_code,email,metadata`, undefined, { auth: true }).then((r) => r.cart)
   }
   createCart(regionId: string, email?: string) {
     return this.call("POST", "/store/carts", { region_id: regionId, ...(email ? { email } : {}) }, { auth: true }).then((r) => r.cart)
@@ -128,7 +129,7 @@ export class Store {
     return this.call("POST", `/store/carts/${cartId}/complete`, undefined, { auth: true })
   }
   order(id: string) {
-    return this.call("GET", `/store/orders/${id}?fields=id,display_id,status,currency_code,total,subtotal,tax_total,shipping_total,discount_total,email,created_at,*items`, undefined, { auth: true }).then((r) => r.order)
+    return this.call("GET", `/store/orders/${id}?fields=id,display_id,status,currency_code,total,subtotal,tax_total,shipping_total,discount_total,item_discount_total,credit_line_total,email,created_at,*items,*shipping_methods`, undefined, { auth: true }).then((r) => r.order)
   }
   myOrders() {
     return this.call("GET", "/store/sedra/orders", undefined, { auth: true }).then((r) => r.orders)

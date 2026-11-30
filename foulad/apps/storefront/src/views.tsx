@@ -92,7 +92,7 @@ header input{border-color:transparent}
 .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.qty{width:84px}
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:20px;margin:16px 0}
 table.lines{width:100%;border-collapse:collapse}table.lines td{padding:12px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
-table.lines img{width:56px;height:56px;object-fit:cover;border-radius:6px}.totals div{display:flex;justify-content:space-between;padding:4px 0}.totals .grand{font-weight:700;font-size:18px;border-top:1px solid var(--line);padding-top:10px;margin-top:6px}
+table.lines img{width:56px;height:56px;object-fit:cover;border-radius:6px}.totals div{display:flex;justify-content:space-between;padding:4px 0}.totals .grand{font-weight:700;font-size:18px;border-top:1px solid var(--line);padding-top:10px;margin-top:6px}.totals .vat-note{margin:4px 0 0;text-align:end}
 .two{display:grid;grid-template-columns:2fr 1fr;gap:24px;margin:24px 0 48px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.form-grid .full{grid-column:1/-1}
 label{display:block;font-size:14px;font-weight:600;margin-bottom:4px}.opt{display:flex;gap:10px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:var(--radius);margin:8px 0}.opt input{width:auto}
 .alert{padding:12px 16px;border-radius:var(--radius);margin:16px 0;background:color-mix(in srgb,#d92d20 12%,transparent);border:1px solid color-mix(in srgb,#d92d20 40%,transparent)}.ok{background:color-mix(in srgb,#12b76a 12%,transparent);border-color:color-mix(in srgb,#12b76a 40%,transparent)}
@@ -240,9 +240,18 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
   )
 }
 
+/**
+ * Shopper-facing price of a variant: VAT-inclusive when the Store API computed tax for the region (products are
+ * queried with the Bahrain country code), so the product page, the cart line and the order line show one number.
+ */
+export const shelfPrice = (v: any) => {
+  const cp = v?.calculated_price
+  return { amount: (cp?.calculated_amount_with_tax ?? cp?.calculated_amount ?? null) as number | null, currency: (cp?.currency_code ?? "bhd") as string }
+}
+
 export function variantPrice(p: any) {
   const v = p.variants?.[0]
-  return { amount: v?.calculated_price?.calculated_amount ?? null, currency: v?.calculated_price?.currency_code ?? "bhd", variant: v }
+  return { ...shelfPrice(v), variant: v }
 }
 
 export const ProductCard: FC<{ p: any; ctx: Ctx }> = ({ p, ctx }) => {
@@ -261,12 +270,54 @@ export const ProductCard: FC<{ p: any; ctx: Ctx }> = ({ p, ctx }) => {
   )
 }
 
-export const Totals: FC<{ o: any; ctx: Ctx }> = ({ o, ctx }) => (
-  <div class="totals">
-    <div><span>{ctx.t.subtotal}</span><span class="price">{money(Number(o.item_total ?? o.subtotal ?? 0), o.currency_code, ctx.locale)}</span></div>
-    {Number(o.discount_total) > 0 ? <div><span>{ctx.t.discount}</span><span class="price">-{money(Number(o.discount_total), o.currency_code, ctx.locale)}</span></div> : null}
-    <div><span>{ctx.t.shipping}</span><span class="price">{money(Number(o.shipping_total ?? 0), o.currency_code, ctx.locale)}</span></div>
-    <div><span>{ctx.t.tax}</span><span class="price">{money(Number(o.tax_total ?? 0), o.currency_code, ctx.locale)}</span></div>
-    <div class="grand"><span>{ctx.t.total}</span><span class="price">{money(Number(o.total ?? 0), o.currency_code, ctx.locale)}</span></div>
-  </div>
-)
+const round = (n: number) => Math.round(n * 1000) / 1000
+
+/**
+ * One definition of the totals for the cart, checkout and confirmation (SFX-02). Every line is VAT-inclusive and the
+ * lines add up to the total by construction: subtotal = items before item discounts (VAT included), then the
+ * discount, then delivery (after any delivery discount). VAT is never added as a line; it is stated under the total.
+ */
+export function displayTotals(o: any) {
+  const n = (v: any) => Number(v ?? 0) || 0
+  const total = n(o.total)
+  const shipping = n(o.shipping_total)
+  const discount = n(o.item_discount_total ?? o.discount_total)
+  const credit = n(o.credit_line_total)
+  return { subtotal: round(total - shipping + discount + credit), discount, credit, shipping, deliveryChosen: (o.shipping_methods ?? []).length > 0, total, vat: n(o.tax_total) }
+}
+
+/**
+ * The VAT multiplier the Store API applied (e.g. 1.1), read from prices it already computed, so delivery fees, which
+ * the delivery-options route returns before VAT, are shown on the same VAT-inclusive basis. 1 when no tax is known.
+ */
+export function vatFactor(from: { variants?: any[]; items?: any[] }) {
+  for (const v of from.variants ?? []) {
+    const cp = v?.calculated_price
+    if (cp?.calculated_amount_with_tax != null && Number(cp.calculated_amount_without_tax) > 0) return Number(cp.calculated_amount_with_tax) / Number(cp.calculated_amount_without_tax)
+  }
+  for (const i of from.items ?? []) if (Number(i.subtotal) > 0 && i.tax_total != null) return 1 + Number(i.tax_total) / Number(i.subtotal)
+  return 1
+}
+export const withVat = (amount: number, factor: number) => round(amount * factor)
+
+/** A line's VAT-inclusive amount before discounts, and the matching unit price. */
+export const lineAmount = (i: any) => {
+  const q = Number(i.quantity) || 1
+  const total = i.original_total != null ? Number(i.original_total) : Number(i.unit_price) * q
+  return { total, unit: round(total / q) }
+}
+
+export const Totals: FC<{ o: any; ctx: Ctx; estimate?: boolean }> = ({ o, ctx, estimate }) => {
+  const d = displayTotals(o)
+  const m = (v: number) => money(v, o.currency_code, ctx.locale)
+  return (
+    <div class="totals">
+      <div><span>{ctx.t.subtotal}</span><span class="price">{m(d.subtotal)}</span></div>
+      {d.discount > 0 ? <div><span>{ctx.t.discount}</span><span class="price">-{m(d.discount)}</span></div> : null}
+      {d.credit > 0 ? <div><span>{ctx.t.credit}</span><span class="price">-{m(d.credit)}</span></div> : null}
+      <div><span>{ctx.t.shipping}</span><span class="price">{!d.deliveryChosen && estimate ? <span class="muted">{ctx.t.delivery_at_checkout}</span> : d.shipping > 0 ? m(d.shipping) : ctx.t.free}</span></div>
+      <div class="grand"><span>{ctx.t.total}</span><span class="price">{m(d.total)}</span></div>
+      {d.vat > 0 ? <p class="small muted vat-note">{fmt(ctx.t.vat_included, m(d.vat))}</p> : null}
+    </div>
+  )
+}

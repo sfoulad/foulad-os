@@ -45,7 +45,7 @@ export async function load(file) {
   return import(pathToFileURL(out).href)
 }
 
-const variant = (id, price, stock, extra = {}) => ({ id, title: "Default", sku: id.toUpperCase(), manage_inventory: true, inventory_quantity: stock, options: [], calculated_price: { calculated_amount: price, calculated_amount_with_tax: Math.round(price * 1100) / 1000, currency_code: "bhd" }, ...extra })
+const variant = (id, price, stock, extra = {}) => ({ id, title: "Default", sku: id.toUpperCase(), manage_inventory: true, inventory_quantity: stock, options: [], calculated_price: { calculated_amount: price, calculated_amount_with_tax: Math.round(price * 1100) / 1000, calculated_amount_without_tax: price, is_calculated_price_tax_inclusive: false, currency_code: "bhd" }, ...extra })
 export const product = (handle, price, stock, extra = {}) => ({ id: `prod_${handle}`, handle, title: handle.replace(/-/g, " "), description: `About ${handle}`, thumbnail: null, metadata: {}, categories: [], images: [], options: [], variants: [variant(`var_${handle}`, price, stock)], ...extra })
 export { variant }
 
