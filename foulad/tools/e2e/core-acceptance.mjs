@@ -553,6 +553,22 @@ await check("api clients: a business owner issues, lists and revokes a credentia
   const other = await http("POST", `/sedra/app/businesses/${NOQAT}/api-clients/${iss.json.api_client.id}/revoke`, { token: admin })
   assert(other.status === 404, `cross-business revoke ${other.status}`)
 })
+await check("AI connections (MCP-S-03): found by business; replace disconnects the earlier one and is audited; disconnect works", async () => {
+  const authorize = (extra = {}) => http("POST", "/sedra/app/ai/authorizations", { token: admin, body: { tenant: QA, access: "read_only", expires_in_days: 1, client: { name: `QA assistant ${rid()}` }, ...extra } })
+  const a = await authorize()
+  assert(a.status === 200 && a.json.connection?.id, `authorize ${a.status} ${JSON.stringify(a.json).slice(0, 200)}`)
+  const b = await authorize({ replace_connection_id: a.json.connection.id })
+  assert(b.status === 200 && b.json.connection?.id, `replace ${b.status} ${JSON.stringify(b.json).slice(0, 200)}`)
+  const list = (await http("GET", `/sedra/app/businesses/${QA}/ai/connections`, { token: admin })).json.connections
+  assert(list.find((x) => x.id === a.json.connection.id)?.status === "revoked", `replaced connection not disconnected: ${JSON.stringify(list.find((x) => x.id === a.json.connection.id))}`)
+  assert(list.find((x) => x.id === b.json.connection.id)?.status === "active", "new connection listed")
+  const log = (await inv5("operations.audit_log", { limit: 50 })).json.data
+  assert(log.some((r) => r.capability === "ai.connections.revoke" && r.status === "success" && r.channel === "oauth"), "replace not audited")
+  const rv = await http("POST", `/sedra/app/businesses/${QA}/ai/connections/${b.json.connection.id}/revoke`, { token: admin })
+  assert(rv.status === 200 && rv.json.status === "revoked", `disconnect ${rv.status}`)
+  const other = await http("POST", `/sedra/app/businesses/${NOQAT}/ai/connections/${a.json.connection.id}/revoke`, { token: admin })
+  assert(other.status === 404, `cross-business disconnect ${other.status}`)
+})
 await check("dashboard: per-currency sales, counts and attention (merchant sales, never Sedra revenue)", async () => {
   const d = await http("GET", `/sedra/app/businesses/${QA}/dashboard?environment=sandbox&timezone=Asia/Bahrain`, { token: admin })
   assert(d.status === 200 && d.json.is_sedra_revenue === false && Array.isArray(d.json.period.by_currency) && typeof d.json.counts.products === "number" && Array.isArray(d.json.attention), JSON.stringify(d.json).slice(0, 200))

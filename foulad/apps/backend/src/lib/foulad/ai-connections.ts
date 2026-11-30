@@ -4,8 +4,8 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { FouladError } from "./errors"
 import { generateSecret } from "./keys"
-import { issueApiClient, listApiClients, revokeApiClient } from "./api-clients"
-import type { Actor } from "./authz"
+import { apiClientsOfTenants, issueApiClient, listAllRows } from "./api-clients"
+import { hasRole, type Actor } from "./authz"
 
 /**
  * Connecting an AI assistant (Claude or another MCP client) to ONE business, without anyone handling a token:
@@ -70,34 +70,38 @@ export async function redeemConnectCode(c: C, code: string, clientName?: string)
   return { token: secret.token, api_client_id: cl.id, tenant: t ? { handle: t.handle, name: t.name } : null }
 }
 
+/** The AI connections of one business, newest first: every one of them, however many clients exist platform-wide. */
 export async function listConnections(c: C, actor: Actor, tenantId: string) {
-  const all = await listApiClients(c, actor, {})
-  const svc = c.resolve(TENANT_MODULE)
-  const out: any[] = []
-  for (const x of all.filter((x: any) => x.kind === "ai_assistant" && x.tenants.some((m: any) => m.tenant_id === tenantId))) {
-    const [raw] = await svc.listApiClients({ id: x.id }, { take: 1 })
-    const pending = raw?.scopes?.connect
-    out.push({
-      id: x.id, name: x.name, client_name: raw?.scopes?.connected?.client ?? null, kind: raw?.scopes?.connected || pending ? "oauth" : "api_key",
-      access: raw?.scopes?.connected?.access ?? pending?.access ?? null, role: x.tenants.find((m: any) => m.tenant_id === tenantId)?.role, scopes: x.scopes,
-      status: x.status === "revoked" ? "revoked" : pending ? (new Date(pending.expires_at).getTime() < Date.now() ? "code_expired" : "waiting_for_assistant") : x.expires_at && new Date(x.expires_at).getTime() < Date.now() ? "expired" : "active",
-      connected_at: raw?.scopes?.connected?.at ?? null, last_used_at: x.last_used_at, expires_at: x.expires_at, created_at: x.created_at,
+  if (!hasRole(actor, tenantId, "owner")) return []
+  const { clients, members } = await apiClientsOfTenants(c, [tenantId], { kind: "ai_assistant" })
+  return clients.map((raw: any) => {
+    const pending = raw.scopes?.connect
+    const connected = raw.scopes?.connected
+    return {
+      id: raw.id, name: raw.name, client_name: connected?.client ?? null, kind: connected || pending ? "oauth" : "api_key",
+      access: connected?.access ?? pending?.access ?? null, role: members.find((m: any) => m.actor_id === raw.id && m.tenant_id === tenantId)?.role, scopes: raw.scopes?.scopes ?? [],
+      status: raw.status === "revoked" ? "revoked" : pending ? (new Date(pending.expires_at).getTime() < Date.now() ? "code_expired" : "waiting_for_assistant") : raw.expires_at && new Date(raw.expires_at).getTime() < Date.now() ? "expired" : "active",
+      connected_at: connected?.at ?? null, last_used_at: raw.last_used_at, expires_at: raw.expires_at, created_at: raw.created_at,
       // Additive (OAuth login & consent): how it was authorized, by whom, and the assistant's platform.
-      method: raw?.scopes?.connected?.method ?? (raw?.scopes?.connected ? "connect_code" : pending ? "connect_code" : "api_key"),
+      method: connected?.method ?? (connected ? "connect_code" : pending ? "connect_code" : "api_key"),
       // Records from before identity verification derived the platform from the redirect host alone: not shown.
-      platform: raw?.scopes?.connected?.identity === "verified_domain" ? raw.scopes.connected.verified_platform ?? null : null, redirect_host: raw?.scopes?.connected?.redirect_host ?? null,
+      platform: connected?.identity === "verified_domain" ? connected.verified_platform ?? null : null, redirect_host: connected?.redirect_host ?? null,
       // Additive: verified only for Client ID Metadata Document clients; older records count as unverified.
-      identity: raw?.scopes?.connected?.identity ?? "unverified", verified_domain: raw?.scopes?.connected?.verified_domain ?? null,
-      authorized_by: raw?.scopes?.connected?.authorized_by ?? null,
-    })
-  }
-  return out
+      identity: connected?.identity ?? "unverified", verified_domain: connected?.verified_domain ?? null,
+      authorized_by: connected?.authorized_by ?? null,
+    }
+  })
 }
 
+/** Disconnects one AI connection of this business: checked by its seat in the business and the caller's owner role. */
 export async function revokeConnection(c: C, actor: Actor, tenantId: string, id: string) {
-  const list = await listConnections(c, actor, tenantId)
-  if (!list.some((x) => x.id === id)) throw new FouladError("not_found", "Connection not found")
-  return revokeApiClient(c, actor, id)
+  if (!hasRole(actor, tenantId, "owner")) throw new FouladError("not_found", "Connection not found")
+  const svc = c.resolve(TENANT_MODULE)
+  const [seat] = await svc.listTenantMembers({ actor_type: "api_client", actor_id: id, tenant_id: tenantId }, { take: 1 })
+  const [cl] = seat ? await svc.listApiClients({ id, kind: "ai_assistant" }, { take: 1 }) : []
+  if (!cl) throw new FouladError("not_found", "Connection not found")
+  if (cl.status !== "revoked") await svc.updateApiClients({ id: cl.id, status: "revoked" })
+  return { id: cl.id, status: "revoked" as const }
 }
 
 export type AuthorizerChange = "member_removed" | "owner_role_removed" | "account_deleted"
@@ -119,12 +123,10 @@ export async function revokeConnectionsAuthorizedBy(c: C, tenantId: string, user
   const out = { revoked: [] as string[], detached: [] as string[] }
   try {
     const svc = c.resolve(TENANT_MODULE)
-    const members = await svc.listTenantMembers({ actor_type: "api_client", tenant_id: tenantId }, { take: 2000 })
-    if (!members.length) return out
-    const clients = await svc.listApiClients({ id: members.map((m: any) => m.actor_id), kind: "ai_assistant", status: "active" }, { take: 2000 })
+    const { clients } = await apiClientsOfTenants(c, [tenantId], { kind: "ai_assistant", status: "active" })
     const theirs = clients.filter((cl: any) => cl.scopes?.connected?.authorized_by === userId || cl.created_by === userId)
     for (const cl of theirs) {
-      const seats = await svc.listTenantMembers({ actor_type: "api_client", actor_id: cl.id }, { take: 100 })
+      const seats = await listAllRows((f, o) => svc.listTenantMembers(f, o), { actor_type: "api_client", actor_id: cl.id })
       const here = seats.filter((m: any) => m.tenant_id === tenantId)
       if (seats.length > here.length) {
         if (here.length) await svc.deleteTenantMembers(here.map((m: any) => m.id))
