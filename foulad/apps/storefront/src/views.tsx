@@ -198,13 +198,13 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         {jsonLd ? <script type="application/ld+json">{raw(JSON.stringify(jsonLd).replace(/</g, "\\u003c"))}</script> : null}
       </head>
       <body class={`layout-${theme.layout ?? "grid"} motion-${theme.motion ?? "subtle"}`}>
-        <a class="sr" href="#main">Skip to content</a>
-        {ctx.preview ? <div class="bar preview">{ctx.locale === "ar" ? "معاينة: هذه التغييرات لم تُنشر بعد." : "Preview: these changes are not published yet."}</div> : null}
+        <a class="sr" href="#main">{ctx.t.skip}</a>
+        {ctx.preview ? <div class="bar preview">{ctx.t.preview}</div> : null}
         {announce ? <div class="bar">{announce}</div> : null}
         <header class={`site${theme.header?.style && theme.header.style !== "solid" ? ` hdr-${theme.header.style}` : ""}${theme.header?.sticky !== false ? " sticky" : ""}`}>
           <div class="wrap hdr">
             <a class="logo" href="/">{logoUrl ? <img src={logoUrl} alt={logo} height="36" /> : logo}</a>
-            <nav class="nav desk" aria-label="Main">
+            <nav class="nav desk" aria-label={ctx.t.main_nav}>
               <a href="/products">{ctx.t.shop}</a>
               {(site?.navigation?.header ?? []).map((n: any) => <a href={n.href}>{tx(ctx.locale, n.label)}</a>)}
             </nav>
@@ -214,7 +214,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
               <input id="q" name="q" type="search" placeholder={ctx.t.search} />
             </form>
             <a class="icon mob" href="/search" aria-label={ctx.t.search}>{I.search}</a>
-            <a class="icon" href={`/lang/${other}?next=${encodeURIComponent(ctx.path)}`} lang={other}><span class="lang">{other === "ar" ? "ع" : "EN"}</span></a>
+            <a class="icon" href={`/lang/${other}?next=${encodeURIComponent(ctx.path)}`} lang={other} hreflang={other} aria-label={ctx.t.switch_lang}><span class="lang" aria-hidden="true">{ctx.t.lang_short}</span></a>
             <a class="icon desk" href={ctx.loggedIn ? "/account" : "/account/login"} aria-label={ctx.t.account}>{I.user}</a>
             <a class="icon desk" href="/cart" aria-label={`${ctx.t.cart} (${ctx.cartCount})`}>{I.bag}{ctx.cartCount ? <span class="badge">{ctx.cartCount}</span> : null}</a>
           </div>
@@ -228,8 +228,8 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
           </div>
         </footer>
         {!ctx.hideTabs ? (
-          <nav class="tabbar" aria-label={ctx.locale === "ar" ? "التنقل" : "Navigation"}>
-            {[["/", I.home, ctx.locale === "ar" ? "الرئيسية" : "Home"], ["/products", I.grid, ctx.locale === "ar" ? "تصفح" : "Browse"], ["/cart", I.bag, ctx.t.cart], [ctx.loggedIn ? "/account" : "/account/login", I.user, ctx.t.account]].map(([href, icon, label]: any) => {
+          <nav class="tabbar" aria-label={ctx.t.tab_nav}>
+            {[["/", I.home, ctx.t.home], ["/products", I.grid, ctx.t.browse], ["/cart", I.bag, ctx.t.cart], [ctx.loggedIn ? "/account" : "/account/login", I.user, ctx.t.account]].map(([href, icon, label]: any) => {
               const on = href === "/" ? ctx.path === "/" || ctx.path.startsWith("/?") : ctx.path.startsWith(href)
               return <a href={href} class={on ? "on" : ""} aria-current={on ? "page" : undefined}>{icon}<span>{label}</span>{href === "/cart" && ctx.cartCount ? <span class="badge">{ctx.cartCount}</span> : null}</a>
             })}
@@ -254,7 +254,7 @@ export const ProductCard: FC<{ p: any; ctx: Ctx }> = ({ p, ctx }) => {
     <a class="card" href={`/products/${p.handle}`}>
       <div class="img">{p.thumbnail ? <Pic src={p.thumbnail} alt={title} sizes="(max-width: 760px) 50vw, 260px" /> : null}</div>
       <div class="body">
-        <h3>{title}</h3>
+        <h3><bdi>{title}</bdi></h3>
         <div class="price">{money(amount, currency, ctx.locale)}</div>
         {stock !== null && stock <= 0 ? <div class="small muted">{ctx.t.out_of_stock}</div> : stock !== null && stock <= 5 ? <div class="small muted">{fmt(ctx.t.only_left, stock)}</div> : null}
       </div>
