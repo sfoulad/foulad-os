@@ -9,7 +9,8 @@ export type CapabilityContext = {
   tenantId: string | null
   /** Set when the actor holds a marketplace vendor seat in this tenant; handlers must filter to it. */
   vendorId: string | null
-  channel: "mcp" | "rest" | "admin" | "device" | "app" | "test"
+  /** "sedra_ai": Sedra's native AI execution (server-side; never reachable from a client request). */
+  channel: "mcp" | "rest" | "admin" | "device" | "app" | "test" | "sedra_ai"
   requestId: string
   /** The caller's idempotency key for writes (also stored by handlers that keep their own ledger). */
   idempotencyKey?: string | null

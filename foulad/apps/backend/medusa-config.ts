@@ -126,6 +126,8 @@ module.exports = defineConfig({
     { resolve: "./src/modules/merchant-payments" },
     { resolve: "./src/modules/onboarding" },
     { resolve: "./src/modules/address" },
+    { resolve: "./src/modules/business-memory" },
+    { resolve: "./src/modules/ai-execution" },
     {
       resolve: "@medusajs/medusa/payment",
       options: {

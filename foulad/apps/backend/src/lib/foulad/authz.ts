@@ -20,6 +20,9 @@ export const ALL_SCOPES = [
   "operations:read",
   "bookings:read",
   "bookings:write",
+  // AI Business Partner: shared business memory, objectives, decisions and continuity (docs/ai-business-partner.md).
+  "memory:read",
+  "memory:write",
 ] as const
 export type Scope = (typeof ALL_SCOPES)[number]
 
