@@ -9,13 +9,15 @@ import { QA_CUSTOMER_FLAG } from "./qa-auth"
  *                   self-service provisioning for a test identity);
  * - test identity (person): "user".metadata.sedra_qa_identity = true, set whenever a QA (or local developer)
  *                   session is issued (app-auth.ts issueSession) — the same flag customers already carry;
- * - test identity (API credential): foulad_api_client.test_identity = true (set at issue time when the issuer is a
- *                   test identity or every granted business is a test business), or a credential whose every seat
- *                   is on a test business (the credential's business flag; covers credentials issued earlier);
+ * - test identity (API credential): foulad_api_client.test_identity = true (set at issue time only when the issuer
+ *                   is a test identity), or, at read time, a credential whose every seat is on a test business (the
+ *                   credential's business flag; follows the businesses' current flags, so unflagging a business
+ *                   brings its credentials back into production);
  * - QA session rows: audit channel suffix ".qa" (pipeline.ts, admin-audit.ts) and approval requests made by QA or
  *                   confined developer sessions (requested_by_type user.qa / user.test).
  * An audit row is QA when its channel is ".qa", its business is a test business, or its ACTOR is a test identity —
- * the actor decides when tenant_id is null (e.g. a denial before a business was resolved).
+ * the actor decides when tenant_id is null (e.g. a denial before a business was resolved). On a REAL business the
+ * actor's flag never hides a genuine fault: server errors and application failures there always count as production.
  *
  * Everything is computed at read time. No audit row, approval or application is changed or deleted.
  */
@@ -62,9 +64,23 @@ export const QA_CTES = `
 export const qaActorSql = (typeCol: string, idCol: string) =>
   `((${typeCol} in ('user', 'user.qa', 'user.test') and ${idCol} in (select id from qa_user)) or (${typeCol} = 'api_client' and ${idCol} in (select id from qa_client)))`
 
-/** An audit row (alias) attributed to QA. */
+/** SQL: the stable error code of an audit row (alias). */
+const codeSql = (a: string) => `split_part(coalesce(${a}.error, ''), ':', 1)`
+
+/** SQL twin of problemBucket(): the row is a server error or an application failure (a genuine fault). */
+export const faultSql = (a: string) => {
+  const known = [...SECURITY, ...VALIDATION, ...APPLICATION, ...SERVER].map((c) => `'${c}'`).join(", ")
+  const code = codeSql(a)
+  return `(${a}.status in ('failed', 'denied') and (${code} in ('internal', 'unavailable', 'conflict', 'idempotency_conflict')
+    or (${code} = 'not_found' and ${a}.status = 'failed') or (${a}.status = 'failed' and ${code} not in (${known}))))`
+}
+
+/**
+ * An audit row (alias) attributed to QA: ".qa" channel, a test business, or a flagged actor — but a flagged actor
+ * never moves a genuine fault (server error / application failure) on a real business out of production.
+ */
 export const qaAuditSql = (a: string) =>
-  `(${a}.channel like '%.qa' or ${a}.tenant_id in (select id from qa_tenant) or ${qaActorSql(`${a}.actor_type`, `${a}.actor_id`)})`
+  `(${a}.channel like '%.qa' or ${a}.tenant_id in (select id from qa_tenant) or (${qaActorSql(`${a}.actor_type`, `${a}.actor_id`)} and (${a}.tenant_id is null or not ${faultSql(a)})))`
 
 /** An approval request (alias) attributed to QA. */
 export const qaApprovalSql = (r: string) =>
@@ -110,33 +126,43 @@ export function problemBucket(status: string, error: string | null | undefined):
 const emptyBuckets = () => Object.fromEntries(PROBLEM_BUCKETS.map((b) => [b, 0])) as Record<ProblemBucket, number>
 const total = (b: Record<ProblemBucket, number>) => PROBLEM_BUCKETS.reduce((n, k) => n + b[k], 0)
 
-/** Failed/denied audit rows since `since`, bucketed, production and QA apart. One query. */
-export async function problemBreakdown(c: C, since: Date) {
+/**
+ * One scan of the audit log since `since`: operations by channel and status, and failed/denied rows bucketed, each
+ * split into production and QA. (Uses the created_at index.)
+ */
+export async function auditSummary(c: C, since: Date) {
   const { rows } = await pg(c).raw(
     `with ${QA_CTES}
-     select a.status, split_part(coalesce(a.error, ''), ':', 1) as code, ${qaAuditSql("a")} as qa, count(*)::int as n
-       from foulad_audit_log a
-      where a.deleted_at is null and a.created_at >= ? and a.status in ('failed', 'denied')
-      group by 1, 2, 3`,
-    [since.toISOString()]
-  )
-  const production = emptyBuckets(), qa = emptyBuckets()
-  for (const r of rows) (r.qa ? qa : production)[problemBucket(r.status, r.code)] += r.n
-  return { production: { ...production, total: total(production) }, qa: { ...qa, total: total(qa) } }
-}
-
-/** All audit rows since `since` by channel and status, production and QA apart. One query. */
-export async function operationsSplit(c: C, since: Date) {
-  const { rows } = await pg(c).raw(
-    `with ${QA_CTES}
-     select a.channel, a.status, ${qaAuditSql("a")} as qa, count(*)::int as calls
+     select a.channel, a.status, ${codeSql("a")} as code, ${qaAuditSql("a")} as qa, count(*)::int as n
        from foulad_audit_log a
       where a.deleted_at is null and a.created_at >= ?
-      group by 1, 2, 3 order by 1, 2`,
+      group by 1, 2, 3, 4`,
     [since.toISOString()]
   )
-  const pick = (qa: boolean) => rows.filter((r: any) => !!r.qa === qa).map((r: any) => ({ channel: r.channel, status: r.status, calls: r.calls }))
-  return { production: pick(false), qa: pick(true) }
+  const ops = { production: new Map<string, any>(), qa: new Map<string, any>() }
+  const production = emptyBuckets(), qa = emptyBuckets()
+  for (const r of rows) {
+    const side = r.qa ? "qa" : "production"
+    const k = `${r.channel}|${r.status}`
+    const m = ops[side]
+    m.set(k, { channel: r.channel, status: r.status, calls: (m.get(k)?.calls ?? 0) + r.n })
+    if (r.status === "failed" || r.status === "denied") (r.qa ? qa : production)[problemBucket(r.status, r.code)] += r.n
+  }
+  const sorted = (m: Map<string, any>) => [...m.values()].sort((x, y) => `${x.channel}|${x.status}`.localeCompare(`${y.channel}|${y.status}`))
+  return {
+    operations: { production: sorted(ops.production), qa: sorted(ops.qa) },
+    problems: { production: { ...production, total: total(production) }, qa: { ...qa, total: total(qa) } },
+  }
+}
+
+/** Failed/denied audit rows since `since`, bucketed, production and QA apart. */
+export async function problemBreakdown(c: C, since: Date) {
+  return (await auditSummary(c, since)).problems
+}
+
+/** All audit rows since `since` by channel and status, production and QA apart. */
+export async function operationsSplit(c: C, since: Date) {
+  return (await auditSummary(c, since)).operations
 }
 
 /** Pending approval requests, production and QA apart; `actionable` excludes those already past expiry. */
@@ -171,6 +197,37 @@ function splitCounts(rows: any[]) {
     if (!r.past_expiry) side.actionable += r.n
   }
   return out
+}
+
+/**
+ * One page of approval requests, newest first, production only unless `includeTest`. Returns ids (in order), the
+ * total matching count, how many QA requests were left out, and which returned ids are QA.
+ */
+export async function approvalPage(c: C, o: { status?: string; tenantId?: string; before?: Date | null; limit: number; includeTest: boolean }) {
+  const where: string[] = ["r.deleted_at is null"]
+  const b: any[] = []
+  if (o.status) (where.push("r.status = ?"), b.push(o.status))
+  if (o.tenantId) (where.push("r.tenant_id = ?"), b.push(o.tenantId))
+  const base = where.join(" and ")
+  const page = o.before ? `${base} and r.created_at < ?` : base
+  const pb = o.before ? [...b, o.before.toISOString()] : b
+  const keep = o.includeTest ? "" : `and not ${qaApprovalSql("r")}`
+  const k = pg(c)
+  const { rows } = await k.raw(
+    `with ${QA_CTES} select r.id, ${qaApprovalSql("r")} as qa from foulad_approval_request r where ${page} ${keep} order by r.created_at desc limit ?`,
+    [...pb, o.limit]
+  )
+  const { rows: [cnt] } = await k.raw(
+    `with ${QA_CTES} select count(*) filter (where not ${qaApprovalSql("r")})::int as production, count(*) filter (where ${qaApprovalSql("r")})::int as qa
+       from foulad_approval_request r where ${base}`,
+    b
+  )
+  return {
+    ids: rows.map((r: any) => r.id as string),
+    qaIds: new Set<string>(rows.filter((r: any) => r.qa).map((r: any) => r.id)),
+    count: cnt.production + (o.includeTest ? cnt.qa : 0),
+    excluded: o.includeTest ? 0 : cnt.qa,
+  }
 }
 
 /** Ids of the given seller applications that are QA (for list filtering and labels). */

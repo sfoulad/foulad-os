@@ -73,3 +73,54 @@ describe("production metrics: authoritative flags only", () => {
     expect(includeTestParam(undefined)).toBe(false)
   })
 })
+
+describe("engine errors keep business codes (server_errors means real faults)", () => {
+  // Runs through the real pipeline with an in-memory container; the handler throws the engine's own error types.
+  const { z } = require("zod")
+  const { MedusaError } = require("@medusajs/framework/utils")
+  const { defineCapability } = require("../registry")
+  const { invoke } = require("../pipeline")
+  const { codeForEngineErrorType } = require("../errors")
+  const { AGENT_GOVERNANCE_MODULE } = require("../../../modules/agent-governance")
+  let thrown: any = null
+  defineCapability({
+    name: "test.engine_error", title: "t", description: "t", action: "read", scope: "platform:read", minRole: "viewer", tenantScoped: false,
+    input: z.object({}), mcpExempt: "test only", handler: async () => { throw thrown },
+  })
+  const run = async (err: any) => {
+    thrown = err
+    const audits: any[] = []
+    const c = { resolve: (k: string) => (k === AGENT_GOVERNANCE_MODULE ? { createAuditLogs: async (d: any) => (audits.push(d), { id: "aud_1" }) } : k === "logger" ? { error() {} } : undefined) }
+    const r: any = await invoke(c, { type: "user", id: "u1", scopes: "*", platformAdmin: true, memberships: {} } as any, { capability: "test.engine_error", input: {} }, { channel: "app" })
+    return { r, row: audits[0] }
+  }
+  it.each([
+    [MedusaError.Types.NOT_ALLOWED, "conflict", "application_failures"],
+    [MedusaError.Types.CONFLICT, "conflict", "application_failures"],
+    [MedusaError.Types.DUPLICATE_ERROR, "conflict", "application_failures"],
+    [MedusaError.Types.NOT_FOUND, "not_found", "application_failures"],
+    [MedusaError.Types.INVALID_DATA, "invalid_input", "client_validation"],
+    [MedusaError.Types.UNEXPECTED_STATE, "internal", "server_errors"],
+  ])("MedusaError %s -> %s (%s)", async (type, code, bucket) => {
+    const { r, row } = await run(new MedusaError(type, "engine says no"))
+    expect(r.error.code).toBe(code)
+    expect(row).toMatchObject({ status: "failed" })
+    expect(row.error.startsWith(`${code}: `)).toBe(true)
+    expect(problemBucket(row.status, row.error)).toBe(bucket)
+  })
+  it("an unexpected exception is still an internal server error, without leaking its message", async () => {
+    const { r, row } = await run(new Error("db exploded at 10.0.0.1"))
+    expect(r.error.code).toBe("internal")
+    expect(row.error).toBe("internal: Operation failed")
+    expect(problemBucket(row.status, row.error)).toBe("server_errors")
+    expect(codeForEngineErrorType(undefined)).toBe("internal")
+  })
+})
+
+describe("a flagged actor never hides a genuine fault on a real business", () => {
+  it("guards the actor rule with the fault predicate, except when there is no business", () => {
+    const sql = qaAuditSql("a")
+    expect(sql).toMatch(/a\.tenant_id is null or not \(a\.status in \('failed', 'denied'\)/)
+    expect(sql).toMatch(/'internal', 'unavailable', 'conflict', 'idempotency_conflict'/)
+  })
+})

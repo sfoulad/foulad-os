@@ -208,6 +208,53 @@ medusaIntegrationTestRunner({
         expect(real.test_identity).toBe(false)
       })
 
+      it("a flag never hides a genuine fault on a real business; unflagging a test business brings it back", async () => {
+        const c = getContainer()
+        const gov: any = c.resolve(AGENT_GOVERNANCE_MODULE)
+        const before = (await overview()).problems_24h
+        // Credential stored as a test identity, server error on a REAL business: production (a flag never hides it).
+        await gov.createAuditLogs({ actor_type: "api_client", actor_id: ctx.qaFlagCred.id, tenant_id: ctx.real.id, capability: "orders.list", action_class: "read", status: "failed", error: "internal: Operation failed", channel: "mcp" })
+        // Credential that is QA only by its seats, server error on its (still flagged) test business: QA.
+        await gov.createAuditLogs({ actor_type: "api_client", actor_id: ctx.qaSeatCred.id, tenant_id: ctx.flagged.id, capability: "orders.list", action_class: "read", status: "failed", error: "conflict: Already fulfilled", channel: "mcp" })
+        let o = (await overview()).problems_24h
+        expect(o.production.server_errors).toBe(before.production.server_errors + 1)
+        expect(o.qa.application_failures).toBe(before.qa.application_failures + 1)
+
+        // The test business is later unflagged: its rows, and its credential's rows, are production again.
+        const tenants: any = c.resolve(TENANT_MODULE)
+        const [t] = await tenants.listTenants({ id: ctx.flagged.id })
+        await tenants.updateTenants({ id: t.id, settings: { ...(t.settings ?? {}), test_business: false } })
+        o = (await overview()).problems_24h
+        expect(o.production.application_failures).toBe(before.production.application_failures + 1)
+        expect(o.production.server_errors).toBe(before.production.server_errors + 1 + 1) // + the earlier internal row on that business
+        expect(o.qa.application_failures).toBe(0)
+
+        // A credential issued later by a real owner on test businesses only is NOT stored as a test identity.
+        await tenants.updateTenants({ id: t.id, settings: { ...(t.settings ?? {}), test_business: true } })
+        const issued = await issueApiClient(c, { type: "user", id: ctx.realUser, scopes: "*", platformAdmin: false, memberships: { [ctx.flagged.id]: "owner" } } as any, { name: "owner-on-test", kind: "ai_assistant", preset: "read_only", tenants: [{ tenant: ctx.flagged.id, role: "viewer" }], expires_in_days: 1 })
+        const [row] = await tenants.listApiClients({ id: issued.api_client.id })
+        expect(row.test_identity).toBe(false)
+      })
+
+      it("admin approvals and the applicant queue count production by default", async () => {
+        const list = (await api.get("/sedra/app/admin/approvals?status=pending", H(ctx.admin))).data
+        expect(list.count).toBe(2)
+        expect(list.approvals).toHaveLength(2)
+        expect(list.approvals.every((a: any) => a.is_test === false)).toBe(true)
+        expect(list.excluded_test_approvals).toBe(3)
+        const all = (await api.get("/sedra/app/admin/approvals?status=pending&include_test=1", H(ctx.admin))).data
+        expect(all.count).toBe(5)
+        expect(all.approvals.filter((a: any) => a.is_test)).toHaveLength(3)
+        const page = (await api.get("/sedra/app/admin/approvals?status=pending&include_test=1&limit=2", H(ctx.admin))).data
+        expect(page.approvals).toHaveLength(2)
+        expect(page.next_cursor).toBeTruthy()
+
+        const applicant = (await issueSession(getContainer(), ctx.realUser, "email")).access_token
+        expect((await api.get("/sedra/app/applications", H(applicant))).data.pending_in_queue).toBe(1)
+        expect((await api.get("/sedra/app/applications?include_test=1", H(applicant))).data.pending_in_queue).toBe(1) // not an admin
+        expect((await api.get("/sedra/app/applications?include_test=1", H(ctx.admin))).data.pending_in_queue).toBe(3)
+      })
+
       it("the predeploy QA metrics audit is a dry run that logs aggregates and hashes only", async () => {
         const c = getContainer()
         const noqat = (await provisionTenant(c, { handle: "noqat", name: "Noqat Trading" })).tenant

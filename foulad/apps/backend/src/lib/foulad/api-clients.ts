@@ -4,7 +4,7 @@ import { ALL_SCOPES, READ_ONLY_SCOPES, hasRole, type Actor } from "./authz"
 import { generateSecret } from "./keys"
 import { resolveTenant } from "./pipeline"
 import { TENANT_MODULE } from "../../modules/tenant"
-import { hasTestIdentityFlag, isFlaggedTestBusiness } from "./production-metrics"
+import { hasTestIdentityFlag } from "./production-metrics"
 
 type Container = any
 
@@ -39,15 +39,15 @@ export async function listApiClients(container: Container, actor: Actor, filter:
 export async function issueApiClient(container: Container, actor: Actor, b: z.infer<typeof IssueApiClientBody>) {
   if (actor.type !== "user") throw new FouladError("forbidden", "Credentials can only be issued by a person")
   const resolved: any[] = []
-  let allTestBusinesses = true
   for (const t of b.tenants) {
     const tenant = await resolveTenant(container, t.tenant)
     if (!tenant || !hasRole(actor, tenant.id, "owner")) throw new FouladError("tenant_forbidden", `Not an owner of ${t.tenant}`)
     resolved.push({ tenant_id: tenant.id, role: t.role })
-    if (!isFlaggedTestBusiness(tenant)) allTestBusinesses = false
   }
-  // Authoritative QA flag (production-metrics.ts): issued by a test identity, or granted on test businesses only.
-  const testIdentity = actor.qaSession === true || allTestBusinesses || (await hasTestIdentityFlag(container, actor.id))
+  // Authoritative QA flag (production-metrics.ts), stored only when the ISSUER is a test identity. Credentials granted
+  // on test businesses only are classified at read time from the businesses' current flags, so they return to
+  // production if a business is later unflagged.
+  const testIdentity = actor.qaSession === true || (await hasTestIdentityFlag(container, actor.id))
   const scopes = b.preset === "read_only" ? READ_ONLY_SCOPES : b.preset === "operator" ? OPERATOR_SCOPES : b.scopes ?? []
   if (!scopes.length) throw new FouladError("invalid_input", "At least one scope is required")
   const secret = generateSecret(b.kind === "integration" ? "int" : "ai")

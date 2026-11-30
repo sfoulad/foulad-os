@@ -60,7 +60,7 @@ describe("platform customer directory", () => {
 describe("platform statistics", () => {
   it("24-hour operations leave out QA sessions, test businesses and test identities (authoritative flags)", async () => {
     let sql = ""
-    const rows = [{ channel: "app", status: "success", qa: false, calls: 2 }, { channel: "app.qa", status: "denied", qa: true, calls: 5 }]
+    const rows = [{ channel: "app", status: "success", code: "", qa: false, n: 2 }, { channel: "app.qa", status: "denied", code: "forbidden", qa: true, n: 5 }]
     const out = await operationsByChannel({ resolve: () => ({ raw: async (q: string) => ((sql = q), { rows }) }) }, new Date())
     expect(out).toEqual([{ channel: "app", status: "success", calls: 2 }])
     expect(sql).toContain("a.channel like '%.qa'")

@@ -1,6 +1,6 @@
 import { appRoute } from "../../_route"
 import { salesByBusiness } from "../../../../../lib/foulad/analytics"
-import { includeTestParam, operationsSplit, pendingApplicationsSplit, pendingApprovalsSplit, problemBreakdown, recentActivity, PROBLEM_BUCKETS } from "../../../../../lib/foulad/production-metrics"
+import { auditSummary, includeTestParam, pendingApplicationsSplit, pendingApprovalsSplit, recentActivity, PROBLEM_BUCKETS } from "../../../../../lib/foulad/production-metrics"
 import { legacyUsage } from "../../../../../lib/foulad/legacy"
 import { TENANT_MODULE } from "../../../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../../../modules/agent-governance"
@@ -32,14 +32,14 @@ export const GET = appRoute({ superAdmin: true, limit: 60 }, async (req) => {
     gov.listJobRuns({}, { take: 50 }),
   ])
   const salesFrom = new Date(Date.now() - days * 864e5)
-  const [opsSplit, recent, byBusiness, problems, approvals, applications] = await Promise.all([
-    operationsSplit(req.scope, since24h),
+  const [summary, recent, byBusiness, approvals, applications] = await Promise.all([
+    auditSummary(req.scope, since24h), // one scan: operations and problem buckets
     recentActivity(req.scope, { includeTest, limit: 10 }),
     salesByBusiness(req.scope, { from: salesFrom, to: new Date() }),
-    problemBreakdown(req.scope, since24h),
     pendingApprovalsSplit(req.scope),
     pendingApplicationsSplit(req.scope),
   ])
+  const opsSplit = summary.operations, problems = summary.problems
   const ops = includeTest ? [...opsSplit.production, ...opsSplit.qa] : opsSplit.production
   const sum = (a: any, b: any) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k] + (b[k] ?? 0)]))
   const reported = includeTest ? (sum(problems.production, problems.qa) as typeof problems.production) : problems.production
