@@ -405,6 +405,21 @@ medusaIntegrationTestRunner({
         expect(ovAll.approvals.pending).toBe(6)
       })
 
+      it("merchant directory: a search finds a test business by default; the plain list and test=exclude do not", async () => {
+        const c = getContainer()
+        const tenants: any = c.resolve(TENANT_MODULE)
+        const qa = (await provisionTenant(c, { handle: "qa-sedra-app-1", name: "QA Sedra App" })).tenant
+        await tenants.updateTenants({ id: qa.id, status: "suspended", settings: { ...(qa.settings ?? {}), test_business: true } })
+        const list = async (q: string) => { const r = await api.get(`/sedra/app/admin/tenants${q}`, H(ctx.admin)); expect(r.status).toBe(200); return r.data.tenants.map((t: any) => t.handle) }
+        expect(await list("?q=qa-sedra-app-1")).toEqual(["qa-sedra-app-1"]) // iOS Build 12 sends no test parameter
+        expect(await list("?q=QA%20Sedra")).toEqual(["qa-sedra-app-1"])
+        expect(await list("?limit=100")).not.toContain("qa-sedra-app-1")
+        expect(await list("?q=qa-sedra-app-1&test=exclude")).toEqual([])
+        expect(await list("?q=qa-sedra-app-1&include_test=0")).toEqual([])
+        expect(await list("?q=qa-sedra-app-1&test=only")).toEqual(["qa-sedra-app-1"])
+        expect(await list("?q=%20")).not.toContain("qa-sedra-app-1") // a blank search is not a search
+      })
+
       it("record lookups are never filtered: a test customer's detail is 200 for the admin and for the merchant of the test business", async () => {
         const c = getContainer()
         const tenants: any = c.resolve(TENANT_MODULE)

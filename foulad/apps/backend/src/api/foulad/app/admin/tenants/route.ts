@@ -27,7 +27,10 @@ export const POST = appRoute(
  * GET /sedra/app/admin/tenants — paginated business directory (super admin).
  * Query: q (name or handle contains), status, mode=single|marketplace, limit (1-100, default 50), cursor (from next_cursor),
  * sort=name|created_at|handle (prefix - for descending; default name), test=exclude|only|all (internal test businesses;
- * default: exclude — production first; include_test=1 is the same as test=all). Use tenants.list / tenant.config.get capabilities for details.
+ * default: exclude — production first; include_test=1 is the same as test=all). A search (non-empty q) with neither test
+ * nor include_test defaults to test=all, so a business can always be found by its name or handle (e.g. to reactivate a
+ * QA business from an app that sends no test parameter); an explicit test=exclude|only still wins.
+ * Use tenants.list / tenant.config.get capabilities for details.
  */
 export const GET = appRoute({ superAdmin: true }, async (req) => {
   const qy = req.query as Record<string, string | undefined>
@@ -42,7 +45,8 @@ export const GET = appRoute({ superAdmin: true }, async (req) => {
     filters.$or = [{ name: { $ilike: like } }, { handle: { $ilike: like } }]
   }
   // Production by default (owner decision 2026-11-30): test businesses are listed only with test=all|only or include_test=1.
-  const test = qy.test === "only" || qy.test === "all" ? qy.test : includeTestParam(qy.include_test) ? "all" : "exclude"
+  const searching = String(qy.q ?? "").trim().length > 0 && qy.test === undefined && qy.include_test === undefined
+  const test = qy.test === "only" || qy.test === "all" ? qy.test : includeTestParam(qy.include_test) || searching ? "all" : "exclude"
   if (test === "exclude" || test === "only") {
     const { rows: ids } = await (req.scope as any).resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`select id from foulad_tenant t where t.deleted_at is null and ${testBusinessSql("t")}`)
     filters.id = test === "only" ? ids.map((r: any) => r.id) : { $nin: ids.map((r: any) => r.id) }
