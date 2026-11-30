@@ -6,11 +6,12 @@
  */
 import fs from "node:fs"
 import { guardSecrets } from "./qa-allowlist.mjs"
+import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
 import { seededPlatformAdmin } from "./platform-admin-session.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
-const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
+const S = await loadFixtures() // QA_* environment variables in production acceptance, else the SECRETS file (lib/env-fixtures.mjs)
 
 // ---- Safety: these suites WRITE data (orders, refunds, products, approvals). ----
 // Against anything but a local server they run only with ALLOW_DEMO_MUTATIONS=1, and only on the seeded

@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { FouladError } from "./errors"
-import { ALL_SCOPES, READ_ONLY_SCOPES, hasRole, type Actor } from "./authz"
+import { ALL_SCOPES, READ_ONLY_SCOPES, hasRole, offeredScopes, type Actor } from "./authz"
 import { generateSecret } from "./keys"
 import { resolveTenant } from "./pipeline"
 import { TENANT_MODULE } from "../../modules/tenant"
@@ -48,7 +48,7 @@ export async function issueApiClient(container: Container, actor: Actor, b: z.in
   // on test businesses only are classified at read time from the businesses' current flags, so they return to
   // production if a business is later unflagged.
   const testIdentity = actor.qaSession === true || (await hasTestIdentityFlag(container, actor.id))
-  const scopes = b.preset === "read_only" ? READ_ONLY_SCOPES : b.preset === "operator" ? OPERATOR_SCOPES : b.scopes ?? []
+  const scopes = offeredScopes(b.preset === "read_only" ? READ_ONLY_SCOPES : b.preset === "operator" ? OPERATOR_SCOPES : b.scopes ?? [])
   if (!scopes.length) throw new FouladError("invalid_input", "At least one scope is required")
   const secret = generateSecret(b.kind === "integration" ? "int" : "ai")
   const svc = container.resolve(TENANT_MODULE)

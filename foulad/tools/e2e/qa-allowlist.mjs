@@ -15,17 +15,22 @@ export const QA_FIXTURE_BUSINESSES = Object.freeze(["qa-shop", "qa-market"])
 export const isRealBusiness = (handle) => REAL_BUSINESSES.includes(handle)
 export const isTestBusinessHandle = (handle) => TEST_BUSINESSES.includes(handle) && !isRealBusiness(handle)
 
-/** Businesses a secrets file may list against a non-local target: the test businesses plus the Sedra Marketplace (read only). */
-export const SECRETS_ALLOWED = Object.freeze([...TEST_BUSINESSES, "foulad-market"])
+/**
+ * Businesses a secrets file may list against a non-local (production) target: the test businesses only. The real
+ * Sedra Marketplace (foulad-market) is never a fixture there; local runs skip this check, so the local seed may list it.
+ */
+export const SECRETS_ALLOWED = Object.freeze([...TEST_BUSINESSES])
 
 /**
  * Refuses to run when the secrets file could lead a suite to write to a real merchant: foulad-store is never allowed;
- * against a non-local target only SECRETS_ALLOWED may be listed.
+ * against a non-local target only SECRETS_ALLOWED (plus any real business the suite reads only, `readOnlyReal`) may be listed.
  */
-export function guardSecrets(S, { local }) {
+export function guardSecrets(S, { local, readOnlyReal = [] }) {
   const listed = Object.keys(S?.tenants ?? {})
   if (listed.includes("foulad-store")) { console.error("Refusing: foulad-store is a real merchant and must never be used by test suites. Use qa-shop."); process.exit(2) }
-  const unknown = listed.filter((h) => !SECRETS_ALLOWED.includes(h))
+  // A suite that only READS a real business for isolation checks may name it (e.g. acceptance.mjs and foulad-market).
+  const allowed = [...SECRETS_ALLOWED, ...readOnlyReal.filter((h) => isRealBusiness(h) && h !== "foulad-store")]
+  const unknown = listed.filter((h) => !allowed.includes(h))
   if (!local && unknown.length) { console.error(`Refusing: secrets file lists non-demo businesses: ${unknown.join(", ")}`); process.exit(2) }
 }
 

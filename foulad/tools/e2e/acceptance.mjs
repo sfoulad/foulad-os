@@ -20,7 +20,7 @@ const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/
     console.error(`Refusing to run write tests against ${BASE}. Set ALLOW_DEMO_MUTATIONS=1 to confirm this is the development environment with demo data only.`)
     process.exit(2)
   }
-  guardSecrets(S, { local })
+  guardSecrets(S, { local, readOnlyReal: ["foulad-market"] }) // read for isolation checks only, never written
 }
 const results = []
 let failed = 0
