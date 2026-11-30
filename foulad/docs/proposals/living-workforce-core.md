@@ -701,3 +701,103 @@ policy text is not restated here.
   3. Sedra-Apple's confirmation;
   4. the owner's approval.
 - Wave 2 starts only after Wave 1's acceptance.
+
+## 18. On-device intelligence strategy (Core's side, planning only)
+
+Owner directive, planning only. It changes nothing in Build 12, Wave 1 or Wave 2 (all P0 skills are deterministic).
+The principle is recorded in the shared skills by the skills agent and is referenced here, not restated: the
+execution order runs from deterministic rules to approved cloud AI only when genuinely necessary. Devices provide
+opportunistic intelligence; Core stays authoritative.
+
+### 18.1 Execution placement per step
+
+- **Declaration.** Each AI or hybrid step in the skill manifest (§6.1) declares:
+  - `placements`: the allowed set among `deterministic`, `device_framework` (native Apple ML frameworks),
+    `device_model` (small local specialist model), `device_foundation` (on-device foundation model) and `cloud`;
+  - `preference`: the order to try them;
+  - `data_class`: `public` | `business` | `personal`;
+  - `authoritative`: boolean.
+- **Decision.** Core decides placement per run from:
+  - the step policy;
+  - data sensitivity (`personal` data never leaves Core for a device it is not already displayed on, and never goes
+    to the cloud beyond data minimisation);
+  - availability (a capable device that accepted a lease, an approved model, the budget).
+- **Never on a device:** a step whose outcome must be authoritative or financial. Financial calculations and
+  transactions stay deterministic in Core. Examples: amounts, refunds, reconciliation, reorder quantities, approval
+  decisions, permission checks.
+- **Recorded.** The decision and its reason go in the run log (`placement`, `placement_reason`).
+
+### 18.2 Shared execution interface (Core ↔ device)
+
+- **Offer.** Core offers an optional **device task** for an eligible step. It is a lease on the assignment step,
+  reusing PR #45's lease and heartbeat: `lease_owner` = device id, `lease_expires_at`, heartbeat while working.
+- **Payload.** The offer carries the step input (minimised), the allowed model ids@versions, the output schema and
+  a deadline.
+- **Acceptance.** A device accepts only when its own governor allows (Apple, §18.8). If it declines, or the lease
+  expires, Core falls back per the step policy (§18.3). The fallback is recorded.
+- **Result.** It comes back with `model_id@version`, `placement`, `device_class` (e.g. `iphone-a17`, `ipad-m2`),
+  timings and an idempotency key (`device:<assignment_id>:<step_index>:<attempt>`). A repeat submission returns the
+  first result.
+- **Validation before any effect.** Core validates the output schema, numeric bounds, business rules and the
+  permissions of the acting identity. Local outputs never bypass Core authorisation and are never trusted as
+  authoritative: they are inputs to Core's deterministic step or proposals for a person.
+- **Run log.** Placement, device class, model and validation outcome. Device results are never billed to the
+  credit ledger (no cloud usage).
+
+### 18.3 Offline and continuity
+
+- No skill depends on a device being online.
+- Every device-eligible step has a Core-side fallback, in its declared order:
+  - a deterministic or degraded result (e.g. a template instead of a narrative);
+  - a cloud step within the budget and approval rules (§18.5);
+  - deferral to the next eligible window, with the deadline unchanged.
+- Business operations continue with all devices off.
+
+### 18.4 Provider-independent model registry (Core side)
+
+Core holds the authoritative registry and the mapping of which models are approved for which skill steps. Apple owns
+download, cache and the on-device governor; downloads are optional and versioned.
+
+```
+{ capability: "text_classification" | "text_normalisation_ar_en" | "image_label_check" | "summarisation" | ...,
+  model: "<id>@<version>", provider, licence, placement: device_framework|device_model|device_foundation|cloud,
+  device_compatibility: { classes: [...], min_os }, size_mb, resource_class: light|medium|heavy,
+  accuracy: { en: { metric, value }, ar: { metric, value } }, execution_limits: { max_input_tokens?, timeout_ms },
+  fallback: "<step fallback>", approval_state: candidate|approved|retired,
+  evidence_ref: "<benchmark report reference>", approved_by?, approved_at? }
+```
+
+### 18.5 Cloud fallback
+
+Cloud fallback uses PR #45's controls unchanged:
+- the 80% credit ceiling and 20% reserve;
+- per-business and per-run caps;
+- the $0.25 human-approval threshold;
+- data minimisation and the privacy rules;
+- owner authorisation (allow-list and kill switches).
+
+It never causes unexpected spend. When credits are exhausted or execution is suspended, the deterministic or
+degraded path runs.
+
+### 18.6 Model approval gate
+
+A model cannot be `approved` for production without:
+- **physical-device benchmark evidence:** latency, memory, energy, thermal behaviour, size on disk, UI
+  responsiveness during execution, and task accuracy in Arabic and English;
+- **documented business value** for the skill step.
+
+Approval is an owner decision, recorded in the registry (`approved_by`, `approved_at`, `evidence_ref`). Retiring a
+model is immediate, and steps fall back.
+
+### 18.7 Where the catalogue uses it
+
+The catalogue note "On-device candidates" marks, for the 6 hybrid and 3 AI skills, which steps may run on a device
+and which stay in Core.
+
+### 18.8 Sedra-Apple: device resource governor and benchmark plan (placeholder, Apple to complete)
+
+Reserved for Sedra-Apple:
+- the on-device resource governor (battery, thermal state, Low Power Mode, foreground or background, network,
+  storage);
+- model download and cache policy;
+- the physical-device benchmark plan and the device classes covered.

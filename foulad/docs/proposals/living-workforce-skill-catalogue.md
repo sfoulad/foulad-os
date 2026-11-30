@@ -1340,3 +1340,21 @@ triggers (core §6.1), segment storage (business-private), and the native AI pat
 - The attribution windows used in outcomes (core §15; e.g. 7 days for unpaid follow-up).
 - The prerequisite capabilities to fund, in the order above.
 - Delegation defaults (none) and which wave-2 skills may be delegated.
+
+## 6. On-device candidates (core §18; planning only)
+
+Only the 6 hybrid and 3 AI skills have model steps. Deterministic skills stay deterministic. Financial calculations,
+transactions, permission checks and anything authoritative stay in Core in every case. Device results are inputs to
+Core's validation (core §18.2), never effects on their own.
+
+| Skill | Device candidates (placement) | Stays in Core |
+| --- | --- | --- |
+| `manager.strategic_insights@1` (AI) | none at first: summarising a whole review pack needs a large model; candidate for `device_foundation` only after the benchmark gate | KPI figures, recommendations recorded, the deterministic fallback highlights |
+| `sales.daily_demand_outlook@1` (hybrid) | short narrative from the computed table (`device_foundation`) | forecast statistics (moving averages), the table |
+| `finance.product_profitability@1` (hybrid, BLOCKED) | wording of the commentary only (`device_foundation`) | all margin calculations (financial) |
+| `inventory.low_stock_watch@1` (hybrid) | Arabic/English normalisation of product names in the report (`device_framework`); short narrative (`device_foundation`) | thresholds, velocities, reorder quantities |
+| `marketing.winback@1` (hybrid, BLOCKED) | copy variant in Arabic/English (`device_foundation`), then human approval | segment selection, consent checks, sending |
+| `marketing.campaign_brief@1` (hybrid) | outline wording (`device_foundation`) | sales data pack, plan record |
+| `marketing.product_description_draft@1` (AI) | attribute extraction and labelling from product images (`device_framework` image/label checks); Arabic/English normalisation (`device_framework`); draft text (`device_foundation` when approved, else cloud within budget) | approval and publishing; product update |
+| `support.negative_feedback_alert@1` (hybrid, BLOCKED) | sentiment or topic classification of feedback text (`device_model` small classifier) | the rating rule that triggers the alert |
+| `support.reply_drafts@1` (AI, BLOCKED) | intent classification (`device_model`); draft reply (`device_foundation`) | order facts, sending (a person), audit |
