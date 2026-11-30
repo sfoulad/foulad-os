@@ -104,6 +104,9 @@ password at the account's own proven address.
   its addresses (their write responses return the whole customer, so they are gated as history). Stock cart routes
   answer a phone session on an older account with the customer reduced to its id and the account email removed
   (`PHONE_REDACTED`, `phoneSessionCartRedaction`). A cart's saved delivery address must be created in the session.
+- Orders and payments of such a phone session never use the account's older email (`phone-checkout-email.ts`): an
+  email the session supplies for the cart is remembered; before a payment session and before completion, a cart
+  carrying the account's email that the session did not supply is cleared and answered `400 checkout_email_required`.
 - Every customer-authenticated route is covered: `phone-session-routes.unit.spec.ts` walks Sedra's route files and
   Medusa's installed store routes (every file and method), so a new or upgraded route fails until it is classified.
 

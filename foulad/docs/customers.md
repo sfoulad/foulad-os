@@ -96,7 +96,8 @@ Linking rules:
   Google/Apple/password with a proven email): `403 step_up_required` with `methods` otherwise. A phone session sees
   only data created since its own sign-in (`sf_since`): on an older account, order, reservation and address lists,
   the profile, sign-in methods, preferences, wishlist and saved cart are refused, single items created before the
-  sign-in are refused, and it can never request a link code. Tokens carry `auth_time`, `sedra_amr` and `sf_since`
+  sign-in are refused, and it can never request a link code. Its orders and payments use only an email it enters
+  for the cart (the account's older email is cleared: `400 checkout_email_required` until one is entered). Tokens carry `auth_time`, `sedra_amr` and `sf_since`
   (kept by refresh and the store handoff).
 - **Adding a sign-in method to an existing account** (owner decision 2026-11-30: no silent merging; proof of ownership;
   the same rules for web, Apple and future apps). Every link needs a sign-in within the last 10 minutes AND a fresh,
