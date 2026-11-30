@@ -8,7 +8,7 @@ export async function runCap(req: any, ctx: any, capability: string, input: any 
     capability, tenant: req.params.tenant, input,
     ...(opts.write ? { idempotency_key: opts.key ?? `${capability}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}` } : {}),
   }, { channel: "app" })
-  if (!r.ok) throw new FouladError(r.error.code, r.error.message, r.error.details)
+  if (!r.ok) throw new FouladError(r.error.code, r.error.message, r.error.details, r.error.user_message)
   if (r.status === "pending_approval") return { status: "pending_approval", approval_id: r.approval_id, ...r.data }
   return r.data
 }

@@ -454,6 +454,42 @@ medusaIntegrationTestRunner({
         expect(perBusiness.status).toBe(200)
       })
 
+      it("shopper-writable metadata never hides a customer from the directory", async () => {
+        const c = getContainer()
+        const link: any = c.resolve(ContainerRegistrationKeys.LINK)
+        // A real customer whose metadata carries the QA key (as a shopper could have written it before this fix).
+        const [selfFlagged] = await (c.resolve(Modules.CUSTOMER) as any).createCustomers([{ email: "noor@realmail.bh", has_account: true, metadata: { sedra_qa_identity: true } }])
+        await link.create({ foulad_tenant: { foulad_tenant_id: ctx.real.id }, [Modules.CUSTOMER]: { customer_id: selfFlagged.id } })
+        const dir = (await api.get("/sedra/app/admin/customers", H(ctx.admin))).data
+        expect(dir.customers.map((x: any) => x.id)).toContain(selfFlagged.id)
+        expect(dir.totals.unique_registered_customers).toBe(1)
+        // Stripping sedra_* keys from Store API customer writes is #76's middleware; this suite only proves the
+        // directory never trusts the key.
+      })
+
+      it("the MCP page lists a QA credential's genuine faults on a real business", async () => {
+        const gov: any = getContainer().resolve(AGENT_GOVERNANCE_MODULE)
+        await gov.createAuditLogs({ actor_type: "api_client", actor_id: ctx.qaFlagCred.id, tenant_id: ctx.real.id, capability: "orders.list", action_class: "read", status: "failed", error: "internal: Operation failed", channel: "mcp" })
+        const mcp = (await api.get("/sedra/app/admin/mcp?days=1", H(ctx.admin))).data
+        const row = mcp.credentials.find((x: any) => x.id === ctx.qaFlagCred.id)
+        expect(row).toMatchObject({ is_test: true, calls: { failed: 1, denied: 0 } }) // its QA denial stays under qa
+        expect(mcp.credentials.map((x: any) => x.id)).not.toContain(ctx.qaSeatCred.id) // no production calls: hidden
+        expect(mcp.qa.production_calls_by_qa_credentials.failed).toBe(1)
+        expect(mcp.excluded_test_credentials).toBe(1)
+      })
+
+      it("QA isolation monitor counts a real-email customer even if its metadata claims QA", async () => {
+        const c = getContainer()
+        const tenants: any = c.resolve(TENANT_MODULE)
+        const qaShop = (await provisionTenant(c, { handle: "qa-shop", name: "QA Shop" })).tenant
+        await tenants.updateTenants({ id: qaShop.id, settings: { ...(qaShop.settings ?? {}), test_business: true } })
+        const [cu] = await (c.resolve(Modules.CUSTOMER) as any).createCustomers([{ email: "rami@realmail.bh", has_account: true, metadata: { sedra_qa_identity: true } }])
+        await (c.resolve(ContainerRegistrationKeys.LINK) as any).create({ foulad_tenant: { foulad_tenant_id: qaShop.id }, [Modules.CUSTOMER]: { customer_id: cu.id } })
+        await qaIsolationMonitorJob(c as any)
+        const [row] = await (c.resolve(AGENT_GOVERNANCE_MODULE) as any).listJobRuns({ name: "qa-isolation-monitor" })
+        expect(row.details.snapshot["qa-shop"]).toMatchObject({ non_test_customers: 1 })
+      })
+
       it("builds the audit-log index concurrently: audit writes continue and none is lost", async () => {
         const c = getContainer()
         const knex: any = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
