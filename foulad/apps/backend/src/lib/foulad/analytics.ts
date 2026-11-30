@@ -103,10 +103,17 @@ export async function financeSummary(c: Container, o: { from: Date; to: Date }) 
   }
 }
 
-/** One query for the whole platform's 24-hour operation counts by channel and status. */
+/**
+ * One query for the whole platform's 24-hour operation counts by channel and status. QA traffic is not platform
+ * activity: rows of QA sessions (channel suffix ".qa") and rows on test businesses are left out.
+ */
 export async function operationsByChannel(c: Container, since: Date) {
   const { rows } = await pg(c).raw(
-    `select channel, status, count(*)::int as calls from foulad_audit_log where deleted_at is null and created_at >= ? group by 1, 2`,
+    `select a.channel, a.status, count(*)::int as calls
+       from foulad_audit_log a
+      where a.deleted_at is null and a.created_at >= ? and a.channel not like '%.qa'
+        and not exists (select 1 from foulad_tenant tx where tx.id = a.tenant_id and ${testBusinessSql("tx")})
+      group by 1, 2`,
     [since.toISOString()]
   )
   return rows

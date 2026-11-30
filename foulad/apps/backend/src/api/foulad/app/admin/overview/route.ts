@@ -29,11 +29,18 @@ export const GET = appRoute({ superAdmin: true, limit: 60 }, async (req) => {
   const salesFrom = new Date(Date.now() - days * 864e5)
   const [ops, recent, byBusiness] = await Promise.all([
     operationsByChannel(req.scope, since24h),
-    gov.listAuditLogs({}, { take: 10, order: { created_at: "DESC" } }),
+    gov.listAuditLogs({}, { take: 50, order: { created_at: "DESC" } }),
     salesByBusiness(req.scope, { from: salesFrom, to: new Date() }),
   ])
-  // Merchant counts exclude internal test businesses (QA fixtures); they are reported apart.
+  // Merchant counts exclude internal test businesses (QA fixtures); they are reported apart. So do the AI
+  // credentials and devices that belong only to test businesses (QA operator credentials, the QA vending machine).
   const realTenants = allTenants.filter((t: any) => !isTestBusiness(t))
+  const testIds = new Set(allTenants.filter((t: any) => isTestBusiness(t)).map((t: any) => t.id))
+  const clientSeats = clients.length ? await tenants.listTenantMembers({ actor_type: "api_client", actor_id: clients.map((c: any) => c.id) }, { take: 20000, select: ["actor_id", "tenant_id"] }) : []
+  const seatsOf = (id: string) => clientSeats.filter((m: any) => m.actor_id === id)
+  const isTestClient = (c: any) => { const seats = seatsOf(c.id); return seats.length > 0 && seats.every((m: any) => testIds.has(m.tenant_id)) }
+  const realClients = clients.filter((c: any) => !isTestClient(c))
+  const realDevs = devs.filter((d: any) => !testIds.has(d.tenant_id))
   const calls24h = ops.reduce((n: number, r: any) => n + r.calls, 0)
   const problems24h = ops.filter((r: any) => r.status === "failed" || r.status === "denied").reduce((n: number, r: any) => n + r.calls, 0)
   return {
@@ -42,14 +49,16 @@ export const GET = appRoute({ superAdmin: true, limit: 60 }, async (req) => {
     waiting_list: { pending: pendingApplications },
     approvals: { pending: pendingApprovals },
     ai_and_integrations: {
-      active: clients.filter((c: any) => c.status === "active").length,
-      revoked: clients.filter((c: any) => c.status !== "active").length,
-      used_last_24h: clients.filter((c: any) => c.last_used_at && new Date(c.last_used_at) >= since24h).length,
-      by_kind: countBy(clients.filter((c: any) => c.status === "active"), "kind"),
+      active: realClients.filter((c: any) => c.status === "active").length,
+      revoked: realClients.filter((c: any) => c.status !== "active").length,
+      used_last_24h: realClients.filter((c: any) => c.last_used_at && new Date(c.last_used_at) >= since24h).length,
+      by_kind: countBy(realClients.filter((c: any) => c.status === "active"), "kind"),
+      test_credentials: clients.length - realClients.length,
     },
     devices: {
-      total: devs.length, by_status: countBy(devs, "status"),
-      seen_last_24h: devs.filter((d: any) => d.last_seen_at && new Date(d.last_seen_at) >= since24h).length,
+      total: realDevs.length, by_status: countBy(realDevs, "status"),
+      seen_last_24h: realDevs.filter((d: any) => d.last_seen_at && new Date(d.last_seen_at) >= since24h).length,
+      test_devices: devs.length - realDevs.length,
     },
     operations_24h: { calls: calls24h, failed_or_denied: problems24h, by_channel_and_status: ops },
     sales: {
@@ -58,7 +67,7 @@ export const GET = appRoute({ superAdmin: true, limit: 60 }, async (req) => {
       by_business: byBusiness,
     },
     jobs: jobs.map((j: any) => ({ name: j.name, status: j.status, last_finished_at: j.last_finished_at })),
-    recent_activity: recent.map((a: any) => ({ id: a.id, at: a.created_at, actor_type: a.actor_type, tenant_id: a.tenant_id, capability: a.capability, status: a.status, channel: a.channel })),
+    recent_activity: recent.filter((a: any) => !testIds.has(a.tenant_id) && !String(a.channel ?? "").endsWith(".qa")).slice(0, 10).map((a: any) => ({ id: a.id, at: a.created_at, actor_type: a.actor_type, tenant_id: a.tenant_id, capability: a.capability, status: a.status, channel: a.channel })),
     legacy_api_usage: legacyUsage(),
   }
 })

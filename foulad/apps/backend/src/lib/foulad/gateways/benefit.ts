@@ -1,5 +1,5 @@
 import crypto from "crypto"
-import { type Gateway, GatewayError, fixed, http } from "./types"
+import { type Gateway, GatewayError, fixed, http, localStandIn } from "./types"
 
 /**
  * BENEFIT Payment Gateway (Bahrain debit cards) through the merchant "tranportal".
@@ -26,12 +26,11 @@ import { type Gateway, GatewayError, fixed, http } from "./types"
 const IV = Buffer.from("PGKEYENCDECIVSPC")
 const TEST_HOST = "https://www.test.benefit-gateway.bh"
 const LIVE_HOST = "https://www.benefit-gateway.bh"
-// Host overrides are for local stand-ins only: production always talks to BENEFIT's own hosts.
-const hostFor = (mode: string) => {
-  const local = process.env.NODE_ENV !== "production"
-  const h = mode === "live" ? (local && process.env.BENEFIT_LIVE_HOST) || LIVE_HOST : (local && process.env.BENEFIT_SANDBOX_HOST) || TEST_HOST
-  return h.replace(/\/$/, "")
-}
+// Host overrides are for local stand-ins only (loopback host, local development; see localStandIn). Production,
+// and any override naming a real host (BENEFIT's live host included), always uses BENEFIT's own host for the mode:
+// a sandbox account can only ever reach the test host or a local stand-in.
+export const hostFor = (mode: string) =>
+  mode === "live" ? localStandIn(process.env.BENEFIT_LIVE_HOST) ?? LIVE_HOST : localStandIn(process.env.BENEFIT_SANDBOX_HOST) ?? TEST_HOST
 /** The one answer for any result delivered through the shopper's browser (see SECURITY above). */
 export const BENEFIT_UNVERIFIED = "AWAITING_SERVER_CONFIRMATION"
 const initUrl = (mode: string) => `${hostFor(mode)}/payment/PaymentHTTP.htm?param=paymentInit`

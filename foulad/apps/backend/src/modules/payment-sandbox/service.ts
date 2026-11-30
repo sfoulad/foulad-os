@@ -1,4 +1,5 @@
 import crypto from "crypto"
+import { isLocalDevelopment, isProductionRuntime } from "../../lib/foulad/runtime-env"
 import {
   AbstractPaymentProvider,
   BigNumber,
@@ -56,10 +57,10 @@ export default class FouladSandboxPaymentProvider extends AbstractPaymentProvide
   }
 
   static validateOptions(options: Record<string, unknown>) {
-    if (process.env.NODE_ENV === "production" && !options?.webhookSecret) {
+    if (isProductionRuntime() && String(options?.webhookSecret ?? "").length < 32) {
       throw new MedusaError(
         MedusaError.Types.INVALID_DATA,
-        "foulad-sandbox: webhookSecret is required in production"
+        "foulad-sandbox: webhookSecret (SANDBOX_PAYMENT_WEBHOOK_SECRET, 32+ characters) is required in production"
       )
     }
   }
@@ -178,7 +179,7 @@ export default class FouladSandboxPaymentProvider extends AbstractPaymentProvide
   }
 
   async getWebhookActionAndData(payload: ProviderWebhookPayload["payload"]): Promise<WebhookActionResult> {
-    const secret = this.options_.webhookSecret || (process.env.NODE_ENV !== "production" ? "dev-sandbox-webhook" : "")
+    const secret = this.options_.webhookSecret || (isLocalDevelopment() ? "dev-sandbox-webhook" : "")
     const sig = (payload.headers?.["x-foulad-sandbox-signature"] as string) || undefined
     if (!FouladSandboxPaymentProvider.verifySignature(secret, payload.rawData as any, sig)) {
       return { action: PaymentActions.FAILED, data: { session_id: "", amount: 0 } as any }
