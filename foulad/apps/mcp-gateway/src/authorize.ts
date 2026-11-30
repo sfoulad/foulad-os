@@ -2,8 +2,8 @@ import { FouladApi, isFouladToken } from "./foulad-api"
 import { claimAuthorization, releaseAuthorization } from "./claim"
 import type { Env } from "./index"
 import {
-  accessCacheUntil, browserOpened, clientIdentity, csp, FIREBASE_SCRIPTS, googleLoginUri, isSameOriginPost, loginStateCookie, loginStates, openSession,
-  readCookie, sealSession, sessionCookie, sessionCookieName, sessionsAllowed, sessionTtl, signedCimdHeaders, signedClientIpHeaders, unverifiedIdTokenNonce,
+  accessCacheUntil, appleServicesId, browserOpened, clientIdentity, csp, FIREBASE_SCRIPTS, googleLoginUri, googleWebClientId, isSameOriginPost, loginStateCookie,
+  loginStates, openSession, readCookie, referrerPolicy, sealSession, sessionCookie, sessionCookieName, sessionsAllowed, sessionTtl, signedCimdHeaders, signedClientIpHeaders, unverifiedIdTokenNonce,
   type ClientIdentity, type PageScripts,
 } from "./security"
 
@@ -31,7 +31,7 @@ const DEVICE_NAME = "Sedra MCP authorization"
 
 type Opts = { scripts?: PageScripts; status?: number; headers?: Record<string, string> | Headers }
 function securityHeaders(env: Env, scripts: PageScripts) {
-  return { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": csp(scripts, origin(env)), "x-frame-options": "DENY", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" }
+  return { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": csp(scripts, origin(env)), "x-frame-options": "DENY", "referrer-policy": referrerPolicy(scripts), "x-content-type-options": "nosniff" }
 }
 
 /** Sedra page in the Midad design family (Figtree, black and white, centred card). */
@@ -270,8 +270,11 @@ export function clientHeader(st: Pick<AuthzState, "oauthReq" | "client">) {
 async function loginPage(env: Env, request: Request, s: string, st: AuthzState, message?: string, status = 200) {
   const prov = await core(env, request, "/sedra/app/auth/providers").catch(() => null)
   const p = prov?.json ?? {}
-  const google = !!env.GOOGLE_WEB_CLIENT_ID && (p.providers ?? []).some((x: any) => x.id === "google")
-  const apple = !!env.APPLE_SERVICES_ID && (p.providers ?? []).some((x: any) => x.id === "apple")
+  // A button appears only for a well-formed public id (fail closed on a typo or a placeholder) AND when Core
+  // verifies that provider (its GOOGLE_AUDIENCES / APPLE_AUDIENCES must also list the id: see mcp-authorization.md).
+  const googleId = googleWebClientId(env.GOOGLE_WEB_CLIENT_ID), appleId = appleServicesId(env.APPLE_SERVICES_ID)
+  const google = !!googleId && (p.providers ?? []).some((x: any) => x.id === "google")
+  const apple = !!appleId && (p.providers ?? []).some((x: any) => x.id === "apple")
   const phone = p.phone?.available && p.phone?.web
   const email = p.email?.available !== false
   const anyLogin = google || apple || email || phone
@@ -284,11 +287,11 @@ async function loginPage(env: Env, request: Request, s: string, st: AuthzState, 
   }
   if (changed) await putState(env, s, st)
   const appleNonce = apple ? await sha256hex(st.apple_nonce!) : ""
-  const head = `${google ? `<script src="https://accounts.google.com/gsi/client" async></script>` : ""}${apple ? `<meta name="appleid-signin-client-id" content="${esc(env.APPLE_SERVICES_ID)}"><meta name="appleid-signin-scope" content="name email"><meta name="appleid-signin-redirect-uri" content="${esc(origin(env))}/authorize/apple"><meta name="appleid-signin-state" content="${esc(s)}"><meta name="appleid-signin-nonce" content="${esc(appleNonce)}"><meta name="appleid-signin-use-popup" content="false"><script src="https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js" async></script>` : ""}`
+  const head = `${google ? `<script src="https://accounts.google.com/gsi/client" async></script>` : ""}${apple ? `<meta name="appleid-signin-client-id" content="${esc(appleId)}"><meta name="appleid-signin-scope" content="name email"><meta name="appleid-signin-redirect-uri" content="${esc(origin(env))}/authorize/apple"><meta name="appleid-signin-state" content="${esc(s)}"><meta name="appleid-signin-nonce" content="${esc(appleNonce)}"><meta name="appleid-signin-use-popup" content="false"><script src="https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js" async></script>` : ""}`
   const scripts: PageScripts = google && apple ? "google_apple" : google ? "google" : apple ? "apple" : "none"
   return page(env, "Sign in to Sedra", `${head}<h1>${anyLogin ? "Sign in to connect" : "Connect an AI assistant"}</h1>${clientHeader(st)}
 ${message ? `<p class="err">${esc(message)}</p>` : ""}
-${google ? `<div id="g_id_onload" data-client_id="${esc(env.GOOGLE_WEB_CLIENT_ID)}" data-ux_mode="redirect" data-login_uri="${esc(googleLoginUri(env.PUBLIC_URL))}" data-nonce="${esc(st.google_nonce)}" data-auto_prompt="false"></div><div class="g_id_signin" data-type="standard" data-size="large" data-width="320" data-text="continue_with"></div>` : ""}
+${google ? `<div id="g_id_onload" data-client_id="${esc(googleId)}" data-ux_mode="redirect" data-login_uri="${esc(googleLoginUri(env.PUBLIC_URL))}" data-nonce="${esc(st.google_nonce)}" data-auto_prompt="false"></div><div class="g_id_signin" data-type="standard" data-size="large" data-width="320" data-text="continue_with"></div>` : ""}
 ${apple ? `<div id="appleid-signin" data-color="black" data-border="false" data-type="continue" data-height="44"></div>` : ""}
 ${email ? `${google || apple ? `<div class="sep">or with email</div>` : ""}
 <form method="post" action="/authorize/email/start" autocomplete="on"><input type="hidden" name="s" value="${esc(s)}">${csrfField(st)}
@@ -435,6 +438,7 @@ export const authorizeHandler = {
     // (login-binding cookie), and g_csrf_token double-submit is checked.
     if (url.pathname === "/authorize/google" && request.method === "POST") {
       if (url.search) return blocked(env)
+      if (!googleWebClientId(env.GOOGLE_WEB_CLIENT_ID)) return expired(env)
       const nonce = unverifiedIdTokenNonce(f("credential"))
       const s = nonce ? await env.OAUTH_KV.get(`gnonce:${nonce}`) : null
       if (!browserOpened(request, env.PUBLIC_URL, s)) return expired(env)
@@ -451,9 +455,12 @@ export const authorizeHandler = {
     // an authorization this browser opened (login-binding cookie): a token replayed into another browser is refused.
     if (url.pathname === "/authorize/apple" && request.method === "POST") {
       const s = f("state")
+      if (!appleServicesId(env.APPLE_SERVICES_ID)) return expired(env)
       if (!browserOpened(request, env.PUBLIC_URL, s)) return expired(env)
       const st = await getState(env, s)
       if (!st || !st.apple_nonce) return expired(env)
+      // The person cancelled at Apple (or Apple reported an error): nothing to verify, Core is not called.
+      if (f("error") || !f("id_token")) return loginPage(env, request, s, st, f("error") === "user_cancelled_authorize" ? "Apple sign-in was cancelled." : "Apple sign-in did not complete. Try again.")
       let fullName: string | undefined
       try { const u = JSON.parse(f("user") || "null"); fullName = [u?.name?.firstName, u?.name?.lastName].filter(Boolean).join(" ") || undefined } catch {}
       const r = await core(env, request, "/sedra/app/auth/apple", { body: { identity_token: f("id_token"), nonce: st.apple_nonce, full_name: fullName, device_name: DEVICE_NAME } })

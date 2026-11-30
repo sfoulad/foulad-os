@@ -149,8 +149,8 @@ SEDRA_SECRETS_KEY.
 | PUBLIC_URL | var | The gateway's own origin (https in production) | P, D | `npm run dev` passes `http://localhost:8790` | Worker var (wrangler.jsonc) | no |
 | MCP_GATEWAY_SHARED_SECRET | secret | Signs forwarded client IP and CIMD attestation (32+ chars); same value as Core | P opt | dev.env | Worker secret (present) | yes |
 | SESSION_ENCRYPTION_KEY | secret | Encrypts browser-session tokens in KV (32+ chars). On https, sign-in is refused (503) without it | P | dev.env (http localhost works without it) | Worker secret (present) | yes |
-| GOOGLE_WEB_CLIENT_ID | secret/var | Google button on the authorization page | opt | unset | **not set** (button hidden) | no |
-| APPLE_SERVICES_ID | secret/var | Apple button on the authorization page | opt | unset | **not set** (button hidden) | no |
+| GOOGLE_WEB_CLIENT_ID | var (wrangler.jsonc) | Google button on the authorization page (public web client id; also in Core GOOGLE_AUDIENCES) | opt | wrangler.jsonc | wrangler.jsonc var (CORE-030; live after the next deploy) | no |
+| APPLE_SERVICES_ID | var (wrangler.jsonc) | Apple button on the authorization page (Services ID com.sedra.web; also in Core APPLE_AUDIENCES) | opt | wrangler.jsonc | wrangler.jsonc var (CORE-030; live after the next deploy) | no |
 | OAUTH_KV | KV binding | OAuth grants, sessions, state | P | wrangler dev local KV | Worker binding | n/a |
 | MCP_OBJECT, AUTHZ_CLAIM | Durable Object bindings | MCP sessions; single-use authorization claims | P | wrangler dev | Worker binding | n/a |
 | RATE_LIMITER, AUTH_RATE_LIMITER | rate-limit bindings | Request and sign-in-code limits | P | wrangler dev | Worker binding | n/a |
@@ -202,7 +202,7 @@ Features that stay off until the owner sets them:
 - SEDRA_PHONE_VERIFICATION, SEDRA_PHONE_PRODUCTION: merchant phone verification stays test-only.
 - BH_LOCATOR_TOKEN / SEDRA_BH_LOCATOR, SEDRA_REGISTRY_BH_SIJILAT: official registries not connected.
 - SEDRA_LIVE_PAYMENTS_ENABLED, SEDRA_PAYOUTS_ENABLED: intentionally off.
-- Worker: GOOGLE_WEB_CLIENT_ID, APPLE_SERVICES_ID: Google/Apple buttons hidden on the authorization page.
+- Worker: GOOGLE_WEB_CLIENT_ID, APPLE_SERVICES_ID: set in wrangler.jsonc by CORE-030; buttons appear after the next gateway deploy.
 
 Everything else missing in production falls back to a documented default or is a local/test-only override
 (TAP_API_URL, CREDIMAX_API_BASE, BENEFIT_*_HOST, SEDRA_SECRETS_OLD_KEYS, script switches).
