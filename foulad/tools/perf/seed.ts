@@ -27,10 +27,15 @@ import { MARKETPLACE_MODULE } from "../../apps/backend/src/modules/marketplace"
 import { BILLING_MODULE } from "../../apps/backend/src/modules/billing"
 import { AGENT_GOVERNANCE_MODULE } from "../../apps/backend/src/modules/agent-governance"
 
-const N = (k: string, d: number) => (process.env[k] ? Number(process.env[k]) : d)
+/** Dataset sizes from the environment: whole numbers in a sane range only (DAYS is used in SQL). */
+const N = (k: string, d: number, max = 1_000_000) => {
+  const n = process.env[k] ? Number(process.env[k]) : d
+  if (!Number.isInteger(n) || n < 0 || n > max) throw new Error(`${k} must be a whole number between 0 and ${max}`)
+  return n
+}
 const BUSINESSES = N("PERF_BUSINESSES", 50)
 const ORDERS = N("PERF_ORDERS", 20000)
-const DAYS = N("PERF_DAYS", 60)
+const DAYS = Math.max(1, N("PERF_DAYS", 60, 1830))
 const PRODUCTS = N("PERF_PRODUCTS", 30)
 const AUDIT = N("PERF_AUDIT_ROWS", 20000)
 const CURRENCIES = ["bhd", "usd", "sar"] as const
@@ -170,7 +175,7 @@ export default async function perfSeed({ container }: ExecArgs) {
     if (made % 2000 < BATCH) logger.info(`[perf] orders ${made}/${ORDERS} (${Math.round((Date.now() - t0) / 1000)} s)`)
   }
   // Spread orders (and their vendor shares) over the period; most recent days are busier.
-  await pg.raw(`update "order" set created_at = now() - (power(random(), 1.3) * interval '${DAYS} days') where metadata->>'perf' = '1'`)
+  await pg.raw(`update "order" set created_at = now() - (power(random(), 1.3) * make_interval(days => ?)) where metadata->>'perf' = '1'`, [DAYS])
   await pg.raw(`update foulad_vendor_order v set created_at = o.created_at from "order" o where o.id = v.order_id and o.metadata->>'perf' = '1'`)
 
   // ---------------------------------------------------------------- Sedra billing (platform ledger)

@@ -50,29 +50,53 @@ const PROFILES = {
   // CI-sized dataset for the regression gate (about 30 seconds to seed).
   ci: { PERF_BUSINESSES: "20", PERF_ORDERS: "3000", PERF_DAYS: "60", PERF_PRODUCTS: "10", PERF_AUDIT_ROWS: "3000" },
 }
-const profile = flag("profile", "PERF_PROFILE", "full")
-const backend = path.resolve(flag("backend", "PERF_BACKEND", path.join(HERE, "../../apps/backend")))
-const dbUrl = (flag("db-url", "PERF_DB_URL", "") || "").replace(/\/$/, "")
-const template = flag("template", "PERF_TEMPLATE", profile === "ci" ? "perf_ci" : "perf_base")
-const out = path.resolve(flag("out", "PERF_OUT", path.join(HERE, "perf-results")))
-const secretsFile = path.resolve(flag("secrets", "PERF_SECRETS", path.join(out, `${template}.secrets.json`)))
-const port = Number(flag("port", "PERF_PORT", "14500"))
-const rps = Number(flag("rps", "PERF_RPS", profile === "ci" ? "5" : "10"))
-const duration = Number(flag("duration", "PERF_DURATION", profile === "ci" ? "20" : "60"))
-const adminEvery = Number(flag("admin-every", "PERF_ADMIN_EVERY", profile === "ci" ? "10" : "15"))
-const cpuQuota = Number(flag("cpu-quota", "PERF_CPU_QUOTA", "50"))
-const memoryMb = Number(flag("memory-mb", "PERF_MEMORY_MB", "750"))
-const nodeOptions = flag("node-options", "PERF_NODE_OPTIONS", "--max-old-space-size=384")
-const label = flag("label", "PERF_LABEL", "run")
-const scalingDays = String(flag("finance-scaling", "PERF_FINANCE_SCALING", "1,3,7")).split(",").map(Number).filter((n) => n > 0)
+/* Every value from flags or the environment is validated before use; nothing is ever passed to a shell. */
+const fail = (m) => { console.error(`[perf] ${m}`); process.exit(2) }
+const safePath = (name, v) => {
+  const p = path.resolve(String(v))
+  if (/[\0\r\n]/.test(p)) fail(`--${name}: invalid path`)
+  return p
+}
+const num = (name, v, min, max, int = false) => {
+  const n = Number(v)
+  if (!Number.isFinite(n) || n < min || n > max || (int && !Number.isInteger(n))) fail(`--${name} must be ${int ? "an integer " : ""}between ${min} and ${max}`)
+  return n
+}
+const pick = (name, v, re, what) => { const x = String(v); if (!re.test(x)) fail(`--${name}: ${what}`); return x }
+function localDbUrl(v) {
+  if (!v) return ""
+  let u
+  try { u = new URL(String(v)) } catch { fail("PERF_DB_URL is not a URL") }
+  if (!["postgres:", "postgresql:"].includes(u.protocol)) fail("PERF_DB_URL must be a postgres:// URL")
+  if (!["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)) fail("PERF_DB_URL must point at a database on this machine")
+  if (u.pathname.replace(/\/$/, "") !== "" || u.search || u.hash) fail("PERF_DB_URL must not name a database or carry parameters")
+  return `${u.protocol}//${u.username ? `${u.username}${u.password ? `:${u.password}` : ""}@` : ""}${u.host}`
+}
+const profile = pick("profile", flag("profile", "PERF_PROFILE", "full"), /^(full|ci)$/, "full or ci")
+const backend = safePath("backend", flag("backend", "PERF_BACKEND", path.join(HERE, "../../apps/backend")))
+const dbUrl = localDbUrl(flag("db-url", "PERF_DB_URL", ""))
+const template = pick("template", flag("template", "PERF_TEMPLATE", profile === "ci" ? "perf_ci" : "perf_base"), /^[a-z][a-z0-9_]{0,40}$/, "lower-case letters, digits and _ (max 41)")
+const out = safePath("out", flag("out", "PERF_OUT", path.join(HERE, "perf-results")))
+const secretsFile = safePath("secrets", flag("secrets", "PERF_SECRETS", path.join(out, `${template}.secrets.json`)))
+const port = num("port", flag("port", "PERF_PORT", "14500"), 1024, 65535, true)
+const rps = num("rps", flag("rps", "PERF_RPS", profile === "ci" ? "5" : "10"), 0.1, 500)
+const duration = num("duration", flag("duration", "PERF_DURATION", profile === "ci" ? "20" : "60"), 1, 3600)
+const adminEvery = num("admin-every", flag("admin-every", "PERF_ADMIN_EVERY", profile === "ci" ? "10" : "15"), 1, 3600)
+const cpuQuota = num("cpu-quota", flag("cpu-quota", "PERF_CPU_QUOTA", "50"), 1, 6400, true)
+const memoryMb = num("memory-mb", flag("memory-mb", "PERF_MEMORY_MB", "750"), 64, 262144, true)
+const nodeOptions = pick("node-options", flag("node-options", "PERF_NODE_OPTIONS", "--max-old-space-size=384"), /^(--[a-z0-9-]+(=[A-Za-z0-9_.,:-]+)?( |$))*$/, "space-separated --flag[=value] options only")
+const label = pick("label", flag("label", "PERF_LABEL", "run"), /^[A-Za-z0-9._-]{1,60}$/, "letters, digits, . _ - (max 60)")
+const scalingDays = String(flag("finance-scaling", "PERF_FINANCE_SCALING", "1,3,7")).split(",").map((d) => num("finance-scaling", d, 0, 1830, true)).filter((n) => n > 0)
 const medusaBin = path.join(backend, "node_modules/@medusajs/cli/cli.js")
+const requireBackend = () => {
+  if (!fs.existsSync(path.join(backend, "package.json")) || !fs.existsSync(medusaBin)) fail(`--backend ${backend} is not a backend app with node_modules (@medusajs/cli missing)`)
+}
 const log = (...a) => console.log(`[perf ${new Date().toISOString().slice(11, 19)}]`, ...a)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 function requireLocalDb() {
   if (!dbUrl) throw new Error("Set PERF_DB_URL (or --db-url) to a local Postgres server URL without a database name")
-  const host = new URL(dbUrl).hostname
-  if (!["localhost", "127.0.0.1", "::1", "[::1]"].includes(host)) throw new Error("PERF_DB_URL must point at a database on this machine")
+  requireBackend()
   for (const k of Object.keys(process.env)) if (k.startsWith("RAILWAY_")) throw new Error(`Refusing to run with ${k} set`)
 }
 const pgClient = async (db = "postgres") => {
@@ -82,8 +106,8 @@ const pgClient = async (db = "postgres") => {
   await c.connect()
   return c
 }
-async function sql(q, db) { const c = await pgClient(db); try { return (await c.query(q)).rows } finally { await c.end() } }
-const ident = (s) => { if (!/^[a-z0-9_]+$/.test(s)) throw new Error(`bad database name ${s}`); return `"${s}"` }
+async function sql(q, db, params = []) { const c = await pgClient(db); try { return (await c.query(q, params)).rows } finally { await c.end() } }
+const ident = (s) => { if (!/^[a-z][a-z0-9_]{0,62}$/.test(s)) throw new Error(`bad database name ${s}`); return `"${s}"` }
 
 /** Environment shared by every backend process (never REDIS_URL: in-memory modules, like CI). */
 function baseEnv(db, extra = {}) {
@@ -105,7 +129,7 @@ function run(cmdline, args, opts) {
 async function setup() {
   requireLocalDb()
   fs.mkdirSync(out, { recursive: true })
-  const exists = (await sql(`select 1 from pg_database where datname = '${template}'`)).length
+  const exists = (await sql("select 1 from pg_database where datname = $1", "postgres", [template])).length
   if (exists && !argv.includes("--force")) { log(`template ${template} exists (use --force to rebuild)`); return }
   if (exists) await sql(`drop database ${ident(template)} with (force)`)
   await sql(`create database ${ident(template)}`)
@@ -132,7 +156,8 @@ async function setup() {
 function constraint() {
   const quotaUs = Math.round(cpuQuota * 1000)
   const memBytes = memoryMb * 1048576
-  const which = (b) => spawnSync("sh", ["-c", `command -v ${b}`]).status === 0
+  // PATH lookup without a shell.
+  const which = (b) => (process.env.PATH ?? "").split(path.delimiter).some((d) => { try { fs.accessSync(path.join(d, b), fs.constants.X_OK); return path.isAbsolute(d) } catch { return false } })
   if (which("systemd-run")) {
     // As root directly; elsewhere (GitHub-hosted runners) through passwordless sudo, dropping back to this user.
     const uid = process.getuid?.() ?? 0, gid = process.getgid?.() ?? 0
@@ -148,16 +173,20 @@ function constraint() {
     try {
       // Nest under the memory cgroup we already run in, so outer limits still apply.
       const own = fs.readFileSync("/proc/self/cgroup", "utf8").split("\n").find((l) => /:memory:/.test(l))?.split(":")[2] ?? "/"
+      if (!/^\/[A-Za-z0-9._\/-]*$/.test(own) || own.split("/").includes("..")) throw new Error("unexpected memory cgroup path")
       const name = `perf_bench_${process.pid}`
       const cpuDir = `${v1}/cpu/${name}`, memDir = `${v1}/memory${own === "/" ? "" : own}/${name}`
       fs.mkdirSync(cpuDir); fs.mkdirSync(memDir)
       fs.writeFileSync(`${cpuDir}/cpu.cfs_period_us`, "100000"); fs.writeFileSync(`${cpuDir}/cpu.cfs_quota_us`, String(quotaUs))
       fs.writeFileSync(`${memDir}/memory.limit_in_bytes`, String(memBytes))
-      const wrap = (c, a) => ["sh", ["-c", `echo $$ > ${cpuDir}/cgroup.procs && echo $$ > ${memDir}/cgroup.procs && exec "$@"`, "sh", c, ...a]]
+      // No shell wrapper: the server is spawned directly and moved into both cgroups by PID right away (milliseconds,
+      // long before it has booted or allocated anything significant); its future children inherit the cgroups.
+      const wrap = (c, a) => [c, a]
+      const attach = (pid) => { for (const d of [cpuDir, memDir]) fs.writeFileSync(path.join(d, "cgroup.procs"), String(pid)) }
       const cleanup = () => { for (const d of [cpuDir, memDir]) { try { if (fs.existsSync(d)) fs.rmdirSync(d) } catch {} } return !fs.existsSync(cpuDir) && !fs.existsSync(memDir) }
       const memPeak = () => { try { return Math.round(Number(fs.readFileSync(`${memDir}/memory.max_usage_in_bytes`, "utf8")) / 1048576) } catch { return null } }
       const throttled = () => { try { return Object.fromEntries(fs.readFileSync(`${cpuDir}/cpu.stat`, "utf8").trim().split("\n").map((l) => l.split(" ")).map(([k, v]) => [k, Number(v)])) } catch { return null } }
-      return { method: `cgroup v1: cpu.cfs_quota_us=${quotaUs}/100000 (${cpuQuota}% of one core), memory.limit_in_bytes=${memoryMb} MB`, wrap, cleanup, memPeak, throttled }
+      return { method: `cgroup v1: cpu.cfs_quota_us=${quotaUs}/100000 (${cpuQuota}% of one core), memory.limit_in_bytes=${memoryMb} MB`, wrap, attach, cleanup, memPeak, throttled }
     } catch (e) { log(`cgroup v1 not usable (${e.message}); falling back`) }
   }
   if (which("taskset")) return { method: "taskset -c 0 (one full core, NO memory limit; approximation)", wrap: (c, a) => ["taskset", ["-c", "0", c, ...a]], cleanup: () => true, memPeak: () => null }
@@ -188,7 +217,10 @@ async function startServer(db, runDir) {
   const c = constraint()
   const [bin, args] = c.wrap(process.execPath, [medusaBin, "start"])
   const logFile = fs.openSync(path.join(runDir, "server.log"), "w")
-  const child = spawn(bin, args, { cwd: server, env, stdio: ["ignore", logFile, logFile], detached: true })
+  const child = spawn(bin, args, { cwd: server, env, stdio: ["ignore", logFile, logFile], detached: true, shell: false })
+  if (c.attach) {
+    try { c.attach(child.pid) } catch (e) { try { process.kill(-child.pid, "SIGKILL") } catch {} ; c.cleanup(); throw new Error(`could not move the server into its cgroups: ${e.message}`) }
+  }
   const t0 = Date.now()
   for (;;) {
     if (child.exitCode !== null) throw new Error(`server exited during boot (see ${path.join(runDir, "server.log")})`)
@@ -333,7 +365,7 @@ async function bench() {
     for (const days of scalingDays) {
       if (!alive()) break
       const to = new Date(), from = new Date(Date.now() - days * 864e5)
-      const [{ n }] = await sql(`select count(*)::int as n from "order" where deleted_at is null and is_draft_order = false and created_at >= '${from.toISOString()}' and created_at < '${to.toISOString()}'`, runDb)
+      const [{ n }] = await sql(`select count(*)::int as n from "order" where deleted_at is null and is_draft_order = false and created_at >= $1 and created_at < $2`, runDb, [from.toISOString(), to.toISOString()])
       const before = Date.now()
       const r = await timed(`${base}/sedra/app/admin/finance?from=${from.toISOString()}&to=${to.toISOString()}`, { headers: auth }, 120_000)
       await sleep(1200)
@@ -558,7 +590,7 @@ async function main() {
     process.once("SIGINT", stop); process.once("SIGTERM", stop)
     return new Promise(() => {})
   }
-  if (cmd === "compare") return void console.log(compare(argv[1], argv[2]))
+  if (cmd === "compare") return void console.log(compare(safePath("compare", argv[1] ?? fail("compare needs two result.json files")), safePath("compare", argv[2] ?? fail("compare needs two result.json files"))))
   console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 33).join("\n"))
   process.exit(cmd ? 2 : 0)
 }

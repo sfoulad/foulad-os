@@ -18,8 +18,11 @@ import path from "node:path"
 
 const argv = process.argv.slice(2)
 const opt = (n, d) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : d }
-const OUT = path.resolve(opt("out", path.join(path.dirname(new URL(import.meta.url).pathname), "perf-results/gulf")))
+const OUT = path.resolve(String(opt("out", path.join(path.dirname(new URL(import.meta.url).pathname), "perf-results/gulf"))))
+const fail = (m) => { console.error(`[gulf] ${m}`); process.exit(2) }
+if (/[\0\r\n]/.test(OUT)) fail("--out: invalid path")
 const REPEAT = Number(opt("repeat", "1"))
+if (!Number.isInteger(REPEAT) || REPEAT < 1 || REPEAT > 3) fail("--repeat must be 1, 2 or 3 (anonymous Globalping limit: 250 probe tests per hour)")
 const API = "https://api.globalping.io/v1/measurements"
 const LOCATIONS = [
   { country: "BH", limit: 2 }, { country: "AE", limit: 2 }, { country: "SA", limit: 2 }, { country: "KW", limit: 1 }, { country: "QA", limit: 1 }, { country: "OM", limit: 1 },
