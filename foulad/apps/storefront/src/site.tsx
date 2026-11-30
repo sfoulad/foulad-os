@@ -30,8 +30,8 @@ export const Contact: FC<{ ctx: Ctx; title?: string }> = ({ ctx, title }) => {
       {title ? <h2>{title}</h2> : null}
       <ul class="plain">
         {c.address ? <li>{tx(ctx.locale, c.address)}</li> : null}
-        {c.phone ? <li><a href={`tel:${c.phone.replace(/[^\d+]/g, "")}`}>{c.phone}</a></li> : null}
-        {c.whatsapp ? <li><a href={`https://wa.me/${c.whatsapp.replace(/\D/g, "")}`} rel="noopener">WhatsApp {c.whatsapp}</a></li> : null}
+        {c.phone ? <li><a href={`tel:${c.phone.replace(/[^\d+]/g, "")}`}><bdi dir="ltr">{c.phone}</bdi></a></li> : null}
+        {c.whatsapp ? <li><a href={`https://wa.me/${c.whatsapp.replace(/\D/g, "")}`} rel="noopener">{ctx.t.whatsapp} <bdi dir="ltr">{c.whatsapp}</bdi></a></li> : null}
         {c.email ? <li><a href={`mailto:${c.email}`}>{c.email}</a></li> : null}
         {c.opening_hours ? <li class="hours">{tx(ctx.locale, c.opening_hours)}</li> : null}
       </ul>
@@ -99,7 +99,7 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
           return (
             <section {...id} class={cls(s, "block")}>
               {s.title ? <h2>{tx(l, s.title)}</h2> : null}
-              <div class="cats">{cats.map((c: any) => <a class="cat" href={`/products?category=${c.id}`}><span>{loc(l, c.name, c.name_ar)}</span></a>)}</div>
+              <div class="cats">{cats.map((c: any) => <a class="cat" href={`/products?category=${c.id}`}><bdi>{loc(l, c.name, c.name_ar)}</bdi></a>)}</div>
             </section>
           )
         }
@@ -147,13 +147,13 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
         case "faq":
           return (
             <section {...id} class={cls(s, "block faq")}>
-              <h2>{tx(l, s.title) || (l === "ar" ? "الأسئلة الشائعة" : "Frequently asked questions")}</h2>
+              <h2>{tx(l, s.title) || ctx.t.faq}</h2>
               {(s.items ?? []).map((it: any) => <details><summary>{tx(l, it.q)}</summary><Paras text={tx(l, it.a)} /></details>)}
             </section>
           )
         case "contact":
         case "locations":
-          return <div {...id} class={cls(s, "")}><Contact ctx={ctx} title={tx(l, s.title) || (l === "ar" ? "تواصل معنا" : "Contact us")} /></div>
+          return <div {...id} class={cls(s, "")}><Contact ctx={ctx} title={tx(l, s.title) || ctx.t.contact_us} /></div>
         case "booking_cta":
           return <section {...id} class={cls(s, "block cta")}><h2>{tx(l, s.title)}</h2>{s.text ? <p>{tx(l, s.text)}</p> : null}</section>
         default:
@@ -169,9 +169,9 @@ export const FooterSite: FC<{ ctx: Ctx }> = ({ ctx }) => {
   const l = ctx.locale
   return (
     <div class="footer-site">
-      {s.navigation?.footer?.length ? <nav class="chips" aria-label="Footer">{s.navigation.footer.map((n: any) => <a href={n.href}>{tx(l, n.label)}</a>)}</nav> : null}
+      {s.navigation?.footer?.length ? <nav class="chips" aria-label={ctx.t.footer_nav}>{s.navigation.footer.map((n: any) => <a href={n.href}>{tx(l, n.label)}</a>)}</nav> : null}
       {s.footer?.text ? <p class="small">{tx(l, s.footer.text)}</p> : null}
-      {s.social?.length ? <nav class="chips" aria-label={l === "ar" ? "التواصل الاجتماعي" : "Social"}>{s.social.map((x: any) => <a href={x.url} rel="noopener me">{SOCIAL[x.network]?.[l] ?? x.network}</a>)}</nav> : null}
+      {s.social?.length ? <nav class="chips" aria-label={ctx.t.social}>{s.social.map((x: any) => <a href={x.url} rel="noopener me">{SOCIAL[x.network]?.[l] ?? x.network}</a>)}</nav> : null}
       {s.footer?.show_locations !== false ? <Contact ctx={ctx} /> : null}
     </div>
   )
