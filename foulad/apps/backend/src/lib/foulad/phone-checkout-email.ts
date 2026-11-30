@@ -30,7 +30,7 @@ export const normEmail = (e: unknown) => String(e ?? "").trim().toLowerCase()
 
 /** The email this phone session supplied for the cart, or null. */
 export async function suppliedEmailOf(c: C, cartId: string): Promise<string | null> {
-  const v = await kvGet(c, SUPPLIED(cartId))
+  const v = await kvGet(c, SUPPLIED(cartId), true)
   return typeof v === "string" && v ? v : null
 }
 
@@ -44,7 +44,9 @@ export async function gatedPhoneSession(req: any): Promise<{ customerId: string;
   return { customerId: ac.actor_id, accountEmail: normEmail(cu?.email) }
 }
 
-const restrict = (c: C, cartId: string, accountEmail: string) => kvSet(c, RESTRICTED(cartId), { account_email: accountEmail }, TTL_S)
+// Strict: when the shared cache fails, these refuse (KvUnavailable) instead of falling back to per-process memory a
+// payment webhook worker could not see.
+const restrict = (c: C, cartId: string, accountEmail: string) => kvSet(c, RESTRICTED(cartId), { account_email: accountEmail }, TTL_S, true)
 const ok = (res: any) => !res.statusCode || res.statusCode < 400
 
 /** Runs `after(body)` once the route answered successfully, then sends the (possibly updated) answer. */
@@ -69,7 +71,7 @@ export function markSessionEmail() {
         const id = body?.cart?.id ?? req.params?.id
         if (!id) return body
         await restrict(req.scope, id, s.accountEmail)
-        if (email) await kvSet(req.scope, SUPPLIED(id), email, TTL_S)
+        if (email) await kvSet(req.scope, SUPPLIED(id), email, TTL_S, true)
         return body
       })
       next()
@@ -93,7 +95,7 @@ export function phoneCartTransfer() {
       const previousRaw: string | null = before?.email ?? null
       const previous = normEmail(previousRaw)
       await restrict(req.scope, req.params.id, s.accountEmail)
-      if (previous && previous !== s.accountEmail) await kvSet(req.scope, SUPPLIED(req.params.id), previous, TTL_S)
+      if (previous && previous !== s.accountEmail) await kvSet(req.scope, SUPPLIED(req.params.id), previous, TTL_S, true)
       afterSuccess(res, async (body) => {
         const [after] = await carts.listCarts({ id: req.params.id }, { take: 1, select: ["id", "email"] })
         if (normEmail(after?.email) === s.accountEmail && (await suppliedEmailOf(req.scope, req.params.id)) !== s.accountEmail) {
@@ -112,7 +114,7 @@ export function phoneCartTransfer() {
 
 /** Whether a restricted cart may complete or pay with its current email (false: the account's older email). */
 export async function cartEmailAllowed(c: C, cartId: string, cartEmail: unknown): Promise<boolean> {
-  const r = await kvGet(c, RESTRICTED(cartId))
+  const r = await kvGet(c, RESTRICTED(cartId), true)
   if (!r?.account_email) return true
   const email = normEmail(cartEmail)
   if (!email || email !== r.account_email) return true
@@ -121,7 +123,7 @@ export async function cartEmailAllowed(c: C, cartId: string, cartEmail: unknown)
 
 /** For the completeCartWorkflow validate hook: every completion (also by a payment webhook). */
 export async function assertCartEmailAllowed(c: C, cartId: string) {
-  if (!(await kvGet(c, RESTRICTED(cartId)))?.account_email) return
+  if (!(await kvGet(c, RESTRICTED(cartId), true))?.account_email) return
   const [cart] = await c.resolve(Modules.CART).listCarts({ id: cartId }, { take: 1, select: ["id", "email"] })
   if (cart && !(await cartEmailAllowed(c, cartId, cart.email))) {
     const { MedusaError } = require("@medusajs/framework/utils")
@@ -140,21 +142,27 @@ export function phoneCheckoutEmailGuard(source: "cart" | "payment_collection") {
       const s = await gatedPhoneSession(req)
       if (!s) return next()
       const cartId = source === "cart" ? req.params.id : await cartOfPaymentCollection(req.scope, req.params.id)
-      if (!cartId) return next()
-      await restrict(req.scope, cartId, s.accountEmail)
-      const carts = req.scope.resolve(Modules.CART)
-      const [cart] = await carts.listCarts({ id: cartId }, { take: 1, select: ["id", "email", "customer_id"] })
-      if (cart?.email && !(await cartEmailAllowed(req.scope, cartId, cart.email))) {
-        await carts.updateCarts(cartId, { email: null })
-        res.status(400).json({ type: "invalid_data", code: "checkout_email_required", message: "Enter the email address for this order.", reason: "checkout_email_required" })
-        return
+      const refuse = () => res.status(400).json({ type: "invalid_data", code: "checkout_email_required", message: "Enter the email address for this order.", reason: "checkout_email_required" })
+      let email: string | null = null
+      if (cartId) {
+        await restrict(req.scope, cartId, s.accountEmail)
+        const carts = req.scope.resolve(Modules.CART)
+        const [cart] = await carts.listCarts({ id: cartId }, { take: 1, select: ["id", "email", "customer_id"] })
+        if (cart?.email && !(await cartEmailAllowed(req.scope, cartId, cart.email))) {
+          await carts.updateCarts(cartId, { email: null })
+          return refuse()
+        }
+        // No email on the cart: the shopper enters one first (the provider never gets an empty or older address).
+        if (source === "payment_collection" && !cart?.email) return refuse()
+        email = cart?.email ?? null
       }
       if (source === "payment_collection") {
         // Medusa passes the requester (customer_id) to the provider, which would read the account's email, name and
-        // phone and create an account holder for it. This session pays without the account: the cart's email only.
+        // phone and create an account holder for it. A restricted session always pays WITHOUT the account, also for a
+        // collection without a cart (an order's outstanding balance, a booking deposit); with a cart, the provider
+        // gets the cart's email.
         req.auth_context = { ...req.auth_context, actor_id: undefined }
-        const email = cart?.email ?? null
-        for (const k of ["body", "validatedBody"]) {
+        if (email) for (const k of ["body", "validatedBody"]) {
           if (req[k] && typeof req[k] === "object") req[k] = { ...req[k], data: { ...(req[k].data ?? {}), email } }
         }
       }

@@ -6,7 +6,7 @@ import jwt from "jsonwebtoken"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 
 jest.mock("../scope", () => ({ TenantScope: {} }))
-jest.mock("../onboarding/commercial-gate", () => ({ cartOfPaymentCollection: async () => "cart_1" }))
+jest.mock("../onboarding/commercial-gate", () => ({ cartOfPaymentCollection: async (_c: any, id: string) => (id === "paycol_nocart" ? null : "cart_1") }))
 import { assertCartEmailAllowed, markSessionEmail, phoneCartTransfer, phoneCheckoutEmailGuard } from "../phone-checkout-email"
 import { phoneSessionCartRedaction } from "../step-up"
 import middlewares from "../../../api/middlewares"
@@ -15,7 +15,7 @@ const SECRET = "s".repeat(32)
 const OLD_EMAIL = "previous.owner@example.com"
 const now = () => Math.floor(Date.now() / 1000)
 
-function world(o: { accountCreated?: Date } = {}) {
+function world(o: { accountCreated?: Date; cacheDown?: boolean } = {}) {
   const carts: Record<string, any> = { cart_1: { id: "cart_1", email: OLD_EMAIL, customer_id: "cus_1" } } // Medusa copied the account email at attach
   const cache = new Map<string, any>()
   const pis = [{ id: "pi_p", provider: "sedra_phone", entity_id: "fb", auth_identity_id: "ai_phone", customer_id: "cus_1", user_metadata: {}, created_at: new Date() }]
@@ -23,7 +23,9 @@ function world(o: { accountCreated?: Date } = {}) {
     resolve: (k: string) => ({
       [Modules.CART]: { listCarts: async (f: any) => [carts[f.id]].filter(Boolean), updateCarts: jest.fn(async (id: string, u: any) => Object.assign(carts[id], u)) },
       [Modules.CUSTOMER]: { listCustomers: async () => [{ id: "cus_1", email: OLD_EMAIL, created_at: o.accountCreated ?? new Date(Date.now() - 30 * 864e5) }] },
-      [Modules.CACHE]: { get: async (k: string) => cache.get(k) ?? null, set: async (k: string, v: any) => { cache.set(k, v) }, invalidate: async (k: string) => { cache.delete(k) } },
+      [Modules.CACHE]: o.cacheDown
+        ? { get: async () => { throw new Error("redis down") }, set: async () => { throw new Error("redis down") }, invalidate: async () => undefined }
+        : { get: async (k: string) => cache.get(k) ?? null, set: async (k: string, v: any) => { cache.set(k, v) }, invalidate: async (k: string) => { cache.delete(k) } },
       [ContainerRegistrationKeys.PG_CONNECTION]: { raw: async (_s: string, a: any[]) => ({ rows: pis.filter((p) => p.customer_id === a[0]) }) },
     } as any)[k],
   }
@@ -143,5 +145,27 @@ describe("review fixes: the provider, webhook completion, cart transfer, records
     await phoneSessionCartRedaction()(req, res, () => res.json({ cart: { id: "cart_1", email: OLD_EMAIL, customer: { id: "cus_1", email: OLD_EMAIL } } }))
     await new Promise((r) => setTimeout(r, 5))
     expect(sent.cart).toEqual({ id: "cart_1", email: OLD_EMAIL, customer: { id: "cus_1" } })
+  })
+})
+
+describe("re-review follow-ups", () => {
+  it("a restricted session paying a collection WITHOUT a cart (order balance, booking deposit) still pays without the account", async () => {
+    const w = world()
+    const { req, next } = await run(phoneCheckoutEmailGuard("payment_collection"), w, phone, { params: { id: "paycol_nocart" }, body: { provider_id: "pp_x", data: { return_url: "https://shop.example/r" } } })
+    expect(next).toHaveBeenCalled()
+    expect(req.auth_context.actor_id).toBeUndefined()
+    expect(req.body.data).toEqual({ return_url: "https://shop.example/r" })
+  })
+  it("a restricted session's cart without an email cannot start a payment (400), so the provider never gets an empty address", async () => {
+    const w = world()
+    w.carts.cart_1.email = null
+    const r = await run(phoneCheckoutEmailGuard("payment_collection"), w, phone, { params: { id: "paycol_1" }, body: { data: {} } })
+    expect([r.res.statusCode, r.res.body.reason, r.next.mock.calls.length]).toEqual([400, "checkout_email_required", 0])
+  })
+  it("fails closed when the shared cache fails: no fallback to per-process memory", async () => {
+    const w = world({ cacheDown: true })
+    const r = await run(phoneCheckoutEmailGuard("cart"), w, phone, { params: { id: "cart_1" } })
+    expect(r.next).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringMatching(/shared cache unavailable/) }))
+    await expect(assertCartEmailAllowed(w.container, "cart_1")).rejects.toThrow(/shared cache unavailable/)
   })
 })
