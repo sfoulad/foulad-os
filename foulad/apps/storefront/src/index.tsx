@@ -53,7 +53,7 @@ async function context(c: C) {
   const qPreview = c.req.query("preview")
   if (qPreview && /^[A-Za-z0-9_-]{10,200}$/.test(qPreview)) setCookie(c, "fos_preview", qPreview, { ...COOKIE, maxAge: 60 * 60 })
   const previewToken = qPreview ?? getCookie(c, "fos_preview")
-  const [tenant, site] = await Promise.all([store.tenant(), store.site(previewToken)])
+  const [tenant, site, verification] = await Promise.all([store.tenant(), store.site(previewToken), store.verification()])
   const qLang = c.req.query("lang")
   const locale: Locale = (qLang === "ar" || qLang === "en" ? qLang : (getCookie(c, "fos_lang") as Locale)) || tenant.default_locale || "en"
   let cartCount = 0
@@ -67,7 +67,7 @@ async function context(c: C) {
     }
   }
   const url = new URL(c.req.url)
-  const ctx: Ctx = { tenant, locale, t: t(locale), path: url.pathname + url.search, cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview" }
+  const ctx: Ctx = { tenant, locale, t: t(locale), path: url.pathname + url.search, cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview", verification }
   return { store, ctx }
 }
 

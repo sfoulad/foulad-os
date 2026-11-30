@@ -4,7 +4,7 @@ import { money, loc, fmt, type Dict, type Locale } from "./i18n"
 import { FooterSite, Pic, localizedName, tx } from "./site"
 import { contrast, onColor, parseColor, readableOn, toHex } from "./contrast"
 
-export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean }
+export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean; verification?: any }
 
 const FONTS: Record<string, string> = {
   Inter: "Inter:wght@400;600;700",
@@ -94,7 +94,7 @@ header input{border-color:transparent}
 table.lines{width:100%;border-collapse:collapse}table.lines td{padding:12px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
 table.lines img{width:56px;height:56px;object-fit:cover;border-radius:6px}.totals div{display:flex;justify-content:space-between;padding:4px 0}.totals .grand{font-weight:700;font-size:18px;border-top:1px solid var(--line);padding-top:10px;margin-top:6px}.totals .vat-note{margin:4px 0 0;text-align:end}
 .coming-soon{text-align:center;padding:clamp(40px,10vw,96px) 0;max-width:560px;margin:0 auto}.coming-soon .cs-logo{max-height:72px;width:auto;margin:0 auto 16px}.coming-soon .cs-name{font-weight:600;color:var(--muted);margin:0}.coming-soon h1{font-size:clamp(30px,6vw,48px);margin:4px 0 8px}.coming-soon .lead{font-size:18px}.coming-soon .contact-actions{justify-items:center}.coming-soon .row{justify-content:center}.empty{padding:24px 0 48px}.card .img{position:relative}.card.sold .img img{opacity:.55;filter:grayscale(.6)}.sold-badge{position:absolute;top:10px;inset-inline-start:10px;padding:3px 10px;border-radius:999px;background:var(--text);color:var(--bg);font-size:13px;font-weight:700}.sold-out{border-top:1px solid var(--line);padding-top:12px;margin:12px 0}.sold-out strong{display:block;font-size:17px}.timeline{display:flex;gap:6px;list-style:none;padding:0;margin:20px auto 0;max-width:640px}.timeline li{flex:1;padding:8px 6px;border-radius:999px;background:var(--surface);border:1px solid var(--line);font-size:13px;color:var(--muted)}.timeline li.done{background:var(--text);color:var(--bg);border-color:var(--text);font-weight:600}.confirm-grid{grid-template-columns:1fr 1fr}.confirm-grid h2{font-size:18px;margin:0 0 8px}
-@media print{header.site,footer.site,.tabbar,.bar,.no-print,.btn{display:none!important}body{background:#fff;color:#000}.panel{border:1px solid #999;break-inside:avoid}.confirm-grid{display:block}}.opts .opt-label{width:100%;margin:0;font-size:14px}.opt-chip{min-height:44px;display:inline-flex;align-items:center;padding:0 16px}.opt-chip.on{border-color:var(--text);box-shadow:inset 0 0 0 1px var(--text);font-weight:600}.opt-chip.off{color:var(--muted);text-decoration:line-through}.error-page{max-width:560px;margin:0 auto;padding:clamp(32px,8vw,80px) 0;display:grid;gap:16px}.error-page h1{margin:0;font-size:clamp(28px,5vw,40px)}.error-page .lead{margin:0;font-size:18px}.field-error{color:#b42318;margin:8px 0 0;font-weight:600}.step-max{display:inline-block;width:40px}.services{display:grid;gap:8px;margin:12px 0 16px}.service{display:flex;gap:12px;align-items:center;padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}.ordering-soon h2{margin:0 0 6px;font-size:19px}.ordering-soon p{margin:0 0 12px}.contact-actions .btn{min-height:44px}
+@media print{header.site,footer.site,.tabbar,.bar,.no-print,.btn{display:none!important}body{background:#fff;color:#000}.panel{border:1px solid #999;break-inside:avoid}.confirm-grid{display:block}}.opts .opt-label{width:100%;margin:0;font-size:14px}.opt-chip{min-height:44px;display:inline-flex;align-items:center;padding:0 16px}.opt-chip.on{border-color:var(--text);box-shadow:inset 0 0 0 1px var(--text);font-weight:600}.opt-chip.off{color:var(--muted);text-decoration:line-through}.error-page{max-width:560px;margin:0 auto;padding:clamp(32px,8vw,80px) 0;display:grid;gap:16px}.error-page h1{margin:0;font-size:clamp(28px,5vw,40px)}.error-page .lead{margin:0;font-size:18px}.field-error{color:#b42318;margin:8px 0 0;font-weight:600}.step-max{display:inline-block;width:40px}.services{display:grid;gap:8px;margin:12px 0 16px}.service{display:flex;gap:12px;align-items:center;padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}.verified-badge{margin:0 0 10px;font-size:14px}.verified-badge a{text-decoration:none}.vb-mark{display:inline-flex;width:20px;height:20px;border-radius:999px;background:var(--text);color:var(--bg);align-items:center;justify-content:center;font-size:12px}.ordering-soon h2{margin:0 0 6px;font-size:19px}.ordering-soon p{margin:0 0 12px}.contact-actions .btn{min-height:44px}
 .two{display:grid;grid-template-columns:2fr 1fr;gap:24px;margin:24px 0 48px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.form-grid .full{grid-column:1/-1}
 label{display:block;font-size:14px;font-weight:600;margin-bottom:4px}.opt{display:flex;gap:10px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:var(--radius);margin:8px 0}.opt input{width:auto}
 .alert{padding:12px 16px;border-radius:var(--radius);margin:16px 0;background:color-mix(in srgb,#d92d20 12%,transparent);border:1px solid color-mix(in srgb,#d92d20 40%,transparent)}.ok{background:color-mix(in srgb,#12b76a 12%,transparent);border-color:color-mix(in srgb,#12b76a 40%,transparent)}
@@ -224,6 +224,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         <footer class="site">
           <div class="wrap">
             <FooterSite ctx={ctx} />
+            <VerifiedBadge ctx={ctx} />
             <div>© {new Date().getFullYear()} {(ctx.locale === "ar" && tn.name_ar) || tn.name}{tn.demo_data !== false ? ` · ${ctx.t.demo}` : ""}</div>
             <div class="small">{ctx.t.powered}</div>
           </div>
@@ -249,6 +250,20 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
 export const shelfPrice = (v: any) => {
   const cp = v?.calculated_price
   return { amount: (cp?.calculated_amount_with_tax ?? cp?.calculated_amount ?? null) as number | null, currency: (cp?.currency_code ?? "bhd") as string }
+}
+
+/**
+ * The Sedra Verified Business badge (SFX-21), shown only when Core reports the business verified right now. The text
+ * and registry link come from Core; themes cannot change it.
+ */
+export const VerifiedBadge: FC<{ ctx: Ctx }> = ({ ctx }) => {
+  const v = ctx.verification
+  if (!v?.verified) return null
+  const label = v.badge?.label?.[ctx.locale] ?? v.badge?.label?.en ?? ctx.t.verified
+  const legal = v.legal_name?.[ctx.locale] || v.legal_name?.en
+  const href = typeof v.official_registry_url === "string" && /^https:\/\//.test(v.official_registry_url) ? v.official_registry_url : null
+  const body = <><span class="vb-mark" aria-hidden="true">✓</span> <strong>{label}</strong>{legal ? <> · <bdi>{legal}</bdi></> : null}{v.licence?.reference ? <> · <bdi dir="ltr">{v.licence.reference}</bdi></> : null}</>
+  return <p class="verified-badge">{href ? <a href={href} rel="noopener">{body}</a> : body}</p>
 }
 
 export function variantPrice(p: any) {
