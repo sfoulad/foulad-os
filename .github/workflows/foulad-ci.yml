@@ -51,6 +51,12 @@ jobs:
           hook="$(openssl rand -hex 32)"
           echo "::add-mask::$hook"
           echo "SANDBOX_PAYMENT_WEBHOOK_SECRET=$hook" >> "$GITHUB_ENV"
+          # QA test credential, as in production (#43): the server only ever sees its SHA-256; the suites present the
+          # secret. The development secret is ignored by the production-mode server.
+          qa="$(openssl rand -hex 32)"
+          echo "::add-mask::$qa"
+          echo "SEDRA_QA_AUTH_SECRET=$qa" >> "$GITHUB_ENV"
+          echo "SEDRA_QA_AUTH_SECRET_SHA256=$(printf %s "$qa" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - name: Upstream licence notices are intact
         working-directory: ${{ github.workspace }}
@@ -89,19 +95,19 @@ jobs:
         run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json REPORT=/tmp/acceptance-report.json node acceptance.mjs
       - name: App acceptance suite (sign-in, roles, waiting list, marketplace vendors)
         working-directory: foulad/tools/e2e
-        run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json DEV_AUTH_SECRET=$FOULAD_DEV_AUTH_SECRET REPORT=/tmp/app-acceptance-report.json node app-acceptance.mjs
+        run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json DEV_AUTH_SECRET=$SEDRA_QA_AUTH_SECRET REPORT=/tmp/app-acceptance-report.json node app-acceptance.mjs
       - name: Booking acceptance suite (availability, concurrency, payments, lifecycle, governance)
         working-directory: foulad/tools/e2e
-        run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json DEV_AUTH_SECRET=$FOULAD_DEV_AUTH_SECRET SUPERADMIN_EMAIL=superadmin@foulad-os.test DATABASE_URL=$DATABASE_URL REPORT=/tmp/booking-acceptance-report.json node booking-acceptance.mjs
+        run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json DEV_AUTH_SECRET=$SEDRA_QA_AUTH_SECRET SUPERADMIN_EMAIL=superadmin@foulad-os.test DATABASE_URL=$DATABASE_URL REPORT=/tmp/booking-acceptance-report.json node booking-acceptance.mjs
       - name: Payments acceptance suite (merchant gateway accounts, encrypted credentials, platform billing, ledgers)
         working-directory: foulad/tools/e2e
-        run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json DEV_AUTH_SECRET=$FOULAD_DEV_AUTH_SECRET SUPERADMIN_EMAIL=superadmin@foulad-os.test node payments-acceptance.mjs
+        run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json DEV_AUTH_SECRET=$SEDRA_QA_AUTH_SECRET SUPERADMIN_EMAIL=superadmin@foulad-os.test node payments-acceptance.mjs
       - name: Core acceptance suite (business roles, sales channels, domains, entitlements, customers, profile, finance)
         working-directory: foulad/tools/e2e
-        run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json DEV_AUTH_SECRET=$FOULAD_DEV_AUTH_SECRET SUPERADMIN_EMAIL=superadmin@foulad-os.test node core-acceptance.mjs
+        run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json DEV_AUTH_SECRET=$SEDRA_QA_AUTH_SECRET SUPERADMIN_EMAIL=superadmin@foulad-os.test node core-acceptance.mjs
       - name: API backward compatibility (recorded response shapes of app and storefront endpoints)
         working-directory: foulad/tools/e2e
-        run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json DEV_AUTH_SECRET=$FOULAD_DEV_AUTH_SECRET SUPERADMIN_EMAIL=superadmin@foulad-os.test node compat-check.mjs
+        run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json DEV_AUTH_SECRET=$SEDRA_QA_AUTH_SECRET SUPERADMIN_EMAIL=superadmin@foulad-os.test node compat-check.mjs
       - name: Server log on failure
         if: failure()
         run: tail -200 /tmp/medusa.log || true
