@@ -19,7 +19,7 @@ async function ownerOf(req: any, ctx: any) {
 export const GET = appRoute({}, async (req, _b, ctx) => {
   const t = await ownerOf(req, ctx)
   const status = (req.query as any)?.status
-  const all = await listApiClients(req.scope, ctx!.actor, { status: status === "active" || status === "revoked" ? status : undefined })
+  const all = await listApiClients(req.scope, ctx!.actor, { tenantId: t.id, status: status === "active" || status === "revoked" ? status : undefined })
   return { api_clients: all.filter((c: any) => c.tenants.some((m: any) => m.tenant_id === t.id)).map((c: any) => ({ ...c, tenants: c.tenants.filter((m: any) => m.tenant_id === t.id) })) }
 })
 
