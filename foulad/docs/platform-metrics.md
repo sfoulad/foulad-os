@@ -13,12 +13,13 @@ Classification never looks at handles, emails or names.
 | --- | --- | --- |
 | Business | `foulad_tenant.settings.test_business = true` | Platform admin (`POST /sedra/app/admin/tenants/:id {test_business}`), `qa-fixtures.mjs` for the fixtures it creates (`qa-shop`, `qa-market`), self-service provisioning by a test identity |
 | Person | `"user".metadata.sedra_qa_identity = true` | Every QA session and local developer session (`issueSession`, providers `qa` and `dev`). Never cleared. Customers already carry the same key. |
-| API credential | `foulad_api_client.test_identity = true` | At issue time when the issuer is a test identity or every granted business is a test business. A credential whose every seat is on a flagged test business is also QA (covers credentials issued earlier). |
+| API credential | `foulad_api_client.test_identity = true` | At issue time, only when the issuer is a test identity (QA session or flagged person). A credential whose every seat is on a flagged test business is also QA, judged at read time from the businesses' current flags (unflagging a business brings its credentials back into production). |
 | QA session row | audit `channel` ending in `.qa`; approval `requested_by_type` `user.qa` / `user.test` | Pipeline and admin audit for QA sessions |
 
 - **Audit row** (errors, operations, recent activity): QA when its channel is `.qa`, its business is a test business,
   or its actor is a flagged person or QA credential. When `tenant_id` is null (for example a denial before a business
-  was resolved) the actor decides.
+  was resolved) the actor decides. On a real (unflagged) business an actor's flag never hides a genuine fault: server
+  errors and application failures there always count as production.
 - **Approval request**: QA when its business is a test business, it was made by a QA/confined session, or its
   requester is flagged.
 - **Seller application**: QA when the applicant is flagged or the target marketplace is a test business.
@@ -33,7 +34,7 @@ From the row's status and stable error code (`"<code>: <message>"`):
 
 | Bucket | Codes | Meaning |
 | --- | --- | --- |
-| `server_errors` | `internal`, `unavailable`, any failure without a known code | Genuine faults (5xx) |
+| `server_errors` | `internal`, `unavailable`, any failure without a known code | Genuine faults (5xx). Engine errors of type `not_allowed`, `conflict` and `duplicate_error` are recorded as `conflict` (application failure), not `internal`. |
 | `application_failures` | `not_found`, `conflict`, `idempotency_conflict` | Business-rule outcomes of a valid call (404/409) |
 | `client_validation` | `invalid_input`, `tenant_required`, `idempotency_key_required`, unknown capability | The caller sent something invalid (400) |
 | `security_refusals` | `unauthenticated`, `forbidden`, `tenant_forbidden`, `not_a_member`, `rate_limited` | 401/403/429: the platform refused, as designed |
@@ -55,8 +56,18 @@ From the row's status and stable error code (`"<code>: <message>"`):
 - `recent_activity[]`: production rows only by default; each row has `is_test`.
 
 `GET /sedra/app/admin/applications` hides QA applications unless `include_test=1`; rows carry `is_test`, and the
-response has `excluded_test_applications`. `GET /sedra/app/me` for a platform admin counts production only in
+response has `excluded_test_applications`. `GET /sedra/app/admin/approvals` does the same (`is_test`,
+`excluded_test_approvals`; `count` follows the filter). `GET /sedra/app/applications` reports `pending_in_queue` for
+production applications only; a platform admin may pass `include_test=1`. `GET /sedra/app/me` for a platform admin counts production only in
 `pending_approvals` and `pending_applications`.
+
+## Performance
+
+`foulad_audit_log` has an index on `created_at` (partial, `deleted_at is null`). The overview reads the last 24 hours
+once (operations and problem buckets in one grouped query) and the newest activity rows through the same index.
+Write cost, measured locally on 300k rows: bulk insert time unchanged within noise, about 1 microsecond more per
+single-row insert (about 10%), and about 40 bytes of index per row. The migration builds the index with a plain
+`CREATE INDEX`, which blocks writes to the audit log while it builds (seconds at a million rows).
 
 ## QA suites
 
@@ -88,6 +99,9 @@ line:
 - `qa_seller_applications`: `qa_total`, `by_status`, `would_withdraw {count, by_age, by_target, by_applicant, id_hashes}`.
 - `qa_handles_without_test_business_flag`: `count`, `tenant_hashes`.
 
-Ids appear only as 12-character sha256 hashes; there are no emails or names. A section whose query fails is reported
+Ids appear only as 12-character sha256 hashes; there are no emails or names. The script runs once (on the first
+deploy that contains it); a later report needs a new script or a manual run of `qaMetricsAudit`. Customer metadata
+can be set by shoppers themselves, so `customers.without_test_flag` and `orders.by_customers_without_test_flag` are
+weighed together with the raw totals (`customers.linked`, `orders.valid_orders`). A section whose query fails is reported
 as `{"error": "..."}`. Changing the status of noqat or arab-backup, and withdrawing historical QA applications, are
 separate owner-approved steps.
