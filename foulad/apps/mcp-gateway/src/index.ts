@@ -11,7 +11,7 @@ import {
 import { PROMPTS, promptMessages } from "./prompts"
 import { OAuthAuthorizationServer, OAuthError, OAuthResourceServer } from "@cloudflare/workers-oauth-provider"
 import { FouladApi, isFouladToken, type Catalog } from "./foulad-api"
-import { toInvokeBody, toMcpTool, toolName, toToolResult } from "./tools"
+import { mcpCapabilities, toInvokeBody, toMcpTool, toolName, toToolResult } from "./tools"
 import { authorizeHandler } from "./authorize"
 import { resourcesFor, route } from "./routing"
 
@@ -91,8 +91,8 @@ export class FouladMCP extends McpAgent<Env, State, Props> {
   async init() {
     this.server.setRequestHandler(ListToolsRequestSchema, async () => {
       const cat = await this.catalog()
-      // Only tools this credential can actually use: in scope, not human-only, not platform-only.
-      return { tools: [...GATEWAY_TOOLS, ...cat.capabilities.filter((c) => c.usable).map(toMcpTool)] as any }
+      // Only tools this credential can actually use: in scope, role, not human-only, never platform-only (ADR 0015).
+      return { tools: [...GATEWAY_TOOLS, ...mcpCapabilities(cat.capabilities).map(toMcpTool)] as any }
     })
 
     this.server.setRequestHandler(CallToolRequestSchema, async (req) => {
@@ -111,7 +111,8 @@ export class FouladMCP extends McpAgent<Env, State, Props> {
       }
 
       const cat = await this.catalog()
-      const cap = cat.capabilities.find((c) => toolName(c.name) === name)
+      // Platform-only capabilities do not exist over MCP; everything else is decided by Core (exact error codes).
+      const cap = cat.capabilities.find((c) => toolName(c.name) === name && !c.platform_only)
       if (!cap) return toToolResult({ ok: false, status: "error", error: { code: "not_found", message: `Unknown tool ${name}` } }, false)
       const r = await this.api().invoke(cap.name, toInvokeBody(cap, args, this.state.tenant))
       return toToolResult(r.json, cap.returns_untrusted_content)
@@ -133,7 +134,7 @@ export class FouladMCP extends McpAgent<Env, State, Props> {
       if (uri === "sedra://guide") return { contents: [{ uri, mimeType: "text/markdown", text: GUIDE }] }
       const cat = await this.catalog()
       if (uri === "sedra://whoami") return json(cat.actor)
-      if (uri === "sedra://capabilities") return json(cat.capabilities.map((c) => ({ name: c.name, domain: (c as any).domain, action: c.action, usable: c.usable, min_role: c.min_role, requires_approval: c.requires_approval, permission: (c as any).permission ?? null })))
+      if (uri === "sedra://capabilities") return json(cat.capabilities.filter((c) => !c.platform_only).map((c) => ({ name: c.name, domain: (c as any).domain, action: c.action, usable: c.usable, min_role: c.min_role, requires_approval: c.requires_approval, permission: (c as any).permission ?? null })))
       if (uri === "sedra://website/schema") return json((await this.api().invoke("website.schema", { input: { part: "all" } })).json?.data)
       if (uri === "sedra://business") {
         const tenant = this.state.tenant ?? Object.keys(cat.actor.memberships ?? {})[0] ?? null

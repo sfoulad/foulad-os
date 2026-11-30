@@ -13,6 +13,7 @@ import { redactDeep } from "./redact"
 import { rateLimit } from "./rate-limit"
 import { activeModules, moduleOfCapability } from "./business-modules"
 import { stableHash } from "./keys"
+import { merchantOnlyActor, mustBeMerchantOnly } from "./merchant-only"
 
 export type InvokeRequest = {
   capability: string
@@ -74,6 +75,8 @@ export async function invoke(
   opts: { channel: CapabilityContext["channel"]; approvedExecution?: { approvalId: string } } = { channel: "rest" }
 ): Promise<InvokeResult> {
   const started = Date.now()
+  // ADR 0015: credentials and the MCP channel act with merchant permissions only, never platform powers.
+  if (mustBeMerchantOnly(actor, opts.channel)) actor = merchantOnlyActor(actor)
   const requestId = `req_${crypto.randomBytes(8).toString("hex")}`
   const cap = getCapability(req.capability)
   let tenantId: string | null = null

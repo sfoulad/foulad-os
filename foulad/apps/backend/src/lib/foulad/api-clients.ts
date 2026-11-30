@@ -4,6 +4,7 @@ import { ALL_SCOPES, READ_ONLY_SCOPES, hasRole, type Actor } from "./authz"
 import { generateSecret } from "./keys"
 import { resolveTenant } from "./pipeline"
 import { TENANT_MODULE } from "../../modules/tenant"
+import { merchantOnlyActor } from "./merchant-only"
 
 type Container = any
 
@@ -34,9 +35,14 @@ export async function listApiClients(container: Container, actor: Actor, filter:
   }))
 }
 
-/** Issues a credential. The secret is returned once; only its hash is stored. Owners of every listed business (or platform admins) only. */
-export async function issueApiClient(container: Container, actor: Actor, b: z.infer<typeof IssueApiClientBody>) {
-  if (actor.type !== "user") throw new FouladError("forbidden", "Credentials can only be issued by a person")
+/**
+ * Issues a credential. The secret is returned once; only its hash is stored. Owners of every listed business only.
+ * ADR 0015: every credential works over MCP, so outside the platform administration console (`platformConsole`)
+ * a platform administrator is evaluated by their own memberships, exactly like any merchant.
+ */
+export async function issueApiClient(container: Container, actorIn: Actor, b: z.infer<typeof IssueApiClientBody>, o: { platformConsole?: boolean } = {}) {
+  if (actorIn.type !== "user") throw new FouladError("forbidden", "Credentials can only be issued by a person")
+  const actor = o.platformConsole ? actorIn : merchantOnlyActor(actorIn)
   const resolved: any[] = []
   for (const t of b.tenants) {
     const tenant = await resolveTenant(container, t.tenant)

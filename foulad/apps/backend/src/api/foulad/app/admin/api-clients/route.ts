@@ -9,4 +9,4 @@ export const GET = appRoute({ superAdmin: true }, async (req, _b, ctx) => {
 })
 
 /** POST /sedra/app/admin/api-clients — issue a credential (super admin). The token is in this response only. */
-export const POST = appRoute({ superAdmin: true, limit: 20, body: IssueApiClientBody }, async (req, b: z.infer<typeof IssueApiClientBody>, ctx) => issueApiClient(req.scope, ctx!.actor, b))
+export const POST = appRoute({ superAdmin: true, limit: 20, body: IssueApiClientBody }, async (req, b: z.infer<typeof IssueApiClientBody>, ctx) => issueApiClient(req.scope, ctx!.actor, b, { platformConsole: true }))

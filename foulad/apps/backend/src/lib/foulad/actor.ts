@@ -2,6 +2,7 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { Actor, Role } from "./authz"
 import { FouladError } from "./errors"
 import { hashSecret, parseToken, safeEqualHex } from "./keys"
+import { merchantOnlyActor } from "./merchant-only"
 
 type Container = any
 
@@ -31,14 +32,15 @@ export async function actorFromApiKey(container: Container, authorization?: stri
   if (!client.last_used_at || Date.now() - new Date(client.last_used_at).getTime() > 60_000) {
     svc.updateApiClients({ id: client.id, last_used_at: new Date() }).catch(() => undefined)
   }
-  return {
+  // Machine identities (every MCP connection) are never platform admins, whoever authorized them (ADR 0015).
+  return merchantOnlyActor({
     type: "api_client",
     id: client.id,
     name: client.name,
     scopes: (client.scopes as any)?.scopes ?? [],
-    platformAdmin: false, // machine identities are never platform admins
+    platformAdmin: false,
     ...(await membershipsOf(container, "api_client", client.id)),
-  }
+  })
 }
 
 export async function isPlatformAdmin(container: Container, userId: string) {
