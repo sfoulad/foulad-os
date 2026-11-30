@@ -13,6 +13,7 @@ import { redactDeep } from "./redact"
 import { rateLimit } from "./rate-limit"
 import { activeModules, moduleOfCapability } from "./business-modules"
 import { stableHash } from "./keys"
+import { policyGate } from "./business-policy-gate"
 
 export type InvokeRequest = {
   capability: string
@@ -31,7 +32,7 @@ export type InvokeResult = {
   data?: unknown
   approval_id?: string
   error?: ReturnType<FouladError["toJSON"]>
-  meta: { audit_id?: string; request_id: string; untrusted_content?: boolean; notice?: string }
+  meta: { audit_id?: string; request_id: string; untrusted_content?: boolean; notice?: string; policy_warnings?: unknown[] }
 }
 
 const UNTRUSTED_NOTICE =
@@ -149,7 +150,14 @@ export async function invoke(
     }
     const input = parsed.data
     const ctx: CapabilityContext = { container, actor, tenantId, vendorId, channel: opts.channel, requestId, idempotencyKey: req.idempotency_key ?? (opts.approvedExecution ? `approval:${opts.approvedExecution.approvalId}` : null) }
-    const untrusted = cap.returnsUntrustedContent ? { untrusted_content: true, notice: UNTRUSTED_NOTICE } : {}
+    // Business policies (for example "maximum discount 15%"): assistants are blocked, people are warned.
+    const gate = cap.tenantScoped && cap.action !== "read" ? await policyGate(ctx, cap.name, input, { approved: !!opts.approvedExecution }) : null
+    if (gate?.block) {
+      return await fail(gate.unavailable
+        ? new FouladError("forbidden", "Business policies could not be checked; try again later", { reason: "policy_check_unavailable" })
+        : new FouladError("forbidden", "This change breaks the business's policies. Ask the owner to change the policy or adjust the change.", { reason: "policy_violation", violations: gate.block }), "denied")
+    }
+    const untrusted = { ...(cap.returnsUntrustedContent ? { untrusted_content: true, notice: UNTRUSTED_NOTICE } : {}), ...(gate?.warnings.length ? { policy_warnings: gate.warnings } : {}) }
 
     if (cap.action !== "read" && req.dry_run) {
       const preview = cap.preview ? await cap.preview(ctx, input) : { would_invoke: cap.name, input }
@@ -204,7 +212,7 @@ export async function invoke(
         data: { preview, message: asProposal
           ? "Proposed only. Nothing was recorded. An authorized person must review and approve it in the Sedra app; it is then recorded under their name."
           : "A human with manager or owner role must approve this in the Sedra app before it runs." },
-        meta: { audit_id, request_id: requestId },
+        meta: { audit_id, request_id: requestId, ...(gate?.warnings.length ? { policy_warnings: gate.warnings } : {}) },
       }
       if (requestHash) await gov.createIdempotencyRecords({ actor_id: `${actor.type}:${actor.id}`, key: req.idempotency_key!, capability: cap.name, request_hash: requestHash, response: result as any })
       return result
