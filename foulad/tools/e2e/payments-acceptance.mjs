@@ -110,7 +110,8 @@ await check("owner connects a Tap sandbox account; secret values are never retur
 
 await check("live mode is refused (live processing not authorized)", async () => {
   const r = await http("POST", A(), { token: ctx.sa, body: { provider: "benefit", mode: "live", config: {} } })
-  assert(r.status === 403 && r.json.error.details?.reason === "live_payments_not_authorized", JSON.stringify(r.json))
+  // QA Shop is a test business: it is refused as sandbox-only (S4) before the general live gate applies.
+  assert(r.status === 403 && ["test_business_sandbox_only", "live_payments_not_authorized"].includes(r.json.error.details?.reason), JSON.stringify(r.json))
 })
 
 await check("live credentials in a sandbox account, unknown fields and duplicates are refused", async () => {

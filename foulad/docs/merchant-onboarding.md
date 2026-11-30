@@ -195,7 +195,12 @@ this month, units used, and the provider balance where it is free to check.
 provider happen only for Platform Admin or QA reviewer decisions and the scheduled expiry recheck. Merchants
 (onboarding pre-fill, verification details) get a cached result or `manual_only` with
 `limited_by: ["live_lookups:reviewers_only"]`, so self-service registration never spends provider credits. Setting
-`everyone` needs owner authorization.
+`everyone` needs owner authorization. Test identities and test businesses never make a paid call, not even for reviewer
+decisions or scheduled rechecks: they get a cached result or `manual_only` with
+`limited_by: ["test_identity:no_paid_lookups"]` (additive value).
+
+**Test businesses and payments.** A test business can only use sandbox payment accounts, permanently: a live account
+is refused with 403 `test_business_sandbox_only` (additive reason; checked before `live_payments_not_authorized`).
 
 **Approval re-checks the registry.** When a licence type has a registry, approving runs a fresh, live,
 authoritative lookup:
