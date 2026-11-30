@@ -10,7 +10,7 @@ import { assertPaymentProviderAllowed, testBusinessMayUseProvider } from "../lib
 import { sendError } from "../lib/foulad/http"
 import { deliveryAddressCheck } from "../lib/foulad/address/delivery"
 import { assertQaBookingPaymentAllowed, assertQaCheckoutAllowed } from "../lib/foulad/qa-customer"
-import { cartSignInCheck, checkoutPolicyOfCart, mayCompleteCart, signInRequiredBody } from "../lib/foulad/checkout-policy"
+import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../lib/foulad/checkout-sign-in-guards"
 
 /**
  * Core Medusa Admin routes are NOT tenant-aware, so they are reserved for
@@ -143,40 +143,7 @@ async function deliveryAddressGuard(req: MedusaRequest, res: MedusaResponse, nex
   }
 }
 
-/**
- * Checkout sign-in policy (lib/foulad/checkout-policy.ts): a business that requires sign-in only completes carts
- * owned by the signed-in customer account. No-op for every business on the platform default (guest allowed).
- * The completion hook (workflows/hooks/complete-cart-guards.ts) applies the cart-level rule to webhook completions.
- */
-async function checkoutSignInGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
-  try {
-    const policy = await checkoutPolicyOfCart(req.scope, req.params.id)
-    if (!policy || policy.guest_checkout) return next()
-    const auth = (req as any).auth_context
-    const customerId = auth?.actor_type === "customer" && auth.actor_id ? String(auth.actor_id) : null
-    const r = await mayCompleteCart(req.scope, req.params.id, policy, customerId)
-    if (r.ok) return next()
-    return res.status(401).json(signInRequiredBody(r.reason, policy.sign_in_methods))
-  } catch (e) {
-    sendError(res, e)
-  }
-}
-
-/**
- * Same policy before a payment session starts, so a hosted-redirect gateway never takes money for a guest cart that
- * the completion hook would refuse (cart-level rule; this route is not customer-authenticated).
- */
-async function checkoutSignInSessionGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
-  try {
-    const cartId = await cartOfPaymentCollection(req.scope, req.params.id)
-    if (!cartId) return next()
-    const r = await cartSignInCheck(req.scope, cartId)
-    if (r.ok) return next()
-    return res.status(401).json(signInRequiredBody(r.reason, r.policy.sign_in_methods))
-  } catch (e) {
-    sendError(res, e)
-  }
-}
+// Checkout authentication policy guards: lib/foulad/checkout-sign-in-guards.ts (ADR 0012).
 
 export default defineMiddlewares({
   routes: [

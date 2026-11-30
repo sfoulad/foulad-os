@@ -6,14 +6,19 @@ import { customerProviders } from "./customer-auth"
 import { FouladError } from "./errors"
 
 /**
- * Checkout sign-in policy: a Core rule, enforced on cart completion (POST /store/carts/:id/complete) for every
- * channel, not only in storefronts. Browsing and carts never need an account.
+ * Checkout authentication policy (ADR 0012): a Core rule, enforced for every channel on payment-session creation,
+ * on cart completion (POST /store/carts/:id/complete) and on completion by a payment webhook. Browsing and carts
+ * never need an account.
  *
- * - A business may require customers to sign in before placing an order (settings.checkout.guest_checkout=false).
- * - Platform default: guest checkout allowed. SEDRA_SIGN_IN_REQUIRED_DEFAULT=1 switches the platform default to
- *   "sign in required" for businesses that made no choice. Off unless the owner turns it on.
- * - Fail-safe: when no customer sign-in method is live, sign-in cannot be required (customers could not order at
- *   all). The setting is refused, and an existing "required" choice is reported as not enforced.
+ * 1. Guest checkout is the default for new businesses. A business may require customers to sign in
+ *    (settings.checkout.guest_checkout=false); its explicit choice always wins. SEDRA_SIGN_IN_REQUIRED_DEFAULT=1
+ *    switches the platform default for businesses that made no choice (unset: guest checkout).
+ * 2. A merchant's requirement is never bypassed. While no customer sign-in method is live, a cart that needs
+ *    sign-in is refused with reason "sign_in_unavailable" (a customer who is not signed in cannot satisfy the
+ *    requirement), instead of being let through as a guest.
+ * 3. A cart follows the strictest policy among the businesses in it (the storefront owner and, on a marketplace,
+ *    every vendor with an item in it). GET /store/sedra/carts/:id/checkout-policy tells the storefront before it
+ *    collects checkout details.
  */
 export type SignInMethods = { email: boolean; apple: boolean; google: boolean; phone: boolean }
 
@@ -29,19 +34,23 @@ export function liveSignInMethods(): SignInMethods {
   return { email: !!p.email, apple: !!p.apple, google: !!p.google, phone: !!p.phone }
 }
 
-/** Pure policy resolution (unit-tested). */
+/** Shown to merchants (app, assistants) when sign-in is required but customers cannot sign in right now. */
+export const SIGN_IN_UNAVAILABLE_WARNING = "Checkout is refused for this business until a customer sign-in method is available, because it requires customers to sign in."
+
+/** Pure policy resolution (unit-tested). The merchant's requirement is reported and enforced as set, never dropped. */
 export function resolveCheckoutPolicy(settings: any, methods: SignInMethods, requireByDefault: boolean) {
   const explicit = settings?.checkout?.guest_checkout
-  const wanted = typeof explicit === "boolean" ? !explicit : requireByDefault
-  const enforceable = anyMethod(methods)
-  const signInRequired = wanted && enforceable
+  const signInRequired = typeof explicit === "boolean" ? !explicit : requireByDefault
+  const available = anyMethod(methods)
   return {
     guest_checkout: !signInRequired,
     sign_in_required: signInRequired,
+    sign_in_available: available,
     source: typeof explicit === "boolean" ? ("business" as const) : ("platform_default" as const),
     business_setting: typeof explicit === "boolean" ? explicit : null,
     platform_default: requireByDefault ? ("sign_in_required" as const) : ("guest_allowed" as const),
-    ...(wanted && !enforceable ? { not_enforced_reason: "no_sign_in_method_live" as const } : {}),
+    // Checkout is refused (not opened to guests) until a sign-in method is live.
+    ...(signInRequired && !available ? { checkout_blocked_reason: "sign_in_unavailable" as const, warning: SIGN_IN_UNAVAILABLE_WARNING } : {}),
     sign_in_methods: methods,
   }
 }
@@ -52,11 +61,12 @@ export function checkoutPolicy(t: any, methods: SignInMethods = liveSignInMethod
   return resolveCheckoutPolicy(settingsOf(t), methods, platformDefaultRequiresSignIn(env))
 }
 
-/** guest=false requires sign-in; true allows guests; null returns to the platform default. */
+/**
+ * guest=false requires sign-in; true allows guests; null returns to the platform default. Only settings.checkout
+ * .guest_checkout changes. Requiring sign-in while no customer sign-in method is live is the merchant's explicit
+ * choice and is stored; the returned policy carries a warning that checkout is refused until a method is live.
+ */
 export async function setGuestCheckout(c: any, tenantId: string, guest: boolean | null, methods: SignInMethods = liveSignInMethods()) {
-  if (guest === false && !anyMethod(methods)) {
-    throw new FouladError("invalid_input", "Customers cannot sign in yet, so sign-in cannot be required at checkout.", { reason: "no_sign_in_method_live" })
-  }
   const tenants = c.resolve(TENANT_MODULE)
   const t = await tenants.retrieveTenant(tenantId)
   const s = settingsOf(t)
@@ -68,42 +78,62 @@ export async function setGuestCheckout(c: any, tenantId: string, guest: boolean 
   return checkoutPolicy({ ...t, settings }, methods)
 }
 
+export type CartCheckoutPolicy = CheckoutPolicy & {
+  /** Businesses in the cart (owner first). */
+  tenant_ids: string[]
+  /** Businesses in the cart that require sign-in (public fields only). */
+  requiring: { id: string; handle: string; name: string }[]
+}
+
 /**
  * The policy that governs a cart: the strictest of the businesses in it, that is the business that owns the cart's
  * sales channel and, for a marketplace cart, every vendor with an item in it (same set as the commercial lock).
+ * Strict: a failed marketplace listings lookup fails closed (503 unavailable) instead of dropping a vendor.
  * null when the cart belongs to no business (no-op).
  */
-export async function checkoutPolicyOfCart(c: any, cartId: string, methods: SignInMethods = liveSignInMethods()): Promise<CheckoutPolicy | null> {
-  const ids = await tenantsOfCart(c, cartId)
+export async function checkoutPolicyOfCart(c: any, cartId: string, methods: SignInMethods = liveSignInMethods()): Promise<CartCheckoutPolicy | null> {
+  const ids: string[] = await tenantsOfCart(c, cartId, { strict: true })
   if (!ids.length) return null
   const tenants = c.resolve(TENANT_MODULE)
   let chosen: CheckoutPolicy | null = null
+  const requiring: CartCheckoutPolicy["requiring"] = []
   for (const id of ids) {
-    const p = checkoutPolicy(await tenants.retrieveTenant(id), methods)
+    const t = await tenants.retrieveTenant(id)
+    const p = checkoutPolicy(t, methods)
+    if (p.sign_in_required) requiring.push({ id: t.id ?? id, handle: t.handle, name: t.name })
     if (!chosen || (p.sign_in_required && !chosen.sign_in_required)) chosen = p
   }
-  return chosen
+  return { ...(chosen as CheckoutPolicy), tenant_ids: ids, requiring }
 }
 
 const cartOwner = async (c: any, cartId: string) =>
   (await c.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "cart", fields: ["id", "customer_id", "customer.has_account"], filters: { id: cartId } })).data[0]
 
-/** In-person vending carts are created and completed by Core for a device (no shopper session); see devices.ts. */
+/**
+ * In-person vending carts are created and completed by Core for a device (no shopper session); see devices.ts.
+ * Only a server-stored vend transaction for this exact cart counts; cart metadata (client-writable) never does.
+ */
 async function isDeviceVendCart(c: any, cartId: string) {
-  const [vend] = await c.resolve(DEVICE_MODULE).listVendTransactions({ cart_id: cartId }, { take: 1, select: ["id"] })
-  return !!vend
+  const [vend] = await c.resolve(DEVICE_MODULE).listVendTransactions({ cart_id: cartId }, { take: 1, select: ["id", "cart_id"] })
+  return !!vend && vend.cart_id === cartId
 }
+
+/** Why a cart that needs sign-in is refused: no method live → sign_in_unavailable, else the given reason. */
+const refusal = <R extends string>(policy: CheckoutPolicy, reason: R) => (policy.sign_in_available ? reason : ("sign_in_unavailable" as const))
+
+export type SignInRefusalReason = "sign_in_required" | "cart_not_signed_in" | "sign_in_unavailable"
 
 /**
  * Whether this request may complete the cart: guests are allowed, or the cart belongs to the signed-in customer
- * account (a registered customer, not a guest record with the same email).
+ * account (a registered customer, not a guest record with the same email). An authenticated owner satisfies the
+ * requirement; anyone else is refused (sign_in_unavailable while no sign-in method is live).
  */
-export async function mayCompleteCart(c: any, cartId: string, policy: CheckoutPolicy, customerId: string | null) {
-  if (policy.guest_checkout) return { ok: true as const }
-  if (!customerId) return { ok: false as const, reason: "sign_in_required" as const }
+export async function mayCompleteCart(c: any, cartId: string, policy: CheckoutPolicy, customerId: string | null): Promise<{ ok: true } | { ok: false; reason: SignInRefusalReason }> {
+  if (!policy.sign_in_required) return { ok: true }
+  if (!customerId) return { ok: false, reason: refusal(policy, "sign_in_required") }
   const cart = await cartOwner(c, cartId)
-  if (!cart || cart.customer_id !== customerId || !cart.customer?.has_account) return { ok: false as const, reason: "cart_not_signed_in" as const }
-  return { ok: true as const }
+  if (!cart || cart.customer_id !== customerId || !cart.customer?.has_account) return { ok: false, reason: refusal(policy, "cart_not_signed_in") }
+  return { ok: true }
 }
 
 /**
@@ -112,18 +142,71 @@ export async function mayCompleteCart(c: any, cartId: string, policy: CheckoutPo
  * customer account. Device vending carts are exempt. The HTTP completion route also checks that the requester is
  * that customer (mayCompleteCart).
  */
-export async function cartSignInCheck(c: any, cartId: string) {
+export async function cartSignInCheck(c: any, cartId: string): Promise<{ ok: true; policy: CartCheckoutPolicy | null } | { ok: false; reason: SignInRefusalReason; policy: CartCheckoutPolicy }> {
   const policy = await checkoutPolicyOfCart(c, cartId)
-  if (!policy || policy.guest_checkout) return { ok: true as const, policy }
+  if (!policy || !policy.sign_in_required) return { ok: true, policy }
   const cart = await cartOwner(c, cartId)
-  if (cart?.customer_id && cart.customer?.has_account) return { ok: true as const, policy }
-  if (await isDeviceVendCart(c, cartId)) return { ok: true as const, policy }
-  return { ok: false as const, reason: "sign_in_required" as const, policy }
+  if (cart?.customer_id && cart.customer?.has_account) return { ok: true, policy }
+  if (await isDeviceVendCart(c, cartId)) return { ok: true, policy }
+  return { ok: false, reason: refusal(policy, "sign_in_required"), policy }
 }
 
-/** 401 body for the store routes: Medusa-style top-level fields plus Sedra's error envelope (sendError shape). */
-export function signInRequiredBody(reason: string, methods: SignInMethods) {
+/** Public, storefront-safe summary of a cart's checkout policy, for the requester (GET /store/sedra/carts/:id/checkout-policy). */
+export async function cartCheckoutNotice(c: any, cartId: string, customerId: string | null) {
+  const policy = await checkoutPolicyOfCart(c, cartId)
+  const sign_in_methods = policy?.sign_in_methods ?? liveSignInMethods()
+  if (!policy || !policy.sign_in_required) {
+    return { sign_in_required: false, sign_in_available: anyMethod(sign_in_methods), reason: null, businesses: [], sign_in_methods, may_checkout: true, refusal_reason: null }
+  }
+  const r = await mayCompleteCart(c, cartId, policy, customerId)
+  const reason = !policy.sign_in_available ? "sign_in_unavailable" : policy.tenant_ids.length > 1 ? "marketplace_strictest" : "business_policy"
+  return {
+    sign_in_required: true,
+    sign_in_available: policy.sign_in_available,
+    reason: reason as "business_policy" | "marketplace_strictest" | "sign_in_unavailable",
+    businesses: policy.requiring.map(({ handle, name }) => ({ handle, name })),
+    sign_in_methods,
+    may_checkout: r.ok,
+    refusal_reason: r.ok ? null : r.reason,
+  }
+}
+
+const UNAVAILABLE_MESSAGE = {
+  en: "This store requires an account to place an order, and sign-in isn't available right now. Please contact the store.",
+  ar: "يتطلب هذا المتجر حسابًا لإتمام الطلب، وتسجيل الدخول غير متاح حاليًا. يرجى التواصل مع المتجر.",
+}
+
+/**
+ * Refusal for the store routes: Medusa-style top-level fields plus Sedra's error envelope (sendError shape), with
+ * user_message as { en, ar } like errors.ts USER_MESSAGE.
+ * - sign_in_required: 401 (not signed in; sign in and retry).
+ * - cart_not_signed_in: 403 (signed in, but the cart is not this customer's account cart).
+ * - sign_in_unavailable: 403 (no sign-in method is live; checkout cannot proceed; contact the store).
+ */
+export function signInRefusal(reason: SignInRefusalReason, methods: SignInMethods, businesses?: { handle: string; name: string }[]) {
+  const details = { reason, sign_in_methods: methods, ...(businesses?.length ? { businesses } : {}) }
+  if (reason === "sign_in_unavailable") {
+    const error = new FouladError("forbidden", UNAVAILABLE_MESSAGE.en, details).toJSON()
+    return { status: 403, body: { ok: false, status: "error", type: "not_allowed", code: "sign_in_required", message: UNAVAILABLE_MESSAGE.en, error: { ...error, user_message: UNAVAILABLE_MESSAGE } } }
+  }
+  if (reason === "cart_not_signed_in") {
+    const message = "Sign in with the account this cart belongs to, then place your order."
+    const error = new FouladError("forbidden", message, details).toJSON()
+    return { status: 403, body: { ok: false, status: "error", type: "not_allowed", code: "sign_in_required", message, error: { ...error, user_message: { en: "Sign in with your account to place your order", ar: "سجّل الدخول بحسابك لإتمام طلبك" } } } }
+  }
   const message = "Please sign in to complete your order."
-  const error = new FouladError("unauthenticated", message, { reason, sign_in_methods: methods }).toJSON()
-  return { ok: false, status: "error", type: "unauthorized", code: "sign_in_required", message, error: { ...error, user_message: { en: "Sign in to place your order", ar: "سجّل الدخول لإتمام طلبك" } } }
+  const error = new FouladError("unauthenticated", message, details).toJSON()
+  return { status: 401, body: { ok: false, status: "error", type: "unauthorized", code: "sign_in_required", message, error: { ...error, user_message: { en: "Sign in to place your order", ar: "سجّل الدخول لإتمام طلبك" } } } }
+}
+
+/** @deprecated use signInRefusal (status + body). Kept for callers of the 401 body. */
+export function signInRequiredBody(reason: SignInRefusalReason, methods: SignInMethods) {
+  return signInRefusal(reason, methods).body
+}
+
+/** Message for the completion hook (MedusaError, no HTTP response): the reason is machine-readable at the end. */
+export function signInRefusalMessage(reason: SignInRefusalReason) {
+  return reason === "sign_in_unavailable"
+    ? `${UNAVAILABLE_MESSAGE.en} Reason: sign_in_unavailable`
+    : `Please sign in to complete your order. Reason: ${reason}`
 }

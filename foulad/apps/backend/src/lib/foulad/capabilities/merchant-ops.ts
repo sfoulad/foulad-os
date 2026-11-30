@@ -311,7 +311,7 @@ defineCapability({
 defineCapability({
   name: "checkout.settings.get",
   title: "Checkout settings",
-  description: "Whether customers must sign in to complete checkout or may check out as guests, where the setting comes from (the business or the platform default), and which customer sign-in methods are live. Browsing and carts never need an account.",
+  description: "Whether customers must sign in to complete checkout or may check out as guests (guest checkout is the default), where the setting comes from (the business or the platform default), and which customer sign-in methods are live. When sign-in is required but no method is live, checkout is refused (checkout_blocked_reason sign_in_unavailable) until one is. Browsing and carts never need an account.",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true,
   input: z.object({}).strict(),
   handler: async (ctx) => checkoutPolicy(await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)),
@@ -320,7 +320,7 @@ defineCapability({
 defineCapability({
   name: "checkout.settings.set",
   title: "Change guest checkout",
-  description: "Allows or stops guest checkout. guest_checkout=false means customers sign in before placing an order; Sedra enforces it on every order, not only on the website. Refused while no customer sign-in method is live. null returns to the platform default (guest checkout allowed). Managers and owners; an assistant's change waits for approval in the Sedra app.",
+  description: "Allows or stops guest checkout. guest_checkout=false means customers sign in before placing an order; Sedra enforces it on every order, not only on the website, and never lets guests through instead. If no customer sign-in method is live, the choice is still saved but checkout is refused until one is (the result carries a warning). null returns to the platform default (guest checkout allowed). Managers and owners; an assistant's change waits for approval in the Sedra app.",
   action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true, humanApproval: true,
   input: z.object({ guest_checkout: z.boolean().nullable() }).strict(),
   preview: async (ctx, i) => ({ current: checkoutPolicy(await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)), will_set_guest_checkout: i.guest_checkout }),

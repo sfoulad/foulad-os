@@ -1,0 +1,89 @@
+# ADR 0012: Checkout authentication policy
+Status: accepted (2026-11-30, owner decision)
+
+**Context.** A business can ask customers to sign in before placing an order (settings
+`checkout.guest_checkout = false`). The first implementation had a fail-safe: while no customer
+sign-in method was live, a "sign-in required" choice was reported as not enforced and guests could
+check out. Marketplace carts can contain products from several businesses with different choices.
+
+**Decisions.**
+1. **Guest checkout is the default for new businesses.** Merchants can explicitly require customer
+   authentication. `SEDRA_SIGN_IN_REQUIRED_DEFAULT` stays unset (guest); setting it to `1` changes
+   only businesses that made no choice. A business's explicit choice always wins.
+2. **A merchant's sign-in requirement is never silently bypassed.** If no supported customer
+   sign-in method is available, checkout is prevented and the reason is explained; it is never let
+   through as a guest. The fail-safe is removed. Saving "sign-in required" while no method is live is
+   allowed (it is the merchant's explicit choice); the response carries a warning that checkout is
+   refused until a method is available.
+3. **Marketplace carts follow the strictest policy among participating merchants** (the storefront
+   owner and every vendor with an item in the cart), and this is communicated before checkout
+   details are collected.
+
+Existing merchant configurations are preserved: no data migration, `tenant.settings` is only read;
+an explicit `true` or `false` keeps its meaning.
+
+**Enforcement points** (`foulad/apps/backend/src/lib/foulad/checkout-policy.ts`):
+
+| Point | Where | Rule |
+| --- | --- | --- |
+| Payment-session creation | `POST /store/payment-collections/{id}/payment-sessions`, `checkoutSignInSessionGuard` | Cart-level: the cart must belong to a registered customer account (device vending carts with a server-stored vend transaction for that cart are exempt). Runs before any gateway takes money. |
+| Cart completion (HTTP) | `POST /store/carts/{id}/complete`, `checkoutSignInGuard` | The requester must be the signed-in customer who owns the account cart. |
+| Cart completion (any path) | `completeCartWorkflow` validate hook, `workflows/hooks/complete-cart-guards.ts` | Cart-level rule for payment webhooks and server-side completions. Skipped when the cart already has its order (webhook redelivery returns the existing order). |
+| Before checkout details | `GET /store/sedra/carts/{id}/checkout-policy` | Read-only: the effective policy for the cart and the requester. |
+
+The cart's policy is the strictest of its businesses (`checkoutPolicyOfCart`). The business list is
+read strictly: if the marketplace listings cannot be read, the request fails closed with
+`503 unavailable` instead of dropping a vendor's requirement.
+
+An authenticated owner of an account cart satisfies the requirement even while no sign-in method is
+live (they are already signed in); everyone else is refused with `sign_in_unavailable`.
+
+**Error codes** (store routes; top-level `code` is always `sign_in_required`, the reason is in
+`error.details.reason`, `error.user_message` is `{ en, ar }`):
+
+| Reason | HTTP | `error.code` | Meaning |
+| --- | --- | --- | --- |
+| `sign_in_required` | 401 | `unauthenticated` | Not signed in; sign in and retry. |
+| `cart_not_signed_in` | 403 | `forbidden` | Signed in, but the cart is not this customer's account cart. |
+| `sign_in_unavailable` | 403 | `forbidden` | The store requires an account and sign-in is not available right now; contact the store. |
+
+`error.details` also carries `sign_in_methods` and, when known, `businesses: [{ handle, name }]`
+(the businesses that require sign-in). The completion hook throws `not_allowed` with
+`Reason: <reason>` at the end of the message.
+
+Cart policy response (`GET /store/sedra/carts/{id}/checkout-policy`, fixed public shape, no
+`fields` parameter):
+`{ checkout: { sign_in_required, sign_in_available, reason: null | "business_policy" |
+"marketplace_strictest" | "sign_in_unavailable", businesses: [{ handle, name }], sign_in_methods,
+may_checkout, refusal_reason } }`.
+The Sedra storefront shows the notice above the contact and address form (English and Arabic) and
+hides the forms when the shopper cannot check out.
+
+**Money safety.** The session guard refuses before a payment session exists, so for new sessions a
+webhook-time refusal is unreachable. Residual case: the policy changes (a business switches to
+"sign-in required", or sign-in methods go offline) between session creation and the payment webhook
+for a guest cart. Completion is then refused and no order is created:
+- payment already captured (a `successful` webhook captures before completing the cart):
+  `completeCartWorkflow`'s compensation (`compensatePaymentIfNeededStep`) refunds it and recreates the
+  payment session. The refund is best effort: if the provider refuses it, the error is logged and the
+  refund must be made by hand.
+- payment only authorized at the provider (an `authorized` webhook): completion authorizes the session
+  only after the hook, so Sedra records no payment; the provider's authorization hold is not voided
+  by Sedra and lapses on the provider's schedule.
+Accepted (review of 2026-11-30); operators see the refusal (`Reason: sign_in_required` or
+`sign_in_unavailable`) in the logs.
+
+**Regression tests.**
+- `foulad/apps/backend/src/lib/foulad/__tests__/checkout-policy.unit.spec.ts`: default guest,
+  existing configurations unchanged, requirement never dropped, saving with a warning,
+  `sign_in_unavailable`, strictest policy, strict listings, vending exemption not claimable through
+  cart metadata, cart notice reasons, refusal shapes.
+- `foulad/apps/backend/src/workflows/hooks/__tests__/complete-cart-guards.unit.spec.ts`: the
+  registered validate hook (webhook-driven completion).
+- `foulad/apps/backend/src/api/__tests__/checkout-sign-in-middlewares.unit.spec.ts`: the
+  registered middleware chain, session and completion guards, and the cart policy route.
+- `foulad/apps/storefront/test/checkout-notice.test.mjs`: the storefront notice.
+
+**Consequences.** Clients (storefront, Sedra Apple) read the cart policy before asking for checkout
+details and handle 401/403 `sign_in_required` by reason. Customer sign-in methods are platform-wide
+today (`customerProviders`), so "available" is the same for every business.

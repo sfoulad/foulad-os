@@ -1,0 +1,133 @@
+/**
+ * Wiring of the checkout authentication policy into the store routes (ADR 0012): payment-session creation and
+ * cart completion. Checks the registered middleware chain in api/middlewares.ts and the guards' HTTP answers.
+ */
+const providers = jest.fn()
+jest.mock("../../lib/foulad/customer-auth", () => ({ ...jest.requireActual("../../lib/foulad/customer-auth"), customerProviders: () => providers() }))
+const tenantsOfCart = jest.fn()
+const cartOfPaymentCollection = jest.fn()
+jest.mock("../../lib/foulad/onboarding/commercial-gate", () => ({
+  ...jest.requireActual("../../lib/foulad/onboarding/commercial-gate"),
+  tenantsOfCart: (...a: any[]) => tenantsOfCart(...a),
+  cartOfPaymentCollection: (...a: any[]) => cartOfPaymentCollection(...a),
+}))
+
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { TENANT_MODULE } from "../../modules/tenant"
+import { DEVICE_MODULE } from "../../modules/device"
+import config from "../middlewares"
+import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../../lib/foulad/checkout-sign-in-guards"
+
+const LIVE = { email: true, apple: false, google: false, phone: false }
+const NONE = { email: false, apple: false, google: false, phone: false }
+const SETTINGS: Record<string, any> = { shop: {}, strict: { checkout: { guest_checkout: false } } }
+
+const scope = (cart: any) => ({
+  resolve: (k: string) => {
+    if (k === TENANT_MODULE) return { retrieveTenant: async (id: string) => ({ id, handle: id, name: id, settings: SETTINGS[id] }) }
+    if (k === DEVICE_MODULE) return { listVendTransactions: async () => [] }
+    if (k === ContainerRegistrationKeys.QUERY) return { graph: async () => ({ data: cart ? [cart] : [] }) }
+    throw new Error(`unexpected ${k}`)
+  },
+})
+function run(guard: any, req: any) {
+  const out: any = { status: 200, body: undefined, next: false }
+  const res: any = { status: (s: number) => ((out.status = s), res), json: (b: any) => ((out.body = b), res), setHeader: () => res }
+  return Promise.resolve(guard(req, res, () => (out.next = true))).then(() => out)
+}
+
+beforeEach(() => {
+  tenantsOfCart.mockReset()
+  cartOfPaymentCollection.mockReset()
+  providers.mockReturnValue(LIVE)
+})
+
+describe("registered middleware chain", () => {
+  const routes: any[] = (config as any).routes
+  const chain = (matcher: string) => routes.filter((r) => r.matcher === matcher && (r.methods ?? []).includes("POST")).flatMap((r) => r.middlewares)
+  it("payment-session creation runs the session guard", () => {
+    expect(chain("/store/payment-collections/:id/payment-sessions")).toContain(checkoutSignInSessionGuard)
+  })
+  it("cart completion authenticates the customer first, then runs the completion guard", () => {
+    const c = chain("/store/carts/:id/complete")
+    expect(c).toContain(checkoutSignInGuard)
+    expect(c.indexOf(checkoutSignInGuard)).toBeGreaterThan(0)
+  })
+})
+
+describe("payment-session guard", () => {
+  it("default business: a guest session starts", async () => {
+    cartOfPaymentCollection.mockResolvedValue("cart_1")
+    tenantsOfCart.mockResolvedValue(["shop"])
+    expect((await run(checkoutSignInSessionGuard, { scope: scope({ id: "cart_1" }), params: { id: "pay_col_1" } })).next).toBe(true)
+  })
+  it("explicit require: a guest session is refused with 401 sign_in_required", async () => {
+    cartOfPaymentCollection.mockResolvedValue("cart_1")
+    tenantsOfCart.mockResolvedValue(["strict"])
+    const o = await run(checkoutSignInSessionGuard, { scope: scope({ id: "cart_1", customer_id: null }), params: { id: "pay_col_1" } })
+    expect(o).toMatchObject({ next: false, status: 401, body: { code: "sign_in_required", error: { details: { reason: "sign_in_required" } } } })
+  })
+  it("require + no sign-in method live: refused with 403 sign_in_unavailable, so no money is taken", async () => {
+    cartOfPaymentCollection.mockResolvedValue("cart_1")
+    tenantsOfCart.mockResolvedValue(["shop", "strict"])
+    providers.mockReturnValue(NONE)
+    const o = await run(checkoutSignInSessionGuard, { scope: scope({ id: "cart_1", customer_id: null }), params: { id: "pay_col_1" } })
+    expect(o).toMatchObject({ next: false, status: 403, body: { code: "sign_in_required", error: { details: { reason: "sign_in_unavailable", businesses: [{ handle: "strict", name: "strict" }] } } } })
+  })
+  it("a failed marketplace lookup fails closed (503), never lets the session start", async () => {
+    cartOfPaymentCollection.mockResolvedValue("cart_1")
+    const { FouladError } = jest.requireActual("../../lib/foulad/errors")
+    tenantsOfCart.mockRejectedValue(new FouladError("unavailable", "x"))
+    const o = await run(checkoutSignInSessionGuard, { scope: scope(null), params: { id: "pay_col_1" } })
+    expect(o.next).toBe(false)
+    expect(o.status).toBe(503)
+  })
+})
+
+describe("cart completion guard", () => {
+  const req = (cart: any, actor?: string) => ({ scope: scope(cart), params: { id: "cart_1" }, auth_context: actor ? { actor_type: "customer", actor_id: actor } : undefined })
+  it("default business: a guest completes", async () => {
+    tenantsOfCart.mockResolvedValue(["shop"])
+    expect((await run(checkoutSignInGuard, req({ id: "cart_1" }))).next).toBe(true)
+  })
+  it("explicit require: an anonymous request gets 401 sign_in_required", async () => {
+    tenantsOfCart.mockResolvedValue(["strict"])
+    expect(await run(checkoutSignInGuard, req({ id: "cart_1", customer_id: "cus_1", customer: { has_account: true } }))).toMatchObject({ next: false, status: 401, body: { code: "sign_in_required" } })
+  })
+  it("signed in as another customer: 403 cart_not_signed_in", async () => {
+    tenantsOfCart.mockResolvedValue(["strict"])
+    expect(await run(checkoutSignInGuard, req({ id: "cart_1", customer_id: "cus_1", customer: { has_account: true } }, "cus_2"))).toMatchObject({ next: false, status: 403, body: { error: { details: { reason: "cart_not_signed_in" } } } })
+  })
+  it("the signed-in owner completes", async () => {
+    tenantsOfCart.mockResolvedValue(["strict"])
+    expect((await run(checkoutSignInGuard, req({ id: "cart_1", customer_id: "cus_1", customer: { has_account: true } }, "cus_1"))).next).toBe(true)
+  })
+  it("require + no sign-in method live: a guest gets 403 sign_in_unavailable", async () => {
+    tenantsOfCart.mockResolvedValue(["strict"])
+    providers.mockReturnValue(NONE)
+    expect(await run(checkoutSignInGuard, req({ id: "cart_1", customer_id: null }))).toMatchObject({ next: false, status: 403, body: { error: { details: { reason: "sign_in_unavailable" } } } })
+  })
+})
+
+describe("GET /store/sedra/carts/:id/checkout-policy (read before checkout details)", () => {
+  const { GET } = require("../store/foulad/carts/[id]/checkout-policy/route")
+  const alias = require("../store/sedra/carts/[id]/checkout-policy/route")
+  const get = (cart: any, actor?: string) => run(GET, { scope: scope(cart), params: { id: "cart_1" }, auth_context: actor ? { actor_type: "customer", actor_id: actor } : undefined, headers: {}, socket: {} })
+  it("the /store/sedra path serves the same handler", () => {
+    expect(alias.GET).toBe(GET)
+  })
+  it("marketplace cart with one vendor requiring sign-in: reason marketplace_strictest, explicit public fields only", async () => {
+    tenantsOfCart.mockResolvedValue(["shop", "strict"])
+    const o = await get({ id: "cart_1", customer_id: null })
+    expect(o.body).toEqual({ checkout: { sign_in_required: true, sign_in_available: true, reason: "marketplace_strictest", businesses: [{ handle: "strict", name: "strict" }], sign_in_methods: LIVE, may_checkout: false, refusal_reason: "sign_in_required" } })
+  })
+  it("default business: guest checkout, no notice", async () => {
+    tenantsOfCart.mockResolvedValue(["shop"])
+    expect((await get({ id: "cart_1" })).body.checkout).toMatchObject({ sign_in_required: false, reason: null, may_checkout: true })
+  })
+  it("no sign-in method live: reason sign_in_unavailable", async () => {
+    tenantsOfCart.mockResolvedValue(["strict"])
+    providers.mockReturnValue(NONE)
+    expect((await get({ id: "cart_1", customer_id: null })).body.checkout).toMatchObject({ sign_in_required: true, sign_in_available: false, reason: "sign_in_unavailable", may_checkout: false, refusal_reason: "sign_in_unavailable" })
+  })
+})
