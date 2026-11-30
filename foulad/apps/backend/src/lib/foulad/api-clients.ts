@@ -4,6 +4,7 @@ import { ALL_SCOPES, READ_ONLY_SCOPES, hasRole, offeredScopes, type Actor } from
 import { generateSecret } from "./keys"
 import { resolveTenant } from "./pipeline"
 import { TENANT_MODULE } from "../../modules/tenant"
+import { hasTestIdentityFlag } from "./production-metrics"
 import { merchantOnlyActor } from "./merchant-only"
 
 type Container = any
@@ -91,13 +92,17 @@ export async function issueApiClient(container: Container, actorIn: Actor, b: z.
     if (!tenant || !hasRole(actor, tenant.id, "owner")) throw new FouladError("tenant_forbidden", `Not an owner of ${t.tenant}`)
     resolved.push({ tenant_id: tenant.id, role: t.role })
   }
+  // Authoritative QA flag (production-metrics.ts), stored only when the ISSUER is a test identity. Credentials granted
+  // on test businesses only are classified at read time from the businesses' current flags, so they return to
+  // production if a business is later unflagged.
+  const testIdentity = actor.qaSession === true || (await hasTestIdentityFlag(container, actor.id))
   const scopes = offeredScopes(b.preset === "read_only" ? READ_ONLY_SCOPES : b.preset === "operator" ? OPERATOR_SCOPES : b.scopes ?? [])
   if (!scopes.length) throw new FouladError("invalid_input", "At least one scope is required")
   const secret = generateSecret(b.kind === "integration" ? "int" : "ai")
   const svc = container.resolve(TENANT_MODULE)
   const client = await svc.createApiClients({
     name: b.name, kind: b.kind, key_prefix: secret.prefix, key_hash: secret.hash, scopes: { scopes },
-    created_by: actor.id, expires_at: new Date(Date.now() + b.expires_in_days * 864e5),
+    created_by: actor.id, expires_at: new Date(Date.now() + b.expires_in_days * 864e5), test_identity: testIdentity,
   })
   await svc.createTenantMembers(resolved.map((r) => ({ ...r, actor_type: "api_client", actor_id: client.id })))
   return {

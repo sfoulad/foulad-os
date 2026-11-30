@@ -109,7 +109,6 @@ export const SignInChoices: FC<{ t: T; providers: any; base: string; next?: stri
         ) : null}
         {passwordHref ? (providers?.email ? <a class="small muted" href={passwordHref}>{t.password_login}</a> : <a class="btn" href={passwordHref}>{t.password_login}</a>) : null}
         {!central && !passwordHref ? <p class="muted">{t.signin_unavailable}</p> : null}
-        {central && !providers?.email && !providers?.apple && !providers?.google && !sedraHref ? <p class="muted">{t.no_methods}</p> : null}
         {guestHref ? <a class="btn ghost" href={guestHref}>{t.guest}</a> : null}
         <p class="small muted">{t.terms_note} <a href="https://sedra.one/terms">{t.terms}</a> · <a href="https://sedra.one/privacy">{t.privacy}</a></p>
       </div>
