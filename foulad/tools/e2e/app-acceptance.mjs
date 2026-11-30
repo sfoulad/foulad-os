@@ -335,13 +335,27 @@ await adminCheck("admin audit: platform-wide, filtered and paginated", async () 
   const p = (await http("GET", "/sedra/app/admin/audit?status=problems&limit=5", { token: ctx.super.access_token })).json
   assert(p.entries.every((e) => e.status === "failed" || e.status === "denied"), "status filter")
 })
-await adminCheck("admin API clients: issue read-only, appears in list, works, revoke kills it", async () => {
-  const iss = await http("POST", "/sedra/app/admin/api-clients", { token: ctx.super.access_token, body: { name: `acceptance ${rid()}`, kind: "integration", preset: "read_only", tenants: [{ tenant: MKT, role: "viewer" }], expires_in_days: 1 } })
-  assert(iss.status === 200 && /^sdr_int_/.test(iss.json.token), JSON.stringify(iss.json).slice(0, 200))
+await adminCheck("admin API clients: issue read-only, pending until the owner approves (ADR 0015), works, revoke kills it", async () => {
+  const iss = await http("POST", "/sedra/app/admin/api-clients", { token: ctx.super.access_token, body: { name: `acceptance ${rid()}`, kind: "integration", purpose: "Acceptance: console issuance", preset: "read_only", tenants: [{ tenant: MKT, role: "viewer" }], expires_in_days: 1 } })
+  assert(iss.status === 200 && /^sdr_int_/.test(iss.json.token) && iss.json.api_client.status === "pending_activation", JSON.stringify(iss.json).slice(0, 200))
   const list = (await http("GET", "/sedra/app/admin/api-clients?status=active", { token: ctx.super.access_token })).json
   assert(list.api_clients.some((c) => c.id === iss.json.api_client.id) && !JSON.stringify(list).includes(iss.json.token), "listed without secret")
+  const early = await http("POST", "/sedra/agent/invoke/platform.whoami", { token: iss.json.token, body: {} })
+  assert(early.status === 401, `pending credential ${early.status}`)
+  const adminTry = await http("POST", `/sedra/app/businesses/${MKT}/api-clients/${iss.json.api_client.id}/approve`, { token: ctx.super.access_token, body: {} })
+  assert(adminTry.status === 403, `a platform administrator approved it: ${adminTry.status}`)
+  // The business's real owner (an invited test identity) sees the request and approves it.
+  const email = `consent-${rid()}@example.com`
+  const invite = await http("POST", "/sedra/app/invoke/team.invitations.create", { token: ctx.super.access_token, body: { tenant: MKT, input: { role: "owner", email }, idempotency_key: `cons-${rid()}` } })
+  assert(invite.status === 200, `owner invitation ${invite.status}`)
+  const owner = (await signIn(email)).access_token
+  const reqs = (await http("GET", `/sedra/app/businesses/${MKT}/api-clients/requests`, { token: owner })).json
+  const mine = reqs?.requests?.find((r) => r.api_client_id === iss.json.api_client.id)
+  assert(mine?.purpose === "Acceptance: console issuance" && mine.requested?.role === "viewer" && mine.expires_at && mine.issued_by, `owner sees the request ${JSON.stringify(reqs).slice(0, 200)}`)
+  const ok = await http("POST", `/sedra/app/businesses/${MKT}/api-clients/${iss.json.api_client.id}/approve`, { token: owner, body: {} })
+  assert(ok.status === 200 && ok.json.status === "active", `approve ${ok.status} ${JSON.stringify(ok.json).slice(0, 150)}`)
   const who = await http("POST", "/sedra/agent/invoke/platform.whoami", { token: iss.json.token, body: {} })
-  assert(who.status === 200, `new credential ${who.status}`)
+  assert(who.status === 200 && who.json.data.platform_admin === false, `new credential ${who.status}`)
   const rev = await http("POST", `/sedra/app/admin/api-clients/${iss.json.api_client.id}/revoke`, { token: ctx.super.access_token })
   assert(rev.json.status === "revoked", JSON.stringify(rev.json))
   const dead = await http("POST", "/sedra/agent/invoke/platform.whoami", { token: iss.json.token, body: {} })

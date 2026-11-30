@@ -5,6 +5,7 @@ import { generateSecret } from "./keys"
 import { resolveTenant } from "./pipeline"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { hasTestIdentityFlag } from "./production-metrics"
+import { merchantOnlyActor } from "./merchant-only"
 
 type Container = any
 
@@ -35,9 +36,15 @@ export async function listApiClients(container: Container, actor: Actor, filter:
   }))
 }
 
-/** Issues a credential. The secret is returned once; only its hash is stored. Owners of every listed business (or platform admins) only. */
-export async function issueApiClient(container: Container, actor: Actor, b: z.infer<typeof IssueApiClientBody>) {
-  if (actor.type !== "user") throw new FouladError("forbidden", "Credentials can only be issued by a person")
+/**
+ * Issues a credential for businesses the person OWNS by membership (they are the consenting owner, so it is active
+ * at once). The secret is returned once; only its hash is stored. ADR 0015: platform administration counts for
+ * nothing here; the administration console issues through api-client-consent.ts, where every key waits for the
+ * owners' approval.
+ */
+export async function issueApiClient(container: Container, actorIn: Actor, b: z.infer<typeof IssueApiClientBody>) {
+  if (actorIn.type !== "user") throw new FouladError("forbidden", "Credentials can only be issued by a person")
+  const actor = merchantOnlyActor(actorIn)
   const resolved: any[] = []
   for (const t of b.tenants) {
     const tenant = await resolveTenant(container, t.tenant)
@@ -71,6 +78,9 @@ export async function revokeApiClient(container: Container, actor: Actor, id: st
   if (!client) throw new FouladError("not_found", "API client not found")
   const members = await svc.listTenantMembers({ actor_type: "api_client", actor_id: client.id })
   if (!actor.platformAdmin && !members.some((m: any) => hasRole(actor, m.tenant_id, "owner"))) throw new FouladError("not_found", "API client not found")
-  if (client.status !== "revoked") await svc.updateApiClients({ id: client.id, status: "revoked" })
+  if (client.status !== "revoked") await svc.updateApiClients({ id: client.id, status: "revoked", ...(client.scopes?.pending ? { scopes: { ...client.scopes, pending: null } } : {}) })
+  // ADR 0015: every revocation is audited per business (immediate: Core checks the key on every call, MCP included).
+  const { audit } = require("./admin-audit")
+  for (const m of members.length ? members : [{ tenant_id: null }]) await audit(container, actor, m.tenant_id, "api_clients.revoke", "sensitive", { id: client.id, key_prefix: client.key_prefix }, { status: "revoked", previous_status: client.status })
   return { id: client.id, status: "revoked" as const }
 }

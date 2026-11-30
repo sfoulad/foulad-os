@@ -5,6 +5,7 @@ import { MARKETPLACE_MODULE } from "../../../modules/marketplace"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import type { Actor } from "../../../lib/foulad/authz"
 import { isTestBusiness } from "../../../lib/foulad/test-business"
+import { userEmailProven } from "../../../lib/foulad/app-auth"
 import { ONBOARDING_MODULE } from "../../../modules/onboarding"
 import { getPolicy } from "../../../lib/foulad/onboarding/policy"
 import { activePhone, phoneView } from "../../../lib/foulad/onboarding/phone"
@@ -68,7 +69,8 @@ async function accountRouting(container: any, actor: Actor, businesses: any[], l
   const policy = await getPolicy(container)
   const phone = await activePhone(container, actor.id)
   const access = container.resolve(APP_ACCESS_MODULE)
-  const email = user?.email && !/\.invalid$/.test(user.email) ? String(user.email).toLowerCase() : null
+  // Pending invitations (business names, roles) are shown only for an email proven to Sedra (see userEmailProven).
+  const email = await userEmailProven(container, user)
   const invites = email ? await access.listInvitations({ email, status: "pending" }, { take: 20 }) : []
   const live = invites.filter((i: any) => new Date(i.expires_at).getTime() > Date.now())
   const inviteTenants = live.length ? await container.resolve(TENANT_MODULE).listTenants({ id: live.map((i: any) => i.tenant_id) }, { take: live.length }) : []
