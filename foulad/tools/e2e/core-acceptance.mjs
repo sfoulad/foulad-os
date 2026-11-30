@@ -221,8 +221,13 @@ await check("data export and account deletion (confirmation, sole owner refused,
   assert(ex.status === 200 && ex.json.profile && Array.isArray(ex.json.identities) && !/subject|refresh_hash/.test(JSON.stringify(ex.json)), "export")
   const noConfirm = await http("POST", "/sedra/app/me/delete-request", { token: A.access_token, body: { confirm: "yes" } })
   assert(noConfirm.status === 400, "confirmation required")
-  const owner = await http("POST", "/sedra/app/me/delete-request", { token: admin, body: { confirm: "DELETE" } })
-  assert(owner.status === 409 && ["platform_admin", "sole_owner"].includes(owner.json.error.details.reason), "admin refused")
+  // Never send a real, confirmed deletion for the suite's admin identity against a shared target: if it is no longer
+  // refused (e.g. it stopped being a sole owner anywhere), the request deletes the QA account and its seats on the
+  // permanent QA businesses (incident 2026-11-30 22:22Z). Only locally, where the seed is disposable.
+  if (PLATFORM) {
+    const owner = await http("POST", "/sedra/app/me/delete-request", { token: admin, body: { confirm: "DELETE" } })
+    assert(owner.status === 409 && ["platform_admin", "sole_owner"].includes(owner.json.error.details.reason), "admin refused")
+  }
   const email = (await http("GET", "/sedra/app/me/profile", { token: A.access_token })).json.profile.email
   const del = await http("POST", "/sedra/app/me/delete-request", { token: A.access_token, body: { confirm: "DELETE" } })
   assert(del.status === 200 && del.json.deleted === true, `delete ${del.status} ${JSON.stringify(del.json).slice(0, 200)}`)
