@@ -36,6 +36,9 @@ export const EDGE_RULES: Rule[] = [
   { name: "categories", test: /^\/store\/sedra\/categories$/, fresh: 120, swr: 120 },
   { name: "products", test: /^\/store\/products$/, fresh: 30, swr: 30 },
   { name: "delivery", test: /^\/store\/sedra\/delivery-options$/, fresh: 60, swr: 60 },
+  // The verified badge (SFX-21): at most 60 s old, never revalidated in the background or served stale on error, so a
+  // badge Core withdraws disappears within a minute and an outage never shows one. Core's no-store still wins.
+  { name: "verification", test: /^\/store\/sedra\/verification$/, fresh: 60, swr: 0, staleIfError: 0 },
   { name: "resolve", test: /^\/sedra\/sites\/resolve$/, fresh: 60, swr: 60, staleIfError: RESOLVE_STALE_IF_ERROR_S },
 ]
 

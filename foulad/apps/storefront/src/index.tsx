@@ -84,14 +84,14 @@ async function context(c: C) {
   // Tenant, site and the shopper's cart are independent: one round trip instead of two.
   const cartId = getCookie(c, "fos_cart")
   const CART_FAILED = Symbol("cart")
-  const [tenant, site, cart] = await Promise.all([store.tenant(), store.site(previewToken), cartId ? store.cart(cartId).catch(() => CART_FAILED) : null])
+  const [tenant, site, cart, verification] = await Promise.all([store.tenant(), store.site(previewToken), cartId ? store.cart(cartId).catch(() => CART_FAILED) : null, store.verification()])
   const qLang = c.req.query("lang")
   const locale: Locale = (qLang === "ar" || qLang === "en" ? qLang : (getCookie(c, "fos_lang") as Locale)) || tenant.default_locale || "en"
   let cartCount = 0
   if (cart === CART_FAILED) deleteCookie(c, "fos_cart", { path: "/" })
   else if (cart) cartCount = ((cart as any).items ?? []).reduce((s: number, i: any) => s + Number(i.quantity), 0)
   const url = new URL(c.req.url)
-  const ctx: Ctx = { tenant, locale, t: t(locale), path: url.pathname + url.search, cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview" }
+  const ctx: Ctx = { tenant, locale, t: t(locale), path: url.pathname + url.search, cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview", verification }
   return { store, ctx }
 }
 

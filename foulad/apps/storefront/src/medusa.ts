@@ -250,6 +250,10 @@ export class Store {
   deliveryOptionsLive() {
     return this.call("GET", "/store/sedra/delivery-options").then((r) => (r.options ?? []) as any[])
   }
+  /** The Sedra Verified Business badge, computed live by Core (public, cached briefly). Null when unavailable. */
+  verification() {
+    return this.call("GET", "/store/sedra/verification", undefined, { publicCache: true }).then((r) => r.verification ?? null).catch(() => null)
+  }
   /** Services customers can book online (empty when the store takes no bookings). */
   bookingServices() {
     return this.call("GET", "/store/sedra/booking/services").then((r) => (r.services ?? []) as any[]).catch(() => [] as any[])
