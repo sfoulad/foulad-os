@@ -57,7 +57,9 @@ export async function verifyApple(identityToken: string, rawNonce: string | unde
     throw rejectToken("apple", "Invalid Apple identity token", e)
   }
   // The nonce is required for every Apple audience (app and web Services ID alike), so no web-only list is needed.
-  if (!rawNonce || typeof c.nonce !== "string" || !safeEqual(c.nonce, nonceCommitment(rawNonce))) throw new FouladError("unauthenticated", "Apple nonce mismatch")
+  // A missing or wrong-typed nonce (e.g. a number from an unchecked body) is a 401, never a 500.
+  if (typeof rawNonce !== "string" || !rawNonce || rawNonce.length > 512) throw new FouladError("unauthenticated", "Apple nonce mismatch")
+  if (typeof c.nonce !== "string" || !safeEqual(c.nonce, nonceCommitment(rawNonce))) throw new FouladError("unauthenticated", "Apple nonce mismatch")
   return {
     provider: "apple", subject: String(c.sub), email: providerEmail(c.email),
     emailVerified: claimTrue(c.email_verified),
@@ -106,6 +108,8 @@ export async function verifyGoogle(idToken: string, nonce?: string): Promise<Ver
   const web = googleWebAudiences()
   const parties = [...(Array.isArray(c.aud) ? c.aud : [c.aud]), c.azp].filter((v) => v !== undefined).map(String)
   const mismatch = () => new FouladError("unauthenticated", "Google nonce mismatch")
+  // A wrong-typed nonce (e.g. a number or an object from an unchecked body) is a 401, never a 500.
+  if (nonce !== undefined && nonce !== null && typeof nonce !== "string") throw mismatch()
   if (parties.some((p) => web.includes(p))) {
     // Web client: the raw nonce is required and the token must carry its commitment.
     if (typeof nonce !== "string" || nonce.length < 16 || nonce.length > 512) throw mismatch()
@@ -124,9 +128,12 @@ function safeEqual(a: string, b: string) {
   return x.length === y.length && crypto.timingSafeEqual(x, y)
 }
 
-/** Log-safe text: control and line-separator characters become spaces, and the result is at most `max` characters. */
+/**
+ * Log-safe text: control characters, line separators and bidirectional controls (which can reorder what a log viewer
+ * shows) become spaces, and the result is at most `max` characters.
+ */
 export function logSafe(v: unknown, max = 200): string {
-  const s = String(v ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ")
+  const s = String(v ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, " ")
   return s.length > max ? `${s.slice(0, max)}...` : s
 }
 

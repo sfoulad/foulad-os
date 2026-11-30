@@ -127,6 +127,29 @@ describe("Google web audiences need the raw nonce whose SHA-256 (hex) is the tok
   })
 })
 
+describe("A wrong-typed nonce is a 401 (unauthenticated), never a 500", () => {
+  const WEB = SEDRA_GOOGLE_WEB_CLIENT_ID, IOS = "159424665790-ios.apps.googleusercontent.com"
+  const prev = { g: process.env.GOOGLE_AUDIENCES, a: process.env.APPLE_AUDIENCES }
+  beforeAll(() => { process.env.GOOGLE_AUDIENCES = `${IOS},${WEB}`; process.env.APPLE_AUDIENCES = "one.sedra.web" })
+  afterAll(() => { process.env.GOOGLE_AUDIENCES = prev.g; process.env.APPLE_AUDIENCES = prev.a })
+  const RAW = "raw-nonce-0123456789abcdef"
+  const bad: unknown[] = [123, { a: 1 }, ["x"], true]
+  it("Apple", async () => {
+    const t = sign({ iss: "https://appleid.apple.com", aud: "one.sedra.web", nonce: sha(RAW) })
+    for (const n of [...bad, ""]) await expect(verifyApple(t, n as any)).rejects.toMatchObject({ code: "unauthenticated", message: "Apple nonce mismatch" })
+    await expect(verifyApple(t, RAW)).resolves.toMatchObject({ provider: "apple" })
+  })
+  it("Google web and iOS clients", async () => {
+    const web = sign({ iss: "https://accounts.google.com", aud: WEB, azp: WEB, nonce: sha(RAW) })
+    const ios = sign({ iss: "https://accounts.google.com", aud: IOS, azp: IOS, nonce: RAW })
+    for (const n of bad) {
+      await expect(verifyGoogle(web, n as any)).rejects.toMatchObject({ code: "unauthenticated", message: "Google nonce mismatch" })
+      await expect(verifyGoogle(ios, n as any)).rejects.toMatchObject({ code: "unauthenticated", message: "Google nonce mismatch" })
+    }
+    await expect(verifyGoogle(ios, RAW)).resolves.toMatchObject({ provider: "google" })
+  })
+})
+
 describe("Rejected-token log lines are sanitised", () => {
   let warn: jest.SpyInstance
   beforeEach(() => { warn = jest.spyOn(console, "warn").mockImplementation(() => {}) })
@@ -145,6 +168,12 @@ describe("Rejected-token log lines are sanitised", () => {
     expect(logSafe("jwt audience invalid. expected: a")).toBe("jwt audience invalid. expected: a")
     expect(logSafe("a\tb\nc")).toBe("a b c")
     expect(logSafe("y".repeat(300)).length).toBe(203)
+  })
+  it("logSafe strips bidirectional controls (U+202A-202E, U+2066-2069) that could reorder a log line", () => {
+    const bidi = "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+    expect(logSafe(`kid '${bidi}abc'`)).toBe(`kid '${" ".repeat(9)}abc'`)
+    rejectToken("apple", "Invalid Apple identity token", new Error(`no key for 'gnp.\u202eexe'`))
+    expect(String(warn.mock.calls.at(-1)![0])).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/)
   })
 })
 
