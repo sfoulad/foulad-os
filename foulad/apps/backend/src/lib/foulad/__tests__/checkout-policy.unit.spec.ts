@@ -1,5 +1,10 @@
 jest.mock("../customer-auth", () => ({ customerProviders: () => ({ email: true, apple: false, google: false, phone: false }) }))
-import { checkoutPolicy, mayCompleteCart, resolveCheckoutPolicy, setGuestCheckout } from "../checkout-policy"
+const tenantsOfCart = jest.fn()
+jest.mock("../onboarding/commercial-gate", () => ({ tenantsOfCart: (...a: any[]) => tenantsOfCart(...a) }))
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { TENANT_MODULE } from "../../../modules/tenant"
+import { DEVICE_MODULE } from "../../../modules/device"
+import { cartSignInCheck, checkoutPolicy, checkoutPolicyOfCart, mayCompleteCart, resolveCheckoutPolicy, setGuestCheckout, signInRequiredBody } from "../checkout-policy"
 
 const LIVE = { email: true, apple: false, google: false, phone: false }
 const NONE = { email: false, apple: false, google: false, phone: false }
@@ -62,5 +67,51 @@ describe("mayCompleteCart", () => {
     expect((await mayCompleteCart(container({ id: "c1", customer_id: "cus_1", customer: { has_account: true } }), "c1", required, "cus_1")).ok).toBe(true)
     expect(await mayCompleteCart(container({ id: "c1", customer_id: "cus_2", customer: { has_account: true } }), "c1", required, "cus_1")).toEqual({ ok: false, reason: "cart_not_signed_in" })
     expect(await mayCompleteCart(container({ id: "c1", customer_id: "cus_1", customer: { has_account: false } }), "c1", required, "cus_1")).toEqual({ ok: false, reason: "cart_not_signed_in" })
+  })
+})
+
+describe("cart-level rule (payment webhooks, payment sessions)", () => {
+  const settings: Record<string, any> = { shop: {}, strict: { checkout: { guest_checkout: false } }, market: {} }
+  const make = (cart: any, vends: any[] = []) => {
+    const calls = { graph: 0 }
+    const c = {
+      resolve: (k: string) => {
+        if (k === TENANT_MODULE) return { retrieveTenant: async (id: string) => ({ id, settings: settings[id] }) }
+        if (k === DEVICE_MODULE) return { listVendTransactions: async () => vends }
+        if (k === ContainerRegistrationKeys.QUERY) return { graph: async () => { calls.graph++; return { data: cart ? [cart] : [] } } }
+        throw new Error(k)
+      },
+    }
+    return { c, calls }
+  }
+  beforeEach(() => tenantsOfCart.mockReset())
+
+  it("no business, or every business allows guests: allowed without reading the cart (default unchanged)", async () => {
+    tenantsOfCart.mockResolvedValue([])
+    expect(await checkoutPolicyOfCart(make(null).c, "c1")).toBeNull()
+    tenantsOfCart.mockResolvedValue(["shop"])
+    const f = make({ id: "c1", customer_id: null })
+    expect((await cartSignInCheck(f.c, "c1")).ok).toBe(true)
+    expect(f.calls.graph).toBe(0)
+  })
+  it("a marketplace cart follows the strictest business in it (a vendor that requires sign-in)", async () => {
+    tenantsOfCart.mockResolvedValue(["market", "shop", "strict"])
+    expect((await checkoutPolicyOfCart(make(null).c, "c1"))?.sign_in_required).toBe(true)
+  })
+  it("guest carts are refused; carts of a registered customer account pass", async () => {
+    tenantsOfCart.mockResolvedValue(["strict"])
+    expect(await cartSignInCheck(make({ id: "c1", customer_id: "cus_g", customer: { has_account: false } }).c, "c1")).toMatchObject({ ok: false, reason: "sign_in_required" })
+    expect(await cartSignInCheck(make({ id: "c1", customer_id: null }).c, "c1")).toMatchObject({ ok: false })
+    expect((await cartSignInCheck(make({ id: "c1", customer_id: "cus_1", customer: { has_account: true } }).c, "c1")).ok).toBe(true)
+  })
+  it("device vending carts (created by Core for a machine) are exempt", async () => {
+    tenantsOfCart.mockResolvedValue(["strict"])
+    expect((await cartSignInCheck(make({ id: "c1", customer_id: "cus_g", customer: { has_account: false } }, [{ id: "vend_1" }]).c, "c1")).ok).toBe(true)
+  })
+  it("401 body keeps the Medusa-style fields and the Sedra error envelope", () => {
+    const b: any = signInRequiredBody("sign_in_required", LIVE)
+    expect(b).toMatchObject({ ok: false, type: "unauthorized", code: "sign_in_required", error: { code: "unauthenticated", details: { reason: "sign_in_required", sign_in_methods: LIVE } } })
+    expect(typeof b.error.message).toBe("string")
+    expect(b.error.user_message.en).toMatch(/sign in/i)
   })
 })
