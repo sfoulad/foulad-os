@@ -5,6 +5,7 @@ import { FouladError } from "../../../../../../../lib/foulad/errors"
 import { resolveTenant } from "../../../../../../../lib/foulad/pipeline"
 import { audit } from "../../../../../../../lib/foulad/admin-audit"
 import { TENANT_MODULE } from "../../../../../../../modules/tenant"
+import { assertTestIdentitySeat } from "../../../../../../../lib/foulad/qa-scope"
 import { losesAuthorizerRight, revokeConnectionsAuthorizedBy } from "../../../../../../../lib/foulad/ai-connections"
 
 const Body = z.object({
@@ -29,6 +30,8 @@ export const POST = appRoute({ superAdmin: true, limit: 30, body: Body }, async 
   const losingOwner = existing?.role === "owner" && (b.remove || b.role !== "owner")
   if (losingOwner && owners.length <= 1) throw new FouladError("conflict", "A business must keep at least one owner")
   if (existing?.vendor_id && !b.remove) throw new FouladError("conflict", "Vendor seats are managed through the marketplace")
+  // QA scope (qa-scope.ts): a test identity is seated only on a permanent QA business, even by a platform administrator.
+  if (!b.remove) await assertTestIdentitySeat(req.scope, ctx!.actor, user.id, t, "admin.memberships.set")
   const previousRole = existing?.role ?? null
   let result: any
   if (b.remove) {

@@ -1,8 +1,9 @@
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
-import { hasTestIdentityFlag, isFlaggedTestBusiness } from "./production-metrics"
-import { isTestBusiness } from "./test-business"
+import { Modules } from "@medusajs/framework/utils"
+import { TEST_IDENTITY_FLAG, hasTestIdentityFlag, isFlaggedTestBusiness } from "./production-metrics"
+import { isTestEmail } from "./test-accounts"
 import type { Actor } from "./authz"
 import { PERMANENT_QA_BUSINESSES as PERMANENT_LIST } from "./onboarding/qa-permanent"
 
@@ -20,7 +21,12 @@ import { PERMANENT_QA_BUSINESSES as PERMANENT_LIST } from "./onboarding/qa-perma
  *   administrators are unaffected.
  * - A credential issued by a QA actor, or classified as a test credential (foulad_api_client.test_identity), may only
  *   be seated on a PERMANENT QA business: settings.test_business = true AND on PERMANENT_QA_BUSINESSES.
- * - No credential, whoever issues it, may hold seats on both a test business and a non-test business.
+ * - A credential with ANY seat on a permanent QA business is a QA credential: every seat must then be on a permanent
+ *   QA business, whoever issues it.
+ * - Request time (existing residue): a test credential (test_identity, or issued in a QA session) is refused on every
+ *   business outside the permanent list, and its connect code cannot be redeemed there. No data changes.
+ * - Seller applications by a QA actor target QA businesses only; an approved own_store becomes a QA business.
+ * - A test identity is never seated by a platform administrator on a non-permanent business.
  * - A QA actor may not create invitations, connections or credentials on a non-QA business, nor join one through an
  *   invitation (email-bound at sign-in, or by code). For invitations and confinement a QA business is a permanent QA
  *   business, or a flagged business created for QA on purpose (isQaScopedBusiness).
@@ -65,15 +71,45 @@ export function isQaScopedBusiness(t: TenantLike): boolean {
   return s?.test_business === true && (s?.onboarding?.qa_plan === true || s?.qa_created === true)
 }
 
-/** QA session or flagged test identity, not acting as a platform administrator. */
-export async function isQaActor(c: C, actor: Actor | null | undefined): Promise<boolean> {
-  if (!actor || actor.type !== "user") return false
+/** A test credential: classified at issue time (test_identity) or issued in a QA session (scopes.issued_in_qa_session). */
+export function isQaCredential(client: { test_identity?: boolean | null; scopes?: any } | null | undefined): boolean {
+  if (!client) return false
+  return client.test_identity === true || typeof client.scopes?.issued_in_qa_session === "string"
+}
+
+/**
+ * QA actor: a person in a QA session or carrying the test-identity flag (unless acting as a platform administrator),
+ * or an API credential that is a test credential. Fails closed: a lookup error counts as QA (the action is refused).
+ */
+export async function isQaActor(c: C, actor: (Actor & { qaCredential?: boolean }) | null | undefined): Promise<boolean> {
+  if (!actor) return false
+  if (actor.type === "api_client") {
+    if (typeof actor.qaCredential === "boolean") return actor.qaCredential
+    try {
+      const [client] = await c.resolve(TENANT_MODULE).listApiClients({ id: actor.id }, { take: 1 })
+      return isQaCredential(client)
+    } catch {
+      return true
+    }
+  }
+  if (actor.type !== "user") return false
   if (actor.qaSession === true) return true
   if (actor.platformAdmin === true) return false
   try {
     return await hasTestIdentityFlag(c, actor.id)
   } catch {
-    return false
+    return true
+  }
+}
+
+/** A person who is a test identity: the authoritative flag or a reserved test address. Fails closed (true) on errors. */
+export async function isTestIdentityUser(c: C, userId: string | null | undefined): Promise<boolean> {
+  if (!userId) return false
+  try {
+    const [u] = await c.resolve(Modules.USER).listUsers({ id: userId }, { take: 1 })
+    return u?.metadata?.[TEST_IDENTITY_FLAG] === true || isTestEmail(u?.email)
+  } catch {
+    return true
   }
 }
 
@@ -81,7 +117,8 @@ async function auditRefusal(c: C, actor: { type: string; id: string; qaSession?:
   try {
     await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({
       actor_type: actor?.type ?? "system", actor_id: actor?.id ?? "sedra", tenant_id: tenantId, capability: "qa.scope.refused", action_class: "sensitive",
-      status: "denied", channel: `app${actor?.qaSession ? ".qa" : ""}`, input_redacted: { action: what, ...detail }, result_summary: { reason: QA_SCOPE_REASON }, duration_ms: 0,
+      // error set: counted as a security refusal in the platform metrics (never as an approval rejection).
+      status: "denied", error: `forbidden: ${QA_SCOPE_REASON}`, channel: `app${actor?.qaSession ? ".qa" : ""}`, input_redacted: { action: what, ...detail }, result_summary: { reason: QA_SCOPE_REASON }, duration_ms: 0,
     })
   } catch (e: any) {
     c.resolve("logger")?.error?.(`[sedra] QA scope audit failed: ${e?.message ?? e}`)
@@ -90,8 +127,11 @@ async function auditRefusal(c: C, actor: { type: string; id: string; qaSession?:
 }
 
 function refusal(what: string) {
-  return new FouladError("forbidden", `QA sessions, test identities and test credentials can only ${what} on the permanent QA businesses`, { reason: QA_SCOPE_REASON })
+  return new FouladError("forbidden", `QA sessions, test identities and test credentials can only ${what} on the permanent QA businesses (${QA_SCOPE_REASON})`, { reason: QA_SCOPE_REASON })
 }
+
+/** The 403 alone, for callers that write their own audit row (the capability pipeline's denied row). */
+export const qaScopeError = (what: string) => refusal(what)
 
 async function loadTenants(c: C, ids: string[]) {
   const uniq = [...new Set(ids.filter(Boolean))]
@@ -101,19 +141,47 @@ async function loadTenants(c: C, ids: string[]) {
 
 /**
  * Seats for a credential: `tenantIds` are the businesses it would hold seats on after the change (existing seats
- * included). Refuses (audited, 403 qa_credential_scope) when a QA actor or a test credential would reach a business
- * outside the permanent QA list, or when the seats would span test and non-test businesses.
+ * included). The credential is QA when a QA actor issues or approves it, when it is a test credential, or when ANY of
+ * its seats is on a permanent QA business; then EVERY seat must be on a permanent QA business. Refusals are audited,
+ * 403 qa_credential_scope.
  */
-export async function assertCredentialSeats(c: C, o: { actor?: Actor | null; client?: { id?: string; test_identity?: boolean | null } | null; tenantIds: string[]; action: string }) {
+export async function assertCredentialSeats(c: C, o: { actor?: Actor | null; client?: { id?: string; test_identity?: boolean | null; scopes?: any } | null; tenantIds: string[]; action: string }) {
   const tenants = await loadTenants(c, o.tenantIds)
-  const qa = o.client?.test_identity === true || (await isQaActor(c, o.actor))
+  const onPermanent = tenants.some((t: any) => isPermanentQaBusiness(t))
+  const qa = isQaCredential(o.client) || onPermanent || (await isQaActor(c, o.actor))
   const outside = qa ? tenants.filter((t: any) => !isPermanentQaBusiness(t)) : []
-  const test = tenants.filter((t: any) => isTestBusiness(t))
-  const mixed = test.length > 0 && test.length < tenants.length
-  if (!outside.length && !mixed) return
-  const bad = outside.length ? outside : tenants.filter((t: any) => !isTestBusiness(t))
-  for (const t of bad) await auditRefusal(c, o.actor ?? null, t.id, o.action, { api_client_id: o.client?.id ?? null, qa_actor: qa, spans_test_and_real: mixed })
+  if (!outside.length) return
+  for (const t of outside) await auditRefusal(c, o.actor ?? null, t.id, o.action, { api_client_id: o.client?.id ?? null, qa_credential: isQaCredential(o.client), with_permanent_qa_seat: onPermanent })
   throw refusal("hold credentials")
+}
+
+/**
+ * Request time (existing residue): a test credential is usable on permanent QA businesses only. Returns the
+ * businesses among `tenantIds` where it must be refused. Fails closed: a lookup error blocks every one.
+ */
+export async function blockedTenantsForCredential(c: C, client: { test_identity?: boolean | null; scopes?: any } | null | undefined, tenantIds: string[]): Promise<string[]> {
+  if (!isQaCredential(client) || !tenantIds.length) return []
+  try {
+    const tenants = await loadTenants(c, tenantIds)
+    const ok = new Set(tenants.filter((t: any) => isPermanentQaBusiness(t)).map((t: any) => t.id))
+    return tenantIds.filter((id) => !ok.has(id))
+  } catch {
+    return [...tenantIds]
+  }
+}
+
+/** Audits and returns the 403 for a request-time refusal (credential use, connect code). */
+export async function credentialUseRefused(c: C, actor: { type: string; id: string } | null, tenantId: string | null, action: string, detail: Record<string, unknown> = {}) {
+  await auditRefusal(c, actor, tenantId, action, detail)
+  return refusal("be used")
+}
+
+/** A test identity may be seated (by anyone, platform administrators included) only on a permanent QA business. */
+export async function assertTestIdentitySeat(c: C, by: Actor | null, userId: string, tenant: TenantLike, action: string) {
+  if (!(await isTestIdentityUser(c, userId))) return
+  if (isPermanentQaBusiness(tenant)) return
+  await auditRefusal(c, by, (tenant as any)?.id ?? null, action, { user_id: userId })
+  throw refusal("hold seats")
 }
 
 /** Invitations, connections and joins by a QA actor: only on a QA business (permanent, or QA-onboarded). */
@@ -131,7 +199,8 @@ export async function assertQaActorMayAct(c: C, actor: Actor | null | undefined,
  */
 export async function partitionInvitationsForQaIdentity(c: C, userId: string, qaIdentity: boolean, invites: any[]) {
   if (!qaIdentity || !invites.length) return { accept: invites, refused: [] as any[] }
-  const tenants = await loadTenants(c, invites.map((i) => i.tenant_id))
+  let tenants: any[] = []
+  try { tenants = await loadTenants(c, invites.map((i) => i.tenant_id)) } catch { tenants = [] } // fail closed: accept none
   const ok = new Set(tenants.filter((t: any) => isQaScopedBusiness(t)).map((t: any) => t.id))
   const accept = invites.filter((i) => ok.has(i.tenant_id))
   const refused = invites.filter((i) => !ok.has(i.tenant_id))

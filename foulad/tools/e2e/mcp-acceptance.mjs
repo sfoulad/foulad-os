@@ -51,7 +51,7 @@ const TENANT = process.env.TENANT || "qa-shop"
 const OTHER_TEST = process.env.ISOLATION_TEST_TENANT || QA_PARTNER
 const REAL = process.env.ISOLATION_REAL_TENANT || (IS_LOCAL ? "midad-store" : QA_ISOLATION_PROBE)
 for (const h of [OTHER_TEST, REAL]) if (FORMER_SUITE_BUSINESSES.includes(h) || (!IS_LOCAL && isRealBusiness(h))) { console.error(`Refusing: ${h} is a real business`); process.exit(2) }
-installWriteGuard({ base: BASE }) // Core calls name permanent QA businesses only (non-local)
+installWriteGuard({ base: BASE, also: [GW] }) // Core calls and gateway JSON-RPC name permanent QA businesses only (non-local)
 const PACE = Number(process.env.PACE_MS ?? (IS_LOCAL ? 0 : 700))
 const SECRET = process.env.DEV_AUTH_SECRET
 const SECRETS_FILE = process.env.SECRETS

@@ -97,7 +97,7 @@ export async function issueApiClient(container: Container, actorIn: Actor, b: z.
   }
   // QA scope (qa-scope.ts): a QA session or test identity seats credentials on permanent QA businesses only, and no
   // credential spans test and non-test businesses. Checked before anything is created.
-  await assertCredentialSeats(container, { actor: actorIn, tenantIds: resolved.map((r) => r.tenant_id), action: "api_clients.issue" })
+  await assertCredentialSeats(container, { actor, tenantIds: resolved.map((r) => r.tenant_id), action: "api_clients.issue" })
   // Authoritative QA flag (production-metrics.ts), stored only when the ISSUER is a test identity. Credentials granted
   // on test businesses only are classified at read time from the businesses' current flags, so they return to
   // production if a business is later unflagged.

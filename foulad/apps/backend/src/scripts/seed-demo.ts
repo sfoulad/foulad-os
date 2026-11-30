@@ -43,6 +43,10 @@ export default async function seedDemo({ container }: ExecArgs) {
   // Local development and CI only (owner decision 2026-11-30): the demo seed creates fixtures and credentials and must
   // never run against production, where it could seat test data on real businesses. Fails closed (runtime-env.ts).
   if (isProd) throw new Error("seed-demo is for local development and CI only; it refuses to run on a production runtime")
+  // And only against a database on this machine (as ci-platform-admin-session.ts): never a remote (production) database.
+  let dbHost = ""
+  try { dbHost = new URL(String(process.env.DATABASE_URL)).hostname } catch { dbHost = "" }
+  if (!["localhost", "127.0.0.1", "::1", "[::1]"].includes(dbHost)) throw new Error("seed-demo refuses to run: DATABASE_URL must be a database on this machine (localhost)")
   const logger = container.resolve(ContainerRegistrationKeys.LOGGER)
   const tenants: any = container.resolve(TENANT_MODULE)
   const secrets: Record<string, any> = fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, "utf8")) : {}

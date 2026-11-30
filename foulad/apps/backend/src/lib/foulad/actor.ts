@@ -3,6 +3,7 @@ import { Actor, Role } from "./authz"
 import { FouladError } from "./errors"
 import { hashSecret, parseToken, safeEqualHex } from "./keys"
 import { merchantOnlyActor } from "./merchant-only"
+import { blockedTenantsForCredential, isQaCredential } from "./qa-scope"
 
 type Container = any
 
@@ -35,13 +36,21 @@ export async function actorFromApiKey(container: Container, authorization?: stri
     svc.updateApiClients({ id: client.id, last_used_at: new Date() }).catch(() => undefined)
   }
   // Machine identities (every MCP connection) are never platform admins, whoever authorized them (ADR 0015).
+  const seats = await membershipsOf(container, "api_client", client.id)
+  // QA scope (qa-scope.ts), request time: a test credential keeps only its seats on permanent QA businesses. Its other
+  // seats (existing residue, e.g. on noqat or arab-backup) are refused per request; no data is changed.
+  const qaCredential = isQaCredential(client)
+  const blocked = qaCredential ? await blockedTenantsForCredential(container, client, Object.keys(seats.memberships)) : []
+  for (const t of blocked) { delete seats.memberships[t]; delete seats.vendorScopes[t] }
   return merchantOnlyActor({
     type: "api_client",
     id: client.id,
     name: client.name,
     scopes: (client.scopes as any)?.scopes ?? [],
     platformAdmin: false,
-    ...(await membershipsOf(container, "api_client", client.id)),
+    ...seats,
+    qaCredential,
+    ...(blocked.length ? { qaBlockedTenants: blocked } : {}),
   })
 }
 

@@ -1,4 +1,4 @@
-import { assertCredentialSeats, assertQaActorMayAct, isPermanentQaBusiness, isQaScopedBusiness, partitionInvitationsForQaIdentity, PERMANENT_QA_BUSINESSES, QA_SCOPE_REASON } from "../qa-scope"
+import { assertCredentialSeats, assertQaActorMayAct, blockedTenantsForCredential, isPermanentQaBusiness, isQaActor, isQaCredential, isQaScopedBusiness, partitionInvitationsForQaIdentity, PERMANENT_QA_BUSINESSES, QA_SCOPE_REASON } from "../qa-scope"
 import { issueApiClient } from "../api-clients"
 import { confineToTestBusinesses } from "../app-auth"
 import { provisionTenant } from "../provision"
@@ -95,11 +95,38 @@ describe("QA scope: credential seats", () => {
     await assertCredentialSeats(c, { actor: testIdentity, tenantIds: [T.qaShop.id], action: "api_clients.issue" })
     expect(audit).toEqual([])
   })
-  it("a credential never spans test and non-test businesses, whoever issues it", async () => {
+  it("any seat on a permanent QA business makes the credential QA: then every seat must be permanent (whoever issues it)", async () => {
     const { c, audit } = fake({ flaggedUsers: ["user_flagged"] })
     await refused(assertCredentialSeats(c, { actor: platformAdmin, tenantIds: [T.qaShop.id, T.noqat.id, T.real.id], action: "api_clients.console_issue" }))
-    expect(audit.map((r) => r.tenant_id)).toEqual([T.real.id])
+    expect(audit.map((r) => r.tenant_id)).toEqual([T.noqat.id, T.real.id]) // a merely flagged business is not enough
     await refused(assertCredentialSeats(c, { actor: realOwner, tenantIds: [T.qaShop.id, T.real.id], action: "api_clients.issue" }))
+    await refused(assertCredentialSeats(c, { actor: realOwner, tenantIds: [T.qaApp.id, T.qaOnboarded.id], action: "api_clients.issue" }))
+    // The old test-vs-real rule is gone: a flagged non-permanent business does not make a real owner's credential QA.
+    await assertCredentialSeats(c, { actor: realOwner, tenantIds: [T.noqat.id, T.real.id], action: "api_clients.issue" })
+  })
+  it("API credentials: a test credential (test_identity, or issued in a QA session) is a QA actor; lookups fail closed", async () => {
+    const { c } = fake()
+    const svc = c.resolve("foulad_tenant") as any
+    svc.listApiClients = async (f: any) => [f.id === "apic_t" ? { id: "apic_t", test_identity: true } : f.id === "apic_s" ? { id: "apic_s", scopes: { issued_in_qa_session: "x".repeat(32) } } : { id: f.id, scopes: {} }]
+    const key = (id: string, extra: any = {}) => ({ type: "api_client", id, scopes: [], platformAdmin: false, memberships: {}, ...extra }) as any
+    expect(await isQaActor(c, key("apic_t"))).toBe(true)
+    expect(await isQaActor(c, key("apic_s"))).toBe(true)
+    expect(await isQaActor(c, key("apic_r"))).toBe(false)
+    expect(await isQaActor(c, key("apic_r", { qaCredential: true }))).toBe(true)
+    expect(isQaCredential({ test_identity: false, scopes: {} })).toBe(false)
+    await refused(assertQaActorMayAct(c, key("apic_t"), T.real, "invitations.create"))
+    svc.listApiClients = async () => { throw new Error("db down") }
+    expect(await isQaActor(c, key("apic_r"))).toBe(true) // fail closed
+    const broken = { resolve: (k: string) => (k === "user" ? { listUsers: async () => { throw new Error("db down") } } : c.resolve(k)) }
+    expect(await isQaActor(broken, realOwner)).toBe(true) // fail closed: a person whose flag cannot be read is treated as QA
+    expect(await isQaActor(broken, platformAdmin)).toBe(false)
+  })
+  it("request time: a test credential's seats outside the permanent list are blocked (fail closed)", async () => {
+    const { c } = fake()
+    expect(await blockedTenantsForCredential(c, { test_identity: true }, [T.qaShop.id, T.noqat.id, T.real.id])).toEqual([T.noqat.id, T.real.id])
+    expect(await blockedTenantsForCredential(c, { test_identity: false, scopes: {} }, [T.real.id])).toEqual([])
+    const broken = { resolve: () => ({ listTenants: async () => { throw new Error("db down") } }) }
+    expect(await blockedTenantsForCredential(broken, { test_identity: true }, [T.qaShop.id])).toEqual([T.qaShop.id])
   })
   it("real owners and platform administrators acting on real businesses are unaffected", async () => {
     const { c, audit } = fake({ flaggedUsers: ["user_flagged"] })
@@ -156,6 +183,24 @@ describe("QA scope: invitations and sessions", () => {
     expect(e?.details?.reason).toBe(QA_SCOPE_REASON)
     expect(invites).toEqual([])
     expect(audit).toEqual([expect.objectContaining({ capability: "qa.scope.refused", tenant_id: T.noqat.id, status: "denied" })])
+  })
+  it("invitation codes: a QA session redeems codes into QA businesses only (redeemInvitationCode)", async () => {
+    const { redeemInvitationCode } = require("../app-auth")
+    const { hashInviteCode } = require("../invites")
+    for (const [t, ok] of [[T.noqat, false], [T.real, false], [T.qaShop, true]] as const) {
+      const { c, audit } = fake()
+      const joined: any[] = []
+      const inv = { id: "inv_1", tenant_id: t.id, role: "viewer", status: "pending", expires_at: new Date(Date.now() + 864e5).toISOString(), code_hash: hashInviteCode("SDR-ABCD-EFGH") }
+      const svc = c.resolve("foulad_tenant") as any
+      svc.createTenantMembers = async (x: any) => { joined.push(x); return x }
+      svc.listTenantMembers = async () => []
+      const container = { resolve: (k: string) => (k === "foulad_app_access" ? { listInvitations: async () => [inv], updateInvitations: async (u: any) => u } : k === "foulad_business" ? { listBusinessModules: async () => [] } : c.resolve(k)) }
+      const p = redeemInvitationCode(container, "SDR-ABCD-EFGH", "user_qa", qaSession)
+      if (ok) { await p.catch(() => undefined); continue } // plan limits are outside this fake; only the refusal matters here
+      await refused(p)
+      expect(joined).toEqual([])
+      expect(audit).toEqual([expect.objectContaining({ capability: "qa.scope.refused", tenant_id: t.id })])
+    }
   })
   it("the email-bound invitation path at sign-in never seats a QA identity on a non-QA business", async () => {
     const { c, audit } = fake()

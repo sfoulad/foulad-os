@@ -347,7 +347,7 @@ export async function userForIdentity(container: Container, id: VerifiedIdentity
     const invites = await access.listInvitations({ email: id.email, status: "pending" }, { take: 50 })
     // A QA sign-in accepts as a QA session (never a platform admin), so the permanent-QA-business revoke rule applies.
     const actor: Actor | undefined = id.credential === "qa" ? { type: "user", id: userId!, scopes: "*", platformAdmin: false, memberships: {}, qaSession: true } : undefined
-    const qaIdentity = id.provider === "dev" || (await hasTestIdentityFlag(container, userId!).catch(() => false))
+    const qaIdentity = id.provider === "dev" || (await hasTestIdentityFlag(container, userId!).catch(() => true)) // fail closed: a lookup error skips (never accepts)
     const { accept } = await partitionInvitationsForQaIdentity(container, userId!, qaIdentity, invites)
     for (const inv of accept) await acceptInvitation(container, inv, userId!, actor)
   }

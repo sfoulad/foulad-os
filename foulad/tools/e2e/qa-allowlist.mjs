@@ -73,7 +73,14 @@ export function businessRefs({ path, body, pk }, pkHandles = {}) {
   for (const re of PATH_REFS) { const m = re.exec(p); if (m) refs.push(decodeURIComponent(m[1])) }
   let b = body
   if (typeof b === "string") { try { b = JSON.parse(b) } catch { b = null } }
-  if (b && typeof b === "object" && !Array.isArray(b)) for (const k of BODY_REFS) if (typeof b[k] === "string" && b[k]) refs.push(b[k])
+  // Top level, `input` (invoke), nested `tenants[]` (credential issuance) and MCP JSON-RPC `params` / `params.arguments`.
+  const scan = (o, depth = 0) => {
+    if (!o || typeof o !== "object" || depth > 3) return
+    if (Array.isArray(o)) { for (const x of o) scan(x, depth + 1); return }
+    for (const k of BODY_REFS) if (typeof o[k] === "string" && o[k]) refs.push(o[k])
+    for (const k of ["tenants", "input", "params", "arguments"]) if (o[k] && typeof o[k] === "object") scan(o[k], depth + 1)
+  }
+  scan(b)
   if (pk) refs.push(pkHandles[pk] ?? `unknown publishable key ${String(pk).slice(0, 6)}…`)
   return [...new Set(refs)]
 }
@@ -99,9 +106,10 @@ export function refusal({ method = "GET", path, body, pk, authorized = false }, 
 }
 
 let installed = null
-/** Wraps globalThis.fetch for requests to BASE_URL; refusals throw before anything is sent. Idempotent. */
-export function installWriteGuard({ S, base = process.env.BASE_URL || "http://localhost:9000" } = {}) {
-  const origin = (() => { try { return new URL(base).origin } catch { return null } })()
+/** Wraps globalThis.fetch for requests to BASE_URL (and `also`); refusals throw before anything is sent. Idempotent. */
+export function installWriteGuard({ S, base = process.env.BASE_URL || "http://localhost:9000", also = [] } = {}) {
+  // `also`: further origins to guard, e.g. the MCP gateway (its JSON-RPC params name businesses too).
+  const origins = new Set([base, ...also].map((u) => { try { return new URL(u).origin } catch { return null } }).filter(Boolean))
   const pkHandles = Object.fromEntries(Object.entries(S?.tenants ?? {}).filter(([, t]) => t?.publishable_key).map(([h, t]) => [t.publishable_key, h]))
   if (installed) { Object.assign(installed.pkHandles, pkHandles); return installed }
   const state = { local: isLocalBase(base), pkHandles, created: new Set() }
@@ -110,7 +118,7 @@ export function installWriteGuard({ S, base = process.env.BASE_URL || "http://lo
     const url = typeof input === "string" ? input : input?.url ?? String(input)
     let u = null
     try { u = new URL(url) } catch {}
-    if (origin && u && u.origin === origin) {
+    if (u && origins.has(u.origin)) {
       const h = new Headers(init.headers ?? {})
       const why = refusal({ method: init.method ?? "GET", path: u.pathname, body: init.body, pk: h.get("x-publishable-api-key"), authorized: h.has("authorization") }, state)
       if (why) throw new Error(`qa-allowlist refused ${init.method ?? "GET"} ${u.pathname}: ${why}`)

@@ -25,6 +25,10 @@ test("business references come from the path, the body and the publishable key",
   assert.deepEqual(businessRefs({ path: "/sedra/app/invoke/x", body: JSON.stringify({ tenant: "arab-backup", input: {} }) }), ["arab-backup"])
   assert.deepEqual(businessRefs({ path: "/sedra/app/admin/billing/invoices", body: { tenant_id: "noqat" } }), ["noqat"])
   assert.deepEqual(businessRefs({ path: "/store/carts", pk: "pk_shop" }, PK), ["qa-shop"])
+  // Nested tenants[] (credential issuance) and MCP JSON-RPC params.
+  assert.deepEqual(businessRefs({ path: "/sedra/app/admin/api-clients", body: { tenants: [{ tenant: "qa-shop", role: "manager" }, { tenant: "noqat", role: "viewer" }] } }), ["qa-shop", "noqat"])
+  assert.deepEqual(businessRefs({ path: "/", body: JSON.stringify({ jsonrpc: "2.0", method: "tools/call", params: { name: "catalog_products_create", arguments: { tenant: "arab-backup" } } }) }), ["arab-backup"])
+  assert.ok(refusal({ method: "POST", path: "/sedra/app/admin/api-clients", body: { tenants: [{ tenant: "qa-shop" }, { tenant: "midad-store" }] }, authorized: true }, prod))
   assert.match(businessRefs({ path: "/store/carts", pk: "pk_other" }, PK)[0], /unknown publishable key/)
 })
 

@@ -82,6 +82,8 @@ async function member(role) {
   if (inv.status !== 200) throw new Error(`invite ${role}: ${JSON.stringify(inv.json)}`)
   return { tok: await signIn(email), uid }
 }
+// Everything below runs in try/finally: the members this run invites, and the QA business's plan, are always restored.
+try {
 ctx.manager = await member("manager")
 ctx.viewer = await member("viewer")
 
@@ -258,15 +260,18 @@ await check("agent tools: billing.get and payments.summary", async () => {
   assert(s.status === 200, JSON.stringify(s.json).slice(0, 200))
 })
 
-// Restore the QA business.
-await http("POST", `/sedra/app/admin/billing/accounts/${T}`, { token: ctx.sa, body: { ...(ctx.restore.plan_code && ctx.restore.plan_code !== "none" ? { plan_code: ctx.restore.plan_code } : { plan_code: "development" }), status: ctx.restore.status ?? "complimentary", cycle: ctx.restore.cycle ?? "monthly" } })
-// Remove the members this run added (production: through the owner's team capability), so runs never accumulate them.
-if (PLATFORM) for (const m of [ctx.manager, ctx.viewer]) await http("POST", `/sedra/app/admin/users/${m.uid}/memberships`, { token: ctx.sa, body: { tenant: T, remove: true } })
-else {
-  const list = (await http("POST", "/sedra/app/invoke/team.members.list", { token: ctx.sa, body: { tenant: T, input: {} } })).json?.data ?? []
-  for (const m of [ctx.manager, ctx.viewer]) {
-    const row = list.find?.((x) => x.user_id === m.uid)
-    if (row) await http("POST", "/sedra/app/invoke/team.members.remove", { token: ctx.sa, body: { tenant: T, input: { member_id: row.member_id }, idempotency_key: `pay-rm-${rid()}` } })
+} finally {
+  // Restore the QA business (only once its billing state was read).
+  if (ctx.restore) await http("POST", `/sedra/app/admin/billing/accounts/${T}`, { token: ctx.sa, body: { ...(ctx.restore.plan_code && ctx.restore.plan_code !== "none" ? { plan_code: ctx.restore.plan_code } : { plan_code: "development" }), status: ctx.restore.status ?? "complimentary", cycle: ctx.restore.cycle ?? "monthly" } }).catch(() => null)
+  // Remove the members this run added (production: through the owner's team capability), so runs never accumulate them.
+  const added = [ctx.manager, ctx.viewer].filter(Boolean)
+  if (PLATFORM) for (const m of added) await http("POST", `/sedra/app/admin/users/${m.uid}/memberships`, { token: ctx.sa, body: { tenant: T, remove: true } }).catch(() => null)
+  else if (added.length) {
+    const list = (await http("POST", "/sedra/app/invoke/team.members.list", { token: ctx.sa, body: { tenant: T, input: {} } }).catch(() => null))?.json?.data ?? []
+    for (const m of added) {
+      const row = list.find?.((x) => x.user_id === m.uid)
+      if (row) await http("POST", "/sedra/app/invoke/team.members.remove", { token: ctx.sa, body: { tenant: T, input: { member_id: row.member_id }, idempotency_key: `pay-rm-${rid()}` } }).catch(() => null)
+    }
   }
 }
 
