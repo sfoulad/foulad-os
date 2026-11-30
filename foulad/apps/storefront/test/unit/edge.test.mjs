@@ -160,18 +160,27 @@ test("Core's cache directives are respected", async () => {
 // ---------- worker behaviour ----------
 
 test("product page: independent Core calls run in parallel (2 rounds; the cart joins round 1)", async () => {
-  core({ delay: 40 })
+  // Deterministic: Core answers the tenant only once site, delivery options and the cart have all been requested.
+  // A Worker that waited for the tenant before starting them would make this time out (and fail).
+  core({ delay: 5 })
+  const inner = globalThis.fetch
+  let sawOthers = false
+  const started = (p) => log.some((x) => x.path.startsWith(p))
+  globalThis.fetch = async (input, init) => {
+    const u = new URL(typeof input === "string" ? input : input.url)
+    if (u.pathname === "/store/sedra/tenant") {
+      const until = realNow() + 2000
+      while (!(started("/store/sedra/site") && started("/store/sedra/delivery-options") && started("/store/carts/")) && realNow() < until) await sleep(5)
+      sawOthers = started("/store/sedra/site") && started("/store/sedra/delivery-options") && started("/store/carts/")
+    }
+    return inner(input, init)
+  }
   const w = (await fresh(workerFile)).default
   const { res } = await get(w, "/products/tea", { cookie: "fos_cart=cart_1" })
   assert.equal(res.status, 200)
-  const by = (p) => log.find((x) => x.path.startsWith(p))
-  const first = ["/store/sedra/tenant", "/store/sedra/site", "/store/sedra/delivery-options", "/store/carts/"].map(by)
-  const product = by("/store/products")
-  // Tenant, site, delivery options and the cart all start before any of them finishes.
-  const firstEnd = Math.min(...first.map((x) => x.end))
-  for (const x of first) assert.ok(x.start < firstEnd, `${x.path} started in round 1`)
-  assert.ok(product.start >= Math.max(by("/store/sedra/tenant").end - 1, 0), "product waits only for the tenant (region)")
-  assert.ok(by("/store/sedra/delivery-options").start < by("/store/sedra/tenant").end, "delivery options no longer wait for the product")
+  assert.ok(sawOthers, "site, delivery options and the cart were requested before the tenant answered")
+  const tenantEnd = log.find((x) => x.path === "/store/sedra/tenant").end
+  assert.ok(log.find((x) => x.path === "/store/products").start >= tenantEnd - 1, "the product read waits only for the tenant (region)")
 })
 
 test("cart page fetches the cart once, in parallel with the tenant", async () => {

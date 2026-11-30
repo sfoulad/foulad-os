@@ -15,7 +15,11 @@ root directory `/foulad/apps/backend`, Dockerfile build, health check `/health`
 
 ## Backend
 
-Container start (`scripts/start.sh`): `medusa db:migrate` → `medusa start`.
+Container start (`scripts/start.sh`, run from `/app`): three migrate steps as separate processes, in
+Medusa's own order — `db:migrate --skip-search --skip-scripts` (module migrations and link sync) →
+`db:migrate:search` → `db:migrate:scripts` — then `exec node node_modules/@medusajs/cli/cli.js start`
+(no npx, so SIGTERM reaches Medusa for a graceful shutdown). A failing step stops the script and
+fails the deploy. Migrations are skipped when `MEDUSA_WORKER_MODE=worker` or `SKIP_MIGRATIONS=true`.
 
 - **Automatic:** pushes to `foulad/main` that touch `foulad/apps/backend/**`
   deploy automatically (Railway GitHub trigger on `foulad/main`, enabled 2026-11-28).

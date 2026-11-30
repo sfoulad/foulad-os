@@ -1,3 +1,4 @@
+import type { CartCheckoutPolicy } from "./checkout-notice"
 import { coreCall, edgeRule, type Obs } from "./edge"
 
 /** Minimal Medusa Store API client for Workers (no SDK dependency, fetch only). */
@@ -11,6 +12,8 @@ export type Env = {
   ROOT_HOST?: string
   /** Set internally for address requests ("/fouladstore"); never configured. */
   BASE_PATH?: string
+  /** "1" once the backend's optimise-catalog-images script has made every catalog photo size (see image-sizes.ts). */
+  CATALOG_IMAGE_SIZES?: string
   /** "0" turns the edge (Cache API) cache for public Store API reads off. Default on. */
   EDGE_CACHE?: string
   /** "1" enables the scheduled edge health probe (needs the EDGE_HEALTH KV binding; inert without it). */
@@ -151,6 +154,10 @@ export class Store {
   // ---- private, never cached ----
   cart(id: string) {
     return this.call("GET", `/store/carts/${id}?fields=*items,*items.variant,+items.thumbnail,*promotions,*shipping_methods,+shipping_address.*,total,subtotal,tax_total,shipping_total,discount_total,item_total,item_discount_total,credit_line_total,currency_code,email,metadata`, undefined, { auth: true }).then((r) => r.cart)
+  }
+  /** Checkout authentication policy governing this cart (strictest business in it), for this shopper. null if unknown. */
+  checkoutPolicy(cartId: string) {
+    return this.call("GET", `/store/sedra/carts/${cartId}/checkout-policy`, undefined, { auth: true }).then((r) => (r.checkout ?? null) as CartCheckoutPolicy | null).catch(() => null)
   }
   createCart(regionId: string, email?: string) {
     return this.call("POST", "/store/carts", { region_id: regionId, ...(email ? { email } : {}) }, { auth: true }).then((r) => r.cart)

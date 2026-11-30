@@ -6,6 +6,7 @@ import { isSedraMarketplace } from "../../../../lib/foulad/architecture"
 import { isTestBusiness } from "../../../../lib/foulad/test-business"
 import { websiteUrl } from "../../../../lib/foulad/website-address"
 import { storefrontCacheVersion } from "../../../../lib/foulad/storefront-cache-version"
+import { checkoutPolicy } from "../../../../lib/foulad/checkout-policy"
 
 /** GET /store/foulad/tenant — public storefront configuration (explicit allow-list of fields). */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
@@ -35,7 +36,10 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
         theme: t.theme ?? {},
         content: t.content ?? {},
         // Additive: canonical public website URL (primary custom domain, else https://sedra.one/<address>).
-        website_url: await websiteUrl(req.scope, t.id),
+        website_url: await websiteUrl(req.scope, t.id, t),
+        // Additive: this business's checkout authentication policy (enforced by Core either way). A marketplace cart
+        // follows its strictest business: read GET /store/sedra/carts/:id/checkout-policy before checkout. Public fields only.
+        checkout: (({ guest_checkout, sign_in_required, sign_in_available, sign_in_methods }) => ({ guest_checkout, sign_in_required, sign_in_available, sign_in_methods }))(checkoutPolicy(t)),
         // Additive: changes whenever the catalog, prices, stock, categories, website or settings change (null if unknown).
         // The storefront Worker keys its edge caches on it, so changes show without waiting for TTLs.
         cache_version: cacheVersion,

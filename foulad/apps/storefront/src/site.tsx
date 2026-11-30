@@ -5,6 +5,7 @@
 import type { FC } from "hono/jsx"
 import { fmt, loc, money, type Locale } from "./i18n"
 import { ProductCard, type Ctx } from "./views"
+import { responsiveSrcset } from "./image-sizes"
 
 export type L = { en?: string; ar?: string } | null | undefined
 export const tx = (l: Locale, v: L) => (v ? (l === "ar" ? v.ar || v.en : v.en || v.ar) ?? "" : "")
@@ -85,12 +86,15 @@ export const OrderingSoon: FC<{ ctx: Ctx; about?: string }> = ({ ctx, about }) =
   )
 }
 
-/** Responsive image: optimised library images (<sha>-o.<ext>) get WebP sizes 480/960/1600 via srcset. */
+/**
+ * Responsive image: optimised library images (<sha>-o.<ext>) get WebP sizes 480/960/1600 via srcset; imported
+ * catalog photos too, once CATALOG_IMAGE_SIZES is on (see image-sizes.ts). The original is always the src.
+ */
 export const Pic: FC<{ src: string; alt?: string; sizes?: string; eager?: boolean; cls?: string }> = ({ src, alt, sizes, eager, cls }) => {
-  const m = /^(.*)-o\.(png|jpg|webp)$/.exec(src)
+  const srcset = responsiveSrcset(src)
   return (
     <img src={src} alt={alt ?? ""} class={cls} loading={eager ? "eager" : "lazy"} decoding="async" {...(eager ? { fetchpriority: "high" } : {})}
-      {...(m ? { srcset: [480, 960, 1600].map((w) => `${m[1]}-w${w}.webp ${w}w`).join(", "), sizes: sizes ?? "(max-width: 760px) 100vw, 1120px" } : {})} />
+      {...(srcset ? { srcset, sizes: sizes ?? "(max-width: 760px) 100vw, 1120px" } : {})} />
   )
 }
 

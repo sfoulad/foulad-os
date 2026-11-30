@@ -12,7 +12,10 @@
   are stored as `metadata.title_ar` / `name_ar`.
 - **Commerce:** catalog, product page, search, category filter, price sort, cart,
   tenant-only promo codes, checkout (address → shipping options → sandbox payment),
-  customer registration/login, brand-scoped order history.
+  customer registration/login, brand-scoped order history. Before the contact and address form, checkout
+  reads the cart's authentication policy (`GET /store/sedra/carts/{id}/checkout-policy`) and, when sign-in is
+  required (by the business, or by the strictest seller in a marketplace cart) or unavailable, shows the reason
+  in English or Arabic instead of the forms ([ADR 0016](adr/0016-checkout-authentication-policy.md)).
 - **SEO:** server-rendered HTML, canonical URLs, JSON-LD `Product`/`Store`, sitemap,
   robots (cart/checkout/account disallowed), Open Graph.
 - **Accessibility:** semantic landmarks, skip link, labels on every field, focus

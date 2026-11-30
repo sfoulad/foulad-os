@@ -1,13 +1,14 @@
 import crypto from "crypto"
 import dns from "dns/promises"
 import net from "net"
-import sharp from "sharp"
+import type SharpModule from "sharp"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { WEBSITE_MODULE } from "../../modules/website"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { storeObject } from "./profile"
 import { entitlementsOf } from "./business-modules"
+import { defaultMediaAllowanceMb } from "./entitlement-catalog"
 import { TenantScope } from "./scope"
 import { writeSiteJson } from "./website"
 
@@ -25,13 +26,12 @@ type C = any
 export const VARIANT_WIDTHS = [480, 960, 1600] as const
 export const MAX_INPUT_BYTES = 15 * 1024 * 1024
 const MAX_SIDE = 2400
-const DEFAULT_ALLOWANCE_MB = 500
 const svc = (c: C) => c.resolve(WEBSITE_MODULE)
 
 export async function allowanceBytes(c: C, tenantId: string) {
   const ent = await entitlementsOf(c, tenantId)
   const mb = (ent.limits as any)?.media_storage_mb
-  return mb === null ? null : (typeof mb === "number" ? mb : DEFAULT_ALLOWANCE_MB) * 1024 * 1024
+  return mb === null ? null : (typeof mb === "number" ? mb : defaultMediaAllowanceMb()) * 1024 * 1024
 }
 
 export async function mediaUsage(c: C, tenantId: string) {
@@ -50,7 +50,23 @@ export function assetView(a: any) {
   }
 }
 
+/**
+ * sharp (libvips) is loaded on first use, not at boot: most processes never handle an image upload, and the
+ * native library is sizeable. Its operation cache is switched off so decoded images are not kept in memory
+ * between uploads.
+ */
+let sharpModule: typeof SharpModule | null = null
+function loadSharp(): typeof SharpModule {
+  if (!sharpModule) {
+    const m = require("sharp") as typeof SharpModule
+    m.cache(false)
+    sharpModule = m
+  }
+  return sharpModule
+}
+
 async function optimise(buf: Buffer) {
+  const sharp = loadSharp()
   let img = sharp(buf, { failOn: "error", limitInputPixels: 50_000_000 })
   let meta
   try { meta = await img.metadata() } catch { throw new FouladError("invalid_input", "This file is not a supported image", { reason: "unsupported_type" }) }

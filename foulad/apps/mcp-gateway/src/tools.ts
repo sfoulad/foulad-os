@@ -24,6 +24,14 @@ export const isDestructive = (c: Pick<CapabilityDescriptor, "name" | "action"> &
   c.action === "read" ? false : typeof c.destructive === "boolean" ? c.destructive : c.action === "sensitive" || DESTRUCTIVE.test(c.name)
 export const isOpenWorld = (c: { name: string; open_world?: boolean }) => (typeof c.open_world === "boolean" ? c.open_world : OPEN_WORLD.test(c.name))
 
+/**
+ * ADR 0015 (MCP is merchant-only): the only capabilities the gateway lists, describes or calls. Core decides "usable"
+ * for the credential and never describes platform-only capabilities to it; the gateway drops them again in case an
+ * older or misconfigured Core does. The same rule for every MCP client: nothing here depends on the client.
+ */
+export const mcpCapabilities = <T extends Pick<CapabilityDescriptor, "usable" | "platform_only" | "human_only">>(caps: T[]) =>
+  caps.filter((c) => c.usable === true && !c.platform_only && !c.human_only)
+
 /** Builds an MCP tool definition from a protocol-neutral Foulad capability descriptor. */
 export function toMcpTool(c: CapabilityDescriptor) {
   const base = c.input_schema && c.input_schema.type === "object" ? c.input_schema : { type: "object", properties: {} }

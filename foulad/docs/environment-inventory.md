@@ -79,7 +79,8 @@ Legend for the tables:
 | FOULAD_DEV_AUTH_SECRET | Developer sign-in for simulators and automated tests (32+ chars). On production: test addresses only, test businesses only, never platform admin | D, T; P opt (QA against production) | env (cloud) or dev.env | Railway | yes |
 | FOULAD_SUPERADMIN_EMAILS | Emails promoted to platform admin on verified sign-in (never via developer sign-in in production) | P | env (`superadmin@foulad-os.test`) | Railway | no |
 | APPLE_AUDIENCES | Sign in with Apple audiences (bundle ids / services ids) | P opt (Apple off without it) | env | Railway | no |
-| GOOGLE_AUDIENCES | Google ID-token audiences | P opt (Google off without it) | env | Railway | no |
+| GOOGLE_AUDIENCES | Google ID-token audiences (iOS and web clients); a token's `azp`, when present, must also be listed | P opt (Google off without it) | env | Railway | no |
+| GOOGLE_WEB_AUDIENCES | Extra Google **web** client ids (also in GOOGLE_AUDIENCES) whose tokens are accepted only with the raw nonce whose hex SHA-256 is the token's nonce. The Sedra MCP web client `159424665790-ppahc0jvo883a5gf6k11rhd8altb8sl2.apps.googleusercontent.com` and `CUSTOMER_GOOGLE_CLIENT_ID` are always included, so unset never turns the check off | P opt | unset | Railway | no |
 | CUSTOMER_GOOGLE_CLIENT_ID / CUSTOMER_GOOGLE_CLIENT_SECRET | Shopper Google web sign-in (code flow) | opt | unset | not set (feature off) | secret: yes |
 | CUSTOMER_APPLE_SERVICES_ID, APPLE_TEAM_ID, CUSTOMER_APPLE_KEY_ID, CUSTOMER_APPLE_PRIVATE_KEY | Shopper Sign in with Apple (web) | opt | unset | not set (feature off) | private key: yes |
 | FIREBASE_PROJECT_ID | Firebase phone tokens (audience pin) | P opt | unset | Railway | no |
@@ -149,8 +150,8 @@ SEDRA_SECRETS_KEY.
 | PUBLIC_URL | var | The gateway's own origin (https in production) | P, D | `npm run dev` passes `http://localhost:8790` | Worker var (wrangler.jsonc) | no |
 | MCP_GATEWAY_SHARED_SECRET | secret | Signs forwarded client IP and CIMD attestation (32+ chars); same value as Core | P opt | dev.env | Worker secret (present) | yes |
 | SESSION_ENCRYPTION_KEY | secret | Encrypts browser-session tokens in KV (32+ chars). On https, sign-in is refused (503) without it | P | dev.env (http localhost works without it) | Worker secret (present) | yes |
-| GOOGLE_WEB_CLIENT_ID | secret/var | Google button on the authorization page | opt | unset | **not set** (button hidden) | no |
-| APPLE_SERVICES_ID | secret/var | Apple button on the authorization page | opt | unset | **not set** (button hidden) | no |
+| GOOGLE_WEB_CLIENT_ID | var (wrangler.jsonc) | Google button on the authorization page (public web client id; also in Core GOOGLE_AUDIENCES) | opt | wrangler.jsonc | wrangler.jsonc var (CORE-030; live after the next deploy) | no |
+| APPLE_SERVICES_ID | var (wrangler.jsonc) | Apple button on the authorization page (Services ID com.sedra.web; also in Core APPLE_AUDIENCES) | opt | wrangler.jsonc | wrangler.jsonc var (CORE-030; live after the next deploy) | no |
 | OAUTH_KV | KV binding | OAuth grants, sessions, state | P | wrangler dev local KV | Worker binding | n/a |
 | MCP_OBJECT, AUTHZ_CLAIM | Durable Object bindings | MCP sessions; single-use authorization claims | P | wrangler dev | Worker binding | n/a |
 | RATE_LIMITER, AUTH_RATE_LIMITER | rate-limit bindings | Request and sign-in-code limits | P | wrangler dev | Worker binding | n/a |
@@ -202,7 +203,7 @@ Features that stay off until the owner sets them:
 - SEDRA_PHONE_VERIFICATION, SEDRA_PHONE_PRODUCTION: merchant phone verification stays test-only.
 - BH_LOCATOR_TOKEN / SEDRA_BH_LOCATOR, SEDRA_REGISTRY_BH_SIJILAT: official registries not connected.
 - SEDRA_LIVE_PAYMENTS_ENABLED, SEDRA_PAYOUTS_ENABLED: intentionally off.
-- Worker: GOOGLE_WEB_CLIENT_ID, APPLE_SERVICES_ID: Google/Apple buttons hidden on the authorization page.
+- Worker: GOOGLE_WEB_CLIENT_ID, APPLE_SERVICES_ID: set in wrangler.jsonc by CORE-030; buttons appear after the next gateway deploy.
 
 Everything else missing in production falls back to a documented default or is a local/test-only override
 (TAP_API_URL, CREDIMAX_API_BASE, BENEFIT_*_HOST, SEDRA_SECRETS_OLD_KEYS, script switches).
