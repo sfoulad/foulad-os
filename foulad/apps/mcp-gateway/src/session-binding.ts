@@ -25,6 +25,11 @@ export const BINDING_KEY = "sedra:credential_sha256"
 /** Session ids the library issues (DurableObjectId.toString()): 64 lowercase hex characters. */
 export const isSessionId = (s: string | null): s is string => !!s && /^[0-9a-f]{64}$/.test(s)
 
+/**
+ * Fingerprint of a bearer credential for the session binding. Plain SHA-256 is deliberate: the input is a random,
+ * high-entropy API credential (sdr_/fos_ tokens carry 43 random base64url characters), not a person's password, so
+ * there is nothing to brute-force and a slow KDF would only add latency to every MCP request.
+ */
 export async function credentialHash(token: string): Promise<string> {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("")
