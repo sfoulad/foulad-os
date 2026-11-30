@@ -10,6 +10,7 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { build } from "esbuild"
+import { createHash } from "node:crypto"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "provider-signin-"))
@@ -22,7 +23,8 @@ const PROD = "https://mcp.sedra.one"
 const GOOGLE = "123456789012-dummywebclientid000000000000000.apps.googleusercontent.com"
 const APPLE = "com.example.dummy.web"
 const S = "stateA0123456789abcdefgh"
-const GNONCE = "googleNonceA0123456789abc"
+const GNONCE = "googleNonceA0123456789abc" // raw, kept in the authorization state
+const GHASH = createHash("sha256").update(GNONCE).digest("hex") // what Google receives and puts in the token
 
 function kv() {
   const m = new Map()
@@ -45,7 +47,7 @@ globalThis.fetch = async (url, init) => {
 async function env(extra = {}) {
   const e = { OAUTH_KV: kv(), PUBLIC_URL: PROD, FOULAD_API_URL: "https://api.sedra.test", GOOGLE_WEB_CLIENT_ID: GOOGLE, APPLE_SERVICES_ID: APPLE, SESSION_ENCRYPTION_KEY: "k".repeat(40), ...extra }
   await e.OAUTH_KV.put(`authz:${S}`, authz({ apple_nonce: "apple-raw-nonce-A0123456", google_nonce: GNONCE }))
-  await e.OAUTH_KV.put(`gnonce:${GNONCE}`, S)
+  await e.OAUTH_KV.put(`gnonce:${GHASH}`, S)
   return e
 }
 const resume = (e) => authorizeHandler.fetch(new Request(`${PROD}/authorize/resume?s=${S}`), e)
@@ -64,7 +66,8 @@ test("the sign-in page renders both buttons with the configured ids, and the CSP
   assert.ok(html.includes(`data-client_id="${GOOGLE}"`))
   assert.ok(html.includes(`data-login_uri="${PROD}/authorize/google"`))
   assert.ok(html.includes('data-ux_mode="redirect"'))
-  assert.ok(html.includes(`data-nonce="${GNONCE}"`))
+  assert.ok(html.includes(`data-nonce="${GHASH}"`))
+  assert.ok(!html.includes(GNONCE), "the raw Google nonce never reaches the page")
   assert.match(html, /<script src="https:\/\/appleid\.cdn-apple\.com\/appleauth\/static\/jsapi\/appleid\/1\/en_US\/appleid\.auth\.js" async><\/script>/)
   assert.ok(html.includes(`<meta name="appleid-signin-client-id" content="${APPLE}">`))
   assert.ok(html.includes(`<meta name="appleid-signin-redirect-uri" content="${PROD}/authorize/apple">`))
@@ -113,12 +116,13 @@ test("each button needs a well-formed public id AND Core verifying that provider
 test("Google POST fails closed: no binding, bad token, missing g_csrf_token, Core rejection, or no configured id", async () => {
   reset()
   const e = await env()
-  const ok = { credential: idToken({ nonce: GNONCE }), g_csrf_token: "t" }
+  const ok = { credential: idToken({ nonce: GHASH }), g_csrf_token: "t" }
   const cookie = `g_csrf_token=t; __Host-sedra_login=${S}`
   for (const [body, c] of [
     [{ credential: "not-a-jwt", g_csrf_token: "t" }, cookie],
     [{ credential: idToken({ nonce: "x" }), g_csrf_token: "t" }, cookie],
     [{ credential: idToken({}), g_csrf_token: "t" }, cookie],
+    [{ credential: idToken({ nonce: GNONCE }), g_csrf_token: "t" }, cookie], // the raw nonce is never in a genuine token
     [ok, "g_csrf_token=t"],
   ]) {
     const res = await post(e, "/authorize/google", body, c)
@@ -137,7 +141,7 @@ test("Google POST fails closed: no binding, bad token, missing g_csrf_token, Cor
   assert.equal(sessionSet(rejected), false)
   assert.match(await rejected.text(), /Invalid ID token/)
   const sent = core.calls.find((x) => x.url.endsWith("/auth/google")).body
-  assert.equal(sent.nonce, GNONCE)
+  assert.equal(sent.nonce, GNONCE) // raw to Core; the token holds only GHASH
   assert.equal(sent.id_token, ok.credential)
   // Without a configured Google id the endpoint is closed even for an otherwise valid post.
   reset()

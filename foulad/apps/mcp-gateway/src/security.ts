@@ -154,13 +154,16 @@ export function appleServicesId(v?: string | null): string | null {
  */
 export const referrerPolicy = (scripts: PageScripts) => (scripts === "google" || scripts === "google_apple" ? "strict-origin-when-cross-origin" : "no-referrer")
 
-/** The `nonce` claim of a Google ID token, read WITHOUT verification only to find the authorization; Core verifies. */
+/**
+ * The `nonce` claim of a Google ID token (the commitment SHA-256 hex of the raw nonce), read WITHOUT verification only to
+ * find the authorization; Core verifies the token against the raw nonce.
+ */
 export function unverifiedIdTokenNonce(idToken: string): string | null {
   const part = idToken.split(".")[1]
   if (!part || part.length > 8000) return null
   try {
     const claims = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")))
-    return typeof claims?.nonce === "string" && /^[A-Za-z0-9_-]{20,64}$/.test(claims.nonce) ? claims.nonce : null
+    return typeof claims?.nonce === "string" && /^[0-9a-f]{64}$/.test(claims.nonce) ? claims.nonce : null
   } catch {
     return null
   }

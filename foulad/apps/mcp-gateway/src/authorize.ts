@@ -282,16 +282,20 @@ async function loginPage(env: Env, request: Request, s: string, st: AuthzState, 
   if (apple && !st.apple_nonce) { st.apple_nonce = rand(24); changed = true }
   if (google && !st.google_nonce) {
     st.google_nonce = rand(24); changed = true
-    // Google's post carries only the ID token: its nonce leads back to this authorization.
-    await env.OAUTH_KV.put(`gnonce:${st.google_nonce}`, s, { expirationTtl: STATE_TTL })
+    // Google's post carries only the ID token: its nonce (the commitment, SHA-256 hex of the raw nonce) leads back to
+    // this authorization. The raw nonce stays in the state and only goes to Core.
+    await env.OAUTH_KV.put(`gnonce:${await sha256hex(st.google_nonce)}`, s, { expirationTtl: STATE_TTL })
   }
   if (changed) await putState(env, s, st)
+  // Both providers receive only the commitment SHA-256(raw) (lowercase hex); Core receives the raw nonce and checks
+  // token.nonce == SHA-256(raw). A leaked token's readable nonce claim is therefore useless at Core.
   const appleNonce = apple ? await sha256hex(st.apple_nonce!) : ""
+  const googleNonce = google ? await sha256hex(st.google_nonce!) : ""
   const head = `${google ? `<script src="https://accounts.google.com/gsi/client" async></script>` : ""}${apple ? `<meta name="appleid-signin-client-id" content="${esc(appleId)}"><meta name="appleid-signin-scope" content="name email"><meta name="appleid-signin-redirect-uri" content="${esc(origin(env))}/authorize/apple"><meta name="appleid-signin-state" content="${esc(s)}"><meta name="appleid-signin-nonce" content="${esc(appleNonce)}"><meta name="appleid-signin-use-popup" content="false"><script src="https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js" async></script>` : ""}`
   const scripts: PageScripts = google && apple ? "google_apple" : google ? "google" : apple ? "apple" : "none"
   return page(env, "Sign in to Sedra", `${head}<h1>${anyLogin ? "Sign in to connect" : "Connect an AI assistant"}</h1>${clientHeader(st)}
 ${message ? `<p class="err">${esc(message)}</p>` : ""}
-${google ? `<div id="g_id_onload" data-client_id="${esc(googleId)}" data-ux_mode="redirect" data-login_uri="${esc(googleLoginUri(env.PUBLIC_URL))}" data-nonce="${esc(st.google_nonce)}" data-auto_prompt="false"></div><div class="g_id_signin" data-type="standard" data-size="large" data-width="320" data-text="continue_with"></div>` : ""}
+${google ? `<div id="g_id_onload" data-client_id="${esc(googleId)}" data-ux_mode="redirect" data-login_uri="${esc(googleLoginUri(env.PUBLIC_URL))}" data-nonce="${esc(googleNonce)}" data-auto_prompt="false"></div><div class="g_id_signin" data-type="standard" data-size="large" data-width="320" data-text="continue_with"></div>` : ""}
 ${apple ? `<div id="appleid-signin" data-color="black" data-border="false" data-type="continue" data-height="44"></div>` : ""}
 ${email ? `${google || apple ? `<div class="sep">or with email</div>` : ""}
 <form method="post" action="/authorize/email/start" autocomplete="on"><input type="hidden" name="s" value="${esc(s)}">${csrfField(st)}
@@ -433,8 +437,9 @@ export const authorizeHandler = {
       return signedIn(env, request, s, r.json)
     }
 
-    // 2b. Google (GIS redirect mode). login_uri is the fixed registered URL. The ID token's nonce names the
-    // authorization (Core verifies the token and the nonce); that authorization must be one this browser opened
+    // 2b. Google (GIS redirect mode). login_uri is the fixed registered URL. The ID token's nonce (SHA-256 of the
+    // authorization's raw nonce) names the authorization; Core verifies the token against the RAW nonce, which only
+    // this gateway holds (the token alone is not enough at Core). That authorization must be one this browser opened
     // (login-binding cookie), and g_csrf_token double-submit is checked.
     if (url.pathname === "/authorize/google" && request.method === "POST") {
       if (url.search) return blocked(env)
@@ -443,7 +448,7 @@ export const authorizeHandler = {
       const s = nonce ? await env.OAUTH_KV.get(`gnonce:${nonce}`) : null
       if (!browserOpened(request, env.PUBLIC_URL, s)) return expired(env)
       const st = await getState(env, s)
-      if (!st || !st.google_nonce || st.google_nonce !== nonce) return expired(env)
+      if (!st || !st.google_nonce || (await sha256hex(st.google_nonce)) !== nonce) return expired(env)
       const csrfBody = f("g_csrf_token"), csrfCookie = readCookie(request, "g_csrf_token")
       if (!csrfBody || csrfBody !== csrfCookie) return loginPage(env, request, s!, st, "Google sign-in could not be verified. Try again.")
       const r = await core(env, request, "/sedra/app/auth/google", { body: { id_token: f("credential"), nonce: st.google_nonce, device_name: DEVICE_NAME } })
