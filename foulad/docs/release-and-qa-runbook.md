@@ -5,12 +5,49 @@ without any cloud session holding a production credential. Production acceptance
 (`.github/workflows/foulad-production-acceptance.yml`), with dedicated QA credentials stored as secrets of the
 GitHub environment `production-qa`.
 
+**State on 2026-11-30.** sfoulad/sedra#43 (QA-scoped test credential, merge `c29e6c6320`) is live. Production
+accepts only the **QA secret**: Railway holds only its hash `SEDRA_QA_AUTH_SECRET_SHA256`, and the secret itself is
+meant to live only in the GitHub environment `production-qa` as `SEDRA_QA_AUTH_SECRET`. The development secret
+`FOULAD_DEV_AUTH_SECRET` was **deleted from Railway production** after the green regression; production ignores it
+even if it is ever set again (it is accepted only by a positively identified local process). The protected
+environments `production-qa` and `production-deploy` and their secrets are created by the owner (P2/P3, the kit in
+`sfoulad/sedra-internal-contracts` `qa/github-setup/`); until then these workflows cannot run.
+
 | Stage | Where | Credentials |
 | --- | --- | --- |
-| 1. Development | Claude Code cloud session (SessionStart hook) | local only (local `FOULAD_DEV_AUTH_SECRET`, never the production value) |
+| 1. Development | Claude Code cloud session (SessionStart hook) | local only (a local `FOULAD_DEV_AUTH_SECRET`; production has none) |
 | 2. Local QA (release candidate) | same session: `medusa build`, RC on port 9177, local suites | local only |
 | 3. Deployment | backend: fast-forward `foulad/main`, Railway auto-deploys; MCP gateway: `foulad-mcp-gateway-deploy` | GitHub push access; the Cloudflare token only in environment `production-deploy` |
 | 4. Post-deploy validation | `foulad-production-acceptance`, started by Railway's deployment status (or by hand), approved by the owner | environment secrets of `production-qa`, released only to `foulad/main` after approval |
+
+## Release sequence
+
+Owner-approved order for 2026-11-30 (authoritative list: `sfoulad/sedra-internal-contracts` `backlog/BACKLOG.md`):
+
+| # | Change | State |
+| --- | --- | --- |
+| 1 | #43 QA-scoped auth (CORE-010) | released `c29e6c6320`; regression with the QA secret 10/10 suites |
+| 2 | Remove `FOULAD_DEV_AUTH_SECRET` from Railway production (CORE-011) | done |
+| 3 | #48 Specialist identity (CORE-012) | merged `aa37db67e3` |
+| 4 | #32 these workflows and this runbook (CORE-013) | in review; runnable after the owner's P2/P3 |
+| 5 | #45 Living Office core (CORE-014) | queued |
+| then | #34, #37, #39, #41, #40 (CORE-016 to CORE-020), one at a time | queued |
+
+Every release follows the same steps:
+
+1. The branch is up to date with `foulad/main` (normal merge, no force push), CI is green, and an independent review
+   approved it.
+2. Any runtime precondition is in place first (for #43: the QA hash in Railway, set without a redeploy).
+3. The lead merges into `foulad/main`; Railway deploys (section 3). Only one change is in flight at a time.
+4. Railway's status `Sedra - sedra-backend` reports success for the merge commit, and `/health` answers 200.
+5. Post-deploy validation with the QA secret: the 10 regression suites (section 4), sequentially.
+6. Follow-up clean-up only after a green run (for #43: deleting the development secret from Railway).
+7. A release record in `sfoulad/sedra-internal-contracts` `releases/` (merge SHA, CI, Railway, per-suite counts;
+   ids, never values).
+
+Until P2/P3 is done, step 5 is run by the lead Sedra-Core session with the owner's
+`qa/run-regression.sh` (`sfoulad/sedra-internal-contracts`), which reads the QA secret from a local mode-600 file
+(`QA_AUTH_SECRET_FILE`) and never prints it. Afterwards it runs only in GitHub Actions (section 4).
 
 ## 1. Development
 
@@ -123,10 +160,13 @@ deployment's ref; if it does not, dispatch by hand.
 2. The owner reads the preflight summary and approves the `production-qa` deployment.
 3. `acceptance` runs sequentially, one suite per step, each with only the variables it reads (table below):
    checklist (`onboarding-checklist-production`, `mcp-merchant-acceptance-production`, `prod-claude-flow` only if it
-   is ever committed), then the regression (`compat-check`, `onboarding-prod-acceptance`, `address-acceptance`,
+   is ever committed), then the regression, in the order of the owner's `qa/run-regression.sh` with the same
+   20-second pause between suites (`compat-check`, `onboarding-prod-acceptance`, `address-acceptance`,
    `core-acceptance`, `app-acceptance`, `customer-accounts-acceptance`, `booking-acceptance`,
    `merchant-ai-acceptance`, `offline-payments-acceptance`, `payments-acceptance`). A failing suite does not stop the
-   following ones; the job fails at the end.
+   following ones; the job fails at the end. Every suite gets the QA secret as `DEV_AUTH_SECRET` (the variable name
+   the suites read) from `SEDRA_QA_AUTH_SECRET`, and its fixtures from the `QA_PK_*` and `QA_OPERATOR_TOKEN`
+   secrets.
 4. Expected results (last known): checklist A1-A20 18 PASS + 2 OWNER-ONLY (A2, A3), S1-S6 PASS; MCP 5 PASS
    (M1, M2, M5, M6, M7), NOT CONFIGURED M3/M4, NOT AVAILABLE M8; every regression suite passes.
 5. Report to the owner, keeping the automated results separate from MANUAL real-merchant acceptance (the 5 manual
@@ -174,9 +214,11 @@ with fictional `+1 NXX 555-01XX` numbers, so no Firebase test number is needed.
 `QA_ISOLATION_READONLY_TOKEN`, `QA_FINANCE_TOKEN`, `QA_REGION_QA_SHOP`, `QA_REGION_QA_MARKET`) set, it builds the
 object from them; otherwise it reads the local `SECRETS` file as before. No secrets file exists for production.
 
-### What the production `FOULAD_DEV_AUTH_SECRET` grants
+### What the QA secret grants in production
 
-Production has `NODE_ENV=production`, so `devSessionsRestricted()` is true and the secret grants only:
+The development secret no longer grants anything in production (deleted from Railway; ignored even if set). The
+QA secret grants only what the development secret used to grant there, and is confined regardless of `NODE_ENV`
+(section "QA-scoped credentials"):
 
 - `POST /sedra/app/auth/dev`: sign-in for **reserved test emails only** (`*.test`, `*.example`, `*.localhost`,
   `example.com/net/org`), creating the account if needed; never a platform admin (the super-admin bootstrap is
@@ -186,11 +228,10 @@ Production has `NODE_ENV=production`, so `devSessionsRestricted()` is true and t
 - Customer and merchant email sign-in (`x-sedra-dev-secret`): the one-time code is returned instead of mailed, test
   emails only.
 - Developer phone verification: fictional `+1 NXX 555-01XX` numbers only.
-- `GET /sedra/app/diagnostics/client-ip`: the caller's own client-IP view.
 
-It is therefore effectively a QA-scoped credential, but its safety rested on the runtime being recognised as
-production. `feat/qa-scoped-auth` (below) replaces it in production with a hash-only QA secret and makes the
-development secret local-only.
+The client-IP diagnostics (`GET /sedra/app/diagnostics/client-ip`) stay development-only. Before #43 the
+development secret granted the same in production, but its safety rested on the runtime being recognised as
+production; #43 replaced it with the hash-only QA secret.
 
 ## Recommended design and residual risks
 
@@ -233,14 +274,14 @@ Residual risks:
   API, but approve only in the GitHub UI and treat an approval you did not make as an incident.
 - `workflow_call` from a post-deploy job in this repository inherits the same environment gate.
 
-## QA-scoped credentials (backend: `feat/qa-scoped-auth`)
+## QA-scoped credentials (backend: #43, live since `c29e6c6320`)
 
 Railway secrets stay in Railway. A Railway token in GitHub was rejected: the project token reads every production
 variable (`DATABASE_URL`, `JWT_SECRET`, `APP_JWT_SECRET`, `COOKIE_SECRET`, `SEDRA_SECRETS_KEY`,
 `MCP_GATEWAY_SHARED_SECRET`, `EDGE_API_KEY`, APNs key, `FOULAD_ADMIN_PASSWORD`, ...) and can change variables and
 deploy.
 
-Implemented on `feat/qa-scoped-auth` (based on `chore/dev-environment-isolation`, PR #33):
+Implemented by #43 (`feat/qa-scoped-auth`, on top of #33):
 
 - `foulad/apps/backend/src/lib/foulad/qa-auth.ts`. Production stores only `SEDRA_QA_AUTH_SECRET_SHA256` (64 hex
   characters, the SHA-256 of the QA secret). `qaSecretMatches()` hashes the presented value and compares it in
@@ -260,13 +301,17 @@ Implemented on `feat/qa-scoped-auth` (based on `chore/dev-environment-isolation`
   - session provider `qa`, confined to test businesses on every request with `platformAdmin: false`.
 - QA sessions are audited. Sign-in writes `auth.qa_session.create`, and every audit row of a QA session carries
   the channel suffix `.qa`.
-- **Order of deployment:** before `feat/qa-scoped-auth` reaches production, the owner sets
-  `SEDRA_QA_AUTH_SECRET_SHA256` in Railway and the matching `SEDRA_QA_AUTH_SECRET` in GitHub. Without them,
-  developer sign-in disappears from production and production acceptance fails at sign-in. After a green run,
-  delete `FOULAD_DEV_AUTH_SECRET` from Railway production; it no longer has any effect there.
-- **Until then (interim):** `SEDRA_QA_AUTH_SECRET` has to equal Railway's current `FOULAD_DEV_AUTH_SECRET`, a
-  duplicated value. Rotate both together if the GitHub copy may have leaked. Once the hash is live, the
-  duplication ends: the GitHub value is a new random secret and Railway holds only its hash.
+- **Rollout (done 2026-11-30):** `SEDRA_QA_AUTH_SECRET_SHA256` was set in Railway from the QA secret (a value separate from the development secret)
+  (hash only, no redeploy), #43 was merged and deployed, the regression passed with the QA secret (10/10 suites),
+  and then `FOULAD_DEV_AUTH_SECRET` was deleted from Railway production. After the deploy the old development
+  secret was checked to be refused, and a QA session to be neither super admin nor platform admin, to see only
+  test businesses, and to get 403 from the admin API.
+- The QA secret and the development secret never share a value. There is no interim duplicate any more.
+- **Handover:** the QA secret reaches `SEDRA_QA_AUTH_SECRET` in `production-qa` only through the owner's encrypted
+  P2/P3 handover (`qa/github-setup/`: `make-bundle.sh` on the Sedra-Core side, `2-apply.sh` on the owner's machine).
+- **Rotation:** generate a new value, set its SHA-256 as Railway `SEDRA_QA_AUTH_SECRET_SHA256` and the value as
+  `SEDRA_QA_AUTH_SECRET` in `production-qa` at the same time, then run the acceptance. Production acceptance fails
+  at sign-in while the two disagree.
 
 ## QA isolation (audited surfaces)
 
@@ -302,12 +347,12 @@ development sessions must not hold production credentials.
 
 Prerequisites:
 
-1. `feat/qa-scoped-auth` is deployed. It adds `GET /sedra/app/businesses/:tenant/storefront-key` (owners only:
+1. #43 is deployed (it is, since `c29e6c6320`). It adds `GET /sedra/app/businesses/:tenant/storefront-key` (owners only:
    the business's publishable key, public by design), so no platform-admin route is needed.
 2. `production-qa` holds `SEDRA_QA_AUTH_SECRET`.
-3. `production-qa` has the variable `QA_REISSUE_PUBLIC_KEY`, set up as follows. On your own machine:
-   `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out ~/.config/sedra/qa-reissue.key && chmod 600 ~/.config/sedra/qa-reissue.key && openssl pkey -in ~/.config/sedra/qa-reissue.key -pubout`.
-   Paste the public key as the variable `QA_REISSUE_PUBLIC_KEY`. It is not a secret.
+3. `production-qa` has the variable `QA_REISSUE_PUBLIC_KEY`. The owner kit's `1-prepare.sh` sets it from the key
+   pair it creates in `~/.sedra-handover/` (private key `~/.sedra-handover/private.pem`, mode 600, never leaves the
+   owner's machine). The public key is not a secret.
 
 Steps (each run waits for your approval):
 
@@ -328,7 +373,7 @@ Steps (each run waits for your approval):
    ```bash
    ( # subshell: a failed check stops here without closing your terminal
      set -e
-     K=$(mktemp) && openssl pkeyutl -decrypt -inkey ~/.config/sedra/qa-reissue.key -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -in a/key.bin -out "$K"
+     K=$(mktemp) && openssl pkeyutl -decrypt -inkey ~/.sedra-handover/private.pem -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -in a/key.bin -out "$K"
      MK=$(printf 'mac:%s' "$(cat "$K")" | openssl dgst -sha256 -r | cut -c1-64)   # verify before decrypting (encrypt-then-MAC)
      [ "$(openssl dgst -sha256 -mac HMAC -macopt "hexkey:$MK" -r a/qa-credentials.json.enc | cut -c1-64)" = "$(cat a/qa-credentials.json.enc.hmac)" ] || { echo "tampered artifact"; rm -f "$K"; exit 1; }
      J=$(openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in a/qa-credentials.json.enc -pass "file:$K"); rm -f "$K"
@@ -338,6 +383,10 @@ Steps (each run waits for your approval):
      done
    ) && rm -rf a
    ```
+
+   This artifact is not the P2/P3 handover bundle: the kit's `2-apply.sh` reads `make-bundle.sh` output
+   (`key.bin.enc` + `data.enc` in a tar file, no MAC); the re-issue artifact (`key.bin`, `qa-credentials.json.enc`
+   and its `.hmac`) is opened with the commands above.
 
 4. **Verify.** Run `foulad-production-acceptance` (`suites=all`).
 5. **Revoke the lost clients** only after a green run: `mode=revoke`, `revoke_ids=<ids from the plan>`. Record
@@ -377,48 +426,50 @@ would be broader than the credentials it stores.
 - **Cannot:**
   - read Railway variables or logs, change Railway settings or redeploy by hand;
   - deploy, roll back or tail the Worker by hand;
-  - run the production suites (no QA secret);
+  - run the production suites in GitHub Actions without the owner's approval of `production-qa`;
   - set GitHub secrets.
 
 ## Missing-secrets inventory
 
 | Name | Purpose | Needed by | Storage | Created by | Rotation |
 | --- | --- | --- | --- | --- | --- |
-| `SEDRA_QA_AUTH_SECRET` | QA sign-in secret, passed to the suites as `DEV_AUTH_SECRET` | every production suite; the credential re-issue | GitHub environment secret, `production-qa` | owner | Interim: equals Railway `FOULAD_DEV_AUTH_SECRET`; rotate both together. After `feat/qa-scoped-auth`: new random value, hash in Railway; rotate at least quarterly and after any suspected log leak. |
+| `SEDRA_QA_AUTH_SECRET` | QA sign-in secret, passed to the suites as `DEV_AUTH_SECRET` | every production suite; the credential re-issue | GitHub environment secret, `production-qa` | owner, through the P2/P3 encrypted handover (`2-apply.sh`) | with `SEDRA_QA_AUTH_SECRET_SHA256` (section "QA-scoped credentials"); at least quarterly and after any suspected log leak |
 | `QA_PK_QA_SHOP`, `QA_PK_QA_MARKET`, `QA_PK_NOQAT` (`QA_PK_ARAB_BACKUP` optional) | storefront publishable keys of the QA businesses | suites through `loadFixtures()` | GitHub environment secrets, `production-qa` (public by design; stored as secrets for masking) | owner, from the re-issue artifact | only if the key is re-created |
 | `QA_OPERATOR_TOKEN` | QA operator API client: manager on qa-shop, preset operator | onboarding-prod, address, app, customer-accounts, merchant-ai, offline-payments | GitHub environment secret, `production-qa` | owner, from the re-issue artifact | 365-day expiry; re-issue, verify, then revoke the old one |
 | `QA_ISOLATION_READONLY_TOKEN`, `QA_FINANCE_TOKEN` | MCP gateway e2e tests and local `acceptance.mjs` only | not the production list | not needed now | — | — |
-| `QA_REISSUE_PUBLIC_KEY` | RSA public key the re-issue encrypts for | credential re-issue | GitHub environment **variable**, `production-qa` | owner (private key stays on the owner's machine) | when the private key may be exposed |
+| `QA_REISSUE_PUBLIC_KEY` | RSA public key the re-issue encrypts for | credential re-issue | GitHub environment **variable**, `production-qa` | owner, by `1-prepare.sh` (private key stays in `~/.sedra-handover/`) | when the private key may be exposed |
 | `CLOUDFLARE_MCP_DEPLOY_TOKEN` | Workers deploy for the MCP gateway | `foulad-mcp-gateway-deploy` | GitHub environment secret, `production-deploy` | owner | yearly (token TTL) or on leak |
-| `CLOUDFLARE_ACCOUNT_ID` | account id for wrangler | `foulad-mcp-gateway-deploy` | GitHub environment secret (or variable), `production-deploy` | owner | — |
-| `SEDRA_QA_AUTH_SECRET_SHA256` | hash of the QA secret that the backend checks | backend (production) | Railway variable, sedra-backend | owner, before deploying `feat/qa-scoped-auth` | with `SEDRA_QA_AUTH_SECRET` |
-| `FOULAD_DEV_AUTH_SECRET` | development sign-in | local development and CI only | Railway: **delete** after `feat/qa-scoped-auth` is live and green | owner | — |
+| `CLOUDFLARE_ACCOUNT_ID` | account id for wrangler | `foulad-mcp-gateway-deploy` | GitHub environment secret, `production-deploy` (the workflow reads `secrets.CLOUDFLARE_ACCOUNT_ID`) | owner | — |
+| `SEDRA_QA_AUTH_SECRET_SHA256` | hash of the QA secret that the backend checks | backend (production) | Railway variable, sedra-backend | set 2026-11-30, before #43 deployed | with `SEDRA_QA_AUTH_SECRET` |
+| `FOULAD_DEV_AUTH_SECRET` | development sign-in | local development and CI (a fixed non-production value; the CI suites sign in with a per-run QA secret) | **deleted from Railway production 2026-11-30**; must never be set there again (ignored if it is) | — | — |
 | `QA_FIREBASE_PHONE_TEST` | — | no suite reads it | not needed | — | — |
 | Worker `GOOGLE_WEB_CLIENT_ID`, `APPLE_SERVICES_ID`, email provider | MCP direct sign-in (checks M3/M4) | MCP gateway feature, not CI | Worker variables/secrets | owner (feature decision) | provider rules |
 | `RAILWAY_TOKEN`, `CLOUDFLARE_API_TOKEN` in the cloud development environment | — | no longer needed | **remove** | owner | — |
 
 ## Owner steps (values are never shown or pasted in chat)
 
-1. **Environment `production-qa`** (github.com/sfoulad/sedra → Settings → Environments → New environment):
-   - required reviewer `sfoulad`, "Allow administrators to bypass" off;
-   - Deployment branches and tags → Selected → branch rule `foulad/main`;
-   - secrets: `SEDRA_QA_AUTH_SECRET`; later `QA_PK_QA_SHOP`, `QA_PK_QA_MARKET`, `QA_PK_NOQAT`, optionally
-     `QA_PK_ARAB_BACKUP`, and `QA_OPERATOR_TOKEN` (re-issue step 3);
-   - variable: `QA_REISSUE_PUBLIC_KEY`.
-2. **Environment `production-deploy`**:
-   - required reviewer `sfoulad`, admin bypass off, branch rule `foulad/main`;
-   - secrets `CLOUDFLARE_MCP_DEPLOY_TOKEN` (permissions above) and `CLOUDFLARE_ACCOUNT_ID`.
-3. **QA secret, interim:** in Railway, sedra-backend → Variables, copy `FOULAD_DEV_AUTH_SECRET` (or first rotate it
-   to a fresh `openssl rand -base64 48 | tr -d '\n=+/' | cut -c1-48`, which redeploys) and paste it as
-   `SEDRA_QA_AUTH_SECRET` in `production-qa`. Clear the clipboard.
-4. **QA secret, target (before deploying `feat/qa-scoped-auth`):**
-   - generate a new secret on your machine;
-   - set it as `SEDRA_QA_AUTH_SECRET` in `production-qa`;
-   - set `printf %s "<secret>" | shasum -a 256 | cut -c1-64` as Railway `SEDRA_QA_AUTH_SECRET_SHA256`;
-   - deploy, run the acceptance, then delete Railway `FOULAD_DEV_AUTH_SECRET`.
-5. **Re-issue the QA credentials:** section "Re-issuing the production QA credentials" (plan, issue, store, verify,
-   then revoke).
-6. **Cloud environment:** remove `RAILWAY_TOKEN` and `CLOUDFLARE_API_TOKEN`; keep a local-only
-   `FOULAD_DEV_AUTH_SECRET` for development.
-7. In Railway, confirm `NODE_ENV=production` on sedra-backend. `feat/qa-scoped-auth` no longer depends on it
-   for QA confinement.
+P2/P3 is one session with the kit in `sfoulad/sedra-internal-contracts` `qa/github-setup/` (its README has the
+details). These workflows use exactly these environments and names, and nothing else:
+
+| Environment | Secrets | Variables |
+| --- | --- | --- |
+| `production-qa` | `SEDRA_QA_AUTH_SECRET`, `QA_PK_QA_SHOP`, `QA_PK_QA_MARKET`, `QA_PK_NOQAT`, `QA_PK_ARAB_BACKUP`, `QA_OPERATOR_TOKEN` | `QA_REISSUE_PUBLIC_KEY` |
+| `production-deploy` | `CLOUDFLARE_MCP_DEPLOY_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | none |
+
+1. `1-prepare.sh`: creates `production-qa` and `production-deploy` (required reviewer `sfoulad`, administrator
+   bypass off, deployments from `foulad/main` only), a one-time key pair in `~/.sedra-handover/`, and the variable
+   `QA_REISSUE_PUBLIC_KEY`. Send Sedra-Core the printed public key.
+2. `2-apply.sh sedra-qa-bundle.enc`: Sedra-Core sends the bundle (`make-bundle.sh`, encrypted to that key); it sets
+   the six `production-qa` secrets above, printing names only. Delete the bundle afterwards.
+3. Cloudflare: create the deploy token (permissions in "Protected deployment"), then
+   `gh secret set CLOUDFLARE_MCP_DEPLOY_TOKEN --env production-deploy --repo sfoulad/sedra` and
+   `gh secret set CLOUDFLARE_ACCOUNT_ID --env production-deploy --repo sfoulad/sedra` (both prompt for the value).
+4. Tell Sedra-Core "GitHub setup done". Sedra-Core checks the names only, then dispatches
+   `foulad-production-acceptance` (`suites=all`) on `foulad/main` and you approve it in the GitHub UI. Record the
+   first green run in `releases/`.
+5. Later, only when needed: re-issue the QA credentials (section "Re-issuing the production QA credentials").
+6. Cloud environment: no `RAILWAY_TOKEN` or `CLOUDFLARE_API_TOKEN`; a local-only `FOULAD_DEV_AUTH_SECRET` for
+   development.
+
+Already done (2026-11-30): `SEDRA_QA_AUTH_SECRET_SHA256` in Railway, #43 deployed, `FOULAD_DEV_AUTH_SECRET`
+deleted from Railway production. Keep `NODE_ENV=production` on sedra-backend; QA confinement no longer depends on it.

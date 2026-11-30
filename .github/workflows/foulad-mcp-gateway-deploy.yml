@@ -66,4 +66,5 @@ jobs:
     with:
       suites: checklist
       wait_for_deploy: false
-    secrets: inherit
+    # No `secrets: inherit`: the called acceptance job reads only the secrets of its own environment
+    # (production-qa, behind the owner's approval), so the caller passes none.
