@@ -264,6 +264,8 @@ app.get("/products/:handle", async (c) => {
   }
   const cat = p.categories?.[0]
   const [delivery, canOrder] = await Promise.all([store.deliveryOptions(), canTakeOrders(store, ctx)])
+  // One sticky bar on mobile: the product's buy bar replaces the tab bar (SFX-14).
+  ctx.hideTabs = true
   const vat = vatFactor({ variants: [chosen] })
   const ar = ctx.locale === "ar"
   const soldOut = variants.every((v) => stockOf(v) <= 0)
@@ -271,7 +273,8 @@ app.get("/products/:handle", async (c) => {
     <Layout ctx={ctx} title={`${title} · ${ctx.tenant.name}`} description={desc} jsonLd={jsonLd} canonical={url}>
       <div class="pdp">
         <div class="gallery-wrap">
-          <div class="pgallery" aria-label={ctx.t.photos}>{images.length ? images.map((u, i) => <figure><Pic src={u} alt={i === 0 ? title : ""} eager={i === 0} sizes="(max-width: 760px) 100vw, 560px" />{images.length > 1 ? <figcaption>{i + 1} / {images.length}</figcaption> : null}</figure>) : <figure class="noimg" />}</div>
+          <div class="pgallery" role="region" aria-label={ctx.t.photos} tabindex={images.length > 1 ? 0 : undefined}>{images.length ? images.map((u, i) => <figure id={`m-${i + 1}`}><Pic src={u} alt={i === 0 ? title : fmt(ctx.t.photo_n, `${i + 1} / ${images.length}`)} eager={i === 0} sizes="(max-width: 760px) 100vw, 560px" />{images.length > 1 ? <figcaption aria-hidden="true"><bdi dir="ltr">{i + 1} / {images.length}</bdi></figcaption> : null}</figure>) : <figure class="noimg" />}</div>
+          {images.length > 1 ? <nav class="thumbs" aria-label={ctx.t.photos}>{images.map((u, i) => <a href={`#m-${i + 1}`} aria-label={fmt(ctx.t.photo_n, `${i + 1} / ${images.length}`)}><Pic src={u} sizes="72px" /></a>)}</nav> : null}
         </div>
         <div class="pinfo">
           <a class="small muted" href={cat ? `/products?category=${cat.id}` : "/products"}>{cat ? loc(ctx.locale, cat.name, cat.name_ar) : ctx.t.back}</a>
@@ -300,9 +303,10 @@ app.get("/products/:handle", async (c) => {
               <input id="qty" class="qty" type="number" name="quantity" min="1" max={String(Math.max(1, Math.min(stock, 20)))} value="1" inputmode="numeric" />
             </div>
             <div class="buybar">
+              <span class="price mob" aria-hidden="true">{money(amount, currency, ctx.locale)}</span>
               <button class="btn" type="submit">{ctx.t.add_to_cart}</button>
-              <button class="btn ghost" type="submit" name="buy_now" value="1">{ctx.t.buy_now}</button>
             </div>
+            <button class="btn ghost buy-now" type="submit" name="buy_now" value="1">{ctx.t.buy_now}</button>
           </form>}
           {desc ? <div class="desc"><p>{desc}</p></div> : null}
           {delivery.length ? (
