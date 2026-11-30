@@ -77,7 +77,7 @@ const ENDPOINTS = [
   APP("/admin/finance/commissions"), APP("/admin/finance/overview"), APP(`/admin/analytics?tenant=${T}&interval=week`),
   APP(`/businesses/${T}/reports/sales`), APP(`/businesses/${T}/reports/transactions`), APP(`/businesses/${T}/reports/marketplace`),
   // Build 5 (merchant experience) and the free website address.
-  APP(`/businesses/${T}/website/address`), APP(`/businesses/${T}/dashboard`), APP(`/businesses/${T}/api-clients`), APP("/website-address?address=fouladstore"),
+  APP(`/businesses/${T}/website/address`), APP(`/businesses/${T}/dashboard`), APP(`/businesses/${T}/api-clients`), APP("/website-address?address=admin"),
   { path: "/sedra/sites/resolve?address=midadstore", auth: "none" },
   STORE("/tenant"), STORE("/categories"), STORE("/site"), STORE("/payment-providers"), { ...STORE("/booking/services"), pk: "booking" }, { ...STORE("/booking/locations"), pk: "booking" },
   // Read-only capabilities the Sedra app calls through /sedra/app/invoke (tenant: business handle, or none).
