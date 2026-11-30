@@ -105,8 +105,15 @@ export const periodView = (f: Filters) => ({ from: f.from.toISOString(), to: f.t
 export const filtersView = (f: Filters) => Object.fromEntries(Object.entries({ environment: f.environment, tenant_id: f.tenantId, currency: f.currency, channel: f.channel, payment_provider: f.payment_provider, payment_status: f.payment_status, category: f.category, vendor: f.vendor, marketplace_id: f.marketplaceId, settlement_status: f.settlement_status, plan: f.plan, status: f.status, invoice_status: f.invoice_status }).filter(([, v]) => v !== undefined))
 
 /** Calendar bucket label of an instant in a timezone: 2026-11-28 | 2026-11-23 (week, Monday) | 2026-11 | 2026-Q4 | 2026. */
+const bucketFormats = new Map<string, Intl.DateTimeFormat>()
+const bucketFormat = (tz: string) => {
+  let fmt = bucketFormats.get(tz)
+  if (!fmt) { fmt = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", weekday: "short" }); bucketFormats.set(tz, fmt) }
+  return fmt
+}
 export function bucketOf(d: Date, interval: Interval, tz: string) {
-  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", weekday: "short" }).formatToParts(d).map((x) => [x.type, x.value]))
+  // One formatter per timezone (validated by parseFilters): creating one per row was a large share of report CPU.
+  const p = Object.fromEntries(bucketFormat(tz).formatToParts(d).map((x) => [x.type, x.value]))
   const y = Number(p.year), m = Number(p.month), day = Number(p.day)
   if (interval === "year") return `${y}`
   if (interval === "quarter") return `${y}-Q${Math.floor((m - 1) / 3) + 1}`
@@ -358,19 +365,21 @@ export const SALES_DEFINITIONS = {
 export async function salesReport(c: C, f: Filters, opts: { breakdowns?: boolean } = {}) {
   const rows = await salesRows(c, f)
   const live = rows.filter((r) => !r.canceled)
-  const series = groupAgg(rows, (r) => bucketOf(r.created_at, f.interval, f.timezone)).map(({ key, by_currency }) => ({ bucket: key, by_currency })).sort((a, b) => a.bucket.localeCompare(b.bucket))
+  // Each aggregation is synchronous; the event loop is released between them so other requests keep flowing.
+  const step = async <T>(fn: () => T) => { await yieldToEventLoop(); return fn() }
+  const series = (await step(() => groupAgg(rows, (r) => bucketOf(r.created_at, f.interval, f.timezone)))).map(({ key, by_currency }) => ({ bucket: key, by_currency })).sort((a, b) => a.bucket.localeCompare(b.bucket))
   const out: any = {
     domain: "merchant_sales", is_sedra_revenue: false, period: periodView(f), filters: filtersView(f),
-    summary: { by_currency: aggregate(rows) }, series,
+    summary: { by_currency: await step(() => aggregate(rows)) }, series,
     definitions: SALES_DEFINITIONS,
   }
   if (opts.breakdowns !== false) {
     out.breakdowns = {
-      by_category: groupAgg(rows, (r) => (r.kind === "order" ? "product" : "reservation")),
-      by_channel: groupAgg(rows, (r) => r.channel),
-      by_payment_method: groupAgg(rows, (r) => r.payment_method),
-      by_payment_status: groupAgg(live, (r) => r.payment_status),
-      by_business: groupAgg(rows, (r) => r.tenant_id, (r) => ({ tenant_id: r.tenant_id, handle: r.handle, name: r.business })),
+      by_category: await step(() => groupAgg(rows, (r) => (r.kind === "order" ? "product" : "reservation"))),
+      by_channel: await step(() => groupAgg(rows, (r) => r.channel)),
+      by_payment_method: await step(() => groupAgg(rows, (r) => r.payment_method)),
+      by_payment_status: await step(() => groupAgg(live, (r) => r.payment_status)),
+      by_business: await step(() => groupAgg(rows, (r) => r.tenant_id, (r) => ({ tenant_id: r.tenant_id, handle: r.handle, name: r.business }))),
       by_vendor: await vendorSales(c, f),
     }
   }
