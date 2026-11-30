@@ -7,7 +7,8 @@ import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 
 jest.mock("../scope", () => ({ TenantScope: {} }))
 jest.mock("../onboarding/commercial-gate", () => ({ cartOfPaymentCollection: async () => "cart_1" }))
-import { markSessionEmail, phoneCheckoutEmailGuard } from "../phone-checkout-email"
+import { assertCartEmailAllowed, markSessionEmail, phoneCartTransfer, phoneCheckoutEmailGuard } from "../phone-checkout-email"
+import { phoneSessionCartRedaction } from "../step-up"
 import middlewares from "../../../api/middlewares"
 
 const SECRET = "s".repeat(32)
@@ -30,13 +31,19 @@ function world(o: { accountCreated?: Date } = {}) {
 }
 const phone = { authorization: `Bearer ${jwt.sign({ actor_id: "cus_1", actor_type: "customer", auth_identity_id: "ai_phone", sedra_amr: "phone", auth_time: now() - 60, sf_since: now() - 60 }, SECRET)}` }
 const strong = { authorization: `Bearer ${jwt.sign({ actor_id: "cus_1", actor_type: "customer", auth_identity_id: "ai_code", sedra_amr: "email_code", auth_time: now() - 60 }, SECRET)}` }
-async function run(mw: any, w: any, headers: any, opts: { params?: any; body?: any; aiId?: string } = {}) {
+/**
+ * Runs a middleware; when it calls next(), `route` plays the Medusa route (status and answer), like the real chain.
+ */
+async function run(mw: any, w: any, headers: any, opts: { params?: any; body?: any; aiId?: string; route?: (req: any) => { status?: number; body: any } } = {}) {
   const req: any = { scope: w.container, headers, params: opts.params ?? {}, body: opts.body ?? {}, auth_context: { actor_type: "customer", actor_id: "cus_1", auth_identity_id: opts.aiId ?? "ai_phone" } }
   const res: any = { statusCode: 200, status(n: number) { this.statusCode = n; return this }, json(b: any) { this.body = b; return this } }
-  const next = jest.fn()
+  const next = jest.fn(() => { if (opts.route) { const r = opts.route(req); if (r.status) res.status(r.status); res.json(r.body) } })
   await mw(req, res, next)
-  return { res, next }
+  await new Promise((r) => setTimeout(r, 5))
+  return { req, res, next }
 }
+/** Medusa's cart update: stores the email and answers with the cart. */
+const updateRoute = (w: any) => (req: any) => { w.carts.cart_1.email = req.body.email; return { body: { cart: { ...w.carts.cart_1 } } } }
 /** What Medusa's completion does with the cart email: it becomes the order's (and the confirmation's) recipient. */
 const placeOrder = (w: any) => ({ email: w.carts.cart_1.email })
 
@@ -47,13 +54,12 @@ describe("phone session checkout email", () => {
     expect([refused.res.statusCode, refused.res.body.reason, refused.next.mock.calls.length]).toEqual([400, "checkout_email_required", 0])
     expect(w.carts.cart_1.email).toBeNull()
     // The shopper enters an email at checkout (Medusa's cart update stores it).
-    await run(markSessionEmail(), w, phone, { params: { id: "cart_1" }, body: { email: "Me.Now@example.com" } })
-    w.carts.cart_1.email = "me.now@example.com"
+    await run(markSessionEmail(), w, phone, { params: { id: "cart_1" }, body: { email: " Me.Now@example.com" }, route: updateRoute(w) })
     const ok = await run(phoneCheckoutEmailGuard("cart"), w, phone, { params: { id: "cart_1" } })
     expect(ok.next).toHaveBeenCalled()
     const order = placeOrder(w)
     expect(order.email).not.toBe(OLD_EMAIL)
-    expect(order.email).toBe("me.now@example.com")
+    expect(order.email).toBe(" Me.Now@example.com")
   })
   it("the same rule before a payment session starts (the provider never gets the older email)", async () => {
     const w = world()
@@ -62,7 +68,7 @@ describe("phone session checkout email", () => {
   })
   it("an email the session itself typed (even the account's) is kept", async () => {
     const w = world()
-    await run(markSessionEmail(), w, phone, { params: { id: "cart_1" }, body: { email: OLD_EMAIL } })
+    await run(markSessionEmail(), w, phone, { params: { id: "cart_1" }, body: { email: OLD_EMAIL }, route: updateRoute(w) })
     expect((await run(phoneCheckoutEmailGuard("cart"), w, phone, { params: { id: "cart_1" } })).next).toHaveBeenCalled()
     expect(w.carts.cart_1.email).toBe(OLD_EMAIL)
   })
@@ -81,5 +87,61 @@ describe("phone session checkout email", () => {
     expect(complete.length).toBeGreaterThan(complete.indexOf("checkoutSignInGuard") + 1)
     expect(chain("/store/carts").length).toBeGreaterThan(0)
     expect(chain("/store/carts/:id").length).toBeGreaterThan(0)
+    expect(chain("/store/carts/:id/customer").length).toBeGreaterThan(0)
+  })
+})
+
+describe("review fixes: the provider, webhook completion, cart transfer, records", () => {
+  it("a payment session of a restricted phone session is created without the account: the provider only gets the cart email", async () => {
+    const w = world()
+    await run(markSessionEmail(), w, phone, { params: { id: "cart_1" }, body: { email: "me.now@example.com" }, route: updateRoute(w) })
+    const { req, next } = await run(phoneCheckoutEmailGuard("payment_collection"), w, phone, { params: { id: "paycol_1" }, body: { provider_id: "pp_x", data: { return_url: "https://shop.example/r" } } })
+    expect(next).toHaveBeenCalled()
+    expect(req.auth_context.actor_id).toBeUndefined()
+    expect(req.body.data).toEqual({ return_url: "https://shop.example/r", email: "me.now@example.com" })
+    // A strong session keeps its account context.
+    const s = await run(phoneCheckoutEmailGuard("payment_collection"), w, strong, { params: { id: "paycol_1" }, body: { data: {} }, aiId: "ai_code" })
+    expect(s.req.auth_context.actor_id).toBe("cus_1")
+  })
+  it("a webhook completion of a restricted cart that carries the account email is refused (completeCartWorkflow validate hook)", async () => {
+    const w = world()
+    await run(phoneCheckoutEmailGuard("cart"), w, phone, { params: { id: "cart_1" } }) // marks the cart restricted, clears the email
+    w.carts.cart_1.email = OLD_EMAIL // copied back in later by Medusa
+    await expect(assertCartEmailAllowed(w.container, "cart_1")).rejects.toThrow(/checkout_email_required/)
+    w.carts.cart_1.email = "someone.else@example.com"
+    await expect(assertCartEmailAllowed(w.container, "cart_1")).resolves.toBeUndefined()
+    // A cart a phone session never touched is unaffected.
+    w.carts.cart_2 = { id: "cart_2", email: OLD_EMAIL }
+    await expect(assertCartEmailAllowed(w.container, "cart_2")).resolves.toBeUndefined()
+  })
+  it("cart transfer (guest cart with its own email, then SMS sign-in): the cart keeps the guest email, never the account's; completion passes", async () => {
+    const w = world()
+    w.carts.cart_1.email = "guest.typed@example.com"
+    const transfer = (req: any) => { w.carts.cart_1.email = OLD_EMAIL; return { body: { cart: { ...w.carts.cart_1 } } } } // Medusa's transfer
+    const r = await run(phoneCartTransfer(), w, phone, { params: { id: "cart_1" }, route: transfer })
+    expect(w.carts.cart_1.email).toBe("guest.typed@example.com")
+    expect(r.res.body.cart.email).toBe("guest.typed@example.com")
+    await expect(assertCartEmailAllowed(w.container, "cart_1")).resolves.toBeUndefined()
+    // Without a previous email the cart is left without one.
+    const v = world()
+    v.carts.cart_1.email = null
+    await run(phoneCartTransfer(), v, phone, { params: { id: "cart_1" }, route: () => { v.carts.cart_1.email = OLD_EMAIL; return { body: { cart: { ...v.carts.cart_1 } } } } })
+    expect(v.carts.cart_1.email).toBeNull()
+  })
+  it("a supplied email is recorded only after the update succeeded", async () => {
+    const w = world()
+    await run(markSessionEmail(), w, phone, { params: { id: "cart_1" }, body: { email: OLD_EMAIL }, route: () => ({ status: 400, body: { message: "invalid" } }) })
+    const r = await run(phoneCheckoutEmailGuard("cart"), w, phone, { params: { id: "cart_1" } })
+    expect(r.res.statusCode).toBe(400)
+  })
+  it("the cart redaction shows the shopper the email they typed (trimmed, any case)", async () => {
+    const w = world()
+    await run(markSessionEmail(), w, phone, { params: { id: "cart_1" }, body: { email: ` ${OLD_EMAIL.toUpperCase()} ` }, route: updateRoute(w) })
+    let sent: any
+    const res: any = { json: (b: any) => { sent = b } }
+    const req: any = { scope: w.container, headers: phone, auth_context: { actor_type: "customer", actor_id: "cus_1", auth_identity_id: "ai_phone" } }
+    await phoneSessionCartRedaction()(req, res, () => res.json({ cart: { id: "cart_1", email: OLD_EMAIL, customer: { id: "cus_1", email: OLD_EMAIL } } }))
+    await new Promise((r) => setTimeout(r, 5))
+    expect(sent.cart).toEqual({ id: "cart_1", email: OLD_EMAIL, customer: { id: "cus_1" } })
   })
 })

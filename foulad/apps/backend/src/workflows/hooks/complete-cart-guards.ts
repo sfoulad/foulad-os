@@ -4,6 +4,7 @@ import { assertCartMayComplete } from "../../lib/foulad/address/checkout-guard"
 import { cartSignInCheck, signInRefusalMessage } from "../../lib/foulad/checkout-policy"
 import { assertDeliveryOptionsUsable, isDeliveryOptionRefusal, type DeliveryOptionRefusal } from "../../lib/foulad/delivery-option-guard"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
+import { assertCartEmailAllowed } from "../../lib/foulad/phone-checkout-email"
 
 /** The cart already became an order (webhook redelivery, retry): completion returns that order, nothing new is placed. */
 async function alreadyCompleted(container: any, id: string) {
@@ -25,6 +26,8 @@ export async function validateCartCompletion({ input, cart }: { input: any; cart
   // order for a registered customer account, also when a payment webhook completes it. The HTTP route also checks
   // the requester (lib/foulad/checkout-sign-in-guards.ts). Not re-checked for a cart that already has its order.
   if (await alreadyCompleted(container, id)) return
+  // A phone session's cart never completes with the account's older email it did not enter (also by webhook).
+  await assertCartEmailAllowed(container, id)
   const r = await cartSignInCheck(container, id)
   if (!r.ok) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, signInRefusalMessage(r.reason))
   // Delivery option still usable (exists, enabled, the cart's business, right kind): a merchant may have disabled or

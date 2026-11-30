@@ -158,20 +158,25 @@ export function phoneSessionCartRedaction() {
     try {
       const v = await phoneSessionCutoff({ scope: req.scope, headers: req.headers, auth_context: ac, customerId: ac.actor_id })
       if (!v.phone || v.cutoff === null) return next()
+      // Loaded lazily: phone-checkout-email.ts imports this module.
+      const { normEmail, suppliedEmailOf } = require("./phone-checkout-email")
       const cu = await customerOf(req.scope, ac.actor_id)
-      const accountEmail = String(cu?.email ?? "").toLowerCase()
+      const accountEmail = normEmail(cu?.email)
       const json = res.json.bind(res)
       res.json = (body: any) => {
-        const redact = (cart: any) => {
+        const redact = async (cart: any) => {
           if (!cart || typeof cart !== "object") return cart
           const out = { ...cart }
           if (out.customer) out.customer = { id: out.customer.id }
-          if (out.email && String(out.email).toLowerCase() === accountEmail) out.email = null
+          // The account's email is hidden, unless this session typed it in for this cart.
+          if (out.email && normEmail(out.email) === accountEmail && (!out.id || (await suppliedEmailOf(req.scope, out.id)) !== accountEmail)) out.email = null
           return out
         }
-        if (body?.cart) body = { ...body, cart: redact(body.cart) }
-        if (body?.order) body = { ...body, order: redact(body.order) }
-        return json(body)
+        ;(async () => {
+          if (body?.cart) body = { ...body, cart: await redact(body.cart) }
+          if (body?.order) body = { ...body, order: await redact(body.order) }
+        })().catch(() => undefined).then(() => json(body))
+        return res
       }
       next()
     } catch (e) {

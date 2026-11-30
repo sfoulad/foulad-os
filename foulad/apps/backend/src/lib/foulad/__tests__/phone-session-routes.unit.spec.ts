@@ -202,6 +202,7 @@ describe("phone session detection and redaction", () => {
     let sent: any
     const res: any = { json: (b: any) => { sent = b } }
     await phoneSessionCartRedaction()(req, res, () => res.json({ cart: { id: "cart_1", email: "ME@example.com", customer: { id: "cus_1", email: "me@example.com", first_name: "Prev" }, items: [] } }))
+    await new Promise((r) => setTimeout(r, 5))
     expect(sent.cart).toEqual({ id: "cart_1", email: null, customer: { id: "cus_1" }, items: [] })
   })
 })
