@@ -59,10 +59,24 @@ function container() {
     updateApprovalRequests: async (d: Row) => { Object.assign(approvals.find((a) => a.id === d.id) ?? {}, d) },
     listJobRuns: async () => [{ name: "secret-platform-job" }],
   }
+  // Postgres stand-in for the one conditional UPDATE the consent flow uses (atomic: no await inside).
+  const pg = {
+    raw: async (sql: string, p: any[]) => {
+      if (!sql.startsWith(`update "foulad_api_client" set "scopes"`)) throw new Error(`unexpected SQL: ${sql}`)
+      const [json, id, rev] = p
+      const cl = clients.find((x) => x.id === id && x.status === "active")
+      if (!cl || (cl.scopes?.pending?.rev ?? "") !== rev) return { rows: [] }
+      cl.scopes = JSON.parse(json)
+      return { rows: [{ id }] }
+    },
+  }
+  const users = { listUsers: async (f: Row) => (f.id === "user_admin" ? [{ id: "user_admin", first_name: "Sara", last_name: "Admin", email: "sara.admin@sedra.example" }] : []) }
   const c = {
     resolve: (k: string) => {
       if (k === TENANT_MODULE) return tm
       if (k === AGENT_GOVERNANCE_MODULE) return gov
+      if (k === "__pg_connection__") return pg
+      if (k === "user") return users
       if (k === "logger") return { warn() {}, error() {}, info() {} }
       return undefined
     },
@@ -394,7 +408,7 @@ describe("ADR 0015: console-issued credentials need explicit merchant-owner cons
     const { c } = container()
     const r = await issue(c)
     const [req] = await pendingRequestsFor(c, ownerB, "ten_b")
-    expect(req).toMatchObject({ api_client_id: r.api_client.id, request: "activation", purpose: "POS sync for onboarding", issued_by: "user_admin", requested: { role: "owner", scopes: SC } })
+    expect(req).toMatchObject({ api_client_id: r.api_client.id, request: "activation", purpose: "POS sync for onboarding", issued_by: { id: "user_admin", name: "Sara Admin", email: "sara.admin@sedra.example" }, requested: { role: "owner", scopes: SC } })
     expect(new Date(req.expires_at).getTime() - Date.now()).toBeGreaterThan((PENDING_TTL_DAYS - 1) * 864e5)
     expect(req.credential_expires_at).toBeTruthy()
   })
@@ -495,6 +509,78 @@ describe("ADR 0015: console-issued credentials need explicit merchant-owner cons
     await revokeApiClient(c, ownerB, r.api_client.id)
     await expect(actorFromApiKey(c, `Bearer ${r.token}`)).rejects.toMatchObject({ code: "unauthenticated" })
     expect(events(audits, "api_clients.revoke")).toEqual([expect.objectContaining({ actor_id: "user_owner_b", tenant_id: "ten_b" })])
+  })
+
+  const ownerC: Actor = { type: "user", id: "user_owner_c", scopes: "*", platformAdmin: false, memberships: { ten_c: "owner" } }
+  const twoBusinessKey = async (c: any, role = "manager", scopes = ["catalog:read", "orders:read"]) => {
+    const r: any = await requestConsoleIssuance(c, adminMerchant, { name: "Two shops", kind: "integration", purpose: "Chain sync", preset: "custom", scopes: scopes as any, tenants: [{ tenant: "shop-b", role: role as any }, { tenant: "shop-c", role: role as any }], expires_in_days: 30 })
+    await approveRequest(c, ownerB, "ten_b", r.api_client.id)
+    await approveRequest(c, ownerC, "ten_c", r.api_client.id)
+    return r
+  }
+
+  it("reductions mixed with an expansion apply at once; only the widening waits (B manager->owner, C manager->viewer)", async () => {
+    const { c, audits } = container()
+    const r = await twoBusinessKey(c)
+    expect(await actorFromApiKey(c, `Bearer ${r.token}`)).toMatchObject({ memberships: { ten_b: "manager", ten_c: "manager" } })
+    const ch: any = await requestConsoleChange(c, adminMerchant, r.api_client.id, { purpose: "Owner tools for B; C read only", tenants: [{ tenant: "shop-b", role: "owner" }, { tenant: "shop-c", role: "viewer" }] })
+    expect(ch).toMatchObject({ status: "pending_expansion", waiting_for: ["ten_b"], applied: "reduction" })
+    expect(await actorFromApiKey(c, `Bearer ${r.token}`)).toMatchObject({ memberships: { ten_b: "manager", ten_c: "viewer" } })
+    expect(events(audits, "api_clients.reduce")).toEqual([expect.objectContaining({ tenant_id: "ten_c" })])
+    await approveRequest(c, ownerB, "ten_b", r.api_client.id)
+    expect(await actorFromApiKey(c, `Bearer ${r.token}`)).toMatchObject({ memberships: { ten_b: "owner", ten_c: "viewer" } })
+  })
+
+  it("fewer scopes plus another business: the scope cut applies now, the new business waits", async () => {
+    const { c } = container()
+    const r = await issue(c, "shop-b", "viewer", ["catalog:read", "orders:read"])
+    await approveRequest(c, ownerB, "ten_b", r.api_client.id)
+    await requestConsoleChange(c, adminMerchant, r.api_client.id, { purpose: "Move to catalog only, add C", scopes: ["catalog:read"] as any, tenants: [{ tenant: "shop-b", role: "viewer" }, { tenant: "shop-c", role: "viewer" }] })
+    expect(await actorFromApiKey(c, `Bearer ${r.token}`)).toMatchObject({ scopes: ["catalog:read"], memberships: { ten_b: "viewer" } })
+  })
+
+  it("an expired pending expansion never blocks the console: it is expired (audited) and the new change goes ahead", async () => {
+    const { c, clients, audits } = container()
+    const r = await issue(c, "shop-b", "viewer", ["catalog:read"])
+    await approveRequest(c, ownerB, "ten_b", r.api_client.id)
+    await requestConsoleChange(c, adminMerchant, r.api_client.id, { purpose: "First", tenants: [{ tenant: "shop-b", role: "manager" }] })
+    await expect(requestConsoleChange(c, adminMerchant, r.api_client.id, { purpose: "Blocked while pending", scopes: ["catalog:read", "orders:read"] as any })).rejects.toMatchObject({ details: { reason: "already_pending" } })
+    clients[0].scopes.pending.expires_at = new Date(Date.now() - 1000).toISOString()
+    await expect(requestConsoleChange(c, adminMerchant, r.api_client.id, { purpose: "Second", scopes: ["catalog:read", "orders:read"] as any })).resolves.toMatchObject({ status: "pending_expansion" })
+    expect(events(audits, "api_clients.request_expired")).toHaveLength(1)
+    expect(clients[0].status).toBe("active")
+  })
+
+  it("an expired expansion cannot be approved; the key keeps its current grant", async () => {
+    const { c, clients } = container()
+    const r = await issue(c, "shop-b", "viewer", ["catalog:read"])
+    await approveRequest(c, ownerB, "ten_b", r.api_client.id)
+    await requestConsoleChange(c, adminMerchant, r.api_client.id, { purpose: "Wider", tenants: [{ tenant: "shop-b", role: "manager" }] })
+    clients[0].scopes.pending.expires_at = new Date(Date.now() - 1000).toISOString()
+    await expect(approveRequest(c, ownerB, "ten_b", r.api_client.id)).rejects.toMatchObject({ details: { reason: "expired" } })
+    expect(clients[0].status).toBe("active")
+    expect(await actorFromApiKey(c, `Bearer ${r.token}`)).toMatchObject({ memberships: { ten_b: "viewer" } })
+  })
+
+  it("two owners deciding at the same moment: exactly one finalizes, one membership row, the other is told to reload", async () => {
+    const { c, members } = container()
+    const r = await issue(c, "shop-b", "viewer", ["catalog:read"])
+    const ownerB2: Actor = { type: "user", id: "user_owner_b2", scopes: "*", platformAdmin: false, memberships: { ten_b: "owner" } }
+    const out = await Promise.allSettled([approveRequest(c, ownerB, "ten_b", r.api_client.id), approveRequest(c, ownerB2, "ten_b", r.api_client.id)])
+    expect(out.filter((x) => x.status === "fulfilled")).toHaveLength(1)
+    expect((out.find((x) => x.status === "rejected") as any)?.reason).toMatchObject({ details: { reason: "decided_concurrently" } })
+    expect(members.filter((m) => m.actor_type === "api_client" && m.actor_id === r.api_client.id)).toHaveLength(1)
+    // Approve and reject at the same moment: one wins, never both.
+    const r2 = await issue(c, "shop-b", "viewer", ["catalog:read"])
+    const out2 = await Promise.allSettled([approveRequest(c, ownerB, "ten_b", r2.api_client.id), rejectRequest(c, ownerB2, "ten_b", r2.api_client.id)])
+    expect(out2.filter((x) => x.status === "fulfilled")).toHaveLength(1)
+    expect(members.filter((m) => m.actor_id === r2.api_client.id).length).toBeLessThanOrEqual(1)
+  })
+
+  it("rebuildRequester refuses a pending console key (its proposals can never run)", async () => {
+    const { c } = container()
+    const r = await issue(c)
+    await expect(rebuildRequester(c, { requested_by_type: "api_client", requested_by_id: r.api_client.id, capability: "website.rollback" }, adminMerchant)).rejects.toMatchObject({ code: "forbidden", message: expect.stringMatching(/awaiting activation/) })
   })
 
   it("a merchant owner issuing for their own business (not the console) is active at once: they are the consenting owner", async () => {

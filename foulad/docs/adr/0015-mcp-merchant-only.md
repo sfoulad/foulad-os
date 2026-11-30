@@ -79,20 +79,25 @@ existing JSON column (`scopes.pending`, `scopes.console`), like connect codes, s
     on the Agent API, over MCP and in approvals.
 - **The owner reviews, then approves, reduces or rejects.**
   - `GET /sedra/app/businesses/:tenant/api-clients/requests` shows the requested permissions and role, purpose, issuer
-    and expiry.
+    (name and email) and expiry.
   - `POST …/api-clients/:id/approve { scopes?, role? }` approves as requested or with fewer scopes or a lower role.
     Approval never grants more than was requested.
   - `POST …/api-clients/:id/reject` rejects the request.
   - These are people-only app routes for owners by real membership. Platform-administrator status counts for nothing,
     and credentials are refused, so none of this is reachable over MCP.
+- **Concurrent decisions.** Each decision is a compare-and-set on the request's revision (one conditional UPDATE), so
+  two owners deciding at the same moment cannot both finalize. The loser is asked to reload, and a business never gets
+  a second membership row.
 - **Several businesses.** Each business's owner decides for that business. The key gets only the scopes every approving
   business allowed. If no business approves, the key is revoked.
 - **Expiry.** Pending requests expire after 7 days (`PENDING_TTL_DAYS`).
-  - An expired request cannot be approved.
+  - An expired request cannot be approved, and an expired expansion never blocks a new console change: it is expired
+    (audited) first.
   - When it is next touched (approval or listing), an expired activation revokes the never-used key, and an expired
     expansion is dropped.
 - **Changes.** `POST /sedra/app/admin/api-clients/:id/change { purpose, scopes?, tenants? }` handles later changes.
-  - Reductions (fewer scopes, a lower role, fewer businesses) apply immediately.
+  - Reductions (fewer scopes, a lower role, fewer businesses) apply immediately, even when the same change also asks
+    for more.
   - Anything wider (a new scope, a higher role, another business) goes back to the owners of the affected businesses,
     or of all of them when scopes are added. The current grant keeps working, and nothing extra applies until they
     approve.
