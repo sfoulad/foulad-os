@@ -100,7 +100,7 @@ test("CSP lists exact script URLs per page and no scripts elsewhere", () => {
   // ADR 0018: no Firebase Auth on the phone page; Core sends the SMS.
   assert.doesNotMatch(p, /firebase-auth|identitytoolkit|securetoken|firebaseapp\.com/)
   assert.match(p, /firebase-app-check-compat\.js/)
-  assert.match(p, /connect-src [^;]*https:\/\/firebaseappcheck\.googleapis\.com/)
+  assert.match(p, /connect-src [^;]*https:\/\/content-firebaseappcheck\.googleapis\.com/)
   assert.match(p, /https:\/\/mcp\.sedra\.one\/authorize\/phone\.js/)
   for (const c of [g, p, csp("apple", PROD)]) { assert.match(c, /frame-ancestors 'none'/); assert.match(c, /base-uri 'none'/) }
 })

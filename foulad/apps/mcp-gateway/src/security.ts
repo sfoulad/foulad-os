@@ -227,7 +227,8 @@ export function csp(scripts: PageScripts, origin: string, locale: Locale = "en")
     ...(phone ? [...FIREBASE_SCRIPTS, `${origin}/authorize/phone.js`, "https://www.google.com/recaptcha/", "https://www.gstatic.com/recaptcha/"] : []),
   ]
   const frames = [...(google ? ["https://accounts.google.com/gsi/"] : []), ...(phone ? ["https://www.google.com/recaptcha/", "https://recaptcha.google.com/recaptcha/"] : [])]
-  const connect = [...(google ? ["https://accounts.google.com/gsi/"] : []), ...(phone ? ["https://firebaseappcheck.googleapis.com", "https://www.google.com/recaptcha/"] : [])]
+  // App Check web SDK (@firebase/app-check 0.8.8, firebase 10.14.1) exchanges tokens at content-firebaseappcheck.
+  const connect = [...(google ? ["https://accounts.google.com/gsi/"] : []), ...(phone ? ["https://content-firebaseappcheck.googleapis.com", "https://www.google.com/recaptcha/"] : [])]
   return [
     "default-src 'none'",
     "img-src https://media.sedra.one https://*.gstatic.com https://*.googleusercontent.com data:",
