@@ -10,6 +10,7 @@ import type { Child, FC } from "hono/jsx"
 import { raw } from "hono/html"
 import { getCookie, setCookie, deleteCookie } from "hono/cookie"
 import { secureHeaders } from "hono/secure-headers"
+import { FIREBASE_SCRIPTS, PHONE_PAGE_SCRIPT, PHONE_SIGNIN_PATH, isPhoneScriptPage, newNonce, phonePageConfig, phonePageCsp, recaptchaScript } from "./phone-signin"
 import { Store, StoreApiError, type Env } from "./medusa"
 import { money, type Locale } from "./i18n"
 import { safeLocalPath } from "./safe-path"
@@ -18,7 +19,7 @@ import { offeredMethods } from "./sign-in-methods"
 /* ------------------------------------------------------------------ text */
 
 const EN = {
-  account: "My account", sign_in: "Sign in", continue_apple: "Continue with Apple", continue_google: "Continue with Google", continue_email: "Continue with email", no_methods: "Sign-in isn't available right now. Please try again later.",
+  account: "My account", sign_in: "Sign in", continue_apple: "Continue with Apple", continue_google: "Continue with Google", continue_email: "Continue with email", continue_phone: "Continue with mobile number", phone_label: "Mobile number", country_label: "Country", phone_code_sent: "We sent a 6-digit code to", phone_new_account: "Start a new account with this number", phone_script_error: "Could not prepare the check. Reload the page and try again.", no_methods: "Sign-in isn't available right now. Please try again later.",
   continue_sedra: "Continue with your Sedra account", email: "Email", code: "Code", send_code: "Send code", verify: "Continue", code_sent: "We sent a 6-digit code to", wrong_email: "Use another email",
   one_account: "One Sedra account works on every Sedra store.", or: "or", password_login: "Sign in with a password", signed_out: "Sign out", orders: "Orders", bookings: "Reservations",
   addresses: "Addresses", wishlist: "Wishlist", profile: "Profile", security: "Sign-in and security", privacy: "Privacy", preferences: "Messages", overview: "Overview",
@@ -40,7 +41,7 @@ const EN = {
   guest: "Continue as guest", terms_note: "By continuing you agree to the", terms: "Terms", notifications: "Notifications", help: "Help and support", welcome: "Welcome",
 }
 const AR: typeof EN = {
-  account: "حسابي", sign_in: "تسجيل الدخول", continue_apple: "المتابعة باستخدام Apple", continue_google: "المتابعة باستخدام Google", continue_email: "المتابعة بالبريد الإلكتروني", no_methods: "تسجيل الدخول غير متاح حاليًا. يرجى المحاولة لاحقًا.",
+  account: "حسابي", sign_in: "تسجيل الدخول", continue_apple: "المتابعة باستخدام Apple", continue_google: "المتابعة باستخدام Google", continue_email: "المتابعة بالبريد الإلكتروني", continue_phone: "المتابعة برقم الهاتف", phone_label: "رقم الهاتف المحمول", country_label: "الدولة", phone_code_sent: "أرسلنا رمزًا من 6 أرقام إلى", phone_new_account: "إنشاء حساب جديد بهذا الرقم", phone_script_error: "تعذّر تجهيز التحقق. أعد تحميل الصفحة وحاول مرة أخرى.", no_methods: "تسجيل الدخول غير متاح حاليًا. يرجى المحاولة لاحقًا.",
   continue_sedra: "المتابعة بحسابك في سدرة", email: "البريد الإلكتروني", code: "الرمز", send_code: "أرسل الرمز", verify: "متابعة", code_sent: "أرسلنا رمزًا من 6 أرقام إلى", wrong_email: "استخدم بريدًا آخر",
   one_account: "حساب سدرة واحد لكل متاجر سدرة.", or: "أو", password_login: "الدخول بكلمة المرور", signed_out: "تسجيل الخروج", orders: "الطلبات", bookings: "الحجوزات",
   addresses: "العناوين", wishlist: "المفضلة", profile: "الملف الشخصي", security: "الدخول والأمان", privacy: "الخصوصية", preferences: "الرسائل", overview: "نظرة عامة",
@@ -69,7 +70,7 @@ const COOKIE = { httpOnly: true, secure: true, sameSite: "Lax" as const }
 /* ------------------------------------------------------------------ shared components */
 
 const PROVIDER_ICON = { apple: "", google: "G", email: "✉︎" }
-export const SignInChoices: FC<{ t: T; providers: any; base: string; next?: string; error?: string; email?: string; codeSent?: boolean; passwordHref?: string; sedraHref?: string; guestHref?: string }> = ({ t, providers, base, next, error, email, codeSent, passwordHref, sedraHref, guestHref }) => (
+export const SignInChoices: FC<{ t: T; providers: any; base: string; next?: string; error?: string; email?: string; codeSent?: boolean; passwordHref?: string; sedraHref?: string; guestHref?: string; phoneHref?: string }> = ({ t, providers, base, next, error, email, codeSent, passwordHref, sedraHref, guestHref, phoneHref }) => (
   <div class="auth-card">
     <h1>{t.sign_in}</h1>
     <p class="muted">{t.one_account}</p>
@@ -89,6 +90,7 @@ export const SignInChoices: FC<{ t: T; providers: any; base: string; next?: stri
         {providers?.apple ? <a class="btn sso apple" href={`${base}/via/apple${next ? `?next=${encodeURIComponent(next)}` : ""}`}><span aria-hidden="true">{PROVIDER_ICON.apple}</span>{t.continue_apple}</a> : null}
         {providers?.google ? <a class="btn sso google" href={`${base}/via/google${next ? `?next=${encodeURIComponent(next)}` : ""}`}><span aria-hidden="true">{PROVIDER_ICON.google}</span>{t.continue_google}</a> : null}
         {sedraHref ? <a class="btn sso" href={sedraHref}>{t.continue_sedra}</a> : null}
+        {providers?.phone && phoneHref ? <a class="btn sso" href={`${phoneHref}${next ? `?next=${encodeURIComponent(next)}` : ""}`}>{t.continue_phone}</a> : null}
         {providers?.email ? <form method="post" action={`${base}/email`} class="stack">
           {next ? <input type="hidden" name="next" value={next} /> : null}
           <label for="em">{t.email}</label>
@@ -442,7 +444,19 @@ table.lines{width:100%;border-collapse:collapse}table.lines td{padding:10px 6px;
 
 export function hubApp() {
   const hub = new Hono<{ Bindings: Env }>()
-  hub.use("*", secureHeaders({ xFrameOptions: "DENY", referrerPolicy: "no-referrer", contentSecurityPolicy: { defaultSrc: ["'self'"], imgSrc: ["'self'", "https:", "data:"], styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"], fontSrc: ["https://fonts.gstatic.com"], scriptSrc: ["'none'"], formAction: ["'self'", "https://api.sedra.one"], frameAncestors: ["'none'"], baseUri: ["'self'"] } }))
+  const strictHeaders = secureHeaders({ xFrameOptions: "DENY", referrerPolicy: "no-referrer", contentSecurityPolicy: { defaultSrc: ["'self'"], imgSrc: ["'self'", "https:", "data:"], styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"], fontSrc: ["https://fonts.gstatic.com"], scriptSrc: ["'none'"], formAction: ["'self'", "https://api.sedra.one"], frameAncestors: ["'none'"], baseUri: ["'self'"] } })
+  // Every page is script-free except the phone sign-in page (GET /account/signin/phone), which gets its own policy
+  // with a per-response nonce and exact script hosts (phone-signin.ts, ADR 0018).
+  hub.use("*", async (c, next) => {
+    if (!isPhoneScriptPage(c.req.method, new URL(c.req.url).pathname)) return strictHeaders(c, next)
+    const nonce = newNonce()
+    c.set("phoneNonce" as never, nonce as never)
+    await next()
+    c.res.headers.set("content-security-policy", phonePageCsp(nonce))
+    c.res.headers.set("x-frame-options", "DENY")
+    c.res.headers.set("referrer-policy", "no-referrer")
+    c.res.headers.set("x-content-type-options", "nosniff")
+  })
   hub.use("*", async (c, next) => {
     if (c.req.method === "POST") { const o = c.req.header("origin"); if (o && o !== new URL(c.req.url).origin) return c.text("Cross-site request blocked", 403) }
     await next()
@@ -455,7 +469,7 @@ export function hubApp() {
   const API = (c: C) => c.env.MEDUSA_URL.replace(/\/$/, "")
   const safeNext = (c: C, n?: string | null) => safeLocalPath(n, new URL(c.req.url).origin, "/account")
   const page = (c: C, title: string, active: string, body: Child) => c.html(<HubLayout l={L(c)} title={title}><div class="acct"><AccountNav t={accountText(L(c))} base="/account" active={active} central /><div>{body}</div></div></HubLayout>)
-  const signinPage = async (c: C, extra: any = {}) => c.html(<HubLayout l={L(c)} title={accountText(L(c)).sign_in}><SignInChoices t={accountText(L(c))} providers={offeredMethods(await S(c).customer("GET", "/auth/providers", undefined, { central: true }).catch(() => null))} base="/account/signin" next={extra.next ?? c.req.query("next")} {...extra} /></HubLayout>, extra.error ? 400 : 200)
+  const signinPage = async (c: C, extra: any = {}) => c.html(<HubLayout l={L(c)} title={accountText(L(c)).sign_in}><SignInChoices t={accountText(L(c))} providers={offeredMethods(await S(c).customer("GET", "/auth/providers", undefined, { central: true }).catch(() => null))} base="/account/signin" phoneHref={PHONE_SIGNIN_PATH} next={extra.next ?? c.req.query("next")} {...extra} /></HubLayout>, extra.error ? 400 : 200)
 
   hub.get("/account/lang/:l", (c) => { setCookie(c, "sedra_lang", c.req.param("l") === "ar" ? "ar" : "en", { ...P, maxAge: 31536000 }); return c.redirect("/account", 303) })
   hub.get("/account/signin", (c) => { const e = c.req.query("error"), t = accountText(L(c)); return signinPage(c, { error: e === "link_required" ? t.link_required : e ? t.sign_in : undefined }) })
@@ -472,6 +486,64 @@ export function hubApp() {
       setCookie(c, "sedra_ct", r.token, { ...P, maxAge: 60 * 60 * 24 * 14 })
       return c.redirect(safeNext(c, String(f.next ?? "")), 303)
     } catch (e) { return signinPage(c, { email: String(f.email ?? ""), codeSent: true, next: String(f.next ?? ""), error: e instanceof StoreApiError ? e.message : "Error" }) }
+  })
+  // Phone sign-in (ADR 0018). Core sends the SMS; this Worker calls Core server-side with the shopper's signed IP.
+  const phoneConfig = (c: C) => S(c).customer("GET", `/auth/phone/config?locale=${L(c)}`, undefined, { central: true, headers: { "accept-language": c.req.header("accept-language") ?? "" } }).catch(() => null)
+  const phoneCodeForm = (c: C, v: { verification_id: string; masked: string; app_check: string; next: string; error?: string; choice?: boolean }) => {
+    const t = accountText(L(c)) as any
+    return c.html(<HubLayout l={L(c)} title={t.sign_in}><div class="auth-card"><h1>{t.sign_in}</h1>{v.error ? <div class="alert">{v.error}</div> : null}
+      <form method="post" action={`${PHONE_SIGNIN_PATH}/verify`} class="stack">
+        <input type="hidden" name="verification_id" value={v.verification_id} /><input type="hidden" name="app_check" value={v.app_check} /><input type="hidden" name="masked" value={v.masked} />{v.next ? <input type="hidden" name="next" value={v.next} /> : null}
+        {v.choice ? <><input type="hidden" name="choice" value="new_account" /><button class="btn" type="submit">{t.phone_new_account}</button></> : <>
+          <p>{t.phone_code_sent} <strong dir="ltr">{v.masked}</strong></p>
+          <label for="code">{t.code}</label><input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength={6} required />
+          <button class="btn" type="submit">{t.verify}</button></>}
+      </form></div></HubLayout>, v.error ? 400 : 200)
+  }
+  hub.get(PHONE_SIGNIN_PATH, async (c) => {
+    const t = accountText(L(c)) as any
+    const core: any = await phoneConfig(c)
+    const cfg = phonePageConfig(c.env as any, core?.recaptcha?.site_key ?? null)
+    if (!core || core.status !== "production" || !cfg) return signinPage(c, { error: t.no_methods })
+    const nonce = c.get("phoneNonce" as never) as unknown as string
+    const next = c.req.query("next") ?? ""
+    return c.html(<HubLayout l={L(c)} title={t.sign_in}><div class="auth-card"><h1>{t.sign_in}</h1>
+      <div class="alert" id="phone-error" hidden>{t.phone_script_error}</div>
+      <form id="phone-form" method="post" action={PHONE_SIGNIN_PATH} class="stack">
+        {next ? <input type="hidden" name="next" value={next} /> : null}
+        <input type="hidden" name="recaptcha_token" value="" /><input type="hidden" name="assessment_token" value="" /><input type="hidden" name="app_check" value="" />
+        <label for="ct">{t.country_label}</label>
+        <select id="ct" name="country">{(core.countries ?? []).map((x: any) => <option value={x.iso2} selected={x.iso2 === core.default_country}>{x.name?.[L(c)] ?? x.iso2} ({x.dial_code})</option>)}</select>
+        <label for="ph">{t.phone_label}</label><input id="ph" name="phone" type="tel" inputmode="tel" autocomplete="tel" required dir="ltr" />
+        <button class="btn" type="submit">{t.send_code}</button>
+      </form></div>
+      <script type="application/json" id="phone-cfg">{raw(JSON.stringify(cfg).replace(/</g, "\\u003c"))}</script>
+      {FIREBASE_SCRIPTS.map((src) => <script nonce={nonce} src={src} />)}
+      <script nonce={nonce} src={recaptchaScript(cfg.siteKey)} />
+      <script nonce={nonce}>{raw(PHONE_PAGE_SCRIPT)}</script>
+    </HubLayout>)
+  })
+  hub.post(PHONE_SIGNIN_PATH, async (c) => {
+    const f = await c.req.parseBody(), next = String(f.next ?? "")
+    const appCheck = String(f.app_check ?? "").slice(0, 4000)
+    try {
+      const r = await S(c).customer("POST", "/auth/phone/start", { phone: String(f.phone ?? "").slice(0, 32), country: String(f.country ?? "").slice(0, 2) || undefined, locale: L(c), recaptcha: { token: String(f.recaptcha_token ?? "").slice(0, 4000), assessment_token: String(f.assessment_token ?? "").slice(0, 4000) || undefined, version: "enterprise", client: "web" } }, { central: true, headers: appCheck ? { "x-firebase-appcheck": appCheck } : {} })
+      return phoneCodeForm(c, { verification_id: r.verification_id, masked: r.phone_masked, app_check: appCheck, next })
+    } catch (e) { return signinPage(c, { next, error: e instanceof StoreApiError ? e.message : "Error" }) }
+  })
+  hub.post(`${PHONE_SIGNIN_PATH}/verify`, async (c) => {
+    const f = await c.req.parseBody(), next = String(f.next ?? ""), appCheck = String(f.app_check ?? "").slice(0, 4000)
+    const v = { verification_id: String(f.verification_id ?? "").slice(0, 64), masked: String(f.masked ?? "").slice(0, 20), app_check: appCheck, next }
+    try {
+      const body = f.choice === "new_account" ? { verification_id: v.verification_id, choice: "new_account" } : { verification_id: v.verification_id, code: String(f.code ?? "").trim() }
+      const r = await S(c).customer("POST", "/auth/phone/verify", body, { central: true, headers: appCheck ? { "x-firebase-appcheck": appCheck } : {} })
+      setCookie(c, "sedra_ct", r.token, { ...P, maxAge: 60 * 60 * 24 * 14 })
+      return c.redirect(safeNext(c, next), 303)
+    } catch (e) {
+      const reason = e instanceof StoreApiError ? e.body?.error?.details?.reason : null
+      const choice = reason === "phone_reassignment_check" || reason === "phone_step_up_required"
+      return phoneCodeForm(c, { ...v, choice, error: e instanceof StoreApiError ? e.message : "Error" })
+    }
   })
   hub.get("/account/signin/via/:p", (c) => {
     const p = c.req.param("p") === "apple" ? "apple" : "google"

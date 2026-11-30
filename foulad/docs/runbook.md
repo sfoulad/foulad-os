@@ -72,6 +72,27 @@ bound (applications created before 2026-11-30T15:00:00Z, at most 38, otherwise n
 - **Leaked secret:** rotate in Railway or Cloudflare, redeploy; API client and device
   secrets are revoked and re-issued.
 
+## Shopper phone-only account after a number takeover (ADR 0018)
+
+Carriers reassign numbers, and a SIM can be swapped. Sedra never lets SMS ownership alone reach an earlier owner's
+data (ADR 0018 section 8, #77's phone-session gate), so a new holder of the number cannot see or change the old
+account's orders, addresses, profile or methods. What happens to the old account:
+- **Number unused for 90 days (dormant).** The new holder can only start a new account; the number is removed from the
+  old one (audit `customer.phone.retired`). A phone-ONLY account is then left with no sign-in method. Its data stays.
+- **Number used recently (for example a SIM swap).** The new holder gets a phone session on the old account that shows
+  nothing created before it and cannot change anything (403 `step_up_required`).
+
+When the real owner contacts support:
+1. **Has another method** (email code, Google, Apple): they sign in with it and see everything. If the number is
+   theirs again, they add it back from the account (`phone/verify` with `link: true` needs a strong sign-in).
+2. **Phone-only, number recovered from the carrier:** they sign in with the number again. Sessions of the other holder
+   keep only what they created themselves; nothing older was ever shown to them.
+3. **Phone-only, number lost for good: not supported yet.** #76's recovery moves a proven email only, and there is no
+   admin tool to attach a new sign-in method to a phone-only account. Do not attach anything by hand in the
+   database. Record the case (customer id from the audit row, no personal data in tickets) and escalate: this needs
+   an owner decision on what proof is enough (for example order details plus a payment reference), and a tool built
+   like #76's (fresh proof, audit first, token revocation with `sedra_tokens_valid_after`).
+
 ## Shopper email recovery (support-led, ADR 0017)
 
 When a shopper proves an address (email code, or Google/Apple with that address) that another registered account holds

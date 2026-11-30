@@ -1,4 +1,5 @@
-import { authenticate, defineMiddlewares } from "@medusajs/framework/http"
+import { authenticate, authorize, defineMiddlewares } from "@medusajs/framework/http"
+import "../types/rbac"
 import type { MedusaNextFunction, MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { isPlatformAdmin } from "../lib/foulad/actor"
@@ -233,6 +234,10 @@ export default defineMiddlewares({
     { matcher: "/auth/token/refresh", methods: ["POST"], middlewares: [customerTokenRefresh] },
     ...PHONE_GATED.map(([matcher, methods, gate]) => ({ matcher, methods, middlewares: [phoneCustomerAuth, phoneSessionGuard(gate)] })) as any[],
     ...PHONE_REDACTED.map(([matcher, methods]) => ({ matcher, methods, middlewares: [phoneCustomerAuth, phoneSessionCartRedaction()] })) as any[],
+    // Shopper phone SMS controls (ADR 0018): platform administrators only (platformAdminGuard above and the route's
+    // own check), plus RBAC policies when the RBAC module is installed.
+    { matcher: "/admin/sedra/shopper-phone", methods: ["GET"], middlewares: [authorize({ resource: "sedra_shopper_phone", operation: "read" })] },
+    { matcher: "/admin/sedra/shopper-phone/*", methods: ["POST"], middlewares: [authorize({ resource: "sedra_shopper_phone", operation: "update" })] },
     // An accepted admin invitation always gets the invitation's email (ADR 0017).
     { matcher: "/admin/invites/accept", methods: ["POST"], middlewares: [adminInviteEmailGuard] },
     // Shoppers cannot write Sedra's server-owned customer metadata (sedra_* / foulad_*) through stock store routes.

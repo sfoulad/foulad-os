@@ -13,6 +13,8 @@ import { customerAuthStatus, offeredSignInMethods } from "./customer-auth-status
 import { assertEmailBudget } from "./email-budget"
 import { EMAIL_CODE_LIMITS, emailCodeSendCheck, emailCodeVerifyCheck, lockout, markVerifiedFrom, recordEmailCodeFailure } from "./email-code-limits"
 import { kvClaimOnce, withLock } from "./onboarding/kv"
+import { loadPhoneSmsSettings } from "./shopper-phone/settings"
+import { FICTIONAL_TEST_NUMBER } from "./shopper-phone/countries"
 
 
 /**
@@ -196,11 +198,21 @@ async function recordPhoneVerification(c: C, subject: string, phone: string) {
 }
 
 export async function signInWithProviderToken(c: C, provider: "apple" | "google" | "phone", idToken: string, nonce?: string, fullName?: string | null, linkTo?: string | null) {
-  // A phone number never links to an existing account by itself (no email proof): new account, or explicit linking.
   const ident = await verifyCustomerIdent(provider, idToken, nonce, fullName, c)
-  const out = await signInIdentity(c, ident, linkTo)
-  if (ident.provider === "sedra_phone" && ident.phone) await recordPhoneVerification(c, ident.subject, ident.phone)
-  return out
+  if (ident.provider === "sedra_phone") {
+    // ADR 0018: real numbers sign in only through Core (POST /sedra/customer/auth/phone/start and /verify), which
+    // enforces the SMS spending and abuse limits; a token for a real number obtained by calling Firebase directly
+    // would skip them. Only the fictional range (no SMS is ever sent) is accepted here, for QA; a real number listed
+    // in FIREBASE_TEST_PHONE_NUMBERS is still a real number and must go through Core. Same identity rules as Core's
+    // flow (shopper-phone/identity.ts): the number (E.164) is the identity, never joined by anything else.
+    if (!FICTIONAL_TEST_NUMBER.test(String(ident.phone ?? ""))) throw new FouladError("conflict", "Use phone sign-in through Sedra", { reason: "phone_flow_required" })
+    const { settings } = await loadPhoneSmsSettings(c)
+    // Loaded at call time: shopper-phone/identity imports mintCustomerToken from this module (no import cycle at load).
+    const { phoneSignIn } = require("./shopper-phone/identity") as typeof import("./shopper-phone/identity")
+    const out = await phoneSignIn(c, { e164: ident.phone!, country: null, firebase_uid: ident.subject, test_number: true, production: false }, { linkTo: linkTo ?? null, choice: null, recycleAfterDays: settings.recycle_after_days })
+    return { token: out.token, token_type: out.token_type, customer_id: out.customer_id, provider: "phone" }
+  }
+  return signInIdentity(c, ident, linkTo)
 }
 
 export type Ident = { provider: string; subject: string; email: string | null; emailVerified: boolean; emailAuthoritative?: boolean; privateRelay: boolean; name?: string | null; phone?: string }
@@ -491,9 +503,10 @@ export async function linkCustomerSignInMethod(c: C, customerId: string, authori
   return withLinkAudit(c, customerId, provider, async () => {
     await strongGate(c, customerId, authorization)
     const ident = await verifyCustomerIdent(provider, idToken, nonce, null, c)
-    // ADR 0018: a client-obtained Firebase token proves a REAL number only through Core-sent SMS (#80/#81). Until then
-    // only fictional test numbers can be linked this way.
-    if (ident.provider === "sedra_phone" && !isTestPhoneNumber(ident.phone ?? "")) {
+    // ADR 0018: a client-obtained Firebase token never proves a REAL number (it would skip Core's SMS limits). Real
+    // numbers are linked through Core's phone flow (POST /sedra/customer/auth/phone/verify with `link: true`); only
+    // the fictional test range can be linked this way.
+    if (ident.provider === "sedra_phone" && !FICTIONAL_TEST_NUMBER.test(String(ident.phone ?? ""))) {
       throw new FouladError("conflict", "Add your phone number through the phone verification in the Sedra app", { reason: "phone_flow_required" })
     }
     await linkIdentToCustomer(c, customerId, ident)

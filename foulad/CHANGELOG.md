@@ -1,5 +1,23 @@
 # Sedra changelog
 
+## Unreleased (shopper phone OTP, lane PH1)
+
+- Shopper phone sign-in through Core (ADR 0018): `GET/POST /sedra/customer/auth/phone/{config,start,verify}` and the web page `sedra.one/account/signin/phone` (the only page with scripts, nonce CSP).
+- Core sends the SMS with Identity Toolkit (server key in `X-Goog-Api-Key`) after:
+  - atomic Postgres limits: one global daily and monthly budget (default 10 and 300), per number, per verified IP or one shared unattributed bucket, a resend cooldown, and a sliding burst circuit breaker counting confirmed sends only;
+  - its own reCAPTCHA Enterprise assessment.
+- Numbers from BH, SA, AE, KW, QA and OM only. SMS in Arabic or English. App Check required (web and iOS app ids).
+- Production SMS stays off: it needs `SEDRA_PHONE_PRODUCTION=1`, the server and reCAPTCHA keys, and the platform admin's activation (`/admin/sedra/shopper-phone`, default off).
+- The verified number (E.164) is the phone identity.
+  - Linking only from a strong, recent signed-in session (#77's gate), with no merge (`phone_in_use`).
+  - A dormant number (90 days) never enters an existing account; only a new account is offered.
+- Phone sessions use the step-up and visibility rules of shopper account linking (#77, `lib/foulad/step-up.ts`): they see only data created since they signed in, and account changes and links answer 403 `step_up_required` until the shopper signs in with an email code, Google or Apple.
+- Linking a number (`POST /sedra/customer/auth/phone/verify` with `link: true`) needs that strong, recent sign-in.
+- `POST /sedra/customer/account/sign-in-methods` links a phone token only for the fictional test range; real numbers go through Core.
+- `POST /sedra/customer/auth/id-token` no longer accepts phone tokens for real numbers (`phone_flow_required`).
+- New table `foulad_sms_counter` (onboarding module migration).
+- Security review fixes: production also needs Core's proof that no public client key can call Identity Toolkit (probe with an empty request, hourly, shown in the admin view) and no merchant phone flow sending from the client; per-number limits are reserved only after reCAPTCHA passes; every reCAPTCHA assessment counts (per day, month, IP and unattributed bucket, never given back); orphaned phone methods are repaired; test numbers must be listed in `FIREBASE_TEST_PHONE_NUMBERS`.
+
 ## 2026-11-30 (MCP gateway: immediate refresh and revocation)
 
 - Fix: after #88 the first token refresh following a code exchange could fail with "Invalid refresh token" (acceptance M6), and a revocation could take up to a minute to apply (M7). Workers KV caches reads per location for 60 s and a read right after a write can keep the old value; #88's grant guard read the grant right after the OAuth library wrote it. The guard is removed. The library's grant and token records are now kept strongly consistent in one Durable Object per connection (read first, written first), so a refresh works right after the exchange and a revocation applies to the very next request.

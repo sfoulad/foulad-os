@@ -61,6 +61,8 @@ const CUSTOMER_NOT_GATED: Record<string, string> = {
   "/foulad/customer/auth/email/start": "sign-in code (no session)",
   "/foulad/customer/auth/email/verify": "sign-in (no session)",
   "/foulad/customer/auth/handoff": "moves this session to another store with the same window (sf_since)",
+  "/foulad/customer/auth/phone/config": "public phone sign-in configuration (no session)",
+  "/foulad/customer/auth/phone/start": "sends a sign-in code (no session, no account data)",
 }
 /** Bodies that pass validation for routes whose gate runs inside the handler (links). */
 const BODY: Record<string, any> = {
@@ -69,6 +71,8 @@ const BODY: Record<string, any> = {
   "POST /foulad/customer/account/link/email/verify": { email: "x@gmail.com", code: "123456" },
   "POST /foulad/customer/account/sign-in-methods": { provider: "google", id_token: "eyJ" + "x".repeat(40) },
   "POST /foulad/customer/account/profile": { first_name: "Mallory" },
+  // Without `link` this is a sign-in (no session needed); with `link: true` it is a link and must be gated.
+  "POST /foulad/customer/auth/phone/verify": { verification_id: "v".repeat(16), code: "123456", link: true },
 }
 
 describe("customer routes: every authenticated handler is gated for a phone session", () => {

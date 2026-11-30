@@ -19,6 +19,12 @@ export type Env = {
   SEDRA_STOREFRONT_IP_SECRET?: string
   /** Set internally per request from cf-connecting-ip (index.tsx); never configured. */
   CLIENT_IP?: string
+  /** Public Firebase web configuration for the phone sign-in page only (phone-signin.ts; never secrets). */
+  FIREBASE_WEB_API_KEY?: string
+  FIREBASE_WEB_APP_ID?: string
+  FIREBASE_PROJECT_ID?: string
+  /** reCAPTCHA Enterprise site key registered for App Check (web). */
+  FIREBASE_APP_CHECK_SITE_KEY?: string
   /** "0" turns the edge (Cache API) cache for public Store API reads off. Default on. */
   EDGE_CACHE?: string
   /** "1" enables the scheduled edge health probe (needs the EDGE_HEALTH KV binding; inert without it). */
@@ -263,12 +269,12 @@ export class Store {
     return this.login(email, password)
   }
   /** Sedra customer account API (/sedra/customer/*): this store's view (publishable key) or the central one (no key). */
-  async customer(method: string, path: string, body?: unknown, opts: { central?: boolean } = {}) {
+  async customer(method: string, path: string, body?: unknown, opts: { central?: boolean; headers?: Record<string, string> } = {}) {
     // A write can change what later reads in this request return (cart, wishlist, account).
     if (method !== "GET") this.memo.clear()
     const r = await core(this.env, this.hints, `/sedra/customer${path}`, {
       method,
-      headers: { "content-type": "application/json", ...(await this.ipHeaders()), ...(!opts.central && this.env.PUBLISHABLE_KEY ? { "x-publishable-api-key": this.env.PUBLISHABLE_KEY } : {}), ...(this.customerToken ? { authorization: `Bearer ${this.customerToken}` } : {}) },
+      headers: { "content-type": "application/json", ...(await this.ipHeaders()), ...(!opts.central && this.env.PUBLISHABLE_KEY ? { "x-publishable-api-key": this.env.PUBLISHABLE_KEY } : {}), ...(this.customerToken ? { authorization: `Bearer ${this.customerToken}` } : {}), ...(opts.headers ?? {}) },
       body: body ? JSON.stringify(body) : undefined,
     }, true)
     const json: any = r.json ?? {}
