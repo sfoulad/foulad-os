@@ -805,5 +805,6 @@ Written by Sedra-Apple in the shared skills: `sedra-apple-development` (sfoulad/
   not allow, and Core falls back (§18.2, §18.3).
 - **Downloads.** Models are optional, versioned downloads. They are checksum- and signature-verified against Core's
   registry (`artefacts[].sha256`, `artefacts[].signature`, §18.4), LRU-capped and removable.
-- **Benchmarks.** Run on the oldest supported iPhone, a current iPhone and an iPad, with owner approval per model
-  (§18.6).
+- **Benchmarks.** Run on the oldest supported iPhone, a current iPhone, an iPad and iPhone Duo, with owner approval
+  per model (§18.6). iPhone Duo is Apple's foldable iPhone (outer and inner displays) and a permanent first-class
+  target, recorded in `sedra-apple-development`.
