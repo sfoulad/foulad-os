@@ -33,6 +33,9 @@ const EN = {
   pay: { not_paid: "Not paid", partially_paid: "Partly paid", paid: "Paid", partially_refunded: "Partly refunded", refunded: "Refunded" } as Record<string, string>,
   back_to_store: "Back to the store", upcoming: "Upcoming", past: "Past", unavailable: "No longer available",
   link_required: "A Sedra account already uses this email. Sign in with the method you used before.",
+  add_method: "Add a sign-in method", add_google: "Add Google", add_apple: "Add Apple", add_email: "Add an email address", linked: "Sign-in method added.",
+  link_in_use: "This sign-in method already belongs to another Sedra account. Nothing was changed.", link_reauth: "For your security, sign in again, then add the method within 10 minutes.",
+  link_failed: "The sign-in method could not be added. Start again.", link_not_bound: "This request was not started from this browser and account. Start again.",
   guest: "Continue as guest", terms_note: "By continuing you agree to the", terms: "Terms", notifications: "Notifications", help: "Help and support", welcome: "Welcome",
 }
 const AR: typeof EN = {
@@ -52,6 +55,9 @@ const AR: typeof EN = {
   pay: { not_paid: "غير مدفوع", partially_paid: "مدفوع جزئيًا", paid: "مدفوع", partially_refunded: "مسترد جزئيًا", refunded: "مسترد" },
   back_to_store: "العودة إلى المتجر", upcoming: "القادمة", past: "السابقة", unavailable: "لم يعد متاحًا",
   link_required: "يوجد حساب في سدرة بهذا البريد الإلكتروني. سجّل الدخول بالطريقة التي استخدمتها من قبل.",
+  add_method: "إضافة طريقة دخول", add_google: "إضافة Google", add_apple: "إضافة Apple", add_email: "إضافة بريد إلكتروني", linked: "تمت إضافة طريقة الدخول.",
+  link_in_use: "طريقة الدخول هذه مرتبطة بحساب آخر في سدرة. لم يتغير شيء.", link_reauth: "لحمايتك، سجّل الدخول مرة أخرى، ثم أضف الطريقة خلال 10 دقائق.",
+  link_failed: "تعذّرت إضافة طريقة الدخول. ابدأ من جديد.", link_not_bound: "لم يبدأ هذا الطلب من هذا المتصفح وهذا الحساب. ابدأ من جديد.",
   guest: "المتابعة كضيف", terms_note: "بالمتابعة فإنك توافق على", terms: "الشروط", notifications: "الإشعارات", help: "المساعدة والدعم", welcome: "أهلًا بك",
 }
 export const accountText = (l: Locale) => (l === "ar" ? AR : EN)
@@ -533,12 +539,62 @@ export function hubApp() {
   hub.post("/account/profile", guard(async (c, s) => { const f = await c.req.parseBody(), v = (k: string) => String(f[k] ?? "").trim().slice(0, 80) || null; await s.customer("POST", "/account/profile", { first_name: v("first_name"), last_name: v("last_name"), phone: v("phone"), preferred_language: f.preferred_language === "ar" ? "ar" : "en" }, { central: true }).catch(() => null); return c.redirect("/account/profile?saved=1", 303) }))
   hub.get("/account/security", guard(async (c, s, t) => {
     const m = await s.customer("GET", "/account/sign-in-methods", undefined, { central: true })
+    const prov: any = await s.customer("GET", "/auth/providers", undefined, { central: true }).catch(() => ({}))
+    const has = (p: string) => m.methods.some((x: any) => x.method === p)
+    const err = c.req.query("error"), sent = c.req.query("email_sent")
+    const linkErr: Record<string, string> = { link_in_use: t.link_in_use, link_reauth: t.link_reauth, link_failed: t.link_failed, link_not_bound: t.link_not_bound }
     return page(c, t.security, "/security", <>
       <h1>{t.security}</h1>
-      {c.req.query("error") ? <div class="alert">{t.last_method}</div> : null}
+      {err ? <div class="alert">{linkErr[err] ?? t.last_method}</div> : null}
+      {c.req.query("linked") ? <div class="alert ok">{t.linked}</div> : null}
+      <div class="panel"><h2>{t.add_method}</h2>
+        {prov?.google && !has("google") ? <p><a class="btn sso google" href="/account/security/link/google">{t.add_google}</a></p> : null}
+        {prov?.apple && !has("apple") ? <p><a class="btn sso" href="/account/security/link/apple">{t.add_apple}</a></p> : null}
+        {prov?.email ? (sent
+          ? <form method="post" action="/account/security/link/email/verify" class="row"><input type="hidden" name="email" value={sent} /><input name="code" inputmode="numeric" autocomplete="one-time-code" placeholder={t.code} style="max-width:160px" /><button class="btn" type="submit">{t.verify}</button></form>
+          : <form method="post" action="/account/security/link/email" class="row"><input type="email" name="email" placeholder={t.email} style="max-width:260px" /><button class="btn ghost" type="submit">{t.add_email}</button></form>) : null}
+      </div>
       <div class="panel"><h2>{t.methods}</h2>{m.methods.map((x: any) => <div class="row" style="justify-content:space-between;padding:6px 0"><span>{x.label}{x.email ? ` · ${x.email}` : ""}</span>{m.methods.length > 1 ? <form method="post" action={`/account/security/${x.id}/remove`}><button class="linkish" type="submit">{t.remove_method}</button></form> : null}</div>)}</div>
       <div class="panel"><h2>{t.privacy}</h2><p><a href="/account/export">{t.export}</a></p><p class="small muted">{t.delete_note}</p><form method="post" action="/account/delete" class="row"><input name="confirm" placeholder={t.type_delete} style="max-width:220px" /><button class="btn ghost" type="submit">{t.delete_account}</button></form></div>
     </>)
+  }))
+  // Link mode (owner decision 2026-11-30): add a method to THIS account with a fresh sign-in by that method. Core binds
+  // the flow to the session (customer + recent sign-in) and to this browser (a random secret kept in an HttpOnly
+  // cookie; Core stores only its SHA-256), so a flow started by someone else can never attach to this account.
+  const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("")
+  const sha256hex = async (v: string) => hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v))))
+  const linkError = (e: unknown) => {
+    const reason = e instanceof StoreApiError ? e.body?.error?.details?.reason : null
+    return reason === "identity_in_use" ? "link_in_use" : reason === "recent_auth_required" ? "link_reauth" : reason === "link_not_bound" ? "link_not_bound" : "link_failed"
+  }
+  // A GET (a plain link): browsers apply the page's form-action CSP to the redirect chain of a form post, and the chain
+  // ends at Apple or Google. Starting a link from another site only ever adds the visitor's own provider account to
+  // the visitor's own Sedra account, after they sign in with it.
+  hub.get("/account/security/link/:p{apple|google}", guard(async (c, s) => {
+    const binding = hex(crypto.getRandomValues(new Uint8Array(32)))
+    try {
+      const r = await s.customer("POST", "/account/link/start", { provider: c.req.param("p"), binding_hash: await sha256hex(binding) }, { central: true })
+      setCookie(c, "sedra_lb", binding, { ...P, maxAge: 600 })
+      return c.redirect(r.url, 302)
+    } catch (e) { return c.redirect(`/account/security?error=${linkError(e)}`, 303) }
+  }))
+  hub.get("/account/security/link/complete", guard(async (c, s) => {
+    const binding = getCookie(c, "sedra_lb") ?? ""
+    deleteCookie(c, "sedra_lb", { path: "/account" })
+    try {
+      await s.customer("POST", "/account/link/complete", { code: c.req.query("code") ?? "", binding }, { central: true })
+      return c.redirect("/account/security?linked=1", 303)
+    } catch (e) { return c.redirect(`/account/security?error=${linkError(e)}`, 303) }
+  }))
+  hub.post("/account/security/link/email", guard(async (c, s, _t, l) => {
+    const email = String((await c.req.parseBody()).email ?? "").trim().slice(0, 254)
+    try { await s.customer("POST", "/account/link/email/start", { email, locale: l }, { central: true }); return c.redirect(`/account/security?email_sent=${encodeURIComponent(email)}`, 303) }
+    catch (e) { return c.redirect(`/account/security?error=${linkError(e)}`, 303) }
+  }))
+  hub.post("/account/security/link/email/verify", guard(async (c, s) => {
+    const f = await c.req.parseBody()
+    try { await s.customer("POST", "/account/link/email/verify", { email: String(f.email ?? ""), code: String(f.code ?? "").trim() }, { central: true }); return c.redirect("/account/security?linked=1", 303) }
+    catch (e) { return c.redirect(`/account/security?error=${linkError(e)}`, 303) }
   }))
   hub.post("/account/security/:id/remove", guard(async (c, s) => { try { await s.customer("DELETE", `/account/sign-in-methods/${encodeURIComponent(c.req.param("id") ?? "")}`, undefined, { central: true }); return c.redirect("/account/security", 303) } catch { return c.redirect("/account/security?error=last", 303) } }))
   hub.get("/account/export", guard(async (c) => {

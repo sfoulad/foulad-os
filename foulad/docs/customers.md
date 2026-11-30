@@ -85,6 +85,19 @@ One Sedra account for shoppers on every Sedra store (independent stores, marketp
   carry and the store handoff keeps; a token refreshed by `/auth/token/refresh` has none and counts as not recent), refuses another account's method (`409 identity_in_use`), never
   merges, and is audited (`customer.sign_in_methods.link`, `…link_refused`). The account web page has no "add a
   method" button yet (follow-up).
+- **Adding a sign-in method to an existing account** (owner decision 2026-11-30: no silent merging; proof of ownership;
+  the same rules for web, Apple and future apps). Every link needs a sign-in within the last 10 minutes AND a fresh,
+  successful sign-in with the method being added. The method attaches to the signed-in account (its orders and history
+  stay), nothing is merged, and a method that belongs to another account is refused (`409 identity_in_use`). Audited as
+  `customer.sign_in_methods.link` / `link_refused`.
+  - Web (sedra.one/account, "Sign-in and security"): Google and Apple by redirect in link mode:
+    `POST account/link/start {provider, binding_hash}` returns the provider URL; the callback verifies the token and
+    returns a one-time code (2 minutes) to `/account/security/link/complete`; `POST account/link/complete {code,
+    binding}` attaches the method only for the same signed-in shopper and the same browser (`binding` is a random
+    secret in an HttpOnly cookie; Core keeps only its SHA-256). Email address: `POST account/link/email/start {email}`,
+    then `POST account/link/email/verify {email, code}`.
+  - Apps: `POST sign-in-methods {provider: apple|google|phone, id_token, nonce?}` (phone: a Firebase phone token), or
+    the email-code routes above.
 - Guest orders are claimed (`claim-orders`) only with a proven email of a sign-in method (`email_authoritative`;
   older methods are judged by the same rules from what they stored).
 - Nothing is merged on an unverified or unproven email.

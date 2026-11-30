@@ -136,16 +136,11 @@ export async function verifyFirebasePhone(idToken: string) {
 }
 
 export async function signInWithProviderToken(c: C, provider: "apple" | "google" | "phone", idToken: string, nonce?: string, fullName?: string | null, linkTo?: string | null) {
-  if (provider === "phone") {
-    const p = await verifyFirebasePhone(idToken)
-    // A phone number never links to an existing account by itself (no email proof): new account, or explicit linking.
-    return signInIdentity(c, { provider: "sedra_phone", subject: p.subject, email: null, emailVerified: false, privateRelay: false }, linkTo)
-  }
-  const id = provider === "apple" ? await verifyApple(idToken, nonce, fullName) : await verifyGoogle(idToken, nonce)
-  return signInIdentity(c, { provider: `sedra_${provider}`, subject: id.subject, email: id.email, emailVerified: id.emailVerified, emailAuthoritative: id.emailAuthoritative === true, privateRelay: id.privateRelay, name: id.name ?? null }, linkTo)
+  // A phone number never links to an existing account by itself (no email proof): new account, or explicit linking.
+  return signInIdentity(c, await verifyCustomerIdent(provider, idToken, nonce, fullName), linkTo)
 }
 
-type Ident = { provider: string; subject: string; email: string | null; emailVerified: boolean; emailAuthoritative?: boolean; privateRelay: boolean; name?: string | null }
+export type Ident = { provider: string; subject: string; email: string | null; emailVerified: boolean; emailAuthoritative?: boolean; privateRelay: boolean; name?: string | null }
 
 /** Finds or creates the customer for a verified identity; optionally links it to the signed-in customer. */
 export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
@@ -267,21 +262,51 @@ export function requireRecentCustomerSignIn(authorization?: string) {
   }
 }
 
-/** Links Apple or Google to the signed-in shopper: recent sign-in, never another account's method, audited. */
-export async function linkCustomerSignInMethod(c: C, customerId: string, authorization: string | undefined, provider: "apple" | "google", idToken: string, nonce?: string) {
-  requireRecentCustomerSignIn(authorization)
+/**
+ * The verified identity behind a provider token, without signing in: Apple, Google (ID tokens) or a verified phone
+ * (Firebase). This is the fresh proof every link needs.
+ */
+export async function verifyCustomerIdent(provider: "apple" | "google" | "phone", idToken: string, nonce?: string, fullName?: string | null): Promise<Ident> {
+  if (provider === "phone") {
+    const p = await verifyFirebasePhone(idToken)
+    return { provider: "sedra_phone", subject: p.subject, email: null, emailVerified: false, privateRelay: false }
+  }
+  const id = provider === "apple" ? await verifyApple(idToken, nonce, fullName) : await verifyGoogle(idToken, nonce)
+  return { provider: `sedra_${provider}`, subject: id.subject, email: id.email, emailVerified: id.emailVerified, emailAuthoritative: id.emailAuthoritative === true, privateRelay: id.privateRelay, name: id.name ?? null }
+}
+
+/**
+ * Attaches a freshly proven sign-in method to the signed-in shopper (owner decision 2026-11-30: no silent merging,
+ * proof of ownership, same rules for web and apps). Never creates or merges an account: a method that belongs to
+ * another account is refused (409 identity_in_use). Audited: customer.sign_in_methods.link / link_refused.
+ */
+export async function linkIdentToCustomer(c: C, customerId: string, ident: Ident) {
+  const provider = ident.provider.replace(/^sedra_/, "")
   const auditRow = async (capability: string, status: "success" | "denied", result: unknown) => {
     try {
       await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "customer", actor_id: customerId, tenant_id: null, capability, action_class: "sensitive", status, channel: "customer", input_redacted: { provider }, result_summary: result as any, duration_ms: 0 })
     } catch (e: any) { c.resolve("logger")?.error?.(`[sedra] customer audit write failed: ${e?.message ?? e}`) }
   }
   try {
-    await signInWithProviderToken(c, provider, idToken, nonce, null, customerId)
+    await signInIdentity(c, ident, customerId)
   } catch (e: any) {
     if (e?.details?.reason === "identity_in_use") await auditRow("customer.sign_in_methods.link_refused", "denied", { reason: "identity_in_use" })
     throw e
   }
   await auditRow("customer.sign_in_methods.link", "success", { provider })
+}
+
+/** Apps: links Apple, Google or a verified phone to the signed-in shopper (recent sign-in, fresh token, audited). */
+export async function linkCustomerSignInMethod(c: C, customerId: string, authorization: string | undefined, provider: "apple" | "google" | "phone", idToken: string, nonce?: string) {
+  requireRecentCustomerSignIn(authorization)
+  await linkIdentToCustomer(c, customerId, await verifyCustomerIdent(provider, idToken, nonce))
+}
+
+/** Web and apps: links an email address proven by a code sent to it (recent sign-in, audited). */
+export async function linkCustomerEmail(c: C, customerId: string, authorization: string | undefined, email: string, code: string) {
+  requireRecentCustomerSignIn(authorization)
+  const { email: proven } = await consumeEmailCode(c, email, code, "cust")
+  await linkIdentToCustomer(c, customerId, { provider: "sedra_email", subject: proven, email: proven, emailVerified: true, emailAuthoritative: true, privateRelay: false })
 }
 
 export async function listSignInMethods(c: C, customerId: string) {
