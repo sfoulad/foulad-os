@@ -40,6 +40,9 @@ async function ensureUser(container: any, email: string, password: string | unde
  * and replay-safe via idempotency keys).
  */
 export default async function seedDemo({ container }: ExecArgs) {
+  // Local development and CI only (owner decision 2026-11-30): the demo seed creates fixtures and credentials and must
+  // never run against production, where it could seat test data on real businesses. Fails closed (runtime-env.ts).
+  if (isProd) throw new Error("seed-demo is for local development and CI only; it refuses to run on a production runtime")
   const logger = container.resolve(ContainerRegistrationKeys.LOGGER)
   const tenants: any = container.resolve(TENANT_MODULE)
   const secrets: Record<string, any> = fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, "utf8")) : {}
@@ -49,7 +52,6 @@ export default async function seedDemo({ container }: ExecArgs) {
   await ensurePlatformBase(container)
 
   const adminEmail = process.env.FOULAD_ADMIN_EMAIL || "platform-admin@foulad-os.local"
-  if (isProd && !process.env.FOULAD_ADMIN_PASSWORD) throw new Error("FOULAD_ADMIN_PASSWORD is required in production")
   const admin = await ensureUser(container, adminEmail, process.env.FOULAD_ADMIN_PASSWORD, "Platform Admin")
   if (admin.password) { secrets.platform_admin = { email: adminEmail, password: admin.password }; save() }
   if (!(await tenants.listPlatformAdmins({ user_id: admin.user.id })).length) await tenants.createPlatformAdmins({ user_id: admin.user.id })
@@ -128,12 +130,9 @@ export default async function seedDemo({ container }: ExecArgs) {
   await ensureClient("isolation_readonly", "QA read-only assistant (isolation partner)", READ_ONLY_SCOPES, [["qa-sedra-app-1", "viewer"]])
   await ensureClient("finance", "Finance assistant (refund proposals)", [...READ_ONLY_SCOPES, "payments:sensitive"], [["qa-shop", "manager"], ["qa-sedra-app-1", "manager"]])
 
-  // A merchant (non-platform) owner for Midad, used to verify admin isolation.
-  const midadOwner = await ensureUser(container, "owner@midad-store.demo", process.env.FOULAD_DEMO_MERCHANT_PASSWORD, "Midad Owner")
-  if (midadOwner.password) { secrets.midad_owner = { email: "owner@midad-store.demo", password: midadOwner.password }; save() }
-  if (!(await tenants.listTenantMembers({ actor_type: "user", actor_id: midadOwner.user.id })).length) {
-    await tenants.createTenantMembers({ tenant_id: provisioned["midad-store"].tenant_id, actor_type: "user", actor_id: midadOwner.user.id, role: "owner" })
-  }
+  // No test account is seated on a business outside the permanent QA list: the former "Midad owner" test account
+  // (owner of midad-store, and of arab-backup on the suites' side) is gone. Admin isolation is checked with the
+  // dedicated QA owner of qa-sedra-app-1 below.
   // The acceptance suite's isolation partner is qa-sedra-app-1 (a permanent QA business). Its owner is a dedicated QA
   // identity, never a real business's owner: a person who owns a real business is never seated on a QA business.
   const isolationPartner = provisioned["qa-sedra-app-1"]?.tenant_id

@@ -40,7 +40,8 @@ export const POST = appRoute(
         let handle = b.handle ?? slug(a.business_name)
         for (let i = 2; (await tenants.listTenants({ handle })).length; i++) handle = `${slug(a.business_name).slice(0, 36)}-${i}`
         const r = await provisionTenant(c, { handle, name: a.business_name, default_locale: a.business_name_ar ? "ar" : "en" })
-        if (b.test_business) await tenants.updateTenants({ id: r.tenant.id, settings: { ...(r.tenant.settings ?? {}), test_business: true } })
+        // qa_created: a test business created for QA on purpose; QA sessions may work in it (qa-scope.ts).
+        if (b.test_business) await tenants.updateTenants({ id: r.tenant.id, settings: { ...(r.tenant.settings ?? {}), test_business: true, qa_created: true } })
         await tenants.createTenantMembers({ tenant_id: r.tenant.id, actor_type: "user", actor_id: a.applicant_user_id, role: "owner" })
         result = { kind: "own_store", tenant_id: r.tenant.id, handle, publishable_key: (r as any).publishable_key }
       } else {

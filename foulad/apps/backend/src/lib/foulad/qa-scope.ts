@@ -22,7 +22,7 @@ import type { Actor } from "./authz"
  * - No credential, whoever issues it, may hold seats on both a test business and a non-test business.
  * - A QA actor may not create invitations, connections or credentials on a non-QA business, nor join one through an
  *   invitation (email-bound at sign-in, or by code). For invitations and confinement a QA business is a permanent QA
- *   business or one a QA identity created through self-service onboarding (settings.onboarding.qa_plan, flagged).
+ *   business, or a flagged business created for QA on purpose (isQaScopedBusiness).
  * - Every refusal is a 403 with details.reason "qa_credential_scope" and an audit row (capability
  *   "qa.scope.refused", status "denied").
  */
@@ -52,11 +52,16 @@ export function isPermanentQaBusiness(t: TenantLike): boolean {
   return PERMANENT_QA_BUSINESSES.some((p) => p.handle === t.handle || (!!p.id && p.id === t.id))
 }
 
-/** A permanent QA business, or a flagged business a QA identity created through self-service onboarding. */
+/**
+ * A QA business: a permanent QA business, or a flagged business created for QA on purpose: by a QA identity through
+ * self-service onboarding (settings.onboarding.qa_plan) or by a platform administrator as a test business
+ * (settings.qa_created, set at creation only). A business that is merely flagged test_business is not enough: that
+ * is how noqat and arab-backup, real businesses, were reached.
+ */
 export function isQaScopedBusiness(t: TenantLike): boolean {
   if (isPermanentQaBusiness(t)) return true
   const s = settingsOf(t)
-  return s?.test_business === true && s?.onboarding?.qa_plan === true
+  return s?.test_business === true && (s?.onboarding?.qa_plan === true || s?.qa_created === true)
 }
 
 /** QA session or flagged test identity, not acting as a platform administrator. */

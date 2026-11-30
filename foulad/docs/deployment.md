@@ -26,8 +26,9 @@ fails the deploy. Migrations are skipped when `MEDUSA_WORKER_MODE=worker` or `SK
 - **Manual:** `railway up` from `foulad/apps/backend`, or redeploy a commit:
   Railway dashboard → service → Deployments → Deploy, or the API
   `serviceInstanceDeployV2(environmentId, serviceId, commitSha)`.
-- **First-time data:** `railway ssh --service sedra-backend -- sh -c "cd /app && npx medusa exec ./src/scripts/seed-demo.js"`
-  then copy `/tmp/seed-secrets.json` somewhere safe and delete it from the container.
+- **First-time data:** none from the demo seed. `seed-demo` is local development and CI only and refuses to run on a
+  production runtime (it creates test fixtures and credentials). Production QA fixtures come from
+  `foulad/tools/e2e/qa-fixtures.mjs` and the permanent QA businesses only (release and QA runbook).
 
 ## Workers
 

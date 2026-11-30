@@ -69,6 +69,8 @@ describe("QA scope: the permanent QA businesses", () => {
     expect(isPermanentQaBusiness({ ...T.qaShop, settings: {} })).toBe(false) // unflagged: not QA
     expect(isQaScopedBusiness(T.qaOnboarded)).toBe(true)
     expect(isQaScopedBusiness(T.noqat)).toBe(false) // flagged is not enough
+    expect(isQaScopedBusiness({ id: "ten_a", handle: "sitra-sweets", settings: flagged({ qa_created: true }) })).toBe(true) // created as a test business
+    expect(isQaScopedBusiness({ id: "ten_b", handle: "sitra-sweets", settings: { qa_created: true } })).toBe(false) // unflagged later
     // The isolation monitor watches exactly these three; noqat and arab-backup are real businesses.
     expect(DESIGNATED_QA_BUSINESSES.map((b) => b.handle)).toEqual(["qa-shop", "qa-market", "qa-sedra-app-1"])
   })
@@ -105,6 +107,20 @@ describe("QA scope: credential seats", () => {
     await assertCredentialSeats(c, { actor: platformAdmin, tenantIds: [T.real.id], action: "api_clients.console_issue" })
     expect(audit).toEqual([])
   })
+  it("owner approval of a console-issued credential: a QA owner approves only on a permanent QA business (root-cause path)", async () => {
+    const { approveRequest } = require("../api-client-consent")
+    const pending = (tenants: Record<string, string>, approved: Record<string, any> = {}) => ({ kind: "activation", purpose: "QA fixture", requested_by: "user_admin", requested_at: new Date().toISOString(), expires_at: new Date(Date.now() + 864e5).toISOString(), scopes: ["catalog:read"], tenants, approved, rev: "r1" })
+    for (const [t, approvedElsewhere] of [[T.noqat, {}], [T.qaShop, { [T.real.id]: { role: "viewer", scopes: ["catalog:read"] } }]] as const) {
+      const { c, audit, created } = fake()
+      const svc = c.resolve("foulad_tenant") as any
+      svc.listApiClients = async () => [{ id: "apic_c", status: "active", scopes: { scopes: [], pending: pending({ [t.id]: "viewer" }, approvedElsewhere) } }]
+      svc.updateApiClients = async (x: any) => { created.push(["update", x]); return x }
+      const owner = { ...qaSession, memberships: { [t.id]: "owner" } }
+      await refused(approveRequest(c, owner, t.id, "apic_c", {}))
+      expect(created).toEqual([]) // nothing seated, nothing changed
+      expect(audit.length).toBeGreaterThan(0)
+    }
+  })
   it("issueApiClient refuses before anything is created (Core, not only the suites)", async () => {
     const { c, created, audit } = fake()
     const owner = { ...qaSession, memberships: { [T.noqat.id]: "owner", [T.qaShop.id]: "owner" } }
@@ -126,6 +142,20 @@ describe("QA scope: invitations and sessions", () => {
     await assertQaActorMayAct(c, realOwner, T.real, "invitations.create")
     await assertQaActorMayAct(c, platformAdmin, T.real, "invitations.create")
     expect(audit).toHaveLength(2)
+  })
+  it("team.invitations.create (the capability) refuses a QA session on a real business before any invitation exists", async () => {
+    require("../capabilities/marketplace")
+    const cap = require("../registry").getCapability("team.invitations.create")
+    const { c, audit } = fake()
+    const invites: any[] = []
+    const svc = c.resolve("foulad_tenant") as any
+    svc.retrieveTenant = async (id: string) => Object.values(T).find((t) => t.id === id)
+    const container = { resolve: (k: string) => (k === "foulad_app_access" ? { createInvitations: async (x: any) => { invites.push(x); return { id: "inv", ...x } } } : c.resolve(k)) }
+    const ctx = (tenantId: string) => ({ container, tenantId, vendorId: null, actor: { ...qaSession, memberships: { [tenantId]: "owner" } } }) as any
+    const e: any = await cap.handler(ctx(T.noqat.id), { role: "viewer", email: "x@example.com" }).then(() => null, (x: any) => x)
+    expect(e?.details?.reason).toBe(QA_SCOPE_REASON)
+    expect(invites).toEqual([])
+    expect(audit).toEqual([expect.objectContaining({ capability: "qa.scope.refused", tenant_id: T.noqat.id, status: "denied" })])
   })
   it("the email-bound invitation path at sign-in never seats a QA identity on a non-QA business", async () => {
     const { c, audit } = fake()
