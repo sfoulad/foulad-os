@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { moduleStates } from "../business-modules"
-import { defineCapability, describeCapability, listCapabilities } from "../registry"
+import { defineCapability, describeCapability, listEnabledCapabilities } from "../registry"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { roleIn, vendorScopeIn } from "../authz"
@@ -31,7 +31,7 @@ defineCapability({
   tenantScoped: false,
   input: z.object({}).strict(),
   handler: async (ctx) =>
-    listCapabilities().map((c) => ({
+    listEnabledCapabilities().map((c) => ({
       ...describeCapability(c),
       usable: ctx.actor.scopes === "*" || (ctx.actor.scopes as string[]).includes(c.scope),
     })),
