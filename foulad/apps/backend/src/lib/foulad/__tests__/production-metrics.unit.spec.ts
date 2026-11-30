@@ -22,6 +22,7 @@ describe("production metrics: problem buckets", () => {
     expect(problemBucket("denied", "tenant_required: needs a business")).toBe("client_validation")
     expect(problemBucket("denied", "idempotency_key_required: missing")).toBe("client_validation")
     expect(problemBucket("denied", "not_found: Unknown capability \"x\"")).toBe("client_validation")
+    expect(problemBucket("failed", "report_window_too_large: This period has 90000 orders")).toBe("client_validation") // 422
   })
   it("401/403/429 are security refusals", () => {
     for (const code of ["unauthenticated", "forbidden", "tenant_forbidden", "not_a_member", "rate_limited"]) {

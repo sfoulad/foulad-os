@@ -21,13 +21,54 @@ export const IssueApiClientBody = z.object({
 
 const OPERATOR_SCOPES = ALL_SCOPES.filter((s) => s !== "payments:sensitive")
 
-export async function listApiClients(container: Container, actor: Actor, filter: { status?: "active" | "revoked" } = {}) {
+const PAGE = 500
+
+/** Every row of a list call, fetched page by page in a stable order (never silently truncated). */
+export async function listAllRows(list: (filter: any, config: any) => Promise<any[]>, filter: any) {
+  const out: any[] = []
+  for (let skip = 0; ; skip += PAGE) {
+    const rows = await list(filter, { skip, take: PAGE, order: { id: "ASC" } })
+    out.push(...rows)
+    if (rows.length < PAGE) return out
+  }
+}
+
+/**
+ * API clients that hold a seat in any of these businesses, newest first, with all their seats (MCP-S-03: found by
+ * business membership, not among the newest clients platform-wide, so older connections are never lost).
+ */
+export async function apiClientsOfTenants(container: Container, tenantIds: string[], filter: { status?: "active" | "revoked"; kind?: "ai_assistant" | "integration" } = {}) {
+  if (!tenantIds.length) return { clients: [] as any[], members: [] as any[] }
   const svc = container.resolve(TENANT_MODULE)
-  let clients = await svc.listApiClients(filter.status ? { status: filter.status } : {}, { take: 500, order: { created_at: "DESC" } })
-  const members = await svc.listTenantMembers({ actor_type: "api_client" }, { take: 5000 })
-  if (!actor.platformAdmin) {
-    const mine = new Set(members.filter((m: any) => hasRole(actor, m.tenant_id, "owner")).map((m: any) => m.actor_id))
-    clients = clients.filter((c: any) => mine.has(c.id))
+  const seats = await listAllRows((f, o) => svc.listTenantMembers(f, o), { actor_type: "api_client", tenant_id: tenantIds })
+  const ids = [...new Set(seats.map((m: any) => m.actor_id as string))]
+  const clients: any[] = []
+  const members: any[] = []
+  for (let i = 0; i < ids.length; i += PAGE) {
+    const part = ids.slice(i, i + PAGE)
+    clients.push(...(await svc.listApiClients({ id: part, ...(filter.status ? { status: filter.status } : {}), ...(filter.kind ? { kind: filter.kind } : {}) }, { take: part.length })))
+    members.push(...(await listAllRows((f, o) => svc.listTenantMembers(f, o), { actor_type: "api_client", actor_id: part })))
+  }
+  clients.sort((a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime() || String(b.id).localeCompare(String(a.id)))
+  return { clients, members }
+}
+
+/**
+ * Owners see the credentials of the businesses they own (all of them, or one with `tenantId`). Platform
+ * administrators without `tenantId` see the newest 500 platform-wide (console overview).
+ */
+export async function listApiClients(container: Container, actor: Actor, filter: { status?: "active" | "revoked"; tenantId?: string } = {}) {
+  const svc = container.resolve(TENANT_MODULE)
+  let clients: any[]
+  let members: any[]
+  if (filter.tenantId || !actor.platformAdmin) {
+    const owned = filter.tenantId
+      ? (hasRole(actor, filter.tenantId, "owner") ? [filter.tenantId] : [])
+      : Object.keys(actor.memberships ?? {}).filter((t) => hasRole(actor, t, "owner"))
+    ;({ clients, members } = await apiClientsOfTenants(container, owned, { status: filter.status }))
+  } else {
+    clients = await svc.listApiClients(filter.status ? { status: filter.status } : {}, { take: 500, order: { created_at: "DESC" } })
+    members = clients.length ? await listAllRows((f, o) => svc.listTenantMembers(f, o), { actor_type: "api_client", actor_id: clients.map((c: any) => c.id) }) : []
   }
   return clients.map((c: any) => ({
     id: c.id, name: c.name, kind: c.kind, key_prefix: c.key_prefix, status: c.status, scopes: c.scopes?.scopes ?? [],

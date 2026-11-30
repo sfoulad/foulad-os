@@ -53,7 +53,7 @@ From the row's status and stable error code (`"<code>: <message>"`):
 | --- | --- | --- |
 | `server_errors` | `internal`, `unavailable`, any failure without a known code | Genuine faults (5xx). Engine errors of type `not_allowed`, `conflict` and `duplicate_error` are recorded as `conflict` (application failure), not `internal`. |
 | `application_failures` | `not_found`, `conflict`, `idempotency_conflict` | Business-rule outcomes of a valid call (404/409) |
-| `client_validation` | `invalid_input`, `tenant_required`, `idempotency_key_required`, unknown capability | The caller sent something invalid (400) |
+| `client_validation` | `invalid_input`, `tenant_required`, `idempotency_key_required`, `report_window_too_large`, unknown capability | The caller sent something invalid (400, 422) |
 | `security_refusals` | `unauthenticated`, `forbidden`, `tenant_forbidden`, `not_a_member`, `rate_limited` | 401/403/429: the platform refused, as designed |
 | `approval_rejections` | denied without an error | A person rejected an approval: a decision, not a fault |
 

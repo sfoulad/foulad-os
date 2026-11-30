@@ -96,7 +96,8 @@ export const PROBLEM_BUCKETS = ["server_errors", "application_failures", "client
 export type ProblemBucket = (typeof PROBLEM_BUCKETS)[number]
 
 const SECURITY = new Set(["unauthenticated", "forbidden", "tenant_forbidden", "not_a_member", "rate_limited"])
-const VALIDATION = new Set(["invalid_input", "tenant_required", "idempotency_key_required"])
+// report_window_too_large (422): the caller asked for a period too large to report; a request to narrow, not a fault.
+const VALIDATION = new Set(["invalid_input", "tenant_required", "idempotency_key_required", "report_window_too_large"])
 const APPLICATION = new Set(["not_found", "conflict", "idempotency_conflict"])
 const SERVER = new Set(["internal", "unavailable"])
 
@@ -108,7 +109,7 @@ export const errorCode = (error: string | null | undefined) => String(error ?? "
  * - server_errors: internal/unavailable (5xx) and any failure without a known code (an unexpected exception);
  * - application_failures: business-rule outcomes of a valid call (404 not_found, 409 conflict/idempotency_conflict);
  * - client_validation: the caller sent something invalid (400 invalid_input, tenant_required, idempotency_key_required,
- *   and an unknown capability name);
+ *   422 report_window_too_large, and an unknown capability name);
  * - security_refusals: 401/403 (unauthenticated, forbidden, tenant_forbidden, not_a_member) and 429 rate_limited;
  * - approval_rejections: a person rejected an approval request (status denied, no error) — a decision, not a fault.
  */

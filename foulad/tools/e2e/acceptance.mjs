@@ -149,7 +149,8 @@ await check("dry-run returns preview and changes nothing", async () => {
   assert(r.json.status === "dry_run" && before === after, `status ${r.json.status} ${before}->${after}`)
 })
 const createKey = `acc-${rid()}`
-const lampInput = { title: `Acceptance Lamp ${createKey}`, title_ar: "مصباح اختبار", status: "published", variants: [{ title: "Default", sku: `ACC-${createKey}`.toUpperCase(), price: 7.125, initial_stock: 10 }] }
+// AI prepares products as drafts; publishing by AI needs a person's approval (MCP-S-02).
+const lampInput = { title: `Acceptance Lamp ${createKey}`, title_ar: "مصباح اختبار", status: "draft", variants: [{ title: "Default", sku: `ACC-${createKey}`.toUpperCase(), price: 7.125, initial_stock: 10 }] }
 await check("AI creates product (audited, idempotent)", async () => {
   const r = await agent(OP, "catalog.products.create", "qa-shop", lampInput, { idempotency_key: createKey })
   assert(r.json.ok && r.json.status === "success" && r.json.meta.audit_id, JSON.stringify(r.json).slice(0, 400))
@@ -167,6 +168,15 @@ await check("idempotency key reuse with different input -> 409", async () => {
 await check("AI updates product", async () => {
   const r = await agent(OP, "catalog.products.update", "qa-shop", { id: ctx.lamp.id, description: "Updated by acceptance test" }, { idempotency_key: rid() })
   assert(r.json.ok, JSON.stringify(r.json.error))
+})
+await check("AI publishing a product -> pending approval, still a draft (MCP-S-02)", async () => {
+  const r = await agent(OP, "catalog.products.update", "qa-shop", { id: ctx.lamp.id, status: "published" }, { idempotency_key: rid() })
+  assert(r.status === 202 && r.json.status === "pending_approval", `${r.status} ${JSON.stringify(r.json).slice(0, 300)}`)
+  const p = (await agent(OP, "catalog.products.get", "qa-shop", { id: ctx.lamp.id })).json.data
+  assert(p.status === "draft", `published before approval: ${p.status}`)
+  ctx.publishApproval = r.json.approval_id
+  const c = await agent(OP, "catalog.products.create", "qa-shop", { title: `Published by AI ${rid()}`, status: "published", variants: [{ price: 0.001 }] }, { idempotency_key: rid() })
+  assert(c.status === 202 && c.json.status === "pending_approval", `create published ${c.status}`)
 })
 await check("AI inventory query + adjustment", async () => {
   const locs = (await agent(OP, "inventory.stock_locations.list", "qa-shop")).json.data
@@ -382,6 +392,14 @@ await adminCheck("human approval executes the sensitive change", async () => {
     const again = await http("POST", `/admin/foulad/approvals/${ctx.priceApproval}/decide`, { token: ctx.merchantToken, body: { decision: "approve" } })
     assert(again.status === 409, "approval executed twice")
   })
+})
+await adminCheck("a qa-shop manager's approval publishes the AI's product (MCP-S-02, ADR 0015)", async () => {
+  await asQaShopManager(async () => {
+    const r = await http("POST", `/admin/foulad/approvals/${ctx.publishApproval}/decide`, { token: ctx.merchantToken, body: { decision: "approve" } })
+    assert(r.json.status === "executed", JSON.stringify(r.json).slice(0, 400))
+  })
+  const p = (await agent(OP, "catalog.products.get", "qa-shop", { id: ctx.lamp.id })).json.data
+  assert(p.status === "published", `still ${p.status}`)
 })
 await adminCheck("refund requires approval; executes after capture + approval", async () => {
   const o = (await agent(OP, "orders.get", "qa-shop", { id: ctx.order.id })).json.data

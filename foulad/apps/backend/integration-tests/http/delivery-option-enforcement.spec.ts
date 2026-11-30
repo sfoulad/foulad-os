@@ -9,6 +9,7 @@ import { registerDevice, startVend, confirmVendPayment } from "../../src/lib/fou
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { MARKETPLACE_MODULE } from "../../src/modules/marketplace"
 import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
+import { invoke as invokeCapability } from "../../src/lib/foulad/pipeline"
 
 jest.setTimeout(240 * 1000)
 
@@ -32,8 +33,13 @@ medusaIntegrationTestRunner({
       let t: any
       let other: any
 
-      const invoke = (cap: string, input: any, key: string, tenant = "dopt") =>
-        api.post(`/sedra/agent/invoke/${cap}`, { tenant, idempotency_key: key, input }, { headers: { authorization: `Bearer ${token}` }, validateStatus: () => true })
+      // Set-up runs as the businesses' owner (a person): for API clients, publishing a product and enabling or hiding
+      // delivery options are approval requests (MCP-S-02), which is not what this suite tests.
+      const invoke = async (cap: string, input: any, key: string, tenant = "dopt") => {
+        const owner = { type: "user" as const, id: "user_it_owner", scopes: "*" as const, platformAdmin: false, memberships: { [tenantId]: "owner" as const, [other.tenant.id]: "owner" as const } }
+        const r = await invokeCapability(getContainer(), owner, { capability: cap, tenant, input, idempotency_key: key }, { channel: "app" })
+        return { status: r.ok && r.status === "success" ? 200 : 400, data: r as any }
+      }
       const store = { headers: { "x-publishable-api-key": "" }, validateStatus: () => true }
       const setEnabled = async (id: string, enabled: boolean) => {
         const r = await invoke("delivery.options.update", { id, enabled }, `it-enable-${id}-${enabled}-${Date.now()}`)
