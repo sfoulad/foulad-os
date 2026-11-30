@@ -368,9 +368,15 @@ The inbox entry is always written (EXISTS).
   - Skipped if a person viewed the approval in the last 2 hours.
   - "Viewed" is recorded in ADDITIVE fields `viewed_at` and `viewed_by` on `foulad_approval_request`. The approval
     request has no such field today; it has `decided_at`, `decided_by` and `expires_at`.
-  - They are set by an ADDITIVE `POST /sedra/app/approvals/{id}/viewed` (person session; idempotent; updates the
-    fields at most once a minute). The app calls it when the approval's detail is opened. A list view or a delivered
-    notification does not count.
+  - They are set by an ADDITIVE `POST /sedra/app/approvals/{id}/viewed` (confirmed by Sedra-Apple):
+    - Body: none. Response: 204 No Content.
+    - Allowed for any person whose role can see the approval (the same visibility check as the approvals list,
+      including vendor seats). It is not a decision and needs no manager role. Other approvals: 404.
+    - Idempotent: a repeat call only updates `viewed_at` (database time) and `viewed_by`; nothing else changes and no
+      event is written. No `Idempotency-Key` is required.
+    - The app calls it once when the approval's detail screen appears: fire-and-forget, no retry loop. A list view
+      or a delivered notification does not count.
+    - The app adopts it once it is deployed, in Build 12 or later. Until then, approvals simply count as not viewed.
   - The check runs when Core evaluates the deadline (`next_run_at` = `expires_at` - 2 hours, existing deadline
     mechanism).
 - **Stock-out of a selling item.**
