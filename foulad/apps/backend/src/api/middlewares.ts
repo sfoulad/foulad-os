@@ -7,8 +7,9 @@ import { TenantScope } from "../lib/foulad/scope"
 import { recordLegacyUse, successorPath } from "../lib/foulad/legacy"
 import { setRootContainer } from "../lib/foulad/root-container"
 import { assertCartCommercial, cartOfPaymentCollection, isSandboxTestCart, tenantsOfCart } from "../lib/foulad/onboarding/commercial-gate"
-import { assertPaymentProviderAllowed, testBusinessMayUseProvider } from "../lib/foulad/sandbox-only"
+import { assertPaymentProviderAllowed, assertSandboxProviderAllowed, isSandboxProvider, testBusinessMayUseProvider } from "../lib/foulad/sandbox-only"
 import { sendError } from "../lib/foulad/http"
+import { BOOKING_MODULE } from "../modules/booking"
 import { deliveryAddressCheck } from "../lib/foulad/address/delivery"
 import { assertQaBookingPaymentAllowed, assertQaCheckoutAllowed } from "../lib/foulad/qa-customer"
 import { adminInviteEmailGuard } from "../lib/foulad/admin-invite-guard"
@@ -100,12 +101,26 @@ async function tenantPromotionGuard(req: MedusaRequest, res: MedusaResponse, nex
 async function commercialCartGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
   try {
     const cartId = req.params.id && req.path.includes("/carts/") ? req.params.id : await cartOfPaymentCollection(req.scope, req.params.id)
-    if (!cartId) return next()
+    if (!cartId) {
+      // A booking deposit's collection has no cart: its business decides whether a sandbox session may start.
+      const providerId = String((req.body as any)?.provider_id ?? "")
+      if (req.path.includes("/payment-sessions") && isSandboxProvider(providerId)) {
+        const [b] = await (req.scope as any).resolve(BOOKING_MODULE).listBookings({ payment_collection_id: req.params.id }, { take: 1 })
+        if (b) await assertSandboxProviderAllowed(req.scope, [b.tenant_id], providerId)
+      }
+      return next()
+    }
     if (req.path.endsWith("/complete") && (await isSandboxTestCart(req.scope, cartId))) return next()
     let tenants: string[] | undefined
     if (req.path.includes("/payment-sessions")) {
       const providerId = String((req.body as any)?.provider_id ?? "")
-      if (/sandbox/.test(providerId)) return next()
+      if (isSandboxProvider(providerId)) {
+        // A real business never takes a sandbox payment (its storefront would fulfil an unpaid order): every business
+        // in the cart must be a test business. Strict lookup, so a failure fails closed. Test-business sandbox
+        // sessions stay outside the commercial lock, as before.
+        await assertSandboxProviderAllowed(req.scope, await tenantsOfCart(req.scope, cartId, { strict: true }), providerId)
+        return next()
+      }
       if (!testBusinessMayUseProvider(providerId)) {
         // S4: test businesses never start a live gateway session (sandbox and offline only). Strict: a failed
         // listings lookup fails closed instead of dropping a merchant; the result is reused for the commercial lock.

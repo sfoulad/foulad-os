@@ -15,7 +15,7 @@ import { assertNotTestLive, businessKind } from "./sandbox-only"
  */
 type C = any
 const svc = (c: C) => c.resolve(MERCHANT_PAYMENTS_MODULE)
-export { assertNotTestLive, assertPaymentProviderAllowed, testBusinessMayUseProvider } from "./sandbox-only"
+export { assertNotTestLive, assertPaymentProviderAllowed, assertSandboxProviderAllowed, isSandboxProvider, testBusinessMayUseProvider } from "./sandbox-only"
 const aadOf = (tenantId: string, provider: string, mode: string) => `sedra-mpa:${tenantId}:${provider}:${mode}`
 
 export function view(a: any) {
@@ -204,15 +204,21 @@ export async function accountEvents(c: C, tenantId: string, id: string) {
   return rows.map((e: any) => ({ kind: e.kind, actor: e.actor, detail: sanitizeDetail(e.detail ?? null), created_at: e.created_at }))
 }
 
-/** Payment providers a storefront of this business may offer: the platform sandbox plus its enabled accounts. */
+/**
+ * Payment providers a storefront of this business may offer. A test business offers the platform sandbox and its
+ * enabled sandbox accounts (never live ones, S4). A real business offers its enabled live accounts only: sandbox
+ * methods (pp_sedra_sandbox and gateway sandbox accounts) are left out, and a payment session with one is refused
+ * server-side (assertSandboxProviderAllowed). Listing only: an unreadable business quietly offers sandbox only (the
+ * payment session itself fails closed).
+ */
 export async function storefrontProviders(c: C, tenantId: string) {
   const enabled = await svc(c).listMerchantPaymentAccounts({ tenant_id: tenantId, status: "enabled" }, { take: 20 })
-  const out = [{ id: "pp_sedra_sandbox", provider: "sedra_sandbox", name: "Sedra sandbox", mode: "sandbox" }]
-  // S4: a test business (or one that cannot be read) offers sandbox accounts only.
-  // Listing only: an unreadable business quietly offers sandbox only (the payment session itself fails closed).
-  const sandboxOnly = enabled.some((a: any) => a.mode !== "sandbox") && (await businessKind(c, tenantId).catch(() => "test" as const)) === "test"
+  const kind = await businessKind(c, tenantId).catch(() => "unknown" as const)
+  const sandbox = kind !== "real"
+  const live = kind === "real"
+  const out: { id: string; provider: string; name: string; mode: string }[] = sandbox ? [{ id: "pp_sedra_sandbox", provider: "sedra_sandbox", name: "Sedra sandbox", mode: "sandbox" }] : []
   for (const a of enabled) {
-    if (sandboxOnly && a.mode !== "sandbox") continue
+    if (a.mode === "sandbox" ? !sandbox : !live) continue
     const def = providerOf(a.provider)
     const pid = def?.medusa_provider_ids?.[a.mode as "sandbox" | "live"] ?? def?.medusa_provider_id
     // Providers whose checkout is blocked (BENEFIT until server-side confirmation exists) are never offered.

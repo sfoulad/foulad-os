@@ -1,7 +1,7 @@
 /** Address v2 re-review: address book serializer, people's view of orders.get, payment-session delivery guard. */
 const check = jest.fn()
 jest.mock("../address/delivery", () => ({ deliveryAddressCheck: (...a: any[]) => check(...a) }))
-jest.mock("../onboarding/commercial-gate", () => ({ assertCartCommercial: jest.fn(), isSandboxTestCart: jest.fn(async () => false), cartOfPaymentCollection: jest.fn(async () => "cart_1"), tenantsOfCart: jest.fn(async () => []) }))
+jest.mock("../onboarding/commercial-gate", () => ({ assertCartCommercial: jest.fn(), assertCartSandboxAllowed: jest.fn(async () => undefined), isSandboxTestCart: jest.fn(async () => false), cartOfPaymentCollection: jest.fn(async () => "cart_1"), tenantsOfCart: jest.fn(async () => []) }))
 jest.mock("@medusajs/medusa/core-flows", () => ({
   createOrderFulfillmentWorkflow: jest.fn(), refundPaymentWorkflow: jest.fn(), updateCartWorkflow: jest.fn(),
   getOrdersListWorkflow: () => ({ run: async () => ({ result: [order] }) }),

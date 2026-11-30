@@ -9,7 +9,7 @@ import type {
 import { gatewayOf, sanitizeDetail, stableRef, type GatewayStatus, type Mode } from "../../lib/foulad/gateways"
 import { rootContainer } from "../../lib/foulad/root-container"
 import { checkoutBlockedFor, providerOf } from "../../lib/foulad/payment-providers"
-import { assertNotTestLive } from "../../lib/foulad/sandbox-only"
+import { assertNotRealSandbox, assertNotTestLive } from "../../lib/foulad/sandbox-only"
 import { OFFLINE_METHOD_IDS, assertCheckoutMethod } from "../../lib/foulad/offline-payments"
 import {
   PUBLIC_API, accountById, assertReturnUrl, credentialsOf, enabledAccount, lastReturn, liveAllowed, recordEvent, recordEventOnce, sessionEvents, sessionOf, tenantName, tenantOfSession,
@@ -63,6 +63,8 @@ function make(gatewayId: "tap" | "credimax" | "benefit", mode: Mode) {
       const tenantId = await tenantOfSession(c, sessionId)
       // S4 at the point of use: a test business never starts a live gateway payment (fails closed).
       await assertNotTestLive(c, tenantId, mode)
+      // ...and a real business never starts a sandbox gateway payment (a test card would "pay" a real order).
+      await assertNotRealSandbox(c, tenantId, mode)
       const account = await enabledAccount(c, tenantId, gatewayId, mode)
       const returnTo = await assertReturnUrl(c, tenantId, (input.data as any)?.return_url)
       const creds = credentialsOf(account)

@@ -52,3 +52,35 @@ describe("live gateway initiatePayment (S4)", () => {
     expect(out.data).toMatchObject({ mode: "live", tenant_id: "ten_real" })
   })
 })
+
+describe("sandbox gateway initiatePayment (real businesses never take sandbox payments)", () => {
+  const { TapSandboxProvider, CredimaxSandboxProvider } = require("../../../modules/payment-gateways/service")
+  const startSandbox = (P: any) => new P({}, {}).initiatePayment({ amount: 5, currency_code: "bhd", data: { return_url: "https://shop.sedra.one/done" }, context: { idempotency_key: "payses_SBX" } })
+  let fetchMock: jest.Mock
+  beforeEach(() => {
+    tenantDown = false
+    enabledAccount.mockClear()
+    fetchMock = jest.fn(async () => ({ status: 200, ok: true, text: async () => JSON.stringify({ id: "chg_1", status: "INITIATED", transaction: { url: "https://sandbox.tap.company/x" } }) }))
+    ;(global as any).fetch = fetchMock
+  })
+  it("refuses a real business before any account lookup or provider call", async () => {
+    sessionTenant = "ten_real"
+    for (const P of [TapSandboxProvider, CredimaxSandboxProvider]) {
+      await expect(startSandbox(P)).rejects.toMatchObject({ status: 403, details: { reason: "sandbox_not_available_for_real_business" } })
+    }
+    expect(enabledAccount).not.toHaveBeenCalled()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+  it("fails closed when the business cannot be read", async () => {
+    sessionTenant = "ten_real"
+    tenantDown = true
+    await expect(startSandbox(TapSandboxProvider)).rejects.toMatchObject({ status: 503, details: { reason: "tenant_unavailable" } })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+  it("a test business proceeds to the provider's sandbox", async () => {
+    sessionTenant = "ten_test"
+    // Past the business checks (what the mocked live-mode account does next is not this test's concern).
+    await startSandbox(TapSandboxProvider).catch(() => undefined)
+    expect(enabledAccount).toHaveBeenCalled()
+  })
+})

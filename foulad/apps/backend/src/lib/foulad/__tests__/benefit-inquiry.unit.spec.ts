@@ -11,7 +11,8 @@ const ACCOUNT = { id: "mpa_b", tenant_id: "ten_1", provider: "benefit", mode: "s
 let returned: any = undefined
 let sessionData: any = {}
 
-jest.mock("../root-container", () => ({ rootContainer: () => ({ resolve: () => ({ listPayments: async () => [] }) }) }))
+// Sandbox gateway sessions run for a test business only (a real business is refused: gateway-sandbox-only.unit.spec.ts).
+jest.mock("../root-container", () => ({ rootContainer: () => ({ resolve: () => ({ listPayments: async () => [], retrieveTenant: async (id: string) => ({ id, handle: "qa-shop", settings: {} }) }) }) }))
 jest.mock("../gateway-runtime", () => ({
   PUBLIC_API: () => "https://api.sedra.one",
   accountById: async () => ACCOUNT,

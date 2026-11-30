@@ -10,7 +10,8 @@ const payments: any[] = []
 const TAP = { secret_key: "sk_test_FICTIONALKEY01" }
 const ACCOUNT = { id: "mpa_1", tenant_id: "ten_1", provider: "tap", mode: "sandbox" }
 
-jest.mock("../root-container", () => ({ rootContainer: () => ({ resolve: () => ({ listPayments: async () => payments }) }) }))
+// Sandbox gateway sessions run for a test business only (a real business is refused: gateway-sandbox-only.unit.spec.ts).
+jest.mock("../root-container", () => ({ rootContainer: () => ({ resolve: () => ({ listPayments: async () => payments, retrieveTenant: async (id: string) => ({ id, handle: "qa-shop", settings: {} }) }) }) }))
 jest.mock("../gateway-runtime", () => {
   const { sanitizeDetail } = jest.requireActual("../gateways")
   return {
