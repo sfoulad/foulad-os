@@ -39,3 +39,8 @@ test("the gateway lists through mcpCapabilities and never calls a platform-only 
   assert.doesNotMatch(api, /x-sedra-context/i)
   assert.doesNotMatch(src, /\/sedra\/app\/admin|\/admin\/foulad/)
 })
+
+test("consent calls to Core are sent in Merchant View (x-sedra-context: merchant)", () => {
+  const src = readFileSync(new URL("../src/authorize.ts", import.meta.url), "utf8")
+  assert.match(src, /path\.startsWith\("\/sedra\/app\/ai\/"\) \? \{ "x-sedra-context": "merchant" \}/)
+})
