@@ -1,3 +1,4 @@
+import crypto from "node:crypto"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { getOrdersListWorkflow } from "@medusajs/medusa/core-flows"
 import { TENANT_MODULE } from "../../modules/tenant"
@@ -200,10 +201,18 @@ export async function requestOnOrder(c: C, customerId: string, orderId: string, 
   const o = await getOrder(c, customerId, orderId, tenantId)
   if (kind === "cancel" && !o.can_request_cancel) throw new FouladError("conflict", "This order can no longer be cancelled online. Contact the store.", { reason: "not_cancellable" })
   if (kind === "return" && !o.can_request_return) throw new FouladError("conflict", "A return can be requested after delivery.", { reason: "not_returnable" })
-  const { data } = await c.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "order", fields: ["id", "metadata"], filters: { id: orderId } })
-  const meta = (data[0] as any)?.metadata ?? {}
-  const req = { id: `creq_${Date.now().toString(36)}`, kind, reason: reason.slice(0, 500), status: "requested", at: new Date().toISOString() }
-  await c.resolve(Modules.ORDER).updateOrders(orderId, { metadata: { ...meta, customer_requests: [...(meta.customer_requests ?? []), req] } })
+  const req = { id: `creq_${Date.now().toString(36)}${crypto.randomBytes(3).toString("hex")}`, kind, reason: reason.slice(0, 500), status: "requested", at: new Date().toISOString() }
+  // Atomic "once only": one conditional UPDATE appends the request only while no open request of this kind exists.
+  // Concurrent attempts serialize on the row lock and re-check the condition, so exactly one succeeds; the read
+  // above (which may be cached) is only a fast path for a friendly message.
+  const { rows } = await pg(c).raw(
+    `update "order" set metadata = jsonb_set(coalesce(metadata, '{}'::jsonb), '{customer_requests}', coalesce(metadata->'customer_requests', '[]'::jsonb) || ?::jsonb)
+      where id = ? and deleted_at is null
+        and not exists (select 1 from jsonb_array_elements(coalesce(metadata->'customer_requests', '[]'::jsonb)) e where e->>'kind' = ? and e->>'status' = 'requested')
+      returning metadata`, [JSON.stringify([req]), orderId, kind])
+  if (!rows.length) throw new FouladError("conflict", kind === "cancel" ? "A cancellation request is already open for this order." : "A return request is already open for this order.", { reason: "request_already_open" })
+  // Re-save through the order module so its caches see the change (same data).
+  await c.resolve(Modules.ORDER).updateOrders(orderId, { metadata: rows[0].metadata })
   if (o.merchant?.tenant_id) await audit(c, who(customerId), o.merchant.tenant_id, `orders.customer_request.${kind}`, "write", { order_id: orderId }, { request_id: req.id })
   try { await c.resolve(Modules.EVENT_BUS).emit({ name: "foulad.customer.request", data: { order_id: orderId, tenant_id: o.merchant?.tenant_id, kind, request_id: req.id } }) } catch {}
   return req
