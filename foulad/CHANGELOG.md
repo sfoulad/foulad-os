@@ -18,6 +18,13 @@
 - New table `foulad_sms_counter` (onboarding module migration).
 - Security review fixes: production also needs Core's proof that no public client key can call Identity Toolkit (probe with an empty request, hourly, shown in the admin view) and no merchant phone flow sending from the client; per-number limits are reserved only after reCAPTCHA passes; every reCAPTCHA assessment counts (per day, month, IP and unattributed bucket, never given back); orphaned phone methods are repaired; test numbers must be listed in `FIREBASE_TEST_PHONE_NUMBERS`.
 
+## 2026-11-30 (MCP gateway: immediate refresh and revocation)
+
+- Fix: after #88 the first token refresh following a code exchange could fail with "Invalid refresh token" (acceptance M6), and a revocation could take up to a minute to apply (M7). Workers KV caches reads per location for 60 s and a read right after a write can keep the old value; #88's grant guard read the grant right after the OAuth library wrote it. The guard is removed. The library's grant and token records are now kept strongly consistent in one Durable Object per connection (read first, written first), so a refresh works right after the exchange and a revocation applies to the very next request.
+- MCP `initialize` and `tools/list` re-check the credential with Sedra: a connection disconnected in the Sedra app is refused at once (401).
+- A grant the library deletes (replayed code, revoked refresh token) releases its Sedra connection from that Durable Object, including grants issued before this change; a 404 from Core is not retried.
+- Token validation and abuse controls (foulad/docs/security-standards.md): exact token shapes and signed grant user ids are checked before any lookup, so made-up tokens cost no storage request; tokens issued before keep working through a registry of existing grants; known connections are limited per connection only (existing `RATE_LIMITER` and `AUTH_RATE_LIMITER`: 120 MCP requests and 10 token-endpoint calls a minute), never per address. Lookups that find nothing are limited per connection (10 a minute), so made-up grants under a known connection id cannot throttle the real client. Security log events and daily usage alerts at 50 % and 80 % of the Durable Object, KV read and KV write allowances (signed notice to Core: `POST /sedra/agent/gateway/usage-alert`, platform administrators notified).
+
 ## 2026-11-30 (MCP consent: repeated Allow, pending connections, replace by default)
 
 - Fix: a second tap on Allow (or a browser re-submit) no longer shows "Your session expired". The same browser session gets the first approval's outcome again (same code, no second connection) within 60 seconds; other browsers, a wrong CSRF token or a changed login binding still get `expired`.

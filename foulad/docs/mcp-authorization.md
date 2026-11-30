@@ -109,14 +109,28 @@ binding, belongs to `…/mcp`, where those clients started. A Sedra API credenti
      exchanged it (after that it only says "Connected"); a double tap is exactly the case where the browser shows
      only the second answer. For loopback and app-scheme callbacks a repeat never carries the code: it says the
      approval was already sent. Anything else stays `expired` (`state_not_found` or `already_claimed`).
+   - **Refresh and revocation take effect at once.** Workers KV caches a read in each location for 60 s, and a read
+     just after a write can bring back the old value and keep it. The OAuth library keeps grants and tokens in KV, so
+     on KV alone a refresh right after the code exchange could fail ("Invalid refresh token") and a revoked token or
+     grant could still be accepted for up to a minute. The gateway therefore keeps every `grant:<connection>:*` and
+     `token:<connection>:*` record also in one Durable Object per connection (`kv:<connection>`, `consistent-kv.ts`),
+     written before KV and read first; a deleted record stays deleted there. KV serves only records written before
+     this existed. If the object cannot be reached, the request fails rather than read a possibly stale KV copy.
+   - **Token validation and abuse controls** (exact token shapes, signed grant user ids, the legacy registry,
+     per-connection limits, monitoring, usage alerts, cost and rollback) are a permanent engineering standard:
+     [security-standards.md](security-standards.md#mcp-gateway-token-validation-and-abuse-controls).
+   - **A connection disconnected in the Sedra app** is refused on the very next request: tool calls by Sedra itself,
+     and MCP `initialize` and `tools/list` because the gateway re-checks the credential with Sedra for them (401
+     `invalid_token`; Sedra unreachable keeps the session usable). A refresh is refused too (`invalid_grant`).
    - **No orphaned credential when the gateway loses a grant.** The OAuth library deletes a grant on its own for a
      replayed code (RFC 6749 4.1.2), a refresh token revoked by the client, or `invalid_grant` from the refresh
-     check. The grant is the only holder of the connection's credential, so the gateway checks each `/token` call:
-     a grant named by the posted code or token that existed before and is gone after is released in Core
-     (`POST /sedra/agent/connect/release`, signed with `MCP_GATEWAY_SHARED_SECRET`): the connection is disconnected
-     and audited (`ai.connections.revoke`, reason `oauth_grant_revoked`). The release runs after the token response
-     (`waitUntil`, 5 s timeout); a failure is logged as `mcp_grant_release_failed` with a reference and the connection
-     id, so it can be finished by hand.
+     check. The grant is the only holder of the connection's credential, so when the connection's Durable Object sees
+     the library delete a grant it held, it releases the connection in Core (`POST /sedra/agent/connect/release`,
+     signed with `MCP_GATEWAY_SHARED_SECRET`; at most three attempts, 10 minutes apart; a `404` from Core is not
+     retried): disconnected and audited
+     (`ai.connections.revoke`, reason `oauth_grant_revoked`). A failure is logged as `mcp_grant_release_failed` with
+     a reference and the connection id. This includes grants issued before the object existed: the library deletes a
+     grant only after finding it.
    - **Activation at code exchange**: when the assistant exchanges the code at `/token`, the gateway calls
      `POST /sedra/agent/connect/activate` with the pending credential and the caller's IP signed as for every Core
      call; only then is the connection active, the owners notified, and the connections it replaces disconnected

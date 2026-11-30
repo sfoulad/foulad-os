@@ -89,6 +89,19 @@ export function verifiedGatewayRelease(headers: Headers, id: string, secret = pr
   return want.length === got.length && crypto.timingSafeEqual(want, got)
 }
 
+/**
+ * The MCP gateway's signed usage alert: x-sedra-alert-ts and x-sedra-alert-sig = base64url(HMAC-SHA256(
+ * MCP_GATEWAY_SHARED_SECRET, "usage-alert:<fields>.<unix seconds>")), at most 60 s old.
+ */
+export function verifiedGatewayUsageAlert(headers: Headers, fields: string, secret = process.env.MCP_GATEWAY_SHARED_SECRET ?? "", now = Date.now()) {
+  if (secret.length < 32 || !fields) return false
+  const ts = one(headers["x-sedra-alert-ts"]), sig = one(headers["x-sedra-alert-sig"])
+  if (!/^\d{9,12}$/.test(ts) || !sig) return false
+  if (Math.abs(now / 1000 - Number(ts)) > MAX_SKEW_S) return false
+  const want = Buffer.from(crypto.createHmac("sha256", secret).update(`usage-alert:${fields}.${ts}`).digest("base64url")), got = Buffer.from(sig)
+  return want.length === got.length && crypto.timingSafeEqual(want, got)
+}
+
 export type ClientIpSource = "gateway_signed" | "storefront_signed" | "trusted_header" | "x_forwarded_for_rightmost" | "socket" | "unknown"
 
 /** The chosen IP and where it came from (see clientIp). */
