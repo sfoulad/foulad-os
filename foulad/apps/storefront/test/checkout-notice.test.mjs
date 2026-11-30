@@ -26,16 +26,35 @@ test("marketplace: the strictest seller is named, before any details are collect
   assert.equal(checkoutNotice(p, "en", false).block, true)
 })
 
-test("sign-in unavailable: forms hidden, Core's wording shown, registration linked when password registration is open", () => {
-  const um = { en: "This store requires an account to order. Create one with email and password, or contact the store.", ar: "يتطلب هذا المتجر حسابًا لإتمام الطلب. أنشئ حسابًا بالبريد الإلكتروني وكلمة المرور، أو تواصل مع المتجر." }
+test("sign-in unavailable: forms hidden, Core's wording shown, no registration link (a new account could not verify)", () => {
+  const um = { en: "This store requires a verified account to order, and account verification isn't available right now. Please contact the store.", ar: "يتطلب هذا المتجر حسابًا موثّقًا لإتمام الطلب، وتوثيق الحساب غير متاح حاليًا. يرجى التواصل مع المتجر." }
   const p = { ...base, sign_in_available: false, reason: "sign_in_unavailable", refusal_reason: "sign_in_unavailable", password_registration: true, user_message: um }
   for (const loc of ["en", "ar"]) {
     const n = checkoutNotice(p, loc, false)
-    assert.deepEqual([n.block, n.signIn, n.register, n.guestAllowed], [true, false, true, false])
+    assert.deepEqual([n.block, n.signIn, n.verify, n.register, n.guestAllowed], [true, false, false, false, false])
     assert.equal(n.message, um[loc])
   }
-  assert.equal(checkoutNotice({ ...p, password_registration: false }, "en", false).register, false)
   assert.equal(checkoutNotice({ ...p, user_message: undefined }, "en", false).message, "This store requires an account to order.")
+})
+
+test("signed-in password-only account: email_unverified blocks the forms and offers email verification", () => {
+  const um = { en: "Verify your email to place your order: sign in with Google or Apple.", ar: "أكّد بريدك الإلكتروني لإتمام طلبك: سجّل الدخول باستخدام Google أو Apple." }
+  const p = { ...base, verified_email_required: true, refusal_reason: "email_unverified", password_registration: true, user_message: um }
+  for (const loc of ["en", "ar"]) {
+    const n = checkoutNotice(p, loc, true)
+    assert.deepEqual([n.block, n.signIn, n.verify, n.register, n.guestAllowed], [true, false, true, false, false])
+    assert.equal(n.message, um[loc])
+  }
+})
+
+test("not signed in, password registration open: registration offered with Core's note that the email must be verified", () => {
+  const note = { en: "You can create an account with a password, but you need to verify its email before you order.", ar: "يمكنك إنشاء حساب بكلمة مرور، لكن يلزم تأكيد بريده الإلكتروني قبل الطلب." }
+  const p = { ...base, password_registration: true, registration_note: note }
+  const n = checkoutNotice(p, "en", false)
+  assert.deepEqual([n.block, n.signIn, n.register], [true, true, true])
+  assert.match(n.message, /requires you to sign in.*verify its email before you order/)
+  assert.match(checkoutNotice({ ...p, reason: "marketplace_strictest" }, "ar", false).message, /تأكيد بريده الإلكتروني/)
+  assert.equal(checkoutNotice({ ...p, password_registration: false }, "en", false).register, false)
 })
 
 test("signed-in owner: no notice, no guest option", () => {

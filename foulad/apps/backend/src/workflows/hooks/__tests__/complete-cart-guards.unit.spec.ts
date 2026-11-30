@@ -8,7 +8,8 @@ const registered: any[] = []
 jest.mock("@medusajs/medusa/core-flows", () => ({ completeCartWorkflow: { hooks: { validate: (fn: any) => registered.push(fn) } } }))
 jest.mock("../../../lib/foulad/address/checkout-guard", () => ({ assertCartMayComplete: async () => undefined }))
 const providers = jest.fn()
-jest.mock("../../../lib/foulad/customer-auth", () => ({ customerProviders: () => providers() }))
+const proven = jest.fn(async (..._a: any[]) => true)
+jest.mock("../../../lib/foulad/customer-auth", () => ({ customerProviders: () => providers(), customerHasProvenEmail: (...a: any[]) => proven(...a) }))
 const tenantsOfCart = jest.fn()
 jest.mock("../../../lib/foulad/onboarding/commercial-gate", () => ({ tenantsOfCart: (...a: any[]) => tenantsOfCart(...a) }))
 
@@ -49,6 +50,8 @@ beforeEach(() => {
   providers.mockReturnValue(LIVE)
 })
 
+beforeEach(() => { proven.mockReset(); proven.mockResolvedValue(true) })
+
 describe("completeCartWorkflow validate hook (webhook-driven and server-side completion)", () => {
   it("is registered exactly once", () => {
     expect(registered).toHaveLength(1)
@@ -72,6 +75,12 @@ describe("completeCartWorkflow validate hook (webhook-driven and server-side com
     tenantsOfCart.mockResolvedValue(["strict"])
     const cart = { id: "cart_1", customer_id: "cus_1", customer: { has_account: true } }
     await expect(webhookCompletion(container(cart), cart)).resolves.toBeUndefined()
+  })
+  it("owner decision: a registered owner without a proven email is refused at webhook completion (email_unverified)", async () => {
+    tenantsOfCart.mockResolvedValue(["strict"])
+    proven.mockResolvedValueOnce(false)
+    const cart = { id: "cart_1", customer_id: "cus_1", customer: { has_account: true, email: "a@x.com" } }
+    await expect(webhookCompletion(container(cart), cart)).rejects.toMatchObject({ type: "not_allowed", message: expect.stringMatching(/Reason: email_unverified$/) })
   })
   it("require + no sign-in method live: a guest cart is refused with sign_in_unavailable (never allowed)", async () => {
     tenantsOfCart.mockResolvedValue(["strict"])

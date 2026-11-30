@@ -245,6 +245,17 @@ export async function customerEmailProven(c: C, cu: { id: string; email?: string
   })
 }
 
+/**
+ * Whether a registered customer has a proven email on any of its sign-in methods (an email code, or an authoritative
+ * Google or Apple email; methodEmailProven). Checkout uses this for businesses that require sign-in (ADR 0016,
+ * decision 4): a password-only account has none. It is wider than customerEmailProven on purpose: when a proven
+ * address is already held by an unproven password account, the linking policy (ADR 0017) creates a separate account
+ * with a placeholder email and keeps the proven address only on its sign-in method; that account must qualify.
+ */
+export async function customerHasProvenEmail(c: C, customerId: string) {
+  return (await identitiesOf(c, customerId)).some((r) => methodEmailProven(r))
+}
+
 const RECENT_SIGN_IN_MIN = 10
 /**
  * When the shopper actually signed in: the `auth_time` claim Sedra puts in its own customer tokens (mintCustomerToken,
