@@ -60,7 +60,7 @@ export class Store {
   }
   products(regionId: string, q: { q?: string; category_id?: string; order?: string; limit?: number; offset?: number; handle?: string; ids?: string[] } = {}) {
     // country_code lets the Store API return VAT-inclusive prices (calculated_amount_with_tax) for Bahrain.
-    const p = new URLSearchParams({ region_id: regionId, country_code: "bh", limit: String(q.limit ?? 24), offset: String(q.offset ?? 0), fields: "id,title,handle,subtitle,description,thumbnail,metadata,*categories,images.url,*options,*options.values,*variants.options,*variants.calculated_price,variants.inventory_quantity,variants.manage_inventory,variants.sku,variants.title" })
+    const p = new URLSearchParams({ region_id: regionId, country_code: "bh", limit: String(q.limit ?? 24), offset: String(q.offset ?? 0), fields: "id,title,handle,subtitle,description,thumbnail,metadata,*categories,images.url,*options,*options.values,*variants.options,*variants.calculated_price,variants.inventory_quantity,variants.manage_inventory,variants.sku,variants.title,variants.thumbnail,variants.images.url" })
     if (q.q) p.set("q", q.q)
     if (q.category_id) p.append("category_id[]", q.category_id)
     if (q.order) p.set("order", q.order)
