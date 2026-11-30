@@ -174,7 +174,8 @@ describe("qaCleanup", () => {
       { tenant_id: "t_app", reason: "not_created_by_qa_suite_identity" },
       { tenant_id: "t_owner", reason: "not_created_by_qa_suite_identity" },
       { tenant_id: "t_noplan", reason: "not_a_qa_business" },
-      { tenant_id: "t_fixture", reason: "not_a_qa_business" },
+      // qa-shop is a designated permanent QA business (qa-permanent.ts): refused before any other rule.
+      { tenant_id: "t_fixture", reason: "permanent_qa_business" },
       { tenant_id: "t_real", reason: "not_a_qa_business" },
       { tenant_id: "t_missing", reason: "not_a_qa_business" },
     ])

@@ -13,8 +13,6 @@ import { customerAuthStatus, offeredSignInMethods } from "./customer-auth-status
 import { assertEmailBudget } from "./email-budget"
 import { EMAIL_CODE_LIMITS, emailCodeSendCheck, emailCodeVerifyCheck, lockout, markVerifiedFrom, recordEmailCodeFailure } from "./email-code-limits"
 import { kvClaimOnce, withLock } from "./onboarding/kv"
-// Used at call time only (shopper-phone/identity imports mintCustomerToken from here).
-import { phoneSignIn } from "./shopper-phone/identity"
 import { loadPhoneSmsSettings } from "./shopper-phone/settings"
 import { FICTIONAL_TEST_NUMBER } from "./shopper-phone/countries"
 import { AMR_OF_PROVIDER } from "./step-up"
@@ -194,6 +192,8 @@ export async function signInWithProviderToken(c: C, provider: "apple" | "google"
     // still a real number and must go through Core.
     if (!FICTIONAL_TEST_NUMBER.test(String(p.phone))) throw new FouladError("conflict", "Use phone sign-in through Sedra", { reason: "phone_flow_required" })
     const { settings } = await loadPhoneSmsSettings(c)
+    // Loaded at call time: shopper-phone/identity imports mintCustomerToken from this module (no import cycle at load).
+    const { phoneSignIn } = require("./shopper-phone/identity") as typeof import("./shopper-phone/identity")
     const out = await phoneSignIn(c, { e164: p.phone, country: null, firebase_uid: p.subject, test_number: true, production: false }, { linkTo: linkTo ?? null, choice: null, recycleAfterDays: settings.recycle_after_days })
     return { token: out.token, token_type: out.token_type, customer_id: out.customer_id, provider: "phone" }
   }
@@ -336,6 +336,18 @@ export async function customerEmailProven(c: C, cu: { id: string; email?: string
     if (r.provider === "sedra_email") return String(r.entity_id).toLowerCase() === email
     return methodEmailProven(r) && String(r.user_metadata?.email ?? "").toLowerCase() === email
   })
+}
+
+/**
+ * Whether a registered customer has a verified contact (ADR 0016, owner decisions 2 and 3): a sign-in method with a
+ * proven email (methodEmailProven: email code, or authoritative Google or Apple) or a verified phone
+ * (methodPhoneVerified: a recorded production verification of a real number; customerHasVerifiedPhone). Wider than
+ * customerEmailProven on purpose: when a proven address is already held by an unproven password account, the linking
+ * policy (ADR 0017) creates a separate account with a placeholder email and keeps the proven address only on its
+ * sign-in method; that account must qualify.
+ */
+export async function customerHasVerifiedContact(c: C, customerId: string) {
+  return (await identitiesOf(c, customerId)).some((r) => methodEmailProven(r) || methodPhoneVerified(r))
 }
 
 const RECENT_SIGN_IN_MIN = 10
