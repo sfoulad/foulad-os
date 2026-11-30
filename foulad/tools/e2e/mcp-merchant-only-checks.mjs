@@ -117,9 +117,14 @@ export async function merchantOnlyChecks(h) {
     const offered = (opts.json?.businesses ?? []).map((b) => b.handle)
     const outside = offered.filter((x) => !(me?.businesses ?? []).some((b) => b.handle === x))
     assert(!outside.length, `consent offers businesses outside the admin's memberships: ${outside.join(",")}`)
-    // A local business the administrator does not own (the seeded administrator may own the QA business).
-    const target = [OTHER_TEST, REAL, "noqat", "qa-market", "midad-store", TENANT].find((x) => x && !own.has(x))
-    if (!target) throw skip("the platform administrator owns every candidate business")
+    // A fresh test business provisioned from the administration console has no members, so the administrator is
+    // certainly not a member of it (the CI seed makes the administrator a member of every seeded business).
+    const target = `qa-adr15-${rid()}`
+    const made = await core("POST", "/sedra/app/admin/tenants", { token: admin, body: { handle: target, name: `QA ADR 0015 ${target}`, test_business: true } })
+    assert(made.status === 200 && made.json?.tenant?.is_test_business === true, `fixture business ${made.status} ${short(made.json)}`)
+    void own
+    const again = await core("GET", "/sedra/app/ai/authorization-options?client_name=Regression", { token: admin })
+    assert(!(again.json?.businesses ?? []).some((b) => b.handle === target), "consent offers the fixture business to a non-member administrator")
     const az = await core("POST", "/sedra/app/ai/authorizations", { token: admin, body: { tenant: target, access: "read_only", client: { name: "ADR 0015 check" } } })
     assert(az.status === 403, `admin authorized an assistant for ${target}: ${az.status}`)
     const cc = await core("POST", `/sedra/app/businesses/${target}/ai/connections`, { token: admin, body: { access: "read_only", expires_in_days: 1 } })

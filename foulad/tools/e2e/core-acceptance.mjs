@@ -563,12 +563,19 @@ await check("api clients: a business owner issues, lists and revokes a credentia
   assert(asApp.status === 403 && asApp.json?.error?.details?.reason === "api_credential_not_allowed", `credential on app API ${asApp.status}`)
 })
 await adminCheck("api clients: a platform administrator without membership cannot issue a merchant credential (ADR 0015)", async () => {
+  // A fresh test business provisioned from the administration console has no members at all, so the administrator
+  // is certainly not a member of it (the CI seed makes the administrator a member of every seeded business).
+  const target = `qa-adr15-${rid()}`
+  const made = await http("POST", "/sedra/app/admin/tenants", { token: admin, body: { handle: target, name: `QA ADR 0015 ${target}`, test_business: true } })
+  assert(made.status === 200 && made.json?.tenant?.is_test_business === true, `fixture business ${made.status} ${JSON.stringify(made.json).slice(0, 150)}`)
   const me = (await http("GET", "/sedra/app/me", { token: admin })).json
-  const own = new Set((me?.businesses ?? []).filter((b) => b.role === "owner").map((b) => b.handle))
-  const target = [NOQAT, MKT, "arab-backup", "qa-market", "midad-store", QA].find((h) => !own.has(h))
-  assert(target, "the platform administrator owns every candidate business")
+  assert(!(me?.businesses ?? []).some((b) => b.handle === target), "the administrator is not a member of the fixture business")
   const r = await http("POST", `/sedra/app/businesses/${target}/api-clients`, { token: admin, body: { name: `QA key ${rid()}`, preset: "read_only", role: "viewer", expires_in_days: 1 } })
   assert(r.status === 403, `platform admin issued a merchant credential for ${target}: ${r.status}`)
+  const cc = await http("POST", `/sedra/app/businesses/${target}/ai/connections`, { token: admin, body: { access: "read_only", expires_in_days: 1 } })
+  assert(cc.status === 403, `platform admin created a connect code for ${target}: ${cc.status}`)
+  const az = await http("POST", "/sedra/app/ai/authorizations", { token: admin, body: { tenant: target, access: "read_only", client: { name: "ADR 0015 check" } } })
+  assert(az.status === 403, `platform admin authorized an assistant for ${target}: ${az.status}`)
 })
 await check("dashboard: per-currency sales, counts and attention (merchant sales, never Sedra revenue)", async () => {
   const d = await http("GET", `/sedra/app/businesses/${QA}/dashboard?environment=sandbox&timezone=Asia/Bahrain`, { token: admin })
