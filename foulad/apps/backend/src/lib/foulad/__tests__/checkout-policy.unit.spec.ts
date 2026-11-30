@@ -43,9 +43,10 @@ describe("checkout sign-in policy", () => {
     const real = jest.requireActual("../customer-auth")
     const env = { ...process.env }
     try {
-      process.env.FIREBASE_PROJECT_ID = "p"; process.env.CUSTOMER_PHONE_SIGNIN = "1"; process.env.SEDRA_PHONE_VERIFICATION = "1"
+      process.env.FIREBASE_PROJECT_ID = "p"; process.env.CUSTOMER_PHONE_SIGNIN = "1"
       delete process.env.SEDRA_PHONE_PRODUCTION
       expect(real.customerProviders().phone).toBe(true)
+      expect(real.customerProviders().methods.phone.status).toBe("test_only")
       expect(real.customerOperationalMethods().phone).toBe(false)
       process.env.SEDRA_PHONE_PRODUCTION = "1"
       expect(real.customerOperationalMethods().phone).toBe(true)

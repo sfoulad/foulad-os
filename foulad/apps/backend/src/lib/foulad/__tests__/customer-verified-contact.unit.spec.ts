@@ -1,6 +1,6 @@
 /** customerHasVerifiedContact: which sign-in methods verify a contact for checkout (ADR 0016, decisions 2 and 3). */
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
-import { customerHasVerifiedContact, methodVerifiesContact } from "../customer-auth"
+import { customerHasVerifiedContact } from "../customer-auth"
 
 const withRows = (rows: any[]) => {
   const calls: any[] = []
@@ -21,17 +21,15 @@ describe("customerHasVerifiedContact", () => {
   })
   it("phone-only account: verified while phone verification is production-ready (decision 2)", async () => {
     const rows = [{ provider: "sedra_phone", entity_id: "fb_1", user_metadata: { email: null } }]
-    process.env.FIREBASE_PROJECT_ID = "p"; process.env.SEDRA_PHONE_VERIFICATION = "1"; process.env.SEDRA_PHONE_PRODUCTION = "1"
-    const { phoneProviderStatus } = jest.requireActual("../onboarding/phone")
-    expect(phoneProviderStatus().production).toBe(true)
+    process.env.FIREBASE_PROJECT_ID = "p"; process.env.CUSTOMER_PHONE_SIGNIN = "1"; process.env.SEDRA_PHONE_PRODUCTION = "1"
+    const { productionSignInMethods } = jest.requireActual("../customer-auth-status")
+    expect(productionSignInMethods().phone).toBe(true)
     expect(await customerHasVerifiedContact(withRows(rows).c, "cus_1")).toBe(true)
   })
   it("phone-only account: NOT verified while phone is test numbers only", async () => {
+    process.env.FIREBASE_PROJECT_ID = "p"; process.env.CUSTOMER_PHONE_SIGNIN = "1"
     delete process.env.SEDRA_PHONE_PRODUCTION
     expect(await customerHasVerifiedContact(withRows([{ provider: "sedra_phone", entity_id: "fb_1", user_metadata: {} }]).c, "cus_1")).toBe(false)
-    expect(methodVerifiesContact({ provider: "sedra_phone" }, false)).toBe(false)
-    expect(methodVerifiesContact({ provider: "sedra_phone" }, true)).toBe(true)
-    expect(methodVerifiesContact({ provider: "emailpass", entity_id: "a@x.com", user_metadata: {} }, true)).toBe(false)
   })
   it("an email-code method proves it, also next to a password method", async () => {
     expect(await customerHasVerifiedContact(withRows([{ provider: "emailpass", entity_id: "a@x.com", user_metadata: {} }, { provider: "sedra_email", entity_id: "a@x.com", user_metadata: { email: "a@x.com", email_authoritative: true } }]).c, "cus_1")).toBe(true)

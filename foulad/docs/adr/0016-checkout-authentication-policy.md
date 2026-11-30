@@ -41,12 +41,16 @@ How they are implemented:
    is already held by an unproven password account, ADR 0017 creates a separate account with a
    placeholder email and keeps the proven address on its sign-in method, and that account must
    qualify.
-5. **Operational methods (Core is authoritative).** `customerOperationalMethods()` decides which
-   shopper methods count: email codes (an email provider configured; local development counts),
-   Apple and Google (configured), and phone codes only when `phoneProviderStatus().production` is
-   true (a production provider plus the owner's `SEDRA_PHONE_PRODUCTION=1`); test-number-only phone
-   does not count. `GET /sedra/customer/auth/providers` keeps its booleans and adds `operational`
-   with the same values. Clients render availability from Core, never from their own configuration.
+5. **Operational methods (Core is authoritative).** Checkout counts a method only when it is
+   production-ready: `productionSignInMethods()` in `lib/foulad/customer-auth-status.ts` (from the
+   shopper sign-in readiness change, #78), surfaced as `methods.<m>.production` and
+   `methods.<m>.status` (`production`, `test_only` or `off`) on `GET /sedra/customer/auth/providers`.
+   Email codes count only with a real email provider (server-log codes in local development are
+   `test_only`); Apple and Google when configured; phone only with real SMS
+   (`SEDRA_PHONE_PRODUCTION=1`), so Firebase test numbers are `test_only` and do not count. The
+   verified phone itself is `customerHasVerifiedPhone()` (same change); checkout accepts it only while
+   phone is production-ready. Clients render availability from Core, never from their own
+   configuration.
 6. **Activation guard (decision 4).** Setting a business to "sign-in required"
    (`checkout.settings.set { guest_checkout: false }`, app route `POST .../checkout-settings`) while
    no eligible method is operational is refused: `409 conflict`, reason `no_eligible_sign_in_method`,
@@ -88,7 +92,7 @@ them check out is not a bypass** (lead decision, 2026-11-30). This holds even wh
 operational (they are already signed in and verified); a signed-in owner without a verified contact
 gets `contact_unverified`, everyone else `sign_in_unavailable` while no method is operational and
 `sign_in_required` otherwise. `sign_in_available` means "an eligible method is operational"
-(`customerOperationalMethods`).
+(`customerOperationalMethods`, which returns `productionSignInMethods()`).
 
 Medusa's email and password route (`/auth/customer/emailpass`, with `POST /store/customers` to
 register) is always open and is not an eligible method. It is reachable from the Sedra storefront UI:
@@ -120,7 +124,7 @@ eligible method is operational. After this change: requiring sign-in is refused 
 any business that already requires it is listed (hashed) by the predeploy audit, keeps refusing
 checkout with `sign_in_unavailable`, and shows the warning. Owner action: make one eligible method
 operational for production shoppers (production phone verification per decision 2, or email codes,
-Google or Apple).
+Google or Apple). Today `methods.phone.status` is `test_only`.
 
 **Error codes** (store routes; top-level `code` is always `sign_in_required`, the reason is in
 `error.details.reason`, `error.user_message` is `{ en, ar }`):
@@ -188,5 +192,5 @@ Accepted (review of 2026-11-30); operators see the refusal (`Reason: sign_in_req
 operational methods before asking for checkout details, and handle 401/403 `sign_in_required` by
 reason. Existing password-only shoppers at businesses that require sign-in must verify a contact
 first. Customer sign-in methods are platform-wide today, so "operational" is the same for every
-business. Release order: after ADR 0017's change (#60), with an independent security review and full
-regression testing.
+business. Release order: #60 (ADR 0017), then #78 (shopper sign-in readiness), then this change, with an
+independent security review and full regression testing.
