@@ -12,5 +12,21 @@
         ]
       }
     ]
+  },
+  "extraKnownMarketplaces": {
+    "sedra": {
+      "source": {
+        "source": "github",
+        "repo": "sfoulad/sedra-agent-skills",
+        "ref": "29ccbdfe567b2b5220524e8b34d5e1930b09e4ea"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "sedra-platform@sedra": true,
+    "sedra-methodology@sedra": true,
+    "sedra-engineering@sedra": true,
+    "sedra-commerce@sedra": true,
+    "sedra-merchant@sedra": true
   }
 }
