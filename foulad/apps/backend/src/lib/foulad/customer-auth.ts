@@ -152,6 +152,7 @@ export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
   const auth = c.resolve(Modules.AUTH)
   const customers = c.resolve(Modules.CUSTOMER)
   const proven = emailProven(id)
+  let emailConflictWith: string | null = null
   const [pi] = await auth.listProviderIdentities({ provider: id.provider, entity_id: id.subject }, { take: 1 })
   let authIdentityId: string | null = pi?.auth_identity_id ?? null
   let customerId: string | null = null
@@ -168,24 +169,34 @@ export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
       const [cu] = await customers.listCustomers({ email: { $ilike: ilikeExact(id.email) }, has_account: true }, { take: 1 })
       if (cu) {
         // Joined only when BOTH emails are proven: this sign-in's, and the account's own (by one of its methods).
-        // An account registered with an address nobody proved (a stock email-and-password registration, or a
-        // third-party Google or Apple address before this policy) is never joined by the real owner's sign-in.
-        if (!proven || !(await customerEmailProven(c, cu))) throw linkRequired(id.provider, false)
-        customerId = cu.id
+        if (!proven) throw linkRequired(id.provider, false)
+        if (await customerEmailProven(c, cu)) customerId = cu.id
+        // The account holds an address nobody proved (a stock email-and-password registration: possibly squatted).
+        // It is never joined or changed. The person who PROVES the address gets their own account below, with a
+        // placeholder email (the address stays taken in the unique (email, has_account) index), the proven method,
+        // and a record for support, who can move the address later. Guest orders follow the proven method (F1).
+        else emailConflictWith = cu.id
       }
     }
     if (!customerId) {
       const [first, ...rest] = String(id.name ?? "").trim().split(/\s+/)
       // Only a proven email becomes the account's email; any other stays on the sign-in method only.
-      const { result } = await createCustomersWorkflow(c).run({ input: { customersData: [{ email: proven ? id.email! : `${id.provider}.${sha(id.subject).slice(0, 16)}@customers.sedra.invalid`, first_name: first || null, last_name: rest.join(" ") || null, has_account: true, metadata: { sedra_account: true, created_via: id.provider } }] } as any })
+      const ownEmail = proven && !emailConflictWith
+      const { result } = await createCustomersWorkflow(c).run({ input: { customersData: [{ email: ownEmail ? id.email! : `${id.provider}.${sha(id.subject).slice(0, 16)}@customers.sedra.invalid`, first_name: first || null, last_name: rest.join(" ") || null, has_account: true, metadata: { sedra_account: true, created_via: id.provider, ...(emailConflictWith ? { sedra_email_conflict: true } : {}) } }] } as any })
       customerId = result[0].id
+      if (emailConflictWith) {
+        // For support: which accounts conflict (ids only; the proven address is on the new account's sign-in method).
+        try {
+          await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "customer", actor_id: customerId, tenant_id: null, capability: "customer.account.email_conflict", action_class: "sensitive", status: "success", channel: "customer", input_redacted: { provider: id.provider }, result_summary: { unproven_account_id: emailConflictWith, new_account_id: customerId }, duration_ms: 0 })
+        } catch (e: any) { c.resolve("logger")?.error?.(`[sedra] email-conflict audit write failed: ${e?.message ?? e}`) }
+      }
     }
   }
   if (!authIdentityId) {
     const created = await auth.createAuthIdentities({ provider_identities: [{ provider: id.provider, entity_id: id.subject, user_metadata: { email: id.email, email_verified: id.emailVerified, email_authoritative: proven, private_relay: id.privateRelay } }], app_metadata: { customer_id: customerId } } as any)
     authIdentityId = (Array.isArray(created) ? created[0] : created).id
   }
-  return { ...mintCustomerToken(c, customerId!, authIdentityId!, id.provider), customer_id: customerId, provider: id.provider.replace(/^sedra_/, "") }
+  return { ...mintCustomerToken(c, customerId!, authIdentityId!, id.provider), customer_id: customerId, provider: id.provider.replace(/^sedra_/, ""), ...(emailConflictWith ? { email_conflict: true } : {}) }
 }
 
 export function mintCustomerToken(c: C, customerId: string, authIdentityId: string, provider: string) {

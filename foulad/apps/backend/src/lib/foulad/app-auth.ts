@@ -3,6 +3,7 @@ import jwt from "jsonwebtoken"
 import { Modules } from "@medusajs/framework/utils"
 import { createUsersWorkflow, updateUsersWorkflow } from "@medusajs/medusa/core-flows"
 import { APP_ACCESS_MODULE } from "../../modules/app-access"
+import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { actorFromUser } from "./actor"
@@ -244,14 +245,32 @@ export async function userEmailProven(container: Container, user: { id: string; 
   const email = user?.email ? String(user.email).toLowerCase() : null
   if (!email || /\.invalid$/.test(email) || !asciiEmail(email)) return null
   if (String(user!.metadata?.[PROVEN_EMAIL_KEY] ?? "").toLowerCase() === email) return email
-  const rows = await container.resolve(APP_ACCESS_MODULE).listAppIdentities({ user_id: user!.id }, { take: 50 })
+  const access = container.resolve(APP_ACCESS_MODULE)
+  const rows = await access.listAppIdentities({ user_id: user!.id }, { take: 50 })
   if (rows.some((i: any) => identityRowProves(i, email))) return email
-  if (!rows.length) return email
+  // Sign-in rows can be unlinked (hard delete), so "created by a sign-in" also looks at the account's sessions, which
+  // are only ever revoked, never deleted, and at any audited unlink: an account that has unlinked a sign-in method is
+  // judged as created by a sign-in (otherwise unlinking the original row would make a hijacked account look
+  // operator-made).
+  const [firstSession] = await access.listAppSessions({ user_id: user!.id }, { take: 1, order: { created_at: "ASC" } })
+  const times = [...rows, ...(firstSession ? [firstSession] : [])].map((r: any) => (r.created_at ? new Date(r.created_at).getTime() : NaN))
+  if (await hasUnlinked(container, user!.id)) return null
+  if (!times.length) return email
   const created = user!.created_at ? new Date(user!.created_at).getTime() : NaN
-  const first = Math.min(...rows.map((r: any) => (r.created_at ? new Date(r.created_at).getTime() : NaN)).filter((t: number) => Number.isFinite(t)))
+  const known = times.filter((t) => Number.isFinite(t))
   // Unknown timestamps count as "created by a sign-in" (fails closed).
-  const bySignIn = !Number.isFinite(created) || !Number.isFinite(first) || first - created <= CREATED_BY_SIGN_IN_MS
+  const bySignIn = !Number.isFinite(created) || known.length < times.length || Math.min(...known) - created <= CREATED_BY_SIGN_IN_MS
   return bySignIn ? null : email
+}
+
+/** Whether the user ever unlinked a sign-in method (audited as me.identities.unlink). Fails closed on errors. */
+async function hasUnlinked(container: Container, userId: string) {
+  try {
+    const [row] = await container.resolve(AGENT_GOVERNANCE_MODULE).listAuditLogs({ actor_id: userId, capability: "me.identities.unlink" }, { take: 1 })
+    return !!row
+  } catch {
+    return true
+  }
 }
 
 /**

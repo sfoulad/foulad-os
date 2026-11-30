@@ -39,6 +39,8 @@ import { POST as appleSignIn } from "../../../api/foulad/app/auth/apple/route"
 import { POST as linkRoute } from "../../../api/foulad/app/me/identities/[provider]/link/route"
 import { POST as customerIdToken } from "../../../api/foulad/customer/auth/id-token/route"
 import { POST as customerAddMethod } from "../../../api/foulad/customer/account/sign-in-methods/route"
+import { POST as unlinkRoute } from "../../../api/foulad/app/me/identities/[provider]/unlink/route"
+import { adminInviteEmailGuard } from "../admin-invite-guard"
 
 const IOS = "159424665790-ios.apps.googleusercontent.com"
 const WEB = "159424665790-web.apps.googleusercontent.com"
@@ -54,11 +56,11 @@ const appleToken = (claims: Record<string, unknown>) => jwt.sign({ iss: "https:/
 const match = (row: any, f: Record<string, any>) => Object.entries(f).every(([k, v]) =>
   v && typeof v === "object" && "$ilike" in v ? String(row[k] ?? "").toLowerCase() === String(v.$ilike).replace(/\\([\\%_])/g, "$1").toLowerCase() : row[k] === v)
 
-function world(opts: { users?: any[]; identities?: any[]; admins?: string[]; customers?: any[]; providerIdentities?: any[]; invitations?: any[]; orders?: any[] } = {}) {
+function world(opts: { users?: any[]; identities?: any[]; admins?: string[]; customers?: any[]; providerIdentities?: any[]; invitations?: any[]; orders?: any[]; sessions?: any[] } = {}) {
   created.users.length = 0; created.customers.length = 0
   const users = [...(opts.users ?? [])]
   const identities = [...(opts.identities ?? [])]
-  const sessions: any[] = []
+  const sessions: any[] = [...(opts.sessions ?? [])]
   const auditLogs: any[] = []
   const members: any[] = []
   const invitations = [...(opts.invitations ?? [])]
@@ -73,7 +75,8 @@ function world(opts: { users?: any[]; identities?: any[]; admins?: string[]; cus
     listInvitations: async (f: any) => invitations.filter((i) => match(i, f)),
     updateInvitations: async (r: any) => Object.assign(invitations.find((i) => i.id === r.id), r),
     createAppSessions: async (r: any) => { const row = { id: `ses_${sessions.length + 1}`, created_at: new Date(), revoked_at: null, ...r }; sessions.push(row); return row },
-    listAppSessions: async (f: any) => sessions.filter((s) => match(s, f)),
+    listAppSessions: async (f: any) => sessions.filter((s) => match(s, f)).sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()),
+    deleteAppIdentities: async (ids: string[]) => { for (const id of ids) identities.splice(identities.findIndex((i) => i.id === id), 1) },
   }
   const tenants = {
     listPlatformAdmins: async (f: any) => (opts.admins ?? []).filter((u) => u === f.user_id).map((u) => ({ user_id: u })), createPlatformAdmins: jest.fn(),
@@ -97,7 +100,7 @@ function world(opts: { users?: any[]; identities?: any[]; admins?: string[]; cus
   const updateOrders = jest.fn(async () => ({}))
   const container = {
     resolve: (k: string) => ({
-      [APP_ACCESS_MODULE]: access, [TENANT_MODULE]: tenants, [Modules.USER]: userSvc, [AGENT_GOVERNANCE_MODULE]: { createAuditLogs: async (r: any) => { auditLogs.push(r); return r } },
+      [APP_ACCESS_MODULE]: access, [TENANT_MODULE]: tenants, [Modules.USER]: userSvc, [AGENT_GOVERNANCE_MODULE]: { createAuditLogs: async (r: any) => { auditLogs.push(r); return r }, listAuditLogs: async (f: any) => auditLogs.filter((a) => match(a, f)) },
       [Modules.AUTH]: auth, [Modules.CUSTOMER]: customerSvc, [ContainerRegistrationKeys.CONFIG_MODULE]: config, [ContainerRegistrationKeys.PG_CONNECTION]: { raw },
       [Modules.ORDER]: { updateOrders }, logger: console,
     } as any)[k],
@@ -451,25 +454,39 @@ describe("Review finding 6: shopper sign-in-methods POST needs a recent sign-in 
   })
 })
 
-describe("Security review F1: a shopper account registered with an unproven email is never joined and gets no guest orders", () => {
+describe("Security review F1 and re-review 3: a shopper account registered with an unproven email is never joined, gets no guest orders, and does not lock out the address's owner", () => {
   // The stock email-and-password registration proves nothing: an attacker can register the victim's address first.
   const trap = () => world({
     customers: [{ id: "cus_trap", email: "victim@gmail.com", has_account: true }],
     providerIdentities: [{ provider: "emailpass", entity_id: "victim@gmail.com", auth_identity_id: "authid_trap", customer_id: "cus_trap", user_metadata: {} }],
     orders: [{ id: "order_guest", email: "victim@gmail.com" }],
   })
-  it("the victim's Gmail sign-in does not join the password-registered account (409), and nothing is created", async () => {
+  it("the victim's Gmail sign-in does not join the password-registered account: the victim gets their own account (placeholder email), recorded for support", async () => {
     const w = trap()
     const r = await call(customerIdToken, w.container, { provider: "google", id_token: sign({ sub: "g-victim", email: "victim@gmail.com" }) })
-    expect(r.statusCode).toBe(409)
-    expect(r.body.error.details).toMatchObject({ reason: "link_required" })
-    expect(w.auth.createAuthIdentities).not.toHaveBeenCalled()
-    expect(created.customers).toHaveLength(0)
+    expect(r.statusCode).toBe(200)
+    expect(r.body).toMatchObject({ customer_id: "cus_new_1", email_conflict: true })
+    expect(created.customers[0]).toMatchObject({ email: expect.stringMatching(/^sedra_google\.[0-9a-f]{16}@customers\.sedra\.invalid$/), metadata: expect.objectContaining({ sedra_email_conflict: true }) })
+    // The squatter's account is untouched and gets no new method.
+    expect(w.providerIdentities.filter((p) => p.customer_id === "cus_trap").map((p) => p.provider)).toEqual(["emailpass"])
+    expect(w.auditLogs).toEqual([expect.objectContaining({ capability: "customer.account.email_conflict", actor_id: "cus_new_1", result_summary: { unproven_account_id: "cus_trap", new_account_id: "cus_new_1" } })])
+    // The victim's guest orders follow the proven method; the squatter claims none.
+    expect((await claimGuestOrders(w.container, "cus_new_1")).claimed).toBe(1)
+    expect((await claimGuestOrders(w.container, "cus_trap")).claimed).toBe(0)
+    // The next sign-in reaches the same account (known sub), no further conflict record.
+    const again = await call(customerIdToken, w.container, { provider: "google", id_token: sign({ sub: "g-victim", email: "victim@gmail.com" }) })
+    expect([again.body.customer_id, again.body.email_conflict, created.customers.length]).toEqual(["cus_new_1", undefined, 1])
   })
-  it("the victim's Apple (iCloud) sign-in is refused the same way", async () => {
+  it("the victim's Apple (iCloud) sign-in is handled the same way", async () => {
     const w = world({ customers: [{ id: "cus_trap", email: "victim@icloud.com", has_account: true }], providerIdentities: [{ provider: "emailpass", entity_id: "victim@icloud.com", auth_identity_id: "a", customer_id: "cus_trap", user_metadata: {} }] })
     const r = await call(customerIdToken, w.container, { provider: "apple", id_token: appleToken({ sub: "a-victim", email: "victim@icloud.com" }), nonce: NONCE })
+    expect([r.statusCode, r.body.customer_id, r.body.email_conflict]).toEqual([200, "cus_new_1", true])
+  })
+  it("an UNPROVEN email at the squatted address still gets 409 (no account is created for it)", async () => {
+    const w = world({ customers: [{ id: "cus_trap", email: "victim@company.com", has_account: true }], providerIdentities: [{ provider: "emailpass", entity_id: "victim@company.com", auth_identity_id: "a", customer_id: "cus_trap", user_metadata: {} }] })
+    const r = await call(customerIdToken, w.container, { provider: "google", id_token: sign({ sub: "g-x", email: "victim@company.com" }) })
     expect(r.statusCode).toBe(409)
+    expect(created.customers).toHaveLength(0)
   })
   it("the password-registered account claims no guest orders", async () => {
     const w = trap()
@@ -591,5 +608,68 @@ describe("Accounts created by a trusted server path (operator, admin invitation,
     const w = world({ users: [{ id: "u_att", email: "victim@company.com", created_at: t }], identities: [{ id: "i", provider: "google", user_id: "u_att", email: "elsewhere@outlook.com", email_verified: true, created_at: new Date(t.getTime() + 500) }] })
     expect(await userEmailProven(w.container, w.users[0])).toBeNull()
     await expect(userForIdentity(w.container, { provider: "email", subject: "victim@company.com", email: "victim@company.com", emailVerified: true, emailAuthoritative: true, privateRelay: false })).rejects.toMatchObject({ details: { reason: "link_required" } })
+  })
+})
+
+describe("Re-review 1: unlinking the original sign-in does not make a hijacked account look operator-made", () => {
+  const T = new Date(Date.now() - 30 * 864e5)
+  const hijacked = () => world({
+    users: [{ id: "u_att", email: "victim@company.com", created_at: T }],
+    identities: [{ id: "idn_g", provider: "google", subject: "g-att", user_id: "u_att", email: "victim@company.com", email_verified: true, created_at: new Date(T.getTime() + 400) }],
+    sessions: [{ id: "ses_0", user_id: "u_att", provider: "google", created_at: new Date(T.getTime() + 500), revoked_at: null }],
+    invitations: [invite("victim@company.com")],
+  })
+  it("link Apple, unlink the original Google row: still untrusted; the victim's email-code sign-in is refused and the invitation stays pending", async () => {
+    const w = hijacked()
+    const bearer = await appBearer(w, "u_att")
+    const linked = await call(linkRoute, w.container, { identity_token: appleToken({ sub: "a-att", email: "x9@privaterelay.appleid.com", is_private_email: true }), nonce: NONCE }, { params: { provider: "apple" }, headers: { authorization: bearer } })
+    expect(linked.statusCode).toBe(200)
+    const unlinked = await call(unlinkRoute, w.container, {}, { params: { provider: "google" }, headers: { authorization: bearer } })
+    expect(unlinked.statusCode).toBe(200)
+    expect(w.identities.map((i) => i.provider)).toEqual(["apple"])
+    expect(await userEmailProven(w.container, w.users[0])).toBeNull()
+    await expect(userForIdentity(w.container, { provider: "email", subject: "victim@company.com", email: "victim@company.com", emailVerified: true, emailAuthoritative: true, privateRelay: false })).rejects.toMatchObject({ details: { reason: "link_required" } })
+    expect(w.invitations[0].status).toBe("pending")
+  })
+  it("the first session alone marks an account as created by a sign-in, even with no audited unlink and no rows left", async () => {
+    const w = hijacked()
+    w.identities.length = 0
+    expect(await userEmailProven(w.container, w.users[0])).toBeNull()
+  })
+  it("any audited unlink makes the account count as created by a sign-in", async () => {
+    const w = world({ users: [{ id: "u_op", email: "ops@shop.bh", created_at: T }] })
+    w.auditLogs.push({ capability: "me.identities.unlink", actor_id: "u_op" })
+    expect(await userEmailProven(w.container, w.users[0])).toBeNull()
+  })
+  it("a seeded account with a session issued at creation (the CI platform admin) is trusted through its marker", async () => {
+    const w = world({ users: [{ id: "u_ci", email: "superadmin@foulad-os.test", created_at: T, metadata: { sedra_email_proven: "superadmin@foulad-os.test" } }], sessions: [{ id: "s", user_id: "u_ci", created_at: T }] })
+    expect(await userEmailProven(w.container, w.users[0])).toBe("superadmin@foulad-os.test")
+  })
+})
+
+describe("Re-review 2: POST /admin/invites/accept keeps the invitation's email", () => {
+  const run = async (body: any) => {
+    const req: any = { query: { token: "tok" }, body, scope: { resolve: () => ({ validateInviteToken: async () => ({ id: "invite_1", email: "Staff@Shop.bh" }) }) } }
+    const res: any = { statusCode: 200, status(n: number) { this.statusCode = n; return this }, json(b: any) { this.body = b; return this } }
+    const next = jest.fn()
+    await adminInviteEmailGuard(req, res, next)
+    return { req, res, next }
+  }
+  it("refuses a different email", async () => {
+    const { res, next } = await run({ email: "attacker@victim.bh", first_name: "A" })
+    expect(res.statusCode).toBe(400)
+    expect(next).not.toHaveBeenCalled()
+  })
+  it("sets a missing email to the invitation's; accepts the same email in another case", async () => {
+    const a = await run({ first_name: "S" })
+    expect([a.next.mock.calls.length, a.req.body.email]).toEqual([1, "Staff@Shop.bh"])
+    const b = await run({ email: "staff@shop.bh" })
+    expect([b.next.mock.calls.length, b.req.body.email]).toEqual([1, "Staff@Shop.bh"])
+  })
+  it("leaves an invalid token to Medusa", async () => {
+    const req: any = { query: { token: "bad" }, body: { email: "x@y.bh" }, scope: { resolve: () => ({ validateInviteToken: async () => { throw new Error("invalid") } }) } }
+    const next = jest.fn()
+    await adminInviteEmailGuard(req, {} as any, next)
+    expect(next).toHaveBeenCalledWith()
   })
 })

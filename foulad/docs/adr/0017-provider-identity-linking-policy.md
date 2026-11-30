@@ -31,11 +31,17 @@ relying parties to key on `sub` ([OpenID Connect](https://developers.google.com/
      (written when a proven sign-in carries that address, and at creation), or one of its sign-in rows proves it by
      the domain rules (email code; Google Gmail; Apple relay or Apple domains; rows from before this policy included,
      no data change), or the account was NOT created by a sign-in: an operator, a Medusa admin invitation (emailed
-     token) or a seed assigned the address (no sign-in row within 60 s of the account's creation). An account created
-     by a sign-in whose email proved nothing stays unproven, even if that provider account changes its email later. A
-     Workspace account becomes proven at its next Workspace sign-in. Merchant users cannot self-register otherwise.
+     token, whose email the invitation fixes) or a seed assigned the address: no sign-in row and no app session within
+     60 s of the account's creation, and no audited unlink (sessions are never deleted, so unlinking the original row
+     changes nothing). An account created by a sign-in whose email proved nothing stays unproven, even if that
+     provider account changes its email later. A Workspace account becomes proven at its next Workspace sign-in.
+     Merchant users cannot self-register otherwise.
    - Shopper: by an email-code method, or a method whose `email_authoritative` (or, for older rows, the domain rules)
-     proves it. Email-and-password registrations prove nothing.
+     proves it. Email-and-password registrations prove nothing. When a PROVEN sign-in meets such an unproven account
+     at its address, the unproven account is left untouched and the person gets their own account with a placeholder
+     email (the address stays taken in the unique (email, has_account) index) and the proven method, recorded as
+     `customer.account.email_conflict` for support, who can move the address later. Guest orders follow the proven
+     method.
 4. An unproven email at an existing account: `409 conflict`, `details.reason = "link_required"`,
    `details.cause = "email_not_authoritative"`, en/ar `user_message`. No account, identity or session is created.
    With no account at that email, a new account is created with a placeholder email, so legitimate users are never
