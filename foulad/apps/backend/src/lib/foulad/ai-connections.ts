@@ -1,6 +1,6 @@
 import crypto from "crypto"
 import { isPermanentQaBusiness, PERMANENT_QA_REASON } from "./onboarding/qa-permanent"
-import { isQaSuiteUser } from "./onboarding/qa-suite-identity"
+import { qaSessionMayRevoke } from "./onboarding/qa-suite-identity"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
@@ -126,14 +126,15 @@ export async function revokeConnectionsAuthorizedBy(c: C, tenantId: string, user
     const clients = await svc.listApiClients({ id: members.map((m: any) => m.actor_id), kind: "ai_assistant", status: "active" }, { take: 2000 })
     let theirs = clients.filter((cl: any) => cl.scopes?.connected?.authorized_by === userId || cl.created_by === userId)
     // A QA session changing a permanent QA business's team (member removal, role change) does not stop connections
-    // others rely on: only clients issued by a QA suite identity are revoked; the rest stay active and are audited.
+    // others rely on: only clients issued by a QA suite identity or by this same QA session are revoked; the rest stay
+    // active and are audited.
     // Real owners and platform admins keep the normal behaviour.
     if (theirs.length && actor?.qaSession && !actor.platformAdmin) {
       const [t] = await svc.listTenants({ id: tenantId }, { take: 1 })
       if (isPermanentQaBusiness(t ?? { id: tenantId })) {
         const keep: any[] = []
         const allowed: any[] = []
-        for (const cl of theirs) ((await isQaSuiteUser(c, cl.created_by)) ? allowed : keep).push(cl)
+        for (const cl of theirs) ((await qaSessionMayRevoke(c, actor, cl)) ? allowed : keep).push(cl)
         if (keep.length) {
           out.skipped = keep.map((cl: any) => cl.id)
           await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "system", actor_id: `user.qa:${actor.id}`, tenant_id: tenantId, capability: "qa.permanent_business.revocation_skipped", action_class: "sensitive", status: "denied", channel: "app.qa", input_redacted: { user_id: userId, reason, handle: t?.handle ?? null, kept_active: out.skipped, why: PERMANENT_QA_REASON }, result_summary: null, duration_ms: 0 }).catch(() => undefined)

@@ -361,7 +361,7 @@ export async function appActor(container: Container, authorization?: string) {
   if (!s || s.revoked_at || s.user_id !== claims.sub) throw new FouladError("unauthenticated", "Session revoked")
   const actor = await actorFromUser(container, claims.sub)
   // QA sessions are confined everywhere; developer sessions wherever developer sessions are restricted.
-  if (s.provider === QA_SESSION_PROVIDER) return { actor: { ...(await confineToTestBusinesses(container, actor)), qaSession: true }, sessionId: s.id }
+  if (s.provider === QA_SESSION_PROVIDER) return { actor: { ...(await confineToTestBusinesses(container, actor)), qaSession: true, qaSessionId: s.id }, sessionId: s.id }
   if (s.provider === "dev" && devSessionsRestricted()) return { actor: await confineToTestBusinesses(container, actor), sessionId: s.id }
   return { actor, sessionId: s.id }
 }

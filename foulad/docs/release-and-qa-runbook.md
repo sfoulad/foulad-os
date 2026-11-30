@@ -214,10 +214,12 @@ capability `qa.permanent_business.refused`, status `denied`, plus a server log l
 - QA simulated expiry (`/qa/verifications/:t/expiry`): refused.
 - The daily licence-expiry job (`sedra-verification-expiry`) and the batch expiry run never move them to
   `expired` (counted as `skipped_permanent_qa`; the refusal is logged once per business and licence date, not daily).
-- API client revocation in a QA session (QA secret): refused, except for a credential issued by a QA suite identity
-  (`qa-sedra-suite-*`). A credential the same identity issued does not qualify.
+- API client revocation in a QA session (QA secret): refused, except for a credential (a) issued by a QA suite
+  identity (`qa-sedra-suite-*`), or (b) issued by this same QA session. Credentials issued in a QA session carry a
+  hash of the issuing session id (`scopes.issued_in_qa_session`); another session of the same identity does not
+  match, so long-lived credentials such as Sedra-App's stay protected.
 - AI connections when a QA session removes a member or changes an owner's role on a permanent business (and on
-  account deletion): only connections issued by a QA suite identity are revoked; the others stay active and the
+  account deletion): only connections allowed by the same rule (suite identity, or this same QA session) are revoked; the others stay active and the
   decision is audited as `qa.permanent_business.revocation_skipped`. The team change itself is not blocked (Sedra-App's
   tests invite and remove a manager on `qa-sedra-app-1`; the suites change roles on `qa-shop`).
 
@@ -227,11 +229,10 @@ affected: the owner decides. Owners signed in normally keep the normal behaviour
 Out of scope (owner's requirement covers disabling the business): other owner actions a QA session can take on a
 permanent business, such as module, catalog, website or team changes, are not restricted by this list.
 
-**Known effect on the production suites.** core-acceptance ("api clients: a business owner issues, lists and revokes
-a credential"), merchant-ai-acceptance (connection revoke) and mcp-merchant-acceptance-production (connection
-clean-up) issue a temporary client on `qa-shop` as `superadmin@foulad-os.test` and revoke it. That identity is not a
-QA suite identity, so a QA session's revoke is refused there until the owner decides how those checks run (for
-example a `qa-sedra-suite-*` owner on `qa-shop`, or recognising run-issued temporary clients).
+**Production suites.** core-acceptance ("api clients: a business owner issues, lists and revokes a credential"),
+merchant-ai-acceptance (connection revoke) and mcp-merchant-acceptance-production (connection clean-up) issue a
+temporary client on `qa-shop` and revoke it with the same sign-in (one QA session per run), so rule (b) allows it.
+Keep it that way: a suite that signs in again between issuing and revoking will be refused.
 
 **Adding or removing a business needs the owner's approval.** Record the approval, then change the constant (id
 and handle; use the id whenever the business exists), update this table and the test

@@ -4,7 +4,8 @@ import { ONBOARDING_MODULE } from "../../../modules/onboarding"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { qaCleanup } from "../onboarding/qa"
 import { adminDecide, processExpiries } from "../onboarding/verification"
-import { revokeApiClient } from "../api-clients"
+import { issueApiClient, revokeApiClient } from "../api-clients"
+import { qaSessionTag } from "../onboarding/qa-suite-identity"
 import { revokeConnectionsAuthorizedBy } from "../ai-connections"
 import { PERMANENT_QA_BUSINESSES, isPermanentQaBusiness } from "../onboarding/qa-permanent"
 
@@ -28,13 +29,16 @@ function container() {
   const audits: any[] = []
   const updates: any[] = []
   const clientUpdates: any[] = []
+  const issued = new Map<string, any>()
   const services: Record<string, any> = {
     [TENANT_MODULE]: {
-      listTenants: async (f: any = {}) => TENANTS.filter((t) => !f.id || ([] as string[]).concat(f.id).includes(t.id)),
       retrieveTenant: async (id: string) => { const t = TENANTS.find((x) => x.id === id); if (!t) throw new Error("not found"); return t },
       updateTenants: async (u: any) => { updates.push(u); return u },
       // apic_suite: issued by a QA suite identity; apic_mine: issued by the QA session's own (non-suite) identity.
-      listApiClients: async (f: any) => [{ id: f.id, status: "active", created_by: f.id === "apic_suite" ? "u_suite" : f.id === "apic_mine" ? "u_qa" : "u_other" }],
+      listApiClients: async (f: any) => [issued.get(f.id) ?? { id: f.id, status: "active", scopes: { scopes: [] }, created_by: f.id === "apic_suite" ? "u_suite" : f.id === "apic_mine" ? "u_qa" : "u_other" }],
+      listTenants: async (f: any = {}) => TENANTS.filter((t) => (f.handle ? t.handle === f.handle : !f.id || ([] as string[]).concat(f.id).includes(t.id))),
+      createApiClients: async (d: any) => { const cl = { id: `apic_new${issued.size + 1}`, status: "active", ...d }; issued.set(cl.id, cl); return cl },
+      createTenantMembers: async () => [],
       listTenantMembers: async () => [{ tenant_id: "ten_shop", actor_type: "api_client", role: "manager" }],
       updateApiClients: async (u: any) => { clientUpdates.push(u); return u },
     },
@@ -96,6 +100,23 @@ describe("permanent QA businesses", () => {
     expect(await revokeApiClient(c as any, ownerActor, "apic_operator")).toEqual({ id: "apic_operator", status: "revoked" })
   })
 
+  it("a client issued in a QA session can be revoked by that same session, not by another session of the same identity", async () => {
+    const { c, clientUpdates } = container()
+    const session1 = { type: "user", id: "u_qa", qaSession: true, qaSessionId: "sess_1", platformAdmin: false, memberships: { ten_shop: "owner" }, scopes: "*" } as any
+    const session2 = { ...session1, qaSessionId: "sess_2" }
+    const iss = await issueApiClient(c as any, session1, { name: "QA key", kind: "ai_assistant", preset: "read_only", tenants: [{ tenant: "qa-shop", role: "viewer" }], expires_in_days: 1 } as any)
+    // The tag is a hash of the session id, never the id itself.
+    const stored = (await (c.resolve(TENANT_MODULE) as any).listApiClients({ id: iss.api_client.id }))[0]
+    expect(stored.scopes.issued_in_qa_session).toBe(qaSessionTag("sess_1"))
+    expect(JSON.stringify(stored.scopes)).not.toContain("sess_1")
+    await expect(revokeApiClient(c as any, session2, iss.api_client.id)).rejects.toMatchObject({ details: { reason: "permanent_qa_business" } })
+    expect(clientUpdates).toEqual([])
+    expect(await revokeApiClient(c as any, session1, iss.api_client.id)).toEqual({ id: iss.api_client.id, status: "revoked" })
+    // A client issued outside a QA session carries no tag, so no QA session can claim it.
+    const normal = await issueApiClient(c as any, { ...session1, qaSession: undefined, qaSessionId: undefined }, { name: "Owner key", kind: "ai_assistant", preset: "read_only", tenants: [{ tenant: "qa-shop", role: "viewer" }], expires_in_days: 1 } as any)
+    await expect(revokeApiClient(c as any, session1, normal.api_client.id)).rejects.toMatchObject({ details: { reason: "permanent_qa_business" } })
+  })
+
   it("the licence-expiry job never expires a permanent QA business (skipped and logged); other businesses still expire", async () => {
     const { c, audits } = container()
     const past = new Date(Date.now() - 2 * 864e5)
@@ -131,6 +152,8 @@ describe("AI connections on a team change by a QA session (revokeConnectionsAuth
     const clients = [
       { id: "c_app", kind: "ai_assistant", status: "active", created_by: "u_other", scopes: { connected: { authorized_by: "u_leaving" } } },
       { id: "c_suite", kind: "ai_assistant", status: "active", created_by: "u_suite", scopes: { connected: { authorized_by: "u_leaving" } } },
+      // Issued by the QA session that now removes the member (same session): it may go.
+      { id: "c_session", kind: "ai_assistant", status: "active", created_by: "u_qa", scopes: { issued_in_qa_session: qaSessionTag("sess_1"), connected: { authorized_by: "u_leaving" } } },
     ]
     const services: Record<string, any> = {
       [TENANT_MODULE]: {
@@ -145,13 +168,18 @@ describe("AI connections on a team change by a QA session (revokeConnectionsAuth
     }
     return { c: { resolve: (k: string) => services[k] ?? new Proxy({}, { get: () => async () => [] }) }, audits, revoked }
   }
-  const qa = { type: "user", id: "u_qa", qaSession: true, platformAdmin: false } as any
+  const qa = { type: "user", id: "u_qa", qaSession: true, qaSessionId: "sess_1", platformAdmin: false } as any
 
-  it("on a permanent business, a QA session's member removal revokes only suite-issued connections; the rest stay active and are audited", async () => {
+  it("on a permanent business, a QA session's member removal revokes only suite-issued or same-session connections; the rest stay active and are audited", async () => {
     const { c, audits, revoked } = conn("ten_01M8H7213HZ8F8QN21A9WFA61M")
     const r = await revokeConnectionsAuthorizedBy(c, "ten_01M8H7213HZ8F8QN21A9WFA61M", "u_leaving", "member_removed", qa)
-    expect(revoked).toEqual(["c_suite"])
+    expect(revoked).toEqual(["c_suite", "c_session"])
     expect(r.skipped).toEqual(["c_app"])
+    // Another session of the same identity keeps the session-issued connection active.
+    const other = conn("ten_01M8H7213HZ8F8QN21A9WFA61M")
+    const r2 = await revokeConnectionsAuthorizedBy(other.c, "ten_01M8H7213HZ8F8QN21A9WFA61M", "u_leaving", "member_removed", { ...qa, qaSessionId: "sess_2" })
+    expect(other.revoked).toEqual(["c_suite"])
+    expect(r2.skipped).toEqual(["c_app", "c_session"])
     const skip = audits.find((a) => a.capability === "qa.permanent_business.revocation_skipped")
     expect(skip).toMatchObject({ tenant_id: "ten_01M8H7213HZ8F8QN21A9WFA61M", status: "denied", input_redacted: { kept_active: ["c_app"], handle: "qa-sedra-app-1", why: "permanent_qa_business" } })
   })
@@ -160,7 +188,7 @@ describe("AI connections on a team change by a QA session (revokeConnectionsAuth
     for (const [tenant, actor] of [["ten_shop", { type: "user", id: "u_owner", platformAdmin: false }], ["ten_shop", { type: "user", id: "u_admin", platformAdmin: true, qaSession: true }], ["ten_run", qa]] as const) {
       const { c, audits, revoked } = conn(tenant)
       const r = await revokeConnectionsAuthorizedBy(c, tenant, "u_leaving", "member_removed", actor as any)
-      expect(revoked.sort()).toEqual(["c_app", "c_suite"])
+      expect(revoked.sort()).toEqual(["c_app", "c_session", "c_suite"])
       expect(r.skipped).toBeUndefined()
       expect(audits.some((a) => a.capability === "qa.permanent_business.revocation_skipped")).toBe(false)
     }
