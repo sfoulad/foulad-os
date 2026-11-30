@@ -3,7 +3,12 @@
  *
  * - Public, non-personalised reads (tenant, site, categories, product lists and product by handle, delivery options,
  *   address/host resolution) are cached per Cloudflare data centre with the Workers Cache API, behind a small
- *   isolate-local copy. Short fresh TTLs, a short stale-while-revalidate window, and a longer stale-if-error window.
+ *   isolate-local copy. Short fresh TTLs and a short stale-while-revalidate window.
+ * - Stale-if-error (owner decision 2026-11-30): at most one hour, only for the explicitly listed public,
+ *   non-personalised reads (tenant, site, categories; site resolution 15 minutes), and only for a shopper request that
+ *   is itself eligible (`staleIfErrorRequest`). Product reads carry stock (variants.inventory_quantity), so they are
+ *   never served stale on error; nor are delivery options (checkout), carts, payments, customers, orders or any
+ *   availability/stock read, nor copies of a response marked private.
  * - Everything else (carts, customers, orders, auth, previews, any call carrying a customer token, any non-GET)
  *   bypasses the cache entirely and is never served stale.
  * - Every Core call is timed; the timings feed `Server-Timing` and one structured log line per request (colo and
@@ -16,25 +21,72 @@
 export type CacheStatus = "hit" | "miss" | "stale" | "stale-if-error" | "bypass"
 export type CallTiming = { name: string; ms: number; cache: CacheStatus; status: number }
 
-/** How long a public read may be served stale when Core is failing or too slow. */
-export const STALE_IF_ERROR_S = 6 * 60 * 60
+/** Upper bound on any stale-if-error window, edge reads and HTML alike (owner decision 2026-11-30: one hour). */
+export const STALE_IF_ERROR_MAX_S = 60 * 60
+/** Stale-if-error window for the listed public reads (clamped to STALE_IF_ERROR_MAX_S). */
+export const STALE_IF_ERROR_S = STALE_IF_ERROR_MAX_S
 /**
  * Site resolution (address or host to business) is served stale for 15 minutes at most: during an outage a removed
  * domain or a suspended business must not keep being served for hours.
  */
 export const RESOLVE_STALE_IF_ERROR_S = 15 * 60
 
+/** `staleIfError`: seconds the read may be served stale when Core fails. Absent means never (an explicit allow-list). */
 type Rule = { name: string; test: RegExp; fresh: number; swr: number; staleIfError?: number }
 /** The only Store API reads that may be cached at the edge (seconds). Anything not listed is never cached. */
 // The tenant carries Core's cache_version, so its window bounds how long any versioned change takes to show (60 s).
 export const EDGE_RULES: Rule[] = [
-  { name: "tenant", test: /^\/store\/sedra\/tenant$/, fresh: 30, swr: 30 },
-  { name: "site", test: /^\/store\/sedra\/site$/, fresh: 60, swr: 60 },
-  { name: "categories", test: /^\/store\/sedra\/categories$/, fresh: 60, swr: 60 },
+  { name: "tenant", test: /^\/store\/sedra\/tenant$/, fresh: 30, swr: 30, staleIfError: STALE_IF_ERROR_S },
+  { name: "site", test: /^\/store\/sedra\/site$/, fresh: 60, swr: 60, staleIfError: STALE_IF_ERROR_S },
+  { name: "categories", test: /^\/store\/sedra\/categories$/, fresh: 60, swr: 60, staleIfError: STALE_IF_ERROR_S },
+  // Prices and stock (variants.inventory_quantity): never served stale on error.
   { name: "products", test: /^\/store\/products$/, fresh: 30, swr: 30 },
+  // Delivery options belong to checkout: never served stale on error.
   { name: "delivery", test: /^\/store\/sedra\/delivery-options$/, fresh: 30, swr: 30 },
   { name: "resolve", test: /^\/sedra\/sites\/resolve$/, fresh: 60, swr: 60, staleIfError: RESOLVE_STALE_IF_ERROR_S },
 ]
+
+/**
+ * Core paths that are never served stale on error, whatever any rule says: carts, checkout, payments, customers,
+ * accounts, orders, sign-in, shipping, and any inventory, stock or availability read.
+ */
+const NO_STALE_CORE_PATH = /(^|\/)(carts?|checkout|payment[^/]*|customers?|account|orders?|auth|shipping[^/]*|inventory[^/]*|stock[^/]*|availability|reservations?)(\/|$)/i
+/** Query fields that make a read a stock or availability read. */
+const NO_STALE_FIELDS = /inventory|stock|availab|reserv/i
+
+/** Seconds a Core read may be served stale on error (0: never). Allow-listed rules only, capped at one hour. */
+export function staleIfErrorWindow(rule: Rule | null, pathWithQuery: string): number {
+  if (!rule?.staleIfError || rule.staleIfError <= 0) return 0
+  const [p, q = ""] = pathWithQuery.split("?")
+  if (NO_STALE_CORE_PATH.test(p)) return 0
+  const params = new URLSearchParams(q)
+  if (params.getAll("fields").some((f) => NO_STALE_FIELDS.test(f))) return 0
+  return Math.min(rule.staleIfError, STALE_IF_ERROR_MAX_S)
+}
+
+/** Cloudflare's own bot-management cookies: set by Cloudflare on any visitor, they carry no Sedra state. */
+const INFRA_COOKIES = /^(__cf_bm|cf_clearance|_cfuvid)$/
+/** Shopper paths (storefront routes) where stale data must never be shown, at any position (address stores). */
+const NO_STALE_SHOPPER_PATH = /(^|\/)(cart|checkout|account|customer|order|orders|payment|pay|lang|sign-in|login|register|logout)(\/|$)/i
+
+/**
+ * Whether a shopper request may be answered with any stale-if-error copy (edge reads or HTML). Hard exclusions:
+ * a non-GET method; an Authorization header; any cookie (other than Cloudflare's bot cookies), including the language
+ * cookie; cart, checkout, payment, account, customer and order paths; previews and cart ids in the query.
+ */
+export function staleIfErrorRequest(method: string, pathname: string, search: string, cookieHeader: string | null, authorization: string | null): { ok: true } | { ok: false; reason: string } {
+  if (method !== "GET" && method !== "HEAD") return { ok: false, reason: "method" }
+  if (authorization) return { ok: false, reason: "authorization" }
+  for (const part of (cookieHeader ?? "").split(";")) {
+    const i = part.indexOf("=")
+    const name = (i < 0 ? part : part.slice(0, i)).trim()
+    if (name && !INFRA_COOKIES.test(name)) return { ok: false, reason: "cookie" }
+  }
+  if (NO_STALE_SHOPPER_PATH.test(pathname)) return { ok: false, reason: "path" }
+  const params = new URLSearchParams(search)
+  if (PRIVATE_PARAMS.some((k) => params.has(k))) return { ok: false, reason: "query" }
+  return { ok: true }
+}
 
 /** Query parameters that make a read personal or unpublished: such reads are never cached. */
 const PRIVATE_PARAMS = ["preview", "cart_id", "customer_id", "token"]
@@ -46,6 +98,7 @@ export function callName(path: string): string {
   if (rule) return rule.name
   if (p.startsWith("/store/carts")) return "cart"
   if (p.startsWith("/store/sedra/payment-providers")) return "payments"
+  if (p === "/store/sedra/verification") return "verification"
   if (p.startsWith("/store/orders") || p.startsWith("/store/sedra/orders")) return "orders"
   if (p.startsWith("/sedra/customer") || p.startsWith("/store/customers") || p.startsWith("/auth/")) return "customer"
   if (p.startsWith("/store/shipping-options")) return "shipping"
@@ -136,6 +189,11 @@ export class Obs {
   base = ""
   /** Anonymous HTML cache result (phase B): hit, miss, stale, stale-if-error or bypass, and why it was bypassed. */
   html?: { status: CacheStatus; reason?: string }
+  /**
+   * Whether this shopper request may be answered from stale-if-error copies (set from `staleIfErrorRequest` by the
+   * Worker's entry point). Off unless set: a request of unknown origin never gets stale data on error.
+   */
+  staleIfError = false
   constructor(private ctx?: { waitUntil?: (p: Promise<unknown>) => void }) {}
   waitUntil(p: Promise<unknown>) {
     if (this.ctx?.waitUntil) this.ctx.waitUntil(p)
@@ -198,7 +256,8 @@ export function routeOf(pathname: string) {
 
 export type CoreResult = { status: number; ok: boolean; json: any; cache: CacheStatus }
 
-type Entry = { storedAt: number; fresh: number; swr: number; body: string }
+/** `sie`: this copy may back a stale-if-error answer (false for copies of a response marked private). */
+type Entry = { storedAt: number; fresh: number; swr: number; body: string; sie: boolean }
 const l1 = new Map<string, Entry>()
 const L1_MAX = 500
 const refreshing = new Set<string>()
@@ -271,7 +330,9 @@ export async function coreCall(r: CoreRequest): Promise<CoreResult> {
   const keyUrl = cache ? await cacheKeyUrl(parts) : ""
 
   let entry: Entry | null = l1.get(canon) ?? null
-  const sie = rule.staleIfError ?? STALE_IF_ERROR_S
+  // How long this read may be kept as a stale-if-error copy, and whether this request may be answered from one.
+  const sie = staleIfErrorWindow(rule, r.path)
+  const mayServeStaleOnError = sie > 0 && !!r.obs?.staleIfError
   const tooOld = (e: Entry) => now - e.storedAt > (e.fresh + e.swr + sie) * 1000
   if (entry && tooOld(entry)) entry = null
   if (entry && now - entry.storedAt < entry.fresh * 1000) return done({ status: 200, ok: true, json: parse(entry.body), cache: "hit" })
@@ -279,7 +340,7 @@ export async function coreCall(r: CoreRequest): Promise<CoreResult> {
     try {
       const m = await cache.match(keyUrl)
       if (m) {
-        const e: Entry = { storedAt: Number(m.headers.get("x-sedra-stored-at")), fresh: Number(m.headers.get("x-sedra-fresh")), swr: Number(m.headers.get("x-sedra-swr")), body: await m.text() }
+        const e: Entry = { storedAt: Number(m.headers.get("x-sedra-stored-at")), fresh: Number(m.headers.get("x-sedra-fresh")), swr: Number(m.headers.get("x-sedra-swr")), body: await m.text(), sie: m.headers.get("x-sedra-sie") === "1" }
         if (!tooOld(e) && (!entry || e.storedAt > entry.storedAt)) entry = e
       }
     } catch {}
@@ -303,7 +364,8 @@ export async function coreCall(r: CoreRequest): Promise<CoreResult> {
     const policy = storePolicy(res.status, res.headers, rule.fresh)
     if (policy) {
       const fresh = policy.fresh
-      const e: Entry = { storedAt: Date.now(), fresh, swr: rule.swr, body }
+      // A response marked private stays in the isolate copy only and never backs a stale-if-error answer.
+      const e: Entry = { storedAt: Date.now(), fresh, swr: rule.swr, body, sie: policy.shared && sie > 0 }
       remember(canon, e)
       stored = true
       if (cache && policy.shared) {
@@ -312,6 +374,7 @@ export async function coreCall(r: CoreRequest): Promise<CoreResult> {
             "content-type": "application/json",
             "cache-control": `public, max-age=${fresh + rule.swr + sie}`,
             "x-sedra-stored-at": String(e.storedAt), "x-sedra-fresh": String(fresh), "x-sedra-swr": String(rule.swr),
+            "x-sedra-sie": e.sie ? "1" : "0",
           },
         })).catch(() => undefined)
         r.obs?.waitUntil(put)
@@ -329,12 +392,14 @@ export async function coreCall(r: CoreRequest): Promise<CoreResult> {
     return done({ status: 200, ok: true, json: parse(entry.body), cache: "stale" })
   }
 
+  // Only an allow-listed read, for an eligible request, from a copy that may back it (never a private response's).
+  const fallback = mayServeStaleOnError && entry?.sie ? entry : null
   try {
     const res = await fetchAndStore()
-    if ((res.status >= 500 || res.status === 429) && entry) return done({ status: 200, ok: true, json: parse(entry.body), cache: "stale-if-error" })
+    if ((res.status >= 500 || res.status === 429) && fallback) return done({ status: 200, ok: true, json: parse(fallback.body), cache: "stale-if-error" })
     return done({ status: res.status, ok: res.ok, json: parse(res.body), cache: "miss" })
   } catch (e) {
-    if (entry) return done({ status: 200, ok: true, json: parse(entry.body), cache: "stale-if-error" })
+    if (fallback) return done({ status: 200, ok: true, json: parse(fallback.body), cache: "stale-if-error" })
     r.obs?.record({ name, ms: Date.now() - t, cache: "miss", status: 503 })
     throw e
   }

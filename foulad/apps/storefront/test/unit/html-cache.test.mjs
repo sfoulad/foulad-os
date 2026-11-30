@@ -13,7 +13,7 @@ import { build } from "esbuild"
 
 const ON = { MEDUSA_URL: "http://backend.test", PUBLISHABLE_KEY: "pk_a", HTML_CACHE: "1" }
 const ADDR = { ...ON, PUBLISHABLE_KEY: "", ROOT_HOST: "sedra.one" }
-let dir, gen = 0, workerFile, htmlFile, cookieAppFile
+let dir, gen = 0, workerFile, htmlFile, cookieAppFile, sieAppFile
 const realFetch = globalThis.fetch
 const realNow = Date.now
 
@@ -58,6 +58,28 @@ before(async () => {
   const out = join(dir, "cookie-app.mjs")
   await build({ entryPoints: [entry], bundle: true, format: "esm", platform: "neutral", target: "es2022", outfile: out, logLevel: "silent", mainFields: ["module", "main"], conditions: ["workerd", "worker", "import"], nodePaths: [fileURLToPath(new URL("../../node_modules", import.meta.url))] })
   cookieAppFile = out
+  // A minimal app behind the real middleware whose pages can be made to fail (5xx) and can record Core reads.
+  const sieEntry = join(dir, "sie-app.ts")
+  writeFileSync(sieEntry, `
+    import { Hono } from "hono"
+    import { htmlCache } from ${JSON.stringify(fileURLToPath(new URL("../../src/html-cache.ts", import.meta.url)))}
+    export { Obs } from ${JSON.stringify(fileURLToPath(new URL("../../src/edge.ts", import.meta.url)))}
+    export const ctl = { fail: false, reads: [], cacheControl: null }
+    const app = new Hono()
+    app.use("*", htmlCache({ store: () => ({ tenant: async () => ({ cache_version: "v1" }) }), refetch: (r, e, x) => app.fetch(r, e, x) }))
+    const page = (c, body) => {
+      for (const name of ctl.reads) c.env.OBS?.record({ name, ms: 0, cache: "miss", status: 200 })
+      if (ctl.fail) return c.text("down", 503)
+      const res = c.html(body)
+      if (ctl.cacheControl) res.headers.set("cache-control", ctl.cacheControl)
+      return res
+    }
+    app.get("/search", (c) => page(c, "<p>search form</p>"))
+    app.get("/products/:h", (c) => page(c, "<p>a product</p>"))
+    export default app
+  `)
+  sieAppFile = join(dir, "sie-app.mjs")
+  await build({ entryPoints: [sieEntry], bundle: true, format: "esm", platform: "neutral", target: "es2022", outfile: sieAppFile, logLevel: "silent", mainFields: ["module", "main"], conditions: ["workerd", "worker", "import"], nodePaths: [fileURLToPath(new URL("../../node_modules", import.meta.url))] })
   globalThis.HTMLRewriter = class { on() { return this } transform(r) { return r } }
 })
 after(() => {
@@ -287,18 +309,120 @@ test("after the fresh window the stored page is served once while it refreshes i
   assert.equal((await get(w, "/products/tea")).html, "hit")
 })
 
-test("Core failing while a page is rendered: the last anonymous page is served instead of an error", async () => {
+/** The failing-page app: one request with its own Obs; returns the status, body and the HTML cache result. */
+async function sieCall(mod, path, { cookie, authorization } = {}) {
+  const ctx = ctxStub()
+  const obs = new mod.Obs(ctx)
+  const env = { MEDUSA_URL: "http://backend.test", PUBLISHABLE_KEY: "pk_a", HTML_CACHE: "1", OBS: obs }
+  const headers = {}
+  if (cookie) headers.cookie = cookie
+  if (authorization) headers.authorization = authorization
+  const res = await mod.default.fetch(new Request(`https://store.test${path}`, { headers }), env, ctx)
+  const body = await res.text()
+  await Promise.allSettled(ctx.waits)
+  return { status: res.status, body, html: obs.html?.status ?? null, reason: obs.html?.reason }
+}
+const storedHeaders = () => cache.store.get(cache.htmlPuts().at(-1).key).headers
+
+test("a page that fails to render (5xx) is replaced by its stored copy for one hour at most", async () => {
+  const mod = await fresh(sieAppFile)
+  mod.ctl.reads = ["tenant", "site", "categories", "verification"]
+  assert.equal((await sieCall(mod, "/search")).html, "miss")
+  assert.equal(storedHeaders()["x-sedra-sie"], "1")
+  assert.ok(Number(/max-age=(\d+)/.exec(storedHeaders()["cache-control"])[1]) <= 30 + 30 + 3600, "retention never past the hour")
+  mod.ctl.fail = true
+  let t = realNow() + (30 + 30 + 3600 - 60) * 1000
+  Date.now = () => t
+  let r = await sieCall(mod, "/search")
+  assert.equal(r.status, 200)
+  assert.equal(r.html, "stale-if-error")
+  assert.match(r.body, /search form/)
+  t = realNow() + (30 + 30 + 3600 + 60) * 1000
+  r = await sieCall(mod, "/search")
+  assert.equal(r.status, 503, "past one hour: the error, never the old page")
+  assert.equal(r.reason, "error-no-stale")
+})
+
+test("stale-if-error HTML: never for a page that read products (prices, stock) or any non-allow-listed Core read", async () => {
+  for (const reads of [["tenant", "products"], ["tenant", "delivery"], ["tenant", "payments"], ["tenant", "cart"], ["tenant", "customer"], ["tenant", "core"]]) {
+    cache = new FakeCache(); globalThis.caches = { default: cache }
+    Date.now = realNow
+    const mod = await fresh(sieAppFile)
+    mod.ctl.reads = reads
+    assert.equal((await sieCall(mod, "/products/tea")).html, "miss", reads.join())
+    assert.equal(storedHeaders()["x-sedra-sie"], "0", reads.join())
+    mod.ctl.fail = true
+    const t = realNow() + 5 * 60_000
+    Date.now = () => t
+    const r = await sieCall(mod, "/products/tea")
+    assert.equal(r.status, 503, reads.join())
+    assert.notEqual(r.html, "stale-if-error", reads.join())
+  }
+})
+
+test("stale-if-error HTML: never for a request with a cookie (even the language cookie)", async () => {
+  const mod = await fresh(sieAppFile)
+  mod.ctl.reads = ["tenant"]
+  await sieCall(mod, "/search", { cookie: "fos_lang=en" })
+  await sieCall(mod, "/search")
+  mod.ctl.fail = true
+  const t = realNow() + 5 * 60_000
+  Date.now = () => t
+  const r = await sieCall(mod, "/search", { cookie: "fos_lang=en" })
+  assert.equal(r.status, 503)
+  assert.notEqual(r.html, "stale-if-error")
+  assert.equal((await sieCall(mod, "/search", { cookie: "__cf_bm=abc" })).html, "stale-if-error", "Cloudflare's bot cookie carries no Sedra state")
+  assert.equal((await sieCall(mod, "/search")).html, "stale-if-error", "the same page without a cookie is served from the copy")
+  assert.equal((await sieCall(mod, "/search", { authorization: "Bearer x" })).status, 503, "authorization")
+})
+
+test("a page that marks itself private or no-store is never stored, so never served stale", async () => {
+  for (const cc of ["private", "no-store", "private, no-store", "no-store, max-age=0"]) {
+    cache = new FakeCache(); globalThis.caches = { default: cache }
+    const mod = await fresh(sieAppFile)
+    mod.ctl.cacheControl = cc
+    await sieCall(mod, "/search")
+    assert.equal(cache.htmlPuts().length, 0, cc)
+  }
+  const h = await fresh(htmlFile)
+  const page = (cc) => new Response("<p>x</p>", { status: 200, headers: { "content-type": "text/html", ...(cc ? { "cache-control": cc } : {}) } })
+  assert.equal(h.storableResponse(page()), true)
+  assert.equal(h.storableResponse(page("public, max-age=30")), true)
+  assert.ok(h.HTML_STALE_IF_ERROR_S <= 3600)
+})
+
+test("worker: public pages are marked for stale-if-error; product pages are not", async () => {
   core()
   const w = (await fresh(workerFile)).default
-  const ok = await get(w, "/products/tea")
+  assert.equal((await get(w, "/search")).html, "miss")
+  assert.equal(storedHeaders()["x-sedra-sie"], "1")
+  assert.equal((await get(w, "/products/tea")).html, "miss")
+  assert.equal(storedHeaders()["x-sedra-sie"], "0")
+})
+
+test("worker: a page rendered while a Core read failed is not stored", async () => {
+  core()
+  state.fail = { "/store/sedra/categories": 503 }
+  const w = (await fresh(workerFile)).default
+  const r = await get(w, "/search")
+  assert.equal(r.res.status, 200)
+  assert.equal(cache.htmlPuts().length, 0)
+})
+
+test("a page rendered from a stale-if-error Core answer is never stored (staleness cannot chain past the hour)", async () => {
+  core()
+  let w = (await fresh(workerFile)).default
+  await get(w, "/search")
+  const puts = cache.htmlPuts().length
+  // HTML copy gone (a new deploy id), Core's site read failing: the page renders from the site's stale copy.
   const t = realNow() + 10 * 60_000
   Date.now = () => t
-  state.fail = { "/store/products": 503 }
-  const r = await get(w, "/products/tea")
+  state.fail = { "/store/sedra/site": 503 }
+  w = (await fresh(workerFile)).default
+  const r = await get(w, "/search", { env: { ...ON, CF_VERSION_METADATA: { id: "deploy-2" } } })
   assert.equal(r.res.status, 200)
-  assert.match(r.body, /Tea pk_a/)
-  assert.ok(["stale-if-error", "miss"].includes(r.html), r.html) // from the HTML copy, or rendered from stale data
-  assert.ok(ok.body.length > 0)
+  assert.match(r.res.headers.get("server-timing"), /core-site;dur=\d+;desc="stale-if-error"/)
+  assert.equal(cache.htmlPuts().length, puts, "not stored")
 })
 
 test("an allow-listed page that sets a cookie is never stored (end to end through the middleware)", async () => {

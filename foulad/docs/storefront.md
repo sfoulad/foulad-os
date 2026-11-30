@@ -55,11 +55,22 @@ Code: `apps/storefront/src/edge.ts` (cache, timings), `src/medusa.ts` (Store cli
   stored. `max-age`/`s-maxage` can only shorten our TTL. `private` keeps the copy in the isolate only, unless Core adds
   the targeted field `Sedra-Edge-Cache-Control` (tenant, site and categories do: `max-age=60`). `EDGE_CACHE=0` turns
   the Cache API off.
-- **Stale fallback.** When a cached public read fails (network error) or Core answers 5xx, the last copy is served for up to
-  6 hours (`stale-if-error`); site resolution (address or host to business) only for 15 minutes, so a removed domain
-  or a suspended business is not served for hours during an outage. A 4xx is never replaced by a stale copy.
-  Personalised reads never fall back. A Core failure during address resolution answers the bilingual 503 page with
-  `Retry-After: 30`. Store API calls have no time limit of their own yet.
+- **Stale fallback.** Stale-if-error follows the owner decision of 2026-11-30: **one hour at most, eligible public
+  content only** (`STALE_IF_ERROR_MAX_S`, `staleIfErrorWindow`, `staleIfErrorRequest` in `edge.ts`).
+  - Allow-list (when the Core call fails at the network level, or Core answers 5xx or 429): tenant, site and categories for up to 1 hour after the
+    copy's revalidation window; site resolution (address or host to business) for 15 minutes. Nothing else.
+  - Never served stale on error: product reads (they carry prices and stock, `variants.inventory_quantity`), delivery
+    options (checkout), and, whatever any rule says, any Core path for carts, checkout, payments, customers, accounts,
+    orders, sign-in, shipping, inventory, stock, availability or reservations, or any read whose `fields` ask for
+    inventory, stock, availability or reservations.
+  - Never for a shopper request with any cookie (the language cookie included; only Cloudflare's own bot cookies
+    `__cf_bm`, `cf_clearance`, `_cfuvid` are ignored), an `Authorization` header, a non-GET method, a `preview` or
+    `cart_id` parameter, or a cart, checkout, payment, account, customer, order, sign-in or language-switch path.
+  - Never from a copy of a response marked `private` (isolate-only copies), and responses with `Set-Cookie`,
+    `no-store`, `no-cache` or `max-age=0` are never stored at all.
+  - A 4xx is never replaced by a stale copy. Otherwise the shopper gets the error page. A Core failure during address
+    resolution answers the bilingual 503 page with `Retry-After: 30`. Store API calls have no time limit of their own
+    yet.
 - **Server-Timing.** `core-<call>;dur=<ms>;desc="hit|miss|stale|stale-if-error|bypass"` per Core call, then
   `cache;desc="miss|stale|hit|none"` (miss if any call missed, else stale if any answer was stale), `core;dur=`
   (slowest call) and `total;dur=`.
@@ -116,8 +127,19 @@ Code: `apps/storefront/src/html-cache.ts` (rules, key, middleware) and
     storefront Workers and deploy them **first**, Core last (runbook), or every shopper of a not-yet-signing Worker
     would share its egress address. Every Worker call to Core, cached
     reads included, carries the signed IP. A 429 never evicts a cached copy and falls back to it like a 5xx.
-- **Freshness.** Pages are fresh for 30 s, then served once more while they refresh in the background (30 s). If Core
-  fails while a page is re-rendered, the last page is served for up to 6 hours.
+- **Freshness.** Pages are fresh for 30 s, then served once more while they refresh in the background (30 s).
+- **Stale-if-error (one hour at most, owner decision 2026-11-30).** If a page fails to render (5xx), the stored page
+  replaces the error only when all of these hold; otherwise the shopper gets the error page:
+  - the stored copy is less than 1 hour past its revalidation window (`HTML_STALE_IF_ERROR_S`; the Cache API keeps
+    it no longer);
+  - the request has no cookie at all (other than Cloudflare's bot cookies; the language cookie excludes it), no
+    `Authorization`, and is not a cart, checkout, payment, account, customer or order path;
+  - the page was stored with the stale-if-error mark (`x-sedra-sie: 1`). It gets the mark only when every Core read
+    made to render it was tenant, site, categories, site resolution or the verification badge. Pages that read
+    products (prices, stock), delivery options, payment methods or anything personal are stored without it, so the
+    product list, product pages and a home page with products are never served stale on error.
+  - Pages that set a cookie or carry `private` / `no-store` are never stored. A page rendered while any Core read
+    failed, or from a stale-if-error Core answer, is not stored either, so staleness cannot chain past the hour.
 - **Worst-case staleness.**
   - In the stamp (prices, merchant stock changes, catalog, images, options, categories, website, domain, business
     settings): **70 s** (Core's 10 s memo plus the tenant copy's 30 s fresh and 30 s stale-while-revalidate), then new
@@ -125,13 +147,15 @@ Code: `apps/storefront/src/html-cache.ts` (rules, key, middleware) and
   - Not in the stamp: stock reserved by orders, delivery options, payment methods, the verification badge and booking
     services shown in sections: **120 s** (page 60 s plus the read's own 60 s window). Checkout always reads
     delivery options live.
-  - During a Core outage, older pages and data may be served up to the stale-if-error windows, never personal data.
+  - During a Core outage: eligible public pages and reads up to 1 hour after their revalidation window (site
+    resolution 15 minutes); never prices, stock, checkout, payment, customer or personal data.
 - **Headers.** Shoppers always receive `Cache-Control: private, no-store` and `Vary: Cookie` for HTML, so no browser
   or proxy shares a page between people; the Worker's keyed cache is the only shared layer. `Server-Timing` has
   `html;desc="hit|miss|stale|stale-if-error|bypass"`; the log line has `html` and `html_reason`.
-- **Placement caveat.** The storefront Worker runs with Smart Placement (near the API), so the Cache API used is the
-  one where the Worker runs. A hit avoids Core and rendering, but not the shopper-to-placement hop. Hits at the
-  shopper's own edge would need the lookup in the front `sedra-site` Worker or a placement change (an owner decision).
+- **Placement caveat.** `wrangler.jsonc` sets Smart Placement (near the API), so the Cache API used is the one where
+  the Worker runs. A hit avoids Core and rendering, but not the shopper-to-placement hop. Hits at the shopper's own
+  edge would need the lookup in the front `sedra-site` Worker or a placement change. Owner decision (2026-11-30):
+  benchmark Smart Placement before enabling it; see [storefront-placement-benchmark.md](storefront-placement-benchmark.md).
 - **Cost.** None in Cloudflare (Cache API reads and writes are not billed); the stamp above in Core.
 
 ### Edge health probe (B2, inert until configured)

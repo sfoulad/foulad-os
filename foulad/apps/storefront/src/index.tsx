@@ -4,7 +4,7 @@ import type { FC } from "hono/jsx"
 import { getCookie, setCookie, deleteCookie } from "hono/cookie"
 import { secureHeaders } from "hono/secure-headers"
 import { Store, StoreApiError, resolveSite, type Env, type KeyHints } from "./medusa"
-import { Obs, routeOf } from "./edge"
+import { Obs, routeOf, staleIfErrorRequest } from "./edge"
 import { CLIENT_HEADERS, htmlCache } from "./html-cache"
 import { readEdgeHealth, runEdgeProbe } from "./edge-probe"
 import { handleAddress } from "./address"
@@ -813,6 +813,9 @@ export default {
     const url = new URL(req.url)
     if (url.pathname === "/_sedra/edge-health") return readEdgeHealth(req, env)
     const obs = new Obs(ctx)
+    // Stale-if-error (one hour at most) only for anonymous public page views: never with a cookie or authorization,
+    // never on cart, checkout, payment, account, customer or order paths (edge.ts staleIfErrorRequest).
+    obs.staleIfError = staleIfErrorRequest(req.method, url.pathname, url.search, req.headers.get("cookie"), req.headers.get("authorization")).ok
     // Per-request copy: the shopper's IP (set by Cloudflare's edge) is signed on Core calls (medusa.ts, client-ip.ts),
     // and the request's Core timings (edge.ts).
     const e: Env = { ...env, CLIENT_IP: req.headers.get("cf-connecting-ip") ?? undefined, OBS: obs }

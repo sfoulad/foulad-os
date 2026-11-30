@@ -15,14 +15,29 @@
  * (deploy version id) + Core's cache_version (which includes the public website URL) + publishable key. Canonical and
  * hreflang links are built from the request origin (or the website URL) and the raw path and query, so every input
  * they use is in the key. Nothing is shared across businesses, domains, addresses, schemes, ports or deploys.
+ *
+ * Stale-if-error (owner decision 2026-11-30): a stored page may replace a 5xx for at most one hour after its
+ * revalidation window, and only when ALL of these hold (otherwise the shopper gets the error page):
+ * - the request is eligible (`staleIfErrorRequest`: GET, no cookie at all except Cloudflare's bot cookies, no
+ *   Authorization, not a cart, checkout, payment, account, customer or order path);
+ * - the page was stored with the stale-if-error mark, which it gets only when every Core read made to render it was an
+ *   allow-listed public read (tenant, site, categories, site resolution, verification badge): a page that read products (prices and
+ *   stock), delivery options, carts, customers or anything else is never served stale on error;
+ * - the rendered response had no Set-Cookie and no `private` / `no-store` of its own (such pages are never stored).
+ * A page rendered while any Core read was itself a stale-if-error answer is never stored, so staleness cannot chain.
  */
 import type { MiddlewareHandler } from "hono"
-import { Obs, STALE_IF_ERROR_S } from "./edge"
+import { Obs, STALE_IF_ERROR_MAX_S, staleIfErrorRequest } from "./edge"
 import type { Env, KeyHints } from "./medusa"
 
 /** Seconds a page is fresh, then served once more while it refreshes. */
 export const HTML_FRESH_S = 30
 export const HTML_SWR_S = 30
+/** Seconds after the revalidation window a page may still replace a 5xx (eligible pages only; never above one hour). */
+export const HTML_STALE_IF_ERROR_S = Math.min(60 * 60, STALE_IF_ERROR_MAX_S)
+/** The only Core reads a page may have made and still be served stale on error (edge.ts call names). */
+// The verification badge is public business information (and optional: a failed read just hides it).
+const STALE_ELIGIBLE_CALLS = new Set(["tenant", "site", "categories", "resolve", "verification"])
 /** Renderer version used when no deploy version id is bound (local and tests). Bump when HTML changes shape. */
 export const RENDERER_VERSION = "html-1"
 const MAX_BYTES = 2_000_000
@@ -99,28 +114,43 @@ export function storableResponse(res: Response) {
   if (!(res.headers.get("content-type") ?? "").includes("text/html")) return false
   if (res.headers.has("set-cookie")) return false
   if (((res.headers as any).getSetCookie?.() ?? []).length) return false
+  // A page that marks itself private or no-store is personal or must be live: never stored.
+  if (/(^|[\s,])(private|no-store)($|[\s,=])/i.test(res.headers.get("cache-control") ?? "")) return false
   const len = Number(res.headers.get("content-length") ?? 0)
   return !(len && len > MAX_BYTES)
 }
 
-export type HtmlEntry = { body: string; storedAt: number; fresh: number; swr: number }
+/** `sie`: whether the page may replace a 5xx during the stale-if-error window. */
+export type HtmlEntry = { body: string; storedAt: number; fresh: number; swr: number; sie: boolean }
 
-export function toStored(body: string, storedAt: number): Response {
+export function toStored(body: string, storedAt: number, sie = false): Response {
   return new Response(body, {
     headers: {
       "content-type": "text/html; charset=UTF-8",
       // Only for the Cache API's own retention; shoppers never see this header.
-      "cache-control": `public, max-age=${HTML_FRESH_S + HTML_SWR_S + STALE_IF_ERROR_S}`,
+      "cache-control": `public, max-age=${HTML_FRESH_S + HTML_SWR_S + (sie ? HTML_STALE_IF_ERROR_S : 0)}`,
       "x-sedra-stored-at": String(storedAt), "x-sedra-fresh": String(HTML_FRESH_S), "x-sedra-swr": String(HTML_SWR_S),
+      "x-sedra-sie": sie ? "1" : "0",
     },
   })
+}
+
+/** Whether a page rendered with these Core reads may later replace a 5xx: allow-listed public reads only. */
+export function staleEligibleRender(obs: Obs | undefined) {
+  if (!obs) return false
+  return obs.calls.every((c) => STALE_ELIGIBLE_CALLS.has(c.name) && c.cache !== "stale-if-error")
+}
+
+/** Whether a stored page is still inside its stale-if-error window (and was marked for it). */
+export function withinStaleIfError(e: HtmlEntry, now: number) {
+  return e.sie && now - e.storedAt < (e.fresh + e.swr + HTML_STALE_IF_ERROR_S) * 1000
 }
 
 export async function fromStored(res: Response | undefined): Promise<HtmlEntry | null> {
   if (!res) return null
   const storedAt = Number(res.headers.get("x-sedra-stored-at"))
   if (!storedAt) return null
-  return { body: await res.text(), storedAt, fresh: Number(res.headers.get("x-sedra-fresh")), swr: Number(res.headers.get("x-sedra-swr")) }
+  return { body: await res.text(), storedAt, fresh: Number(res.headers.get("x-sedra-fresh")), swr: Number(res.headers.get("x-sedra-swr")), sie: res.headers.get("x-sedra-sie") === "1" }
 }
 
 export function ageState(e: HtmlEntry, now: number): "fresh" | "stale" | "expired" {
@@ -188,16 +218,20 @@ export function htmlCache(deps: HtmlCacheDeps): MiddlewareHandler<{ Bindings: En
     }
     await next()
     const res = c.res
-    if (storableResponse(res)) {
+    // A page built from a stale-if-error Core answer is not stored (it would outlive the one-hour bound), nor one
+    // rendered while a Core read failed (an optional read left out would be kept as if it were the real page).
+    const builtFromStale = !!obs?.calls.some((x) => x.cache === "stale-if-error")
+    const degraded = !!obs?.calls.some((x) => x.status >= 500 || x.status === 429)
+    if (storableResponse(res) && !builtFromStale && !degraded) {
       const body = await res.clone().text()
       if (obs) obs.html = { status: "miss" }
-      const put = cache.put(keyUrl, toStored(body, Date.now())).catch(() => undefined)
+      const put = cache.put(keyUrl, toStored(body, Date.now(), staleEligibleRender(obs))).catch(() => undefined)
       if (obs) obs.waitUntil(put)
       else await put
-    } else if (entry && res.status >= 500) {
-      // Core failing while rendering: the last anonymous page is better than an error (up to the stale-if-error window).
+    } else if (entry && res.status >= 500 && withinStaleIfError(entry, Date.now()) && staleIfErrorRequest(c.req.method, url.pathname, url.search, c.req.header("cookie") ?? null, c.req.header("authorization") ?? null).ok) {
+      // Core failing while rendering: an eligible public page stored within the last hour is better than an error.
       c.res = undefined as any
       c.res = serve("stale-if-error")
-    } else if (obs) obs.html = { status: "bypass", reason: res.headers.has("set-cookie") ? "set-cookie" : `response-${res.status}` }
+    } else if (obs) obs.html = { status: "bypass", reason: builtFromStale ? "built-from-stale" : degraded && res.status < 500 ? "degraded" : res.headers.has("set-cookie") ? "set-cookie" : res.status >= 500 ? "error-no-stale" : `response-${res.status}` }
   }
 }
