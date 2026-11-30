@@ -2,7 +2,7 @@ import crypto from "crypto"
 import { ContainerRegistrationKeys, Modules, generateJwtToken } from "@medusajs/framework/utils"
 import { createCustomersWorkflow } from "@medusajs/medusa/core-flows"
 import { FouladError } from "./errors"
-import { verifyApple, verifyGoogle, verifyJwt } from "./app-auth"
+import { rejectToken, verifyApple, verifyGoogle, verifyJwt } from "./app-auth"
 import { sendEmail, emailConfigured } from "./email"
 import { isTestEmail } from "./test-accounts"
 import { QA_CUSTOMER_FLAG, testCredential } from "./qa-auth"
@@ -124,7 +124,7 @@ export async function verifyFirebasePhone(idToken: string) {
   if (!project || process.env.CUSTOMER_PHONE_SIGNIN !== "1") throw new FouladError("conflict", "Phone sign-in is not available", { reason: "provider_not_configured" })
   let c: any
   try { c = await verifyJwt(idToken, "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com", { issuer: `https://securetoken.google.com/${project}`, audience: project }) }
-  catch (e: any) { throw new FouladError("unauthenticated", `Invalid phone sign-in token: ${e?.message ?? e}`) }
+  catch (e: any) { throw rejectToken("phone", "Invalid phone sign-in token", e) }
   if (c.firebase?.sign_in_provider !== "phone" || !c.phone_number) throw new FouladError("unauthenticated", "Not a phone sign-in")
   return { subject: String(c.sub), phone: String(c.phone_number) }
 }
