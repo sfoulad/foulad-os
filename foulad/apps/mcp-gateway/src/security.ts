@@ -128,13 +128,42 @@ export function loginStateCookie(publicUrl: string, current: string[], s: string
 export const browserOpened = (request: Request, publicUrl: string, s: string | null | undefined) => !!s && loginStates(request, publicUrl).includes(s)
 export const googleLoginUri = (publicUrl: string) => `${publicUrl.replace(/\/$/, "")}/authorize/google`
 
-/** The `nonce` claim of a Google ID token, read WITHOUT verification only to find the authorization; Core verifies. */
+/**
+ * The public provider ids, validated (null when unset, empty or malformed, so the button is hidden: fail closed).
+ * - Google: an OAuth "Web application" client id, <digits>-<id>.apps.googleusercontent.com.
+ * - Apple: a Services ID in reverse-DNS form. The App ID of the iOS app (com.sedra.app) is NOT a Services ID: Apple
+ *   refuses web sign-in for it, so it is rejected here rather than rendering a button that cannot work.
+ */
+export const APPLE_APP_IDS = ["com.sedra.app"]
+export function googleWebClientId(v?: string | null): string | null {
+  const s = String(v ?? "").trim()
+  return /^[0-9]{6,20}-[a-z0-9]{10,64}\.apps\.googleusercontent\.com$/.test(s) ? s : null
+}
+export function appleServicesId(v?: string | null): string | null {
+  const s = String(v ?? "").trim()
+  if (!/^[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){1,6}$/.test(s) || s.length > 150) return null
+  return APPLE_APP_IDS.includes(s.toLowerCase()) ? null : s
+}
+
+/**
+ * Referrer policy of a page. Google Identity Services checks the page origin of its button iframe against the
+ * client's Authorized JavaScript origins and recommends strict-origin-when-cross-origin; with no-referrer the button
+ * can fail with "origin not allowed". Cross-origin requests then carry only the origin (https://mcp.sedra.one),
+ * never the path or query (which holds the authorization's client_id, redirect_uri and state). Every other page
+ * sends no referrer at all.
+ */
+export const referrerPolicy = (scripts: PageScripts) => (scripts === "google" || scripts === "google_apple" ? "strict-origin-when-cross-origin" : "no-referrer")
+
+/**
+ * The `nonce` claim of a Google ID token (the commitment SHA-256 hex of the raw nonce), read WITHOUT verification only to
+ * find the authorization; Core verifies the token against the raw nonce.
+ */
 export function unverifiedIdTokenNonce(idToken: string): string | null {
   const part = idToken.split(".")[1]
   if (!part || part.length > 8000) return null
   try {
     const claims = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")))
-    return typeof claims?.nonce === "string" && /^[A-Za-z0-9_-]{20,64}$/.test(claims.nonce) ? claims.nonce : null
+    return typeof claims?.nonce === "string" && /^[0-9a-f]{64}$/.test(claims.nonce) ? claims.nonce : null
   } catch {
     return null
   }

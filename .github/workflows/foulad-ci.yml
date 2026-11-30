@@ -130,12 +130,8 @@ jobs:
         with: { node-version: "${{ env.NODE_VERSION }}", cache: npm, cache-dependency-path: "foulad/apps/${{ matrix.app }}/package-lock.json" }
       - run: npm install -g npm@11.19.1 && npm ci --no-audit --no-fund
       - run: npx tsc --noEmit
-      - name: Unit tests (offline)
-        if: matrix.app == 'storefront'
+      - name: Offline unit tests (gateway - every test but the live mcp-e2e and oauth-flow, which need a server; storefront)
         run: npm run test:unit
-      - name: Unit tests (offline; the live mcp-e2e and oauth-flow tests need a server)
-        if: matrix.app == 'mcp-gateway'
-        run: node --test $(ls test/*.test.mjs | grep -vE 'mcp-e2e|oauth-flow')
       - name: Bundle check (no deploy)
         run: npx wrangler deploy --dry-run --outdir /tmp/bundle ${{ matrix.app == 'storefront' && '--env foulad' || '' }}
 
