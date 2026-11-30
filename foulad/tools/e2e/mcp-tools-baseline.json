@@ -947,28 +947,6 @@
      }
     }
    },
-   "business_profile_update": {
-    "read_only": false,
-    "destructive": false,
-    "required": [
-     "idempotency_key",
-     "industry"
-    ],
-    "properties": {
-     "dry_run": {
-      "type": "boolean"
-     },
-     "idempotency_key": {
-      "type": "string"
-     },
-     "industry": {
-      "type": "null|string"
-     },
-     "tenant": {
-      "type": "string"
-     }
-    }
-   },
    "business_sales_channels": {
     "read_only": true,
     "destructive": false,
@@ -1632,28 +1610,6 @@
        "refund_requested",
        "refunded"
       ]
-     },
-     "tenant": {
-      "type": "string"
-     }
-    }
-   },
-   "domains_add": {
-    "read_only": false,
-    "destructive": false,
-    "required": [
-     "hostname",
-     "idempotency_key"
-    ],
-    "properties": {
-     "dry_run": {
-      "type": "boolean"
-     },
-     "hostname": {
-      "type": "string"
-     },
-     "idempotency_key": {
-      "type": "string"
      },
      "tenant": {
       "type": "string"
@@ -3548,16 +3504,6 @@
      }
     }
    },
-   "billing_get": {
-    "read_only": true,
-    "destructive": false,
-    "required": [],
-    "properties": {
-     "tenant": {
-      "type": "string"
-     }
-    }
-   },
    "business_modules_list": {
     "read_only": true,
     "destructive": false,
@@ -3691,69 +3637,12 @@
      }
     }
    },
-   "domains_check": {
-    "read_only": false,
-    "destructive": false,
-    "required": [
-     "domain_id",
-     "idempotency_key"
-    ],
-    "properties": {
-     "domain_id": {
-      "type": "string"
-     },
-     "dry_run": {
-      "type": "boolean"
-     },
-     "idempotency_key": {
-      "type": "string"
-     },
-     "tenant": {
-      "type": "string"
-     }
-    }
-   },
    "domains_list": {
     "read_only": true,
     "destructive": false,
     "required": [],
     "properties": {
      "tenant": {
-      "type": "string"
-     }
-    }
-   },
-   "finance_marketplace": {
-    "read_only": true,
-    "destructive": false,
-    "required": [],
-    "properties": {
-     "environment": {
-      "type": "string",
-      "enum": [
-       "production",
-       "sandbox"
-      ]
-     },
-     "from": {
-      "type": "string"
-     },
-     "period": {
-      "type": "string",
-      "enum": [
-       "last_30_days",
-       "last_7_days",
-       "last_month",
-       "this_month",
-       "this_week",
-       "this_year",
-       "today"
-      ]
-     },
-     "tenant": {
-      "type": "string"
-     },
-     "to": {
       "type": "string"
      }
     }
@@ -3777,25 +3666,6 @@
        "this_year",
        "today"
       ]
-     },
-     "tenant": {
-      "type": "string"
-     },
-     "to": {
-      "type": "string"
-     }
-    }
-   },
-   "finance_reconciliation": {
-    "read_only": true,
-    "destructive": false,
-    "required": [],
-    "properties": {
-     "from": {
-      "type": "string"
-     },
-     "limit": {
-      "type": "integer"
      },
      "tenant": {
       "type": "string"
@@ -4014,23 +3884,6 @@
      }
     }
    },
-   "marketplace_vendors_list": {
-    "read_only": true,
-    "destructive": false,
-    "required": [],
-    "properties": {
-     "status": {
-      "type": "string",
-      "enum": [
-       "active",
-       "suspended"
-      ]
-     },
-     "tenant": {
-      "type": "string"
-     }
-    }
-   },
    "media_get": {
     "read_only": true,
     "destructive": false,
@@ -4110,21 +3963,6 @@
        "ar",
        "en"
       ]
-     },
-     "tenant": {
-      "type": "string"
-     }
-    }
-   },
-   "orders_delivery_location_get": {
-    "read_only": true,
-    "destructive": false,
-    "required": [
-     "order_id"
-    ],
-    "properties": {
-     "order_id": {
-      "type": "string"
      },
      "tenant": {
       "type": "string"
@@ -4258,16 +4096,6 @@
     "required": [],
     "properties": {}
    },
-   "payments_accounts_list": {
-    "read_only": true,
-    "destructive": false,
-    "required": [],
-    "properties": {
-     "tenant": {
-      "type": "string"
-     }
-    }
-   },
    "payments_offline_methods_get": {
     "read_only": true,
     "destructive": false,
@@ -4321,22 +4149,6 @@
      },
      "unconfirmed": {
       "type": "boolean"
-     }
-    }
-   },
-   "payments_summary": {
-    "read_only": true,
-    "destructive": false,
-    "required": [],
-    "properties": {
-     "from": {
-      "type": "string"
-     },
-     "tenant": {
-      "type": "string"
-     },
-     "to": {
-      "type": "string"
      }
     }
    },
@@ -4548,24 +4360,6 @@
     "destructive": false,
     "required": [],
     "properties": {
-     "tenant": {
-      "type": "string"
-     }
-    }
-   },
-   "website_preview_link": {
-    "read_only": false,
-    "destructive": false,
-    "required": [
-     "idempotency_key"
-    ],
-    "properties": {
-     "dry_run": {
-      "type": "boolean"
-     },
-     "idempotency_key": {
-      "type": "string"
-     },
      "tenant": {
       "type": "string"
      }

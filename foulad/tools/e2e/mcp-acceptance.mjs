@@ -505,6 +505,12 @@ await check("A1", "approval-required tools never complete without a person (publ
   ctx.approvals = ctx.approvals.filter((x) => x !== pub.body.approval_id)
 })
 
+// ADR 0015 (MCP is merchant-only): mandatory checks MO1-MO7, kept in their own module.
+if (!DISCOVERY_ONLY) {
+  const { merchantOnlyChecks } = await import("./mcp-merchant-only-checks.mjs")
+  await merchantOnlyChecks({ check, skip, assert, short, rid, core, owner, ctx, TENANT, OTHER_TEST, REAL, IS_LOCAL, seededPlatformAdminToken, GW })
+}
+
 await check("L1", "rate limiting, gently: a paced sequence of reads is never throttled; limits are documented as errors, not crashes", async () => {
   const s = ctx.asSession
   let throttled = 0
