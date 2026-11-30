@@ -102,34 +102,32 @@ migrations, new releases) overwrites a customised name or appearance.
 | `key` | EXISTS | `manager`, `sales`, `marketing`, `finance`, `inventory`, `support`. Unchanged. |
 | `specialist_id` | ADDITIVE | Stable per business and key, independent of renames: `spc_` + first 26 chars of base32(sha256(tenant_id + ":" + key)). Deterministic, so every device, channel and migration computes the same id. |
 | `name` (merchant `display_name`) | EXISTS | Merchant-chosen name, 1-24 characters. Always wins. Never overwritten. |
-| `default_name` | EXISTS field, **value changes** | `{ en, ar }` becomes the default **personal name** (table below), per POLICY §2b. Today it holds the role-style label ("Finance"); that label moves to `role`. The field's shape is unchanged; only its value changes, released together with Sedra-Apple Build 12, which reads it as the personal name. |
+| `default_name` | EXISTS field, **value changes** | `{ en, ar }` becomes the default **personal name** (table below), per POLICY §2b. Today it holds the role-style label ("Finance"); that label moves to `role`. The field's shape is unchanged; only its value changes. It ships behind the activation gate with the rest of #45, and Sedra-Apple Build 12 reads it as the personal name. |
 | `role` | EXISTS field, **value changes** | `{ en, ar }` role label (table below), replacing today's labels ("General manager", ...). Same shape. |
 | `responsibilities` | ADDITIVE | `{ en: string[], ar: string[] }`, short and businesslike. |
 | `palette` (appearance) | EXISTS | Merchant appearance, the same validated lists (skin 0-5, hair 0-5, shirt 0-9, `hair_style`, `accessory`). Sedra-Apple calls the `hair_style` axis "headwear"; same values (`short`, `long`, `bald`, `ghutra`, `hijab`). |
-| `default_appearance` | ADDITIVE | Core's default look per key (table below), matching the app's `CharacterLook.default(for:)`. The app shows `palette ?? default_appearance`. |
-| `avatar_ref` | ADDITIVE | `"sprite:v1:<key>:<skin>-<hair>-<hair_style>-<shirt>-<accessory>"`, built from the effective appearance. It is a reference the app and web resolve to their own sprite rendering, never an uploaded image URL. |
+| `default_appearance` | ADDITIVE | Core's default look per key as a look string (table below), matching the app's `CharacterLook.default(for:)`. The app shows `palette ?? default_appearance`. |
+| `avatar_ref` | ADDITIVE | Versioned look string of the effective appearance: `look:v1:<skin>,<hair>,<hair_style>,<shirt>,<accessory>`, e.g. `look:v1:2,0,ghutra,7,none`. No URLs and no images. Clients render it with their own sprites; an unknown version falls back to the specialist's default look. |
 | `enabled_skills` | ADDITIVE | `{ [skill_key]: { enabled, version, params } }` (§6.4). |
 | `delegated_capabilities` | ADDITIVE | Capability names this specialist's skills may invoke (§8). |
 | `notification_prefs` | ADDITIVE | `{ channels: ["push","inbox"], quiet_hours: { start: "21:00", end: "08:00", timezone }, min_urgency: passive|active|time_sensitive, muted_until?: ISO, mute_categories?: string[] }`, per specialist per business. Per-person preferences (EXISTS) still apply on top. |
 | `version` | ADDITIVE | Optimistic concurrency (`if_version`), like every business-memory record. |
 
-Defaults (authority: POLICY §2b; values supplied by Sedra-Apple). Appearance is skin / hair / hair_style / shirt /
-accessory.
+Defaults (authority: POLICY §2b; values supplied by Sedra-Apple). Looks use the `look:v1` format above.
 
 | key | `default_name` en / ar | `role` en | `role` ar (proposed, for owner and Apple review) | `default_appearance` |
 | --- | --- | --- | --- | --- |
-| manager | Khalid / خالد | Business Partner | شريك الأعمال | 2 / 0 / ghutra / 7 / none |
-| sales | Sara / سارة | Sales and Orders | المبيعات والطلبات | 1 / 1 / short / 2 / none |
-| finance | Zain / زين | Finance and Payments | المالية والمدفوعات | 2 / 0 / short / 4 / glasses |
-| inventory | Ali / علي | Inventory and Operations | المخزون والعمليات | 4 / 3 / short / 3 / none |
-| marketing | Maryam / مريم | Marketing | التسويق | 3 / 2 / hijab / 5 / none |
-| support | Noor / نور | Customer Support | دعم العملاء | 1 / 4 / long / 6 / headset |
+| manager | Khalid / خالد | Business Partner | شريك الأعمال | `look:v1:2,0,ghutra,7,none` |
+| sales | Sara / سارة | Sales and Orders | المبيعات والطلبات | `look:v1:1,1,short,2,none` |
+| finance | Zain / زين | Finance and Payments | المالية والمدفوعات | `look:v1:2,0,short,4,glasses` |
+| inventory | Ali / علي | Inventory and Operations | المخزون والعمليات | `look:v1:4,3,short,3,none` |
+| marketing | Maryam / مريم | Marketing | التسويق | `look:v1:3,2,hijab,5,none` |
+| support | Noor / نور | Customer Support | دعم العملاء | `look:v1:1,4,long,6,headset` |
 
 Compatibility:
 - The only value changes are in `default_name` and `role`, and both are shape-compatible.
-- Build 11 shows the role-style label from `default_name`. After the change it would show the personal name for
-  specialists without a merchant name.
-- So Core ships the value change in the same release window as Build 12, or behind the existing activation gate.
+- They ship behind the activation gate with the rest of #45. Build 11 never reads `default_name`: all office contracts
+  are compiled off in Build 11, so there is no Build 11 risk (confirmed by Sedra-Apple).
 - Keys, merchant `name` values and `palette` values are untouched.
 - Everything else in §4.1 is additive.
 
@@ -234,13 +232,33 @@ type SkillManifest = {
     | { type: "deadline"; after: string; param: string }          // relative: event + param duration → next_run_at
     | { type: "dependency"; skill: string }                       // when another run completes (depends_on)
     | { type: "manual" }>
-  params: JSONSchema              // merchant-configurable, validated (zod), defaults included
+  params: Record<string, ParamSpec>  // merchant-configurable; only the types below (§6.1.1)
   requires: { capabilities: string[]; modules?: string[] }        // must be ⊆ delegated_capabilities
   steps: Array<{ id: string; type: "deterministic" | "rule" | "intelligence"; idempotent?: boolean; fallback?: string; template?: string }>
   templates: Record<string, { en: string; ar: string }>           // notification and message templates
   dedupe: (subject) => string
 }
 ```
+
+#### 6.1.1 Parameter types (agreed with Sedra-Apple)
+
+Skill parameters are limited to the types the app renders natively. Core rejects, at registration, any skill whose
+schema uses another type.
+
+| `type` | Extra fields | Value |
+| --- | --- | --- |
+| `integer` | `min`, `max` | whole number |
+| `decimal` | `min`, `max`, `currency` (ISO code or `business`) | decimal string |
+| `boolean` | | true / false |
+| `enum` | `options: [{ value, label: { en, ar } }]` | one option value |
+| `duration` | `min`, `max` (seconds) | seconds |
+| `time_of_day` | `min`, `max` ("HH:MM", business time) | "HH:MM" |
+| `percentage` | `min`, `max` (0-100) | number |
+| `choice` | `source`: a capability-bound list (e.g. `catalog.products.list`, `team.members.list`), `multiple?` | ids from that list, checked against the capability's results for this business |
+
+Every parameter has `min` / `max` (where the type has a range), a `default`, `label: { en, ar }` and
+`help: { en, ar }`. Values are validated on `office.skills.configure` and again when a run starts. Clients show any
+type they do not know read-only, with "Change this on the web".
 
 ### 6.2 Runs as assignments (ADDITIVE fields on `foulad_business_assignment`)
 
@@ -292,7 +310,8 @@ The ledger stays the only money record; the run log points to it. Retention foll
      2 days, merchant parameter).
    - Step 1, at the deadline: if `payment_received` has arrived, stop (`skipped`). Otherwise notify the business
      (finance, urgency active) with the order and amount.
-   - Step 2, optional: after `escalate_after`, notify the owner (time_sensitive).
+   - Step 2, optional: after `escalate_after`, notify the owner (active). A failed payment attempt, where Core
+     records one, is time_sensitive (§7.1).
    - Cancelled automatically by the `payment_received` or order-cancel event, matched by dedupe key.
    - Customer-facing reminders are a separate later step behind an approval. No AI.
 2. **Inventory: low-stock watch and reorder report** (`inventory.low_stock_watch`, rule plus optional intelligence).
@@ -301,12 +320,13 @@ The ledger stays the only money record; the run log points to it. Retention foll
    - Step 1, deterministic: compile the low and out-of-stock list with recent sales velocity from Core reports.
    - Step 2, optional intelligence: "reorder suggestion narrative". Fallback: a deterministic table, quantity =
      velocity x lead time − on hand.
-   - Step 3: notify inventory (active) and store the report as a memory entry.
+   - Step 3: notify inventory and store the report as a memory entry. Low stock is active; a stock-out of an item
+     that sold in the last 30 days is time_sensitive (§7.1).
 3. **Sales: preparation deadline** (`sales.preparation_deadline`, deterministic).
    - Trigger: `order_placed` (to be fulfilled) or a booking confirmed. Deadline: a relative merchant parameter
      (e.g. 24 hours after order, or 2 hours before the booking).
-   - At the deadline, if not yet `order_fulfilled` or checked in, notify sales (time_sensitive) and show paper stacks
-     (EXISTS attention item).
+   - At the deadline, if not yet `order_fulfilled` or checked in, notify sales (active) and show paper stacks (EXISTS
+     attention item).
    - Stopped by `order_fulfilled`.
 
 ## 7. Notifications (ADDITIVE payload)
@@ -320,7 +340,7 @@ These fields are added:
 | `display_name`, `avatar_ref`, `role` | Resolved at send time: `display_name` = merchant `name` ?? `default_name` (§4.1) |
 | `assignment_id` | When the notification belongs to a run |
 | `category` | Existing preference category (`orders`, `bookings`, `approvals`, ...) or `workforce` |
-| `urgency` | `passive` (inbox only) \| `active` (push) \| `time_sensitive` (push, may break quiet hours only if the person allows it in iOS) |
+| `urgency` | `passive` (inbox only) \| `active` (push) \| `time_sensitive` (push as iOS Time Sensitive; only for the cases in §7.1) |
 | `deep_link` | `sedra://business/{t}/...` (EXISTS format) |
 | `dedupe_key` | Stable per subject; the same key within the dedupe window is not sent again |
 | `thread` | APNs `thread-id` = `specialist_id` + subject, so the notification centre groups by specialist |
@@ -336,6 +356,20 @@ Sending order in Core:
 5. Send.
 
 The inbox entry is always written (EXISTS).
+
+### 7.1 Urgency policy (agreed with Sedra-Apple)
+
+- `time_sensitive`, mapped to iOS Time Sensitive, only for genuinely urgent items:
+  - a payment failure;
+  - an approval about to expire (within 2 hours of `expires_at`);
+  - a stock-out of an item that is selling (sold in the last 30 days).
+- `active`: everything else that needs attention (unpaid follow-ups, preparation deadlines, low stock, completed
+  reports).
+- `passive`: routine work (progress, completed routine runs), inbox only.
+- Core enforces the policy. A template declares its urgency, and Core downgrades any `time_sensitive` request that
+  does not match one of the three cases to `active`.
+- **Daily cap:** at most **3** time_sensitive notifications per business per day (business time), proposed. Further
+  ones are sent as `active` and marked `capped: true` in the inbox entry. The cap is configurable per platform.
 
 ## 8. Collaboration, delegation and permissions
 
@@ -359,8 +393,8 @@ The inbox entry is always written (EXISTS).
   module.
 - **Event catalogue.** Each pack lists the event kinds it consumes; Core rejects triggers on unknown kinds at
   registration.
-- **Params and templates.** JSON schema plus en/ar templates, so packs need no app release. The app renders generic
-  parameter forms from the schema (to align with Apple).
+- **Params and templates.** The parameter types of §6.1.1 plus en/ar templates, so packs need no app release; the
+  app renders native forms for those types, and Core rejects packs that use any other type.
 - **Versioning.** Semver per skill. Runs pin the version they started with. A major version bump needs the
   merchant to reconfirm parameters.
 - **No third-party code** in Core in any phase covered here. A future partner ecosystem would need review, signing
@@ -408,14 +442,17 @@ The inbox entry is always written (EXISTS).
    approval.
 6. Delegation defaults: none, with explicit owner grants (proposed).
 7. Third-party skill packs: out of scope until review, signing and sandboxing are decided.
+8. The urgency policy (§7.1): time_sensitive only for payment failures, approvals about to expire and stock-outs of
+   selling items; everything else active; routine work passive.
+9. The daily cap on time_sensitive notifications per business (proposed 3 per day).
 
 ## 12. For Sedra-Apple (alignment points)
 
 - **Identity.** Core is authoritative.
   - `default_name` carries the personal name and `role` the role label (values as in §4.1, Build 12). A merchant
     `name` always wins.
-  - `specialist_id`, `responsibilities`, `default_appearance` and `avatar_ref` (a sprite reference, never an image
-    URL) are additive.
+  - `specialist_id`, `responsibilities`, `default_appearance` and `avatar_ref` (`look:v1:...` strings, never URLs
+    or images) are additive.
   - The same identity is used in every channel.
   - Please review the proposed Arabic role labels.
 - **Notifications.** The additive payload is as in §7, with urgency `passive` | `active` | `time_sensitive`.
@@ -424,7 +461,9 @@ The inbox entry is always written (EXISTS).
 - **Runs and events.** Runs are assignments with `kind: "skill"`, `skill_key`, `skill_version` and
   `steps_cursor`. Feed events are unchanged in kind; skill runs emit the existing `assignment_*` events.
 - **Not a game.** The premium, professional rule applies to copy and animation on both sides.
-- **Questions for Apple.**
-  1. Do generic parameter forms rendered from JSON schema fit your design system?
-  2. Should urgency `time_sensitive` map to iOS Time Sensitive notifications (an entitlement)?
-  3. Is the `avatar_ref` format (key plus the effective appearance) what your sprite cache needs?
+- **Questions for Apple (answered 2026-11-30).**
+  1. Parameter forms: answered. Only the native types of §6.1.1; unknown types are read-only on the client, and Core
+     rejects other types.
+  2. `time_sensitive`: answered. iOS Time Sensitive only for the urgent cases of §7.1, under a per-business daily cap.
+  3. `avatar_ref`: answered. Versioned `look:v1:<skin>,<hair>,<hair_style>,<shirt>,<accessory>`; unknown versions fall
+     back to the default look.
