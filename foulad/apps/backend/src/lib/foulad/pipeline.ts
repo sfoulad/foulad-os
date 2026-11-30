@@ -123,6 +123,12 @@ export async function invoke(
     if (cap.tenantScoped) {
       if (!req.tenant) return await fail(new FouladError("tenant_required", "This capability requires a business (tenant) id or handle"), "denied")
       const t = await resolveTenant(container, req.tenant)
+      // QA scope (qa-scope.ts): a test credential's seat outside the permanent QA businesses is refused at request time.
+      if (t && actor.qaBlockedTenants?.includes(t.id)) {
+        tenantId = t.id
+        // One audit row: the pipeline's own denied row (error "forbidden: ... (qa_credential_scope)").
+        return await fail(require("./qa-scope").qaScopeError("be used"), "denied")
+      }
       if (t && actor.context === "merchant" && !actor.memberships[t.id]) {
         return await fail(new FouladError("not_a_member", `You are not a team member of "${req.tenant}"`), "denied")
       }

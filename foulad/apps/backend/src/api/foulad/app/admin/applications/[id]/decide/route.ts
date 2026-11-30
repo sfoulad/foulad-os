@@ -6,6 +6,7 @@ import { TENANT_MODULE } from "../../../../../../../modules/tenant"
 import { MARKETPLACE_MODULE } from "../../../../../../../modules/marketplace"
 import { FouladError } from "../../../../../../../lib/foulad/errors"
 import { provisionTenant } from "../../../../../../../lib/foulad/provision"
+import { assertQaActorMayAct, credentialUseRefused, isTestIdentityUser } from "../../../../../../../lib/foulad/qa-scope"
 import { resolveNotificationActions } from "../../../../../../../lib/foulad/notification-meta"
 import { AGENT_GOVERNANCE_MODULE } from "../../../../../../../modules/agent-governance"
 
@@ -37,11 +38,21 @@ export const POST = appRoute(
     let result: any = null
     if (b.decision === "approve") {
       const tenants = c.resolve(TENANT_MODULE)
+      // QA scope (qa-scope.ts), re-checked at decision time: a test identity never becomes an owner of a real business.
+      // A vendor seat only in a QA marketplace; an own store only as a QA test business (test_business + qa_created).
+      if (await isTestIdentityUser(c, a.applicant_user_id)) {
+        const applicant = { type: "user" as const, id: a.applicant_user_id, scopes: "*" as const, platformAdmin: false, memberships: {} }
+        if (a.kind === "own_store" && !b.test_business) {
+          throw await credentialUseRefused(c, ctx!.actor, null, "applications.approve", { application_id: a.id, kind: a.kind, test_identity_applicant: true })
+        }
+        if (a.kind === "marketplace_vendor") await assertQaActorMayAct(c, { ...applicant, qaSession: true }, a.target_tenant_id, "applications.approve")
+      }
       if (a.kind === "own_store") {
         let handle = b.handle ?? slug(a.business_name)
         for (let i = 2; (await tenants.listTenants({ handle })).length; i++) handle = `${slug(a.business_name).slice(0, 36)}-${i}`
         const r = await provisionTenant(c, { handle, name: a.business_name, default_locale: a.business_name_ar ? "ar" : "en" })
-        if (b.test_business) await tenants.updateTenants({ id: r.tenant.id, settings: { ...(r.tenant.settings ?? {}), test_business: true } })
+        // qa_created: a test business created for QA on purpose; QA sessions may work in it (qa-scope.ts).
+        if (b.test_business) await tenants.updateTenants({ id: r.tenant.id, settings: { ...(r.tenant.settings ?? {}), test_business: true, qa_created: true } })
         await tenants.createTenantMembers({ tenant_id: r.tenant.id, actor_type: "user", actor_id: a.applicant_user_id, role: "owner" })
         result = { kind: "own_store", tenant_id: r.tenant.id, handle, publishable_key: (r as any).publishable_key }
       } else {

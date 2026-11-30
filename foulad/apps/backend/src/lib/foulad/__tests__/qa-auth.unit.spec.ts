@@ -100,7 +100,7 @@ describe("a QA secret never grants platform administration", () => {
   it("confines a QA session on every request, whatever NODE_ENV says", async () => {
     ;(actorFromUser as jest.Mock).mockResolvedValue({ type: "user", id: "u1", scopes: "*", platformAdmin: true, memberships: { t_real: "owner", t_qa: "owner" }, vendorScopes: { t_real: "v1" } })
     const access = { listAppSessions: async () => [{ id: "s1", user_id: "u1", provider: "qa", revoked_at: null }] }
-    const tenants = { listTenants: async () => [{ id: "t_real", handle: "midad-store", settings: {} }, { id: "t_qa", handle: "qa-shop", settings: {} }] }
+    const tenants = { listTenants: async () => [{ id: "t_real", handle: "midad-store", settings: {} }, { id: "t_qa", handle: "qa-shop", settings: { test_business: true } }] } // QA scope: a flagged permanent QA business
     const container = { resolve: (k: string) => (k === APP_ACCESS_MODULE ? access : tenants) }
     const token = jwt.sign({ sub: "u1", sid: "s1", typ: "foulad_app" }, process.env.APP_JWT_SECRET!, { algorithm: "HS256", issuer: "foulad-os", audience: "foulad-app", expiresIn: 60 })
     const { actor } = await appActor(container, `Bearer ${token}`)

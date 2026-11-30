@@ -14,6 +14,7 @@ import { listTenantOrders } from "./orders"
 import { tenantInventory } from "./inventory"
 import { salesByChannel } from "../participation"
 import { assertWithinLimit, staffUsage } from "../business-modules"
+import { assertQaActorMayAct } from "../qa-scope"
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000
 const period = z.object({ from: z.iso.datetime().optional(), to: z.iso.datetime().optional() }).strict()
@@ -197,6 +198,8 @@ defineCapability({
     if (!vendorId && input.vendor_id) vendorId = (await vendorOfTenant(ctx, input.vendor_id)).id
     if (ctx.vendorId && input.vendor_id && input.vendor_id !== ctx.vendorId) throw new FouladError("forbidden", "You can only invite into your own vendor")
     const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
+    // QA scope (qa-scope.ts): a QA session or test identity invites only into a QA business.
+    await assertQaActorMayAct(ctx.container, ctx.actor, t, "invitations.create")
     // Plan limit (limits.staff): business team members plus pending invitations. Vendor seats belong to vendors.
     if (!vendorId) { const u = await staffUsage(ctx.container, t.id); await assertWithinLimit(ctx.container, t.id, "staff", u.members + u.pending) }
     const { code, hash } = generateInviteCode()

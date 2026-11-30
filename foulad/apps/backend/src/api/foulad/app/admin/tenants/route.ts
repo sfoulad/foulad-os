@@ -16,7 +16,7 @@ export const POST = appRoute(
   async (req, b) => {
     const r = await provisionTenant(req.scope, { handle: b.handle, name: b.name, default_locale: b.default_locale })
     if (!r.created) throw new FouladError("conflict", "Handle already exists")
-    const settings = { ...(r.tenant.settings ?? {}), ...(b.mode === "marketplace" ? { accepting_vendors: true } : {}), ...(b.test_business ? { test_business: true } : {}) }
+    const settings = { ...(r.tenant.settings ?? {}), ...(b.mode === "marketplace" ? { accepting_vendors: true } : {}), ...(b.test_business ? { test_business: true, qa_created: true } : {}) }
     const t = b.mode === "marketplace" || b.test_business ? await (req.scope as any).resolve(TENANT_MODULE).updateTenants({ id: r.tenant.id, ...(b.mode === "marketplace" ? { mode: "marketplace" } : {}), settings }) : r.tenant
     if (b.mode === "marketplace") await syncMarketplaceModule(req.scope, t.id, "marketplace")
     return { tenant: { id: t.id, handle: t.handle, name: t.name, mode: t.mode, is_test_business: isTestBusiness(t) }, publishable_key: (r as any).publishable_key }
