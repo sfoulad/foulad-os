@@ -8,7 +8,7 @@ import { isTestEmail } from "./test-accounts"
 import { QA_CUSTOMER_FLAG, testCredential } from "./qa-auth"
 import { customerAuthStatus, offeredSignInMethods } from "./customer-auth-status"
 import { assertEmailBudget } from "./email-budget"
-import { EMAIL_CODE_LIMITS, emailCodeSendCheck, emailCodeVerifyCheck, lockout, recordEmailCodeFailure } from "./email-code-limits"
+import { EMAIL_CODE_LIMITS, emailCodeSendCheck, emailCodeVerifyCheck, lockout, markVerifiedFrom, recordEmailCodeFailure } from "./email-code-limits"
 import { kvClaimOnce, withLock } from "./onboarding/kv"
 // Used at call time only (shopper-phone/identity imports mintCustomerToken from here).
 import { phoneSignIn } from "./shopper-phone/identity"
@@ -139,6 +139,7 @@ export async function consumeEmailCode(c: C, emailRaw: string, code: string, ns:
       throw new FouladError("unauthenticated", "That code is not right", { reason: "invalid_code", attempts_left: Math.max(0, EMAIL_CODE_LIMITS.attemptsPerCode - attempts) })
     }
     await drop(c, key)
+    if (mailed) await markVerifiedFrom(c, ns, email, ip)
     return { email, credential: st.credential === "qa" || st.credential === "dev" ? st.credential : null }
   })
 }
