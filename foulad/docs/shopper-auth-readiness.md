@@ -1,154 +1,179 @@
 # Shopper sign-in: production readiness (Google, Apple, email code, phone)
 
-Status: readiness plan, 2026-11-30 (lane AP1). Nothing here has been enabled. No secrets in this file.
+Status: readiness plan, 2026-11-30 (lane AP1, PR #78). Nothing here has been enabled. No secrets in this file.
+Owner steps: [owner-auth-setup-checklist.md](owner-auth-setup-checklist.md). Phone OTP is lane PH1
+(`feat/shopper-phone-otp`, stacked on #78) and its owner steps are in `owner-auth-setup-checklist-firebase.md`.
 
-Owner decisions (2026-11-30):
+Owner decisions (2026-11-30), as they bear on this plan:
 
-1. Prepare Google, Apple and email-code sign-in for production shoppers. Enable each method only after its security
-   and end-to-end validation passes. Flag any extra infrastructure cost before activation.
-2. A verified phone-only account satisfies a business's mandatory sign-in requirement. Production phone verification
-   must work for real numbers, not test numbers only. Core is the authoritative source for availability and
-   verification status.
-
-Related: `auth-configuration.md` (CORE-082, PR #49: console steps for the shared Google web client and Apple Services
-ID), ADR 0016 (checkout policy, PR #73), ADR 0017 (linking policy, PR #60), `launch-readiness.md` section 1 (Firebase
-audit), `customers.md` (shopper API).
+1. Cloudflare email sending within the included monthly allowance; DMARC monitor-only first, with SPF and DKIM.
+2. Google and Apple shopper sign-in approved; one consolidated owner checklist.
+3. Firebase phone sign-in stays disabled in production (Blaze and production SMS only after billing setup and
+   end-to-end validation; built in lane PH1).
+4. Core reports exactly which methods are operational, test-only or disabled; nobody sees an unavailable method as
+   active.
+5. Email verification has strong abuse protection, rate limits and a configurable sending limit.
+6. Google, Apple and email work on Sedra-hosted storefronts, custom domains and native apps, without losing order
+   history. No production activation before each method's security and end-to-end validation passes.
 
 ## 1. Production today (read 2026-11-30)
 
-`GET https://api.sedra.one/sedra/customer/auth/providers`: `{"phone":true,"email":false,"apple":false,"google":false}`.
+`GET https://api.sedra.one/sedra/customer/auth/providers` returned `{"phone":true,"email":false,"apple":false,"google":false}`
+before #78. After #78 it returns all four `false`, with `methods.phone.status = "test_only"`.
 
-| Method | State | Why |
+Railway `sedra-backend` variable **names** present (values not read): `APPLE_AUDIENCES`, `GOOGLE_AUDIENCES`,
+`FIREBASE_PROJECT_ID`, `FIREBASE_WEB_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `CUSTOMER_PHONE_SIGNIN`, `REDIS_URL` (so the
+cache and the locking module are Redis-backed, which the limits below rely on). Absent: every `CUSTOMER_GOOGLE_*`,
+`CUSTOMER_APPLE_*`, `APPLE_TEAM_ID`, `SEDRA_EMAIL_*`, `CLOUDFLARE_EMAIL_*`, `RESEND_API_KEY`, `SEDRA_PHONE_*`.
+
+DNS of `sedra.one`: SPF `v=spf1 include:_spf.mx.cloudflare.net ~all`, MX on Cloudflare Email Routing, no DMARC
+record (CORE-042 A2), no sending DKIM.
+
+## 2. How Core reports availability (decision 4)
+
+`GET /sedra/customer/auth/providers` (also under `/foulad`), public:
+
+- `email`, `apple`, `google`, `phone` (booleans): **offer this method to shoppers.** True only when the method is in
+  production. A local development or test process also offers test-only methods so they can be exercised.
+- `methods.<method>`: `{ available, production, status, proves, reason? }`.
+  - `available`: Core accepts the method (configured). QA validation uses this, by direct URL or API.
+  - `production`: configured **and** the owner's switch is `1` after validation: `SEDRA_EMAIL_PRODUCTION`,
+    `SEDRA_GOOGLE_PRODUCTION`, `SEDRA_APPLE_PRODUCTION`, `SEDRA_PHONE_PRODUCTION`.
+  - `status`: `production` (operational), `test_only` or `off` (disabled).
+  - `reason` when not production: `not_configured`, `awaiting_validation`, `test_numbers_only`,
+    `development_log_only`, `monthly_limit_reached`.
+  - `proves`: `email` or `phone`.
+
+Phone fits the same model with no change for lane PH1: `available` from its configuration, `production` from
+`SEDRA_PHONE_PRODUCTION`.
+
+| Reader | Reads | Effect |
 | --- | --- | --- |
-| Phone | Advertised, test numbers only | `CUSTOMER_PHONE_SIGNIN` and `FIREBASE_*` are set; Firebase project `sedra-d53d4` is on Spark, which sends no SMS |
-| Email code | Off | No email provider variables (`SEDRA_EMAIL_PROVIDER`, `RESEND_API_KEY`, `CLOUDFLARE_EMAIL_*`, `SEDRA_EMAIL_FROM`) |
-| Google (web) | Off | No `CUSTOMER_GOOGLE_CLIENT_ID` / `CUSTOMER_GOOGLE_CLIENT_SECRET` |
-| Apple (web) | Off | No `CUSTOMER_APPLE_SERVICES_ID`, `APPLE_TEAM_ID`, `CUSTOMER_APPLE_KEY_ID`, `CUSTOMER_APPLE_PRIVATE_KEY` |
-
-DNS of `sedra.one`: SPF `v=spf1 include:_spf.mx.cloudflare.net ~all`, MX on Cloudflare Email Routing, **no DMARC
-record** (backlog CORE-042 A2), no sending DKIM.
-
-## 2. How Core reports availability
-
-`GET /sedra/customer/auth/providers` (also under `/foulad`), public, no store key:
-
-- `email`, `apple`, `google`, `phone` (booleans, unchanged): Core accepts the method in this deployment.
-- `methods.<method>` (additive): `{ available, production, status, proves }`.
-  - `production` is true only when any real shopper can complete the method: an email provider is configured (not
-    the development log); Google or Apple fully configured; phone with `SEDRA_PHONE_PRODUCTION=1` (Blaze plan and a
-    real-device test done).
-  - `status`: `production`, `test_only` or `off`.
-  - `proves`: `email` or `phone` (what a successful sign-in verifies).
-
-What clients must read:
-
-| Client | Rule |
-| --- | --- |
-| Storefront (`sedra.one/account`, stores) | Show a button or form only when `methods.<m>.production` is true. Today it shows the email form even when email is off, and falls back to `{ email: true }` when the call fails. |
-| Sedra iOS app (shopper sign-in) | Same rule. The phone button must hide while `methods.phone.production` is false. |
-| Checkout policy (Core, PR #73) | Count a method towards "sign-in available" only when `production` is true (`productionSignInMethods()`). |
-| Merchant tools (app, MCP) | Read the checkout policy, never the booleans. |
+| Storefront (`sedra.one/account`, stores, custom domains) | the booleans (`src/sign-in-methods.ts`) | shows only offered methods; a failed call shows none (the old `{ email: true }` fallback is gone) |
+| Checkout policy (Core) | `liveSignInMethods()` = offered methods | a test-only phone no longer makes `sign_in_available` true |
+| Merchant sign-in (`GET /sedra/app/auth/providers`) | `email.available` = offered email | email codes hidden from merchants and MCP until switched on |
+| Sedra iOS app (`sfoulad/sedra-ios` main `31085c9`) | only `/sedra/app/auth/providers` `providers[]` (Apple, Google) and `/me/phone` `providers` | no shopper sign-in yet (future); never read the shopper booleans, so the `phone` change has no effect there |
 
 ## 3. Per method
 
-### 3.1 Email code (recommended first)
+### 3.1 Email code
 
-Configuration (Railway `sedra-backend`), Cloudflare Email Service (recommended in `auth-configuration.md` 1.2):
-`SEDRA_EMAIL_PROVIDER=cloudflare`, `CLOUDFLARE_EMAIL_ACCOUNT_ID`, `CLOUDFLARE_EMAIL_API_TOKEN` (secret, permission
-"Email Sending: Edit" only), `SEDRA_EMAIL_FROM=Sedra <no-reply@sedra.one>`, optional `SEDRA_EMAIL_DAILY_BUDGET`.
-Note: `auth-configuration.md` uses older names (`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_EMAIL_TOKEN`); the code reads
-the `CLOUDFLARE_EMAIL_*` names above. Resend alternative: `SEDRA_EMAIL_PROVIDER=resend`, `RESEND_API_KEY`,
-`SEDRA_EMAIL_FROM`.
+Configuration: `SEDRA_EMAIL_PROVIDER=cloudflare`, `CLOUDFLARE_EMAIL_ACCOUNT_ID`, `CLOUDFLARE_EMAIL_API_TOKEN` (secret),
+`SEDRA_EMAIL_FROM=Sedra <no-reply@sedra.one>`, then `SEDRA_EMAIL_PRODUCTION=1` after validation. (`auth-configuration.md`
+in PR #49 uses older names; the code reads these.)
 
-Owner console steps (Cloudflare): onboard `sedra.one` under Email Service > Email Sending (adds SPF include, DKIM,
-`cf-bounce` MX and a DMARC record). Decide DMARC first: Cloudflare adds `p=reject` when none exists. Recommended:
-start with `p=none; rua=mailto:<reports address>` for two weeks, then `p=quarantine`, then `p=reject` (CORE-042 A2).
-Confirm nothing else sends as `@sedra.one`.
+Limits and abuse protection (`lib/foulad/email-code-limits.ts`, `lib/foulad/email-budget.ts`, shared cache and Redis
+locks):
 
-Abuse protection in Core: per-IP route limit (10 a minute start, 20 a minute verify), one code per address per 30 s,
-5 attempts per code, and (this PR) per address 5 codes an hour, 10 a day, 15 wrong codes a day across codes, and a
-deployment budget of `SEDRA_EMAIL_DAILY_BUDGET` codes a day (default 500). Responses are identical for new and
-existing addresses (no enumeration). Remaining gap: no bot challenge on the web form (Cloudflare Turnstile, free,
-needs a storefront change and a Core check).
+| Limit | Default | Variable | On reaching it |
+| --- | --- | --- | --- |
+| Per IP, all addresses | 20 codes a day | `SEDRA_EMAIL_IP_DAILY_LIMIT` | `429 ip_daily_limit` |
+| Per (address, IP) | 5 codes an hour | - | `429 address_hourly_limit` |
+| Per address, all IPs | 20 codes a day | - | `429 address_daily_limit`, platform alert |
+| Shopper codes per day | 120 | `SEDRA_EMAIL_DAILY_BUDGET` | `429 daily_budget_reached`, platform alert |
+| Merchant codes per day (reserved) | 30 | `SEDRA_EMAIL_APP_DAILY_BUDGET` | same |
+| All email per month (period starts on `SEDRA_EMAIL_BILLING_DAY`, default 1) | 2,500 | `SEDRA_EMAIL_MONTHLY_BUDGET` | alert at 80%; at the cap `503 email_temporarily_unavailable` and email reported `off` (`monthly_limit_reached`) until next month |
+| Attempts per code | 5, counted before comparing, serialized per address | - | code deleted |
+| Wrong codes per (address, IP) | 15 a day | - | `429 too_many_attempts` from that IP only |
+| Wrong codes per address, all IPs | 30 a day | - | platform alert only (no lockout) |
 
-### 3.2 Google
+Also: one code per address per 30 s, and route limits of 10 starts and 20 verifies a minute per IP (per process).
+Every lockout is `429 rate_limited` with `reason: too_many_attempts` on both send and verify, and the message says
+another method still works. Responses do not reveal whether an address has an account.
 
-One web OAuth client for all Sedra web sign-in: the MCP client
-`159424665790-ppahc0jvo883a5gf6k11rhd8altb8sl2.apps.googleusercontent.com` (already trusted in code as
-`SEDRA_GOOGLE_WEB_CLIENT_ID`).
+Worst case for a distributed guesser: 20 codes x 5 attempts = 100 guesses a day per address (about 1 in 10,000).
 
-Owner console steps: in that client add the redirect URI `https://api.sedra.one/sedra/customer/auth/google/callback`
-(origin `https://api.sedra.one` optional); consent screen External, **In production**, scopes openid, email,
-profile only. Copy the client secret.
+IP attribution: per-IP limits apply only when the IP identifies the person (`attributableClientIp`). The MCP gateway
+forwards a signed client IP. The storefront Worker does not yet, so its requests (header `cf-worker`) skip the per-IP
+limits and get the per-address and global limits only. Follow-up: the storefront forwards a signed client IP (needs a
+Worker secret).
 
-Railway: `CUSTOMER_GOOGLE_CLIENT_ID=<that id>`, `CUSTOMER_GOOGLE_CLIENT_SECRET` (secret), and the id appended to
-`GOOGLE_AUDIENCES` (present; check its value contains the web client).
+### 3.2 Google and 3.3 Apple
 
-### 3.3 Apple
-
-Services ID `com.sedra.web` (primary App ID `com.sedra.app`). Owner console steps: add domain `api.sedra.one` and
-return URL `https://api.sedra.one/sedra/customer/auth/apple/callback`; create a Sign in with Apple key (`.p8`);
-register `no-reply@sedra.one` (and the onboarded domain) under "Sign in with Apple for Email Communication" so mail
-to private-relay addresses is delivered.
-
-Railway: `CUSTOMER_APPLE_SERVICES_ID=com.sedra.web`, `APPLE_AUDIENCES` including `com.sedra.web` (present; check
-its value), `APPLE_TEAM_ID`, `CUSTOMER_APPLE_KEY_ID`, `CUSTOMER_APPLE_PRIVATE_KEY` (secret).
+The existing web client and Services ID are used: one registration each for every Sedra web surface. Owner steps are
+in the checklist. Switches: `SEDRA_GOOGLE_PRODUCTION`, `SEDRA_APPLE_PRODUCTION`.
 
 ### 3.4 Custom store domains
 
-No store domain is ever registered with Google or Apple. Every provider redirect goes to `api.sedra.one`, the
-callback returns to `sedra.one/account`, and the visitor reaches the store through the store-to-store handoff
-(`sedra.one/account/authorize` → one-time PKCE code bound to the store host → `<store>/account/sso`). This is the
-right path: Google forbids wildcard redirect URIs and Apple allows at most 100 website URLs. `return_to` only accepts
-`*.sedra.one`, by design; a custom domain comes back through the handoff, not `return_to`.
+No store domain is ever registered with Google or Apple. Providers return only to `api.sedra.one`, the callback goes
+to `sedra.one/account`, and the visitor reaches the store through the store handoff (`sedra.one/account/authorize` →
+one-time PKCE code bound to the store host → `<store>/account/sso`). This is the right path: Google forbids
+wildcard redirect URIs and Apple allows at most 100 website URLs. Known limit: the customer token a store receives is
+valid on every store (not audience-bound).
 
 ### 3.5 Phone (Firebase)
 
-Owner console steps: upgrade `sedra-d53d4` to **Blaze** with a budget alert; Authentication > Settings > **SMS
-region policy: allow only** BH, SA, AE, KW, QA, OM (new projects allow no regions); remove every test phone number
-outside the fictional `+1 NXX 555-01XX` range (a test number signs in with a fixed code); enable App Check
-(App Attest on iOS) and consider reCAPTCHA SMS defense; restrict the browser API key. Then, after a real-device test,
-Railway `SEDRA_PHONE_PRODUCTION=1`. `SEDRA_PHONE_VERIFICATION=1` is the separate merchant switch.
+Off in production (decision 3); built in lane PH1. Already in #78:
 
-Core protections: Firebase token signature, issuer and audience pinned to the project; (this PR) the SMS code must
-be confirmed within 10 minutes and each token signs in once. Firebase enforces its own per-number and per-IP SMS
-limits. A phone number never links to an existing account by itself.
+- the Firebase token must have been confirmed within 10 minutes;
+- one atomic use per token, shared with merchant `/me/phone`;
+- each phone sign-in records `phone_e164`, `phone_verified_at`, `phone_production` and `phone_test_number` on the
+  method;
+- `customerHasVerifiedPhone` trusts only production verifications of real numbers;
+- a read-only deploy audit (`migration-scripts/shopper-phone-identities-audit.ts`) counts existing phone identities.
 
-Web: there is no web phone flow (the account pages run without scripts; Firebase web phone auth needs its JS SDK and
-reCAPTCHA). Phone is app-only until that is designed.
+## 4. Cost
 
-## 4. Cost (owner approval needed before activation)
-
-| Item | Cost | Zero-cost option |
+| Item | Cost | Source (read 2026-11-30) |
 | --- | --- | --- |
-| Email, Cloudflare Email Sending | Included in Workers Paid (already paid): 3,000 emails a month, then $0.35 per 1,000. Beta. | Yes, within 3,000 a month |
-| Email, Resend free | $0 up to 100 a day and 3,000 a month (hard cap), new vendor | Yes, with the daily cap |
-| Google, Apple sign-in | $0 (Apple Developer membership already paid) | Yes |
-| Firebase phone SMS | **Blaze plan required** (Spark sends no SMS). Per SMS sent (Identity Platform price list, read 2026-11-30, USD): Bahrain 0.04, UAE 0.09, Oman 0.11, Saudi Arabia 0.18, Qatar 0.19, Kuwait 0.22, other regions up to 0.44. The page states that the first 10 SMS a day are not billed. Recheck prices before approval. | No: real SMS always costs money. The zero-cost path is test numbers only (today) |
-| reCAPTCHA SMS defense (optional) | reCAPTCHA free tier is 10,000 assessments a month per organization; whether SMS defense is in the free tier is unconfirmed | Use the SMS region allowlist and App Check (free) |
+| Cloudflare Email Sending | 3,000 emails a month included in Workers Paid (already paid), then $0.35 per 1,000. Sedra caps at 2,500 a month: $0 | [pricing](https://developers.cloudflare.com/email-service/platform/pricing/) |
+| Google, Apple sign-in | $0 | - |
+| Firebase phone SMS (lane PH1) | Blaze required; per SMS: Bahrain 0.04, UAE 0.09, Oman 0.11, Saudi Arabia 0.18, Qatar 0.19, Kuwait 0.22 USD; "The first ten SMS that you send per day are not billed." | [Identity Platform pricing](https://cloud.google.com/identity-platform/pricing), [Firebase pricing](https://firebase.google.com/pricing), [Auth limits](https://firebase.google.com/docs/auth/limits) (updated 2026-11-20) |
 
-Toll-fraud exposure without the region allowlist: a bot requesting SMS to premium-rate numbers is billed at up to
-$0.44 each; set a Google Cloud budget alert and the allowlist before Blaze.
+## 5. Validation plan (decision 6), before each production switch
 
-## 5. Validation before enabling each method
+QA identities only:
 
-Common: the linking policy (PR #60, ADR 0017) and the checkout eligibility rule (PR #73, amended for decision 2)
-merged and deployed; `methods.<m>.production` false until the variables are set.
+- reserved test addresses with the QA credential, and dedicated QA Google and Apple accounts owned by Sedra;
+- the designated QA test businesses;
+- the custom domain of a QA business.
 
-| Check | Email | Google | Apple | Phone |
-| --- | --- | --- | --- | --- |
-| Delivery or redirect works on a real account, en and ar | dkim, spf, dmarc pass; not in spam | consent shows Sedra | relay and real address | real BH number |
-| New account; existing account by proven email; unproven email gets `link_required` (#60) | yes | Gmail, Workspace `hd`, non-Gmail | relay, icloud, third-party | never links by number |
-| Same `sub` as the iOS app reaches the same account | - | yes | yes (grouped Services ID) | - |
-| Business requiring sign-in: may check out (#73 + decision 2) | yes | authoritative email only | authoritative email only | verified phone yes |
-| Rate limits and abuse: codes per address, wrong-code cap, budget, per-IP | yes | state single use, nonce | state single use, nonce | token reuse, 10-minute age, region policy |
-| Enumeration: same answer for known and unknown address | yes | - | - | - |
-| Custom domain store: sign in through handoff, cart moves | yes | yes | yes | app only |
-| Disable: unset the variables, `production` returns false, buttons hide | yes | yes | yes | yes |
+No real shopper data. Each check is pass or fail. All must pass, and be recorded, before Sedra asks the owner for a
+switch.
 
-## 6. Recommended order
+### 5.0 Preconditions
 
-1. Email code (Cloudflare; DMARC decision first).
-2. Google (existing web client; one redirect URI and a secret).
-3. Apple (key and return URL).
-4. Phone real SMS (Blaze, region allowlist, test numbers removed, budget alert, then `SEDRA_PHONE_PRODUCTION=1`).
+| Id | Check | Pass |
+| --- | --- | --- |
+| P1 | #60 (linking policy), #73 amended for decision 2, #77 (account linking) merged and deployed | merged commits on `foulad/main`, deployed version shows them |
+| P2 | Providers endpoint before validation | all booleans false; `methods.<m>.reason = awaiting_validation` for the method under test |
+| P3 | Storefront sign-in page, merchant page, checkout policy | method not shown; `sign_in_available` unchanged |
+
+### 5.1 Per method and channel
+
+Run these for each method M in email code, Google and Apple, through its direct URL or API while the switch is off.
+
+| Id | Channel | Check | Pass |
+| --- | --- | --- | --- |
+| V1 | `sedra.one/account` | new QA identity signs in | account created; English and Arabic pages; email arrives within 60 s, not in spam, headers `spf=pass dkim=pass dmarc=pass` (email) |
+| V2 | Sedra-hosted store `sedra.one/<qa-store>` | sign in, then return to the store through the handoff | lands signed in on the store; cart preserved |
+| V3 | QA custom domain | same as V2 | lands signed in on the custom domain; nothing registered for that domain at Google or Apple |
+| V4 | Native app (API, as the app will call it; the iOS shopper UI is future) | `POST /sedra/customer/auth/id-token` (Google, Apple) or `email/start` and `verify` | customer token; `/store` routes work |
+| V5 | Existing customer keeps history | a QA customer with past orders (password account) links M from its account page (#77: recent sign-in, same browser binding) | same `customer_id`, orders still listed, no new account, audit `customer.sign_in_methods.link` |
+| V6 | No silent merge | M with an address already held by another account, unproven | `409 link_required` (#60); nothing created or merged |
+| V7 | Identity in use | link an M identity that belongs to another QA account | `409 identity_in_use`, audited |
+| V8 | Same person, app and web (Google, Apple) | the QA Apple or Google account used in the iOS app signs in on the web | same Sedra customer (same `sub`) |
+| V9 | Checkout at a business requiring sign-in | a QA shopper signed in with M checks out | allowed only with a proven email (#73) |
+| V10 | Turn off | unset the variable | `false`, `status off`, button gone within one deploy |
+
+### 5.2 Security and abuse
+
+These checks run on email codes.
+
+| Id | Check | Pass |
+| --- | --- | --- |
+| S1 | Concurrency: 200 parallel wrong codes for one QA address | at most 5 compared; the right code then fails (`code_expired`) |
+| S2 | Wrong codes from IP A, then a code requested and used from IP B | B succeeds |
+| S3 | Limits: per IP, per address, daily budget (low test values in a QA run) | the documented `429` reasons; platform alert received |
+| S4 | Monthly cap (low test value) | alert at 80%; `503 email_temporarily_unavailable`; providers shows email `off`, `monthly_limit_reached` |
+| S5 | Enumeration | identical responses and timing class for known and unknown addresses |
+| S6 | OAuth state | reused or forged `state`, expired state, wrong provider | sign-in fails, nothing created |
+| S7 | Google and Apple nonce | token replay with another nonce | refused |
+| S8 | Open redirect | `return_to` outside `*.sedra.one`; handoff host not a known store | ignored or refused |
+
+## 6. Enablement order
+
+1. Email code. DMARC must be at `p=none` first, then two weeks of reports before tightening.
+2. Google.
+3. Apple.
+4. Phone (lane PH1, after Blaze, SMS limits and validation).
