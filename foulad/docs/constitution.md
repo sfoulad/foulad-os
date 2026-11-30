@@ -20,10 +20,13 @@ These are the permanent rules for building Sedra. Every change, whether made by 
 - Money movement (recording, confirming, refunding or reversing payments, payouts) and publishing are `humanApproval` capabilities. AI may only **propose** them. A person approves in Sedra Apple, and the action runs as that person, checked against that person's permissions.
 - AI never receives unrestricted platform administrator access.
 
-## 4. AI provider independence
+## 4. AI provider independence and zero additional spending
 
 - Sedra does not depend on any one AI vendor. Standard protocols (MCP, OpenAPI, OAuth) expose its capabilities, so any compliant assistant works: Claude, ChatGPT, Gemini or local models.
-- Sedra itself requires no paid AI inference. Text and media features that need a model run in the merchant's own assistant.
+- The rule is **zero additional spending**, not a ban on AI inference that uses included subscription benefits (amended 2026-11-30 by the owner, [ADR 0012](adr/0012-ai-inference-zero-additional-spend.md)). Sedra may use the verified Claude API credits included in the existing Claude subscription for product intelligence, and only for: the AI Business Partner, Living Office specialist assignments, native merchant conversations, scheduled business reviews, intelligent recommendations, and evaluation of Claude Managed Agents.
+- These credits are never used for software development, automated coding or QA. "Our monthly Claude API credits are reserved exclusively for Sedra product intelligence, not development or QA."
+- No automatic credit purchases, no extra usage and no additional paid inference.
+- Required controls: strict usage accounting, cost ceilings, tenant isolation, and automatic suspension of execution before the available credits are exhausted. Model calls go through a provider interface (Claude is the first implementation), and every feature keeps working deterministically when no model runs. Merchants can still bring their own assistant through MCP.
 
 ## 5. Open standards and replaceable adapters
 
