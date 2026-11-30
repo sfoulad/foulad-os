@@ -109,23 +109,24 @@ binding, belongs to `…/mcp`, where those clients started. A Sedra API credenti
      exchanged it (after that it only says "Connected"); a double tap is exactly the case where the browser shows
      only the second answer. For loopback and app-scheme callbacks a repeat never carries the code: it says the
      approval was already sent. Anything else stays `expired` (`state_not_found` or `already_claimed`).
+   - **Refresh and revocation take effect at once.** Workers KV caches a read in each location for 60 s, and a read
+     just after a write can bring back the old value and keep it. The OAuth library keeps grants and tokens in KV, so
+     on KV alone a refresh right after the code exchange could fail ("Invalid refresh token") and a revoked token or
+     grant could still be accepted for up to a minute. The gateway therefore keeps every `grant:<connection>:*` and
+     `token:<connection>:*` record also in one Durable Object per connection (`kv:<connection>`, `consistent-kv.ts`),
+     written before KV and read first; a deleted record stays deleted there. KV serves only records written before
+     this existed. If the object cannot be reached, the request fails rather than read a possibly stale KV copy.
+   - **A connection disconnected in the Sedra app** is refused on the very next request: tool calls by Sedra itself,
+     and MCP `initialize` and `tools/list` because the gateway re-checks the credential with Sedra for them (401
+     `invalid_token`; Sedra unreachable keeps the session usable). A refresh is refused too (`invalid_grant`).
    - **No orphaned credential when the gateway loses a grant.** The OAuth library deletes a grant on its own for a
      replayed code (RFC 6749 4.1.2), a refresh token revoked by the client, or `invalid_grant` from the refresh
-     check. The grant is the only holder of the connection's credential, so:
-     - every grant the gateway issues is marked in a Durable Object (`grant:<connection id>:<grant id>`, strongly
-       consistent); grants issued before the marker existed are never released;
-     - around `/token` the gateway reads **nothing** from KV. Workers KV caches reads per location for 60 s, and a
-       read just after the library wrote a key can bring back the old value and keep it (after #88 this made the
-       first refresh after a code exchange fail with "Invalid refresh token", let a replayed code succeed, and could
-       keep a revoked grant visible). The gateway only looks at the library's answer: a revocation (`200`) or an
-       `invalid_grant` naming a marked grant schedules a check;
-     - 90 s later (after KV's eventual consistency), the object lists the exact grant key (a KV `list`, which never
-       fills the per-key read cache). Only if the grant is gone does it release the connection in Core
-       (`POST /sedra/agent/connect/release`, signed with `MCP_GATEWAY_SHARED_SECRET`): disconnected and audited
-       (`ai.connections.revoke`, reason `oauth_grant_revoked`). A grant that still exists, an unmarked grant, a token
-       naming someone else's grant, or a failed list releases nothing. The release has a 5 s timeout and is retried
-       twice, 10 minutes apart; a failure is logged as `mcp_grant_release_failed` with a reference and the
-       connection id.
+     check. The grant is the only holder of the connection's credential, so when the connection's Durable Object sees
+     the library delete a grant it held, it releases the connection in Core (`POST /sedra/agent/connect/release`,
+     signed with `MCP_GATEWAY_SHARED_SECRET`; at most three attempts, 10 minutes apart): disconnected and audited
+     (`ai.connections.revoke`, reason `oauth_grant_revoked`). A failure is logged as `mcp_grant_release_failed` with
+     a reference and the connection id. Grants never seen by the object (issued before it existed and never
+     refreshed since) are not released.
    - **Activation at code exchange**: when the assistant exchanges the code at `/token`, the gateway calls
      `POST /sedra/agent/connect/activate` with the pending credential and the caller's IP signed as for every Core
      call; only then is the connection active, the owners notified, and the connections it replaces disconnected

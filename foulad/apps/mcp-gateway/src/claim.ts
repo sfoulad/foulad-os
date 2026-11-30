@@ -12,40 +12,28 @@
 import { releaseConnection } from "./release"
 import type { Env } from "./index"
 
-/** How long a grant marker lives: the refresh token lifetime (30 days) plus a day. */
-const GRANT_MARKER_TTL_MS = 31 * 86400_000
-/** When a grant check runs: after KV's eventual consistency (up to 60 s) has settled. */
-export const GRANT_CHECK_DELAY_MS = 90_000
-const GRANT_CHECK_RETRY_MS = 10 * 60_000
-const GRANT_CHECK_ATTEMPTS = 3
+/** A deleted grant or token stays deleted here at least this long (and until its own expiry). */
+const TOMBSTONE_MS = 10 * 60_000
+/** Without an expiry, an entry is kept for the refresh token lifetime (30 days) plus a day. */
+const DEFAULT_ENTRY_MS = 31 * 86400_000
+const RELEASE_RETRY_MS = 10 * 60_000
+const RELEASE_ATTEMPTS = 3
+
+type Entry = { v?: string; exp?: number | null; gone?: number }
 
 /*
- * The same class also serves one object per OAuth grant this gateway issued (named grant:<userId>:<grantId>, see
- * grant-guard.ts): a marker written when the grant is issued, and a delayed check that releases the Sedra connection
- * once the grant is really gone from KV. It reads KV only with list (which never fills the per-key read cache) and
- * long after the library's writes.
+ * The same class also serves one object per Sedra connection (named kv:<connection id>): the strongly consistent copy
+ * of the OAuth library's grant:<connection>:* and token:<connection>:* records (consistent-kv.ts). The library's KV
+ * reads go here first, so a refresh right after the code exchange and a revocation take effect on the very next
+ * request in every location (Workers KV alone may serve a cached copy for 60 s). When the library deletes a grant
+ * this object held (a revocation, a replayed code, a refused refresh), the connection's credential has no holder any
+ * more, and the object releases the connection in Sedra Core (retried; see release.ts).
  */
 export class AuthzClaim {
   constructor(private state: DurableObjectState, private env?: Env) {}
   async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname
-    if (path === "/grant") {
-      if (request.method === "PUT") {
-        const ref = (await request.json().catch(() => null)) as { userId?: string; grantId?: string } | null
-        if (!ref?.userId || !ref.grantId) return new Response("bad marker", { status: 400 })
-        await this.state.storage.put("grant", { userId: ref.userId, grantId: ref.grantId })
-        await this.schedule("expire_at", Date.now() + GRANT_MARKER_TTL_MS)
-        return new Response("marked")
-      }
-      // Check later whether the grant is gone: only for a grant this gateway marked.
-      if (request.method === "POST") {
-        if (!(await this.state.storage.get("grant"))) return new Response("not marked", { status: 404 })
-        await this.state.storage.put("check_attempts", 0)
-        await this.schedule("check_at", Date.now() + GRANT_CHECK_DELAY_MS)
-        return new Response("scheduled")
-      }
-      return Response.json({ marked: !!(await this.state.storage.get("grant")), check_at: (await this.state.storage.get("check_at")) ?? null })
-    }
+    if (path === "/kv" && request.method === "POST") return Response.json(await this.kv((await request.json()) as any))
     // Release: nothing was created (Core refused or was unreachable), so the person may correct and retry.
     if (request.method === "DELETE") { await this.state.storage.deleteAll(); return new Response("released") }
     if (path === "/outcome") {
@@ -67,52 +55,80 @@ export class AuthzClaim {
     }
     if (await this.state.storage.get("claimed")) return new Response("already claimed", { status: 409 })
     await this.state.storage.put("claimed", Date.now())
-    await this.schedule("expire_at", Date.now() + 1200_000)
+    await this.state.storage.put("expire_at", Date.now() + 1200_000)
+    await this.arm()
     return new Response("claimed")
   }
 
-  /** Stores a due time and arms the single alarm for the earliest one. */
-  private async schedule(key: "expire_at" | "check_at", at: number) {
-    await this.state.storage.put(key, at)
-    const times = [await this.state.storage.get<number>("expire_at"), await this.state.storage.get<number>("check_at")].filter((x): x is number => typeof x === "number")
-    await this.state.storage.setAlarm(Math.min(...times))
+  /** One operation on the grant/token copy. `state`: live (value), gone (deleted or expired) or unknown (not here). */
+  private async kv(op: { op: "get" | "put" | "delete" | "keys"; key?: string; value?: string; exp?: number | null; prefix?: string }) {
+    const s = this.state.storage, now = Date.now()
+    if (op.op === "keys") {
+      const rows = await s.list<Entry>({ prefix: `kv:${op.prefix ?? ""}` })
+      const live: string[] = [], gone: string[] = []
+      for (const [k, e] of rows) (e.v !== undefined && !(e.exp && e.exp <= now) ? live : gone).push(k.slice(3))
+      return { live, gone }
+    }
+    const key = String(op.key)
+    const e = await s.get<Entry>(`kv:${key}`)
+    if (op.op === "get") {
+      if (!e) return { state: "unknown" }
+      if (e.v !== undefined && !(e.exp && e.exp <= now)) return { state: "live", value: e.v }
+      return { state: "gone" }
+    }
+    if (op.op === "put") {
+      const exp = op.exp ?? null
+      await s.put(`kv:${key}`, { v: String(op.value), exp } satisfies Entry)
+      await this.keepUntil((exp ?? now + DEFAULT_ENTRY_MS) + TOMBSTONE_MS)
+      if (key.startsWith("token:")) await this.prune(now)
+      return { ok: true }
+    }
+    // delete: a tombstone, kept at least as long as the value could still be served from Workers KV.
+    const wasLive = !!e && e.v !== undefined && !(e.exp && e.exp <= now)
+    const until = Math.max(now + TOMBSTONE_MS, e?.exp ?? 0)
+    await s.put(`kv:${key}`, { gone: until, exp: until } satisfies Entry)
+    await this.keepUntil(until + TOMBSTONE_MS)
+    if (wasLive && key.startsWith("grant:")) {
+      await s.put("release", { userId: key.split(":")[1], attempts: 0, at: now })
+      await this.arm()
+    }
+    return { ok: true }
+  }
+
+  /** Drops entries whose expiry and tombstone time have passed (access tokens accumulate, one per refresh). */
+  private async prune(now: number) {
+    const rows = await this.state.storage.list<Entry>({ prefix: "kv:token:" })
+    const old = [...rows].filter(([, e]) => e.exp && e.exp + TOMBSTONE_MS <= now).map(([k]) => k)
+    // Durable Object storage deletes at most 128 keys per call.
+    for (let i = 0; i < old.length; i += 128) await this.state.storage.delete(old.slice(i, i + 128))
+  }
+
+  private async keepUntil(t: number) {
+    const cur = (await this.state.storage.get<number>("expire_at")) ?? 0
+    if (t > cur) await this.state.storage.put("expire_at", t)
+    await this.arm()
+  }
+
+  /** Arms the single alarm for the earliest due time (a pending release, or the object's end). */
+  private async arm() {
+    const rel = await this.state.storage.get<{ at: number }>("release")
+    const end = await this.state.storage.get<number>("expire_at")
+    const times = [rel?.at, end].filter((x): x is number => typeof x === "number")
+    if (times.length) await this.state.storage.setAlarm(Math.min(...times))
   }
 
   async alarm() {
     const now = Date.now()
-    const check = await this.state.storage.get<number>("check_at")
-    if (check && check <= now) {
-      await this.state.storage.delete("check_at")
-      await this.checkGrant()
+    const rel = await this.state.storage.get<{ userId: string; attempts: number; at: number }>("release")
+    if (rel && rel.at <= now) {
+      const ok = this.env ? await releaseConnection(this.env, rel.userId) : false
+      if (ok || rel.attempts + 1 >= RELEASE_ATTEMPTS) await this.state.storage.delete("release")
+      else await this.state.storage.put("release", { ...rel, attempts: rel.attempts + 1, at: now + RELEASE_RETRY_MS })
     }
-    const expire = await this.state.storage.get<number>("expire_at")
-    // Expired, or an object from before due times were stored: removed.
-    if (!expire || expire <= now) { await this.state.storage.deleteAll(); return }
-    const next = await this.state.storage.get<number>("check_at")
-    await this.state.storage.setAlarm(next ? Math.min(next, expire) : expire)
-  }
-
-  /**
-   * Releases the Sedra connection of this marked grant if the grant is gone from KV. Uncertain (KV list failed, no
-   * secret, Core unreachable): nothing is released; Core is retried a few times.
-   */
-  async checkGrant() {
-    const g = await this.state.storage.get<{ userId: string; grantId: string }>("grant")
-    if (!g || !this.env) return
-    const key = `grant:${g.userId}:${g.grantId}`
-    let gone: boolean
-    try {
-      const l = await this.env.OAUTH_KV.list({ prefix: key })
-      gone = !l.keys.some((k) => k.name === key)
-    } catch {
-      console.log(JSON.stringify({ event: "mcp_grant_check_uncertain", connection_id: g.userId }))
-      return
-    }
-    if (!gone) return
-    if (await releaseConnection(this.env, g.userId)) { await this.state.storage.deleteAll(); return }
-    const attempts = ((await this.state.storage.get<number>("check_attempts")) ?? 0) + 1
-    await this.state.storage.put("check_attempts", attempts)
-    if (attempts < GRANT_CHECK_ATTEMPTS) await this.schedule("check_at", Date.now() + GRANT_CHECK_RETRY_MS)
+    const end = await this.state.storage.get<number>("expire_at")
+    // Past its end, or an object from before due times were stored: removed.
+    if ((!end || end <= now) && !(await this.state.storage.get("release"))) { await this.state.storage.deleteAll(); return }
+    await this.arm()
   }
 }
 
@@ -144,14 +160,9 @@ export async function readOutcome(ns: DurableObjectNamespace, s: string): Promis
   return j && typeof j.claimed === "boolean" ? { claimed: j.claimed, outcome: typeof j.outcome === "string" ? j.outcome : null, exchanged: j.exchanged === true } : null
 }
 
-const grantStub = (ns: DurableObjectNamespace, userId: string, grantId: string) => ns.get(ns.idFromName(`grant:${userId}:${grantId}`))
-/** Marks a grant this gateway issued (strongly consistent; never KV). */
-export async function markGrant(ns: DurableObjectNamespace, userId: string, grantId: string) {
-  const r = await grantStub(ns, userId, grantId).fetch("https://claim/grant", { method: "PUT", body: JSON.stringify({ userId, grantId }) })
-  return r.ok
-}
-/** Asks for a delayed check of a grant; only a marked grant is checked. */
-export async function checkGrantLater(ns: DurableObjectNamespace, userId: string, grantId: string) {
-  const r = await grantStub(ns, userId, grantId).fetch("https://claim/grant", { method: "POST" })
-  return r.ok
+/** One operation on connection `owner`'s strongly consistent grant/token copy (consistent-kv.ts). */
+export async function grantStore(ns: DurableObjectNamespace, owner: string, op: Record<string, unknown>): Promise<any> {
+  const r = await ns.get(ns.idFromName(`kv:${owner}`)).fetch("https://claim/kv", { method: "POST", body: JSON.stringify(op) })
+  if (!r.ok) throw new Error(`grant store ${r.status}`)
+  return r.json()
 }

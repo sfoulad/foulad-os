@@ -1,8 +1,10 @@
 # Sedra changelog
 
-## 2026-11-30 (MCP gateway: grant guard without KV reads)
+## 2026-11-30 (MCP gateway: immediate refresh and revocation)
 
-- Fix: after #88 the first token refresh following a code exchange could fail with "Invalid refresh token" (acceptance M6), a replayed code could succeed and a revoked grant could stay visible for up to 60 s. The grant guard read the grant from Workers KV right after the OAuth library wrote it, and KV kept the old value cached in that location. The guard now reads nothing from KV: grants the gateway issues are marked in a Durable Object, and a revocation or invalid_grant schedules a check 90 s later (KV list) that releases the Sedra connection only if the grant is really gone.
+- Fix: after #88 the first token refresh following a code exchange could fail with "Invalid refresh token" (acceptance M6), and a revocation could take up to a minute to apply (M7). Workers KV caches reads per location for 60 s and a read right after a write can keep the old value; #88's grant guard read the grant right after the OAuth library wrote it. The guard is removed. The library's grant and token records are now kept strongly consistent in one Durable Object per connection (read first, written first), so a refresh works right after the exchange and a revocation applies to the very next request.
+- MCP `initialize` and `tools/list` re-check the credential with Sedra: a connection disconnected in the Sedra app is refused at once (401).
+- A grant the library deletes (replayed code, revoked refresh token) releases its Sedra connection from that Durable Object.
 
 ## 2026-11-30 (MCP consent: repeated Allow, pending connections, replace by default)
 

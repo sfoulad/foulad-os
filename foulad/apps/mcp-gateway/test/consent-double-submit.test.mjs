@@ -23,12 +23,12 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "consent-double-"))
 // The OAuth library imports WorkerEntrypoint from the Workers runtime; outside it, a stand-in class is enough.
 const workersStub = { name: "workers-stub", setup(b) { b.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: "cloudflare:workers", namespace: "stub" })); b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({ contents: "export class WorkerEntrypoint {}", loader: "js" })) } }
-for (const m of ["authorize", "security", "claim", "activation", "grant-guard", "release"]) await build({ entryPoints: [path.join(here, `../src/${m}.ts`)], bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], plugins: [workersStub], outfile: path.join(dir, `${m}.mjs`), logLevel: "silent" })
+for (const m of ["authorize", "security", "claim", "activation", "release"]) await build({ entryPoints: [path.join(here, `../src/${m}.ts`)], bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], plugins: [workersStub], outfile: path.join(dir, `${m}.mjs`), logLevel: "silent" })
 const { authorizeHandler } = await import(pathToFileURL(path.join(dir, "authorize.mjs")).href)
 const { sealSession } = await import(pathToFileURL(path.join(dir, "security.mjs")).href)
 const { AuthzClaim } = await import(pathToFileURL(path.join(dir, "claim.mjs")).href)
 const { activateOnExchange } = await import(pathToFileURL(path.join(dir, "activation.mjs")).href)
-const { withGrantGuard, grantRefs, grantIssued, releaseConnection } = await import(pathToFileURL(path.join(dir, "grant-guard.mjs")).href)
+const { releaseConnection } = await import(pathToFileURL(path.join(dir, "release.mjs")).href)
 
 const PROD = "https://mcp.sedra.one"
 const KEY = "k".repeat(40)
@@ -409,38 +409,6 @@ test("activation carries the token endpoint caller's IP, signed like every gatew
   assert.match(h.get("x-sedra-client-ip-ts"), /^\d{10}$/)
   const want = createHmac("sha256", "g".repeat(40)).update(`203.0.113.9.${h.get("x-sedra-client-ip-ts")}`).digest("base64url")
   assert.equal(h.get("x-sedra-client-ip-sig"), want)
-})
-
-test("grant guard: only a marked grant named in a revocation or an invalid_grant answer is scheduled for a check; KV is never read", async () => {
-  reset()
-  const e = { ...(await env()), MCP_GATEWAY_SHARED_SECRET: "g".repeat(40) }
-  const kvGet = e.OAUTH_KV.get
-  let kvReads = 0
-  e.OAUTH_KV.get = async (k) => { kvReads++; return kvGet(k) }
-  const scheduled = async (u, g) => (await (await e.AUTHZ_CLAIM.get(`grant:${u}:${g}`).fetch("https://claim/grant")).json()).check_at !== null
-  const token = (fields) => new Request(`${PROD}/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(fields) })
-  assert.deepEqual(grantRefs(new URLSearchParams({ code: "apic_7:grantA:s3cr3t", grant_type: "authorization_code" })), [{ userId: "apic_7", grantId: "grantA" }])
-  await grantIssued(e, `${CLAUDE_CB}?code=apic_7:grantA:s3cr3t&state=x`)
-  // A successful exchange: nothing to check.
-  await withGrantGuard(token({ grant_type: "authorization_code", code: "apic_7:grantA:s3cr3t" }), e, async () => Response.json({ access_token: "x" }))
-  assert.equal(await scheduled("apic_7", "grantA"), false)
-  // invalid_grant (replayed code, refused activation): checked later, answer unchanged, after the response.
-  const later = []
-  const res = await withGrantGuard(token({ grant_type: "authorization_code", code: "apic_7:grantA:s3cr3t" }), e, async () => Response.json({ error: "invalid_grant" }, { status: 400 }), { waitUntil: (p) => later.push(p) })
-  assert.equal(res.status, 400)
-  assert.equal((await res.json()).error, "invalid_grant", "the library's answer is returned unchanged")
-  assert.equal(later.length, 1, "scheduled with waitUntil")
-  await Promise.all(later)
-  assert.equal(await scheduled("apic_7", "grantA"), true)
-  // A revocation naming a marked grant: checked later.
-  await grantIssued(e, `${CLAUDE_CB}?code=apic_8:grantB:c0de&state=x`)
-  await withGrantGuard(token({ token: "apic_8:grantB:r3fr3sh" }), e, async () => new Response("", { status: 200 }))
-  assert.equal(await scheduled("apic_8", "grantB"), true)
-  // An unmarked grant (issued before markers, or someone else's guess): nothing scheduled.
-  await withGrantGuard(token({ token: "apic_9:grantC:x" }), e, async () => new Response("", { status: 200 }))
-  assert.equal(await scheduled("apic_9", "grantC"), false)
-  assert.equal(kvReads, 0, "the guard never reads KV")
-  assert.equal(coreCalls("/sedra/agent/connect/release").length, 0, "nothing is released before the check")
 })
 
 test("release: signed, 5 s timeout, and a failure is logged with a reference and no secrets", async () => {

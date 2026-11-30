@@ -1,5 +1,4 @@
 import { FouladApi, isFouladToken } from "./foulad-api"
-import { grantIssued } from "./grant-guard"
 import { claimAuthorization, readOutcome, recordOutcome, releaseAuthorization } from "./claim"
 import type { Env } from "./index"
 import {
@@ -407,7 +406,7 @@ async function repeatedApproval(env: Env, request: Request, s: string, csrf: str
   console.log(JSON.stringify({ event: "mcp_authorize_repeat", exchanged: o.exchanged, path: "/authorize/consent" }))
   // Web callbacks: the Connected page, which carries the code only until it is exchanged. A double tap is the case
   // this fixes (the browser shows only the second answer); a client that still exchanged twice loses the grant, and
-  // grant-guard.ts then releases the Sedra connection, so nothing is left orphaned.
+  // the library then deletes the grant, and its Sedra connection is released (claim.ts), so nothing is left orphaned.
   if (viaDonePage(o.rec.redirect!)) return toDone(s)
   // Loopback and app-scheme callbacks: the code is never sent again (a native client may exchange whatever reaches
   // it); the page says it was already sent.
@@ -740,8 +739,6 @@ async function complete(env: Env, v: Ui, st: AuthzState, apiToken: string, label
       scope: st.oauthReq.scope?.length ? st.oauthReq.scope : ["sedra"],
       props: { apiToken, actorId: actor.id, actorName: actor.name, ...(pending ? { activation: "pending", authz: pending.authz } : {}) },
     })
-    // Marked as issued here, so the grant guard can later release this connection if the library revokes the grant.
-    await grantIssued(env, redirectTo)
     return { ok: true, response: Response.redirect(redirectTo, 302) }
   } catch {
     return { ok: false, response: fail(v, "incomplete", "oauth_grant_failed", 500) }
