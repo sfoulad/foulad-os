@@ -30,5 +30,10 @@ COPY --chown=node:node scripts/start.sh ./start.sh
 # Upstream licence and attribution travel with every image.
 COPY --chown=node:node LICENSE-MEDUSA NOTICE ./
 USER node
+# MEDUSA_DISABLE_TELEMETRY only stops events being queued; the flush timer still forks a telemetry
+# child process unless telemetry is switched off in the CLI config (~/.config/medusa/config.json).
+RUN node node_modules/@medusajs/cli/cli.js telemetry --disable
+# sharp loads lazily at runtime (first image upload); load it once here so a broken native build fails the image build.
+RUN node -e "require('sharp')"
 EXPOSE 9000
 CMD ["sh", "./start.sh"]
