@@ -80,7 +80,7 @@ The backend runs on a small CPU share, and a long report blocks every other requ
   and stored `order_summary`. Totals are computed with the engine's own functions (`decorateCartTotals`), so the
   figures are identical to the engine's. Tax-inclusive prices are divided by (1 + rate) in exact decimal arithmetic. The
   database could not do that division with the same rounding, which is why the totals are not summed in SQL. Orders
-  are processed 500 at a time, and the event loop is released between chunks;
+  are processed 100 at a time, and the event loop is released between chunks;
 - build `GET /sedra/app/admin/finance` from one set of reads per request. The platform overview reuses the subscriptions
   and commissions reports, and the commissions report reuses the sales report's order rows. This is a per-request memo,
   not a cache: nothing is kept between requests, so every request reads current data and nothing needs invalidating;

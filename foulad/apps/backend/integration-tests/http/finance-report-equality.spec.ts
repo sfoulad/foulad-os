@@ -10,6 +10,7 @@ import { MARKETPLACE_MODULE } from "../../src/modules/marketplace"
 import { MERCHANT_PAYMENTS_MODULE } from "../../src/modules/merchant-payments"
 import * as next from "../../src/lib/foulad/reporting"
 import * as ref from "./fixtures/reporting-reference"
+import { measureEventLoop } from "../../src/lib/foulad/event-loop"
 
 /**
  * The finance reports were rewritten for CPU (SQL instead of query.graph for order money, one set of reads per
@@ -119,6 +120,9 @@ medusaIntegrationTestRunner({
         const newMs = await time(async () => next.adminFinanceReports(c, await next.parseFilters(c, q())))
         const oldOrders = await time(async () => ref.salesRows(c, fo))
         const newOrders = await time(async () => next.salesRows(c, await next.parseFilters(c, q())))
+        const loopOld = (await measureEventLoop(async () => Promise.all([ref.salesReport(c, fo), ref.subscriptionsReport(c, fo), ref.commissionsReport(c, fo), ref.platformOverview(c, fo)]))).loop
+        const loopNew = (await measureEventLoop(async () => next.adminFinanceReports(c, await next.parseFilters(c, q())))).loop
+        console.log(`[finance-equality] event loop during the request: old p99 ${loopOld.p99_ms} ms max ${loopOld.max_ms} ms; new p99 ${loopNew.p99_ms} ms max ${loopNew.max_ms} ms`)
         console.log(`[finance-equality] orders=${seeded.orders} combos=${combos.length} admin finance reports: old ${oldMs} ms, new ${newMs} ms; salesRows: old ${oldOrders} ms, new ${newOrders} ms`)
       })
     })

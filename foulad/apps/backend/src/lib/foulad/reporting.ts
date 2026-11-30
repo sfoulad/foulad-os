@@ -139,7 +139,7 @@ async function deviceChannels(c: C) {
   return new Set(d.map((x: any) => x.sales_channel_id).filter(Boolean))
 }
 
-const ORDER_CHUNK = 500
+const ORDER_CHUNK = 100
 const byKey = <T>(rows: T[], key: (r: T) => string) => {
   const m = new Map<string, T[]>()
   for (const r of rows) { const k = key(r); const list = m.get(k); list ? list.push(r) : m.set(k, [r]) }
