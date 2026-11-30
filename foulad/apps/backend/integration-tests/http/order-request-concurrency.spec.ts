@@ -51,6 +51,16 @@ medusaIntegrationTestRunner({
         // A later, sequential repeat is refused too.
         await expect(requestOnOrder(c, customerId, orderId, "cancel", "later", tenantId)).rejects.toMatchObject({ code: "conflict" })
       })
+
+      it("a malformed stored request list is treated as empty, and other metadata keys are kept", async () => {
+        const c = getContainer()
+        await c.resolve(Modules.ORDER).updateOrders(orderId, { metadata: { customer_requests: { bogus: true }, keep_me: "yes" } } as any)
+        const req = await requestOnOrder(c, customerId, orderId, "cancel", "malformed list", tenantId)
+        const [order] = await c.resolve(Modules.ORDER).listOrders({ id: orderId }, { select: ["id", "metadata"] })
+        const meta = (order as any).metadata
+        expect(meta.keep_me).toBe("yes")
+        expect(meta.customer_requests).toEqual([expect.objectContaining({ id: req.id, kind: "cancel", status: "requested" })])
+      })
     })
   },
 })

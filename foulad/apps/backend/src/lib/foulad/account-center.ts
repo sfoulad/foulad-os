@@ -182,7 +182,7 @@ export async function getOrder(c: C, customerId: string, orderId: string, tenant
     instructions = checkoutOfflineMethods(t).find((m) => m.method === method) ?? null
   }
   const m = money(o)
-  const requests = (o.metadata?.customer_requests ?? []) as any[]
+  const requests = (Array.isArray(o.metadata?.customer_requests) ? o.metadata.customer_requests : []) as any[]
   return {
     ...summary(o, merchant),
     items: (o.items ?? []).map((i: any) => ({ id: i.id, title: i.product_title ?? i.title, variant_title: i.variant_title, thumbnail: i.thumbnail, quantity: Number(i.quantity), unit_price: Number(i.unit_price), total: Number(i.total), variant_id: i.variant_id, product_id: i.product_id })),
@@ -196,6 +196,9 @@ export async function getOrder(c: C, customerId: string, orderId: string, tenant
   }
 }
 
+// The stored request list, treating a missing or malformed (non-array) value as empty so the update never errors.
+const REQS = `(case when jsonb_typeof(metadata->'customer_requests') = 'array' then metadata->'customer_requests' else '[]'::jsonb end)`
+
 /** A cancellation or return request goes to the business (it decides under its own policy); nothing changes automatically. */
 export async function requestOnOrder(c: C, customerId: string, orderId: string, kind: "cancel" | "return", reason: string, tenantId?: string | null) {
   const o = await getOrder(c, customerId, orderId, tenantId)
@@ -206,13 +209,11 @@ export async function requestOnOrder(c: C, customerId: string, orderId: string, 
   // Concurrent attempts serialize on the row lock and re-check the condition, so exactly one succeeds; the read
   // above (which may be cached) is only a fast path for a friendly message.
   const { rows } = await pg(c).raw(
-    `update "order" set metadata = jsonb_set(coalesce(metadata, '{}'::jsonb), '{customer_requests}', coalesce(metadata->'customer_requests', '[]'::jsonb) || ?::jsonb)
+    `update "order" set metadata = jsonb_set(coalesce(metadata, '{}'::jsonb), '{customer_requests}', ${REQS} || ?::jsonb)
       where id = ? and deleted_at is null
-        and not exists (select 1 from jsonb_array_elements(coalesce(metadata->'customer_requests', '[]'::jsonb)) e where e->>'kind' = ? and e->>'status' = 'requested')
-      returning metadata`, [JSON.stringify([req]), orderId, kind])
+        and not exists (select 1 from jsonb_array_elements(${REQS}) e where e->>'kind' = ? and e->>'status' = 'requested')
+      returning id`, [JSON.stringify([req]), orderId, kind])
   if (!rows.length) throw new FouladError("conflict", kind === "cancel" ? "A cancellation request is already open for this order." : "A return request is already open for this order.", { reason: "request_already_open" })
-  // Re-save through the order module so its caches see the change (same data).
-  await c.resolve(Modules.ORDER).updateOrders(orderId, { metadata: rows[0].metadata })
   if (o.merchant?.tenant_id) await audit(c, who(customerId), o.merchant.tenant_id, `orders.customer_request.${kind}`, "write", { order_id: orderId }, { request_id: req.id })
   try { await c.resolve(Modules.EVENT_BUS).emit({ name: "foulad.customer.request", data: { order_id: orderId, tenant_id: o.merchant?.tenant_id, kind, request_id: req.id } }) } catch {}
   return req
