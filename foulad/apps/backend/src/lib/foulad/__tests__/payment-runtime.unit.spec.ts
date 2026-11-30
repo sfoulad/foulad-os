@@ -65,19 +65,19 @@ describe("payment session data", () => {
   })
 })
 
-describe("BENEFIT checkout (R2)", () => {
-  it("is refused before any provider call while server-side confirmation is pending", async () => {
-    const { BenefitSandboxProvider } = require("../../../modules/payment-gateways/service")
-    await expect(new (BenefitSandboxProvider as any)({}, {}).initiatePayment({ amount: 1, currency_code: "bhd", data: { return_url: "https://shop.sedra.one/done" }, context: { idempotency_key: "payses_B1" } })).rejects.toThrow(/benefit_server_confirmation_pending/)
+describe("BENEFIT checkout gates (sandbox open, live closed)", () => {
+  it("live is refused before any provider call", async () => {
+    const { BenefitProvider } = require("../../../modules/payment-gateways/service")
+    await expect(new (BenefitProvider as any)({}, {}).initiatePayment({ amount: 1, currency_code: "bhd", data: { return_url: "https://shop.sedra.one/done" }, context: { idempotency_key: "payses_B1" } })).rejects.toThrow(/benefit_live_not_approved/)
     expect(fetchCalls).toHaveLength(0)
     expect(events).toHaveLength(0)
   })
-  it("is never offered to storefronts, while other enabled gateways are", async () => {
+  it("storefronts are offered BENEFIT sandbox, never BENEFIT live", async () => {
     const { storefrontProviders } = jest.requireActual("../merchant-payments")
-    const accounts = [{ provider: "benefit", mode: "sandbox", display_name: null }, { provider: "tap", mode: "sandbox", display_name: null }]
+    const accounts = [{ provider: "benefit", mode: "sandbox", display_name: null }, { provider: "benefit", mode: "live", display_name: null }, { provider: "tap", mode: "sandbox", display_name: null }]
     const c = { resolve: () => ({ listMerchantPaymentAccounts: async () => accounts, listTenants: async () => [] }) }
     const ids = (await storefrontProviders(c, "ten_1")).map((x: any) => x.id)
-    expect(ids).toEqual(["pp_sedra_sandbox", "pp_tap-sandbox_sedra"])
+    expect(ids).toEqual(["pp_sedra_sandbox", "pp_benefit-sandbox_sedra", "pp_tap-sandbox_sedra"])
   })
 })
 

@@ -1,7 +1,7 @@
 import { ContainerRegistrationKeys, MathBN } from "@medusajs/framework/utils"
 import { MERCHANT_PAYMENTS_MODULE } from "../../modules/merchant-payments"
 import { FouladError } from "./errors"
-import { providerOf, PROVIDERS, type ProviderDef } from "./payment-providers"
+import { checkoutBlockedFor, providerOf, PROVIDERS, type ProviderDef } from "./payment-providers"
 import { fingerprintOf, open, seal } from "./secret-box"
 import { fmtMoney } from "./booking/engine"
 import { gatewayOf, sanitizeDetail } from "./gateways"
@@ -28,6 +28,8 @@ export function view(a: any) {
     // Additive: implementation state and what the provider still has to supply.
     implementation: def?.implementation ?? null,
     pending_requirements: def?.requirements ?? [],
+    // Additive: configuration state of this account (sandbox only), e.g. what the provider still has to confirm.
+    state: a.mode === "sandbox" ? def?.sandbox_state ?? null : null,
     mode: a.mode,
     status: a.status,
     display_name: a.display_name,
@@ -214,7 +216,7 @@ export async function storefrontProviders(c: C, tenantId: string) {
     const def = providerOf(a.provider)
     const pid = def?.medusa_provider_ids?.[a.mode as "sandbox" | "live"] ?? def?.medusa_provider_id
     // Providers whose checkout is blocked (BENEFIT until server-side confirmation exists) are never offered.
-    if (pid && !def!.checkout_blocked) out.push({ id: pid, provider: def!.id, name: a.display_name || def!.name, mode: a.mode })
+    if (pid && !checkoutBlockedFor(def, a.mode)) out.push({ id: pid, provider: def!.id, name: a.display_name || def!.name, mode: a.mode })
   }
   return out
 }
