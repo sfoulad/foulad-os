@@ -7,6 +7,7 @@
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... node merchant-ai-acceptance.mjs
  */
 import fs from "node:fs"
+import { guardSecrets } from "./qa-allowlist.mjs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
 
@@ -15,7 +16,7 @@ const S = await loadFixtures() // QA_* environment variables in production accep
 {
   const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)
   if (!local && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error(`Refusing to write against ${BASE} without ALLOW_DEMO_MUTATIONS=1`); process.exit(2) }
-  if (Object.keys(S.tenants ?? {}).includes("foulad-store")) { console.error("Refusing: foulad-store must never be used by test suites."); process.exit(2) }
+  guardSecrets(S, { local: true }) // foulad-store is always refused (shared allowlist)
 }
 const T = "qa-shop"
 const OP = S.api_clients.operator.token

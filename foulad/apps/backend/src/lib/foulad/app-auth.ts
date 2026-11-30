@@ -16,6 +16,7 @@ import { isTestBusiness } from "./test-business"
 import { identityProvider, registerIdentityProvider, type VerifiedIdentity } from "./identity"
 import { assertWithinLimit, staffUsage } from "./business-modules"
 import type { Actor } from "./authz"
+import { markTestIdentity } from "./production-metrics"
 import { adminLinkRequired, appleEmailAuthoritative, asciiEmail, claimTrue, emailProven, googleEmailAuthoritative, identityRowProves, ilikeExact, linkRequired, PROVEN_EMAIL_KEY, providerEmail } from "./identity-policy"
 export { adminLinkRequired, appleEmailAuthoritative, emailProven, googleEmailAuthoritative, ilikeExact, linkRequired } from "./identity-policy"
 
@@ -392,6 +393,9 @@ function signingKey() {
 const sha = (v: string) => crypto.createHash("sha256").update(v).digest("hex")
 
 export async function issueSession(container: Container, userId: string, provider: Provider, deviceName?: string) {
+  // QA and developer sessions exist only for test identities: record the authoritative flag on the person, so their
+  // activity is attributed to QA in platform metrics even where no test business is involved.
+  if (provider === QA_SESSION_PROVIDER || provider === "dev") await markTestIdentity(container, userId)
   const refresh = `fos_rt_${crypto.randomBytes(32).toString("base64url")}`
   const session = await container.resolve(APP_ACCESS_MODULE).createAppSessions({
     user_id: userId, refresh_hash: sha(refresh), expires_at: new Date(Date.now() + REFRESH_TTL_MS), provider, device_name: deviceName?.slice(0, 80) ?? null, last_used_at: new Date(),
