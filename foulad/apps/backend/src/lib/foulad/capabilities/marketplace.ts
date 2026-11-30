@@ -204,6 +204,8 @@ defineCapability({
       code_hash: hash, email: input.email?.toLowerCase() ?? null, tenant_id: t.id, vendor_id: vendorId, role: input.role,
       expires_at: new Date(Date.now() + 7 * 864e5), invited_by: ctx.actor.id,
     })
+    // A signed-in invitee picks this up on their next /me or session refresh, not after the "none" cache expires.
+    await require("../app-auth").forgetNoPendingInvitations(ctx.container, inv.email)
     return {
       invitation_id: inv.id, code, expires_at: inv.expires_at, business: t.name, role: input.role, vendor_id: vendorId,
       share_text: { en: `You're invited to ${t.name} on Sedra. Open the Sedra app, sign in with Apple or Google and enter code ${code}.`, ar: `تمت دعوتك إلى ${t.name} على سيدرا. افتح تطبيق سيدرا وسجّل الدخول عبر Apple أو Google ثم أدخل الرمز ${code}.` },

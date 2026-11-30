@@ -16,7 +16,8 @@ import { isTestBusiness } from "./test-business"
 import { identityProvider, registerIdentityProvider, type VerifiedIdentity } from "./identity"
 import { assertWithinLimit, staffUsage } from "./business-modules"
 import type { Actor } from "./authz"
-import { markTestIdentity } from "./production-metrics"
+import { markTestIdentity, TEST_IDENTITY_FLAG } from "./production-metrics"
+import { kvDel, kvGet, kvSet, withLock } from "./onboarding/kv"
 import { adminLinkRequired, appleEmailAuthoritative, asciiEmail, claimTrue, emailProven, googleEmailAuthoritative, identityRowProves, ilikeExact, linkRequired, PROVEN_EMAIL_KEY, providerEmail } from "./identity-policy"
 export { adminLinkRequired, appleEmailAuthoritative, emailProven, googleEmailAuthoritative, ilikeExact, linkRequired } from "./identity-policy"
 
@@ -233,6 +234,10 @@ export function superAdminBootstrapAllowed(id: VerifiedIdentity) {
 
 /* ---------------- Identity -> user ---------------- */
 
+/** When a proven sign-in last carried the user's own email (ISO time), next to PROVEN_EMAIL_KEY. */
+export const PROVEN_EMAIL_AT_KEY = "sedra_email_proven_at"
+const PROVEN_AT_REFRESH_MS = 864e5
+
 /** An account counts as created BY a sign-in when its first sign-in row was made within this window of the account. */
 const CREATED_BY_SIGN_IN_MS = 60_000
 
@@ -289,8 +294,12 @@ async function hasUnlinked(container: Container, userId: string) {
 async function markEmailProven(container: Container, userId: string, email: string) {
   try {
     const [u] = await container.resolve(Modules.USER).listUsers({ id: userId }, { take: 1 })
-    if (!u || String(u.email ?? "").toLowerCase() !== email || u.metadata?.[PROVEN_EMAIL_KEY] === email) return
-    await updateUsersWorkflow(container).run({ input: { updates: [{ id: userId, metadata: { ...(u.metadata ?? {}), [PROVEN_EMAIL_KEY]: email } }] } as any })
+    if (!u || String(u.email ?? "").toLowerCase() !== email) return
+    // The time of this proof is kept too (refreshed at most daily), for proof-recency checks such as auto-accepting
+    // invitations outside sign-in (provenRecently).
+    const at = Date.parse(String(u.metadata?.[PROVEN_EMAIL_AT_KEY] ?? ""))
+    if (u.metadata?.[PROVEN_EMAIL_KEY] === email && Number.isFinite(at) && Date.now() - at < PROVEN_AT_REFRESH_MS) return
+    await updateUsersWorkflow(container).run({ input: { updates: [{ id: userId, metadata: { ...(u.metadata ?? {}), [PROVEN_EMAIL_KEY]: email, [PROVEN_EMAIL_AT_KEY]: new Date().toISOString() } }] } as any })
   } catch (e: any) {
     console.warn(`[sedra] proven-email marker not written: ${e?.name ?? "Error"}`)
   }
@@ -383,6 +392,115 @@ export async function redeemInvitationCode(container: Container, code: string, u
   return acceptInvitation(container, inv, userId, actor)
 }
 
+/* ---------------- Email-bound invitations for a signed-in person ---------------- */
+
+/** "No invitation to accept" is remembered per person for this long, so /me and refresh stay cheap. */
+export const INVITES_NONE_TTL_S = 60
+/**
+ * A proving sign-in must be this recent for an invitation to be accepted outside sign-in: the invitation lifetime.
+ * A refresh token lives 60 days, and a work address can change hands within that time (ADR 0017).
+ */
+export const RECENT_PROOF_MS = 7 * 864e5
+const invitesNoneKey = (userId: string) => `sedra:invites:none:${userId}`
+const invitesLockKey = (userId: string) => `invites:auto:${userId}`
+
+/**
+ * Clears the "no invitation" marker of every account with this email (a new invitation was just addressed to it).
+ * Taken under the same per-person lock as the check, so a check that read the invitations before this one existed
+ * can never write its marker after this clear.
+ */
+export async function forgetNoPendingInvitations(container: Container, email: string | null | undefined) {
+  if (!email) return
+  try {
+    const users = await container.resolve(Modules.USER).listUsers({ email: { $ilike: ilikeExact(String(email).toLowerCase()) } }, { take: 5 })
+    for (const u of users) await withLock(container, invitesLockKey(u.id), () => kvDel(container, invitesNoneKey(u.id)))
+  } catch (e: any) {
+    // Best effort: the marker expires on its own within INVITES_NONE_TTL_S.
+    console.warn(`[sedra] invitation cache not cleared: ${logSafe(e?.name ?? "Error", 64)}`)
+  }
+}
+
+/**
+ * Whether a sign-in that PROVED this email happened within RECENT_PROOF_MS. Judged by the policy, never by a stored
+ * email_verified flag (an Apple row keeps an old flag when later Apple sign-ins omit the email, while last_login_at
+ * still moves):
+ * - a Google, Apple or email-code sign-in row for this address, used that recently, that the policy says proves it
+ *   (identityRowProves: email codes; Google for Gmail; Apple for relay and Apple domains). Developer rows never count;
+ * - or the proof time markEmailProven records at a sign-in that proved the address by the full policy (this is how
+ *   Google Workspace addresses count: `hd` is checked at sign-in and never stored on the row).
+ */
+async function recentlyProven(container: Container, user: { id: string; metadata?: any }, email: string) {
+  const since = Date.now() - RECENT_PROOF_MS
+  const at = Date.parse(String(user.metadata?.[PROVEN_EMAIL_AT_KEY] ?? ""))
+  if (String(user.metadata?.[PROVEN_EMAIL_KEY] ?? "").toLowerCase() === email && Number.isFinite(at) && at >= since && at <= Date.now() + 60_000) return true
+  const rows = await container.resolve(APP_ACCESS_MODULE).listAppIdentities({ user_id: user.id }, { take: 50 })
+  return rows.some((r: any) => ["google", "apple", "email"].includes(r.provider) && identityRowProves(r, email)
+    && r.last_login_at && new Date(r.last_login_at).getTime() >= since)
+}
+
+/**
+ * Accepts pending, unexpired invitations addressed to the signed-in person's OWN email, on session refresh and on
+ * /me, so a new invitation does not wait for the next provider sign-in. The policy is the sign-in one, tightened:
+ * - the user's email must be proven (userEmailProven) AND proven by a sign-in within RECENT_PROOF_MS, judged by the
+ *   policy (recentlyProven), not by stored flags; an older proof leaves the invitation pending (sign-in and the code
+ *   still work). Placeholder (@users.sedra.invalid) and unproven addresses never accept anything;
+ * - the invitation's email equals the user's email, compared case-insensitively;
+ * - a business the person already belongs to is left alone (no role change: that is what redeeming a code is for);
+ * - several invitations to one business: only the most recent is accepted, the others stay pending;
+ * - QA sessions, developer sessions and test identities never accept on this path (QA scope: they join QA businesses
+ *   only, through the sign-in path or a code, where the QA scope guard applies);
+ * - one audit row (team.invitations.accept, via "session_refresh" or "me") per acceptance.
+ * Serialized per person (withLock) and re-read under the lock, so concurrent calls never accept twice. A result with
+ * nothing accepted is cached for INVITES_NONE_TTL_S, written under the same lock that invitation creation takes to
+ * clear it. Never throws: returns the businesses joined.
+ */
+export async function acceptPendingInvitationsForUser(container: Container, userId: string, o: { via: "session_refresh" | "me"; actor?: Actor; qaSession?: boolean; testConfined?: boolean; lockTimeoutS?: number }): Promise<Array<{ tenant_id: string; vendor_id: string | null; role: string }>> {
+  try {
+    if (o.qaSession || o.testConfined || o.actor?.qaSession || o.actor?.testConfined) return []
+    if (await kvGet(container, invitesNoneKey(userId))) return []
+    return await withLock(container, invitesLockKey(userId), async () => {
+      const joined = await acceptLocked(container, userId, o)
+      if (!joined.length) await kvSet(container, invitesNoneKey(userId), 1, INVITES_NONE_TTL_S)
+      return joined
+    }, o.lockTimeoutS)
+  } catch (e: any) {
+    console.warn(`[sedra] pending invitations not checked: ${logSafe(e?.name ?? "Error", 64)}`)
+    return []
+  }
+}
+
+async function acceptLocked(container: Container, userId: string, o: { via: "session_refresh" | "me"; actor?: Actor }) {
+  const out: Array<{ tenant_id: string; vendor_id: string | null; role: string }> = []
+  const [u] = await container.resolve(Modules.USER).listUsers({ id: userId }, { take: 1 })
+  if (!u || u.metadata?.[TEST_IDENTITY_FLAG] === true) return out
+  const email = await userEmailProven(container, u)
+  if (!email) return out
+  const access = container.resolve(APP_ACCESS_MODULE)
+  const live = (await access.listInvitations({ email: { $ilike: ilikeExact(email) }, status: "pending" }, { take: 50 }))
+    .filter((i: any) => String(i.email ?? "").toLowerCase() === email && new Date(i.expires_at).getTime() > Date.now())
+  if (!live.length) return out
+  if (!(await recentlyProven(container, u, email))) return out
+  // Most recent first (then id, for a deterministic choice); one invitation per business.
+  const t = (i: any) => (i.created_at ? new Date(i.created_at).getTime() : 0)
+  live.sort((a: any, b: any) => t(b) - t(a) || String(b.id).localeCompare(String(a.id)))
+  const members = await container.resolve(TENANT_MODULE).listTenantMembers({ tenant_id: [...new Set(live.map((i: any) => i.tenant_id))], actor_type: "user", actor_id: userId }, { take: live.length })
+  const seen = new Set(members.map((m: any) => m.tenant_id))
+  const actor: Actor = o.actor ?? { type: "user", id: userId, scopes: "*", platformAdmin: false, memberships: {} }
+  for (const inv of live) {
+    if (seen.has(inv.tenant_id)) continue
+    seen.add(inv.tenant_id)
+    try {
+      const r = await acceptInvitation(container, inv, userId, actor)
+      out.push({ tenant_id: r.tenant_id, vendor_id: r.vendor_id ?? null, role: r.role })
+      await audit(container, actor, inv.tenant_id, "team.invitations.accept", "write", { invitation_id: inv.id, via: o.via, email_bound: true }, { tenant_id: r.tenant_id, vendor_id: r.vendor_id ?? null, role: r.role })
+    } catch (e: any) {
+      // e.g. the business's staff limit: the invitation stays pending and the person can still redeem the code.
+      console.warn(`[sedra] invitation ${logSafe(inv.id, 64)} not auto-accepted: ${logSafe(e?.details?.reason ?? e?.name ?? "Error", 64)}`)
+    }
+  }
+  return out
+}
+
 /* ---------------- Sessions ---------------- */
 
 function signingKey() {
@@ -420,6 +538,10 @@ export async function refreshSession(container: Container, refresh: string) {
   await access.updateAppSessions({ id: s.id, refresh_hash: sha(next), last_used_at: new Date() })
   // Remember the rotated-out token to detect reuse.
   await access.createAppSessions({ user_id: s.user_id, refresh_hash: sha(String(refresh)), expires_at: s.expires_at, revoked_at: new Date(), provider: `rotated:${s.id}` })
+  // Invitations addressed to this person's proven email since they signed in (never for QA or developer sessions).
+  // Fire-and-forget: the refresh never waits for it (it never throws, and logs its own failures); /me does the same
+  // work synchronously, so the app still sees the business on its next /me.
+  void acceptPendingInvitationsForUser(container, s.user_id, { via: "session_refresh", qaSession: s.provider === QA_SESSION_PROVIDER, testConfined: s.provider === "dev", lockTimeoutS: 1 })
   return tokensFor(s.user_id, s.id, next)
 }
 
