@@ -11,7 +11,8 @@
     "deploy:midad": "wrangler deploy --env midad",
     "deploy:market": "wrangler deploy --env market",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "test:unit": "node --test test/redirects.test.mjs test/safe-path.test.mjs"
   },
   "dependencies": {
     "hono": "4.13.23"

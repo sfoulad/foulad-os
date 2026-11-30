@@ -40,11 +40,17 @@ async function emailSignIn(email) {
 }
 const me = (tok, path, opts = {}) => http(opts.method ?? "GET", `/sedra/customer${path}`, { token: tok, pk: opts.store ? PK : undefined, body: opts.body })
 const ctx = {}
+// Restock above what earlier runs' unpaid test orders already reserve, so "available" never reaches zero.
+async function stockWithHeadroom(path, token, tenant, variantId, loc, base) {
+  const rows = (await http("POST", `${path}/inventory.levels.list`, { token, body: { tenant, input: {} } })).json?.data ?? []
+  const row = rows.find((r) => r.variant_id === variantId && r.location_id === loc)
+  return (row?.reserved_quantity ?? 0) + base
+}
 // Self-healing fixture: top up the QA product this suite buys (QA operator credential, QA Shop only).
 async function restock(variantId) {
   const OP = S.api_clients.operator.token
   const loc = (await http("POST", "/sedra/agent/invoke/inventory.stock_locations.list", { token: OP, body: { tenant: "qa-shop", input: {} } })).json?.data?.[0]?.id
-  if (loc) await http("POST", "/sedra/agent/invoke/inventory.levels.set", { token: OP, body: { tenant: "qa-shop", input: { variant_id: variantId, location_id: loc, stocked_quantity: 50 }, idempotency_key: `restock-${rid()}` } })
+  if (loc) await http("POST", "/sedra/agent/invoke/inventory.levels.set", { token: OP, body: { tenant: "qa-shop", input: { variant_id: variantId, location_id: loc, stocked_quantity: await stockWithHeadroom("/sedra/agent/invoke", OP, "qa-shop", variantId, loc, 50) }, idempotency_key: `restock-${rid()}` } })
 }
 async function anyVariant(tn) {
   const prods = (await http("GET", `/store/products?region_id=${tn.region_id}&limit=50`, { pk: PK })).json.products

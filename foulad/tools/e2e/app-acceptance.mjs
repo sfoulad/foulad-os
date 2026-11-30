@@ -195,7 +195,7 @@ await adminCheck("marketplace order is split per vendor with commission", async 
     // Repeated runs sell the demo stock out: restock one pearl-crafts item like the business would.
     const target = prods.find((p) => pearlIds.has(p.id))
     const loc = (await invoke(ctx.super.access_token, "inventory.stock_locations.list", MKT)).json.data[0].id
-    const r = await invoke(ctx.super.access_token, "inventory.levels.set", MKT, { variant_id: target.variants[0].id, location_id: loc, stocked_quantity: 20, note: "acceptance restock" }, { idempotency_key: `restock-${rid()}` })
+    const r = await invoke(ctx.super.access_token, "inventory.levels.set", MKT, { variant_id: target.variants[0].id, location_id: loc, stocked_quantity: ((await invoke(ctx.super.access_token, "inventory.levels.list", MKT)).json?.data ?? []).filter((r) => r.variant_id === target.variants[0].id && r.location_id === loc).reduce((n, r) => n + (r.reserved_quantity ?? 0), 0) + 20, note: "acceptance restock" }, { idempotency_key: `restock-${rid()}` })
     assert(r.json.ok, `restock ${JSON.stringify(r.json).slice(0, 160)}`)
     pearl = { ...target, variants: [{ ...target.variants[0], inventory_quantity: 20 }] }
   }
