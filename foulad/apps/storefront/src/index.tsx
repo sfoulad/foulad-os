@@ -132,7 +132,37 @@ async function ensureCart(c: C, store: Store, regionId: string) {
   return cart
 }
 
-const errorPage = (c: C, ctx: Ctx, msg: string, status = 500) => c.html(<Layout ctx={ctx} title={ctx.tenant.name}><div class="alert">{msg}</div><a class="btn ghost" href="/">{ctx.t.continue_shopping}</a></Layout>, status as any)
+/** Branded, bilingual error page inside the store layout (SFX-15): what happened, a search box and two ways back. */
+const errorPage = (c: C, ctx: Ctx, msg: string, status = 500) => {
+  const title = status === 404 ? ctx.t.err_404 : status === 503 ? ctx.t.err_503 : ctx.t.err_500
+  if (status === 503) c.header("retry-after", "30")
+  return c.html(
+    <Layout ctx={ctx} title={`${title} · ${localizedName(ctx)}`} noindex>
+      <section class="error-page" aria-labelledby="err-h">
+        <h1 id="err-h">{title}</h1>
+        <p class="lead">{msg}</p>
+        <form action="/products" method="get" role="search" class="row">
+          <label class="sr" for="eq">{ctx.t.search}</label>
+          <input id="eq" name="q" type="search" placeholder={ctx.t.search_placeholder} />
+          <button class="btn" type="submit">{ctx.t.search_btn}</button>
+        </form>
+        <div class="row"><a class="btn ghost" href="/">{ctx.t.home}</a><a class="btn ghost" href="/products">{ctx.t.see_all}</a></div>
+      </section>
+    </Layout>,
+    status as any,
+  )
+}
+
+/** Error codes travel in the query string (`?error=stock`); the text shown always comes from the dictionary. */
+const ERRORS = { generic: "error_generic", payment: "error_payment", closed: "checkout_closed", mismatch: "error_offline_mismatch", address: "enter_address", promo: "error_promo", stock: "error_stock", details: "error_details", unavailable: "error_unavailable" } as const
+type ErrorCode = keyof typeof ERRORS
+const errorText = (ctx: Ctx, code?: string | null) => (code ? ctx.t[ERRORS[(code in ERRORS ? code : "generic") as ErrorCode]] : null)
+/** Maps a Store API failure to a code; Core's own message is never shown to shoppers. */
+const codeOf = (e: unknown, fallback: ErrorCode = "generic"): ErrorCode => {
+  if (!(e instanceof StoreApiError)) return fallback
+  if (e.status === 503) return "unavailable"
+  return /inventory|stock|quantity|insufficient/i.test(e.message) ? "stock" : fallback
+}
 
 app.get("/lang/:l", (c) => {
   const l = c.req.param("l") === "ar" ? "ar" : "en"
@@ -364,7 +394,7 @@ app.post("/cart/add", async (c) => {
   try {
     await store.addItem(cart.id, String(f.variant_id), Math.max(1, Math.min(20, Number(f.quantity) || 1)))
   } catch (e) {
-    return errorPage(c, ctx, e instanceof StoreApiError ? e.message : ctx.t.error_generic, 400)
+    return c.redirect(`/cart?error=${codeOf(e)}`, 303)
   }
   if (ctx.loggedIn) await store.customer("POST", "/account/cart", { cart_id: cart.id }).catch(() => undefined)
   return c.redirect(f.buy_now ? "/checkout" : "/cart", 303)
@@ -374,7 +404,11 @@ app.post("/cart/update", async (c) => {
   const { store } = await context(c)
   const f = await c.req.parseBody()
   const id = getCookie(c, "fos_cart")
-  if (id) await store.updateItem(id, String(f.line_id), Math.max(0, Math.min(20, Number(f.quantity) || 0)))
+  try {
+    if (id) await store.updateItem(id, String(f.line_id), Math.max(0, Math.min(20, Number(f.quantity) || 0)))
+  } catch (e) {
+    return c.redirect(`/cart?error=${codeOf(e, "stock")}`, 303)
+  }
   return c.redirect("/cart", 303)
 })
 
@@ -386,7 +420,7 @@ app.post("/cart/promo", async (c) => {
   try {
     await store.applyPromo(id, String(f.code ?? "").trim().toUpperCase().slice(0, 40))
   } catch (e) {
-    return c.redirect(`/cart?error=${encodeURIComponent(e instanceof StoreApiError ? e.message : ctx.t.error_generic)}`, 303)
+    return c.redirect(`/cart?error=${codeOf(e, "promo")}`, 303)
   }
   return c.redirect("/cart", 303)
 })
@@ -395,15 +429,17 @@ app.get("/cart", async (c) => {
   const { store, ctx } = await context(c)
   const id = getCookie(c, "fos_cart")
   const cart = id ? await store.cart(id).catch(() => null) : null
-  const err = c.req.query("error")
-  const [open, titles] = await Promise.all([canTakeOrders(store, ctx), arabicTitles(store, ctx, cart?.items ?? [])])
+  const err = errorText(ctx, c.req.query("error"))
+  const promoErr = c.req.query("error") === "promo"
+  const [open, lp] = await Promise.all([canTakeOrders(store, ctx), lineProducts(store, ctx, cart?.items ?? [])])
+  const titles = lp.titles
   if (!cart || !cart.items?.length) {
     return c.html(<Layout ctx={ctx} title={ctx.t.cart}><section class="hero"><h1>{ctx.t.cart}</h1><p>{ctx.t.empty_cart}</p></section><a class="btn" href="/products">{ctx.t.continue_shopping}</a></Layout>)
   }
   return c.html(
     <Layout ctx={ctx} title={`${ctx.t.cart} · ${ctx.tenant.name}`}>
       <section class="hero"><h1>{ctx.t.cart}</h1></section>
-      {err ? <div class="alert">{err}</div> : null}
+      {err && !promoErr ? <div class="alert" role="alert">{err}</div> : null}
       {!open ? <OrderingSoon ctx={ctx} /> : null}
       <div class="two">
         <div class="panel">
@@ -416,7 +452,7 @@ app.get("/cart", async (c) => {
                   <div class="stepper">
                     <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value={String(Number(i.quantity) - 1)} /><button type="submit" aria-label="−">−</button></form>
                     <span aria-label={ctx.t.quantity}>{i.quantity}</span>
-                    <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value={String(Number(i.quantity) + 1)} /><button type="submit" aria-label="+">+</button></form>
+                    {Number(i.quantity) < Math.min(20, lp.stock[i.variant_id] ?? Infinity) ? <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value={String(Number(i.quantity) + 1)} /><button type="submit" aria-label="+">+</button></form> : <span class="step-max" aria-hidden="true" />}
                   </div>
                   <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value="0" /><button class="linkish small" type="submit">{ctx.t.remove}</button></form>
                 </td>
@@ -429,6 +465,7 @@ app.get("/cart", async (c) => {
             <button class="btn ghost" type="submit">{ctx.t.apply}</button>
             {(cart.promotions ?? []).map((p: any) => <span class="chip on">{p.code}</span>)}
           </form>
+          {promoErr ? <p class="field-error" id="code-err" role="alert">{err}</p> : null}
         </div>
         <div class="panel">
           <Totals o={cart} ctx={ctx} />
@@ -484,7 +521,8 @@ app.get("/checkout", async (c) => {
   const done2 = done1 && !!(cart.shipping_address?.address_1 && st.option_id && (cart.shipping_methods ?? []).length)
   const done3 = done2 && !!st.provider
   const open = edit || (!done1 ? 1 : !done2 ? 2 : !done3 ? 3 : 4)
-  const err = c.req.query("error")
+  // Errors appear inside the step they belong to (a declined payment reopens the payment step with the message in it).
+  const err = errorText(ctx, c.req.query("error"))
   const pName = profile ? [profile.first_name, profile.last_name].filter(Boolean).join(" ") : ""
   const optionName = (o: any) => (o ? (ar && o.name_ar) || o.name : "")
   const methodLabel = (pv?: string) => {
@@ -496,6 +534,7 @@ app.get("/checkout", async (c) => {
   const Sec: FC<{ n: number; title: string; summary?: string; children?: any }> = ({ n, title, summary, children }) => (
     <section class={`co-sec${open === n ? " open" : ""}${n < open && !edit ? " done" : ""}`} aria-labelledby={`co-${n}`}>
       <div class="co-head"><h2 id={`co-${n}`}><span class="co-n">{n}</span>{title}</h2>{open !== n && summary ? <a class="small" href={`/checkout?edit=${n}`}>{ctx.t.edit}</a> : null}</div>
+      {open === n && err ? <div class="alert" role="alert">{err}</div> : null}
       {open === n ? children : summary ? <p class="small muted">{summary}</p> : null}
     </section>
   )
@@ -503,7 +542,7 @@ app.get("/checkout", async (c) => {
   return c.html(
     <Layout ctx={ctx} title={`${ctx.t.checkout} · ${ctx.tenant.name}`}>
       <h1 class="co-title">{ctx.t.checkout}</h1>
-      {err ? <div class="alert">{err}</div> : null}
+      {err && notice.block ? <div class="alert">{err}</div> : null}
       {notice.message ? <div class="alert info" role="status" id="co-auth">{notice.message}{notice.signIn ? <> <a href="/account/login?next=%2Fcheckout">{ctx.t.sign_in}</a></> : null}{notice.verify ? <> <a href="/account/login?next=%2Fcheckout">{ctx.t.verify_contact}</a></> : null}{notice.register ? <> <a href="/account/register?next=%2Fcheckout">{ctx.t.create_account}</a></> : null}</div> : null}
       <div class="two co">
         <div>
@@ -584,12 +623,12 @@ app.post("/checkout/details", async (c) => {
   if (!cart) return c.redirect("/cart", 303)
   const f = await c.req.parseBody()
   const s = (k: string, n = 120) => String(f[k] ?? "").trim().slice(0, n)
-  if (!s("name") || !s("email", 200)) return c.redirect(`/checkout?edit=1&error=${encodeURIComponent(ctx.t.error_generic)}`, 303)
+  if (!s("name") || !s("email", 200)) return c.redirect("/checkout?edit=1&error=details", 303)
   try {
     const mode = f.mode === "pickup" ? "pickup" : "delivery"
     const prev = stateOf(cart)
     await store.updateCart(cart.id, { email: s("email", 200), metadata: { ...(cart.metadata ?? {}), sedra_checkout: { ...prev, name: s("name"), phone: s("phone", 30), mode, ...(prev.mode !== mode ? { option_id: undefined, provider: undefined } : {}) } } })
-  } catch (e) { return c.redirect(`/checkout?edit=1&error=${encodeURIComponent(e instanceof StoreApiError ? e.message : ctx.t.error_generic)}`, 303) }
+  } catch (e) { return c.redirect(`/checkout?edit=1&error=${codeOf(e, "details")}`, 303) }
   return c.redirect("/checkout", 303)
 })
 
@@ -606,7 +645,7 @@ app.post("/checkout/address", async (c) => {
   // Live, never cached or stale: a just-disabled option must not be accepted.
   const delivery = await store.deliveryOptionsLive().catch(() => [] as any[])
   const option = delivery.find((o: any) => o.id === optionId && o.kind === (st.mode === "pickup" ? "pickup" : "delivery"))
-  if (!option) return c.redirect(`/checkout?edit=2&error=${encodeURIComponent(ctx.t.error_generic)}`, 303)
+  if (!option) return c.redirect("/checkout?edit=2&error=generic", 303)
   const nm = splitName(st.name ?? "")
   let addr: any
   let addrState: CheckoutState["addr"] = null
@@ -622,7 +661,7 @@ app.post("/checkout/address", async (c) => {
     const typed = { building: s("building") || null, road: s("road") || null, area: s("area") || null }
     // Stored for the merchant in one language; the shopper's summary is rendered from the fields in their language.
     const line = addressLine(typed, "en")
-    if (!line) return c.redirect(`/checkout?edit=2&error=${encodeURIComponent(ctx.t.enter_address)}`, 303)
+    if (!line) return c.redirect("/checkout?edit=2&error=address", 303)
     addrState = typed
     addr = { ...nm, phone: st.phone ?? "", address_1: line.slice(0, 200), address_2: s("instructions", 200) || undefined, city: s("city") || s("area") || "Manama", country_code: "bh" }
     if (ctx.loggedIn && f.save_address === "1") await store.customer("POST", "/account/addresses", { first_name: nm.first_name || null, last_name: nm.last_name || null, phone: st.phone ?? null, country_code: "bh", area: s("area") || null, road: s("road") || null, building: s("building") || null, city: s("city") || null, instructions: s("instructions", 300) || null }).catch(() => undefined)
@@ -631,7 +670,7 @@ app.post("/checkout/address", async (c) => {
     await store.updateCart(cart.id, { shipping_address: addr, billing_address: addr })
     await store.call("POST", `/store/carts/${cart.id}/shipping-methods`, { option_id: option.id }, { auth: true })
     await saveState(store, await store.cart(cart.id), { option_id: option.id, addr: st.mode === "pickup" ? null : addrState })
-  } catch (e) { return c.redirect(`/checkout?edit=2&error=${encodeURIComponent(e instanceof StoreApiError ? e.message : ctx.t.error_generic)}`, 303) }
+  } catch (e) { return c.redirect(`/checkout?edit=2&error=${codeOf(e)}`, 303) }
   return c.redirect("/checkout", 303)
 })
 
@@ -647,7 +686,7 @@ app.post("/checkout/payment", async (c) => {
   // Only methods the server reports for this business and this delivery choice are accepted.
   const ok = pv.startsWith("offline:") ? (await store.offlineMethods()).some((m) => `offline:${m.method}` === pv && (m.applies_to === "any" || m.applies_to === st.mode))
     : pv.startsWith("sandbox:") ? sandboxCheckout(ctx) : (await store.paymentProviders()).some((p) => p.id === pv && (p.mode === "live" || sandboxCheckout(ctx)))
-  if (!ok) return c.redirect(`/checkout?edit=3&error=${encodeURIComponent(ctx.t.checkout_closed)}`, 303)
+  if (!ok) return c.redirect("/checkout?edit=3&error=closed", 303)
   await saveState(store, cart, { provider: pv })
   return c.redirect("/checkout", 303)
 })
@@ -664,47 +703,47 @@ app.post("/checkout/complete", async (c) => {
   if (!cart) return c.redirect("/cart", 303)
   const live = await store.deliveryOptionsLive().catch(() => [] as any[])
   const chosen = [String(f.option_id ?? ""), stateOf(cart).option_id, ...(cart.shipping_methods ?? []).map((m: any) => m.shipping_option_id)].filter(Boolean) as string[]
-  if (!chosen.length || !chosen.every((o) => live.some((x: any) => x.id === o))) return c.redirect(`/checkout?edit=2&error=${encodeURIComponent(ctx.t.error_generic)}`, 303)
+  if (!chosen.length || !chosen.every((o) => live.some((x: any) => x.id === o))) return c.redirect("/checkout?edit=2&error=generic", 303)
   const choice = String(f.provider ?? (f.scenario ? `sandbox:${f.scenario}` : "sandbox:success"))
   if (choice.startsWith("offline:")) {
     // Offline payment: the order is placed NOT PAID; the business records the payment when it receives it.
     const method = choice.slice(8)
-    if (!(await store.offlineMethods()).some((m) => m.method === method)) return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.checkout_closed)}`, 303)
+    if (!(await store.offlineMethods()).some((m) => m.method === method)) return c.redirect("/checkout?edit=3&error=closed", 303)
     try {
       const r = await store.placeOfflineOrder(id, String(f.option_id), method)
-      if (r.type !== "order") return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.error_generic)}`, 303)
+      if (r.type !== "order") return c.redirect("/checkout?edit=3&error=generic", 303)
       deleteCookie(c, "fos_cart", { path: "/" })
       setCookie(c, "fos_last_order", r.order.id, { ...COOKIE, maxAge: 3600 })
       setCookie(c, "fos_last_method", method, { ...COOKIE, maxAge: 3600 })
       return c.redirect(`/order/${r.order.id}`, 303)
     } catch (e: any) {
       const mismatch = /needs a (pickup|delivery) option|method_needs/i.test(String(e?.message ?? ""))
-      return c.redirect(`/checkout?error=${encodeURIComponent(mismatch ? ctx.t.error_offline_mismatch : ctx.t.error_generic)}`, 303)
+      return c.redirect(`/checkout?edit=3&error=${mismatch ? "mismatch" : codeOf(e)}`, 303)
     }
   }
   if (!choice.startsWith("sandbox:")) {
     // Gateway payment: the provider's page takes the payment; Sedra confirms it server-side on return.
     const g = (await store.paymentProviders()).find((p) => p.id === choice && p.provider !== "sedra_sandbox")
-    if (!g || (g.mode !== "live" && !sandboxCheckout(ctx))) return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.checkout_closed)}`, 303)
+    if (!g || (g.mode !== "live" && !sandboxCheckout(ctx))) return c.redirect("/checkout?edit=3&error=closed", 303)
     try {
       const url = new URL(c.req.url)
       const to = await store.startGatewayPayment(id, String(f.option_id), g.id, `${url.origin}${c.env.BASE_PATH ?? ""}/checkout/return`)
       if (!to || !/^https:\/\//.test(to)) throw new Error("no payment page")
       return c.redirect(to, 303)
     } catch {
-      return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.error_payment)}`, 303)
+      return c.redirect("/checkout?edit=3&error=payment", 303)
     }
   }
   const scenario = choice === "sandbox:decline" ? "decline" : "success"
-  if (!sandboxCheckout(ctx)) return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.checkout_closed)}`, 303)
+  if (!sandboxCheckout(ctx)) return c.redirect("/checkout?edit=3&error=closed", 303)
   try {
     const r = await store.placeOrder(id, String(f.option_id), scenario)
-    if (r.type !== "order") return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.error_payment)}`, 303)
+    if (r.type !== "order") return c.redirect("/checkout?edit=3&error=payment", 303)
     deleteCookie(c, "fos_cart", { path: "/" })
     setCookie(c, "fos_last_order", r.order.id, { ...COOKIE, maxAge: 3600 })
     return c.redirect(`/order/${r.order.id}`, 303)
   } catch (e) {
-    return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.error_payment)}`, 303)
+    return c.redirect("/checkout?edit=3&error=payment", 303)
   }
 })
 
@@ -715,12 +754,12 @@ app.get("/checkout/return", async (c) => {
   if (!id) return c.redirect("/cart", 303)
   try {
     const r = await store.completeCart(id)
-    if (r.type !== "order") return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.error_payment)}`, 303)
+    if (r.type !== "order") return c.redirect("/checkout?edit=3&error=payment", 303)
     deleteCookie(c, "fos_cart", { path: "/" })
     setCookie(c, "fos_last_order", r.order.id, { ...COOKIE, maxAge: 3600 })
     return c.redirect(`/order/${r.order.id}`, 303)
   } catch {
-    return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.error_payment)}`, 303)
+    return c.redirect("/checkout?edit=3&error=payment", 303)
   }
 })
 
@@ -750,13 +789,21 @@ function variantChoices(p: any, chosen: any): { title: string; selected: string;
   })
 }
 
-/** Arabic product titles for cart and order lines (stored on the product, not on the line). */
-async function arabicTitles(store: Store, ctx: Ctx, items: any[]): Promise<Record<string, string>> {
+/**
+ * The products behind cart and order lines (one cached catalogue read): Arabic titles, which live on the product and
+ * not on the line, and each variant's stock, so the cart stepper never offers more than can be bought (SFX-15).
+ */
+async function lineProducts(store: Store, ctx: Ctx, items: any[]): Promise<{ titles: Record<string, string>; stock: Record<string, number> }> {
   const ids = [...new Set(items.map((i) => i.product_id ?? i.variant?.product_id).filter(Boolean))] as string[]
-  if (ctx.locale !== "ar" || !ids.length) return {}
+  if (!ids.length) return { titles: {}, stock: {} }
   const r = await store.products(ctx.tenant.region_id, { ids, limit: ids.length }).catch(() => ({ products: [] }))
-  return Object.fromEntries((r.products ?? []).filter((p: any) => p.metadata?.title_ar).map((p: any) => [p.id, p.metadata.title_ar]))
+  const list: any[] = r.products ?? []
+  return {
+    titles: ctx.locale === "ar" ? Object.fromEntries(list.filter((p) => p.metadata?.title_ar).map((p) => [p.id, p.metadata.title_ar])) : {},
+    stock: Object.fromEntries(list.flatMap((p) => (p.variants ?? []).map((v: any) => [v.id, variantStock(v)]))),
+  }
 }
+const arabicTitles = async (store: Store, ctx: Ctx, items: any[]) => (await lineProducts(store, ctx, items)).titles
 const lineTitle = (ctx: Ctx, i: any, ar: Record<string, string>) => loc(ctx.locale, i.product_title ?? i.title, ar[i.product_id ?? i.variant?.product_id] ?? i.variant?.product?.metadata?.title_ar)
 
 /**
@@ -910,7 +957,7 @@ app.post("/account/register", async (c) => {
     await signIn(c, await store.register(String(f.email), String(f.password), String(f.first_name).slice(0, 60), String(f.last_name).slice(0, 60)))
     return c.redirect(registerNext(c, f.next) || "/account", 303)
   } catch (e) {
-    return c.html(authForm(ctx, "register", e instanceof StoreApiError ? e.message : ctx.t.error_generic, registerNext(c, f.next)), 400)
+    return c.html(authForm(ctx, "register", e instanceof StoreApiError && e.status < 500 ? ctx.t.error_register : ctx.t.error_generic, registerNext(c, f.next)), 400)
   }
 })
 
@@ -941,9 +988,24 @@ app.notFound(async (c) => {
   return errorPage(c, ctx, ctx.t.not_found, 404)
 })
 
-app.onError((err, c) => {
+/** Standalone page when even the store's own settings cannot be loaded (backend down or restarting). */
+const unavailablePage = (c: C) =>
+  c.html(
+    `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>المتجر غير متاح مؤقتًا · Temporarily unavailable</title><style>body{margin:0;font:17px/1.6 system-ui,sans-serif;background:#fff;color:#111;display:grid;place-items:center;min-height:100vh;padding:24px;text-align:center}main{max-width:480px}h1{font-size:24px;margin:0 0 8px}p{margin:0 0 20px}a{display:inline-block;padding:12px 20px;border-radius:8px;background:#111;color:#fff;text-decoration:none}a:focus-visible{outline:3px solid #111;outline-offset:2px;box-shadow:0 0 0 2px #fff}hr{margin:28px 0;border:0;border-top:1px solid #ddd}</style></head><body><main><h1>المتجر غير متاح مؤقتًا</h1><p>نعمل على إعادته خلال لحظات. يرجى المحاولة مرة أخرى.</p><a href="./">حاول مرة أخرى</a><hr><div lang="en" dir="ltr"><h1>This store is temporarily unavailable</h1><p>It should be back in a moment. Please try again.</p><a href="./">Try again</a></div></main></body></html>`,
+    503,
+    { "retry-after": "30", "cache-control": "no-store" },
+  )
+
+app.onError(async (err, c) => {
   console.error(err)
-  return c.text("Something went wrong / حدث خطأ", 500)
+  // Backend unreachable or timed out: say so with Retry-After; never a bare status or an internal message.
+  if (err instanceof StoreApiError && err.status === 503) return unavailablePage(c)
+  try {
+    const { ctx } = await context(c)
+    return errorPage(c, ctx, ctx.t.error_generic, 500)
+  } catch {
+    return unavailablePage(c)
+  }
 })
 
 export default {

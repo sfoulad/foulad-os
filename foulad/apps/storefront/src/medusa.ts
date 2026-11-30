@@ -69,11 +69,26 @@ export type KeyHints = { host: string; base: string; locale: string; currency: s
 
 const api = (env: Env) => env.MEDUSA_URL.replace(/\/$/, "")
 
+/**
+ * Time limits for Store API calls (SFX-15): a stalled backend (about 15 s at a Railway boot) must not hang every page.
+ * Reads give up after 3 s, writes after 10 s; placing an order gets 20 s so a slow payment is not cut off mid-way.
+ * A timeout or network failure becomes a 503 StoreApiError (after the edge layer's stale-if-error fallback for
+ * public reads), which the Worker renders as a branded "try again" page. This is the only timeout mechanism.
+ */
+export const timeoutFor = (method: string, path: string) => (method === "GET" ? 3_000 : /\/complete$/.test(path.split("?")[0]) ? 20_000 : 10_000)
+async function send(url: string, init: RequestInit, ms: number) {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(ms) })
+  } catch {
+    throw new StoreApiError(503, "Store API unavailable", { reason: "unavailable" })
+  }
+}
+
 /** One Core call through the edge layer: timing, and (public reads only) the edge cache with stale fallback. */
 async function core(env: Env, hints: KeyHints | undefined, path: string, init: RequestInit & { method: string }, hasAuth: boolean) {
   return coreCall({
     url: api(env) + path, path, init, method: init.method, hasAuth,
-    send: (url, i) => fetch(url, i),
+    send: (url, i) => send(url, i, timeoutFor(init.method, path)),
     key: { api: api(env), pk: (init.headers as any)?.["x-publishable-api-key"] ?? "", host: hints?.host ?? "-", base: hints?.base ?? env.BASE_PATH ?? "", locale: hints?.locale ?? "default", currency: hints?.currency ?? "default" },
     obs: env.OBS, edge: env.EDGE_CACHE !== "0",
   })

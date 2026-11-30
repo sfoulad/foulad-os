@@ -38,7 +38,8 @@ const EN = {
   add_method: "Add a sign-in method", add_google: "Add Google", add_apple: "Add Apple", add_email: "Add an email address", linked: "Sign-in method added.",
   link_in_use: "This sign-in method already belongs to another Sedra account. Nothing was changed.", link_reauth: "For your security, sign in again, then add the method within 10 minutes.",
   link_failed: "The sign-in method could not be added. Start again.", link_not_bound: "This request was not started from this browser and account. Start again.",
-  guest: "Continue as guest", terms_note: "By continuing you agree to the", terms: "Terms", notifications: "Notifications", help: "Help and support", welcome: "Welcome",
+  error_wait: "Please wait a few seconds before asking for another code.",
+  error_code: "That code did not work. Check it or ask for a new one.", error_signin: "We could not sign you in. Please try again.", guest: "Continue as guest", terms_note: "By continuing you agree to the", terms: "Terms", notifications: "Notifications", help: "Help and support", welcome: "Welcome",
 }
 const AR: typeof EN = {
   account: "حسابي", sign_in: "تسجيل الدخول", continue_apple: "المتابعة باستخدام Apple", continue_google: "المتابعة باستخدام Google", continue_email: "المتابعة بالبريد الإلكتروني", continue_phone: "المتابعة برقم الهاتف", phone_label: "رقم الهاتف المحمول", country_label: "الدولة", phone_code_sent: "أرسلنا رمزًا من 6 أرقام إلى", phone_new_account: "إنشاء حساب جديد بهذا الرقم", phone_script_error: "تعذّر تجهيز التحقق. أعد تحميل الصفحة وحاول مرة أخرى.", no_methods: "تسجيل الدخول غير متاح حاليًا. يرجى المحاولة لاحقًا.",
@@ -60,7 +61,8 @@ const AR: typeof EN = {
   add_method: "إضافة طريقة دخول", add_google: "إضافة Google", add_apple: "إضافة Apple", add_email: "إضافة بريد إلكتروني", linked: "تمت إضافة طريقة الدخول.",
   link_in_use: "طريقة الدخول هذه مرتبطة بحساب آخر في سدرة. لم يتغير شيء.", link_reauth: "لحمايتك، سجّل الدخول مرة أخرى، ثم أضف الطريقة خلال 10 دقائق.",
   link_failed: "تعذّرت إضافة طريقة الدخول. ابدأ من جديد.", link_not_bound: "لم يبدأ هذا الطلب من هذا المتصفح وهذا الحساب. ابدأ من جديد.",
-  guest: "المتابعة كضيف", terms_note: "بالمتابعة فإنك توافق على", terms: "الشروط", notifications: "الإشعارات", help: "المساعدة والدعم", welcome: "أهلًا بك",
+  error_wait: "يرجى الانتظار بضع ثوانٍ قبل طلب رمز جديد.",
+  error_code: "لم ينجح هذا الرمز. تحقق منه أو اطلب رمزًا جديدًا.", error_signin: "تعذّر تسجيل دخولك. يرجى المحاولة مرة أخرى.", guest: "المتابعة كضيف", terms_note: "بالمتابعة فإنك توافق على", terms: "الشروط", notifications: "الإشعارات", help: "المساعدة والدعم", welcome: "أهلًا بك",
 }
 export const accountText = (l: Locale) => (l === "ar" ? AR : EN)
 type T = typeof EN
@@ -70,6 +72,13 @@ const COOKIE = { httpOnly: true, secure: true, sameSite: "Lax" as const }
 /* ------------------------------------------------------------------ shared components */
 
 const PROVIDER_ICON = { apple: "", google: "G", email: "✉︎" }
+/**
+ * Sign-in errors in the shopper's language (SFX-15): Core's English reasons are mapped to translated messages and the
+ * original text is never shown.
+ */
+export const authError = (t: T, raw: string) =>
+  /not available|not configured/i.test(raw) ? t.no_methods : /wait|too many|rate/i.test(raw) ? t.error_wait : /code|expired|invalid/i.test(raw) ? t.error_code : t.error_signin
+
 /**
  * Only the sign-in methods the providers endpoint reports as available are shown (SFX-07): the email code form when
  * email is configured, Apple and Google when their web clients are, the central Sedra account when it can sign anyone
@@ -81,7 +90,7 @@ export const SignInChoices: FC<{ t: T; providers: any; base: string; next?: stri
   <div class="auth-card">
     <h1>{t.sign_in}</h1>
     <p class="muted">{t.one_account}</p>
-    {error ? <div class="alert">{error}</div> : null}
+    {error ? <div class="alert" role="alert">{authError(t, error)}</div> : null}
     {codeSent ? (
       <form method="post" action={`${base}/email/verify`} class="stack">
         <p>{t.code_sent} <strong>{email}</strong></p>
