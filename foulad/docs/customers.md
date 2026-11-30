@@ -61,7 +61,7 @@ One Sedra account for shoppers on every Sedra store (independent stores, marketp
 
 | Method | Status | How |
 | --- | --- | --- |
-| Email code (passwordless) | Available once an email provider is set (`RESEND_API_KEY`, `SEDRA_EMAIL_FROM`). Development logs the code; reserved test addresses with the developer secret get it back (automated tests). | `POST email/start {email, locale}` then `POST email/verify {email, code}`. 6 digits, 10 minutes, 5 attempts, one code per 30 s. |
+| Email code (passwordless) | Available once an email provider is set: Resend (`RESEND_API_KEY`, `SEDRA_EMAIL_FROM`), or Cloudflare Email Service when `SEDRA_EMAIL_PROVIDER=cloudflare` with `CLOUDFLARE_EMAIL_ACCOUNT_ID`, `CLOUDFLARE_EMAIL_API_TOKEN` and `SEDRA_EMAIL_FROM` (see `lib/foulad/email.ts`). Development logs the code; reserved test addresses with the developer secret get it back (automated tests). | `POST email/start {email, locale}` then `POST email/verify {email, code}`. 6 digits, 10 minutes, 5 attempts, one code per 30 s. |
 | Apple | Pending configuration: a Services ID (`CUSTOMER_APPLE_SERVICES_ID`, also in `APPLE_AUDIENCES`), `APPLE_TEAM_ID`, `CUSTOMER_APPLE_KEY_ID`, `CUSTOMER_APPLE_PRIVATE_KEY`, and the return URL `https://api.sedra.one/sedra/customer/auth/apple/callback` | Web: `GET apple/start?return_to=` (redirect, form_post callback). Apps: `POST id-token {provider: "apple", id_token, nonce}`. |
 | Google | Pending configuration: a web OAuth client (`CUSTOMER_GOOGLE_CLIENT_ID` in `GOOGLE_AUDIENCES`, `CUSTOMER_GOOGLE_CLIENT_SECRET`), redirect `https://api.sedra.one/sedra/customer/auth/google/callback` | Web: `GET google/start?return_to=`. Apps: `POST id-token`. |
 
