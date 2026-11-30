@@ -2,7 +2,7 @@ import { FouladError } from "./errors"
 import type { VerifiedIdentity } from "./identity"
 
 /**
- * Provider identity linking policy (ADR: foulad/docs/adr/0013-provider-identity-linking-policy.md). One implementation
+ * Provider identity linking policy (ADR: foulad/docs/adr/0017-provider-identity-linking-policy.md). One implementation
  * for Google and Apple, merchant and shopper accounts, iOS, web and MCP.
  *
  * - The provider's verified subject (`sub`) is the identity. A known (provider, sub) always reaches its own account.
@@ -27,7 +27,7 @@ const domainOf = (email: string) => {
  * have since changed"). Sedra also requires `hd` to equal the email's domain.
  */
 export function googleEmailAuthoritative(email: string | null | undefined, emailVerified: boolean, hd: unknown): boolean {
-  if (!email || !emailVerified) return false
+  if (!asciiEmail(email) || !emailVerified) return false
   const domain = domainOf(email)
   if (!domain) return false
   if (domain === "gmail.com" || domain === "googlemail.com") return true
@@ -43,7 +43,7 @@ export const APPLE_OWNED_DOMAINS = ["icloud.com", "me.com", "mac.com"]
  * address on an Apple Account is verified by Apple but, as with Google, its ownership may have changed since.
  */
 export function appleEmailAuthoritative(email: string | null | undefined, emailVerified: boolean, isPrivateEmail: boolean): boolean {
-  if (!email || !emailVerified) return false
+  if (!asciiEmail(email) || !emailVerified) return false
   const domain = domainOf(email)
   if (!domain) return false
   if (domain === APPLE_RELAY_DOMAIN) return true
@@ -51,8 +51,43 @@ export function appleEmailAuthoritative(email: string | null | undefined, emailV
   return APPLE_OWNED_DOMAINS.includes(domain)
 }
 
+/**
+ * Printable ASCII only. Case-insensitive matching (ILIKE, lower()) folds some non-ASCII letters into ASCII ones (the
+ * Kelvin sign K matches "k"), so a non-ASCII address is never proven and never used to find an account.
+ */
+export const asciiEmail = (e: string | null | undefined): e is string => !!e && /^[\x21-\x7e]+@[\x21-\x7e]+$/.test(e)
+
+/**
+ * A provider email as Sedra stores it: lowercased only when it is ASCII. JavaScript's toLowerCase folds some non-ASCII
+ * letters into ASCII ones (the Kelvin sign becomes "k"), so a non-ASCII address is kept as sent and stays unprovable.
+ */
+export const providerEmail = (raw: unknown) => {
+  if (raw === undefined || raw === null || raw === "") return null
+  const e = String(raw).trim()
+  return asciiEmail(e) ? e.toLowerCase() : e
+}
+
 /** Whether Sedra treats this sign-in's email as proven: verified AND the provider is authoritative for it. */
-export const emailProven = (id: Pick<VerifiedIdentity, "email" | "emailVerified" | "emailAuthoritative">) => !!(id.email && id.emailVerified && id.emailAuthoritative)
+export const emailProven = (id: Pick<VerifiedIdentity, "email" | "emailVerified" | "emailAuthoritative">) => !!(asciiEmail(id.email) && id.emailVerified && id.emailAuthoritative)
+
+/**
+ * Whether a STORED merchant sign-in row (foulad_app_identity) proves `email`. Rows written since this policy record
+ * `email_verified` as "proven", but rows written before it recorded only "provider-verified"; both are judged by the
+ * domain rules here (no data change): email codes and developer sign-in prove their address; Google only for Gmail
+ * (`hd` was never stored, so a Workspace row proves nothing until the user's marker is set, see userEmailProven);
+ * Apple for relay and Apple-owned domains; anything else (phone) proves no email.
+ */
+export function identityRowProves(row: { provider: string; email?: string | null; email_verified?: boolean; is_private_relay?: boolean }, email: string) {
+  const e = String(row.email ?? "").toLowerCase()
+  if (!row.email_verified || e !== email || !asciiEmail(e)) return false
+  if (row.provider === "email" || row.provider === "dev") return true
+  if (row.provider === "google") return googleEmailAuthoritative(e, true, undefined)
+  if (row.provider === "apple") return appleEmailAuthoritative(e, true, !!row.is_private_relay)
+  return false
+}
+
+/** The user-metadata key that records which email Sedra saw proven for this account (set at sign-in). */
+export const PROVEN_EMAIL_KEY = "sedra_email_proven"
 
 /** `x` as a case-insensitive exact-match ILIKE pattern (wildcards escaped). */
 export const ilikeExact = (x: string) => x.replace(/[\\%_]/g, (m) => `\\${m}`)

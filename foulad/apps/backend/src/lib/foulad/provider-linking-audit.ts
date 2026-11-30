@@ -3,7 +3,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { APPLE_OWNED_DOMAINS, APPLE_RELAY_DOMAIN } from "./identity-policy"
 
 /**
- * READ-ONLY historical exposure audit for the provider identity linking policy (ADR 0013, foulad/docs/adr/0013-provider-identity-linking-policy.md).
+ * READ-ONLY historical exposure audit for the provider identity linking policy (ADR 0017, foulad/docs/adr/0017-provider-identity-linking-policy.md).
  * Before the policy, a Google or Apple sign-in with a verified but NON-authoritative email (a third-party address) could
  * join an existing account by email, become a new account's email, auto-accept invitations and claim guest orders.
  * This counts what may have happened. It changes nothing: every query runs in a READ ONLY transaction.
@@ -16,8 +16,10 @@ import { APPLE_OWNED_DOMAINS, APPLE_RELAY_DOMAIN } from "./identity-policy"
  *   `hd` was never stored. Google rows below are "not Gmail", an upper bound.
  * - "Created by" = the identity was made within 60 s of the account and carries the account's email; "linked by email"
  *   = the identity came later, carries the account's email, and has no audited session link (me.identities.link).
- * - Invitations accepted by a candidate user for that user's email were most likely auto-accepted (a code redemption
- *   looks the same). Guest orders counted for a shopper were placed with the method's email before the method existed.
+ * - Invitations (team and registration) accepted or used by a candidate user for that user's email were most likely
+ *   picked up by email (a code redemption looks the same).
+ * - Medusa runs a migration script once: if this audit is skipped (a database error), it is not retried by later
+ *   deploys; run it again by hand (`npx medusa exec ./src/migration-scripts/provider-linking-audit.ts`). Guest orders counted for a shopper were placed with the method's email before the method existed.
  */
 
 const GMAIL = ["gmail.com", "googlemail.com"]
@@ -49,6 +51,11 @@ const INVITES_ACCEPTED = `
   select inv.id, inv.role from foulad_invitation inv
     join "user" u on u.id = inv.accepted_by
    where inv.status = 'accepted' and inv.deleted_at is null and inv.accepted_by = any(:users) and lower(inv.email) = lower(u.email)`
+
+const REGISTRATION_USED = `
+  select ri.id from foulad_registration_invitation ri
+    join "user" u on u.id = ri.used_by
+   where ri.status = 'used' and ri.deleted_at is null and ri.used_by = any(:users) and lower(ri.email) = lower(u.email)`
 
 const INVITES_PENDING = `
   select count(*)::int as n from foulad_invitation inv
@@ -88,6 +95,7 @@ export async function auditProviderLinking(container: any) {
     const users = ((await trx.raw(NA_APP, p)).rows as any[]).filter((r) => !r.session_link)
     const userIds = [...new Set(users.map((r) => r.user_id))]
     const accepted = userIds.length ? ((await trx.raw(INVITES_ACCEPTED, { users: userIds })).rows as any[]) : []
+    const registrations = userIds.length ? ((await trx.raw(REGISTRATION_USED, { users: userIds })).rows as any[]) : []
     const pending = (await trx.raw(INVITES_PENDING, p)).rows[0]?.n ?? 0
     const customers = (await trx.raw(NA_CUSTOMERS, p)).rows as any[]
     const by = (rows: any[], provider: string, how: string) => count(rows, (r) => r.provider.endsWith(provider) && r.how === how)
@@ -108,6 +116,8 @@ export async function auditProviderLinking(container: any) {
         accepted_by_such_users_by_role: roles,
         accepted_hashes: accepted.map((a) => hashId(a.id)),
         pending_addressed_to_non_authoritative_emails: pending,
+        registration_invitations_used_by_such_users: registrations.length,
+        registration_hashes: registrations.map((r) => hashId(r.id)),
       },
       shoppers: {
         created_by_non_authoritative: { google: by(customers, "google", "created"), apple: by(customers, "apple", "created") },

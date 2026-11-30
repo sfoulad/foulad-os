@@ -22,7 +22,7 @@ Memberships, roles and vendor seats belong to the user, not to the provider.
 
 ### Linking by email: the provider identity linking policy
 
-Decision record: [ADR 0013](adr/0013-provider-identity-linking-policy.md). Code: `src/lib/foulad/identity-policy.ts`.
+Decision record: [ADR 0017](adr/0017-provider-identity-linking-policy.md). Code: `src/lib/foulad/identity-policy.ts`.
 
 A provider email is **proven** to Sedra only when it is verified AND the provider is authoritative for it:
 
@@ -32,13 +32,16 @@ A provider email is **proven** to Sedra only when it is verified AND the provide
 | Apple | Private relay addresses (`@privaterelay.appleid.com`, Hide My Email: unique per user and team) and Apple-owned domains `icloud.com`, `me.com`, `mac.com`. Not a third-party address on an Apple Account. `email_verified` and `is_private_email` are read in both their boolean and string forms. |
 | Email code, developer sign-in | Always (the code proves the address; developer sign-in is limited to test accounts). |
 
-Only a proven email:
+Only a proven (printable-ASCII) email:
 
-- links a NEW sign-in to an EXISTING account (looked up case-insensitively);
+- links a NEW sign-in to an EXISTING account (looked up case-insensitively), and only when that account's own email
+  is proven too: a `sedra_email_proven` marker in the user's metadata (written by proven sign-ins) or one of its
+  sign-in rows judged by the domain rules (rows from before the policy included; no data change). Otherwise `409
+  link_required`;
 - becomes a new account's email (otherwise the account gets `<provider>.<hash>@users.sedra.invalid` and the provider
   email stays on the sign-in method, recorded with `email_verified: false`);
 - auto-accepts pending invitations addressed to it (anyone else redeems the invitation code);
-- shows pending invitations on the account screen (`userEmailProven`);
+- shows pending invitations on the account screen and picks up email-bound registration invitations (`userEmailProven`);
 - bootstraps a configured super administrator.
 
 An existing account at an unproven verified email: `409 conflict`, `details { reason: "link_required", cause:

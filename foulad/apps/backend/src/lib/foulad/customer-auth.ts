@@ -3,7 +3,7 @@ import { ContainerRegistrationKeys, Modules, generateJwtToken } from "@medusajs/
 import { createCustomersWorkflow } from "@medusajs/medusa/core-flows"
 import { FouladError } from "./errors"
 import { rejectToken, verifyApple, verifyGoogle, verifyJwt } from "./app-auth"
-import { appleEmailAuthoritative, emailProven, googleEmailAuthoritative, ilikeExact, linkRequired } from "./identity-policy"
+import { appleEmailAuthoritative, asciiEmail, emailProven, googleEmailAuthoritative, ilikeExact, linkRequired } from "./identity-policy"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import jwt from "jsonwebtoken"
 import { sendEmail, emailConfigured } from "./email"
@@ -41,7 +41,8 @@ async function drop(c: C, key: string) {
 }
 
 export const normEmail = (e: string) => String(e ?? "").trim().toLowerCase()
-const EMAIL = /^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,24}$/
+// Printable ASCII only: case-insensitive matching folds some non-ASCII letters into ASCII ones (identity-policy.ts).
+const EMAIL = /^[\x21-\x3f\x41-\x7e]{1,64}@[\x21-\x3f\x41-\x7e]{1,190}\.[\x21-\x3f\x41-\x7e]{2,24}$/
 const list = (v?: string) => (v ?? "").split(",").map((x) => x.trim()).filter(Boolean)
 
 export function customerProviders() {
@@ -161,12 +162,17 @@ export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
   }
   if (!customerId) {
     if (linkTo) customerId = linkTo
-    else if (id.email && id.emailVerified) {
-      // The registered account with this email (any case). Only a proven email joins it; otherwise no link and no
-      // second account. A relay address only ever matches the account created with that same relay address.
+    else if (id.email && id.emailVerified && asciiEmail(id.email)) {
+      // The registered account with this email (any case). A relay address only ever matches the account created
+      // with that same relay address.
       const [cu] = await customers.listCustomers({ email: { $ilike: ilikeExact(id.email) }, has_account: true }, { take: 1 })
-      if (cu && !proven) throw linkRequired(id.provider, false)
-      customerId = cu?.id ?? null
+      if (cu) {
+        // Joined only when BOTH emails are proven: this sign-in's, and the account's own (by one of its methods).
+        // An account registered with an address nobody proved (a stock email-and-password registration, or a
+        // third-party Google or Apple address before this policy) is never joined by the real owner's sign-in.
+        if (!proven || !(await customerEmailProven(c, cu))) throw linkRequired(id.provider, false)
+        customerId = cu.id
+      }
     }
     if (!customerId) {
       const [first, ...rest] = String(id.name ?? "").trim().split(/\s+/)
@@ -185,7 +191,8 @@ export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
 export function mintCustomerToken(c: C, customerId: string, authIdentityId: string, provider: string) {
   const { http } = c.resolve(ContainerRegistrationKeys.CONFIG_MODULE).projectConfig
   const token = generateJwtToken(
-    { actor_id: customerId, actor_type: "customer", auth_identity_id: authIdentityId, auth_provider: provider, mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { customer_id: customerId }, user_metadata: {} },
+    // auth_time: when this sign-in happened (seconds); refreshes do not renew it (see requireRecentCustomerSignIn).
+    { actor_id: customerId, actor_type: "customer", auth_identity_id: authIdentityId, auth_provider: provider, auth_time: Math.floor(Date.now() / 1000), mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { customer_id: customerId }, user_metadata: {} },
     { secret: http.jwtSecret!, expiresIn: http.jwtExpiresIn, jwtOptions: http.jwtOptions } as any
   )
   return { token, token_type: "Bearer" }
@@ -216,12 +223,33 @@ export function methodEmailProven(r: { provider: string; entity_id?: string; use
   return false
 }
 
+/** Whether a registered customer's own email is proven by one of its sign-in methods (an email code, or a proven provider email). */
+export async function customerEmailProven(c: C, cu: { id: string; email?: string | null }) {
+  const email = String(cu.email ?? "").toLowerCase()
+  if (!asciiEmail(email) || /\.invalid$/.test(email)) return false
+  const rows = await identitiesOf(c, cu.id)
+  return rows.some((r) => {
+    if (r.provider === "sedra_email") return String(r.entity_id).toLowerCase() === email
+    return methodEmailProven(r) && String(r.user_metadata?.email ?? "").toLowerCase() === email
+  })
+}
+
 const RECENT_SIGN_IN_MIN = 10
+/**
+ * When the shopper actually signed in: the `auth_time` claim Sedra puts in its own customer tokens (mintCustomerToken,
+ * carried unchanged through the store handoff). Medusa's stock /auth/token/refresh mints tokens without it, and `iat`
+ * is renewed by refreshes, so it is never used: no `auth_time` means "not a recent sign-in".
+ */
+export function customerAuthTime(authorization?: string): number | null {
+  const token = String(authorization ?? "").replace(/^Bearer\s+/i, "")
+  const t = (jwt.decode(token) as any)?.auth_time
+  return typeof t === "number" && Number.isFinite(t) ? t : null
+}
+
 /** A shopper adds a sign-in method only within 10 minutes of signing in (as the app's linkIdentity). */
 export function requireRecentCustomerSignIn(authorization?: string) {
-  const token = String(authorization ?? "").replace(/^Bearer\s+/i, "")
-  const iat = (jwt.decode(token) as any)?.iat
-  if (typeof iat !== "number" || Date.now() / 1000 - iat > RECENT_SIGN_IN_MIN * 60) {
+  const authTime = customerAuthTime(authorization)
+  if (authTime === null || Date.now() / 1000 - authTime > RECENT_SIGN_IN_MIN * 60) {
     throw new FouladError("forbidden", "Please sign in again to add a sign-in method", { reason: "recent_auth_required", max_age_minutes: RECENT_SIGN_IN_MIN }, {
       en: "Please sign in again, then add the sign-in method.", ar: "يرجى تسجيل الدخول مرة أخرى، ثم إضافة طريقة الدخول.",
     })

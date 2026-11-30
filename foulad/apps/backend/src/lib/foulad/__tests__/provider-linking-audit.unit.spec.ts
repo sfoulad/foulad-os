@@ -16,6 +16,7 @@ describe("provider linking audit (predeploy, read-only)", () => {
   it("runs read-only and logs aggregates with hashed ids, never emails or raw ids", async () => {
     const { c, statements, logs } = container((sql) => {
       if (/as how,\s+exists/.test(sql)) return [{ identity_id: "aid_1", provider: "google", user_id: "user_SECRET1", how: "linked", session_link: false, owner: true, member: true, platform_admin: false }, { identity_id: "aid_2", provider: "google", user_id: "user_SKIP", how: "linked", session_link: true }]
+      if (/foulad_registration_invitation/.test(sql)) return [{ id: "rinv_SECRET" }]
       if (/accepted_by = any/.test(sql)) return [{ id: "inv_SECRET", role: "owner" }]
       if (/count\(\*\)::int as n/.test(sql)) return [{ n: 2 }]
       if (/from provider_identity pi\s+join auth_identity/.test(sql)) return [{ provider: "sedra_apple", customer_id: "cus_SECRET", how: "created", guest_orders: 3 }]
@@ -29,7 +30,7 @@ describe("provider linking audit (predeploy, read-only)", () => {
     expect(out).not.toMatch(/SECRET|SKIP|@/)
     const summary = JSON.parse(out.slice(out.indexOf("{")))
     expect(summary.merchant_users).toMatchObject({ linked_by_non_authoritative_email: { google: 1, apple: 0 }, distinct_users: 1, of_which_owners: 1, user_hashes: [hashId("user_SECRET1")] })
-    expect(summary.invitations).toMatchObject({ accepted_by_such_users_by_role: { owner: 1 }, pending_addressed_to_non_authoritative_emails: 2 })
+    expect(summary.invitations).toMatchObject({ accepted_by_such_users_by_role: { owner: 1 }, pending_addressed_to_non_authoritative_emails: 2, registration_invitations_used_by_such_users: 1, registration_hashes: [hashId("rinv_SECRET")] })
     expect(summary.shoppers).toMatchObject({ created_by_non_authoritative: { google: 0, apple: 1 }, guest_orders_possibly_claimed: 3, customer_hashes: [hashId("cus_SECRET")] })
     expect(hashId("x")).toHaveLength(12)
   })

@@ -1,5 +1,5 @@
 /**
- * Provider identity linking policy (ADR foulad/docs/adr/0013-provider-identity-linking-policy.md), Google and Apple.
+ * Provider identity linking policy (ADR foulad/docs/adr/0017-provider-identity-linking-policy.md), Google and Apple.
  *
  * The verified `sub` is the identity. A provider email is PROVEN only when verified AND the provider is authoritative
  * for it (Google: Gmail, or Workspace with `hd` equal to the domain; Apple: private relay, icloud.com, me.com, mac.com).
@@ -19,11 +19,11 @@ jest.mock("../scope", () => ({ TenantScope: {} }))
 jest.mock("../media-library", () => ({ ingestImage: jest.fn() }))
 jest.mock("../business-modules", () => ({ assertWithinLimit: async () => undefined, staffUsage: async () => ({ members: 0, pending: 0 }) }))
 jest.mock("../actor", () => ({ actorFromUser: jest.fn(async (_c: any, id: string) => ({ type: "user", id, scopes: "*", platformAdmin: false, memberships: {}, vendorScopes: {} })) }))
-const created = { users: [] as any[], customers: [] as any[] }
+const created = { users: [] as any[], customers: [] as any[], userRows: () => [] as any[] }
 jest.mock("@medusajs/medusa/core-flows", () => ({
   createUsersWorkflow: () => ({ run: async ({ input }: any) => ({ result: input.users.map((u: any) => { const row = { id: `user_new_${created.users.length + 1}`, ...u }; created.users.push(row); return row }) }) }),
   createCustomersWorkflow: () => ({ run: async ({ input }: any) => ({ result: input.customersData.map((u: any) => { const row = { id: `cus_new_${created.customers.length + 1}`, ...u }; created.customers.push(row); return row }) }) }),
-  updateUsersWorkflow: () => ({ run: async () => ({}) }),
+  updateUsersWorkflow: () => ({ run: async ({ input }: any) => { for (const u of input.updates) Object.assign(created.userRows().find((r: any) => r.id === u.id) ?? {}, u); return {} } }),
 }))
 
 import { APP_ACCESS_MODULE } from "../../../modules/app-access"
@@ -31,7 +31,8 @@ import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { appleEmailAuthoritative, googleEmailAuthoritative, ilikeExact } from "../identity-policy"
 import { userEmailProven, userForIdentity } from "../app-auth"
-import { methodEmailProven } from "../customer-auth"
+import { methodEmailProven, mintCustomerToken } from "../customer-auth"
+import { exchangeHandoff, startHandoff } from "../customers"
 import { claimGuestOrders } from "../account-center"
 import { POST as googleSignIn } from "../../../api/foulad/app/auth/google/route"
 import { POST as appleSignIn } from "../../../api/foulad/app/auth/apple/route"
@@ -79,6 +80,7 @@ function world(opts: { users?: any[]; identities?: any[]; admins?: string[]; cus
     listTenantMembers: async (f: any) => members.filter((m) => match(m, f)), createTenantMembers: async (r: any) => { members.push(r); return r }, updateTenantMembers: async () => ({}),
   }
   const userSvc = { listUsers: async (f: any) => [...users, ...created.users].filter((u) => match(u, f)) }
+  created.userRows = () => [...users, ...created.users]
   const auth = {
     listProviderIdentities: async (f: any) => providerIdentities.filter((p) => p.provider === f.provider && p.entity_id === f.entity_id),
     retrieveAuthIdentity: async (id: string) => authIdentities.find((a) => a.id === id) ?? { id, app_metadata: { customer_id: providerIdentities.find((p) => p.auth_identity_id === id)?.customer_id } },
@@ -100,7 +102,7 @@ function world(opts: { users?: any[]; identities?: any[]; admins?: string[]; cus
       [Modules.ORDER]: { updateOrders }, logger: console,
     } as any)[k],
   }
-  return { container, users, identities, sessions, auditLogs, access, auth, providerIdentities, invitations, members, updateOrders }
+  return { container, users, identities, sessions, auditLogs, access, auth, providerIdentities, invitations, members, updateOrders, tenants }
 }
 
 let seq = 0
@@ -116,7 +118,11 @@ async function appBearer(w: ReturnType<typeof world>, userId: string) {
   const session = await w.access.createAppSessions({ user_id: userId, provider: "apple" })
   return `Bearer ${jwt.sign({ sub: userId, sid: session.id, typ: "foulad_app" }, process.env.APP_JWT_SECRET!, { algorithm: "HS256", issuer: "foulad-os", audience: "foulad-app", expiresIn: 60 })}`
 }
-const customerBearer = (customerId: string, ageSeconds = 0) => `Bearer ${jwt.sign({ actor_id: customerId, actor_type: "customer", iat: Math.floor(Date.now() / 1000) - ageSeconds }, "s".repeat(32))}`
+const customerBearer = (customerId: string, ageSeconds = 0) => `Bearer ${jwt.sign({ actor_id: customerId, actor_type: "customer", auth_time: Math.floor(Date.now() / 1000) - ageSeconds }, "s".repeat(32))}`
+/** A user whose own email Sedra saw proven (the sign-in marker). */
+const provenUser = (id: string, email: string) => ({ id, email, metadata: { sedra_email_proven: email.toLowerCase() } })
+/** A registered shopper whose email is proven by an email-code sign-in method. */
+const provenShopper = (id: string, email: string) => ({ provider: "sedra_email", entity_id: email.toLowerCase(), auth_identity_id: `authid_${id}`, customer_id: id, user_metadata: {} })
 const invite = (email: string, role = "owner") => ({ id: `inv_${email}`, email, status: "pending", tenant_id: "t_shop", role, vendor_id: null, expires_at: new Date(Date.now() + 864e5) })
 
 const saved = { ...process.env }
@@ -159,14 +165,14 @@ describe("authoritative emails (identity-policy.ts)", () => {
 
 describe("Google, POST /sedra/app/auth/google: a NEW sub and an EXISTING account", () => {
   it("Gmail: links to the existing account (no new user)", async () => {
-    const w = world({ users: [{ id: "u_owner", email: "owner@gmail.com" }] })
+    const w = world({ users: [provenUser("u_owner", "owner@gmail.com")] })
     const r = await signIn(w.container, sign({ sub: "g-1", email: "owner@gmail.com" }))
     expect(r.statusCode).toBe(200)
     expect(created.users).toHaveLength(0)
     expect(w.identities).toEqual([expect.objectContaining({ provider: "google", subject: "g-1", user_id: "u_owner", email_verified: true })])
   })
   it("Workspace with hd equal to the domain: links", async () => {
-    const w = world({ users: [{ id: "u_ws", email: "sara@shop.bh" }] })
+    const w = world({ users: [provenUser("u_ws", "sara@shop.bh")] })
     const r = await signIn(w.container, sign({ sub: "g-2", email: "sara@shop.bh", hd: "shop.bh" }))
     expect(r.statusCode).toBe(200)
     expect(w.identities[0]).toMatchObject({ subject: "g-2", user_id: "u_ws" })
@@ -193,7 +199,7 @@ describe("Google, POST /sedra/app/auth/google: a NEW sub and an EXISTING account
     expect(created.users).toHaveLength(0)
   })
   it("Gmail with a different stored case (Owner@Gmail.com): links, no duplicate", async () => {
-    const w = world({ users: [{ id: "u_owner", email: "Owner@Gmail.com" }] })
+    const w = world({ users: [provenUser("u_owner", "Owner@Gmail.com")] })
     const r = await signIn(w.container, sign({ sub: "g-1b", email: "owner@gmail.com" }))
     expect(r.statusCode).toBe(200)
     expect(created.users).toHaveLength(0)
@@ -219,7 +225,7 @@ describe("Google, POST /sedra/app/auth/google: a NEW sub and an EXISTING account
     expect(created.users).toHaveLength(0)
   })
   it("a platform administrator is never auto-linked, even from Gmail (unchanged)", async () => {
-    const w = world({ users: [{ id: "u_admin", email: "boss@gmail.com" }], admins: ["u_admin"] })
+    const w = world({ users: [provenUser("u_admin", "boss@gmail.com")], admins: ["u_admin"] })
     const r = await signIn(w.container, sign({ sub: "g-7", email: "boss@gmail.com" }))
     expect(r.statusCode).toBe(409)
     expect(r.body.error.details).toEqual({ reason: "link_required" })
@@ -239,7 +245,7 @@ describe("Google, POST /sedra/app/auth/google: a NEW sub and an EXISTING account
       expect([label, r.statusCode, r.body.error?.details?.cause]).toEqual([label, 409, "email_not_authoritative"])
     }
     for (const [label, token, nonce] of [["ios", sign({ sub: "g-10", email: "x@gmail.com" }), undefined], ["web", webToken({ sub: "g-10", email: "x@gmail.com" }), NONCE]] as const) {
-      const w = world({ users: [{ id: "u_x", email: "x@gmail.com" }] })
+      const w = world({ users: [provenUser("u_x", "x@gmail.com")] })
       const r = await signIn(w.container, token, nonce)
       expect([label, r.statusCode, w.identities[0]?.user_id]).toEqual([label, 200, "u_x"])
     }
@@ -285,7 +291,7 @@ describe("Review finding 1: a non-authoritative email grants nothing by email", 
 describe("Apple, POST /sedra/app/auth/apple: the same policy", () => {
   it("a private relay address (Hide My Email) links to the account created with it; boolean and string claims both work", async () => {
     for (const flag of [true, "true"]) {
-      const w = world({ users: [{ id: "u_relay", email: "x1y2@privaterelay.appleid.com" }] })
+      const w = world({ users: [provenUser("u_relay", "x1y2@privaterelay.appleid.com")] })
       const r = await appleSignInCall(w.container, appleToken({ sub: "a-1", email: "x1y2@privaterelay.appleid.com", is_private_email: flag, email_verified: flag }))
       expect(r.statusCode).toBe(200)
       expect(w.identities[0]).toMatchObject({ user_id: "u_relay", is_private_relay: true, email_verified: true })
@@ -299,7 +305,7 @@ describe("Apple, POST /sedra/app/auth/apple: the same policy", () => {
     expect(created.users[0].email).toBe("zz9@privaterelay.appleid.com")
   })
   it("icloud.com is authoritative: links (also with a different stored case)", async () => {
-    const w = world({ users: [{ id: "u_ic", email: "Ali@iCloud.com" }] })
+    const w = world({ users: [provenUser("u_ic", "Ali@iCloud.com")] })
     const r = await appleSignInCall(w.container, appleToken({ sub: "a-3", email: "ali@icloud.com" }))
     expect(r.statusCode).toBe(200)
     expect(w.identities[0].user_id).toBe("u_ic")
@@ -328,7 +334,7 @@ describe("Apple, POST /sedra/app/auth/apple: the same policy", () => {
     expect(created.users).toHaveLength(0)
   })
   it("a platform administrator is never auto-linked from an iCloud address", async () => {
-    const w = world({ users: [{ id: "u_admin", email: "boss@icloud.com" }], admins: ["u_admin"] })
+    const w = world({ users: [provenUser("u_admin", "boss@icloud.com")], admins: ["u_admin"] })
     const r = await appleSignInCall(w.container, appleToken({ sub: "a-7", email: "boss@icloud.com" }))
     expect(r.statusCode).toBe(409)
     expect(r.body.error.details).toEqual({ reason: "link_required" })
@@ -366,7 +372,7 @@ describe("Linking from a signed-in session (POST /sedra/app/me/identities/{provi
 
 describe("Shopper accounts (POST /sedra/customer/auth/id-token): the same policy", () => {
   it("Gmail links to the registered customer, case-insensitively (no duplicate)", async () => {
-    const w = world({ customers: [{ id: "cus_1", email: "Shopper@Gmail.com", has_account: true }] })
+    const w = world({ customers: [{ id: "cus_1", email: "Shopper@Gmail.com", has_account: true }], providerIdentities: [provenShopper("cus_1", "shopper@gmail.com")] })
     const r = await call(customerIdToken, w.container, { provider: "google", id_token: sign({ sub: "g-20", email: "shopper@gmail.com" }) })
     expect(r.statusCode).toBe(200)
     expect(r.body.customer_id).toBe("cus_1")
@@ -388,9 +394,9 @@ describe("Shopper accounts (POST /sedra/customer/auth/id-token): the same policy
     expect(w.providerIdentities[0].user_metadata).toMatchObject({ email: "new@outlook.com", email_verified: true, email_authoritative: false })
   })
   it("Apple: a relay address and an iCloud address link; a third-party Apple email is refused", async () => {
-    let w = world({ customers: [{ id: "cus_r", email: "r1@privaterelay.appleid.com", has_account: true }] })
+    let w = world({ customers: [{ id: "cus_r", email: "r1@privaterelay.appleid.com", has_account: true }], providerIdentities: [provenShopper("cus_r", "r1@privaterelay.appleid.com")] })
     expect((await call(customerIdToken, w.container, { provider: "apple", id_token: appleToken({ sub: "a-20", email: "r1@privaterelay.appleid.com", is_private_email: "true" }), nonce: NONCE })).body.customer_id).toBe("cus_r")
-    w = world({ customers: [{ id: "cus_i", email: "ali@icloud.com", has_account: true }] })
+    w = world({ customers: [{ id: "cus_i", email: "ali@icloud.com", has_account: true }], providerIdentities: [provenShopper("cus_i", "ali@icloud.com")] })
     expect((await call(customerIdToken, w.container, { provider: "apple", id_token: appleToken({ sub: "a-21", email: "ali@icloud.com" }), nonce: NONCE })).body.customer_id).toBe("cus_i")
     w = world({ customers: [{ id: "cus_c", email: "ali@company.com", has_account: true }] })
     const r = await call(customerIdToken, w.container, { provider: "apple", id_token: appleToken({ sub: "a-22", email: "ali@company.com" }), nonce: NONCE })
@@ -442,5 +448,126 @@ describe("Review finding 6: shopper sign-in-methods POST needs a recent sign-in 
     const refused = await call(customerAddMethod, w.container, { provider: "apple", id_token: appleToken({ sub: "a-31", email: "s@company.com" }), nonce: NONCE }, { auth_context: { actor_type: "customer", actor_id: "cus_s" }, headers: { authorization: customerBearer("cus_s") } })
     expect(refused.statusCode).toBe(409)
     expect(w.auditLogs.map((a) => [a.capability, a.actor_type, a.actor_id])).toEqual([["customer.sign_in_methods.link", "customer", "cus_s"], ["customer.sign_in_methods.link_refused", "customer", "cus_s"]])
+  })
+})
+
+describe("Security review F1: a shopper account registered with an unproven email is never joined and gets no guest orders", () => {
+  // The stock email-and-password registration proves nothing: an attacker can register the victim's address first.
+  const trap = () => world({
+    customers: [{ id: "cus_trap", email: "victim@gmail.com", has_account: true }],
+    providerIdentities: [{ provider: "emailpass", entity_id: "victim@gmail.com", auth_identity_id: "authid_trap", customer_id: "cus_trap", user_metadata: {} }],
+    orders: [{ id: "order_guest", email: "victim@gmail.com" }],
+  })
+  it("the victim's Gmail sign-in does not join the password-registered account (409), and nothing is created", async () => {
+    const w = trap()
+    const r = await call(customerIdToken, w.container, { provider: "google", id_token: sign({ sub: "g-victim", email: "victim@gmail.com" }) })
+    expect(r.statusCode).toBe(409)
+    expect(r.body.error.details).toMatchObject({ reason: "link_required" })
+    expect(w.auth.createAuthIdentities).not.toHaveBeenCalled()
+    expect(created.customers).toHaveLength(0)
+  })
+  it("the victim's Apple (iCloud) sign-in is refused the same way", async () => {
+    const w = world({ customers: [{ id: "cus_trap", email: "victim@icloud.com", has_account: true }], providerIdentities: [{ provider: "emailpass", entity_id: "victim@icloud.com", auth_identity_id: "a", customer_id: "cus_trap", user_metadata: {} }] })
+    const r = await call(customerIdToken, w.container, { provider: "apple", id_token: appleToken({ sub: "a-victim", email: "victim@icloud.com" }), nonce: NONCE })
+    expect(r.statusCode).toBe(409)
+  })
+  it("the password-registered account claims no guest orders", async () => {
+    const w = trap()
+    expect((await claimGuestOrders(w.container, "cus_trap")).claimed).toBe(0)
+    expect(w.updateOrders).not.toHaveBeenCalled()
+  })
+  it("an account whose email an email code proved is still joined", async () => {
+    const w = world({ customers: [{ id: "cus_ok", email: "me@gmail.com", has_account: true }], providerIdentities: [provenShopper("cus_ok", "me@gmail.com")] })
+    const r = await call(customerIdToken, w.container, { provider: "google", id_token: sign({ sub: "g-me", email: "me@gmail.com" }) })
+    expect(r.body.customer_id).toBe("cus_ok")
+  })
+})
+
+describe("Security review F2: merchant accounts created before the policy with an unproven email", () => {
+  // Before the policy, an attacker's Google account on victim@company.com created a user with that email.
+  const legacy = () => world({
+    users: [{ id: "u_attacker", email: "victim@company.com" }],
+    identities: [{ id: "idn_att", provider: "google", subject: "g-att", user_id: "u_attacker", email: "victim@company.com", email_verified: true }],
+    invitations: [invite("victim@company.com")],
+  })
+  it("invitations to that email are neither listed nor auto-accepted in the attacker's account", async () => {
+    const w = legacy()
+    expect(await userEmailProven(w.container, w.users[0])).toBeNull()
+    const r = await signIn(w.container, sign({ sub: "g-att", email: "victim@company.com" }))
+    expect(r.statusCode).toBe(200)
+    expect(w.invitations[0].status).toBe("pending")
+    expect(w.members).toHaveLength(0)
+  })
+  it("the real owner's proven sign-in (email code) is not joined to the attacker's account", async () => {
+    const w = legacy()
+    await expect(userForIdentity(w.container, { provider: "email", subject: "victim@company.com", email: "victim@company.com", emailVerified: true, emailAuthoritative: true, privateRelay: false })).rejects.toMatchObject({ details: { reason: "link_required" } })
+    expect(w.identities).toHaveLength(1)
+    expect(w.invitations[0].status).toBe("pending")
+  })
+  it("pre-policy rows are judged by the domain rules: Gmail, iCloud and email-code rows prove; a Workspace row proves after the next Workspace sign-in", async () => {
+    const w = world({
+      users: [{ id: "u_g", email: "a@gmail.com" }, { id: "u_i", email: "b@icloud.com" }, { id: "u_e", email: "c@co.bh" }, { id: "u_ws", email: "d@shop.bh" }],
+      identities: [
+        { id: "1", provider: "google", user_id: "u_g", email: "a@gmail.com", email_verified: true },
+        { id: "2", provider: "apple", user_id: "u_i", email: "b@icloud.com", email_verified: true },
+        { id: "3", provider: "email", user_id: "u_e", email: "c@co.bh", email_verified: true },
+        { id: "4", provider: "google", subject: "g-ws", user_id: "u_ws", email: "d@shop.bh", email_verified: true },
+      ],
+    })
+    expect(await Promise.all(w.users.map((u) => userEmailProven(w.container, u)))).toEqual(["a@gmail.com", "b@icloud.com", "c@co.bh", null])
+    await signIn(w.container, sign({ sub: "g-ws", email: "d@shop.bh", hd: "shop.bh" }))
+    expect(w.users[3].metadata).toEqual({ sedra_email_proven: "d@shop.bh" })
+    expect(await userEmailProven(w.container, w.users[3])).toBe("d@shop.bh")
+  })
+  it("an account created by a proven sign-in carries the marker", async () => {
+    const w = world()
+    await signIn(w.container, sign({ sub: "g-new", email: "new@gmail.com" }))
+    expect(created.users[0].metadata).toEqual({ sedra_email_proven: "new@gmail.com" })
+  })
+})
+
+describe("Security review F5: a platform administrator's account answers like any other to an unproven email", () => {
+  it("same 409 body as for a non-admin account", async () => {
+    const a = world({ users: [provenUser("u_admin", "boss@company.com")], admins: ["u_admin"] })
+    const b = world({ users: [provenUser("u_user", "boss@company.com")] })
+    const ra = await signIn(a.container, sign({ sub: "g-x", email: "boss@company.com" }))
+    const rb = await signIn(b.container, sign({ sub: "g-x", email: "boss@company.com" }))
+    expect([ra.statusCode, ra.body]).toEqual([rb.statusCode, rb.body])
+  })
+})
+
+describe("Security review F3: recent sign-in uses auth_time, which refreshes and the store handoff do not renew", () => {
+  it("Sedra customer tokens carry auth_time", () => {
+    const w = world()
+    const { token } = mintCustomerToken(w.container, "cus_1", "authid_1", "sedra_google")
+    const claims = jwt.decode(token) as any
+    expect(Math.abs(claims.auth_time - Date.now() / 1000)).toBeLessThan(5)
+  })
+  it("a token without auth_time (stock refresh) is not a recent sign-in, even with a fresh iat", async () => {
+    const w = world({ customers: [{ id: "cus_s", email: "s@outlook.com", has_account: true }] })
+    const refreshed = `Bearer ${jwt.sign({ actor_id: "cus_s", actor_type: "customer" }, "s".repeat(32))}`
+    const r = await call(customerAddMethod, w.container, { provider: "google", id_token: sign({ sub: "g-40", email: "s@outlook.com" }) }, { auth_context: { actor_type: "customer", actor_id: "cus_s" }, headers: { authorization: refreshed } })
+    expect(r.statusCode).toBe(403)
+    expect(r.body.error.details).toMatchObject({ reason: "recent_auth_required" })
+  })
+  it("the store handoff carries the original auth_time unchanged", async () => {
+    const w = world()
+    const challenge = crypto.createHash("sha256").update("v".repeat(43)).digest("base64url")
+    const authTime = Math.floor(Date.now() / 1000) - 3600
+    ;(w.auth as any).retrieveAuthIdentity = async () => ({ id: "authid_h", app_metadata: { customer_id: "cus_h" }, provider_identities: [] })
+    ;(w.container as any).resolve = ((orig) => (k: string) => (k === "foulad_website" ? { listDomains: async () => [] } : orig(k)))(w.container.resolve)
+    const { code } = await startHandoff(w.container, { actor_id: "cus_h", auth_identity_id: "authid_h" }, "localhost", challenge, authTime)
+    const out = await exchangeHandoff(w.container, "local", code, "v".repeat(43), "localhost")
+    expect((jwt.decode(out.token) as any).auth_time).toBe(authTime)
+  })
+})
+
+describe("Security review F6: non-ASCII addresses are never proven or matched", () => {
+  it("a Kelvin-sign lookalike of an existing Gmail address neither links nor becomes an account email", async () => {
+    const w = world({ users: [provenUser("u_k", "kate@gmail.com")] })
+    const r = await signIn(w.container, sign({ sub: "g-k", email: "Kate@gmail.com" }))
+    expect(r.statusCode).toBe(200)
+    expect(w.identities[0].user_id).not.toBe("u_k")
+    expect(created.users[0].email).toMatch(/@users\.sedra\.invalid$/)
   })
 })
