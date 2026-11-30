@@ -100,7 +100,12 @@ password at the account's own proven address.
 - A phone session cannot add any sign-in method (every link path needs a strong session). A Firebase token from the
   client can link only a fictional test number; a real number needs Core-sent SMS (ADR 0018, #80):
   `409 phone_flow_required`.
-- Every customer-authenticated route is covered: `phone-session-routes.unit.spec.ts` walks the route files.
+- Medusa's stock store routes are covered too (`PHONE_GATED`): orders and their transfers, `/store/customers/me` and
+  its addresses (their write responses return the whole customer, so they are gated as history). Stock cart routes
+  answer a phone session on an older account with the customer reduced to its id and the account email removed
+  (`PHONE_REDACTED`, `phoneSessionCartRedaction`). A cart's saved delivery address must be created in the session.
+- Every customer-authenticated route is covered: `phone-session-routes.unit.spec.ts` walks Sedra's route files and
+  Medusa's installed store routes (every file and method), so a new or upgraded route fails until it is classified.
 
 **Guarded by.** `src/lib/foulad/__tests__/provider-account-linking.unit.spec.ts` (route-level: Google, Apple, session
 linking, invitations, super-admin bootstrap, shopper sign-in, guest claims, case-insensitive matching, recent

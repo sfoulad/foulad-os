@@ -12,7 +12,7 @@ import { deliveryAddressCheck } from "../lib/foulad/address/delivery"
 import { assertQaBookingPaymentAllowed, assertQaCheckoutAllowed } from "../lib/foulad/qa-customer"
 import { adminInviteEmailGuard } from "../lib/foulad/admin-invite-guard"
 import { customerTokenRefresh } from "../lib/foulad/customer-token-refresh"
-import { phoneSessionGuard, type PhoneGate } from "../lib/foulad/step-up"
+import { phoneSessionCartRedaction, phoneSessionGuard, type PhoneGate } from "../lib/foulad/step-up"
 import { storeCustomerMetadataGuard, storeCustomerTokenGuard } from "../lib/foulad/store-customer-metadata-guard"
 import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../lib/foulad/checkout-sign-in-guards"
 import { assertDeliveryOptionsUsable, deliveryOptionRefusalBody, isDeliveryOptionRefusal } from "../lib/foulad/delivery-option-guard"
@@ -193,13 +193,34 @@ export const PHONE_GATED: [string, string[], PhoneGate | ((req: any) => PhoneGat
     [`${p}/booking/bookings/:id/reschedule`, ["POST"], { table: "foulad_booking", param: "id" }],
     [`${p}/booking/bookings/:id/confirm`, ["POST"], { table: "foulad_booking", param: "id" }],
     [`${p}/booking/bookings/:id/payment`, ["POST"], { table: "foulad_booking", param: "id" }],
+    // A saved address of the account: only one created during this session.
+    [`${p}/carts/:id/delivery-address`, ["POST"], { table: "customer_address", body: "address_id" }],
   ] as [string, string[], PhoneGate][]),
+  // Stock Medusa store routes. Their responses (also of writes) include the whole customer or order.
   ["/store/orders", ["GET"], "history"],
   ["/store/orders/:id", ["GET"], { table: "order", param: "id" }],
+  ["/store/orders/:id/transfer/request", ["POST"], "phone_strong"],
+  ["/store/orders/:id/transfer/accept", ["POST"], "phone_strong"],
+  ["/store/orders/:id/transfer/decline", ["POST"], "phone_strong"],
+  ["/store/orders/:id/transfer/cancel", ["POST"], "phone_strong"],
   ["/store/customers/me", ["GET"], "history"],
   ["/store/customers/me", ["POST"], profileChange],
-  ["/store/customers/me/addresses", ["GET"], "history"],
-  ["/store/customers/me/addresses/:address_id", ["GET", "POST", "DELETE"], { table: "customer_address", param: "address_id" }],
+  ["/store/customers/me/addresses", ["GET", "POST"], "history"],
+  ["/store/customers/me/addresses/:address_id", ["GET"], { table: "customer_address", param: "address_id" }],
+  ["/store/customers/me/addresses/:address_id", ["POST", "DELETE"], "history"],
+]
+
+/** Stock cart routes: answered with the customer reduced to its id for a phone session on an older account. */
+export const PHONE_REDACTED: [string, string[]][] = [
+  ["/store/carts", ["POST"]],
+  ["/store/carts/:id", ["GET", "POST"]],
+  ["/store/carts/:id/customer", ["POST"]],
+  ["/store/carts/:id/line-items", ["POST"]],
+  ["/store/carts/:id/line-items/:line_id", ["POST", "DELETE"]],
+  ["/store/carts/:id/promotions", ["POST", "DELETE"]],
+  ["/store/carts/:id/shipping-methods", ["POST"]],
+  ["/store/carts/:id/taxes", ["POST"]],
+  ["/store/carts/:id/complete", ["POST"]],
 ]
 
 export default defineMiddlewares({
@@ -210,6 +231,7 @@ export default defineMiddlewares({
     // Customer token refresh keeps auth_time and a phone session's window (sf_since); other tokens use Medusa's route.
     { matcher: "/auth/token/refresh", methods: ["POST"], middlewares: [customerTokenRefresh] },
     ...PHONE_GATED.map(([matcher, methods, gate]) => ({ matcher, methods, middlewares: [phoneCustomerAuth, phoneSessionGuard(gate)] })) as any[],
+    ...PHONE_REDACTED.map(([matcher, methods]) => ({ matcher, methods, middlewares: [phoneCustomerAuth, phoneSessionCartRedaction()] })) as any[],
     // An accepted admin invitation always gets the invitation's email (ADR 0017).
     { matcher: "/admin/invites/accept", methods: ["POST"], middlewares: [adminInviteEmailGuard] },
     // Shoppers cannot write Sedra's server-owned customer metadata (sedra_* / foulad_*) through stock store routes.

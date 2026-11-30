@@ -14,8 +14,8 @@ import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 
 jest.mock("../scope", () => ({ TenantScope: {} }))
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
-import { PHONE_GATED } from "../../../api/middlewares"
-import { phoneSessionGuard } from "../step-up"
+import { PHONE_GATED, PHONE_REDACTED } from "../../../api/middlewares"
+import { phoneSessionCartRedaction, phoneSessionCutoff, phoneSessionGuard } from "../step-up"
 
 const API = path.join(__dirname, "../../../api")
 const SECRET = "s".repeat(32)
@@ -114,11 +114,42 @@ describe("store routes: every customer-data route is in PHONE_GATED", () => {
       }
     }
   }
-  it("stock store customer routes are gated", () => {
-    for (const [p, m] of [["/store/orders", "GET"], ["/store/orders/order_1", "GET"], ["/store/customers/me", "GET"], ["/store/customers/me", "POST"], ["/store/customers/me/addresses", "GET"], ["/store/customers/me/addresses/addr_1", "POST"], ["/store/customers/me/addresses/addr_1", "DELETE"]]) {
-      expect([p, m, gated(p, m)]).toEqual([p, m, true])
+})
+
+/**
+ * Medusa's own store routes, read from the installed package (every route file and exported method), so a stock route
+ * added by an upgrade fails here until it is classified. Public routes return no customer data (catalog, regions,
+ * shipping options, payment providers, a new registration, returns and payment collections addressed by their own id).
+ */
+const STOCK_PUBLIC = new Set([
+  "GET /store/collections", "GET /store/collections/:id", "GET /store/currencies", "GET /store/currencies/:code", "GET /store/locales",
+  "GET /store/product-categories", "GET /store/product-categories/:id", "GET /store/product-options", "GET /store/product-options/:id",
+  "GET /store/product-tags", "GET /store/product-tags/:id", "GET /store/product-types", "GET /store/product-types/:id",
+  "GET /store/product-variants", "GET /store/product-variants/:id", "GET /store/products", "GET /store/products/:id",
+  "GET /store/regions", "GET /store/regions/:id", "GET /store/return-reasons", "GET /store/return-reasons/:id",
+  "GET /store/search", "POST /store/search", "GET /store/shipping-options", "POST /store/shipping-options/:id/calculate", "GET /store/payment-providers",
+  "POST /store/customers" /* registration of a NEW customer */, "POST /store/returns" /* by order id, no account data */,
+  "POST /store/payment-collections", "POST /store/payment-collections/:id/payment-sessions", "POST /store/payment-collections/:id/payment-sessions/:session_id",
+])
+const redacted = (p: string, m: string) => PHONE_REDACTED.some(([matcher, methods]) => methods.includes(m) && matches(matcher, p))
+describe("stock Medusa store routes: each is gated, redacted for phone sessions, or public", () => {
+  const medusa = path.dirname(require.resolve("@medusajs/medusa/package.json", { paths: [process.cwd()] }))
+  const STORE = path.join(medusa, "dist/api/store")
+  const files: string[] = []
+  const walk = (d: string) => fs.readdirSync(d, { withFileTypes: true }).forEach((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.name === "route.js" && files.push(path.join(d, e.name))))
+  walk(STORE)
+  it("finds Medusa's store routes", () => expect(files.length).toBeGreaterThan(30))
+  for (const file of files) {
+    const p = "/store/" + path.relative(STORE, path.dirname(file)).split(path.sep).map((x) => x.replace(/^\[(.+)\]$/, ":$1")).join("/")
+    const src = fs.readFileSync(file, "utf8")
+    for (const m of METHODS.filter((m) => new RegExp(`exports\\.${m}\\b|const ${m} =`).test(src))) {
+      it(`${m} ${p}`, () => {
+        const sample = p.replace(/:[a-z_]+/g, "x1")
+        const ok = STOCK_PUBLIC.has(`${m} ${p}`) || gated(sample, m) || redacted(sample, m)
+        expect([`${m} ${p}`, ok]).toEqual([`${m} ${p}`, true])
+      })
     }
-  })
+  }
 })
 
 describe("the store middleware", () => {
@@ -143,5 +174,34 @@ describe("the store middleware", () => {
     const next = jest.fn()
     await phoneSessionGuard("history")(req, { status: () => ({ json: () => {} }) } as any, next)
     expect(next).toHaveBeenCalled()
+  })
+})
+
+describe("phone session detection and redaction", () => {
+  it("a phone identity is a phone session even when the token has no sedra_amr (stock refresh, cookie session)", async () => {
+    const noClaim = { authorization: `Bearer ${jwt.sign({ actor_id: "cus_1", actor_type: "customer", auth_identity_id: "ai_phone" }, SECRET)}` }
+    const v = await phoneSessionCutoff({ scope: container(), headers: noClaim, auth_context: { auth_identity_id: "ai_phone" }, customerId: "cus_1" })
+    expect(v.phone).toBe(true)
+    expect(v.cutoff).toEqual(expect.any(Number))
+    const cookie = await phoneSessionCutoff({ scope: container(), headers: {}, auth_context: { auth_identity_id: "ai_phone" }, customerId: "cus_1" })
+    expect(cookie.phone).toBe(true)
+  })
+  it("a saved address in a cart delivery-address call must be created during the phone session", async () => {
+    const [, , gate] = PHONE_GATED.find(([m]) => m === "/store/sedra/carts/:id/delivery-address")!
+    const req: any = { scope: container(), headers: { authorization: phoneToken }, auth_context: { actor_type: "customer", actor_id: "cus_1", auth_identity_id: "ai_phone" }, params: { id: "cart_1" }, body: { address_id: "addr_old" } }
+    const res: any = { statusCode: 200, status(n: number) { this.statusCode = n; return this }, json(b: any) { this.body = b; return this } }
+    const next = jest.fn()
+    await phoneSessionGuard(gate as any)(req, res, next)
+    expect([res.statusCode, next.mock.calls.length]).toEqual([403, 0])
+    const without = jest.fn()
+    await phoneSessionGuard(gate as any)({ ...req, body: { address: { line1: "x" } } }, res, without)
+    expect(without).toHaveBeenCalled()
+  })
+  it("stock cart responses keep only the customer id and drop the account email for a phone session on an older account", async () => {
+    const req: any = { scope: container(), headers: { authorization: phoneToken }, auth_context: { actor_type: "customer", actor_id: "cus_1", auth_identity_id: "ai_phone" } }
+    let sent: any
+    const res: any = { json: (b: any) => { sent = b } }
+    await phoneSessionCartRedaction()(req, res, () => res.json({ cart: { id: "cart_1", email: "ME@example.com", customer: { id: "cus_1", email: "me@example.com", first_name: "Prev" }, items: [] } }))
+    expect(sent.cart).toEqual({ id: "cart_1", email: null, customer: { id: "cus_1" }, items: [] })
   })
 })

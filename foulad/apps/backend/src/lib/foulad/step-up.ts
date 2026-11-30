@@ -98,7 +98,7 @@ export type PhoneGate =
   | "phone_strong" // a PHONE session must make a strong, recent sign-in; other sessions pass (account changes, deletion, export)
   | "history" // a phone session is refused while older data exists in the account (the whole list is older-scoped)
   | "never" // a phone session is always refused (for example sending a link code)
-  | { table: "order" | "customer_address" | "foulad_booking"; param: string } // one item: visible when created after the cutoff
+  | { table: "order" | "customer_address" | "foulad_booking"; param?: string; body?: string } // one item (from a route param or a body field): visible when created after the cutoff
 
 /** Applies a gate for a customer session (403 step_up_required, `methods` = the strong methods available). */
 export async function requirePhoneGate(ctx: PhoneCtx, gate: PhoneGate) {
@@ -109,7 +109,8 @@ export async function requirePhoneGate(ctx: PhoneCtx, gate: PhoneGate) {
   if (gate === "never") throw stepUpRequired(await strongMethodKinds(ctx.scope, ctx.customerId))
   if (v.cutoff === null) return
   if (gate === "history") throw stepUpRequired(await strongMethodKinds(ctx.scope, ctx.customerId))
-  const id = String((ctx as any).params?.[gate.param] ?? "")
+  const id = String((gate.param ? (ctx as any).params?.[gate.param] : (ctx as any).body?.[gate.body!]) ?? "")
+  if (!id && gate.body) return // no item referenced in the body: nothing older is touched
   const created = await createdAtOf(ctx.scope, gate.table, id)
   if (created === null || created < v.cutoff - SKEW_S) throw stepUpRequired(await strongMethodKinds(ctx.scope, ctx.customerId))
 }
@@ -131,7 +132,7 @@ export function phoneSessionGuard(gate: PhoneGate | ((req: any) => PhoneGate | n
     if (ac?.actor_type !== "customer" || !ac.actor_id) return next()
     try {
       const g = typeof gate === "function" ? gate(req) : gate
-      if (g) await requirePhoneGate({ scope: req.scope, headers: req.headers, auth_context: ac, customerId: ac.actor_id, params: req.params } as any, g)
+      if (g) await requirePhoneGate({ scope: req.scope, headers: req.headers, auth_context: ac, customerId: ac.actor_id, params: req.params, body: req.body } as any, g)
       next()
     } catch (e) {
       const { sendError } = require("./http")
@@ -143,4 +144,39 @@ export function phoneSessionGuard(gate: PhoneGate | ((req: any) => PhoneGate | n
 /** Kept for compatibility: the history gate of a phone session. */
 export async function requireStepUpForPriorHistory(c: C, customerId: string, authorization?: string) {
   return requirePhoneGate({ scope: c, headers: { authorization }, customerId }, "history")
+}
+
+/**
+ * Stock cart responses include `customer` (id, email) and the cart's `email`, copied from the account when a cart is
+ * attached to it. For a phone session on an account older than its sign-in, the customer is reduced to its id and an
+ * email equal to the account's is removed from the response (the cart itself is unchanged). Other sessions untouched.
+ */
+export function phoneSessionCartRedaction() {
+  return async (req: any, res: any, next: any) => {
+    const ac = req.auth_context
+    if (ac?.actor_type !== "customer" || !ac.actor_id) return next()
+    try {
+      const v = await phoneSessionCutoff({ scope: req.scope, headers: req.headers, auth_context: ac, customerId: ac.actor_id })
+      if (!v.phone || v.cutoff === null) return next()
+      const cu = await customerOf(req.scope, ac.actor_id)
+      const accountEmail = String(cu?.email ?? "").toLowerCase()
+      const json = res.json.bind(res)
+      res.json = (body: any) => {
+        const redact = (cart: any) => {
+          if (!cart || typeof cart !== "object") return cart
+          const out = { ...cart }
+          if (out.customer) out.customer = { id: out.customer.id }
+          if (out.email && String(out.email).toLowerCase() === accountEmail) out.email = null
+          return out
+        }
+        if (body?.cart) body = { ...body, cart: redact(body.cart) }
+        if (body?.order) body = { ...body, order: redact(body.order) }
+        return json(body)
+      }
+      next()
+    } catch (e) {
+      const { sendError } = require("./http")
+      sendError(res, e)
+    }
+  }
 }
