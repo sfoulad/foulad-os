@@ -50,6 +50,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET payments/reconciliation": { capability: "finance.reconciliation" }, "GET payments/records/[id]/attachment": { exempt: EX.receipt },
   "GET payments/summary": { capability: "payments.summary" }, "GET payments/transactions": { capability: "finance.transactions" },
   "POST profile": { capability: "business.profile.update" },
+  "GET checkout-settings": { capability: "checkout.settings.get" }, "POST checkout-settings": { capability: "checkout.settings.set" },
   "GET reports/marketplace": { capability: "finance.marketplace" }, "GET reports/sales": { capability: "finance.sales_report" }, "GET reports/transactions": { capability: "finance.transactions" },
   "GET sales-channels": { capability: "business.sales_channels" },
   "GET website": { capability: "website.get" }, "GET website/address": { capability: "website.status" }, "POST website/address": { exempt: EX.address },
