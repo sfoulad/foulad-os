@@ -544,8 +544,11 @@ await check("website address: assigned automatically, reserved names refused, ch
   const r = await http("GET", `/sedra/app/website-address?address=admin`, { token: admin })
   assert(r.json.available === false, "reserved admin")
   // Taken: qa-shop's own address, checked for another test business (deterministic; no real merchant's data).
-  const taken = await http("GET", `/sedra/app/website-address?address=${a.json.address}&tenant=${NOQAT}`, { token: admin })
+  const taken = await http("GET", `/sedra/app/website-address?address=${encodeURIComponent(a.json.address)}&tenant=${NOQAT}`, { token: admin })
   assert(taken.status === 200 && taken.json.available === false && taken.json.reason === "This address is taken", `${a.json.address} is taken by qa-shop: ${JSON.stringify(taken.json)}`)
+  // ...and still available to qa-shop itself (folded in from #31).
+  const own = await http("GET", `/sedra/app/website-address?address=${encodeURIComponent(a.json.address)}&tenant=${QA}`, { token: admin })
+  assert(own.status === 200 && own.json.available === true, `qa-shop's own address stays available to it: ${JSON.stringify(own.json)}`)
   const next = `qashop-${rid().slice(0, 6)}`
   const ch = await http("POST", `/sedra/app/businesses/${QA}/website/address`, { token: admin, body: { address: next } })
   assert(ch.status === 200 && ch.json.address === next && ch.json.previous.includes(a.json.address), JSON.stringify(ch.json))
