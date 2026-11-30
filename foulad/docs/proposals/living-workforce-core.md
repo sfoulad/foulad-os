@@ -136,11 +136,11 @@ migrations, new releases) overwrites a customised name or appearance.
 | `notification_prefs` | ADDITIVE | `{ channels: ["push","inbox"], quiet_hours: { start: "21:00", end: "08:00", timezone }, min_urgency: passive|active|time_sensitive, muted_until?: ISO, mute_categories?: string[] }`, per specialist per business. Per-person preferences (EXISTS) still apply on top. |
 | `version` | ADDITIVE | Optimistic concurrency (`if_version`), like every business-memory record. |
 
-Defaults (authority: POLICY §2b, role labels as updated for the Merchant information architecture in `sedra-apple-development`, skills PR #3; values supplied by Sedra-Apple). The Arabic role labels remain proposals for owner and Apple review. The permanent character reference for all six specialists is `docs/CHARACTER_REFERENCE.md` in sfoulad/sedra-ios (branch `feature/b13-characters`). Defaults only apply where no merchant look is set; merchant-customised looks are never overwritten. Looks use the `look:v1` format above.
+Defaults (authority: POLICY §2b, role labels as updated for the Merchant information architecture in `sedra-apple-development`, skills PR #3; values supplied by Sedra-Apple). The Arabic role labels remain proposals for owner and Apple review, except Khalid's "المدير", which is approved (D10). The permanent character reference for all six specialists is `docs/CHARACTER_REFERENCE.md` in sfoulad/sedra-ios (branch `feature/b13-characters`). Defaults only apply where no merchant look is set; merchant-customised looks are never overwritten. Looks use the `look:v1` format above.
 
 | key | `default_name` en / ar | `role` en | `role` ar (proposed, for owner and Apple review) | `default_appearance` |
 | --- | --- | --- | --- | --- |
-| manager | Khalid / خالد | Business Manager | مدير الأعمال | `look:v1:2,0,ghutra,7,none` |
+| manager | Khalid / خالد | Business Manager | المدير (approved, D10) | `look:v1:2,0,ghutra,7,none` |
 | sales | Sara / سارة | Sales & Orders | المبيعات والطلبات | `look:v1:0,1,hijab,2,none` |
 | finance | Zain / زين | Finance & Payments | المالية والمدفوعات | `look:v1:2,0,short,4,glasses` |
 | inventory | Ali / علي | Inventory & Operations | المخزون والعمليات | `look:v1:4,3,short,3,none` |
@@ -687,6 +687,16 @@ policy text is not restated here.
 | D5 | Capability roadmap as briefed. No paid service and no live financial capability without explicit owner approval. | `living-workforce-capability-roadmap.md` |
 | D6 | Governance: Core is authoritative for identities, skills, permissions, events, assignments, execution history and business state. Sedra-Apple owns native presentation, animations, workspaces, configuration and notifications. Premium, with no gamification and no artificial activity. Existing release and infrastructure obligations come first. | Shared proposal index, §1, §15 |
 
+| D7 | Sara's default look `look:v1:0,1,hijab,2,none` (relayed by Sedra-Apple); the character reference is linked. Merchant looks are never overwritten. | §4.1 |
+| D8 | Build 13 role labels (POLICY §2b as updated; `sedra-apple-development`). | §4.1 |
+| D9 | Business capabilities extend `/experience` as the first Wave 1 item. | §19 |
+| D10 | Khalid's Arabic role label is "المدير" (owner-confirmed in the Core session); the other Arabic labels stay under review. | §4.1 |
+| D11 | Core is the authoritative source of feature availability, permissions and subscription entitlements. Unavailable, unauthorised or unknown capabilities stay hidden. The flag set is versioned, unknown means hidden, and flags are grouped by area, so new capabilities need no navigation redesign (owner-confirmed in the Core session). | §19 |
+| D12 | AI usage per specialist is included once Core supports it, through the additive per-specialist breakdown in `office.ai_usage` (owner-confirmed in the Core session). | §20 |
+| D13 | Invoicing (VAT and invoices) and Point of Sale are future capability-roadmap items only; Build 13 scope is unchanged (owner-confirmed in the Core session). | capability roadmap §9, §10 |
+
+D7-D9 were relayed by Sedra-Apple; D10-D13 were confirmed directly by the owner in the Core session on 2026-11-30.
+
 ### Implementation sequencing
 
 - Wave 1 starts only after these are released:
@@ -814,6 +824,16 @@ Written by Sedra-Apple in the shared skills: `sedra-apple-development` (sfoulad/
 Merchant information architecture and terminology: owner-approved for app Build 13, recorded in
 `sedra-apple-development` (skills PR #3). This section is Core's contract for it.
 
+**Authority (D11).** Core is the authoritative source of feature availability, permissions and subscription
+entitlements. Unavailable, unauthorised or unknown capabilities stay hidden in every client.
+
+**Extensibility (D11).** The flag set is designed so future capabilities need no navigation redesign:
+- **Versioned:** `capabilities.version`.
+- **Unknown means hidden:** a flag the app does not know, or one missing from the response, is hidden.
+- **Grouped by area:** `areas: { workforce: [...], ai: [...], commerce: [...], channels: [...], finance: [...] }`
+  lists flag names per Settings area, so the app places a new flag under its area without a release that changes
+  navigation.
+
 **Choice: extend the existing `GET /sedra/app/businesses/{t}/experience` response.** No new endpoint.
 - Today it returns, for the requesting member, the screens they may see: active modules ∩ entitlements ∩ role,
   restricted for vendor seats.
@@ -826,6 +846,8 @@ ADDITIVE field:
 ```
 capabilities: {
   version: 1,
+  areas: { workforce: ["skills_registry","skill_configuration","automation_rules","workforce_notifications"], ai: ["ai_usage","ai_authority","on_device_models"],
+           channels: ["business_communication","courier_integrations"], finance: ["settlements_payouts","taxes_invoicing"], commerce: ["pos","vending"] },
   flags: { <name>: { available: boolean, enabled: boolean, reason?: "not_implemented" | "not_enabled" | "not_permitted" | "plan" | "activation_pending" | "<capability_missing>" } }
 }
 ```
@@ -850,9 +872,9 @@ capabilities: {
 | `workforce_notifications` | §7 notification prefs (Wave 1) | not_implemented |
 | `business_communication` | capability roadmap §1 (customer channels with consent) | channel_missing |
 | `settlements_payouts` | capability roadmap §3 (live payments and settlement) | live payments off |
-| `taxes_invoicing` | not in the roadmap yet (VAT reporting exists in reports; invoicing is new): owner decision | not_implemented |
+| `taxes_invoicing` | capability roadmap §9 (Invoicing: VAT and invoices; future) | not_implemented |
 | `courier_integrations` | capability roadmap §5 | not_implemented |
-| `pos` | not planned (sales channel "pos" is `planned`) | not_implemented |
+| `pos` | capability roadmap §10 (Point of Sale; future) | not_implemented |
 | `vending` | existing `devices.vending` module (preview) | available where the module is active |
 
 Each flag also applies the member's role, using the same rules as `screens`. Configuration and authority flags need
@@ -862,13 +884,14 @@ manager; delegation needs owner; vendor seats never see them.
 
 The app hides these until the matching capability flag is on.
 - **Specialist settings:** enabled skills, authority and notification preferences (§4, §14; Wave 1).
-- **AI credits per specialist** and an ai-usage breakdown by specialist.
+- **AI credits per specialist** and an ai-usage breakdown by specialist (owner-confirmed, D12: included once Core
+  supports it).
   - PR #45's ledger can attribute it: every `foulad_ai_run` row has `specialist`, and the platform report already
     groups by specialist.
   - What is missing is a per-business, per-specialist breakdown in `office.ai_usage` (ADDITIVE:
     `breakdown.by_specialist[]`).
-- **Capability roadmap items:** settlements and payouts (§3), VAT and invoicing (to add to the roadmap), courier
-  (§5) and communication channels (§1).
+- **Capability roadmap items:** settlements and payouts (§3), invoicing with VAT (§9), courier (§5), communication
+  channels (§1), point of sale (§10).
 
 **Reused unchanged** (existing screens and contracts):
 - Business Information;

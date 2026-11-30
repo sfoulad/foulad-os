@@ -20,6 +20,8 @@ Priority order (from catalogue §4, by skills unblocked and merchant value):
 6. Purchasing and suppliers.
 7. Cost of goods.
 8. Waitlist.
+9. Invoicing: VAT and invoices (future).
+10. Point of Sale (future).
 
 ## 1. Customer messaging channels with consent
 
@@ -224,7 +226,79 @@ sellers, not suppliers.
 - **External:** a channel from §1.
 - **Unblocks:** `inventory.back_in_stock_waitlist@1`.
 
-## 9. Sedra-Apple: app work and screens (Apple to complete)
+## 9. Invoicing: VAT and invoices (future; flag `taxes_invoicing`)
+
+Future roadmap only (D13). It does not change Build 13.
+
+**Current state (verified).**
+- Bahrain VAT is configured as the default tax rate of the Bahrain region (`BAHRAIN_VAT_RATE` = 10 in
+  `provision.ts`), so orders carry tax lines.
+- Finance reports include tax totals.
+- `foulad_billing_invoice` exists, but only for Sedra's own subscription invoices to businesses, not for a business
+  invoicing its customers.
+- There is no merchant-to-customer invoice numbering or document, and no VAT return report.
+
+**Native (free).**
+- Merchant tax settings: the VAT registration number, and whether prices include VAT.
+- Sequential invoice numbering per business and an invoice document per order (en/ar, PDF), credit notes for
+  refunds.
+- A VAT summary per period built from order tax lines (`finance.month_end_pack@1` uses it).
+
+**External provider needed.** None for invoices. A future e-invoicing or tax-authority integration, if Bahrain
+requires one, is to verify and would be a provider decision.
+
+**Cost.** None native. Any e-invoicing service: "adds cost: owner approval required".
+
+**Security, compliance.**
+- Bahrain VAT invoice requirements (National Bureau for Revenue; mandatory fields and retention: to verify).
+- Invoices are immutable once issued; corrections only by credit note.
+- Audit trail; business-private customer data.
+
+**Turns on** `taxes_invoicing`. Supports `finance.month_end_pack@1`.
+
+**Phases.**
+1. Tax settings and the VAT summary (free).
+2. Invoice documents and credit notes.
+3. E-invoicing only if required and approved.
+
+## 10. Point of Sale (future; flag `pos`)
+
+Future roadmap only (D13). It does not change Build 13.
+
+**Current state (verified).**
+- The sales-channel catalogue lists `pos` with status `planned`, and inactive (`architecture.ts`).
+- The planned food module names POS as a channel.
+- A device module exists for vending machines (devices, events, vend transactions; preview), which is a precedent
+  for device-signed sales.
+- There is no POS app, register, cash drawer or receipt printing.
+
+**Native on the existing architecture.**
+- A POS sales channel on Medusa: a dedicated sales channel, stock location and order source.
+- Staff sign-in through team roles; cash sessions and float; receipts (en/ar).
+- Offline queueing with signed device requests (reusing the device-signing approach of vending).
+- Cash payments recorded with the existing offline-payment records.
+
+**External provider needed.**
+- Card-present payments need a payment terminal provider or a SoftPOS (tap on phone) provider with Bahrain support
+  (BENEFIT and acquirer options: to verify).
+- Receipt printers and cash drawers are hardware.
+
+**Cost.** Terminal or SoftPOS fees per transaction, and any device or hardware cost: "adds cost: owner approval
+required". No live card payments without owner approval; live payments stay disabled.
+
+**Security, compliance.**
+- PCI requirements for card-present payments (provider scope).
+- Device enrolment and signing; staff accountability per cash session.
+- VAT on receipts (with §9).
+
+**Turns on** `pos`. Unblocks no catalogue skill today. Future skills would be POS-specific (for example cash
+session reconciliation under Zain).
+
+**Phases.**
+1. A POS channel with cash only in the app (free; native), after §9.
+2. Card-present payments only by owner approval.
+
+## 11. Sedra-Apple: app work and screens (Apple to complete)
 
 This section is reserved for Sedra-Apple. It should list, per capability, the screens and flows the app needs (for
 example the inbox and conversation views, delivery tracking on the order screen, purchase orders, the feedback list,
