@@ -223,8 +223,8 @@ await check("data export and account deletion (confirmation, sole owner refused,
   assert(noConfirm.status === 400, "confirmation required")
   // Never send a real, confirmed deletion for the suite's admin identity against a shared target: if it is no longer
   // refused (e.g. it stopped being a sole owner anywhere), the request deletes the QA account and its seats on the
-  // permanent QA businesses (incident 2026-11-30 22:22Z). Only locally, where the seed is disposable.
-  if (PLATFORM) {
+  // permanent QA businesses (incident 2026-11-30 22:22Z). Only against localhost (never via PLATFORM_ADMIN_TESTS), where the seed is disposable.
+  if (/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)) {
     const owner = await http("POST", "/sedra/app/me/delete-request", { token: admin, body: { confirm: "DELETE" } })
     assert(owner.status === 409 && ["platform_admin", "sole_owner"].includes(owner.json.error.details.reason), "admin refused")
   }
