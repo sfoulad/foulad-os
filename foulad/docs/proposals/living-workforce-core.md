@@ -135,17 +135,18 @@ migrations, new releases) overwrites a customised name or appearance.
 | `delegated_capabilities` | ADDITIVE | Capability names this specialist's skills may invoke (§8). |
 | `notification_prefs` | ADDITIVE | `{ channels: ["push","inbox"], quiet_hours: { start: "21:00", end: "08:00", timezone }, min_urgency: passive|active|time_sensitive, muted_until?: ISO, mute_categories?: string[] }`, per specialist per business. Per-person preferences (EXISTS) still apply on top. |
 | `version` | ADDITIVE | Optimistic concurrency (`if_version`), like every business-memory record. |
+| `alias` | PROPOSED (pending owner confirmation; not in the standalone identity PR #48) | Optional short name, 1-12 Unicode characters, used where space is tight. Defaults to the display name; null restores that. |
 
-Defaults (authority: POLICY §2b, role labels as updated for the Merchant information architecture in `sedra-apple-development`, skills PR #3; values supplied by Sedra-Apple). The Arabic role labels remain proposals for owner and Apple review, except Khalid's "المدير", which is approved (D10). The permanent character reference for all six specialists is `docs/CHARACTER_REFERENCE.md` in sfoulad/sedra-ios (branch `feature/b13-characters`). Defaults only apply where no merchant look is set; merchant-customised looks are never overwritten. Looks use the `look:v1` format above.
+Defaults (authority: POLICY §2b, role labels as updated for the Merchant information architecture in `sedra-apple-development`, skills PR #3; values supplied by Sedra-Apple). All Arabic names and short role titles are approved (D10, D15). Personal names are customisable; role titles are standardised and localised and never merchant-editable. The permanent character reference for all six specialists is `docs/CHARACTER_REFERENCE.md` in sfoulad/sedra-ios (branch `feature/b13-characters`). Defaults only apply where no merchant look is set; merchant-customised looks are never overwritten. Looks use the `look:v1` format above.
 
-| key | `default_name` en / ar | `role` en | `role` ar (proposed, for owner and Apple review) | `default_appearance` |
+| key | `default_name` en / ar | `role` en | `role` ar (approved, D15) | `default_appearance` |
 | --- | --- | --- | --- | --- |
-| manager | Khalid / خالد | Business Manager | المدير (approved, D10) | `look:v1:2,0,ghutra,7,none` |
-| sales | Sara / سارة | Sales & Orders | المبيعات والطلبات | `look:v1:0,1,hijab,2,none` |
-| finance | Zain / زين | Finance & Payments | المالية والمدفوعات | `look:v1:2,0,short,4,glasses` |
-| inventory | Ali / علي | Inventory & Operations | المخزون والعمليات | `look:v1:4,3,short,3,none` |
+| manager | Khalid / خالد | Business Manager | المدير | `look:v1:2,0,ghutra,7,none` |
+| sales | Sara / سارة | Sales & Orders | المبيعات | `look:v1:0,1,hijab,2,none` |
+| finance | Zain / زين | Finance & Payments | المالية | `look:v1:2,0,short,4,glasses` |
+| inventory | Ali / علي | Inventory & Operations | المخزون | `look:v1:4,3,short,3,none` |
 | marketing | Maryam / مريم | Marketing | التسويق | `look:v1:3,2,hijab,5,none` |
-| support | Noor / نور | Customer Support | دعم العملاء | `look:v1:1,4,long,6,headset` |
+| support | Noor / نور | Customer Support | الدعم | `look:v1:1,4,long,6,headset` |
 
 Compatibility:
 - The only value changes are in `default_name` and `role`, and both are shape-compatible.
@@ -695,7 +696,12 @@ policy text is not restated here.
 | D12 | AI usage per specialist is included once Core supports it, through the additive per-specialist breakdown in `office.ai_usage` (owner-confirmed in the Core session). | §20 |
 | D13 | Invoicing (VAT and invoices) and Point of Sale are future capability-roadmap items only; Build 13 scope is unchanged (owner-confirmed in the Core session). | capability roadmap §9, §10 |
 
-D7-D9 were relayed by Sedra-Apple; D10-D13 were confirmed directly by the owner in the Core session on 2026-11-30.
+| D14 | Name personalisation ships in Build 13, released standalone and independent of AI: no model, no credits, every plan (PR #48, `feat/specialist-identity`). | §4; PR #48 |
+| D15 | Arabic defaults approved: خالد / المدير, سارة / المبيعات, زين / المالية, علي / المخزون, مريم / التسويق, نور / الدعم. Personal names are customisable; role titles are standardised, localised and never merchant-editable. | §4.1; PR #48 |
+| D16 | Business operating hours, booking availability and workforce office hours are separate concepts. There is no booking fallback, and office hours are visual only (relayed by Sedra-Apple). | §19.1 |
+
+D7-D9 and D16 were relayed by Sedra-Apple; D10-D15 were confirmed directly by the owner in the Core session on
+2026-11-30.
 
 ### Implementation sequencing
 
@@ -880,40 +886,53 @@ capabilities: {
 Each flag also applies the member's role, using the same rules as `screens`. Configuration and authority flags need
 manager; delegation needs owner; vendor seats never see them.
 
-### 19.1 Operating hours (Wave 1, right after capabilities; ADDITIVE)
+### 19.1 Operating hours and workforce office hours (Wave 1, right after capabilities; ADDITIVE)
+
+**Three concepts that are never coupled.**
+1. **Business operating hours:** when the business is open.
+2. **Booking availability** per location and resource. It exists today (`bookings.schedule.*`, `BookingRule`,
+   exceptions) and stays separate.
+3. **AI Workforce office hours:** when the Living Office shows the specialists as present.
+
+Booking availability is never used as a fallback for either of the other two.
 
 **Verified today.**
 - The business has a `timezone` (tenant), returned by `GET /sedra/app/businesses/{t}/dashboard`.
-- There are no structured business-level opening hours; the website contact `opening_hours` is free text.
-- Structured weekly hours exist only per booking location (`bookings.schedule.get`, `BookingRule`: weekday 0-6,
-  `start_time` and `end_time` as HH:MM; several rows for one day mean breaks; plus exceptions).
+- There are no structured business opening hours; the website contact `opening_hours` is free text.
+- Booking locations have their own weekly rules.
 
-**Contract.** Returned in `GET /sedra/app/businesses/{t}/experience`, next to `capabilities`, readable by viewer and
-above:
+**Business operating hours.** Returned in `GET /sedra/app/businesses/{t}/experience`, readable by viewer and above.
+A manager or owner edits them in Business Preferences, and every change is audited.
 
 ```
 operating_hours: {
-  timezone: "Asia/Bahrain",
-  weekly: [{ weekday: 0-6, start_time: "HH:MM", end_time: "HH:MM" }],   // several rows on one day = breaks
+  timezone: "Asia/Bahrain",                                   // IANA
+  weekly: [{ weekday: 0-6, ranges: [{ start: "HH:MM", end: "HH:MM" }] }],
   closed_weekdays: [0-6],
-  source: "business" | "booking_location" | "none"
+  source: "business" | "none"
 }
 ```
 
-**Source order.**
-1. Explicit business hours: a new optional Preferences setting with the `BookingRule` row shape, changed by a
-   manager or owner and audited.
-2. Otherwise, the hours of the business's primary active booking location.
-3. Otherwise, `none`: `weekly` is empty and only `timezone` is set.
+- Several ranges per day are allowed.
+- An overnight range has `end < start`, crosses midnight and counts to its start day (e.g. Thursday 18:00-02:00 is
+  Thursday's).
+- Room is left for exceptions and holidays later (additive fields).
+- `none` means not configured: `weekly` is empty and only `timezone` is set.
 
-**Purpose.**
-- Build 13's day and night Office presentation. Owner requirement: natural day and night behaviour of the
-  specialists, from real state only.
-- Later, the deadline and urgency rules. For example, quiet hours (§7) could default to after-hours.
+**Workforce office hours.**
 
-Holidays and per-specialist availability come later.
+```
+workforce_hours: { source: "business_hours" | "custom" | "default", weekly?: (same shape as operating_hours.weekly) }
+```
 
-**Until it ships**, the app uses the dashboard `timezone` with the default night window 21:00-05:00.
+- The source is `business_hours` when business hours are set, `default` otherwise. `custom` comes later.
+- With nothing configured, the app keeps 21:00-05:00 in business time as night.
+
+**Office hours are visual only.** They never suspend backend automation, monitoring, deadlines or deterministic
+skills. They change only how the Living Office presents the specialists. Quiet hours for notifications (§7) are a
+separate preference.
+
+**Until this ships**, the app uses the dashboard `timezone` with the default night window 21:00-05:00.
 
 ## 20. Needs Core support (hidden until available)
 
