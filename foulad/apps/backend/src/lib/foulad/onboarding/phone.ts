@@ -11,8 +11,8 @@ import { QA_SESSION_PROVIDER, testCredential, testCredentialsEnabled } from "../
 import { maskPhone } from "../redact"
 import { notifyUsers } from "../push"
 import { kvClaimOnce, kvCount, kvGet, kvIncr } from "./kv"
-import { verifyMerchantPhoneCode } from "../shopper-phone/flow"
-import { phoneSmsSnapshot, smsActivated } from "../shopper-phone/settings"
+import { phoneMode, verifyMerchantPhoneCode } from "../shopper-phone/flow"
+import { phoneSmsSnapshot } from "../shopper-phone/settings"
 
 /**
  * Verified mobile numbers for Sedra merchant accounts (owners, managers, employees).
@@ -109,11 +109,13 @@ export function registerPhoneVerifier(v: PhoneVerifier) { verifiers.set(v.id, v)
 
 export function phoneProviderStatus() {
   const live = [...verifiers.values()].filter((v) => v.enabled())
-  // Real numbers: only Core-sent SMS ("sedra"), with the owner's switch, the reCAPTCHA key and the shared SMS
-  // activation within limits (the same rule as shopper phone sign-in, ADR 0018). The "firebase" client token is
-  // accepted for fictional test numbers only.
-  // Also Core's proof that no public client key can send SMS around it (shopper-phone/key-probe.ts).
-  const production = live.some((v) => v.id === "sedra") && process.env.SEDRA_PHONE_PRODUCTION === "1" && !!process.env.SEDRA_PHONE_RECAPTCHA_SITE_KEY && smsActivated(phoneSmsSnapshot()) && keyLockdown().status === "locked"
+  // Real numbers: only Core-sent SMS ("sedra"), and only when the sending path itself would send to real numbers:
+  // phoneMode(..., "merchant") is the one production rule (owner switch, server key, reCAPTCHA key, storefront IP
+  // secret, SMS activation within limits, breaker closed, public-key lockdown proven; ADR 0018). Readiness can then
+  // never say "production" while start answers test_only. The "firebase" client token is for fictional numbers only.
+  const snap = phoneSmsSnapshot()
+  const production = live.some((v) => v.id === "sedra") && !!snap &&
+    phoneMode(process.env, snap, { open_until: snap.breaker_open_until } as any, keyLockdown(), "merchant").mode === "production"
   return {
     providers: live.filter((v) => v.id !== "dev").map((v) => v.id),
     /** Real numbers can be verified (Core-sent SMS is configured, activated and within limits). */

@@ -108,6 +108,22 @@ describe("availability", () => {
     expect(phoneProviderStatus()).toMatchObject({ production: false })
     expect(phoneProviderStatus().providers).not.toContain("sedra")
   })
+  it("readiness follows phoneMode(..., \"merchant\"): never production while sending would answer test_only", () => {
+    setPhoneSmsSnapshotForTests(on)
+    setKeyLockdownForTests("locked")
+    expect(phoneProviderStatus().production).toBe(true)
+    // Each of these keeps start in test_only, so readiness (and the "phone required" policy gate) must not say production.
+    for (const [k, v] of [["SEDRA_STOREFRONT_IP_SECRET", "short"], ["SEDRA_PHONE_PRODUCTION", ""], ["SEDRA_PHONE_RECAPTCHA_SITE_KEY", ""], ["SEDRA_PHONE_VERIFICATION", ""]] as const) {
+      const keep = process.env[k]
+      process.env[k] = v
+      expect([k, phoneProviderStatus().production]).toEqual([k, false])
+      process.env[k] = keep
+    }
+    setPhoneSmsSnapshotForTests({ ...on, breaker_open_until: new Date(Date.now() + 60_000).toISOString() })
+    expect(phoneProviderStatus().production).toBe(false)
+    setPhoneSmsSnapshotForTests(null)
+    expect(phoneProviderStatus().production).toBe(false)
+  })
 })
 
 describe("iOS clients", () => {

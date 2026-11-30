@@ -34,7 +34,9 @@ export function phonePageCsp(nonce: string) {
     "font-src https://fonts.gstatic.com",
     `script-src 'nonce-${nonce}' https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/ https://www.gstatic.com/firebasejs/${FIREBASE_JS_VERSION}/`,
     "frame-src https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/",
-    "connect-src 'self' https://www.google.com/recaptcha/ https://firebaseappcheck.googleapis.com",
+    // The App Check web SDK (firebase 12.0.0: @firebase/app-check 0.11.0) exchanges tokens at
+    // content-firebaseappcheck.googleapis.com; with only firebaseappcheck.googleapis.com the exchange is blocked.
+    "connect-src 'self' https://www.google.com/recaptcha/ https://content-firebaseappcheck.googleapis.com",
     "form-action 'self'",
     "frame-ancestors 'none'",
     "base-uri 'self'",

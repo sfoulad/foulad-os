@@ -22,7 +22,8 @@ import { keyLockdown } from "./shopper-phone/key-probe"
  *   admin's SMS activation is off, a daily or monthly SMS limit is 0, the SMS circuit breaker is open, or the server
  *   key FIREBASE_AUTH_SERVER_API_KEY that Core sends SMS with, or the reCAPTCHA site key Core assesses with
  *   (SEDRA_PHONE_RECAPTCHA_SITE_KEY), or the storefront IP signing secret (SEDRA_STOREFRONT_IP_SECRET), is missing,
- *   or Core has not recently proven that no public client key can send SMS around it (shopper-phone/key-probe.ts),: ADR 0018), "development_log_only" or
+ *   or Core has not recently proven that no public client key can send SMS around it (shopper-phone/key-probe.ts);
+ *   ADR 0018), "development_log_only" or
  *   "monthly_limit_reached" (the email sending cap, email-budget.ts: email is then off until next month).
  *
  * Clients render a method for shoppers only when `production` is true (test tooling may use `available`). Checkout
