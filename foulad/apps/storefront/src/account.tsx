@@ -13,11 +13,12 @@ import { secureHeaders } from "hono/secure-headers"
 import { Store, StoreApiError, type Env } from "./medusa"
 import { money, type Locale } from "./i18n"
 import { safeLocalPath } from "./safe-path"
+import { offeredMethods } from "./sign-in-methods"
 
 /* ------------------------------------------------------------------ text */
 
 const EN = {
-  account: "My account", sign_in: "Sign in", continue_apple: "Continue with Apple", continue_google: "Continue with Google", continue_email: "Continue with email",
+  account: "My account", sign_in: "Sign in", continue_apple: "Continue with Apple", continue_google: "Continue with Google", continue_email: "Continue with email", no_methods: "Sign-in isn't available right now. Please try again later.",
   continue_sedra: "Continue with your Sedra account", email: "Email", code: "Code", send_code: "Send code", verify: "Continue", code_sent: "We sent a 6-digit code to", wrong_email: "Use another email",
   one_account: "One Sedra account works on every Sedra store.", or: "or", password_login: "Sign in with a password", signed_out: "Sign out", orders: "Orders", bookings: "Reservations",
   addresses: "Addresses", wishlist: "Wishlist", profile: "Profile", security: "Sign-in and security", privacy: "Privacy", preferences: "Messages", overview: "Overview",
@@ -37,7 +38,7 @@ const EN = {
   error_code: "That code did not work. Check it or ask for a new one.", error_signin: "We could not sign you in. Please try again.", guest: "Continue as guest", terms_note: "By continuing you agree to the", terms: "Terms", notifications: "Notifications", help: "Help and support", welcome: "Welcome",
 }
 const AR: typeof EN = {
-  account: "حسابي", sign_in: "تسجيل الدخول", continue_apple: "المتابعة باستخدام Apple", continue_google: "المتابعة باستخدام Google", continue_email: "المتابعة بالبريد الإلكتروني",
+  account: "حسابي", sign_in: "تسجيل الدخول", continue_apple: "المتابعة باستخدام Apple", continue_google: "المتابعة باستخدام Google", continue_email: "المتابعة بالبريد الإلكتروني", no_methods: "تسجيل الدخول غير متاح حاليًا. يرجى المحاولة لاحقًا.",
   continue_sedra: "المتابعة بحسابك في سدرة", email: "البريد الإلكتروني", code: "الرمز", send_code: "أرسل الرمز", verify: "متابعة", code_sent: "أرسلنا رمزًا من 6 أرقام إلى", wrong_email: "استخدم بريدًا آخر",
   one_account: "حساب سدرة واحد لكل متاجر سدرة.", or: "أو", password_login: "الدخول بكلمة المرور", signed_out: "تسجيل الخروج", orders: "الطلبات", bookings: "الحجوزات",
   addresses: "العناوين", wishlist: "المفضلة", profile: "الملف الشخصي", security: "الدخول والأمان", privacy: "الخصوصية", preferences: "الرسائل", overview: "نظرة عامة",
@@ -267,8 +268,7 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
       <div class="acct"><AccountNav t={accountText(ctx.locale)} base="/account" active={active} /><div>{body}</div></div>
     </d.Layout>
   )
-  // Unknown providers (endpoint unreachable): offer nothing that may fail; password sign-in stays available.
-  const providers = async (store: Store) => store.customer("GET", "/auth/providers", undefined, { central: true }).catch(() => ({}))
+  const providers = async (store: Store) => offeredMethods(await store.customer("GET", "/auth/providers", undefined, { central: true }).catch(() => null))
   const loginPage = async (c: C, extra: { error?: string; email?: string; codeSent?: boolean } = {}) => {
     const { store, ctx } = await d.context(c)
     const t = accountText(ctx.locale)
@@ -491,7 +491,7 @@ export function hubApp() {
   const API = (c: C) => c.env.MEDUSA_URL.replace(/\/$/, "")
   const safeNext = (c: C, n?: string | null) => safeLocalPath(n, new URL(c.req.url).origin, "/account")
   const page = (c: C, title: string, active: string, body: Child) => c.html(<HubLayout l={L(c)} title={title}><div class="acct"><AccountNav t={accountText(L(c))} base="/account" active={active} central /><div>{body}</div></div></HubLayout>)
-  const signinPage = async (c: C, extra: any = {}) => c.html(<HubLayout l={L(c)} title={accountText(L(c)).sign_in}><SignInChoices t={accountText(L(c))} providers={await S(c).customer("GET", "/auth/providers", undefined, { central: true }).catch(() => ({}))} base="/account/signin" next={extra.next ?? c.req.query("next")} {...extra} /></HubLayout>, extra.error ? 400 : 200)
+  const signinPage = async (c: C, extra: any = {}) => c.html(<HubLayout l={L(c)} title={accountText(L(c)).sign_in}><SignInChoices t={accountText(L(c))} providers={offeredMethods(await S(c).customer("GET", "/auth/providers", undefined, { central: true }).catch(() => null))} base="/account/signin" next={extra.next ?? c.req.query("next")} {...extra} /></HubLayout>, extra.error ? 400 : 200)
 
   hub.get("/account/lang/:l", (c) => { setCookie(c, "sedra_lang", c.req.param("l") === "ar" ? "ar" : "en", { ...P, maxAge: 31536000 }); return c.redirect("/account", 303) })
   hub.get("/account/signin", (c) => { const e = c.req.query("error"), t = accountText(L(c)); return signinPage(c, { error: e === "link_required" ? t.link_required : e ? t.sign_in : undefined }) })

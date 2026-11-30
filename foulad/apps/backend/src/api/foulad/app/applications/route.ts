@@ -5,12 +5,17 @@ import { APP_ACCESS_MODULE } from "../../../../modules/app-access"
 import { TENANT_MODULE } from "../../../../modules/tenant"
 import { FouladError } from "../../../../lib/foulad/errors"
 import { resolveTenant } from "../../../../lib/foulad/pipeline"
+import { includeTestParam, pendingApplicationsSplit } from "../../../../lib/foulad/production-metrics"
 
-/** GET /foulad/app/applications — my applications (waiting-list status). */
+/**
+ * GET /foulad/app/applications — my applications (waiting-list status). pending_in_queue counts production applications
+ * only (QA applications are not in the real queue); a platform admin may pass include_test=1 to count them too.
+ */
 export const GET = appRoute({}, async (req, _b, ctx) => {
   const rows = await (req.scope as any).resolve(APP_ACCESS_MODULE).listVendorApplications({ applicant_user_id: ctx!.actor.id }, { take: 20, order: { created_at: "DESC" } })
-  const [, ahead] = await (req.scope as any).resolve(APP_ACCESS_MODULE).listAndCountVendorApplications({ status: "pending" }, { take: 1 })
-  return { applications: rows, pending_in_queue: ahead }
+  const split = await pendingApplicationsSplit(req.scope)
+  const includeTest = ctx!.actor.platformAdmin === true && includeTestParam((req.query as any)?.include_test)
+  return { applications: rows, pending_in_queue: split.production.pending + (includeTest ? split.qa.pending : 0) }
 })
 
 const Body = z.object({

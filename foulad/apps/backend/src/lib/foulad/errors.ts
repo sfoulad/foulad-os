@@ -50,6 +50,23 @@ export const USER_MESSAGE: Record<FouladErrorCode, { en: string; ar: string }> =
 }
 
 /**
+ * Stable code for an error thrown by the commerce engine (MedusaError `type`) inside a capability. Business-rule
+ * outcomes keep a business code so they are never reported as server errors: not_found -> not_found,
+ * invalid_data -> invalid_input, conflict / duplicate_error / not_allowed -> conflict (409, "cannot be done in the
+ * current state"). Anything else is internal.
+ */
+export function codeForEngineErrorType(type: unknown): FouladErrorCode {
+  switch (type) {
+    case "not_found": return "not_found"
+    case "invalid_data": return "invalid_input"
+    case "conflict":
+    case "duplicate_error":
+    case "not_allowed": return "conflict"
+    default: return "internal"
+  }
+}
+
+/**
  * More specific titles for some details.reason values; they take precedence over the code's title. A suspended
  * business is not a permission problem, so it must not read "You do not have permission to do this".
  */

@@ -3,11 +3,13 @@
  * Creates the "qa-shop" and "qa-market" test fixtures through the admin API (for environments where the seed script cannot
  * run, such as production) and records its keys in the secrets file used by the suites. Idempotent: existing
  * parts are reused; credentials are issued only when missing from the secrets file. Never writes to real
- * businesses (Foulad Store, Midad Store, the Sedra Marketplace); arab-backup (a test business) is the isolation partner. Marks the demo businesses as test businesses.
+ * businesses (Foulad Store, Midad Store, the Sedra Marketplace); arab-backup is the isolation partner. Flags only the QA
+ * fixtures it creates (qa-shop, qa-market) as test businesses; noqat and arab-backup await the owner decision (see 4c).
  *
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... SUPERADMIN_EMAIL=... node qa-fixtures.mjs
  */
 import fs from "node:fs"
+import { QA_FIXTURE_BUSINESSES, isRealBusiness } from "./qa-allowlist.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 // Writes (creates QA businesses, issues keys): a non-local target needs ALLOW_DEMO_MUTATIONS=1.
@@ -32,7 +34,7 @@ const tok = must(await http("POST", "/sedra/app/auth/dev", { body: { secret: pro
 const inv = (cap, input, key) => http("POST", `/sedra/app/invoke/${cap}`, { token: tok, body: { tenant: H, input, ...(key ? { idempotency_key: key } : {}) } })
 
 // 1. Business
-const list = must(await http("GET", `/sedra/app/admin/tenants?q=${H}`, { token: tok }), "tenants")
+const list = must(await http("GET", `/sedra/app/admin/tenants?q=${H}&test=all`, { token: tok }), "tenants")
 let t = (list.tenants ?? list.data ?? []).find((x) => x.handle === H)
 if (!t) {
   const r = must(await http("POST", "/sedra/app/admin/tenants", { token: tok, body: { handle: H, name: "QA Shop (automated tests)", mode: "single", default_locale: "en" } }), "create tenant")
@@ -128,7 +130,7 @@ if (!S.api_clients?.finance) {
 // 4b. QA marketplace with two vendors (the suites never write to the Sedra Marketplace).
 {
   const MH = "qa-market"
-  const found = (must(await http("GET", `/sedra/app/admin/tenants?q=${MH}`, { token: tok }), "tenants").tenants ?? []).find((x) => x.handle === MH)
+  const found = (must(await http("GET", `/sedra/app/admin/tenants?q=${MH}&test=all`, { token: tok }), "tenants").tenants ?? []).find((x) => x.handle === MH)
   if (!found) {
     const r = must(await http("POST", "/sedra/app/admin/tenants", { token: tok, body: { handle: MH, name: "QA Marketplace (automated tests)", mode: "marketplace", default_locale: "en", test_business: true } }), "create qa-market")
     S.tenants = { ...(S.tenants ?? {}), [MH]: { tenant_id: r.tenant.id, publishable_key: r.publishable_key, region_id: S.tenants?.[H]?.region_id ?? null } }
@@ -164,8 +166,14 @@ if (!S.api_clients?.finance) {
   }
 }
 
-// 4c. Demo and leftover test businesses are flagged as test businesses (hidden from public and from reports).
-for (const h of ["noqat", "arab-backup", ...(process.env.EXTRA_TEST_BUSINESSES ?? "").split(",").filter(Boolean)]) {
+// 4c. The QA fixtures this script creates (qa-shop, qa-market) carry the authoritative flag settings.test_business
+// (hidden from public and from reports; the backend's QA classification uses the flag, never the handle).
+// TODO(owner decision, 2026-11-30): noqat and arab-backup are deliberately NOT flagged here (they used to be). Their
+// classification is pending: the owner decides after reading the predeploy dry-run audit
+// (apps/backend/src/migration-scripts/qa-metrics-audit.ts, log line "[sedra] QA metrics audit (dry run, nothing
+// changed)"). Do not add them back, here or through EXTRA_TEST_BUSINESSES, until that decision is recorded.
+const PENDING_OWNER_DECISION = new Set(["noqat", "arab-backup"])
+for (const h of [...QA_FIXTURE_BUSINESSES, ...(process.env.EXTRA_TEST_BUSINESSES ?? "").split(",").filter(Boolean)].filter((x) => !isRealBusiness(x) && !PENDING_OWNER_DECISION.has(x))) {
   const r = await http("POST", `/sedra/app/admin/tenants/${h}`, { token: tok, body: { test_business: true } })
   if (r.status !== 200) console.log(`could not flag ${h}: ${r.status}`)
 }

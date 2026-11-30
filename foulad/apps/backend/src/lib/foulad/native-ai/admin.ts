@@ -3,6 +3,7 @@ import { FouladError } from "../errors"
 import { AI_EXECUTION_MODULE } from "../../../modules/ai-execution"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { isTestBusiness } from "../test-business"
+import { isFlaggedTestBusiness } from "../production-metrics"
 import { CLOSED, MAX_SHARE_OF_CREDITS, approvalThreshold, WARNING_LEVELS, effectiveCap, envEnabled, isOwnerActor, officeActivated, periodOf, runningBuildSha, sameSha, warningLevel, type OfficeActivation } from "./control"
 
 /**
@@ -84,8 +85,19 @@ export async function setControl(c: any, actorId: string, i: z.infer<typeof Cont
 }
 
 /** Ledger totals for a period: overall, and by business, specialist, assignment and model (actual cost). */
-export async function platformUsage(c: any, period = periodOf(new Date())) {
+/**
+ * Platform AI usage for a period. The budget fields (committed_usd_e4, warning_level, cap) always count every
+ * non-simulated run, because QA runs spend real credits. The breakdowns (`by`) are production only by default: runs on
+ * test businesses (authoritative flag settings.test_business) are summed under `qa` and listed in `by` only with
+ * includeTest.
+ */
+export async function platformUsage(c: any, period = periodOf(new Date()), o: { includeTest?: boolean } = {}) {
   const runs = await c.resolve(AI_EXECUTION_MODULE).listAiRuns({ period }, { take: 100000 })
+  const tenantIds = [...new Set(runs.map((r: any) => r.tenant_id).filter(Boolean))] as string[]
+  const tenants = tenantIds.length ? await c.resolve(TENANT_MODULE).listTenants({ id: tenantIds }, { take: tenantIds.length, select: ["id", "settings"] }) : []
+  const testTenant = new Set(tenants.filter((t: any) => isFlaggedTestBusiness(t)).map((t: any) => t.id))
+  const qa = { runs: 0, used_usd_e4: 0, reserved_usd_e4: 0, businesses: 0 }
+  qa.businesses = testTenant.size
   const add = (m: Record<string, any>, k: string, r: any) => {
     const b = (m[k] ??= { used_usd_e4: 0, reserved_usd_e4: 0, runs: 0, refused: 0, failed: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 })
     b.runs++
@@ -97,9 +109,18 @@ export async function platformUsage(c: any, period = periodOf(new Date())) {
   }
   const by = { business: {} as Record<string, any>, specialist: {} as Record<string, any>, assignment: {} as Record<string, any>, model: {} as Record<string, any> }
   const simulated = { runs: 0, usd_e4: 0 }
+  let committedAll = 0 // QA runs not listed in `by` (they still spend real credits)
   for (const r of runs) {
     // Fake-provider activity is never real spend: counted apart, never in the totals below.
     if (r.simulated) { simulated.runs++; simulated.usd_e4 += r.actual_usd_e4 ?? r.reserved_usd_e4; continue }
+    const isQa = testTenant.has(r.tenant_id)
+    if (isQa) {
+      qa.runs++
+      if (["reserved", "running"].includes(r.status)) qa.reserved_usd_e4 += r.reserved_usd_e4
+      else qa.used_usd_e4 += r.actual_usd_e4 ?? r.reserved_usd_e4
+      committedAll += ["reserved", "running"].includes(r.status) ? r.reserved_usd_e4 : r.actual_usd_e4 ?? r.reserved_usd_e4
+      if (!o.includeTest) continue
+    }
     add(by.business, r.tenant_id, r)
     add(by.specialist, r.specialist ?? "none", r)
     if (r.assignment_id) add(by.assignment, r.assignment_id, r)
@@ -107,11 +128,16 @@ export async function platformUsage(c: any, period = periodOf(new Date())) {
   }
   const row = await currentControl(c)
   const ctl = row ? { ...CLOSED, ...row } : CLOSED
-  const committed = Object.values(by.business).reduce((s: number, b: any) => s + b.used_usd_e4 + b.reserved_usd_e4, 0)
+  const listed = Object.values(by.business).reduce((s: number, b: any) => s + b.used_usd_e4 + b.reserved_usd_e4, 0)
+  // Budget: every real (non-simulated) run, production and QA. When QA runs are listed in `by` they are already in it.
+  const committed = listed + (o.includeTest ? 0 : committedAll)
+  const productionCommitted = listed - (o.includeTest ? qa.used_usd_e4 + qa.reserved_usd_e4 : 0)
   return {
     period, committed_usd_e4: committed, credits_usd_e4: ctl.period_credit_usd_e4, ceiling_share: MAX_SHARE_OF_CREDITS, effective_cap_usd_e4: effectiveCap(ctl),
     reserve_usd_e4: ctl.period_credit_usd_e4 != null ? ctl.period_credit_usd_e4 - (effectiveCap(ctl) ?? 0) : null,
     warning_level: warningLevel(ctl, committed), suspended_at: ctl.suspended_at ?? null, by, simulated,
+    test_data_included: o.includeTest === true, production_committed_usd_e4: productionCommitted,
+    qa: { ...qa, description: "Runs on test businesses (QA). Real spend: included in committed_usd_e4; listed in `by` only with include_test=1." },
   }
 }
 

@@ -2,7 +2,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { DEVICE_MODULE } from "../../modules/device"
 import { tenantsOfCart } from "./onboarding/commercial-gate"
-import { customerProviders } from "./customer-auth"
+import { offeredSignInMethods } from "./customer-auth-status"
 import { FouladError } from "./errors"
 
 /**
@@ -29,9 +29,14 @@ export function platformDefaultRequiresSignIn(env: Record<string, string | undef
   return env.SEDRA_SIGN_IN_REQUIRED_DEFAULT === "1"
 }
 
-export function liveSignInMethods(): SignInMethods {
-  const p = customerProviders()
-  return { email: !!p.email, apple: !!p.apple, google: !!p.google, phone: !!p.phone }
+/**
+ * Methods that count as "live" for a sign-in requirement: those Core offers to shoppers (customer-auth-status.ts
+ * offeredSignInMethods), i.e. production-ready (configured, validated and switched on by the owner). In production
+ * this is exactly productionSignInMethods(): phone with Firebase test numbers only does not count. A local
+ * development or test process also counts test-only methods, so local checkout flows keep working.
+ */
+export function liveSignInMethods(env: Record<string, string | undefined> = process.env): SignInMethods {
+  return offeredSignInMethods(env)
 }
 
 /**
