@@ -67,9 +67,12 @@ needs that follow-up (support) to recover the address.
 ownership is properly verified, recovery is audited, existing sessions are revoked where necessary, and no account
 is transferred based solely on a matching email address." Shopper accounts: the claimant creates a one-time proof
 code from a sign-in made within 10 minutes with a method that proves the address; a platform administrator (a person
-in an app session, never credentials or MCP) uses it with a reason. The holder's address becomes a placeholder and
-nothing else of that account changes; a holder method that used the address is removed and the holder's tokens are
-revoked; the claimant gets the address. Audited with hashed ids; the claimant is emailed and the holder notified in
+in an app session, never credentials or MCP) previews, then confirms with a reason. Never when the holder has a
+verified Google or Apple method for the address (also one stored before `email_authoritative`, such as Google
+Workspace) or a verified phone. The holder's address becomes a placeholder and nothing else of that account changes;
+its email-and-password (or unverified) methods for the address are removed and its tokens revoked (server-only marker
+on its auth identities); the claimant gets the address. The audit row is written first; the code is used atomically
+once. Audited with hashed ids; the claimant is emailed and the holder notified in
 the account. Procedure: runbook, "Shopper email recovery". Merchant accounts are not covered yet (follow-up).
 
 **Guarded by.** `src/lib/foulad/__tests__/provider-account-linking.unit.spec.ts` (route-level: Google, Apple, session

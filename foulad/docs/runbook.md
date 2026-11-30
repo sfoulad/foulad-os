@@ -39,13 +39,20 @@ after a fresh proof; a matching email alone never suffices.
 1. **Ask the customer for a proof code.** They sign in again at sedra.one/account with the method that proves the
    address (within the last 10 minutes) and call `POST /sedra/customer/account/email-recovery/proof`. The code
    (`sdr_rcv_…`) works once, for 15 minutes. A password sign-in cannot create one.
-2. **Recover.** A platform administrator, signed in to the Sedra app (never with API credentials or through MCP), calls
-   `POST /sedra/app/admin/customers/email-recovery { proof_code, reason }`. Every condition is checked again.
-3. **What changes.** The claimant's placeholder becomes the proven address. The other account's address becomes
-   `recovered.<hash>@customers.sedra.invalid`; nothing else changes (no deletion, no merge, no order moves). If one of
-   its sign-in methods used the address, that method is removed and its customer tokens are revoked on every Sedra
-   customer route and the store handoff (stock `/store` routes accept them until they expire, at most a day).
-4. **Records.** Audit rows `customer.email_recovery.proof` (claimant) and `admin.customers.email_recovery` (admin,
+2. **Preview.** A platform administrator, signed in to the Sedra app (never with API credentials or through MCP), calls
+   `POST /sedra/app/admin/customers/email-recovery { proof_code, reason }`. The answer lists the sign-in method kinds
+   of both accounts and what would be removed (no personal data); the code stays valid. If the other account has a
+   verified Google or Apple method for the address (for example a Google Workspace account) or a verified phone, the
+   answer is `409 holder_verified`: do not recover; contact both people instead.
+3. **Recover.** Repeat with `confirm: true`. The audit row is written first (if it cannot be written, nothing changes:
+   `503 audit_unavailable`). The code works once. Every condition is checked again.
+4. **What changes.** The claimant's placeholder becomes the proven address. The other account's address becomes
+   `recovered.<hash>@customers.sedra.invalid`; nothing else changes (no deletion, no merge, no order moves). Its
+   email-and-password (or unverified) methods for the address are removed, and its customer tokens are revoked by a
+   server-only marker on its auth identities: Sedra customer routes, the store handoff and the stock
+   `/store/customers/me*` routes refuse them (401); a new sign-in with a remaining Sedra method works. Residual risk:
+   other stock `/store` routes and cookie sessions accept an old token until it expires (at most a day).
+5. **Records.** Audit rows `customer.email_recovery.proof` (claimant) and `admin.customers.email_recovery` (admin,
    reason, proof method, hashed account ids, time). The claimant is emailed (when email is configured; the result
    says `claimant_notified`), and the other account gets an in-account notice. Guest orders move only when the
    claimant claims them under the normal rules.
