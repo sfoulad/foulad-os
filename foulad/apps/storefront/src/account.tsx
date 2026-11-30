@@ -12,6 +12,7 @@ import { getCookie, setCookie, deleteCookie } from "hono/cookie"
 import { secureHeaders } from "hono/secure-headers"
 import { Store, StoreApiError, type Env } from "./medusa"
 import { money, type Locale } from "./i18n"
+import { safeLocalPath } from "./safe-path"
 
 /* ------------------------------------------------------------------ text */
 
@@ -256,7 +257,7 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
     try {
       const r = await store.customer("POST", "/auth/email/verify", { email: String(f.email ?? ""), code: String(f.code ?? "").trim() })
       await d.signIn(c, r.token)
-      return c.redirect(String(f.next ?? "").startsWith("/") && !String(f.next).startsWith("//") ? String(f.next) : "/account", 303)
+      return c.redirect(safeLocalPath(f.next, new URL(c.req.url).origin, "", "/account"), 303)
     } catch (e) { return loginPage(c, { email: String(f.email ?? ""), codeSent: true, error: e instanceof StoreApiError ? e.message : "Error" }) }
   })
   // Apple, Google and the central Sedra account: sign in at sedra.one/account, come back with a one-time code.
@@ -368,10 +369,10 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
   app.post("/account/wishlist", async (c) => {
     const r = await authed(c)
     const f = await c.req.parseBody()
-    const back = String(f.back ?? "/account/wishlist")
+    const back = safeLocalPath(f.back, new URL(c.req.url).origin, "", "/account/wishlist")
     if (!r) return c.redirect(`/account/login?next=${encodeURIComponent(back)}`, 303)
     await r.store.customer("POST", "/account/wishlist", { product_id: String(f.product_id ?? "") }).catch(() => null)
-    return c.redirect(back.startsWith("/") && !back.startsWith("//") ? back : "/account/wishlist", 303)
+    return c.redirect(back, 303)
   })
   app.post("/account/wishlist/:id/delete", async (c) => {
     const r = await authed(c); if (!r) return c.redirect("/account/login", 303)
@@ -443,7 +444,7 @@ export function hubApp() {
   const L = (c: C): Locale => (getCookie(c, "sedra_lang") === "ar" ? "ar" : "en")
   const S = (c: C) => new Store({ ...c.env, PUBLISHABLE_KEY: "" }, getCookie(c, "sedra_ct"))
   const API = (c: C) => c.env.MEDUSA_URL.replace(/\/$/, "")
-  const safeNext = (n?: string | null) => (n && /^\/account(\/|\?|$)/.test(n) ? n : "/account")
+  const safeNext = (c: C, n?: string | null) => safeLocalPath(n, new URL(c.req.url).origin, "/account")
   const page = (c: C, title: string, active: string, body: Child) => c.html(<HubLayout l={L(c)} title={title}><div class="acct"><AccountNav t={accountText(L(c))} base="/account" active={active} central /><div>{body}</div></div></HubLayout>)
   const signinPage = async (c: C, extra: any = {}) => c.html(<HubLayout l={L(c)} title={accountText(L(c)).sign_in}><SignInChoices t={accountText(L(c))} providers={await S(c).customer("GET", "/auth/providers", undefined, { central: true }).catch(() => ({ email: true }))} base="/account/signin" next={extra.next ?? c.req.query("next")} {...extra} /></HubLayout>, extra.error ? 400 : 200)
 
@@ -460,19 +461,19 @@ export function hubApp() {
     try {
       const r = await S(c).customer("POST", "/auth/email/verify", { email: String(f.email ?? ""), code: String(f.code ?? "").trim() }, { central: true })
       setCookie(c, "sedra_ct", r.token, { ...P, maxAge: 60 * 60 * 24 * 14 })
-      return c.redirect(safeNext(String(f.next ?? "")), 303)
+      return c.redirect(safeNext(c, String(f.next ?? "")), 303)
     } catch (e) { return signinPage(c, { email: String(f.email ?? ""), codeSent: true, next: String(f.next ?? ""), error: e instanceof StoreApiError ? e.message : "Error" }) }
   })
   hub.get("/account/signin/via/:p", (c) => {
     const p = c.req.param("p") === "apple" ? "apple" : "google"
-    return c.redirect(`${API(c)}/sedra/customer/auth/${p}/start?return_to=${encodeURIComponent(`${HUB.replace("/account", "")}${safeNext(c.req.query("next"))}`)}`, 302)
+    return c.redirect(`${API(c)}/sedra/customer/auth/${p}/start?return_to=${encodeURIComponent(`${HUB.replace("/account", "")}${safeNext(c, c.req.query("next"))}`)}`, 302)
   })
   hub.get("/account/signin/complete", async (c) => {
     try {
       const r = await S(c).customer("POST", "/auth/complete", { code: c.req.query("code") ?? "" }, { central: true })
       setCookie(c, "sedra_ct", r.token, { ...P, maxAge: 60 * 60 * 24 * 14 })
       const back = r.return_to && r.return_to.startsWith(HUB.replace("/account", "")) ? new URL(r.return_to).pathname + new URL(r.return_to).search : "/account"
-      return c.redirect(safeNext(back), 303)
+      return c.redirect(safeNext(c, back), 303)
     } catch { return c.redirect("/account/signin?error=expired", 303) }
   })
   // A store asks the central account to sign its visitor in: one-time PKCE code bound to that store.

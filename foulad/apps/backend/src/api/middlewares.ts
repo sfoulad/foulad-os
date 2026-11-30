@@ -11,6 +11,7 @@ import { sendError } from "../lib/foulad/http"
 import { deliveryAddressCheck } from "../lib/foulad/address/delivery"
 import { assertQaBookingPaymentAllowed, assertQaCheckoutAllowed } from "../lib/foulad/qa-customer"
 import { adminInviteEmailGuard } from "../lib/foulad/admin-invite-guard"
+import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../lib/foulad/checkout-sign-in-guards"
 
 /**
  * Core Medusa Admin routes are NOT tenant-aware, so they are reserved for
@@ -143,6 +144,8 @@ async function deliveryAddressGuard(req: MedusaRequest, res: MedusaResponse, nex
   }
 }
 
+// Checkout authentication policy guards: lib/foulad/checkout-sign-in-guards.ts (ADR 0016).
+
 export default defineMiddlewares({
   routes: [
     // Payment providers (inside the payment module) need the application container; see lib/foulad/root-container.
@@ -183,8 +186,8 @@ export default defineMiddlewares({
     { matcher: "/store/foulad/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/carts/:id/promotions", methods: ["POST"], middlewares: [tenantPromotionGuard] },
-    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard] },
-    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [qaCustomerGuard, commercialCartGuard, deliveryAddressGuard] },
+    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInGuard] },
+    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInSessionGuard] },
     { matcher: "/store/foulad/carts/*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/carts/*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
   ],

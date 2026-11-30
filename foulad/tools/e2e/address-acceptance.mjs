@@ -8,10 +8,11 @@
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... node address-acceptance.mjs
  */
 import fs from "node:fs"
+import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
-const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
+const S = await loadFixtures() // QA_* environment variables in production acceptance, else the SECRETS file (lib/env-fixtures.mjs)
 const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)
 if (!local && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error(`Refusing to write against ${BASE} without ALLOW_DEMO_MUTATIONS=1`); process.exit(2) }
 const PK = S.tenants["qa-shop"].publishable_key
@@ -46,6 +47,12 @@ const pol = (key, value) => IS_ADMIN ? http("POST", "/sedra/app/admin/onboarding
 await pol("delivery_address_enforcement", "warn")
 let skipped = 0
 const adminOnly = async (name, fn) => { if (IS_ADMIN) return check(name, fn); skipped++; console.log(`  skip ${name} (platform admin, local only)`) }
+// Restock above what earlier runs' unpaid test orders already reserve, so "available" never reaches zero.
+async function stockWithHeadroom(path, token, tenant, variantId, loc, base) {
+  const rows = (await http("POST", `${path}/inventory.levels.list`, { token, body: { tenant, input: {} } })).json?.data ?? []
+  const row = rows.find((r) => r.variant_id === variantId && r.location_id === loc)
+  return (row?.reserved_quantity ?? 0) + base
+}
 const ctx = {}
 const uniqueBuilding = () => String(800 + crypto.randomInt(0, 9000))
 
@@ -133,7 +140,7 @@ await check("checkout: saved address reused; incomplete Bahrain delivery refused
   const variant = prods.filter((p) => p.handle !== "qa-shop-gan-charger-65w").flatMap((p) => p.variants)[0]
   const OP = S.api_clients.operator.token
   const loc = (await http("POST", "/sedra/agent/invoke/inventory.stock_locations.list", { token: OP, body: { tenant: "qa-shop", input: {} } })).json?.data?.[0]?.id
-  if (loc) await http("POST", "/sedra/agent/invoke/inventory.levels.set", { token: OP, body: { tenant: "qa-shop", input: { variant_id: variant.id, location_id: loc, stocked_quantity: 50 }, idempotency_key: `restock-${rid()}` } })
+  if (loc) await http("POST", "/sedra/agent/invoke/inventory.levels.set", { token: OP, body: { tenant: "qa-shop", input: { variant_id: variant.id, location_id: loc, stocked_quantity: await stockWithHeadroom("/sedra/agent/invoke", OP, "qa-shop", variant.id, loc, 50) }, idempotency_key: `restock-${rid()}` } })
   await http("POST", `/store/carts/${cart.id}/line-items`, { token: ctx.cust.token, pk: PK, body: { variant_id: variant.id, quantity: 1 } })
   const bad = await http("POST", `/store/sedra/carts/${cart.id}/delivery-address`, { token: ctx.cust.token, pk: PK, body: { address: { country_code: "bh", recipient_name: "Layla QA", phone: "+97336000002", block: "322" } } })
   assert(bad.status === 200 && bad.json.ok === false && bad.json.enforcement === "warn", show(bad))

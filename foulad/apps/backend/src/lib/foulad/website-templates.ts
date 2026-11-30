@@ -5,6 +5,7 @@ import { tenantCategoryIds, scopedProductIds } from "./scope"
 import { listOptions } from "./capabilities/delivery"
 import { offlineConfig } from "./offline-payments"
 import { FouladError } from "./errors"
+import { deliveryFeature, pickupFeature } from "./website-claims"
 
 /**
  * Professional starting websites built from the business's REAL data: its name, logo, categories, products,
@@ -13,7 +14,6 @@ import { FouladError } from "./errors"
  * is an ordinary draft in the one website configuration format, editable in the Sedra app and by AI.
  */
 type C = any
-const fmt = (n: number, cur: string) => `${n.toFixed(cur === "bhd" || cur === "kwd" || cur === "omr" ? 3 : 2)} ${cur.toUpperCase()}`
 
 export async function professionalDraft(c: C, tenantId: string, o: { theme_id?: string; keep_colors?: boolean; motion?: "none" | "subtle" | "expressive" } = {}): Promise<{ theme_id: string; draft: SiteConfigT; facts_used: string[] }> {
   const t = await c.resolve(TENANT_MODULE).retrieveTenant(tenantId)
@@ -36,13 +36,11 @@ export async function professionalDraft(c: C, tenantId: string, o: { theme_id?: 
 
   const features: any[] = []
   if (delivery.length) {
-    const min = Math.min(...delivery.map((d: any) => Number(d.amount ?? 0)))
-    features.push({ icon: "delivery", title: { en: "Home delivery", ar: "توصيل للمنازل" }, text: { en: min > 0 ? `Delivery from ${fmt(min, cur)}` : "Free delivery", ar: min > 0 ? `التوصيل ابتداءً من ${fmt(min, cur)}` : "توصيل مجاني" } })
+    features.push(deliveryFeature(delivery, cur))
     facts.push(`delivery options (${delivery.length})`)
   }
   if (pickup.length) {
-    const p = pickup[0]
-    features.push({ icon: "pickup", title: { en: "Pickup available", ar: "الاستلام متاح" }, text: { en: p.pickup?.name ?? p.name, ar: p.name_ar ?? p.pickup?.name ?? p.name } })
+    features.push(pickupFeature(pickup[0]))
     facts.push(`pickup points (${pickup.length})`)
   }
   if (pay.cash_on_delivery?.enabled) { features.push({ icon: "payment", title: { en: "Cash on delivery", ar: "الدفع عند التوصيل" } }); facts.push("cash on delivery enabled") }

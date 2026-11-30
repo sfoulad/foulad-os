@@ -8,10 +8,11 @@
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... node customer-accounts-acceptance.mjs
  */
 import fs from "node:fs"
+import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
-const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
+const S = await loadFixtures() // QA_* environment variables in production acceptance, else the SECRETS file (lib/env-fixtures.mjs)
 {
   const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)
   if (!local && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error(`Refusing to write against ${BASE} without ALLOW_DEMO_MUTATIONS=1`); process.exit(2) }
@@ -39,11 +40,17 @@ async function emailSignIn(email) {
 }
 const me = (tok, path, opts = {}) => http(opts.method ?? "GET", `/sedra/customer${path}`, { token: tok, pk: opts.store ? PK : undefined, body: opts.body })
 const ctx = {}
+// Restock above what earlier runs' unpaid test orders already reserve, so "available" never reaches zero.
+async function stockWithHeadroom(path, token, tenant, variantId, loc, base) {
+  const rows = (await http("POST", `${path}/inventory.levels.list`, { token, body: { tenant, input: {} } })).json?.data ?? []
+  const row = rows.find((r) => r.variant_id === variantId && r.location_id === loc)
+  return (row?.reserved_quantity ?? 0) + base
+}
 // Self-healing fixture: top up the QA product this suite buys (QA operator credential, QA Shop only).
 async function restock(variantId) {
   const OP = S.api_clients.operator.token
   const loc = (await http("POST", "/sedra/agent/invoke/inventory.stock_locations.list", { token: OP, body: { tenant: "qa-shop", input: {} } })).json?.data?.[0]?.id
-  if (loc) await http("POST", "/sedra/agent/invoke/inventory.levels.set", { token: OP, body: { tenant: "qa-shop", input: { variant_id: variantId, location_id: loc, stocked_quantity: 50 }, idempotency_key: `restock-${rid()}` } })
+  if (loc) await http("POST", "/sedra/agent/invoke/inventory.levels.set", { token: OP, body: { tenant: "qa-shop", input: { variant_id: variantId, location_id: loc, stocked_quantity: await stockWithHeadroom("/sedra/agent/invoke", OP, "qa-shop", variantId, loc, 50) }, idempotency_key: `restock-${rid()}` } })
 }
 async function anyVariant(tn) {
   const prods = (await http("GET", `/store/products?region_id=${tn.region_id}&limit=50`, { pk: PK })).json.products
@@ -125,6 +132,35 @@ await check("cancellation request goes to the business; nothing is cancelled aut
   assert(twice.status === 409, `second request ${twice.status}`)
   const ro = await me(ctx.A.token, `/account/orders/${ctx.order.id}/reorder`)
   assert(ro.json.items.length === 1, "reorder items")
+})
+
+await check("cancellation is once-only under concurrency: 8 simultaneous requests on a fresh order -> exactly one accepted, the rest 409", async () => {
+  const tn = (await http("GET", "/store/sedra/tenant", { pk: PK })).json.tenant
+  const cart = (await http("POST", "/store/carts", { token: ctx.A.token, pk: PK, body: { region_id: tn.region_id } })).json.cart
+  const v = await anyVariant(tn)
+  // Reservations from earlier runs can hold the fixed stock; give this test business product ample stock first.
+  const OP = S.api_clients.operator.token
+  const loc = (await http("POST", "/sedra/agent/invoke/inventory.stock_locations.list", { token: OP, body: { tenant: "qa-shop", input: {} } })).json?.data?.[0]?.id
+  if (loc) await http("POST", "/sedra/agent/invoke/inventory.levels.set", { token: OP, body: { tenant: "qa-shop", input: { variant_id: v.id, location_id: loc, stocked_quantity: 100000 }, idempotency_key: `restock-${rid()}` } })
+  const li = await http("POST", `/store/carts/${cart.id}/line-items`, { token: ctx.A.token, pk: PK, body: { variant_id: v.id, quantity: 1 } })
+  assert(li.status === 200, `line item ${li.status} ${JSON.stringify(li.json).slice(0, 160)}`)
+  const addr = { first_name: "Layla", last_name: "QA", address_1: ctx.addr.address_1, address_2: "Flat 22", city: "Seef", country_code: "bh", phone: "+97333000000" }
+  await http("POST", `/store/carts/${cart.id}`, { token: ctx.A.token, pk: PK, body: { shipping_address: addr, billing_address: addr } })
+  const opt = (await http("GET", `/store/shipping-options?cart_id=${cart.id}`, { pk: PK })).json.shipping_options?.[0]
+  if (opt) await http("POST", `/store/carts/${cart.id}/shipping-methods`, { token: ctx.A.token, pk: PK, body: { option_id: opt.id } })
+  const pc = (await http("POST", "/store/payment-collections", { token: ctx.A.token, pk: PK, body: { cart_id: cart.id } })).json.payment_collection
+  await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { token: ctx.A.token, pk: PK, body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
+  const done = await http("POST", `/store/carts/${cart.id}/complete`, { token: ctx.A.token, pk: PK })
+  const orderId = done.json?.order?.id
+  assert(orderId, `order ${JSON.stringify(done.json).slice(0, 200)}`)
+  const N = 8
+  const rs = await Promise.all(Array.from({ length: N }, (_, i) => me(ctx.A.token, `/account/orders/${orderId}/request`, { method: "POST", store: true, body: { kind: "cancel", reason: `concurrent ${i}` } })))
+  const ok = rs.filter((r) => r.status === 200).length, conflict = rs.filter((r) => r.status === 409).length
+  assert(ok === 1 && conflict === N - 1, `accepted ${ok}, refused ${conflict}, statuses ${rs.map((r) => r.status).join(",")}`)
+  const d = (await me(ctx.A.token, `/account/orders/${orderId}`)).json
+  assert(d.requests.filter((r) => r.kind === "cancel").length === 1, `stored cancel requests ${d.requests.length}`)
+  const again = await me(ctx.A.token, `/account/orders/${orderId}/request`, { method: "POST", body: { kind: "cancel", reason: "later" } })
+  assert(again.status === 409, `sequential repeat ${again.status}`)
 })
 
 await check("isolation: another customer cannot see or act on this order; no store-wide data", async () => {

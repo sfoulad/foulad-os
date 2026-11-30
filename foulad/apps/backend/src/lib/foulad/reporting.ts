@@ -268,9 +268,27 @@ export async function salesReport(c: C, f: Filters, opts: { breakdowns?: boolean
   return out
 }
 
+/** Payment statuses that mean "money still expected". A canceled order or reservation is never waiting for payment. */
+const UNPAID_STATUSES = new Set(["not_paid", "partially_paid"])
+
+/**
+ * Rows a transaction list shows. With an unpaid filter (not_paid or partially_paid) canceled rows are left out,
+ * unless includeCanceled is true. Without an unpaid filter canceled rows stay (marked canceled), unless
+ * includeCanceled is explicitly false.
+ */
+export function transactionRows(rows: SaleRow[], paymentStatus: string | undefined, includeCanceled?: boolean): SaleRow[] {
+  const include = includeCanceled ?? !(paymentStatus && UNPAID_STATUSES.has(paymentStatus))
+  return include ? rows : rows.filter((r) => !r.canceled)
+}
+
+/** The include_canceled query parameter: "true" or "false"; anything else means "use the default". */
+export function includeCanceledParam(v: unknown): boolean | undefined {
+  return v === "true" || v === true ? true : v === "false" || v === false ? false : undefined
+}
+
 /** Transactions behind the same report (same filters), newest first by default. sort: created_at | -created_at | total | -total. */
-export async function salesTransactions(c: C, f: Filters) {
-  const rows = await salesRows(c, f)
+export async function salesTransactions(c: C, f: Filters, opts: { includeCanceled?: boolean } = {}) {
+  const rows = transactionRows(await salesRows(c, f), f.payment_status, opts.includeCanceled)
   const dir = f.sort?.startsWith("-") ? -1 : 1
   const key = (f.sort ?? "-created_at").replace(/^-/, "")
   if (!["created_at", "total"].includes(key)) throw new FouladError("invalid_input", "sort must be created_at or total (prefix - for descending)")

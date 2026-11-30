@@ -46,6 +46,14 @@ export const USER_MESSAGE: Record<FouladErrorCode, { en: string; ar: string }> =
   unavailable: { en: "This is temporarily unavailable. Try again shortly", ar: "هذا غير متاح مؤقتًا. حاول مرة أخرى بعد قليل" },
 }
 
+/**
+ * More specific titles for some details.reason values; they take precedence over the code's title. A suspended
+ * business is not a permission problem, so it must not read "You do not have permission to do this".
+ */
+export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
+  business_suspended: { en: "This business is suspended. Changes are disabled until it is reactivated", ar: "هذا النشاط التجاري موقوف. التعديلات معطلة حتى تتم إعادة تفعيله" },
+}
+
 /** Predictable, machine-readable error used across REST, MCP and devices. */
 export class FouladError extends Error {
   code: FouladErrorCode
@@ -61,6 +69,9 @@ export class FouladError extends Error {
     this.userMessage = userMessage
   }
   toJSON() {
-    return { code: this.code, message: this.message, ...(this.details ? { details: this.details } : {}), user_message: this.userMessage ?? USER_MESSAGE[this.code] }
+    // An error's own en/ar message first, then the per-reason one, then the per-code title.
+    const reason = (this.details as { reason?: unknown } | undefined)?.reason
+    const specific = typeof reason === "string" && Object.prototype.hasOwnProperty.call(REASON_USER_MESSAGE, reason) ? REASON_USER_MESSAGE[reason] : undefined
+    return { code: this.code, message: this.message, ...(this.details ? { details: this.details } : {}), user_message: this.userMessage ?? specific ?? USER_MESSAGE[this.code] }
   }
 }
