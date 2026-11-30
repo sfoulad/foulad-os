@@ -90,11 +90,13 @@ Linking rules:
   carry and the store handoff keeps; a token refreshed by `/auth/token/refresh` has none and counts as not recent), refuses another account's method (`409 identity_in_use`), never
   merges, and is audited (`customer.sign_in_methods.link`, `…link_refused`). The account web page has no "add a
   method" button yet (follow-up).
-- **Step-up (SMS ownership is not enough).** Linking, unlinking, a name or email change, account deletion and
-  guest-order claims need a sign-in within 10 minutes with a strong method (email code, or Google/Apple/password with
-  a proven email); a phone session gets `403 step_up_required` with `methods`. A phone session sees orders,
-  reservations, addresses and the export only when nothing predates its phone method. Tokens carry `sedra_amr`
-  (ADR 0017).
+- **Step-up (SMS ownership is not enough; ADR 0017).** Linking, unlinking, a name or email change, account deletion,
+  the data export and guest-order claims need a sign-in within 10 minutes with a strong method (email code, or
+  Google/Apple/password with a proven email): `403 step_up_required` with `methods` otherwise. A phone session sees
+  only data created since its own sign-in (`sf_since`): on an older account, order, reservation and address lists,
+  the profile, sign-in methods, preferences, wishlist and saved cart are refused, single items created before the
+  sign-in are refused, and it can never request a link code. Tokens carry `auth_time`, `sedra_amr` and `sf_since`
+  (kept by refresh and the store handoff).
 - **Adding a sign-in method to an existing account** (owner decision 2026-11-30: no silent merging; proof of ownership;
   the same rules for web, Apple and future apps). Every link needs a sign-in within the last 10 minutes AND a fresh,
   successful sign-in with the method being added. The method attaches to the signed-in account (its orders and history

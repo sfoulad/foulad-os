@@ -272,12 +272,21 @@ export const AMR_OF: Record<string, "email_code" | "google" | "apple" | "phone" 
   sedra_email: "email_code", sedra_google: "google", sedra_apple: "apple", sedra_phone: "phone", emailpass: "emailpass",
 }
 
-export function mintCustomerToken(c: C, customerId: string, authIdentityId: string, provider: string) {
+/**
+ * A Sedra customer token. Claims beyond Medusa's (ADR 0017, stable names reused by phone OTP):
+ * - auth_time: when the person actually signed in (seconds); kept unchanged by refresh and the store handoff;
+ * - sedra_amr: the sign-in method, derived from the provider (never from client input);
+ * - sf_since: for a PHONE sign-in, the session's own sign-in time: the session sees only data created since then
+ *   (step-up.ts phoneSessionCutoff). Kept by refresh and handoff.
+ * `keep` re-mints a refreshed token with the original auth_time and sf_since.
+ */
+export function mintCustomerToken(c: C, customerId: string, authIdentityId: string, provider: string, keep: { auth_time?: number; sf_since?: number | null } = {}) {
   const { http } = c.resolve(ContainerRegistrationKeys.CONFIG_MODULE).projectConfig
+  const authTime = keep.auth_time ?? Math.floor(Date.now() / 1000)
+  const amr = AMR_OF[provider]
+  const sfSince = keep.sf_since ?? (amr === "phone" ? authTime : null)
   const token = generateJwtToken(
-    // auth_time: when this sign-in happened (seconds); refreshes do not renew it (see requireRecentCustomerSignIn).
-    // sedra_amr: the sign-in method (see step-up.ts); the step-up gate verifies it against the auth identity.
-    { actor_id: customerId, actor_type: "customer", auth_identity_id: authIdentityId, auth_provider: provider, auth_time: Math.floor(Date.now() / 1000), ...(AMR_OF[provider] ? { sedra_amr: AMR_OF[provider] } : {}), mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { customer_id: customerId }, user_metadata: {} },
+    { actor_id: customerId, actor_type: "customer", auth_identity_id: authIdentityId, auth_provider: provider, auth_time: authTime, ...(amr ? { sedra_amr: amr } : {}), ...(sfSince ? { sf_since: sfSince } : {}), mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { customer_id: customerId }, user_metadata: {} },
     { secret: http.jwtSecret!, expiresIn: http.jwtExpiresIn, jwtOptions: http.jwtOptions } as any
   )
   return { token, token_type: "Bearer" }
@@ -352,6 +361,12 @@ export function customerAuthTime(authorization?: string): number | null {
 export function customerAmr(authorization?: string): string | null {
   const t = (jwt.decode(String(authorization ?? "").replace(/^Bearer\s+/i, "")) as any)?.sedra_amr
   return typeof t === "string" ? t : null
+}
+
+/** The `sf_since` claim of a customer token (a phone session's visibility window), or null. */
+export function customerSfSince(authorization?: string): number | null {
+  const t = (jwt.decode(String(authorization ?? "").replace(/^Bearer\s+/i, "")) as any)?.sf_since
+  return typeof t === "number" && Number.isFinite(t) ? t : null
 }
 
 /** A shopper adds a sign-in method only within 10 minutes of signing in (as the app's linkIdentity). */
@@ -439,6 +454,11 @@ export async function linkCustomerSignInMethod(c: C, customerId: string, authori
   return withLinkAudit(c, customerId, provider, async () => {
     await strongGate(c, customerId, authorization)
     const ident = await verifyCustomerIdent(provider, idToken, nonce, null, c)
+    // ADR 0018: a client-obtained Firebase token proves a REAL number only through Core-sent SMS (#80/#81). Until then
+    // only fictional test numbers can be linked this way.
+    if (ident.provider === "sedra_phone" && !isTestPhoneNumber(ident.phone ?? "")) {
+      throw new FouladError("conflict", "Add your phone number through the phone verification in the Sedra app", { reason: "phone_flow_required" })
+    }
     await linkIdentToCustomer(c, customerId, ident)
     if (ident.provider === "sedra_phone" && ident.phone) await recordPhoneVerification(c, ident.subject, ident.phone)
   })

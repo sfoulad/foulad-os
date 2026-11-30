@@ -11,6 +11,8 @@ import { sendError } from "../lib/foulad/http"
 import { deliveryAddressCheck } from "../lib/foulad/address/delivery"
 import { assertQaBookingPaymentAllowed, assertQaCheckoutAllowed } from "../lib/foulad/qa-customer"
 import { adminInviteEmailGuard } from "../lib/foulad/admin-invite-guard"
+import { customerTokenRefresh } from "../lib/foulad/customer-token-refresh"
+import { phoneSessionGuard, type PhoneGate } from "../lib/foulad/step-up"
 import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../lib/foulad/checkout-sign-in-guards"
 import { assertDeliveryOptionsUsable, deliveryOptionRefusalBody, isDeliveryOptionRefusal } from "../lib/foulad/delivery-option-guard"
 
@@ -169,11 +171,44 @@ async function deliveryOptionGuard(req: MedusaRequest, res: MedusaResponse, next
 
 // Checkout authentication policy guards: lib/foulad/checkout-sign-in-guards.ts (ADR 0016).
 
+/**
+ * Phone sessions on store routes (owner rule 2026-11-30: SMS ownership alone never exposes a previous owner's data;
+ * lib/foulad/step-up.ts). Every customer-authenticated store route that returns or changes account data is listed,
+ * for the /store/sedra and /store/foulad paths and Medusa's stock routes; the route-table test
+ * (phone-session-routes.unit.spec.ts) fails when a new customer route is not covered.
+ */
+const phoneCustomerAuth = authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })
+const profileChange = (req: any): PhoneGate | null => (["first_name", "last_name", "email", "phone", "metadata"].some((k) => req.body?.[k] !== undefined) ? "strong" : null)
+export const PHONE_GATED: [string, string[], PhoneGate | ((req: any) => PhoneGate | null)][] = [
+  ...["/store/sedra", "/store/foulad"].flatMap((p) => [
+    [`${p}/account`, ["GET"], "history"],
+    [`${p}/account/data-export`, ["GET"], "strong"],
+    [`${p}/account/delete-request`, ["POST"], "strong"],
+    [`${p}/orders`, ["GET"], "history"],
+    [`${p}/customers/link`, ["POST"], "history"],
+    [`${p}/booking/bookings`, ["GET"], "history"],
+    [`${p}/booking/bookings/:id`, ["GET"], { table: "foulad_booking", param: "id" }],
+    [`${p}/booking/bookings/:id/cancel`, ["POST"], { table: "foulad_booking", param: "id" }],
+    [`${p}/booking/bookings/:id/reschedule`, ["POST"], { table: "foulad_booking", param: "id" }],
+    [`${p}/booking/bookings/:id/confirm`, ["POST"], { table: "foulad_booking", param: "id" }],
+    [`${p}/booking/bookings/:id/payment`, ["POST"], { table: "foulad_booking", param: "id" }],
+  ] as [string, string[], PhoneGate][]),
+  ["/store/orders", ["GET"], "history"],
+  ["/store/orders/:id", ["GET"], { table: "order", param: "id" }],
+  ["/store/customers/me", ["GET"], "history"],
+  ["/store/customers/me", ["POST"], profileChange],
+  ["/store/customers/me/addresses", ["GET"], "history"],
+  ["/store/customers/me/addresses/:address_id", ["GET", "POST", "DELETE"], { table: "customer_address", param: "address_id" }],
+]
+
 export default defineMiddlewares({
   routes: [
     // Payment providers (inside the payment module) need the application container; see lib/foulad/root-container.
     { matcher: "*", middlewares: [(req: any, _res: any, next: any) => { setRootContainer(req.scope); next() }] },
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
+    // Customer token refresh keeps auth_time and a phone session's window (sf_since); other tokens use Medusa's route.
+    { matcher: "/auth/token/refresh", methods: ["POST"], middlewares: [customerTokenRefresh] },
+    ...PHONE_GATED.map(([matcher, methods, gate]) => ({ matcher, methods, middlewares: [phoneCustomerAuth, phoneSessionGuard(gate)] })) as any[],
     // An accepted admin invitation always gets the invitation's email (ADR 0017).
     { matcher: "/admin/invites/accept", methods: ["POST"], middlewares: [adminInviteEmailGuard] },
     // Profile photos are sent as base64 JSON (at most 2 MB decoded); everything else keeps the default limit.

@@ -30,6 +30,11 @@ import { POST as claimOrders } from "../../../api/foulad/customer/account/claim-
 import { GET as listAddresses } from "../../../api/foulad/customer/account/addresses/route"
 import { GET as exportData } from "../../../api/foulad/customer/account/export/route"
 import { GET as listOrders } from "../../../api/foulad/customer/account/orders/route"
+import { GET as getOrder } from "../../../api/foulad/customer/account/orders/[id]/route"
+import { GET as getProfile } from "../../../api/foulad/customer/account/profile/route"
+import { GET as listMethods } from "../../../api/foulad/customer/account/sign-in-methods/route"
+import { GET as getPrefs } from "../../../api/foulad/customer/account/preferences/route"
+import { GET as getWishlist } from "../../../api/foulad/customer/account/wishlist/route"
 import { linkIdentToCustomer, mintCustomerToken } from "../customer-auth"
 import { exchangeHandoff, startHandoff } from "../customers"
 
@@ -37,11 +42,13 @@ const WEB = "159424665790-store.apps.googleusercontent.com"
 const pem = privateKey.export({ type: "pkcs8", format: "pem" }) as string
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex")
 const googleToken = (claims: Record<string, unknown>) => jwt.sign({ iss: "https://accounts.google.com", aud: WEB, azp: WEB, email_verified: true, ...claims }, pem, { algorithm: "RS256", keyid: "k", expiresIn: 300 })
-const phoneToken = (sub: string) => jwt.sign({ iss: "https://securetoken.google.com/sedra-test", aud: "sedra-test", sub, phone_number: "+97333001122", auth_time: Math.floor(Date.now() / 1000), firebase: { sign_in_provider: "phone" } }, pem, { algorithm: "RS256", keyid: "k", expiresIn: 300 })
+/** A Firebase phone token; the default number is a fictional test number (ADR 0018: real numbers need Core-sent SMS). */
+const phoneToken = (sub: string, number = "+16505550123") => jwt.sign({ iss: "https://securetoken.google.com/sedra-test", aud: "sedra-test", sub, phone_number: number, auth_time: Math.floor(Date.now() / 1000), firebase: { sign_in_provider: "phone" } }, pem, { algorithm: "RS256", keyid: "k", expiresIn: 300 })
 
-function world(o: { priorHistory?: boolean } = {}) {
+/** `accountCreated`: when cus_me was created (default: a day ago). `items`: created_at of orders/addresses/bookings by id. */
+function world(o: { accountCreated?: Date; items?: Record<string, Date> } = {}) {
   created.customers.length = 0
-  const customers = [{ id: "cus_me", email: "me@outlook.com", has_account: true }, { id: "cus_other", email: "other@gmail.com", has_account: true }]
+  const customers = [{ id: "cus_me", email: "me@outlook.com", has_account: true, created_at: o.accountCreated ?? new Date(Date.now() - 864e5) }, { id: "cus_other", email: "other@gmail.com", has_account: true, created_at: new Date(Date.now() - 864e5) }]
   const pis: any[] = [
     { id: "pi_me", provider: "emailpass", entity_id: "me@outlook.com", auth_identity_id: "ai_me", customer_id: "cus_me", user_metadata: {}, created_at: new Date() },
     { id: "pi_other", provider: "sedra_google", entity_id: "g-taken", auth_identity_id: "ai_other", customer_id: "cus_other", user_metadata: { email: "other@gmail.com" }, created_at: new Date() },
@@ -64,7 +71,7 @@ function world(o: { priorHistory?: boolean } = {}) {
       [Modules.CUSTOMER]: { listCustomerAddresses: async () => [], updateCustomers: async () => ({}), listCustomers: async (f: any) => customers.filter((c: any) => Object.entries(f).every(([key, v]: [string, any]) => (v && typeof v === "object" && "$ilike" in v ? String(c[key]).toLowerCase() === String(v.$ilike).replace(/\\([\\%_])/g, "$1").toLowerCase() : c[key] === v))) },
       [Modules.CACHE]: { set: async (k: string, v: any) => { cache.set(k, v) }, get: async (k: string) => cache.get(k), invalidate: async (k: string) => { cache.delete(k) } },
       [ContainerRegistrationKeys.PG_CONNECTION]: { raw: async (sql: string, a: any[]) => {
-        if (/sedra_prior_history/.test(sql)) return { rows: o.priorHistory ? [{ "?column?": 1 }] : [] }
+        if (/sedra_item_created/.test(sql)) return { rows: o.items?.[a[0]] ? [{ created_at: o.items[a[0]] }] : [] }
         if (/sedra_proven_holder/.test(sql)) {
           const [except, e] = a
           const hit = pis.find((p) => p.customer_id !== except && ((p.provider === "sedra_email" && String(p.entity_id).toLowerCase() === e) || (String(p.user_metadata?.email ?? "").toLowerCase() === e && p.user_metadata?.email_authoritative === true)))
@@ -196,6 +203,15 @@ describe("email code link (web and apps)", () => {
   })
 })
 
+describe("apps: a client-obtained Firebase token links only a fictional test number (ADR 0018)", () => {
+  it("a real number is refused with phone_flow_required and nothing is linked", async () => {
+    const w = world()
+    const r = await call(addMethod, w.container, { provider: "phone", id_token: phoneToken("fb-real", "+97333001122") }, "cus_me", bearer("cus_me"))
+    expect([r.statusCode, r.body.error.details]).toEqual([409, { reason: "phone_flow_required" }])
+    expect(w.pis.some((p) => p.entity_id === "fb-real")).toBe(false)
+  })
+})
+
 describe("apps: POST /sedra/customer/account/sign-in-methods follows the same rules", () => {
   it("adds a verified phone with a fresh Firebase token; refuses one that belongs to another account", async () => {
     const w = world()
@@ -277,7 +293,7 @@ describe("no duplicate account for an email that is already another account's pr
 
 describe("step-up: SMS ownership alone never authorises account changes or exposes earlier history", () => {
   /** A phone session: the account has a phone method (authid_phone_<id>) besides its email-code method. */
-  function phoneWorld(o: { priorHistory?: boolean } = {}) {
+  function phoneWorld(o: { accountCreated?: Date; items?: Record<string, Date> } = {}) {
     const w = world(o)
     w.pis.push({ id: "pi_me_phone", provider: "sedra_phone", entity_id: "fb-me", auth_identity_id: "authid_phone_cus_me", customer_id: "cus_me", user_metadata: {}, created_at: new Date() })
     return w
@@ -292,12 +308,20 @@ describe("step-up: SMS ownership alone never authorises account changes or expos
   it("customer tokens carry sedra_amr from the sign-in method, and the store handoff keeps it", async () => {
     const w = world()
     for (const [provider, amr] of [["sedra_email", "email_code"], ["sedra_google", "google"], ["sedra_apple", "apple"], ["sedra_phone", "phone"], ["emailpass", "emailpass"]]) {
-      expect((jwt.decode(mintCustomerToken(w.container, "cus_me", "ai", provider).token) as any).sedra_amr).toBe(amr)
+      const t = jwt.decode(mintCustomerToken(w.container, "cus_me", "ai", provider).token) as any
+      expect(t.sedra_amr).toBe(amr)
+      // A phone sign-in's window starts at its own sign-in time.
+      expect(t.sf_since).toBe(amr === "phone" ? t.auth_time : undefined)
     }
     const challenge = crypto.createHash("sha256").update("v".repeat(43)).digest("base64url")
     ;(w.container as any).resolve = ((orig: any) => (k: string) => (k === "foulad_website" ? { listDomains: async () => [] } : k === Modules.AUTH ? { ...orig(k), retrieveAuthIdentity: async () => ({ id: "ai", app_metadata: { customer_id: "cus_me" }, provider_identities: [] }) } : orig(k)))(w.container.resolve)
-    const { code } = await startHandoff(w.container, { actor_id: "cus_me", auth_identity_id: "ai" }, "localhost", challenge, 123, "phone")
-    expect((jwt.decode((await exchangeHandoff(w.container, "local", code, "v".repeat(43), "localhost")).token) as any)).toMatchObject({ auth_time: 123, sedra_amr: "phone" })
+    // The auth identity's method decides sedra_amr (here a phone method), whatever the inbound token claimed; the
+    // phone window (sf_since) is kept.
+    ;(w.container as any).resolve = ((orig: any) => (k: string) => (k === Modules.AUTH ? { ...orig(k), retrieveAuthIdentity: async () => ({ id: "ai", app_metadata: { customer_id: "cus_me" }, provider_identities: [{ provider: "sedra_phone" }] }) } : orig(k)))(w.container.resolve)
+    const { code } = await startHandoff(w.container, { actor_id: "cus_me", auth_identity_id: "ai" }, "localhost", challenge, 123, 120)
+    expect((jwt.decode((await exchangeHandoff(w.container, "local", code, "v".repeat(43), "localhost")).token) as any)).toMatchObject({ auth_time: 123, sedra_amr: "phone", sf_since: 120 })
+    const g = await startHandoff(w.container, { actor_id: "cus_me", auth_identity_id: "ai" }, "localhost", challenge, 456, null)
+    expect((jwt.decode((await exchangeHandoff(w.container, "local", g.code, "v".repeat(43), "localhost")).token) as any)).toMatchObject({ auth_time: 456, sedra_amr: "phone", sf_since: 456 })
   })
   it("a phone session cannot link, unlink, change name, delete the account or claim orders: 403 step_up_required with the strong methods", async () => {
     const w = phoneWorld()
@@ -317,9 +341,10 @@ describe("step-up: SMS ownership alone never authorises account changes or expos
     }
     expect(w.pis.find((p) => p.id === "pi_me")).toBeTruthy()
   })
-  it("the same changes pass with a strong session (email code); saving unchanged details needs no step-up", async () => {
+  it("the same changes pass with a strong session (email code); in an older account a phone session cannot save the profile at all", async () => {
     const w = phoneWorld()
-    expect((await callWith(saveProfile, w, { phone: "+97333000000" }, phone())).statusCode).toBe(200)
+    expect((await callWith(saveProfile, w, { phone: "+97333000000" }, phone())).statusCode).toBe(403)
+    expect((await callWith(saveProfile, phoneWorld({ accountCreated: new Date(Date.now() - 30e3) }), { phone: "+97333000000" }, phone())).statusCode).toBe(200)
     expect((await callWith(saveProfile, w, { first_name: "Mallory" }, bearer("cus_me"))).statusCode).toBe(200)
     expect((await callWith(linkStart, w, { provider: "google", binding_hash: "a".repeat(64) }, bearer("cus_me"))).statusCode).toBe(200)
   })
@@ -335,13 +360,36 @@ describe("step-up: SMS ownership alone never authorises account changes or expos
     const r = await callWith(linkStart, w, { provider: "google", binding_hash: "a".repeat(64) }, bearer("cus_me", 0, "google", "authid_g3"))
     expect([r.statusCode, r.body.error.details.reason]).toEqual([403, "step_up_required"])
   })
-  it("history: a phone session sees addresses, orders and the export only when nothing predates its phone method", async () => {
-    for (const [h, label] of [[listAddresses, "addresses"], [listOrders, "orders"], [exportData, "export"]] as const) {
-      const before = await callWith(h, phoneWorld({ priorHistory: true }), undefined, phone())
-      expect([label, before.statusCode, before.body?.error?.details?.reason]).toEqual([label, 403, "step_up_required"])
+  it("history: a phone session on an older account is refused lists, profile, preferences, wishlist, cart and the export; a strong session is not", async () => {
+    for (const [h, label] of [[listAddresses, "addresses"], [listOrders, "orders"], [exportData, "export"], [getProfile, "profile"], [listMethods, "sign-in methods"], [getPrefs, "preferences"], [getWishlist, "wishlist"]] as const) {
+      const r = await callWith(h, phoneWorld(), undefined, phone())
+      expect([label, r.statusCode, r.body?.error?.details?.reason]).toEqual([label, 403, "step_up_required"])
     }
-    expect((await callWith(listAddresses, phoneWorld({ priorHistory: false }), undefined, phone())).statusCode).toBe(200)
-    expect((await callWith(listAddresses, phoneWorld({ priorHistory: true }), undefined, bearer("cus_me"))).statusCode).toBe(200)
+    expect((await callWith(listAddresses, phoneWorld(), undefined, bearer("cus_me"))).statusCode).toBe(200)
+  })
+  it("a phone-FIRST account: an order placed after sign-up but before this session is hidden; one placed in this session is visible", async () => {
+    const signUp = new Date(Date.now() - 3 * 864e5)
+    const sessionStart = Math.floor(Date.now() / 1000) - 600
+    const w = phoneWorld({ accountCreated: signUp, items: { order_old: new Date(Date.now() - 864e5), order_new: new Date(Date.now() - 60e3) } })
+    const token = `Bearer ${jwt.sign({ actor_id: "cus_me", actor_type: "customer", auth_identity_id: "authid_phone_cus_me", sedra_amr: "phone", auth_time: sessionStart, sf_since: sessionStart }, "s".repeat(32))}`
+    const old = await callWith(getOrder, w, undefined, token, { id: "order_old" })
+    expect([old.statusCode, old.body?.error?.details?.reason]).toEqual([403, "step_up_required"])
+    const fresh = await callWith(getOrder, w, undefined, token, { id: "order_new" })
+    expect(fresh.body?.error?.details?.reason).not.toBe("step_up_required")
+    const list = await callWith(listOrders, w, undefined, token)
+    expect([list.statusCode, list.body.error.details.reason]).toEqual([403, "step_up_required"])
+  })
+  it("an account created in this phone session sees its own data", async () => {
+    const w = phoneWorld({ accountCreated: new Date(Date.now() - 30e3) })
+    expect((await callWith(listAddresses, w, undefined, bearer("cus_me", 0, "phone", "authid_phone_cus_me"))).statusCode).toBe(200)
+  })
+  it("a phone session can never request a link code, and every link path (web start, complete, email, app token) is refused", async () => {
+    const w = phoneWorld()
+    for (const [label, h, body] of [["email start", emailStart, { email: "x@gmail.com" }], ["web start", linkStart, { provider: "google", binding_hash: "a".repeat(64) }], ["web complete", linkComplete, { code: "sdr_lnk_" + "c".repeat(30), binding: "b".repeat(64) }], ["email verify", emailVerify, { email: "x@gmail.com", code: "123456" }], ["app google", addMethod, { provider: "google", id_token: "eyJ" + "x".repeat(30) }], ["app phone", addMethod, { provider: "phone", id_token: phoneToken("fb-q") }]] as const) {
+      const r = await callWith(h, w, body, phone())
+      expect([label, r.statusCode, r.body?.error?.details?.reason]).toEqual([label, 403, "step_up_required"])
+    }
+    expect(w.logs.join("\n")).not.toMatch(/code=/)
   })
 })
 
@@ -362,5 +410,30 @@ describe("joins and concurrency", () => {
     expect(results.map((x) => x.status).sort()).toEqual(["fulfilled", "rejected"])
     const holders = new Set(w.pis.filter((p) => p.entity_id === "shared@gmail.com" || p.user_metadata?.email === "shared@gmail.com").map((p) => p.customer_id))
     expect(holders.size).toBe(1)
+  })
+})
+
+describe("token refresh keeps the sign-in time and a phone session's window", () => {
+  const { customerTokenRefresh } = require("../customer-token-refresh")
+  const run = async (w: any, authorization: string) => {
+    const req: any = { scope: w.container, headers: { authorization } }
+    const res: any = { statusCode: 0, status(n: number) { this.statusCode = n; return this }, json(b: any) { this.body = b; return this } }
+    const next = jest.fn()
+    await customerTokenRefresh(req, res, next)
+    return { res, next }
+  }
+  it("re-mints with the same auth_time and sf_since, sedra_amr from the provider", async () => {
+    const w = world()
+    ;(w.container as any).resolve = ((orig: any) => (k: string) => (k === Modules.AUTH ? { ...orig(k), listAuthIdentities: async () => [{ id: "authid_phone", app_metadata: { customer_id: "cus_me" } }] } : orig(k)))(w.container.resolve)
+    const old = `Bearer ${jwt.sign({ actor_id: "cus_me", actor_type: "customer", auth_identity_id: "authid_phone", auth_provider: "sedra_phone", sedra_amr: "email_code", auth_time: 1000, sf_since: 1000 }, "s".repeat(32))}`
+    const { res, next } = await run(w, old)
+    expect(next).not.toHaveBeenCalled()
+    expect(jwt.decode(res.body.token)).toMatchObject({ auth_time: 1000, sf_since: 1000, sedra_amr: "phone" })
+  })
+  it("refuses a token whose auth identity is gone; leaves stock tokens (no auth_time) to Medusa", async () => {
+    const w = world()
+    ;(w.container as any).resolve = ((orig: any) => (k: string) => (k === Modules.AUTH ? { ...orig(k), listAuthIdentities: async () => [] } : orig(k)))(w.container.resolve)
+    expect((await run(w, `Bearer ${jwt.sign({ actor_id: "cus_me", actor_type: "customer", auth_identity_id: "gone", auth_time: 5 }, "s".repeat(32))}`)).res.statusCode).toBe(401)
+    expect((await run(w, `Bearer ${jwt.sign({ actor_id: "cus_me", actor_type: "customer", auth_identity_id: "x" }, "s".repeat(32))}`)).next).toHaveBeenCalled()
   })
 })

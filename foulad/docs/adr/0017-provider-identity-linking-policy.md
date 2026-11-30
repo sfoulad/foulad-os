@@ -65,19 +65,32 @@ needs that follow-up (support) to recover the address.
 
 **Shopper step-up (owner requirement, 2026-11-30).** "SMS ownership alone must never expose a previous owner's
 sensitive data. Require additional ownership verification for account recovery, sensitive history and account
-changes." Every Sedra customer token carries `sedra_amr`, the method of the sign-in that minted it, next to
-`auth_time`. Values (stable; phone OTP reuses them): `email_code`, `google`, `apple`, `phone`, `emailpass`. It is set
-at sign-in (`mintCustomerToken`) and kept by the store handoff; stock Medusa tokens (refresh, email-and-password
-login) carry neither claim. The claim is never trusted alone: `src/lib/foulad/step-up.ts` checks it against the token's
-auth identity. A STRONG method is a proven non-phone method: an email code, Google or Apple with a proven email, or
-email and password at the account's own proven address.
-- `requireStrongRecentSignIn`: a strong sign-in within 10 minutes, for every link (start, complete, email, app),
-  unlink, a name or email change, account deletion and guest-order claims. Otherwise `403 step_up_required` with
-  `methods` (the strong method kinds the account has) or `403 recent_auth_required`.
-- `requireStepUpForPriorHistory`: a phone session sees orders, reservations, addresses and the data export only when
-  nothing of them predates its phone method; otherwise it needs the strong step-up.
+changes." Code: `src/lib/foulad/step-up.ts` (reused by phone OTP, #80).
+
+Token claims of every Sedra customer token (stable names and meanings):
+- `auth_time`: when the person signed in (seconds). Kept unchanged by refresh (`/auth/token/refresh`, re-minted by
+  `customer-token-refresh.ts`) and the store handoff.
+- `sedra_amr`: the method of that sign-in: `email_code`, `google`, `apple`, `phone` or `emailpass`. Always derived from
+  the provider or the auth identity on the server (sign-in, refresh, handoff exchange), never copied from a token.
+- `sf_since`: for a phone sign-in, its own `auth_time`: the start of the session's visibility window. Kept by refresh
+  and handoff (a phone handoff without it gets the sign-in time, or now).
+
+A STRONG method is a proven non-phone method: an email code, Google or Apple with a proven email, or email and
+password at the account's own proven address.
+- `requireStrongRecentSignIn`: a strong sign-in within 10 minutes, for every link (web start and complete, email, app
+  token), unlink, a name or email change, account deletion, the data export and guest-order claims. Otherwise
+  `403 step_up_required` with `methods` (the strong method kinds the account has), or `403 recent_auth_required`.
+- `phoneSessionCutoff`: a PHONE session (its auth identity is a phone method) sees only data created since `sf_since`;
+  an account created inside the window shows everything. Gates (`requirePhoneGate`, the customer route option
+  `stepUp`, and the store middleware `phoneSessionGuard` with the `PHONE_GATED` table in `api/middlewares.ts`):
+  `history` (a list or the profile: refused while the account is older than the window), an item (refused when
+  created before the window), `never` (always refused: requesting a link code) and `strong`.
+- A phone session cannot add any sign-in method (every link path needs a strong session). A Firebase token from the
+  client can link only a fictional test number; a real number needs Core-sent SMS (ADR 0018, #80):
+  `409 phone_flow_required`.
+- Every customer-authenticated route is covered: `phone-session-routes.unit.spec.ts` walks the route files.
 
 **Guarded by.** `src/lib/foulad/__tests__/provider-account-linking.unit.spec.ts` (route-level: Google, Apple, session
 linking, invitations, super-admin bootstrap, shopper sign-in, guest claims, case-insensitive matching, recent
 sign-in and audit), `provider-tokens.unit.spec.ts` (token checks), `provider-linking-audit.unit.spec.ts` (the audit),
-`shopper-account-linking.unit.spec.ts` (linking and step-up).
+`shopper-account-linking.unit.spec.ts` (linking and step-up), `phone-session-routes.unit.spec.ts` (every route).

@@ -68,27 +68,77 @@ export async function requireStrongRecentSignIn(c: C, customerId: string, author
   if (!s.row || !(await strongMethod(c, s.row, await customerOf(c, customerId)))) throw stepUpRequired(await strongMethodKinds(c, customerId))
 }
 
+/* ---------------------------------------------------------------- phone sessions: the visibility window */
+
 /**
- * The gate for sensitive history (orders, reservations, addresses, data export): a PHONE session (verified against
- * its auth identity) sees it only for history created after that phone method was added to the account; older
- * history needs a strong, recent sign-in. Other sessions are unaffected.
+ * A PHONE session (the token's auth identity is a phone sign-in method, or its `sedra_amr` says phone) sees only what
+ * was created since its own sign-in: `sf_since` in the token (set to the phone sign-in's `auth_time`, kept on refresh
+ * and on the store handoff). Older data (a previous owner's, since carriers reassign numbers) needs a strong step-up.
+ * Returns the cutoff in seconds, or null when the session sees everything: not a phone session, or an account created
+ * at or after the cutoff (all of it is this person's). Reusable by phone OTP (#80).
  */
-export async function requireStepUpForPriorHistory(c: C, customerId: string, authorization?: string) {
-  const claims = claimsOf(authorization)
-  if (!claims.auth_identity_id) return
-  const rows = (await identitiesOf(c, customerId)).filter((r) => r.auth_identity_id === claims.auth_identity_id)
-  const phone = rows.find((r) => r.provider === "sedra_phone")
-  if (!phone) return
-  if (!(await hasHistoryBefore(c, customerId, new Date(phone.created_at)))) return
-  await requireStrongRecentSignIn(c, customerId, authorization)
+export type PhoneCtx = { scope: C; headers: Record<string, any>; auth_context?: any; customerId: string }
+const SKEW_S = 60
+export async function phoneSessionCutoff(ctx: PhoneCtx): Promise<{ phone: boolean; cutoff: number | null }> {
+  const claims = claimsOf(ctx.headers?.authorization)
+  const aiId = ctx.auth_context?.auth_identity_id ?? claims.auth_identity_id
+  const rows = aiId ? (await identitiesOf(ctx.scope, ctx.customerId)).filter((r) => r.auth_identity_id === aiId) : []
+  const phone = rows.some((r) => r.provider === "sedra_phone") || claims.sedra_amr === "phone"
+  if (!phone) return { phone: false, cutoff: null }
+  const num = (v: any) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null)
+  // Without a readable sign-in time (a cookie session, an older token) only data from now on is visible.
+  const cutoff = num(claims.sf_since) ?? num(claims.auth_time) ?? Math.floor(Date.now() / 1000)
+  const cu = await customerOf(ctx.scope, ctx.customerId)
+  const created = cu?.created_at ? Math.floor(new Date(cu.created_at).getTime() / 1000) : 0
+  return { phone: true, cutoff: created >= cutoff - SKEW_S ? null : cutoff }
 }
 
-/** Orders, saved addresses or reservations of this customer created before `t`. */
-async function hasHistoryBefore(c: C, customerId: string, t: Date) {
-  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
-    `/* sedra_prior_history */ select 1 from "order" where customer_id = ? and deleted_at is null and created_at < ?
-      union all select 1 from customer_address where customer_id = ? and deleted_at is null and created_at < ?
-      union all select 1 from foulad_booking where customer_id = ? and deleted_at is null and created_at < ?
-      limit 1`, [customerId, t, customerId, t, customerId, t])
-  return (rows as any[]).length > 0
+export type PhoneGate =
+  | "strong" // a strong, recent sign-in (account changes, deletion, export, links)
+  | "history" // a phone session is refused while older data exists in the account (the whole list is older-scoped)
+  | "never" // a phone session is always refused (for example sending a link code)
+  | { table: "order" | "customer_address" | "foulad_booking"; param: string } // one item: visible when created after the cutoff
+
+/** Applies a gate for a customer session (403 step_up_required, `methods` = the strong methods available). */
+export async function requirePhoneGate(ctx: PhoneCtx, gate: PhoneGate) {
+  if (gate === "strong") return requireStrongRecentSignIn(ctx.scope, ctx.customerId, ctx.headers?.authorization)
+  const v = await phoneSessionCutoff(ctx)
+  if (!v.phone) return
+  if (gate === "never") throw stepUpRequired(await strongMethodKinds(ctx.scope, ctx.customerId))
+  if (v.cutoff === null) return
+  if (gate === "history") throw stepUpRequired(await strongMethodKinds(ctx.scope, ctx.customerId))
+  const id = String((ctx as any).params?.[gate.param] ?? "")
+  const created = await createdAtOf(ctx.scope, gate.table, id)
+  if (created === null || created < v.cutoff - SKEW_S) throw stepUpRequired(await strongMethodKinds(ctx.scope, ctx.customerId))
+}
+
+async function createdAtOf(c: C, table: string, id: string): Promise<number | null> {
+  if (!id) return null
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`/* sedra_item_created */ select created_at from "${table}" where id = ? limit 1`, [id])
+  const t = (rows as any[])[0]?.created_at
+  return t ? Math.floor(new Date(t).getTime() / 1000) : null
+}
+
+/**
+ * Store routes (stock and /store/sedra|foulad): the same gate as a middleware, keyed on the customer session
+ * (`req.auth_context` from Medusa's authenticate, bearer or cookie). Non-customer requests pass untouched.
+ */
+export function phoneSessionGuard(gate: PhoneGate | ((req: any) => PhoneGate | null)) {
+  return async (req: any, res: any, next: any) => {
+    const ac = req.auth_context
+    if (ac?.actor_type !== "customer" || !ac.actor_id) return next()
+    try {
+      const g = typeof gate === "function" ? gate(req) : gate
+      if (g) await requirePhoneGate({ scope: req.scope, headers: req.headers, auth_context: ac, customerId: ac.actor_id, params: req.params } as any, g)
+      next()
+    } catch (e) {
+      const { sendError } = require("./http")
+      sendError(res, e)
+    }
+  }
+}
+
+/** Kept for compatibility: the history gate of a phone session. */
+export async function requireStepUpForPriorHistory(c: C, customerId: string, authorization?: string) {
+  return requirePhoneGate({ scope: c, headers: { authorization }, customerId }, "history")
 }

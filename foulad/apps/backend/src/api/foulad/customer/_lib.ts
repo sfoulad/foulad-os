@@ -7,7 +7,7 @@ import { rateLimit } from "../../../lib/foulad/rate-limit"
 import { TenantScope } from "../../../lib/foulad/scope"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { clientIp } from "../../../lib/foulad/client-ip"
-import { requireStepUpForPriorHistory, requireStrongRecentSignIn } from "../../../lib/foulad/step-up"
+import { requirePhoneGate, type PhoneGate } from "../../../lib/foulad/step-up"
 
 /**
  * Sedra customer accounts (/sedra/customer/*): shopper sign-in and "My Account" on every Sedra store and at
@@ -15,11 +15,13 @@ import { requireStepUpForPriorHistory, requireStrongRecentSignIn } from "../../.
  * An optional x-publishable-api-key narrows a view to that store's business.
  */
 /**
- * stepUp (lib/foulad/step-up.ts): "strong" = a recent sign-in with a proven non-phone method (account changes, links,
- * deletion); "history" = a phone session sees older history only after a strong sign-in; a function decides per
- * request from the validated body ("strong" when it returns true).
+ * stepUp (lib/foulad/step-up.ts): "strong" = a recent sign-in with a proven non-phone method (account changes,
+ * links, deletion, export); "history" = a phone session is refused while the account has data older than its sign-in;
+ * "never" = a phone session is always refused; { table, param } = one item, visible to a phone session only when
+ * created after its sign-in; a function decides per request (returns a gate or null).
+ * Every authenticated customer route declares one (phone-session-routes.unit.spec.ts walks them all).
  */
-type StepUp = "strong" | "history" | ((body: any, req: MedusaRequest, customerId: string) => boolean | Promise<boolean>)
+type StepUp = PhoneGate | ((body: any, req: MedusaRequest, customerId: string) => PhoneGate | null | Promise<PhoneGate | null>)
 export function route<T extends z.ZodTypeAny>(opts: { auth?: boolean; body?: T; limit?: number; stepUp?: StepUp }, fn: (req: MedusaRequest, body: z.infer<T>, customerId: string | null, tenantId: string | null) => Promise<any>) {
   return async (req: MedusaRequest, res: MedusaResponse) => {
     try {
@@ -29,16 +31,18 @@ export function route<T extends z.ZodTypeAny>(opts: { auth?: boolean; body?: T; 
       const ac = (req as any).auth_context
       const customerId = ac?.actor_type === "customer" ? ac.actor_id : null
       if (opts.auth !== false && !customerId) throw new FouladError("unauthenticated", "Sign in to your Sedra account")
+      const gateCtx = { scope: req.scope, headers: req.headers, auth_context: ac, customerId, params: req.params } as any
+      // A fixed gate runs before anything else is read (also before body validation); a per-request gate needs the body.
+      if (customerId && opts.stepUp && typeof opts.stepUp !== "function") await requirePhoneGate(gateCtx, opts.stepUp)
       let body: any = req.body ?? {}
       if (opts.body) {
         const p = opts.body.safeParse(body)
         if (!p.success) throw new FouladError("invalid_input", "Invalid request", z.treeifyError(p.error))
         body = p.data
       }
-      if (customerId && opts.stepUp) {
-        const strong = typeof opts.stepUp === "function" ? await opts.stepUp(body, req, customerId) : opts.stepUp === "strong"
-        if (strong) await requireStrongRecentSignIn(req.scope, customerId, req.headers.authorization)
-        else if (opts.stepUp === "history") await requireStepUpForPriorHistory(req.scope, customerId, req.headers.authorization)
+      if (customerId && typeof opts.stepUp === "function") {
+        const gate = await opts.stepUp(body, req, customerId)
+        if (gate) await requirePhoneGate(gateCtx, gate)
       }
       res.setHeader("Cache-Control", "no-store")
       res.json(await fn(req, body, customerId, await storeTenantOf(req)))
