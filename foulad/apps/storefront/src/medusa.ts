@@ -181,6 +181,11 @@ export class Store {
     ])
     return withLiveStock(catalog, stock)
   }
+  /** How many products the store publishes (SFX-04). Catalog only, no stock fields, so it may be cached. */
+  productCount(regionId: string) {
+    const p = new URLSearchParams({ region_id: regionId, limit: "1", offset: "0", fields: "id" })
+    return this.call("GET", `/store/products?${p}`, undefined, { publicCache: true }).then((r) => Number(r.count ?? r.products?.length ?? 0))
+  }
   // ---- private, never cached ----
   cart(id: string) {
     return this.call("GET", `/store/carts/${id}?fields=*items,*items.variant,+items.thumbnail,*promotions,*shipping_methods,+shipping_address.*,total,subtotal,tax_total,shipping_total,discount_total,item_total,item_subtotal,shipping_subtotal,discount_subtotal,currency_code,email,metadata`, undefined, { auth: true }).then((r) => r.cart)

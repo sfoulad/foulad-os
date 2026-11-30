@@ -57,6 +57,22 @@ export const ContactActions: FC<{ ctx: Ctx; about?: string }> = ({ ctx, about })
   )
 }
 
+/** A store with nothing to sell yet (SFX-04): its brand, a short promise and how to reach it. Never indexed. */
+export const ComingSoon: FC<{ ctx: Ctx }> = ({ ctx }) => {
+  const c = ctx.site?.contact ?? {}
+  const logo = ctx.site?.branding?.logo_url
+  return (
+    <section class="coming-soon" aria-labelledby="coming-soon">
+      {logo ? <img src={logo} alt="" class="cs-logo" /> : null}
+      <p class="cs-name"><bdi>{localizedName(ctx)}</bdi></p>
+      <h1 id="coming-soon">{ctx.t.coming_soon}</h1>
+      <p class="lead">{ctx.t.coming_soon_text}</p>
+      {c.whatsapp || c.phone || c.email ? <p>{ctx.t.coming_soon_contact}</p> : null}
+      <ContactActions ctx={ctx} />
+    </section>
+  )
+}
+
 /** Shown instead of buy, cart and checkout controls while the store cannot take payment (SFX-01). */
 export const OrderingSoon: FC<{ ctx: Ctx; about?: string }> = ({ ctx, about }) => {
   const c = ctx.site?.contact ?? {}
