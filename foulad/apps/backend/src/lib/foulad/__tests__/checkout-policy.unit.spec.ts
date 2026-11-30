@@ -1,6 +1,7 @@
 const providers = jest.fn(() => ({ email: true, apple: false, google: false, phone: false }))
 const proven = jest.fn(async (..._a: any[]) => true)
-jest.mock("../customer-auth", () => ({ customerOperationalMethods: () => providers(), customerHasVerifiedContact: (...a: any[]) => proven(...a) }))
+jest.mock("../customer-auth", () => ({ customerHasVerifiedContact: (...a: any[]) => proven(...a) }))
+jest.mock("../customer-auth-status", () => ({ offeredSignInMethods: () => providers() }))
 const tenantsOfCart = jest.fn()
 jest.mock("../onboarding/commercial-gate", () => ({ tenantsOfCart: (...a: any[]) => tenantsOfCart(...a) }))
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
@@ -39,20 +40,12 @@ describe("checkout sign-in policy", () => {
     expect(p).toMatchObject({ sign_in_required: true, sign_in_available: true })
     expect(p.checkout_blocked_reason).toBeUndefined()
   })
-  it("operational methods come from Core: test-number-only phone does not count (decision 2)", () => {
-    const real = jest.requireActual("../customer-auth")
-    const env = { ...process.env }
-    try {
-      process.env.FIREBASE_PROJECT_ID = "p"; process.env.CUSTOMER_PHONE_SIGNIN = "1"
-      delete process.env.SEDRA_PHONE_PRODUCTION
-      expect(real.customerProviders().phone).toBe(true)
-      expect(real.customerProviders().methods.phone.status).toBe("test_only")
-      expect(real.customerOperationalMethods().phone).toBe(false)
-      process.env.SEDRA_PHONE_PRODUCTION = "1"
-      expect(real.customerOperationalMethods().phone).toBe(true)
-    } finally {
-      process.env = env
-    }
+  it("operational methods come from Core: in production, test-number-only phone does not count (decision 2)", () => {
+    const real = jest.requireActual("../customer-auth-status")
+    const prod = { NODE_ENV: "production", RAILWAY_ENVIRONMENT_NAME: "production", FIREBASE_PROJECT_ID: "p", CUSTOMER_PHONE_SIGNIN: "1" }
+    expect(real.customerAuthStatus(prod).phone.status).toBe("test_only")
+    expect(real.offeredSignInMethods(prod).phone).toBe(false)
+    expect(real.offeredSignInMethods({ ...prod, SEDRA_PHONE_PRODUCTION: "1" }).phone).toBe(true)
   })
   it("default for a new business is guest checkout, also with no sign-in method live (decision 1)", () => {
     for (const m of [LIVE, NONE]) expect(checkoutPolicy({ settings: {} }, m, {})).toMatchObject({ guest_checkout: true, sign_in_required: false, source: "platform_default" })

@@ -2,7 +2,8 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { DEVICE_MODULE } from "../../modules/device"
 import { tenantsOfCart } from "./onboarding/commercial-gate"
-import { customerHasVerifiedContact, customerOperationalMethods } from "./customer-auth"
+import { customerHasVerifiedContact } from "./customer-auth"
+import { offeredSignInMethods } from "./customer-auth-status"
 import { FouladError } from "./errors"
 
 /**
@@ -22,7 +23,7 @@ import { FouladError } from "./errors"
  * 4. Owner decisions (2026-11-30): the signed-in owner's account must have a verified contact: a proven email
  *    (email code, or authoritative Google or Apple) or a verified phone (customerHasVerifiedContact). A password-only
  *    account is refused with "contact_unverified" until the shopper verifies one. Only methods operational for
- *    production shoppers count (customerOperationalMethods; test-number-only phone does not). Requiring sign-in while
+ *    production shoppers count (liveSignInMethods = offeredSignInMethods; test-number-only phone does not). Requiring sign-in while
  *    none is operational is refused (no_eligible_sign_in_method); existing settings are never rewritten.
  */
 export type SignInMethods = { email: boolean; apple: boolean; google: boolean; phone: boolean }
@@ -38,9 +39,14 @@ export function platformDefaultRequiresSignIn(env: Record<string, string | undef
   return env.SEDRA_SIGN_IN_REQUIRED_DEFAULT === "1"
 }
 
-/** The shopper sign-in methods operational for production shoppers (Core's authoritative availability). */
-export function liveSignInMethods(): SignInMethods {
-  return customerOperationalMethods()
+/**
+ * Methods that count as "live" for a sign-in requirement: those Core offers to shoppers (customer-auth-status.ts
+ * offeredSignInMethods), i.e. production-ready (configured, validated and switched on by the owner). In production
+ * this is exactly productionSignInMethods(): phone with Firebase test numbers only does not count. A local
+ * development or test process also counts test-only methods, so local checkout flows keep working.
+ */
+export function liveSignInMethods(env: Record<string, string | undefined> = process.env): SignInMethods {
+  return offeredSignInMethods(env)
 }
 
 /**

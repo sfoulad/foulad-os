@@ -7,9 +7,6 @@ const withRows = (rows: any[]) => {
   return { calls, c: { resolve: (k: string) => { if (k !== ContainerRegistrationKeys.PG_CONNECTION) throw new Error(k); return { raw: async (_q: string, args: any[]) => (calls.push(args), { rows }) } } } }
 }
 
-const env = { ...process.env }
-afterEach(() => { process.env = { ...env } })
-
 describe("customerHasVerifiedContact", () => {
   it("password-only account: not proven", async () => {
     const f = withRows([{ provider: "emailpass", entity_id: "a@outlook.com", user_metadata: {} }])
@@ -19,17 +16,15 @@ describe("customerHasVerifiedContact", () => {
   it("no methods: not proven", async () => {
     expect(await customerHasVerifiedContact(withRows([]).c, "cus_1")).toBe(false)
   })
-  it("phone-only account: verified while phone verification is production-ready (decision 2)", async () => {
-    const rows = [{ provider: "sedra_phone", entity_id: "fb_1", user_metadata: { email: null } }]
-    process.env.FIREBASE_PROJECT_ID = "p"; process.env.CUSTOMER_PHONE_SIGNIN = "1"; process.env.SEDRA_PHONE_PRODUCTION = "1"
-    const { productionSignInMethods } = jest.requireActual("../customer-auth-status")
-    expect(productionSignInMethods().phone).toBe(true)
-    expect(await customerHasVerifiedContact(withRows(rows).c, "cus_1")).toBe(true)
+  it("phone-only account with a recorded production verification of a real number: verified (decision 2)", async () => {
+    const row = { provider: "sedra_phone", entity_id: "fb_1", user_metadata: { phone_e164: "+97333123456", phone_verified_at: "2026-11-30T10:00:00Z", phone_production: true } }
+    expect(await customerHasVerifiedContact(withRows([row]).c, "cus_1")).toBe(true)
   })
-  it("phone-only account: NOT verified while phone is test numbers only", async () => {
-    process.env.FIREBASE_PROJECT_ID = "p"; process.env.CUSTOMER_PHONE_SIGNIN = "1"
-    delete process.env.SEDRA_PHONE_PRODUCTION
-    expect(await customerHasVerifiedContact(withRows([{ provider: "sedra_phone", entity_id: "fb_1", user_metadata: {} }]).c, "cus_1")).toBe(false)
+  it("phone-only account: NOT verified for test numbers, test verifications or rows without the record", async () => {
+    const base = { phone_e164: "+97333123456", phone_verified_at: "2026-11-30T10:00:00Z", phone_production: true }
+    for (const m of [{ ...base, phone_production: false }, { ...base, phone_test_number: true }, { phone_e164: "+97333123456" }, {}, { ...base, phone_e164: "+12015550123" }]) {
+      expect(await customerHasVerifiedContact(withRows([{ provider: "sedra_phone", entity_id: "fb_1", user_metadata: m }]).c, "cus_1")).toBe(false)
+    }
   })
   it("an email-code method proves it, also next to a password method", async () => {
     expect(await customerHasVerifiedContact(withRows([{ provider: "emailpass", entity_id: "a@x.com", user_metadata: {} }, { provider: "sedra_email", entity_id: "a@x.com", user_metadata: { email: "a@x.com", email_authoritative: true } }]).c, "cus_1")).toBe(true)

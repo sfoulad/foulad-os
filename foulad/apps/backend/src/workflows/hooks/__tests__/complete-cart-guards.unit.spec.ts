@@ -9,21 +9,33 @@ jest.mock("@medusajs/medusa/core-flows", () => ({ completeCartWorkflow: { hooks:
 jest.mock("../../../lib/foulad/address/checkout-guard", () => ({ assertCartMayComplete: async () => undefined }))
 const providers = jest.fn()
 const proven = jest.fn(async (..._a: any[]) => true)
-jest.mock("../../../lib/foulad/customer-auth", () => ({ customerOperationalMethods: () => providers(), customerHasVerifiedContact: (...a: any[]) => proven(...a) }))
+jest.mock("../../../lib/foulad/customer-auth", () => ({ customerHasVerifiedContact: (...a: any[]) => proven(...a) }))
+jest.mock("../../../lib/foulad/customer-auth-status", () => ({ offeredSignInMethods: () => providers() }))
 const tenantsOfCart = jest.fn()
+jest.mock("../../../lib/foulad/scope", () => ({ TenantScope: {} }))
+const deliveryOptions = jest.fn(async (..._a: any[]) => undefined)
+jest.mock("../../../lib/foulad/delivery-option-guard", () => {
+  const actual = jest.requireActual("../../../lib/foulad/delivery-option-guard")
+  return { ...actual, assertDeliveryOptionsUsable: (...a: any[]) => deliveryOptions(...a) }
+})
 jest.mock("../../../lib/foulad/onboarding/commercial-gate", () => ({ tenantsOfCart: (...a: any[]) => tenantsOfCart(...a) }))
 
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { DEVICE_MODULE } from "../../../modules/device"
+import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 
 const LIVE = { email: true, apple: false, google: false, phone: false }
 const NONE = { email: false, apple: false, google: false, phone: false }
 const SETTINGS: Record<string, any> = { shop: {}, strict: { checkout: { guest_checkout: false } }, legacy_guest: { checkout: { guest_checkout: true } } }
 
+const auditLogs: any[] = []
+const warnings: string[] = []
 function container(cart: any, opts: { vends?: any[]; order?: string } = {}) {
   return {
     resolve: (k: string) => {
+      if (k === AGENT_GOVERNANCE_MODULE) return { createAuditLogs: async (row: any) => auditLogs.push(row) }
+      if (k === ContainerRegistrationKeys.LOGGER) return { warn: (m: string) => warnings.push(m) }
       if (k === TENANT_MODULE) return { retrieveTenant: async (id: string) => ({ id, handle: id, name: id, settings: SETTINGS[id] }) }
       if (k === DEVICE_MODULE) return { listVendTransactions: async (f: any) => (opts.vends ?? []).filter((v) => v.cart_id === f.cart_id) }
       if (k === ContainerRegistrationKeys.QUERY) {
@@ -47,6 +59,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   tenantsOfCart.mockReset()
+  deliveryOptions.mockReset().mockResolvedValue(undefined)
   providers.mockReturnValue(LIVE)
 })
 
@@ -107,5 +120,23 @@ describe("completeCartWorkflow validate hook (webhook-driven and server-side com
     expect(tenantsOfCart).not.toHaveBeenCalled()
     // completed_at alone does not skip the check: only the order link does.
     await expect(webhookCompletion(container({ ...cart, completed_at: new Date() }), { ...cart, completed_at: new Date() })).rejects.toMatchObject({ type: "not_allowed" })
+  })
+  it("a cart whose delivery option is no longer usable is refused at webhook completion", async () => {
+    const { deliveryOptionError } = jest.requireActual("../../../lib/foulad/delivery-option-guard")
+    tenantsOfCart.mockResolvedValue(["shop"])
+    deliveryOptions.mockRejectedValue(deliveryOptionError("disabled", "so_1", { cart_id: "cart_1", tenant_ids: ["shop"] }))
+    auditLogs.length = 0
+    warnings.length = 0
+    const cart = { id: "cart_1", customer_id: null }
+    await expect(webhookCompletion(container(cart), cart)).rejects.toMatchObject({ type: "not_allowed", message: expect.stringMatching(/no longer available.*Reason: delivery_option_unavailable$/) })
+    expect(deliveryOptions).toHaveBeenCalledWith(expect.anything(), "cart_1")
+    // Support can explain the automatic refund: audit row + warning with cart, cause, option and business.
+    expect(auditLogs).toEqual([expect.objectContaining({ tenant_id: "shop", capability: "checkout.complete.delivery_option_refused", status: "denied", input_redacted: expect.objectContaining({ cart_id: "cart_1", cause: "disabled", option_id: "so_1" }) })])
+    expect(warnings.join("\n")).toMatch(/delivery_option_unavailable cart=cart_1 cause=disabled option=so_1 tenant=shop/)
+  })
+  it("the delivery option is not re-checked once the cart has its order", async () => {
+    const cart = { id: "cart_1", customer_id: null }
+    await expect(webhookCompletion(container(cart, { order: "order_1" }), cart)).resolves.toBeUndefined()
+    expect(deliveryOptions).not.toHaveBeenCalled()
   })
 })

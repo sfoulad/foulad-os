@@ -4,7 +4,8 @@
  */
 const providers = jest.fn()
 const proven = jest.fn(async (..._a: any[]) => true)
-jest.mock("../../lib/foulad/customer-auth", () => ({ ...jest.requireActual("../../lib/foulad/customer-auth"), customerOperationalMethods: () => providers(), customerHasVerifiedContact: (...a: any[]) => proven(...a) }))
+jest.mock("../../lib/foulad/customer-auth", () => ({ ...jest.requireActual("../../lib/foulad/customer-auth"), customerHasVerifiedContact: (...a: any[]) => proven(...a) }))
+jest.mock("../../lib/foulad/customer-auth-status", () => ({ ...jest.requireActual("../../lib/foulad/customer-auth-status"), offeredSignInMethods: () => providers() }))
 const tenantsOfCart = jest.fn()
 const cartOfPaymentCollection = jest.fn()
 jest.mock("../../lib/foulad/onboarding/commercial-gate", () => ({
@@ -65,6 +66,14 @@ describe("registered middleware chain", () => {
     expect(c).toContain(checkoutSignInGuard)
     expect(authIndex(c)).toBeGreaterThanOrEqual(0)
     expect(authIndex(c)).toBeLessThan(c.indexOf(checkoutSignInGuard))
+  })
+  it("the delivery option guard runs after the sign-in guards (the sign-in prompt comes first) and on adding a method", () => {
+    const at = (c: any[]) => c.findIndex((m) => m.name === "deliveryOptionGuard")
+    const done = chain("/store/carts/:id/complete")
+    const session = chain("/store/payment-collections/:id/payment-sessions")
+    expect(at(done)).toBeGreaterThan(done.indexOf(checkoutSignInGuard))
+    expect(at(session)).toBeGreaterThan(session.indexOf(checkoutSignInSessionGuard))
+    expect(at(chain("/store/carts/:id/shipping-methods"))).toBeGreaterThanOrEqual(0)
   })
 })
 

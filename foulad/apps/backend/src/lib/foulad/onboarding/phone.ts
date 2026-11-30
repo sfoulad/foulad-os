@@ -9,7 +9,7 @@ import { devSessionsRestricted } from "../test-accounts"
 import { QA_SESSION_PROVIDER, testCredential, testCredentialsEnabled } from "../qa-auth"
 import { maskPhone } from "../redact"
 import { notifyUsers } from "../push"
-import { kvCount, kvGet, kvIncr, kvSet } from "./kv"
+import { kvClaimOnce, kvCount, kvGet, kvIncr } from "./kv"
 
 /**
  * Verified mobile numbers for Sedra merchant accounts (owners, managers, employees).
@@ -100,11 +100,12 @@ export async function verifyProof(c: C, providerId: string, input: any, who: { u
   if (!v || !v.enabled()) throw new FouladError("conflict", "Phone verification is not available yet", { reason: "provider_not_configured" })
   const failKey = `sedra:phone:fail:${who.userId ?? `ip:${sha(String(who.ip ?? ""))}`}`
   if ((await kvCount(c, failKey)) >= MAX_FAILURES_15M) throw new FouladError("rate_limited", "Too many failed attempts. Try again in 15 minutes.", { reason: "too_many_attempts", retry_after_ms: 15 * 60_000 })
-  const tokenKey = `sedra:phone:used:${sha(JSON.stringify(input ?? {}))}`
+  // One marker per token, shared with shopper phone sign-in (customer-auth.ts phoneTokenUsedKey), claimed atomically.
+  const tokenKey = `sedra:phone:used:${sha(String(input?.id_token ?? JSON.stringify(input ?? {})))}`
   try {
     if (providerId !== "dev" && (await kvGet(c, tokenKey))) throw new FouladError("unauthenticated", "This verification was already used. Verify again.", { reason: "token_reused" })
     const proof = await v.verify(input)
-    if (providerId !== "dev") await kvSet(c, tokenKey, 1, 3600)
+    if (providerId !== "dev" && !(await kvClaimOnce(c, tokenKey, 3600))) throw new FouladError("unauthenticated", "This verification was already used. Verify again.", { reason: "token_reused" })
     if (devSessionsRestricted() && providerId === "dev" && !FICTIONAL_TEST_NUMBER.test(proof.phone_e164)) throw new FouladError("forbidden", "Test numbers only", { reason: "test_numbers_only" })
     return proof
   } catch (e) {

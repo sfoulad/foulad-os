@@ -33,24 +33,24 @@ How they are implemented:
 4. **Eligible contact (decisions 2 and 3).** When a business requires sign-in, the signed-in cart
    owner's account must have a verified contact (`customerHasVerifiedContact` in
    `lib/foulad/customer-auth.ts`): a sign-in method with a proven email (`methodEmailProven`: email
-   code, or Google or Apple with an authoritative email, ADR 0017) or a verified phone (a
-   `sedra_phone` method). A phone method counts only while phone verification is production-ready,
-   so accounts made with test numbers never qualify. A password-only account is refused with reason
+   code, or Google or Apple with an authoritative email, ADR 0017) or a verified phone
+   (`methodPhoneVerified` / `customerHasVerifiedPhone`, #78: a phone method that records a production
+   verification of a real number; Firebase test numbers, fictional numbers and phone methods from
+   before that record never count). A password-only account is refused with reason
    `contact_unverified`. Customer metadata is never trusted for this (shoppers can write it). The
    check accepts any verified method, not only one equal to the account email: when a proven address
    is already held by an unproven password account, ADR 0017 creates a separate account with a
    placeholder email and keeps the proven address on its sign-in method, and that account must
    qualify.
-5. **Operational methods (Core is authoritative).** Checkout counts a method only when it is
-   production-ready: `productionSignInMethods()` in `lib/foulad/customer-auth-status.ts` (from the
-   shopper sign-in readiness change, #78), surfaced as `methods.<m>.production` and
-   `methods.<m>.status` (`production`, `test_only` or `off`) on `GET /sedra/customer/auth/providers`.
-   Email codes count only with a real email provider (server-log codes in local development are
-   `test_only`); Apple and Google when configured; phone only with real SMS
-   (`SEDRA_PHONE_PRODUCTION=1`), so Firebase test numbers are `test_only` and do not count. The
-   verified phone itself is `customerHasVerifiedPhone()` (same change); checkout accepts it only while
-   phone is production-ready. Clients render availability from Core, never from their own
-   configuration.
+5. **Operational methods (Core is authoritative).** Checkout's "live" methods are
+   `liveSignInMethods()` = `offeredSignInMethods()` in `lib/foulad/customer-auth-status.ts` (#78):
+   in production, exactly the production-ready methods (`productionSignInMethods()`: configured,
+   validated and switched on with the per-method `SEDRA_EMAIL_PRODUCTION`, `SEDRA_GOOGLE_PRODUCTION`,
+   `SEDRA_APPLE_PRODUCTION` and `SEDRA_PHONE_PRODUCTION` switches; email codes also need sending
+   budget left). Firebase test numbers are `test_only` and do not count. A positively identified local
+   development or test process also counts test-only methods so local flows can be exercised. Clients
+   read `methods.<m>.production` and `methods.<m>.status` on `GET /sedra/customer/auth/providers` and
+   never decide availability from their own configuration.
 6. **Activation guard (decision 4).** Setting a business to "sign-in required"
    (`checkout.settings.set { guest_checkout: false }`, app route `POST .../checkout-settings`) while
    no eligible method is operational is refused: `409 conflict`, reason `no_eligible_sign_in_method`,
@@ -92,7 +92,7 @@ them check out is not a bypass** (lead decision, 2026-11-30). This holds even wh
 operational (they are already signed in and verified); a signed-in owner without a verified contact
 gets `contact_unverified`, everyone else `sign_in_unavailable` while no method is operational and
 `sign_in_required` otherwise. `sign_in_available` means "an eligible method is operational"
-(`customerOperationalMethods`, which returns `productionSignInMethods()`).
+(`liveSignInMethods()`, see 5).
 
 Medusa's email and password route (`/auth/customer/emailpass`, with `POST /store/customers` to
 register) is always open and is not an eligible method. It is reachable from the Sedra storefront UI:
@@ -167,6 +167,15 @@ before the deploy. Completion is then refused and no order is created:
 Accepted (review of 2026-11-30); operators see the refusal (`Reason: sign_in_required`,
 `sign_in_unavailable` or `contact_unverified`) in the logs. The manual refund and void procedure, with the audit trail, is in
 [runbook.md](../runbook.md) ("Payment taken but checkout refused").
+
+**The same residual case for the delivery option** (added 2026-11-30, PR #74). The completion hook also refuses a
+cart whose delivery option can no longer be used (`Reason: delivery_option_unavailable`, see
+`lib/foulad/delivery-option-guard.ts`): it was disabled, deleted or does not belong to the cart's businesses. The
+payment-session and completion routes refuse it up front (409 `delivery_option_unavailable`, after the sign-in
+guards), so a webhook-time refusal needs the merchant to change the option between session creation and the
+webhook. A captured payment is then refunded by the same compensation, with no order and no message to the
+shopper. Accepted; so support can explain the refund, the hook logs a warning (cart, cause, option, business) and
+writes an audit row (`checkout.complete.delivery_option_refused`, status `denied`). Same runbook procedure.
 
 **Regression tests.**
 - `foulad/apps/backend/src/lib/foulad/__tests__/checkout-policy.unit.spec.ts`: default guest,

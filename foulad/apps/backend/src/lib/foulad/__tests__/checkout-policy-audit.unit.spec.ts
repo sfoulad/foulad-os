@@ -1,6 +1,7 @@
 /** Predeploy checkout policy audit (ADR 0016, decision 4): read-only, counts, 12-character hashes only, never fails. */
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
-jest.mock("../customer-auth", () => ({ customerOperationalMethods: () => ({ email: false, apple: false, google: false, phone: false }) }))
+jest.mock("../customer-auth-status", () => ({ offeredSignInMethods: () => ({ email: false, apple: false, google: false, phone: false }) }))
+jest.mock("../customer-auth", () => ({ customerHasVerifiedContact: async () => false }))
 jest.mock("../onboarding/commercial-gate", () => ({ tenantsOfCart: async () => [] }))
 import checkoutPolicyAudit from "../../../migration-scripts/checkout-policy-audit"
 import { auditCheckoutPolicies } from "../checkout-policy-audit"

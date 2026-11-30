@@ -12,7 +12,7 @@ import { promptMessages, promptsFor } from "./prompts"
 import { WORKSPACE_RESOURCE, hasWorkspace, serverInstructions } from "./workspace"
 import { OAuthAuthorizationServer, OAuthError, OAuthResourceServer } from "@cloudflare/workers-oauth-provider"
 import { FouladApi, isFouladToken, type Catalog } from "./foulad-api"
-import { UNTRUSTED_NOTICE, toInvokeBody, toMcpTool, toolName, toToolResult } from "./tools"
+import { UNTRUSTED_NOTICE, mcpCapabilities, toInvokeBody, toMcpTool, toolName, toToolResult } from "./tools"
 import { authorizeHandler } from "./authorize"
 import { resourcesFor, route } from "./routing"
 import { BINDING_KEY, LEGACY_PROPS_KEY, SESSION_AUTH_HEADER, START_AUTH_PROP, bindSessions, credentialHash, decodeAuth, refreshDecision, sameHash, type AuthProps } from "./session-binding"
@@ -141,8 +141,8 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
     return { props, hash, api: new FouladApi(this.env.FOULAD_API_URL, props.apiToken) }
   }
 
-  /** The caller's catalogue (cached 60 s per credential). Without `a`, the opener's, while a new session starts. */
-  private async catalog(a: { hash: string; api: FouladApi } | undefined = this.startAuth): Promise<Catalog> {
+  /** The catalogue of the given credential (cached 60 s per credential). Callers always name the credential. */
+  private async catalog(a: { hash: string; api: FouladApi } | undefined): Promise<Catalog> {
     if (!a) throw new Error("Not authenticated")
     if (this.catalog_ && this.catalog_.hash === a.hash && Date.now() - this.catalog_.at < 60_000) return this.catalog_.value
     const value = await a.api.catalog()
@@ -156,15 +156,15 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
     // The credential is the session opener's (startAuth, a new session only); without it, no workspace text.
     let offered = false
     try {
-      offered = !!this.startAuth && hasWorkspace(await this.catalog())
+      offered = !!this.startAuth && hasWorkspace(await this.catalog(this.startAuth))
     } catch {
       /* the catalogue is unavailable: no workspace text */
     }
     this.server = newServer(offered)
     this.server.setRequestHandler(ListToolsRequestSchema, async (_req, extra) => {
       const cat = await this.catalog(await this.auth(extra))
-      // Only tools this credential can actually use: in scope, not human-only, not platform-only.
-      return { tools: [...GATEWAY_TOOLS, ...cat.capabilities.filter((c) => c.usable).map(toMcpTool)] as any }
+      // Only tools this credential can actually use: in scope, role, not human-only, never platform-only (ADR 0015).
+      return { tools: [...GATEWAY_TOOLS, ...mcpCapabilities(cat.capabilities).map(toMcpTool)] as any }
     })
 
     this.server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
@@ -184,7 +184,8 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       }
 
       const cat = await this.catalog(a)
-      const cap = cat.capabilities.find((c) => toolName(c.name) === name)
+      // Platform-only capabilities do not exist over MCP; everything else is decided by Core (exact error codes).
+      const cap = cat.capabilities.find((c) => toolName(c.name) === name && !c.platform_only)
       if (!cap) return toToolResult({ ok: false, status: "error", error: { code: "not_found", message: `Unknown tool ${name}` } }, false)
       const r = await a.api.invoke(cap.name, toInvokeBody(cap, args, this.state.tenant))
       return toToolResult(r.json, cap.returns_untrusted_content)
@@ -210,7 +211,7 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       const a = await this.auth(extra)
       const cat = await this.catalog(a)
       if (uri === "sedra://whoami") return json(cat.actor)
-      if (uri === "sedra://capabilities") return json(cat.capabilities.map((c) => ({ name: c.name, domain: (c as any).domain, action: c.action, usable: c.usable, min_role: c.min_role, requires_approval: c.requires_approval, permission: (c as any).permission ?? null })))
+      if (uri === "sedra://capabilities") return json(cat.capabilities.filter((c) => !c.platform_only).map((c) => ({ name: c.name, domain: (c as any).domain, action: c.action, usable: c.usable, min_role: c.min_role, requires_approval: c.requires_approval, permission: (c as any).permission ?? null })))
       if (uri === "sedra://website/schema") return json((await a.api.invoke("website.schema", { input: { part: "all" } })).json?.data)
       if (uri === "sedra://workspace" && hasWorkspace(cat)) {
         const tenant = this.state.tenant ?? Object.keys(cat.actor.memberships ?? {})[0] ?? null
