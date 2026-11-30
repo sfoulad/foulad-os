@@ -4,7 +4,8 @@ import { model } from "@medusajs/framework/utils"
 export const AppNotification = model
   .define("foulad_app_notification", {
     id: model.id({ prefix: "ntf" }).primaryKey(),
-    user_id: model.text().index(),
+    // No single-column index: the composite (user_id, read_at) index below serves every user_id lookup.
+    user_id: model.text(),
     tenant_id: model.text().index().nullable(),
     type: model.text().index(),
     title: model.text(),

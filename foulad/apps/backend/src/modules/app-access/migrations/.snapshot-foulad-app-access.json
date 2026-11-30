@@ -538,15 +538,6 @@
       "schema": "public",
       "indexes": [
         {
-          "keyName": "IDX_foulad_app_notification_user_id",
-          "columnNames": [],
-          "composite": false,
-          "constraint": false,
-          "primary": false,
-          "unique": false,
-          "expression": "CREATE INDEX IF NOT EXISTS \"IDX_foulad_app_notification_user_id\" ON \"foulad_app_notification\" (\"user_id\") WHERE deleted_at IS NULL"
-        },
-        {
           "keyName": "IDX_foulad_app_notification_tenant_id",
           "columnNames": [],
           "composite": false,

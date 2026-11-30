@@ -3,7 +3,6 @@ import { FouladError } from "./errors"
 import { SPECIALIST_KEYS } from "./office"
 import { senderFrom, targetOf } from "./notification-meta"
 import { officeSettingsOf } from "./specialist-identity"
-import { APP_ACCESS_MODULE } from "../../modules/app-access"
 
 /**
  * The signed-in person's notification inbox (docs/notifications.md). Every query is filtered by the caller's own
@@ -32,24 +31,33 @@ function groupFilters(base: Record<string, any>, f: { tenant_id?: string | null;
   return out
 }
 
+/**
+ * The single UPDATE behind mark read / unread: `WHERE user_id = ? AND deleted_at IS NULL AND <read state> AND <ids>
+ * AND <filters>`. The caller's user_id is always the first condition; nothing in the body can widen it.
+ */
+export function markQuery(knex: any, userId: string, b: z.infer<typeof MarkBody>, read: boolean, now = new Date()) {
+  if (!userId) throw new FouladError("unauthenticated", "Sign in required")
+  const q = knex("foulad_app_notification").where("user_id", userId).whereNull("deleted_at")
+  if (read) q.whereNull("read_at")
+  else q.whereNotNull("read_at")
+  if (b.ids?.length) q.whereIn("id", b.ids)
+  if (b.tenant_id !== undefined) {
+    if (b.tenant_id === null || b.tenant_id === "account") q.whereNull("tenant_id")
+    else q.where("tenant_id", b.tenant_id)
+  }
+  if (b.specialist) {
+    if (b.specialist === "general") q.whereNull("specialist")
+    else q.where("specialist", b.specialist)
+  }
+  if (b.before) q.where("created_at", "<", new Date(b.before))
+  return q.update({ read_at: read ? now : null, updated_at: now })
+}
+
 /** Marks the caller's notifications read or unread by ids and/or filters (intersection). Returns the count changed. */
 export async function markNotifications(c: C, userId: string, b: z.infer<typeof MarkBody>, read: boolean) {
-  if (!userId) throw new FouladError("unauthenticated", "Sign in required")
-  const access = c.resolve(APP_ACCESS_MODULE)
-  // user_id is set last so nothing in the body can widen it.
-  const filters: any = { ...groupFilters({}, b), read_at: read ? null : { $ne: null }, user_id: userId }
-  if (b.ids?.length) filters.id = b.ids
-  let changed = 0
-  const at = read ? new Date() : null
-  // Batches of 1000 until nothing matches (the filter excludes rows already changed).
-  for (let i = 0; i < 50; i++) {
-    const rows = await access.listAppNotifications(filters, { take: 1000, select: ["id"] })
-    if (!rows.length) break
-    await access.updateAppNotifications(rows.map((n: any) => ({ id: n.id, read_at: at })))
-    changed += rows.length
-    if (rows.length < 1000) break
-  }
-  return changed
+  const { ContainerRegistrationKeys } = require("@medusajs/framework/utils")
+  const changed = await markQuery(c.resolve(ContainerRegistrationKeys.PG_CONNECTION), userId, b, read)
+  return Number(changed) || 0
 }
 
 const ListQuery = z.object({
@@ -84,15 +92,28 @@ export async function inboxItems(c: C, rows: any[]) {
     const data: Record<string, any> = { ...rest }
     if (!data.sender) data.sender = senderFrom(specialist, n.tenant_id, n.tenant_id && specialist ? await officeOf(n.tenant_id) : undefined)
     if (!data.target) data.target = targetOf({ type: n.type, ...raw })
-    return {
+    return compatItem({
       id: n.id, type: n.type, title: n.title, body: n.body, data, tenant_id: n.tenant_id ?? null, created_at: n.created_at, read_at: n.read_at,
-      specialist: specialist ?? null,
+      specialist,
       severity: n.severity ?? "info",
       requires_action: !!n.requires_action && !n.action_resolved_at,
       action_resolved_at: n.action_resolved_at ?? null,
       target: data.target,
-    }
+      ...("origin" in n ? { origin: n.origin } : {}),
+    })
   }))
+}
+
+/**
+ * Sedra-Apple compatibility guard (Builds 12 and 13 decode `specialist: String?` and `origin: String?`; any other JSON
+ * type fails the whole /notifications page). Top-level `specialist` is a known key or null; `origin`, when present, is
+ * a string or null. Anything else is dropped (null).
+ */
+export function compatItem<T extends Record<string, any>>(item: T): T {
+  const out: any = { ...item }
+  out.specialist = typeof out.specialist === "string" && (SPECIALIST_KEYS as string[]).includes(out.specialist) ? out.specialist : null
+  if ("origin" in out && out.origin !== null && typeof out.origin !== "string") out.origin = null
+  return out
 }
 
 /**

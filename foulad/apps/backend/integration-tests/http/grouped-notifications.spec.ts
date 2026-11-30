@@ -73,6 +73,22 @@ medusaIntegrationTestRunner({
         expect(JSON.stringify(r)).not.toContain("action_ref")
       })
 
+      it("Sedra-Apple compat: top-level specialist and origin are strings or null, also for malformed legacy rows", async () => {
+        // A legacy row written before CORE-105 with a non-string data.specialist and no new columns set.
+        await (getContainer().resolve(APP_ACCESS_MODULE) as any).createAppNotifications({ user_id: ctx.a, tenant_id: null, type: "general", title: "Legacy", body: "b", data: { type: "general", specialist: { key: "finance" }, display_name: "Flat" } })
+        const r = await api.get("/sedra/app/notifications", H(ctx.tA))
+        expect(r.status).toBe(200)
+        expect(r.data.notifications).toHaveLength(5)
+        for (const n of r.data.notifications) {
+          expect(n.specialist === null || typeof n.specialist === "string").toBe(true)
+          if ("origin" in n) expect(n.origin === null || typeof n.origin === "string").toBe(true)
+          expect(n.data).not.toHaveProperty("display_name")
+        }
+        const legacy = r.data.notifications.find((n: any) => n.title === "Legacy")
+        expect(legacy).toMatchObject({ specialist: null, severity: "info", requires_action: false, target: { kind: "inbox", id: null } })
+        expect(legacy.data.sender.key).toBe("general")
+      })
+
       it("summary counts unread and requires_action per specialist and per tenant, for the caller only", async () => {
         const s = (await api.get("/sedra/app/notifications/summary?group_by=specialist", H(ctx.tA))).data
         expect(s.group_by).toBe("specialist")

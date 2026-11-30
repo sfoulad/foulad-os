@@ -76,6 +76,10 @@ Notes on these fields:
 - `avatar_ref` is the default look. To show a business's personalised palette, read
   `GET /businesses/{t}/office/personalisation` (see [specialist-identity.md](specialist-identity.md)).
 - Rows written before this change have no stored `sender` or `target`. Core builds both when the row is read.
+- Compatibility guard: Builds 12 and 13 decode the top-level `specialist` and `origin` as `String?`. A value of any
+  other JSON type would fail the whole page. So the top-level `specialist` is always a known key or null, and
+  `origin`, when present, is a string or null. Anything else (an object, a number, an unknown key in a legacy row)
+  is returned as null.
 - Older rows keep the defaults `severity: "info"` and `requires_action: false`.
 
 ### Mark read / mark unread
@@ -94,6 +98,9 @@ The body fields:
 
 The body needs `ids`, `all`, or at least one filter. Otherwise the request fails with 400 `invalid_input`. When the
 body has both `ids` and filters, only notifications that match both are changed.
+
+Each call is a single `UPDATE … WHERE user_id = <caller> AND deleted_at IS NULL AND <read state> AND <ids> AND
+<filters>`.
 
 The responses are `{ marked_read: n }` and `{ marked_unread: n }`. `n` counts only the notifications that changed
 state. A notification that is already in the requested state is not counted.
@@ -134,6 +141,12 @@ How the summary is built:
   severity, requires_action
 }
 ```
+
+Size: APNs rejects payloads over 4 KB, so Core keeps the JSON at or under 3,800 bytes:
+- First it drops the optional `sender.role` and `sender.name` (`key`, `display_name`, `avatar_ref` and
+  `specialist_id` stay).
+- Then it shortens the body, and if that is not enough, the title. Text is cut on whole code points and ends with "…".
+- The inbox entry always keeps the full title and body.
 
 Some examples of `thread-id`:
 - `ten_01J….finance` for an approval in a business
@@ -219,7 +232,8 @@ The app should treat an unknown `target.kind` as `inbox`.
 - `action_resolved_at`
 - `action_ref` (internal and never returned, for example `approval:apr_…`)
 
-It also adds the indexes `(user_id, read_at)` and a partial index on `action_ref`.
+It also adds the indexes `(user_id, read_at)` and a partial index on `action_ref`. The single-column `user_id` index
+is dropped, because the composite index serves every lookup by `user_id`.
 
 The migration was generated with `medusa db:generate`. The run-once migration script
 `notification-specialist-backfill` copies `data.specialist` into the new column for older rows.

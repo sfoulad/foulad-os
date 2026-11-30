@@ -129,15 +129,52 @@ export async function enrich(container: any, n: NotificationInput) {
   }
 }
 
-/** The APNs payload: alert, thread-id, the data fields, and the grouping and prominence fields. */
+/** APNs rejects payloads over 4 KB; we stay under this budget (bytes of the JSON body). */
+export const APNS_BUDGET = 3800
+const bytes = (o: unknown) => Buffer.byteLength(JSON.stringify(o), "utf8")
+/** Shortens to at most `max` code points (never splits a surrogate pair), with an ellipsis. */
+const cut = (s: string, max: number) => { const cp = Array.from(s); return cp.length <= max ? s : cp.slice(0, Math.max(0, max - 1)).join("") + "…" }
+
+/**
+ * The APNs payload: alert, thread-id, the data fields, and the grouping and prominence fields. Kept under APNS_BUDGET:
+ * first the optional sender.role and sender.name are dropped, then the body and finally the title are shortened.
+ * The inbox entry always keeps the full text.
+ */
 export function apnsPayload(e: Awaited<ReturnType<typeof enrich>>) {
-  return {
-    aps: { alert: { title: e.title, body: e.body }, sound: "default", "thread-id": e.thread_id },
-    ...e.data,
+  const build = (title: string, body: string, data: Record<string, any>) => ({
+    aps: { alert: { title, body }, sound: "default", "thread-id": e.thread_id },
+    ...data,
     tenant_id: e.tenant_id,
     severity: e.severity,
     requires_action: e.requires_action,
+  })
+  let data = e.data
+  let title = e.title
+  let body = e.body
+  let p = build(title, body, data)
+  if (bytes(p) <= APNS_BUDGET) return p
+  if (data.sender && typeof data.sender === "object") {
+    const { role: _r, name: _n, ...sender } = data.sender
+    data = { ...data, sender }
+    p = build(title, body, data)
+    if (bytes(p) <= APNS_BUDGET) return p
   }
+  // Shorten the body, then the title, until it fits (binary search on code points).
+  for (const field of ["body", "title"] as const) {
+    const full = field === "body" ? body : title
+    let lo = 0, hi = Array.from(full).length
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2)
+      const t = field === "body" ? build(title, cut(full, mid), data) : build(cut(full, mid), body, data)
+      if (bytes(t) <= APNS_BUDGET) lo = mid
+      else hi = mid - 1
+    }
+    if (field === "body") body = cut(full, lo)
+    else title = cut(full, lo)
+    p = build(title, body, data)
+    if (bytes(p) <= APNS_BUDGET) return p
+  }
+  return p
 }
 
 /**

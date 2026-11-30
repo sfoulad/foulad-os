@@ -1,5 +1,5 @@
-import { actionRefOf, apnsPayload, enrich, prominenceOf, resolveNotificationActions, senderFrom, targetOf, TARGETS, threadIdOf } from "../notification-meta"
-import { inboxItems, MarkBody, markNotifications } from "../notification-inbox"
+import { actionRefOf, apnsPayload, APNS_BUDGET, enrich, prominenceOf, resolveNotificationActions, senderFrom, targetOf, TARGETS, threadIdOf } from "../notification-meta"
+import { compatItem, inboxItems, MarkBody, markQuery } from "../notification-inbox"
 import { notifyUsers } from "../push"
 import { APP_ACCESS_MODULE } from "../../../modules/app-access"
 import { BUSINESS_MEMORY_MODULE } from "../../../modules/business-memory"
@@ -125,35 +125,36 @@ describe("grouping keys: tenant_id, sender, thread-id", () => {
   })
 })
 
-describe("inbox marking and isolation", () => {
-  const rows = () => [
-    { id: "n1", user_id: "me", tenant_id: "t1", specialist: "finance", read_at: null, created_at: new Date("2026-11-01") },
-    { id: "n2", user_id: "me", tenant_id: "t1", specialist: "sales", read_at: null, created_at: new Date("2026-11-20") },
-    { id: "n3", user_id: "me", tenant_id: null, specialist: null, read_at: new Date(), created_at: new Date("2026-11-10") },
-    { id: "x1", user_id: "other", tenant_id: "t1", specialist: "finance", read_at: null, created_at: new Date("2026-11-01") },
-  ]
+describe("inbox marking: one UPDATE, always scoped to the caller", () => {
+  const knex = require("knex")({ client: "pg" })
+  const now = new Date("2026-11-30T12:00:00Z")
+  const sql = (b: any, read: boolean, user = "me") => markQuery(knex, user, MarkBody.parse(b), read, now).toSQL()
 
-  it("ids of another person's notifications are ignored", async () => {
-    const access = fakeAccess(rows())
-    const n = await markNotifications(container(access), "me", MarkBody.parse({ ids: ["x1", "n1"] }), true)
-    expect(n).toBe(1)
-    expect(access.rows.find((r) => r.id === "x1").read_at).toBeNull()
+  it("ids are intersected with the caller's own rows (another person's ids match nothing)", () => {
+    const q = sql({ ids: ["x1", "n1"] }, true)
+    expect(q.method).toBe("update")
+    expect(q.sql).toBe('update "foulad_app_notification" set "read_at" = ?, "updated_at" = ? where "user_id" = ? and "deleted_at" is null and "read_at" is null and "id" in (?, ?)')
+    expect(q.bindings).toEqual([now, now, "me", "x1", "n1"])
   })
 
-  it("marks read by filter (tenant, specialist, before) within the caller's own rows", async () => {
-    const access = fakeAccess(rows())
-    expect(await markNotifications(container(access), "me", MarkBody.parse({ tenant_id: "t1", specialist: "finance" }), true)).toBe(1)
-    expect(access.rows.find((r) => r.id === "x1").read_at).toBeNull()
-    expect(await markNotifications(container(access), "me", MarkBody.parse({ before: "2026-11-30T00:00:00Z" }), true)).toBe(1) // n2
-    expect(access.rows.filter((r) => r.user_id === "me").every((r) => r.read_at)).toBe(true)
+  it("filters: tenant, specialist, before; account and general mean null", () => {
+    expect(sql({ tenant_id: "t1", specialist: "finance", before: "2026-11-30T00:00:00Z" }, true).sql).toBe(
+      'update "foulad_app_notification" set "read_at" = ?, "updated_at" = ? where "user_id" = ? and "deleted_at" is null and "read_at" is null and "tenant_id" = ? and "specialist" = ? and "created_at" < ?'
+    )
+    expect(sql({ tenant_id: "account", specialist: "general" }, false).sql).toBe(
+      'update "foulad_app_notification" set "read_at" = ?, "updated_at" = ? where "user_id" = ? and "deleted_at" is null and "read_at" is not null and "tenant_id" is null and "specialist" is null'
+    )
+    expect(sql({ tenant_id: null }, false).bindings).toEqual([null, now, "me"])
   })
 
-  it("marks unread by ids and by filter (account-level, general)", async () => {
-    const access = fakeAccess(rows())
-    expect(await markNotifications(container(access), "me", MarkBody.parse({ tenant_id: "account", specialist: "general" }), false)).toBe(1)
-    expect(access.rows.find((r) => r.id === "n3").read_at).toBeNull()
-    await markNotifications(container(access), "me", MarkBody.parse({ all: true }), true)
-    expect(await markNotifications(container(access), "me", MarkBody.parse({ ids: ["n1", "x1"] }), false)).toBe(1)
+  it("all: true still only touches the caller's rows", () => {
+    const q = sql({ all: true }, true, "someone")
+    expect(q.sql).toContain('where "user_id" = ?')
+    expect(q.bindings).toEqual([now, now, "someone"])
+  })
+
+  it("no caller, no update", () => {
+    expect(() => markQuery(knex, "", MarkBody.parse({ all: true }), true)).toThrow()
   })
 
   it("requires ids, all or a filter; rejects unknown fields and specialists", () => {
@@ -162,6 +163,78 @@ describe("inbox marking and isolation", () => {
     expect(MarkBody.safeParse({ specialist: "ceo" }).success).toBe(false)
     expect(MarkBody.safeParse({ ids: ["n1"] }).success).toBe(true)
     expect(MarkBody.safeParse({ tenant_id: null }).success).toBe(true)
+  })
+})
+
+describe("Sedra-Apple compat guard: top-level specialist and origin are strings or null", () => {
+  const ok = (v: unknown, keys: string[]) => v === null || (typeof v === "string" && keys.includes(v))
+  const KEYS = ["manager", "sales", "finance", "inventory", "marketing", "support"]
+  const row = (over: any) => ({ id: "n", title: "t", body: "b", tenant_id: "t1", created_at: new Date(), read_at: null, specialist: null, data: null, ...over })
+
+  it("every notification type, written through notifyUsers, lists with a string-or-null specialist", async () => {
+    const access = fakeAccess()
+    for (const type of Object.keys(TARGETS)) {
+      await notifyUsers(container(access), ["me"], { title: type, body: "b", data: { type, tenant_id: "t1", approval_id: "a", capability: "orders.refund" } })
+    }
+    const items = await inboxItems(container(access), access.rows)
+    expect(items).toHaveLength(Object.keys(TARGETS).length)
+    for (const it of items as any[]) {
+      expect(ok(it.specialist, KEYS)).toBe(true)
+      expect("origin" in it ? it.origin === null || typeof it.origin === "string" : true).toBe(true)
+      expect("display_name" in it.data).toBe(false)
+    }
+  })
+
+  it.each([
+    ["object specialist in data", row({ type: "approval", data: { type: "approval", specialist: { key: "finance" } } })],
+    ["number specialist in data", row({ type: "order", data: { type: "order", specialist: 7 } })],
+    ["unknown specialist string", row({ type: "order", data: { type: "order", specialist: "ceo" } })],
+    ["object in the column", row({ type: "order", specialist: { key: "sales" } })],
+    ["object origin", row({ type: "general", origin: { kind: "ai" } })],
+    ["number origin", row({ type: "general", origin: 3 })],
+    ["legacy row without data", row({ type: "approval", data: null, tenant_id: null })],
+  ])("legacy row: %s", async (_label, r) => {
+    const [it]: any = await inboxItems(container(fakeAccess()), [r])
+    expect(it.specialist).toBeNull()
+    if ("origin" in it) expect(it.origin).toBeNull()
+    expect(it.data.sender.key).toBe("general")
+  })
+
+  it("keeps a valid key and a string origin", () => {
+    expect(compatItem({ specialist: "finance", origin: "system" })).toEqual({ specialist: "finance", origin: "system" })
+    expect(compatItem({ specialist: "finance" })).toEqual({ specialist: "finance" })
+  })
+})
+
+describe("APNs 4 KB guard", () => {
+  it("a long Arabic approval stays under the budget: sender role/name dropped first, then the body shortened", async () => {
+    const body = "يرجى الموافقة على استرداد مبلغ الطلب رقم ١٢٣٤٥ للعميلة فاطمة بسبب تلف المنتج أثناء الشحن. ".repeat(60)
+    const e = await enrich(container(fakeAccess(), { specialists: { finance: { display_name: "زين المالية" } } }), {
+      title: "مدينة الورد للتجارة: مطلوب موافقة", body, data: { type: "approval", approval_id: "apr_1", tenant_id: "ten_1", specialist: "finance" },
+    })
+    const p: any = apnsPayload(e)
+    const size = Buffer.byteLength(JSON.stringify(p), "utf8")
+    expect(size).toBeLessThanOrEqual(APNS_BUDGET)
+    expect(size).toBeGreaterThan(APNS_BUDGET - 200) // shortened, not emptied
+    expect(p.sender).toEqual({ key: "finance", display_name: "زين المالية", avatar_ref: expect.stringMatching(/^look:v1:/), specialist_id: expect.stringMatching(/^spc_/) })
+    expect(p.aps.alert.title).toBe("مدينة الورد للتجارة: مطلوب موافقة")
+    expect(p.aps.alert.body.endsWith("…")).toBe(true)
+    expect(body.startsWith(p.aps.alert.body.slice(0, -1))).toBe(true)
+    expect(p.aps.alert.body).not.toMatch(/[\uD800-\uDBFF]$/)
+    expect(p.aps["thread-id"]).toBe("ten_1.finance")
+    expect(p).toMatchObject({ requires_action: true, target: { kind: "approval", id: "apr_1" }, tenant_id: "ten_1" })
+    // The inbox keeps the full text.
+    expect(e.body).toBe(body)
+  })
+
+  it("a long title is shortened too; small payloads are untouched", async () => {
+    const e = await enrich(container(fakeAccess()), { title: "😀".repeat(2000), body: "b", data: { type: "account_security" } })
+    const p: any = apnsPayload(e)
+    expect(Buffer.byteLength(JSON.stringify(p), "utf8")).toBeLessThanOrEqual(APNS_BUDGET)
+    expect(Array.from(p.aps.alert.title).every((ch: any) => ch === "😀" || ch === "…")).toBe(true)
+    const small: any = apnsPayload(await enrich(container(fakeAccess()), { title: "t", body: "b", data: { type: "order", order_id: "o", tenant_id: "t1" } }))
+    expect(small.sender.role).toEqual({ en: "Sales & Orders", ar: "المبيعات" })
+    expect(small.aps.alert).toEqual({ title: "t", body: "b" })
   })
 })
 
