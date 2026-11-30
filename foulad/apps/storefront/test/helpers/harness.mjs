@@ -182,16 +182,39 @@ export async function storefront({ env = ENV, origin = ORIGIN } = {}) {
   }
 }
 
-/** Text a shopper sees (tags, styles and scripts removed, entities decoded, whitespace collapsed). */
+const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0" }
+/** Decodes character references in one pass, so "&amp;lt;" stays the text "&lt;" (never double-unescaped). */
+const decodeEntities = (text) =>
+  text.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (m, e) =>
+    e[0] === "#" ? String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : ENTITIES[e.toLowerCase()] ?? m)
+
+/**
+ * Text a shopper sees: element content outside <head>, <style>, <script> and <template>, with tags removed, character
+ * references decoded once and whitespace collapsed. A small tokenizer walks the markup (tag names compared
+ * case-insensitively, any attributes or whitespace allowed) instead of filtering HTML with regular expressions. Test
+ * helper only: it reads trusted output of our own renderer and is not a sanitizer.
+ */
 export function visibleText(html) {
-  return html
-    .replace(/<style[\s\S]*?<\/style>/g, " ")
-    .replace(/<script[\s\S]*?<\/script>/g, " ")
-    .replace(/<head[\s\S]*?<\/head>/g, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'")
-    .replace(/\s+/g, " ")
-    .trim()
+  const hidden = new Set(["head", "style", "script", "template"])
+  const out = []
+  let i = 0
+  let skip = null // name of the hidden element whose content is being skipped
+  while (i < html.length) {
+    const lt = html.indexOf("<", i)
+    const text = html.slice(i, lt === -1 ? html.length : lt)
+    if (!skip) out.push(text)
+    if (lt === -1) break
+    const gt = html.indexOf(">", lt + 1)
+    if (gt === -1) { if (!skip) out.push(html.slice(lt)); break }
+    const tag = html.slice(lt + 1, gt)
+    const closing = tag.startsWith("/")
+    const name = tag.replace(/^\//, "").trim().split(/[\s/]/)[0].toLowerCase()
+    if (skip) { if (closing && name === skip) skip = null }
+    else if (!closing && hidden.has(name) && !tag.trim().endsWith("/")) skip = name
+    out.push(" ")
+    i = gt + 1
+  }
+  return decodeEntities(out.join("")).replace(/\s+/g, " ").trim()
 }
 
 /** All elements matching a simple tag+attribute test, as raw opening tags. */
