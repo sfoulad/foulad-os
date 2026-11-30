@@ -11,6 +11,7 @@ import { isDevelopmentHost, invalidateDomainStatuses } from "../../../../../../l
 import { audit } from "../../../../../../lib/foulad/admin-audit"
 import { businessRoles, isSedraMarketplace } from "../../../../../../lib/foulad/architecture"
 import { isTestBusiness } from "../../../../../../lib/foulad/test-business"
+import { assertNoRealParticipations } from "../../../../../../lib/foulad/participation"
 
 /** GET /sedra/app/admin/tenants/:id — store directory detail: configuration, team, channels, domains, devices, credentials, counts. */
 export const GET = appRoute({ superAdmin: true }, async (req) => {
@@ -59,6 +60,7 @@ export const POST = appRoute(
     const [t] = await svc.listTenants(String(req.params.id).startsWith("ten_") ? { id: req.params.id } : { handle: req.params.id }, { take: 1 })
     if (!t) throw new FouladError("not_found", "Business not found")
     if (b.test_business && (b.sedra_marketplace ?? isSedraMarketplace(t))) throw new FouladError("invalid_input", "The Sedra Marketplace cannot be a test business")
+    if (b.test_business && !isTestBusiness(t)) await assertNoRealParticipations(req.scope, t.id)
     if (b.test_business === false && /^qa-/.test(t.handle)) throw new FouladError("invalid_input", "Businesses with a qa- handle are always test businesses")
     if (b.sedra_marketplace && (b.mode ?? t.mode) !== "marketplace") throw new FouladError("invalid_input", "Only a marketplace can be the Sedra Marketplace")
     const settings = { ...(t.settings ?? {}), ...(b.accepting_vendors !== undefined ? { accepting_vendors: b.accepting_vendors } : {}), ...(b.sedra_marketplace !== undefined ? { sedra_marketplace: b.sedra_marketplace } : {}), ...(b.name_ar !== undefined ? { name_ar: b.name_ar } : {}), ...(b.demo_data !== undefined ? { demo_data: b.demo_data } : {}), ...(b.test_business !== undefined ? { test_business: b.test_business } : {}) }

@@ -122,7 +122,7 @@ export async function eligibility(c: C, actor: Actor, opts: { retryOf?: string }
   const existingMerchant = realOwned.length > 0
   const invitation = policy.registration_mode === "invitation_only" && !existingMerchant ? await invitationFor(c, actor.id) : null
   if (policy.registration_mode === "invitation_only" && !existingMerchant && !invitation && !actor.platformAdmin) reasons.push("registration_invitation_required")
-  const qa = await isTestIdentity(c, actor.id)
+  const qa = actor.qaSession === true || (await isTestIdentity(c, actor.id))
   const fp = await freePlan(c, policy, qa)
   if (fp.problem) reasons.push(fp.problem)
   // Test identities count only their QA businesses against the QA limit; real accounts count free businesses.
@@ -292,7 +292,8 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     const tenants = c.resolve(TENANT_MODULE)
     // 1. A handle reserved for this application (stable across retries).
     let handle: string = app.data?.reserved_handle
-    const qaIdentity = await isTestIdentity(c, actor.id)
+    // A QA session always provisions as a test identity (phone-only QA accounts have no reserved email).
+    const qaIdentity = actor.qaSession === true || (await isTestIdentity(c, actor.id))
     // A qa-/sedra… handle reserved for a real identity before handleBaseFor existed is recomputed, unless this
     // application already created its business under it (then it is kept; src/scripts/qa-handle-real-owners.ts lists those).
     handle = await usableReservedHandle(tenants, handle, app.id, qaIdentity)
@@ -319,7 +320,7 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     // hidden from the public and reports, and still subject to the commercial lock so QA can exercise it.
     const [me] = await c.resolve(Modules.USER).listUsers({ id: actor.id }, { take: 1 })
     const myPhone = await activePhone(c, actor.id)
-    const testIdentity = isTestEmail(String(me?.email ?? "")) || FICTIONAL_TEST_NUMBER.test(myPhone?.phone_e164 ?? "")
+    const testIdentity = actor.qaSession === true || isTestEmail(String(me?.email ?? "")) || FICTIONAL_TEST_NUMBER.test(myPhone?.phone_e164 ?? "")
     const settings = {
       ...settingsOf(tenant), ...(testIdentity ? { test_business: true, verification_gate_test: true } : {}), demo_data: false, plan_code: fp.plan.code, business_name_ar: d.business!.name_ar ?? undefined,
       onboarding: { self_service: true, application_id: app.id, created_by: actor.id, country: country.code, activities: d.business!.activities, free_plan: !qaIdentity, qa_plan: qaIdentity, terms_version: b.accept_terms.version, created_at: settingsOf(tenant).onboarding?.created_at ?? new Date().toISOString() },

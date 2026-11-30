@@ -23,6 +23,14 @@ export function isTestEmail(email?: string | null) {
   return !!email && RESERVED.test(String(email).trim().toLowerCase())
 }
 
+/**
+ * SQL predicate (Postgres) true for reserved test addresses, the same set as isTestEmail(); `column` is a trusted
+ * column reference (never user input). Used to keep QA identities out of platform directories and statistics.
+ */
+export function testEmailSql(column: string) {
+  return `(lower(trim(coalesce(${column}, ''))) ~ '@([a-z0-9-]+\\.)*(test|example|localhost|example\\.com|example\\.net|example\\.org)$')`
+}
+
 export function isSeedEmail(email?: string | null) {
   return isTestEmail(email) || (!!email && LEGACY_SEED.test(String(email).trim().toLowerCase()))
 }

@@ -78,7 +78,9 @@ export async function invoke(
   const cap = getCapability(req.capability)
   let tenantId: string | null = null
   let vendorId: string | null = null
-  const base = { actor_type: actor.type, actor_id: actor.id, channel: actor.context === "merchant" ? `${opts.channel}.merchant` : opts.channel, request_id: requestId }
+  // QA sessions (qa-auth.ts) are tagged on every audit row with a ".qa" channel suffix.
+  const channel = `${actor.context === "merchant" ? `${opts.channel}.merchant` : opts.channel}${actor.qaSession ? ".qa" : ""}`
+  const base = { actor_type: actor.type, actor_id: actor.id, channel, request_id: requestId }
 
   const fail = async (err: FouladError, status: "denied" | "failed", action: string = cap?.action ?? "read") => {
     const audit_id = await audit(container, {
@@ -182,7 +184,8 @@ export async function invoke(
         input: input as any,
         preview: redactDeep(preview),
         reason: req.reason ?? null,
-        requested_by_type: actor.type,
+        // Confined requesters stay confined when the approved action runs (see decideApproval).
+        requested_by_type: actor.type === "user" && actor.qaSession ? "user.qa" : actor.type === "user" && actor.testConfined ? "user.test" : actor.type,
         requested_by_id: actor.id,
         expires_at: new Date(Date.now() + APPROVAL_TTL_MS),
       })
@@ -268,7 +271,16 @@ export async function decideApproval(
     return { id: apr.id, status: "rejected" }
   }
 
-  // Rebuild the requesting actor at decision time so revoked clients cannot act.
+  const requester = await rebuildRequester(container, apr, approver)
+  await gov.updateApprovalRequests({ id: apr.id, status: "approved", ...decided })
+  const result = await invoke(container, requester, { capability: apr.capability, tenant: apr.tenant_id, input: apr.input }, { channel: approver.type === "user" ? "app" : "admin", approvedExecution: { approvalId: apr.id } })
+  await gov.updateApprovalRequests({ id: apr.id, status: result.ok ? "executed" : "failed", result: redactDeep(result) })
+  return { id: apr.id, status: result.ok ? "executed" : "failed", result }
+}
+
+/** Rebuilds the requesting actor at decision time so revoked clients cannot act and confined requesters stay confined. */
+export async function rebuildRequester(container: Container, apr: any, approver: Actor): Promise<Actor> {
+  const tenants = container.resolve(TENANT_MODULE)
   let requester: Actor
   const capDef = getCapability(apr.capability)
   if (capDef?.humanApproval) {
@@ -285,9 +297,11 @@ export async function decideApproval(
     }
   } else {
     requester = await actorFromUser(container, apr.requested_by_id)
+    // A request made by a QA session (or a confined developer session) runs confined, exactly as it was made.
+    if (apr.requested_by_type === "user.qa" || apr.requested_by_type === "user.test") {
+      const { confineToTestBusinesses } = require("./app-auth")
+      requester = { ...(await confineToTestBusinesses(container, requester)), ...(apr.requested_by_type === "user.qa" ? { qaSession: true } : {}) }
+    }
   }
-  await gov.updateApprovalRequests({ id: apr.id, status: "approved", ...decided })
-  const result = await invoke(container, requester, { capability: apr.capability, tenant: apr.tenant_id, input: apr.input }, { channel: approver.type === "user" ? "app" : "admin", approvedExecution: { approvalId: apr.id } })
-  await gov.updateApprovalRequests({ id: apr.id, status: result.ok ? "executed" : "failed", result: redactDeep(result) })
-  return { id: apr.id, status: result.ok ? "executed" : "failed", result }
+  return requester
 }

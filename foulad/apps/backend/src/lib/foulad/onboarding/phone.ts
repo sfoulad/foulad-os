@@ -6,6 +6,7 @@ import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { FouladError } from "../errors"
 import { verifyJwt, issueSession } from "../app-auth"
 import { devSessionsRestricted } from "../test-accounts"
+import { QA_SESSION_PROVIDER, testCredential, testCredentialsEnabled } from "../qa-auth"
 import { maskPhone } from "../redact"
 import { notifyUsers } from "../push"
 import { kvCount, kvGet, kvIncr, kvSet } from "./kv"
@@ -29,7 +30,7 @@ const MAX_TOKEN_AGE_S = 600
 const MAX_FAILURES_15M = 5
 const MAX_CHANGES_24H = 5
 
-export type PhoneProof = { provider: string; subject: string | null; phone_e164: string; country: string | null }
+export type PhoneProof = { provider: string; subject: string | null; phone_e164: string; country: string | null; credential?: "dev" | "qa" }
 export interface PhoneVerifier { id: string; enabled(): boolean; production: boolean; verify(input: any): Promise<PhoneProof> }
 
 export function normalizePhone(raw: string, defaultCountry?: string): { e164: string; country: string | null } {
@@ -68,15 +69,15 @@ const firebase: PhoneVerifier = {
 const dev: PhoneVerifier = {
   id: "dev",
   production: false,
-  enabled: () => (process.env.FOULAD_DEV_AUTH_SECRET ?? "").length >= 32,
+  // Development secret locally, QA secret anywhere (qa-auth.ts); production never accepts the development secret.
+  enabled: () => testCredentialsEnabled(),
   async verify(i: { secret?: string; phone?: string }) {
-    const expected = Buffer.from(process.env.FOULAD_DEV_AUTH_SECRET ?? "")
-    const got = Buffer.from(String(i?.secret ?? ""))
-    if (got.length !== expected.length || !crypto.timingSafeEqual(got, expected)) throw new FouladError("unauthenticated", "Invalid developer secret", { reason: "invalid_token" })
+    const credential = testCredential(i?.secret)
+    if (!credential) throw new FouladError("unauthenticated", "Invalid developer secret", { reason: "invalid_token" })
     const p = String(i?.phone ?? "").replace(/[\s()-]/g, "")
     // Always limited to the fictional range, so developer verification can never claim a real person's number.
     if (!FICTIONAL_TEST_NUMBER.test(p)) throw new FouladError("forbidden", "Developer verification only accepts fictional test numbers (+1 NXX 555-01XX)", { reason: "test_numbers_only" })
-    return { provider: "dev", subject: `dev:${p}`, phone_e164: p, country: "US" }
+    return { provider: "dev", subject: `dev:${p}`, phone_e164: p, country: "US", credential }
   },
 }
 
@@ -211,5 +212,6 @@ export async function signInWithPhone(c: C, providerId: string, input: any, ip: 
   }
   await attachVerifiedPhone(c, userId!, proof)
   // Developer-provider sessions stay developer sessions: on production they are confined to test businesses.
-  return issueSession(c, userId!, proof.provider === "dev" ? "dev" : "phone", deviceName)
+  // QA sessions are confined everywhere (qa-auth.ts).
+  return issueSession(c, userId!, proof.provider === "dev" ? (proof.credential === "qa" ? QA_SESSION_PROVIDER : "dev") : "phone", deviceName)
 }

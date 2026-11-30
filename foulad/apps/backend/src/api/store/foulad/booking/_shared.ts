@@ -9,6 +9,7 @@ import { fmtMoney, isGuestTokenValid } from "../../../../lib/foulad/booking/engi
 import { BOOKING_MODULE } from "../../../../modules/booking"
 import { publishedServices } from "../../../../lib/foulad/participation"
 import { clientIp } from "../../../../lib/foulad/client-ip"
+import { assertQaCustomerAllowed } from "../../../../lib/foulad/qa-customer"
 
 export const ipOf = (req: MedusaRequest) => clientIp(req as any)
 export const visitorKey = (req: MedusaRequest) => {
@@ -32,6 +33,17 @@ export function bookingRoute(opts: { limit?: number; key?: string }, fn: (req: M
       sendError(res, e)
     }
   }
+}
+
+/**
+ * QA shoppers book only at test businesses (qa-customer.ts): checked on hold, payment and confirm, for the signed-in
+ * customer and for the booking's own customer or guest email.
+ */
+export async function assertQaBookingAllowed(req: MedusaRequest, tenantId: string, booking?: { customer_id?: string | null; guest?: any } | null, guestEmail?: string | null) {
+  const ctx = (req as any).auth_context
+  const caller = ctx?.actor_type === "customer" ? ctx.actor_id : null
+  await assertQaCustomerAllowed(req.scope, caller, guestEmail ?? null, tenantId)
+  if (booking && (booking.customer_id !== caller || booking.guest?.email)) await assertQaCustomerAllowed(req.scope, booking.customer_id ?? null, booking.guest?.email ?? null, tenantId)
 }
 
 /** The caller may access this booking: its customer, or a guest presenting the booking token. */
