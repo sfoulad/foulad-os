@@ -79,7 +79,8 @@ Legend for the tables:
 | FOULAD_DEV_AUTH_SECRET | Developer sign-in for simulators and automated tests (32+ chars). On production: test addresses only, test businesses only, never platform admin | D, T; P opt (QA against production) | env (cloud) or dev.env | Railway | yes |
 | FOULAD_SUPERADMIN_EMAILS | Emails promoted to platform admin on verified sign-in (never via developer sign-in in production) | P | env (`superadmin@foulad-os.test`) | Railway | no |
 | APPLE_AUDIENCES | Sign in with Apple audiences (bundle ids / services ids) | P opt (Apple off without it) | env | Railway | no |
-| GOOGLE_AUDIENCES | Google ID-token audiences | P opt (Google off without it) | env | Railway | no |
+| GOOGLE_AUDIENCES | Google ID-token audiences (iOS and web clients); a token's `azp`, when present, must also be listed | P opt (Google off without it) | env | Railway | no |
+| GOOGLE_WEB_AUDIENCES | Google **web** client ids (subset of GOOGLE_AUDIENCES) whose tokens are accepted only with the bound nonce. Production value: `159424665790-ppahc0jvo883a5gf6k11rhd8altb8sl2.apps.googleusercontent.com`. Empty = no nonce requirement (previous behaviour) | P opt (set before MCP Google sign-in goes live) | unset | Railway | no |
 | CUSTOMER_GOOGLE_CLIENT_ID / CUSTOMER_GOOGLE_CLIENT_SECRET | Shopper Google web sign-in (code flow) | opt | unset | not set (feature off) | secret: yes |
 | CUSTOMER_APPLE_SERVICES_ID, APPLE_TEAM_ID, CUSTOMER_APPLE_KEY_ID, CUSTOMER_APPLE_PRIVATE_KEY | Shopper Sign in with Apple (web) | opt | unset | not set (feature off) | private key: yes |
 | FIREBASE_PROJECT_ID | Firebase phone tokens (audience pin) | P opt | unset | Railway | no |

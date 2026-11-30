@@ -51,8 +51,9 @@ export async function verifyApple(identityToken: string, rawNonce: string | unde
   try {
     c = await verifyJwt(identityToken, "https://appleid.apple.com/auth/keys", { issuer: "https://appleid.apple.com", audience: audience as [string, ...string[]] })
   } catch (e: any) {
-    throw new FouladError("unauthenticated", `Invalid Apple identity token: ${e.message}`)
+    throw rejectToken("apple", "Invalid Apple identity token", e)
   }
+  // The nonce is required for every Apple audience (app and web Services ID alike), so no web-only list is needed.
   if (!rawNonce || c.nonce !== crypto.createHash("sha256").update(rawNonce).digest("hex")) throw new FouladError("unauthenticated", "Apple nonce mismatch")
   return {
     provider: "apple", subject: String(c.sub), email: c.email ? String(c.email).toLowerCase() : null,
@@ -61,7 +62,11 @@ export async function verifyApple(identityToken: string, rawNonce: string | unde
   }
 }
 
-/** Google Sign-In for iOS: send the ID token (and the nonce if the app set one). */
+/**
+ * Google ID token. `GOOGLE_AUDIENCES` lists every accepted client (iOS and web). `GOOGLE_WEB_AUDIENCES` lists the web
+ * clients among them (the MCP gateway, the storefront): their tokens travel through a browser form post, so they are
+ * accepted only with the nonce bound to the sign-in. The iOS app's own client sends no nonce and keeps working.
+ */
 export async function verifyGoogle(idToken: string, nonce?: string): Promise<VerifiedIdentity> {
   const audience = list(process.env.GOOGLE_AUDIENCES)
   if (!audience.length) throw new FouladError("conflict", "Google sign-in is not configured (GOOGLE_AUDIENCES)")
@@ -69,10 +74,31 @@ export async function verifyGoogle(idToken: string, nonce?: string): Promise<Ver
   try {
     c = await verifyJwt(idToken, "https://www.googleapis.com/oauth2/v3/certs", { issuer: ["https://accounts.google.com", "accounts.google.com"], audience: audience as [string, ...string[]] })
   } catch (e: any) {
-    throw new FouladError("unauthenticated", `Invalid Google ID token: ${e.message}`)
+    throw rejectToken("google", "Invalid Google ID token", e)
   }
-  if (nonce && c.nonce !== nonce) throw new FouladError("unauthenticated", "Google nonce mismatch")
+  // The authorized party (the client the token was issued to) must be one of ours too.
+  if (c.azp !== undefined && !audience.includes(String(c.azp))) throw rejectToken("google", "Invalid Google ID token", new Error("azp not allowed"))
+  const web = list(process.env.GOOGLE_WEB_AUDIENCES)
+  const parties = [...(Array.isArray(c.aud) ? c.aud : [c.aud]), c.azp].filter((v) => v !== undefined).map(String)
+  const nonceRequired = parties.some((p) => web.includes(p))
+  if (nonceRequired && !nonce) throw new FouladError("unauthenticated", "Google nonce mismatch")
+  if (nonce && (typeof c.nonce !== "string" || !safeEqual(c.nonce, nonce))) throw new FouladError("unauthenticated", "Google nonce mismatch")
   return { provider: "google", subject: String(c.sub), email: c.email ? String(c.email).toLowerCase() : null, emailVerified: c.email_verified === true, privateRelay: false, name: c.name ?? null }
+}
+
+function safeEqual(a: string, b: string) {
+  const x = Buffer.from(a), y = Buffer.from(b)
+  return x.length === y.length && crypto.timingSafeEqual(x, y)
+}
+
+/**
+ * A fixed client message for a rejected provider token. The library's message (it can name the configured audiences
+ * or issuers) is logged server-side only; the token itself is never logged.
+ */
+export function rejectToken(provider: string, message: string, e: unknown): FouladError {
+  const err = e as { name?: string; message?: string } | undefined
+  console.warn(`[sedra] ${provider} token rejected: ${err?.name ?? "Error"}: ${err?.message ?? String(e)}`)
+  return new FouladError("unauthenticated", message)
 }
 
 /**

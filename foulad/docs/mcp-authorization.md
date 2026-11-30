@@ -181,9 +181,9 @@ curl -s https://api.sedra.one/sedra/app/diagnostics/client-ip -H "x-sedra-dev-se
 | Check | Where | Tests |
 | --- | --- | --- |
 | Authorization state: single use, bound to the browser | Gateway: KV state, atomic `AuthzClaim` claim before Core; `__Host-sedra_login` cookie for Apple and Google posts; CSRF token and same-origin check for every other post | `oauth-flow.test.mjs` (single use), `login-binding.test.mjs`, `qa-apple-login-csrf.test.mjs`, acceptance (double submit, login CSRF) |
-| Nonce bound to the authorization | Gateway sends the authorization's own Apple and Google nonce; Core compares (Apple: SHA-256 of the raw nonce; Google: the nonce claim, required) | `login-binding.test.mjs`, `provider-tokens.unit.spec.ts` |
+| Nonce bound to the authorization | Gateway sends the authorization's own Apple and Google nonce; Core compares (Apple: SHA-256 of the raw nonce, required for every audience; Google: the nonce claim, required for the clients in `GOOGLE_WEB_AUDIENCES`, optional for the iOS client) | `login-binding.test.mjs`, `provider-tokens.unit.spec.ts` |
 | Issuer | Core: Apple `https://appleid.apple.com`; Google `https://accounts.google.com` or `accounts.google.com` | `provider-tokens.unit.spec.ts` |
-| Audience of the ID token | Core: `APPLE_AUDIENCES` (Services ID and app ids), `GOOGLE_AUDIENCES` (web client id) | `provider-tokens.unit.spec.ts` |
+| Audience of the ID token | Core: `APPLE_AUDIENCES` (Services ID and app ids), `GOOGLE_AUDIENCES` (web and iOS client ids; `azp` must be listed too) | `provider-tokens.unit.spec.ts` |
 | Signature | Core: provider JWKS, RS256 only | `provider-tokens.unit.spec.ts` |
 | Access-token audience at the MCP resources | Gateway: exact resource match (`/` or `/mcp`); refresh cannot switch | `routing.test.mjs`, acceptance (strict audience), the compatibility run |
 
@@ -193,7 +193,8 @@ curl -s https://api.sedra.one/sedra/app/diagnostics/client-ip -H "x-sedra-dev-se
 - `GOOGLE_WEB_CLIENT_ID`: a Google OAuth **web** client. Authorized JavaScript origin: `https://mcp.sedra.one`.
   Authorized redirect URI: exactly `https://mcp.sedra.one/authorize/google` (the sign-in page posts there, with no
   query string; the authorization is found from the ID token's nonce and must be listed in the `__Host-sedra_login`
-  cookie). The same client id must be in Core `GOOGLE_AUDIENCES`.
+  cookie). The same client id must be in Core `GOOGLE_AUDIENCES` and `GOOGLE_WEB_AUDIENCES` (so Core refuses a
+  web-client token posted to it directly without the nonce).
 - `APPLE_SERVICES_ID`: a Sign in with Apple Services ID with domain `mcp.sedra.one` and return URL `https://mcp.sedra.one/authorize/apple`. The id must be in Core `APPLE_AUDIENCES`.
 
 Secrets (`wrangler secret put`), to be set by the owner:
