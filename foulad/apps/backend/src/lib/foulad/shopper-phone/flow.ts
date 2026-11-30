@@ -133,7 +133,7 @@ export async function startPhoneSignIn(c: C, input: StartInput, ctx: StartContex
   const now = new Date()
   const scope = real ? "s" : "t"
   const source: Reservation[] = []
-  const ipKey = ctx.ip ? hashKey(`ip:${ctx.ip}`) : null
+  const ipKey = ctx.ip ? hashKey(`ip:${ipBucket(ctx.ip)}`) : null
   const appKey = !ipKey && appCheck.verified && appCheck.app_id && /:ios:/.test(appCheck.app_id) ? hashKey(`app:${appCheck.app_id}`) : null
   if (ipKey) {
     source.push(
@@ -323,4 +323,21 @@ export async function phoneConfig(c: C, hints: { country: string }, env: Env = p
     recaptcha: { version: "enterprise" as const, site_key: env.SEDRA_PHONE_RECAPTCHA_SITE_KEY || null, action: "sendVerificationCode", assessment_action: CORE_RECAPTCHA_ACTION },
     app_check: { required: appCheckRequired(env), header: "X-Firebase-AppCheck" },
   }
+}
+
+/**
+ * The unit a per-source limit counts. IPv4 is one address. An IPv6 subscriber controls a whole /64 and can rotate through
+ * its addresses at will, so IPv6 is counted per /64 (security review of #80, finding 3). IPv4-mapped IPv6 counts as IPv4.
+ */
+export function ipBucket(ip: string): string {
+  const v = ip.trim().toLowerCase().replace(/^\[|\]$/g, "").split("%")[0]
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(v)
+  if (mapped) return mapped[1]
+  if (!v.includes(":")) return v
+  const [head, tail] = v.split("::")
+  const h = head ? head.split(":") : []
+  const t = tail !== undefined && tail ? tail.split(":") : []
+  const groups = tail === undefined ? h : [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t]
+  if (groups.length !== 8 || groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return v
+  return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":")}::/64`
 }
