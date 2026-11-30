@@ -22,6 +22,7 @@ regexes = [
   '''^sk_test_SECRETVALUE01$''',
   '''^sk_test_abcdefghijklmnop$''',
   '''^sk_test_FICTIONALKEY01$''',
+  '''^sk_live_FICTIONALKEY01$''',  # gateway-sandbox-only.unit.spec.ts: mocked live credential (test businesses must refuse it)
   '''^sk_test_abcdefgh123$''',
   '''^pk_test_abcdefgh123$''',
   '''^sk_live_abcdefgh123$''',
