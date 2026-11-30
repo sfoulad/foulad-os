@@ -150,9 +150,11 @@ export function appleServicesId(v?: string | null): string | null {
  * client's Authorized JavaScript origins and recommends strict-origin-when-cross-origin; with no-referrer the button
  * can fail with "origin not allowed". Cross-origin requests then carry only the origin (https://mcp.sedra.one),
  * never the path or query (which holds the authorization's client_id, redirect_uri and state). Every other page
- * sends no referrer at all.
+ * sends the referrer only to itself (same-origin), so its own form posts keep their Origin.
  */
-export const referrerPolicy = (scripts: PageScripts) => (scripts === "google" || scripts === "google_apple" ? "strict-origin-when-cross-origin" : "no-referrer")
+// "same-origin", not "no-referrer": with no-referrer, browsers send `Origin: null` on a page's own form posts (Fetch
+// standard), so isSameOriginPost refused the consent page's Allow button. same-origin still sends nothing cross-origin.
+export const referrerPolicy = (scripts: PageScripts) => (scripts === "google" || scripts === "google_apple" ? "strict-origin-when-cross-origin" : "same-origin")
 
 /**
  * The `nonce` claim of a Google ID token (the commitment SHA-256 hex of the raw nonce), read WITHOUT verification only to

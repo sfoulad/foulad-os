@@ -45,11 +45,12 @@ export async function platformCustomers(c: C, q: Record<string, any>) {
   const l = like(q.q)
   const account = q.account === "guest" ? "and c.has_account = false" : q.account === "all" ? "" : "and c.has_account = true"
   // QA identities are not customers: hidden from the directory and its totals unless include_test=1 asks for them (they
-  // are then labelled). A QA identity is a reserved test email, the authoritative customer flag (sedra_qa_identity, set
-  // at QA sign-in), or a customer whose every business relationship is with a test business (e.g. qa-shop, qa-market).
-  // Relationships with test businesses are not counted.
+  // are then labelled). A QA identity is a reserved test email or a customer whose every business relationship is with a
+  // test business (e.g. qa-shop, qa-market). Customer metadata is never trusted here: shoppers can write their own
+  // metadata through the Store API, so a metadata flag could hide a real customer. Relationships with test businesses
+  // are not counted.
   const includeTest = q.include_test === "1" || q.include_test === "true" || q.include_test === true
-  const isTest = (a: string) => `(${testEmailSql(`${a}.email`)} or coalesce(${a}.metadata->>'sedra_qa_identity', 'false') = 'true'
+  const isTest = (a: string) => `(${testEmailSql(`${a}.email`)}
     or (exists (select 1 from ${LINK} lq where lq.customer_id = ${a}.id and lq.deleted_at is null)
         and not exists (select 1 from ${LINK} lq join foulad_tenant tq on tq.id = lq.foulad_tenant_id where lq.customer_id = ${a}.id and lq.deleted_at is null and not ${testBusinessSql("tq")})))`
   const notTest = `not ${isTest("c")}`

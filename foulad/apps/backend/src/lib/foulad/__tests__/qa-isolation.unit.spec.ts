@@ -45,10 +45,12 @@ describe("platform customer directory", () => {
     const [list, count, totals] = calls
     // A QA identity: reserved test email, the authoritative QA flag, or a customer of test businesses only.
     for (const q of [list, count]) {
-      expect(q).toContain(`not (${testEmailSql("c.email")} or coalesce(c.metadata->>'sedra_qa_identity', 'false') = 'true'`)
+      expect(q).toContain(`not (${testEmailSql("c.email")}`)
+      expect(q).not.toContain("metadata") // shopper-writable metadata is never trusted
       expect(q).toMatch(/and not exists \(select 1 from foulad_tenant_foulad_tenant_customer_customer lq join foulad_tenant tq/)
     }
-    expect(totals).toContain(`count(*) filter (where c.has_account and not (${testEmailSql("c.email")} or`)
+    expect(totals).toContain(`count(*) filter (where c.has_account and not (${testEmailSql("c.email")}`)
+    expect(totals).not.toContain("metadata")
     expect(totals).toContain("not (tr.handle like 'qa-%'") // relationships with test businesses are not counted
     expect(r.totals).toMatchObject({ unique_registered_customers: 1, excluded_test_identities: 3 })
     expect(r.customers[0].is_test_identity).toBe(false)
