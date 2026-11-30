@@ -880,6 +880,41 @@ capabilities: {
 Each flag also applies the member's role, using the same rules as `screens`. Configuration and authority flags need
 manager; delegation needs owner; vendor seats never see them.
 
+### 19.1 Operating hours (Wave 1, right after capabilities; ADDITIVE)
+
+**Verified today.**
+- The business has a `timezone` (tenant), returned by `GET /sedra/app/businesses/{t}/dashboard`.
+- There are no structured business-level opening hours; the website contact `opening_hours` is free text.
+- Structured weekly hours exist only per booking location (`bookings.schedule.get`, `BookingRule`: weekday 0-6,
+  `start_time` and `end_time` as HH:MM; several rows for one day mean breaks; plus exceptions).
+
+**Contract.** Returned in `GET /sedra/app/businesses/{t}/experience`, next to `capabilities`, readable by viewer and
+above:
+
+```
+operating_hours: {
+  timezone: "Asia/Bahrain",
+  weekly: [{ weekday: 0-6, start_time: "HH:MM", end_time: "HH:MM" }],   // several rows on one day = breaks
+  closed_weekdays: [0-6],
+  source: "business" | "booking_location" | "none"
+}
+```
+
+**Source order.**
+1. Explicit business hours: a new optional Preferences setting with the `BookingRule` row shape, changed by a
+   manager or owner and audited.
+2. Otherwise, the hours of the business's primary active booking location.
+3. Otherwise, `none`: `weekly` is empty and only `timezone` is set.
+
+**Purpose.**
+- Build 13's day and night Office presentation. Owner requirement: natural day and night behaviour of the
+  specialists, from real state only.
+- Later, the deadline and urgency rules. For example, quiet hours (§7) could default to after-hours.
+
+Holidays and per-specialist availability come later.
+
+**Until it ships**, the app uses the dashboard `timezone` with the default night window 21:00-05:00.
+
 ## 20. Needs Core support (hidden until available)
 
 The app hides these until the matching capability flag is on.
