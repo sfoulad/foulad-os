@@ -72,6 +72,16 @@ test("the fetch guard refuses before anything is sent", async () => {
   await fetch("https://api.example.test/sedra/app/businesses/qa-shop/domains", { method: "POST", headers: { authorization: "Bearer x" } })
   await fetch("https://elsewhere.example.test/sedra/app/businesses/noqat/domains", { method: "POST" }) // other hosts untouched
   assert.deepEqual(sent.map(([u]) => new URL(u).pathname), ["/sedra/app/businesses/qa-shop/domains", "/sedra/app/businesses/noqat/domains"])
+  // A permanent QA business named by the id Core reported for it: refused until registered, then allowed; only
+  // permanent QA handles can register an id.
+  const { allowPermanentQaId } = await import("../qa-allowlist.mjs")
+  const id = "ten_01M8HQ5PHGSR5Q0SYH9M9V5ZY9"
+  await assert.rejects(fetch("https://api.example.test/sedra/customer/account/preferences", { method: "POST", body: JSON.stringify({ tenant_id: id }) }), /not a permanent QA business/)
+  assert.throws(() => allowPermanentQaId("foulad-store", "ten_01AAAAAAAAAAAAAAAAAAAAAAAA"), /not a permanent QA business/)
+  assert.throws(() => allowPermanentQaId("qa-shop", "foulad-store"), /not a tenant id/)
+  allowPermanentQaId("qa-shop", id)
+  await fetch("https://api.example.test/sedra/customer/account/preferences", { method: "POST", body: JSON.stringify({ tenant_id: id }) })
+  assert.equal(new URL(sent.at(-1)[0]).pathname, "/sedra/customer/account/preferences")
 })
 
 test("no suite, fixture or workflow names noqat or arab-backup as a business it uses", () => {
