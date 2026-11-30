@@ -30,7 +30,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
         theme: t.theme ?? {},
         content: t.content ?? {},
         // Additive: canonical public website URL (primary custom domain, else https://sedra.one/<address>).
-        website_url: await websiteUrl(req.scope, t.id),
+        website_url: await websiteUrl(req.scope, t.id, t),
         // Additive: this business's checkout authentication policy (enforced by Core either way). A marketplace cart
         // follows its strictest business: read GET /store/sedra/carts/:id/checkout-policy before checkout. Public fields only.
         checkout: (({ guest_checkout, sign_in_required, sign_in_available, sign_in_methods }) => ({ guest_checkout, sign_in_required, sign_in_available, sign_in_methods }))(checkoutPolicy(t)),

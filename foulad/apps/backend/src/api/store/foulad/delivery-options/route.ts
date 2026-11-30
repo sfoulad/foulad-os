@@ -11,7 +11,7 @@ import { listOptions } from "../../../../lib/foulad/capabilities/delivery"
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
     const { tenant } = await storeTenant(req)
-    const opts = await listOptions({ container: req.scope, tenantId: tenant.id, vendorId: null, actor: null })
+    const opts = await listOptions({ container: req.scope, tenantId: tenant.id, vendorId: null, actor: null }, tenant)
     res.setHeader("Cache-Control", "public, max-age=60")
     res.setHeader("Vary", "x-publishable-api-key")
     res.json({ options: opts.filter((o: any) => o.enabled).map(({ enabled: _e, ...o }: any) => o) })
