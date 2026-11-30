@@ -236,7 +236,7 @@ await adminCheck("business sees its Sedra subscription and issued invoices (mana
   assert(b.json.invoices.some((x) => x.id === ctx.inv && x.status === "paid"), "invoice not listed")
   assert((await http("GET", `/sedra/app/businesses/${T}/billing/invoices/${ctx.inv}`, { token: ctx.manager.tok })).json.invoice?.id === ctx.inv, "invoice detail")
   assert((await http("GET", `/sedra/app/businesses/${T}/billing`, { token: ctx.viewer.tok })).status === 403, "viewer")
-  assert((await http("GET", `/sedra/app/businesses/qa-shop/billing/invoices/${ctx.inv}`, { token: ctx.sa })).status === 404, "cross-business invoice")
+  assert((await http("GET", `/sedra/app/businesses/qa-market/billing/invoices/${ctx.inv}`, { token: ctx.sa })).status === 404, "cross-business invoice")
   assert((await http("GET", "/sedra/app/admin/billing", { token: ctx.manager.tok })).status === 403, "admin billing is platform-only")
 })
 
