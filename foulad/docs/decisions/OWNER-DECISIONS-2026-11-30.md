@@ -95,9 +95,9 @@ Cost column: "$0" means no new recurring or one-off cost. "Approval" means it wo
 | N2 | Sedra-Apple notice for B1 (PR #39) | Approve: checkout settings screen and route, `checkout` field, possible 401 `sign_in_required` | $0 | Yes | No |
 | NA1 | Verified monthly included Claude API credit amount | Set it from the Anthropic Console figure; execution stays off until set (80% ceiling, 20% reserve decided) | Included credits only, no reload | Yes | No |
 | NA2 | Default per-business cap and per-run cap | Keep $5 per business per month and $1 per run for the internal test phase | Inside the 80% ceiling | Yes | No |
-| NA3 | First allow-listed internal test businesses | One dedicated internal test business (`qa-` handle) first; a second after a clean week | $0 beyond the caps | Yes | No |
+| NA3 | First allow-listed internal test businesses | **APPROVED 2026-11-30:** exactly one explicitly allow-listed internal test business initially | $0 beyond the caps | Yes | No |
 | NA4 | Plan limits for Sedra AI assignments | Keep 20 open and 10 recurring per business during the test phase; map to plans later | $0 | Yes | No |
-| NA5 | Person's approval before costly runs | Yes, above $0.25 worst-case per run; below runs within the caps | $0 | Yes | No |
+| NA5 | Person's approval before costly runs | **APPROVED 2026-11-30:** configurable threshold, initially $0.25, checked against the estimated cost before a run starts; separate from the 80% ceiling | $0 | Yes | No |
 | NA6 | Managed Agents (not ZDR-eligible) with merchant data | No. Evaluate only with synthetic data from internal test businesses | Inside the caps | Yes | No |
 
 ---
