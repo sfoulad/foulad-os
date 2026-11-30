@@ -1,0 +1,32 @@
+import { MedusaError } from "@medusajs/framework/utils"
+import { FouladError } from "../errors"
+import { assertCartCommercial, isSandboxTestCart } from "../onboarding/commercial-gate"
+import { deliveryAddressCheck } from "./delivery"
+
+type C = any
+
+/**
+ * Rules every cart completion must pass, whatever the path: the store HTTP route (where the middlewares in
+ * api/middlewares.ts already answer with clear errors), payment webhooks (processPaymentWorkflow →
+ * completeCartAfterPaymentStep) and server-side completions. Called from the completeCartWorkflow validate hook
+ * (workflows/hooks/complete-cart-guards.ts).
+ *
+ * 1. Commercial lock (onboarding): unchanged helpers, with the same sandbox test-checkout exception as the
+ *    commercialCartGuard middleware (isSandboxTestCart).
+ * 2. Structured delivery address when delivery_address_enforcement is "enforce" (no sandbox exception, as in the
+ *    deliveryAddressGuard middleware).
+ */
+export async function assertCartMayComplete(c: C, cartId: string) {
+  if (!(await isSandboxTestCart(c, cartId))) {
+    try {
+      await assertCartCommercial(c, cartId, "checkout")
+    } catch (e) {
+      if (e instanceof FouladError) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, e.message)
+      throw e
+    }
+  }
+  const r: any = await deliveryAddressCheck(c, cartId)
+  if (!r.ok && r.enforcement === "enforce") {
+    throw new MedusaError(MedusaError.Types.INVALID_DATA, `Complete the delivery address (building, road, block and the map location). Reason: ${r.reason ?? "delivery_address_incomplete"}`)
+  }
+}

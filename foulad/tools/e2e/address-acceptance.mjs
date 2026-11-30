@@ -94,7 +94,9 @@ await check("validation: delivery needs a confirmed pin; pins outside Bahrain ar
   assert(["recipient_name", "phone", "building", "road"].every((f) => missing.json.errors.some((e) => e.field === f && e.reason === "required")), show(missing))
 })
 
-await check("building cache: confirmed pins (no personal data) make the next lookup building-precise", async () => {
+// Building cache (v2): fed only by fulfilled or delivered delivery orders, once per customer and building (unit
+// tested in address.unit.spec.ts). Anonymous cart submissions never feed it, and single reports are never public.
+await check("building cache: anonymous cart submissions never make a building public", async () => {
   const b = { country_code: "bh", building: uniqueBuilding(), road: "2801", block: "428" }
   ctx.b = b
   const pin = { lat: 26.2318, lng: 50.5379, confirmed: true }
@@ -105,7 +107,7 @@ await check("building cache: confirmed pins (no personal data) make the next loo
     assert(r.status === 200 && r.json.ok, show(r))
   }
   const res = await http("POST", "/sedra/address/resolve", { body: b })
-  assert(res.json.status === "building_match" && res.json.precision === "building" && res.json.requires_pin_confirmation === false && dist(pin.lat, pin.lng, res.json.location.lat, res.json.location.lng) < 30, show(res))
+  assert(res.json.status === "area_match" && res.json.source === "block_centre" && res.json.requires_pin_confirmation === true, show(res))
 })
 
 await check("customer address book: structured, located, ready for delivery; legacy fields kept; reusable across stores", async () => {
@@ -171,7 +173,8 @@ await check("AI (MCP) sees the location with the contact number masked; other bu
   const OP = S.api_clients.operator.token
   const ai = await http("POST", "/sedra/agent/invoke/orders.delivery_location.get", { token: OP, body: { tenant: "qa-shop", input: { order_id: ctx.order.id } } })
   const s = JSON.stringify(ai.json)
-  assert(ai.status === 200 && s.includes("322") && !s.includes("36000002") && s.includes("*"), `ai ${s.slice(0, 300)}`)
+  assert(ai.status === 200 && s.includes("322") && !s.includes("36000002") && !s.includes("*") && s.includes('"has_phone":true'), `ai ${s.slice(0, 300)}`)
+  assert(s.includes('"redacted":true') && !s.includes("Layla") && !s.includes('"flat":"3"') && s.includes('"precision":"area"') && s.includes('"ready_for_delivery":true') && s.includes('"directions":null'), `AI view is minimum-necessary (no name, phone, flat or precise point) ${s.slice(0, 300)}`)
   const iso = await http("POST", "/sedra/agent/invoke/orders.delivery_location.get", { token: OP, body: { tenant: "arab-backup", input: { order_id: ctx.order.id } } })
   assert(iso.status >= 400, `isolation ${show(iso)}`)
   const share = await http("POST", "/sedra/agent/invoke/address.resolve", { token: OP, body: { tenant: "qa-shop", input: { country_code: "bh", block: "322" } } })

@@ -11,6 +11,8 @@ import crypto from "node:crypto"
 
 const GW = (process.env.GATEWAY || "http://127.0.0.1:8790").replace(/\/$/, "")
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
+// Writes (QA business, AI connections): non-local targets need ALLOW_DEMO_MUTATIONS=1.
+for (const t of [GW, BASE]) if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(t) && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error(`Refusing to write against ${t} without ALLOW_DEMO_MUTATIONS=1`); process.exit(2) }
 const SECRET = process.env.DEV_AUTH_SECRET
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
 const REDIRECT = "http://127.0.0.1:43123/callback"
@@ -100,7 +102,7 @@ await check("sign in on the Sedra page with the existing identity (email code); 
   assert(login.status === 200 && /Sign in to connect/.test(login.text) && /Claude/.test(login.text) && /127\.0\.0\.1:43123/.test(login.text), `login page ${login.status}`)
   assert(/connect code/i.test(login.text), "connect code stays available as an alternative")
   // A registered client's name is self-declared: never the heading, never "verified".
-  assert(/Unverified app/.test(login.text) && !/Verified domain/.test(login.text) && !/<h1>[^<]*Claude/.test(login.text), "DCR client shown as unverified")
+  assert(/Unverified app/.test(login.text) && !/class="badge">Verified/.test(login.text) && !/<h1>[^<]*Claude/.test(login.text), "DCR client shown as unverified")
   const s = field(login.text, "s")
   const code = await emailCode(ctx.email)
   const v = await b.go("POST", "/authorize/email/verify", { s, csrf: field(login.text, "csrf"), email: ctx.email, code })
@@ -232,7 +234,7 @@ await check("CIMD (Claude Code's published document): sign-in, consent, loopback
   const q = new URLSearchParams({ response_type: "code", client_id: CC, redirect_uri: redirect, code_challenge: b64u(crypto.createHash("sha256").update(verifier).digest()), code_challenge_method: "S256", state, scope: "sedra", resource: `${GW}/mcp` })
   const login = await b.go("GET", `/authorize?${q}`)
   assert(login.status === 200 && /Claude Code/.test(login.text) && login.text.includes(`localhost:${port}`), `cimd login ${login.status}`)
-  assert(/Verified domain: <strong>claude\.ai<\/strong>/.test(login.text), "CIMD client on claude.ai shown as a verified domain")
+  assert(/class="badge">Verified<\/span> <strong>Claude Code<\/strong> <span class="host">claude\.ai<\/span>/.test(login.text), "pinned CIMD client with its published loopback callback shown as verified Claude Code")
   const code = await emailCode(ctx.email)
   const v = await b.go("POST", "/authorize/email/verify", { s: field(login.text, "s"), csrf: field(login.text, "csrf"), email: ctx.email, code })
   const c = await b.go("GET", v.location)
@@ -252,7 +254,7 @@ await check("CIMD (Claude Code's published document): sign-in, consent, loopback
     const mine = (list.connections ?? list).filter((x) => x.authorized_by === ctx.ownerId && x.method === "oauth_login")
     const cc = mine.find((x) => x.client_name === "Claude Code")
     const dcr = mine.find((x) => x.client_name === "Claude")
-    assert(cc && cc.identity === "verified_domain" && cc.verified_domain === "claude.ai" && cc.platform === "Claude", `CIMD connection ${JSON.stringify(cc)} (gateway must also have MCP_GATEWAY_SHARED_SECRET)`)
+    assert(cc && cc.identity === "verified_domain" && cc.verified_domain === "claude.ai" && cc.platform === "Claude Code", `CIMD connection ${JSON.stringify(cc)} (gateway must also have MCP_GATEWAY_SHARED_SECRET)`)
     assert(dcr && dcr.identity === "unverified" && dcr.verified_domain === null && dcr.platform === null, `DCR connection ${JSON.stringify(dcr)}`)
     // A direct call to Core naming the pinned URL, without the gateway's signature, is never verified.
     const direct = await core("GET", `/sedra/app/ai/authorization-options?${new URLSearchParams({ client_name: "Claude Code", client_id: CC, redirect_uri: "http://localhost:4000/callback" })}`, { token: ctx.ownerTok })

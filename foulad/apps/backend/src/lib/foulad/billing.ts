@@ -1,3 +1,4 @@
+import { testBusinessSql } from "./test-business"
 import { ContainerRegistrationKeys, MathBN } from "@medusajs/framework/utils"
 import { BILLING_MODULE } from "../../modules/billing"
 import { BUSINESS_MODULE } from "../../modules/business"
@@ -174,9 +175,11 @@ export async function listInvoices(c: C, f: { tenant_id?: string; status?: strin
 /** Sedra's own revenue, from the platform ledger only. Sandbox entries are reported apart and are not revenue. */
 export async function platformRevenue(c: C, o: { from: Date; to: Date }) {
   const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
-    `select mode, currency_code, count(*)::int as entries, sum(amount::numeric)::text as amount
-       from foulad_billing_ledger
-      where deleted_at is null and occurred_at >= ? and occurred_at < ?
+    // A test business's ledger is never Sedra revenue, even in live mode: it is reported with the sandbox entries.
+    `select case when b.mode = 'live' and not exists (select 1 from foulad_tenant tx where tx.id = b.tenant_id and ${testBusinessSql("tx")}) then 'live' else 'sandbox' end as mode,
+            b.currency_code, count(*)::int as entries, sum(b.amount::numeric)::text as amount
+       from foulad_billing_ledger b
+      where b.deleted_at is null and b.occurred_at >= ? and b.occurred_at < ?
       group by 1, 2 order by 1, 2`,
     [o.from.toISOString(), o.to.toISOString()]
   )

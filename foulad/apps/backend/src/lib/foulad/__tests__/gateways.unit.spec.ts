@@ -160,8 +160,9 @@ describe("BENEFIT classic tranportal (payment_init)", () => {
       const prod = await require("../gateways/benefit").buildBenefitCheckout(creds, "sandbox", { reference: "payses_01ABC", amount: 1, currency: "bhd", return_url: "https://api.sedra.one/r" })
       expect(prod.redirect_url.startsWith("https://www.test.benefit-gateway.bh/")).toBe(true)
       process.env.NODE_ENV = "test"
+      // Locally only a loopback stand-in is honoured: a third-party host is ignored too.
       const local = await require("../gateways/benefit").buildBenefitCheckout(creds, "sandbox", { reference: "payses_01ABC", amount: 1, currency: "bhd", return_url: "https://api.sedra.one/r" })
-      expect(local.redirect_url.startsWith("https://evil.example/")).toBe(true)
+      expect(local.redirect_url.startsWith("https://www.test.benefit-gateway.bh/")).toBe(true)
     } finally {
       process.env.NODE_ENV = env
       delete process.env.BENEFIT_SANDBOX_HOST

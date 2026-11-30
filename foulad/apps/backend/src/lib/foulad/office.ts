@@ -1,5 +1,6 @@
 import { partsIn, zonedToUtc, isValidTimeZone, localDate, addDays } from "./booking/time"
 import { FouladError } from "./errors"
+import { SPECIALIST_DEFAULTS, SPECIALIST_KEYS as SHARED_KEYS, type SpecialistKey } from "./specialist-identity"
 
 /**
  * Living Office contracts (docs/living-office-contracts.md), implemented on Core's existing assignment storage
@@ -10,11 +11,11 @@ import { FouladError } from "./errors"
 
 /* ------------------------------------------------------------------ specialists */
 
-export type SpecialistKey = "manager" | "sales" | "marketing" | "finance" | "inventory" | "support"
+export type { SpecialistKey } from "./specialist-identity"
 export type Specialist = {
   key: SpecialistKey
   role: { en: string; ar: string }
-  /** Default display name (personalisation can change it). */
+  /** Default personal name (personalisation can change it): from specialist-identity.ts. */
   name: { en: string; ar: string }
   /** Assignment kinds this specialist usually carries out. */
   kinds: string[]
@@ -24,16 +25,20 @@ export type Specialist = {
   notification_types: string[]
 }
 
-/** Specialist keys and mappings confirmed by Sedra-Apple (2026-11-30). Shared by every execution mode. */
-export const SPECIALISTS: Specialist[] = [
-  { key: "manager", role: { en: "General manager", ar: "المدير العام" }, name: { en: "Manager", ar: "المدير" }, kinds: ["briefing", "review"], attention_kinds: ["domain_issue", "subscription_issue", "marketplace_application"], notification_types: ["business_review", "application", "onboarding"] },
-  { key: "sales", role: { en: "Sales", ar: "المبيعات" }, name: { en: "Sales", ar: "المبيعات" }, kinds: ["general", "fulfilment"], attention_kinds: ["unfulfilled_orders", "upcoming_bookings"], notification_types: ["order", "booking"] },
-  { key: "marketing", role: { en: "Marketing", ar: "التسويق" }, name: { en: "Marketing", ar: "التسويق" }, kinds: ["general", "report"], attention_kinds: [], notification_types: [] },
-  { key: "finance", role: { en: "Finance", ar: "المالية" }, name: { en: "Finance", ar: "المالية" }, kinds: ["report"], attention_kinds: ["awaiting_offline_payment", "pending_payments"], notification_types: [] },
-  { key: "inventory", role: { en: "Inventory", ar: "المخزون" }, name: { en: "Inventory", ar: "المخزون" }, kinds: ["general"], attention_kinds: ["out_of_stock", "low_stock"], notification_types: [] },
-  { key: "support", role: { en: "Customer support", ar: "خدمة العملاء" }, name: { en: "Support", ar: "الدعم" }, kinds: ["general"], attention_kinds: [], notification_types: [] },
-]
-export const SPECIALIST_KEYS = SPECIALISTS.map((s) => s.key) as [SpecialistKey, ...SpecialistKey[]]
+/**
+ * Living Office behaviour per specialist (Sedra-Apple, 2026-11-30). Keys, personal names and role titles come from
+ * the shared identity defaults (specialist-identity.ts, PR #48); only office behaviour is defined here.
+ */
+const BEHAVIOUR: Record<SpecialistKey, Pick<Specialist, "kinds" | "attention_kinds" | "notification_types">> = {
+  manager: { kinds: ["briefing", "review"], attention_kinds: ["domain_issue", "subscription_issue", "marketplace_application"], notification_types: ["business_review", "application", "onboarding"] },
+  sales: { kinds: ["general", "fulfilment"], attention_kinds: ["unfulfilled_orders", "upcoming_bookings"], notification_types: ["order", "booking"] },
+  finance: { kinds: ["report"], attention_kinds: ["awaiting_offline_payment", "pending_payments"], notification_types: [] },
+  inventory: { kinds: ["general"], attention_kinds: ["out_of_stock", "low_stock"], notification_types: [] },
+  marketing: { kinds: ["general", "report"], attention_kinds: [], notification_types: [] },
+  support: { kinds: ["general"], attention_kinds: [], notification_types: [] },
+}
+export const SPECIALISTS: Specialist[] = SPECIALIST_DEFAULTS.map((d) => ({ key: d.key, role: d.role, name: d.default_name, ...BEHAVIOUR[d.key] }))
+export const SPECIALIST_KEYS = SHARED_KEYS
 export const KINDS = ["general", "report", "fulfilment", "briefing", "review"] as const
 
 /**
@@ -64,13 +69,8 @@ export function specialistForNotification(data: Record<string, any> | undefined 
 export const validCollaborators = (keys: unknown): SpecialistKey[] =>
   Array.isArray(keys) ? [...new Set(keys.filter((k): k is SpecialistKey => typeof k === "string" && (SPECIALIST_KEYS as string[]).includes(k)))].slice(0, 5) : []
 
-/** Personalisation options (Sedra-Apple's fixed lists). */
-export const PERSONALISATION = {
-  skin: { min: 0, max: 5 }, hair: { min: 0, max: 5 }, shirt: { min: 0, max: 9 },
-  hair_style: ["short", "long", "bald", "ghutra", "hijab"] as const,
-  accessory: ["none", "glasses", "headset"] as const,
-  display_name: { min: 1, max: 24 },
-}
+/** Personalisation options: the shared fixed lists (specialist-identity.ts). */
+export { PERSONALISATION } from "./specialist-identity"
 
 /* ------------------------------------------------------------------ lifecycle */
 

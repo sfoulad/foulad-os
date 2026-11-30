@@ -7,7 +7,7 @@ import { TENANT_MODULE } from "../../../modules/tenant"
 import { MEMORY_LIMITS as L, assertWriteBudget, claimVersion, isPerson, logActivity, provenanceOf, screenFields, svc } from "../business-memory"
 import { SETTLE_MS, cmpKey, dbNow, decodeCursor, encodeCursor, keyOf, nextCursor, pageAfter } from "../stable-cursor"
 import {
-  HEARTBEAT_INTERVAL_S, KINDS, LEASE_FACTOR, LIFECYCLE, PERSONALISATION, REPORT_EVENTS, SPECIALISTS, SPECIALIST_KEYS, STATUS_OF, businessTime, conditionOf, eventDetails, executionModeOf,
+  HEARTBEAT_INTERVAL_S, KINDS, LEASE_FACTOR, LIFECYCLE, REPORT_EVENTS, SPECIALISTS, SPECIALIST_KEYS, STATUS_OF, businessTime, conditionOf, eventDetails, executionModeOf,
   heartbeatTimeoutMs, isRunning, isTerminal, leased, lifecycleOf, nextLifecycle, nextOccurrence, officeAssignmentView, officeEvent, specialistForCapability, validCollaborators, validateSchedule, type Lifecycle,
 } from "../office"
 import { nativeAvailability } from "../native-ai/execute"
@@ -444,60 +444,8 @@ defineCapability({
 
 /* ------------------------------------------------------------------ personalisation */
 
-const P = PERSONALISATION
-const Palette = z.object({
-  skin: z.number().int().min(P.skin.min).max(P.skin.max).optional(), hair: z.number().int().min(P.hair.min).max(P.hair.max).optional(),
-  shirt: z.number().int().min(P.shirt.min).max(P.shirt.max).optional(), hair_style: z.enum(P.hair_style).optional(), accessory: z.enum(P.accessory).optional(),
-}).strict()
-// 1-24 characters, no control or invisible formatting characters.
-const DisplayName = z.string().trim().min(P.display_name.min).max(P.display_name.max).refine((v) => !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(v), "no control characters")
-
-defineCapability({
-  name: "office.personalisation.get",
-  title: "Office personalisation",
-  description: "Specialists' display names and looks (palette indices from fixed lists) and the seasonal decorations switch for this business.",
-  ...READ,
-  input: z.object({}).strict(),
-  handler: async (ctx) => {
-    await assertOfficeEnabled(ctx)
-    const [st] = await svc(ctx).listWorkspaceSettings({ tenant_id: ctx.tenantId }, { take: 1 })
-    return { specialists: st?.office?.specialists ?? {}, seasonal_decorations: st?.office?.seasonal_decorations ?? false, options: PERSONALISATION, keys: SPECIALIST_KEYS }
-  },
-})
-
-defineCapability({
-  name: "office.personalisation.set",
-  title: "Personalise the office",
-  description: "A person (manager or owner) renames specialists or changes their looks (palette indices from fixed lists; no free colours or images), or switches seasonal decorations. Pass null for a specialist to restore its defaults.",
-  ...WRITE,
-  minRole: "manager",
-  humanOnly: true,
-  input: z.object({
-    specialists: z.partialRecord(Specialist, z.object({ display_name: DisplayName.nullable().optional(), palette: Palette.nullable().optional() }).strict().nullable()).optional(),
-    seasonal_decorations: z.boolean().optional(),
-  }).strict(),
-  handler: async (ctx, i) => {
-    await assertOfficeEnabled(ctx)
-    assertWriteBudget(ctx.tenantId!)
-    const s = svc(ctx)
-    const [st] = await s.listWorkspaceSettings({ tenant_id: ctx.tenantId }, { take: 1 })
-    const office: any = { specialists: { ...(st?.office?.specialists ?? {}) }, seasonal_decorations: st?.office?.seasonal_decorations ?? false }
-    for (const [k, v] of Object.entries(i.specialists ?? {})) {
-      if (v === null) { delete office.specialists[k]; continue }
-      const prev = office.specialists[k] ?? {}
-      const nextV = { ...prev, ...(v.display_name !== undefined ? { display_name: v.display_name } : {}), ...(v.palette !== undefined ? { palette: v.palette } : {}) }
-      for (const f of ["display_name", "palette"]) if (nextV[f] === null) delete nextV[f]
-      if (Object.keys(nextV).length) office.specialists[k] = nextV
-      else delete office.specialists[k]
-    }
-    if (i.seasonal_decorations !== undefined) office.seasonal_decorations = i.seasonal_decorations
-    if (st) await s.updateWorkspaceSettings({ id: st.id, office, updated_by: ctx.actor.id })
-    else await s.createWorkspaceSettings({ tenant_id: ctx.tenantId, office, updated_by: ctx.actor.id })
-    const p = await provenanceOf(ctx)
-    await logActivity(ctx, p, { entity_type: "settings", entity_id: null, action: "office_personalised", summary: "Office personalisation updated", details: { specialists: Object.keys(i.specialists ?? {}), ...(i.seasonal_decorations !== undefined ? { seasonal_decorations: i.seasonal_decorations } : {}) } })
-    return { specialists: office.specialists, seasonal_decorations: office.seasonal_decorations }
-  },
-})
+// Specialist names and looks: office.personalisation.get / .set live in capabilities/specialist-identity.ts (PR #48,
+// released standalone, not AI, no activation gate). The Living Office reads the same storage; it never redefines them.
 
 /* ------------------------------------------------------------------ Core-side lifecycle work (jobs) */
 

@@ -100,7 +100,7 @@ describe("living office: native assignments are gated", () => {
   })
 
   it("is people-only (assistants plan work with memory.assignments.save)", () => {
-    for (const n of ["office.assignments.create", "office.assignments.cancel", "office.assignments.retry", "office.personalisation.set"]) expect(getCapability(n)!.humanOnly).toBe(true)
+    for (const n of ["office.assignments.create", "office.assignments.cancel", "office.assignments.retry", "office.personalisation.set"]) expect(getCapability(n)!.humanOnly).toBe(true) // the last from PR #48
     expect(getCapability("office.assignments.create")!.minRole).toBe("manager")
   })
 })
@@ -271,23 +271,15 @@ describe("living office: feed contract", () => {
     expect(f.business_time).toMatchObject({ timezone: "Asia/Bahrain" })
   })
 
-  it("personalisation validates Sedra-Apple's fixed lists", async () => {
-    const s = setup()
-    const set = (b: any) => run("office.personalisation.set", manager(s.c), b)
-    expect(() => set({ specialists: { finance: { palette: { shirt: 10 } } } })).toThrow(/Too big/)
-    expect(() => set({ specialists: { finance: { palette: { skin: 6 } } } })).toThrow(/Too big/)
-    expect(() => set({ specialists: { finance: { palette: { hair: -1 } } } })).toThrow()
-    expect(() => set({ specialists: { finance: { palette: { hair_style: "mohawk" } } } })).toThrow()
-    expect(() => set({ specialists: { finance: { palette: { accessory: "hat" } } } })).toThrow()
-    expect(() => set({ specialists: { finance: { display_name: "x".repeat(25) } } })).toThrow()
-    expect(() => set({ specialists: { finance: { display_name: "" } } })).toThrow()
-    expect(() => set({ specialists: { orders: { display_name: "Omar" } } })).toThrow() // not a specialist key
-    await set({ specialists: { finance: { display_name: "Omar", palette: { skin: 5, hair: 0, shirt: 9, hair_style: "ghutra", accessory: "glasses" } } }, seasonal_decorations: true })
-    const f = await run("office.feed", manager(s.c), {})
-    expect(f.specialists.find((x: any) => x.key === "finance")).toMatchObject({ name: "Omar", palette: { skin: 5, shirt: 9, hair_style: "ghutra", accessory: "glasses" } })
+  it("shows the names and looks stored by office.personalisation (PR #48), which is not gated by the Living Office", async () => {
+    const s = setup({ control: { ...OPEN, office_activations: {} } })
+    // Personalisation is released standalone (not AI, no activation gate): readable even when the office is off.
+    expect((await run("office.personalisation.get", manager(s.c), {})).identities).toHaveLength(6)
+    const on = setup()
+    await on.c.resolve("foulad_business_memory").createWorkspaceSettings({ tenant_id: "ten_a", office: { specialists: { finance: { display_name: "Omar", palette: { shirt: 3 } } }, seasonal_decorations: true, revision: 1 } })
+    const f = await run("office.feed", manager(on.c), {})
+    expect(f.specialists.find((x: any) => x.key === "finance")).toMatchObject({ name: "Omar", palette: { shirt: 3 }, default_name: { en: "Zain", ar: "زين" }, role: { en: "Finance & Payments", ar: "المالية" } })
     expect(f.seasonal_decorations).toBe(true)
-    await set({ specialists: { finance: null } })
-    expect((await run("office.personalisation.get", manager(s.c), {})).specialists).toEqual({})
   })
 
   it("ai-usage keeps { period, used, cap, unit, state } with decimal strings and an additive breakdown", async () => {
@@ -435,7 +427,7 @@ describe("living office: heartbeat is deterministic and lightweight", () => {
 
 describe("living office: Sedra-Apple's answers (specialists, feed, commerce)", () => {
   it("routes attention, approvals and notifications to the confirmed specialist keys", () => {
-    expect(SPECIALIST_KEYS_OF()).toEqual(["manager", "sales", "marketing", "finance", "inventory", "support"])
+    expect(SPECIALIST_KEYS_OF()).toEqual(["manager", "sales", "finance", "inventory", "marketing", "support"]) // from specialist-identity.ts
     const cases: Array<[string, string]> = [["orders.refund", "finance"], ["payments.record", "finance"], ["catalog.products.update", "inventory"], ["inventory.levels.set", "inventory"], ["promotions.create", "marketing"], ["website.publish", "marketing"], ["orders.cancel", "sales"], ["bookings.cancel_request", "sales"], ["customers.update", "support"], ["memory.decisions.decide", "manager"], ["office.ai_run.start", "finance"]]
     for (const [cap, sp] of cases) expect([cap, specialistForCapability(cap)]).toEqual([cap, sp])
     expect(specialistForNotification({ type: "order" })).toBe("sales")
@@ -465,7 +457,7 @@ describe("living office: Sedra-Apple's answers (specialists, feed, commerce)", (
     await run("office.assignment.report", sedraAi(s.c), { id: recent.id, event: "started" })
     await run("office.assignment.report", sedraAi(s.c), { id: recent.id, event: "completed", note: "New work" })
     const open = await assign(s.c)
-    for (let n = 0; n < 60; n++) await run("office.personalisation.set", manager(s.c), { seasonal_decorations: n % 2 === 0 }) // not office events
+    for (let n = 0; n < 60; n++) await run("memory.entries.write", ctxOf(s.c, person), { title: `Note ${n}`, body: "x" }) // a person's memory edits: not office events
     const f = await run("office.feed", manager(s.c), {})
     const ats = f.events.map((e: any) => +new Date(e.at))
     expect(ats.every((x: number) => x >= t0 - 24 * 3600_000)).toBe(true)
@@ -521,7 +513,7 @@ describe("living office: activation gate", () => {
 
   it("serves nothing to a business that is not activated, while assistants' reports keep working", async () => {
     const s = setup({ control: { ...OPEN, office_activations: {} } })
-    for (const n of ["office.feed", "office.ai_usage", "office.personalisation.get"]) await expect(run(n, manager(s.c), {})).rejects.toMatchObject({ details: { reason: "living_office_not_enabled" } })
+    for (const n of ["office.feed", "office.ai_usage"]) await expect(run(n, manager(s.c), {})).rejects.toMatchObject({ details: { reason: "living_office_not_enabled" } })
     const ai = ctxOf(s.c, assistant)
     const t = (await run("memory.assignments.save", ai, { title: "Tag products", executor: "assistant", assignee: { type: "assistant", id: "apic_1" } })).assignment
     expect((await run("office.assignment.report", ai, { id: t.id, event: "started" })).assignment.state).toBe("started")

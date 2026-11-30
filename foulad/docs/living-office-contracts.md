@@ -277,10 +277,14 @@ apart:
 `ai_budget_exhausted`), `warning` (>= 80% of the business cap, or a platform warning level), else `active`. It
 concerns `sedra_ai` work only.
 
-### 5.7 GET/POST …/office/personalisation — `office.personalisation.get` (viewer+) / `.set` (manager+, people only)
+### 5.7 Specialist names and looks: `office.personalisation.get` / `.set`
 
-GET `{ specialists: { [key]: { display_name?, palette? } }, seasonal_decorations, options, keys }`. POST
-`{ specialists?: { [key]: { display_name?, palette? } | null }, seasonal_decorations? }` (null restores defaults).
+Specified and released separately in PR #48: see `docs/specialist-identity.md`. That covers the identities (key,
+`specialist_id`, role, default name, display name, resolved name, look), `revision` and `if_revision`, the name
+validation rules, `only_if_default`, the audit, and the rollback rules.
+
+It is not AI and has no activation gate. The Living Office reads the same stored values (`office` JSON in the
+workspace settings) for `specialists[].name` and `palette`, and never redefines these capabilities.
 
 ### MCP
 

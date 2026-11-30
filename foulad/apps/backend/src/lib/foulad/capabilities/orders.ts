@@ -8,6 +8,7 @@ import { FouladError } from "../errors"
 import { maskEmail, maskPhone } from "../redact"
 import { findOrderIds, orderHistory, orderMeta } from "../order-queries"
 import { hasRole } from "../authz"
+import { CUSTOMER_LOOKUP, ORDER_LOOKUP, assertAssistantLookup, assistantShipTo, isPerson, withholdContact } from "../ai-disclosure"
 
 const ORDER_FIELDS = [
   "id", "display_id", "status", "payment_status", "fulfillment_status", "created_at", "currency_code", "email",
@@ -59,7 +60,7 @@ defineCapability({
   name: "orders.list",
   vendorAware: true,
   title: "Review orders",
-  description: "Lists the selected business's orders, newest first, with payment and fulfillment status. Customer emails are masked.",
+  description: "Lists the selected business's orders, newest first, with payment and fulfillment status. Customer emails are masked; for AI assistants they are withheld (has_customer_email).",
   action: "read",
   scope: "orders:read",
   minRole: "viewer",
@@ -68,7 +69,7 @@ defineCapability({
   input: z.object({
     status: z.enum(["pending", "completed", "draft", "archived", "canceled", "requires_action"]).optional(),
     since: z.iso.datetime().optional(),
-    q: z.string().max(100).optional().describe("Order number (#1042), customer name or email"),
+    q: z.string().max(100).optional().describe("Order number (#1042), customer name or email. AI assistants: order number or order id only"),
     payment_status: z.enum(["not_paid", "awaiting", "authorized", "partially_authorized", "captured", "partially_captured", "partially_refunded", "refunded", "canceled", "requires_action"]).optional(),
     fulfillment_status: z.enum(["not_fulfilled", "partially_fulfilled", "fulfilled", "partially_shipped", "shipped", "partially_delivered", "delivered", "canceled"]).optional(),
     channel: z.enum(["website", "marketplace", "vending", "manual"]).optional(),
@@ -79,6 +80,7 @@ defineCapability({
     offset: z.number().int().min(0).default(0),
   }).strict(),
   handler: async (ctx, input) => {
+    assertAssistantLookup(ctx.actor, input.q, ORDER_LOOKUP)
     const computed = input.payment_status || input.fulfillment_status
     const page = computed ? { limit: 500, offset: 0 } : { limit: input.limit, offset: input.offset }
     const { ids, count } = await findOrderIds(ctx, input, page.limit, page.offset)
@@ -94,7 +96,8 @@ defineCapability({
       rows = rows.slice(input.offset, input.offset + input.limit)
     }
     const meta = await orderMeta(ctx, rows.map((o) => o.id))
-    return { orders: rows.map((o) => ({ ...orderView(o), ...meta.get(o.id) })), count: total }
+    const orders = rows.map((o) => ({ ...orderView(o), ...meta.get(o.id) }))
+    return { orders: isPerson(ctx.actor) ? orders : withholdContact(orders), count: total }
   },
 })
 
@@ -102,7 +105,7 @@ defineCapability({
   name: "orders.get",
   vendorAware: true,
   title: "Get an order",
-  description: "Returns one order of the selected business including items, totals, payments and fulfillments.",
+  description: "Returns one order of the selected business including items, totals, payments and fulfillments. For AI assistants names and contact details are withheld (has_* booleans) and ship_to keeps city, province and country only.",
   action: "read",
   scope: "orders:read",
   minRole: "viewer",
@@ -133,7 +136,7 @@ defineCapability({
       const k = adj.code ?? "discount"
       discounts.set(k, (discounts.get(k) ?? 0) + Number(adj.amount ?? 0))
     }
-    return {
+    const out = {
       ...orderView(o),
       ...meta,
       tax_total: Number(o.tax_total ?? 0),
@@ -165,6 +168,10 @@ defineCapability({
       refunds: ctx.vendorId ? [] : pays.flatMap((p: any) => (p.refunds ?? []).map((r: any) => ({ id: r.id, payment_id: p.id, amount: Number(r.amount), note: r.note ?? null, at: r.created_at }))),
       ...(ctx.vendorId ? {} : await offlineDetail(ctx, o, await orderHistory(ctx, o))),
     }
+    if (isPerson(ctx.actor)) return out
+    // AI assistants and API clients: minimum-necessary disclosure (docs/address-intelligence.md). Contact values
+    // and names are withheld (has_* booleans instead) and ship_to keeps city/province/country only.
+    return { ...withholdContact(out), ship_to: a ? (canDeliver ? assistantShipTo(a) : { city: a.city ?? null, country_code: a.country_code ?? null }) : null }
   },
 })
 
@@ -236,7 +243,7 @@ defineCapability({
 defineCapability({
   name: "customers.list",
   title: "Review customers",
-  description: "Lists customers of the selected business. Emails and phone numbers are masked; addresses and payment data are never returned.",
+  description: "Lists customers of the selected business. Emails and phone numbers are masked; addresses and payment data are never returned. For AI assistants names and contact details are withheld (has_email, has_phone).",
   action: "read",
   scope: "customers:read",
   minRole: "viewer",
@@ -244,11 +251,12 @@ defineCapability({
   returnsUntrustedContent: true,
   input: z.object({ q: z.string().max(100).optional(), limit: z.number().int().min(1).max(100).default(20), offset: z.number().int().min(0).default(0) }).strict(),
   handler: async (ctx, input) => {
+    assertAssistantLookup(ctx.actor, input.q, CUSTOMER_LOOKUP)
     const ids = await TenantScope.customerIds(ctx.container, ctx.tenantId!)
     if (!ids.length) return { customers: [], count: 0 }
     const [rows, count] = await ctx.container.resolve(Modules.CUSTOMER).listAndCountCustomers({ id: ids, ...(input.q ? { q: input.q } : {}) } as any, { take: input.limit, skip: input.offset, order: { created_at: "DESC" } })
     return {
-      customers: rows.map((cu: any) => ({ id: cu.id, first_name: cu.first_name, last_name: cu.last_name ? `${cu.last_name[0]}.` : null, email: maskEmail(cu.email), phone: maskPhone(cu.phone), has_account: cu.has_account, created_at: cu.created_at })),
+      customers: ((list: any[]) => (isPerson(ctx.actor) ? list : withholdContact(list)))(rows.map((cu: any) => ({ id: cu.id, first_name: cu.first_name, last_name: cu.last_name ? `${cu.last_name[0]}.` : null, email: maskEmail(cu.email), phone: maskPhone(cu.phone), has_account: cu.has_account, created_at: cu.created_at }))),
       count,
     }
   },

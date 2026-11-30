@@ -12,9 +12,30 @@
  * publishes as its client_id counts. Add an entry only from the platform's own published documentation.
  * Sedra Core keeps the same list (apps/backend/src/lib/foulad/ai-authorization.ts, VERIFIED_CIMD_CLIENTS).
  */
-export const VERIFIED_CIMD_CLIENTS: Record<string, { platform: string; domain: string }> = {
-  // Claude Code (Anthropic's published client metadata document).
-  "https://claude.ai/oauth/claude-code-client-metadata": { platform: "Claude", domain: "claude.ai" },
+export type PinnedClient = { platform: string; domain: string; redirect_uris: string[]; loopback?: boolean }
+export const VERIFIED_CIMD_CLIENTS: Record<string, PinnedClient> = {
+  // Claude (claude.ai web, desktop and mobile apps). Fetched from claude.ai over TLS with redirects refused on
+  // 2026-11-30: client_id equals its URL and the only redirect is the callback below.
+  "https://claude.ai/oauth/mcp-oauth-client-metadata": { platform: "Claude", domain: "claude.ai", redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] },
+  // Claude Code (CLI). Loopback callbacks on any port (RFC 8252), so only host and path are pinned.
+  "https://claude.ai/oauth/claude-code-client-metadata": { platform: "Claude Code", domain: "claude.ai", redirect_uris: ["http://localhost/callback", "http://127.0.0.1/callback"], loopback: true },
+}
+
+/**
+ * A pinned client is verified only when the redirect of THIS authorization is one the pin allows. The metadata
+ * document is fetched from the platform at request time; pinning the redirect too means a changed document can
+ * never send tokens somewhere else under the "verified" label.
+ */
+export function pinnedRedirectMatches(pin: PinnedClient, redirectUri: string | null | undefined): boolean {
+  if (!redirectUri) return false
+  let u: URL
+  try { u = new URL(redirectUri) } catch { return false }
+  if (u.username || u.password || u.hash || u.search) return false
+  return pin.redirect_uris.some((allowed) => {
+    const a = new URL(allowed)
+    if (pin.loopback) return u.protocol === "http:" && u.hostname === a.hostname && u.pathname === a.pathname
+    return u.href === a.href
+  })
 }
 
 /** The host of a Client ID Metadata Document client_id (https URL with a path, on a domain name), or null. */
@@ -49,9 +70,10 @@ export type ClientIdentity = {
  * What the consent page may claim about a client. `isCimd` must come from the OAuth library (it resolved the
  * client through its metadata document); a registered (DCR) client is never verified, whatever its redirect host.
  */
-export function clientIdentity(o: { clientId: string; clientName?: string | null; isCimd: boolean; redirectIsLoopback?: boolean }): ClientIdentity {
+export function clientIdentity(o: { clientId: string; clientName?: string | null; isCimd: boolean; redirectIsLoopback?: boolean; redirectUri?: string | null }): ClientIdentity {
   const host = o.isCimd ? cimdHost(o.clientId) : null
-  const pinned = host ? VERIFIED_CIMD_CLIENTS[o.clientId] ?? null : null
+  const pin = host ? VERIFIED_CIMD_CLIENTS[o.clientId] ?? null : null
+  const pinned = pin && pinnedRedirectMatches(pin, o.redirectUri) ? pin : null
   const name = cleanClientName(o.clientName && o.clientName !== o.clientId ? o.clientName : null)
   return { name, client_id: o.clientId, metadata_host: host, verified_domain: pinned && pinned.domain === host ? host : null, verified_platform: pinned && pinned.domain === host ? pinned.platform : null, redirect_loopback: !!o.redirectIsLoopback }
 }
