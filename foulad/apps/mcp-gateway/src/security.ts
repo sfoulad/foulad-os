@@ -201,17 +201,25 @@ export function isSameOriginPost(request: Request, origin: string) {
 export type PageScripts = "none" | "google" | "apple" | "google_apple" | "phone"
 export const FIREBASE_VERSION = "10.14.1"
 export const FIREBASE_SCRIPTS = [`https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-app-compat.js`, `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-auth-compat.js`]
-const GOOGLE_GSI = "https://accounts.google.com/gsi/client"
-const APPLE_JS = "https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js"
+export const GOOGLE_GSI = "https://accounts.google.com/gsi/client"
+
+/** Page languages of the authorization pages. */
+export type Locale = "en" | "ar"
+/**
+ * Sign in with Apple JS is published per locale (the button label follows the file), so the page loads the file of
+ * its own language and the CSP lists exactly that one URL. Google's button takes the language from data-locale.
+ */
+export const APPLE_JS_LOCALES: Record<Locale, string> = { en: "en_US", ar: "ar_SA" }
+export const appleJsUrl = (locale: Locale = "en") => `https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/${APPLE_JS_LOCALES[locale] ?? "en_US"}/appleid.auth.js`
 
 /** Exact script URLs per page (path-prefixes only where a provider loads further files, such as reCAPTCHA). */
-export function csp(scripts: PageScripts, origin: string) {
+export function csp(scripts: PageScripts, origin: string, locale: Locale = "en") {
   const google = scripts === "google" || scripts === "google_apple"
   const apple = scripts === "apple" || scripts === "google_apple"
   const phone = scripts === "phone"
   const src = [
     ...(google ? [GOOGLE_GSI] : []),
-    ...(apple ? [APPLE_JS] : []),
+    ...(apple ? [appleJsUrl(locale)] : []),
     ...(phone ? [...FIREBASE_SCRIPTS, `${origin}/authorize/phone.js`, "https://www.google.com/recaptcha/", "https://www.gstatic.com/recaptcha/", "https://apis.google.com/js/api.js"] : []),
   ]
   const frames = [...(google ? ["https://accounts.google.com/gsi/"] : []), ...(phone ? ["https://www.google.com/recaptcha/", "https://recaptcha.google.com/recaptcha/", "https://*.firebaseapp.com/__/auth/"] : [])]
@@ -220,7 +228,9 @@ export function csp(scripts: PageScripts, origin: string) {
     "default-src 'none'",
     "img-src https://media.sedra.one https://*.gstatic.com https://*.googleusercontent.com data:",
     `style-src 'unsafe-inline' https://fonts.bunny.net${google ? " https://accounts.google.com/gsi/style" : ""}`,
-    "font-src https://fonts.bunny.net",
+    // Sign in with Apple JS draws its label with fonts embedded as data: URIs (Apple's button typeface); without
+    // them the label falls back to a serif. Only pages that load Apple JS allow data: fonts.
+    `font-src https://fonts.bunny.net${apple ? " data:" : ""}`,
     src.length ? `script-src ${src.join(" ")}` : "script-src 'none'",
     frames.length ? `frame-src ${frames.join(" ")}` : "frame-src 'none'",
     `connect-src 'self'${connect.length ? ` ${connect.join(" ")}` : ""}`,
@@ -228,6 +238,32 @@ export function csp(scripts: PageScripts, origin: string) {
     "frame-ancestors 'none'",
     "base-uri 'none'",
   ].join("; ")
+}
+
+/* ------------------------------------------------------------ access levels */
+
+/**
+ * The permissions a consent form may ask for under an access level. Read only keeps only reading permissions
+ * (Sedra Core's READ_ONLY_SCOPES are exactly the ":read" scopes), whatever the browser posted: the page greys the
+ * write permissions out with CSS only, so their checkboxes are still submitted. Sedra Core intersects again
+ * (intersect_scopes) and gives read-only connections the viewer role.
+ */
+export function scopesForAccess(access: string, scopes: string[]): string[] {
+  const unique = scopes.filter((s, i, a) => typeof s === "string" && s.length > 0 && a.indexOf(s) === i)
+  return access === "assistant" ? unique : unique.filter((s) => s.endsWith(":read"))
+}
+
+/* ------------------------------------------------------------ error references */
+
+const REF_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ" // Crockford base32: no I, L, O, U
+/**
+ * A random reference for an error page (80 bits, crypto.getRandomValues), shown to the person and logged with the
+ * reason, so support can find the log line. It is not derived from any state, token or request value.
+ */
+export function errorRef(): string {
+  const b = crypto.getRandomValues(new Uint8Array(16))
+  const c = [...b].map((x) => REF_ALPHABET[x & 31]).join("")
+  return `${c.slice(0, 4)}-${c.slice(4, 8)}-${c.slice(8, 12)}-${c.slice(12, 16)}`
 }
 
 /* ------------------------------------------------------------ crypto */

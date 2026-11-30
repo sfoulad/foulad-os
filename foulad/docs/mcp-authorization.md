@@ -128,7 +128,7 @@ prices, deletions and cancellations become approvals). `payments:sensitive` can 
 | `GET /sedra/app/auth/providers` | public | Additive: `email.available`; `phone { available, production, web }` (the public Firebase web config appears only when merchant phone sign-in is enabled) |
 | `GET /sedra/app/ai/permissions` | public | Access levels, every permission (en/ar) and what stays human-only |
 | `GET /sedra/app/ai/authorization-options?client_name&client_id&redirect_uri` | signed-in person | `client { name, identity (verified_domain \| unverified), verified_domain, verified_platform, metadata_host, redirect_host, client_id }`; `businesses[] { tenant_id, name, role, can_authorize, reason (owner_only, business_suspended, phone_verification_required), existing_connections[] }` (same `client_id` and redirect host only); `access_levels[]`; `human_only[]`; `expiry_days` |
-| `POST /sedra/app/ai/authorizations` | owner, people only | `{ tenant, access: read_only \| assistant, scopes?, intersect_scopes?, expires_in_days?, client { name, client_id, redirect_uri }, replace_connection_id? }` returns the credential **once** plus `connection`. Reasons: `scope_not_allowed`, `no_scopes`, `business_suspended`, `tenant_forbidden`. |
+| `POST /sedra/app/ai/authorizations` | owner, people only | `{ tenant, access: read_only \| assistant, scopes?, intersect_scopes?, expires_in_days?, client { name, client_id, redirect_uri }, replace_connection_id? }` returns the credential **once** plus `connection`. `scopes` omitted means the whole access level, except with `intersect_scopes` (consent pages), where it is required; missing there, or an empty list for any caller, is `no_scopes`. Reasons: `scope_not_allowed`, `no_scopes`, `business_suspended`, `tenant_forbidden`. |
 | `GET /sedra/app/businesses/{t}/ai/connections` | owner | Additive: `method` (`oauth_login`, `connect_code`, `api_key`), `platform` (only for a verified CIMD client; older records show `null`), `identity`, `verified_domain`, `redirect_host`, `authorized_by` |
 | `POST /sedra/app/businesses/{t}/ai/connections/{id}` | owner | `{ access?, scopes?, name? }` changes the access level or permissions. It takes effect on the assistant's next call. |
 | `POST /sedra/app/businesses/{t}/ai/connections/{id}/revoke` | owner | Disconnect. The credential stops working immediately; the assistant's next call fails. |
@@ -257,12 +257,12 @@ Verification after deploy (no sign-in needed for 1 to 4):
    `https://mcp.sedra.one/authorize?...` from any MCP client). The page shows "Continue with Google" and the Apple
    button; the browser console shows no CSP violation.
 2. Response headers of that page: `content-security-policy` contains `script-src https://accounts.google.com/gsi/client
-   https://appleid.cdn-apple.com/...appleid.auth.js`, `frame-src https://accounts.google.com/gsi/`; `referrer-policy`
+   https://appleid.cdn-apple.com/.../en_US/appleid.auth.js` (`/ar_SA/` on an Arabic page), `frame-src https://accounts.google.com/gsi/`; `referrer-policy`
    is `strict-origin-when-cross-origin`.
 3. The Google button renders as a Google iframe (not an "origin not allowed" error).
 4. Fail closed: `curl -si -X POST https://mcp.sedra.one/authorize/google -d credential=x` and
-   `curl -si -X POST https://mcp.sedra.one/authorize/apple -d state=x` both answer 400 "Request expired" and set no
-   `__Host-sedra_sid` cookie.
+   `curl -si -X POST https://mcp.sedra.one/authorize/apple -d state=x` both answer 400 "Your session expired" (with a
+   reference) and set no `__Host-sedra_sid` cookie.
 5. Sign in with Google using an account that already uses Sedra in the iOS app with Google: the consent page shows
    the same name and the same businesses as the app (same account, no new user).
 6. Same with Apple (including a "Hide My Email" account): same account as the iOS app.
@@ -284,6 +284,31 @@ delivery is configured (`RESEND_API_KEY` and `SEDRA_EMAIL_FROM` in Core).
 
 Phone sign-in appears automatically when Core enables merchant phone verification (`SEDRA_PHONE_VERIFICATION=1`, with
 `FIREBASE_WEB_API_KEY` and `mcp.sedra.one` added to Firebase authorized domains). It is off in production.
+
+## Sign-in and consent pages
+
+Server-rendered by the gateway (`src/pages.ts`, strings in `src/i18n.ts`), Midad style, English and Arabic.
+
+- **Language**: `?lang=en|ar` (a link on the page; remembered in the `__Host-sedra_lang` cookie), else the assistant's
+  OAuth `ui_locales` (kept with the authorization), else `Accept-Language`, else English. Arabic pages are
+  `<html lang="ar" dir="rtl">` in Tajawal.
+- **Provider buttons** follow the page language: Google's GIS button gets `data-locale`, and the page loads Apple's
+  JS for that locale (`/en_US/` or `/ar_SA/appleid.auth.js`); the CSP lists exactly that one Apple URL. Both
+  buttons are 320 x 40, pill shaped, white with an outline; each brand draws its own logo and label. Pages that load
+  Apple JS allow `font-src data:` (Apple embeds its button typeface); no other page does.
+- **Read only** greys out every write permission without script: CSS `:has()` swaps each write checkbox for a
+  disabled, unticked stand-in while Read only is selected (switching back to Assistant shows the original again).
+  The real checkboxes are still posted, so the gateway drops every non-`:read` scope when access is not `assistant`
+  (`scopesForAccess`) and Core intersects again (`intersect_scopes`, viewer role). When nothing is left (for example
+  only greyed-out writes were ticked), the page asks again ("Choose at least one permission") without calling Core;
+  the gateway always sends an explicit, non-empty list.
+- **Permissions** are grouped (Catalog, Inventory, Orders, Customers, Promotions, Reports, Website, Operations,
+  Bookings) in `<details>`, described in plain language; the scope ids are in a collapsed "Technical details".
+- **Error pages** say what happened (session expired, request blocked because it did not come from this page,
+  Sedra unavailable, not configured, invalid request, credential not accepted) and show a random reference
+  (`XXXX-XXXX-XXXX-XXXX`). The gateway logs it with a fixed reason code as
+  `{"event":"mcp_authorize_error","ref":...,"kind":...,"reason":...,"status":...,"path":...}` in Workers logs; no
+  state id, token or form value is logged or shown. A cancelled Apple sign-in is a notice on the sign-in page.
 
 ## Local testing note
 

@@ -1,5 +1,14 @@
 # Sedra changelog
 
+## 2026-11-30 (MCP sign-in and consent pages)
+
+- Sign-in and consent pages in English and Arabic (`dir="rtl"`, Tajawal), from `?lang=`, the assistant's `ui_locales` or `Accept-Language`.
+- Google and Apple buttons in the page language with the same size and shape; the CSP lists the locale's Apple script (`en_US` or `ar_SA`) and, on those pages only, `font-src data:` for Apple's button typeface.
+- Read only switches the write permissions off on the page (CSS only); the gateway drops write scopes under read only and Core intersects again.
+- Permissions grouped by category with plain-language descriptions; scope ids under "Technical details".
+- Error pages explain the cause and show a random reference that is logged with the reason.
+- Fix: unticking every permission on the consent page no longer grants the whole access level. The gateway asks again, and Core refuses a consent request (`intersect_scopes`) without scopes, and an empty list from any caller, with `no_scopes`.
+
 ## foulad-v0.1.0 (2026-11-28)
 
 First deployed foundation on Medusa 2.23.1.
