@@ -1,285 +1,298 @@
 # Living Office: Core contracts for Sedra-Apple
 
-Status: **implemented on branch `feat/living-office-core`, not merged, not deployed.** Nothing here is live on
-api.sedra.one. Shipping needs an independent review and an owner-approved release. Until then Sedra-Apple builds
-against this document and the unit tests, never against production.
+Status: **implemented on branch `feat/living-office-core` (PR #45), not merged, not deployed.** Nothing here is live
+on api.sedra.one. Shipping needs an independent review and an owner-approved release, and each business is then
+switched on only through the activation checklist (§10). Sedra-Apple's Build 11 keeps these contracts gated off
+until Core sends the deployed SHA and the business passes that checklist.
 
-Contract authority: Sedra-Apple's approved skill `sedra-living-office` (1.2.0) and the contract Sedra-Apple
-confirmed on 2026-11-30 (states, feed fields, retry, ai-usage, rollout, budget isolation). Core implements it on its
-**existing** assignment model (`memory.assignments.*`, table `foulad_business_assignment`) and continuity log
-(`memory.activity.list`, table `foulad_business_activity`), extended additively. There is one model: no parallel
-assignment table and no agent table. Specialists are a view over Core records.
+Contract authority: Sedra-Apple's approved skill `sedra-living-office` (1.2.0) and Sedra-Apple's confirmed contract
+and answers of 2026-11-30 (states, feed fields, retry, ai-usage, rollout, budget isolation, the ten answers to §11).
+Core implements it on its **existing** assignment model (`memory.assignments.*`, table `foulad_business_assignment`)
+and continuity log (`memory.activity.list`, table `foulad_business_activity`), extended additively. One model: no
+parallel assignment table and no agent table. Specialists are a view over Core records.
 
-Related: `docs/native-ai-execution.md` (budget, ledger, suspension), `docs/ai-business-partner.md` (business
-memory), `lib/foulad/stable-cursor.ts` (cursors), `lib/foulad/office.ts` and `lib/foulad/capabilities/office.ts`
-(implementation), `__tests__/living-office.unit.spec.ts` (the contract as tests).
+Related: `docs/native-ai-execution.md` (budget, ledger, approval threshold, suspension), `docs/ai-business-partner.md`
+(business memory), `lib/foulad/stable-cursor.ts` (cursors), `lib/foulad/office.ts`, `lib/foulad/capabilities/office.ts`,
+`lib/foulad/office-commerce.ts` (implementation), `__tests__/living-office.unit.spec.ts` (the contract as tests).
 
 ## 1. Principles
 
 - **Genuine activity only.** Every feed event is a row Core wrote when the change happened (an assignment created,
-  started, completed, a condition detected by Core, a skipped schedule). Core never synthesises filler, never
-  invents progress and never animates an assistant that is not executing. Heartbeats are liveness only and never
-  appear as events.
+  started, completed; a condition Core detected; a commerce event Core received; a skipped schedule). Core never
+  synthesises filler, invents progress or animates an assistant that is not executing.
+- **Heartbeats are lightweight.** Executors send one every 60 s while working. A heartbeat updates liveness fields
+  only: no feed event, no version bump, no AI invocation, no credit use. Condition detection is one indexed query
+  bounded to running assignments; idle and finished work causes no processing and no repeated events; each state
+  transition emits exactly one event (tested).
 - **Three execution modes, one model.** External MCP assistants (`assistant`), Sedra's native AI (`sedra_ai`) and
   deterministic Core workflows (`scheduled_workflow`) share the same assignments, specialist identities,
-  permissions, business memory and audit trail. People's own tasks use the same table but are not Office events.
-- **Core is the source of truth** for `stalled`, `disconnected` and `long_running`. The app never derives them; its
-  30-minute safety net applies only when Core omits a state.
-- **The AI budget only gates `sedra_ai` work.** When the native AI budget is suspended or exhausted, only work funded
-  by Sedra's native AI credits stops (creation, retry, running). External assistants and workflows keep running and
-  reporting normally; `ai-usage.state` never blocks them.
-- **Rollout.** `capabilities.assign_work` is `false` everywhere except authorised internal test businesses
-  (allow-list + test business + both kill switches; see native-ai-execution.md §5).
+  permissions, business memory and audit trail. People's own tasks use the same table but are not in the office feed
+  (v1).
+- **Core is the source of truth** for `stalled`, `disconnected` and `long_running`; the app never derives them (its
+  30-minute safety net applies only when Core omits a state).
+- **The AI budget only gates `sedra_ai` work.** A suspended or exhausted native AI budget stops creating, retrying
+  and running Sedra AI work only. External assistants, workflows and commerce events keep running and reporting;
+  `ai-usage.state` never blocks them (tested).
+- **Rollout.** The Living Office serves a business only after activation (§10). `capabilities.assign_work` is true
+  only where native AI is also enabled: exactly one allow-listed internal test business at first.
 
 ## 2. Data model additions (additive)
 
-`foulad_business_assignment` (generated migration `Migration20261130060749`), all nullable or defaulted:
+`foulad_business_assignment` (generated migration `Migration20261130062559`), all nullable or defaulted:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `specialist` | text | Specialist key (§4). Null for work not given to a specialist (legacy rows). |
-| `kind` | text | `general`, `report`, `fulfilment`, `briefing`, `review` (drives reading/packing animations). |
-| `lifecycle` | enum | Stored lifecycle: `queued`, `started`, `in_progress`, `waiting_approval`, `blocked`, `failed`, `completed`, `cancelled`. |
+| `kind` | text | `general`, `report`, `fulfilment`, `briefing`, `review`. |
+| `lifecycle` | enum | `queued`, `started`, `in_progress`, `waiting_approval`, `blocked`, `failed`, `completed`, `cancelled`. |
 | `execution_mode` | text | `person`, `external_assistant`, `sedra_ai`, `workflow`. Null rows derive it from `executor`. |
-| `collaborators` | json | Other specialist keys working on it (meeting). |
-| `schedule` | json | `{ at }` once or `{ rrule }` recurring, plus `timezone` (IANA). |
-| `next_run_at` | timestamptz | Next occurrence (database time). |
-| `recurrence_of` | text | For an occurrence: the recurring assignment it came from. |
-| `last_report_at` | timestamptz | Last report or heartbeat from the executor (database time). Exposed as `last_heartbeat_at`. |
+| `collaborators` | json | Specialist keys working on it (meeting). Set by the executor's report or the workflow definition; unknown keys are dropped. |
+| `schedule`, `next_run_at`, `recurrence_of` | json, timestamptz, text | `{ at }` or `{ rrule }` + `timezone`; next occurrence; source of an occurrence. |
+| `last_report_at` | timestamptz | Last report or heartbeat (database time). Exposed as `last_heartbeat_at`. |
 | `started_at` | timestamptz | When the executor reported `started`. |
-| `expected_minutes` | integer | Expected duration, reported with `started`; otherwise the kind's default. |
-| `lease_owner`, `lease_expires_at` | text, timestamptz | Worker lease for `sedra_ai` and `workflow` executions. |
-| `condition`, `condition_at` | text, timestamptz | Condition Core last recorded (`stalled`, `disconnected`, `long_running`), once per episode. |
+| `expected_duration_s` | integer | Reported by the executor with `started`. Without it there is no `long_running`. |
+| `lease_owner`, `lease_expires_at` | text, timestamptz | Worker lease for `sedra_ai` and `workflow` runs. |
+| `condition`, `condition_at` | text, timestamptz | Condition Core last recorded, once per episode. |
 | `retry_count` | integer | Retries a person requested. |
 
-Other additions: `foulad_business_activity.entity_type` gains `alert`; `foulad_business_workspace_settings` gains
-`office` (json: personalisation); business-memory timestamps are written by the database (trigger
-`foulad_stamp_db_time`, see §6). New module `ai-execution` (ledger and control): native-ai-execution.md.
+Indexes: `(next_run_at)` and `(lifecycle, last_report_at)` (the job's two queries). Other additions:
+`foulad_business_activity.entity_type` gains `alert` and `commerce`; `foulad_business_workspace_settings` gains
+`office` (personalisation); business-memory timestamps are written by the database (§6). New module `ai-execution`
+(ledger, execution control, activations): native-ai-execution.md.
 
-### Mapping onto the existing status (one model, old clients keep working)
+### Mapping onto the existing status (one model)
 
-`status` (todo / in_progress / blocked / done / cancelled) stays the compatible summary that `memory.assignments.*`,
-the brief and existing clients read. Every lifecycle write also writes the mapped status:
+`status` stays the compatible summary that `memory.assignments.*`, the brief and existing clients read:
 
 | lifecycle | status | Note |
 | --- | --- | --- |
 | queued | todo | |
-| started | in_progress | |
-| in_progress | in_progress | |
-| waiting_approval | blocked | `blocker` = "Waiting for your approval" (or the executor's note); the approval is in `refs`. |
+| started, in_progress | in_progress | |
+| waiting_approval | blocked | `blocker` note; the approval id is in `refs` (`{ type: "approval", id }`). |
 | blocked | blocked | `blocker` required. |
-| failed | blocked | `blocker` = failure note. A failure shows as blocked with a blocker note to old clients (consolidation decision C1). |
+| failed | blocked | `blocker` = failure note (consolidation decision C1). |
 | completed | done | `completed_at`, `progress` 100. |
 | cancelled | cancelled | |
 
-Reading rule (`lifecycleOf`): if the stored lifecycle maps to the stored status, it is used; otherwise (a row
-written before the Living Office, or a later status change through `memory.assignments.save`) the lifecycle is
-derived from the status (todo→queued, in_progress→in_progress, blocked→blocked, done→completed,
-cancelled→cancelled). `memory.assignments.save` also rewrites `lifecycle` whenever it changes `status`.
+Reading rule: a stored lifecycle is used when it maps to the stored status; otherwise (rows from before the Living
+Office, or a later status change through `memory.assignments.save`) it is derived from the status. A status change
+through `memory.assignments.save` also rewrites `lifecycle`.
+
+### Backward compatibility (how it was checked)
+
+Every change is additive: new optional fields and tables, new routes, new capabilities. No existing field, route,
+input or enum value was removed or retyped.
+- `memory.assignments.save` / `.list` keep their inputs and outputs; `assignmentView` gains `lifecycle`,
+  `specialist`, `kind`, `execution_mode` only. Old clients keep reading `status` (mapped above). The existing
+  business-memory unit tests pass unchanged, and a test writes and reads tasks through the old capability.
+- `memory.activity.list` gains `cursor` paging; its newest-first default and `since` are unchanged.
+- The brief's change log excludes commerce events, so its content is as before.
+- Notifications gain `data.specialist` (an extra key in an object).
+- The recorded API baseline (`foulad/tools/e2e/compat-baseline.json`, checked by `compat-check.mjs`) contains no
+  business-memory or office endpoint, and none of its endpoints changed shape in this branch. The live compat check
+  was not run here (it needs a running server); it is part of the release runbook.
 
 ## 3. App-facing states (exact strings)
 
-`state` is exactly one of: `queued`, `started`, `in_progress`, `waiting_approval`, `blocked`, `failed`,
-`completed`, `stalled`, `disconnected`, `long_running`, `cancelled` (the app accepts and ignores `cancelled`).
+`state` is exactly one of `queued`, `started`, `in_progress`, `waiting_approval`, `blocked`, `failed`, `completed`,
+`stalled`, `disconnected`, `long_running`, `cancelled` (the app accepts and ignores `cancelled`). It is a
+Core-derived condition while running, else the stored lifecycle.
 
-`state` = a Core-derived condition while the assignment is running, else the stored lifecycle.
+Heartbeat: executors send `heartbeat` every **60 s**. Timeout **5 minutes** (configurable,
+`SEDRA_OFFICE_HEARTBEAT_TIMEOUT_MIN`, 1-60). Worker lease for `sedra_ai` and `workflow`: **15 minutes**
+(3 x timeout), renewed by every report or heartbeat.
 
-### Heartbeat and execution conditions
-
-Heartbeat timeout: **5 minutes by default**, configurable with `SEDRA_OFFICE_HEARTBEAT_TIMEOUT_MIN` (1-60). Worker
-lease for `sedra_ai` and `workflow`: 3 x the timeout (15 minutes by default), renewed by every report or heartbeat.
-Expected duration when not reported: briefing 10, report 30, review 30, general 60, fulfilment 120 minutes.
-
-Conditions apply only while running (lifecycle `started` or `in_progress`) and never to `person` executions
-(people's tasks become overdue instead). Checked in this order:
+Conditions apply only while running (lifecycle `started` or `in_progress`) and never to people's tasks. In order:
 
 | State | Rule |
 | --- | --- |
-| `disconnected` | Positive evidence the executor is gone. External assistant: its AI connection is revoked, disabled or no longer on the business. Sedra AI / workflow: the worker lease expired (no heartbeat for 3 x timeout), or the worker released it on shutdown (`lease_expires_at` = now). |
-| `stalled` | No report or heartbeat within the timeout, without evidence of loss. |
-| `long_running` | Heartbeats still arrive (within the timeout), but time since `started_at` exceeds the expected duration. |
-| `failed` | Terminal error reported by the executor (`failed` with a note). Final for the executor. |
+| `disconnected` | Evidence the executor is gone. External assistant: its AI connection is revoked, disabled or no longer on the business. Sedra AI / workflow: the lease expired (no heartbeat for 15 min) or was released on shutdown. |
+| `stalled` | No report or heartbeat within 5 minutes, without evidence of loss. |
+| `long_running` | Heartbeats still arrive, and time since `started_at` exceeds `expected_duration_s`. Not a warning (event severity `info`). No expected duration: never long_running. |
+| `failed` | Terminal error reported by the executor, with a note. Final for the executor. |
 | `completed` | Reported with evidence (a note or refs). |
 
-`state_since` gives the instant the condition began (timeout or lease expiry, or start + expected duration).
+`state_since` gives when the condition began.
 
-Transitions:
+Transitions: queued → started | waiting_approval | blocked | failed | completed; started/in_progress → heartbeat |
+progress | waiting_approval | blocked | failed | completed; waiting_approval/blocked → started | progress |
+blocked/waiting_approval | failed | completed; failed, completed, cancelled → nothing (409 `invalid_transition`,
+from failed 409 `retry_requires_person`). Any report or heartbeat clears a condition. A person cancels (any
+non-final state) or retries (failed | stalled | disconnected → queued). Core's job (every 5 minutes) records each new
+condition once per episode. **No automatic retries.**
 
-- Executor reports (`office.assignment.report`): queued → started | waiting_approval | blocked | failed | completed;
-  started/in_progress → heartbeat | progress (→ in_progress) | waiting_approval | blocked | failed | completed;
-  waiting_approval/blocked → started | progress | blocked/waiting_approval | failed | completed;
-  failed, completed, cancelled → nothing (409 `invalid_transition`; from failed: 409 `retry_requires_person`).
-- Any report or heartbeat clears a condition (stalled → its lifecycle again; Core records `resumed_after`).
-- A person cancels (any non-final state → cancelled) or retries (§5.4: failed | stalled | disconnected → queued).
-- Core's job (every 5 minutes) records each new condition once per episode as an event (`assignment.stalled`,
-  `assignment.disconnected`, `assignment.long_running`, origin `system`). The stored lifecycle is not changed.
-- **No automatic retries.** Nothing Core does re-runs an assignment. Safe automatic repetition is limited to
-  idempotent, cheap steps (native-ai-execution.md §7).
+## 4. Specialists (confirmed)
 
-## 4. Specialists
+Keys: `manager`, `sales`, `marketing`, `finance`, `inventory`, `support`.
 
-Stable keys shared by every execution mode (proposal, Q1): `manager`, `orders`, `fulfilment`, `finance`, `catalog`,
-`bookings`, `marketing`, `customers`. Core's table (`SPECIALISTS` in `office.ts`) gives each one its role names
-(en/ar), default display name, usual kinds, the dashboard attention kinds it owns (paper stacks: e.g.
-`unfulfilled_orders` → fulfilment, `low_stock`/`out_of_stock` → catalog, `pending_payments` → finance,
-`upcoming_bookings` → bookings, `awaiting_offline_payment` → orders) and the notification `data.type` values sent on
-its behalf (`order` → orders, `booking` → bookings, `business_review`/`approval`/`application`/`onboarding` →
-manager). Commerce-driven pending work keeps coming from `GET /sedra/app/businesses/{t}/dashboard` attention items.
+| Specialist | Dashboard attention kinds | Approvals (by capability) | Notifications (`data.type`) |
+| --- | --- | --- | --- |
+| manager | domain_issue, subscription_issue, marketplace_application | everything not listed below | business_review, application, onboarding |
+| sales | unfulfilled_orders, upcoming_bookings | orders.*, bookings.* | order, booking |
+| marketing | | website.* (publishing), promotions.* | |
+| finance | awaiting_offline_payment, pending_payments | refunds, payments.*, finance.*, office.ai_run.start | |
+| inventory | out_of_stock, low_stock | catalog.*, inventory.*, price changes | |
+| support | | customers.*, support.* | |
 
-Personalisation: per business, display name (1-24 letters, digits, spaces, `.'-`) and palette indices from fixed
-lists (`skin` 0-7, `hair` 0-11, `hair_style` 0-7, `shirt` 0-15, `accessory` 0-7; sizes to confirm, Q4), plus the
-seasonal decorations switch. No free colours, no images.
+Notifications carry `data.specialist` with these keys where known (approvals: by their capability).
+
+Personalisation (validated): `display_name` 1-24 characters (no control characters); palette `skin` 0-5, `hair`
+0-5, `shirt` 0-9, `hair_style` `short` | `long` | `bald` | `ghutra` | `hijab`, `accessory` `none` | `glasses` |
+`headset`; `seasonal_decorations` on/off. Anything else is a 400.
 
 ## 5. HTTP contract (field level)
 
-All routes exist at `/sedra/app/businesses/{t}/office/...` and the legacy `/foulad/...` alias, behave identically,
-use the app session, and run through the capability pipeline (same scopes, roles, tenancy, idempotency, audit as
-MCP). Errors use the standard envelope `{ error: { code, message, details: { reason, ... } } }`.
+All routes are at `/sedra/app/businesses/{t}/office/...` and the legacy `/foulad/...` alias, use the app session and
+run through the capability pipeline (same scopes, roles, tenancy, idempotency and audit as MCP). Errors use
+`{ error: { code, message, details: { reason, ... } } }`. Every route except `…/report` returns 403
+`living_office_not_enabled` for a business that is not activated (§10).
 
 ### 5.1 GET …/office/feed?cursor&limit — `office.feed` (viewer+)
 
-`limit` 1-100 (default 50). Without `cursor`: the most recent events as context (not the full history) and a cursor
-positioned after them. `cursor=start`: the full history from the oldest. With a cursor: events strictly after it,
-oldest first.
+- Without `cursor` (first load): events of the **last 24 hours, at most 50, newest first**, and a `next_cursor`
+  positioned after them.
+- `cursor=start`: the full history from the oldest. With a cursor: events strictly after it, **oldest first**.
+- `limit` 1-100 (default 50).
 
 ```
 {
-  as_of,                         // database time, ISO 8601
-  business_time: { timezone, local_date, local_time, weekday, period: morning|afternoon|evening|night },
-  heartbeat: { timeout_minutes, lease_minutes, expected_minutes_by_kind },
-  capabilities: { assign_work, cancel_work, retry_work, personalise, report_progress, view_ai_usage },
-  ai_execution: { available, reason },          // reason when unavailable (see native-ai-execution.md)
-  ai_usage: { period, state: active|warning|suspended, reason },
+  as_of, business_time: { timezone, local_date, local_time, weekday, period: morning|afternoon|evening|night },
+  heartbeat: { interval_seconds: 60, timeout_minutes: 5, lease_minutes: 15 },
+  capabilities: { living_office, assign_work, cancel_work, retry_work, personalise, report_progress, view_ai_usage },
+  ai_execution: { available, reason }, ai_usage: { period, state, reason },
   specialists: [{
-    key, role: { en, ar }, name /* personalised or null */, default_name: { en, ar }, palette /* or null */,
-    assistant: { connected, sedra_ai, external },   // specialist-level desk (empty when !connected)
+    key, role: { en, ar }, name, default_name: { en, ar }, palette,
+    assistant: { connected, sedra_ai, external },
     attention_kinds, notification_types,
-    counts: { queued, active, waiting_approval, blocked, failed, stalled, disconnected, long_running, completed_today, upcoming },
-    assignments: [Assignment],                     // open ones, up to 10
-    upcoming: [{ id, title, next_run_at, schedule }],
-    recent_completed: [{ id, title, completed_at, result_note, refs }]
+    counts: { queued, active, waiting_approval, blocked, failed, stalled, disconnected, long_running, completed_today, upcoming, approvals_pending },
+    assignments: [Assignment],          // all open ones plus those completed in the last 24 hours
+    upcoming: [{ id, title, next_run_at, schedule }]
   }],
-  unassigned_open_assignments,                     // open work with no specialist (legacy)
-  approvals: { pending, linked_to_assignments },
-  seasonal_decorations,
+  unassigned_open_assignments, approvals: { pending, linked_to_assignments }, seasonal_decorations,
   events: [Event], next_cursor, has_more
 }
 ```
 
-`assign_work` is true only for a manager or owner (a person) of an allow-listed internal test business with native
-AI available. `specialists[].assistant.connected` is true when native AI is available or the business has an active
-AI connection; it is separate from an assignment's `disconnected` state.
+`specialists[].assistant.connected` (an empty desk when false) is separate from an assignment's `disconnected`.
 
-**Assignment**
+**Assignment**: `{ id, version, specialist, title, instruction, kind, state, state_since, lifecycle, status, progress,
+started_at, last_heartbeat_at, expected_duration_s, retry_count, blocker, execution_mode, source, executor,
+assignee: { type, id }, collaborators, recurring, schedule, next_run_at, recurrence_of, priority, due_at,
+completed_at, result_note, refs, created_by: { type, label }, created_at, updated_at }`. `source` is `assistant`,
+`sedra_ai` or `scheduled_workflow`.
 
-```
-{ id, version, specialist, title, instruction, kind,
-  state /* §3 */, state_since, lifecycle, status /* legacy summary */, progress,
-  started_at, last_heartbeat_at, expected_duration_s /* when known */, retry_count,
-  blocker /* blocked, failed, waiting_approval */,
-  execution_mode, source /* assistant | sedra_ai | scheduled_workflow | null for people's tasks */,
-  executor, assignee: { type, id }, collaborators, recurring, schedule, next_run_at, recurrence_of,
-  priority, due_at, completed_at, result_note, refs, created_by: { type, label }, created_at, updated_at }
-```
+**Event**: `{ id, at, type, entity: { type, id }, summary, specialist, state, lifecycle, progress, kind, severity,
+note, refs, data /* commerce events */, source, origin, actor: { type, id, label } }`.
 
-**Event**
+- `type` (underscore form):
+  - Assignments: `assignment_queued`, `assignment_scheduled`, `assignment_started`, `assignment_progress`,
+    `assignment_waiting_approval`, `assignment_blocked`, `assignment_failed`, `assignment_completed`,
+    `assignment_cancelled`, `assignment_retry_requested`, `assignment_due`, `assignment_stalled`,
+    `assignment_disconnected`, `assignment_long_running`.
+  - Alerts: `alert_occurrence_skipped`.
+  - Commerce: `order_placed`, `order_fulfilled`, `payment_received`, `refund`.
+  - Records written by assistants, Sedra AI or Core jobs: `recommendation_*`, `review_*`, `plan_*`, `decision_*`.
+- `source`: `commerce_event` | `scheduled_workflow` | `assistant` | `sedra_ai`. An assignment event takes its
+  assignment's stream (a person cancelling Sedra AI work is a `sedra_ai` event with `actor.type` person). Records
+  outside these streams (people's own tasks, memory edits) are not office events. A page can hold fewer events than
+  `limit`: keep paging while `has_more` is true.
+- `origin`: `system` | `ai_recommendation` | `assistant`. Commerce events and Core jobs are `system`. Unknown values
+  mean assistant, never Sedra.
 
-```
-{ id, at, type, entity: { type, id }, summary, specialist, state, lifecycle, progress, kind,
-  severity /* info|warning */, note, refs,
-  source /* commerce_event | scheduled_workflow | assistant | sedra_ai */,
-  origin /* system | ai_recommendation | assistant */,
-  actor: { type: person|assistant|system, id, label } }
-```
+**Commerce events** (`source` commerce_event, `origin` system, tenant-scoped, written by subscriber
+`office-commerce` only from events Core already receives, idempotent per business, kind and entity; no customer
+personal data):
 
-- `type`: `assignment.<event>` with event `queued`, `scheduled`, `started`, `progress`, `waiting_approval`,
-  `blocked`, `failed`, `completed`, `cancelled`, `retry_requested`, `due`, `stalled`, `disconnected`,
-  `long_running`; `alert.<kind>` (e.g. `alert.occurrence_skipped`); `recommendation.*`, `review.*`, `plan.*`,
-  `decision.*` written by assistants, Sedra AI or Core jobs.
-- `source` is the work stream: an assignment event takes its assignment's stream (a person cancelling Sedra AI
-  work is a `sedra_ai` event with `actor.type` person); other records take the writer's stream (Sedra AI →
-  `sedra_ai`, external assistant → `assistant`, Core job → `scheduled_workflow`). Records outside these streams
-  (people's own tasks, memory edits) are not Office events; they stay in `memory.activity.list`. A page can
-  therefore hold fewer events than `limit`: keep paging while `has_more` is true.
-- `origin`: `ai_recommendation` for recommendations not written by a person; `assistant` for events written by an
-  external assistant or Sedra AI; `system` otherwise (Core jobs, alerts, people's actions in the app). The app treats
-  unknown values as an assistant, never as Sedra.
-- `commerce_event` is reserved: Core does not emit commerce events into this feed yet (Q6).
+| type | From | Specialist | `data` |
+| --- | --- | --- | --- |
+| `order_placed` | `order.placed` | sales | order_id, display_id, total, currency_code |
+| `order_fulfilled` | `order.fulfillment_created` | sales | order_id, display_id, fulfillment_id |
+| `payment_received` | `payment.captured` | finance | payment_id, order_id, display_id, amount, currency_code |
+| `refund` | `payment.refunded` | finance | same as payment_received |
 
-**Ordering and cursor semantics** (same stable cursor as the Business Partner brief, `stable-cursor.ts`): events are
-ordered by (database timestamp, id); `next_cursor` is opaque; a page returns events strictly after the cursor's
-pair; ties are broken by id in byte order; the watermark stays 5 s behind the database clock and carries the ids of
-newer events already delivered, so an event that commits late is still delivered and none is delivered twice.
-Malformed cursors return 400 `invalid_input`. Retention (business setting) may delete old events; a cursor older
-than retention simply continues after it.
+Not written yet, because Core emits no such event today: `stock_low`, `stock_out`, `ticket_opened`,
+`ticket_replied`, `achievement`. Stock levels remain visible through the dashboard attention items
+(`low_stock`, `out_of_stock` → inventory).
+
+**Ordering and cursor**: (database timestamp, id), strictly after the cursor, ties by id in byte order; the watermark
+stays 5 s behind the database clock and carries the ids of newer events already delivered, so late commits are
+delivered once and nothing twice. Malformed cursors: 400 `invalid_input`.
 
 ### 5.2 POST …/office/assignments — `office.assignments.create` (manager+, people only)
 
-Body: `{ specialist, instruction (1-2000), title?, kind?, schedule?: { at | rrule, timezone }, priority?, due_at? }`.
-Send `Idempotency-Key` to make retries of the HTTP call safe. Returns `{ assignment }` (state `queued`,
-`execution_mode` `sedra_ai`; a recurring one has `recurring: true` and `next_run_at`). Customer personal data in
-the instruction is removed before storage.
+Body `{ specialist, instruction (1-2000), title?, kind?, schedule?: { at | rrule, timezone }, priority?, due_at? }`;
+send `Idempotency-Key`. Returns `{ assignment }` (state `queued`, `execution_mode` `sedra_ai`). RRULE subset:
+`FREQ=DAILY|WEEKLY|MONTHLY`, `INTERVAL`, `BYDAY` (weekly), `BYMONTHDAY` 1-28 (monthly), `BYHOUR`, `BYMINUTE`, in the
+schedule's timezone (daily briefing at 07:00 business time: `FREQ=DAILY;BYHOUR=7;BYMINUTE=0`).
 
-Supported RRULE subset: `FREQ=DAILY|WEEKLY|MONTHLY`, `INTERVAL` 1-31, `BYDAY` (weekly), `BYMONTHDAY` 1-28 (monthly),
-`BYHOUR`, `BYMINUTE`; wall-clock time in `timezone` (example: daily briefing at 07:00 business time
-`FREQ=DAILY;BYHOUR=7;BYMINUTE=0`, `Asia/Bahrain`). Anything else: 400 `invalid_schedule`.
+Errors: 403 `living_office_not_enabled`; 403 `native_ai_unavailable` (`details.detail`: `disabled_by_environment`,
+`disabled`, `not_allowed`, `not_test_business`, `not_activated`, `credits_unverified`); 409 `ai_budget_suspended`;
+409 `ai_budget_exhausted`; 409 `plan_limit_reached` (20 open, 10 recurring per business until plan entitlements
+exist); 400 `invalid_schedule`.
 
-Errors: 403 `native_ai_unavailable` (`details.detail`: `disabled_by_environment`, `disabled`, `not_allowed`,
-`not_test_business`, `credits_unverified`); 409 `ai_budget_suspended` (platform ceiling reached); 409
-`ai_budget_exhausted` (this business's cap); 409 `plan_limit_reached` (20 open Sedra AI assignments, 10 recurring,
-until plan entitlements exist); 403 for roles below manager or AI credentials.
+When a queued Sedra AI assignment is started, its worst-case cost is compared with the **human-approval
+threshold** ($0.25, configurable): above it the assignment shows `waiting_approval` with a linked approval
+(capability `office.ai_run.start`, routed to finance) and runs only after a person approves; a rejection cancels it
+with no cost (native-ai-execution.md §5).
 
 ### 5.3 POST …/office/assignments/{id}/cancel — `office.assignments.cancel` (manager+, people only)
 
-Body `{ if_version?, reason? }`. Any non-final assignment → `cancelled`; a recurring one stops (`next_run_at` null).
-409 `invalid_transition` when already completed or cancelled.
+Body `{ if_version?, reason? }`. Any non-final assignment → `cancelled`; a recurring one stops. 409
+`invalid_transition` when already completed or cancelled.
 
 ### 5.4 POST …/office/assignments/{id}/retry — `office.assignments.retry` (manager+, people only)
 
-Body `{ reason (required, 1-500), if_version? }`. Allowed only when `state` is `failed`, `stalled` or
-`disconnected`; anything else 409 `retry_not_allowed` with `details.state`. The assignment returns to `queued`,
-`retry_count` + 1, lease, condition and blocker cleared; event `assignment.retry_requested` with the reason. For
-`sedra_ai` work the budget gate applies (409 `ai_budget_suspended` / `ai_budget_exhausted`, 403
-`native_ai_unavailable`). Never automatic.
+Body `{ reason (required), if_version? }`. Only from `failed`, `stalled` or `disconnected`; otherwise 409
+`retry_not_allowed` with `details.state`. Back to `queued`, `retry_count` + 1; event `assignment_retry_requested`.
+For Sedra AI work the budget gate applies (`ai_budget_suspended`, `ai_budget_exhausted`, `native_ai_unavailable`).
 
 ### 5.5 POST …/office/assignments/{id}/report — `office.assignment.report` (operator+)
 
 Body `{ event: started|heartbeat|progress|waiting_approval|blocked|failed|completed, progress?, note?, approval_id?,
-refs?, collaborators?, expected_minutes?, if_version? }`. People report their own work here; assistants call the MCP
-tool `office_assignment_report`; Sedra AI calls it on the `sedra_ai` channel. Rules: an external assistant reports
-only on assignments given to it (403 `not_executor`), Sedra AI only on `sedra_ai` assignments; `blocked` and
-`failed` need `note`; `completed` needs `note` or `refs`; `waiting_approval` needs a pending `approval_id` of this
-business. `heartbeat` changes no version and writes no event.
+refs?, collaborators?, expected_duration_s?, if_version? }`. An external assistant reports only on assignments given
+to it (403 `not_executor`), Sedra AI only on `sedra_ai` assignments. `blocked` and `failed` need `note`;
+`completed` needs `note` or `refs`; `waiting_approval` needs a pending `approval_id` of this business.
+`collaborators` keeps only valid specialist keys. Not gated by activation: it writes only the shared assignment
+model.
 
 ### 5.6 GET …/office/ai-usage — `office.ai_usage` (manager+)
 
 ```
-{ period: "YYYY-MM", used, cap, unit: "usd", state: active|warning|suspended, reason?,
-  settled, reserved, remaining, native_ai: { available, reason }, as_of }
+{ period: "YYYY-MM", used: "12.40", cap: "50.00", unit: "usd", state: active|warning|suspended, reason?,
+  breakdown: { actual, reserved, remaining, simulated: { amount, runs, fake: true } },
+  credit_pool: { ceiling_share: 0.8, reserve_share: 0.2, suspended },
+  approval_threshold: "0.25", native_ai: { available, reason }, as_of }
 ```
 
-`used` includes runs in progress (reserved). `state`: `suspended` when the platform suspended native execution
-(`reason` `ai_budget_suspended`) or this business reached its cap (`ai_budget_exhausted`); `warning` at 80% of the
-business cap or when a platform warning level was raised; else `active`. The state concerns `sedra_ai` work only.
+The stable contract is `{ period, used, cap, unit, state }`. Amounts are decimal strings in US dollars (two decimals,
+spend rounded up). `used` = settled actual cost + open reservations, real spend only. The additive breakdown keeps
+apart:
+- `actual`: settled from the provider's usage fields;
+- `reserved`: pre-flight worst-case estimates of runs not yet settled;
+- `simulated`: fake-provider activity, flagged `fake`, never real spend;
+- `credit_pool`: the platform's 80% ceiling and 20% reserve, as shares (absolute platform credits are shown only
+  to platform administrators).
+
+`state`: `suspended` (platform suspension, `ai_budget_suspended`; or this business's cap reached,
+`ai_budget_exhausted`), `warning` (>= 80% of the business cap, or a platform warning level), else `active`. It
+concerns `sedra_ai` work only.
 
 ### 5.7 GET/POST …/office/personalisation — `office.personalisation.get` (viewer+) / `.set` (manager+, people only)
 
-GET returns `{ specialists: { [key]: { display_name?, palette? } }, seasonal_decorations, palette_limits, keys }`.
-POST `{ specialists?: { [key]: { display_name?, palette? } | null }, seasonal_decorations? }` (null restores the
-defaults). Recorded as `settings.office_personalised` in the continuity log (not an Office event).
+GET `{ specialists: { [key]: { display_name?, palette? } }, seasonal_decorations, options, keys }`. POST
+`{ specialists?: { [key]: { display_name?, palette? } | null }, seasonal_decorations? }` (null restores defaults).
 
 ### MCP
 
-`office.feed` and `office.assignment.report` are ordinary capabilities (scopes `memory:read` / `memory:write`), so
-assistants can use them; they keep using `memory.assignments.save` to plan work. Creating, cancelling and retrying
-Sedra AI work and personalisation are people-only (documented exemptions in `mcp-coverage.ts`). How the MCP gateway
-lists the new tools, and their merchant-facing wording, are to verify and need the owner's approval before release.
+`office.feed` and `office.assignment.report` are ordinary capabilities (scopes `memory:read` / `memory:write`).
+Creating, cancelling, retrying and personalisation are people-only (exemptions in `mcp-coverage.ts`);
+`office.ai_run.start` is an approval for assistants. Gateway listing and merchant wording need the owner's approval
+before release.
 
 ## 6. Timestamps and cursors
 
-Business-memory timestamps (`created_at`, `updated_at`) are written by Postgres only (trigger
-`foulad_stamp_db_time`, millisecond precision, `Migration20261130090000`), so feed ordering and cursors never mix app
-and database clocks. Verified on a real Postgres: the trigger overrides app-supplied timestamps on insert and update.
+Business-memory timestamps are written by Postgres only (trigger `foulad_stamp_db_time`, millisecond precision,
+`Migration20261130090000`), verified on a real Postgres. Feed ordering and cursors never mix app and database clocks.
 
 ## 7. Permissions and audit
 
@@ -287,43 +300,59 @@ and database clocks. Verified on a real Postgres: the trigger overrides app-supp
 | --- | --- | --- | --- | --- |
 | `office.feed` | read | memory:read | viewer | yes |
 | `office.assignment.report` | write | memory:write | operator | own work only |
-| `office.assignments.create` | write | memory:write | manager | no (people only) |
-| `office.assignments.cancel` | write | memory:write | manager | no (people only) |
-| `office.assignments.retry` | write | memory:write | manager | no (people only) |
+| `office.assignments.create` / `.cancel` / `.retry` | write | memory:write | manager | no (people only) |
+| `office.ai_run.start` | write, approval | memory:write | manager | approval request only |
 | `office.ai_usage` | read | memory:read | manager | read |
 | `office.personalisation.get` / `.set` | read / write | memory:read / write | viewer / manager | read / no |
 
-Every call is audited by the pipeline (actor, business, capability, request id). Every change also writes a
-continuity-log row with provenance (person, assistant or system; assistant label; channel `sedra_ai` for native
-execution). Instructions, notes and reasons are screened for customer personal data before storage. Reads are
-marked untrusted content.
+The pipeline audits every call; every change also writes a continuity-log row with provenance (person, assistant or
+system; channel `sedra_ai` for native execution; `commerce` for commerce events). Text is screened for customer
+personal data. Reads are marked untrusted content.
 
 ## 8. Owner decisions needed
 
-1. Plan limits for Sedra AI assignments (now 20 open, 10 recurring per business) and their plan mapping.
-2. Specialist catalogue (keys and attention mapping) once Sedra-Apple confirms Q1.
-3. Default per-business AI cap (now $5 per month) and per-run cap (now $1): native-ai-execution.md §8.
+1. Plan limits for Sedra AI assignments (now 20 open, 10 recurring per business).
+2. Default per-business AI cap (now $5 per month) and per-run cap (now $1): native-ai-execution.md §9.
+3. Whether to add Core events for stock thresholds, support tickets and achievements (none exist today).
 
-## 9. Questions for Sedra-Apple
+## 9. Sedra-Apple's answers (2026-11-30), as implemented
 
-1. **Specialist keys.** Are `manager`, `orders`, `fulfilment`, `finance`, `catalog`, `bookings`, `marketing`,
-   `customers` the keys your office uses, and is the attention-kind and notification-type mapping in §4 right?
-2. **Heartbeat.** Default 5 minutes (configurable), lease 15 minutes, expected durations per kind as in §3: any
-   kind you need different values for?
-3. **`disconnected` and `long_running`.** Core emits them as `state` values exactly as you confirmed, and also as
-   events `assignment.disconnected` / `assignment.long_running`. Please confirm the event names, and that
-   `long_running` counts as "working" (typing) with a warning badge rather than the red "!".
-4. **Palette list sizes.** Core validates `skin` < 8, `hair` < 12, `hair_style` < 8, `shirt` < 16, `accessory` < 8.
-   Please send the real sizes of your fixed lists.
-5. **People's tasks.** Core leaves people's own tasks and memory edits out of `events` (no stream). Do you want
-   them as a separate list (not animated), or not at all?
-6. **Commerce events.** `commerce_event` is reserved. Do you want Core to write one-shot events (e.g.
-   `order_fulfilled` for the packing animation) into this feed, or keep reading the dashboard and notifications?
-7. **Initial load.** Without a cursor the feed returns the latest `limit` events as context, not the full history.
-   Is that what the office needs on first open?
-8. **ai-usage units.** Amounts are US dollars (`unit: "usd"`) with up to 4 decimals. Do you prefer credits or
-   cents?
-9. **`waiting_approval`.** Core sets `blocker` to "Waiting for your approval" and links the approval in `refs`.
-   Does the hand-raised (amber) state need anything else, such as the approval's summary inline?
-10. **Collaborators.** `collaborators` (specialist keys) drives the meeting state. Who sets it in your flows: the
-    executor's report only, or also the merchant when assigning?
+1. Specialist keys and the attention, approval and notification mapping: §4.
+2. Heartbeat 60 s, stalled after 5 min, lease 15 min; `expected_duration_s` only from the executor: §3.
+3. Event kinds `assignment_disconnected`, `assignment_long_running`; long_running is not a warning. All event kinds
+   now use the underscore form for consistency (§5.1).
+4. Personalisation lists and display name: §4.
+5. People's own tasks are not in the feed (v1).
+6. Commerce events: the four Core can derive from its own events (§5.1); five are not possible yet.
+7. First load: last 24 hours, at most 50, newest first; assignments open plus completed in 24 hours.
+8. ai-usage: `unit` "usd", `used` and `cap` as decimal strings.
+9. waiting_approval: blocker note plus approval id (in `refs`).
+10. Collaborators: from the executor's report or the workflow definition; unknown keys dropped.
+
+## 10. Activation checklist (per business)
+
+The Living Office is restricted to approved internal test businesses. Deploying a SHA does not enable it. A business
+is enabled only when all four steps are recorded in the execution control (`office_activations`):
+
+1. **Deployed.** The release is deployed and its SHA is recorded.
+2. **Core checks pass on that business.** A platform administrator runs `POST /sedra/app/admin/native-ai/
+   activation-check { tenant_id, deployed_sha }`. The checks are deterministic, use no AI and write nothing to the
+   business's data. They cover: internal test business; schema columns; database-time triggers; office capabilities
+   registered; feed reads; ledger reachable. They are recorded only when all pass. Re-running them (a new deploy)
+   resets the later steps.
+3. **Sedra-Apple confirms** its Build 11 checks against that business. Recorded with
+   `POST …/native-ai/control { if_version, activation: { tenant_id, apple_confirmed_build } }`; refused before step 2.
+4. **Owner approves.** `POST …/native-ai/control { if_version, activation: { tenant_id, owner_approve: true } }` by
+   the owner (platform administrator); refused before step 3.
+
+Only then does `capabilities.living_office` turn on for that business. Native AI additionally needs its own switches
+and the single allow-listed business (native-ai-execution.md §6). `activation: { tenant_id, deactivate: true }`
+switches a business off.
+
+## 11. Questions for Sedra-Apple
+
+All ten questions of 2026-11-30 are answered (§9). Open:
+1. Underscore event kinds: Core renamed every event kind to the underscore form (`assignment_started`, ...) to match
+   your `assignment_disconnected` / `assignment_long_running`. Please confirm.
+2. Commerce events not yet possible (`stock_low`, `stock_out`, `ticket_opened`, `ticket_replied`, `achievement`):
+   keep using the dashboard attention items for stock until Core emits stock events.

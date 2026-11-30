@@ -1,7 +1,14 @@
-jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
+jest.mock("../scope", () => ({ TenantScope: { tenantOfSalesChannel: jest.fn(async (_c: any, sc: string) => (sc === "sc_a" ? "ten_a" : null)) }, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
 import { getCapability } from "../capabilities"
 import { materializeDue, sweepConditions } from "../capabilities/office"
-import { APP_STATES, LEASE_FACTOR, STATUS_OF, lifecycleOf, nextOccurrence, officeState, parseRrule } from "../office"
+import { APP_STATES, LEASE_FACTOR, STATUS_OF, lifecycleOf, nextOccurrence, officeState, parseRrule, specialistForCapability, specialistForNotification, validCollaborators } from "../office"
+import { runLivingOffice } from "../../../jobs/living-office"
+import { recordCommerceEvent } from "../office-commerce"
+import { FakeProvider } from "../native-ai/providers/fake"
+import { startNativeRun, syncRunApprovals } from "../native-ai/run-assignment"
+import { officeActivated } from "../native-ai/control"
+import { setControl } from "../native-ai/admin"
+import { AI_EXECUTION_MODULE } from "../../../modules/ai-execution"
 import { MemoryLedgerStore } from "../native-ai/ledger"
 import { assistant, ctxOf, fakeClock, fakeContainer, person, run } from "./business-memory-fakes"
 
@@ -11,14 +18,15 @@ import { assistant, ctxOf, fakeClock, fakeContainer, person, run } from "./busin
  * test businesses.
  */
 const MIN = 60_000
-const OPEN = { enabled: true, allowed_tenants: ["ten_a"], period_credit_usd_e4: 1_000_000 }
+const ACTIVE = { deployed_sha: "abc1234", core_checks: { passed_at: "2026-11-30T08:00:00Z" }, apple_confirmed_at: "2026-11-30T08:30:00Z", apple_build: "11", owner_approved_by: "user_owner", owner_approved_at: "2026-11-30T09:00:00Z" }
+const OPEN = { enabled: true, allowed_tenants: ["ten_a"], office_activations: { ten_a: ACTIVE }, period_credit_usd_e4: 1_000_000 }
 const sedraAi = (c: any) => ({ ...ctxOf(c, { ...assistant, id: "apic_sedra", name: "Sedra assistant", memberships: { ten_a: "manager" } }), channel: "sedra_ai" })
 const manager = (c: any) => ({ ...ctxOf(c, person), channel: "app" })
 
-function setup(o: { control?: any; clients?: any[]; tenant?: any; approvals?: any[] } = {}) {
+function setup(o: { control?: any; clients?: any[]; tenant?: any; approvals?: any[]; provider?: any; query?: any } = {}) {
   const clock = fakeClock()
   const ledger = new MemoryLedgerStore(o.control ?? OPEN)
-  const f = fakeContainer({ clock, ledger, clients: o.clients, tenant: o.tenant, approvals: o.approvals })
+  const f = fakeContainer({ clock, ledger, clients: o.clients, tenant: o.tenant, approvals: o.approvals, provider: o.provider, query: o.query })
   return { ...f, ledger, clock }
 }
 let env: string | undefined
@@ -48,7 +56,7 @@ describe("living office: one model, mapped states", () => {
 
   it("emits only Sedra-Apple's state strings", () => {
     const now = Date.now()
-    const base = { status: "in_progress", lifecycle: "in_progress", execution_mode: "sedra_ai", last_report_at: new Date(now), started_at: new Date(now), kind: "report" }
+    const base = { status: "in_progress", lifecycle: "in_progress", execution_mode: "sedra_ai", last_report_at: new Date(now), started_at: new Date(now), kind: "report", expected_duration_s: 1800 }
     for (const a of [base, { ...base, last_report_at: new Date(now - 6 * MIN) }, { ...base, last_report_at: new Date(now - 16 * MIN) }, { ...base, started_at: new Date(now - 31 * MIN) }, { status: "cancelled", lifecycle: "cancelled" }]) {
       expect(APP_STATES).toContain(officeState(a, now).state)
     }
@@ -63,7 +71,8 @@ describe("living office: native assignments are gated", () => {
     process.env.SEDRA_NATIVE_AI = "enabled"
     await expect(assign(setup({ control: { ...OPEN, enabled: false } }).c)).rejects.toMatchObject({ details: { detail: "disabled" } })
     await expect(assign(setup({ control: { ...OPEN, allowed_tenants: [] } }).c)).rejects.toMatchObject({ details: { detail: "not_allowed" } })
-    await expect(assign(setup({ tenant: { handle: "real-shop" } }).c)).rejects.toMatchObject({ details: { detail: "not_test_business" } })
+    await expect(assign(setup({ tenant: { handle: "real-shop" } }).c)).rejects.toMatchObject({ details: { reason: "living_office_not_enabled" } })
+    await expect(assign(setup({ control: { ...OPEN, office_activations: {} } }).c)).rejects.toMatchObject({ details: { reason: "living_office_not_enabled" } })
     await expect(assign(setup({ control: { ...OPEN, suspended_at: new Date() } }).c)).rejects.toMatchObject({ details: { reason: "ai_budget_suspended" } })
   })
 
@@ -82,7 +91,7 @@ describe("living office: native assignments are gated", () => {
     const a = await assign(s.c)
     expect(a).toMatchObject({ state: "queued", lifecycle: "queued", status: "todo", specialist: "finance", execution_mode: "sedra_ai", source: "sedra_ai", started_at: null, last_heartbeat_at: null, expected_duration_s: null })
     const feed = await run("office.feed", manager(s.c), {})
-    expect(feed.events.map((e: any) => [e.type, e.source, e.specialist])).toEqual([["assignment.queued", "sedra_ai", "finance"]])
+    expect(feed.events.map((e: any) => [e.type, e.source, e.specialist])).toEqual([["assignment_queued", "sedra_ai", "finance"]])
     expect(feed.specialists.find((x: any) => x.key === "finance").counts.queued).toBe(1)
     await expect(assign(setup({ control: { ...OPEN, tenant_ceiling_usd_e4: 10 } }).c)).rejects.toMatchObject({ details: { reason: "ai_budget_exhausted" } })
     const full = setup()
@@ -101,7 +110,7 @@ describe("living office: lifecycle reporting", () => {
     const s = setup({ approvals: [{ id: "apr_1", tenant_id: "ten_a", status: "pending" }] })
     const a = await assign(s.c)
     const ai = sedraAi(s.c)
-    let r = (await run("office.assignment.report", ai, { id: a.id, event: "started", expected_minutes: 20 })).assignment
+    let r = (await run("office.assignment.report", ai, { id: a.id, event: "started", expected_duration_s: 1200 })).assignment
     expect(r).toMatchObject({ state: "started", status: "in_progress", expected_duration_s: 1200 })
     expect(r.started_at).toBe(r.last_heartbeat_at)
     r = (await run("office.assignment.report", ai, { id: a.id, event: "progress", progress: 40, note: "Pulled November payments" })).assignment
@@ -114,7 +123,7 @@ describe("living office: lifecycle reporting", () => {
     r = (await run("office.assignment.report", ai, { id: a.id, event: "completed", note: "Summary saved", refs: [{ type: "memory", id: "mem_1" }] })).assignment
     expect(r).toMatchObject({ state: "completed", status: "done", progress: 100, result_note: "Summary saved" })
     const feed = await run("office.feed", manager(s.c), { cursor: "start" })
-    expect(feed.events.map((e: any) => e.type)).toEqual(["assignment.queued", "assignment.started", "assignment.progress", "assignment.waiting_approval", "assignment.completed"])
+    expect(feed.events.map((e: any) => e.type)).toEqual(["assignment_queued", "assignment_started", "assignment_progress", "assignment_waiting_approval", "assignment_completed"])
     expect(new Set(feed.events.map((e: any) => e.source))).toEqual(new Set(["sedra_ai"]))
     expect(feed.events[1]).toMatchObject({ origin: "assistant", actor: { label: "Sedra assistant" } })
   })
@@ -129,7 +138,7 @@ describe("living office: lifecycle reporting", () => {
     const native = await assign(s.c)
     await expect(run("office.assignment.report", ai, { id: native.id, event: "started" })).rejects.toMatchObject({ details: { reason: "not_executor" } })
     const feed = await run("office.feed", manager(s.c), { cursor: "start" })
-    expect(feed.events.find((e: any) => e.type === "assignment.started")).toMatchObject({ source: "assistant", origin: "assistant" })
+    expect(feed.events.find((e: any) => e.type === "assignment_started")).toMatchObject({ source: "assistant", origin: "assistant" })
   })
 
   it("failed is final for the executor: no automatic retry, a person retries with a reason", async () => {
@@ -168,7 +177,7 @@ describe("living office: heartbeat and execution conditions", () => {
       expect(h).toMatchObject({ version: started.version, state: "started" })
     }
     const feed = await run("office.feed", manager(s.c), { cursor: "start" })
-    expect(feed.events.map((e: any) => e.type)).toEqual(["assignment.queued", "assignment.started"])
+    expect(feed.events.map((e: any) => e.type)).toEqual(["assignment_queued", "assignment_started"])
   })
 
   it("duplicate completion is refused and recorded once", async () => {
@@ -179,18 +188,19 @@ describe("living office: heartbeat and execution conditions", () => {
     await run("office.assignment.report", ai, { id: a.id, event: "completed", note: "Done" })
     await expect(run("office.assignment.report", ai, { id: a.id, event: "completed", note: "Done" })).rejects.toMatchObject({ code: "conflict", details: { reason: "invalid_transition" } })
     const feed = await run("office.feed", manager(s.c), { cursor: "start" })
-    expect(feed.events.filter((e: any) => e.type === "assignment.completed")).toHaveLength(1)
+    expect(feed.events.filter((e: any) => e.type === "assignment_completed")).toHaveLength(1)
   })
 
   it("derives stalled, disconnected and long_running by the documented rules", () => {
     const t0 = Date.UTC(2026, 10, 30, 9)
-    const native = { status: "in_progress", lifecycle: "in_progress", execution_mode: "sedra_ai", kind: "report", started_at: new Date(t0), last_report_at: new Date(t0), lease_expires_at: new Date(t0 + LEASE_FACTOR * 5 * MIN) }
+    const native = { status: "in_progress", lifecycle: "in_progress", execution_mode: "sedra_ai", kind: "report", expected_duration_s: 1800, started_at: new Date(t0), last_report_at: new Date(t0), lease_expires_at: new Date(t0 + LEASE_FACTOR * 5 * MIN) }
     expect(officeState(native, t0 + 4 * MIN).state).toBe("in_progress")
     expect(officeState(native, t0 + 6 * MIN)).toMatchObject({ state: "stalled", state_since: new Date(t0 + 5 * MIN).toISOString() })
     expect(officeState(native, t0 + 16 * MIN).state).toBe("disconnected") // lease lost
     expect(officeState({ ...native, lease_expires_at: new Date(t0 + MIN) }, t0 + 2 * MIN).state).toBe("disconnected") // released on shutdown
     const beating = { ...native, last_report_at: new Date(t0 + 30 * MIN), lease_expires_at: new Date(t0 + 45 * MIN) }
     expect(officeState(beating, t0 + 31 * MIN)).toMatchObject({ state: "long_running", state_since: new Date(t0 + 30 * MIN).toISOString() })
+    expect(officeState({ ...beating, expected_duration_s: null }, t0 + 31 * MIN).state).toBe("in_progress") // no expected duration: no long_running
     const external = { ...native, execution_mode: "external_assistant", lease_expires_at: null }
     expect(officeState(external, t0 + 16 * MIN).state).toBe("stalled") // silence without evidence of loss
     expect(officeState(external, t0 + MIN, { connectionLost: true }).state).toBe("disconnected")
@@ -214,7 +224,7 @@ describe("living office: heartbeat and execution conditions", () => {
     expect(s.db.foulad_business_assignment).toHaveLength(1) // no automatic re-run
     expect(s.ledger.runs).toHaveLength(0)
     const events = (await run("office.feed", manager(s.c), { cursor: "start" })).events
-    expect(events.filter((e: any) => ["assignment.stalled", "assignment.disconnected"].includes(e.type)).map((e: any) => [e.type, e.source, e.origin])).toEqual([["assignment.stalled", "sedra_ai", "system"], ["assignment.disconnected", "sedra_ai", "system"]])
+    expect(events.filter((e: any) => ["assignment_stalled", "assignment_disconnected"].includes(e.type)).map((e: any) => [e.type, e.source, e.origin])).toEqual([["assignment_stalled", "sedra_ai", "system"], ["assignment_disconnected", "sedra_ai", "system"]])
     // A person decides to retry.
     s.clock.freeze(startedAt + 17 * MIN)
     expect((await run("office.assignments.retry", manager(s.c), { id: a.id, reason: "Worker restarted" })).assignment).toMatchObject({ state: "queued", retry_count: 1 })
@@ -255,30 +265,43 @@ describe("living office: feed contract", () => {
     const f = await run("office.feed", manager(s.c), {})
     const v = f.specialists.find((x: any) => x.key === "finance").assignments[0]
     for (const k of ["id", "state", "lifecycle", "specialist", "started_at", "last_heartbeat_at", "expected_duration_s", "updated_at", "source", "retry_count"]) expect(v).toHaveProperty(k)
-    expect(v.expected_duration_s).toBe(30 * 60) // report kind default
-    expect(f.heartbeat).toEqual({ timeout_minutes: 5, lease_minutes: 15, expected_minutes_by_kind: expect.any(Object) })
+    expect(f.capabilities.living_office).toBe(true)
+    expect(v.expected_duration_s).toBeNull() // only from the executor at start
+    expect(f.heartbeat).toEqual({ interval_seconds: 60, timeout_minutes: 5, lease_minutes: 15 })
     expect(f.business_time).toMatchObject({ timezone: "Asia/Bahrain" })
   })
 
-  it("personalisation stores names and palette indices from fixed lists only", async () => {
+  it("personalisation validates Sedra-Apple's fixed lists", async () => {
     const s = setup()
-    expect(() => run("office.personalisation.set", manager(s.c), { specialists: { finance: { palette: { shirt: 99 } } } })).toThrow(/Too big/)
-    await run("office.personalisation.set", manager(s.c), { specialists: { finance: { display_name: "Omar", palette: { shirt: 3 } } }, seasonal_decorations: true })
+    const set = (b: any) => run("office.personalisation.set", manager(s.c), b)
+    expect(() => set({ specialists: { finance: { palette: { shirt: 10 } } } })).toThrow(/Too big/)
+    expect(() => set({ specialists: { finance: { palette: { skin: 6 } } } })).toThrow(/Too big/)
+    expect(() => set({ specialists: { finance: { palette: { hair: -1 } } } })).toThrow()
+    expect(() => set({ specialists: { finance: { palette: { hair_style: "mohawk" } } } })).toThrow()
+    expect(() => set({ specialists: { finance: { palette: { accessory: "hat" } } } })).toThrow()
+    expect(() => set({ specialists: { finance: { display_name: "x".repeat(25) } } })).toThrow()
+    expect(() => set({ specialists: { finance: { display_name: "" } } })).toThrow()
+    expect(() => set({ specialists: { orders: { display_name: "Omar" } } })).toThrow() // not a specialist key
+    await set({ specialists: { finance: { display_name: "Omar", palette: { skin: 5, hair: 0, shirt: 9, hair_style: "ghutra", accessory: "glasses" } } }, seasonal_decorations: true })
     const f = await run("office.feed", manager(s.c), {})
-    expect(f.specialists.find((x: any) => x.key === "finance")).toMatchObject({ name: "Omar", palette: { shirt: 3 } })
+    expect(f.specialists.find((x: any) => x.key === "finance")).toMatchObject({ name: "Omar", palette: { skin: 5, shirt: 9, hair_style: "ghutra", accessory: "glasses" } })
     expect(f.seasonal_decorations).toBe(true)
-    await run("office.personalisation.set", manager(s.c), { specialists: { finance: null } })
+    await set({ specialists: { finance: null } })
     expect((await run("office.personalisation.get", manager(s.c), {})).specialists).toEqual({})
   })
 
-  it("ai-usage reports { period, used, cap, unit, state }", async () => {
+  it("ai-usage keeps { period, used, cap, unit, state } with decimal strings and an additive breakdown", async () => {
     const s = setup({ control: { ...OPEN, tenant_ceiling_usd_e4: 100_000 } })
     let u = await run("office.ai_usage", manager(s.c), {})
-    expect(u).toMatchObject({ used: 0, cap: 10, unit: "usd", state: "active" })
+    expect(u).toMatchObject({ used: "0.00", cap: "10.00", unit: "usd", state: "active" })
     expect(u.period).toMatch(/^\d{4}-\d{2}$/)
-    s.ledger.runs.push({ id: "r1", tenant_id: "ten_a", period: u.period, purpose: "office_assignment", assignment_id: null, specialist: "finance", trigger_type: "person", trigger_id: null, provider: "fake", model: "fake-model", effort: null, status: "succeeded", reserved_usd_e4: 85_000, actual_usd_e4: 85_000, request_id: null })
+    const row = (o: any) => ({ id: `r${s.ledger.runs.length}`, tenant_id: "ten_a", period: u.period, purpose: "office_assignment", assignment_id: null, specialist: "finance", trigger_type: "person", trigger_id: null, provider: "claude", model: "claude-opus-5-5", effort: null, request_id: null, ...o })
+    s.ledger.runs.push(row({ status: "succeeded", reserved_usd_e4: 90_000, actual_usd_e4: 84_000 }))
+    s.ledger.runs.push(row({ status: "running", reserved_usd_e4: 1_000, actual_usd_e4: null }))
+    s.ledger.runs.push(row({ status: "succeeded", provider: "fake", simulated: true, reserved_usd_e4: 50_000, actual_usd_e4: 50_000 }))
     u = await run("office.ai_usage", manager(s.c), {})
-    expect(u).toMatchObject({ used: 8.5, state: "warning" })
+    // used = settled actual + open reservations; fake activity is never part of it.
+    expect(u).toMatchObject({ used: "8.50", cap: "10.00", state: "warning", breakdown: { actual: "8.40", reserved: "0.10", remaining: "1.50", simulated: { amount: "5.00", runs: 1, fake: true } }, credit_pool: { ceiling_share: 0.8, reserve_share: 0.2, suspended: false }, approval_threshold: "0.25" })
     s.ledger.ctl.suspended_at = new Date()
     expect(await run("office.ai_usage", manager(s.c), {})).toMatchObject({ state: "suspended", reason: "ai_budget_suspended" })
   })
@@ -311,7 +334,7 @@ describe("living office: schedules", () => {
     const later = new Date(+due + 864e5)
     expect(await materializeDue(s.c, { now: later, available: async () => ({ available: false, reason: "suspended" }) })).toEqual({ created: 0, skipped: 1 })
     const events = (await run("office.feed", manager(s.c), { cursor: "start" })).events
-    expect(events.map((e: any) => e.type)).toEqual(["assignment.scheduled", "assignment.queued", "alert.occurrence_skipped"])
+    expect(events.map((e: any) => e.type)).toEqual(["assignment_scheduled", "assignment_queued", "alert_occurrence_skipped"])
     expect(events[2]).toMatchObject({ source: "scheduled_workflow", origin: "system", severity: "warning" })
   })
 })
@@ -335,7 +358,7 @@ describe("living office: the AI budget only gates sedra_ai work", () => {
     const done = (await run("office.assignment.report", ai, { id: t.id, event: "completed", note: "12 descriptions updated" })).assignment
     expect(done).toMatchObject({ state: "completed", source: "assistant" })
     const f = await run("office.feed", manager(s.c), { cursor: "start" })
-    expect(f.events.map((e: any) => [e.type, e.source])).toEqual([["assignment.queued", "assistant"], ["assignment.started", "assistant"], ["assignment.progress", "assistant"], ["assignment.completed", "assistant"]])
+    expect(f.events.map((e: any) => [e.type, e.source])).toEqual([["assignment_queued", "assistant"], ["assignment_started", "assistant"], ["assignment_progress", "assistant"], ["assignment_completed", "assistant"]])
     expect(f.specialists[0].assistant.external).toBe(true)
   })
 
@@ -349,9 +372,243 @@ describe("living office: the AI budget only gates sedra_ai work", () => {
     const occ = s.db.foulad_business_assignment.filter((x) => x.recurrence_of)
     expect(occ.map((x) => [x.recurrence_of, x.execution_mode])).toEqual([[wf.id, "workflow"]])
     const f = await run("office.feed", manager(s.c), { cursor: "start" })
-    expect(f.events.map((e: any) => [e.type, e.source])).toEqual(expect.arrayContaining([["assignment.queued", "scheduled_workflow"], ["alert.occurrence_skipped", "scheduled_workflow"]]))
+    expect(f.events.map((e: any) => [e.type, e.source])).toEqual(expect.arrayContaining([["assignment_queued", "scheduled_workflow"], ["alert_occurrence_skipped", "scheduled_workflow"]]))
     expect(native.id).toBeTruthy()
     // The workflow occurrence's lifecycle reports are unaffected by the AI budget.
     expect((await run("office.assignment.report", manager(s.c), { id: occ[0].id, event: "started" })).assignment).toMatchObject({ state: "started", source: "scheduled_workflow" })
   })
 })
+
+describe("living office: heartbeat is deterministic and lightweight", () => {
+  it("a heartbeat updates liveness only: no event, no version bump, no AI call, no ledger entry", async () => {
+    const provider = new FakeProvider([], { simulated: false })
+    const s = setup({ provider })
+    const a = await assign(s.c)
+    const ai = sedraAi(s.c)
+    const started = (await run("office.assignment.report", ai, { id: a.id, event: "started" })).assignment
+    const eventsBefore = s.db.foulad_business_activity.length
+    s.clock.freeze(s.clock.now() + 60_000)
+    const h = (await run("office.assignment.report", ai, { id: a.id, event: "heartbeat" })).assignment
+    expect(h.version).toBe(started.version)
+    expect(new Date(h.last_heartbeat_at).getTime()).toBe(s.clock.now())
+    expect(s.db.foulad_business_activity.length).toBe(eventsBefore)
+    expect(provider.calls).toHaveLength(0)
+    expect(s.ledger.runs).toHaveLength(0)
+  })
+
+  it("a scheduled tick with nothing due does no work: bounded reads of running and due rows only, no writes", async () => {
+    const s = setup()
+    // Idle and finished work only.
+    const done = await assign(s.c)
+    await run("office.assignment.report", sedraAi(s.c), { id: done.id, event: "started" })
+    await run("office.assignment.report", sedraAi(s.c), { id: done.id, event: "completed", note: "ok" })
+    await assign(s.c) // queued, not running
+    const svc = s.service
+    const spies = ["createBusinessAssignments", "updateBusinessAssignments", "createBusinessActivities"].map((m) => jest.spyOn(svc, m))
+    const reads = jest.spyOn(svc, "listBusinessAssignments")
+    const r1 = await runLivingOffice(s.c)
+    const r2 = await runLivingOffice(s.c)
+    expect(r1).toEqual({ created: 0, skipped: 0, stalled: 0, disconnected: 0, long_running: 0, approvals_cancelled: 0 })
+    expect(r2).toEqual(r1)
+    for (const sp of spies) expect(sp).not.toHaveBeenCalled()
+    // Every read is filtered to due, running or waiting rows (indexed columns), never the whole table.
+    for (const [filter, opts] of reads.mock.calls as any[]) {
+      expect(Object.keys(filter).some((k) => ["next_run_at", "lifecycle"].includes(k))).toBe(true)
+      expect(opts.take).toBeLessThanOrEqual(2000)
+    }
+  })
+
+  it("each state transition emits exactly one event; repeated sweeps emit nothing more", async () => {
+    const s = setup()
+    const a = await assign(s.c)
+    const ai = sedraAi(s.c)
+    await run("office.assignment.report", ai, { id: a.id, event: "started", expected_duration_s: 120 })
+    const t = s.clock.now()
+    for (let n = 0; n < 3; n++) await sweepConditions(s.c, { now: new Date(t + 6 * MIN) }) // stalled, once
+    await run("office.assignment.report", ai, { id: a.id, event: "heartbeat" }) // resumes silently
+    await run("office.assignment.report", ai, { id: a.id, event: "completed", note: "Done" })
+    for (let n = 0; n < 3; n++) await sweepConditions(s.c, { now: new Date(t + 60 * MIN) }) // finished: nothing
+    const types = (await run("office.feed", manager(s.c), { cursor: "start" })).events.map((e: any) => e.type)
+    expect(types).toEqual(["assignment_queued", "assignment_started", "assignment_stalled", "assignment_completed"])
+  })
+})
+
+describe("living office: Sedra-Apple's answers (specialists, feed, commerce)", () => {
+  it("routes attention, approvals and notifications to the confirmed specialist keys", () => {
+    expect(SPECIALIST_KEYS_OF()).toEqual(["manager", "sales", "marketing", "finance", "inventory", "support"])
+    const cases: Array<[string, string]> = [["orders.refund", "finance"], ["payments.record", "finance"], ["catalog.products.update", "inventory"], ["inventory.levels.set", "inventory"], ["promotions.create", "marketing"], ["website.publish", "marketing"], ["orders.cancel", "sales"], ["bookings.cancel_request", "sales"], ["customers.update", "support"], ["memory.decisions.decide", "manager"], ["office.ai_run.start", "finance"]]
+    for (const [cap, sp] of cases) expect([cap, specialistForCapability(cap)]).toEqual([cap, sp])
+    expect(specialistForNotification({ type: "order" })).toBe("sales")
+    expect(specialistForNotification({ type: "booking" })).toBe("sales")
+    expect(specialistForNotification({ type: "approval", capability: "orders.refund" })).toBe("finance")
+    expect(specialistForNotification({ type: "business_review" })).toBe("manager")
+    expect(specialistForNotification({ type: "unknown" })).toBeNull()
+  })
+
+  it("collaborators: unknown keys are dropped, valid ones kept", async () => {
+    expect(validCollaborators(["sales", "ghost", "finance", "sales", 3])).toEqual(["sales", "finance"])
+    const s = setup()
+    const a = await assign(s.c)
+    const r = (await run("office.assignment.report", sedraAi(s.c), { id: a.id, event: "started", collaborators: ["marketing", "orders", "nobody"] })).assignment
+    expect(r.collaborators).toEqual(["marketing"])
+  })
+
+  it("first load without a cursor: last 24 hours, at most 50, newest first; assignments open plus completed in 24 hours", async () => {
+    const s = setup()
+    const t0 = s.clock.now()
+    s.clock.freeze(t0 - 30 * 3600_000)
+    const old = await assign(s.c)
+    await run("office.assignment.report", sedraAi(s.c), { id: old.id, event: "started" })
+    await run("office.assignment.report", sedraAi(s.c), { id: old.id, event: "completed", note: "Old work" })
+    s.clock.freeze(t0)
+    const recent = await assign(s.c)
+    await run("office.assignment.report", sedraAi(s.c), { id: recent.id, event: "started" })
+    await run("office.assignment.report", sedraAi(s.c), { id: recent.id, event: "completed", note: "New work" })
+    const open = await assign(s.c)
+    for (let n = 0; n < 60; n++) await run("office.personalisation.set", manager(s.c), { seasonal_decorations: n % 2 === 0 }) // not office events
+    const f = await run("office.feed", manager(s.c), {})
+    const ats = f.events.map((e: any) => +new Date(e.at))
+    expect(ats.every((x: number) => x >= t0 - 24 * 3600_000)).toBe(true)
+    expect([...ats].sort((a, b) => b - a)).toEqual(ats) // newest first
+    expect(f.events.length).toBeLessThanOrEqual(50)
+    const fin = f.specialists.find((x: any) => x.key === "finance").assignments.map((x: any) => x.id)
+    expect(fin).toEqual(expect.arrayContaining([recent.id, open.id]))
+    expect(fin).not.toContain(old.id)
+  })
+
+  it("commerce events: tenant-scoped, from Core's own events only, idempotent, source commerce_event, origin system", async () => {
+    const query = { graph: jest.fn(async ({ entity }: any) => ({ data: entity === "order" ? [{ id: "order_1", display_id: 1042, total: 12.5, currency_code: "bhd", sales_channel_id: "sc_a" }] : [{ id: "pay_1", amount: 12.5, currency_code: "bhd", payment_collection: { order: { id: "order_1", display_id: 1042, sales_channel_id: "sc_a" } } }] })) }
+    const s = setup({ query })
+    expect(await recordCommerceEvent(s.c, "order.placed", { id: "order_1" })).toBe(true)
+    expect(await recordCommerceEvent(s.c, "order.placed", { id: "order_1" })).toBe(false) // redelivery
+    expect(await recordCommerceEvent(s.c, "order.fulfillment_created", { order_id: "order_1", fulfillment_id: "ful_1" })).toBe(true)
+    expect(await recordCommerceEvent(s.c, "payment.captured", { id: "pay_1" })).toBe(true)
+    expect(await recordCommerceEvent(s.c, "inventory.low", { id: "x" })).toBe(false) // Core emits no such event
+    const events = (await run("office.feed", manager(s.c), { cursor: "start" })).events
+    expect(events.map((e: any) => [e.type, e.source, e.origin, e.specialist])).toEqual([
+      ["order_placed", "commerce_event", "system", "sales"], ["order_fulfilled", "commerce_event", "system", "sales"], ["payment_received", "commerce_event", "system", "finance"],
+    ])
+    expect(events[0].data).toEqual({ order_id: "order_1", display_id: 1042, total: "12.5", currency_code: "bhd" })
+    // Another business never sees them.
+    const other = setup({ query: { graph: async () => ({ data: [{ id: "order_9", display_id: 1, total: 1, currency_code: "bhd", sales_channel_id: "sc_other" }] }) } })
+    expect(await recordCommerceEvent(other.c, "order.placed", { id: "order_9" })).toBe(false)
+    // They stay out of the Business Partner brief's change log.
+    const brief = await run("memory.context", ctxOf(s.c, assistant), { sections: ["changes"] })
+    expect(brief.changes.items.every((c: any) => c.entity_type !== "commerce")).toBe(true)
+  })
+})
+
+describe("living office: activation gate", () => {
+  it("requires deployed SHA, Core checks, Sedra-Apple confirmation and owner approval, in that order", async () => {
+    expect(officeActivated({ office_activations: { ten_a: ACTIVE } }, "ten_a")).toBe(true)
+    for (const k of ["deployed_sha", "apple_confirmed_at", "owner_approved_at"]) expect(officeActivated({ office_activations: { ten_a: { ...ACTIVE, [k]: null } } }, "ten_a")).toBe(false)
+    expect(officeActivated({ office_activations: { ten_a: { ...ACTIVE, core_checks: null } } }, "ten_a")).toBe(false)
+    const ctl: any[] = []
+    const mod = { listAiExecutionControls: async () => ctl, createAiExecutionControls: async (d: any) => { const r = { id: "c1", ...d }; ctl.push(r); return r }, updateAiExecutionControls: async (d: any) => Object.assign(ctl[0], d) }
+    const tenants = { listTenants: async (f: any) => [{ id: "ten_a", handle: "qa-shop" }, { id: "ten_r", handle: "real-shop" }].filter((t) => !f.handle || t.handle === f.handle) }
+    const c = { resolve: (k: string) => (k === AI_EXECUTION_MODULE ? mod : k === "foulad_tenant" ? tenants : undefined) }
+    await expect(setControl(c, "user_owner", { if_version: 0, activation: { tenant_id: "ten_a", apple_confirmed_build: "11" } })).rejects.toMatchObject({ details: { reason: "core_checks_missing" } })
+    ctl.push({ id: "c1", key: "global", version: 1, office_activations: { ten_a: { deployed_sha: "abc1234", core_checks: { passed_at: "2026-11-30T08:00:00Z" } } } })
+    await expect(setControl(c, "user_owner", { if_version: 1, activation: { tenant_id: "ten_a", owner_approve: true } })).rejects.toMatchObject({ details: { reason: "apple_confirmation_missing" } })
+    await setControl(c, "user_owner", { if_version: 1, activation: { tenant_id: "ten_a", apple_confirmed_build: "11" } })
+    const v = await setControl(c, "user_owner", { if_version: 2, activation: { tenant_id: "ten_a", owner_approve: true } })
+    expect(v.office_activations.ten_a).toMatchObject({ active: true, apple_build: "11", owner_approved_by: "user_owner" })
+    // NA3: one allow-listed business, by handle, internal test businesses only.
+    await expect(setControl(c, "user_owner", { if_version: 3, allowed_tenant_handle: "real-shop" })).rejects.toMatchObject({ details: { reason: "not_test_business" } })
+    expect((await setControl(c, "user_owner", { if_version: 3, allowed_tenant_handle: "qa-shop" })).allowed_tenants).toEqual(["ten_a"])
+    expect((await setControl(c, "user_owner", { if_version: 4, allowed_tenant_handle: null })).allowed_tenants).toEqual([])
+  })
+
+  it("serves nothing to a business that is not activated, while assistants' reports keep working", async () => {
+    const s = setup({ control: { ...OPEN, office_activations: {} } })
+    for (const n of ["office.feed", "office.ai_usage", "office.personalisation.get"]) await expect(run(n, manager(s.c), {})).rejects.toMatchObject({ details: { reason: "living_office_not_enabled" } })
+    const ai = ctxOf(s.c, assistant)
+    const t = (await run("memory.assignments.save", ai, { title: "Tag products", executor: "assistant", assignee: { type: "assistant", id: "apic_1" } })).assignment
+    expect((await run("office.assignment.report", ai, { id: t.id, event: "started" })).assignment.state).toBe("started")
+  })
+})
+
+describe("living office: human-approval threshold for Sedra AI runs (owner NA5)", () => {
+  const real = (n = 1) => new FakeProvider(Array.from({ length: n }, () => ({ usage: { input_tokens: 100, output_tokens: 200 }, text: "Weekly cash summary saved" })), { simulated: false })
+  const approve = (s: any, id: string) => { const a: any = s.approvals.find((x: any) => x.id === id); a.status = "approved"; return a }
+
+  it("under the threshold the run starts at once and is recorded in the ledger", async () => {
+    const provider = real()
+    const s = setup({ provider })
+    const a = await assign(s.c)
+    const r = await startNativeRun(s.c, "ten_a", a.id)
+    expect(r).toMatchObject({ status: "completed" })
+    expect(r.estimate_usd_e4).toBeLessThanOrEqual(2500)
+    expect(provider.calls).toHaveLength(1)
+    expect(s.ledger.runs).toHaveLength(1)
+  })
+
+  it("over the threshold it waits for approval (finance), then starts exactly once after a person approves", async () => {
+    const provider = real(2)
+    const s = setup({ provider, control: { ...OPEN, approval_threshold_usd_e4: 10 } }) // $0.001
+    const a = await assign(s.c)
+    const w = await startNativeRun(s.c, "ten_a", a.id)
+    expect(w).toMatchObject({ status: "waiting_approval", threshold_usd_e4: 10 })
+    if (w.status !== "waiting_approval") throw new Error("expected waiting_approval")
+    expect(provider.calls).toHaveLength(0)
+    expect(s.ledger.runs).toHaveLength(0)
+    const apr: any = s.approvals.find((x: any) => x.id === w.approval_id)
+    expect(apr).toMatchObject({ capability: "office.ai_run.start", status: "pending", preview: { specialist: "finance" } })
+    expect(specialistForCapability(apr.capability)).toBe("finance")
+    const feed = await run("office.feed", manager(s.c), {})
+    expect(feed.specialists.find((x: any) => x.key === "finance").assignments[0]).toMatchObject({ state: "waiting_approval" })
+    expect(feed.specialists.find((x: any) => x.key === "finance").counts.approvals_pending).toBe(1)
+    // Approval executes the capability as the approving person (pipeline sets idempotencyKey approval:<id>).
+    approve(s, w.approval_id)
+    const ctx = { ...manager(s.c), idempotencyKey: `approval:${w.approval_id}` }
+    const r = await run("office.ai_run.start", ctx, apr.input)
+    expect(r).toMatchObject({ status: "completed" })
+    await expect(run("office.ai_run.start", ctx, apr.input)).rejects.toMatchObject({ code: "conflict" })
+    expect(provider.calls).toHaveLength(1)
+    expect(s.ledger.runs).toHaveLength(1)
+  })
+
+  it("after rejection the assignment is cancelled with no run and no cost", async () => {
+    const provider = real()
+    const s = setup({ provider, control: { ...OPEN, approval_threshold_usd_e4: 10 } })
+    const a = await assign(s.c)
+    const w: any = await startNativeRun(s.c, "ten_a", a.id)
+    s.approvals.find((x: any) => x.id === w.approval_id)!.status = "rejected"
+    expect(await syncRunApprovals(s.c)).toEqual({ cancelled: 1 })
+    expect(await syncRunApprovals(s.c)).toEqual({ cancelled: 0 })
+    expect(s.db.foulad_business_assignment.find((x) => x.id === a.id)).toMatchObject({ lifecycle: "cancelled", status: "cancelled" })
+    expect(provider.calls).toHaveLength(0)
+    expect(s.ledger.runs).toHaveLength(0)
+  })
+
+  it("changing the threshold takes effect on the next run without a deploy", async () => {
+    const provider = real(2)
+    const s = setup({ provider, control: { ...OPEN, approval_threshold_usd_e4: 10 } })
+    const a1 = await assign(s.c)
+    expect((await startNativeRun(s.c, "ten_a", a1.id)).status).toBe("waiting_approval")
+    s.ledger.ctl.approval_threshold_usd_e4 = 2500 // owner changes the control row
+    const a2 = await assign(s.c)
+    expect((await startNativeRun(s.c, "ten_a", a2.id)).status).toBe("completed")
+  })
+
+  it("is independent of the credit ceiling and caps: either can stop a run on its own", async () => {
+    // Threshold high, business cap too small: the threshold lets it through, the cap blocks it (no cost).
+    const p1 = real()
+    const s1 = setup({ provider: p1, control: { ...OPEN, approval_threshold_usd_e4: 1_000_000, tenant_ceiling_usd_e4: 600 } })
+    const a1 = await assign(s1.c).catch(() => null)
+    if (a1) {
+      const r = await startNativeRun(s1.c, "ten_a", a1.id)
+      expect(r).toMatchObject({ status: "blocked" })
+      expect(s1.ledger.runs).toHaveLength(0)
+      expect(p1.calls).toHaveLength(0)
+    }
+    // Threshold low, ceiling generous: the threshold alone makes it wait.
+    const s2 = setup({ provider: real(), control: { ...OPEN, approval_threshold_usd_e4: 10, period_credit_usd_e4: 100_000_000, tenant_ceiling_usd_e4: 100_000_000 } })
+    const a2 = await assign(s2.c)
+    expect((await startNativeRun(s2.c, "ten_a", a2.id)).status).toBe("waiting_approval")
+  })
+})
+
+function SPECIALIST_KEYS_OF() {
+  return require("../office").SPECIALIST_KEYS
+}

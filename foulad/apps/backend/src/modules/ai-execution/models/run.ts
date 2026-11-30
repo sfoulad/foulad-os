@@ -19,6 +19,8 @@ export const AiRun = model
     trigger_type: model.enum(["person", "assistant", "schedule", "system"]),
     trigger_id: model.text().nullable(),
     provider: model.text(),
+    /** True for the fake provider (tests, development): never real spend, kept apart in every total. */
+    simulated: model.boolean().default(false),
     model: model.text(),
     effort: model.text().nullable(),
     status: model.enum(["reserved", "running", "succeeded", "refused", "failed", "abandoned"]).default("reserved"),

@@ -9,7 +9,7 @@ export const BusinessActivity = model
   .define("foulad_business_activity", {
     id: model.id({ prefix: "bact" }).primaryKey(),
     tenant_id: model.text().index(),
-    entity_type: model.enum(["memory", "objective", "decision", "handoff", "policy", "plan", "assignment", "recommendation", "review", "settings", "alert"]),
+    entity_type: model.enum(["memory", "objective", "decision", "handoff", "policy", "plan", "assignment", "recommendation", "review", "settings", "alert", "commerce"]),
     entity_id: model.text().nullable(),
     action: model.text(),
     summary: model.text(),

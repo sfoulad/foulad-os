@@ -11,17 +11,38 @@ export type Control = {
   tenant_ceiling_usd_e4: number
   tenant_ceilings: Record<string, number> | null
   run_ceiling_usd_e4: number
+  approval_threshold_usd_e4?: number | null
   suspended_at: Date | string | null
   suspended_reason: string | null
   model_prices?: Record<string, { input: number; output: number; cache_read: number; cache_write: number }> | null
   warned_level?: number | null
   warned_period?: string | null
+  office_activations?: Record<string, OfficeActivation> | null
 }
 
+/**
+ * Living Office activation of one business (activation checklist, living-office-contracts.md §10): deployed SHA,
+ * Core-side integration checks passed on that business, Sedra-Apple's Build 11 checks confirmed, owner approval.
+ */
+export type OfficeActivation = {
+  deployed_sha?: string | null
+  core_checks?: { passed_at?: string | null; results?: unknown } | null
+  apple_confirmed_at?: string | null
+  apple_build?: string | null
+  owner_approved_by?: string | null
+  owner_approved_at?: string | null
+}
+export function officeActivated(c: Pick<Control, "office_activations">, tenantId: string): boolean {
+  const a = c.office_activations?.[tenantId]
+  return !!(a?.deployed_sha && a.core_checks?.passed_at && a.apple_confirmed_at && a.owner_approved_by && a.owner_approved_at)
+}
+
+/** Owner NA5: runs estimated above this need a person's approval first ($0.25 = 2500 usd_e4). */
+export const DEFAULT_APPROVAL_THRESHOLD_USD_E4 = 2500
 export const CLOSED: Control = {
   enabled: false, allowed_tenants: [], period_credit_usd_e4: null, safety_margin_usd_e4: null, platform_ceiling_usd_e4: null,
-  tenant_ceiling_usd_e4: 50000, tenant_ceilings: null, run_ceiling_usd_e4: 10000, suspended_at: null, suspended_reason: null,
-  model_prices: null, warned_level: null, warned_period: null,
+  tenant_ceiling_usd_e4: 50000, tenant_ceilings: null, run_ceiling_usd_e4: 10000, approval_threshold_usd_e4: DEFAULT_APPROVAL_THRESHOLD_USD_E4, suspended_at: null, suspended_reason: null,
+  model_prices: null, warned_level: null, warned_period: null, office_activations: null,
 }
 
 /**
@@ -32,8 +53,12 @@ export const CLOSED: Control = {
 export const MAX_SHARE_OF_CREDITS = 0.8
 export const WARNING_LEVELS = [50, 75, 90] as const
 
+export const approvalThreshold = (c: Pick<Control, "approval_threshold_usd_e4">) => c.approval_threshold_usd_e4 ?? DEFAULT_APPROVAL_THRESHOLD_USD_E4
+/** Owner NA3: exactly one allow-listed business at first. */
+export const MAX_ALLOWED_TENANTS = 1
+
 export type Denial =
-  | "disabled_by_environment" | "disabled" | "not_allowed" | "not_test_business" | "suspended" | "credits_unverified"
+  | "disabled_by_environment" | "disabled" | "not_allowed" | "not_test_business" | "not_activated" | "suspended" | "credits_unverified"
   | "run_ceiling" | "platform_ceiling" | "ai_budget_exhausted"
 
 /** Deploy-level kill switch: nothing runs unless the backend's environment says SEDRA_NATIVE_AI=enabled. */
@@ -69,13 +94,16 @@ export const tenantCeiling = (c: Control, tenantId: string) => c.tenant_ceilings
 export function eligibility(c: Control, t: { id: string; is_test_business: boolean }, env = process.env): Denial | null {
   if (!envEnabled(env)) return "disabled_by_environment"
   if (!c.enabled) return "disabled"
-  if (!(c.allowed_tenants ?? []).includes(t.id)) return "not_allowed"
+  const allowed = c.allowed_tenants ?? []
+  if (allowed.length > MAX_ALLOWED_TENANTS || !allowed.includes(t.id)) return "not_allowed"
   if (!t.is_test_business) return "not_test_business"
+  if (!officeActivated(c, t.id)) return "not_activated"
   if (c.suspended_at) return "suspended"
   if (effectiveCap(c) == null) return "credits_unverified"
   return null
 }
 
+/** Committed cost in one pool: real spend, or simulated (fake provider) activity, which is never real spend. */
 export type Totals = { platform_committed_usd_e4: number; tenant_committed_usd_e4: number }
 
 /**

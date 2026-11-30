@@ -70,6 +70,22 @@
           "enumItems": [],
           "mappedType": "json"
         },
+        "office_activations": {
+          "name": "office_activations",
+          "type": "jsonb",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "json"
+        },
         "period_credit_usd_e4": {
           "name": "period_credit_usd_e4",
           "type": "integer",
@@ -149,6 +165,22 @@
           "comment": null,
           "enumItems": [],
           "mappedType": "json"
+        },
+        "approval_threshold_usd_e4": {
+          "name": "approval_threshold_usd_e4",
+          "type": "integer",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": "2500",
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "integer"
         },
         "run_ceiling_usd_e4": {
           "name": "run_ceiling_usd_e4",
@@ -513,6 +545,22 @@
           "comment": null,
           "enumItems": [],
           "mappedType": "text"
+        },
+        "simulated": {
+          "name": "simulated",
+          "type": "boolean",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": "false",
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "boolean"
         },
         "model": {
           "name": "model",

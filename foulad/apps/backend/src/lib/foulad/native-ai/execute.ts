@@ -22,7 +22,7 @@ export type RunRequest = Omit<AiTask, "run_id" | "tenant_id"> & {
 export type Outcome =
   | { status: "completed" | "refused"; result: AiResult; run: RunRow; fallback: false; warning?: number | null }
   | { status: "failed"; error: string; run: RunRow; fallback: true; warning?: number | null }
-  | { status: "unavailable" | "denied"; reason: Denial | "unknown_model" | "invalid_purpose"; run: null; fallback: true }
+  | { status: "unavailable" | "denied"; reason: Denial | "unknown_model" | "invalid_purpose" | "provider_unavailable"; run: null; fallback: true }
 
 export async function executeNative(d: { store: LedgerStore; provider: AiProvider; tenant: Tenant; now?: Date; env?: Record<string, string | undefined> }, req: RunRequest): Promise<Outcome> {
   const env = d.env ?? process.env
@@ -30,6 +30,8 @@ export async function executeNative(d: { store: LedgerStore; provider: AiProvide
   const control = await d.store.control()
   const e = eligibility(control, d.tenant, env)
   if (e) return { status: "unavailable", reason: e, run: null, fallback: true }
+  // A provider that cannot run (no key, not production, no client) is checked before anything is reserved or charged.
+  if (d.provider.unavailable?.()) return { status: "unavailable", reason: "provider_unavailable", run: null, fallback: true }
 
   const model = d.provider.modelFor(req.route)
   let estimate: number
@@ -40,12 +42,12 @@ export async function executeNative(d: { store: LedgerStore; provider: AiProvide
   }
   const period = periodOf(d.now ?? new Date())
   const { decision, run } = await d.store.reserve(
-    { tenant_id: d.tenant.id, period, purpose: req.purpose, assignment_id: req.assignment_id ?? null, specialist: req.specialist ?? null, trigger_type: req.trigger.type, trigger_id: req.trigger.id, provider: d.provider.id, model, effort: req.effort, reserved_usd_e4: estimate, request_id: req.request_id ?? null },
+    { tenant_id: d.tenant.id, period, purpose: req.purpose, assignment_id: req.assignment_id ?? null, specialist: req.specialist ?? null, trigger_type: req.trigger.type, trigger_id: req.trigger.id, provider: d.provider.id, simulated: !!d.provider.simulated, model, effort: req.effort, reserved_usd_e4: estimate, request_id: req.request_id ?? null },
     (totals) => admit(control, d.tenant, totals, estimate, env)
   )
   if (!decision.ok || !run) {
     const no = decision as { ok: false; reason: Denial; suspend?: string }
-    if (no.suspend) await d.store.suspend(no.suspend)
+    if (no.suspend && !d.provider.simulated) await d.store.suspend(no.suspend)
     return { status: "denied", reason: no.reason, run: null, fallback: true }
   }
 
@@ -75,11 +77,12 @@ export async function executeNative(d: { store: LedgerStore; provider: AiProvide
     settled = await d.store.settle(run.id, { status: "failed", actual_usd_e4: run.reserved_usd_e4, runtime_ms: Date.now() - started, error: String(err?.code ?? err?.message ?? "error").slice(0, 200) })
     out = { status: "failed", error: settled.error ?? "error", run: settled, fallback: true }
   }
-  const committed = (await d.store.totals(period, d.tenant.id)).platform_committed_usd_e4
+  const committed = (await d.store.totals(period, d.tenant.id, !!d.provider.simulated)).platform_committed_usd_e4
   const s = shouldSuspend(control, committed)
-  if (s) await d.store.suspend(s)
+  // Simulated (fake) activity never suspends or warns about real credits.
+  if (s && !d.provider.simulated) await d.store.suspend(s)
   const level = warningLevel(control, committed)
-  const warning = level != null && (await d.store.warn(level, period)) ? level : null
+  const warning = level != null && !d.provider.simulated && (await d.store.warn(level, period)) ? level : null
   return { ...out, warning } as Outcome
 }
 

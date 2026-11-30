@@ -71,6 +71,7 @@ export class ClaudeProvider implements AiProvider {
   readonly id = "claude"
   constructor(private send: ClaudeSend | null = null, private env: Record<string, string | undefined> = process.env) {}
   modelFor(route: Route) { return CLAUDE_MODELS[route] }
+  unavailable() { return liveCallBlocked(this.env) ?? (this.send ? null : "no_client") }
   async run(task: AiTask, o: { signal?: AbortSignal } = {}): Promise<AiResult> {
     const blocked = liveCallBlocked(this.env)
     if (blocked || !this.send) throw Object.assign(new Error(`Claude provider unavailable: ${blocked ?? "no_client"}`), { code: blocked ?? "no_client" })

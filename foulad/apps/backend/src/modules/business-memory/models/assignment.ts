@@ -55,8 +55,8 @@ export const BusinessAssignment = model
     last_report_at: model.dateTime().nullable(),
     /** When the executor reported `started` (database time); long_running is measured from it. */
     started_at: model.dateTime().nullable(),
-    /** Expected duration in minutes (reported with `started`, else the kind's default). */
-    expected_minutes: model.number().nullable(),
+    /** Expected duration in seconds, reported by the executor with `started`; without it there is no long_running. */
+    expected_duration_s: model.number().nullable(),
     /** Worker lease for Sedra AI and workflow executions: who holds it and until when (renewed by heartbeats). */
     lease_owner: model.text().nullable(),
     lease_expires_at: model.dateTime().nullable(),

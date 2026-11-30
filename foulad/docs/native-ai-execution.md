@@ -17,6 +17,10 @@ intelligence: the AI Business Partner, Living Office assignments, native merchan
 reviews, intelligent recommendations and evaluation of Claude Managed Agents. Never development, coding or QA.
 No automatic purchases, credit reloads, extra usage or other additional spending, ever.
 
+**Development Claude usage is never part of this system.** Coding assistants and agent sessions working on the
+repository use their own separate subscriptions; nothing they do is recorded in this ledger, counted against these
+credits or allowed to use the product key.
+
 In code: `PURPOSES` (`native-ai/types.ts`) lists the allowed purposes (`business_partner`, `office_assignment`,
 `merchant_conversation`, `scheduled_review`, `recommendation`, `managed_agents_evaluation`); any other purpose is
 refused before anything is reserved. Development and tests use the fake provider only; real credits are used only
@@ -44,7 +48,12 @@ AiResult = { status: completed|refused|failed, text, structured, tool_calls: [{ 
   approvals and audit as any assistant. Model output is untrusted data; it never changes permissions, and money,
   publishing and other `humanApproval` actions stay approvals a person decides.
 - **Fake provider** (`providers/fake.ts`): scripted results with recorded `usage`, optional delay that honours the
-  abort signal, optional throw. The only provider tests, CI and development may use.
+  abort signal, optional throw. The only provider tests, CI and development may use. Its runs are flagged
+  `simulated` in the ledger and kept in a separate pool: they never count as real spend, never suspend or warn,
+  and appear in ai-usage only as `breakdown.simulated` (`fake: true`). Unit tests of the real ceilings construct it
+  with `{ simulated: false }` to stand in for a real provider (still no network call).
+- A provider that cannot run (no key, not the production backend, no client) is detected before anything is
+  reserved, so it never costs anything.
 - **Claude provider** (`providers/claude.ts`), the first implementation. Routes: default `claude-opus-5-5`, cheaper
   `claude-sonnet-5-5`, cheapest `claude-haiku-5-5`. It has no HTTP client or SDK dependency: a `send` function must
   be injected when the owner approves the first live feature. A live-call guard refuses unless `ANTHROPIC_API_KEY`
@@ -67,6 +76,7 @@ One row per run, attributed to exactly one business. Amounts are integer **usd_e
 | `purpose`, `assignment_id`, `specialist` | What it was for (cost by specialist and assignment). |
 | `trigger_type` (person / assistant / schedule / system), `trigger_id` | Who caused it. |
 | `provider`, `model`, `effort` | Cost by model. |
+| `simulated` | True for fake-provider runs: never real spend, excluded from every real total. |
 | `status` | `reserved` → `running` → `succeeded` / `refused` / `failed` / `abandoned`. |
 | `reserved_usd_e4` | Worst-case reservation made before the call (pre-flight estimate only). |
 | `actual_usd_e4` | Actual cost: the provider's usage fields x the configured per-model prices. |
@@ -105,27 +115,54 @@ the verified figure; it is never assumed (no value = no execution).
   (for example in a new period with newly verified credits).
 - Per business: default cap `tenant_ceiling_usd_e4` (now $5), overrides per business; `office.ai_usage` reports
   `state` active / warning (>= 80% of the business cap or a platform warning) / suspended.
+- Four amounts are always kept apart: **actual** provider cost (settled from the usage fields), **reservations**
+  (pre-flight worst-case estimates, not yet settled), the **included-credit ceiling and reserve** (80% / 20%), and
+  **simulated** fake-provider activity (never real spend). `office.ai_usage` keeps the app contract
+  `{ period, used, cap, unit, state }` (used = actual + open reservations, decimal strings in USD) and adds them as
+  an optional breakdown; the platform report (`/admin/native-ai/usage`) shows the absolute credits, ceiling and
+  reserve.
 - **Only `sedra_ai` work is gated.** A suspended or exhausted budget stops creating, retrying and running Sedra AI
   work. External MCP assistants and deterministic workflows keep running and reporting normally (tested).
 - When execution is unavailable, features fall back to the deterministic Sedra result (brief, review pack, report)
   and say AI was unavailable; scheduled Sedra AI occurrences are skipped with an `alert.occurrence_skipped` event.
 
-## 5. Allow-list and kill switches
+## 5. Human-approval threshold (owner NA5)
+
+- Configurable threshold, **initially $0.25** (`approval_threshold_usd_e4` = 2500 in the execution control; changed
+  by the owner at runtime, no deploy).
+- Before a Sedra AI assignment run starts (`startNativeRun`, `native-ai/run-assignment.ts`), Core computes the
+  worst-case cost with the configured prices. Deterministic comparison, no AI:
+  - estimate <= threshold: the run starts (then the ceilings below still apply);
+  - estimate > threshold: the run does not start. The assignment goes to `waiting_approval` with a linked approval
+    request (capability `office.ai_run.start`, preview with the estimate and threshold, routed to the **finance**
+    specialist) and a blocker note.
+- After a person approves, the pipeline runs `office.ai_run.start` as that person: the estimate is recomputed, and
+  if it is higher than the approved one a new approval is requested. The run starts **once** (compare-and-set on the
+  assignment version; a second attempt is refused).
+- Rejected or expired: the Living Office job cancels the assignment, with no run and no cost.
+- This check is separate from, and in addition to, the 80% credit ceiling and the per-business and per-run caps
+  (tested both ways: a high threshold does not bypass a cap; a generous ceiling does not bypass the threshold).
+
+## 6. Allow-list and kill switches
 
 Native execution runs for a business only when **all** hold:
 
 1. Environment kill switch: the backend's `SEDRA_NATIVE_AI=enabled` (deploy-level; absent = off).
 2. Runtime kill switch: execution control `enabled = true` (default false).
-3. The business is in `allowed_tenants`, **and** it is an internal test business (`qa-` handle or the platform
-   flag `test_business`); the control refuses to allow-list any other business.
-4. Not suspended, and verified credits are configured.
+3. **Exactly one** business is allow-listed at first (owner NA3). The owner sets it by handle
+   (`allowed_tenant_handle`); there is no default, so nothing runs until it is set. The control refuses any handle
+   that is not an internal test business (`qa-` handle or the platform flag `test_business`); a list with more than
+   one entry is treated as misconfigured and allows nobody.
+4. The business has a completed Living Office activation (living-office-contracts.md §10): deployed SHA, Core
+   integration checks passed on it, Sedra-Apple's confirmation, owner approval.
+5. Not suspended, and verified credits are configured.
 
 The control lives in `foulad_ai_execution_control` (one row, `key = "global"`, versioned) and is changed only by
 platform administrators: `GET/POST /sedra/app/admin/native-ai/control` (`if_version` required, audited as
 `native_ai.control.set`). Turning either switch off stops new runs immediately; runs in flight settle normally. The
 Living Office reports `capabilities.assign_work = false` for every business that does not pass all checks.
 
-## 6. Production key isolation
+## 7. Production key isolation
 
 As in `docs/claude-api-product-intelligence-config.md` (branch `chore/dev-environment-isolation`): the runtime key
 `ANTHROPIC_API_KEY` is set by the owner on the Railway `sedra-backend` service only, in a dedicated "Sedra
@@ -134,14 +171,16 @@ never in the cloud development environment, `dev.env`, GitHub, the MCP gateway W
 service; the usage/cost admin credential is separate. The adapter's live-call guard refuses outside production. The
 app makes no model calls; native work runs in Core only.
 
-## 7. Execution, heartbeats and retries
+## 8. Execution, heartbeats and retries
 
 - A Sedra AI assignment run: availability check → atomic reservation → provider call with a timeout (default 120 s,
   aborted on expiry) → settlement from usage → suspension and warning checks. Refusals are normal outcomes. Each
   step reports through `office.assignment.report` on channel `sedra_ai`: `started` (with expected duration),
   `heartbeat`s while working (renewing a 15-minute lease), `waiting_approval`, `blocked`, `failed`, `completed`.
-- Heartbeat timeout 5 minutes by default (configurable); conditions `stalled`, `disconnected`, `long_running` as in
-  living-office-contracts.md §3.
+- Heartbeats every 60 s, timeout 5 minutes by default (configurable); conditions `stalled`, `disconnected`,
+  `long_running` as in living-office-contracts.md §3. A heartbeat is deterministic and lightweight: it updates
+  liveness fields only, invokes no AI, spends no credits, emits no event and bumps no version. Condition detection is
+  one indexed query bounded to running assignments; a tick with nothing due writes nothing (tested).
 - **No automatic retries** of model calls, assignment runs or any step that spends credits or changes business
   data in a non-idempotent way. A timeout or provider error is settled as `failed` (charged its full reservation,
   since usage is unknown) and the assignment shows `failed`; a stopped process leaves a reservation that keeps
@@ -153,16 +192,15 @@ app makes no model calls; native work runs in Core only.
   with `already_settled`); heartbeats (no event, no version change). Capability writes repeat safely only with the
   same idempotency key (pipeline ledger).
 
-## 8. Owner decisions needed
+## 9. Owner decisions needed
 
 1. The verified monthly credit amount to configure (execution stays off until it is set).
-2. Default per-business cap (now $5 per month), per-run cap (now $1), and the first allow-listed test businesses.
-3. Whether the cost threshold that requires a person's approval before a run (skill `sedra-ai-credits`) applies to
-   all runs or only above an amount.
-4. Managed Agents evaluation: not ZDR eligible; whether merchant data may be processed there.
+2. Default per-business cap (now $5 per month), per-run cap (now $1), and the handle of the one allow-listed test
+   business.
+3. Managed Agents evaluation: not ZDR eligible; whether merchant data may be processed there.
 
-## 9. Not built yet
+## 10. Not built yet
 
-The worker that executes queued Sedra AI assignments (prompting, tool loop, the business's own AI identity), Message
-Batches, Managed Agents, platform-admin notifications for warnings, and reconciliation with Anthropic's usage API.
+The worker that picks up queued Sedra AI assignments and calls `startNativeRun` (today it is a single model call
+without a tool loop; prompts, tools and the business's own AI identity are still to build), Message Batches, Managed Agents, platform-admin notifications for warnings, and reconciliation with Anthropic's usage API.
 Each follows this design and needs the owner's approval before any live call.

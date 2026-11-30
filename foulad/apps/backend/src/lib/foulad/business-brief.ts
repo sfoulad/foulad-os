@@ -65,7 +65,8 @@ export async function buildBrief(c: any, tenantId: string, o: { sections?: Secti
     s.listBusinessReviews({ ...t }, { take: 3, order: { period_end: "DESC" } }),
     s.listBusinessActivities({ ...t, ...(since ? { updated_at: { $gte: new Date(since.t) } } : {}) }, { take: 100, order: { updated_at: "DESC" } }),
   ])
-  const activity = activityRows.filter(changed)
+  // Commerce events belong to the Living Office feed, not to the brief's change log.
+  const activity = activityRows.filter((r: any) => r.entity_type !== "commerce" && changed(r))
   // Every record this brief examined counts as delivered: the next delta starts strictly after them.
   const examined = [objectives, policies, plans, assignments, decisions, recs, entries, reviews, activity].flat().filter(changed).map((r: any) => keyOf(r, "updated_at")).sort(cmpKey)
 

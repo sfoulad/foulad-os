@@ -62,7 +62,8 @@
             "recommendation",
             "review",
             "settings",
-            "alert"
+            "alert",
+            "commerce"
           ],
           "mappedType": "enum"
         },
@@ -878,8 +879,8 @@
           "enumItems": [],
           "mappedType": "datetime"
         },
-        "expected_minutes": {
-          "name": "expected_minutes",
+        "expected_duration_s": {
+          "name": "expected_duration_s",
           "type": "integer",
           "unsigned": false,
           "autoincrement": false,

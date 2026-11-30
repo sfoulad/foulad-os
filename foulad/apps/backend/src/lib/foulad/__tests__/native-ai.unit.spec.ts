@@ -11,7 +11,10 @@ import { ClaudeProvider, fromClaudeResponse, liveCallBlocked, toClaudeRequest } 
  */
 const ENV = { SEDRA_NATIVE_AI: "enabled" }
 const TEST_BIZ = { id: "ten_a", is_test_business: true }
-const OPEN: Partial<Control> = { enabled: true, allowed_tenants: ["ten_a", "ten_b"], period_credit_usd_e4: 100_000, tenant_ceiling_usd_e4: 100_000, run_ceiling_usd_e4: 5_000 }
+const ACTIVE = { deployed_sha: "abc1234", core_checks: { passed_at: "2026-11-30T08:00:00Z" }, apple_confirmed_at: "2026-11-30T08:30:00Z", apple_build: "11", owner_approved_by: "user_owner", owner_approved_at: "2026-11-30T09:00:00Z" }
+const OPEN: Partial<Control> = { enabled: true, allowed_tenants: ["ten_a"], office_activations: { ten_a: ACTIVE }, period_credit_usd_e4: 100_000, tenant_ceiling_usd_e4: 100_000, run_ceiling_usd_e4: 5_000 }
+/** A fake that stands in for a real provider (still no network call), to exercise the real-spend ceilings. */
+const RealLike = (script: any = []) => new FakeProvider(script, { simulated: false })
 const NOW = new Date("2026-11-30T09:00:00Z")
 const req = (o: Partial<RunRequest> = {}): RunRequest => ({
   purpose: "office_assignment", route: "default", effort: "medium", system: "You are Sedra's finance specialist.", tools: [], messages: [{ role: "user", text: "Summarise this week's payments." }],
@@ -34,7 +37,10 @@ describe("native AI: budget rules (owner parameters)", () => {
     expect(admit(CLOSED, TEST_BIZ, t, 1, {})).toEqual({ ok: false, reason: "disabled_by_environment" })
     expect(admit(CLOSED, TEST_BIZ, t, 1, ENV)).toEqual({ ok: false, reason: "disabled" })
     expect(admit({ ...CLOSED, ...OPEN, allowed_tenants: [] }, TEST_BIZ, t, 1, ENV)).toEqual({ ok: false, reason: "not_allowed" })
+    // NA3: exactly one allow-listed business; a list of two is treated as misconfigured and allows nobody.
+    expect(admit({ ...CLOSED, ...OPEN, allowed_tenants: ["ten_a", "ten_b"] }, TEST_BIZ, t, 1, ENV)).toEqual({ ok: false, reason: "not_allowed" })
     expect(admit({ ...CLOSED, ...OPEN }, { id: "ten_a", is_test_business: false }, t, 1, ENV)).toEqual({ ok: false, reason: "not_test_business" })
+    expect(admit({ ...CLOSED, ...OPEN, office_activations: {} }, TEST_BIZ, t, 1, ENV)).toEqual({ ok: false, reason: "not_activated" })
     expect(admit({ ...CLOSED, ...OPEN, period_credit_usd_e4: null }, TEST_BIZ, t, 1, ENV)).toEqual({ ok: false, reason: "credits_unverified" })
     expect(admit({ ...CLOSED, ...OPEN }, TEST_BIZ, t, 1, ENV)).toEqual({ ok: true })
   })
@@ -66,7 +72,7 @@ describe("native AI: budget rules (owner parameters)", () => {
 describe("native AI: execution with the fake provider", () => {
   it("records each run in the ledger by business, specialist, assignment and model, settled from usage", async () => {
     const store = new MemoryLedgerStore(OPEN)
-    const out = await run(store, new FakeProvider([usage(2000, 500)]))
+    const out = await run(store, RealLike([usage(2000, 500)]))
     expect(out).toMatchObject({ status: "completed", fallback: false })
     expect(store.runs[0]).toMatchObject({ tenant_id: "ten_a", specialist: "finance", assignment_id: "asg_1", model: "fake-model", status: "succeeded", input_tokens: 2000, output_tokens: 500, actual_usd_e4: costOf("fake-model", { input_tokens: 2000, output_tokens: 500, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }) })
     expect(store.runs[0].reserved_usd_e4).toBeGreaterThanOrEqual(store.runs[0].actual_usd_e4!)
@@ -74,19 +80,19 @@ describe("native AI: execution with the fake provider", () => {
 
   it("refusal is a normal, charged outcome; never retried", async () => {
     const store = new MemoryLedgerStore(OPEN)
-    const p = new FakeProvider([{ status: "refused", stop_reason: "refusal", text: null, ...usage(100, 5) }])
+    const p = RealLike([{ status: "refused", stop_reason: "refusal", text: null, ...usage(100, 5) }])
     expect(await run(store, p)).toMatchObject({ status: "refused" })
     expect(p.calls).toHaveLength(1)
     expect(store.runs[0].status).toBe("refused")
   })
 
   it("credit exhaustion: the 80% ceiling suspends execution mid-sequence before the 20% reserve is touched", async () => {
-    const store = new MemoryLedgerStore({ ...OPEN, tenant_ceilings: { ten_b: 100_000 } })
+    const store = new MemoryLedgerStore(OPEN)
     // Each run costs about $0.40 actual, within its worst-case reservation (output bounded by max_output_tokens).
-    const p = new FakeProvider(() => usage(1_000, 40_000))
+    const p = RealLike(() => usage(1_000, 40_000))
     const big = { messages: [{ role: "user" as const, text: "x".repeat(8000) }], max_output_tokens: 40_000 }
     const outcomes: string[] = []
-    for (let n = 0; n < 60; n++) outcomes.push((await run(store, p, big, n % 2 ? TEST_BIZ : { id: "ten_b", is_test_business: true })).status)
+    for (let n = 0; n < 60; n++) outcomes.push((await run(store, p, big)).status)
     const committed = (await store.totals("2026-11", "ten_a")).platform_committed_usd_e4
     expect(committed).toBeLessThanOrEqual(80_000) // never into the reserve
     expect(store.ctl.suspended_at).toBeTruthy()
@@ -102,13 +108,13 @@ describe("native AI: execution with the fake provider", () => {
   it("a run whose worst case would cross the ceiling is denied and suspends execution", async () => {
     const store = new MemoryLedgerStore({ ...OPEN, period_credit_usd_e4: 10_000, run_ceiling_usd_e4: 9_000 }) // cap 8000
     store.runs.push({ id: "x", tenant_id: "ten_a", period: "2026-11", purpose: "office_assignment", assignment_id: null, specialist: null, trigger_type: "person", trigger_id: null, provider: "fake", model: "fake-model", effort: null, status: "succeeded", reserved_usd_e4: 7_900, actual_usd_e4: 7_900, request_id: null })
-    expect(await run(store, new FakeProvider())).toMatchObject({ status: "denied", reason: "platform_ceiling", fallback: true })
+    expect(await run(store, RealLike())).toMatchObject({ status: "denied", reason: "platform_ceiling", fallback: true })
     expect(store.ctl.suspended_reason).toBe("credit_safety_margin")
   })
 
   it("execution timeout: the call is aborted, charged its full reservation, and not retried", async () => {
     const store = new MemoryLedgerStore(OPEN)
-    const p = new FakeProvider([{ delayMs: 1_000, ...usage(10, 10) }])
+    const p = RealLike([{ delayMs: 1_000, ...usage(10, 10) }])
     const out = await run(store, p, { timeout_ms: 20 })
     expect(out).toMatchObject({ status: "failed", error: "timeout", fallback: true })
     expect(store.runs[0]).toMatchObject({ status: "failed", error: "timeout" })
@@ -130,7 +136,7 @@ describe("native AI: execution with the fake provider", () => {
 
   it("duplicate provider responses and settlements are idempotent: a run is settled once", async () => {
     const store = new MemoryLedgerStore(OPEN)
-    await run(store, new FakeProvider([usage(100, 100)]))
+    await run(store, RealLike([usage(100, 100)]))
     const id = store.runs[0].id
     const before = { ...store.runs[0] }
     await expect(store.settle(id, { status: "succeeded", actual_usd_e4: 1 })).rejects.toMatchObject({ code: "already_settled" })
@@ -139,7 +145,7 @@ describe("native AI: execution with the fake provider", () => {
 
   it("concurrent reservations against the shared pool cannot overspend (faithful fake, interleaved)", async () => {
     const store = new MemoryLedgerStore({ ...OPEN, period_credit_usd_e4: 25_000, run_ceiling_usd_e4: 5_000, tenant_ceiling_usd_e4: 1_000_000 }) // cap 20000
-    const p = new FakeProvider(() => ({ delayMs: 5, ...usage(1_000, 19_000) })) // about $0.19 per run
+    const p = RealLike(() => ({ delayMs: 5, ...usage(1_000, 19_000) })) // about $0.19 per run
     const outs = await Promise.all(Array.from({ length: 12 }, () => run(store, p, { max_output_tokens: 19_000 })))
     const committed = (await store.totals("2026-11", "ten_a")).platform_committed_usd_e4
     expect(committed).toBeLessThanOrEqual(20_000)
@@ -148,7 +154,29 @@ describe("native AI: execution with the fake provider", () => {
   })
 
   it("invalid purposes are refused (credits only for product intelligence)", async () => {
-    expect(await run(new MemoryLedgerStore(OPEN), new FakeProvider(), { purpose: "qa_testing" as any })).toMatchObject({ status: "denied", reason: "invalid_purpose" })
+    expect(await run(new MemoryLedgerStore(OPEN), RealLike(), { purpose: "qa_testing" as any })).toMatchObject({ status: "denied", reason: "invalid_purpose" })
+  })
+
+  it("fake-provider activity is flagged simulated and never counts as real spend, suspends or warns", async () => {
+    const store = new MemoryLedgerStore({ ...OPEN, period_credit_usd_e4: 10_000, run_ceiling_usd_e4: 9_000 }) // real cap 8000
+    const fake = new FakeProvider(() => usage(1_000, 40_000)) // simulated by default
+    for (let n = 0; n < 5; n++) await run(store, fake, { max_output_tokens: 40_000 })
+    expect(store.runs.every((r) => r.simulated)).toBe(true)
+    expect(await store.totals("2026-11", "ten_a")).toEqual({ platform_committed_usd_e4: 0, tenant_committed_usd_e4: 0 })
+    const u = await store.usage("2026-11", "ten_a")
+    expect(u).toMatchObject({ used_usd_e4: 0, reserved_usd_e4: 0, runs: 0 })
+    expect(u.simulated_runs).toBe(store.runs.length)
+    expect(u.simulated_usd_e4).toBeGreaterThan(0)
+    expect(store.ctl.suspended_at).toBeNull()
+    expect(store.warnings).toEqual([])
+    // Real activity is unaffected by the simulated pool.
+    expect(await run(store, RealLike([usage(10, 10)]))).toMatchObject({ status: "completed" })
+  })
+
+  it("a provider that cannot run is refused before anything is reserved (no cost)", async () => {
+    const store = new MemoryLedgerStore(OPEN)
+    expect(await run(store, new ClaudeProvider(null, { NODE_ENV: "production", ANTHROPIC_API_KEY: "k" }))).toMatchObject({ status: "unavailable", reason: "provider_unavailable" })
+    expect(store.runs).toEqual([])
   })
 })
 
@@ -199,9 +227,9 @@ pgDescribe("native AI: concurrent reservations on Postgres (advisory lock)", () 
   it("40 parallel reservations never exceed the shared cap", async () => {
     const store = new PgLedgerStore({ resolve: () => knex })
     const control = { ...CLOSED, ...OPEN, period_credit_usd_e4: 25_000, run_ceiling_usd_e4: 5_000, tenant_ceiling_usd_e4: 1_000_000 } as Control // cap 20000
-    const results = await Promise.all(Array.from({ length: 40 }, (_, n) => store.reserve(
-      { tenant_id: n % 2 ? "ten_a" : "ten_b", period, purpose: "office_assignment", assignment_id: null, specialist: "finance", trigger_type: "system", trigger_id: null, provider: "fake", model: "fake-model", effort: null, reserved_usd_e4: 1_500, request_id: null },
-      (t) => admit(control, { id: n % 2 ? "ten_a" : "ten_b", is_test_business: true }, t, 1_500, ENV)
+    const results = await Promise.all(Array.from({ length: 40 }, () => store.reserve(
+      { tenant_id: "ten_a", period, purpose: "office_assignment", assignment_id: null, specialist: "finance", trigger_type: "system", trigger_id: null, provider: "fake", model: "fake-model", effort: null, reserved_usd_e4: 1_500, request_id: null },
+      (t) => admit(control, { id: "ten_a", is_test_business: true }, t, 1_500, ENV)
     )))
     const granted = results.filter((r) => r.run).length
     const { rows } = await knex.raw(`select coalesce(sum(reserved_usd_e4), 0)::int as total, count(*)::int as n from "foulad_ai_run" where period = ?`, [period])

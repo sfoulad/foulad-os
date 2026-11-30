@@ -10,7 +10,7 @@ import { FouladError } from "./errors"
 
 /* ------------------------------------------------------------------ specialists */
 
-export type SpecialistKey = "manager" | "orders" | "fulfilment" | "finance" | "catalog" | "bookings" | "marketing" | "customers"
+export type SpecialistKey = "manager" | "sales" | "marketing" | "finance" | "inventory" | "support"
 export type Specialist = {
   key: SpecialistKey
   role: { en: string; ar: string }
@@ -20,26 +20,57 @@ export type Specialist = {
   kinds: string[]
   /** Dashboard attention item kinds (GET /sedra/app/businesses/{t}/dashboard) shown as this specialist's pending work. */
   attention_kinds: string[]
-  /** Notification `data.type` values sent on this specialist's behalf. */
+  /** Notification `data.type` values sent on this specialist's behalf (approvals: by capability, specialistForCapability). */
   notification_types: string[]
 }
 
-/** Stable keys shared by every execution mode. Proposal for Sedra-Apple to confirm (questions §Q1). */
+/** Specialist keys and mappings confirmed by Sedra-Apple (2026-11-30). Shared by every execution mode. */
 export const SPECIALISTS: Specialist[] = [
-  { key: "manager", role: { en: "General manager", ar: "المدير العام" }, name: { en: "Manager", ar: "المدير" }, kinds: ["briefing", "review"], attention_kinds: ["subscription_issue", "domain_issue", "marketplace_application"], notification_types: ["business_review", "approval", "application", "onboarding"] },
-  { key: "orders", role: { en: "Orders", ar: "الطلبات" }, name: { en: "Orders", ar: "الطلبات" }, kinds: ["general"], attention_kinds: ["awaiting_offline_payment"], notification_types: ["order"] },
-  { key: "fulfilment", role: { en: "Fulfilment", ar: "التجهيز والتوصيل" }, name: { en: "Fulfilment", ar: "التجهيز" }, kinds: ["fulfilment"], attention_kinds: ["unfulfilled_orders"], notification_types: [] },
-  { key: "finance", role: { en: "Finance", ar: "المالية" }, name: { en: "Finance", ar: "المالية" }, kinds: ["report"], attention_kinds: ["pending_payments"], notification_types: [] },
-  { key: "catalog", role: { en: "Catalog and stock", ar: "المنتجات والمخزون" }, name: { en: "Catalog", ar: "المنتجات" }, kinds: ["general"], attention_kinds: ["low_stock", "out_of_stock"], notification_types: [] },
-  { key: "bookings", role: { en: "Bookings", ar: "الحجوزات" }, name: { en: "Bookings", ar: "الحجوزات" }, kinds: ["general"], attention_kinds: ["upcoming_bookings"], notification_types: ["booking"] },
+  { key: "manager", role: { en: "General manager", ar: "المدير العام" }, name: { en: "Manager", ar: "المدير" }, kinds: ["briefing", "review"], attention_kinds: ["domain_issue", "subscription_issue", "marketplace_application"], notification_types: ["business_review", "application", "onboarding"] },
+  { key: "sales", role: { en: "Sales", ar: "المبيعات" }, name: { en: "Sales", ar: "المبيعات" }, kinds: ["general", "fulfilment"], attention_kinds: ["unfulfilled_orders", "upcoming_bookings"], notification_types: ["order", "booking"] },
   { key: "marketing", role: { en: "Marketing", ar: "التسويق" }, name: { en: "Marketing", ar: "التسويق" }, kinds: ["general", "report"], attention_kinds: [], notification_types: [] },
-  { key: "customers", role: { en: "Customer care", ar: "خدمة العملاء" }, name: { en: "Customer care", ar: "خدمة العملاء" }, kinds: ["general"], attention_kinds: [], notification_types: [] },
+  { key: "finance", role: { en: "Finance", ar: "المالية" }, name: { en: "Finance", ar: "المالية" }, kinds: ["report"], attention_kinds: ["awaiting_offline_payment", "pending_payments"], notification_types: [] },
+  { key: "inventory", role: { en: "Inventory", ar: "المخزون" }, name: { en: "Inventory", ar: "المخزون" }, kinds: ["general"], attention_kinds: ["out_of_stock", "low_stock"], notification_types: [] },
+  { key: "support", role: { en: "Customer support", ar: "خدمة العملاء" }, name: { en: "Support", ar: "الدعم" }, kinds: ["general"], attention_kinds: [], notification_types: [] },
 ]
 export const SPECIALIST_KEYS = SPECIALISTS.map((s) => s.key) as [SpecialistKey, ...SpecialistKey[]]
 export const KINDS = ["general", "report", "fulfilment", "briefing", "review"] as const
 
-/** Palette indices are positions in Apple's fixed lists; sizes to confirm with Sedra-Apple (questions §Q4). */
-export const PALETTE_LIMITS = { skin: 8, hair: 12, hair_style: 8, shirt: 16, accessory: 8 } as const
+/**
+ * Approval routing by capability (Sedra-Apple, 2026-11-30): refunds and payments -> finance; price, catalog and
+ * inventory -> inventory; website publishing and promotions -> marketing; orders and bookings -> sales; customers and
+ * support -> support; everything else -> manager. Order matters (orders.refund is a refund).
+ */
+export function specialistForCapability(capability: string | null | undefined): SpecialistKey {
+  const c = String(capability ?? "")
+  // Approving a Sedra AI run above the cost threshold is a spending decision (owner NA5): finance.
+  if (c === "office.ai_run.start") return "finance"
+  if (/refund|^payments\.|^finance\.|\.payment\./.test(c)) return "finance"
+  if (/^catalog\.|^inventory\.|price/.test(c)) return "inventory"
+  if (/^website\.|^promotions\./.test(c)) return "marketing"
+  if (/^orders\.|^bookings\./.test(c)) return "sales"
+  if (/^customers\.|^support\./.test(c)) return "support"
+  return "manager"
+}
+
+/** Specialist for a notification (sent as `data.specialist` where known). */
+export function specialistForNotification(data: Record<string, any> | undefined | null): SpecialistKey | null {
+  if (!data?.type) return null
+  if (data.type === "approval") return data.capability ? specialistForCapability(data.capability) : "manager"
+  return SPECIALISTS.find((s) => s.notification_types.includes(data.type))?.key ?? null
+}
+
+/** Collaborators: keys of enabled specialists only; unknown keys are dropped (Sedra-Apple, 2026-11-30). */
+export const validCollaborators = (keys: unknown): SpecialistKey[] =>
+  Array.isArray(keys) ? [...new Set(keys.filter((k): k is SpecialistKey => typeof k === "string" && (SPECIALIST_KEYS as string[]).includes(k)))].slice(0, 5) : []
+
+/** Personalisation options (Sedra-Apple's fixed lists). */
+export const PERSONALISATION = {
+  skin: { min: 0, max: 5 }, hair: { min: 0, max: 5 }, shirt: { min: 0, max: 9 },
+  hair_style: ["short", "long", "bald", "ghutra", "hijab"] as const,
+  accessory: ["none", "glasses", "headset"] as const,
+  display_name: { min: 1, max: 24 },
+}
 
 /* ------------------------------------------------------------------ lifecycle */
 
@@ -98,14 +129,13 @@ export const isRunning = (l: Lifecycle) => RUNNING.includes(l)
  * Heartbeat timeout (owner, 2026-11-30): default 5 minutes, configurable with SEDRA_OFFICE_HEARTBEAT_TIMEOUT_MIN
  * (1-60). Worker leases (Sedra AI, workflows) last LEASE_FACTOR timeouts and are renewed by each heartbeat.
  */
+export const HEARTBEAT_INTERVAL_S = 60
 export const DEFAULT_HEARTBEAT_TIMEOUT_MIN = 5
 export const LEASE_FACTOR = 3
 export function heartbeatTimeoutMs(env: Record<string, string | undefined> = process.env) {
   const n = Number(env.SEDRA_OFFICE_HEARTBEAT_TIMEOUT_MIN)
   return (Number.isInteger(n) && n >= 1 && n <= 60 ? n : DEFAULT_HEARTBEAT_TIMEOUT_MIN) * 60_000
 }
-/** Expected duration by kind when the executor does not report one (minutes). */
-export const EXPECTED_MINUTES: Record<string, number> = { briefing: 10, report: 30, review: 30, general: 60, fulfilment: 120 }
 
 export function executionModeOf(a: { execution_mode?: string | null; executor?: string | null }): ExecutionMode {
   if (a.execution_mode && ["person", "external_assistant", "sedra_ai", "workflow"].includes(a.execution_mode)) return a.execution_mode as ExecutionMode
@@ -119,7 +149,8 @@ export const leased = (m: ExecutionMode) => m === "sedra_ai" || m === "workflow"
  *    disabled or no longer on the business (`connectionLost`). Sedra AI / workflow: the worker lease expired
  *    (no heartbeat for LEASE_FACTOR x timeout), or the worker released it on shutdown (lease_expires_at = now).
  * 2. stalled: no heartbeat or report within the heartbeat timeout, without evidence of loss.
- * 3. long_running: heartbeats still arrive, but the time since `started` exceeds the expected duration.
+ * 3. long_running: heartbeats still arrive, but the time since `started` exceeds the expected duration the executor
+ *    reported with `started` (expected_duration_s). Without it there is no long_running.
  * People never get a condition (their tasks become overdue instead). Waiting, blocked, failed and finished
  * assignments are not running and get none.
  */
@@ -136,9 +167,11 @@ export function conditionOf(a: any, nowMs: number, o: { connectionLost?: boolean
     if (nowMs > lease) return { condition: "disconnected", since: new Date(lease).toISOString() }
   }
   if (nowMs - last > timeout) return { condition: "stalled", since: new Date(last + timeout).toISOString() }
-  const started = +new Date(a.started_at ?? a.last_report_at ?? a.created_at)
-  const expected = (a.expected_minutes ?? EXPECTED_MINUTES[a.kind ?? "general"] ?? 60) * 60_000
-  if (nowMs - started > expected) return { condition: "long_running", since: new Date(started + expected).toISOString() }
+  if (a.expected_duration_s && a.started_at) {
+    const started = +new Date(a.started_at)
+    const expected = a.expected_duration_s * 1000
+    if (nowMs - started > expected) return { condition: "long_running", since: new Date(started + expected).toISOString() }
+  }
   return { condition: null, since: null }
 }
 
@@ -249,11 +282,10 @@ export function officeAssignmentView(a: any, nowMs: number, o: { connectionLost?
   const { state, state_since } = officeState(a, nowMs, o)
   const lifecycle = lifecycleOf(a)
   const mode = executionModeOf(a)
-  const expected = a.expected_minutes ?? (a.started_at ? EXPECTED_MINUTES[a.kind ?? "general"] ?? 60 : null)
   return {
     id: a.id, version: a.version, specialist: a.specialist ?? null, title: a.title, instruction: a.detail ?? null, kind: a.kind ?? "general",
     state, state_since, lifecycle, status: a.status, progress: a.progress ?? 0,
-    started_at: at(a.started_at), last_heartbeat_at: at(a.last_report_at), expected_duration_s: expected ? expected * 60 : null, retry_count: a.retry_count ?? 0,
+    started_at: at(a.started_at), last_heartbeat_at: at(a.last_report_at), expected_duration_s: a.expected_duration_s ?? null, retry_count: a.retry_count ?? 0,
     blocker: ["blocked", "failed", "waiting_approval"].includes(lifecycle) ? a.blocker ?? null : null,
     execution_mode: mode, source: streamOf(mode), executor: a.executor, assignee: { type: a.assignee_type, id: a.assignee_id ?? null },
     collaborators: a.collaborators ?? [], recurring: !!a.schedule?.rrule, schedule: a.schedule ?? null, next_run_at: at(a.next_run_at), recurrence_of: a.recurrence_of ?? null,
@@ -271,18 +303,20 @@ const LEGACY_ACTION: Record<string, string> = { created: "queued", todo: "queued
  */
 export function officeEvent(r: any) {
   const d = r.details ?? {}
+  // Event kinds use Sedra-Apple's underscore form: assignment_started, assignment_disconnected, order_placed, ...
   let type: string
-  if (r.entity_type === "assignment") type = `assignment.${d.event ?? LEGACY_ACTION[r.action] ?? r.action}`
-  else if (r.entity_type === "alert") type = `alert.${r.action}`
-  else type = `${r.entity_type}.${r.action}`
+  if (r.entity_type === "assignment") type = `assignment_${d.event ?? LEGACY_ACTION[r.action] ?? r.action}`
+  else if (r.entity_type === "commerce") type = r.action
+  else type = `${r.entity_type}_${r.action}`
   // An assignment event belongs to its assignment's stream (a person cancelling Sedra AI work is a sedra_ai event).
-  const source: Source | null = r.entity_type === "assignment" && d.execution_mode ? streamOf(d.execution_mode) : sourceOf(r.actor_type, r.channel)
+  const source: Source | null = r.entity_type === "commerce" ? "commerce_event" : r.entity_type === "assignment" && d.execution_mode ? streamOf(d.execution_mode) : sourceOf(r.actor_type, r.channel)
   if (!source) return null
-  const origin: Origin = r.entity_type === "recommendation" && r.actor_type !== "person" ? "ai_recommendation" : r.actor_type === "assistant" || r.channel === "sedra_ai" ? "assistant" : "system"
+  const origin: Origin = r.entity_type === "recommendation" && r.actor_type !== "person" ? "ai_recommendation" : r.entity_type !== "commerce" && (r.actor_type === "assistant" || r.channel === "sedra_ai") ? "assistant" : "system"
   return {
     id: r.id, at: at(r.created_at), type, entity: { type: r.entity_type, id: r.entity_id ?? null }, summary: r.summary,
     specialist: d.specialist ?? null, state: d.state ?? d.lifecycle ?? null, lifecycle: d.lifecycle ?? null, progress: d.progress ?? null, kind: d.kind ?? null,
     severity: d.severity ?? null, note: d.note ?? d.blocker ?? null, refs: d.refs ?? null,
+    ...(r.entity_type === "commerce" ? { data: d.data ?? null } : {}),
     source, origin, actor: { type: r.actor_type, id: r.actor_id, label: r.actor_label ?? null },
   }
 }

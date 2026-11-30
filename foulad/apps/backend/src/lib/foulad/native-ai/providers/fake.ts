@@ -9,8 +9,13 @@ export type Script = Partial<Omit<AiResult, "usage">> & { usage?: Partial<AiUsag
 
 export class FakeProvider implements AiProvider {
   readonly id = "fake"
+  /**
+   * Simulated by default: runs are flagged in the ledger and never count as real spend. Unit tests of the real
+   * ceilings pass { simulated: false } to stand in for a real provider (still no network call).
+   */
+  readonly simulated: boolean
   calls: AiTask[] = []
-  constructor(private script: Script[] | ((t: AiTask) => Script) = []) {}
+  constructor(private script: Script[] | ((t: AiTask) => Script) = [], o: { simulated?: boolean } = {}) { this.simulated = o.simulated ?? true }
   modelFor(_route: Route) { return "fake-model" }
   async run(task: AiTask, o: { signal?: AbortSignal } = {}): Promise<AiResult> {
     this.calls.push(task)

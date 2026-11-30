@@ -9,8 +9,17 @@ export const AiExecutionControl = model.define("foulad_ai_execution_control", {
   key: model.text().unique(),
   /** Runtime kill switch. The SEDRA_NATIVE_AI environment variable must also be "enabled". */
   enabled: model.boolean().default(false),
-  /** Tenant ids allowed to use native execution; each must also be an internal test business. */
+  /**
+   * Native execution allow-list (owner NA3): at most ONE internal test business at first, set by handle; empty by
+   * default, so nothing runs until it is set. The business must also have a completed Living Office activation.
+   */
   allowed_tenants: model.json().nullable(),
+  /**
+   * Living Office activation per business (docs/living-office-contracts.md §10): { [tenant_id]: { deployed_sha,
+   * core_checks: { passed_at, results }, apple_confirmed_at, apple_build, owner_approved_by, owner_approved_at } }.
+   * The office capabilities are on for a business only when every step is recorded.
+   */
+  office_activations: model.json().nullable(),
   /** Owner-verified included credits for the current period; null blocks all execution. */
   period_credit_usd_e4: model.number().nullable(),
   /** Kept unspent below the credits; never less than 20% of them (owner rule). Null means exactly 20%. */
@@ -21,6 +30,11 @@ export const AiExecutionControl = model.define("foulad_ai_execution_control", {
   tenant_ceiling_usd_e4: model.number().default(50000),
   /** Per-business overrides: { [tenant_id]: usd_e4 }. */
   tenant_ceilings: model.json().nullable(),
+  /**
+   * Human-approval threshold (owner NA5): a Sedra AI run whose worst-case estimate exceeds it waits for a person's
+   * approval. Separate from, and in addition to, the ceilings. Default $0.25; changeable without a deploy.
+   */
+  approval_threshold_usd_e4: model.number().default(2500),
   /** Largest single run (worst-case reservation). */
   run_ceiling_usd_e4: model.number().default(10000),
   /** Set automatically before credits run out (or by the owner); cleared only by the owner. */

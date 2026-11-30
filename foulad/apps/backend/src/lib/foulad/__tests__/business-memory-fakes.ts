@@ -30,7 +30,7 @@ export function fakeClock(skewMs = 0): FakeClock {
   return k
 }
 
-export function fakeContainer(o: { members?: Row[]; approvals?: Row[]; salesSummary?: Row[]; clock?: FakeClock; ledger?: any; clients?: Row[]; tenant?: Row } = {}) {
+export function fakeContainer(o: { members?: Row[]; approvals?: Row[]; salesSummary?: Row[]; clock?: FakeClock; ledger?: any; clients?: Row[]; tenant?: Row; provider?: any; query?: any } = {}) {
   const clock = o.clock ?? fakeClock()
   const db: Record<string, Row[]> = Object.fromEntries(Object.values(TABLE).map((t) => [t, []]))
   const cmp = (rv: any, v: any) => {
@@ -38,6 +38,7 @@ export function fakeContainer(o: { members?: Row[]; approvals?: Row[]; salesSumm
     if (Array.isArray(v)) return v.includes(rv)
     if (v instanceof Date) return rv instanceof Date && +rv === +v
     if (v && typeof v === "object") {
+      if (rv == null) return false // SQL: comparisons with NULL are never true
       const x = rv instanceof Date ? +rv : rv
       return Object.entries(v).every(([op, w]: any) => { const y = w instanceof Date ? +w : w; return op === "$gt" ? x > y : op === "$gte" ? x >= y : op === "$lt" ? x < y : op === "$lte" ? x <= y : true })
     }
@@ -92,9 +93,14 @@ export function fakeContainer(o: { members?: Row[]; approvals?: Row[]; salesSumm
     retrieveTenant: async (id: string) => ({ id, handle: "qa-shop", default_currency_code: "bhd", status: "active", timezone: "Asia/Bahrain", ...(o.tenant ?? {}) }),
     listTenants: async () => [],
   }
-  const gov = { listApprovalRequests: async (f: Row = {}) => (o.approvals ?? []).filter((a) => (!f.id || a.id === f.id) && (!f.status || a.status === f.status)), listAuditLogs: async () => [] }
-  const c = { resolve: (k: string) => (k === BUSINESS_MEMORY_MODULE ? service : k === TENANT_MODULE ? tenants : k === AGENT_GOVERNANCE_MODULE ? gov : k === "__pg_connection__" ? pg : k === "logger" ? { warn() {}, error() {} } : k === "sedraAiLedgerStore" ? o.ledger : undefined) }
-  return { c, db, clock }
+  const approvals: Row[] = (o.approvals = o.approvals ?? [])
+  const gov = {
+    listApprovalRequests: async (f: Row = {}) => approvals.filter((a) => (!f.id || a.id === f.id) && (!f.status || a.status === f.status) && (!f.tenant_id || a.tenant_id === f.tenant_id)),
+    createApprovalRequests: async (d: Row) => { const a = { id: `apr_${++seq}`, status: "pending", ...d }; approvals.push(a); return a },
+    listAuditLogs: async () => [],
+  }
+  const c = { resolve: (k: string) => (k === BUSINESS_MEMORY_MODULE ? service : k === TENANT_MODULE ? tenants : k === AGENT_GOVERNANCE_MODULE ? gov : k === "__pg_connection__" ? pg : k === "logger" ? { warn() {}, error() {} } : k === "sedraAiLedgerStore" ? o.ledger : k === "sedraAiProvider" ? o.provider : k === "query" ? o.query : undefined) }
+  return { c, db, clock, approvals, service }
 }
 
 export const assistant = { type: "api_client" as const, id: "apic_1", name: "AI", scopes: ["memory:read", "memory:write"] as any, platformAdmin: false, memberships: { ten_a: "manager" as const } }

@@ -49,6 +49,10 @@ export type AiResult = {
 
 export interface AiProvider {
   readonly id: string
+  /** True for the fake provider: its runs are flagged simulated and never counted as real spend. */
+  readonly simulated?: boolean
+  /** Why the provider cannot run now (no key, not production, no client), or null; checked before any reservation. */
+  unavailable?(): string | null
   /** Provider model id for a Sedra route. */
   modelFor(route: Route): string
   run(task: AiTask, o?: { signal?: AbortSignal }): Promise<AiResult>
