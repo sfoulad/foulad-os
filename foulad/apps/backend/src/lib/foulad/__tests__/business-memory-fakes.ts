@@ -30,10 +30,11 @@ export function fakeClock(skewMs = 0): FakeClock {
   return k
 }
 
-export function fakeContainer(o: { members?: Row[]; approvals?: Row[]; salesSummary?: Row[]; clock?: FakeClock } = {}) {
+export function fakeContainer(o: { members?: Row[]; approvals?: Row[]; salesSummary?: Row[]; clock?: FakeClock; ledger?: any; clients?: Row[]; tenant?: Row } = {}) {
   const clock = o.clock ?? fakeClock()
   const db: Record<string, Row[]> = Object.fromEntries(Object.values(TABLE).map((t) => [t, []]))
   const cmp = (rv: any, v: any) => {
+    if (v === null) return rv == null
     if (Array.isArray(v)) return v.includes(rv)
     if (v instanceof Date) return rv instanceof Date && +rv === +v
     if (v && typeof v === "object") {
@@ -86,13 +87,13 @@ export function fakeContainer(o: { members?: Row[]; approvals?: Row[]; salesSumm
   }
   const members = o.members ?? [{ tenant_id: "ten_a", actor_type: "user", actor_id: "user_1", role: "owner" }, { tenant_id: "ten_a", actor_type: "api_client", actor_id: "apic_1", role: "manager" }, { tenant_id: "ten_a", actor_type: "api_client", actor_id: "apic_2", role: "manager" }]
   const tenants = {
-    listApiClients: async (f: Row = {}) => [{ id: "apic_1", name: "My Claude", kind: "ai_assistant", scopes: { connected: { client: "Claude‮" } } }, { id: "apic_2", name: "ChatGPT", kind: "ai_assistant", scopes: { connected: { client: "ChatGPT" } } }].filter((c) => !f.id || (Array.isArray(f.id) ? f.id.includes(c.id) : f.id === c.id)),
+    listApiClients: async (f: Row = {}) => (o.clients ?? [{ id: "apic_1", name: "My Claude", kind: "ai_assistant", scopes: { connected: { client: "Claude‮" } } }, { id: "apic_2", name: "ChatGPT", kind: "ai_assistant", scopes: { connected: { client: "ChatGPT" } } }]).filter((c) => !f.id || (Array.isArray(f.id) ? f.id.includes(c.id) : f.id === c.id)),
     listTenantMembers: async (f: Row = {}) => members.filter((m) => Object.entries(f).every(([k, v]) => (Array.isArray(v) ? v.includes(m[k]) : m[k] === v))),
-    retrieveTenant: async (id: string) => ({ id, handle: "qa-shop", default_currency_code: "bhd", status: "active" }),
+    retrieveTenant: async (id: string) => ({ id, handle: "qa-shop", default_currency_code: "bhd", status: "active", timezone: "Asia/Bahrain", ...(o.tenant ?? {}) }),
     listTenants: async () => [],
   }
-  const gov = { listApprovalRequests: async () => o.approvals ?? [], listAuditLogs: async () => [] }
-  const c = { resolve: (k: string) => (k === BUSINESS_MEMORY_MODULE ? service : k === TENANT_MODULE ? tenants : k === AGENT_GOVERNANCE_MODULE ? gov : k === "__pg_connection__" ? pg : k === "logger" ? { warn() {}, error() {} } : undefined) }
+  const gov = { listApprovalRequests: async (f: Row = {}) => (o.approvals ?? []).filter((a) => (!f.id || a.id === f.id) && (!f.status || a.status === f.status)), listAuditLogs: async () => [] }
+  const c = { resolve: (k: string) => (k === BUSINESS_MEMORY_MODULE ? service : k === TENANT_MODULE ? tenants : k === AGENT_GOVERNANCE_MODULE ? gov : k === "__pg_connection__" ? pg : k === "logger" ? { warn() {}, error() {} } : k === "sedraAiLedgerStore" ? o.ledger : undefined) }
   return { c, db, clock }
 }
 

@@ -1,0 +1,514 @@
+import { z } from "zod"
+import { defineCapability } from "../registry"
+import { FouladError } from "../errors"
+import { hasRole } from "../authz"
+import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
+import { TENANT_MODULE } from "../../../modules/tenant"
+import { MEMORY_LIMITS as L, assertWriteBudget, claimVersion, isPerson, logActivity, provenanceOf, screenFields, svc } from "../business-memory"
+import { SETTLE_MS, cmpKey, dbNow, decodeCursor, encodeCursor, keyOf, nextCursor, pageAfter } from "../stable-cursor"
+import {
+  EXPECTED_MINUTES, KINDS, LEASE_FACTOR, LIFECYCLE, PALETTE_LIMITS, REPORT_EVENTS, SPECIALISTS, SPECIALIST_KEYS, STATUS_OF, businessTime, conditionOf, eventDetails, executionModeOf,
+  heartbeatTimeoutMs, isRunning, isTerminal, leased, lifecycleOf, nextLifecycle, nextOccurrence, officeAssignmentView, officeEvent, validateSchedule, type Lifecycle,
+} from "../office"
+import { nativeAvailability } from "../native-ai/execute"
+import { PgLedgerStore, type LedgerStore } from "../native-ai/ledger"
+import { periodOf, tenantCeiling, tenantWarning, warningLevel } from "../native-ai/control"
+import { CLAUDE_MODELS } from "../native-ai/providers/claude"
+import { worstCase } from "../native-ai/pricing"
+
+/**
+ * Living Office capabilities (docs/living-office-contracts.md). They read and write the same assignment storage as
+ * memory.assignments.* and the same continuity log as memory.activity.list, under the same scopes, roles, tenancy,
+ * idempotency and audit. Nothing here calls a model: native execution is gated (internal test businesses only) and
+ * accounted in the AI usage ledger (native-ai/).
+ */
+const Id = z.string().min(3).max(64)
+const Version = z.number().int().min(1)
+const R = { returnsUntrustedContent: true as const, tenantScoped: true as const }
+const READ = { ...R, action: "read" as const, scope: "memory:read" as const, minRole: "viewer" as const }
+const WRITE = { ...R, action: "write" as const, scope: "memory:write" as const, minRole: "operator" as const }
+const Ref = z.object({ type: z.string().trim().min(2).max(40), id: z.string().max(80).optional(), capability: z.string().max(80).optional(), note: z.string().max(200).optional() }).strict()
+const Specialist = z.enum(SPECIALIST_KEYS)
+const ScheduleIn = z.object({ at: z.string().datetime({ offset: true }).optional(), rrule: z.string().max(200).optional(), timezone: z.string().min(1).max(64) }).strict()
+
+/** Per-business limits until plan entitlements exist (owner decision, contracts doc §8). */
+export const OFFICE_LIMITS = { open_native_assignments: 20, recurring_assignments: 10 }
+/** Smallest run an assignment needs: default route, ~2k input tokens, 4k output (worst case). */
+export const MIN_RUN_USD_E4 = worstCase(CLAUDE_MODELS.default, 2000, 4000)
+
+export const AI_LEDGER_KEY = "sedraAiLedgerStore"
+export function ledgerOf(c: any): LedgerStore {
+  try {
+    const s = c.resolve(AI_LEDGER_KEY)
+    if (s) return s
+  } catch { /* not registered: Postgres */ }
+  return new PgLedgerStore(c)
+}
+
+async function one(ctx: any, id: string) {
+  const [row] = await svc(ctx).listBusinessAssignments({ id, tenant_id: ctx.tenantId }, { take: 1 })
+  if (!row) throw new FouladError("not_found", "Not found")
+  return row
+}
+async function tenantOf(ctx: any) {
+  try { return await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId) } catch { return null }
+}
+/**
+ * AI connections (external assistants) that are gone: revoked, disabled or no longer on the business. Positive
+ * evidence for the `disconnected` condition; an unknown status is not evidence.
+ */
+export async function lostConnections(c: any, tenantId: string, ids: string[]): Promise<Set<string>> {
+  const want = [...new Set(ids.filter(Boolean))]
+  if (!want.length) return new Set()
+  try {
+    const tm = c.resolve(TENANT_MODULE)
+    const [seats, clients] = await Promise.all([
+      tm.listTenantMembers({ tenant_id: tenantId, actor_type: "api_client", actor_id: want }, { take: want.length }),
+      tm.listApiClients({ id: want }, { take: want.length }),
+    ])
+    return new Set(want.filter((id) => {
+      const cl = clients.find((x: any) => x.id === id)
+      return !seats.some((m: any) => m.actor_id === id) || !cl || cl.revoked_at || (cl.status && cl.status !== "active")
+    }))
+  } catch {
+    return new Set()
+  }
+}
+/** Whether the business has at least one active AI connection (the merchant's own assistant). */
+async function hasLiveConnection(c: any, tenantId: string) {
+  try {
+    const tm = c.resolve(TENANT_MODULE)
+    const seats = await tm.listTenantMembers({ tenant_id: tenantId, actor_type: "api_client" }, { take: 100 })
+    if (!seats.length) return false
+    const clients = await tm.listApiClients({ id: seats.map((m: any) => m.actor_id) }, { take: 100 })
+    return clients.some((cl: any) => (cl.kind ?? "ai_assistant") === "ai_assistant" && !cl.revoked_at && (!cl.status || cl.status === "active"))
+  } catch {
+    return false
+  }
+}
+const prov = (p: any) => ({ source_type: p.source_type, source_actor_id: p.source_actor_id, source_label: p.source_label, source_channel: p.source_channel })
+
+/**
+ * Native execution status and the business's AI usage for the current period (usd_e4 amounts). `state` follows the
+ * Sedra-Apple contract: suspended (platform suspension or the business's cap reached), warning (>= 80% of the
+ * business cap, or a platform warning level reached), else active.
+ */
+async function aiStatus(ctx: any, nowMs: number) {
+  const store = ledgerOf(ctx.container)
+  const native = await nativeAvailability(ctx.container, ctx.tenantId, { store })
+  const period = periodOf(new Date(nowMs))
+  let used = 0, reserved = 0, cap = 0, platformWarning: number | null = null, platformSuspended = false
+  try {
+    const control = await store.control()
+    const u = await store.usage(period, ctx.tenantId)
+    used = u.used_usd_e4; reserved = u.reserved_usd_e4; cap = tenantCeiling(control, ctx.tenantId)
+    platformSuspended = !!control.suspended_at
+    platformWarning = warningLevel(control, (await store.totals(period, ctx.tenantId)).platform_committed_usd_e4)
+  } catch { /* ledger unavailable: zeros, and native is unavailable anyway */ }
+  const tw = tenantWarning(used + reserved, cap)
+  const state = platformSuspended || tw === "cap_reached" ? "suspended" : tw === "approaching_cap" || platformWarning != null ? "warning" : "active"
+  const reason = platformSuspended ? "ai_budget_suspended" : tw === "cap_reached" ? "ai_budget_exhausted" : null
+  return { native, period, used, reserved, cap, state: state as "active" | "warning" | "suspended", reason }
+}
+
+/* ------------------------------------------------------------------ feed */
+
+defineCapability({
+  name: "office.feed",
+  title: "Living Office feed",
+  description: "The Living Office for a business: each specialist with its personalised identity and its real work (active, queued, waiting for approval, blocked, failed, stalled, completed today, upcoming scheduled), and the lifecycle events that happened, oldest first after `cursor` (pass the previous response's next_cursor; \"start\" pages the full history). Without a cursor it returns the most recent events as context. Every event is a recorded change; the feed never invents activity.",
+  ...READ,
+  input: z.object({ cursor: z.string().max(16000).optional(), limit: z.number().int().min(1).max(100).default(50) }).strict(),
+  handler: async (ctx, i) => {
+    const s = svc(ctx)
+    const db = await dbNow(ctx.container)
+    const nowMs = +db
+    const horizon = nowMs - SETTLE_MS
+    const tenant = await tenantOf(ctx)
+    const bt = businessTime(nowMs, tenant?.timezone ?? "Asia/Bahrain")
+
+    let events: any[], next: string, has_more = false
+    if (i.cursor) {
+      const r = await pageAfter({ list: (f, o) => s.listBusinessActivities(f, o), filter: { tenant_id: ctx.tenantId }, field: "updated_at", cursor: i.cursor === "start" ? null : decodeCursor(i.cursor), limit: i.limit, horizonMs: horizon })
+      events = r.items; next = encodeCursor(r.cursor); has_more = r.has_more
+    } else {
+      const recent = await s.listBusinessActivities({ tenant_id: ctx.tenantId }, { take: i.limit, order: { updated_at: "DESC" } })
+      const keyed = recent.map((r: any) => ({ r, k: keyOf(r, "updated_at") })).sort((a: any, b: any) => cmpKey(a.k, b.k))
+      events = keyed.map((x: any) => x.r)
+      next = encodeCursor(nextCursor(null, keyed.map((x: any) => x.k), horizon, true))
+    }
+
+    const [all, settings, approvals, ai] = await Promise.all([
+      s.listBusinessAssignments({ tenant_id: ctx.tenantId }, { take: 2000, order: { updated_at: "DESC" } }),
+      s.listWorkspaceSettings({ tenant_id: ctx.tenantId }, { take: 1 }).then((x: any[]) => x[0] ?? null),
+      ctx.container.resolve(AGENT_GOVERNANCE_MODULE).listApprovalRequests({ tenant_id: ctx.tenantId, status: "pending" }, { take: 100 }).catch(() => []),
+      aiStatus(ctx, nowMs),
+    ])
+    const personal = settings?.office?.specialists ?? {}
+    const pendingApprovalIds = new Set<string>(approvals.map((a: any) => a.id))
+    const externalConnected = await hasLiveConnection(ctx.container, ctx.tenantId!)
+    const lost = await lostConnections(ctx.container, ctx.tenantId!, all.filter((a: any) => executionModeOf(a) === "external_assistant" && isRunning(lifecycleOf(a)) && a.assignee_id).map((a: any) => a.assignee_id))
+    const views = all.map((a: any) => officeAssignmentView(a, nowMs, { connectionLost: !!a.assignee_id && lost.has(a.assignee_id) }))
+    const isTemplate = (v: any) => v.recurring
+    const today = bt.local_date
+    const specialists = SPECIALISTS.map((sp) => {
+      const mine = views.filter((v: any) => v.specialist === sp.key)
+      const work = mine.filter((v: any) => !isTemplate(v))
+      const open = work.filter((v: any) => !isTerminal(v.lifecycle))
+      const count = (st: string) => open.filter((v: any) => v.state === st).length
+      const p = personal[sp.key] ?? {}
+      return {
+        key: sp.key, role: sp.role, name: p.display_name ?? null, default_name: sp.name, palette: p.palette ?? null,
+        // Specialist-level connection (empty desk when false), separate from an assignment's `disconnected` state.
+        assistant: { connected: ai.native.available || externalConnected, sedra_ai: ai.native.available, external: externalConnected },
+        attention_kinds: sp.attention_kinds, notification_types: sp.notification_types,
+        counts: {
+          queued: count("queued"), active: count("started") + count("in_progress") + count("long_running"), waiting_approval: count("waiting_approval"), blocked: count("blocked"), failed: count("failed"), stalled: count("stalled"), disconnected: count("disconnected"), long_running: count("long_running"),
+          completed_today: work.filter((v: any) => v.lifecycle === "completed" && v.completed_at && businessTime(+new Date(v.completed_at), bt.timezone).local_date === today).length,
+          upcoming: mine.filter((v: any) => v.next_run_at && !isTerminal(v.lifecycle)).length,
+        },
+        assignments: open.slice(0, 10),
+        upcoming: mine.filter((v: any) => v.next_run_at && !isTerminal(v.lifecycle)).sort((a: any, b: any) => a.next_run_at.localeCompare(b.next_run_at)).slice(0, 5).map((v: any) => ({ id: v.id, title: v.title, next_run_at: v.next_run_at, schedule: v.schedule })),
+        recent_completed: work.filter((v: any) => v.lifecycle === "completed").slice(0, 5).map((v: any) => ({ id: v.id, title: v.title, completed_at: v.completed_at, result_note: v.result_note, refs: v.refs })),
+      }
+    })
+    // Work not yet given to a specialist (written before the Living Office, or by a client that does not set one).
+    const unassigned = views.filter((v: any) => !v.specialist && !isTerminal(v.lifecycle)).length
+    const linkedApprovals = new Set<string>(views.flatMap((v: any) => (v.refs ?? []).filter((r: any) => r.type === "approval" && r.id).map((r: any) => r.id)))
+    const manager = hasRole(ctx.actor, ctx.tenantId!, "manager") && isPerson(ctx)
+    return {
+      as_of: db.toISOString(), business_time: bt, heartbeat: { timeout_minutes: heartbeatTimeoutMs() / 60_000, lease_minutes: (LEASE_FACTOR * heartbeatTimeoutMs()) / 60_000, expected_minutes_by_kind: EXPECTED_MINUTES },
+      capabilities: { assign_work: manager && ai.native.available, cancel_work: manager, retry_work: manager, personalise: manager, report_progress: true, view_ai_usage: hasRole(ctx.actor, ctx.tenantId!, "manager") },
+      ai_execution: { available: ai.native.available, reason: ai.native.reason },
+      specialists, unassigned_open_assignments: unassigned,
+      approvals: { pending: approvals.length, linked_to_assignments: [...linkedApprovals].filter((id) => pendingApprovalIds.has(id)).length },
+      seasonal_decorations: settings?.office?.seasonal_decorations ?? false,
+      ai_usage: { period: ai.period, state: ai.state, reason: ai.reason },
+      // Only Living Office streams (commerce_event, scheduled_workflow, assistant, sedra_ai); a page can hold fewer
+      // events than `limit`: keep paging while has_more is true.
+      events: events.map(officeEvent).filter(Boolean), next_cursor: next, has_more,
+    }
+  },
+})
+
+/* ------------------------------------------------------------------ lifecycle reporting */
+
+defineCapability({
+  name: "office.assignment.report",
+  title: "Report assignment progress",
+  description: "The executor of an assignment reports what actually happened: started (optionally expected_minutes), heartbeat (still working; no feed event), progress (0-100 with a note), waiting_approval (with the approval id), blocked or failed (say why in `note`), completed (with a result note and links to what changed in `refs`). Report only work actually done. Assistants may report only on assignments given to them. A running assignment with no heartbeat or report within the heartbeat timeout (default 5 minutes) shows as stalled. Failed is final for the executor: only a person can retry.",
+  ...WRITE,
+  input: z.object({
+    id: Id, if_version: Version.optional(), event: z.enum(REPORT_EVENTS), progress: z.number().int().min(0).max(100).optional(), expected_minutes: z.number().int().min(1).max(1440).optional(),
+    note: z.string().trim().max(L.body).optional(), approval_id: z.string().max(80).optional(), refs: z.array(Ref).max(20).optional(), collaborators: z.array(Specialist).max(5).optional(),
+  }).strict(),
+  preview: async (_ctx, i) => ({ will: "report", id: i.id, event: i.event }),
+  handler: async (ctx, i) => {
+    assertWriteBudget(ctx.tenantId!)
+    const cur = await one(ctx, i.id)
+    if (cur.schedule?.rrule) throw new FouladError("invalid_input", "Report on an occurrence, not on the recurring assignment itself", { reason: "recurring_template" })
+    // An assistant reports only its own work; Sedra's native execution only on native assignments.
+    if (!isPerson(ctx)) {
+      const mode = executionModeOf(cur)
+      const mine = ctx.channel === "sedra_ai" ? mode === "sedra_ai" : mode === "external_assistant" && cur.assignee_type === "assistant" && (!cur.assignee_id || cur.assignee_id === ctx.actor.id)
+      if (!mine) throw new FouladError("forbidden", "Only the assignment's executor can report on it", { reason: "not_executor" })
+    }
+    const from = lifecycleOf(cur)
+    const to = nextLifecycle(from, i.event)
+    if ((i.event === "blocked" || i.event === "failed") && !i.note) throw new FouladError("invalid_input", "Say what blocks the assignment or why it failed (note)", { reason: "note_required" })
+    if (i.event === "completed" && !i.note && !i.refs?.length) throw new FouladError("invalid_input", "A completed assignment points to what was done (note or refs)", { reason: "evidence_required" })
+    if (i.event === "waiting_approval") {
+      if (!i.approval_id) throw new FouladError("invalid_input", "waiting_approval needs the approval id", { reason: "approval_required" })
+      const [apr] = await ctx.container.resolve(AGENT_GOVERNANCE_MODULE).listApprovalRequests({ id: i.approval_id, tenant_id: ctx.tenantId }, { take: 1 })
+      if (!apr || apr.status !== "pending") throw new FouladError("invalid_input", "No pending approval with that id in this business", { reason: "unknown_approval" })
+    }
+    const p = await provenanceOf(ctx)
+    const note = i.note ? screenFields({ n: i.note }).fields.n : null
+    const reportedAt = await dbNow(ctx.container)
+    const refs = [...(cur.refs ?? []), ...(i.refs ?? []), ...(i.approval_id ? [{ type: "approval", id: i.approval_id }] : [])].slice(-50)
+    const version = await claimVersion(ctx, "assignment", cur.id, i.if_version ?? cur.version, { status: [cur.status], bump: i.event !== "heartbeat" })
+    const mode = executionModeOf(cur)
+    const running = isRunning(to)
+    const data: any = {
+      id: cur.id, lifecycle: to, status: STATUS_OF[to], last_report_at: reportedAt, condition: null, condition_at: null, refs,
+      ...(i.event === "started" ? { started_at: reportedAt, ...(i.expected_minutes ? { expected_minutes: i.expected_minutes } : {}) } : {}),
+      // Worker lease (Sedra AI, workflows): held while running, renewed by every report, released otherwise.
+      ...(leased(mode) ? (running ? { lease_owner: ctx.actor.id, lease_expires_at: new Date(+reportedAt + LEASE_FACTOR * heartbeatTimeoutMs()) } : { lease_owner: null, lease_expires_at: null }) : {}),
+      ...(i.progress !== undefined ? { progress: i.progress } : {}), ...(i.collaborators ? { collaborators: i.collaborators } : {}),
+      ...(["blocked", "failed", "waiting_approval"].includes(to) ? { blocker: note ?? (to === "waiting_approval" ? "Waiting for your approval" : cur.blocker) } : { blocker: null }),
+      ...(to === "completed" ? { completed_at: reportedAt, progress: 100, ...(note ? { result_note: note } : {}) } : {}),
+    }
+    const row = await svc(ctx).updateBusinessAssignments(data)
+    const merged = { ...cur, ...row, ...data, version }
+    // Heartbeats are liveness only: no feed event (meaningful-behaviour rule: no filler updates).
+    if (i.event === "heartbeat") return { assignment: officeAssignmentView(merged, +reportedAt) }
+    const verb: Record<string, string> = { heartbeat: "Heartbeat", started: "Started", progress: "Progress", waiting_approval: "Waiting for approval", blocked: "Blocked", failed: "Failed", completed: "Completed" }
+    await logActivity(ctx, p, {
+      entity_type: "assignment", entity_id: cur.id, action: i.event,
+      summary: `${verb[i.event]}: ${cur.title}${i.event === "progress" && i.progress !== undefined ? ` (${i.progress}%)` : ""}`,
+      details: eventDetails(merged, i.event, { ...(note ? { note } : {}), ...(i.refs?.length ? { refs: i.refs } : {}), ...(i.approval_id ? { approval_id: i.approval_id } : {}), ...(cur.condition ? { resumed_after: cur.condition } : {}), version }),
+    })
+    return { assignment: officeAssignmentView(merged, +reportedAt) }
+  },
+})
+
+/* ------------------------------------------------------------------ merchant actions */
+
+defineCapability({
+  name: "office.assignments.create",
+  title: "Assign work to a specialist",
+  description: "A person (manager or owner) gives a specialist an instruction to be carried out by Sedra's own AI, now or on a schedule ({ at } once, or { rrule } recurring, in a timezone). Available only where native AI execution is enabled for the business (initially internal test businesses); limited by the business's AI budget and plan.",
+  ...WRITE,
+  minRole: "manager",
+  humanOnly: true,
+  input: z.object({
+    specialist: Specialist, instruction: z.string().trim().min(1).max(L.body), title: z.string().trim().min(1).max(L.title).optional(),
+    kind: z.enum(KINDS).optional(), schedule: ScheduleIn.optional(), priority: z.enum(["low", "normal", "high", "urgent"]).optional(), due_at: z.string().datetime({ offset: true }).optional(),
+  }).strict(),
+  preview: async (_ctx, i) => ({ will: "create", specialist: i.specialist, recurring: !!i.schedule?.rrule }),
+  handler: async (ctx, i) => {
+    assertWriteBudget(ctx.tenantId!)
+    const db = await dbNow(ctx.container)
+    const ai = await aiStatus(ctx, +db)
+    if (ai.native.reason === "suspended") throw new FouladError("conflict", "Sedra's AI is paused: the monthly AI budget ceiling was reached", { reason: "ai_budget_suspended" })
+    if (!ai.native.available) throw new FouladError("forbidden", "Sedra's AI is not available for this business", { reason: "native_ai_unavailable", detail: ai.native.reason })
+    if (ai.cap - ai.used - ai.reserved < MIN_RUN_USD_E4) throw new FouladError("conflict", "This business's AI budget for the period is used up", { reason: "ai_budget_exhausted", period: ai.period })
+    if (i.schedule) validateSchedule(i.schedule)
+    const s = svc(ctx)
+    const all = await s.listBusinessAssignments({ tenant_id: ctx.tenantId, execution_mode: "sedra_ai" }, { take: 2000 })
+    const open = all.filter((a: any) => !isTerminal(lifecycleOf(a)))
+    if (open.filter((a: any) => !a.schedule?.rrule).length >= OFFICE_LIMITS.open_native_assignments || (i.schedule?.rrule && open.filter((a: any) => a.schedule?.rrule).length >= OFFICE_LIMITS.recurring_assignments)) {
+      throw new FouladError("conflict", "The plan's limit for assignments to Sedra's AI is reached", { reason: "plan_limit_reached", limits: OFFICE_LIMITS })
+    }
+    const { fields, redactions } = screenFields({ instruction: i.instruction, title: i.title ?? i.instruction.split(/[.\n]/)[0].slice(0, L.title) })
+    const p = await provenanceOf(ctx)
+    const recurring = !!i.schedule?.rrule
+    const next = i.schedule ? nextOccurrence(i.schedule, db, db) : null
+    if (i.schedule && !next) throw new FouladError("invalid_input", "The schedule has no future occurrence", { reason: "invalid_schedule" })
+    const row = await s.createBusinessAssignments({
+      tenant_id: ctx.tenantId, title: fields.title, detail: fields.instruction, specialist: i.specialist, kind: i.kind ?? "general",
+      executor: recurring ? "scheduled" : "assistant", execution_mode: "sedra_ai", assignee_type: "assistant", assignee_id: null,
+      priority: i.priority ?? "normal", status: "todo", lifecycle: "queued", due_at: i.due_at ? new Date(i.due_at) : null,
+      schedule: i.schedule ?? null, next_run_at: next, ...(redactions.length ? { redactions } : {}), ...prov(p),
+    })
+    await logActivity(ctx, p, { entity_type: "assignment", entity_id: row.id, action: recurring ? "scheduled" : "queued", summary: `${recurring ? "Recurring assignment" : "Assignment"} for ${i.specialist}: ${row.title}`, details: eventDetails(row, recurring ? "scheduled" : "queued", { ...(next ? { next_run_at: next.toISOString() } : {}) }) })
+    return { assignment: officeAssignmentView(row, +db) }
+  },
+})
+
+defineCapability({
+  name: "office.assignments.cancel",
+  title: "Cancel an assignment",
+  description: "A person (manager or owner) cancels an assignment that is not finished, or stops a recurring assignment.",
+  ...WRITE,
+  minRole: "manager",
+  humanOnly: true,
+  input: z.object({ id: Id, if_version: Version.optional(), reason: z.string().trim().max(500).optional() }).strict(),
+  preview: async (_ctx, i) => ({ will: "cancel", id: i.id }),
+  handler: async (ctx, i) => {
+    assertWriteBudget(ctx.tenantId!)
+    const cur = await one(ctx, i.id)
+    const l = lifecycleOf(cur)
+    if (isTerminal(l)) throw new FouladError("conflict", `This assignment is already ${l}`, { reason: "invalid_transition", current_lifecycle: l })
+    const p = await provenanceOf(ctx)
+    const db = await dbNow(ctx.container)
+    const version = await claimVersion(ctx, "assignment", cur.id, i.if_version ?? cur.version, { status: [cur.status] })
+    const reason = i.reason ? screenFields({ r: i.reason }).fields.r : null
+    const data = { id: cur.id, lifecycle: "cancelled" as Lifecycle, status: "cancelled", next_run_at: null, blocker: null, lease_owner: null, lease_expires_at: null, condition: null, condition_at: null, ...(reason ? { result_note: reason } : {}) }
+    const row = await svc(ctx).updateBusinessAssignments(data)
+    const merged = { ...cur, ...row, ...data, version }
+    await logActivity(ctx, p, { entity_type: "assignment", entity_id: cur.id, action: "cancelled", summary: `Cancelled: ${cur.title}`, details: eventDetails(merged, "cancelled", { ...(reason ? { note: reason } : {}), version }) })
+    return { assignment: officeAssignmentView(merged, +db) }
+  },
+})
+
+defineCapability({
+  name: "office.assignments.retry",
+  title: "Retry an assignment",
+  description: "A person (manager or owner) puts a failed, stalled or disconnected assignment back in the queue, with a reason. Anything else is refused (409 retry_not_allowed). Sedra never retries expensive or non-idempotent work by itself; each retry is a person's decision and is recorded.",
+  ...WRITE,
+  minRole: "manager",
+  humanOnly: true,
+  input: z.object({ id: Id, if_version: Version.optional(), reason: z.string().trim().min(1).max(500) }).strict(),
+  preview: async (_ctx, i) => ({ will: "retry", id: i.id }),
+  handler: async (ctx, i) => {
+    assertWriteBudget(ctx.tenantId!)
+    const cur = await one(ctx, i.id)
+    const l = lifecycleOf(cur)
+    const db = await dbNow(ctx.container)
+    const lost = executionModeOf(cur) === "external_assistant" && cur.assignee_id ? (await lostConnections(ctx.container, ctx.tenantId!, [cur.assignee_id])).has(cur.assignee_id) : false
+    const c = conditionOf(cur, +db, { connectionLost: lost }).condition
+    const state = c ?? l
+    if (!["failed", "stalled", "disconnected"].includes(state)) {
+      throw new FouladError("conflict", "Only failed, stalled or disconnected assignments can be retried", { reason: "retry_not_allowed", state })
+    }
+    if (executionModeOf(cur) === "sedra_ai") {
+      const ai = await aiStatus(ctx, +db)
+      if (ai.native.reason === "suspended") throw new FouladError("conflict", "Sedra's AI is paused: the monthly AI budget ceiling was reached", { reason: "ai_budget_suspended" })
+      if (!ai.native.available) throw new FouladError("forbidden", "Sedra's AI is not available for this business", { reason: "native_ai_unavailable", detail: ai.native.reason })
+    }
+    const p = await provenanceOf(ctx)
+    const version = await claimVersion(ctx, "assignment", cur.id, i.if_version ?? cur.version, { status: [cur.status] })
+    const note = screenFields({ n: i.reason }).fields.n
+    const data = { id: cur.id, lifecycle: "queued" as Lifecycle, status: "todo", blocker: null, progress: 0, started_at: null, last_report_at: null, lease_owner: null, lease_expires_at: null, condition: null, condition_at: null, retry_count: (cur.retry_count ?? 0) + 1 }
+    const row = await svc(ctx).updateBusinessAssignments(data)
+    const merged = { ...cur, ...row, ...data, version }
+    await logActivity(ctx, p, { entity_type: "assignment", entity_id: cur.id, action: "retry_requested", summary: `Retry requested: ${cur.title}`, details: eventDetails(merged, "retry_requested", { previous_state: state, retry_count: data.retry_count, note, version }) })
+    return { assignment: officeAssignmentView(merged, +db) }
+  },
+})
+
+defineCapability({
+  name: "office.ai_usage",
+  title: "AI usage and budget",
+  description: "This business's use of Sedra's own AI in the current period against its cap ({ period, used, cap, unit, state: active | warning | suspended }), and whether native AI is available. Amounts in US dollars; `used` includes runs in progress.",
+  ...READ,
+  minRole: "manager",
+  input: z.object({}).strict(),
+  handler: async (ctx) => {
+    const db = await dbNow(ctx.container)
+    const ai = await aiStatus(ctx, +db)
+    const usd = (e4: number) => Math.round(e4) / 10000
+    return {
+      period: ai.period, used: usd(ai.used + ai.reserved), cap: usd(ai.cap), unit: "usd", state: ai.state, ...(ai.reason ? { reason: ai.reason } : {}),
+      settled: usd(ai.used), reserved: usd(ai.reserved), remaining: usd(Math.max(0, ai.cap - ai.used - ai.reserved)),
+      native_ai: { available: ai.native.available, reason: ai.native.reason }, as_of: db.toISOString(),
+    }
+  },
+})
+
+/* ------------------------------------------------------------------ personalisation */
+
+const Palette = z.object(Object.fromEntries(Object.entries(PALETTE_LIMITS).map(([k, n]) => [k, z.number().int().min(0).max(n - 1).optional()])) as Record<keyof typeof PALETTE_LIMITS, z.ZodOptional<z.ZodNumber>>).strict()
+const DisplayName = z.string().trim().min(1).max(24).regex(/^[\p{L}\p{M}\p{N} .'-]+$/u, "letters, digits, spaces, dot, apostrophe and dash")
+
+defineCapability({
+  name: "office.personalisation.get",
+  title: "Office personalisation",
+  description: "Specialists' display names and looks (palette indices from fixed lists) and the seasonal decorations switch for this business.",
+  ...READ,
+  input: z.object({}).strict(),
+  handler: async (ctx) => {
+    const [st] = await svc(ctx).listWorkspaceSettings({ tenant_id: ctx.tenantId }, { take: 1 })
+    return { specialists: st?.office?.specialists ?? {}, seasonal_decorations: st?.office?.seasonal_decorations ?? false, palette_limits: PALETTE_LIMITS, keys: SPECIALIST_KEYS }
+  },
+})
+
+defineCapability({
+  name: "office.personalisation.set",
+  title: "Personalise the office",
+  description: "A person (manager or owner) renames specialists or changes their looks (palette indices from fixed lists; no free colours or images), or switches seasonal decorations. Pass null for a specialist to restore its defaults.",
+  ...WRITE,
+  minRole: "manager",
+  humanOnly: true,
+  input: z.object({
+    specialists: z.partialRecord(Specialist, z.object({ display_name: DisplayName.nullable().optional(), palette: Palette.nullable().optional() }).strict().nullable()).optional(),
+    seasonal_decorations: z.boolean().optional(),
+  }).strict(),
+  handler: async (ctx, i) => {
+    assertWriteBudget(ctx.tenantId!)
+    const s = svc(ctx)
+    const [st] = await s.listWorkspaceSettings({ tenant_id: ctx.tenantId }, { take: 1 })
+    const office: any = { specialists: { ...(st?.office?.specialists ?? {}) }, seasonal_decorations: st?.office?.seasonal_decorations ?? false }
+    for (const [k, v] of Object.entries(i.specialists ?? {})) {
+      if (v === null) { delete office.specialists[k]; continue }
+      const prev = office.specialists[k] ?? {}
+      const nextV = { ...prev, ...(v.display_name !== undefined ? { display_name: v.display_name } : {}), ...(v.palette !== undefined ? { palette: v.palette } : {}) }
+      for (const f of ["display_name", "palette"]) if (nextV[f] === null) delete nextV[f]
+      if (Object.keys(nextV).length) office.specialists[k] = nextV
+      else delete office.specialists[k]
+    }
+    if (i.seasonal_decorations !== undefined) office.seasonal_decorations = i.seasonal_decorations
+    if (st) await s.updateWorkspaceSettings({ id: st.id, office, updated_by: ctx.actor.id })
+    else await s.createWorkspaceSettings({ tenant_id: ctx.tenantId, office, updated_by: ctx.actor.id })
+    const p = await provenanceOf(ctx)
+    await logActivity(ctx, p, { entity_type: "settings", entity_id: null, action: "office_personalised", summary: "Office personalisation updated", details: { specialists: Object.keys(i.specialists ?? {}), ...(i.seasonal_decorations !== undefined ? { seasonal_decorations: i.seasonal_decorations } : {}) } })
+    return { specialists: office.specialists, seasonal_decorations: office.seasonal_decorations }
+  },
+})
+
+/* ------------------------------------------------------------------ Core-side lifecycle work (jobs) */
+
+const SYSTEM = { source_type: "system" as const, source_actor_id: "sedra", source_label: "Sedra", source_channel: "job", source_request_id: null }
+const sysCtx = (container: any, tenantId: string) => ({ container, tenantId, actor: { type: "system", id: "sedra" }, channel: "rest", requestId: "job" }) as any
+
+/**
+ * Records execution conditions of running assignments (stalled, disconnected, long_running; office.ts conditionOf),
+ * once per episode, as feed events with origin system. The stored lifecycle is unchanged: the executor's next report
+ * clears the condition, and only a person retries (office.assignments.retry). Nothing is retried automatically.
+ */
+export async function sweepConditions(container: any, o: { now?: Date } = {}) {
+  const s = container.resolve("foulad_business_memory")
+  const nowMs = +(o.now ?? (await dbNow(container)))
+  const rows = (await s.listBusinessAssignments({ lifecycle: ["started", "in_progress"], status: "in_progress" }, { take: 5000 })).filter((a: any) => executionModeOf(a) !== "person")
+  const byTenant = new Map<string, any[]>()
+  for (const a of rows) byTenant.set(a.tenant_id, [...(byTenant.get(a.tenant_id) ?? []), a])
+  const out = { stalled: 0, disconnected: 0, long_running: 0 }
+  for (const [tenantId, list] of byTenant) {
+    const lost = await lostConnections(container, tenantId, list.filter((a) => executionModeOf(a) === "external_assistant").map((a) => a.assignee_id))
+    for (const a of list) {
+      const c = conditionOf(a, nowMs, { connectionLost: !!a.assignee_id && lost.has(a.assignee_id) })
+      if (!c.condition || c.condition === a.condition) continue
+      await s.updateBusinessAssignments({ id: a.id, condition: c.condition, condition_at: new Date(nowMs) })
+      const what = { stalled: `No heartbeat from ${a.specialist ?? "the executor"}`, disconnected: `${a.specialist ?? "The executor"} lost its connection`, long_running: `Taking longer than expected` }[c.condition]
+      await logActivity(sysCtx(container, tenantId), SYSTEM, { entity_type: "assignment", entity_id: a.id, action: c.condition, summary: `${what}: ${a.title}`, details: eventDetails(a, c.condition, { condition_since: c.since, severity: c.condition === "long_running" ? "info" : "warning" }) })
+      out[c.condition]++
+    }
+  }
+  return out
+}
+
+/**
+ * Creates the occurrences of recurring and scheduled assignments that are due, as queued native assignments, and
+ * advances the schedule. Idempotent: the schedule is advanced with a compare-and-set on the version first. When
+ * native AI is unavailable (or its budget suspended or exhausted) a Sedra AI occurrence is skipped and an alert
+ * records why; workflow and assistant schedules are never affected by the AI budget.
+ */
+export async function materializeDue(container: any, o: { now?: Date; available?: (tenantId: string) => Promise<{ available: boolean; reason: string | null }> } = {}) {
+  const s = container.resolve("foulad_business_memory")
+  const now = o.now ?? (await dbNow(container))
+  const avail = o.available ?? ((t: string) => nativeAvailability(container, t))
+  const due = await s.listBusinessAssignments({ next_run_at: { $lte: now }, status: "todo" }, { take: 500 })
+  const out = { created: 0, skipped: 0 }
+  for (const t of due) {
+    const ctx = sysCtx(container, t.tenant_id)
+    const recurring = !!t.schedule?.rrule
+    const next = recurring ? nextOccurrence(t.schedule, now, new Date(t.created_at)) : null
+    try {
+      await claimVersion(ctx, "assignment", t.id, t.version, { status: ["todo"] })
+    } catch {
+      continue // another worker took it
+    }
+    // Only Sedra-AI-funded work depends on native availability and the AI budget; workflows and assistants never do.
+    const a = executionModeOf(t) === "sedra_ai" ? await avail(t.tenant_id) : { available: true, reason: null }
+    if (!recurring) {
+      // A one-off scheduled assignment becomes due itself.
+      await s.updateBusinessAssignments({ id: t.id, next_run_at: null })
+      if (!a.available) {
+        await s.updateBusinessAssignments({ id: t.id, lifecycle: "blocked", status: "blocked", blocker: `Sedra's AI is not available (${a.reason})` })
+        await logActivity(ctx, SYSTEM, { entity_type: "assignment", entity_id: t.id, action: "blocked", summary: `Could not start: ${t.title}`, details: eventDetails({ ...t, lifecycle: "blocked", status: "blocked" }, "blocked", { note: `native_ai_unavailable: ${a.reason}`, severity: "warning" }) })
+        out.skipped++
+      } else {
+        await logActivity(ctx, SYSTEM, { entity_type: "assignment", entity_id: t.id, action: "due", summary: `Due now: ${t.title}`, details: eventDetails(t, "due") })
+        out.created++
+      }
+      continue
+    }
+    await s.updateBusinessAssignments({ id: t.id, next_run_at: next })
+    if (!a.available) {
+      await logActivity(ctx, SYSTEM, { entity_type: "alert", entity_id: t.id, action: "occurrence_skipped", summary: `Skipped a scheduled run of "${t.title}": Sedra's AI is not available`, details: { specialist: t.specialist ?? null, severity: "warning", note: `native_ai_unavailable: ${a.reason}` } })
+      out.skipped++
+      continue
+    }
+    const occ = await s.createBusinessAssignments({
+      tenant_id: t.tenant_id, title: t.title, detail: t.detail, specialist: t.specialist, kind: t.kind, executor: executionModeOf(t) === "workflow" ? "scheduled" : "assistant", execution_mode: executionModeOf(t) === "workflow" ? "workflow" : t.execution_mode ?? "sedra_ai",
+      assignee_type: t.assignee_type, assignee_id: t.assignee_id, priority: t.priority, status: "todo", lifecycle: "queued", recurrence_of: t.id,
+      source_type: "system", source_actor_id: "sedra", source_label: "Sedra", source_channel: "job",
+    })
+    await logActivity(ctx, SYSTEM, { entity_type: "assignment", entity_id: occ.id, action: "queued", summary: `Scheduled: ${t.title}`, details: eventDetails(occ, "queued", { recurrence_of: t.id }) })
+    out.created++
+  }
+  return out
+}
+
+export { LIFECYCLE }

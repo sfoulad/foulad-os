@@ -3,6 +3,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { BUSINESS_MEMORY_MODULE } from "../../modules/business-memory"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
+import { executionModeOf, lifecycleOf } from "./office"
 import { rateLimit } from "./rate-limit"
 import type { CapabilityContext } from "./registry"
 
@@ -129,7 +130,7 @@ const TABLES = {
   memory: "foulad_memory_entry", objective: "foulad_business_objective", decision: "foulad_business_decision", policy: "foulad_business_policy",
   plan: "foulad_business_plan", assignment: "foulad_business_assignment", recommendation: "foulad_business_recommendation",
 } as const
-export type EntityType = "memory" | "objective" | "decision" | "handoff" | "policy" | "plan" | "assignment" | "recommendation" | "review" | "settings"
+export type EntityType = "memory" | "objective" | "decision" | "handoff" | "policy" | "plan" | "assignment" | "recommendation" | "review" | "settings" | "alert"
 
 /**
  * Atomic compare-and-set on a row's version (and optional status). Returns the new version, or throws `conflict`
@@ -236,6 +237,8 @@ export function assignmentView(a: any, doneIds?: Set<string>) {
     blocker: a.blocker ?? null, depends_on: deps, ...(waiting ? { waiting_on: waiting, ready: waiting.length === 0 && ["todo", "blocked"].includes(a.status) } : {}),
     due_at: at(a.due_at), overdue: !!a.due_at && !["done", "cancelled"].includes(a.status) && new Date(a.due_at).getTime() < Date.now(),
     completed_at: at(a.completed_at), result_note: a.result_note ?? null, refs: a.refs ?? [], source: src(a), updated_at: at(a.updated_at),
+    // Living Office (additive): detailed lifecycle, specialist and execution mode; see office.ts for the mapping.
+    lifecycle: lifecycleOf(a), specialist: a.specialist ?? null, kind: a.kind ?? null, execution_mode: executionModeOf(a),
   }
 }
 

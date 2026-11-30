@@ -3,6 +3,7 @@ import { defineCapability, getCapability } from "../registry"
 import { FouladError } from "../errors"
 import { RULE_TYPES, checkPolicies, type RuleType } from "../business-policy"
 import { lastCompletePeriod, prepareReview } from "../business-review"
+import { lifecycleOf } from "../office"
 import {
   MEMORY_LIMITS as L, assertWriteBudget, assignmentView, claimVersion, decisionView, isPerson, logActivity, planView, policyView, provenanceOf,
   recommendationView, reviewView, screenFields, svc, type Provenance,
@@ -339,6 +340,8 @@ defineCapability({
       ...(i.refs ? { refs: [...(cur?.refs ?? []), ...i.refs].slice(-50) } : {}), ...(redactions.length ? { redactions } : {}),
     }
     if (status === "done" && cur?.status !== "done") Object.assign(data, { completed_at: new Date(), progress: 100, blocker: null })
+    // Living Office: a status change through this capability keeps the detailed lifecycle consistent (office.ts).
+    if (cur && i.status && i.status !== cur.status) data.lifecycle = lifecycleOf({ status: i.status })
     if (status !== "blocked" && cur?.status === "blocked" && i.blocker === undefined) data.blocker = null
     if (!cur) {
       if (!i.title) throw new FouladError("invalid_input", "title is required")

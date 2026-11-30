@@ -34,5 +34,36 @@ export const BusinessAssignment = model
     source_label: model.text().nullable(),
     source_channel: model.text(),
     redactions: model.json().nullable(),
+    /* Living Office (docs/living-office-contracts.md), additive. Null on rows written before it. */
+    /** Specialist key from the Core catalog (lib/foulad/office.ts SPECIALISTS). */
+    specialist: model.text().nullable(),
+    /** What kind of work: general, report, fulfilment, briefing, review (drives the office animation). */
+    kind: model.text().nullable(),
+    /** Detailed lifecycle reported to the Living Office; `status` stays the compatible summary (see office.ts). */
+    lifecycle: model.enum(["queued", "started", "in_progress", "waiting_approval", "blocked", "failed", "completed", "cancelled"]).nullable(),
+    /** Who runs it: person, external_assistant (merchant's own, via MCP), sedra_ai (native), workflow (Core job). */
+    execution_mode: model.text().nullable(),
+    /** Other specialist keys working on it (meeting). */
+    collaborators: model.json().nullable(),
+    /** Recurring or one-off schedule: { at?: ISO time, rrule?: RFC 5545 subset, timezone: IANA }. */
+    schedule: model.json().nullable(),
+    /** Next time the schedule creates an occurrence (database time). */
+    next_run_at: model.dateTime().nullable(),
+    /** For an occurrence: the recurring assignment it came from. */
+    recurrence_of: model.text().nullable(),
+    /** Last report or heartbeat from the executor (database time); the heartbeat timeout is measured from it. */
+    last_report_at: model.dateTime().nullable(),
+    /** When the executor reported `started` (database time); long_running is measured from it. */
+    started_at: model.dateTime().nullable(),
+    /** Expected duration in minutes (reported with `started`, else the kind's default). */
+    expected_minutes: model.number().nullable(),
+    /** Worker lease for Sedra AI and workflow executions: who holds it and until when (renewed by heartbeats). */
+    lease_owner: model.text().nullable(),
+    lease_expires_at: model.dateTime().nullable(),
+    /** Execution condition Core last recorded (stalled, disconnected, long_running), once per episode; cleared by the next report. */
+    condition: model.text().nullable(),
+    condition_at: model.dateTime().nullable(),
+    /** Times a person retried it after failed / disconnected (never automatic). */
+    retry_count: model.number().default(0),
   })
-  .indexes([{ on: ["tenant_id", "status"] }, { on: ["plan_id"] }])
+  .indexes([{ on: ["tenant_id", "status"] }, { on: ["plan_id"] }, { on: ["next_run_at"] }, { on: ["lifecycle", "last_report_at"] }])
