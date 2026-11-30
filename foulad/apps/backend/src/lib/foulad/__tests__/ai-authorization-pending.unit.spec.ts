@@ -7,7 +7,10 @@ jest.mock("../api-clients", () => {
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
-import { activateConnection, authorizeAssistant, AuthorizeBody, expirePendingConnections, groupKey, PENDING_TTL_MS } from "../ai-authorization"
+import { activateConnection, authorizeAssistant, AuthorizeBody, expirePendingConnections, groupKey, PENDING_TTL_MS, releaseConnection } from "../ai-authorization"
+import { notifyUsers } from "../push"
+import { verifiedGatewayRelease } from "../client-ip"
+import crypto from "crypto"
 import { listConnections } from "../ai-connections"
 import { issueApiClient } from "../api-clients"
 import { actorFromApiKey } from "../actor"
@@ -34,7 +37,18 @@ function fakeContainer() {
     listTenants: jest.fn(async () => [{ id: "ten_a", name: "Foulad Store", handle: "foulad-store" }]),
   }
   const audit = { createAuditLogs: jest.fn().mockResolvedValue({}) }
-  const pg = { raw: jest.fn(async () => ({ rows: clients.filter((c) => c.status === "active" && c.scopes?.connected?.pending).map((c) => ({ id: c.id })) })) }
+  // The two statements Core runs: the expiry job's select, and activation's compare-and-set (atomic here, as in SQL).
+  const pg = { raw: jest.fn(async (sql: string, args: any[] = []) => {
+    if (/^\s*update foulad_api_client/.test(sql)) {
+      const [at, id, keyHash] = args
+      const row = clients.find((c) => c.id === id && c.key_hash === keyHash && c.status === "active" && c.scopes?.connected?.pending)
+      if (!row) return { rows: [] }
+      row.scopes = { ...row.scopes, connected: { ...row.scopes.connected, pending: null, activated_at: at } }
+      return { rows: [{ id }] }
+    }
+    expect(sql).toMatch(/order by created_at asc/)
+    return { rows: clients.filter((c) => c.status === "active" && c.scopes?.connected?.pending).map((c) => ({ id: c.id })) }
+  }) }
   ;(issueApiClient as jest.Mock).mockImplementation(async (_c: any, _a: any, b: any) => {
     seq++
     const s = generateSecret("ai")
@@ -66,6 +80,20 @@ describe("AI authorization: pending until the code is exchanged", () => {
     await expect(actorFromApiKey(container, `Bearer ${r.token}`)).resolves.toMatchObject({ type: "api_client", id: r.connection.id })
     // Idempotent: the token endpoint may retry.
     await expect(activateConnection(container, `Bearer ${r.token}`)).resolves.toEqual({ id: r.connection.id, status: "active" })
+  })
+
+  it("two concurrent code exchanges: one activation (one notification, one replace); the other is a no-op", async () => {
+    const { container, clients, audit } = fakeContainer()
+    const first = await authorizeAssistant(container, owner, consent({ idempotency_key: KEY1, connection_mode: "replace" }))
+    await activateConnection(container, `Bearer ${first.token}`)
+    ;(notifyUsers as jest.Mock).mockClear()
+    const second = await authorizeAssistant(container, owner, consent({ idempotency_key: KEY2, connection_mode: "replace" }))
+    const both = await Promise.all([activateConnection(container, `Bearer ${second.token}`), activateConnection(container, `Bearer ${second.token}`)])
+    expect(both).toEqual([{ id: second.connection.id, status: "active" }, { id: second.connection.id, status: "active" }])
+    expect(notifyUsers).toHaveBeenCalledTimes(1)
+    expect(audits(audit, "ai.connections.activate")).toHaveLength(2) // first and second connection, once each
+    expect(audits(audit, "ai.connections.revoke")).toEqual([expect.objectContaining({ status: "success", input_redacted: expect.objectContaining({ id: first.connection.id }) })])
+    expect(clients.find((c) => c.id === first.connection.id).status).toBe("revoked")
   })
 
   it("activation needs the pending credential itself", async () => {
@@ -105,6 +133,20 @@ describe("AI authorization: one authorization request, one connection (idempoten
     await expect(activateConnection(container, `Bearer ${b.token}`)).resolves.toMatchObject({ status: "active" })
   })
 
+  it("a repeat with different choices withdraws the unused pending connection and creates one with the new choices", async () => {
+    const { container, clients, audit } = fakeContainer()
+    const a = await authorizeAssistant(container, owner, consent({ idempotency_key: KEY1 }))
+    const b = await authorizeAssistant(container, owner, consent({ idempotency_key: KEY1, access: "assistant", scopes: ["catalog:read", "catalog:write"] }))
+    expect(b.connection.id).not.toBe(a.connection.id)
+    expect(b.connection).toMatchObject({ access: "assistant", scopes: ["catalog:read", "catalog:write"], status: "pending" })
+    expect(clients.find((c) => c.id === a.connection.id).status).toBe("revoked")
+    expect(clients.filter((c) => c.status === "active")).toHaveLength(1)
+    expect(audits(audit, "ai.connections.revoke")[0]).toMatchObject({ input_redacted: { id: a.connection.id, reason: "choices_changed_before_use" } })
+    // The same choices again: the same (new) connection.
+    const c = await authorizeAssistant(container, owner, consent({ idempotency_key: KEY1, access: "assistant", scopes: ["catalog:write", "catalog:read"] }))
+    expect(c.connection.id).toBe(b.connection.id)
+  })
+
   it("after activation the same key is refused (already_authorized); still one connection", async () => {
     const { container, clients } = fakeContainer()
     const a = await authorizeAssistant(container, owner, consent({ idempotency_key: KEY1 }))
@@ -120,17 +162,26 @@ describe("AI authorization: one authorization request, one connection (idempoten
 })
 
 describe("AI authorization: replace by default, add only by choice", () => {
-  it("16:45 regression: a second authorization of the same assistant replaces the first by default, when it activates", async () => {
+  it("16:45 regression: a second authorization of the same assistant with the consent page's default (replace) replaces the first, when it activates", async () => {
     const { container, clients, audit } = fakeContainer()
-    const first = await authorizeAssistant(container, owner, consent({ idempotency_key: KEY1 }))
+    const first = await authorizeAssistant(container, owner, consent({ idempotency_key: KEY1, connection_mode: "replace" }))
     await activateConnection(container, `Bearer ${first.token}`)
-    // The gateway's earlier form sent no replace choice at all (the box was unticked): Core's default is replace now.
-    const second = await authorizeAssistant(container, owner, consent({ idempotency_key: KEY2 }))
+    // The gateway now always sends the page's choice; Replace is pre-selected.
+    const second = await authorizeAssistant(container, owner, consent({ idempotency_key: KEY2, connection_mode: "replace" }))
     expect(clients.find((c) => c.id === first.connection.id).status).toBe("active") // not before the new one works
     await activateConnection(container, `Bearer ${second.token}`)
     expect(clients.find((c) => c.id === first.connection.id).status).toBe("revoked")
     expect(clients.find((c) => c.id === second.connection.id).status).toBe("active")
     expect(audits(audit, "ai.connections.revoke")[0]).toMatchObject({ status: "success", input_redacted: { id: first.connection.id, reason: "replaced", replaced_by: second.connection.id } })
+  })
+
+  it("without connection_mode (an older gateway) nothing is replaced: deploying Core first changes nothing", async () => {
+    const { container, clients } = fakeContainer()
+    const first = await authorizeAssistant(container, owner, consent({ idempotency_key: KEY1 }))
+    await activateConnection(container, `Bearer ${first.token}`)
+    const second = await authorizeAssistant(container, owner, consent({ idempotency_key: KEY2 }))
+    await activateConnection(container, `Bearer ${second.token}`)
+    expect(clients.filter((c) => c.status === "active")).toHaveLength(2)
   })
 
   it("add keeps the earlier connection", async () => {
@@ -146,7 +197,7 @@ describe("AI authorization: replace by default, add only by choice", () => {
     const { container, clients } = fakeContainer()
     const other = await authorizeAssistant(container, owner, consent({ idempotency_key: KEY1, client: { name: "Claude", client_id: "dcr_random_client", redirect_uri: "https://claude.ai/api/mcp/auth_callback" } }))
     await activateConnection(container, `Bearer ${other.token}`)
-    const claude = await authorizeAssistant(container, owner, consent({ idempotency_key: KEY2 }))
+    const claude = await authorizeAssistant(container, owner, consent({ idempotency_key: KEY2, connection_mode: "replace" }))
     await activateConnection(container, `Bearer ${claude.token}`)
     expect(clients.find((c) => c.id === other.connection.id).status).toBe("active")
   })
@@ -169,7 +220,7 @@ describe("connections list: Sedra for iOS (builds 12, 13) compatibility", () => 
     return x
   }
 
-  it("decodes strictly; pending shows as waiting_for_assistant; richer data only under new keys", async () => {
+  it("decodes strictly; a pending OAuth approval is left out (the app would show it as a connect code); richer data only under new keys", async () => {
     const { container } = fakeContainer()
     const active = await authorizeAssistant(container, owner, consent({ idempotency_key: KEY1 }))
     await activateConnection(container, `Bearer ${active.token}`)
@@ -177,8 +228,7 @@ describe("connections list: Sedra for iOS (builds 12, 13) compatibility", () => 
     const list = JSON.parse(JSON.stringify({ connections: await listConnections(container, owner, "ten_a") })).connections
     list.forEach(decode)
     const byStatus = Object.fromEntries(list.map((x: any) => [x.status, x]))
-    expect(Object.keys(byStatus).sort()).toEqual(["active", "waiting_for_assistant"])
-    expect(byStatus.waiting_for_assistant).toMatchObject({ lifecycle: "pending", access: "read_only" })
+    expect(Object.keys(byStatus)).toEqual(["active"])
     expect(byStatus.active).toMatchObject({
       lifecycle: "active", access: "read_only", kind: "oauth", method: "oauth_login", authorized_by: "u_owner", authorized_by_me: true,
       group_key: groupKey(CLAUDE.client_id, "claude.ai"),
@@ -188,6 +238,32 @@ describe("connections list: Sedra for iOS (builds 12, 13) compatibility", () => 
       { scope: "catalog:read", en: expect.any(String), ar: expect.any(String), group: "catalog" },
       { scope: "orders:read", en: expect.any(String), ar: expect.any(String), group: "orders" },
     ])
-    expect(byStatus.active.group_key).toBe(byStatus.waiting_for_assistant.group_key)
+  })
+})
+
+describe("orphaned credentials: the gateway lost the OAuth grant", () => {
+  const SECRET = "g".repeat(40)
+  const sign = (id: string, ts: string) => crypto.createHmac("sha256", SECRET).update(`release:${id}.${ts}`).digest("base64url")
+
+  it("releaseConnection disconnects an OAuth connection and audits it; idempotent; never other credentials", async () => {
+    const { container, clients, audit } = fakeContainer()
+    const a = await authorizeAssistant(container, owner, consent({ idempotency_key: KEY1 }))
+    await activateConnection(container, `Bearer ${a.token}`)
+    await expect(releaseConnection(container, a.connection.id)).resolves.toEqual({ id: a.connection.id, status: "revoked" })
+    expect(clients[0].status).toBe("revoked")
+    expect(audits(audit, "ai.connections.revoke").at(-1)).toMatchObject({ actor_id: "sedra-mcp-gateway", input_redacted: { reason: "oauth_grant_revoked" } })
+    await expect(releaseConnection(container, a.connection.id)).resolves.toEqual({ id: a.connection.id, status: "revoked" })
+    clients.push({ id: "apic_dev", kind: "ai_assistant", status: "active", scopes: { scopes: [] } }) // a developer key: no connected record
+    await expect(releaseConnection(container, "apic_dev")).rejects.toMatchObject({ code: "not_found" })
+  })
+
+  it("the release call must carry the gateway's fresh signature for that id", () => {
+    const now = Date.now(), ts = String(Math.floor(now / 1000))
+    const h = (id: string, t = ts) => ({ "x-sedra-release-ts": t, "x-sedra-release-sig": sign(id, t) }) as any
+    expect(verifiedGatewayRelease(h("apic_1"), "apic_1", SECRET, now)).toBe(true)
+    expect(verifiedGatewayRelease(h("apic_1"), "apic_2", SECRET, now)).toBe(false)
+    expect(verifiedGatewayRelease(h("apic_1", String(Math.floor(now / 1000) - 120)), "apic_1", SECRET, now)).toBe(false)
+    expect(verifiedGatewayRelease(h("apic_1"), "apic_1", "short", now)).toBe(false)
+    expect(verifiedGatewayRelease({} as any, "apic_1", SECRET, now)).toBe(false)
   })
 })

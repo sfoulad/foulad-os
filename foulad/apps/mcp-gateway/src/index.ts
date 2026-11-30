@@ -19,6 +19,7 @@ import { BINDING_KEY, LEGACY_PROPS_KEY, SESSION_AUTH_HEADER, START_AUTH_PROP, bi
 
 export { AuthzClaim } from "./claim"
 import { activateOnExchange } from "./activation"
+import { withGrantGuard } from "./grant-guard"
 
 export interface Env {
   MCP_OBJECT: DurableObjectNamespace
@@ -39,6 +40,8 @@ export interface Env {
   SESSION_ENCRYPTION_KEY?: string
   /** Rate limit for email sign-in codes, per IP and per authorization. */
   AUTH_RATE_LIMITER?: { limit(o: { key: string }): Promise<{ success: boolean }> }
+  /** Set by the gateway per authorization-server request (never configured): the caller's cf-connecting-ip. */
+  REQUEST_CLIENT_IP?: string | null
 }
 
 type Props = AuthProps
@@ -279,7 +282,7 @@ function buildGateway(env: Env) {
      * invalid_grant, which also revokes this grant; anything else that is not a 2xx is temporary (refreshDecision).
      */
     tokenExchangeCallback: async (opts: any) => {
-      if (opts.grantType === "authorization_code") return activateOnExchange(env, opts.props)
+      if (opts.grantType === "authorization_code") return activateOnExchange(opts.env ?? env, opts.props)
       if (opts.grantType !== "refresh_token") return undefined
       const apiToken = opts.props?.apiToken
       if (!apiToken) throw new OAuthError("invalid_grant", { description: "This connection has no Sedra authorization" })
@@ -332,8 +335,12 @@ export default {
       case "prm_root":
       case "root":
         return g.root.fetch(request, env, ctx)
-      case "as":
-        return g.authorizationServer.fetch(request, env, ctx)
+      case "as": {
+        // The caller's IP travels to Core signed (activation at code exchange); grants the library deletes on its
+        // own release their Sedra connection (grant-guard.ts).
+        const reqEnv: Env = { ...env, REQUEST_CLIENT_IP: request.headers.get("cf-connecting-ip") }
+        return withGrantGuard(request, reqEnv, () => g.authorizationServer.fetch(request, reqEnv, ctx))
+      }
       default:
         env.OAUTH_PROVIDER ??= g.authorizationServer.getOAuthApi(env)
         return authorizeHandler.fetch(request, env)

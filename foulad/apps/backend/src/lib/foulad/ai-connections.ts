@@ -75,23 +75,24 @@ export async function redeemConnectCode(c: C, code: string, clientName?: string)
 /**
  * The AI connections of one business, newest first: every one of them, however many clients exist platform-wide.
  * Compatibility (Sedra for iOS, builds 12 and 13): every earlier key keeps its type; `access` stays the access key
- * string; `status` keeps its values (an OAuth approval whose code was not exchanged yet is `waiting_for_assistant`,
- * like a connect code; past its deadline it is `expired`). Richer data lives under additive keys: `lifecycle`,
+ * string; `status` keeps its values. An OAuth approval whose code was not exchanged yet is left out (see below).
+ * Richer data lives under additive keys: `lifecycle`,
  * `access_detail`, `permissions`, `group_key`, `authorized_by_me`, `metadata_host`.
  */
 export async function listConnections(c: C, actor: Actor, tenantId: string) {
   if (!hasRole(actor, tenantId, "owner")) return []
-  const { SCOPE_INFO, groupKey, isPendingConnection, pendingExpired } = require("./ai-authorization")
+  const { SCOPE_INFO, groupKey, isPendingConnection } = require("./ai-authorization")
   const { clients, members } = await apiClientsOfTenants(c, [tenantId], { kind: "ai_assistant" })
   const iso = (d: any) => (d ? new Date(d).toISOString() : null)
-  return clients.map((raw: any) => {
+  // An OAuth approval whose code the assistant has not exchanged yet is not a connection yet, and the apps' only
+  // waiting state reads "Waiting for sign-in" (a connect code): such rows are left out until the apps can tell them
+  // apart (APL-182). They never authenticate and expire on their own.
+  return clients.filter((raw: any) => !(isPendingConnection(raw) && raw.status !== "revoked")).map((raw: any) => {
     const pending = raw.scopes?.connect
     const connected = raw.scopes?.connected
-    const oauthPending = isPendingConnection(raw)
     const expired = !!raw.expires_at && new Date(raw.expires_at).getTime() < Date.now()
     const status = raw.status === "revoked" ? "revoked"
       : pending ? (new Date(pending.expires_at).getTime() < Date.now() ? "code_expired" : "waiting_for_assistant")
-      : oauthPending ? (pendingExpired(raw) ? "expired" : "waiting_for_assistant")
       : expired ? "expired" : "active"
     const lifecycle = status === "waiting_for_assistant" ? "pending" : status === "code_expired" ? "expired" : status
     const accessKey: Access | null = connected?.access ?? pending?.access ?? null

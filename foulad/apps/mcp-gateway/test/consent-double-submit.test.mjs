@@ -15,7 +15,7 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { createHash } from "node:crypto"
+import { createHash, createHmac } from "node:crypto"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { build } from "esbuild"
 
@@ -23,11 +23,12 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "consent-double-"))
 // The OAuth library imports WorkerEntrypoint from the Workers runtime; outside it, a stand-in class is enough.
 const workersStub = { name: "workers-stub", setup(b) { b.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: "cloudflare:workers", namespace: "stub" })); b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({ contents: "export class WorkerEntrypoint {}", loader: "js" })) } }
-for (const m of ["authorize", "security", "claim", "activation"]) await build({ entryPoints: [path.join(here, `../src/${m}.ts`)], bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], plugins: [workersStub], outfile: path.join(dir, `${m}.mjs`), logLevel: "silent" })
+for (const m of ["authorize", "security", "claim", "activation", "grant-guard"]) await build({ entryPoints: [path.join(here, `../src/${m}.ts`)], bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], plugins: [workersStub], outfile: path.join(dir, `${m}.mjs`), logLevel: "silent" })
 const { authorizeHandler } = await import(pathToFileURL(path.join(dir, "authorize.mjs")).href)
 const { sealSession } = await import(pathToFileURL(path.join(dir, "security.mjs")).href)
 const { AuthzClaim } = await import(pathToFileURL(path.join(dir, "claim.mjs")).href)
 const { activateOnExchange } = await import(pathToFileURL(path.join(dir, "activation.mjs")).href)
+const { withGrantGuard, grantRefs } = await import(pathToFileURL(path.join(dir, "grant-guard.mjs")).href)
 
 const PROD = "https://mcp.sedra.one"
 const KEY = "k".repeat(40)
@@ -46,7 +47,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 globalThis.fetch = async (url, init) => {
   const u = String(url)
   const body = init?.body ? JSON.parse(init.body) : null
-  core.calls.push({ path: new URL(u).pathname, body })
+  core.calls.push({ path: new URL(u).pathname, body, headers: new Headers(init?.headers ?? {}) })
   if (u.endsWith("/sedra/app/auth/providers")) return Response.json({ providers: [{ id: "google" }], email: { available: true } })
   if (u.endsWith("/sedra/app/auth/refresh")) { core.refreshes++; return Response.json({ access_token: `acc_${core.refreshes}`, refresh_token: `fos_rt_${core.refreshes}`, expires_in: 900 }) }
   if (u.endsWith("/sedra/app/auth/google")) return Response.json({ access_token: "acc_g", refresh_token: "fos_rt_g", expires_in: 900 })
@@ -64,6 +65,7 @@ globalThis.fetch = async (url, init) => {
   // The catalog lookup the gateway made before this fix (identity of an already active credential).
   if (u.endsWith("/sedra/agent/capabilities")) return Response.json({ actor: { id: "apic_1", name: "Claude", scopes: [], memberships: {} }, capabilities: [] })
   if (u.endsWith("/sedra/agent/connect/activate")) return core.activate ?? Response.json({ id: "apic_1", status: "active" })
+  if (u.endsWith("/sedra/agent/connect/release")) return Response.json({ id: body.id, status: "revoked" })
   return Response.json({})
 }
 const coreCalls = (p) => core.calls.filter((c) => c.path === p)
@@ -223,7 +225,7 @@ test("second POST while the first is still at Core: it waits for the first outco
   assert.equal(coreCalls("/sedra/app/ai/authorizations").length, 1)
 })
 
-test("loopback and app-scheme callbacks keep the direct 302; a repeat gets the same 302", async () => {
+test("loopback and app-scheme callbacks keep the direct 302; a repeat never sends the code again", async () => {
   reset()
   const e = await env(LOOPBACK_CB), b = browser(e)
   await signedIn(e, b)
@@ -232,9 +234,13 @@ test("loopback and app-scheme callbacks keep the direct 302; a repeat gets the s
   assert.equal(x.status, 302)
   assert.equal(x.location, `${LOOPBACK_CB}?code=CODE_1&state=claude-state`)
   const y = await allow(b, f)
-  assert.equal(y.status, 302)
-  assert.equal(y.location, x.location)
+  assert.equal(y.status, 200)
+  assert.equal(y.location, null)
+  assert.equal(codeIn(y), null, "no code on a repeat")
+  assert.ok(!y.text.includes(LOOPBACK_CB))
+  assert.match(y.text, /This approval was already sent to Claude\. Return to Claude\. If it did not connect, start the connection again there\./)
   assert.equal(e.OAUTH_PROVIDER.completed.length, 1)
+  assert.equal(coreCalls("/sedra/app/ai/authorizations").length, 1)
 })
 
 /* ------------------------------------------------------------ never weaker */
@@ -390,4 +396,48 @@ test("token endpoint: a pending connection is activated at code exchange; refuse
   await assert.rejects(activateOnExchange(e, { apiToken: "sdr_ai_x", activation: "pending" }), (err) => /temporarily_unavailable/.test(String(err.code ?? err.error ?? err.message)))
   const call = coreCalls("/sedra/agent/connect/activate")[0]
   assert.equal(call.body && JSON.stringify(call.body), "{}")
+})
+
+/* ------------------------------------------------------------ review of #88 */
+
+test("activation carries the token endpoint caller's IP, signed like every gateway call to Core", async () => {
+  reset()
+  const e = { ...(await env()), MCP_GATEWAY_SHARED_SECRET: "g".repeat(40), REQUEST_CLIENT_IP: "203.0.113.9" }
+  await activateOnExchange(e, { apiToken: "sdr_ai_x", activation: "pending" })
+  const h = coreCalls("/sedra/agent/connect/activate")[0].headers
+  assert.equal(h.get("x-sedra-client-ip"), "203.0.113.9")
+  assert.match(h.get("x-sedra-client-ip-ts"), /^\d{10}$/)
+  const want = createHmac("sha256", "g".repeat(40)).update(`203.0.113.9.${h.get("x-sedra-client-ip-ts")}`).digest("base64url")
+  assert.equal(h.get("x-sedra-client-ip-sig"), want)
+})
+
+test("grant guard: a grant the OAuth library deletes (replayed code, revoked refresh token) releases its Sedra connection", async () => {
+  reset()
+  const SECRET = "g".repeat(40)
+  const e = { ...(await env()), MCP_GATEWAY_SHARED_SECRET: SECRET }
+  await e.OAUTH_KV.put("grant:apic_7:grantA", "{}")
+  const token = (fields) => new Request(`${PROD}/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(fields) })
+  assert.deepEqual(grantRefs(new URLSearchParams({ code: "apic_7:grantA:s3cr3t", grant_type: "authorization_code" })), [{ userId: "apic_7", grantId: "grantA" }])
+  // A normal exchange keeps the grant: nothing is released.
+  await withGrantGuard(token({ grant_type: "authorization_code", code: "apic_7:grantA:s3cr3t" }), e, async () => Response.json({ access_token: "x" }))
+  assert.equal(coreCalls("/sedra/agent/connect/release").length, 0)
+  // The library answers a replayed code by revoking the grant.
+  const res = await withGrantGuard(token({ grant_type: "authorization_code", code: "apic_7:grantA:s3cr3t" }), e, async () => { await e.OAUTH_KV.delete("grant:apic_7:grantA"); return Response.json({ error: "invalid_grant" }, { status: 400 }) })
+  assert.equal(res.status, 400, "the library's answer is returned unchanged")
+  const [call] = coreCalls("/sedra/agent/connect/release")
+  assert.deepEqual(call.body, { id: "apic_7" })
+  const ts = call.headers.get("x-sedra-release-ts")
+  assert.equal(call.headers.get("x-sedra-release-sig"), createHmac("sha256", SECRET).update(`release:apic_7.${ts}`).digest("base64url"))
+  // A client revoking its refresh token (token endpoint, no grant_type) is covered the same way.
+  await e.OAUTH_KV.put("grant:apic_8:grantB", "{}")
+  await withGrantGuard(token({ token: "apic_8:grantB:r3fr3sh" }), e, async () => { await e.OAUTH_KV.delete("grant:apic_8:grantB"); return new Response("", { status: 200 }) })
+  assert.deepEqual(coreCalls("/sedra/agent/connect/release").map((c) => c.body.id), ["apic_7", "apic_8"])
+  // A code for a grant that never existed (guessing) releases nothing.
+  await withGrantGuard(token({ grant_type: "authorization_code", code: "apic_9:nogrant:x" }), e, async () => Response.json({ error: "invalid_grant" }, { status: 400 }))
+  assert.equal(coreCalls("/sedra/agent/connect/release").length, 2)
+  // Without the shared secret (local development) nothing is sent.
+  const dev = await env()
+  await dev.OAUTH_KV.put("grant:apic_7:grantA", "{}")
+  await withGrantGuard(token({ grant_type: "authorization_code", code: "apic_7:grantA:s3cr3t" }), dev, async () => { await dev.OAUTH_KV.delete("grant:apic_7:grantA"); return new Response(null, { status: 400 }) })
+  assert.equal(coreCalls("/sedra/agent/connect/release").length, 2)
 })

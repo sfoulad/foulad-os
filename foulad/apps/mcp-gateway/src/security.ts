@@ -309,6 +309,16 @@ export async function signedClientIpHeaders(ip: string | null, secret?: string, 
 }
 
 /**
+ * Headers of the gateway's request to release (disconnect) Sedra connection `id` whose OAuth grant it lost, signed with
+ * MCP_GATEWAY_SHARED_SECRET over "release:<id>.<unix seconds>" (verified by Core's verifiedGatewayRelease).
+ */
+export async function signedReleaseHeaders(id: string, secret?: string, now = Date.now()): Promise<Record<string, string> | null> {
+  if (!id || !secret || secret.length < 32) return null
+  const ts = String(Math.floor(now / 1000))
+  return { "x-sedra-release-ts": ts, "x-sedra-release-sig": await hmac(secret, `release:${id}.${ts}`) }
+}
+
+/**
  * Headers attesting that the OAuth library resolved this client_id through its Client ID Metadata Document, signed
  * with MCP_GATEWAY_SHARED_SECRET over "cimd:<client_id>.<unix seconds>". Sedra Core shows a client as verified only
  * with this attestation (and only for a pinned client_id); a direct API call cannot claim it.

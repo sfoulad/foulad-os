@@ -1,5 +1,6 @@
 import { OAuthError } from "@cloudflare/workers-oauth-provider"
 import { markExchanged } from "./claim"
+import { signedClientIpHeaders } from "./security"
 import type { Env } from "./index"
 import type { AuthProps } from "./session-binding"
 
@@ -12,9 +13,12 @@ import type { AuthProps } from "./session-binding"
  */
 export async function activateOnExchange(env: Env, props: AuthProps | undefined) {
   if (props?.activation !== "pending") return undefined
+  // The token endpoint caller's IP, signed like every other gateway call to Core (core() in authorize.ts), so Core
+  // rate-limits per caller and per credential, never all activations in one Cloudflare egress-IP bucket.
+  const ipHeaders = await signedClientIpHeaders(env.REQUEST_CLIENT_IP ?? null, env.MCP_GATEWAY_SHARED_SECRET)
   const r = await fetch(`${env.FOULAD_API_URL.replace(/\/$/, "")}/sedra/agent/connect/activate`, {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${props.apiToken}`, "user-agent": "sedra-mcp-gateway/0.5" },
+    headers: { "content-type": "application/json", authorization: `Bearer ${props.apiToken}`, "user-agent": "sedra-mcp-gateway/0.5", ...ipHeaders },
     body: "{}",
   }).catch(() => null)
   if (r) await r.body?.cancel().catch(() => undefined)

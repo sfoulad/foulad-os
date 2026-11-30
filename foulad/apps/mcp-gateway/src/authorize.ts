@@ -404,20 +404,26 @@ async function repeatedApproval(env: Env, request: Request, s: string, csrf: str
   const o = await approvedOutcome(env, request, s, csrf)
   if (!o) return null
   console.log(JSON.stringify({ event: "mcp_authorize_repeat", exchanged: o.exchanged, path: "/authorize/consent" }))
+  // Web callbacks: the Connected page, which carries the code only until it is exchanged. A double tap is the case
+  // this fixes (the browser shows only the second answer); a client that still exchanged twice loses the grant, and
+  // grant-guard.ts then releases the Sedra connection, so nothing is left orphaned.
   if (viaDonePage(o.rec.redirect!)) return toDone(s)
-  if (o.exchanged) return donePage(pageView(env, request, { ui_locale: o.rec.locale }), o.rec, true)
-  return Response.redirect(o.rec.redirect!, 302)
+  // Loopback and app-scheme callbacks: the code is never sent again (a native client may exchange whatever reaches
+  // it); the page says it was already sent.
+  return donePage(pageView(env, request, { ui_locale: o.rec.locale }), o.rec, o.exchanged ? "connected" : "sent")
 }
 
 /**
  * "Connected": shown at once after Allow, so a slow assistant callback never leaves the consent page (and its Allow
  * button) on screen. It continues to the assistant's registered redirect URI (meta refresh, no script; the URL is
  * exactly the one the OAuth library built), with a button in case the browser does not follow. Once the code was
- * exchanged it only says that the connection is ready.
+ * exchanged it only says that the connection is ready ("connected"); a repeat on a loopback or app-scheme callback
+ * says the approval was already sent, without the code ("sent").
  */
-function donePage(v: Ui, rec: Outcome, exchanged: boolean) {
+function donePage(v: Ui, rec: Outcome, state: "continue" | "connected" | "sent") {
   const T = t(v.locale), c = esc(rec.client ?? "AI assistant")
-  if (exchanged) return page({ ...v, switchHref: null }, T.doneTitle, `<h1>${T.doneH1}</h1><p class="lead">${T.doneFinished(c)}</p>`)
+  if (state === "connected") return page({ ...v, switchHref: null }, T.doneTitle, `<h1>${T.doneH1}</h1><p class="lead">${T.doneFinished(c)}</p>`)
+  if (state === "sent") return page({ ...v, switchHref: null }, T.doneTitle, `<h1>${T.doneSentH1}</h1><p class="lead">${T.doneSent(c)}</p>`)
   const to = esc(rec.redirect)
   return page({ ...v, switchHref: null }, T.doneTitle, `<h1>${T.doneH1}</h1><p class="lead">${T.doneReturning(c)}</p>
 <p><a class="button" href="${to}">${T.doneContinue(c)}</a></p><p class="kv">${T.doneSlow}</p>`, { head: `<meta http-equiv="refresh" content="0;url=${to}">` })
@@ -665,7 +671,7 @@ document.getElementById("verify").onclick=function(){if(!conf){e.textContent=d.s
       const s = url.searchParams.get("s") ?? ""
       const o = await approvedOutcome(env, request, s, null)
       if (!o) return expired(V(), "done_not_found")
-      return donePage(pageView(env, request, { ui_locale: o.rec.locale }), o.rec, o.exchanged)
+      return donePage(pageView(env, request, { ui_locale: o.rec.locale }), o.rec, o.exchanged ? "connected" : "continue")
     }
 
     // Sign out: a same-origin POST with the authorization's CSRF token. Revokes the Sedra session too.
