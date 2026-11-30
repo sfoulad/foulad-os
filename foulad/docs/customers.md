@@ -67,7 +67,15 @@ One Sedra account for shoppers on every Sedra store (independent stores, marketp
 
 `GET auth/providers` reports which methods are on. Linking rules:
 
-- A new method joins an existing account only through a provider-**verified** email that matches a registered account.
+- A sign-in method is identified by its provider subject: a known Google or Apple `sub` always signs in to its customer.
+- A new method joins an existing account only through a provider-**verified** email that matches a registered account,
+  and only when the provider is **authoritative** for it (Google: Gmail, or Workspace with `hd` equal to the email's
+  domain; Apple: verified email; email codes). See identity.md.
+- A Google account with any other email, when a registered account already uses that email: `409 link_required`
+  (`cause: email_not_authoritative`) with an en/ar message; nothing is created. The web redirect flow returns to the
+  account page with `?error=link_required`, which shows that message. The shopper signs in with the method used
+  before; signed in, `POST sign-in-methods {provider, id_token}` adds Google (the account web page has no "add a
+  method" button yet). Without a registered account at that email, a new account is created as before.
 - Apple private-relay addresses never match.
 - Nothing is merged on an unverified email.
 - The last sign-in method cannot be removed.

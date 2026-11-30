@@ -75,7 +75,8 @@ export async function finishOAuth(c: C, provider: "apple" | "google", p: { code?
     const s = await signInWithProviderToken(c, provider, idToken, st.nonce, name)
     const code = await issueCompletionCode(c, { token: s.token, customer_id: s.customer_id!, return_to: st.return_to })
     return `${ACCOUNT()}/signin/complete?code=${encodeURIComponent(code)}`
-  } catch {
-    return fail("verification_failed")
+  } catch (e: any) {
+    // An existing account at a non-authoritative email: the account page explains how to add the method.
+    return fail(e?.details?.reason === "link_required" ? "link_required" : "verification_failed")
   }
 }

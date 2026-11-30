@@ -51,13 +51,16 @@ export class FouladError extends Error {
   code: FouladErrorCode
   status: number
   details?: unknown
-  constructor(code: FouladErrorCode, message: string, details?: unknown) {
+  /** A specific en/ar user message for this error; defaults to the per-code title. */
+  userMessage?: { en: string; ar: string }
+  constructor(code: FouladErrorCode, message: string, details?: unknown, userMessage?: { en: string; ar: string }) {
     super(message)
     this.code = code
     this.status = STATUS[code]
     this.details = details
+    this.userMessage = userMessage
   }
   toJSON() {
-    return { code: this.code, message: this.message, ...(this.details ? { details: this.details } : {}), user_message: USER_MESSAGE[this.code] }
+    return { code: this.code, message: this.message, ...(this.details ? { details: this.details } : {}), user_message: this.userMessage ?? USER_MESSAGE[this.code] }
   }
 }

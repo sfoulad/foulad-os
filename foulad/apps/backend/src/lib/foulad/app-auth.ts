@@ -58,8 +58,27 @@ export async function verifyApple(identityToken: string, rawNonce: string | unde
   return {
     provider: "apple", subject: String(c.sub), email: c.email ? String(c.email).toLowerCase() : null,
     emailVerified: c.email_verified === true || c.email_verified === "true",
+    // Apple verifies the Apple Account email (or issues the private relay address for this team) and reports it as
+    // verified; a verified Apple email is treated as authoritative, as before this change. See docs/mcp-authorization.md.
+    emailAuthoritative: c.email_verified === true || c.email_verified === "true",
     privateRelay: c.is_private_email === true || c.is_private_email === "true", name: fullName ?? null,
   }
+}
+
+/**
+ * Whether Google is authoritative for a verified Google email, per Google's "Verify the Google ID token on your server
+ * side" guide (https://developers.google.com/identity/gsi/web/guides/verify-google-id-token): a Gmail address
+ * (@gmail.com, @googlemail.com), or a Google Workspace account (`hd` set). Sedra also requires `hd` to equal the email's
+ * domain. Any other Google Account email ("a third-party email") was verified when the Google Account was created, but
+ * "ownership of the third party email account may have since changed", so it never links to an existing account.
+ */
+export function googleEmailAuthoritative(email: string | null | undefined, emailVerified: boolean, hd: unknown): boolean {
+  if (!email || !emailVerified) return false
+  const at = email.lastIndexOf("@")
+  if (at < 1) return false
+  const domain = email.slice(at + 1).toLowerCase()
+  if (domain === "gmail.com" || domain === "googlemail.com") return true
+  return typeof hd === "string" && hd.trim().toLowerCase() === domain
 }
 
 /**
@@ -83,7 +102,10 @@ export async function verifyGoogle(idToken: string, nonce?: string): Promise<Ver
   const nonceRequired = parties.some((p) => web.includes(p))
   if (nonceRequired && !nonce) throw new FouladError("unauthenticated", "Google nonce mismatch")
   if (nonce && (typeof c.nonce !== "string" || !safeEqual(c.nonce, nonce))) throw new FouladError("unauthenticated", "Google nonce mismatch")
-  return { provider: "google", subject: String(c.sub), email: c.email ? String(c.email).toLowerCase() : null, emailVerified: c.email_verified === true, privateRelay: false, name: c.name ?? null }
+  const email = c.email ? String(c.email).toLowerCase() : null
+  const emailVerified = c.email_verified === true || c.email_verified === "true"
+  // The verified `sub` is the identity; the email is only a hint for linking, and only when Google is authoritative.
+  return { provider: "google", subject: String(c.sub), email, emailVerified, emailAuthoritative: googleEmailAuthoritative(email, emailVerified, c.hd), privateRelay: false, name: c.name ?? null }
 }
 
 function safeEqual(a: string, b: string) {
@@ -124,7 +146,7 @@ export function verifyDev(secret: string, email: string): VerifiedIdentity {
   const e = String(email).trim().toLowerCase()
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) throw new FouladError("invalid_input", "Valid email required")
   if (restrictedTestCredential(kind) && !isTestEmail(e)) throw new FouladError("forbidden", "Developer sign-in is limited to test accounts", { reason: "test_accounts_only" })
-  return { provider: "dev", subject: `dev:${e}`, email: e, emailVerified: true, privateRelay: false, credential: kind }
+  return { provider: "dev", subject: `dev:${e}`, email: e, emailVerified: true, emailAuthoritative: true, privateRelay: false, credential: kind }
 }
 
 /* ---------------- Registered sign-in providers ---------------- */
@@ -184,6 +206,25 @@ export function superAdminBootstrapAllowed(id: VerifiedIdentity) {
 
 /* ---------------- Identity -> user ---------------- */
 
+const PROVIDER_NAME: Record<string, string> = { google: "Google", apple: "Apple" }
+
+/**
+ * 409 link_required (cause email_not_authoritative), with an en/ar message the apps, the web and MCP show as is.
+ * `settings` says where the person adds the method once signed in (the merchant apps' Account settings); without it
+ * (shopper accounts, whose web account page has no "add a method" button yet) the message only says how to sign in.
+ */
+export function linkRequired(provider: string, settings = true) {
+  const p = provider.replace(/^sedra_/, "")
+  const name = PROVIDER_NAME[p] ?? p
+  const en = settings
+    ? `A Sedra account already uses this email. Sign in with your usual method, then add ${name} from Account settings.`
+    : `A Sedra account already uses this email. Sign in with the method you used before.`
+  const ar = settings
+    ? `يوجد حساب في سدرة بهذا البريد الإلكتروني. سجّل الدخول بطريقتك المعتادة، ثم أضف ${name} من إعدادات الحساب.`
+    : `يوجد حساب في سدرة بهذا البريد الإلكتروني. سجّل الدخول بالطريقة التي استخدمتها من قبل.`
+  return new FouladError("conflict", en, { reason: "link_required", cause: "email_not_authoritative", provider: p }, { en, ar })
+}
+
 export async function userForIdentity(container: Container, id: VerifiedIdentity) {
   const access = container.resolve(APP_ACCESS_MODULE)
   const users = container.resolve(Modules.USER)
@@ -199,6 +240,10 @@ export async function userForIdentity(container: Container, id: VerifiedIdentity
       if (existing && !configured && (await container.resolve(TENANT_MODULE).listPlatformAdmins({ user_id: existing.id })).length) {
         throw new FouladError("conflict", "Sign in with your existing method, then link this one from My Profile", { reason: "link_required" })
       }
+      // The provider must be authoritative for the email (Google: Gmail, or Workspace with a matching `hd`). Otherwise
+      // the address may have changed hands since the provider verified it: no link, no second account. The person
+      // signs in as usual and adds this method from Account settings (POST /sedra/app/me/identities/{provider}/link).
+      if (existing && !id.emailAuthoritative) throw linkRequired(id.provider)
       userId = existing?.id
     }
     if (!userId) {

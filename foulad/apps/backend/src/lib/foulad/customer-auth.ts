@@ -2,7 +2,7 @@ import crypto from "crypto"
 import { ContainerRegistrationKeys, Modules, generateJwtToken } from "@medusajs/framework/utils"
 import { createCustomersWorkflow } from "@medusajs/medusa/core-flows"
 import { FouladError } from "./errors"
-import { rejectToken, verifyApple, verifyGoogle, verifyJwt } from "./app-auth"
+import { linkRequired, rejectToken, verifyApple, verifyGoogle, verifyJwt } from "./app-auth"
 import { sendEmail, emailConfigured } from "./email"
 import { isTestEmail } from "./test-accounts"
 import { QA_CUSTOMER_FLAG, testCredential } from "./qa-auth"
@@ -14,8 +14,10 @@ import { isLocalDevelopment } from "./runtime-env"
  * identities (actor type "customer"), separate from merchant and platform users. Methods:
  * - email: passwordless 6-digit code sent to the address (proves the email);
  * - apple / google: provider ID tokens verified against the configured audiences (web Services ID / client id).
- * A new method links to an existing account only through a provider-VERIFIED email that matches the account
- * (Apple private-relay addresses never match). Nothing is merged on an unverified email.
+ * A new method links to an existing account only through a provider-VERIFIED email that matches the account, and only
+ * when the provider is AUTHORITATIVE for it (Google: Gmail, or Workspace with a matching `hd`; see app-auth.ts). Apple
+ * private-relay addresses never match. Nothing is merged on an unverified or non-authoritative email: the shopper
+ * signs in as usual and adds the method from the account (POST /sedra/customer/account/sign-in-methods).
  * Tokens are ordinary Medusa customer JWTs, so every /store route works unchanged.
  */
 type C = any
@@ -84,7 +86,7 @@ export async function startEmailSignIn(c: C, emailRaw: string, locale: "en" | "a
 
 export async function verifyEmailCode(c: C, emailRaw: string, code: string) {
   const { email, credential } = await consumeEmailCode(c, emailRaw, code, "cust")
-  const out = await signInIdentity(c, { provider: "sedra_email", subject: email, email, emailVerified: true, privateRelay: false })
+  const out = await signInIdentity(c, { provider: "sedra_email", subject: email, email, emailVerified: true, emailAuthoritative: true, privateRelay: false })
   // A shopper signed in with a QA-obtained code is a QA identity for good: checkout only at test businesses.
   if (credential === "qa") await markQaCustomer(c, out.customer_id)
   return out
@@ -136,10 +138,10 @@ export async function signInWithProviderToken(c: C, provider: "apple" | "google"
     return signInIdentity(c, { provider: "sedra_phone", subject: p.subject, email: null, emailVerified: false, privateRelay: false }, linkTo)
   }
   const id = provider === "apple" ? await verifyApple(idToken, nonce, fullName) : await verifyGoogle(idToken, nonce)
-  return signInIdentity(c, { provider: `sedra_${provider}`, subject: id.subject, email: id.email, emailVerified: id.emailVerified, privateRelay: id.privateRelay, name: id.name ?? null }, linkTo)
+  return signInIdentity(c, { provider: `sedra_${provider}`, subject: id.subject, email: id.email, emailVerified: id.emailVerified, emailAuthoritative: id.emailAuthoritative === true, privateRelay: id.privateRelay, name: id.name ?? null }, linkTo)
 }
 
-type Ident = { provider: string; subject: string; email: string | null; emailVerified: boolean; privateRelay: boolean; name?: string | null }
+type Ident = { provider: string; subject: string; email: string | null; emailVerified: boolean; emailAuthoritative?: boolean; privateRelay: boolean; name?: string | null }
 
 /** Finds or creates the customer for a verified identity; optionally links it to the signed-in customer. */
 export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
@@ -158,6 +160,8 @@ export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
     else if (id.email && id.emailVerified && !id.privateRelay) {
       // Link to the registered account with this provider-verified email (never on an unverified one).
       const [cu] = await customers.listCustomers({ email: id.email, has_account: true }, { take: 1 })
+      // Only an authoritative email links; otherwise no link and no second account (see app-auth.ts linkRequired).
+      if (cu && !id.emailAuthoritative) throw linkRequired(id.provider, false)
       customerId = cu?.id ?? null
     }
     if (!customerId) {
