@@ -16,7 +16,7 @@ jest.mock("../shopper-phone/identity", () => ({ ...jest.requireActual("../shoppe
 
 import { ONBOARDING_MODULE } from "../../../modules/onboarding"
 import { customerAuthStatus, productionSignInMethods } from "../customer-auth-status"
-import { signInWithProviderToken } from "../customer-auth"
+import { requireRecentCustomerSignIn, signInWithProviderToken } from "../customer-auth"
 import { PHONE_COUNTRIES, defaultPhoneCountry, parseShopperPhone, smsLocale } from "../shopper-phone/countries"
 import { memoryCounterStore, setCounterStoreForTests } from "../shopper-phone/counters"
 import { setIdentityToolkitTransportForTests } from "../shopper-phone/identity-toolkit"
@@ -24,7 +24,6 @@ import { setAppCheckVerifierForTests } from "../shopper-phone/app-check"
 import { phoneClientIp, phoneMode, startPhoneSignIn, verifyPhoneSignIn } from "../shopper-phone/flow"
 import { PHONE_SMS_DEFAULTS, loadPhoneSmsSettings, setPhoneSmsSnapshotForTests, updatePhoneSmsSettings } from "../shopper-phone/settings"
 import { adminUpdatePhoneSms, phoneSmsOverview } from "../shopper-phone/admin"
-import { requireRecentSignIn } from "../shopper-phone/identity"
 import { gatewayIpSignature } from "../client-ip"
 import { createHmac } from "crypto"
 
@@ -466,9 +465,9 @@ describe("no bypass of Core's limits", () => {
   })
   it("linking needs a recent sign-in (auth_time within 10 minutes)", () => {
     const tok = (authTime?: number) => `Bearer ${Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url")}.${Buffer.from(JSON.stringify(authTime ? { auth_time: authTime } : {})).toString("base64url")}.s`
-    expect(() => requireRecentSignIn(tok(Math.floor(Date.now() / 1000) - 60))).not.toThrow()
-    expect(() => requireRecentSignIn(tok(Math.floor(Date.now() / 1000) - 3600))).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "recent_auth_required" }) }))
-    expect(() => requireRecentSignIn(tok())).toThrow(expect.objectContaining({ code: "forbidden" }))
+    expect(() => requireRecentCustomerSignIn(tok(Math.floor(Date.now() / 1000) - 60))).not.toThrow()
+    expect(() => requireRecentCustomerSignIn(tok(Math.floor(Date.now() / 1000) - 3600))).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "recent_auth_required" }) }))
+    expect(() => requireRecentCustomerSignIn(tok())).toThrow(expect.objectContaining({ code: "forbidden" }))
   })
 })
 

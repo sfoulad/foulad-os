@@ -1,5 +1,4 @@
 import crypto from "crypto"
-import jwt from "jsonwebtoken"
 import { Modules } from "@medusajs/framework/utils"
 import { createCustomersWorkflow } from "@medusajs/medusa/core-flows"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
@@ -171,18 +170,4 @@ async function decide(c: C, proof: PhoneProof, opts: { linkTo?: string | null; c
   const aiId = await attach(c, id, proof)
   await audit(c, id, "customer.phone.account_created", "success", { phone: masked, country: proof.country, test_number: proof.test_number })
   return { ...token(c, id, aiId), customer_id: id, outcome: "created" as const, prompts: ["add_email"] }
-}
-
-/**
- * A recent sign-in (default 10 minutes) from the customer token's `auth_time` claim, as the linking policy requires
- * (ADR 0017 rule 5). The token was already verified by the authenticate middleware; this only reads the claim.
- * Tokens without the claim count as not recent.
- */
-export function requireRecentSignIn(authorization: string | undefined, maxMinutes = 10) {
-  const raw = String(authorization ?? "").replace(/^Bearer\s+/i, "")
-  const claims: any = raw ? jwt.decode(raw) : null
-  const t = Number(claims?.auth_time)
-  if (!Number.isFinite(t) || Date.now() / 1000 - t > maxMinutes * 60) {
-    throw new FouladError("forbidden", "Please sign in again, then add your mobile number", { reason: "recent_auth_required", max_age_minutes: maxMinutes })
-  }
 }

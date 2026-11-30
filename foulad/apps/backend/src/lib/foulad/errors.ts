@@ -12,6 +12,7 @@ export type FouladErrorCode =
   | "not_a_member"
   | "internal"
   | "unavailable"
+  | "report_window_too_large"
 
 const STATUS: Record<FouladErrorCode, number> = {
   unauthenticated: 401,
@@ -27,6 +28,7 @@ const STATUS: Record<FouladErrorCode, number> = {
   not_a_member: 403,
   internal: 500,
   unavailable: 503,
+  report_window_too_large: 422,
 }
 
 /** Short user-facing titles per stable code (the message carries specifics). Additive field: error.user_message. */
@@ -44,6 +46,7 @@ export const USER_MESSAGE: Record<FouladErrorCode, { en: string; ar: string }> =
   not_a_member: { en: "You are not a team member of this business", ar: "لست عضوًا في فريق هذا النشاط التجاري" },
   internal: { en: "Something went wrong. Try again", ar: "حدث خطأ. حاول مرة أخرى" },
   unavailable: { en: "This is temporarily unavailable. Try again shortly", ar: "هذا غير متاح مؤقتًا. حاول مرة أخرى بعد قليل" },
+  report_window_too_large: { en: "Choose a shorter period", ar: "اختر فترة أقصر" },
 }
 
 /**
@@ -52,6 +55,7 @@ export const USER_MESSAGE: Record<FouladErrorCode, { en: string; ar: string }> =
  */
 export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
   business_suspended: { en: "This business is suspended. Changes are disabled until it is reactivated", ar: "هذا النشاط التجاري موقوف. التعديلات معطلة حتى تتم إعادة تفعيله" },
+  delivery_option_unavailable: { en: "This delivery option is no longer available. Please choose another.", ar: "خيار التوصيل هذا لم يعد متاحًا. يرجى اختيار خيار آخر." },
   // Shopper phone sign-in (ADR 0018).
   phone_country_not_supported: { en: "Phone sign-in is available for Bahrain, Saudi Arabia, the UAE, Kuwait, Qatar and Oman numbers", ar: "تسجيل الدخول بالهاتف متاح لأرقام البحرين والسعودية والإمارات والكويت وقطر وعُمان" },
   invalid_phone: { en: "Enter a valid mobile number", ar: "أدخل رقم هاتف محمول صحيحًا" },
@@ -64,7 +68,6 @@ export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
   resend_cooldown: { en: "Wait a moment before asking for another code", ar: "انتظر قليلًا قبل طلب رمز جديد" },
   phone_rate_limited: { en: "Too many codes for this number. Try again later", ar: "طلبات رموز كثيرة لهذا الرقم. حاول لاحقًا" },
   ip_rate_limited: { en: "Too many codes requested from this network. Try again later", ar: "طلبات رموز كثيرة من هذه الشبكة. حاول لاحقًا" },
-  device_rate_limited: { en: "Too many codes requested from this device. Try again tomorrow", ar: "طلبات رموز كثيرة من هذا الجهاز. حاول غدًا" },
   provider_rate_limited: { en: "Too many codes. Try again later", ar: "طلبات رموز كثيرة. حاول لاحقًا" },
   captcha_failed: { en: "We could not confirm you are not a robot. Try again", ar: "تعذّر التأكد من أنك لست روبوتًا. حاول مرة أخرى" },
   app_check_required: { en: "This app could not be verified. Update the app or reload the page", ar: "تعذّر التحقق من التطبيق. حدّث التطبيق أو أعد تحميل الصفحة" },
@@ -76,7 +79,7 @@ export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
   phone_in_use: { en: "This number is already used by another Sedra account", ar: "هذا الرقم مستخدم في حساب سدرة آخر" },
   phone_reassignment_check: { en: "This number has not been used for a while. Start a new account, or recover your account through Sedra support", ar: "لم يُستخدم هذا الرقم منذ مدة. أنشئ حسابًا جديدًا، أو استعد حسابك عبر دعم سدرة" },
   phone_step_up_required: { en: "Sign in with your other method, then verify this number again from your account. Or start a new account", ar: "سجّل الدخول بطريقتك الأخرى، ثم تحقق من هذا الرقم مرة أخرى من حسابك، أو أنشئ حسابًا جديدًا" },
-  recent_auth_required: { en: "Please sign in again, then add your mobile number", ar: "يرجى تسجيل الدخول مرة أخرى، ثم إضافة رقم هاتفك" },
+  recent_auth_required: { en: "Please sign in again, then try again", ar: "يرجى تسجيل الدخول مرة أخرى، ثم المحاولة مجددًا" },
   phone_flow_required: { en: "Update the app to sign in with your phone", ar: "حدّث التطبيق لتسجيل الدخول برقم هاتفك" },
   step_up_required: { en: "Confirm it is you with your email, Google or Apple first", ar: "أكّد هويتك أولًا عبر بريدك الإلكتروني أو Google أو Apple" },
   email_in_use: { en: "This email already belongs to another Sedra account", ar: "هذا البريد الإلكتروني مرتبط بحساب سدرة آخر" },
@@ -87,15 +90,19 @@ export class FouladError extends Error {
   code: FouladErrorCode
   status: number
   details?: unknown
-  constructor(code: FouladErrorCode, message: string, details?: unknown) {
+  /** A specific en/ar user message for this error; defaults to the per-code title. */
+  userMessage?: { en: string; ar: string }
+  constructor(code: FouladErrorCode, message: string, details?: unknown, userMessage?: { en: string; ar: string }) {
     super(message)
     this.code = code
     this.status = STATUS[code]
     this.details = details
+    this.userMessage = userMessage
   }
   toJSON() {
+    // An error's own en/ar message first, then the per-reason one, then the per-code title.
     const reason = (this.details as { reason?: unknown } | undefined)?.reason
     const specific = typeof reason === "string" && Object.prototype.hasOwnProperty.call(REASON_USER_MESSAGE, reason) ? REASON_USER_MESSAGE[reason] : undefined
-    return { code: this.code, message: this.message, ...(this.details ? { details: this.details } : {}), user_message: specific ?? USER_MESSAGE[this.code] }
+    return { code: this.code, message: this.message, ...(this.details ? { details: this.details } : {}), user_message: this.userMessage ?? specific ?? USER_MESSAGE[this.code] }
   }
 }

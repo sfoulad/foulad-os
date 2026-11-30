@@ -119,13 +119,13 @@ export async function stepUp(c: C, req: Req, customerId: string, input: StepUpIn
   if (input.method === "email" && !input.code) {
     return { ...(await Auth.startEmailSignIn(c, input.email, input.locale ?? "en", null, "cust", ip ?? null)), step: "code_sent" }
   }
-  let provider: string, subject: string, email: string | null = null, emailVerified = false, privateRelay = false
+  let provider: string, subject: string, email: string | null = null, emailVerified = false, emailAuthoritative = false, privateRelay = false
   if (input.method === "email") {
     email = (await Auth.consumeEmailCode(c, input.email, String(input.code), "cust", ip ?? null)).email
-    provider = "sedra_email"; subject = email; emailVerified = true
+    provider = "sedra_email"; subject = email; emailVerified = true; emailAuthoritative = true
   } else {
     const id = input.method === "google" ? await AppAuth.verifyGoogle(input.id_token, input.nonce ?? undefined) : await AppAuth.verifyApple(input.id_token, input.nonce ?? undefined, null)
-    provider = `sedra_${input.method}`; subject = id.subject; email = id.email ?? null; emailVerified = !!id.emailVerified; privateRelay = !!id.privateRelay
+    provider = `sedra_${input.method}`; subject = id.subject; email = id.email ?? null; emailVerified = !!id.emailVerified; emailAuthoritative = (id as any).emailAuthoritative === true; privateRelay = !!id.privateRelay
   }
   const [pi] = await auth.listProviderIdentities({ provider, entity_id: subject }, { take: 1 })
   let linkedAt: number
@@ -147,7 +147,7 @@ export async function stepUp(c: C, req: Req, customerId: string, input: StepUpIn
         throw new FouladError("conflict", "This email already belongs to another Sedra account", { reason: "email_in_use" })
       }
     }
-    await Auth.signInIdentity(c, { provider, subject, email, emailVerified, privateRelay }, customerId)
+    await Auth.signInIdentity(c, { provider, subject, email, emailVerified, emailAuthoritative, privateRelay }, customerId)
     linkedAt = Math.floor(Date.now() / 1000)
     await audit(c, customerId, "customer.sign_in_methods.link", "success", { provider, via: "phone_step_up" })
   }

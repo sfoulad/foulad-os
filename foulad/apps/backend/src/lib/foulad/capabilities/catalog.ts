@@ -162,12 +162,14 @@ defineCapability({
   name: "catalog.products.create",
   vendorAware: true,
   title: "Create a product",
-  description: "Creates a product in the selected business with one or more variants priced in the business currency, attaches it to the business's sales channel and seeds stock at the business's stock locations. Supports dry_run. Defaults to draft.",
+  description: "Creates a product in the selected business with one or more variants priced in the business currency, attaches it to the business's sales channel and seeds stock at the business's stock locations. Supports dry_run. Defaults to draft. Creating it as published by an AI assistant or integration only creates an approval request for a manager or owner.",
   action: "write",
   scope: "catalog:write",
   minRole: "operator",
   tenantScoped: true,
   input: createInput,
+  // Publishing makes its prices visible to customers at once (create-then-swap, MCP-S-02 review). Drafts stay free.
+  apiClientApproval: { reason: "creating a product as published", when: (_ctx, i) => i.status === "published" },
   preview: async (ctx, input) => ({
     will_create: { title: input.title, status: input.status, variants: input.variants.map((v) => ({ title: v.title, sku: v.sku, price: v.price, currency: "tenant default" })) },
     sales_channels: await TenantScope.salesChannelIds(ctx.container, ctx.tenantId!),
@@ -243,7 +245,7 @@ defineCapability({
   name: "catalog.products.update",
   vendorAware: true,
   title: "Update a product",
-  description: "Updates title, description, Arabic texts, status (draft/published), thumbnail or categories of a product in the selected business. Prices are changed with catalog.prices.bulk_update.",
+  description: "Updates title, description, Arabic texts, status (draft/published), thumbnail or categories of a product in the selected business. Prices are changed with catalog.prices.bulk_update. Publishing a draft by an AI assistant or integration only creates an approval request for a manager or owner.",
   action: "write",
   scope: "catalog:write",
   minRole: "operator",
@@ -259,6 +261,13 @@ defineCapability({
     images: z.array(z.url().refine((u) => u.startsWith("https://"), "Only https URLs")).max(20).optional().describe("Full ordered image list (replaces the current images); upload with POST /businesses/{t}/media"),
     category_ids: z.array(z.string()).max(10).optional(),
   }).strict(),
+  // Publishing a draft shows its prices to customers (create-then-swap, MCP-S-02 review).
+  apiClientApproval: { reason: "publishing a product", when: async (ctx, i) => {
+    if (i.status !== "published") return false
+    await assertScopedProduct(ctx, i.id)
+    const [p] = await ctx.container.resolve(Modules.PRODUCT).listProducts({ id: i.id }, { select: ["id", "status"], take: 1 })
+    return p?.status !== "published"
+  } },
   preview: async (ctx, input) => {
     await assertScopedProduct(ctx, input.id)
     return { will_update: input }

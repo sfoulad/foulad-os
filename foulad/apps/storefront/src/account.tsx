@@ -34,6 +34,7 @@ const EN = {
   status: { received: "Received", preparing: "Being prepared", shipped: "On the way", delivered: "Delivered", canceled: "Cancelled" } as Record<string, string>,
   pay: { not_paid: "Not paid", partially_paid: "Partly paid", paid: "Paid", partially_refunded: "Partly refunded", refunded: "Refunded" } as Record<string, string>,
   back_to_store: "Back to the store", upcoming: "Upcoming", past: "Past", unavailable: "No longer available",
+  link_required: "A Sedra account already uses this email. Sign in with the method you used before.",
   guest: "Continue as guest", terms_note: "By continuing you agree to the", terms: "Terms", notifications: "Notifications", help: "Help and support", welcome: "Welcome",
 }
 const AR: typeof EN = {
@@ -52,6 +53,7 @@ const AR: typeof EN = {
   status: { received: "تم الاستلام", preparing: "قيد التجهيز", shipped: "في الطريق", delivered: "تم التسليم", canceled: "ملغى" },
   pay: { not_paid: "غير مدفوع", partially_paid: "مدفوع جزئيًا", paid: "مدفوع", partially_refunded: "مسترد جزئيًا", refunded: "مسترد" },
   back_to_store: "العودة إلى المتجر", upcoming: "القادمة", past: "السابقة", unavailable: "لم يعد متاحًا",
+  link_required: "يوجد حساب في سدرة بهذا البريد الإلكتروني. سجّل الدخول بالطريقة التي استخدمتها من قبل.",
   guest: "المتابعة كضيف", terms_note: "بالمتابعة فإنك توافق على", terms: "الشروط", notifications: "الإشعارات", help: "المساعدة والدعم", welcome: "أهلًا بك",
 }
 export const accountText = (l: Locale) => (l === "ar" ? AR : EN)
@@ -463,7 +465,7 @@ export function hubApp() {
   const signinPage = async (c: C, extra: any = {}) => c.html(<HubLayout l={L(c)} title={accountText(L(c)).sign_in}><SignInChoices t={accountText(L(c))} providers={offeredMethods(await S(c).customer("GET", "/auth/providers", undefined, { central: true }).catch(() => null))} base="/account/signin" phoneHref={PHONE_SIGNIN_PATH} next={extra.next ?? c.req.query("next")} {...extra} /></HubLayout>, extra.error ? 400 : 200)
 
   hub.get("/account/lang/:l", (c) => { setCookie(c, "sedra_lang", c.req.param("l") === "ar" ? "ar" : "en", { ...P, maxAge: 31536000 }); return c.redirect("/account", 303) })
-  hub.get("/account/signin", (c) => signinPage(c, { error: c.req.query("error") ? accountText(L(c)).sign_in : undefined }))
+  hub.get("/account/signin", (c) => { const e = c.req.query("error"), t = accountText(L(c)); return signinPage(c, { error: e === "link_required" ? t.link_required : e ? t.sign_in : undefined }) })
   hub.get("/account/signin/login", (c) => signinPage(c))
   hub.post("/account/signin/email", async (c) => {
     const f = await c.req.parseBody(), email = String(f.email ?? "").trim().slice(0, 254), next = String(f.next ?? "")

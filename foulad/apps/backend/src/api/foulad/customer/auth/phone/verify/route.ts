@@ -3,7 +3,7 @@ import { route } from "../../../_lib"
 import { FouladError } from "../../../../../../lib/foulad/errors"
 import { APP_CHECK_HEADER } from "../../../../../../lib/foulad/shopper-phone/app-check"
 import { verifyPhoneSignIn } from "../../../../../../lib/foulad/shopper-phone/flow"
-import { requireRecentSignIn } from "../../../../../../lib/foulad/shopper-phone/identity"
+import { requireRecentCustomerSignIn } from "../../../../../../lib/foulad/customer-auth"
 import { requireSecondFactorFor } from "../../../../../../lib/foulad/shopper-phone/step-up"
 
 const Body = z.object({
@@ -24,7 +24,7 @@ export const POST = route({ auth: false, limit: 20, body: Body }, async (req, b,
   let linkTo: string | null = null
   if (b.link) {
     if (!customerId) throw new FouladError("unauthenticated", "Sign in to your Sedra account")
-    requireRecentSignIn(String(req.headers.authorization ?? ""))
+    requireRecentCustomerSignIn(String(req.headers.authorization ?? ""))
     await requireSecondFactorFor(req as any, customerId, "change")
     linkTo = customerId
   }
