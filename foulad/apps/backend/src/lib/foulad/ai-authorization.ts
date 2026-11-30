@@ -184,7 +184,7 @@ export async function authorizationOptions(c: C, actorIn: Actor, ci: z.infer<typ
 export const AuthorizeBody = z.object({
   tenant: z.string().min(2).max(80),
   access: z.enum(["read_only", "assistant"]),
-  scopes: z.array(z.enum(ALL_SCOPES)).min(1).max(ALL_SCOPES.length).optional().describe("Subset of the access level's scopes; default all of them"),
+  scopes: z.array(z.enum(ALL_SCOPES)).max(ALL_SCOPES.length).optional().describe("Subset of the access level's scopes. Omitted: all of them, except with intersect_scopes (consent pages), where it is required. An empty list is refused (no_scopes)"),
   expires_in_days: z.number().int().min(1).max(365).default(90),
   client: ClientInfo,
   intersect_scopes: z.boolean().optional().describe("Keep only the listed permissions that belong to the access level (consent pages); otherwise extra permissions are an error"),
@@ -203,6 +203,10 @@ export async function authorizeAssistant(c: C, actorIn: Actor, b: z.infer<typeof
   const t = await tenantFor(c, actor, b.tenant, "owner")
   if (t.status !== "active") throw new FouladError("conflict", "This business is not active", { reason: "business_suspended" })
   const allowed = presetScopes(b.access)
+  // A consent page always sends the permissions the person kept ticked: none (missing or empty) is refused, never
+  // widened to the whole access level. An explicitly empty list is refused for every caller. Only a direct API call
+  // without intersect_scopes that omits the list gets the access level's default.
+  if ((b.intersect_scopes && !b.scopes) || (b.scopes && !b.scopes.length)) throw new FouladError("invalid_input", "Choose at least one permission", { reason: "no_scopes" })
   let scopes = (b.scopes ?? [...allowed]).filter((s, i, a) => a.indexOf(s) === i)
   if (b.intersect_scopes) scopes = scopes.filter((s) => allowed.includes(s))
   if (!scopes.length) throw new FouladError("invalid_input", "Choose at least one permission", { reason: "no_scopes" })

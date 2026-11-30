@@ -14,6 +14,7 @@ import { rateLimit } from "./rate-limit"
 import { activeModules, moduleOfCapability } from "./business-modules"
 import { stableHash } from "./keys"
 import { merchantOnlyActor, mustBeMerchantOnly } from "./merchant-only"
+import { resolveNotificationActions } from "./notification-meta"
 
 export type InvokeRequest = {
   capability: string
@@ -280,20 +281,28 @@ export async function decideApproval(
   const approverVendor = vendorScopeIn(approver, apr.tenant_id)
   if (approverVendor && apr.vendor_id !== approverVendor) throw new FouladError("not_found", "Approval request not found")
   if (approver.type !== "user") throw new FouladError("forbidden", "Approvals must be decided by a human user")
-  if (apr.status !== "pending") throw new FouladError("conflict", `Approval is already ${apr.status}`)
+  // Grouped notifications (CORE-105): once the approval is no longer pending, its notifications stop requiring action.
+  const resolved = () => resolveNotificationActions(container, [`approval:${apr.id}`])
+  if (apr.status !== "pending") {
+    await resolved()
+    throw new FouladError("conflict", `Approval is already ${apr.status}`)
+  }
   if (new Date(apr.expires_at).getTime() < Date.now()) {
     await gov.updateApprovalRequests({ id: apr.id, status: "expired" })
+    await resolved()
     throw new FouladError("conflict", "Approval request expired")
   }
   const decided = { decided_by: approver.id, decided_at: new Date() }
   if (decision === "reject") {
     await gov.updateApprovalRequests({ id: apr.id, status: "rejected", ...decided })
+    await resolved()
     await audit(container, { actor_type: "user", actor_id: approver.id, tenant_id: apr.tenant_id, capability: apr.capability, action_class: "sensitive", status: "denied", channel: "admin", result_summary: { approval_id: apr.id, decision } })
     return { id: apr.id, status: "rejected" }
   }
 
   const requester = await rebuildRequester(container, apr, approver)
   await gov.updateApprovalRequests({ id: apr.id, status: "approved", ...decided })
+  await resolved()
   const result = await invoke(container, requester, { capability: apr.capability, tenant: apr.tenant_id, input: apr.input }, { channel: approver.type === "user" ? "app" : "admin", approvedExecution: { approvalId: apr.id } })
   await gov.updateApprovalRequests({ id: apr.id, status: result.ok ? "executed" : "failed", result: redactDeep(result) })
   return { id: apr.id, status: result.ok ? "executed" : "failed", result }
