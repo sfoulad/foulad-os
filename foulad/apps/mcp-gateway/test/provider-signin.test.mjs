@@ -109,7 +109,7 @@ test("each button needs a well-formed public id AND Core verifying that provider
     assert.equal(policy.includes("accounts.google.com/gsi/client"), g, `google CSP ${label}`)
     assert.equal(html.includes("appleid.auth.js"), a, `apple button ${label}`)
     assert.equal(policy.includes("appleid.auth.js"), a, `apple CSP ${label}`)
-    assert.equal(res.headers.get("referrer-policy"), g ? "strict-origin-when-cross-origin" : "no-referrer", `referrer ${label}`)
+    assert.equal(res.headers.get("referrer-policy"), g ? "strict-origin-when-cross-origin" : "same-origin", `referrer ${label}`)
   }
 })
 
@@ -177,9 +177,9 @@ test("id validators and policies", () => {
   for (const bad of [undefined, null, "", "g.apps.googleusercontent.com", "123-abc.apps.googleusercontent.com.evil.com", `${GOOGLE}"><script>`, "GOCSPX-secret"]) assert.equal(googleWebClientId(bad), null, String(bad))
   assert.equal(appleServicesId("com.sedra.web"), "com.sedra.web")
   for (const bad of [undefined, "", "com.sedra.app", "COM.SEDRA.APP", "sedra", "com.sedra.web\"><x", "com..sedra"]) assert.equal(appleServicesId(bad), null, String(bad))
-  assert.equal(referrerPolicy("none"), "no-referrer")
-  assert.equal(referrerPolicy("apple"), "no-referrer")
-  assert.equal(referrerPolicy("phone"), "no-referrer")
+  assert.equal(referrerPolicy("none"), "same-origin")
+  assert.equal(referrerPolicy("apple"), "same-origin")
+  assert.equal(referrerPolicy("phone"), "same-origin")
   assert.equal(referrerPolicy("google_apple"), "strict-origin-when-cross-origin")
   // Apple's own form post is a cross-site navigation and Apple JS only navigates: no Apple frame or connect source.
   assert.ok(!/frame-src[^;]*apple/.test(csp("apple", PROD)) && !/connect-src[^;]*apple/.test(csp("apple", PROD)))
