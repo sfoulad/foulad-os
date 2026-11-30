@@ -74,7 +74,7 @@ Full list with schemas: [mcp-tool-catalog.md](mcp-tool-catalog.md) (same registr
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /admin/applications?status=pending` | Waiting list in queue order |
+| `GET /admin/applications?status=pending[&include_test=1]` | Waiting list in queue order. QA applications are hidden unless `include_test=1` (rows carry `is_test`; `excluded_test_applications`). See [platform-metrics.md](platform-metrics.md). |
 | `POST /admin/applications/:id/decide` `{ decision, note?, handle?, commission_rate? }` | Approve: own store gets a new business provisioned (sales channel, stock location, shipping, storefront key); marketplace vendor gets a vendor seat. The applicant becomes owner. |
 | `POST /admin/tenants` `{ handle, name, mode: single\|marketplace, default_locale }` | Create a business or a marketplace |
 | `POST /admin/tenants/:id` `{ mode?, status?, accepting_vendors? }` | Switch to marketplace, suspend, open or close vendor applications |

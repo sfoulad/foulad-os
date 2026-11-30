@@ -111,10 +111,13 @@ describe("a QA secret never grants platform administration", () => {
     const createAppSessions = jest.fn(async (r: any) => ({ id: "s9", ...r }))
     const createAuditLogs = jest.fn(async () => ({ id: "aud_1" }))
     const access = { listAppIdentities: async () => [{ id: "idn_1", user_id: "u1" }], updateAppIdentities: async () => ({}), listInvitations: async () => [], createAppSessions }
-    const users = { listUsers: async () => [{ id: "u1", email: "qa-sedra-reviewer@example.com" }] }
+    const updateUsers = jest.fn(async (u: any) => u)
+    const users = { listUsers: async () => [{ id: "u1", email: "qa-sedra-reviewer@example.com" }], updateUsers }
     const container = { resolve: (k: string) => (k === APP_ACCESS_MODULE ? access : k === Modules.USER ? users : k === AGENT_GOVERNANCE_MODULE ? { createAuditLogs } : k === TENANT_MODULE ? { listPlatformAdmins: async () => [] } : {}) }
     const out = await signInWith(container, "dev", { secret: QA, email: "qa-sedra-reviewer@example.com" }, "ci")
     expect(out.access_token).toBeTruthy()
+    // The person carries the authoritative test-identity flag (production metrics attribute their activity to QA).
+    expect(updateUsers).toHaveBeenCalledWith({ id: "u1", metadata: { sedra_qa_identity: true } })
     expect(createAppSessions).toHaveBeenCalledWith(expect.objectContaining({ provider: "qa", user_id: "u1" }))
     expect(createAuditLogs).toHaveBeenCalledWith(expect.objectContaining({ capability: "auth.qa_session.create", actor_id: "u1" }))
     expect(JSON.stringify((createAuditLogs.mock.calls as any[])[0][0])).not.toContain(QA)

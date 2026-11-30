@@ -1,7 +1,8 @@
 import crypto from "crypto"
 import { Modules } from "@medusajs/framework/utils"
 import { FouladError } from "./errors"
-import { customerProviders, issueCompletionCode, linkIdentToCustomer, signInWithProviderToken, verifyCustomerIdent, withLinkAudit, type Ident } from "./customer-auth"
+import { issueCompletionCode, linkIdentToCustomer, signInWithProviderToken, verifyCustomerIdent, withLinkAudit, type Ident } from "./customer-auth"
+import { customerAuthStatus } from "./customer-auth-status"
 import { nonceCommitment } from "./app-auth"
 import { requireStrongRecentSignIn } from "./step-up"
 
@@ -35,8 +36,9 @@ const safeReturn = (r?: string | null) => (r && /^https:\/\/([a-z0-9-]+\.)*sedra
 type LinkIntent = { customer_id: string; binding_hash: string }
 
 export async function startOAuth(c: C, provider: "apple" | "google", returnTo?: string | null, link?: LinkIntent) {
-  const cfg = customerProviders()
-  if (!cfg[provider]) throw new FouladError("conflict", `${provider === "apple" ? "Sign in with Apple" : "Google sign-in"} is not available yet`, { reason: "provider_not_configured" })
+  // Accepted once configured (customer-auth-status.ts `available`), so QA can validate before the owner's production
+  // switch; shoppers are offered the button only when it is production.
+  if (!customerAuthStatus()[provider].available) throw new FouladError("conflict", `${provider === "apple" ? "Sign in with Apple" : "Google sign-in"} is not available yet`, { reason: "provider_not_configured" })
   const nonce = b64u(crypto.randomBytes(16))
   const state = await saveState(c, { provider, return_to: link ? null : safeReturn(returnTo), nonce, ...(link ? { link } : {}) })
   const redirect = `${API()}/sedra/customer/auth/${provider}/callback`

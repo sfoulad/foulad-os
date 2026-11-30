@@ -8,7 +8,7 @@ import { audit } from "./admin-audit"
 import { resolveAddress } from "./website-address"
 import type { Actor } from "./authz"
 import { isLocalDevelopment } from "./runtime-env"
-import { isTestEmail, testEmailSql } from "./test-accounts"
+import { testEmailSql } from "./test-accounts"
 import { testBusinessSql } from "./test-business"
 
 /**
@@ -44,30 +44,36 @@ export async function platformCustomers(c: C, q: Record<string, any>) {
   const off = cursorOf(q)
   const l = like(q.q)
   const account = q.account === "guest" ? "and c.has_account = false" : q.account === "all" ? "" : "and c.has_account = true"
-  // QA identities (reserved test emails) are not customers: hidden from the directory and its totals unless
-  // include_test=1 asks for them (they are then labelled). Relationships with test businesses are not counted.
+  // QA identities are not customers: hidden from the directory and its totals unless include_test=1 asks for them (they
+  // are then labelled). A QA identity is a reserved test email, the authoritative customer flag (sedra_qa_identity, set
+  // at QA sign-in), or a customer whose every business relationship is with a test business (e.g. qa-shop, qa-market).
+  // Relationships with test businesses are not counted.
   const includeTest = q.include_test === "1" || q.include_test === "true" || q.include_test === true
-  const notTest = `not ${testEmailSql("c.email")}`
+  const isTest = (a: string) => `(${testEmailSql(`${a}.email`)} or coalesce(${a}.metadata->>'sedra_qa_identity', 'false') = 'true'
+    or (exists (select 1 from ${LINK} lq where lq.customer_id = ${a}.id and lq.deleted_at is null)
+        and not exists (select 1 from ${LINK} lq join foulad_tenant tq on tq.id = lq.foulad_tenant_id where lq.customer_id = ${a}.id and lq.deleted_at is null and not ${testBusinessSql("tq")})))`
+  const notTest = `not ${isTest("c")}`
   const where = `c.deleted_at is null ${account} ${includeTest ? "" : `and ${notTest}`} ${l ? "and (c.email ilike ? or c.first_name ilike ? or c.last_name ilike ? or c.phone ilike ?)" : ""}`
   const binds = l ? [l, l, l, l] : []
   const [{ rows }, { rows: [cnt] }, { rows: [tot] }] = await Promise.all([
     pg(c).raw(`select c.id, c.first_name, c.last_name, c.email, c.phone, c.has_account, c.created_at,
-                      (select count(distinct l.foulad_tenant_id)::int from ${LINK} l where l.customer_id = c.id and l.deleted_at is null) as businesses_count
+                      (select count(distinct l.foulad_tenant_id)::int from ${LINK} l where l.customer_id = c.id and l.deleted_at is null) as businesses_count,
+                      ${isTest("c")} as is_test
                  from customer c where ${where} order by c.created_at desc, c.id limit ? offset ?`, [...binds, limit, off]),
     pg(c).raw(`select count(*)::int as n from customer c where ${where}`, binds),
     pg(c).raw(`select count(*) filter (where c.has_account and ${notTest})::int as registered, count(*) filter (where not c.has_account and ${notTest})::int as guests,
-                      count(*) filter (where ${testEmailSql("c.email")})::int as test_identities,
+                      count(*) filter (where ${isTest("c")})::int as test_identities,
                       (select count(*)::int from ${LINK} lr join customer cr on cr.id = lr.customer_id join foulad_tenant tr on tr.id = lr.foulad_tenant_id
-                        where lr.deleted_at is null and not ${testEmailSql("cr.email")} and not ${testBusinessSql("tr")}) as relationships
+                        where lr.deleted_at is null and not ${isTest("cr")} and not ${testBusinessSql("tr")}) as relationships
                  from customer c where c.deleted_at is null`),
   ])
   return {
-    customers: rows.map((r: any) => ({ id: r.id, first_name: r.first_name, last_name: r.last_name, full_name: [r.first_name, r.last_name].filter(Boolean).join(" ") || null, email: visibleEmail(r.email), phone: r.phone, account_type: r.has_account ? "registered" : "guest", has_account: r.has_account, created_at: r.created_at, businesses_count: r.businesses_count, is_test_identity: isTestEmail(r.email) })),
+    customers: rows.map((r: any) => ({ id: r.id, first_name: r.first_name, last_name: r.last_name, full_name: [r.first_name, r.last_name].filter(Boolean).join(" ") || null, email: visibleEmail(r.email), phone: r.phone, account_type: r.has_account ? "registered" : "guest", has_account: r.has_account, created_at: r.created_at, businesses_count: r.businesses_count, is_test_identity: r.is_test === true })),
     count: cnt.n, next_cursor: next(off, rows.length, cnt.n),
     totals: {
       unique_registered_customers: tot.registered, guest_records: tot.guests, business_relationships: tot.relationships,
       excluded_test_identities: tot.test_identities,
-      note: "unique_registered_customers counts platform accounts once; business_relationships counts each customer once per business. QA test identities and test businesses are excluded.",
+      note: "unique_registered_customers counts platform accounts once; business_relationships counts each customer once per business. QA test identities (reserved test email, QA flag, or customers of test businesses only) and test businesses are excluded.",
     },
   }
 }

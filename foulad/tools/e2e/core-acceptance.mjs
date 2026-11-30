@@ -6,6 +6,7 @@
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... SUPERADMIN_EMAIL=... node core-acceptance.mjs
  */
 import fs from "node:fs"
+import { guardSecrets, REAL_BUSINESSES as SHARED_REAL_BUSINESSES } from "./qa-allowlist.mjs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
 import { seededPlatformAdmin } from "./platform-admin-session.mjs"
@@ -13,7 +14,7 @@ import { seededPlatformAdmin } from "./platform-admin-session.mjs"
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = await loadFixtures() // QA_* environment variables in production acceptance, else the SECRETS file (lib/env-fixtures.mjs)
 const LOCAL = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)
-if (Object.keys(S.tenants ?? {}).includes("foulad-store")) { console.error("Refusing: foulad-store is a real merchant and must never be used by test suites. Use qa-shop."); process.exit(2) }
+guardSecrets(S, { local: true }) // foulad-store is always refused (shared allowlist)
 if (!LOCAL && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error(`Refusing to run write tests against ${BASE}. Set ALLOW_DEMO_MUTATIONS=1 to confirm QA data only.`); process.exit(2) }
 const DEV = process.env.DEV_AUTH_SECRET
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
@@ -236,7 +237,7 @@ const PK = (h) => S.tenants[h].publishable_key
 // the Sedra Marketplace from the fixture file (seeded locally), then the Marketplace via the public resolver,
 // then Midad Store via the public resolver. No credential is created; nothing beyond public data is read.
 // Fails (never skips) when no real business resolves, so coverage cannot silently disappear.
-const REAL_BUSINESSES = new Set([MKT, "midad-store", "foulad-store"])
+const REAL_BUSINESSES = new Set(SHARED_REAL_BUSINESSES)
 async function realBusinessKey() {
   if (S.tenants[MKT]?.publishable_key) return { handle: MKT, pk: S.tenants[MKT].publishable_key, via: "fixture" }
   for (const [handle, address] of [[MKT, process.env.MARKETPLACE_ADDRESS || "fouladmarket"], ["midad-store", process.env.REAL_BUSINESS_ADDRESS || "midadstore"]]) {
@@ -578,6 +579,27 @@ await adminCheck("api clients: a platform administrator without membership canno
   assert(cc.status === 403, `platform admin created a connect code for ${target}: ${cc.status}`)
   const az = await http("POST", "/sedra/app/ai/authorizations", { token: admin, body: { tenant: target, access: "read_only", client: { name: "ADR 0015 check" } } })
   assert(az.status === 403, `platform admin authorized an assistant for ${target}: ${az.status}`)
+})
+await check("AI connections (MCP-S-03): found by business; replace disconnects the earlier one and is audited; disconnect works", async () => {
+  // ADR 0015: AI connections are authorized by an owner BY MEMBERSHIP (an invited test identity), never by platform powers.
+  const email = `ai-owner-${rid()}@example.com`
+  const invite = await http("POST", `/sedra/app/invoke/team.invitations.create`, { token: admin, body: { tenant: QA, input: { role: "owner", email }, idempotency_key: `ao-${rid()}` } })
+  assert(invite.status === 200, `owner invitation ${invite.status}`)
+  const owner = (await signIn(email)).access_token
+  const authorize = (extra = {}) => http("POST", "/sedra/app/ai/authorizations", { token: owner, body: { tenant: QA, access: "read_only", expires_in_days: 1, client: { name: `QA assistant ${rid()}` }, ...extra } })
+  const a = await authorize()
+  assert(a.status === 200 && a.json.connection?.id, `authorize ${a.status} ${JSON.stringify(a.json).slice(0, 200)}`)
+  const b = await authorize({ replace_connection_id: a.json.connection.id })
+  assert(b.status === 200 && b.json.connection?.id, `replace ${b.status} ${JSON.stringify(b.json).slice(0, 200)}`)
+  const list = (await http("GET", `/sedra/app/businesses/${QA}/ai/connections`, { token: owner })).json.connections
+  assert(list.find((x) => x.id === a.json.connection.id)?.status === "revoked", `replaced connection not disconnected: ${JSON.stringify(list.find((x) => x.id === a.json.connection.id))}`)
+  assert(list.find((x) => x.id === b.json.connection.id)?.status === "active", "new connection listed")
+  const log = (await http("POST", "/sedra/app/invoke/operations.audit_log", { token: owner, body: { tenant: QA, input: { limit: 50 } } })).json.data
+  assert(log.some((r) => r.capability === "ai.connections.revoke" && r.status === "success" && r.channel === "oauth"), "replace not audited")
+  const rv = await http("POST", `/sedra/app/businesses/${QA}/ai/connections/${b.json.connection.id}/revoke`, { token: owner })
+  assert(rv.status === 200 && rv.json.status === "revoked", `disconnect ${rv.status}`)
+  const other = await http("POST", `/sedra/app/businesses/${NOQAT}/ai/connections/${a.json.connection.id}/revoke`, { token: owner })
+  assert(other.status === 403 || other.status === 404, `cross-business disconnect ${other.status}`)
 })
 await check("dashboard: per-currency sales, counts and attention (merchant sales, never Sedra revenue)", async () => {
   const d = await http("GET", `/sedra/app/businesses/${QA}/dashboard?environment=sandbox&timezone=Asia/Bahrain`, { token: admin })

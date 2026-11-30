@@ -1,5 +1,5 @@
 const providers = jest.fn(() => ({ email: true, apple: false, google: false, phone: false }))
-jest.mock("../customer-auth", () => ({ customerProviders: () => providers() }))
+jest.mock("../customer-auth-status", () => ({ offeredSignInMethods: () => providers() }))
 const tenantsOfCart = jest.fn()
 jest.mock("../onboarding/commercial-gate", () => ({ tenantsOfCart: (...a: any[]) => tenantsOfCart(...a) }))
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"

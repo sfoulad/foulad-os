@@ -52,7 +52,7 @@ export const SCOPE_INFO: Record<Scope, { en: string; ar: string; group: string }
 
 const HUMAN_ONLY = [
   { en: "Recording, confirming, refunding or reversing payments: AI can only propose; you approve in the Sedra app.", ar: "تسجيل المدفوعات أو تأكيدها أو ردها: المساعد يقترح فقط وأنت توافق في تطبيق سدرة." },
-  { en: "Publishing the website, bulk price changes, deletions and cancellations need your approval.", ar: "نشر الموقع وتغيير الأسعار بالجملة والحذف والإلغاء تحتاج موافقتك." },
+  { en: "Publishing the website, price changes, deletions and cancellations need your approval.", ar: "نشر الموقع وتغيير الأسعار والحذف والإلغاء تحتاج موافقتك." },
   { en: "Team, credentials, payment gateway settings and business verification are never available to AI.", ar: "الفريق وبيانات الدخول وإعدادات بوابات الدفع وتوثيق النشاط لا تتاح للمساعد." },
 ]
 
@@ -220,9 +220,13 @@ export async function authorizeAssistant(c: C, actorIn: Actor, b: z.infer<typeof
     title: "AI assistant connected", body: `${client.name} can now help with ${t.name} (${b.access === "read_only" ? "read only" : "assistant"}). You can change or disconnect it any time.`,
     data: { type: "ai_connection", tenant_id: t.id, connection_id: cl.id, deep_link: `sedra://business/${t.id}/ai`, route: "business.ai" },
   }).catch(() => undefined)
-  if (b.replace_connection_id) {
+  if (b.replace_connection_id && b.replace_connection_id !== cl.id) {
+    // Replace: the earlier connection is found by its seat in this business (MCP-S-03), revoked and audited. A
+    // failure never undoes the approval just given; it is audited as failed so the owner can disconnect it.
     const { revokeConnection } = require("./ai-connections")
-    await revokeConnection(c, actor, t.id, b.replace_connection_id).catch(() => undefined)
+    const outcome: { status: string; error?: string } = await revokeConnection(c, actor, t.id, b.replace_connection_id)
+      .then(() => ({ status: "revoked" }), (e: any) => ({ status: "failed", error: `${e?.code ?? "internal"}: ${e?.message ?? e}` }))
+    await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: actor.id, tenant_id: t.id, capability: "ai.connections.revoke", action_class: "sensitive", status: outcome.status === "revoked" ? "success" : "failed", channel: "oauth", input_redacted: { id: b.replace_connection_id, reason: "replaced", replaced_by: cl.id }, result_summary: { status: outcome.status }, ...(outcome.error ? { error: outcome.error } : {}), duration_ms: 0 }).catch(() => undefined)
   }
   return { token: r.token, connection: { id: cl.id, name: client.name, access: b.access, scopes, role: ACCESS[b.access].role, expires_at: r.api_client.expires_at, tenant: { id: t.id, handle: t.handle, name: t.name } } }
 }

@@ -37,7 +37,7 @@ const WEB = "159424665790-store.apps.googleusercontent.com"
 const pem = privateKey.export({ type: "pkcs8", format: "pem" }) as string
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex")
 const googleToken = (claims: Record<string, unknown>) => jwt.sign({ iss: "https://accounts.google.com", aud: WEB, azp: WEB, email_verified: true, ...claims }, pem, { algorithm: "RS256", keyid: "k", expiresIn: 300 })
-const phoneToken = (sub: string) => jwt.sign({ iss: "https://securetoken.google.com/sedra-test", aud: "sedra-test", sub, phone_number: "+97333001122", firebase: { sign_in_provider: "phone" } }, pem, { algorithm: "RS256", keyid: "k", expiresIn: 300 })
+const phoneToken = (sub: string) => jwt.sign({ iss: "https://securetoken.google.com/sedra-test", aud: "sedra-test", sub, phone_number: "+97333001122", auth_time: Math.floor(Date.now() / 1000), firebase: { sign_in_provider: "phone" } }, pem, { algorithm: "RS256", keyid: "k", expiresIn: 300 })
 
 function world(o: { priorHistory?: boolean } = {}) {
   created.customers.length = 0
@@ -55,6 +55,7 @@ function world(o: { priorHistory?: boolean } = {}) {
   const auth = {
     listProviderIdentities: async (f: any) => pis.filter((p) => p.provider === f.provider && p.entity_id === f.entity_id),
     retrieveAuthIdentity: async (id: string) => ({ id, app_metadata: { customer_id: pis.find((p) => p.auth_identity_id === id)?.customer_id } }),
+    updateProviderIdentities: async (rows: any[]) => { for (const r of rows) Object.assign(pis.find((p) => p.id === r.id) ?? {}, r) },
     createAuthIdentities: jest.fn(async (r: any) => { const id = `ai_${pis.length + 1}`; for (const p of r.provider_identities) pis.push({ id: `pi_${pis.length + 1}`, ...p, auth_identity_id: id, customer_id: r.app_metadata.customer_id, created_at: new Date() }); return { id } }),
   }
   const container = {
