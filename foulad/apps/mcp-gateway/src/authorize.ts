@@ -294,7 +294,7 @@ async function loginPage(env: Env, request: Request, s: string, st: AuthzState, 
   const googleId = googleWebClientId(env.GOOGLE_WEB_CLIENT_ID), appleId = appleServicesId(env.APPLE_SERVICES_ID)
   const google = !!googleId && (p.providers ?? []).some((x: any) => x.id === "google")
   const apple = !!appleId && (p.providers ?? []).some((x: any) => x.id === "apple")
-  const phone = p.phone?.available && p.phone?.web
+  const phone = !!p.phone?.available
   const email = p.email?.available !== false
   const anyLogin = google || apple || email || phone
   let changed = false
@@ -500,8 +500,12 @@ export const authorizeHandler = {
     if (url.pathname === "/authorize/phone" && request.method === "GET") {
       const s = url.searchParams.get("s"); const st = await getState(env, s)
       if (!st) return expired(env)
-      const prov = await core(env, request, "/sedra/app/auth/providers")
-      const web = prov.json?.phone?.available ? prov.json.phone.web : null
+      // Public reCAPTCHA Enterprise and App Check values from Core's merchant phone config (no Firebase Auth config).
+      const cfg = (await core(env, request, "/sedra/app/auth/phone/config").catch(() => null))?.json
+      const ac = cfg?.app_check?.web
+      const web = cfg && cfg.status !== "off" && ac && cfg.recaptcha?.site_key
+        ? { api_key: ac.api_key, app_id: ac.app_id, project_id: ac.project_id, app_check_site_key: ac.site_key, recaptcha_site_key: cfg.recaptcha.site_key }
+        : null
       if (!web) return loginPage(env, request, s!, st, "Phone sign-in is not available yet.")
       return page(env, "Sign in with your mobile", `<h1>Sign in with your mobile number</h1>${clientHeader(st)}
 <div id="phone-app" data-api-key="${esc(web.api_key)}" data-app-id="${esc(web.app_id)}" data-project-id="${esc(web.project_id)}" data-app-check-key="${esc(web.app_check_site_key)}" data-site-key="${esc(web.recaptcha_site_key)}"></div>
@@ -532,7 +536,7 @@ ${FIREBASE_SCRIPTS.map((src) => `<script src="${src}" crossorigin="anonymous"></
       const fs = await formState(); if (!fs) return expired(env)
       const { s, st } = fs
       const appCheck = f("app_check").slice(0, 4000)
-      const r = await core(env, request, "/sedra/app/auth/phone", { body: { provider: "sedra", verification_id: f("verification_id").slice(0, 64), code: f("code").slice(0, 10), device_name: DEVICE_NAME }, headers: appCheck ? { "x-firebase-appcheck": appCheck } : {} })
+      const r = await core(env, request, "/sedra/app/auth/phone/verify", { body: { verification_id: f("verification_id").slice(0, 64), code: f("code").slice(0, 10), device_name: DEVICE_NAME }, headers: appCheck ? { "x-firebase-appcheck": appCheck } : {} })
       if (!r.ok || !r.json?.access_token) return loginPage(env, request, s, st, errText(r.json, "Phone sign-in failed."))
       return signedIn(env, request, s, r.json)
     }

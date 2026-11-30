@@ -12,9 +12,10 @@ import { ONBOARDING_MODULE } from "../../../modules/onboarding"
 import { memoryCounterStore, setCounterStoreForTests } from "../shopper-phone/counters"
 import { setIdentityToolkitTransportForTests } from "../shopper-phone/identity-toolkit"
 import { setAppCheckVerifierForTests } from "../shopper-phone/app-check"
-import { setFirebaseTokenVerifierForTests, startPhoneSignIn, verifyPhoneSignIn } from "../shopper-phone/flow"
+import { phoneConfig, setFirebaseTokenVerifierForTests, startPhoneSignIn, verifyPhoneSignIn } from "../shopper-phone/flow"
 import { PHONE_SMS_DEFAULTS, setPhoneSmsSnapshotForTests } from "../shopper-phone/settings"
 import { phoneProviderStatus, verifyProof } from "../onboarding/phone"
+import { GET as providersGET } from "../../../api/foulad/app/auth/providers/route"
 
 const WEB = "1:123456789:web:abc"
 const ENV = {
@@ -113,5 +114,28 @@ describe("iOS clients", () => {
     await startPhoneSignIn(container(), { phone: "+97336007020", recaptcha: ios, purpose: "merchant" }, { ip: "203.0.113.2", appCheckHeader: APP_CHECK, env: { ...ENV, SEDRA_PHONE_RECAPTCHA_IOS_SITE_KEY: "ios-key" } })
     expect(bodies[0].event.siteKey).toBe("ios-key")
     await expect(startPhoneSignIn(container(), { phone: "+97336007021", recaptcha: ios, purpose: "merchant" }, { ip: "203.0.113.3", appCheckHeader: APP_CHECK, env: ENV })).rejects.toMatchObject({ details: { reason: "provider_error" } })
+  })
+})
+
+describe("merchant phone config and the providers route", () => {
+  const WEB_ENV = { ...ENV, FIREBASE_WEB_API_KEY: "web-key", FIREBASE_WEB_APP_ID: WEB, FIREBASE_APP_CHECK_SITE_KEY: "ac-key" }
+  it("merchant config: merchant status, reCAPTCHA site key and App Check web app values; no Firebase Auth config", async () => {
+    const cfg: any = await phoneConfig(container(), { country: "BH" }, WEB_ENV, "merchant")
+    expect(cfg.status).toBe("production")
+    expect(cfg.recaptcha.site_key).toBe("site-key")
+    expect(cfg.app_check.web).toEqual({ api_key: "web-key", app_id: WEB, project_id: "proj", site_key: "ac-key" })
+    expect(JSON.stringify(cfg)).not.toMatch(/auth_domain|firebaseapp\.com/)
+    expect((await phoneConfig(container(), { country: "BH" }, { ...WEB_ENV, SEDRA_PHONE_VERIFICATION: "" }, "merchant")).status).toBe("off")
+    // The shopper contract (#80) is unchanged: no web block.
+    expect((await phoneConfig(container(), { country: "BH" }, WEB_ENV) as any).app_check.web).toBeUndefined()
+  })
+  it("GET /sedra/app/auth/providers no longer returns phone.web; it names the Core endpoints", async () => {
+    Object.assign(process.env, { FIREBASE_WEB_API_KEY: "web-key", FIREBASE_WEB_APP_ID: WEB, FIREBASE_APP_CHECK_SITE_KEY: "ac-key" })
+    setPhoneSmsSnapshotForTests({ loaded_at: Date.now(), sms_enabled: true, daily_limit: 10, monthly_limit: 300, breaker_open_until: null })
+    let out: any
+    const res: any = { status() { return res }, json(b: any) { out = b; return res }, setHeader() {}, header() { return res } }
+    await providersGET({ scope: container(), headers: {}, query: {}, ip: "203.0.113.9", socket: {} } as any, res)
+    expect(out.phone).toEqual({ available: true, production: true, config: "/sedra/app/auth/phone/config", start: "/sedra/app/auth/phone/start", verify: "/sedra/app/auth/phone/verify" })
+    expect(out.phone.web).toBeUndefined()
   })
 })

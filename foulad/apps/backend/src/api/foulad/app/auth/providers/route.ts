@@ -7,8 +7,8 @@ import { phoneProviderStatus } from "../../../../../lib/foulad/onboarding/phone"
 
 /**
  * GET /sedra/app/auth/providers — sign-in methods enabled in this deployment (render buttons from this).
- * Additive: `email` (6-digit email codes) and `phone` (merchant phone sign-in through Core-sent SMS: `start` is the
- * endpoint that sends the code; `web` carries the public reCAPTCHA Enterprise and App Check configuration for web pages).
+ * Additive: `email` (6-digit email codes) and `phone` (merchant phone sign-in through Core-sent SMS: `config`, `start` and
+ * `verify` are the endpoints). No Firebase web configuration is returned (ADR 0018: clients never send SMS themselves).
  */
 export const GET = appRoute({ auth: false, limit: 60 }, async (req: any) => {
   // Email codes are off once the monthly sending cap is reached (email-budget.ts), for merchants as for shoppers.
@@ -18,13 +18,13 @@ export const GET = appRoute({ auth: false, limit: 60 }, async (req: any) => {
   return {
     providers: listIdentityProviders(),
     email: { available: offeredSignInMethods().email },
-    // ADR 0018: Core sends the SMS (POST /sedra/app/auth/phone/start). Clients no longer use Firebase Auth; `web`
-    // carries only what a web page needs for reCAPTCHA Enterprise and App Check (public values).
+    // ADR 0018: Core sends the SMS. Clients do not use Firebase Auth, so no Firebase web configuration is returned here;
+    // the public reCAPTCHA and App Check values are at the `config` endpoint.
     phone: {
-      available: sedra, production: ph.production, start: sedra ? "/sedra/app/auth/phone/start" : null,
-      web: sedra && process.env.FIREBASE_WEB_API_KEY && process.env.FIREBASE_WEB_APP_ID && process.env.FIREBASE_APP_CHECK_SITE_KEY && process.env.SEDRA_PHONE_RECAPTCHA_SITE_KEY
-        ? { api_key: process.env.FIREBASE_WEB_API_KEY, app_id: process.env.FIREBASE_WEB_APP_ID, project_id: process.env.FIREBASE_PROJECT_ID, app_check_site_key: process.env.FIREBASE_APP_CHECK_SITE_KEY, recaptcha_site_key: process.env.SEDRA_PHONE_RECAPTCHA_SITE_KEY }
-        : null,
+      available: sedra, production: ph.production,
+      config: sedra ? "/sedra/app/auth/phone/config" : null,
+      start: sedra ? "/sedra/app/auth/phone/start" : null,
+      verify: sedra ? "/sedra/app/auth/phone/verify" : null,
     },
   }
 })

@@ -178,8 +178,10 @@ settings shows each app's API key; Google Cloud > Credentials lists them.
 
 **Only after** PR `feat/merchant-phone-core-sms` is deployed: merchant `/me/phone`, merchant phone sign-in and the MCP
 phone page then use Core-sent SMS, and no Sedra client calls Identity Toolkit. Before doing this, confirm with Core:
-- the deployed Core has `POST /sedra/app/auth/phone/start`, and `GET /sedra/app/auth/providers` returns `phone.start`
-  (no `auth_domain` in `phone.web`);
+- the deployed Core has `POST /sedra/app/auth/phone/start` and `/verify`, and `GET /sedra/app/auth/providers` returns
+  `phone.start` and no `phone.web` (no Firebase web configuration at all);
+- `GET https://mcp.sedra.one/authorize/phone?...` loads no `firebase-auth` script and its CSP names no
+  `identitytoolkit.googleapis.com` or `securetoken.googleapis.com`;
 - the Sedra iOS app build in use sends no Identity Toolkit requests (it ships FirebaseAppCheck only, no FirebaseAuth).
 
 Optional, not a spending control: Google Cloud > APIs and services > Identity Toolkit API > **Quotas**. Lowering
@@ -198,7 +200,7 @@ Service `sedra-backend` unless noted. Secrets are marked; never paste values int
 | `SEDRA_PHONE_RECAPTCHA_SITE_KEY` | Railway | reCAPTCHA Enterprise site key for phone (step 6) | no |
 | `SEDRA_PHONE_RECAPTCHA_HOSTNAMES` | Railway | `sedra.one,www.sedra.one,mcp.sedra.one` once the MCP phone page is used (default `sedra.one,www.sedra.one`) | no |
 | `SEDRA_PHONE_RECAPTCHA_IOS_SITE_KEY` | Railway | reCAPTCHA Enterprise iOS key that Identity Platform provisions for phone (`getRecaptchaConfig` with `clientType=CLIENT_TYPE_IOS`) | no |
-| `FIREBASE_WEB_APP_ID`, `FIREBASE_APP_CHECK_SITE_KEY` | Railway | web App ID and App Check site key, for the MCP phone page (`/sedra/app/auth/providers` `phone.web`) | no |
+| `FIREBASE_WEB_APP_ID`, `FIREBASE_APP_CHECK_SITE_KEY` | Railway | web App ID and App Check site key, for the MCP phone page (`/sedra/app/auth/phone/config` `app_check.web`) | no |
 | `SEDRA_PHONE_VERIFICATION` | Railway | `1` turns on merchant phone verification (Core-sent SMS, same budget). Leave unset until validated | no |
 | `FIREBASE_APP_CHECK_APP_IDS` | Railway | web and iOS App IDs, comma-separated (step 7). **Required** | no |
 | `SEDRA_PHONE_APP_CHECK` | Railway | leave unset (required in production). `optional` only for a short diagnosis | no |

@@ -125,7 +125,8 @@ prices, deletions and cancellations become approvals). `payments:sensitive` can 
 
 | Endpoint | Who | Purpose |
 | --- | --- | --- |
-| `GET /sedra/app/auth/providers` | public | Additive: `email.available`; `phone { available, production, web }` (the public Firebase web config appears only when merchant phone sign-in is enabled) |
+| `GET /sedra/app/auth/providers` | public | Additive: `email.available`; `phone { available, production, config, start, verify }` (Core endpoint paths; no Firebase web configuration, ADR 0018) |
+| `GET /sedra/app/auth/phone/config` | public | Merchant phone status, reCAPTCHA Enterprise site key and `app_check.web` (public values the phone page needs for App Check) |
 | `GET /sedra/app/ai/permissions` | public | Access levels, every permission (en/ar) and what stays human-only |
 | `GET /sedra/app/ai/authorization-options?client_name&client_id&redirect_uri` | signed-in person | `client { name, identity (verified_domain \| unverified), verified_domain, verified_platform, metadata_host, redirect_host, client_id }`; `businesses[] { tenant_id, name, role, can_authorize, reason (owner_only, business_suspended, phone_verification_required), existing_connections[] }` (same `client_id` and redirect host only); `access_levels[]`; `human_only[]`; `expiry_days` |
 | `POST /sedra/app/ai/authorizations` | owner, people only | `{ tenant, access: read_only \| assistant, scopes?, intersect_scopes?, expires_in_days?, client { name, client_id, redirect_uri }, replace_connection_id? }` returns the credential **once** plus `connection`. Reasons: `scope_not_allowed`, `no_scopes`, `business_suspended`, `tenant_forbidden`. |
@@ -286,9 +287,11 @@ Phone sign-in appears automatically when Core enables merchant phone verificatio
 Core-sent SMS configured, ADR 0018). The page `/authorize/phone` loads no Firebase Auth: only the Firebase app and App
 Check builds and the reCAPTCHA Enterprise loader. It posts the phone number to `/authorize/phone/start`, and the
 gateway asks Core to send the code (`POST /sedra/app/auth/phone/start`, with the shopper's signed IP, the reCAPTCHA
-token pair and the App Check token). The code page posts to `/authorize/phone`, which signs in with
-`{ provider: "sedra", verification_id, code }`. Core's configuration supplies the public web keys
-(`FIREBASE_WEB_API_KEY`, `FIREBASE_WEB_APP_ID`, `FIREBASE_APP_CHECK_SITE_KEY`, `SEDRA_PHONE_RECAPTCHA_SITE_KEY`).
+token pair and the App Check token). The code page posts to `/authorize/phone`, which signs in through
+`POST /sedra/app/auth/phone/verify` `{ verification_id, code }`. The page reads its public keys from
+`GET /sedra/app/auth/phone/config` (Core's `FIREBASE_WEB_API_KEY`, `FIREBASE_WEB_APP_ID`, `FIREBASE_APP_CHECK_SITE_KEY`,
+`SEDRA_PHONE_RECAPTCHA_SITE_KEY`); it shows no phone form unless that config is on and complete (fail closed). The
+page's CSP allows no Identity Toolkit or securetoken host.
 Add `mcp.sedra.one` to the reCAPTCHA keys' domains and to `SEDRA_PHONE_RECAPTCHA_HOSTNAMES`. It is off in
 production.
 

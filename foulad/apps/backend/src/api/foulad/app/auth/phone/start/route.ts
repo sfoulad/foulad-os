@@ -7,8 +7,8 @@ import { phoneClientIp, startPhoneSignIn } from "../../../../../../lib/foulad/sh
  * POST /sedra/app/auth/phone/start — sends a merchant verification code through Core (ADR 0018): the same flow,
  * limits and global SMS budget as shopper phone sign-in (country allowlist, App Check `X-Firebase-AppCheck`, Core's
  * reCAPTCHA Enterprise assessment, per-number and per-IP limits). Returns `verification_id`; then
- * POST /sedra/app/auth/phone (sign-in) or POST /sedra/app/me/phone (verify or change the number) with
- * `{ provider: "sedra", verification_id, code }`. Public (sign-in starts without a session).
+ * POST /sedra/app/auth/phone/verify `{ verification_id, code }` (sign-in) or POST /sedra/app/me/phone
+ * `{ provider: "sedra", verification_id, code }` (verify or change the number). Public (sign-in starts without a session).
  */
 export const POST = appRoute({ auth: false, limit: 10, body: z.object({
   phone: z.string().min(4).max(32),

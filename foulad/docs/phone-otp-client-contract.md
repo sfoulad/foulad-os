@@ -16,7 +16,7 @@ for real numbers.
 | Who | Send the code | Check the code |
 | --- | --- | --- |
 | Shopper (web) | `POST /sedra/customer/auth/phone/start` | `POST /sedra/customer/auth/phone/verify` `{ verification_id, code }` returns a customer token |
-| Merchant sign-in (app, MCP) | `POST /sedra/app/auth/phone/start` | `POST /sedra/app/auth/phone` `{ provider: "sedra", verification_id, code, device_name? }` returns an app session |
+| Merchant sign-in (app, MCP) | `POST /sedra/app/auth/phone/start` | `POST /sedra/app/auth/phone/verify` `{ verification_id, code, device_name? }` returns an app session |
 | Merchant number (signed in) | `POST /sedra/app/auth/phone/start` | `POST /sedra/app/me/phone` `{ provider: "sedra", verification_id, code }` |
 
 Start body (both start routes):
@@ -46,8 +46,10 @@ Start response: `{ verification_id, phone_masked, country, expires_in: 600, rese
 **Headers on start AND check:** `X-Firebase-AppCheck: <App Check token>`. It is required in production. Core verifies
 it and accepts only the web and iOS app IDs of project `sedra-d53d4`.
 
-Merchant `GET /sedra/app/auth/providers` returns `phone.available`, `phone.production`, `phone.start` and, for web
-pages, `phone.web { api_key, app_id, project_id, app_check_site_key, recaptcha_site_key }` (public values).
+Merchant `GET /sedra/app/auth/providers` returns `phone { available, production, config, start, verify }` and no
+Firebase web configuration. `GET /sedra/app/auth/phone/config` gives the merchant phone `status`, the reCAPTCHA
+Enterprise site key and, for web pages, `app_check.web { api_key, app_id, project_id, site_key }` (public values, App
+Check only). `POST /sedra/app/auth/phone` with `provider: "sedra"` still works and behaves like `/verify`.
 
 ## 2. iOS (Sedra-Apple)
 

@@ -43,8 +43,10 @@ Other fields: `phone` (`verified`, `phone_masked`, `country`, `verified_at`, `pr
 
 | Endpoint | Body | Notes |
 | --- | --- | --- |
+| `GET /auth/phone/config` | `country?`, `locale?` (query) | Merchant phone `status` (off, test_only, production), countries, reCAPTCHA Enterprise site key, App Check requirement and `app_check.web` (public Firebase web app values for App Check only). No Firebase Auth configuration. Public. |
 | `POST /auth/phone/start` | `phone`, `country?`, `locale?`, `recaptcha: { token, assessment_token, version, client }` + header `X-Firebase-AppCheck` | Core sends the 6-digit code (ADR 0018): the same flow, limits and global SMS budget as shopper phone sign-in. Returns `verification_id`. Public. |
-| `POST /auth/phone` | `provider: "sedra"`, `verification_id`, `code`, `device_name?` (+ `X-Firebase-AppCheck`) | Merchant sign-in with a phone number. The account that owns this verified number signs in. Otherwise a new account is created with the number already verified. |
+| `POST /auth/phone/verify` | `verification_id`, `code`, `device_name?` (+ `X-Firebase-AppCheck`) | Merchant sign-in with the code Core sent. The account that owns this verified number signs in. Otherwise a new account is created with the number already verified. |
+| `POST /auth/phone` | `provider: "sedra"` with the `/auth/phone/verify` body; `provider: "dev"` or `"firebase"` for fictional test numbers only | Older form of the same sign-in, kept for existing clients. A Firebase token for a real number gets 409 `phone_flow_required`. |
 | `POST /auth/email/start` | `email`, `locale?` | 6-digit email code for merchant accounts. Its code store is separate from shoppers'. |
 | `POST /auth/email/verify` | `email`, `code`, `device_name?` | Signs in to the account with this verified email, or creates one. |
 | `GET /me/phone` | – | Masked number, history, `required`, `providers`, `test_numbers_only`. |

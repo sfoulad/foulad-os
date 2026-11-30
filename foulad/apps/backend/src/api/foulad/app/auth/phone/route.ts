@@ -5,8 +5,9 @@ import { clientIp } from "../../../../../lib/foulad/client-ip"
 import { APP_CHECK_HEADER } from "../../../../../lib/foulad/shopper-phone/app-check"
 
 /**
- * POST /sedra/app/auth/phone — merchant sign-in with a verified mobile number (Firebase phone ID token). The account
- * that owns this verified number signs in; otherwise a new account is created with the number already verified.
+ * POST /sedra/app/auth/phone — merchant sign-in with a verified mobile number. Provider `sedra` (a code Core sent, the
+ * same as POST /sedra/app/auth/phone/verify); `firebase` and `dev` are for fictional test numbers only (ADR 0018). The
+ * account that owns this verified number signs in; otherwise a new account is created with the number already verified.
  */
 export const POST = appRoute({ auth: false, limit: 10, body: z.object({
   provider: z.enum(["sedra", "firebase", "dev"]).optional().describe("sedra: Core-sent SMS (default when verification_id is given); firebase: test numbers only"),
