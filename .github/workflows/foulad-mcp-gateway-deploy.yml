@@ -40,21 +40,55 @@ jobs:
         run: npx tsc --noEmit
       - name: Offline tests (the e2e tests that need a live gateway are left out)
         run: node --test $(ls test/*.test.mjs | grep -vE 'mcp-e2e|oauth-flow')
-      - name: Deploy (wrangler)
+      - name: Record the version that is live now (for rollback)
+        id: before
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_MCP_DEPLOY_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || { echo "::error::Environment production-deploy lacks CLOUDFLARE_MCP_DEPLOY_TOKEN or CLOUDFLARE_ACCOUNT_ID."; exit 1; }
-          npx wrangler deploy --message "foulad/main ${GITHUB_SHA::10} (run ${GITHUB_RUN_ID})"
-      - name: Verify the gateway answers
+          # Only the version id is kept (the JSON also names the deploying account's email; it is not printed).
+          v=$(npx wrangler deployments status --json 2>/dev/null | jq -r '[.versions[]? | select((.percentage // 100) > 0) | (.version_id // .versionId)][0] // empty' || true)
+          [[ "$v" =~ ^[0-9a-f-]{36}$ ]] || v=""
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Live version of foulad-os-mcp before the deploy: ${v:-unknown}"
+          echo "- foulad-os-mcp before: \`${v:-unknown}\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Deploy (wrangler)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_MCP_DEPLOY_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
+          npx wrangler deploy --message "foulad/main ${GITHUB_SHA::10} (run ${GITHUB_RUN_ID})"
+          npx wrangler deployments list 2>&1 | grep -viE 'author|@' | tail -25
+      - name: Verify the gateway (protected-resource metadata and the authorize page)
+        run: |
+          ok=0
           for i in $(seq 1 12); do
-            r=$(curl -sf https://mcp.sedra.one/.well-known/oauth-protected-resource | jq -r .resource 2>/dev/null || true)
-            [ "$r" = "https://mcp.sedra.one" ] && { echo "mcp.sedra.one answers with the canonical resource."; exit 0; }
+            code=$(curl -s -o "$RUNNER_TEMP/prm.json" -w '%{http_code}' https://mcp.sedra.one/.well-known/oauth-protected-resource || true)
+            r=$(jq -r .resource "$RUNNER_TEMP/prm.json" 2>/dev/null || true)
+            if [ "$code" = 200 ] && [ "$r" = "https://mcp.sedra.one" ]; then ok=1; break; fi
             sleep 10
           done
-          echo "::error::mcp.sedra.one did not answer as expected after the deploy (roll back: npx wrangler rollback, with the same token)."; exit 1
+          [ "$ok" = 1 ] || { echo "::error::GET /.well-known/oauth-protected-resource: HTTP $code, resource '$r' (expected 200 and https://mcp.sedra.one)."; exit 1; }
+          echo "protected-resource metadata: 200, canonical resource."
+          # The authorize page as Claude (claude.ai) opens it: its public client metadata URL, its registered callback,
+          # a throwaway PKCE challenge. Nothing is signed in or created; the page only stores a short-lived state.
+          cc=$(openssl rand -hex 32 | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+          q="response_type=code&client_id=https%3A%2F%2Fclaude.ai%2Foauth%2Fmcp-oauth-client-metadata&redirect_uri=https%3A%2F%2Fclaude.ai%2Fapi%2Fmcp%2Fauth_callback&code_challenge=$cc&code_challenge_method=S256&state=deploy-check&resource=https%3A%2F%2Fmcp.sedra.one"
+          code=$(curl -s -o "$RUNNER_TEMP/authz.html" -w '%{http_code}' "https://mcp.sedra.one/authorize?$q" || true)
+          [ "$code" = 200 ] && grep -q 'action="/authorize/email/start"' "$RUNNER_TEMP/authz.html" \
+            || { echo "::error::GET /authorize: HTTP $code, or the sign-in form is missing."; exit 1; }
+          echo "authorize page: 200, sign-in form present."
+          grep -q 'accounts.google.com/gsi/client' "$RUNNER_TEMP/authz.html" && echo "  Google sign-in: offered" || echo "  Google sign-in: not offered (not configured)"
+          grep -q 'appleid-signin-client-id' "$RUNNER_TEMP/authz.html" && echo "  Apple sign-in: offered" || echo "  Apple sign-in: not offered (not configured)"
+      - name: How to roll back
+        if: failure() && steps.before.outputs.version != ''
+        env:
+          PREV: ${{ steps.before.outputs.version }}
+        run: |
+          echo "::error::Roll back from a trusted machine with the production-deploy token, or re-run this workflow on the previous commit:"
+          echo "  cd foulad/apps/mcp-gateway && npx wrangler rollback $PREV --message 'rollback after failed verification'"
+          echo "- **Rollback:** \`npx wrangler rollback $PREV\` (foulad/apps/mcp-gateway)" >> "$GITHUB_STEP_SUMMARY"
 
   acceptance:
     needs: deploy

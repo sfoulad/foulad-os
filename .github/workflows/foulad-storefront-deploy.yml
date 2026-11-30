@@ -1,0 +1,138 @@
+# Deploys the storefront Worker (foulad/apps/storefront) to its Cloudflare environments:
+#   foulad -> foulad-os-store-foulad (foulad.sedra.one)   midad  -> foulad-os-store-midad (midad.sedra.one)
+#   market -> foulad-os-store-market (market.sedra.one)   sites  -> sedra-sites (sites.sedra.one; sedra.one/<address>)
+# Dispatch-only, from foulad/main, in the protected environment `production-deploy` (required reviewer, branch rule
+# foulad/main). The Cloudflare token lives only there; cloud development sessions cannot deploy Workers.
+# Runbook, token permissions and rollback: foulad/docs/release-and-qa-runbook.md ("Protected deployment").
+name: foulad-storefront-deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      envs:
+        description: "Comma-separated storefront environments to deploy (any of foulad, midad, market, sites)"
+        type: string
+        default: "foulad,midad,market,sites"
+
+permissions: {}
+
+concurrency:
+  group: sedra-storefront-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'sfoulad/sedra' && github.ref == 'refs/heads/foulad/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production-deploy
+      url: https://market.sedra.one
+    permissions:
+      contents: read
+    defaults: { run: { working-directory: foulad/apps/storefront } }
+    steps:
+      - name: Validate the environment list
+        id: envs
+        working-directory: .
+        env:
+          ENVS_INPUT: ${{ inputs.envs }}
+        run: |
+          list=""
+          for e in $(printf '%s' "$ENVS_INPUT" | tr ',' ' '); do
+            case "$e" in foulad|midad|market|sites) case " $list " in *" $e "*) ;; *) list="$list $e" ;; esac ;;
+              *) echo "::error::Unknown storefront environment '$e' (allowed: foulad, midad, market, sites)."; exit 1 ;; esac
+          done
+          list="${list# }"; [ -n "$list" ] || { echo "::error::No environment selected."; exit 1; }
+          echo "list=$list" >> "$GITHUB_OUTPUT"; echo "Deploying: $list"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: "22.22" } # no dependency cache in a job that holds the deploy token
+      - run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests (offline)
+        run: npm run test:unit
+
+      - name: Record the live version of each environment (for rollback)
+        id: before
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_MCP_DEPLOY_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ENVS: ${{ steps.envs.outputs.list }}
+        run: |
+          [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || { echo "::error::Environment production-deploy lacks CLOUDFLARE_MCP_DEPLOY_TOKEN or CLOUDFLARE_ACCOUNT_ID."; exit 1; }
+          echo "## Storefront deploy (${GITHUB_SHA::10})" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Env | Version before |" >> "$GITHUB_STEP_SUMMARY"; echo "| --- | --- |" >> "$GITHUB_STEP_SUMMARY"
+          : > "$RUNNER_TEMP/before.txt"
+          for e in $ENVS; do
+            # Only the version id is kept (the JSON also names the deploying account's email; it is not printed).
+            v=$(npx wrangler deployments status --env "$e" --json 2>/dev/null | jq -r '[.versions[]? | select((.percentage // 100) > 0) | (.version_id // .versionId)][0] // empty' || true)
+            [[ "$v" =~ ^[0-9a-f-]{36}$ ]] || v=""
+            echo "$e ${v:-unknown}" >> "$RUNNER_TEMP/before.txt"
+            echo "$e: live version before the deploy ${v:-unknown}"
+            echo "| $e | \`${v:-unknown}\` |" >> "$GITHUB_STEP_SUMMARY"
+          done
+          cp "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/rollback.txt"
+
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_MCP_DEPLOY_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ENVS: ${{ steps.envs.outputs.list }}
+        run: |
+          for e in $ENVS; do
+            echo "::group::wrangler deploy --env $e"
+            npx wrangler deploy --env "$e" --message "foulad/main ${GITHUB_SHA::10} (run ${GITHUB_RUN_ID})" || { echo "::endgroup::"; echo "::error::Deploy of $e failed."; exit 1; }
+            echo "::endgroup::"
+            echo "deployed=$e" >> "$RUNNER_TEMP/deployed.txt"
+          done
+          for e in $ENVS; do
+            echo "::group::wrangler deployments list --env $e"
+            npx wrangler deployments list --env "$e" 2>&1 | grep -viE 'author|@' | tail -25
+            echo "::endgroup::"
+          done
+
+      - name: Verify the live storefronts
+        working-directory: .
+        run: |
+          fail=0
+          check200() { # url
+            local code; code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$1" || true)
+            if [ "$code" = 200 ]; then echo "ok   200 $1"; else echo "::error::$1 returned HTTP $code (expected 200)."; fail=1; fi
+          }
+          # The open-redirect fix (#52): a backslash path must never send the shopper to another host.
+          nohostjump() { # origin
+            local url="$1/lang/en?next=/%5Cexample.com" code loc abs host
+            for i in 1 2 3; do code=$(curl -s -o /dev/null -D "$RUNNER_TEMP/h.txt" -w '%{http_code}' --max-time 20 "$url" || true); [ "$code" != 000 ] && break; sleep 5; done
+            loc=$(grep -i '^location:' "$RUNNER_TEMP/h.txt" | head -1 | cut -d' ' -f2- | tr -d '\r')
+            abs=$(curl -s -o /dev/null -w '%{redirect_url}' --max-time 20 "$url" || true)
+            host=$(printf '%s' "$abs" | sed -E 's#^(https?://[^/?#]+).*#\1#')   # resolved origin
+            case "$code" in 30[1278]) ;; *) echo "::error::$url returned HTTP $code (expected a redirect)."; fail=1; return ;; esac
+            if [ "$host" = "$1" ] && ! printf '%s' "$loc" | grep -qE '^(//|/\\|/%5[cC])|example\.com'; then
+              echo "ok   $code $url -> $loc (same origin)"
+            else
+              echo "::error::$url redirects to '$loc' (resolved origin '$host'): open redirect."; fail=1
+            fi
+          }
+          for i in $(seq 1 6); do [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 https://market.sedra.one/ || true)" = 200 ] && break; sleep 10; done
+          check200 https://market.sedra.one/
+          check200 https://sedra.one/fouladstore
+          nohostjump https://market.sedra.one
+          if [ "$fail" != 0 ]; then
+            echo "Verification failed; see 'How to roll back'."; exit 1
+          fi
+          echo "- Verified: market.sedra.one 200, sedra.one/fouladstore 200, /lang redirect stays on the same origin." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: How to roll back
+        if: failure() && steps.before.outcome == 'success'
+        working-directory: .
+        run: |
+          echo "::error::Storefront deploy or verification failed. Roll back each deployed environment to its previous version (production-deploy token, from foulad/apps/storefront):"
+          echo "### Rollback" >> "$GITHUB_STEP_SUMMARY"
+          while read -r e v; do
+            if [ "$v" = unknown ]; then line="$e: previous version unknown; run 'npx wrangler deployments list --env $e' and roll back to the version before this run"
+            else line="npx wrangler rollback --env $e $v --message 'rollback after failed verification'"; fi
+            echo "  $line"; echo "- \`$line\`" >> "$GITHUB_STEP_SUMMARY"
+          done < "$RUNNER_TEMP/rollback.txt"

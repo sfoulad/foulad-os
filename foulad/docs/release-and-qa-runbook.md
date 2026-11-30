@@ -33,6 +33,10 @@ Owner-approved order for 2026-11-30 (authoritative list: `sfoulad/sedra-internal
 | 5 | #45 Living Office core (CORE-014) | queued |
 | then | #34, #37, #39, #41, #40 (CORE-016 to CORE-020), one at a time | queued |
 
+Workers changes are not deployed by a merge. The storefront open-redirect fix (#52, merged on `foulad/main`) and MCP
+Google/Apple sign-in (#54) go live only through `foulad-storefront-deploy` and `foulad-mcp-gateway-deploy` (section
+"Protected deployment"), so they wait for #32 and the owner's P2/P3.
+
 Every release follows the same steps:
 
 1. The branch is up to date with `foulad/main` (normal merge, no force push), CI is green, and an independent review
@@ -400,18 +404,43 @@ would be broader than the credentials it stores.
 
 - **Backend:** no token. Railway deploys `foulad/main` through its GitHub integration.
   `foulad-production-acceptance` starts when Railway reports success and waits for approval.
+Workers are deployed **only** through these two workflows. The cloud development session's Cloudflare token can no
+longer deploy Workers (403 on `workers/scripts/*/versions`), by design: deploy rights live in `production-deploy`,
+behind the owner's approval.
+
 - **MCP gateway Worker** (`foulad-os-mcp`, mcp.sedra.one): `foulad-mcp-gateway-deploy`.
   - Dispatch-only from `foulad/main`, in environment `production-deploy`.
-  - Runs `npm ci`, the typecheck and the offline tests, then `wrangler deploy`, then checks that mcp.sedra.one
-    answers with its canonical resource.
+  - Runs `npm ci`, the typecheck and the offline tests, records the live version, runs `wrangler deploy`, then
+    `wrangler deployments list`.
+  - Verifies: `GET https://mcp.sedra.one/.well-known/oauth-protected-resource` is 200 with resource
+    `https://mcp.sedra.one`, and the authorize page loads (200 with the sign-in form) for Claude's public client
+    metadata URL and callback with a throwaway PKCE challenge. It reports whether Google and Apple sign-in are
+    offered (informational; they depend on Worker configuration). Nothing is signed in or created.
   - Optionally starts the production acceptance checklist afterwards.
-  - Roll back with `wrangler rollback` (same token, from a trusted machine) or by redeploying the previous commit.
-- **Cloudflare token for `CLOUDFLARE_MCP_DEPLOY_TOKEN`** (dashboard → My Profile → API Tokens → Create custom token):
-  - Account → Workers Scripts → Edit, for the Sedra account only.
-  - Zone → Workers Routes → Edit, for zone `sedra.one` only (needed for the custom-domain route).
+  - On failure the summary prints `npx wrangler rollback <previous version>` (run from `foulad/apps/mcp-gateway`
+    with the same token on a trusted machine), or redeploy the previous commit.
+- **Storefront Worker** (`foulad/apps/storefront`): `foulad-storefront-deploy`.
+  - Environments: `foulad` → `foulad-os-store-foulad` (foulad.sedra.one), `midad` → `foulad-os-store-midad`
+    (midad.sedra.one), `market` → `foulad-os-store-market` (market.sedra.one), `sites` → `sedra-sites`
+    (sites.sedra.one and `sedra.one/<address>`). Input `envs` (comma-separated), default all four.
+  - Dispatch-only from `foulad/main`, in `production-deploy`. Runs `npm ci`, `npm run typecheck`,
+    `npm run test:unit`, records each environment's live version, deploys them one by one, then lists
+    `wrangler deployments list --env <env>`.
+  - Verifies: `https://market.sedra.one/` and `https://sedra.one/fouladstore` return 200, and
+    `https://market.sedra.one/lang/en?next=/%5Cexample.com` redirects on the same origin (the open-redirect fix, #52).
+  - On failure the summary lists, per environment, `npx wrangler rollback --env <env> <previous version>` (run
+    from `foulad/apps/storefront`).
+- **Cloudflare token `CLOUDFLARE_MCP_DEPLOY_TOKEN`** (one token for both workflows, despite its name; dashboard →
+  My Profile → API Tokens → Create custom token):
+  - Account → Workers Scripts → Edit, for the Sedra account only. This covers `foulad-os-mcp`,
+    `foulad-os-store-foulad`, `foulad-os-store-midad`, `foulad-os-store-market` and `sedra-sites`.
+  - Zone → Workers Routes → Edit, for zone `sedra.one` only (the custom-domain routes: mcp, foulad, midad, market,
+    sites). If `wrangler deploy` reports that a custom domain cannot be attached, add only what it names for zone
+    `sedra.one` (for example Zone → DNS → Edit) and nothing account-wide.
   - Client IP filtering: none (runner IPs vary). TTL: up to 1 year, then rotate.
-  - Cloudflare cannot limit a token to one Worker. This token can also edit the other Workers in the account
-    (storefront, media, backup-ingest). The only stricter option is a separate Cloudflare account for the gateway.
+  - Kept only in `production-deploy`; never in a cloud session, repository secret or `production-qa`.
+  - Cloudflare cannot limit a token to named Workers: it can also edit the other Workers in the account (media,
+    backup-ingest). The only stricter option is a separate Cloudflare account.
   - If `wrangler deploy` asks for more, add only "Account → Account Settings → Read".
 
 ### What a cloud development session can do without `RAILWAY_TOKEN` and `CLOUDFLARE_API_TOKEN`
@@ -425,7 +454,7 @@ would be broader than the credentials it stores.
   - coordinate other sessions.
 - **Cannot:**
   - read Railway variables or logs, change Railway settings or redeploy by hand;
-  - deploy, roll back or tail the Worker by hand;
+  - deploy, roll back or tail any Worker by hand (its Cloudflare token has no Workers deploy rights);
   - run the production suites in GitHub Actions without the owner's approval of `production-qa`;
   - set GitHub secrets.
 
@@ -438,8 +467,8 @@ would be broader than the credentials it stores.
 | `QA_OPERATOR_TOKEN` | QA operator API client: manager on qa-shop, preset operator | onboarding-prod, address, app, customer-accounts, merchant-ai, offline-payments | GitHub environment secret, `production-qa` | owner, from the re-issue artifact | 365-day expiry; re-issue, verify, then revoke the old one |
 | `QA_ISOLATION_READONLY_TOKEN`, `QA_FINANCE_TOKEN` | MCP gateway e2e tests and local `acceptance.mjs` only | not the production list | not needed now | — | — |
 | `QA_REISSUE_PUBLIC_KEY` | RSA public key the re-issue encrypts for | credential re-issue | GitHub environment **variable**, `production-qa` | owner, by `1-prepare.sh` (private key stays in `~/.sedra-handover/`) | when the private key may be exposed |
-| `CLOUDFLARE_MCP_DEPLOY_TOKEN` | Workers deploy for the MCP gateway | `foulad-mcp-gateway-deploy` | GitHub environment secret, `production-deploy` | owner | yearly (token TTL) or on leak |
-| `CLOUDFLARE_ACCOUNT_ID` | account id for wrangler | `foulad-mcp-gateway-deploy` | GitHub environment secret, `production-deploy` (the workflow reads `secrets.CLOUDFLARE_ACCOUNT_ID`) | owner | — |
+| `CLOUDFLARE_MCP_DEPLOY_TOKEN` | Workers deploy: MCP gateway and storefronts | `foulad-mcp-gateway-deploy`, `foulad-storefront-deploy` | GitHub environment secret, `production-deploy` | owner | yearly (token TTL) or on leak |
+| `CLOUDFLARE_ACCOUNT_ID` | account id for wrangler | `foulad-mcp-gateway-deploy`, `foulad-storefront-deploy` | GitHub environment secret, `production-deploy` (the workflow reads `secrets.CLOUDFLARE_ACCOUNT_ID`) | owner | — |
 | `SEDRA_QA_AUTH_SECRET_SHA256` | hash of the QA secret that the backend checks | backend (production) | Railway variable, sedra-backend | set 2026-11-30, before #43 deployed | with `SEDRA_QA_AUTH_SECRET` |
 | `FOULAD_DEV_AUTH_SECRET` | development sign-in | local development and CI (a fixed non-production value; the CI suites sign in with a per-run QA secret) | **deleted from Railway production 2026-11-30**; must never be set there again (ignored if it is) | — | — |
 | `QA_FIREBASE_PHONE_TEST` | — | no suite reads it | not needed | — | — |
