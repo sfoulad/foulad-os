@@ -36,6 +36,9 @@ const en = {
   view_order: "View order", not_found: "We could not find this page.", skip: "Skip to content",
   preview: "Preview: these changes are not published yet.", main_nav: "Main", tab_nav: "Navigation", home: "Home", browse: "Browse",
   switch_lang: "التبديل إلى العربية", footer_nav: "Footer", social: "Social", faq: "Frequently asked questions", contact_us: "Contact us",
+  ordering_soon: "Ordering opens soon", ordering_soon_contact: "This store is not taking online orders yet. Contact the store to order or ask a question.",
+  ordering_soon_later: "This store is not taking online orders yet. Please check back soon.", message_whatsapp: "Message on WhatsApp", call: "Call", email_us: "Email",
+  hours: "Opening hours", whatsapp_order: "Hello, I would like to order: {n}",
   delivery_tax_at_checkout: "Delivery and tax are calculated at checkout.", lang_short: "ع", whatsapp: "WhatsApp", building: "Building", block: "Block", flat: "Flat", area: "Area",
 }
 const ar: typeof en = {
@@ -74,6 +77,9 @@ const ar: typeof en = {
   view_order: "عرض الطلب", not_found: "لم نعثر على هذه الصفحة.", skip: "انتقل إلى المحتوى",
   preview: "معاينة: هذه التغييرات لم تُنشر بعد.", main_nav: "القائمة الرئيسية", tab_nav: "التنقل", home: "الرئيسية", browse: "تصفح",
   switch_lang: "Switch to English", footer_nav: "تذييل الصفحة", social: "التواصل الاجتماعي", faq: "الأسئلة الشائعة", contact_us: "تواصل معنا",
+  ordering_soon: "الطلب عبر الموقع يبدأ قريبًا", ordering_soon_contact: "لا يستقبل هذا المتجر الطلبات عبر الإنترنت بعد. تواصل مع المتجر للطلب أو للاستفسار.",
+  ordering_soon_later: "لا يستقبل هذا المتجر الطلبات عبر الإنترنت بعد. يرجى العودة قريبًا.", message_whatsapp: "راسلنا على واتساب", call: "اتصل", email_us: "البريد الإلكتروني",
+  hours: "ساعات العمل", whatsapp_order: "مرحبًا، أود طلب: {n}",
   delivery_tax_at_checkout: "تُحسب رسوم التوصيل والضريبة عند إتمام الطلب.", lang_short: "EN", whatsapp: "واتساب", building: "مبنى", block: "مجمع", flat: "شقة", area: "منطقة",
 }
 export const dict = { en, ar }

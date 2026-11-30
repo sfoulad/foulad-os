@@ -217,7 +217,7 @@ export class Store {
   }
   /** Payment methods this business offers (Sedra sandbox plus its enabled gateway accounts). */
   paymentProviders() {
-    return this.call("GET", "/store/sedra/payment-providers", undefined, { publicCache: true }).then((r) => r.payment_providers as { id: string; provider: string; name: string; mode: string }[]).catch(() => [])
+    return this.call("GET", "/store/sedra/payment-providers", undefined, { publicCache: true }).then((r) => (r.payment_providers ?? []) as { id: string; provider: string; name: string; mode: string }[]).catch(() => [])
   }
   /** Enabled delivery options and pickup points (public, cached briefly): for display only. */
   deliveryOptions() {

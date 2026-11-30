@@ -88,6 +88,8 @@ function core({ delay = 20, fail = {}, headers = {} } = {}) {
     if (u.pathname === "/store/sedra/site") return json({ site: null }, { headers: hd })
     if (u.pathname === "/store/sedra/categories") return json({ product_categories: [{ id: `cat_${pk}`, name: `Cat ${pk}` }] }, { headers: hd })
     if (u.pathname === "/store/sedra/delivery-options") return json({ options: [{ id: "so_1", name: `Courier ${pk}`, amount: 1, currency_code: "bhd", kind: "delivery" }] }, { headers: hd })
+    // The store can take orders (SFX-01): one offline method. Never edge-cached (edgeRule test above).
+    if (u.pathname === "/store/sedra/payment-providers") return json({ payment_providers: [], offline_methods: [{ method: "cash_on_delivery", name_en: "Cash", name_ar: "نقدًا", applies_to: "any" }] })
     if (u.pathname === "/store/products") {
       const handle = u.searchParams.get("handle")
       // Like Core, only the requested fields: stock only when the read asks for it.
@@ -511,7 +513,7 @@ test("cached and live reads of the same path are separate in the per-request mem
 test("a step's error is still shown when the sign-in policy hides the checkout steps", async () => {
   core()
   withCore((u) => (u.pathname === "/store/sedra/carts/cart_1/checkout-policy" ? json({ checkout: { sign_in_required: true } })
-    : u.pathname === "/store/sedra/payment-providers" ? json({ payment_providers: [], offline_methods: [] }) : null))
+    : null))
   const w = (await fresh(workerFile)).default
   const { res, body } = await get(w, "/checkout?edit=2&error=Something%20went%20wrong.%20Please%20try%20again.", { cookie: "fos_cart=cart_1" })
   assert.equal(res.status, 200)
