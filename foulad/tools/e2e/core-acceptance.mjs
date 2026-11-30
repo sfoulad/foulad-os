@@ -7,6 +7,7 @@
  */
 import fs from "node:fs"
 import crypto from "node:crypto"
+import { seededPlatformAdmin } from "./platform-admin-session.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
@@ -42,6 +43,8 @@ let skipped = 0
 const adminCheck = (name, fn) => (PLATFORM ? check(name, fn) : (skipped++, console.log(`  skip ${name} (platform admin, local only)`), Promise.resolve()))
 const assert = (c, m) => { if (!c) throw new Error(m) }
 export const signIn = async (email, device = "core-acceptance") => {
+  // The seeded test platform administrator (CI) comes first; developer sign-in is the local fallback.
+  if (email === SUPER) { const seeded = await seededPlatformAdmin(BASE, process.env.SECRETS || "../../apps/backend/.seed-secrets.json", SUPER); if (seeded) return seeded }
   const r = await http("POST", "/sedra/app/auth/dev", { body: { secret: DEV, email, device_name: device } })
   assert(r.status === 200 && r.json?.access_token, `sign-in ${email}: ${r.status} ${JSON.stringify(r.json).slice(0, 200)}`)
   return r.json

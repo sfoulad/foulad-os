@@ -7,6 +7,7 @@
  */
 import fs from "node:fs"
 import crypto from "node:crypto"
+import { seededPlatformAdmin } from "./platform-admin-session.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
@@ -41,6 +42,8 @@ async function http(method, path, { token, pk, body } = {}) {
   throw new Error(`${path} stayed rate limited`)
 }
 async function signIn(email) {
+  // The seeded test platform administrator (CI) comes first; developer sign-in is the local fallback.
+  if (email === SUPER) { const seeded = await seededPlatformAdmin(BASE, process.env.SECRETS || "../../apps/backend/.seed-secrets.json", SUPER); if (seeded) return seeded.access_token }
   const r = await http("POST", "/sedra/app/auth/dev", { body: { secret: DEV, email, device_name: "payments-acceptance" } })
   if (!r.json?.access_token) throw new Error(`sign-in failed ${JSON.stringify(r.json)}`)
   return r.json.access_token
