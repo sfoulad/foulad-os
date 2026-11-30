@@ -2,7 +2,7 @@ import type { MedusaContainer } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { insertMigrationAudit, type AuditInserter } from "../lib/foulad/migration-audit"
 import { hashId } from "../lib/foulad/qa-metrics-audit"
-import { isPermanentQaBusiness } from "../lib/foulad/onboarding/qa-permanent"
+import { isPermanentQaBusiness, permanentQaEntry } from "../lib/foulad/onboarding/qa-permanent"
 import { TEST_IDENTITY_FLAG } from "../lib/foulad/production-metrics"
 import { isSeedEmail, isTestEmail } from "../lib/foulad/test-accounts"
 import { testBusinessSql } from "../lib/foulad/test-business"
@@ -16,8 +16,9 @@ import { classifyPerson, userFacts, type Klass } from "./real-business-qa-exposu
  * Per business, in ONE transaction (all changes and their audit rows commit together, or nothing does):
  *  - team and owner seats of CONFIRMED QA identities are removed (soft: deleted_at is set, the row is kept);
  *  - CONFIRMED QA credentials are revoked (status active -> revoked, like the product's revoke; never deleted). A QA
- *    credential that also holds a seat on another business (other than noqat / arab-backup) is NOT revoked, because
- *    its status is global: only its seat on this business is removed;
+ *    credential that also holds a seat on a PERMANENT QA business (qa-shop, qa-market, qa-sedra-app-1) is NOT revoked,
+ *    because its status is global: only its seat on this business is removed (its own cap). A QA credential seated on
+ *    any other business is left untouched and reported as ambiguous;
  *  - CONFIRMED QA pending invitations are revoked (pending -> revoked, like team.invitations.revoke).
  * One audit row per change (channel migration.qa), in the same transaction.
  *
@@ -35,28 +36,36 @@ import { classifyPerson, userFacts, type Klass } from "./real-business-qa-exposu
  * If removing the QA owner leaves a business without any owner (noqat), the seat is still removed, `ownerless: true` is
  * logged and nobody is added.
  *
- * Scope bound: if a business has more confirmed QA items in a category than the #82 report counted (APPROVED_MAX),
- * NOTHING is changed for that business and the counts are logged (refused: more_than_approved).
- * Archival readiness: after the changes (before them in a dry run) a separate read-only transaction reports what
+ * Scope bound: if a business has more confirmed QA items in a category than the #82 report counted (APPROVED_MAX;
+ * revocations and seat-only credential removals are capped separately), NOTHING is changed for that business and the
+ * counts are logged (refused: more_than_approved).
+ * Archival readiness: after the changes (the current state in plan mode) a separate read-only transaction reports what
  * remains (owners, members, credentials, customers, open orders, domains, publishable keys) and what an archive step
  * would change. Nothing is archived here.
  *
- * Idempotent (a removed seat, revoked credential or revoked invitation is no longer selected). Dry run (opts.dryRun, or
- * `--dry-run` on the re-run script) plans in a read-only transaction and rolls back. The log is aggregate only: counts,
- * reasons and 12-character hashes; no emails, names, raw ids or tokens. Never fails a deploy. Re-run by hand:
- * `npx medusa exec ./src/scripts/noqat-arab-backup-qa-revocation-rerun.ts [--dry-run]`.
+ * TWO PHASES (Core decision on #93). This run-once script is PLAN ONLY: on the first production deploy it computes and
+ * logs the exact planned changes, ambiguous items, bound status and archival readiness inside a READ-ONLY transaction
+ * that is rolled back, and writes nothing. Log marker: "[sedra] PLAN noqat/arab-backup". Applying needs a separate
+ * follow-up PR that adds a NEW run-once script calling runAndLog(container, { apply: true }) (log marker "[sedra] APPLY
+ * noqat/arab-backup"), merged only after the plan log has been compared with the #82 counts.
+ *
+ * Idempotent (a removed seat, revoked credential or revoked invitation is no longer selected). The log is aggregate
+ * only: counts, reasons and 12-character hashes; no emails, names, raw ids or tokens. Never fails a deploy. Re-run the plan by hand:
+ * `npx medusa exec ./src/scripts/noqat-arab-backup-qa-revocation-rerun.ts` (plan only, like this script).
  */
 export const APPROVAL = "owner decision 2026-11-30 (noqat, arab-backup: revoke QA, prepare for archival)"
-export const PREFIX = "[sedra] noqat/arab-backup QA revocation"
+export const PLAN_PREFIX = "[sedra] PLAN noqat/arab-backup QA revocation"
+export const APPLY_PREFIX = "[sedra] APPLY noqat/arab-backup QA revocation"
 export const TARGET_HANDLES = ["noqat", "arab-backup"] as const
 /** Businesses this script must never touch, whatever the data says. */
 export const PROTECTED_HANDLES = ["foulad-store", "midad-store", "foulad-market"] as const
 type Target = (typeof TARGET_HANDLES)[number]
-type Bound = { owner_seats: number; team_seats: number; invitations: number; credentials: number }
+/** credentials = revocations; credential_seats = seat-only removals (QA credentials also seated on a permanent QA business). */
+type Bound = { owner_seats: number; team_seats: number; invitations: number; credentials: number; credential_seats: number }
 /** Confirmed-QA counts from the #82 report (the most this script may change per business). */
 export const APPROVED_MAX: Record<Target, Bound> = {
-  noqat: { owner_seats: 1, team_seats: 123, invitations: 109, credentials: 1 },
-  "arab-backup": { owner_seats: 1, team_seats: 0, invitations: 0, credentials: 1 },
+  noqat: { owner_seats: 1, team_seats: 123, invitations: 109, credentials: 1, credential_seats: 1 },
+  "arab-backup": { owner_seats: 1, team_seats: 0, invitations: 0, credentials: 1, credential_seats: 1 },
 }
 const ACTOR_ID = "migration:noqat-arab-backup-qa-revocation"
 const CHANNEL = "migration.qa"
@@ -126,10 +135,13 @@ export function decideCredential(c: CredentialFacts, tenantId: string): Credenti
   if (c.seats.some((s) => (PROTECTED_HANDLES as readonly string[]).includes(String(s.handle)))) {
     if (klass !== "genuine") { klass = "ambiguous"; reasons.push("seat_on_protected_business") }
   }
+  const elsewhere = c.seats.filter((s) => s.tenant_id !== tenantId && !(TARGET_HANDLES as readonly string[]).includes(String(s.handle)))
+  const onPermanentQa = elsewhere.filter((s) => permanentQaEntry({ id: s.tenant_id, handle: s.handle }) !== null)
+  // Seated on a business that is neither noqat / arab-backup nor a permanent QA business: not ours to touch.
+  if (klass === "qa" && onPermanentQa.length < elsewhere.length) { klass = "ambiguous"; reasons.push("seat_on_non_qa_business") }
   if (klass !== "qa") return { class: klass, reasons, evidence, action: "none" }
   if (c.status !== "active") return { class: "qa", reasons: [], evidence, action: "none" }
-  const elsewhere = c.seats.filter((s) => s.tenant_id !== tenantId && !(TARGET_HANDLES as readonly string[]).includes(String(s.handle)))
-  return { class: "qa", reasons: elsewhere.length ? ["seated_on_other_businesses"] : [], evidence, action: elsewhere.length ? "remove_seat" : "revoke" }
+  return { class: "qa", reasons: onPermanentQa.length ? ["seated_on_permanent_qa_business"] : [], evidence, action: onPermanentQa.length ? "remove_seat" : "revoke" }
 }
 
 export type InvitationFacts = { id: string; invitee_email: string | null; inviter: PersonFacts | null }
@@ -215,7 +227,7 @@ export type BusinessResult = {
   dry_run: boolean
   refused?: "more_than_approved" | "protected_or_qa_business" | "too_many_rows"
   error?: string
-  planned?: Bound & { credentials_revoke: number; credential_seats_remove: number }
+  planned?: Bound
   approved_max?: Bound
   applied?: { owner_seats_removed: number; team_seats_removed: number; credentials_revoked: number; credential_seats_removed: number; invitations_revoked: number; audit_rows: number }
   changed_meanwhile?: number
@@ -226,9 +238,9 @@ export type BusinessResult = {
   removed_hashes?: Record<string, string[]>
 }
 
-/** Plans and (unless dryRun) applies the clean-up of one business inside one transaction. */
-export async function cleanUpBusiness(pg: any, handle: Target, opts: { dryRun?: boolean; insertAudit?: AuditInserter; max?: Partial<Record<Target, Bound>> } = {}): Promise<BusinessResult> {
-  const dryRun = !!opts.dryRun, insertAudit = opts.insertAudit ?? insertMigrationAudit, max = opts.max?.[handle] ?? APPROVED_MAX[handle]
+/** Plan mode unless `apply: true` is passed explicitly (only a separate, owner-merged follow-up script does that). */
+export async function cleanUpBusiness(pg: any, handle: Target, opts: { apply?: boolean; insertAudit?: AuditInserter; max?: Partial<Record<Target, Bound>> } = {}): Promise<BusinessResult> {
+  const dryRun = opts.apply !== true, insertAudit = opts.insertAudit ?? insertMigrationAudit, max = opts.max?.[handle] ?? APPROVED_MAX[handle]
   if (!(TARGET_HANDLES as readonly string[]).includes(handle)) return { handle, exists: false, dry_run: dryRun, refused: "protected_or_qa_business" }
   const trx = await pg.transaction()
   let committed = false
@@ -255,7 +267,7 @@ export async function cleanUpBusiness(pg: any, handle: Target, opts: { dryRun?: 
     const qaInvites = invites.filter((i) => i.decision.class === "qa")
     out.planned = {
       owner_seats: qaOwners.length, team_seats: qaTeam.length, invitations: qaInvites.length,
-      credentials: revoke.length + seatOnly.length, credentials_revoke: revoke.length, credential_seats_remove: seatOnly.length,
+      credentials: revoke.length, credential_seats: seatOnly.length,
     }
     const owners = members.filter((m) => m.role === "owner")
     const remainingOwners = owners.filter((m) => m.decision.class !== "qa")
@@ -313,7 +325,7 @@ export async function cleanUpBusiness(pg: any, handle: Target, opts: { dryRun?: 
     }
     for (const c of seatOnly) {
       if (!(await removeSeat(c.facts.member_id))) { meanwhile++; continue }
-      await audit("team.members.remove", "write", { member_id: c.facts.member_id, actor_type: "api_client", api_client_id: c.facts.id, evidence: c.decision.evidence }, { removed: true, soft: true, credential_status_unchanged: true, reason: "seated_on_other_businesses" })
+      await audit("team.members.remove", "write", { member_id: c.facts.member_id, actor_type: "api_client", api_client_id: c.facts.id, evidence: c.decision.evidence }, { removed: true, soft: true, credential_status_unchanged: true, reason: "seated_on_permanent_qa_business" })
       applied.credential_seats_removed++
       removed.credential_seats.push(hashId(c.facts.id))
     }
@@ -419,7 +431,8 @@ export async function archivalReadiness(pg: any, handle: string) {
   }
 }
 
-export async function noqatArabBackupQaRevocation(container: any, opts: { dryRun?: boolean; insertAudit?: AuditInserter; handles?: readonly Target[]; max?: Partial<Record<Target, Bound>> } = {}) {
+export async function noqatArabBackupQaRevocation(container: any, opts: { apply?: boolean; insertAudit?: AuditInserter; handles?: readonly Target[]; max?: Partial<Record<Target, Bound>> } = {}) {
+  const dryRun = opts.apply !== true
   const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const businesses: BusinessResult[] = []
   const readiness: any[] = []
@@ -427,29 +440,36 @@ export async function noqatArabBackupQaRevocation(container: any, opts: { dryRun
     try {
       businesses.push(await cleanUpBusiness(pg, h, opts))
     } catch (e: any) {
-      businesses.push({ handle: h, exists: true, dry_run: !!opts.dryRun, error: String(e?.code ?? e?.name ?? "Error").slice(0, 40) })
+      businesses.push({ handle: h, exists: true, dry_run: dryRun, error: String(e?.code ?? e?.name ?? "Error").slice(0, 40) })
     }
     try {
-      readiness.push({ ...(await archivalReadiness(pg, h)), as_of: opts.dryRun ? "before_changes (dry run)" : "after_changes" })
+      readiness.push({ ...(await archivalReadiness(pg, h)), as_of: dryRun ? "current_state (plan only, nothing changed)" : "after_changes" })
     } catch (e: any) {
       readiness.push({ handle: h, error: String(e?.code ?? e?.name ?? "Error").slice(0, 40) })
     }
   }
-  return { approval: APPROVAL, dry_run: !!opts.dryRun, businesses, readiness }
+  return { approval: APPROVAL, dry_run: dryRun, businesses, readiness }
 }
 
-export default async function noqatArabBackupQaRevocationScript({ container }: { container: MedusaContainer }, opts: { dryRun?: boolean } = {}) {
+/** Runs and logs. Plan only unless `apply: true` (the follow-up apply script). Never throws. */
+export async function runAndLog(container: any, opts: { apply?: boolean } = {}) {
   const log = container.resolve("logger")
+  const prefix = opts.apply === true ? APPLY_PREFIX : PLAN_PREFIX
   try {
-    const r = await noqatArabBackupQaRevocation(container, opts)
+    const r = await noqatArabBackupQaRevocation(container, { apply: opts.apply === true })
     for (const b of r.businesses) {
-      const line = `${PREFIX} ${b.handle}${r.dry_run ? " (DRY RUN, nothing changed)" : ""}: ${JSON.stringify(b)}`
-      if (b.refused || b.error) log.warn(`${line.replace(`${PREFIX} ${b.handle}`, `${PREFIX} ${b.handle} NOT applied`)}`)
+      const line = `${prefix} ${b.handle}${r.dry_run ? " (plan only, nothing changed)" : ""}${b.refused || b.error ? " NOT applicable" : ""}: ${JSON.stringify(b)}`
+      if (b.refused || b.error) log.warn(line)
       else log.info(line)
     }
-    for (const a of r.readiness) log.info(`${PREFIX} archival readiness ${a.handle} (read only): ${JSON.stringify(a)}`)
-    log.info(`${PREFIX} summary (${APPROVAL}${r.dry_run ? "; dry run" : ""}): ${JSON.stringify(r.businesses.map((b) => ({ handle: b.handle, exists: b.exists, ...(b.refused ? { refused: b.refused } : {}), ...(b.error ? { error: b.error } : {}), planned: b.planned ?? null, applied: b.applied ?? null, ownerless: b.ownerless ?? null })))}`)
+    for (const a of r.readiness) log.info(`${prefix} archival readiness ${a.handle} (read only): ${JSON.stringify(a)}`)
+    log.info(`${prefix} summary (${APPROVAL}${r.dry_run ? "; plan only" : ""}): ${JSON.stringify(r.businesses.map((b) => ({ handle: b.handle, exists: b.exists, ...(b.refused ? { refused: b.refused } : {}), ...(b.error ? { error: b.error } : {}), planned: b.planned ?? null, approved_max: b.approved_max ?? null, applied: b.applied ?? null, ownerless: b.ownerless ?? null })))}`)
   } catch (e: any) {
-    log.warn(`${PREFIX} stopped: ${String(e?.code ?? e?.name ?? "Error").slice(0, 40)}`)
+    log.warn(`${prefix} stopped: ${String(e?.code ?? e?.name ?? "Error").slice(0, 40)}`)
   }
+}
+
+/** Phase 1 (this run-once script): PLAN ONLY. Never writes. */
+export default async function noqatArabBackupQaRevocationPlan({ container }: { container: MedusaContainer }) {
+  await runAndLog(container)
 }

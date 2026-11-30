@@ -84,19 +84,25 @@ medusaIntegrationTestRunner({
         const tenantsBefore = (await pg().raw(`select id, status, settings, domains, updated_at from foulad_tenant order by id`)).rows
         const rowsBefore = await counts()
 
-        // Dry run: nothing changes.
-        const dry = await noqatArabBackupQaRevocation(c, { dryRun: true })
-        expect(dry.businesses.map((b) => b.planned)).toEqual([
-          { owner_seats: 1, team_seats: 1, invitations: 1, credentials: 2, credentials_revoke: 1, credential_seats_remove: 1 },
-          { owner_seats: 1, team_seats: 0, invitations: 0, credentials: 1, credentials_revoke: 1, credential_seats_remove: 0 },
+        // Phase 1, the run-once script itself: PLAN ONLY. Logs the plan under the PLAN marker and writes nothing.
+        const auditCount = async () => (await pg().raw(`select count(*)::int as n from foulad_audit_log where actor_id = 'migration:noqat-arab-backup-qa-revocation'`)).rows[0].n
+        const statuses = async () => (await pg().raw(`select id, deleted_at::text as v from foulad_tenant_member union all select id, status::text || coalesce(scopes::text, '') from foulad_api_client union all select id, status::text from foulad_invitation order by 1`)).rows
+        const statusBefore = await statuses()
+        const plan = capture()
+        await revocation({ container: plan.container })
+        expect(await statuses()).toEqual(statusBefore)
+        expect(await auditCount()).toBe(0)
+        expect(plan.lines.every((l) => l.startsWith("[sedra] PLAN noqat/arab-backup"))).toBe(true)
+        const planned = plan.lines.filter((l) => / (noqat|arab-backup) \(plan only, nothing changed\): /.test(l)).map((l) => JSON.parse(l.slice(l.indexOf("{"))))
+        expect(planned.map((b) => [b.handle, b.planned, b.refused ?? null])).toEqual([
+          ["noqat", { owner_seats: 1, team_seats: 1, invitations: 1, credentials: 1, credential_seats: 1 }, null],
+          ["arab-backup", { owner_seats: 1, team_seats: 0, invitations: 0, credentials: 1, credential_seats: 0 }, null],
         ])
-        // The real noqat bound allows 1 credential: noqat is refused in this fixture, arab-backup is within bounds.
-        expect(dry.businesses[0].refused).toBe("more_than_approved")
         const live = async (tenantId: string) => (await pg().raw(`select actor_id from foulad_tenant_member where tenant_id = ? and deleted_at is null order by actor_id`, [tenantId])).rows.map((r: any) => r.actor_id)
         expect((await live(noqat.id)).length).toBe(7)
 
-        const max = { noqat: { owner_seats: 1, team_seats: 123, invitations: 109, credentials: 2 } }
-        const r = await noqatArabBackupQaRevocation(c, { max })
+        // Phase 2 (the follow-up apply script): apply: true.
+        const r = await noqatArabBackupQaRevocation(c, { apply: true })
         expect(r.businesses[0]).toMatchObject({ ownerless: true, applied: { owner_seats_removed: 1, team_seats_removed: 1, credentials_revoked: 1, credential_seats_removed: 1, invitations_revoked: 1, audit_rows: 5 } })
         expect(r.businesses[1]).toMatchObject({ ownerless: false, applied: { owner_seats_removed: 1, credentials_revoked: 1, audit_rows: 2 }, ambiguous: { owners: [{ hash: hashId(demo), reasons: ["legacy_seed_email"] }] } })
 
@@ -121,11 +127,14 @@ medusaIntegrationTestRunner({
         expect(r.readiness[0]).toMatchObject({ handle: "noqat", people: { owners: { total: 0 } }, customers: { total: 2, genuine: 1, qa: 1 }, orders: { open: 0 } })
         expect(JSON.stringify(r.readiness)).not.toMatch(/"error"/)
 
-        // Idempotent; the deploy entry point logs aggregates only.
+        // Idempotent: applying again changes nothing; the logs carry aggregates only.
+        const again = await noqatArabBackupQaRevocation(c, { apply: true })
+        for (const b of again.businesses) expect(b.applied!.audit_rows).toBe(0)
+        expect(await auditCount()).toBe(audits.length)
         const { lines, container } = capture()
         await revocation({ container })
-        expect(audits.length).toBe((await pg().raw(`select count(*)::int as n from foulad_audit_log where actor_id = 'migration:noqat-arab-backup-qa-revocation'`)).rows[0].n)
-        const all = lines.join("\n")
+        expect(await auditCount()).toBe(audits.length)
+        const all = [...plan.lines, ...lines].join("\n")
         for (const raw of ["@example.com", "@gmail.com", ".demo", noqat.id, qaOwner, qaCred, invs[0].id]) expect(all).not.toContain(raw)
         expect(lines.some((l) => l.includes("archival readiness noqat"))).toBe(true)
       })

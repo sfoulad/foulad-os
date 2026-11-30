@@ -1,5 +1,5 @@
 import script, {
-  APPROVED_MAX, cleanUpBusiness, decideCredential, decideInvitation, decidePerson, noqatArabBackupQaRevocation, type PersonFacts,
+  APPROVED_MAX, runAndLog, cleanUpBusiness, decideCredential, decideInvitation, decidePerson, noqatArabBackupQaRevocation, type PersonFacts,
 } from "../../../migration-scripts/noqat-arab-backup-qa-revocation"
 import rerun from "../../../scripts/noqat-arab-backup-qa-revocation-rerun"
 import { hashId } from "../qa-metrics-audit"
@@ -26,8 +26,12 @@ describe("noqat / arab-backup QA revocation: decisions", () => {
     const base = { id: "apic_1", member_id: "tmem_1", status: "active", test_identity: false, qa_session_issued: false, issuer: P("qa@example.com"), seats: [{ tenant_id: "ten_NQ", handle: "noqat" }] }
     expect(decideCredential(base, "ten_NQ")).toMatchObject({ class: "qa", action: "revoke" })
     expect(decideCredential({ ...base, seats: [...base.seats, { tenant_id: "ten_AB", handle: "arab-backup" }] }, "ten_NQ").action).toBe("revoke")
-    expect(decideCredential({ ...base, seats: [...base.seats, { tenant_id: "ten_QS", handle: "qa-shop" }] }, "ten_NQ")).toMatchObject({ action: "remove_seat", reasons: ["seated_on_other_businesses"] })
-    expect(decideCredential({ ...base, seats: [...base.seats, { tenant_id: "ten_FS", handle: "foulad-store" }] }, "ten_NQ")).toMatchObject({ class: "ambiguous", action: "none", reasons: ["seat_on_protected_business"] })
+    expect(decideCredential({ ...base, seats: [...base.seats, { tenant_id: "ten_QS", handle: "qa-shop" }] }, "ten_NQ")).toMatchObject({ action: "remove_seat", reasons: ["seated_on_permanent_qa_business"] })
+    expect(decideCredential({ ...base, seats: [...base.seats, { tenant_id: "ten_01M8H7213HZ8F8QN21A9WFA61M", handle: "renamed" }] }, "ten_NQ").action).toBe("remove_seat") // qa-sedra-app-1 by id
+    // Any other business (a real one, or a non-permanent test business): untouched and ambiguous.
+    expect(decideCredential({ ...base, seats: [...base.seats, { tenant_id: "ten_OR", handle: "other-shop" }] }, "ten_NQ")).toMatchObject({ class: "ambiguous", action: "none", reasons: ["seat_on_non_qa_business"] })
+    expect(decideCredential({ ...base, seats: [...base.seats, { tenant_id: "ten_QX", handle: "qa-temp-1" }, { tenant_id: "ten_QS", handle: "qa-shop" }] }, "ten_NQ")).toMatchObject({ class: "ambiguous", action: "none" })
+    expect(decideCredential({ ...base, seats: [...base.seats, { tenant_id: "ten_FS", handle: "foulad-store" }] }, "ten_NQ")).toMatchObject({ class: "ambiguous", action: "none", reasons: expect.arrayContaining(["seat_on_protected_business"]) })
     expect(decideCredential({ ...base, status: "revoked" }, "ten_NQ")).toMatchObject({ class: "qa", action: "none" })
     expect(decideCredential({ ...base, issuer: P("layla@gmail.com") }, "ten_NQ")).toMatchObject({ class: "genuine", action: "none" })
     expect(decideCredential({ ...base, test_identity: true, issuer: P("layla@gmail.com") }, "ten_NQ")).toMatchObject({ class: "ambiguous", action: "none" })
@@ -45,8 +49,11 @@ describe("noqat / arab-backup QA revocation: decisions", () => {
     expect(decideInvitation({ id: "i", invitee_email: "sara@gmail.com", inviter: P("layla@gmail.com") }).class).toBe("genuine")
   })
 
-  it("approved bounds are the #82 report's confirmed QA counts", () => {
-    expect(APPROVED_MAX).toEqual({ noqat: { owner_seats: 1, team_seats: 123, invitations: 109, credentials: 1 }, "arab-backup": { owner_seats: 1, team_seats: 0, invitations: 0, credentials: 1 } })
+  it("approved bounds are the #82 report's confirmed QA counts; seat-only removals have their own cap", () => {
+    expect(APPROVED_MAX).toEqual({
+      noqat: { owner_seats: 1, team_seats: 123, invitations: 109, credentials: 1, credential_seats: 1 },
+      "arab-backup": { owner_seats: 1, team_seats: 0, invitations: 0, credentials: 1, credential_seats: 1 },
+    })
   })
 })
 
@@ -58,6 +65,7 @@ function fakeDb() {
       { id: "ten_AB", handle: "arab-backup", status: "active", settings: {}, domains: { hosts: [] } },
       { id: "ten_FS", handle: "foulad-store", status: "active", settings: {}, domains: { hosts: [] } },
       { id: "ten_QS", handle: "qa-shop", status: "active", settings: { test_business: true }, domains: { hosts: [] } },
+      { id: "ten_OR", handle: "other-shop", status: "active", settings: {}, domains: { hosts: [] } },
     ],
     people: {
       u_qa_owner: P("qa-owner@example.com", { qa_session: true }), u_qa_t1: P("team-1@example.com"), u_qa_t2: P("team-2@example.test", { flagged: true }),
@@ -72,6 +80,7 @@ function fakeDb() {
       ["c1", "ten_NQ", "api_client", "apic_qa_nq", "manager"], ["c2", "ten_NQ", "api_client", "apic_gen", "manager"],
       ["c3", "ten_NQ", "api_client", "apic_multi", "manager"], ["c3b", "ten_QS", "api_client", "apic_multi", "manager"],
       ["c4", "ten_NQ", "api_client", "apic_prot", "manager"], ["c4b", "ten_FS", "api_client", "apic_prot", "manager"],
+      ["c7", "ten_NQ", "api_client", "apic_other", "manager"], ["c7b", "ten_OR", "api_client", "apic_other", "manager"],
       ["c5", "ten_AB", "api_client", "apic_qa_ab", "manager"], ["c6", "ten_AB", "api_client", "apic_gen_ab", "manager"],
     ].map(([id, tenant_id, actor_type, actor_id, role]) => ({ id, tenant_id, actor_type, actor_id, role, deleted_at: null })),
     clients: [
@@ -79,6 +88,7 @@ function fakeDb() {
       { id: "apic_gen", status: "active", test_identity: false, issuer: "u_gen", scopes: {} },
       { id: "apic_multi", status: "active", test_identity: true, issuer: "u_qa_t1", scopes: {} },
       { id: "apic_prot", status: "active", test_identity: true, issuer: "u_qa_t2", scopes: {} },
+      { id: "apic_other", status: "active", test_identity: true, issuer: "u_qa_t1", scopes: {} },
       { id: "apic_qa_ab", status: "active", test_identity: true, issuer: "u_qa_ab", scopes: {} },
       { id: "apic_gen_ab", status: "revoked", test_identity: false, issuer: "u_gen", scopes: {} },
     ],
@@ -153,27 +163,28 @@ function fakeDb() {
   return { state, sql, events, pg, container }
 }
 
-const BOUNDS = { noqat: { owner_seats: 1, team_seats: 123, invitations: 109, credentials: 2 }, "arab-backup": { owner_seats: 1, team_seats: 0, invitations: 0, credentials: 1 } }
+const APPLY = { apply: true } as const
 const WRITE = /^\s*(update|insert)\b/i
 
 describe("noqat / arab-backup QA revocation: run", () => {
-  it("dry run plans in a read-only transaction and changes nothing", async () => {
+  it("plans by default: read-only transaction, nothing changes", async () => {
     const db = fakeDb()
     const before = JSON.stringify(db.state)
-    const r = await noqatArabBackupQaRevocation(db.container(), { dryRun: true, max: BOUNDS })
+    const r = await noqatArabBackupQaRevocation(db.container())
     expect(JSON.stringify(db.state)).toBe(before)
     expect(db.sql.filter((q) => WRITE.test(q))).toEqual([])
     expect(db.sql[0]).toBe("set transaction read only")
     expect(db.events.filter((e) => e === "commit")).toEqual([])
-    expect(r.businesses[0]).toMatchObject({ handle: "noqat", dry_run: true, ownerless: true, planned: { owner_seats: 1, team_seats: 2, invitations: 2, credentials: 2, credentials_revoke: 1, credential_seats_remove: 1 } })
-    expect(r.businesses[1]).toMatchObject({ handle: "arab-backup", ownerless: false, owners_remaining: { genuine: 0, qa: 0, ambiguous: 1 }, planned: { owner_seats: 1, team_seats: 0, invitations: 0, credentials: 1 } })
-    expect(r.readiness[0]).toMatchObject({ as_of: "before_changes (dry run)" })
+    expect(r.businesses[0]).toMatchObject({ handle: "noqat", dry_run: true, ownerless: true, planned: { owner_seats: 1, team_seats: 2, invitations: 2, credentials: 1, credential_seats: 1 } })
+    expect(r.businesses[0].refused).toBeUndefined()
+    expect(r.businesses[1]).toMatchObject({ handle: "arab-backup", ownerless: false, owners_remaining: { genuine: 0, qa: 0, ambiguous: 1 }, planned: { owner_seats: 1, team_seats: 0, invitations: 0, credentials: 1, credential_seats: 0 } })
+    expect(r.readiness[0]).toMatchObject({ as_of: "current_state (plan only, nothing changed)" })
   })
 
   it("revokes confirmed QA only, soft-removes seats, never deletes and never touches other businesses", async () => {
     const db = fakeDb()
     const audits: any[] = []
-    const r = await noqatArabBackupQaRevocation(db.container(), { max: BOUNDS, insertAudit: async (_t, row) => { audits.push(row) } })
+    const r = await noqatArabBackupQaRevocation(db.container(), { ...APPLY, insertAudit: async (_t, row) => { audits.push(row) } })
     const nq = r.businesses[0], ab = r.businesses[1]
     expect(nq.applied).toEqual({ owner_seats_removed: 1, team_seats_removed: 2, credentials_revoked: 1, credential_seats_removed: 1, invitations_revoked: 2, audit_rows: 7 })
     expect(ab.applied).toEqual({ owner_seats_removed: 1, team_seats_removed: 0, credentials_revoked: 1, credential_seats_removed: 0, invitations_revoked: 0, audit_rows: 2 })
@@ -183,12 +194,12 @@ describe("noqat / arab-backup QA revocation: run", () => {
     // Removed (soft): QA owner, QA team, the QA credential's noqat seat (credential seated on qa-shop too), arab-backup QA owner.
     for (const id of ["m1", "m2", "m3", "c3", "m8"]) expect(m(id).deleted_at).toBe("now")
     // Untouched: genuine, ambiguous, the seeded demo owner, other businesses' seats, revoked/credential seats kept.
-    for (const id of ["m4", "m5", "m6", "m7", "m9", "m10", "c1", "c2", "c3b", "c4", "c4b", "c5", "c6"]) expect(m(id).deleted_at).toBeNull()
-    expect(db.state.members).toHaveLength(18)
+    for (const id of ["m4", "m5", "m6", "m7", "m9", "m10", "c1", "c2", "c3b", "c4", "c4b", "c5", "c6", "c7", "c7b"]) expect(m(id).deleted_at).toBeNull()
+    expect(db.state.members).toHaveLength(20)
     const c = (id: string) => db.state.clients.find((x: any) => x.id === id)
     expect(c("apic_qa_nq")).toMatchObject({ status: "revoked", scopes: { pending: null } })
     expect(c("apic_qa_ab").status).toBe("revoked")
-    for (const id of ["apic_gen", "apic_multi", "apic_prot"]) expect(c(id).status).toBe("active")
+    for (const id of ["apic_gen", "apic_multi", "apic_prot", "apic_other"]) expect(c(id).status).toBe("active")
     const inv = Object.fromEntries(db.state.invitations.map((i: any) => [i.id, i.status]))
     expect(inv).toEqual({ inv_qa1: "revoked", inv_qa2: "revoked", inv_amb: "pending", inv_gen: "pending", inv_acc: "accepted", inv_ab: "pending", inv_qs: "pending" })
     // Writes only on the clean-up tables, scoped to noqat / arab-backup; never a delete; never customers or orders.
@@ -199,7 +210,7 @@ describe("noqat / arab-backup QA revocation: run", () => {
     expect(audits.map((a) => a.capability).sort()).toEqual(["api_clients.revoke", "api_clients.revoke", "team.invitations.revoke", "team.invitations.revoke", "team.members.remove", "team.members.remove", "team.members.remove", "team.members.remove", "team.members.remove"])
     // Ambiguous items are reported with hashes and reasons.
     expect(nq.ambiguous!.team_members.map((x) => x.hash).sort()).toEqual([hashId("u_apple"), hashId("u_flag")].sort())
-    expect(nq.ambiguous!.credentials).toEqual([{ hash: hashId("apic_prot"), reasons: ["seat_on_protected_business"] }])
+    expect(nq.ambiguous!.credentials).toEqual([{ hash: hashId("apic_prot"), reasons: ["seat_on_protected_business"] }, { hash: hashId("apic_other"), reasons: ["seat_on_non_qa_business"] }])
     expect(nq.ambiguous!.invitations).toEqual([{ hash: hashId("inv_amb"), reasons: ["no_invitee_email"] }])
     expect(ab.ambiguous!.owners).toEqual([{ hash: hashId("u_demo"), reasons: ["legacy_seed_email"] }])
     expect(ab.ambiguous!.invitations).toEqual([{ hash: hashId("inv_ab"), reasons: ["inviter_ambiguous", "inviter_legacy_seed_email"] }])
@@ -208,20 +219,21 @@ describe("noqat / arab-backup QA revocation: run", () => {
 
   it("is idempotent: a second run changes nothing and writes no audit rows", async () => {
     const db = fakeDb()
-    await noqatArabBackupQaRevocation(db.container(), { max: BOUNDS, insertAudit: async () => undefined })
+    await noqatArabBackupQaRevocation(db.container(), { ...APPLY, insertAudit: async () => undefined })
     const after = JSON.stringify(db.state)
     const audits: any[] = []
-    const r = await noqatArabBackupQaRevocation(db.container(), { max: BOUNDS, insertAudit: async (_t, row) => { audits.push(row) } })
+    const r = await noqatArabBackupQaRevocation(db.container(), { ...APPLY, insertAudit: async (_t, row) => { audits.push(row) } })
     expect(JSON.stringify(db.state)).toBe(after)
     expect(audits).toEqual([])
     for (const b of r.businesses) expect(b.applied).toEqual({ owner_seats_removed: 0, team_seats_removed: 0, credentials_revoked: 0, credential_seats_removed: 0, invitations_revoked: 0, audit_rows: 0 })
   })
 
-  it("changes nothing for a business with more confirmed QA items than approved", async () => {
+  it("changes nothing for a business with more confirmed QA items than approved (seat-only removals capped separately)", async () => {
     const db = fakeDb()
     const before = JSON.stringify(db.state.members)
-    const r = await cleanUpBusiness(db.pg, "noqat", { insertAudit: async () => undefined }) // real bound: 1 credential, 2 planned
-    expect(r).toMatchObject({ refused: "more_than_approved", untouched: { over_bound: ["credentials"] } })
+    const max = { noqat: { ...APPROVED_MAX.noqat, credential_seats: 0 } }
+    const r = await cleanUpBusiness(db.pg, "noqat", { ...APPLY, max, insertAudit: async () => undefined })
+    expect(r).toMatchObject({ refused: "more_than_approved", untouched: { over_bound: ["credential_seats"] } })
     expect(JSON.stringify(db.state.members)).toBe(before)
     expect(db.events.at(-1)).toBe("rollback")
   })
@@ -229,7 +241,7 @@ describe("noqat / arab-backup QA revocation: run", () => {
   it("is atomic per business: a failing audit insert leaves that business unchanged", async () => {
     const db = fakeDb()
     const before = JSON.stringify(db.state)
-    await expect(cleanUpBusiness(db.pg, "noqat", { max: BOUNDS, insertAudit: async () => { throw new Error("audit down") } })).rejects.toThrow("audit down")
+    await expect(cleanUpBusiness(db.pg, "noqat", { ...APPLY, insertAudit: async () => { throw new Error("audit down") } })).rejects.toThrow("audit down")
     expect(JSON.stringify(db.state)).toBe(before)
   })
 
@@ -239,17 +251,26 @@ describe("noqat / arab-backup QA revocation: run", () => {
     expect(db.sql).toEqual([])
   })
 
-  it("logs aggregates and hashes only, never fails a deploy, and the re-run supports --dry-run", async () => {
+  it("the run-once script and its re-run are PLAN ONLY, with the PLAN marker, aggregates and hashes only; never fail a deploy", async () => {
     const lines: string[] = []
     const logger = { info: (m: string) => lines.push(m), warn: (m: string) => lines.push(`WARN ${m}`) }
     const db = fakeDb()
-    await rerun({ container: db.container(logger), args: ["--dry-run"] } as any)
-    expect(lines.every((l) => l.includes("[sedra] noqat/arab-backup QA revocation"))).toBe(true)
-    expect(lines.some((l) => l.includes("DRY RUN"))).toBe(true)
-    // The real bound refuses noqat in this fixture (2 credentials): logged as a warning, not thrown.
-    expect(lines.some((l) => l.startsWith("WARN") && l.includes("noqat NOT applied"))).toBe(true)
+    const before = JSON.stringify(db.state)
+    await script({ container: db.container(logger) as any })
+    await rerun({ container: db.container(logger), args: [] } as any)
+    expect(JSON.stringify(db.state)).toBe(before)
+    expect(db.sql.filter((q) => WRITE.test(q))).toEqual([])
+    expect(db.events.filter((e) => e === "commit")).toEqual([])
+    expect(lines.length).toBeGreaterThan(0)
+    expect(lines.every((l) => l.replace(/^WARN /, "").startsWith("[sedra] PLAN noqat/arab-backup"))).toBe(true)
+    expect(lines.filter((l) => / (noqat|arab-backup) \(plan only, nothing changed\): /.test(l))).toHaveLength(4)
     const text = lines.join("\n")
+    expect(text).not.toContain("APPLY")
     for (const raw of ["@example.com", "@gmail.com", ".demo", "u_qa_owner", "apic_qa_nq", "ten_NQ", "inv_qa1", "shop.noqat.com"]) expect(text).not.toContain(raw)
+    // The follow-up apply script uses runAndLog(container, { apply: true }) and the APPLY marker.
+    const applied: string[] = []
+    await runAndLog(db.container({ info: (m: string) => applied.push(m), warn: (m: string) => applied.push(m) }), APPLY)
+    expect(applied.every((l) => l.startsWith("[sedra] APPLY noqat/arab-backup"))).toBe(true)
     const broken = { resolve: (k: string) => (k === "logger" ? logger : { transaction: async () => { throw new Error("db down") } }) }
     await expect(script({ container: broken as any })).resolves.toBeUndefined()
   })

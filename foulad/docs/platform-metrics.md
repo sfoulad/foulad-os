@@ -228,6 +228,13 @@ Owner decision: noqat and arab-backup will not migrate to Sedra. Confirmed QA cr
 and both businesses are prepared for archival; genuine owners, customers and history are kept, and no customer account
 is deleted. Run-once predeploy script `src/migration-scripts/noqat-arab-backup-qa-revocation.ts`; never fails a deploy.
 
+**Two phases.** The run-once script is **plan only**. The first production deploy runs it in a read-only transaction
+that is rolled back. It logs the exact planned changes per business (counts and hashes), the ambiguous items, whether a
+limit is exceeded, and the archival readiness, and it writes nothing. Log marker: `[sedra] PLAN noqat/arab-backup`
+(search the Railway deploy log for it). Applying needs a separate follow-up PR that adds a new run-once script calling
+`runAndLog(container, { apply: true })` (log marker `[sedra] APPLY noqat/arab-backup`). Core merges it only after
+comparing the plan log with the #82 counts. What the apply phase does:
+
 Per business, in one transaction (every change commits together with its audit row, channel `migration.qa`, or nothing
 does):
 
@@ -237,8 +244,10 @@ does):
   address (the arab-backup demo owner, `*.demo`) is ambiguous, never confirmed;
 - **confirmed QA credentials** (issued or authorized by a confirmed QA person, or a test credential with no issuer) are
   revoked: `active` to `revoked`, pending authorization cleared, never deleted (`api_clients.revoke`). A QA credential
-  that also holds a seat on another business keeps its status (it is global); only its seat on this business is
-  removed. A credential with a seat on foulad-store, midad-store or foulad-market is never touched;
+  that also holds a seat on a permanent QA business (qa-shop, qa-market, qa-sedra-app-1) keeps its status, because
+  status is global; only its seat on noqat or arab-backup is removed (`team.members.remove`, counted separately). A QA
+  credential seated on any other business is left untouched and listed as ambiguous (`seat_on_non_qa_business`).
+  A credential with a seat on foulad-store, midad-store or foulad-market is never touched;
 - **confirmed QA invitations** (pending, reserved invitee email, confirmed QA inviter) go `pending` to `revoked`
   (`team.invitations.revoke`).
 
@@ -247,15 +256,16 @@ added. Ambiguous and genuine items are left untouched; ambiguous ones are listed
 changed: customers and their accounts, orders, accepted invitations, user accounts, the business status, domains,
 settings, sales channels, publishable keys, and every other business.
 
-Scope bound: if a business has more confirmed QA items in a category than the #82 report counted (noqat: 1 owner seat,
-123 team seats, 109 invitations, 1 credential; arab-backup: 1 owner seat, 1 credential), nothing is changed for that
-business (`refused: more_than_approved`).
+Scope bound: if a business has more confirmed QA items in a category than the #82 report counted, nothing is changed
+for that business (`refused: more_than_approved`). The limits are: noqat 1 owner seat, 123 team seats, 109 invitations,
+1 credential revocation and 1 credential seat-only removal; arab-backup 1 owner seat, 1 credential revocation and 1
+credential seat-only removal. The plan log shows `planned` next to `approved_max`.
 
-After the changes, a separate read-only transaction logs an **archival readiness** section per business: remaining
+After the changes (the current state in the plan phase), a separate read-only transaction logs an **archival readiness** section per business: remaining
 owners and members (genuine / qa / ambiguous), active, expired and revoked credentials, pending invitations, customers,
 total and open orders, website domains (counts and hostname hashes), legacy host hints, sales channels and active
 publishable keys, plus `archive_step_would_change`: what a separate, owner-approved archive step would have to decide
 (status, domains, publishable keys, genuine credentials, open orders, ambiguous items). Nothing is archived here.
 
 Log prefix `[sedra] noqat/arab-backup QA revocation`: counts, reasons and 12-character hashes only (no emails, names,
-raw ids or tokens). Idempotent. `--dry-run` on the re-run script plans in a read-only transaction and changes nothing.
+raw ids or tokens). Idempotent. The re-run script is plan only as well.

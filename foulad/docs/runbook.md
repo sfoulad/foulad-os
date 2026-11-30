@@ -53,7 +53,7 @@ records them as done. If the deploy log shows one caught a failure (a `WARN` lin
 | `qa-business-flags.ts` (QA flags on qa-sedra-app-1, qa-shop, qa-market) | `npx medusa exec ./src/scripts/qa-business-flags-rerun.ts` |
 | `qa-seller-applications-withdraw.ts` (historical QA seller applications) | `npx medusa exec ./src/scripts/qa-seller-applications-withdraw-rerun.ts` |
 | `real-business-qa-exposure-report.ts` (read-only noqat / arab-backup report) | `npx medusa exec ./src/scripts/real-business-qa-exposure-report-rerun.ts` |
-| `noqat-arab-backup-qa-revocation.ts` (QA seats, credentials and invitations on noqat / arab-backup) | `npx medusa exec ./src/scripts/noqat-arab-backup-qa-revocation-rerun.ts` (add `--dry-run` to plan only) |
+| `noqat-arab-backup-qa-revocation.ts` (PLAN ONLY: planned QA revocation on noqat / arab-backup, marker `[sedra] PLAN noqat/arab-backup`) | `npx medusa exec ./src/scripts/noqat-arab-backup-qa-revocation-rerun.ts` (plan only; applying needs the separate follow-up apply script) |
 
 All four are idempotent. Each change is committed together with its audit row. The withdrawal keeps its scope
 bound (applications created before 2026-11-30T15:00:00Z, at most 38, otherwise nothing changes). The noqat / arab-backup clean-up keeps its bound too (the #82 report's QA counts per business). A
