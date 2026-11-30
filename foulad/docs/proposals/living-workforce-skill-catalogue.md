@@ -435,3 +435,350 @@ exhausted; only AI steps are gated, and they fall back.
 - **Notify**: workforce / passive / `tpl.sales.outlook.ready`
 - **Office**: started → completed.
 - **Audit**: averages used, AI run id if any.
+
+### 3.3 Zain (finance): payments, reconciliation, refunds, controls, settlement, profitability
+
+#### `finance.unpaid_followup@1` · Unpaid order follow-up
+- **Purpose**: follow up orders that are still unpaid (offline methods, payment on delivery) (core §6.5).
+  **Benefit**: cash collected sooner; fewer forgotten receivables.
+- **Triggers**: `order.placed` with an unpaid or offline payment status → deadline `placed + remind_after`; second
+  deadline `+ escalate_after`; stopped by `payment.captured`, the offline-payment activity row (NEW) or
+  `order.canceled`.
+- **Needs**: `orders.get`, `payments.records.list`; NEW activity row when `payments.record` is confirmed.
+- **Class** deterministic · **Authority** observe (team reminders) · **Prio** P0 · **Cov** NEW (offline payment
+  event, deadlines)
+- **Config**: `remind_after (duration, 2d)`, `escalate_after (duration, 5d)`, `min_amount (decimal, 0 BHD)`
+- **Approval/escalation**: escalation to owners; customer-facing reminders are a separate, later step
+  (approval_required, BLOCKED on channels).
+- **Outputs**: reminder with order and amount; escalation.
+- **Dedupe**: `finance.unpaid_followup:<order_id>` · **Fail**: payment state unknown → skipped, logged.
+- **Notify**: payments / active / `tpl.finance.unpaid.reminder`
+- **Office**: queued (deadline) → completed or cancelled (paid); paper stack of unpaid orders.
+- **Audit**: reminder times; stop event.
+
+#### `finance.offline_payment_confirmation@1` · Offline payment confirmation
+- **Purpose**: chase offline payments a customer reported (bank transfer, BenefitPay transfer) that nobody has
+  confirmed. **Benefit**: orders are not stuck waiting for confirmation.
+- **Triggers**: offline payment selected or recorded (`payments.record`, NEW activity row) → deadline
+  `+ confirm_within`; stopped by `payments.confirm`.
+- **Needs**: `payments.records.list`, `payments.confirm` (approval for AI; people decide).
+- **Class** deterministic · **Authority** prepare · **Prio** P0 · **Cov** REUSE
+- **Config**: `confirm_within (duration, 24h)`
+- **Approval/escalation**: confirmation is a person's act (EXISTS rule); escalation to owner after 2x the window.
+- **Outputs**: assignment "confirm payment" with the attachment link.
+- **Dedupe**: `offline_confirm:<payment_record_id>` · **Fail**: record reversed → cancelled.
+- **Notify**: payments / active / `tpl.finance.offline.confirm`
+- **Office**: queued → waiting for the person → completed.
+- **Audit**: record id, confirmer.
+
+#### `finance.daily_reconciliation@1` · Daily reconciliation
+- **Purpose**: reconcile orders, recorded payments and refunds after each business day. **Benefit**: discrepancies
+  found within a day.
+- **Triggers**: relative deadline at `close_time` each business day with payment activity.
+- **Needs**: `finance.reconciliation` (EXISTS).
+- **Class** deterministic · **Authority** observe · **Prio** P0 · **Cov** REUSE
+- **Config**: `close_time (time_of_day, 23:30)`, `tolerance (decimal, 0.010 BHD)`
+- **Approval/escalation**: discrepancies → finance assignment.
+- **Outputs**: reconciliation summary; discrepancy list.
+- **Dedupe**: `reconciliation:<local_date>` · **Fail**: report error → failed, no partial result.
+- **Notify**: payments / active (only with discrepancies) else passive / `tpl.finance.reconciliation`
+- **Office**: queued → started → completed (reading).
+- **Audit**: totals per method, discrepancy ids.
+
+#### `finance.refund_review@1` · Refund preparation
+- **Purpose**: prepare the refund decision when a return is received. **Benefit**: correct refunds, in time.
+- **Triggers**: `order.return_received`; dependency from `support.return_received_followup@1`.
+- **Needs**: `orders.get`, `orders.refund` (sensitive) or `payments.refund_record` (offline).
+- **Class** deterministic · **Authority** approval_required · **Prio** P1 · **Cov** REUSE (offline and sandbox
+  refunds; live gateway refunds wait for live payments)
+- **Config**: `restocking_fee (percentage, 0)`, `refund_shipping (boolean, false)`
+- **Approval/escalation**: a manager approves with the exact amount (Face ID and diff in the app).
+- **Outputs**: approval request with the computed amount.
+- **Dedupe**: `refund_review:<return_id>` · **Fail**: amount cannot be computed → assignment with reason.
+- **Notify**: approvals / active / `tpl.finance.refund.prepare`
+- **Office**: waiting_approval → completed.
+- **Audit**: computation inputs, approver.
+
+#### `finance.payment_failure_alert@1` · Payment failure
+- **Purpose**: alert immediately when an online payment fails or a capture fails. **Benefit**: save the sale.
+- **Triggers**: a payment failure signal from the gateway.
+- **Needs**: live gateways (BENEFIT, Credimax, Tap adapters exist but live payments are disabled,
+  `SEDRA_LIVE_PAYMENTS_ENABLED`); a failure event (not emitted today).
+- **Class** deterministic · **Authority** observe · **Prio** P1 · **Cov** BLOCKED (live payments off; no failure
+  event)
+- **Config**: `min_amount (decimal, 0 BHD)`
+- **Approval/escalation**: none.
+- **Outputs**: alert with order and reason code.
+- **Dedupe**: `payment_failure:<payment_id>` · **Fail**: none.
+- **Notify**: payments / time_sensitive / `tpl.finance.payment.failed` (policy case 1)
+- **Office**: completed; finance shows a red "!" only while an assignment is open.
+- **Audit**: gateway reference.
+
+#### `finance.settlement_monitor@1` · Settlement monitoring
+- **Purpose**: compare captured gateway payments with settlements and fees. **Benefit**: missing payouts caught.
+- **Triggers**: settlement or payout report from the gateway.
+- **Needs**: live gateways and their settlement reports.
+- **Class** deterministic · **Authority** observe · **Prio** P2 · **Cov** BLOCKED (live payments off; no payout data)
+- **Config**: `expected_delay (duration, 2d)`
+- **Approval/escalation**: discrepancies → owner.
+- **Outputs**: settlement reconciliation.
+- **Dedupe**: `settlement:<payout_id>` · **Fail**: report missing → alert after expected delay.
+- **Notify**: payments / active / `tpl.finance.settlement.mismatch`
+- **Office**: started → completed.
+- **Audit**: payout ids.
+
+#### `finance.cod_collection@1` · Cash on delivery collection
+- **Purpose**: delivered orders paid on delivery but not marked paid. **Benefit**: cash with drivers is collected.
+- **Triggers**: `delivery.created` for a pay-on-delivery order → deadline `+ collect_within`; stopped by payment
+  confirmation.
+- **Needs**: `orders.get`, `payments.record` / `payments.confirm` (people).
+- **Class** deterministic · **Authority** prepare · **Prio** P1 · **Cov** REUSE
+- **Config**: `collect_within (duration, 1d)`
+- **Approval/escalation**: owner after 3 days.
+- **Outputs**: collection task listing the orders.
+- **Dedupe**: `cod_collection:<order_id>` · **Fail**: none.
+- **Notify**: payments / active / `tpl.finance.cod.collect`
+- **Office**: queued → completed.
+- **Audit**: delivery event id.
+
+#### `finance.refund_rate_watch@1` · Refund rate watch
+- **Purpose**: detect an unusual refund rate (statistics). **Benefit**: quality or fraud issues spotted early.
+- **Triggers**: `payment.refunded`; condition: 7-day refund rate > 28-day mean + `sigma` x std (once per crossing).
+- **Needs**: `finance.transactions`.
+- **Class** deterministic · **Authority** observe · **Prio** P2 · **Cov** REUSE
+- **Config**: `sigma (decimal, 2)`
+- **Approval/escalation**: none.
+- **Outputs**: alert with top refunded products.
+- **Dedupe**: `refund_rate:<week>` · **Fail**: little history → skipped.
+- **Notify**: payments / active / `tpl.finance.refund.rate`
+- **Office**: completed.
+- **Audit**: rates used.
+
+#### `finance.discount_control@1` · Discount control
+- **Purpose**: flag orders whose discount share exceeds the business's policy. **Benefit**: margin protection.
+- **Triggers**: `order.placed`; condition: discount / subtotal > `max_discount`.
+- **Needs**: `orders.get`, `memory.policies.check`.
+- **Class** deterministic · **Authority** observe · **Prio** P2 · **Cov** REUSE
+- **Config**: `max_discount (percentage, 30)`
+- **Approval/escalation**: none (the order already exists); repeated codes → recommendation to marketing.
+- **Outputs**: alert per order.
+- **Dedupe**: `discount_control:<order_id>` · **Fail**: none.
+- **Notify**: payments / active / `tpl.finance.discount.high`
+- **Office**: completed.
+- **Audit**: discount lines.
+
+#### `finance.month_end_pack@1` · Month-end pack
+- **Purpose**: sales, refunds, payment methods and VAT (Bahrain 10%, from recorded tax lines) for the accountant.
+  **Benefit**: faster month-end close.
+- **Triggers**: relative deadline: first business day after month end.
+- **Needs**: `finance.sales_report`, `finance.transactions`, `finance.offline_summary`.
+- **Class** deterministic · **Authority** prepare · **Prio** P2 · **Cov** REUSE
+- **Config**: `include_marketplace (boolean, true)`
+- **Approval/escalation**: owner reviews; sharing externally is a person's act.
+- **Outputs**: pack (stored, downloadable).
+- **Dedupe**: `month_end:<period>` · **Fail**: failed, retried by a person.
+- **Notify**: payments / passive / `tpl.finance.month_end.ready`
+- **Office**: started → completed (deliver one-shot).
+- **Audit**: report ids and totals.
+
+#### `finance.product_profitability@1` · Product profitability
+- **Purpose**: margin per product and channel. **Benefit**: price and range decisions on real margin.
+- **Triggers**: dependency on `finance.month_end_pack@1`.
+- **Needs**: cost of goods per variant (not stored today), fees per payment method.
+- **Class** hybrid (margin table; optional AI commentary) · **Authority** recommend · **Prio** P3 · **Cov** BLOCKED
+  (no cost-of-goods data)
+- **Config**: `min_margin (percentage, 20)`
+- **Approval/escalation**: recommendations decided by people.
+- **Outputs**: margin table, recommendations.
+- **Dedupe**: `profitability:<period>` · **Fail**: missing costs → products listed as "cost unknown".
+- **Notify**: workforce / passive / `tpl.finance.profitability.ready`
+- **Office**: started → completed.
+- **Audit**: cost sources.
+
+#### `finance.marketplace_commission_check@1` · Marketplace commission check
+- **Purpose**: for marketplace operators, verify commissions and vendor payouts against vendor orders.
+  **Benefit**: correct payouts.
+- **Triggers**: relative deadline at each payout period end.
+- **Needs**: `marketplace.payouts.summary`, `finance.marketplace`.
+- **Class** deterministic · **Authority** observe · **Prio** P3 · **Cov** REUSE
+- **Config**: `tolerance (decimal, 0.010 BHD)`
+- **Approval/escalation**: payouts remain people-recorded (EXISTS).
+- **Outputs**: discrepancy list.
+- **Dedupe**: `commission_check:<period>` · **Fail**: none.
+- **Notify**: payments / active (only with discrepancies) / `tpl.finance.commission.check`
+- **Office**: started → completed.
+- **Audit**: vendor order ids.
+
+### 3.4 Ali (inventory): inventory, replenishment, purchasing, reservations, balancing, efficiency
+
+#### `inventory.low_stock_watch@1` · Low-stock watch and reorder report
+- **Purpose**: core §6.5 starter skill. **Benefit**: fewer stock-outs.
+- **Triggers**: `inventory-level.updated`; condition: available crosses below the threshold (once per episode).
+- **Needs**: `inventory.levels.list`, `reports.inventory`, `reports.product_performance`.
+- **Class** hybrid (deterministic list and reorder quantities; optional AI narrative) · **Authority** recommend ·
+  **Prio** P1 · **Cov** REUSE
+- **Config**: `default_threshold (integer, 5)`, `per_product_thresholds (choice from catalog.products.search)`
+- **Approval/escalation**: AI step under threshold and budget.
+- **Outputs**: report memory entry; recommendation.
+- **Dedupe**: `low_stock:<inventory_item_id>:<episode_start>` · **Fail**: AI denied → deterministic table.
+- **Notify**: inventory / active / `tpl.inventory.low_stock`
+- **Office**: started → completed (reading).
+- **Audit**: levels, thresholds, AI run id.
+
+#### `inventory.stockout_alert@1` · Stock-out of a selling item
+- **Purpose**: immediate alert when an item that sells runs out (core §7.1). **Benefit**: lost sales minimised.
+- **Triggers**: `inventory-level.updated`; condition: available crosses to <= 0 and the item sold in the last 30
+  days (real sales only).
+- **Needs**: `inventory.levels.list`, order lines (non-cancelled, non-test).
+- **Class** deterministic · **Authority** observe · **Prio** P0 · **Cov** NEW (episode tracking)
+- **Config**: `sold_within (duration, 30d)`
+- **Approval/escalation**: none.
+- **Outputs**: alert; optional hand-off to `inventory.hide_out_of_stock@1`.
+- **Dedupe**: `stock_out:<inventory_item_id>:<episode_started_at>` · **Fail**: none.
+- **Notify**: inventory / time_sensitive / `tpl.inventory.stock_out` (policy case 3, daily cap applies)
+- **Office**: completed; inventory shows the alert while the episode lasts.
+- **Audit**: episode start, sales counted.
+
+#### `inventory.reorder_points@1` · Reorder point calculation
+- **Purpose**: compute reorder points per item: average daily sales x lead time + safety stock (z x std of demand x
+  √lead time). Statistics, not AI. **Benefit**: thresholds grounded in real demand.
+- **Triggers**: relative deadline weekly after the first sale of the week; `order.placed` volume change > 50%.
+- **Needs**: order lines (90 days), `inventory.levels.list`.
+- **Class** deterministic · **Authority** recommend · **Prio** P1 · **Cov** NEW
+- **Config**: `lead_time (duration, 7d)`, `service_level (percentage, 95)`, `history (duration, 90d)`
+- **Approval/escalation**: a manager accepts the new thresholds (recommendation).
+- **Outputs**: proposed thresholds per item.
+- **Dedupe**: `reorder_points:<week>` · **Fail**: < 14 days history → item skipped.
+- **Notify**: inventory / passive / `tpl.inventory.reorder_points`
+- **Office**: started → completed.
+- **Audit**: formula inputs per item.
+
+#### `inventory.replenishment_report@1` · Replenishment report
+- **Purpose**: list what to reorder now and how much, with packaging multiples (benchmark: Odoo replenishment).
+  **Benefit**: one actionable buying list.
+- **Triggers**: dependency from `inventory.low_stock_watch@1`; manual.
+- **Needs**: `reports.inventory`, reorder points.
+- **Class** deterministic · **Authority** prepare · **Prio** P1 · **Cov** REUSE
+- **Config**: `order_multiple (integer, 1)`, `max_cover (duration, 30d)`
+- **Approval/escalation**: none (purchasing is out of Core today).
+- **Outputs**: report (memory entry, exportable).
+- **Dedupe**: `replenishment:<local_date>` · **Fail**: none.
+- **Notify**: inventory / passive / `tpl.inventory.replenishment`
+- **Office**: started → completed (deliver).
+- **Audit**: items and quantities.
+
+#### `inventory.purchase_order_draft@1` · Purchase order draft
+- **Purpose**: draft purchase orders to the preferred supplier from the replenishment report. **Benefit**: faster
+  buying.
+- **Triggers**: dependency on `inventory.replenishment_report@1`.
+- **Needs**: suppliers, purchase orders, supplier lead times and prices (no such data in Core).
+- **Class** deterministic · **Authority** approval_required (spending) · **Prio** P2 · **Cov** BLOCKED (no
+  supplier or purchasing module)
+- **Config**: `send_to_supplier (boolean, false)`
+- **Approval/escalation**: owner approves each order (amount in the preview).
+- **Outputs**: draft PO.
+- **Dedupe**: `po_draft:<supplier>:<date>` · **Fail**: supplier unknown → draft without supplier.
+- **Notify**: approvals / active / `tpl.inventory.po.draft`
+- **Office**: waiting_approval → completed.
+- **Audit**: PO lines.
+
+#### `inventory.oversell_guard@1` · Oversell guard
+- **Purpose**: detect negative available stock (oversold). **Benefit**: customers are contacted before shipping
+  fails.
+- **Triggers**: `inventory-level.updated` or `reservation-item.created`; condition: available < 0.
+- **Needs**: `inventory.levels.list`, open orders with the item.
+- **Class** deterministic · **Authority** observe · **Prio** P1 · **Cov** REUSE
+- **Config**: none.
+- **Approval/escalation**: sales assignment for affected orders.
+- **Outputs**: list of affected orders.
+- **Dedupe**: `oversell:<inventory_item_id>:<episode_start>` · **Fail**: none.
+- **Notify**: inventory / active / `tpl.inventory.oversold`
+- **Office**: blocked assignment for sales until resolved.
+- **Audit**: levels, orders.
+
+#### `inventory.stale_reservations@1` · Stale reservations
+- **Purpose**: find reservations held for cancelled or completed orders. **Benefit**: stock freed for sale.
+- **Triggers**: `order.canceled`, `order.completed` → deadline `+ grace`; condition: reservation still exists.
+- **Needs**: reservation items (Medusa inventory module), `inventory.levels.set` (approval).
+- **Class** deterministic · **Authority** recommend · **Prio** P2 · **Cov** REUSE
+- **Config**: `grace (duration, 1h)`
+- **Approval/escalation**: releasing stock is approved by a manager.
+- **Outputs**: list and an approval to release.
+- **Dedupe**: `stale_reservation:<reservation_id>` · **Fail**: none.
+- **Notify**: inventory / passive / `tpl.inventory.stale_reservations`
+- **Office**: waiting_approval → completed.
+- **Audit**: reservation ids.
+
+#### `inventory.dead_stock@1` · Slow and dead stock
+- **Purpose**: items with stock and no sales in N days. **Benefit**: cash tied in stock released (hand-off to a
+  marketing promotion).
+- **Triggers**: relative deadline monthly after any sale in the month.
+- **Needs**: `reports.product_performance`, `inventory.levels.list`.
+- **Class** deterministic · **Authority** recommend · **Prio** P2 · **Cov** REUSE
+- **Config**: `no_sale_for (duration, 90d)`, `min_value (decimal, 20 BHD)`
+- **Approval/escalation**: promotion decided by a person.
+- **Outputs**: list; recommendation; dependency to marketing.
+- **Dedupe**: `dead_stock:<month>` · **Fail**: none.
+- **Notify**: inventory / passive / `tpl.inventory.dead_stock`
+- **Office**: started → completed.
+- **Audit**: items and values.
+
+#### `inventory.location_balancing@1` · Stock balancing across locations
+- **Purpose**: recommend transfers when one location is short and another has surplus. **Benefit**: fewer
+  stock-outs without buying.
+- **Triggers**: `inventory-level.updated` at a location crossing below threshold while another location has
+  > reorder point x 2.
+- **Needs**: `inventory.stock_locations.list`, `inventory.levels.list` (multi-location businesses only).
+- **Class** deterministic · **Authority** recommend · **Prio** P3 · **Cov** REUSE
+- **Config**: `min_transfer (integer, 1)`
+- **Approval/escalation**: transfer done by people.
+- **Outputs**: transfer recommendation.
+- **Dedupe**: `balancing:<inventory_item_id>:<episode_start>` · **Fail**: single location → skill not offered.
+- **Notify**: inventory / passive / `tpl.inventory.balance`
+- **Office**: completed.
+- **Audit**: levels per location.
+
+#### `inventory.back_in_stock_waitlist@1` · Back-in-stock notices
+- **Purpose**: notify customers who asked to be told when an item is back. **Benefit**: recovered demand
+  (benchmark: Medusa restock recipe, Shopify waitlist).
+- **Triggers**: `inventory-level.updated` crossing above zero.
+- **Needs**: waitlist records (not stored today), a customer channel with consent.
+- **Class** deterministic · **Authority** approval_required (external communication) · **Prio** P2 · **Cov**
+  BLOCKED (no waitlist data; no active customer channel)
+- **Config**: `send_automatically (boolean, false)`
+- **Approval/escalation**: per batch until delegated.
+- **Outputs**: messages to waitlisted customers.
+- **Dedupe**: `waitlist:<inventory_item_id>:<episode_start>:<customer_id>` · **Fail**: channel unavailable →
+  report only.
+- **Notify**: inventory / passive / `tpl.inventory.waitlist.sent`
+- **Office**: waiting_approval → completed.
+- **Audit**: recipients count (no personal data in the log).
+
+#### `inventory.hide_out_of_stock@1` · Hide and republish out-of-stock items
+- **Purpose**: hide a product on the storefront while out of stock and republish it when back (benchmark: Shopify).
+  **Benefit**: no orders for unavailable items.
+- **Triggers**: dependency from `inventory.stockout_alert@1`; `inventory-level.updated` crossing above zero.
+- **Needs**: `catalog.products.update`.
+- **Class** deterministic · **Authority** approval_required (default; owner may delegate) · **Prio** P2 · **Cov** REUSE
+- **Config**: `delegate (boolean, false)`
+- **Approval/escalation**: approval per change until delegated.
+- **Outputs**: product status change (reversible).
+- **Dedupe**: `hide_oos:<product_id>:<episode_start>` · **Fail**: product edited meanwhile → no change, reported.
+- **Notify**: inventory / passive / `tpl.inventory.product.hidden`
+- **Office**: waiting_approval → completed.
+- **Audit**: before and after status.
+
+#### `inventory.count_discrepancy@1` · Stock count discrepancy
+- **Purpose**: recommend a recount when manual adjustments on an item are frequent or large. **Benefit**: accurate
+  stock.
+- **Triggers**: `inventory-level.updated` by a manual adjustment (`inventory.levels.set`); condition: >= 3
+  adjustments in 30 days or |change| > `max_adjust`.
+- **Needs**: audit log of `inventory.levels.set` (EXISTS pipeline audit).
+- **Class** deterministic · **Authority** recommend · **Prio** P3 · **Cov** REUSE
+- **Config**: `max_adjust (integer, 10)`
+- **Approval/escalation**: none.
+- **Outputs**: recount task.
+- **Dedupe**: `count_discrepancy:<inventory_item_id>:<month>` · **Fail**: none.
+- **Notify**: inventory / passive / `tpl.inventory.recount`
+- **Office**: queued (task) → completed.
+- **Audit**: adjustment audit ids.
