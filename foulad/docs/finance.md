@@ -72,6 +72,37 @@ The overview excludes:
 
 Costs are not tracked, so `platform_costs` and `profit` are `null` and are not estimated.
 
+## Performance
+
+The backend runs on a small CPU share, and a long report blocks every other request in the process (see the
+`backend_event_loop` check in `runbook.md`). The reports therefore:
+
+- read order money with SQL: the order's current-version items, tax lines, adjustments, shipping methods, credit lines
+  and stored `order_summary`. The item, discount, shipping and tax totals use the engine's own decimal operations,
+  in the engine's order (`decorateCartTotals` and its helpers), restricted to the four figures the reports use. When
+  an order has no complete summary, the whole engine runs. The figures are therefore identical to the engine's.
+  Tax-inclusive prices are divided by (1 + rate) in exact decimal arithmetic. The database could not do that division
+  with the same rounding, which is why the totals are not summed in SQL;
+- keep memory flat. Orders are read 200 at a time, one query at a time, because the connection pool is shared with
+  the store API. Only the money figures of each order are kept; the engine objects are dropped;
+- run at low priority. The computation runs in slices of at most 8 ms. After each slice it pauses for as long as it
+  worked (`SEDRA_REPORT_PAUSE_MS`, default 8; 0 only yields). This leaves at least half of the process's CPU time to
+  the store API, which shares the process: a report takes longer, but store requests keep moving;
+- build `GET /sedra/app/admin/finance` from one set of reads per request. The platform overview reuses the subscriptions
+  and commissions reports, and the commissions report reuses the sales report's order rows. This is a per-request memo,
+  not a cache: nothing is kept between requests, so every request reads current data and nothing needs invalidating;
+- read only the businesses that have a billing account, and only their invoices (filtered in the database).
+
+**Period bound.** A report covers at most 20,000 orders, counted after the tenant and currency filters. Set
+`SEDRA_REPORT_MAX_ORDERS` to change the bound. The orders are counted before anything is loaded. A larger period is
+refused with HTTP 422 and `error.code = report_window_too_large`, with `details.orders` and `details.max_orders` and
+`user_message` "Choose a shorter period" / "اختر فترة أقصر". This protects the backend process, which also serves
+the store API. This applies to every sales-based report: admin finance, sales, transactions, commissions, analytics
+and the business reports.
+
+`integration-tests/http/finance-report-equality.spec.ts` seeds varied data and checks that every report is identical
+to the previous implementation (kept in `integration-tests/http/fixtures/reporting-reference.ts`).
+
 ## Precision
 
 All money is computed with exact decimals (Medusa `MathBN`) and returned as strings with the currency's precision; BHD has 3 decimals.

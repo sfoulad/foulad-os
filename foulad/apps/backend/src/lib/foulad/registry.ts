@@ -41,6 +41,13 @@ export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {
    * permission check. People call it directly.
    */
   humanApproval?: boolean
+  /**
+   * Approval for only PART of a capability (for example a variant's price, but not its title). When `when` returns
+   * true for a call by an API client (AI assistant or integration), the call only creates an approval request,
+   * exactly like a sensitive action; a manager or owner approves it in the Sedra app and it then runs as the
+   * requesting client. People call it directly. `when` runs after input validation and must not change anything.
+   */
+  apiClientApproval?: { reason: string; when: (ctx: CapabilityContext, input: z.infer<I>) => boolean | Promise<boolean> }
   /** Why this capability is not offered to AI assistants / MCP (documented exemption; see mcp-coverage). */
   mcpExempt?: string
   /** Only human users (app/admin sessions) may call it; never API clients or AI credentials. */

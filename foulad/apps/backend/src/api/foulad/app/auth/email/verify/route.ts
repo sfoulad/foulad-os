@@ -9,7 +9,7 @@ export const POST = appRoute({ auth: false, limit: 10, body: z.object({ email: z
   const { email, credential } = await consumeEmailCode(req.scope, b.email, b.code, "app")
   // A QA-obtained code gives a QA session: confined to test businesses, tagged, never the super-admin bootstrap.
   const qa = credential === "qa"
-  const userId = await userForIdentity(req.scope, { provider: "email", subject: email, email, emailVerified: true, privateRelay: false, ...(qa ? { credential: "qa" as const } : {}) })
+  const userId = await userForIdentity(req.scope, { provider: "email", subject: email, email, emailVerified: true, emailAuthoritative: true, privateRelay: false, ...(qa ? { credential: "qa" as const } : {}) })
   if (qa) await auditQaSession(req.scope, userId, "email", email)
   return issueSession(req.scope, userId, qa ? QA_SESSION_PROVIDER : "email", b.device_name)
 })

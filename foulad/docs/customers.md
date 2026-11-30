@@ -67,9 +67,27 @@ One Sedra account for shoppers on every Sedra store (independent stores, marketp
 
 `GET auth/providers` reports which methods are on. Linking rules:
 
-- A new method joins an existing account only through a provider-**verified** email that matches a registered account.
-- Apple private-relay addresses never match.
-- Nothing is merged on an unverified email.
+- A sign-in method is identified by its provider subject: a known Google or Apple `sub` always signs in to its customer.
+- The provider identity linking policy applies ([ADR 0017](adr/0017-provider-identity-linking-policy.md), identity.md):
+  a new method joins an existing account (matched case-insensitively) only through a **proven** email (verified, and
+  the provider is authoritative: Gmail or Workspace with a matching `hd`; Apple private relay, icloud.com, me.com,
+  mac.com; email codes), and only when the account's own email is proven by one of its methods (an email code, or a
+  proven provider email). A stock email-and-password registration proves nothing, so such an account is never joined
+  by another sign-in and claims no guest orders. A proven sign-in at that address gets its own account instead
+  (placeholder email, `email_conflict: true` in the response, audited as `customer.account.email_conflict` for
+  support); the person can claim their guest orders, and support can move the address later.
+- Any other email and a registered account at it: `409 link_required` (`cause: email_not_authoritative`), en/ar
+  message, nothing created. The web redirect flow returns to the account page with `?error=link_required`, which shows
+  that message. Without a registered account at that email, a new account is created with a placeholder email
+  (`…@customers.sedra.invalid`); the provider email stays on the sign-in method with `email_authoritative: false`.
+- Adding a method from a signed-in session: `POST sign-in-methods {provider, id_token, nonce?}` needs a sign-in within
+  the last 10 minutes (`403 recent_auth_required`; read from the token's `auth_time`, which Sedra's customer tokens
+  carry and the store handoff keeps; a token refreshed by `/auth/token/refresh` has none and counts as not recent), refuses another account's method (`409 identity_in_use`), never
+  merges, and is audited (`customer.sign_in_methods.link`, `…link_refused`). The account web page has no "add a
+  method" button yet (follow-up).
+- Guest orders are claimed (`claim-orders`) only with a proven email of a sign-in method (`email_authoritative`;
+  older methods are judged by the same rules from what they stored).
+- Nothing is merged on an unverified or unproven email.
 - The last sign-in method cannot be removed.
 
 Tokens are ordinary Medusa customer JWTs, so `/store` routes (carts, checkout) work unchanged.

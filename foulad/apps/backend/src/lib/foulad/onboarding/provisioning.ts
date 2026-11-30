@@ -1,4 +1,5 @@
 import crypto from "crypto"
+import { userEmailProven } from "../app-auth"
 import { z } from "zod"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { ONBOARDING_MODULE } from "../../../modules/onboarding"
@@ -95,7 +96,7 @@ export async function isTestIdentity(c: C, userId: string) {
 
 /**
  * An unconsumed registration invitation for this person: one they redeemed with a code, or an email-bound
- * invitation for their verified sign-in email (applied automatically, like team invitations).
+ * invitation for their proven account email (applied automatically, like team invitations).
  */
 async function invitationFor(c: C, userId: string) {
   const s = svc(c)
@@ -105,8 +106,9 @@ async function invitationFor(c: C, userId: string) {
   const mine = used.find((i: any) => !consumed.has(i.id))
   if (mine) return mine
   const [u] = await c.resolve(Modules.USER).listUsers({ id: userId }, { take: 1 })
-  const email = String(u?.email ?? "").toLowerCase()
-  if (!email || email.endsWith(".invalid")) return null
+  // Only an email PROVEN to Sedra (provider identity linking policy, ADR 0017) picks up an email-bound invitation.
+  const email = await userEmailProven(c, u)
+  if (!email) return null
   const byEmail = await s.listRegistrationInvitations({ email, status: "pending" }, { take: 5 })
   return byEmail.find((i: any) => new Date(i.expires_at).getTime() > Date.now()) ?? null
 }
