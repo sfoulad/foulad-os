@@ -1,3 +1,5 @@
+import { isProductionRuntime } from "./runtime-env"
+
 /**
  * Test accounts used by the automated suites.
  *
@@ -9,7 +11,8 @@
  * - its sessions see only test businesses (see test-business.ts).
  * Local and CI environments keep the unrestricted behaviour.
  */
-export const isProduction = () => process.env.NODE_ENV === "production"
+/** Fail-closed production check (see runtime-env.ts): Railway deployments count as production whatever NODE_ENV says. */
+export const isProduction = () => isProductionRuntime()
 
 const RESERVED = /@(?:[a-z0-9-]+\.)*(?:test|example|localhost|example\.com|example\.net|example\.org)$/
 

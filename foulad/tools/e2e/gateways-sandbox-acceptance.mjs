@@ -17,7 +17,7 @@ import fs from "node:fs"
 import crypto from "node:crypto"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
-if (!/^http:\/\/(localhost|127\.0\.0\.1)/.test(BASE)) { console.error("runs only against a local backend"); process.exit(2) }
+if (!/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)) { console.error("runs only against a local backend"); process.exit(2) }
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
 const QA = "qa-shop", PK = S.tenants[QA].publishable_key
 const RETURN = "http://localhost:8787/checkout/return"

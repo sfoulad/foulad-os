@@ -10,6 +10,8 @@
 import fs from "node:fs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
+// Writes (creates QA businesses, issues keys): a non-local target needs ALLOW_DEMO_MUTATIONS=1.
+if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE) && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error(`Refusing to write QA fixtures to ${BASE} without ALLOW_DEMO_MUTATIONS=1`); process.exit(2) }
 const FILE = process.env.SECRETS || new URL("../../apps/backend/.seed-secrets.json", import.meta.url).pathname
 const S = JSON.parse(fs.readFileSync(FILE, "utf8"))
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"

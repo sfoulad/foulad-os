@@ -12,7 +12,7 @@ const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, ""
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
 const DEV = process.env.DEV_AUTH_SECRET
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
-const local = /^https?:\/\/(localhost|127\.0\.0\.1)/.test(BASE)
+const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)
 if (!local && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error(`Refusing to write booking test data to ${BASE} without ALLOW_DEMO_MUTATIONS=1`); process.exit(2) }
 const T = "qa-shop"
 const PK = S.tenants[T].publishable_key

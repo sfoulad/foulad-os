@@ -8,9 +8,14 @@
 
 REPO="${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "$0")/../../.." && pwd)}"
 BACKEND="$REPO/foulad/apps/backend"
-LOG=/tmp/sedra-session-start.log
-BACKEND_LOG=/tmp/sedra-backend.log
-LOCAL_API=http://localhost:9000
+# Overrides for testing this hook without touching the session's own backend: SEDRA_PORT (default 9000) and
+# SEDRA_DEV_ENV (default /root/.config/sedra/dev.env); DATABASE_URL and REDIS_URL come from the environment.
+PORT="${SEDRA_PORT:-9000}"
+SUFFIX=$([ "$PORT" = 9000 ] || echo "-$PORT")
+LOG="/tmp/sedra-session-start$SUFFIX.log"
+BACKEND_LOG="/tmp/sedra-backend$SUFFIX.log"
+LOCAL_API="http://localhost:$PORT"
+DEV_ENV="${SEDRA_DEV_ENV:-/root/.config/sedra/dev.env}"
 SEED_MARKER="$BACKEND/.sedra-local-seed-complete"   # written only after seed AND data scripts succeed
 export PATH=/usr/local/bin:$PATH   # Node 24 (the image puts Node 22 first)
 : > "$LOG"
@@ -24,8 +29,17 @@ step() { local t="$1"; shift; timeout "$t" "$@" >>"$LOG" 2>&1; }
 [ -f "$BACKEND/package.json" ] || fail "backend not found at $BACKEND"
 [ -d "$BACKEND/node_modules" ] || fail "backend dependencies missing; run npm ci in foulad/apps/backend"
 
+# Development secrets: created once outside the repo (normally by the environment setup script, so the seeded
+# database and the keys match), then loaded for every step below; loaded before the guards so its values are
+# checked too. Values are never printed.
+SEDRA_DEV_ENV="$DEV_ENV" bash "$REPO/foulad/tools/cloud/dev-secrets.sh" >>"$LOG" 2>&1 || fail "could not create $DEV_ENV"
+set -a; . "$DEV_ENV"; set +a
+
 # 0. Local-only guards: never migrate, seed or write fixtures anywhere but this VM.
 [ "${NODE_ENV:-}" = "production" ] && fail "NODE_ENV=production; refusing to touch any database"
+# Railway deployment variables mean production values (see src/lib/foulad/runtime-env.ts); CLI tokens do not.
+env | cut -d= -f1 | grep -E '^RAILWAY_' | grep -vqxE 'RAILWAY_(API_)?TOKEN' \
+  && fail "Railway deployment variables are present; refusing to touch any database"
 [ -n "${DATABASE_URL:-}" ] || fail "DATABASE_URL is not set"
 is_local "$(url_host "$DATABASE_URL")" || fail "DATABASE_URL is not a local database; refusing to migrate or seed"
 if [ -n "${REDIS_URL:-}" ]; then is_local "$(url_host "$REDIS_URL")" || fail "REDIS_URL is not local; refusing"; fi
@@ -52,9 +66,9 @@ if [ ! -f "$SEED_MARKER" ]; then
   date -u +%FT%TZ > "$SEED_MARKER"
 fi
 
-# 3. Backend on :9000 (left running for the session), then the QA fixtures against it, explicitly local.
+# 3. Backend on $PORT (left running for the session), then the QA fixtures against it, explicitly local.
 if ! curl -sf -o /dev/null "$LOCAL_API/health"; then
-  nohup setsid npx medusa develop >"$BACKEND_LOG" 2>&1 < /dev/null &
+  PORT="$PORT" nohup setsid npx medusa develop >"$BACKEND_LOG" 2>&1 < /dev/null &
   for i in $(seq 1 75); do curl -sf -o /dev/null "$LOCAL_API/health" && break; sleep 2; done
   curl -sf -o /dev/null "$LOCAL_API/health" || fail "backend did not become healthy (log: $BACKEND_LOG)"
 fi

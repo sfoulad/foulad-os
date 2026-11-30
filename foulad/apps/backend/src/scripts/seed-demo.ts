@@ -16,8 +16,9 @@ import { DEMO_TENANTS, DEMO_MARKETPLACE, QA_MARKETPLACE, TEST_BUSINESS_HANDLES }
 import { MARKETPLACE_MODULE } from "../modules/marketplace"
 import { syncMarketplaceModule } from "../lib/foulad/business-modules"
 import { TenantScope } from "../lib/foulad/scope"
+import { isProductionRuntime } from "../lib/foulad/runtime-env"
 
-const isProd = process.env.NODE_ENV === "production"
+const isProd = isProductionRuntime()
 const MEDIA = (process.env.FOULAD_MEDIA_BASE_URL || "https://foulad-os-media.sameh-0d2.workers.dev").replace(/\/$/, "")
 const OUT = process.env.FOULAD_SEED_OUTPUT || ".seed-secrets.json"
 
