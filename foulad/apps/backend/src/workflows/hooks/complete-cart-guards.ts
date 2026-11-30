@@ -2,6 +2,7 @@ import { completeCartWorkflow } from "@medusajs/medusa/core-flows"
 import { ContainerRegistrationKeys, MedusaError } from "@medusajs/framework/utils"
 import { assertCartMayComplete } from "../../lib/foulad/address/checkout-guard"
 import { cartSignInCheck, signInRefusalMessage } from "../../lib/foulad/checkout-policy"
+import { assertDeliveryOptionsUsable, isDeliveryOptionRefusal } from "../../lib/foulad/delivery-option-guard"
 
 /** The cart already became an order (webhook redelivery, retry): completion returns that order, nothing new is placed. */
 async function alreadyCompleted(container: any, id: string) {
@@ -25,6 +26,14 @@ export async function validateCartCompletion({ input, cart }: { input: any; cart
   if (await alreadyCompleted(container, id)) return
   const r = await cartSignInCheck(container, id)
   if (!r.ok) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, signInRefusalMessage(r.reason))
+  // Delivery option still usable (exists, enabled, the cart's business, right kind): a merchant may have disabled or
+  // deleted it after it was added to the cart. Not re-checked once the order exists (see above).
+  try {
+    await assertDeliveryOptionsUsable(container, id)
+  } catch (e) {
+    if (isDeliveryOptionRefusal(e)) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, `${e.message} Reason: delivery_option_unavailable`)
+    throw e
+  }
 }
 
 completeCartWorkflow.hooks.validate(validateCartCompletion)

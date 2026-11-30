@@ -10,6 +10,12 @@ jest.mock("../../../lib/foulad/address/checkout-guard", () => ({ assertCartMayCo
 const providers = jest.fn()
 jest.mock("../../../lib/foulad/customer-auth", () => ({ customerProviders: () => providers() }))
 const tenantsOfCart = jest.fn()
+jest.mock("../../../lib/foulad/scope", () => ({ TenantScope: {} }))
+const deliveryOptions = jest.fn(async (..._a: any[]) => undefined)
+jest.mock("../../../lib/foulad/delivery-option-guard", () => {
+  const actual = jest.requireActual("../../../lib/foulad/delivery-option-guard")
+  return { ...actual, assertDeliveryOptionsUsable: (...a: any[]) => deliveryOptions(...a) }
+})
 jest.mock("../../../lib/foulad/onboarding/commercial-gate", () => ({ tenantsOfCart: (...a: any[]) => tenantsOfCart(...a) }))
 
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
@@ -46,6 +52,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   tenantsOfCart.mockReset()
+  deliveryOptions.mockReset().mockResolvedValue(undefined)
   providers.mockReturnValue(LIVE)
 })
 
@@ -98,5 +105,18 @@ describe("completeCartWorkflow validate hook (webhook-driven and server-side com
     expect(tenantsOfCart).not.toHaveBeenCalled()
     // completed_at alone does not skip the check: only the order link does.
     await expect(webhookCompletion(container({ ...cart, completed_at: new Date() }), { ...cart, completed_at: new Date() })).rejects.toMatchObject({ type: "not_allowed" })
+  })
+  it("a cart whose delivery option is no longer usable is refused at webhook completion", async () => {
+    const { deliveryOptionError } = jest.requireActual("../../../lib/foulad/delivery-option-guard")
+    tenantsOfCart.mockResolvedValue(["shop"])
+    deliveryOptions.mockRejectedValue(deliveryOptionError("disabled", "so_1"))
+    const cart = { id: "cart_1", customer_id: null }
+    await expect(webhookCompletion(container(cart), cart)).rejects.toMatchObject({ type: "not_allowed", message: expect.stringMatching(/no longer available.*Reason: delivery_option_unavailable$/) })
+    expect(deliveryOptions).toHaveBeenCalledWith(expect.anything(), "cart_1")
+  })
+  it("the delivery option is not re-checked once the cart has its order", async () => {
+    const cart = { id: "cart_1", customer_id: null }
+    await expect(webhookCompletion(container(cart, { order: "order_1" }), cart)).resolves.toBeUndefined()
+    expect(deliveryOptions).not.toHaveBeenCalled()
   })
 })
