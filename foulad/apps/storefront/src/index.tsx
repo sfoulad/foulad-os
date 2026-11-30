@@ -630,6 +630,8 @@ app.get("/checkout", async (c) => {
     <Layout ctx={ctx} title={`${ctx.t.checkout} · ${ctx.tenant.name}`}>
       <h1 class="co-title">{ctx.t.checkout}</h1>
       {notice.message ? <div class="alert info" role="status" id="co-auth">{notice.message}{notice.signIn ? <> <a href="/account/login?next=%2Fcheckout">{ctx.t.sign_in}</a></> : null}{notice.register ? <> <a href="/account/register?next=%2Fcheckout">{ctx.t.register}</a></> : null}</div> : null}
+      {/* With the steps hidden by the sign-in policy, a step's error would otherwise never be shown. */}
+      {notice.block && err ? <div class="alert" role="alert">{err}</div> : null}
       <div class="two co">
         <div>
           {notice.block ? null : <>
@@ -783,9 +785,13 @@ app.post("/checkout/complete", async (c) => {
   const id = getCookie(c, "fos_cart")
   if (!id) return c.redirect("/cart", 303)
   const f = await c.req.parseBody()
-  // The chosen delivery option must still be enabled, read live (never a cached or stale list).
+  // The cart's own delivery choice (saved state and shipping method), and the posted one, must still be enabled,
+  // read live (never a cached or stale list).
+  const cart = await store.cart(id).catch(() => null)
+  if (!cart) return c.redirect("/cart", 303)
   const live = await store.deliveryOptionsLive().catch(() => [] as any[])
-  if (!live.some((o: any) => o.id === String(f.option_id ?? ""))) return c.redirect("/checkout?edit=2&error=generic", 303)
+  const chosen = [String(f.option_id ?? ""), stateOf(cart).option_id, ...(cart.shipping_methods ?? []).map((m: any) => m.shipping_option_id)].filter(Boolean) as string[]
+  if (!chosen.length || !chosen.every((o) => live.some((x: any) => x.id === o))) return c.redirect("/checkout?edit=2&error=generic", 303)
   const choice = String(f.provider ?? (f.scenario ? `sandbox:${f.scenario}` : "sandbox:success"))
   if (choice.startsWith("offline:")) {
     // Offline payment: the order is placed NOT PAID; the business records the payment when it receives it.

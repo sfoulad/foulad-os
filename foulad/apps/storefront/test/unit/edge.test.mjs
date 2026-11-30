@@ -25,7 +25,7 @@ const bundle = async (entry, name) => {
   })
   return out
 }
-let workerFile, edgeFile, probeFile
+let workerFile, edgeFile, probeFile, medusaFile
 // Fresh module state (isolate caches) for each import.
 const fresh = async (file) => import(pathToFileURL(file).href + "?g=" + gen++)
 
@@ -40,6 +40,7 @@ class FakeCache {
     this.puts.push({ key: String(key), body, headers: Object.fromEntries(res.headers) })
     this.store.set(String(key), { body, headers: Object.fromEntries(res.headers) })
   }
+  async delete(key) { return this.store.delete(String(key)) }
 }
 
 before(async () => {
@@ -47,6 +48,7 @@ before(async () => {
   workerFile = await bundle("index.tsx", "worker")
   edgeFile = await bundle("edge.ts", "edge")
   probeFile = await bundle("edge-probe.ts", "probe")
+  medusaFile = await bundle("medusa.ts", "medusa")
   globalThis.HTMLRewriter = class { on() { return this } transform(r) { return r } }
 })
 
@@ -452,4 +454,81 @@ test("site resolution is served stale for 15 minutes at most during an outage", 
   t = realNow() + 20 * 60_000
   w = (await fresh(workerFile)).default
   assert.equal((await get(w, "/shop/products/tea", { env, host: "sedra.one" })).res.status, 404, "20 minutes: no longer served")
+})
+
+// ---------- delta review follow-ups ----------
+
+const withCore = (override) => {
+  const inner = globalThis.fetch
+  globalThis.fetch = async (input, init = {}) => {
+    const u = new URL(typeof input === "string" ? input : input.url)
+    const r = await override(u, init)
+    return r ?? inner(input, init)
+  }
+}
+const postForm = async (w, path, form, cookie = "fos_cart=cart_1") => {
+  const ctx = ctxStub()
+  const res = await w.fetch(new Request(`https://store.test${path}`, { method: "POST", headers: { cookie, origin: "https://store.test", "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form) }), ENV, ctx)
+  await Promise.allSettled(ctx.waits)
+  return res
+}
+
+test("completion checks the cart's own saved delivery option, not only the posted one", async () => {
+  core()
+  // The cart was set up with so_1, which the business has since disabled; the form posts so_2, which is enabled.
+  withCore((u) => {
+    if (u.pathname === "/store/sedra/delivery-options") return json({ options: [{ id: "so_2", name: "Pickup", amount: 0, currency_code: "bhd", kind: "delivery" }] })
+    if (u.pathname.startsWith("/store/carts/")) return json({ cart: { id: "cart_1", items: [{ id: "li_1", quantity: 1, unit_price: 2 }], currency_code: "bhd", metadata: { sedra_checkout: { option_id: "so_1", mode: "delivery" } }, shipping_methods: [{ shipping_option_id: "so_1" }] } })
+  })
+  const w = (await fresh(workerFile)).default
+  const res = await postForm(w, "/checkout/complete", { option_id: "so_2", provider: "sandbox:success" })
+  assert.equal(res.status, 303)
+  assert.match(res.headers.get("location") ?? "", /\/checkout\?edit=2&error=/)
+  assert.ok(!log.some((x) => x.method === "POST" && /shipping-methods|complete|payment/.test(x.path)), "nothing was submitted to Core")
+})
+
+test("cached and live reads of the same path are separate in the per-request memo", async () => {
+  core()
+  const { Store } = await fresh(medusaFile)
+  let options = [{ id: "so_1", kind: "delivery" }]
+  let reads = 0
+  withCore((u) => (u.pathname === "/store/sedra/delivery-options" ? (reads++, json({ options })) : null))
+  const store = new Store({ ...ENV })
+  assert.deepEqual((await store.deliveryOptions()).map((o) => o.id), ["so_1"])
+  options = [] // disabled since the cached read
+  assert.deepEqual(await store.deliveryOptionsLive(), [], "the live read is never answered from the cached read's memo entry")
+  assert.equal(reads, 2)
+  // A live read in another request also goes to Core, although a cached copy exists from the first read.
+  const s2 = new Store({ ...ENV })
+  await s2.deliveryOptionsLive()
+  assert.equal(reads, 3)
+})
+
+test("a step's error is still shown when the sign-in policy hides the checkout steps", async () => {
+  core()
+  withCore((u) => (u.pathname === "/store/sedra/carts/cart_1/checkout-policy" ? json({ checkout: { sign_in_required: true } })
+    : u.pathname === "/store/sedra/payment-providers" ? json({ payment_providers: [], offline_methods: [] }) : null))
+  const w = (await fresh(workerFile)).default
+  const { res, body } = await get(w, "/checkout?edit=2&error=generic", { cookie: "fos_cart=cart_1" })
+  assert.equal(res.status, 200)
+  assert.doesNotMatch(body, /action="\/checkout\/details"/, "steps hidden")
+  assert.match(body, /role="alert">Something went wrong\. Please try again\./)
+})
+
+test("a 4xx on revalidation evicts the stored copy (a removed business is not served stale later)", async () => {
+  core()
+  let w = (await fresh(workerFile)).default
+  await get(w, "/products/tea")
+  const keys = cache.store.size
+  assert.ok(keys > 0)
+  let t = realNow() + 90_000 // tenant (60 s fresh): inside stale-while-revalidate; the background refresh gets a 404
+  Date.now = () => t
+  withCore((u) => (u.pathname === "/store/sedra/tenant" ? json({ message: "No business" }, { status: 404 }) : null))
+  await get(w, "/products/tea")
+  // Core is now failing entirely: with the copy evicted there is nothing stale to serve for the tenant.
+  t = realNow() + 10 * 60_000
+  withCore((u) => (u.pathname === "/store/sedra/tenant" ? json({ message: "down" }, { status: 503 }) : null))
+  w = (await fresh(workerFile)).default
+  const r = await get(w, "/products/tea")
+  assert.notEqual(r.res.status, 200, "the removed business's tenant was not served from a stale copy")
 })
