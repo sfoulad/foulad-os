@@ -3,10 +3,10 @@ name: foulad-ci
 on:
   push:
     branches: [foulad/main]
-    paths: ["foulad/**", ".github/workflows/foulad-*.yml"]
+    paths: ["foulad/**", "!foulad/docs/**", "!foulad/**/*.md", ".github/workflows/foulad-*.yml"]
   pull_request:
     branches: [foulad/main]
-    paths: ["foulad/**", ".github/workflows/foulad-*.yml"]
+    paths: ["foulad/**", "!foulad/docs/**", "!foulad/**/*.md", ".github/workflows/foulad-*.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,13 +34,23 @@ jobs:
       REDIS_URL: redis://localhost:56379
       JWT_SECRET: ci-jwt-secret-not-for-production
       COOKIE_SECRET: ci-cookie-secret-not-for-production
-      SANDBOX_PAYMENT_WEBHOOK_SECRET: ci-webhook
       FOULAD_DEV_AUTH_SECRET: ci-dev-auth-secret-not-for-production-0001
       FOULAD_SUPERADMIN_EMAILS: superadmin@foulad-os.test
-      # Test-only encryption key for merchant payment credentials (production uses its own key in Railway).
-      SEDRA_SECRETS_KEY: pEfdQR2UQQx3oLdAA6e0t+CIABM54YjHurlXgrtfZDE=
+      # Encryption key for merchant payment credentials: generated per run (step below), never committed.
+      # Production uses its own key in Railway. The database is fresh each run, so no fixed value is needed.
       SEDRA_SECRETS_KEY_ID: ci
     steps:
+      - name: Per-run test secrets (masked)
+        working-directory: ${{ github.workspace }}
+        run: |
+          # Generated per run, never committed. The database is fresh each run, so no fixed value is needed.
+          key="$(openssl rand -base64 32)"
+          echo "::add-mask::$key"
+          echo "SEDRA_SECRETS_KEY=$key" >> "$GITHUB_ENV"
+          # Sandbox webhook secret: a production runtime requires 32+ characters (see #33), so CI uses a full-length random value.
+          hook="$(openssl rand -hex 32)"
+          echo "::add-mask::$hook"
+          echo "SANDBOX_PAYMENT_WEBHOOK_SECRET=$hook" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - name: Upstream licence notices are intact
         working-directory: ${{ github.workspace }}
@@ -52,17 +62,23 @@ jobs:
         with: { node-version: "${{ env.NODE_VERSION }}", cache: npm, cache-dependency-path: foulad/apps/backend/package-lock.json }
       - run: npm install -g npm@11.19.1
       - run: npm ci --no-audit --no-fund
+      - name: Production build (also generates .medusa/types, which the typecheck needs)
+        run: npm run build
       - name: Typecheck
         run: npx tsc --noEmit
       - name: Unit tests
         run: npm run test:unit
       - name: Integration tests (HTTP, throwaway database)
         run: npm run test:integration:http
-      - name: Production build
-        run: npm run build
       - name: Migrate + seed demo data
         run: npx medusa db:migrate && npx medusa exec ./src/scripts/seed-demo.ts
-        env: { FOULAD_SEED_OUTPUT: /tmp/seed-secrets.json }
+        # The throwaway CI database is local development: isProductionRuntime() fails closed when NODE_ENV is unset.
+        env: { FOULAD_SEED_OUTPUT: /tmp/seed-secrets.json, NODE_ENV: development }
+      # The production-mode server never makes developer sign-in a platform admin, so the platform-admin checks use a
+      # seeded test admin: an ordinary app session issued at seed time, written only to the secrets file (never printed).
+      - name: Seeded test platform admin (session in the secrets file only)
+        run: npx medusa exec ./src/scripts/ci-platform-admin-session.ts
+        env: { FOULAD_SEED_OUTPUT: /tmp/seed-secrets.json, NODE_ENV: development }
       - name: Start production server
         run: |
           cp -r node_modules .medusa/server/ 2>/dev/null || true

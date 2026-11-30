@@ -7,6 +7,7 @@
  */
 import fs from "node:fs"
 import crypto from "node:crypto"
+import { seededPlatformAdmin } from "./platform-admin-session.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
@@ -42,6 +43,8 @@ let skipped = 0
 const adminCheck = (name, fn) => (PLATFORM ? check(name, fn) : (skipped++, console.log(`  skip ${name} (platform admin, local only)`), Promise.resolve()))
 const assert = (c, m) => { if (!c) throw new Error(m) }
 export const signIn = async (email, device = "core-acceptance") => {
+  // The seeded test platform administrator (CI) comes first; developer sign-in is the local fallback.
+  if (email === SUPER) { const seeded = await seededPlatformAdmin(BASE, process.env.SECRETS || "../../apps/backend/.seed-secrets.json", SUPER); if (seeded) return seeded }
   const r = await http("POST", "/sedra/app/auth/dev", { body: { secret: DEV, email, device_name: device } })
   assert(r.status === 200 && r.json?.access_token, `sign-in ${email}: ${r.status} ${JSON.stringify(r.json).slice(0, 200)}`)
   return r.json
@@ -227,6 +230,20 @@ await check("data export and account deletion (confirmation, sole owner refused,
 
 /* ---------------------------------------------------------------- central customers */
 const PK = (h) => S.tenants[h].publishable_key
+// A REAL (non-test) business's public storefront key, for checks that verify real-business classification.
+// Publishable keys are public by design: the public site resolver hands them to the storefront worker. Order:
+// the Sedra Marketplace from the fixture file (seeded locally), then the Marketplace via the public resolver,
+// then Midad Store via the public resolver. No credential is created; nothing beyond public data is read.
+// Fails (never skips) when no real business resolves, so coverage cannot silently disappear.
+const REAL_BUSINESSES = new Set([MKT, "midad-store", "foulad-store"])
+async function realBusinessKey() {
+  if (S.tenants[MKT]?.publishable_key) return { handle: MKT, pk: S.tenants[MKT].publishable_key, via: "fixture" }
+  for (const [handle, address] of [[MKT, process.env.MARKETPLACE_ADDRESS || "fouladmarket"], ["midad-store", process.env.REAL_BUSINESS_ADDRESS || "midadstore"]]) {
+    const r = await http("GET", `/sedra/sites/resolve?address=${encodeURIComponent(address)}`)
+    if (r.status === 200 && r.json?.publishable_key && r.json.business === handle && REAL_BUSINESSES.has(r.json.business)) return { handle, pk: r.json.publishable_key, via: `public resolver (${address})` }
+  }
+  throw new Error("no real business resolved through the public site resolver (fouladmarket, midadstore)")
+}
 async function registerCustomer(email, password = `Qa-${rid()}-pass`) {
   const reg = await http("POST", "/auth/customer/emailpass/register", { body: { email, password } })
   assert(reg.status === 200 && reg.json?.token, `register ${reg.status}`)
@@ -400,8 +417,10 @@ await adminCheck("Sedra platform overview excludes merchant sales and test data;
 /* ---------------------------------------------------------------- internal test businesses */
 await check("test businesses: flagged to the apps and storefront, real businesses are not", async () => {
   const qa = await http("GET", `/store/sedra/tenant`, { pk: PK(QA) })
-  const mk = await http("GET", `/store/sedra/tenant`, { pk: PK(MKT) })
-  assert(qa.json.tenant.is_test_business === true && mk.json.tenant.is_test_business === false, `store flags ${qa.json.tenant.is_test_business} ${mk.json.tenant.is_test_business}`)
+  const real = await realBusinessKey()
+  const mk = await http("GET", `/store/sedra/tenant`, { pk: real.pk })
+  assert(mk.status === 200 && mk.json.tenant.handle === real.handle, `real business ${real.handle} resolved via ${real.via}: ${mk.status}`)
+  assert(qa.json.tenant.is_test_business === true && mk.json.tenant.is_test_business === false, `store flags ${qa.json.tenant.is_test_business} ${real.handle}:${mk.json.tenant.is_test_business}`)
   if (S.tenants["midad-store"]) assert((await http("GET", `/store/sedra/tenant`, { pk: PK("midad-store") })).json.tenant.is_test_business === false, "midad is real")
   const me = await http("GET", `/sedra/app/me`, { token: admin })
   assert(me.json.businesses.every((b) => typeof b.is_test_business === "boolean") && me.json.businesses.find((b) => b.handle === QA)?.is_test_business === true, "me flags")
@@ -540,8 +559,12 @@ await check("website address: assigned automatically, reserved names refused, ch
   assert(a.status === 200 && a.json.address && a.json.url.startsWith("https://sedra.one/"), JSON.stringify(a.json))
   const r = await http("GET", `/sedra/app/website-address?address=admin`, { token: admin })
   assert(r.json.available === false, "reserved admin")
-  const taken = await http("GET", `/sedra/app/website-address?address=fouladstore&tenant=${QA}`, { token: admin })
-  assert(taken.json.available === false, "fouladstore is taken by Foulad Store")
+  // Taken: qa-shop's own address, checked for another test business (deterministic; no real merchant's data).
+  const taken = await http("GET", `/sedra/app/website-address?address=${encodeURIComponent(a.json.address)}&tenant=${NOQAT}`, { token: admin })
+  assert(taken.status === 200 && taken.json.available === false && taken.json.reason === "This address is taken", `${a.json.address} is taken by qa-shop: ${JSON.stringify(taken.json)}`)
+  // ...and still available to qa-shop itself (folded in from #31).
+  const own = await http("GET", `/sedra/app/website-address?address=${encodeURIComponent(a.json.address)}&tenant=${QA}`, { token: admin })
+  assert(own.status === 200 && own.json.available === true, `qa-shop's own address stays available to it: ${JSON.stringify(own.json)}`)
   const next = `qashop-${rid().slice(0, 6)}`
   const ch = await http("POST", `/sedra/app/businesses/${QA}/website/address`, { token: admin, body: { address: next } })
   assert(ch.status === 200 && ch.json.address === next && ch.json.previous.includes(a.json.address), JSON.stringify(ch.json))
