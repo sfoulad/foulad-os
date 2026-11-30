@@ -320,12 +320,16 @@ Steps (each run waits for your approval):
      admitted. If an approval is needed, it says so and keeps the bootstrap identity.
    - It issues `QA operator (production acceptance, issued <date>)` on qa-shop: manager, preset operator
      (every scope except `payments:sensitive`), 365 days.
-   - The values are encrypted for you (AES-256 plus RSA-OAEP-SHA256) and uploaded as a 1-day artifact.
+   - The values are encrypted for you (AES-256-CBC with a random 256-bit key, encrypt-then-MAC with HMAC-SHA256,
+     the key wrapped with RSA-OAEP-SHA256) and uploaded as a 1-day artifact. The commands below need OpenSSL 3
+     (`brew install openssl@3` on a Mac; the system LibreSSL lacks some options).
 3. **Store.** On your machine, with the artifact unpacked in `./a`:
 
    ```bash
    K=$(mktemp) && openssl pkeyutl -decrypt -inkey ~/.config/sedra/qa-reissue.key -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -in a/key.bin -out "$K"
-   J=$(openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in a/qa-credentials.json.enc -pass "file:$K"); rm -f "$K"
+   MK=$(printf 'mac:%s' "$(cat "$K")" | openssl dgst -sha256 -r | cut -c1-64)   # verify before decrypting (encrypt-then-MAC)
+   [ "$(openssl dgst -sha256 -mac HMAC -macopt "hexkey:$MK" -r a/qa-credentials.json.enc | cut -c1-64)" = "$(cat a/qa-credentials.json.enc.hmac)" ] || { echo "tampered artifact"; rm -f "$K"; exit 1; }
+   J=$(openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in a/qa-credentials.json.enc -pass "file:$K"); rm -f "$K"; unset MK
    for n in QA_PK_QA_SHOP QA_PK_QA_MARKET QA_PK_NOQAT QA_PK_ARAB_BACKUP QA_OPERATOR_TOKEN; do
      v=$(jq -r --arg n "$n" '.[$n] // empty' <<<"$J"); [ -n "$v" ] && printf %s "$v" | gh secret set "$n" --env production-qa --repo sfoulad/sedra
    done; unset J v; rm -rf a

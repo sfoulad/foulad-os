@@ -59,6 +59,7 @@ async function signIn(email) {
 
 let s = await signIn(BOOT)
 console.log(`signed in ${BOOT}: not a platform admin, ${s.businesses.size} test businesses only`)
+if (QA_CI && !TEST_EMAIL.test(QA_CI)) die(`QA_CI_EMAIL ${QA_CI} is not a reserved test address; no invitation sent`)
 if (QA_CI) {
   for (const h of BUSINESSES.filter((b) => s.businesses.get(b)?.role === "owner")) {
     const r = await http("POST", "/sedra/app/invoke/team.invitations.create", { token: s.tok, body: { tenant: h, input: { email: QA_CI, role: "owner" }, idempotency_key: `qa-ci-${h}-${today}` } })

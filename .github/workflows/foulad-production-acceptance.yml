@@ -40,10 +40,6 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: sedra-production-acceptance
-  cancel-in-progress: false
-
 env:
   NODE_VERSION: "22.22"
   RAILWAY_STATUS_CONTEXT: "Sedra - sedra-backend"
@@ -127,6 +123,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     environment: production-qa
+    # One run at a time against production (rate limits key on the client IP). On the job, so a skipped
+    # deployment_status run (for another environment or state) never displaces a pending real one.
+    concurrency:
+      group: sedra-production-acceptance
+      cancel-in-progress: false
     permissions:
       contents: read
     env:
@@ -169,6 +170,8 @@ jobs:
             s = s.replace(/([?&](?:code|token|access_token|refresh_token|code_verifier|secret|s|csrf)=)[^&\s"'#]+/gi, "$1[redacted]")
             s = s.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, (m) => (TEST_EMAIL.test(m) ? m : "[email]"))
             s = s.replace(/\+\d[\d\s-]{7,16}\d/g, (m) => (FICTIONAL.test(m.replace(/[\s-]/g, "")) ? m : "[phone]"))
+            s = s.replace(/(?<![\w.+-])\d{8,15}(?![\w.])/g, (m) => (FICTIONAL.test(`+${m}`) ? m : "[number]")) // bare phone numbers
+            s = s.replace(/("(?:code|otp|[\w-]*_code|[\w-]*_otp)"\s*:\s*)"(\d{4,10}|[A-Za-z0-9_-]{16,})"/gi, '$1"[redacted]"') // one-time codes; reason codes stay
             s = s.replace(/[A-Za-z0-9_-]{40,}/g, (m) => (ID.test(m) ? m : "[redacted-long]"))
             return s.startsWith("::") ? ` ${s}` : s // suite output must never issue workflow commands
           }
@@ -255,8 +258,9 @@ jobs:
       - name: "Checklist: MCP merchant experience M1-M8"
         if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_CHECKLIST == 'true' }}
         timeout-minutes: 50
-        # Reads only BASE_URL, GATEWAY and DEV_AUTH_SECRET.
-        run: $QA_DIR/run-suite.sh mcp-merchant-acceptance-production.mjs
+        # Reads only BASE_URL, GATEWAY and DEV_AUTH_SECRET. Optional until the onboarding release that adds it is on
+        # foulad/main; then drop --optional.
+        run: $QA_DIR/run-suite.sh mcp-merchant-acceptance-production.mjs --optional
       - name: "Checklist: Claude production flow (only if tracked)"
         if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_CHECKLIST == 'true' }}
         timeout-minutes: 50
