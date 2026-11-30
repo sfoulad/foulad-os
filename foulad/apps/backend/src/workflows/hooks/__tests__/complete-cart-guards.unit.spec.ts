@@ -8,7 +8,7 @@ const registered: any[] = []
 jest.mock("@medusajs/medusa/core-flows", () => ({ completeCartWorkflow: { hooks: { validate: (fn: any) => registered.push(fn) } } }))
 jest.mock("../../../lib/foulad/address/checkout-guard", () => ({ assertCartMayComplete: async () => undefined }))
 const providers = jest.fn()
-jest.mock("../../../lib/foulad/customer-auth", () => ({ customerProviders: () => providers() }))
+jest.mock("../../../lib/foulad/customer-auth-status", () => ({ offeredSignInMethods: () => providers() }))
 const tenantsOfCart = jest.fn()
 jest.mock("../../../lib/foulad/scope", () => ({ TenantScope: {} }))
 const deliveryOptions = jest.fn(async (..._a: any[]) => undefined)
