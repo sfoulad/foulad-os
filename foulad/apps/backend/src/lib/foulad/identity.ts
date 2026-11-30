@@ -17,6 +17,8 @@ export type VerifiedIdentity = {
   emailVerified: boolean
   privateRelay: boolean
   name?: string | null
+  /** Developer-style sign-in only: which test credential proved it ("qa" is always restricted, see qa-auth.ts). */
+  credential?: "dev" | "qa"
 }
 
 export interface IdentityProvider<Input = any> {

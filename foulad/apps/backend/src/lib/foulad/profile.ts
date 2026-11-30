@@ -9,6 +9,8 @@ import { ingestImage } from "./media-library"
 import { audit } from "./admin-audit"
 import type { Actor } from "./authz"
 import { isProductionRuntime } from "./runtime-env"
+import { restrictedTestCredential } from "./app-auth"
+import { isTestEmail } from "./test-accounts"
 
 /**
  * My Profile for every Sedra user (any role). The Medusa user stays the single identity record:
@@ -202,6 +204,12 @@ export async function linkIdentity(c: C, actor: Actor, sessionId: string, provid
   if (!p || (!p.public && providerId !== "dev")) throw new FouladError("not_found", `Sign-in with ${providerId} is not available`)
   await requireRecentAuth(c, actor, sessionId, reauth)
   const id = await p.verify(input)
+  // A restricted developer identity (QA secret, or any developer sign-in on production) may only be linked to an
+  // account whose own email is a reserved test address, so it can never become a way into a real account.
+  if (id.provider === "dev" && restrictedTestCredential(id.credential ?? "dev")) {
+    const [me] = await c.resolve(Modules.USER).listUsers({ id: actor.id }, { take: 1 })
+    if (!me || !isTestEmail(me.email)) throw new FouladError("forbidden", "Developer sign-in is limited to test accounts", { reason: "test_accounts_only" })
+  }
   const access = c.resolve(APP_ACCESS_MODULE)
   const [existing] = await access.listAppIdentities({ provider: id.provider, subject: id.subject }, { take: 1 })
   if (existing && existing.user_id !== actor.id) {

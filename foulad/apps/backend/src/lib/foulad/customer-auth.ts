@@ -5,6 +5,7 @@ import { FouladError } from "./errors"
 import { verifyApple, verifyGoogle, verifyJwt } from "./app-auth"
 import { sendEmail, emailConfigured } from "./email"
 import { isTestEmail } from "./test-accounts"
+import { QA_CUSTOMER_FLAG, testCredential } from "./qa-auth"
 import { isLocalDevelopment } from "./runtime-env"
 
 /**
@@ -50,25 +51,26 @@ export function customerProviders() {
 
 /* ---------------------------------------------------------------- passwordless email */
 
-/** Automated tests only: reserved test addresses with the developer secret get the code back instead of an email. */
+/**
+ * Automated tests only: reserved test addresses with a test credential (qa-auth.ts) get the code back instead of an
+ * email. Returns which credential ("dev" | "qa"), recorded on the code so verification knows how it was obtained.
+ */
 function testCode(email: string, devSecret?: string | null) {
-  const expected = process.env.FOULAD_DEV_AUTH_SECRET ?? ""
-  if (!devSecret || expected.length < 32 || !isTestEmail(email)) return false
-  const a = Buffer.from(String(devSecret)), b = Buffer.from(expected)
-  return a.length === b.length && crypto.timingSafeEqual(a, b)
+  return devSecret && isTestEmail(email) ? testCredential(devSecret) : null
 }
 
 /** ns separates code stores: "cust" for shoppers, "app" for merchant accounts (same rules, never interchangeable). */
 export async function startEmailSignIn(c: C, emailRaw: string, locale: "en" | "ar" = "en", devSecret?: string | null, ns: "cust" | "app" = "cust") {
   const email = normEmail(emailRaw)
   if (!EMAIL.test(email)) throw new FouladError("invalid_input", "Enter a valid email address", { reason: "invalid_email" })
-  const test = testCode(email, devSecret)
+  const credential = testCode(email, devSecret)
+  const test = credential !== null
   if (!test && !customerProviders().email) throw new FouladError("conflict", "Email sign-in is not available yet", { reason: "email_not_configured" })
   const key = `sedra:${ns}:otp:${sha(email)}`
   const prev = await get(c, key)
   if (prev && Date.now() - prev.sent_at < 30_000) throw new FouladError("rate_limited", "Wait a few seconds before asking for another code", { retry_after_ms: 30_000 - (Date.now() - prev.sent_at) })
   const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0")
-  await put(c, key, { hash: sha(`${email}:${code}`), attempts: 0, sent_at: Date.now() }, 600)
+  await put(c, key, { hash: sha(`${email}:${code}`), attempts: 0, sent_at: Date.now(), credential }, 600)
   if (test) return { sent: true, delivery: "test", expires_in: 600, test_code: code }
   const ar = locale === "ar"
   const delivery = await sendEmail(c, {
@@ -81,12 +83,26 @@ export async function startEmailSignIn(c: C, emailRaw: string, locale: "en" | "a
 }
 
 export async function verifyEmailCode(c: C, emailRaw: string, code: string) {
-  const email = await verifyEmailCodeOnly(c, emailRaw, code, "cust")
-  return signInIdentity(c, { provider: "sedra_email", subject: email, email, emailVerified: true, privateRelay: false })
+  const { email, credential } = await consumeEmailCode(c, emailRaw, code, "cust")
+  const out = await signInIdentity(c, { provider: "sedra_email", subject: email, email, emailVerified: true, privateRelay: false })
+  // A shopper signed in with a QA-obtained code is a QA identity for good: checkout only at test businesses.
+  if (credential === "qa") await markQaCustomer(c, out.customer_id)
+  return out
+}
+
+async function markQaCustomer(c: C, customerId: string) {
+  const customers = c.resolve(Modules.CUSTOMER)
+  const cu = await customers.retrieveCustomer(customerId)
+  if (cu?.metadata?.[QA_CUSTOMER_FLAG] !== true) await customers.updateCustomers(customerId, { metadata: { ...(cu?.metadata ?? {}), [QA_CUSTOMER_FLAG]: true } })
 }
 
 /** Checks (and consumes) an email code; returns the verified, normalized email. */
 export async function verifyEmailCodeOnly(c: C, emailRaw: string, code: string, ns: "cust" | "app") {
+  return (await consumeEmailCode(c, emailRaw, code, ns)).email
+}
+
+/** Checks (and consumes) an email code; also says which test credential obtained it (null: a mailed code). */
+export async function consumeEmailCode(c: C, emailRaw: string, code: string, ns: "cust" | "app"): Promise<{ email: string; credential: "dev" | "qa" | null }> {
   const email = normEmail(emailRaw)
   const key = `sedra:${ns}:otp:${sha(email)}`
   const st = await get(c, key)
@@ -97,7 +113,7 @@ export async function verifyEmailCodeOnly(c: C, emailRaw: string, code: string, 
     throw new FouladError("unauthenticated", "That code is not right", { reason: "invalid_code", attempts_left: 4 - st.attempts })
   }
   await drop(c, key)
-  return email
+  return { email, credential: st.credential === "qa" || st.credential === "dev" ? st.credential : null }
 }
 
 /* ---------------------------------------------------------------- Apple / Google ID tokens */

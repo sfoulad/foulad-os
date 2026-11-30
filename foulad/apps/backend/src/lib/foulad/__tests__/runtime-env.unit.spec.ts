@@ -51,9 +51,9 @@ describe("developer sessions on a Railway deployment with NODE_ENV=development",
     expect(isProduction()).toBe(true)
     expect(devSessionsRestricted()).toBe(true)
   })
-  it("refuses developer sign-in for real addresses", () => {
-    expect(() => verifyDev(SECRET, "owner@realshop.com")).toThrow(/limited to test accounts/)
-    expect(verifyDev(SECRET, "qa-owner@example.test").email).toBe("qa-owner@example.test")
+  it("does not accept the development secret at all (developer sign-in is unreachable without the QA secret)", () => {
+    expect(() => verifyDev(SECRET, "owner@realshop.com")).toThrow(/Not found/)
+    expect(() => verifyDev(SECRET, "qa-owner@example.test")).toThrow(/Not found/)
   })
   it("never bootstraps a platform admin from a developer sign-in", async () => {
     const createPlatformAdmins = jest.fn()
