@@ -1,4 +1,5 @@
 import { grantStore } from "./claim"
+import { GRANT_KEY, TOKEN_KEY, TOKEN_LIST_PREFIX } from "./token-format"
 
 /**
  * Workers KV with strongly consistent OAuth grants and tokens. Workers KV caches a read in each location for at least
@@ -13,9 +14,9 @@ import { grantStore } from "./claim"
  * Every other key (clients, the gateway's own records) goes to KV unchanged. If the object cannot be reached, the
  * read fails (never a possibly stale KV copy of a grant or token).
  */
-const OWNED = /^(?:grant|token):([A-Za-z0-9_-]{1,128}):[A-Za-z0-9_-]{1,128}(?::[A-Za-z0-9_-]{1,128})?$/
-const TOKEN_PREFIX = /^token:([A-Za-z0-9_-]{1,128}):[A-Za-z0-9_-]{1,128}:$/
-const ownerOf = (key: string) => OWNED.exec(key)?.[1] ?? null
+/** The connection a record belongs to; only exact grant/token record shapes (token-format.ts) go to its object. */
+const ownerOf = (key: string) => GRANT_KEY.exec(key)?.[1] ?? TOKEN_KEY.exec(key)?.[1] ?? null
+const TOKEN_PREFIX = TOKEN_LIST_PREFIX
 
 function expiryOf(o: any): number | null {
   if (o?.expiration) return Number(o.expiration) * 1000

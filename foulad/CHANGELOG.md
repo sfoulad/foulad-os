@@ -4,7 +4,8 @@
 
 - Fix: after #88 the first token refresh following a code exchange could fail with "Invalid refresh token" (acceptance M6), and a revocation could take up to a minute to apply (M7). Workers KV caches reads per location for 60 s and a read right after a write can keep the old value; #88's grant guard read the grant right after the OAuth library wrote it. The guard is removed. The library's grant and token records are now kept strongly consistent in one Durable Object per connection (read first, written first), so a refresh works right after the exchange and a revocation applies to the very next request.
 - MCP `initialize` and `tools/list` re-check the credential with Sedra: a connection disconnected in the Sedra app is refused at once (401).
-- A grant the library deletes (replayed code, revoked refresh token) releases its Sedra connection from that Durable Object.
+- A grant the library deletes (replayed code, revoked refresh token) releases its Sedra connection from that Durable Object, including grants issued before this change; a 404 from Core is not retried.
+- A made-up bearer token is refused before any Durable Object or KV lookup (exact token shape), and OAuth bearer lookups are rate-limited per caller IP and per connection (`BEARER_RATE_LIMITER`, 600 a minute).
 
 ## 2026-11-30 (MCP consent: repeated Allow, pending connections, replace by default)
 

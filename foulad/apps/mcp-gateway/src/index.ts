@@ -20,6 +20,7 @@ import { BINDING_KEY, LEGACY_PROPS_KEY, SESSION_AUTH_HEADER, START_AUTH_PROP, bi
 export { AuthzClaim } from "./claim"
 import { activateOnExchange } from "./activation"
 import { withConsistentKv } from "./consistent-kv"
+import { bearerCheck } from "./bearer-check"
 
 export interface Env {
   MCP_OBJECT: DurableObjectNamespace
@@ -40,6 +41,8 @@ export interface Env {
   SESSION_ENCRYPTION_KEY?: string
   /** Rate limit for email sign-in codes, per IP and per authorization. */
   AUTH_RATE_LIMITER?: { limit(o: { key: string }): Promise<{ success: boolean }> }
+  /** OAuth bearer token lookups, per caller IP and per connection (bearer-check.ts). */
+  BEARER_RATE_LIMITER?: { limit(o: { key: string }): Promise<{ success: boolean }> }
   /** Set by the gateway per authorization-server request (never configured): the caller's cf-connecting-ip. */
   REQUEST_CLIENT_IP?: string | null
 }
@@ -313,8 +316,14 @@ function buildGateway(env: Env) {
    * Code) may instead send a Sedra API credential: not an OAuth token and never audience-bound, it is verified
    * against Sedra here, and Sedra re-checks it on every call, at either endpoint.
    */
-  const validator = async (resource: string, token: string) => {
-    if (!isFouladToken(token)) return authorizationServer.validateToken<Props>(resource, token, env)
+  const validator = async (resource: string, token: string, request?: Request) => {
+    if (!isFouladToken(token)) {
+      // Before any lookup: only the exact shape of a token we issue, and within the bearer rate limit.
+      const check = await bearerCheck(env.BEARER_RATE_LIMITER, request, token)
+      if (check === "malformed") return null
+      if (check === "limited") throw new OAuthError("temporarily_unavailable", { description: "Too many requests; try again shortly", statusCode: 429, headers: { "retry-after": "60" } })
+      return authorizationServer.validateToken<Props>(resource, token, env)
+    }
     try {
       const cat = await new FouladApi(env.FOULAD_API_URL, token).catalog()
       return { props: { apiToken: token, actorId: cat.actor.id, actorName: cat.actor.name }, audience: resource, scope: [] as string[] }
@@ -328,7 +337,7 @@ function buildGateway(env: Env) {
       resourceMetadata: { resource, authorization_servers: [R.origin], resource_name: "Sedra", bearer_methods_supported: ["header"] },
       requiredScopes: ["sedra"],
       handler,
-      validateToken: () => validator,
+      validateToken: (_env: Env, request: Request) => (resource: string, token: string) => validator(resource, token, request),
     })
 
   return { authorizationServer, root: resourceServer(R.root, rootMcpHandler), mcp: resourceServer(R.mcp, mcpHandler) }

@@ -29,11 +29,15 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "consistent-kv-"))
 const workersStub = { name: "workers-stub", setup(b) { b.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: "cloudflare:workers", namespace: "stub" })); b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({ contents: "export class WorkerEntrypoint {}", loader: "js" })) } }
 await build({ stdin: { contents: 'export { OAuthAuthorizationServer } from "@cloudflare/workers-oauth-provider"', resolveDir: path.join(here, "..") }, bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], plugins: [workersStub], outfile: path.join(dir, "oauth.mjs"), logLevel: "silent" })
-for (const m of ["consistent-kv", "claim", "session-binding"]) await build({ entryPoints: [path.join(here, `../src/${m}.ts`)], bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], plugins: [workersStub], outfile: path.join(dir, `${m}.mjs`), logLevel: "silent" })
+for (const m of ["consistent-kv", "claim", "session-binding", "bearer-check"]) await build({ entryPoints: [path.join(here, `../src/${m}.ts`)], bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], plugins: [workersStub], outfile: path.join(dir, `${m}.mjs`), logLevel: "silent" })
 const { OAuthAuthorizationServer } = await import(pathToFileURL(path.join(dir, "oauth.mjs")).href)
 const { withConsistentKv } = await import(pathToFileURL(path.join(dir, "consistent-kv.mjs")).href)
 const { AuthzClaim } = await import(pathToFileURL(path.join(dir, "claim.mjs")).href)
 const { bindSessions } = await import(pathToFileURL(path.join(dir, "session-binding.mjs")).href)
+const { bearerCheck } = await import(pathToFileURL(path.join(dir, "bearer-check.mjs")).href)
+/** A Sedra connection id as Core makes them: "apic_" + a ULID. */
+const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+const connId = () => `apic_${[...randomBytes(26)].map((b) => CROCKFORD[b % 32]).join("")}`
 
 const ORIGIN = "https://mcp.sedra.one", MCP = `${ORIGIN}/mcp`, REDIRECT = "http://127.0.0.1:43123/callback"
 const PROPAGATION_MS = 40, CACHE_TTL_MS = 60_000
@@ -97,8 +101,9 @@ function claimNamespace(envRef) {
 }
 
 const released = []
+let releaseAnswer = () => Response.json({ status: "revoked" })
 globalThis.fetch = async (url, init) => {
-  if (String(url).endsWith("/sedra/agent/connect/release")) { released.push(JSON.parse(init.body).id); return Response.json({ status: "revoked" }) }
+  if (String(url).endsWith("/sedra/agent/connect/release")) { const id = JSON.parse(init.body).id; released.push(id); return releaseAnswer(id) }
   return Response.json({})
 }
 
@@ -117,7 +122,7 @@ async function setup({ wrap = true } = {}) {
   advance(PROPAGATION_MS * 3) // client records are not covered; the person opens the sign-in page later anyway
   return { raw, env, server, as, clientId: reg.client_id }
 }
-async function approve(s, userId = `apic_${randomBytes(4).toString("hex")}`) {
+async function approve(s, userId = connId()) {
   const verifier = b64u(randomBytes(32)), challenge = b64u(createHash("sha256").update(verifier).digest())
   const api = s.server.getOAuthApi(s.env)
   const oauthReq = await api.parseAuthRequest(new Request(`${ORIGIN}/authorize?${new URLSearchParams({ response_type: "code", client_id: s.clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: "S256", state: "st", scope: "sedra", resource: MCP })}`))
@@ -262,4 +267,59 @@ test("MCP initialize and tools/list re-check the credential with Sedra: a connec
   const before = checks
   assert.equal((await call("tools/call", SID)).status, 200, "tool calls are refused by Sedra itself, without an extra check")
   assert.equal(checks, before)
+})
+
+/* ------------------------------------------------------------ review of #91: made-up tokens cost nothing */
+
+test("a made-up bearer token is refused before any lookup; real-shaped tokens are rate limited per IP and per connection", async () => {
+  let calls = 0
+  const limiter = { limit: async () => { calls++; return { success: true } } }
+  const req = new Request(MCP, { headers: { "cf-connecting-ip": "203.0.113.9" } })
+  const good = `${connId()}:${"g".repeat(16)}:${"s".repeat(32)}`
+  for (const t of ["a:b:c", "x", `apic_1:${"g".repeat(16)}:${"s".repeat(32)}`, `usr_${good.slice(5)}`, `${connId()}:${"g".repeat(15)}:${"s".repeat(32)}`, `${connId()}:${"g".repeat(16)}:${"s".repeat(31)}`, `${good}:x`, `${connId().toLowerCase()}:${"g".repeat(16)}:${"s".repeat(32)}`])
+    assert.equal(await bearerCheck(limiter, req, t), "malformed", t)
+  assert.equal(calls, 0, "no limiter (and no lookup) for a malformed token")
+  assert.equal(await bearerCheck(limiter, req, good), "ok")
+  const keys = []
+  const counting = (max) => { const n = new Map(); return { limit: async ({ key }) => { keys.push(key); n.set(key, (n.get(key) ?? 0) + 1); return { success: n.get(key) <= max } } } }
+  const lim = counting(3)
+  const results = []
+  for (let i = 0; i < 4; i++) results.push(await bearerCheck(lim, req, `${connId()}:${"g".repeat(16)}:${"s".repeat(32)}`))
+  assert.deepEqual(results, ["ok", "ok", "ok", "limited"], "one address making up many connections is limited")
+  const lim2 = counting(3), one = `${connId()}:${"g".repeat(16)}:${"s".repeat(32)}`
+  const byConn = []
+  for (let i = 0; i < 4; i++) byConn.push(await bearerCheck(lim2, new Request(MCP, { headers: { "cf-connecting-ip": `198.51.100.${i}` } }), one))
+  assert.deepEqual(byConn, ["ok", "ok", "ok", "limited"], "one connection hammered from many addresses is limited")
+  assert.ok(keys.every((k) => /^bearer:(ip|conn):/.test(k)))
+})
+
+test("records that are not the exact grant/token shapes never reach a connection's Durable Object", async () => {
+  const s = await setup()
+  let objectCalls = 0
+  const get = s.raw.AUTHZ_CLAIM.get
+  s.raw.AUTHZ_CLAIM.get = (id) => { const stub = get(id); return { fetch: (u, i) => { objectCalls++; return stub.fetch(u, i) } } }
+  for (const k of ["token:a:b:c", "grant:a:b", `token:apic_1:${"g".repeat(16)}:${"0".repeat(64)}`, `grant:${connId()}:short`, `token:${connId()}:${"g".repeat(16)}:NOTHEX`])
+    assert.equal(await s.env.OAUTH_KV.get(k), null, k)
+  assert.equal(objectCalls, 0)
+  await s.env.OAUTH_KV.get(`grant:${connId()}:${"g".repeat(16)}`)
+  assert.equal(objectCalls, 1, "the exact shape does")
+})
+
+test("a grant issued before this deploy (KV only) is released when it is revoked; a 404 from Core is not retried", async () => {
+  released.length = 0
+  const s = await setup({ wrap: false })
+  const a = await approve(s)
+  advance(PROPAGATION_MS * 3)
+  const t = await exchange(s, a)
+  advance(CACHE_TTL_MS + PROPAGATION_MS)
+  const env = withConsistentKv(s.raw)
+  const w = { ...s, env, as: (req) => s.server.fetch(req, env, { waitUntil() {} }) }
+  let tries = 0
+  releaseAnswer = () => { tries++; return Response.json({ error: { code: "not_found" } }, { status: 404 }) }
+  try {
+    assert.equal((await revoke(w, t.json.refresh_token, "refresh_token")).status, 200)
+    for (let i = 0; i < 4; i++) { await s.raw.AUTHZ_CLAIM.runAlarms(); advance(10 * 60_000 + 1) }
+  } finally { releaseAnswer = () => Response.json({ status: "revoked" }) }
+  assert.deepEqual(released, [a.userId], "the pre-deploy grant's connection is released")
+  assert.equal(tries, 1, "Core answered 404: no retry")
 })

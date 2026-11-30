@@ -9,7 +9,8 @@
  * cached at the edge for up to 60 s), so a submit that arrives while the first is still running sees its result.
  * The outcome is never a second code: it is the first response, replayed only to the same browser session.
  */
-import { releaseConnection } from "./release"
+import { releaseOutcome } from "./release"
+import { CONNECTION_ID } from "./token-format"
 import type { Env } from "./index"
 
 /** A deleted grant or token stays deleted here at least this long (and until its own expiry). */
@@ -26,8 +27,8 @@ type Entry = { v?: string; exp?: number | null; gone?: number }
  * of the OAuth library's grant:<connection>:* and token:<connection>:* records (consistent-kv.ts). The library's KV
  * reads go here first, so a refresh right after the code exchange and a revocation take effect on the very next
  * request in every location (Workers KV alone may serve a cached copy for 60 s). When the library deletes a grant
- * this object held (a revocation, a replayed code, a refused refresh), the connection's credential has no holder any
- * more, and the object releases the connection in Sedra Core (retried; see release.ts).
+ * (a revocation, a replayed code, a refused refresh), the connection's credential has no holder any more, and the
+ * object releases the connection in Sedra Core (retried, except after a 404; see release.ts).
  */
 export class AuthzClaim {
   constructor(private state: DurableObjectState, private env?: Env) {}
@@ -84,11 +85,14 @@ export class AuthzClaim {
       return { ok: true }
     }
     // delete: a tombstone, kept at least as long as the value could still be served from Workers KV.
-    const wasLive = !!e && e.v !== undefined && !(e.exp && e.exp <= now)
+    // The library deletes a grant only after finding it (revocation, replayed code, refused refresh), so a delete of a
+    // grant this object never saw (issued before it existed) is still a real grant ending: released too. A grant
+    // already deleted here is not released twice.
+    const wasLive = !(e && e.gone !== undefined) && !(e?.exp && e.exp <= now && e.v !== undefined)
     const until = Math.max(now + TOMBSTONE_MS, e?.exp ?? 0)
     await s.put(`kv:${key}`, { gone: until, exp: until } satisfies Entry)
     await this.keepUntil(until + TOMBSTONE_MS)
-    if (wasLive && key.startsWith("grant:")) {
+    if (wasLive && key.startsWith("grant:") && CONNECTION_ID.test(key.split(":")[1])) {
       await s.put("release", { userId: key.split(":")[1], attempts: 0, at: now })
       await this.arm()
     }
@@ -121,8 +125,9 @@ export class AuthzClaim {
     const now = Date.now()
     const rel = await this.state.storage.get<{ userId: string; attempts: number; at: number }>("release")
     if (rel && rel.at <= now) {
-      const ok = this.env ? await releaseConnection(this.env, rel.userId) : false
-      if (ok || rel.attempts + 1 >= RELEASE_ATTEMPTS) await this.state.storage.delete("release")
+      const outcome = this.env ? await releaseOutcome(this.env, rel.userId) : "failed"
+      // Released, or Core has no such connection (404): done. Otherwise retried, at most RELEASE_ATTEMPTS times.
+      if (outcome !== "failed" || rel.attempts + 1 >= RELEASE_ATTEMPTS) await this.state.storage.delete("release")
       else await this.state.storage.put("release", { ...rel, attempts: rel.attempts + 1, at: now + RELEASE_RETRY_MS })
     }
     const end = await this.state.storage.get<number>("expire_at")

@@ -116,6 +116,10 @@ binding, belongs to `…/mcp`, where those clients started. A Sedra API credenti
      `token:<connection>:*` record also in one Durable Object per connection (`kv:<connection>`, `consistent-kv.ts`),
      written before KV and read first; a deleted record stays deleted there. KV serves only records written before
      this existed. If the object cannot be reached, the request fails rather than read a possibly stale KV copy.
+   - **Made-up tokens cost nothing.** Before any Durable Object or KV lookup, an OAuth bearer token must have the
+     exact shape this gateway issues (`apic_<ULID>:<16-char grant id>:<32-char secret>`, `token-format.ts`), and
+     only exact `grant:`/`token:` record shapes reach a connection's object. Real-shaped tokens are limited by
+     `BEARER_RATE_LIMITER` (600 a minute per caller IP and per connection; over it: `429`, `Retry-After: 60`).
    - **A connection disconnected in the Sedra app** is refused on the very next request: tool calls by Sedra itself,
      and MCP `initialize` and `tools/list` because the gateway re-checks the credential with Sedra for them (401
      `invalid_token`; Sedra unreachable keeps the session usable). A refresh is refused too (`invalid_grant`).
@@ -123,10 +127,11 @@ binding, belongs to `…/mcp`, where those clients started. A Sedra API credenti
      replayed code (RFC 6749 4.1.2), a refresh token revoked by the client, or `invalid_grant` from the refresh
      check. The grant is the only holder of the connection's credential, so when the connection's Durable Object sees
      the library delete a grant it held, it releases the connection in Core (`POST /sedra/agent/connect/release`,
-     signed with `MCP_GATEWAY_SHARED_SECRET`; at most three attempts, 10 minutes apart): disconnected and audited
+     signed with `MCP_GATEWAY_SHARED_SECRET`; at most three attempts, 10 minutes apart; a `404` from Core is not
+     retried): disconnected and audited
      (`ai.connections.revoke`, reason `oauth_grant_revoked`). A failure is logged as `mcp_grant_release_failed` with
-     a reference and the connection id. Grants never seen by the object (issued before it existed and never
-     refreshed since) are not released.
+     a reference and the connection id. This includes grants issued before the object existed: the library deletes a
+     grant only after finding it.
    - **Activation at code exchange**: when the assistant exchanges the code at `/token`, the gateway calls
      `POST /sedra/agent/connect/activate` with the pending credential and the caller's IP signed as for every Core
      call; only then is the connection active, the owners notified, and the connections it replaces disconnected
