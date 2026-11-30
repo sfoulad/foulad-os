@@ -50,12 +50,34 @@ export const USER_MESSAGE: Record<FouladErrorCode, { en: string; ar: string }> =
 }
 
 /**
+ * Stable code for an error thrown by the commerce engine (MedusaError `type`) inside a capability. Business-rule
+ * outcomes keep a business code so they are never reported as server errors: not_found -> not_found,
+ * invalid_data -> invalid_input, conflict / duplicate_error / not_allowed -> conflict (409, "cannot be done in the
+ * current state"). Anything else is internal.
+ */
+export function codeForEngineErrorType(type: unknown): FouladErrorCode {
+  switch (type) {
+    case "not_found": return "not_found"
+    case "invalid_data": return "invalid_input"
+    case "conflict":
+    case "duplicate_error":
+    case "not_allowed": return "conflict"
+    default: return "internal"
+  }
+}
+
+/**
  * More specific titles for some details.reason values; they take precedence over the code's title. A suspended
  * business is not a permission problem, so it must not read "You do not have permission to do this".
  */
 export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
   business_suspended: { en: "This business is suspended. Changes are disabled until it is reactivated", ar: "هذا النشاط التجاري موقوف. التعديلات معطلة حتى تتم إعادة تفعيله" },
   delivery_option_unavailable: { en: "This delivery option is no longer available. Please choose another.", ar: "خيار التوصيل هذا لم يعد متاحًا. يرجى اختيار خيار آخر." },
+  // Checkout authentication policy (ADR 0016). The checkout copy (checkout-policy.ts CHECKOUT_AUTH_COPY) uses these
+  // same texts; contact_unverified there also names the methods that are operational.
+  no_eligible_sign_in_method: { en: "You can't require customers to sign in yet: no eligible sign-in method (email code, Google or Apple) is available for customers. Guest checkout stays on.", ar: "لا يمكنك اشتراط تسجيل دخول العملاء بعد: لا توجد طريقة دخول مؤهلة (رمز البريد أو Google أو Apple) متاحة للعملاء. يبقى الشراء كضيف مفعّلًا." },
+  sign_in_unavailable: { en: "This store requires a verified account to order, and account verification isn't available right now. Please contact the store.", ar: "يتطلب هذا المتجر حسابًا موثّقًا لإتمام الطلب، وتوثيق الحساب غير متاح حاليًا. يرجى التواصل مع المتجر." },
+  contact_unverified: { en: "Verify your email or phone number to place your order.", ar: "أكّد بريدك الإلكتروني أو رقم هاتفك لإتمام طلبك." },
   // Shopper phone sign-in (ADR 0018).
   phone_country_not_supported: { en: "Phone sign-in is available for Bahrain, Saudi Arabia, the UAE, Kuwait, Qatar and Oman numbers", ar: "تسجيل الدخول بالهاتف متاح لأرقام البحرين والسعودية والإمارات والكويت وقطر وعُمان" },
   invalid_phone: { en: "Enter a valid mobile number", ar: "أدخل رقم هاتف محمول صحيحًا" },

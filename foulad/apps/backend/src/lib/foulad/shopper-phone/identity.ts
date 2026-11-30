@@ -26,9 +26,10 @@ import { maskPhone } from "../redact"
  *   real owner gets back in with another proven method (and verifies the number again from the account), or through
  *   support-led recovery (#76). A dormant phone-ONLY account is then left without any sign-in method (orphaned) until
  *   that recovery; its data is untouched.
- * - SMS ownership alone never exposes earlier data: a phone session sees only what was created since its ownership
- *   anchor and needs a second proven method for account changes (step-up.ts, requireSecondFactorFor). The sign-in
- *   answer asks a phone-only account to add an email (`prompts: ["add_email"]`).
+ * - SMS ownership alone never exposes earlier data: tokens minted here are phone sessions (`sedra_amr: "phone"`,
+ *   `sf_since` = the sign-in), so the shared gate (lib/foulad/step-up.ts, #77) shows only what was created since the
+ *   sign-in, and account changes and links need a sign-in with a proven email code, Google or Apple.
+ *   `step_up_available` tells the client whether the account has such a method.
  * - Every link, refusal, move and creation is audited (foulad_audit_log, masked number only).
  */
 type C = any
@@ -150,7 +151,7 @@ async function decide(c: C, proof: PhoneProof, opts: { linkTo?: string | null; c
         const id = await newCustomer(c, proof)
         const aiId = await attach(c, id, proof)
         await audit(c, id, "customer.phone.account_created", "success", { phone: masked, country: proof.country, after_recycling: true })
-        return { ...token(c, id, aiId), customer_id: id, outcome: "created" as const, prompts: ["add_email"] }
+        return { ...token(c, id, aiId), customer_id: id, outcome: "created" as const }
       }
       const others = await otherVerifiedMethods(c, found.customer_id)
       if (others > 0) {
@@ -162,12 +163,12 @@ async function decide(c: C, proof: PhoneProof, opts: { linkTo?: string | null; c
     }
     await refresh(c, found.pi, proof)
     const others = await otherVerifiedMethods(c, found.customer_id)
-    // Older data stays hidden in this phone session (step-up.ts); a phone-only account is asked to add an email.
-    return { ...token(c, found.customer_id, found.ai.id), customer_id: found.customer_id, outcome: "signed_in" as const, step_up_available: others > 0, ...(others === 0 ? { prompts: ["add_email"] } : {}) }
+    // Older data stays hidden in this phone session (lib/foulad/step-up.ts) until a sign-in with another method.
+    return { ...token(c, found.customer_id, found.ai.id), customer_id: found.customer_id, outcome: "signed_in" as const, step_up_available: others > 0 }
   }
 
   const id = await newCustomer(c, proof)
   const aiId = await attach(c, id, proof)
   await audit(c, id, "customer.phone.account_created", "success", { phone: masked, country: proof.country, test_number: proof.test_number })
-  return { ...token(c, id, aiId), customer_id: id, outcome: "created" as const, prompts: ["add_email"] }
+  return { ...token(c, id, aiId), customer_id: id, outcome: "created" as const }
 }

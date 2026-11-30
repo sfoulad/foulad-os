@@ -89,7 +89,7 @@ Every error carries an en/ar `user_message`.
 | --- | --- | --- |
 | 400 | `invalid_phone`, `not_a_mobile_number`, `phone_country_not_supported`, `invalid_code_format` | Fix the input |
 | 401 | `invalid_code` (`attempts_left`), `code_expired`, `too_many_attempts`, `captcha_failed`, `app_check_required`, `app_check_invalid`, `phone_mismatch` | Retry or start again |
-| 403 | `step_up_required` (`methods`), `recent_auth_required` | Shopper: step up with email, Google or Apple (`POST /sedra/customer/account/step-up`), or sign in again |
+| 403 | `step_up_required` (`methods`), `recent_auth_required` | Shopper: sign in again with email, Google or Apple (one of `methods`) within 10 minutes, then retry |
 | 409 | `phone_in_use`, `phone_reassignment_check` / `phone_step_up_required` (`choices: ["new_account"]`), `phone_flow_required`, `identity_in_use`, `email_in_use` | Show the choice, or update the app |
 | 429 | `resend_cooldown`, `phone_rate_limited`, `ip_rate_limited`, `provider_rate_limited` (`retry_after_ms`) | Wait |
 | 503 | `phone_unavailable`, `phone_test_only`, `phone_sms_paused`, `sms_daily_limit_reached`, `sms_monthly_limit_reached`, `provider_error` | Offer another sign-in method |

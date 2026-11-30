@@ -75,7 +75,7 @@ test("start: Core sends the code (token pair, App Check header); verify: Core's 
   assert.equal(r1.status, 200)
   assert.match(await r1.text(), /name="verification_id" value="pv_abc12345"/)
   const start = calls.find((c) => c.url.endsWith("/sedra/app/auth/phone/start"))
-  assert.deepEqual(start.body, { phone: "+97336000001", recaptcha: { token: "t1".repeat(20), assessment_token: "t2".repeat(20), version: "enterprise", client: "web" } })
+  assert.deepEqual(start.body, { phone: "+97336000001", locale: "en", recaptcha: { token: "t1".repeat(20), assessment_token: "t2".repeat(20), version: "enterprise", client: "web" } })
   assert.equal(start.headers["x-firebase-appcheck"], "ac.token.value")
   const r2 = await authorizeHandler.fetch(new Request(`${PROD}/authorize/phone`, { method: "POST", headers: form, body: new URLSearchParams({ s: S, csrf: CSRF, verification_id: "pv_abc12345", code: "123456", app_check: "ac.token.value" }) }), e)
   assert.ok([200, 302, 303].includes(r2.status), String(r2.status))

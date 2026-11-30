@@ -7,6 +7,7 @@
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... node merchant-ai-acceptance.mjs
  */
 import fs from "node:fs"
+import { guardSecrets } from "./qa-allowlist.mjs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
 
@@ -15,7 +16,7 @@ const S = await loadFixtures() // QA_* environment variables in production accep
 {
   const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)
   if (!local && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error(`Refusing to write against ${BASE} without ALLOW_DEMO_MUTATIONS=1`); process.exit(2) }
-  if (Object.keys(S.tenants ?? {}).includes("foulad-store")) { console.error("Refusing: foulad-store must never be used by test suites."); process.exit(2) }
+  guardSecrets(S, { local: true }) // foulad-store is always refused (shared allowlist)
 }
 const T = "qa-shop"
 const OP = S.api_clients.operator.token
@@ -75,7 +76,7 @@ await check("business overview: per-currency sales with comparison, attention, t
   assert(Array.isArray(d.sales) && Array.isArray(d.attention) && Array.isArray(d.top_products) && d.website && d.is_sedra_revenue === false && d.previous_period, JSON.stringify(d).slice(0, 300))
   const p = await ai("reports.product_performance", { period: "last_30_days", limit: 5 })
   assert(p.json.ok && Array.isArray(p.json.data.products), "product performance")
-  const other = await ai("reports.business_overview", {}, false, "foulad-store")
+  const other = await ai("reports.business_overview", {}, false, "qa-isolation-probe") // reserved probe handle, never a real business
   assert(other.status === 403, `another business ${other.status}`)
 })
 

@@ -31,7 +31,7 @@ The summary, the series, the breakdowns and the transaction list are all compute
 
 ## Test businesses
 
-Internal test businesses are excluded from every production figure: merchant sales, transactions, commissions, subscriptions, the platform overview, admin analytics and the merchant counts in `/admin/overview` (`businesses.total` counts real businesses; `businesses.test_businesses` counts test ones). A business is a test business when its handle starts with `qa-` or `settings.test_business` is true. Their data appears only under `environment=sandbox`.
+Internal test businesses are excluded from every production figure: merchant sales, transactions, commissions, subscriptions, the platform overview, admin analytics and the merchant counts in `/admin/overview` (`businesses.total` counts real businesses; `businesses.test_businesses` counts test ones). A business is a test business when its handle starts with `qa-` or `settings.test_business` is true. Their data appears only under `environment=sandbox`. The super-admin overview's activity, error, approval and waiting-list figures use the authoritative flags only (no handle rule) and also exclude test identities; see [platform-metrics.md](platform-metrics.md).
 
 ## Merchant sales definitions
 

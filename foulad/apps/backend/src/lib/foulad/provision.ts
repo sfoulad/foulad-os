@@ -14,6 +14,8 @@ import {
 import { TENANT_MODULE } from "../../modules/tenant"
 import { BUSINESS_MODULE } from "../../modules/business"
 import { ensureAddress } from "./website-address"
+import { FouladError } from "./errors"
+import { isReservedBusinessHandle } from "./reserved-handles"
 
 type Container = any
 
@@ -81,6 +83,8 @@ export type TenantSpec = {
  * all linked to the tenant. Re-running with an existing handle is a no-op.
  */
 export async function provisionTenant(container: Container, spec: TenantSpec) {
+  // Reserved handles (reserved-handles.ts) can never be created, whatever the path.
+  if (isReservedBusinessHandle(spec.handle)) throw new FouladError("invalid_input", "This business handle is reserved", { reason: "handle_reserved" })
   const tenants = container.resolve(TENANT_MODULE)
   const link = container.resolve(ContainerRegistrationKeys.LINK)
   const fulfillment = container.resolve(Modules.FULFILLMENT)

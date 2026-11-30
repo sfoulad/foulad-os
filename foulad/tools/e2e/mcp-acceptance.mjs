@@ -34,6 +34,7 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { FORMER_SUITE_BUSINESSES, QA_ISOLATION_PROBE, QA_PARTNER, installWriteGuard, isRealBusiness } from "./qa-allowlist.mjs"
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const BASELINE = path.join(HERE, "mcp-tools-baseline.json")
@@ -44,9 +45,13 @@ const WRITE_BASELINE = process.argv.includes("--write-baseline")
 const LOCAL = (u) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(u)
 const IS_LOCAL = LOCAL(GW) && LOCAL(BASE)
 const TENANT = process.env.TENANT || "qa-shop"
-// Businesses the connection must never reach: another test business and a real business (reads only, all refused).
-const OTHER_TEST = process.env.ISOLATION_TEST_TENANT || "arab-backup"
-const REAL = process.env.ISOLATION_REAL_TENANT || "midad-store"
+// Businesses the connection must never reach: another permanent QA business and a real business (reads only, all refused).
+// Against a non-local target the real business is replaced by the reserved handle qa-isolation-probe (Core refuses to
+// ever create it): a QA session never names a real business there (qa-allowlist.mjs).
+const OTHER_TEST = process.env.ISOLATION_TEST_TENANT || QA_PARTNER
+const REAL = process.env.ISOLATION_REAL_TENANT || (IS_LOCAL ? "midad-store" : QA_ISOLATION_PROBE)
+for (const h of [OTHER_TEST, REAL]) if (FORMER_SUITE_BUSINESSES.includes(h) || (!IS_LOCAL && isRealBusiness(h))) { console.error(`Refusing: ${h} is a real business`); process.exit(2) }
+installWriteGuard({ base: BASE, also: [GW] }) // Core calls and gateway JSON-RPC name permanent QA businesses only (non-local)
 const PACE = Number(process.env.PACE_MS ?? (IS_LOCAL ? 0 : 700))
 const SECRET = process.env.DEV_AUTH_SECRET
 const SECRETS_FILE = process.env.SECRETS
@@ -170,7 +175,9 @@ async function seededPlatformAdminToken() {
 async function ownerFixture() {
   const admin = process.env.QA_OWNER_EMAIL ? null : await seededPlatformAdminToken()
   if (admin) {
-    owner.email = `mcp-reg-${rid()}@example.com`
+    // A QA suite identity (qa-sedra-suite-*): the suite runs as a QA session on a permanent QA business, where a QA
+    // session may revoke only what a suite identity or that same session issued, so cleanup can end every connection.
+    owner.email = `qa-sedra-suite-mcp-reg-${rid()}@example.com`
     const inv = await core("POST", "/sedra/app/invoke/team.invitations.create", { token: admin, body: { tenant: TENANT, input: { email: owner.email, role: "owner" }, idempotency_key: `mcp-reg-${rid()}` } })
     assert(inv.status === 200, `owner invitation ${inv.status} ${short(inv.json)}`)
   } else owner.email = process.env.QA_OWNER_EMAIL || "superadmin@foulad-os.test"

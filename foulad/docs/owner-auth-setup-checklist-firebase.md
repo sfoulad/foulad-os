@@ -222,8 +222,8 @@ With `SEDRA_PHONE_PRODUCTION` still unset:
    - the admin view shows 3 SMS and an estimated cost;
    - Cloud Billing shows the SMS within a day;
    - a request with a junk reCAPTCHA token sends nothing and leaves the circuit breaker closed;
-   - signing in again by phone to that account shows no earlier orders or addresses until a step-up with an email
-     code.
+   - signing in again by phone to that account shows no earlier orders or addresses until the shopper signs in with
+     an email code, Google or Apple.
 3. Turn `sms_enabled` off again and confirm `phone/config` shows `test_only` and the providers endpoint
    `"phone":false`.
 

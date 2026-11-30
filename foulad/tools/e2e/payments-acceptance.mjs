@@ -2,10 +2,12 @@
 /**
  * Sedra payments acceptance: merchant gateway accounts (encrypted, write-only credentials, sandbox only),
  * merchant payment ledger, platform billing (sandbox invoices, platform ledger) and ledger separation.
- * Runs on the demo business "noqat" and restores its plan and billing status afterwards.
+ * Runs on the permanent QA business qa-shop, restores its plan and billing status afterwards and removes the members it
+ * invited (noqat, used before, is a real business: owner decision 2026-11-30).
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... SUPERADMIN_EMAIL=... node payments-acceptance.mjs
  */
 import fs from "node:fs"
+import { guardSecrets } from "./qa-allowlist.mjs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
 import { seededPlatformAdmin } from "./platform-admin-session.mjs"
@@ -18,16 +20,11 @@ const S = await loadFixtures() // QA_* environment variables in production accep
     console.error(`Refusing to run write tests against ${BASE}. Set ALLOW_DEMO_MUTATIONS=1 to confirm this is the development environment with demo data only.`)
     process.exit(2)
   }
-  if (Object.keys(S.tenants ?? {}).includes("foulad-store")) { console.error("Refusing: foulad-store is a real merchant and must never be used by test suites. Use qa-shop."); process.exit(2) }
-  // Remote (production) runs: QA businesses only. The real Sedra Marketplace (foulad-market) is never a fixture
-  // there; local runs skip this check, so the local seed may still list it.
-  const DEMO = new Set(["qa-shop", "qa-market", "noqat", "arab-backup"])
-  const unknown = Object.keys(S.tenants ?? {}).filter((h) => !DEMO.has(h))
-  if (!local && unknown.length) { console.error(`Refusing: secrets file lists non-demo businesses: ${unknown.join(", ")}`); process.exit(2) }
+  guardSecrets(S, { local })
 }
 const DEV = process.env.DEV_AUTH_SECRET
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
-const T = "noqat"
+const T = "qa-shop"
 const PK = S.tenants[T].publishable_key
 let failed = 0
 let total = 0
@@ -85,6 +82,8 @@ async function member(role) {
   if (inv.status !== 200) throw new Error(`invite ${role}: ${JSON.stringify(inv.json)}`)
   return { tok: await signIn(email), uid }
 }
+// Everything below runs in try/finally: the members this run invites, and the QA business's plan, are always restored.
+try {
 ctx.manager = await member("manager")
 ctx.viewer = await member("viewer")
 
@@ -177,7 +176,7 @@ await check("remove erases credentials and hides the account", async () => {
 })
 
 await check("merchant payment ledger: decimal amounts, merchant money (not Sedra revenue)", async () => {
-  for (const h of ["qa-shop", T]) {
+  for (const h of [T, "qa-market"]) {
     const s = await http("GET", `/sedra/app/businesses/${h}/payments/summary?from=${FROM}`, { token: ctx.sa })
     assert(s.status === 200 && /not Sedra revenue/i.test(s.json.description), JSON.stringify(s.json).slice(0, 200))
     for (const r of s.json.by_currency_and_provider) assert([r.authorized, r.captured, r.refunded, r.net].every((v) => MONEY.test(v)), JSON.stringify(r))
@@ -239,7 +238,7 @@ await adminCheck("business sees its Sedra subscription and issued invoices (mana
   assert(b.json.invoices.some((x) => x.id === ctx.inv && x.status === "paid"), "invoice not listed")
   assert((await http("GET", `/sedra/app/businesses/${T}/billing/invoices/${ctx.inv}`, { token: ctx.manager.tok })).json.invoice?.id === ctx.inv, "invoice detail")
   assert((await http("GET", `/sedra/app/businesses/${T}/billing`, { token: ctx.viewer.tok })).status === 403, "viewer")
-  assert((await http("GET", `/sedra/app/businesses/qa-shop/billing/invoices/${ctx.inv}`, { token: ctx.sa })).status === 404, "cross-business invoice")
+  assert((await http("GET", `/sedra/app/businesses/qa-market/billing/invoices/${ctx.inv}`, { token: ctx.sa })).status === 404, "cross-business invoice")
   assert((await http("GET", "/sedra/app/admin/billing", { token: ctx.manager.tok })).status === 403, "admin billing is platform-only")
 })
 
@@ -256,14 +255,26 @@ await adminCheck("draft invoice can be voided and the period invoiced again", as
 
 await check("agent tools: billing.get and payments.summary", async () => {
   const b = await http("POST", "/sedra/app/invoke/billing.get", { token: ctx.manager.tok, body: { tenant: T, input: {} } })
-  assert(b.status === 200 && JSON.stringify(b.json).includes("qa-priced"), JSON.stringify(b.json).slice(0, 200))
+  // The qa-priced plan is assigned by the platform-admin billing check, which runs only locally (or with PLATFORM_ADMIN_TESTS=1).
+  assert(b.status === 200 && b.json.capability === "billing.get" && (!PLATFORM || JSON.stringify(b.json).includes("qa-priced")), JSON.stringify(b.json).slice(0, 200))
   const s = await http("POST", "/sedra/app/invoke/payments.summary", { token: ctx.manager.tok, body: { tenant: T, input: {} } })
   assert(s.status === 200, JSON.stringify(s.json).slice(0, 200))
 })
 
-// Restore the demo business.
-await http("POST", `/sedra/app/admin/billing/accounts/${T}`, { token: ctx.sa, body: { ...(ctx.restore.plan_code && ctx.restore.plan_code !== "none" ? { plan_code: ctx.restore.plan_code } : { plan_code: "development" }), status: ctx.restore.status ?? "complimentary", cycle: ctx.restore.cycle ?? "monthly" } })
-for (const m of [ctx.manager, ctx.viewer]) await http("POST", `/sedra/app/admin/users/${m.uid}/memberships`, { token: ctx.sa, body: { tenant: T, remove: true } })
+} finally {
+  // Restore the QA business (only once its billing state was read).
+  if (ctx.restore) await http("POST", `/sedra/app/admin/billing/accounts/${T}`, { token: ctx.sa, body: { ...(ctx.restore.plan_code && ctx.restore.plan_code !== "none" ? { plan_code: ctx.restore.plan_code } : { plan_code: "development" }), status: ctx.restore.status ?? "complimentary", cycle: ctx.restore.cycle ?? "monthly" } }).catch(() => null)
+  // Remove the members this run added (production: through the owner's team capability), so runs never accumulate them.
+  const added = [ctx.manager, ctx.viewer].filter(Boolean)
+  if (PLATFORM) for (const m of added) await http("POST", `/sedra/app/admin/users/${m.uid}/memberships`, { token: ctx.sa, body: { tenant: T, remove: true } }).catch(() => null)
+  else if (added.length) {
+    const list = (await http("POST", "/sedra/app/invoke/team.members.list", { token: ctx.sa, body: { tenant: T, input: {} } }).catch(() => null))?.json?.data ?? []
+    for (const m of added) {
+      const row = list.find?.((x) => x.user_id === m.uid)
+      if (row) await http("POST", "/sedra/app/invoke/team.members.remove", { token: ctx.sa, body: { tenant: T, input: { member_id: row.member_id }, idempotency_key: `pay-rm-${rid()}` } }).catch(() => null)
+    }
+  }
+}
 
 console.log(`\n${total - failed}/${total} passed${skipped ? `, ${skipped} skipped (platform admin, local only)` : ""}`)
 process.exit(failed ? 1 : 0)

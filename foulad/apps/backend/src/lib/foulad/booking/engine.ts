@@ -81,6 +81,8 @@ export async function createHold(c: Ctx, inp: HoldInput) {
     const [prev] = await svc.listBookings({ tenant_id: c.tenantId, idempotency_key: inp.idempotencyKey }, { take: 1 })
     if (prev) {
       if (prev.service_id !== inp.serviceId || new Date(prev.starts_at).getTime() !== inp.startsAt.getTime()) throw new FouladError("idempotency_conflict", "idempotency_key was already used for a different booking")
+      // A replay returns the booking only to the same customer (or to a guest request for a guest booking).
+      if ((prev.customer_id ?? null) !== (inp.customerId ?? null)) throw new FouladError("idempotency_conflict", "idempotency_key was already used for a different booking")
       return { booking: prev, replayed: true, access_token: null as string | null }
     }
   }

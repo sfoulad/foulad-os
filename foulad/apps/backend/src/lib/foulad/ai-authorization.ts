@@ -3,7 +3,8 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { FouladError } from "./errors"
 import { ALL_SCOPES, READ_ONLY_SCOPES, hasRole, offeredScopes, type Actor, type Scope } from "./authz"
-import { issueApiClient } from "./api-clients"
+import { apiClientsOfTenants, issueApiClient } from "./api-clients"
+import { generateSecret, hashSecret, parseToken, safeEqualHex } from "./keys"
 import { ACCESS, type Access } from "./ai-connections"
 import { notifyUsers } from "./push"
 import { isTestBusiness } from "./test-business"
@@ -142,6 +143,20 @@ export function describeClient(ci: z.infer<typeof ClientInfo>, o: { cimdAttested
   }
 }
 
+/**
+ * The stable key that groups connections of the SAME assistant: its client_id and redirect host (never a
+ * self-declared name). Null without a client_id (connect codes, developer keys): those never group or replace.
+ */
+export const groupKey = (clientId?: string | null, redirectHost?: string | null) => (clientId ? `${clientId}|${redirectHost ?? ""}` : null)
+const groupOf = (cl: any) => groupKey(cl?.scopes?.connected?.client_id ?? null, cl?.scopes?.connected?.redirect_host ?? null)
+/**
+ * Pending: a consent approval whose OAuth code the assistant has not exchanged yet. It never authenticates
+ * (actor.ts) and expires after the code lifetime (10 minutes) plus a margin.
+ */
+export const PENDING_TTL_MS = 12 * 60_000
+export const isPendingConnection = (cl: any) => !!cl?.scopes?.connected?.pending
+export const pendingExpired = (cl: any, now = Date.now()) => isPendingConnection(cl) && !(new Date(cl.scopes.connected.pending.expires_at).getTime() > now)
+
 /** What the consent page offers this person: businesses, access levels, permissions, and existing connections. */
 export async function authorizationOptions(c: C, actorIn: Actor, ci: z.infer<typeof ClientInfo>, o: { cimdAttested?: boolean } = {}) {
   if (actorIn.type !== "user") throw new FouladError("forbidden", "Only a person can authorize an AI assistant", { reason: "human_only" })
@@ -162,7 +177,8 @@ export async function authorizationOptions(c: C, actorIn: Actor, ci: z.infer<typ
       // Earlier connections of the SAME client: matched on its stable client_id and redirect host, never on a
       // self-declared name. Without a client_id nothing matches.
       const sameClient = (a: any) => !!client.client_id && a.scopes?.connected?.client_id === client.client_id && (a.scopes?.connected?.redirect_host ?? null) === client.redirect_host
-      const existing = apiClients.filter((a: any) => members.some((m: any) => m.actor_id === a.id && m.tenant_id === t.id) && a.kind === "ai_assistant" && sameClient(a))
+      // Pending approvals (code not exchanged yet) are not connections yet.
+      const existing = apiClients.filter((a: any) => members.some((m: any) => m.actor_id === a.id && m.tenant_id === t.id) && a.kind === "ai_assistant" && sameClient(a) && !isPendingConnection(a))
       return {
         tenant_id: t.id, handle: t.handle, name: t.name, role: actor.memberships[t.id], is_test_business: isTestBusiness(t),
         can_authorize: owner && t.status === "active" && !phoneProblem,
@@ -184,11 +200,14 @@ export async function authorizationOptions(c: C, actorIn: Actor, ci: z.infer<typ
 export const AuthorizeBody = z.object({
   tenant: z.string().min(2).max(80),
   access: z.enum(["read_only", "assistant"]),
-  scopes: z.array(z.enum(ALL_SCOPES)).min(1).max(ALL_SCOPES.length).optional().describe("Subset of the access level's scopes; default all of them"),
+  scopes: z.array(z.enum(ALL_SCOPES)).max(ALL_SCOPES.length).optional().describe("Subset of the access level's scopes. Omitted: all of them, except with intersect_scopes (consent pages), where it is required. An empty list is refused (no_scopes)"),
   expires_in_days: z.number().int().min(1).max(365).default(90),
   client: ClientInfo,
   intersect_scopes: z.boolean().optional().describe("Keep only the listed permissions that belong to the access level (consent pages); otherwise extra permissions are an error"),
   replace_connection_id: z.string().max(64).optional().describe("Disconnect this earlier connection of the same assistant after approving"),
+  connection_mode: z.enum(["replace", "add"]).optional().describe("replace: the person's earlier connections of this same assistant (same client_id and redirect host) in this business are disconnected when the new one becomes active. add (also when omitted, as before; the Sedra MCP gateway always sends it, with replace as the consent page's default): keep them"),
+  idempotency_key: z.string().regex(/^[A-Za-z0-9_-]{16,128}$/).optional().describe("One authorization request = one connection: a repeat with the same key returns the same connection (new credential while it is still pending) and never creates a second one"),
+  activate_on_exchange: z.boolean().optional().describe("Create the connection as pending: it cannot authenticate until POST /sedra/agent/connect/activate (the MCP gateway's token endpoint, when the assistant exchanges the OAuth code); never activated, it expires after PENDING_TTL_MS"),
 }).strict()
 
 /**
@@ -203,32 +222,193 @@ export async function authorizeAssistant(c: C, actorIn: Actor, b: z.infer<typeof
   const t = await tenantFor(c, actor, b.tenant, "owner")
   if (t.status !== "active") throw new FouladError("conflict", "This business is not active", { reason: "business_suspended" })
   const allowed = presetScopes(b.access)
+  // A consent page always sends the permissions the person kept ticked: none (missing or empty) is refused, never
+  // widened to the whole access level. An explicitly empty list is refused for every caller. Only a direct API call
+  // without intersect_scopes that omits the list gets the access level's default.
+  if ((b.intersect_scopes && !b.scopes) || (b.scopes && !b.scopes.length)) throw new FouladError("invalid_input", "Choose at least one permission", { reason: "no_scopes" })
   let scopes = (b.scopes ?? [...allowed]).filter((s, i, a) => a.indexOf(s) === i)
   if (b.intersect_scopes) scopes = scopes.filter((s) => allowed.includes(s))
   if (!scopes.length) throw new FouladError("invalid_input", "Choose at least one permission", { reason: "no_scopes" })
   const extra = scopes.filter((s) => !allowed.includes(s))
   if (extra.length) throw new FouladError("invalid_input", "These permissions are not part of the chosen access level", { reason: "scope_not_allowed", scopes: extra })
   const client = describeClient(b.client, o)
-  const r = await issueApiClient(c, actor, { name: client.name, kind: "ai_assistant", preset: "custom", scopes: scopes as any, tenants: [{ tenant: t.id, role: ACCESS[b.access].role as any }], expires_in_days: b.expires_in_days })
+  const group = groupKey(client.client_id, client.redirect_host)
   const svc = c.resolve(TENANT_MODULE)
+  const pendingMode = !!b.activate_on_exchange
+  const tenantInfo = { id: t.id, handle: t.handle, name: t.name }
+
+  // What the person chose; a repeat with the same key must have made the same choices to get the same connection.
+  const choice = hashSecret(JSON.stringify({ tenant: t.id, access: b.access, scopes: [...scopes].sort(), days: b.expires_in_days, mode: b.connection_mode ?? "add", replace: b.replace_connection_id ?? null }))
+  // The same authorization request again (a retry after a lost answer): the same connection, never a second one.
+  if (b.idempotency_key) {
+    const prior = (await sameKey(c, t.id, b.idempotency_key))[0]
+    if (prior && isPendingConnection(prior) && !pendingExpired(prior) && prior.scopes.connected.pending.choice !== choice && prior.scopes.connected.authorized_by === actor.id) {
+      // Different choices (access, permissions, expiry, replace): the unused pending connection is withdrawn and a new
+      // one is created with the new choices. It never authenticated, so nothing is lost.
+      await svc.updateApiClients({ id: prior.id, status: "revoked" })
+      await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: actor.id, tenant_id: t.id, capability: "ai.connections.revoke", action_class: "sensitive", status: "success", channel: "oauth", input_redacted: { id: prior.id, reason: "choices_changed_before_use" }, result_summary: { status: "revoked" }, duration_ms: 0 }).catch(() => undefined)
+    } else if (prior) return repeatAuthorization(c, actor, prior, tenantInfo)
+  }
+
+  const r = await issueApiClient(c, actor, { name: client.name, kind: "ai_assistant", preset: "custom", scopes: scopes as any, tenants: [{ tenant: t.id, role: ACCESS[b.access].role as any }], expires_in_days: b.expires_in_days })
   const [cl] = await svc.listApiClients({ id: r.api_client.id }, { take: 1 })
-  const connected = { at: new Date().toISOString(), client: client.name, access: b.access, method: "oauth_login", authorized_by: actor.id, client_id: client.client_id, redirect_host: client.redirect_host, identity: client.identity, verified_domain: client.verified_domain, verified_platform: client.verified_platform, metadata_host: client.metadata_host }
+  // Replace: the person's own earlier, active connections of this same assistant in this business.
+  const mode = b.connection_mode ?? "add"
+  const replaces = new Set<string>(b.replace_connection_id && b.replace_connection_id !== cl.id ? [b.replace_connection_id] : [])
+  if (mode === "replace" && group) {
+    const { clients } = await apiClientsOfTenants(c, [t.id], { kind: "ai_assistant", status: "active" })
+    for (const x of clients) if (x.id !== cl.id && !isPendingConnection(x) && x.scopes?.connected?.authorized_by === actor.id && groupOf(x) === group) replaces.add(x.id)
+  }
+  const pending = pendingMode ? { expires_at: new Date(Date.now() + PENDING_TTL_MS).toISOString(), replaces: [...replaces], choice } : null
+  const connected = { at: new Date().toISOString(), client: client.name, access: b.access, method: "oauth_login", authorized_by: actor.id, client_id: client.client_id, redirect_host: client.redirect_host, identity: client.identity, verified_domain: client.verified_domain, verified_platform: client.verified_platform, metadata_host: client.metadata_host, ...(b.idempotency_key ? { idempotency_key: b.idempotency_key } : {}), ...(pending ? { pending } : {}) }
   await svc.updateApiClients({ id: cl.id, scopes: { ...(cl.scopes ?? {}), connected } })
-  await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: actor.id, tenant_id: t.id, capability: "ai.connections.authorize", action_class: "sensitive", status: "success", channel: "oauth", input_redacted: { access: b.access, scopes, client: client.name, redirect_host: client.redirect_host }, result_summary: { api_client_id: cl.id }, duration_ms: 0 }).catch(() => undefined)
+  // Two concurrent requests with the same key: the older connection wins; this one is withdrawn (never two).
+  if (b.idempotency_key) {
+    const same = await sameKey(c, t.id, b.idempotency_key)
+    if (same.length > 1 && same[0].id !== cl.id) {
+      await svc.updateApiClients({ id: cl.id, status: "revoked" })
+      return repeatAuthorization(c, actor, same[0], tenantInfo)
+    }
+  }
+  await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: actor.id, tenant_id: t.id, capability: "ai.connections.authorize", action_class: "sensitive", status: "success", channel: "oauth", input_redacted: { access: b.access, scopes, client: client.name, redirect_host: client.redirect_host, mode, pending: !!pending }, result_summary: { api_client_id: cl.id, ...(replaces.size ? { replaces: [...replaces] } : {}) }, duration_ms: 0 }).catch(() => undefined)
+  // Pending: the owners are told, and earlier connections replaced, only when the assistant actually connects.
+  if (!pending) await connectedNow(c, actor, t, cl.id, client.name, b.access, [...replaces])
+  return { token: r.token, connection: { id: cl.id, name: client.name, access: b.access, scopes, role: ACCESS[b.access].role, expires_at: r.api_client.expires_at, status: pending ? ("pending" as const) : ("active" as const), group_key: group, tenant: tenantInfo } }
+}
+
+/** Live connections of this business created for the authorization request with this key, oldest first. */
+async function sameKey(c: C, tenantId: string, key: string) {
+  const { clients } = await apiClientsOfTenants(c, [tenantId], { kind: "ai_assistant", status: "active" })
+  return clients.filter((x: any) => x.scopes?.connected?.idempotency_key === key)
+    .sort((a: any, b: any) => String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")) || String(a.id).localeCompare(String(b.id)))
+}
+
+/**
+ * A repeat of an authorization request that already created a connection. Still pending: the same connection with a
+ * NEW credential (the earlier one stops working; only the latest answer can be in the OAuth grant). Already active,
+ * revoked or expired: refused (its credential was handed out once and is never shown again).
+ */
+async function repeatAuthorization(c: C, actor: Actor, cl: any, tenant: { id: string; handle: string; name: string }) {
+  const connected = cl.scopes?.connected ?? {}
+  if (connected.authorized_by !== actor.id) throw new FouladError("conflict", "This authorization belongs to someone else", { reason: "already_authorized" })
+  if (cl.status !== "active" || !isPendingConnection(cl) || pendingExpired(cl)) throw new FouladError("conflict", "This authorization was already completed. Start the connection again from your AI assistant.", { reason: "already_authorized" })
+  const secret = generateSecret("ai")
+  await c.resolve(TENANT_MODULE).updateApiClients({ id: cl.id, key_prefix: secret.prefix, key_hash: secret.hash })
+  await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: actor.id, tenant_id: tenant.id, capability: "ai.connections.authorize", action_class: "sensitive", status: "success", channel: "oauth", input_redacted: { repeat: true }, result_summary: { api_client_id: cl.id, same_connection: true }, duration_ms: 0 }).catch(() => undefined)
+  const access = connected.access as Access
+  return { token: secret.token, connection: { id: cl.id, name: cl.name, access, scopes: cl.scopes?.scopes ?? [], role: ACCESS[access]?.role, expires_at: cl.expires_at, status: "pending" as const, group_key: groupOf(cl), tenant } }
+}
+
+/** The new connection is in use: owners are notified, and the connections it replaces are disconnected (audited). */
+async function connectedNow(c: C, actor: Actor, t: { id: string; name: string }, id: string, clientName: string, access: Access, replaces: string[]) {
+  const svc = c.resolve(TENANT_MODULE)
   const owners = await svc.listTenantMembers({ tenant_id: t.id, actor_type: "user", role: "owner" }, { take: 20 })
   await notifyUsers(c, owners.map((o: any) => o.actor_id), {
-    title: "AI assistant connected", body: `${client.name} can now help with ${t.name} (${b.access === "read_only" ? "read only" : "assistant"}). You can change or disconnect it any time.`,
-    data: { type: "ai_connection", tenant_id: t.id, connection_id: cl.id, deep_link: `sedra://business/${t.id}/ai`, route: "business.ai" },
+    title: "AI assistant connected", body: `${clientName} can now help with ${t.name} (${access === "read_only" ? "read only" : "assistant"}). You can change or disconnect it any time.`,
+    data: { type: "ai_connection", tenant_id: t.id, connection_id: id, deep_link: `sedra://business/${t.id}/ai`, route: "business.ai" },
   }).catch(() => undefined)
-  if (b.replace_connection_id && b.replace_connection_id !== cl.id) {
+  for (const old of replaces) {
+    if (old === id) continue
     // Replace: the earlier connection is found by its seat in this business (MCP-S-03), revoked and audited. A
     // failure never undoes the approval just given; it is audited as failed so the owner can disconnect it.
     const { revokeConnection } = require("./ai-connections")
-    const outcome: { status: string; error?: string } = await revokeConnection(c, actor, t.id, b.replace_connection_id)
+    const outcome: { status: string; error?: string } = await revokeConnection(c, actor, t.id, old)
       .then(() => ({ status: "revoked" }), (e: any) => ({ status: "failed", error: `${e?.code ?? "internal"}: ${e?.message ?? e}` }))
-    await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: actor.id, tenant_id: t.id, capability: "ai.connections.revoke", action_class: "sensitive", status: outcome.status === "revoked" ? "success" : "failed", channel: "oauth", input_redacted: { id: b.replace_connection_id, reason: "replaced", replaced_by: cl.id }, result_summary: { status: outcome.status }, ...(outcome.error ? { error: outcome.error } : {}), duration_ms: 0 }).catch(() => undefined)
+    await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: actor.id, tenant_id: t.id, capability: "ai.connections.revoke", action_class: "sensitive", status: outcome.status === "revoked" ? "success" : "failed", channel: "oauth", input_redacted: { id: old, reason: "replaced", replaced_by: id }, result_summary: { status: outcome.status }, ...(outcome.error ? { error: outcome.error } : {}), duration_ms: 0 }).catch(() => undefined)
   }
-  return { token: r.token, connection: { id: cl.id, name: client.name, access: b.access, scopes, role: ACCESS[b.access].role, expires_at: r.api_client.expires_at, tenant: { id: t.id, handle: t.handle, name: t.name } } }
+}
+
+/**
+ * POST /sedra/agent/connect/activate: the MCP gateway's token endpoint, when the assistant exchanges the OAuth code,
+ * presents the pending credential. Only then does the connection work; the person must still own the business.
+ * Idempotent for an already active connection. A pending connection past its deadline is disconnected (audited).
+ */
+export async function activateConnection(c: C, authorization?: string) {
+  const parsed = parseToken(authorization?.replace(/^Bearer\s+/i, ""))
+  if (!parsed || !/^(fos|sdr)_ai_/.test(parsed.prefix)) throw new FouladError("unauthenticated", "Missing or malformed Sedra API credential")
+  const svc = c.resolve(TENANT_MODULE)
+  const [cl] = await svc.listApiClients({ key_prefix: parsed.prefix }, { take: 1 })
+  if (!cl || !safeEqualHex(hashSecret(parsed.secret), cl.key_hash) || cl.kind !== "ai_assistant") throw new FouladError("unauthenticated", "Invalid Sedra API credential")
+  if (cl.status !== "active") throw new FouladError("conflict", "This connection was disconnected", { reason: "revoked" })
+  const connected = cl.scopes?.connected ?? {}
+  if (!isPendingConnection(cl)) return { id: cl.id, status: "active" as const }
+  const [seat] = await svc.listTenantMembers({ actor_type: "api_client", actor_id: cl.id }, { take: 1 })
+  const tenantId = seat?.tenant_id
+  const gov = c.resolve(AGENT_GOVERNANCE_MODULE)
+  const { membershipsOf } = require("./actor")
+  const person: Actor = merchantContext({ type: "user", id: connected.authorized_by, scopes: ["*"] as any, platformAdmin: false, ...(connected.authorized_by ? await membershipsOf(c, "user", connected.authorized_by) : { memberships: {} }) } as any)
+  const stillOwner = !!tenantId && hasRole(person, tenantId, "owner")
+  if (pendingExpired(cl) || !stillOwner) {
+    await svc.updateApiClients({ id: cl.id, status: "revoked" })
+    await gov.createAuditLogs({ actor_type: "system", actor_id: "sedra", tenant_id: tenantId ?? null, capability: "ai.connections.pending_expired", action_class: "sensitive", status: "success", channel: "oauth", input_redacted: { id: cl.id, reason: stillOwner ? "not_exchanged_in_time" : "authorizer_not_owner" }, result_summary: { status: "revoked" }, duration_ms: 0 }).catch(() => undefined)
+    throw new FouladError("conflict", "This connection request expired. Connect again from your AI assistant.", { reason: "pending_expired" })
+  }
+  const replaces: string[] = Array.isArray(connected.pending?.replaces) ? connected.pending.replaces : []
+  // Compare-and-set pending -> active: of two concurrent exchanges only one activates (notifies, replaces); the other
+  // finds it already active and is a no-op.
+  if (!(await claimActivation(c, cl.id, cl.key_hash))) {
+    // Lost the compare-and-set: active only if another exchange activated it with THIS credential. Revoked, expired
+    // or rotated at the same moment: refused, so the gateway never issues tokens backed by a dead credential.
+    const [now] = await svc.listApiClients({ id: cl.id }, { take: 1 })
+    if (now?.status === "active" && now.key_hash === cl.key_hash && !isPendingConnection(now)) return { id: cl.id, status: "active" as const }
+    throw new FouladError("conflict", "This connection was disconnected", { reason: "revoked" })
+  }
+  await gov.createAuditLogs({ actor_type: "user", actor_id: person.id, tenant_id: tenantId, capability: "ai.connections.activate", action_class: "sensitive", status: "success", channel: "oauth", input_redacted: { id: cl.id }, result_summary: { status: "active", ...(replaces.length ? { replaces } : {}) }, duration_ms: 0 }).catch(() => undefined)
+  const [t] = await svc.listTenants({ id: tenantId }, { take: 1 })
+  await connectedNow(c, person, { id: tenantId, name: t?.name ?? "your business" }, cl.id, connected.client ?? cl.name, connected.access, replaces)
+  return { id: cl.id, status: "active" as const }
+}
+
+/**
+ * Atomically turns this pending connection active (pending: null, activated_at), only if it is still pending, active
+ * and still has this credential. True for the one caller that made the change.
+ */
+async function claimActivation(c: C, id: string, keyHash: string) {
+  const { ContainerRegistrationKeys } = require("@medusajs/framework/utils")
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+    `update foulad_api_client set scopes = jsonb_set(jsonb_set(scopes, '{connected,pending}', 'null'::jsonb), '{connected,activated_at}', to_jsonb(?::text)), updated_at = now()
+     where id = ? and key_hash = ? and status = 'active' and deleted_at is null and scopes->'connected'->>'pending' is not null returning id`,
+    [new Date().toISOString(), id, keyHash])
+  return (rows ?? []).length === 1
+}
+
+/**
+ * The MCP gateway lost the OAuth grant that held this connection's credential (the library revoked it: a replayed
+ * authorization code, a client revoking its refresh token). Nobody can use the credential any more, so the connection
+ * is disconnected rather than left active and orphaned. Called only with the gateway's signature
+ * (POST /sedra/agent/connect/release); only AI connections created through the gateway (OAuth consent or connect
+ * code) are affected. Idempotent.
+ */
+export async function releaseConnection(c: C, id: string) {
+  const svc = c.resolve(TENANT_MODULE)
+  const [cl] = await svc.listApiClients({ id, kind: "ai_assistant" }, { take: 1 })
+  const method = cl?.scopes?.connected?.method
+  if (!cl || !["oauth_login", "connect_code"].includes(method)) throw new FouladError("not_found", "Connection not found")
+  if (cl.status === "revoked") return { id, status: "revoked" as const }
+  await svc.updateApiClients({ id, status: "revoked" })
+  const [seat] = await svc.listTenantMembers({ actor_type: "api_client", actor_id: id }, { take: 1 })
+  await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "system", actor_id: "sedra-mcp-gateway", tenant_id: seat?.tenant_id ?? null, capability: "ai.connections.revoke", action_class: "sensitive", status: "success", channel: "oauth", input_redacted: { id, reason: "oauth_grant_revoked" }, result_summary: { status: "revoked" }, duration_ms: 0 }).catch(() => undefined)
+  return { id, status: "revoked" as const }
+}
+
+/**
+ * Disconnects pending connections whose code was never exchanged (the browser stopped, the assistant failed):
+ * no orphaned credential stays active. Audited per connection. Run by the jobs/expire-pending-ai-connections job.
+ */
+export async function expirePendingConnections(c: C, now = Date.now()) {
+  const { ContainerRegistrationKeys } = require("@medusajs/framework/utils")
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+    `select id from foulad_api_client where deleted_at is null and status = 'active' and kind = 'ai_assistant' and scopes->'connected'->>'pending' is not null order by created_at asc limit 500`)
+  const svc = c.resolve(TENANT_MODULE)
+  const ids = (rows ?? []).map((r: any) => r.id)
+  const clients = ids.length ? await svc.listApiClients({ id: ids }, { take: 500 }) : []
+  const expired = clients.filter((x: any) => x.status === "active" && pendingExpired(x, now))
+  for (const x of expired) {
+    await svc.updateApiClients({ id: x.id, status: "revoked" })
+    const [seat] = await svc.listTenantMembers({ actor_type: "api_client", actor_id: x.id }, { take: 1 })
+    await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "system", actor_id: "sedra", tenant_id: seat?.tenant_id ?? null, capability: "ai.connections.pending_expired", action_class: "sensitive", status: "success", channel: "system", input_redacted: { id: x.id, reason: "not_exchanged_in_time", authorized_by: x.scopes?.connected?.authorized_by ?? null }, result_summary: { status: "revoked" }, duration_ms: 0 }).catch(() => undefined)
+  }
+  return { expired: expired.length }
 }
 
 /** Change a connection's access level or permissions (owner). Takes effect on the assistant's next call. */

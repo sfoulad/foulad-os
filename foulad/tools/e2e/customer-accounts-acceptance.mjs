@@ -8,6 +8,7 @@
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... node customer-accounts-acceptance.mjs
  */
 import fs from "node:fs"
+import { allowPermanentQaId, guardSecrets } from "./qa-allowlist.mjs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
 
@@ -16,7 +17,7 @@ const S = await loadFixtures() // QA_* environment variables in production accep
 {
   const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)
   if (!local && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error(`Refusing to write against ${BASE} without ALLOW_DEMO_MUTATIONS=1`); process.exit(2) }
-  if (Object.keys(S.tenants ?? {}).includes("foulad-store")) { console.error("Refusing: foulad-store must never be used by test suites."); process.exit(2) }
+  guardSecrets(S, { local: true }) // foulad-store is always refused (shared allowlist)
 }
 const PK = S.tenants["qa-shop"].publishable_key
 const rid = () => crypto.randomBytes(6).toString("hex")
@@ -188,6 +189,7 @@ await check("wishlist per store, marketing consent by the customer, sign-in meth
   const pref = (await me(ctx.A.token, "/account/preferences")).json
   const qa = pref.businesses.find((b) => b.handle === "qa-shop")
   assert(qa, "relationship with qa-shop after ordering")
+  allowPermanentQaId("qa-shop", qa.tenant_id) // the write below names qa-shop by the id Core reported for it
   const c = await me(ctx.A.token, "/account/preferences", { method: "POST", body: { tenant_id: qa.tenant_id, marketing_consent: true } })
   assert(c.json.businesses.find((b) => b.handle === "qa-shop").marketing_consent === true, "consent")
   const m = (await me(ctx.A.token, "/account/sign-in-methods")).json.methods

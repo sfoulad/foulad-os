@@ -74,7 +74,7 @@ Full list with schemas: [mcp-tool-catalog.md](mcp-tool-catalog.md) (same registr
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /admin/applications?status=pending` | Waiting list in queue order |
+| `GET /admin/applications?status=pending[&include_test=1]` | Waiting list in queue order. QA applications are hidden unless `include_test=1` (rows carry `is_test`; `excluded_test_applications`). See [platform-metrics.md](platform-metrics.md). |
 | `POST /admin/applications/:id/decide` `{ decision, note?, handle?, commission_rate? }` | Approve: own store gets a new business provisioned (sales channel, stock location, shipping, storefront key); marketplace vendor gets a vendor seat. The applicant becomes owner. |
 | `POST /admin/tenants` `{ handle, name, mode: single\|marketplace, default_locale }` | Create a business or a marketplace |
 | `POST /admin/tenants/:id` `{ mode?, status?, accepting_vendors? }` | Switch to marketplace, suspend, open or close vendor applications |
@@ -85,6 +85,11 @@ Sent (once APNs is configured) for: approval needed (managers/owners, vendor tea
 vendor approvals, super admins); new seller application (super admins); application
 decided (applicant); new order (business managers/owners; each vendor for its own lines).
 Payload includes `type` (`approval`, `application`, `order`) and the relevant id for deep links.
+
+Grouped notifications (CORE-105, additive): every inbox item and push carries `tenant_id`, `severity`,
+`requires_action`, `target {kind, id}` and `data.sender {key, display_name, role, avatar_ref}`. Pushes carry
+`aps["thread-id"]`. The inbox adds `POST /notifications/unread`, mark read or unread by filter, and
+`GET /notifications/summary`. Contract: [notifications.md](notifications.md).
 
 ## Super-admin routes
 

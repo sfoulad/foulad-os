@@ -50,8 +50,14 @@ export type Actor = {
   context?: "merchant"
   /** Signed in with the QA secret (qa-auth.ts): always confined to test businesses, tagged in the audit log. */
   qaSession?: boolean
+  /** The app session id of a QA session: credentials issued in it are tagged, so the same session may revoke them. */
+  qaSessionId?: string
   /** Confined to test businesses (QA sessions, developer sessions on production); kept across approvals. */
   testConfined?: boolean
+  /** API credentials: a test credential (qa-scope.ts), usable on permanent QA businesses only. */
+  qaCredential?: boolean
+  /** API credentials: businesses where a test credential holds a seat but must be refused (403 qa_credential_scope). */
+  qaBlockedTenants?: string[]
 }
 
 /**

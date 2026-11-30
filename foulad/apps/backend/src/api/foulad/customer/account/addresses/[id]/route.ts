@@ -1,5 +1,4 @@
 import { z } from "zod"
-import { assertVisible, createdAtOf, filterVisible, requireSecondFactorFor } from "../../../../../../lib/foulad/shopper-phone/step-up"
 import { route } from "../../../_lib"
 import * as A from "../../../../../../lib/foulad/account-center"
 import * as Auth from "../../../../../../lib/foulad/customer-auth"
@@ -16,10 +15,5 @@ const Addr = z.object({
   location: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), source: z.enum(["pin", "device_gps"]).optional(), confirmed: z.boolean().optional() }).strict().nullable().optional(),
 }).strict()
 /** POST (update) / DELETE /sedra/customer/account/addresses/:id. */
-/** A phone session may change only addresses saved since its ownership anchor (ADR 0018). */
-async function own(req: any, id: string) {
-  const since = await requireSecondFactorFor(req, id, "history")
-  if (since !== null) assertVisible((await createdAtOf(req.scope, "customer_address", [req.params.id])).get(req.params.id), since, "change")
-}
-export const POST = route({ limit: 30, body: Addr.partial() }, async (req, b, id) => { await own(req, id!); return { address: await A.updateAddress(req.scope, id!, req.params.id, b as any) } })
-export const DELETE = route({ limit: 30 }, async (req, _b, id) => { await own(req, id!); return A.removeAddress(req.scope, id!, req.params.id) })
+export const POST = route({ limit: 30, stepUp: { table: "customer_address", param: "id" }, body: Addr.partial() }, async (req, b, id) => ({ address: await A.updateAddress(req.scope, id!, req.params.id, b as any) }))
+export const DELETE = route({ limit: 30, stepUp: { table: "customer_address", param: "id" } }, async (req, _b, id) => A.removeAddress(req.scope, id!, req.params.id))

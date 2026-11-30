@@ -64,7 +64,7 @@ One Sedra account for shoppers on every Sedra store (independent stores, marketp
 | Email code (passwordless) | Available once an email provider is set: Resend (`RESEND_API_KEY`, `SEDRA_EMAIL_FROM`), or Cloudflare Email Service when `SEDRA_EMAIL_PROVIDER=cloudflare` with `CLOUDFLARE_EMAIL_ACCOUNT_ID`, `CLOUDFLARE_EMAIL_API_TOKEN` and `SEDRA_EMAIL_FROM` (see `lib/foulad/email.ts`). Development logs the code; reserved test addresses with the developer secret get it back (automated tests). | `POST email/start {email, locale}` then `POST email/verify {email, code}`. 6 digits, 10 minutes, 5 attempts, one code per 30 s, attempts counted before comparing; per-IP, per-address, daily and monthly sending limits, see `shopper-auth-readiness.md` 3.1 (`lib/foulad/email-code-limits.ts`, `email-budget.ts`). |
 | Apple | Pending configuration: a Services ID (`CUSTOMER_APPLE_SERVICES_ID`, also in `APPLE_AUDIENCES`), `APPLE_TEAM_ID`, `CUSTOMER_APPLE_KEY_ID`, `CUSTOMER_APPLE_PRIVATE_KEY`, and the return URL `https://api.sedra.one/sedra/customer/auth/apple/callback` | Web: `GET apple/start?return_to=` (redirect, form_post callback). Apps: `POST id-token {provider: "apple", id_token, nonce}`. |
 | Google | Pending configuration: a web OAuth client (`CUSTOMER_GOOGLE_CLIENT_ID` in `GOOGLE_AUDIENCES`, `CUSTOMER_GOOGLE_CLIENT_SECRET`), redirect `https://api.sedra.one/sedra/customer/auth/google/callback` | Web: `GET google/start?return_to=`. Apps: `POST id-token`. |
-| Phone (Firebase, through Core) | `CUSTOMER_PHONE_SIGNIN=1`, `FIREBASE_PROJECT_ID`, the server key `FIREBASE_AUTH_SERVER_API_KEY` and the reCAPTCHA site key. Test numbers (fictional range) only, and not offered, until `SEDRA_PHONE_PRODUCTION=1` AND the platform admin's SMS activation within limits (ADR 0018, default off). Numbers from BH, SA, AE, KW, QA and OM only. Core sends the SMS (ar/en) after its limits and its own reCAPTCHA assessment; App Check required. A phone session sees only data created since it signed in and needs a step-up (`POST account/step-up`) for account changes (403 `step_up_required`). A real number's Firebase token sent to `id-token` is refused (`phone_flow_required`). | Web: `sedra.one/account/signin/phone`. API: `GET phone/config`, `POST phone/start {phone, country?, locale?, recaptcha:{token, assessment_token, version, client}}` (+ `X-Firebase-AppCheck`), then `POST phone/verify {verification_id, code}` (+ `X-Firebase-AppCheck`); `link: true` adds the number to the signed-in account (recent sign-in). |
+| Phone (Firebase, through Core) | `CUSTOMER_PHONE_SIGNIN=1`, `FIREBASE_PROJECT_ID`, the server key `FIREBASE_AUTH_SERVER_API_KEY` and the reCAPTCHA site key. Test numbers (fictional range) only, and not offered, until `SEDRA_PHONE_PRODUCTION=1` AND the platform admin's SMS activation within limits (ADR 0018, default off). Numbers from BH, SA, AE, KW, QA and OM only. Core sends the SMS (ar/en) after its limits and its own reCAPTCHA assessment; App Check required. A phone session follows the step-up rules below (403 `step_up_required` for older data, changes and links). A real number's Firebase token sent to `id-token` is refused (`phone_flow_required`). | Web: `sedra.one/account/signin/phone`. API: `GET phone/config`, `POST phone/start {phone, country?, locale?, recaptcha:{token, assessment_token, version, client}}` (+ `X-Firebase-AppCheck`), then `POST phone/verify {verification_id, code}` (+ `X-Firebase-AppCheck`); `link: true` adds the number to the signed-in account (a strong, recent sign-in: see Step-up). |
 
 `GET auth/providers` reports which methods are on. The four booleans (`email`, `apple`, `google`, `phone`) mean "offer this method to shoppers": true only in production (configured and switched on by the owner after validation: `SEDRA_EMAIL_PRODUCTION`, `SEDRA_GOOGLE_PRODUCTION`, `SEDRA_APPLE_PRODUCTION`, `SEDRA_PHONE_PRODUCTION`), or for test-only methods in local development. `methods.<method>` gives `available` (Core accepts it), `production`, `status` (`production`, `test_only`, `off`), `proves` and, when not production, `reason`. Checkout counts only offered methods. See `shopper-auth-readiness.md`.
 
@@ -78,7 +78,10 @@ Linking rules:
   proven provider email). A stock email-and-password registration proves nothing, so such an account is never joined
   by another sign-in and claims no guest orders. A proven sign-in at that address gets its own account instead
   (placeholder email, `email_conflict: true` in the response, audited as `customer.account.email_conflict` for
-  support); the person can claim their guest orders, and support can move the address later.
+  support); the person can claim their guest orders, and support can move the address later with a fresh proof
+  (`POST account/email-recovery/proof`, then the admin recovery; see runbook "Shopper email recovery").
+  A later proven sign-in at the same address (another method of the same person) joins that account, never the
+  unproven one, and creates no second placeholder account.
 - Any other email and a registered account at it: `409 link_required` (`cause: email_not_authoritative`), en/ar
   message, nothing created. The web redirect flow returns to the account page with `?error=link_required`, which shows
   that message. Without a registered account at that email, a new account is created with a placeholder email
@@ -88,6 +91,31 @@ Linking rules:
   carry and the store handoff keeps; a token refreshed by `/auth/token/refresh` has none and counts as not recent), refuses another account's method (`409 identity_in_use`), never
   merges, and is audited (`customer.sign_in_methods.link`, `…link_refused`). The account web page has no "add a
   method" button yet (follow-up).
+- **Step-up (SMS ownership is not enough; ADR 0017).** Linking, unlinking, a name or email change, account deletion,
+  the data export and guest-order claims need a sign-in within 10 minutes with a strong method (email code, or
+  Google/Apple/password with a proven email): `403 step_up_required` with `methods` otherwise. A phone session sees
+  only data created since its own sign-in (`sf_since`): on an older account, order, reservation and address lists,
+  the profile, sign-in methods, preferences, wishlist and saved cart are refused, single items created before the
+  sign-in are refused, and it can never request a link code. Its orders and payments use only an email it enters
+  for the cart (the account's older email is cleared: `400 checkout_email_required` until one is entered). Tokens carry `auth_time`, `sedra_amr` and `sf_since`
+  (kept by refresh and the store handoff).
+- **Adding a sign-in method to an existing account** (owner decision 2026-11-30: no silent merging; proof of ownership;
+  the same rules for web, Apple and future apps). Every link needs a sign-in within the last 10 minutes AND a fresh,
+  successful sign-in with the method being added. The method attaches to the signed-in account (its orders and history
+  stay), nothing is merged, and a method that belongs to another account, or an email address another account already
+  holds a proven method for, is refused (`409 identity_in_use`). Every attempt is audited
+  (`customer.sign_in_methods.link`; every failure as `link_refused` with its reason code only). A first sign-in with
+  an email that is already another account's proven method (for example its secondary address) joins that account
+  instead of creating a duplicate.
+  - Web (sedra.one/account, "Sign-in and security"): Google and Apple by redirect in link mode:
+    `POST account/link/start {provider, binding_hash}` returns the provider URL; the callback verifies the token and
+    returns a one-time code (2 minutes) to `/account/security/link/complete`; `POST account/link/complete {code,
+    binding}` attaches the method only for the same signed-in shopper and the same browser (`binding` is a random
+    secret in an HttpOnly cookie; Core keeps only its SHA-256). Email address: `POST account/link/email/start {email}`
+    sends a LINK code (its own namespace, never valid for signing in; the email says it adds the address to an
+    account), then `POST account/link/email/verify {email, code}`.
+  - Apps: `POST sign-in-methods {provider: apple|google|phone, id_token, nonce?}` (phone: a Firebase phone token), or
+    the email-code routes above.
 - Guest orders are claimed (`claim-orders`) only with a proven email of a sign-in method (`email_authoritative`;
   older methods are judged by the same rules from what they stored).
 - Nothing is merged on an unverified or unproven email.

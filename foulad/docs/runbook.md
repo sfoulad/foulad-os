@@ -42,6 +42,23 @@ at that time in the HTTP logs.
 | On-demand backup | `POST /admin/foulad/backups/run` (platform admin) |
 | Logs | `railway logs --service sedra-backend`; `npx wrangler tail foulad-os-mcp` |
 
+## Re-running an owner-approved predeploy script
+
+The run-once scripts in `apps/backend/src/migration-scripts/` catch their own errors so a deploy never fails, and Medusa
+records them as done. If the deploy log shows one caught a failure (a `WARN` line with `NOT applied`, `stopped` or
+`skipped`), re-run the same logic by hand from `apps/backend` with the production environment:
+
+| Script | Re-run |
+| --- | --- |
+| `qa-business-flags.ts` (QA flags on qa-sedra-app-1, qa-shop, qa-market) | `npx medusa exec ./src/scripts/qa-business-flags-rerun.ts` |
+| `qa-seller-applications-withdraw.ts` (historical QA seller applications) | `npx medusa exec ./src/scripts/qa-seller-applications-withdraw-rerun.ts` |
+| `real-business-qa-exposure-report.ts` (read-only noqat / arab-backup report) | `npx medusa exec ./src/scripts/real-business-qa-exposure-report-rerun.ts` |
+
+All three are idempotent. Each change is committed together with its audit row. The withdrawal keeps its scope
+bound (applications created before 2026-11-30T15:00:00Z, at most 38, otherwise nothing changes). A
+`more_than_approved` line is not a failure: it needs a new owner decision, not a re-run. See
+`docs/platform-metrics.md` for what each one does.
+
 ## Incidents
 
 - **API down:** check Railway deployment logs; restart the deployment; roll back if a recent deploy.
@@ -52,15 +69,46 @@ at that time in the HTTP logs.
 - **Leaked secret:** rotate in Railway or Cloudflare, redeploy; API client and device
   secrets are revoked and re-issued.
 
+## Shopper email recovery (support-led, ADR 0017)
+
+When a shopper proves an address (email code, or Google/Apple with that address) that another registered account holds
+without proof (for example a stock email-and-password registration), the shopper gets their own account with a
+placeholder email (`email_conflict: true`, audit `customer.account.email_conflict`). Support moves the address only
+after a fresh proof; a matching email alone never suffices.
+
+1. **Ask the customer for a proof code.** They sign in again at sedra.one/account with the method that proves the
+   address (within the last 10 minutes) and call `POST /sedra/customer/account/email-recovery/proof`. The code
+   (`sdr_rcv_…`) works once, for 15 minutes. A password sign-in cannot create one.
+2. **Preview.** A platform administrator, signed in to the Sedra app (never with API credentials or through MCP), calls
+   `POST /sedra/app/admin/customers/email-recovery { proof_code, reason }`. The answer lists the sign-in method kinds
+   of both accounts and what would be removed (no personal data); the code stays valid. If the other account has a
+   Google or Apple method for the address that is not explicitly unverified (for example a Google Workspace account,
+   also one stored before Sedra recorded verification) or a phone, the answer is `409 holder_verified`: do not
+   recover; contact both people instead. Production needs Redis (`REDIS_URL`): without it recovery answers 503.
+3. **Recover.** Repeat with `confirm: true`. The audit row is written first (if it cannot be written, nothing changes:
+   `503 audit_unavailable`). The code works once. Every condition is checked again.
+4. **What changes.** The claimant's placeholder becomes the proven address. The other account's address becomes
+   `recovered.<hash>@customers.sedra.invalid`; nothing else changes (no deletion, no merge, no order moves). Its
+   email-and-password (or unverified) methods for the address are removed, and its customer tokens are revoked by a
+   server-only marker on its auth identities: Sedra customer routes, the store handoff and the stock
+   `/store/customers/me*` routes refuse them (401); a new sign-in with a remaining Sedra method works. Refreshing does
+   not help: a token refreshed with `/auth/token/refresh` keeps no sign-in time, so after a recovery the holder must sign
+   in again (Apple, Google or an email code); tell them so if they contact support. Residual risk:
+   other stock `/store` routes and cookie sessions accept an old token until it expires (at most a day).
+5. **Records.** Audit rows `customer.email_recovery.proof` (claimant) and `admin.customers.email_recovery` (admin,
+   reason, proof method, hashed account ids, time). The claimant is emailed (when email is configured; the result
+   says `claimant_notified`), and the other account gets an in-account notice. Guest orders move only when the
+   claimant claims them under the normal rules.
+
 ## Payment taken but checkout refused (checkout authentication policy)
 
 Rare case ([ADR 0016](adr/0016-checkout-authentication-policy.md)): a guest started paying, then the business
 switched to "sign-in required" (or customer sign-in went offline) before the payment provider's webhook arrived.
-Completion is refused (`Reason: sign_in_required` or `Reason: sign_in_unavailable` in the backend log) and no
+Completion is refused (`Reason: sign_in_required`, `Reason: sign_in_unavailable` or `Reason: contact_unverified` in the backend log) and no
 order exists. Payment sessions created after the switch are refused up front, so only sessions started before it
 are affected.
 
-1. **Find it.** Search the backend logs (`railway logs --service sedra-backend`) for `Reason: sign_in_` and note
+1. **Find it.** Search the backend logs (`railway logs --service sedra-backend`) for `Reason: sign_in_` and `Reason: contact_unverified` and note
    the cart id, or list carts with a paid session and no order (read-only, platform admin):
    ```sql
    select c.id as cart_id, c.email, ps.id as session_id, ps.provider_id, ps.status, ps.amount, ps.currency_code,
@@ -97,6 +145,11 @@ option=… tenant=…` and writes an audit row (`capability = 'checkout.complete
 with the query in step 1 or in the audit log, follow steps 2 to 4 (refund note "Checkout refused: delivery option
 no longer available"), and tell the business which shopper was refunded so they can order again with another
 option.
+
+**Phone session, older account email** (ADR 0017): `Reason: checkout_email_required` in the log and an audit row
+`checkout.complete.email_refused` (cart id): a phone session's cart still carried the account's older email at
+completion, also at a payment webhook, which is then refunded. The shopper enters an email for the order and pays
+again; nothing else needs doing.
 
 ## Restore
 
