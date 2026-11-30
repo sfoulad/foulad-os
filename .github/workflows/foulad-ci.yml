@@ -3,10 +3,10 @@ name: foulad-ci
 on:
   push:
     branches: [foulad/main]
-    paths: ["foulad/**", ".github/workflows/foulad-*.yml"]
+    paths: ["foulad/**", "!foulad/docs/**", "!foulad/**/*.md", ".github/workflows/foulad-*.yml"]
   pull_request:
     branches: [foulad/main]
-    paths: ["foulad/**", ".github/workflows/foulad-*.yml"]
+    paths: ["foulad/**", "!foulad/docs/**", "!foulad/**/*.md", ".github/workflows/foulad-*.yml"]
   workflow_dispatch:
 permissions:
   contents: read
