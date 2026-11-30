@@ -15,7 +15,6 @@ const created: any[] = []
 jest.mock("@medusajs/medusa/core-flows", () => ({
   createUsersWorkflow: () => ({ run: async ({ input }: any) => ({ result: input.users.map((u: any) => { const user = { id: `user_new_${created.length + 1}`, ...u }; created.push(user); return user }) }) }),
 }))
-import * as appAuth from "../app-auth"
 import { verifyApple, verifyGoogle, userForIdentity } from "../app-auth"
 import { APP_ACCESS_MODULE } from "../../../modules/app-access"
 import { TENANT_MODULE } from "../../../modules/tenant"
@@ -55,12 +54,9 @@ afterAll(() => { Object.assign(process.env, env); for (const [k, v] of Object.en
 beforeEach(() => { created.length = 0 })
 
 const apple = (aud: string, extra: Record<string, unknown> = {}) => verifyApple(sign({ iss: "https://appleid.apple.com", aud, sub: "001234.team-scoped-apple-sub", email: "Owner@Example.com", email_verified: "true", nonce: sha("raw-nonce-0123456789"), ...extra }), "raw-nonce-0123456789")
-// Google web clients use a hash commitment like Apple: the token carries SHA-256(raw) (hex), Core receives the raw
-// nonce. Until Core's hardening (PR #56) is on this branch the web client still compares the nonce as sent, so the
-// claim follows whichever rule this Core implements (detected by its nonceCommitment export).
+// Google web clients use a hash commitment like Apple: the token carries SHA-256(raw) (hex), Core receives the raw nonce.
 const GRAW = "gnonce-0123456789abcdef"
-const hashedWebNonce = typeof (appAuth as any).nonceCommitment === "function"
-const google = (aud: string, extra: Record<string, unknown> = {}) => verifyGoogle(sign({ iss: "https://accounts.google.com", aud, sub: "109876543210987654321", email: "owner@example.com", email_verified: true, nonce: aud === WEB_GOOGLE && hashedWebNonce ? sha(GRAW) : GRAW, ...extra }), GRAW)
+const google = (aud: string, extra: Record<string, unknown> = {}) => verifyGoogle(sign({ iss: "https://accounts.google.com", aud, sub: "109876543210987654321", email: "owner@example.com", email_verified: true, nonce: aud === WEB_GOOGLE ? sha(GRAW) : GRAW, ...extra }), GRAW)
 
 describe("audiences are additive: the iOS app and the MCP web sign-in both verify", () => {
   it("Apple accepts com.sedra.app (iOS) and com.sedra.web (MCP), and refuses anything else", async () => {
@@ -74,7 +70,7 @@ describe("audiences are additive: the iOS app and the MCP web sign-in both verif
     await expect(google("222-other.apps.googleusercontent.com")).rejects.toThrow(/Invalid Google ID token/)
   })
   it("an expired token is refused", async () => {
-    const t = sign({ iss: "https://accounts.google.com", aud: WEB_GOOGLE, sub: "1", nonce: hashedWebNonce ? sha(GRAW) : GRAW, exp: Math.floor(Date.now() / 1000) - 10 })
+    const t = sign({ iss: "https://accounts.google.com", aud: WEB_GOOGLE, sub: "1", nonce: sha(GRAW), exp: Math.floor(Date.now() / 1000) - 10 })
     await expect(verifyGoogle(t, GRAW)).rejects.toThrow(/Invalid Google ID token/)
   })
 })
