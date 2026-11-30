@@ -20,7 +20,7 @@ import { BINDING_KEY, LEGACY_PROPS_KEY, SESSION_AUTH_HEADER, START_AUTH_PROP, bi
 export { AuthzClaim } from "./claim"
 import { activateOnExchange } from "./activation"
 import { withConsistentKv } from "./consistent-kv"
-import { gate, logGate, tokenEndpointGate } from "./bearer-check"
+import { gate, grantSeen, logGate, recordMiss, tokenEndpointGate } from "./bearer-check"
 import { countDo, countMiss, flushUsage, tokenCheckEvent } from "./monitor"
 
 export interface Env {
@@ -44,6 +44,8 @@ export interface Env {
   AUTH_RATE_LIMITER?: { limit(o: { key: string }): Promise<{ success: boolean }> }
   /** Monitoring thresholds (wrangler vars; monitor.ts and foulad/docs/security-standards.md). */
   USAGE_DAILY_DO_ALLOWANCE?: string
+  USAGE_DAILY_KV_READ_ALLOWANCE?: string
+  USAGE_DAILY_KV_WRITE_ALLOWANCE?: string
   USAGE_ALERT_PERCENTS?: string
   LOG_SAMPLE_RATE?: string
   LEGACY_REGISTRY_REBUILD_MINUTES?: string
@@ -331,8 +333,8 @@ function buildGateway(env: Env) {
         return null
       }
       const found = await authorizationServer.validateToken<Props>(resource, token, env)
-      if (!found) { countMiss(); await tokenCheckEvent(env, "miss", { request, connection: g.connection }) }
-      else await logGate(env, request, g)
+      if (!found) { countMiss(); await recordMiss(env, g.connection); await tokenCheckEvent(env, "miss", { request, connection: g.connection }) }
+      else { grantSeen(g.connection, g.grant); await logGate(env, request, g) }
       return found
     }
     try {

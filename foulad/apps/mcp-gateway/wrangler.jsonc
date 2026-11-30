@@ -32,6 +32,8 @@
     // Token validation monitoring (foulad/docs/security-standards.md). Changing these needs no code change; they apply
     // with the next deploy of this config (or `wrangler versions upload --var` + deploy).
     "USAGE_DAILY_DO_ALLOWANCE": "100000",
+    "USAGE_DAILY_KV_READ_ALLOWANCE": "100000",
+    "USAGE_DAILY_KV_WRITE_ALLOWANCE": "1000",
     "USAGE_ALERT_PERCENTS": "50,80",
     "LOG_SAMPLE_RATE": "0.01",
     "LEGACY_REGISTRY_REBUILD_MINUTES": "15",

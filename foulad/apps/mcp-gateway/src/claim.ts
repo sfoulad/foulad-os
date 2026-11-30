@@ -11,7 +11,7 @@
  */
 import { releaseOutcome } from "./release"
 import { CONNECTION_ID, connectionOf } from "./token-format"
-import { usageAlert } from "./monitor"
+import { usageAlert, type Metric } from "./monitor"
 import type { Env } from "./index"
 
 /** A deleted grant or token stays deleted here at least this long (and until its own expiry). */
@@ -126,24 +126,32 @@ export class AuthzClaim {
   }
 
   /**
-   * Usage object ("usage:<UTC day>"): the gateway's estimated Durable Object requests that day (batched by each
-   * isolate, monitor.ts). Crossing each alert percentage of the daily allowance raises one alert (log and a signed
-   * notice to Sedra Core, which notifies platform administrators).
+   * Usage object ("usage:<UTC day>"): the gateway's estimated Durable Object requests, KV reads and KV writes that day
+   * (batched by each isolate, monitor.ts). Crossing each alert percentage of a metric's daily allowance raises one
+   * alert (log and a signed notice to Sedra Core, which notifies platform administrators).
    */
-  private async usage(o: { add: number; misses?: number; allowance: number; percents: number[]; day: string }) {
+  private async usage(o: { add: Record<Metric, number>; misses?: number; allowances: Record<Metric, number>; percents: number[]; day: string }) {
     const s = this.state.storage
-    const total = ((await s.get<number>("count")) ?? 0) + Math.max(0, Math.floor(o.add || 0))
+    const totals: Record<string, number> = {}
     const misses = ((await s.get<number>("misses")) ?? 0) + Math.max(0, Math.floor(o.misses || 0))
-    await s.put("count", total)
     await s.put("misses", misses)
-    const done = (await s.get<number[]>("alerted")) ?? []
-    const crossed = (o.percents ?? []).filter((p) => !done.includes(p) && total >= (o.allowance * p) / 100)
-    if (crossed.length) {
-      await s.put("alerted", [...done, ...crossed])
-      for (const p of crossed) await usageAlert(this.env, { day: o.day, percent: p, count: total, misses, allowance: o.allowance })
+    const alerted: string[] = (await s.get<string[]>("alerted")) ?? []
+    for (const metric of ["do", "kv_read", "kv_write"] as Metric[]) {
+      const total = ((await s.get<number>(`count:${metric}`)) ?? 0) + Math.max(0, Math.floor(o.add?.[metric] || 0))
+      await s.put(`count:${metric}`, total)
+      totals[metric] = total
+      const allowance = o.allowances?.[metric]
+      if (!allowance) continue
+      for (const p of o.percents ?? []) {
+        const id = `${metric}:${p}`
+        if (alerted.includes(id) || total < (allowance * p) / 100) continue
+        alerted.push(id)
+        await s.put("alerted", alerted)
+        await usageAlert(this.env, { day: o.day, metric, percent: p, count: total, misses, allowance })
+      }
     }
     if (!(await s.get("expire_at"))) { await s.put("expire_at", Date.now() + 3 * 86400_000); await this.arm() }
-    return { total, misses, alerted: [...done, ...crossed] }
+    return { totals, misses, alerted }
   }
 
   /** Drops entries whose expiry and tombstone time have passed (access tokens accumulate, one per refresh). */
@@ -226,7 +234,7 @@ export async function legacyRegistry(ns: DurableObjectNamespace, maxAgeMs: numbe
   return r.json()
 }
 /** Adds to today's usage counter. */
-export async function addUsage(ns: DurableObjectNamespace, o: { add: number; misses: number; allowance: number; percents: number[]; day: string }) {
+export async function addUsage(ns: DurableObjectNamespace, o: { add: Record<Metric, number>; misses: number; allowances: Record<Metric, number>; percents: number[]; day: string }) {
   const r = await ns.get(ns.idFromName(`usage:${o.day}`)).fetch("https://claim/usage", { method: "POST", body: JSON.stringify(o) })
   return r.ok ? r.json() : null
 }

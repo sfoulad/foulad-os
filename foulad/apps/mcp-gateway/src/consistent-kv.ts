@@ -1,6 +1,6 @@
 import { grantStore } from "./claim"
 import { GRANT_KEY, TOKEN_KEY, TOKEN_LIST_PREFIX } from "./token-format"
-import { countDo } from "./monitor"
+import { countDo, countKvRead, countKvWrite } from "./monitor"
 
 /**
  * Workers KV with strongly consistent OAuth grants and tokens. Workers KV caches a read in each location for at least
@@ -38,20 +38,23 @@ export function consistentKv(kv: KVNamespace, nsRaw: DurableObjectNamespace): KV
   const wrapped = {
     async get(key: string, o?: any) {
       const owner = ownerOf(key)
-      if (!owner) return kv.get(key, o)
+      if (!owner) { countKvRead(); return kv.get(key, o) }
       const r = await grantStore(ns, owner, { op: "get", key })
       if (r.state === "live") return decode(r.value, o)
       if (r.state === "gone") return null
+      countKvRead()
       return kv.get(key, o)
     },
     async put(key: string, value: any, o?: any) {
       const owner = ownerOf(key)
       if (owner) await grantStore(ns, owner, { op: "put", key, value: String(value), exp: expiryOf(o) })
+      countKvWrite()
       return kv.put(key, value, o)
     },
     async delete(key: string) {
       const owner = ownerOf(key)
       if (owner) await grantStore(ns, owner, { op: "delete", key })
+      countKvWrite() // deletes have the same free allowance (1,000 a day)
       return kv.delete(key)
     },
     async list(o?: any) {

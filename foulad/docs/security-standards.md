@@ -52,11 +52,14 @@ Applies to `foulad/apps/mcp-gateway` (Worker `foulad-os-mcp`, https://mcp.sedra.
 | --- | --- | --- | --- | --- |
 | MCP requests per connection | `RATE_LIMITER` (namespace 4101, existing), key `bearer:<connection>` | 120 / 60 s | The same budget as tool calls per actor (key `<actorId>` in the same binding). An interactive Claude or ChatGPT conversation makes a request every few seconds at most; 20 a minute is busy. 120 leaves 6x headroom. | Binding limit: deploy |
 | Token endpoint per connection (code exchange, refresh, RFC 7009 revocation) | `AUTH_RATE_LIMITER` (namespace 4102, existing), key `token:<connection>` | 10 / 60 s | A connection exchanges one code, refreshes about once an hour (access tokens last 3,600 s), and revokes at most a couple of tokens when disconnecting. 10 a minute allows retries after temporary errors. | Binding limit: deploy |
+| Lookups that find nothing, per connection | `AUTH_RATE_LIMITER`, key `miss:<connection>`, consumed per miss | 10 / 60 s | Someone who knows a connection id (for example a legacy bare id) can make up grant ids under it. A real client presents its own grant and does not miss (an expired access token misses once, then it refreshes). Over the budget, the isolate refuses that connection's grants it has not seen found for 60 s before any lookup; grants it has seen found (the real client's) are not affected and the flood no longer consumes the connection's 120 a minute. Isolate memory holds the "over budget" state because a rate limiter cannot be read without consuming it. | Binding limit: deploy |
 | Unknown bare ids per address (registry unreadable only) | `AUTH_RATE_LIMITER`, key `unknown:ip:<ip hash>` | 10 / 60 s | Only reached when the registry DO is down; real clients have known ids. | Binding limit: deploy |
 | Unknown bare ids, all addresses, per Cloudflare location | `AUTH_RATE_LIMITER`, key `unknown:global` | 10 / 60 s per location | Bounds lookups at 14,400 a day per location during an outage of the registry. Workers rate limits are per location and approximate. | Binding limit: deploy |
 | Legacy registry rebuild | DO `legacy-grants` | 15 min | Picks up grants created by an older version during a rollback window. | Var `LEGACY_REGISTRY_REBUILD_MINUTES` |
 | Legacy registry copy per isolate | isolate memory | 5 min | One DO request per isolate per 5 minutes, only while legacy tokens are seen. | Var `LEGACY_REGISTRY_REFRESH_MINUTES` |
 | Daily DO allowance for alerts | usage DO `usage:<UTC day>` | 100,000 | The Workers Free plan's DO requests per day. | Var `USAGE_DAILY_DO_ALLOWANCE` |
+| Daily KV read allowance for alerts | usage DO | 100,000 | Free plan KV reads per day. | Var `USAGE_DAILY_KV_READ_ALLOWANCE` |
+| Daily KV write allowance for alerts | usage DO | 1,000 | Free plan KV writes per day (deletes have their own 1,000 and are counted here too, conservatively). The first free limit reached at normal traffic. | Var `USAGE_DAILY_KV_WRITE_ALLOWANCE` |
 | Alert levels | usage DO | 50 %, 80 % | | Var `USAGE_ALERT_PERCENTS` |
 | Sampling of successful checks | log | 1 % | | Var `LOG_SAMPLE_RATE` |
 
@@ -70,19 +73,19 @@ serve these keys, with different key prefixes (separate counters). Namespace ids
 used only by this Worker (checked across every `wrangler.jsonc` in sfoulad/sedra, all branches, and
 sfoulad/sedra-developers-by-foulad on 2026-11-30). The legacy registry, the usage counter and the per-connection store
 reuse the existing `AuthzClaim` DO class (no new class, no migration). Isolate memory caches only the legacy registry
-copy; no Cache API or blocking state is used.
+copy, the grants seen found recently, and the connections over their miss budget (60 s); no Cache API is used.
 
 ### Monitoring
 
 Workers Logs, JSON lines:
 
 - `mcp_token_check` with `kind`: `ok` (sampled), `malformed`, `forged`, `unknown_legacy`, `miss` (a well-formed,
-  authentic token that does not exist, for example an expired access token), `throttled_connection`,
+  authentic token that does not exist, for example an expired access token), `throttled_miss`, `throttled_connection`,
   `throttled_token_endpoint`, `throttled_unknown_ip`, `throttled_unknown_global`. Fields: `count` (occurrences in
   this isolate since the previous line of that kind; a kind is logged at most every 10 s), `ref` (random), `path`,
   `ip` (12-hex keyed hash), and `connection` only for authentic connections.
-- `mcp_usage_alert` with `day`, `percent`, `count`, `misses`, `allowance`; `mcp_usage_alert_not_delivered` if Core
-  could not be told.
+- `mcp_usage_alert` with `day`, `metric` (`do`, `kv_read`, `kv_write`), `percent`, `count`, `misses`, `allowance`;
+  `mcp_usage_alert_not_delivered` if Core could not be told.
 - `mcp_grant_revoked_released`, `mcp_grant_release_not_found`, `mcp_grant_release_failed` (`ref`, `connection_id`).
 
 Suggested Workers Logs queries: `kind = "forged"` or `"malformed"` counts by hour (probing), `throttled_*` (abuse or a
@@ -90,13 +93,15 @@ limit that is too low), `miss` per connection (a client using expired tokens, or
 
 ### Alerts
 
-Each isolate counts the DO requests it causes (the connection store calls, and 2 per authenticated MCP request for the
-session object) and adds them to the day's usage DO about once a minute (one extra DO request per isolate-minute).
-When the day's total crosses each of `USAGE_ALERT_PERCENTS` of `USAGE_DAILY_DO_ALLOWANCE`, the usage DO logs
-`mcp_usage_alert` and sends a signed notice to Core (`POST /sedra/agent/gateway/usage-alert`, HMAC with
-`MCP_GATEWAY_SHARED_SECRET` over `usage-alert:<day>:<percent>:<count>.<ts>`). Core notifies the platform
-administrators once per day and level (`alertOnce`). The count is an estimate (a lower bound of the gateway's DO
-requests; the Cloudflare dashboard is authoritative).
+Each isolate counts what it causes: DO requests (the connection store calls, and 2 per authenticated MCP request for
+the session object), KV reads and KV writes (every OAUTH_KV call through the gateway, the OAuth library's included).
+It adds them to the day's usage DO about once a minute (one extra DO request per isolate-minute). When a metric's
+total crosses each of `USAGE_ALERT_PERCENTS` of its allowance (`USAGE_DAILY_DO_ALLOWANCE`,
+`USAGE_DAILY_KV_READ_ALLOWANCE`, `USAGE_DAILY_KV_WRITE_ALLOWANCE`), the usage DO logs `mcp_usage_alert` and sends a
+signed notice to Core (`POST /sedra/agent/gateway/usage-alert`, HMAC with `MCP_GATEWAY_SHARED_SECRET` over
+`usage-alert:<day>:<metric>:<percent>:<count>:<misses>:<allowance>.<ts>`). Core notifies the platform administrators
+once per day, metric and level (`alertOnce`). The counts are estimates (lower bounds; the registry rebuild's KV list
+is not counted; the Cloudflare dashboard is authoritative).
 
 Owner checklist (Cloudflare dashboard, not code):
 - Cloudflare dashboard > Notifications: add the usage notifications offered for Workers and Durable Objects on the
@@ -134,6 +139,8 @@ off once rollback to versions without the connection store is no longer required
 Worst case under sustained abuse, after these controls:
 - Made-up tokens (any shape, rotated ids, any number of addresses): no DO, KV or rate-limiter call; each still counts
   as a Worker request (100,000 a day). Only a WAF rule in front of the Worker caps that.
+- Someone who knows a connection id but holds no token (made-up grants under it): about 10 lookups a minute per
+  location for that connection (the miss budget), then none; the real client is not throttled.
 - A holder of one real connection: at most 120 MCP requests a minute, about 360 DO requests a minute, about 520,000 a
   day: enough to exhaust the free DO allowance in about 5 hours. The 50 % and 80 % alerts name it in the logs; revoke
   the connection in the Sedra app. The token endpoint is bounded at 10 a minute per connection (about 14,400 a day).

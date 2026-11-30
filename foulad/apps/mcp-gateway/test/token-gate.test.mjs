@@ -286,20 +286,64 @@ test("log events name the kind, count repeats, carry a reference and a hashed ad
   for (const s of [KEY, SHARED, "203.0.113.9", "2001:db8::1", "sdr_ai_", "fos_"]) assert.ok(!all.includes(s), s)
 })
 
-test("usage alerts: crossing 50% and 80% of the daily allowance logs once each and notifies Sedra Core, signed", async () => {
+test("usage alerts: DO requests, KV reads and KV writes each alert once at 50% and 80% of their allowance, signed to Core", async () => {
   reset()
-  const e = env({ USAGE_DAILY_DO_ALLOWANCE: "1000", USAGE_ALERT_PERCENTS: "50,80" })
+  const e = env({ USAGE_DAILY_DO_ALLOWANCE: "1000", USAGE_DAILY_KV_READ_ALLOWANCE: "2000", USAGE_DAILY_KV_WRITE_ALLOWANCE: "100" })
   const { lines } = await logs(async () => {
-    G.countDo(400); await G.flushUsage(e, undefined, true)
-    G.countDo(150); G.countMiss(30); await G.flushUsage(e, undefined, true)
-    G.countDo(300); await G.flushUsage(e, undefined, true)
-    G.countDo(10); await G.flushUsage(e, undefined, true)
+    G.countDo(400); G.countKvWrite(49); await G.flushUsage(e, undefined, true)
+    G.countDo(150); G.countMiss(30); G.countKvWrite(1); await G.flushUsage(e, undefined, true) // do 552 (50%), kv_write 50 (50%)
+    G.countDo(300); G.countKvRead(1700); G.countKvWrite(35); await G.flushUsage(e, undefined, true) // do 80%, kv_read 50%+80%, kv_write 80%
+    G.countDo(10); G.countKvWrite(10); await G.flushUsage(e, undefined, true) // nothing new
   })
   const alerts = lines.map((l) => JSON.parse(l)).filter((x) => x.event === "mcp_usage_alert")
-  assert.deepEqual(alerts.map((a) => a.percent), [50, 80])
+  assert.deepEqual(alerts.map((a) => `${a.metric}:${a.percent}`), ["do:50", "kv_write:50", "do:80", "kv_read:50", "kv_read:80", "kv_write:80"])
   const sent = coreCalls.filter((c) => c.url.endsWith("/sedra/agent/gateway/usage-alert"))
-  assert.equal(sent.length, 2)
-  const a = sent[0].body, ts = sent[0].headers.get("x-sedra-alert-ts")
-  assert.equal(sent[0].headers.get("x-sedra-alert-sig"), createHmac("sha256", SHARED).update(`usage-alert:${a.day}:${a.percent}:${a.count}.${ts}`).digest("base64url"))
-  assert.equal(a.misses, 30)
+  assert.equal(sent.length, 6)
+  for (const c of sent) {
+    const a = c.body, ts = c.headers.get("x-sedra-alert-ts")
+    assert.equal(c.headers.get("x-sedra-alert-sig"), createHmac("sha256", SHARED).update(`usage-alert:${a.day}:${a.metric}:${a.percent}:${a.count}:${a.misses}:${a.allowance}.${ts}`).digest("base64url"), "every field is signed")
+  }
+  assert.deepEqual(sent.find((c) => c.body.metric === "kv_write").body, { day: G.utcDay(), metric: "kv_write", percent: 50, count: 50, misses: 30, allowance: 100 })
+})
+
+test("KV reads and writes through the gateway are counted (the 1,000 writes a day run out first)", async () => {
+  reset()
+  const raw = env({ USAGE_DAILY_KV_WRITE_ALLOWANCE: "4", USAGE_ALERT_PERCENTS: "50" })
+  const e = G.withConsistentKv(raw)
+  const { lines } = await logs(async () => {
+    await e.OAUTH_KV.put("authz:x", "1"); await e.OAUTH_KV.put(`grant:${connId()}:${rnd(16)}`, "{}"); await e.OAUTH_KV.delete("authz:x")
+    await e.OAUTH_KV.get("sess:y"); await e.OAUTH_KV.get(`token:${connId()}:${rnd(16)}:${"0".repeat(64)}`) // a store miss falls back to KV: counted
+    await G.flushUsage(raw, undefined, true)
+  })
+  const a = lines.map((l) => JSON.parse(l)).find((x) => x.event === "mcp_usage_alert")
+  assert.deepEqual([a.metric, a.count], ["kv_write", 3])
+})
+
+/* ------------------------------------------------------------------ review: misses under a known connection id */
+
+test("a flood of made-up grants under a known (legacy) connection id stops costing lookups after about 10 a minute; the real token keeps working", async () => {
+  reset()
+  const e = env()
+  const owner = connId() // e.g. the owner's #88 connection: its bare id is in the registry
+  const realGrant = rnd(16)
+  e.OAUTH_KV.m.set(`grant:${owner}:${realGrant}`, "{}")
+  const real = `${owner}:${realGrant}:${rnd(32)}`
+  // The real client's token is found once (validator: grantSeen).
+  assert.equal((await G.gate(e, req("34.162.0.1"), real, "mcp")).ok, true)
+  G.grantSeen(owner, realGrant)
+  let lookups = 0, refused = 0
+  for (let i = 0; i < 200; i++) {
+    const g = await G.gate(e, req(`198.51.100.${i % 250}`), `${owner}:${rnd(16)}:${rnd(32)}`, "mcp")
+    if (g.ok) { lookups++; await G.recordMiss(e, owner) } // the lookup found nothing
+    else { assert.equal(g.kind, "throttled_miss"); refused++ }
+    if (i % 20 === 0) assert.equal((await G.gate(e, req("34.162.0.1"), real, "mcp")).ok, true, "the real token is never refused")
+  }
+  assert.ok(lookups <= 11, `lookups ${lookups}`)
+  assert.equal(lookups + refused, 200)
+  // The connection's own request budget was not used up by the flood.
+  let ok = 0
+  for (let i = 0; i < 90; i++) if ((await G.gate(e, req("34.162.0.1"), real, "mcp")).ok) ok++
+  assert.equal(ok, 90)
+  // Another connection is unaffected.
+  assert.equal((await G.gate(e, req(), tokenFor(await G.signedUserId(KEY, connId())), "mcp")).ok, true)
 })

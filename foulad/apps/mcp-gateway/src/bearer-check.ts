@@ -15,16 +15,36 @@ import type { Env } from "./index"
  *       MCP requests   RATE_LIMITER       key bearer:<connection>  120 / 60 s (the per-actor tool-call budget)
  *       /token          AUTH_RATE_LIMITER  key token:<connection>    10 / 60 s (one refresh an hour is normal)
  *     No per-IP limit applies to them: assistants send many people's requests from shared addresses.
+ *     Lookups that find nothing (a made-up grant under a real connection id, e.g. a known legacy id) are limited per
+ *     connection: each miss consumes AUTH_RATE_LIMITER key miss:<connection> (10 / 60 s); once over, this isolate
+ *     refuses that connection's not-yet-seen grants before any lookup for 60 s, while grants it has seen answer (the
+ *     real client's tokens) go on as before. Isolate memory holds that state because a Workers rate limiter cannot be
+ *     read without consuming it.
  *  4. Only if the legacy registry cannot be read is a bare id "unknown": then it is looked up only within
  *     AUTH_RATE_LIMITER key unknown:ip:<ip hash> (10 / 60 s) and key unknown:global (10 / 60 s per location). Known
  *     connections never reach this step.
  */
 type Limiter = { limit(o: { key: string }): Promise<{ success: boolean }> }
-export type Gate = { ok: true; connection: string } | { ok: false; reason: "malformed" | "forged" | "unknown_legacy" } | { ok: false; reason: "throttled"; kind: CheckKind }
+export type Gate = { ok: true; connection: string; grant: string } | { ok: false; reason: "malformed" | "forged" | "unknown_legacy" } | { ok: false; reason: "throttled"; kind: CheckKind }
 
 let legacy: { ids: Set<string>; fetchedAt: number } | null = null
+/** Grants whose tokens were found recently (isolate memory), and connections over their miss budget. */
+const seen = new Map<string, number>()
+const missBlocked = new Map<string, number>()
+const SEEN_MS = 3600_000, SEEN_MAX = 10_000, MISS_BLOCK_MS = 60_000
 /** Tests only. */
-export const _resetLegacy = () => { legacy = null }
+export const _resetLegacy = () => { legacy = null; seen.clear(); missBlocked.clear() }
+
+/** A lookup found this grant's token: its later requests skip the miss check. */
+export function grantSeen(connection: string, grant: string) {
+  if (seen.size >= SEEN_MAX) seen.delete(seen.keys().next().value!)
+  seen.set(`${connection}:${grant}`, Date.now() + SEEN_MS)
+}
+const recentlySeen = (connection: string, grant: string) => (seen.get(`${connection}:${grant}`) ?? 0) > Date.now()
+/** A lookup for this connection found nothing: consumes its miss budget; over it, unseen grants are refused first. */
+export async function recordMiss(env: Env, connection: string) {
+  if (!(await within(env.AUTH_RATE_LIMITER, `miss:${connection}`))) missBlocked.set(connection, Date.now() + MISS_BLOCK_MS)
+}
 
 /** True/false from the registry; null when it cannot be read. */
 async function legacyListed(env: Env, connection: string): Promise<boolean | null> {
@@ -48,7 +68,7 @@ async function within(l: Limiter | undefined, key: string) {
 export async function gate(env: Env, request: Request | undefined, credential: string, where: "mcp" | "token"): Promise<Gate> {
   const m = OAUTH_TOKEN.exec(credential)
   if (!m) return { ok: false, reason: "malformed" }
-  const userId = m[1], connection = connectionOf(userId)
+  const userId = m[1], grant = m[2], connection = connectionOf(userId)
   const kind = await userIdKind(env.SESSION_ENCRYPTION_KEY, userId)
   if (kind === "forged") return { ok: false, reason: "forged" }
   if (kind === "legacy") {
@@ -60,9 +80,10 @@ export async function gate(env: Env, request: Request | undefined, credential: s
       if (!(await within(env.AUTH_RATE_LIMITER, "unknown:global"))) return { ok: false, reason: "throttled", kind: "throttled_unknown_global" }
     }
   }
+  if (where === "mcp" && (missBlocked.get(connection) ?? 0) > Date.now() && !recentlySeen(connection, grant)) return { ok: false, reason: "throttled", kind: "throttled_miss" }
   const limited = where === "mcp" ? !(await within(env.RATE_LIMITER, `bearer:${connection}`)) : !(await within(env.AUTH_RATE_LIMITER, `token:${connection}`))
   if (limited) return { ok: false, reason: "throttled", kind: where === "mcp" ? "throttled_connection" : "throttled_token_endpoint" }
-  return { ok: true, connection }
+  return { ok: true, connection, grant }
 }
 
 /** Logs the outcome of a gate (monitor.ts). */
