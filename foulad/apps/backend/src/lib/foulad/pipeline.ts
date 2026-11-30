@@ -263,6 +263,10 @@ export async function decideApproval(
   // ADR 0015: an AI or integration proposal is decided, and its money actions run, with the approver's merchant
   // permissions only. A platform administrator who is not a member of the business cannot approve it.
   const approver = apr && apr.requested_by_type === "api_client" ? merchantOnlyActor(approverIn) : approverIn
+  if (apr && approverIn.platformAdmin && !approver.platformAdmin && !hasRole(approver, apr.tenant_id, "manager")) {
+    // A platform administrator sees the request but holds no merchant role here: say so (403), not "not found".
+    throw new FouladError("forbidden", "AI and integration proposals are decided by the business's owners or managers, by membership", { reason: "merchant_membership_required" })
+  }
   if (!apr || !hasRole(approver, apr.tenant_id, "viewer")) throw new FouladError("not_found", "Approval request not found")
   if (!hasRole(approver, apr.tenant_id, "manager")) throw new FouladError("forbidden", "Only managers or owners can decide approvals")
   const approverVendor = vendorScopeIn(approver, apr.tenant_id)
