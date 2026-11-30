@@ -756,13 +756,16 @@ opportunistic intelligence; Core stays authoritative.
 ### 18.4 Provider-independent model registry (Core side)
 
 Core holds the authoritative registry and the mapping of which models are approved for which skill steps. Apple owns
-download, cache and the on-device governor; downloads are optional and versioned.
+download, cache and the on-device governor; downloads are optional and versioned. Every downloaded model artefact is verified on
+the device against the registry's `sha256` and `signature` before use. A mismatch means the artefact is discarded and
+the step falls back.
 
 ```
 { capability: "text_classification" | "text_normalisation_ar_en" | "image_label_check" | "summarisation" | ...,
   model: "<id>@<version>", provider, licence, placement: device_framework|device_model|device_foundation|cloud,
   device_compatibility: { classes: [...], min_os }, size_mb, resource_class: light|medium|heavy,
   accuracy: { en: { metric, value }, ar: { metric, value } }, execution_limits: { max_input_tokens?, timeout_ms },
+  artefacts: [{ url_ref, sha256, signature, size_mb }],   // every downloadable file; signature by Sedra's model-signing key
   fallback: "<step fallback>", approval_state: candidate|approved|retired,
   evidence_ref: "<benchmark report reference>", approved_by?, approved_at? }
 ```
@@ -794,10 +797,13 @@ model is immediate, and steps fall back.
 The catalogue note "On-device candidates" marks, for the 6 hybrid and 3 AI skills, which steps may run on a device
 and which stay in Core.
 
-### 18.8 Sedra-Apple: device resource governor and benchmark plan (placeholder, Apple to complete)
+### 18.8 Sedra-Apple: device resource governor and benchmark plan
 
-Reserved for Sedra-Apple:
-- the on-device resource governor (battery, thermal state, Low Power Mode, foreground or background, network,
-  storage);
-- model download and cache policy;
-- the physical-device benchmark plan and the device classes covered.
+Written by Sedra-Apple in the shared skills: `sedra-apple-development` (sfoulad/sedra-agent-skills, PR #3, branch
+`apple/living-office-dash`). Summary:
+- **Governor.** One shared governor that every local inference asks first. It declines the lease when conditions do
+  not allow, and Core falls back (§18.2, §18.3).
+- **Downloads.** Models are optional, versioned downloads. They are checksum- and signature-verified against Core's
+  registry (`artefacts[].sha256`, `artefacts[].signature`, §18.4), LRU-capped and removable.
+- **Benchmarks.** Run on the oldest supported iPhone, a current iPhone and an iPad, with owner approval per model
+  (§18.6).
