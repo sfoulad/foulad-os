@@ -1,5 +1,5 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
-import { Modules } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { createUsersWorkflow } from "@medusajs/medusa/core-flows"
 import { provisionTenant } from "../../src/lib/foulad/provision"
 import { generateSecret } from "../../src/lib/foulad/keys"
@@ -11,6 +11,10 @@ import { TENANT_MODULE } from "../../src/modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import { APP_ACCESS_MODULE } from "../../src/modules/app-access"
 import qaMetricsAuditScript from "../../src/migration-scripts/qa-metrics-audit"
+import { AUDIT_CREATED_AT_INDEX, ensureAuditLogCreatedAtIndex } from "../../src/lib/foulad/audit-log-index"
+import { AI_EXECUTION_MODULE } from "../../src/modules/ai-execution"
+import { MARKETPLACE_MODULE } from "../../src/modules/marketplace"
+import qaIsolationMonitorJob from "../../src/jobs/qa-isolation-monitor"
 
 jest.setTimeout(240 * 1000)
 
@@ -264,6 +268,16 @@ medusaIntegrationTestRunner({
         const access: any = c.resolve(APP_ACCESS_MODULE)
         const [, auditBefore] = await gov.listAndCountAuditLogs({})
         const appsBefore = await access.listVendorApplications({}, { take: 100 })
+        const qa1T = (await provisionTenant(c, { handle: "qa-sedra-app-1", name: "QA Sedra App One" })).tenant
+        await (c.resolve(TENANT_MODULE) as any).updateTenants({ id: qa1T.id, settings: { ...(qa1T.settings ?? {}), test_business: true } })
+        const customers: any = c.resolve(Modules.CUSTOMER)
+        const [realShopper, qaShopper] = await customers.createCustomers([
+          { email: "layla.real@gmail.com", has_account: true, first_name: "Layla" },
+          { email: "qa-shopper@sedra-qa.test", has_account: true, metadata: { sedra_qa_identity: true } },
+        ])
+        const link: any = c.resolve(ContainerRegistrationKeys.LINK)
+        await link.create([realShopper, qaShopper].map((cu: any) => ({ foulad_tenant: { foulad_tenant_id: qa1T.id }, [Modules.CUSTOMER]: { customer_id: cu.id } })))
+        await (c.resolve(TENANT_MODULE) as any).createTenantMembers({ tenant_id: qa1T.id, actor_type: "api_client", actor_id: ctx.realCred.id, role: "viewer" })
         const lines: string[] = []
         const logger = { info: (m: string) => lines.push(m), warn: (m: string) => lines.push(`WARN ${m}`), error: (m: string) => lines.push(`ERROR ${m}`) }
         const container = { resolve: (k: string) => (k === "logger" ? logger : c.resolve(k)) }
@@ -271,10 +285,17 @@ medusaIntegrationTestRunner({
         expect(lines).toHaveLength(1)
         expect(lines[0].startsWith("[sedra] QA metrics audit (dry run, nothing changed): ")).toBe(true)
         const report = JSON.parse(lines[0].slice(lines[0].indexOf("{")))
-        const [nq, ab] = report.businesses
+        const [nq, ab, qa1] = report.businesses
         expect(nq).toMatchObject({ handle: "noqat", exists: true, flags: { test_business: true }, members: { people: 1, people_without_test_flag: 1, owners_without_test_flag: 1 } })
         expect(nq.tenant_hash).toMatch(/^[0-9a-f]{12}$/)
         expect(ab).toEqual({ handle: "arab-backup", exists: false })
+        expect(qa1).toMatchObject({ handle: "qa-sedra-app-1", exists: true, found_by: "handle", flags: { test_business: true } })
+        expect(qa1.customers).toMatchObject({ linked: 2, without_test_flag: 1, registered_non_test_email: 1 })
+        expect(qa1.credentials).toMatchObject({ total: 1, test_identity_flagged: 0, also_on_non_test_business: 1, active: 1 })
+        expect(qa1.orders).toMatchObject({ valid_orders: 0 })
+        expect(qa1.financial_transactions).toMatchObject({ live_payment_accounts: 0 })
+        expect(qa1.marketplace).toHaveProperty("listings")
+        expect(qa1.created_by).toMatchObject({ source: "owner_membership", owners: 0 })
         expect(report.qa_seller_applications.would_withdraw).toMatchObject({ count: 2, by_target: { none: 1, test_business: 1 }, by_applicant: { test_identity: 1, not_flagged: 1 } })
         expect(report.qa_seller_applications.would_withdraw.id_hashes.every((h: string) => /^[0-9a-f]{12}$/.test(h))).toBe(true)
         expect(report.qa_handles_without_test_business_flag.count).toBe(1) // qa-lookalike
@@ -282,14 +303,210 @@ medusaIntegrationTestRunner({
         expect(lines[0]).not.toMatch(/"error"/)
         expect(nq.orders).toMatchObject({ valid_orders: 0 })
         expect(nq.storefront).toHaveProperty("website_published")
-        expect(nq.payment_accounts).toMatchObject({ live_enabled: 0 })
+        expect(nq.financial_transactions).toMatchObject({ live_enabled: 0, live_payment_accounts: 0 })
+        expect(nq.marketplace).toHaveProperty("participations_as_merchant")
+        expect(nq.plan).toHaveProperty("billing_plan_code")
         // No ids, emails or names in the log.
-        expect(lines[0]).not.toMatch(/@|Noqat Trading|Real Co|vapp_|apic_|tenant_[0-9A-Z]{6}|user_[0-9A-Z]{6}/)
+        expect(lines[0]).not.toMatch(/@|Noqat Trading|Real Co|QA Sedra App One|Layla|gmail|vapp_|apic_|cus_|ten_[0-9A-Z]{6}|user_[0-9A-Z]{6}/)
         // Nothing changed.
         const [, auditAfter] = await gov.listAndCountAuditLogs({})
         expect(auditAfter).toBe(auditBefore)
         const appsAfter = await access.listVendorApplications({}, { take: 100 })
         expect(appsAfter.map((a: any) => `${a.id}:${a.status}`).sort()).toEqual(appsBefore.map((a: any) => `${a.id}:${a.status}`).sort())
+      })
+
+      it("qa-shop and qa-market are absent from every production figure by default and present with include_test=1", async () => {
+        const c = getContainer()
+        const tenants: any = c.resolve(TENANT_MODULE)
+        const flag = async (t: any, extra: any = {}) => tenants.updateTenants({ id: t.id, ...extra, settings: { ...(t.settings ?? {}), test_business: true, ...(extra.settings ?? {}) } })
+        const qaShop = (await provisionTenant(c, { handle: "qa-shop", name: "QA Shop" })).tenant
+        const qaMarket = (await provisionTenant(c, { handle: "qa-market", name: "QA Market" })).tenant
+        await flag(qaShop)
+        await flag(qaMarket, { mode: "marketplace" })
+        const realMarket = (await provisionTenant(c, { handle: "realmarket", name: "Real Market" })).tenant
+        await tenants.updateTenants({ id: realMarket.id, mode: "marketplace" })
+        const get = async (path: string) => { const r = await api.get(path, H(ctx.admin)); expect(r.status).toBe(200); return r.data }
+        const handles = (list: any[]) => list.map((t: any) => t.handle)
+
+        // Merchant directory.
+        expect(handles((await get("/sedra/app/admin/tenants?limit=100")).tenants)).not.toEqual(expect.arrayContaining(["qa-shop"]))
+        expect(handles((await get("/sedra/app/admin/tenants?limit=100")).tenants)).not.toContain("qa-market")
+        expect(handles((await get("/sedra/app/admin/tenants?limit=100&include_test=1")).tenants)).toEqual(expect.arrayContaining(["qa-shop", "qa-market", "realco"]))
+        expect(handles((await get("/sedra/app/admin/tenants?limit=100&test=only")).tenants)).toEqual(expect.arrayContaining(["qa-shop", "qa-market"]))
+
+        // Marketplace participation (admin list).
+        const mkt: any = c.resolve(MARKETPLACE_MODULE)
+        await mkt.createMarketplaceParticipations([
+          { marketplace_tenant_id: qaMarket.id, merchant_tenant_id: qaShop.id, status: "approved", requested_by: "test" },
+          { marketplace_tenant_id: realMarket.id, merchant_tenant_id: ctx.real.id, status: "pending", requested_by: "test" },
+        ])
+        const part = await get("/sedra/app/admin/marketplace/participations")
+        expect(part.participations.map((p: any) => p.marketplace.handle)).toEqual(["realmarket"])
+        expect(part.excluded_test_participations).toBe(1)
+        const partAll = await get("/sedra/app/admin/marketplace/participations?include_test=1")
+        expect(partAll.participations).toHaveLength(2)
+        expect(partAll.participations.find((p: any) => p.marketplace.handle === "qa-market").is_test).toBe(true)
+        // A real merchant never sees qa-market among the marketplaces it can join.
+        const marketplaces = (await api.get("/sedra/app/marketplaces", H(ctx.admin))).data.marketplaces
+        expect(handles(marketplaces)).not.toContain("qa-market")
+
+        // Customer statistics: a shopper only of qa-shop (ordinary email) and a flagged shopper are not customers.
+        const customers: any = c.resolve(Modules.CUSTOMER)
+        const [real, qaOnly, flagged] = await customers.createCustomers([
+          { email: "maryam@realmail.bh", has_account: true },
+          { email: "sam@shopper.bh", has_account: true },
+          { email: "kim@shopper.bh", has_account: true, metadata: { sedra_qa_identity: true } },
+        ])
+        const link: any = c.resolve(ContainerRegistrationKeys.LINK)
+        await link.create([
+          { foulad_tenant: { foulad_tenant_id: ctx.real.id }, [Modules.CUSTOMER]: { customer_id: real.id } },
+          { foulad_tenant: { foulad_tenant_id: qaShop.id }, [Modules.CUSTOMER]: { customer_id: qaOnly.id } },
+          { foulad_tenant: { foulad_tenant_id: qaMarket.id }, [Modules.CUSTOMER]: { customer_id: flagged.id } },
+        ])
+        const cs = await get("/sedra/app/admin/customers")
+        expect(cs.totals).toMatchObject({ unique_registered_customers: 1, business_relationships: 1, excluded_test_identities: 2 })
+        expect(cs.customers.map((x: any) => x.id)).toEqual([real.id])
+        const csAll = await get("/sedra/app/admin/customers?include_test=1")
+        expect(csAll.customers).toHaveLength(3)
+        expect(csAll.customers.filter((x: any) => x.is_test_identity)).toHaveLength(2)
+
+        // AI usage: QA spend is real (in the budget) but not in the production breakdown.
+        const now = new Date(), period = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`
+        const run = (tenant_id: string, usd: number) => ({ tenant_id, period, purpose: "test", trigger_type: "person", provider: "anthropic", model: "m", status: "succeeded", reserved_usd_e4: usd, actual_usd_e4: usd })
+        await (c.resolve(AI_EXECUTION_MODULE) as any).createAiRuns([run(ctx.real.id, 100), run(qaShop.id, 50)])
+        const ai = await get(`/sedra/app/admin/native-ai/usage?period=${period}`)
+        expect(Object.keys(ai.by.business)).toEqual([ctx.real.id])
+        expect(ai).toMatchObject({ committed_usd_e4: 150, production_committed_usd_e4: 100, test_data_included: false, qa: { runs: 1, used_usd_e4: 50 } })
+        const aiAll = await get(`/sedra/app/admin/native-ai/usage?period=${period}&include_test=1`)
+        expect(Object.keys(aiAll.by.business).sort()).toEqual([ctx.real.id, qaShop.id].sort())
+        expect(aiAll).toMatchObject({ committed_usd_e4: 150, production_committed_usd_e4: 100 })
+
+        // MCP / credential usage: QA credentials and their calls are summarised apart.
+        const mcp = await get("/sedra/app/admin/mcp?days=1")
+        const ids = mcp.credentials.map((x: any) => x.id)
+        expect(ids).toContain(ctx.realCred.id)
+        expect(ids).not.toContain(ctx.qaSeatCred.id)
+        expect(ids).not.toContain(ctx.qaFlagCred.id)
+        expect(mcp.excluded_test_credentials).toBe(2)
+        expect(mcp.qa.calls.denied).toBe(2)
+        const mcpAll = await get("/sedra/app/admin/mcp?days=1&include_test=1")
+        expect(mcpAll.credentials.find((x: any) => x.id === ctx.qaSeatCred.id)).toMatchObject({ is_test: true, calls: { denied: 1 } })
+
+        // Operational error counts, approvals and the waiting list: QA on qa-shop stays under qa_activity.
+        const gov: any = c.resolve(AGENT_GOVERNANCE_MODULE)
+        const before = (await get("/sedra/app/admin/overview")).problems_24h.production.total
+        await gov.createAuditLogs({ actor_type: "user", actor_id: "u_any", tenant_id: qaShop.id, capability: "orders.get", action_class: "read", status: "failed", error: "internal: boom", channel: "app" })
+        await gov.createApprovalRequests({ tenant_id: qaMarket.id, capability: "catalog.products.delete", input: {}, requested_by_type: "api_client", requested_by_id: ctx.realCred.id, expires_at: new Date(Date.now() + 864e5) })
+        const ov = await get("/sedra/app/admin/overview")
+        expect(ov.problems_24h.production.total).toBe(before)
+        expect(ov.qa_activity.problems_24h.server_errors).toBe(3)
+        expect(ov.approvals.production_pending).toBe(2)
+        const ovAll = await get("/sedra/app/admin/overview?include_test=1")
+        expect(ovAll.approvals.pending).toBe(6)
+      })
+
+      it("builds the audit-log index concurrently: audit writes continue and none is lost", async () => {
+        const c = getContainer()
+        const knex: any = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+        const gov: any = c.resolve(AGENT_GOVERNANCE_MODULE)
+        await knex.raw(`drop index if exists "${AUDIT_CREATED_AT_INDEX}"`)
+        await knex.raw(`insert into foulad_audit_log (id, actor_type, actor_id, tenant_id, capability, action_class, status, channel, duration_ms, created_at, updated_at)
+                        select 'aud_bulk_' || g, 'user', 'u', null, 'x', 'read', 'success', 'app', 0, now() - (g || ' seconds')::interval, now() from generate_series(1, 150000) g`)
+        const latencies: number[] = []
+        const writes = (async () => {
+          for (let i = 0; i < 60; i++) {
+            const t0 = Date.now()
+            await gov.createAuditLogs({ actor_type: "user", actor_id: "writer", tenant_id: null, capability: `during.index.${i}`, action_class: "read", status: "success", channel: "app" })
+            latencies.push(Date.now() - t0)
+          }
+        })()
+        const [outcome] = await Promise.all([ensureAuditLogCreatedAtIndex(c), writes])
+        expect(outcome.status).toBe("created")
+        const { rows: [ix] } = await knex.raw(`select i.indisvalid from pg_class c join pg_index i on i.indexrelid = c.oid where c.relname = ?`, [AUDIT_CREATED_AT_INDEX])
+        expect(ix.indisvalid).toBe(true)
+        const [, written] = await gov.listAndCountAuditLogs({ actor_id: "writer" })
+        expect(written).toBe(60) // no audit write was lost
+        expect(Math.max(...latencies)).toBeLessThan(2000) // and none waited on the build
+        expect((await ensureAuditLogCreatedAtIndex(c)).status).toBe("exists") // idempotent
+      })
+
+      it("an index build that cannot get its lock gives up quickly, leaves no invalid index and never throws", async () => {
+        const c = getContainer()
+        const knex: any = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+        await knex.raw(`drop index if exists "${AUDIT_CREATED_AT_INDEX}"`)
+        const holder = await knex.client.acquireConnection()
+        try {
+          await holder.query("begin")
+          await holder.query("lock table foulad_audit_log in share mode") // conflicts with CREATE INDEX CONCURRENTLY
+          const t0 = Date.now()
+          const outcome = await ensureAuditLogCreatedAtIndex(c, { lockTimeoutMs: 300 })
+          expect(outcome.status).toBe("failed")
+          expect(Date.now() - t0).toBeLessThan(10_000)
+        } finally {
+          await holder.query("rollback")
+          await knex.client.releaseConnection(holder)
+        }
+        const { rows } = await knex.raw(`select 1 from pg_class where relname = ?`, [AUDIT_CREATED_AT_INDEX])
+        expect(rows).toHaveLength(0)
+        // The overview still works without the index.
+        expect((await api.get("/sedra/app/admin/overview", H(ctx.admin))).status).toBe(200)
+      })
+
+      it("QA isolation monitor: no alert when unchanged; alerts on a removed flag or a real customer; writes no business data", async () => {
+        const c = getContainer()
+        const tenants: any = c.resolve(TENANT_MODULE)
+        const knex: any = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+        const qaShop = (await provisionTenant(c, { handle: "qa-shop", name: "QA Shop" })).tenant
+        await tenants.updateTenants({ id: qaShop.id, settings: { ...(qaShop.settings ?? {}), test_business: true } })
+        const qaMarket = (await provisionTenant(c, { handle: "qa-market", name: "QA Market" })).tenant
+        await tenants.updateTenants({ id: qaMarket.id, settings: { ...(qaMarket.settings ?? {}), test_business: true } })
+        const qaShopper = (await (c.resolve(Modules.CUSTOMER) as any).createCustomers({ email: "shopper@sedra-qa.test", has_account: true }))
+        const link: any = c.resolve(ContainerRegistrationKeys.LINK)
+        await link.create({ foulad_tenant: { foulad_tenant_id: qaShop.id }, [Modules.CUSTOMER]: { customer_id: qaShopper.id } })
+
+        const businessRows = async () => {
+          const q = async (sql: string) => JSON.stringify((await knex.raw(sql)).rows)
+          return [
+            await q(`select id, handle, status, settings, updated_at from foulad_tenant order by id`),
+            await q(`select id, updated_at, metadata from customer order by id`),
+            await q(`select count(*) from foulad_audit_log`), await q(`select count(*) from "order"`),
+            await q(`select count(*) from foulad_tenant_member`), await q(`select count(*) from foulad_marketplace_participation`),
+          ].join("|")
+        }
+        const notifications = async () => (await knex.raw(`select count(*)::int as n from foulad_app_notification where type = 'qa_monitoring'`)).rows[0].n
+        const lastDetails = async () => (await (c.resolve(AGENT_GOVERNANCE_MODULE) as any).listJobRuns({ name: "qa-isolation-monitor" }))[0].details
+
+        const before = await businessRows()
+        await qaIsolationMonitorJob(c as any) // baseline
+        let d = await lastDetails()
+        expect(d.baseline).toBe(true)
+        expect(d.snapshot["qa-shop"]).toMatchObject({ exists: true, test_business: true, non_test_customers: 0, credentials_on_real_businesses: 0 })
+        expect(d.snapshot["qa-sedra-app-1"]).toEqual({ exists: false })
+        await qaIsolationMonitorJob(c as any) // unchanged
+        d = await lastDetails()
+        expect(d.alerts).toEqual([])
+        expect(await notifications()).toBe(0)
+        expect(await businessRows()).toBe(before) // the job wrote no business data
+
+        // The QA flag is removed from qa-market: alert + admin notification.
+        await tenants.updateTenants({ id: qaMarket.id, settings: { ...(qaMarket.settings ?? {}), test_business: false } })
+        await qaIsolationMonitorJob(c as any)
+        d = await lastDetails()
+        expect(d.alerts).toEqual([{ handle: "qa-market", kind: "qa_flag_changed", detail: "test_business true -> false" }])
+        expect(await notifications()).toBe(1)
+
+        // A real (non-test) customer appears at qa-shop: isolation degraded.
+        const real = await (c.resolve(Modules.CUSTOMER) as any).createCustomers({ email: "huda@realmail.bh", has_account: true })
+        await link.create({ foulad_tenant: { foulad_tenant_id: qaShop.id }, [Modules.CUSTOMER]: { customer_id: real.id } })
+        await qaIsolationMonitorJob(c as any)
+        d = await lastDetails()
+        expect(d.alerts).toEqual([{ handle: "qa-shop", kind: "isolation_degraded", detail: "non_test_customers 0 -> 1" }])
+        expect(await notifications()).toBe(2)
+        // Snapshot is aggregates only, and the owner sees it in the overview's QA block.
+        expect(JSON.stringify(d)).not.toMatch(/@|ten_[0-9A-Z]{6}|cus_/)
+        const ov = (await api.get("/sedra/app/admin/overview", H(ctx.admin))).data
+        expect(ov.qa_activity.isolation_monitor).toMatchObject({ status: "succeeded", alerts: [{ handle: "qa-shop", kind: "isolation_degraded" }] })
+        expect(ov.problems_24h.production.total).toBe(11) // monitoring never counts as a production error
       })
 
       it("never rewrites or deletes audit rows", async () => {

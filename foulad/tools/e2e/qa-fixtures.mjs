@@ -34,7 +34,7 @@ const tok = must(await http("POST", "/sedra/app/auth/dev", { body: { secret: pro
 const inv = (cap, input, key) => http("POST", `/sedra/app/invoke/${cap}`, { token: tok, body: { tenant: H, input, ...(key ? { idempotency_key: key } : {}) } })
 
 // 1. Business
-const list = must(await http("GET", `/sedra/app/admin/tenants?q=${H}`, { token: tok }), "tenants")
+const list = must(await http("GET", `/sedra/app/admin/tenants?q=${H}&test=all`, { token: tok }), "tenants")
 let t = (list.tenants ?? list.data ?? []).find((x) => x.handle === H)
 if (!t) {
   const r = must(await http("POST", "/sedra/app/admin/tenants", { token: tok, body: { handle: H, name: "QA Shop (automated tests)", mode: "single", default_locale: "en" } }), "create tenant")
@@ -115,7 +115,7 @@ if (!S.api_clients?.finance) {
 // 4b. QA marketplace with two vendors (the suites never write to the Sedra Marketplace).
 {
   const MH = "qa-market"
-  const found = (must(await http("GET", `/sedra/app/admin/tenants?q=${MH}`, { token: tok }), "tenants").tenants ?? []).find((x) => x.handle === MH)
+  const found = (must(await http("GET", `/sedra/app/admin/tenants?q=${MH}&test=all`, { token: tok }), "tenants").tenants ?? []).find((x) => x.handle === MH)
   if (!found) {
     const r = must(await http("POST", "/sedra/app/admin/tenants", { token: tok, body: { handle: MH, name: "QA Marketplace (automated tests)", mode: "marketplace", default_locale: "en", test_business: true } }), "create qa-market")
     S.tenants = { ...(S.tenants ?? {}), [MH]: { tenant_id: r.tenant.id, publishable_key: r.publishable_key, region_id: S.tenants?.[H]?.region_id ?? null } }

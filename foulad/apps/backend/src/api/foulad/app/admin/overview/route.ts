@@ -6,6 +6,7 @@ import { TENANT_MODULE } from "../../../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../../../modules/agent-governance"
 import { DEVICE_MODULE } from "../../../../../modules/device"
 import { isTestBusiness } from "../../../../../lib/foulad/test-business"
+import { latestQaIsolation } from "../../../../../lib/foulad/qa-isolation-monitor"
 
 const countBy = (rows: any[], key: string) => rows.reduce((m: Record<string, number>, r) => ((m[r[key] ?? "unknown"] = (m[r[key] ?? "unknown"] ?? 0) + 1), m), {})
 
@@ -32,12 +33,13 @@ export const GET = appRoute({ superAdmin: true, limit: 60 }, async (req) => {
     gov.listJobRuns({}, { take: 50 }),
   ])
   const salesFrom = new Date(Date.now() - days * 864e5)
-  const [summary, recent, byBusiness, approvals, applications] = await Promise.all([
+  const [summary, recent, byBusiness, approvals, applications, isolation] = await Promise.all([
     auditSummary(req.scope, since24h), // one scan: operations and problem buckets
     recentActivity(req.scope, { includeTest, limit: 10 }),
     salesByBusiness(req.scope, { from: salesFrom, to: new Date() }),
     pendingApprovalsSplit(req.scope),
     pendingApplicationsSplit(req.scope),
+    latestQaIsolation(req.scope).catch(() => ({ status: "unavailable" })),
   ])
   const opsSplit = summary.operations, problems = summary.problems
   const ops = includeTest ? [...opsSplit.production, ...opsSplit.qa] : opsSplit.production
@@ -97,6 +99,8 @@ export const GET = appRoute({ superAdmin: true, limit: 60 }, async (req) => {
       problems_24h: problems.qa,
       approvals_pending: approvals.qa.pending,
       seller_applications_pending: applications.qa.pending,
+      // Latest daily QA isolation check of the designated QA businesses (snapshot, alerts); monitoring, not errors.
+      isolation_monitor: isolation,
     },
     sales: {
       days, from: salesFrom.toISOString(),

@@ -40,19 +40,23 @@ describe("platform customer directory", () => {
     return { calls, c: { resolve: (k: string) => (k === ContainerRegistrationKeys.PG_CONNECTION ? { raw } : {}) } }
   }
   it("hides QA identities from the list and every total by default", async () => {
-    const { calls, c } = container([{ id: "cus_1", email: "real@shop.com", has_account: true }])
+    const { calls, c } = container([{ id: "cus_1", email: "real@shop.com", has_account: true, is_test: false }])
     const r = await platformCustomers(c, {})
     const [list, count, totals] = calls
-    for (const q of [list, count]) expect(q).toContain(`not ${testEmailSql("c.email")}`)
-    expect(totals).toContain(`count(*) filter (where c.has_account and not ${testEmailSql("c.email")})`)
+    // A QA identity: reserved test email, the authoritative QA flag, or a customer of test businesses only.
+    for (const q of [list, count]) {
+      expect(q).toContain(`not (${testEmailSql("c.email")} or coalesce(c.metadata->>'sedra_qa_identity', 'false') = 'true'`)
+      expect(q).toMatch(/and not exists \(select 1 from foulad_tenant_foulad_tenant_customer_customer lq join foulad_tenant tq/)
+    }
+    expect(totals).toContain(`count(*) filter (where c.has_account and not (${testEmailSql("c.email")} or`)
     expect(totals).toContain("not (tr.handle like 'qa-%'") // relationships with test businesses are not counted
     expect(r.totals).toMatchObject({ unique_registered_customers: 1, excluded_test_identities: 3 })
     expect(r.customers[0].is_test_identity).toBe(false)
   })
   it("lists them only on request, labelled", async () => {
-    const { calls, c } = container([{ id: "cus_2", email: "qa-buyer@example.com", has_account: true }])
+    const { calls, c } = container([{ id: "cus_2", email: "qa-buyer@example.com", has_account: true, is_test: true }])
     const r = await platformCustomers(c, { include_test: "1" })
-    expect(calls[0]).not.toContain(`not ${testEmailSql("c.email")}`)
+    expect(calls[0]).not.toContain(`and not (${testEmailSql("c.email")}`)
     expect(r.customers[0].is_test_identity).toBe(true)
   })
 })

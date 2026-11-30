@@ -28,6 +28,23 @@ The `qa-` handle rule in `isTestBusiness()` still confines QA sessions and hides
 access fail-safe), but it no longer decides metrics. A `qa-` business without the flag counts as production; the
 predeploy audit below lists any such business so the flag can be set.
 
+## Production by default: every surface (owner decision 2026-11-30)
+
+| Surface | Default | QA view |
+| --- | --- | --- |
+| Overview: errors, operations, approvals, waiting list, recent activity | production only | `include_test=1`; `qa_activity` |
+| Overview: business, credential and device counts | production only (test counted apart) | `test_businesses`, `test_credentials`, `test_devices` |
+| Merchant directory `GET /admin/tenants` | production only (**changed**: was all) | `test=all`, `test=only`, `include_test=1` |
+| Approvals `GET /admin/approvals`, waiting list `GET /admin/applications`, `/me` badges, `pending_in_queue` | production only | `include_test=1` (platform admins) |
+| Marketplace participations `GET /admin/marketplace/participations` | production only | `include_test=1`; `excluded_test_participations` |
+| Marketplaces a merchant can join (`/marketplaces`, `participation.marketplaces.list`) | test marketplaces never listed | none (by design) |
+| Customer statistics `GET /admin/customers` | QA identities excluded: reserved email, QA flag, or customers of test businesses only | `include_test=1` |
+| MCP and credential usage `GET /admin/mcp` | QA credentials and calls excluded | `include_test=1`; `qa` |
+| Native AI usage `GET /admin/native-ai/usage` | breakdowns production only; budget totals always include QA spend | `include_test=1`; `qa`, `production_committed_usd_e4` |
+| Finance and analytics (`/admin/finance*`, `/admin/analytics`) | test businesses excluded (`reporting.ts`, `analytics.ts`) | `environment=sandbox` |
+
+Everything is classified at read time. No historical or financial record is changed.
+
 ## Problem buckets (failed and denied audit rows, last 24 hours)
 
 From the row's status and stable error code (`"<code>: <message>"`):
@@ -61,13 +78,58 @@ response has `excluded_test_applications`. `GET /sedra/app/admin/approvals` does
 production applications only; a platform admin may pass `include_test=1`. `GET /sedra/app/me` for a platform admin counts production only in
 `pending_approvals` and `pending_applications`.
 
-## Performance
+## Performance: the audit-log index
 
-`foulad_audit_log` has an index on `created_at` (partial, `deleted_at is null`). The overview reads the last 24 hours
-once (operations and problem buckets in one grouped query) and the newest activity rows through the same index.
-Write cost, measured locally on 300k rows: bulk insert time unchanged within noise, about 1 microsecond more per
-single-row insert (about 10%), and about 40 bytes of index per row. The migration builds the index with a plain
-`CREATE INDEX`, which blocks writes to the audit log while it builds (seconds at a million rows).
+`foulad_audit_log` gets a partial index on `created_at` (`IDX_foulad_audit_log_created_at`, `deleted_at is null`). The
+overview reads the last 24 hours in one grouped scan, and reads the newest activity rows through the same index.
+
+The index is built **without blocking audit writes**:
+- Module migrations run inside a transaction, where `CREATE INDEX CONCURRENTLY` is not allowed, and a plain `CREATE INDEX`
+  would block audit inserts while it builds. Migration scripts run outside a transaction, so the index is built by the
+  run-once script `src/migration-scripts/audit-log-created-at-index.ts`. It uses `CREATE INDEX CONCURRENTLY IF NOT EXISTS`
+  on one dedicated connection, with `lock_timeout` 5 s and `statement_timeout` 15 min.
+- The script catches every error and never fails a deploy. On failure, or on an INVALID leftover from an interrupted
+  build, it drops the invalid index concurrently and logs a warning. The overview works without the index, only slower.
+  To retry, run `npx medusa exec ./src/scripts/audit-log-index.ts`.
+- The index is not declared in the `AuditLog` model or the module snapshot, so `medusa db:generate` neither creates nor
+  drops it (the generator compares the model with the snapshot, not with the database). If it is ever declared in the
+  model, use the same name and remove the script.
+- Write cost, measured locally on 300k rows: bulk insert time unchanged within noise; single-row inserts about 1
+  microsecond (about 10%) slower; about 40 bytes of index per row. An integration test builds the index over 150k rows
+  while 60 audit writes run concurrently. All 60 are stored and none waits on the build.
+
+## Audit writes are never dropped by the index build
+
+`CREATE INDEX CONCURRENTLY` takes a SHARE UPDATE EXCLUSIVE lock, which does not conflict with inserts, so audit writes
+never wait on it. Audit inserts:
+- `lib/foulad/pipeline.ts:52` (every capability call): awaited; on a database error the operation result is still returned
+  and `[foulad] audit write failed` is logged.
+- `lib/foulad/admin-audit.ts:6` (admin and app actions): awaited; on error `[sedra] admin audit write failed` is logged.
+- These calls are awaited but swallow errors silently with `.catch(() => undefined)`: `ai-authorization.ts:209`,
+  `ai-authorization.ts:237`, `ai-connections.ts:138`, `onboarding/qa.ts:37`, `onboarding/provisioning.ts:360`,
+  `onboarding/provisioning.ts:401` and `migration-scripts/qa-production-setup.ts:62`.
+
+## QA isolation monitor (daily)
+
+`src/jobs/qa-isolation-monitor.ts` runs daily at 02:17 UTC. It is read-only on business data and checks the designated
+businesses: qa-sedra-app-1 (by id, then by handle), qa-shop, qa-market, noqat and arab-backup. For each one it
+records:
+- `exists`, `test_business` and `status`;
+- `non_test_customers`, `orders_by_non_test_customers` and `paid_orders_by_non_test_customers` (a non-test customer has
+  neither the QA flag nor a reserved test email);
+- `live_payment_accounts`;
+- `participations_with_real_businesses` and `listings_in_real_marketplaces`;
+- `credentials_on_real_businesses` (active credentials with a seat here that also hold a seat on a non-test business).
+
+The snapshot is stored as aggregates in the job's own heartbeat row (`foulad_job_run.details`). The next run compares
+against it and alerts on these changes:
+- a QA flag or status change;
+- a designated business disappearing (or reappearing);
+- any isolation count going from 0 to more than 0.
+
+An alert logs a warning line and sends platform admins a notification of type `qa_monitoring` (inbox and push). It is
+QA monitoring, never a production error count. The first run is a baseline and does not alert. The latest result is in
+the overview at `qa_activity.isolation_monitor`.
 
 ## QA suites
 
@@ -89,13 +151,23 @@ line:
 [sedra] QA metrics audit (dry run, nothing changed): {"businesses":[...],"qa_seller_applications":{...},"qa_handles_without_test_business_flag":{...}}
 ```
 
-- `businesses[]` for `noqat` and `arab-backup`: `handle`, `exists`, `tenant_hash`, `status`, `mode`, `created_on`,
-  `flags {test_business, demo_data, sedra_marketplace, accepting_vendors, self_service}`,
-  `members {total, people, people_without_test_flag, owners_without_test_flag, credentials, credentials_not_test}`,
-  `customers {linked, without_test_flag, registered_without_test_flag}`,
-  `orders {valid_orders, by_customers_without_test_flag, with_captured_payment, first_on, last_on}`,
-  `manual_payment_records {total, payments}`, `payment_accounts {by_mode_and_status, live_enabled}`,
-  `storefront {website_published, published_on, domains_by_kind_and_status, custom_domains_active}`.
+- `businesses[]` for `noqat`, `arab-backup` and `qa-sedra-app-1` (looked up by id, then by handle). Each entry has:
+  - identity: `handle`, `exists`, `found_by`, `handle_matches`, `tenant_hash`, `status`, `mode`, `created_on`;
+  - `flags`: test_business, demo_data, sedra_marketplace, accepting_vendors, self_service, qa_plan;
+  - `plan`: settings_plan_code, billing_plan_code, billing_mode, billing_status;
+  - `created_by`: source (onboarding_application or owner_membership) and qa_identity, judged by flag or reserved email;
+  - `members`: total, people, people_without_test_flag, owners_without_test_flag, credentials, credentials_not_test;
+  - `customers`: linked, without_test_flag, registered_without_test_flag, registered_non_test_email;
+  - `orders`: valid_orders, by_customers_without_test_flag, with_captured_payment, first_on, last_on, by_payment_status;
+  - `financial_transactions`: engine_payments_by_provider (sandbox, offline or other: payments, captured, refunds),
+    manual_payment_records, payment_accounts_by_mode_and_status, live_payment_accounts, live_enabled,
+    billing_invoices_by_mode_and_status;
+  - `storefront`: website_published, published_on, domains_by_kind_and_status, custom_domains_active;
+  - `marketplace`: participations_as_merchant (with vendor_seats and in_real_marketplaces), participations_as_marketplace,
+    listings (total, published, published_in_real_marketplaces), vendors_in_this_business,
+    seller_applications_targeting_it;
+  - `credentials`: total, ai_assistants, ai_connections_oauth, integrations, active, revoked, test_identity_flagged,
+    classified_qa, also_on_non_test_business, active_also_on_non_test_business.
 - `qa_seller_applications`: `qa_total`, `by_status`, `would_withdraw {count, by_age, by_target, by_applicant, id_hashes}`.
 - `qa_handles_without_test_business_flag`: `count`, `tenant_hashes`.
 

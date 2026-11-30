@@ -648,15 +648,6 @@
           "expression": "CREATE INDEX IF NOT EXISTS \"IDX_foulad_audit_log_deleted_at\" ON \"foulad_audit_log\" (\"deleted_at\") WHERE deleted_at IS NULL"
         },
         {
-          "keyName": "IDX_foulad_audit_log_created_at",
-          "columnNames": [],
-          "composite": false,
-          "constraint": false,
-          "primary": false,
-          "unique": false,
-          "expression": "CREATE INDEX IF NOT EXISTS \"IDX_foulad_audit_log_created_at\" ON \"foulad_audit_log\" (\"created_at\") WHERE deleted_at IS NULL"
-        },
-        {
           "keyName": "foulad_audit_log_pkey",
           "columnNames": [
             "id"

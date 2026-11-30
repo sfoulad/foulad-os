@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { includeTestParam } from "../../../../../lib/foulad/production-metrics"
 import { appRoute } from "../../_route"
 import { provisionTenant } from "../../../../../lib/foulad/provision"
 import { FouladError } from "../../../../../lib/foulad/errors"
@@ -25,7 +26,8 @@ export const POST = appRoute(
 /**
  * GET /sedra/app/admin/tenants — paginated business directory (super admin).
  * Query: q (name or handle contains), status, mode=single|marketplace, limit (1-100, default 50), cursor (from next_cursor),
- * sort=name|created_at|handle (prefix - for descending; default name), test=exclude|only (internal test businesses; default: all). Use tenants.list / tenant.config.get capabilities for details.
+ * sort=name|created_at|handle (prefix - for descending; default name), test=exclude|only|all (internal test businesses;
+ * default: exclude — production first; include_test=1 is the same as test=all). Use tenants.list / tenant.config.get capabilities for details.
  */
 export const GET = appRoute({ superAdmin: true }, async (req) => {
   const qy = req.query as Record<string, string | undefined>
@@ -39,9 +41,11 @@ export const GET = appRoute({ superAdmin: true }, async (req) => {
     const like = `%${String(qy.q).slice(0, 60).replace(/[%_]/g, "")}%`
     filters.$or = [{ name: { $ilike: like } }, { handle: { $ilike: like } }]
   }
-  if (qy.test === "exclude" || qy.test === "only") {
+  // Production by default (owner decision 2026-11-30): test businesses are listed only with test=all|only or include_test=1.
+  const test = qy.test === "only" || qy.test === "all" ? qy.test : includeTestParam(qy.include_test) ? "all" : "exclude"
+  if (test === "exclude" || test === "only") {
     const { rows: ids } = await (req.scope as any).resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`select id from foulad_tenant t where t.deleted_at is null and ${testBusinessSql("t")}`)
-    filters.id = qy.test === "only" ? ids.map((r: any) => r.id) : { $nin: ids.map((r: any) => r.id) }
+    filters.id = test === "only" ? ids.map((r: any) => r.id) : { $nin: ids.map((r: any) => r.id) }
   }
   const [rows, count] = await (req.scope as any).resolve(TENANT_MODULE).listAndCountTenants(filters, { take: limit, skip: offset, order: sortOf(qy, ["name", "created_at", "handle"], "name") })
   const sites = rows.length ? await (req.scope as any).resolve(WEBSITE_MODULE).listWebsites({ tenant_id: rows.map((t: any) => t.id) }, { take: rows.length }) : []
