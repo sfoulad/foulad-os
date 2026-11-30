@@ -544,14 +544,29 @@ await check("team: set_role changes another member; own role refused", async () 
   assert(r.json.ok && r.json.data.role === "operator" && r.json.data.previous_role === "viewer", JSON.stringify(r.json).slice(0, 200))
 })
 await check("api clients: a business owner issues, lists and revokes a credential for one business", async () => {
-  const iss = await http("POST", `/sedra/app/businesses/${QA}/api-clients`, { token: admin, body: { name: `QA key ${rid()}`, preset: "read_only", role: "viewer", expires_in_days: 1 } })
+  // ADR 0015: credentials work over MCP, so only an owner BY MEMBERSHIP issues them here (a platform administrator
+  // is not enough). The owner is an ordinary invited test identity, so the check is the same locally and in production.
+  const email = `key-owner-${rid()}@example.com`
+  const inv = await http("POST", `/sedra/app/invoke/team.invitations.create`, { token: admin, body: { tenant: QA, input: { role: "owner", email }, idempotency_key: `ko-${rid()}` } })
+  assert(inv.status === 200, `owner invitation ${inv.status}`)
+  const owner = (await signIn(email)).access_token
+  const iss = await http("POST", `/sedra/app/businesses/${QA}/api-clients`, { token: owner, body: { name: `QA key ${rid()}`, preset: "read_only", role: "viewer", expires_in_days: 1 } })
   assert(iss.status === 200 && /^sdr_ai_/.test(iss.json.token), `${iss.status} ${JSON.stringify(iss.json).slice(0, 150)}`)
-  const ls = await http("GET", `/sedra/app/businesses/${QA}/api-clients`, { token: admin })
+  const ls = await http("GET", `/sedra/app/businesses/${QA}/api-clients`, { token: owner })
   assert(ls.json.api_clients.some((c) => c.id === iss.json.api_client.id && !("token" in c)), "listed without token")
-  const rv = await http("POST", `/sedra/app/businesses/${QA}/api-clients/${iss.json.api_client.id}/revoke`, { token: admin })
+  const rv = await http("POST", `/sedra/app/businesses/${QA}/api-clients/${iss.json.api_client.id}/revoke`, { token: owner })
   assert(rv.status === 200 && rv.json.status === "revoked", `revoke ${rv.status}`)
-  const other = await http("POST", `/sedra/app/businesses/${NOQAT}/api-clients/${iss.json.api_client.id}/revoke`, { token: admin })
-  assert(other.status === 404, `cross-business revoke ${other.status}`)
+  const other = await http("POST", `/sedra/app/businesses/${NOQAT}/api-clients/${iss.json.api_client.id}/revoke`, { token: owner })
+  assert(other.status === 403 || other.status === 404, `cross-business revoke ${other.status}`)
+  // The credential itself never reaches the Sedra app API (ADR 0015).
+  const asApp = await http("GET", "/sedra/app/admin/overview", { token: iss.json.token })
+  assert(asApp.status === 403 && asApp.json?.error?.details?.reason === "api_credential_not_allowed", `credential on app API ${asApp.status}`)
+})
+await adminCheck("api clients: a platform administrator without membership cannot issue a merchant credential (ADR 0015)", async () => {
+  const r = await http("POST", `/sedra/app/businesses/${NOQAT}/api-clients`, { token: admin, body: { name: `QA key ${rid()}`, preset: "read_only", role: "viewer", expires_in_days: 1 } })
+  const me = (await http("GET", "/sedra/app/me", { token: admin })).json
+  if (me?.businesses?.some((b) => b.handle === NOQAT && b.role === "owner")) return // an owner by membership may
+  assert(r.status === 403, `platform admin issued a merchant credential: ${r.status}`)
 })
 await check("dashboard: per-currency sales, counts and attention (merchant sales, never Sedra revenue)", async () => {
   const d = await http("GET", `/sedra/app/businesses/${QA}/dashboard?environment=sandbox&timezone=Asia/Bahrain`, { token: admin })

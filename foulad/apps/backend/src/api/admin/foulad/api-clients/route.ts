@@ -20,7 +20,7 @@ export const POST = async (req: AuthenticatedMedusaRequest, res: MedusaResponse)
     const actor = await adminActor(req)
     const parsed = IssueApiClientBody.safeParse(req.body)
     if (!parsed.success) throw new FouladError("invalid_input", "Invalid API client", z.treeifyError(parsed.error))
-    res.status(201).json(await issueApiClient(req.scope, actor, parsed.data))
+    res.status(201).json(await issueApiClient(req.scope, actor, parsed.data, { platformConsole: true }))
   } catch (e) {
     sendError(res, e)
   }

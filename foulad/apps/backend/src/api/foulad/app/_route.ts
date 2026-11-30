@@ -6,6 +6,7 @@ import { sendError } from "../../../lib/foulad/http"
 import { rateLimit } from "../../../lib/foulad/rate-limit"
 import { withRequestContext, type Actor } from "../../../lib/foulad/authz"
 import { clientIp } from "../../../lib/foulad/client-ip"
+import { looksLikeApiCredential } from "../../../lib/foulad/merchant-only"
 
 export type AppCtx = { actor: Actor; sessionId: string }
 
@@ -24,6 +25,9 @@ export function appRoute<T extends z.ZodTypeAny>(
       }
       let ctx: AppCtx | null = null
       if (opts.auth !== false) {
+        // ADR 0015: the Sedra app API, including every /sedra/app/admin/* route, is for people. API client and AI
+        // connection credentials (what MCP carries) are refused outright, before any session lookup.
+        if (looksLikeApiCredential(req.headers.authorization)) throw new FouladError("forbidden", "API and AI connection credentials cannot use the Sedra app API", { reason: "api_credential_not_allowed" })
         ctx = await appActor(req.scope, req.headers.authorization)
         ctx = { ...ctx, actor: withRequestContext(ctx.actor, req.headers as any, req.query as any) }
         if (opts.superAdmin && !ctx.actor.platformAdmin) throw new FouladError("forbidden", "Super admin only")
