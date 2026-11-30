@@ -388,69 +388,103 @@ export async function redeemInvitationCode(container: Container, code: string, u
 
 /** "No invitation to accept" is remembered per person for this long, so /me and refresh stay cheap. */
 export const INVITES_NONE_TTL_S = 60
+/**
+ * A proving sign-in must be this recent for an invitation to be accepted outside sign-in: the invitation lifetime.
+ * A refresh token lives 60 days, and a work address can change hands within that time (ADR 0017).
+ */
+export const RECENT_PROOF_MS = 7 * 864e5
 const invitesNoneKey = (userId: string) => `sedra:invites:none:${userId}`
+const invitesLockKey = (userId: string) => `invites:auto:${userId}`
 
-/** Clears the "no invitation" marker of every account with this email (a new invitation was just addressed to it). */
+/**
+ * Clears the "no invitation" marker of every account with this email (a new invitation was just addressed to it).
+ * Taken under the same per-person lock as the check, so a check that read the invitations before this one existed
+ * can never write its marker after this clear.
+ */
 export async function forgetNoPendingInvitations(container: Container, email: string | null | undefined) {
   if (!email) return
   try {
     const users = await container.resolve(Modules.USER).listUsers({ email: { $ilike: ilikeExact(String(email).toLowerCase()) } }, { take: 5 })
-    for (const u of users) await kvDel(container, invitesNoneKey(u.id))
-  } catch {
+    for (const u of users) await withLock(container, invitesLockKey(u.id), () => kvDel(container, invitesNoneKey(u.id)))
+  } catch (e: any) {
     // Best effort: the marker expires on its own within INVITES_NONE_TTL_S.
+    console.warn(`[sedra] invitation cache not cleared: ${logSafe(e?.name ?? "Error", 64)}`)
   }
 }
 
 /**
+ * Whether a sign-in that PROVED this email happened within RECENT_PROOF_MS: a Google, Apple or email-code sign-in
+ * row for this address, recorded as proven, with last_login_at that recent. Every sign-in rewrites email_verified
+ * with the current policy's verdict (userForIdentity), so a recent row's flag is the policy's own answer.
+ */
+async function recentlyProven(container: Container, userId: string, email: string) {
+  const rows = await container.resolve(APP_ACCESS_MODULE).listAppIdentities({ user_id: userId }, { take: 50 })
+  const since = Date.now() - RECENT_PROOF_MS
+  return rows.some((r: any) => ["google", "apple", "email"].includes(r.provider) && r.email_verified === true
+    && String(r.email ?? "").toLowerCase() === email && r.last_login_at && new Date(r.last_login_at).getTime() >= since)
+}
+
+/**
  * Accepts pending, unexpired invitations addressed to the signed-in person's OWN email, on session refresh and on
- * /me, so a new invitation does not wait for the next provider sign-in. The policy is the sign-in one, unchanged:
- * - the user's email must be proven (userEmailProven: the sedra_email_proven marker or a proving sign-in row);
- *   placeholder (@users.sedra.invalid) and unproven addresses never accept anything;
+ * /me, so a new invitation does not wait for the next provider sign-in. The policy is the sign-in one, tightened:
+ * - the user's email must be proven (userEmailProven) AND proven by a sign-in within RECENT_PROOF_MS (a Google,
+ *   Apple or email-code row for that address); an older proof leaves the invitation pending (sign-in and the code
+ *   still work). Placeholder (@users.sedra.invalid) and unproven addresses never accept anything;
  * - the invitation's email equals the user's email, compared case-insensitively;
  * - a business the person already belongs to is left alone (no role change: that is what redeeming a code is for);
+ * - several invitations to one business: only the most recent is accepted, the others stay pending;
  * - QA sessions, developer sessions and test identities never accept on this path (QA scope: they join QA businesses
  *   only, through the sign-in path or a code, where the QA scope guard applies);
  * - one audit row (team.invitations.accept, via "session_refresh" or "me") per acceptance.
  * Serialized per person (withLock) and re-read under the lock, so concurrent calls never accept twice. A result with
- * nothing accepted is cached for INVITES_NONE_TTL_S. Never throws: returns the businesses joined.
+ * nothing accepted is cached for INVITES_NONE_TTL_S, written under the same lock that invitation creation takes to
+ * clear it. Never throws: returns the businesses joined.
  */
-export async function acceptPendingInvitationsForUser(container: Container, userId: string, o: { via: "session_refresh" | "me"; actor?: Actor; qaSession?: boolean; testConfined?: boolean }): Promise<Array<{ tenant_id: string; vendor_id: string | null; role: string }>> {
+export async function acceptPendingInvitationsForUser(container: Container, userId: string, o: { via: "session_refresh" | "me"; actor?: Actor; qaSession?: boolean; testConfined?: boolean; lockTimeoutS?: number }): Promise<Array<{ tenant_id: string; vendor_id: string | null; role: string }>> {
   try {
     if (o.qaSession || o.testConfined || o.actor?.qaSession || o.actor?.testConfined) return []
     if (await kvGet(container, invitesNoneKey(userId))) return []
-    const joined = await withLock(container, `invites:auto:${userId}`, async () => {
-      const [u] = await container.resolve(Modules.USER).listUsers({ id: userId }, { take: 1 })
-      if (!u || u.metadata?.[TEST_IDENTITY_FLAG] === true) return []
-      const email = await userEmailProven(container, u)
-      if (!email) return []
-      const access = container.resolve(APP_ACCESS_MODULE)
-      const invites = (await access.listInvitations({ email: { $ilike: ilikeExact(email) }, status: "pending" }, { take: 50 }))
-        .filter((i: any) => String(i.email ?? "").toLowerCase() === email && new Date(i.expires_at).getTime() > Date.now())
-      if (!invites.length) return []
-      const members = await container.resolve(TENANT_MODULE).listTenantMembers({ tenant_id: invites.map((i: any) => i.tenant_id), actor_type: "user", actor_id: userId }, { take: invites.length })
-      const already = new Set(members.map((m: any) => m.tenant_id))
-      const actor: Actor = o.actor ?? { type: "user", id: userId, scopes: "*", platformAdmin: false, memberships: {} }
-      const out: Array<{ tenant_id: string; vendor_id: string | null; role: string }> = []
-      for (const inv of invites) {
-        if (already.has(inv.tenant_id)) continue
-        try {
-          const r = await acceptInvitation(container, inv, userId, actor)
-          already.add(inv.tenant_id)
-          out.push({ tenant_id: r.tenant_id, vendor_id: r.vendor_id ?? null, role: r.role })
-          await audit(container, actor, inv.tenant_id, "team.invitations.accept", "write", { invitation_id: inv.id, via: o.via, email_bound: true }, { tenant_id: r.tenant_id, vendor_id: r.vendor_id ?? null, role: r.role })
-        } catch (e: any) {
-          // e.g. the business's staff limit: the invitation stays pending and the person can still redeem the code.
-          console.warn(`[sedra] invitation ${logSafe(inv.id, 64)} not auto-accepted: ${logSafe(e?.details?.reason ?? e?.name ?? "Error", 64)}`)
-        }
-      }
-      return out
-    })
-    if (!joined.length) await kvSet(container, invitesNoneKey(userId), 1, INVITES_NONE_TTL_S)
-    return joined
+    return await withLock(container, invitesLockKey(userId), async () => {
+      const joined = await acceptLocked(container, userId, o)
+      if (!joined.length) await kvSet(container, invitesNoneKey(userId), 1, INVITES_NONE_TTL_S)
+      return joined
+    }, o.lockTimeoutS)
   } catch (e: any) {
     console.warn(`[sedra] pending invitations not checked: ${logSafe(e?.name ?? "Error", 64)}`)
     return []
   }
+}
+
+async function acceptLocked(container: Container, userId: string, o: { via: "session_refresh" | "me"; actor?: Actor }) {
+  const out: Array<{ tenant_id: string; vendor_id: string | null; role: string }> = []
+  const [u] = await container.resolve(Modules.USER).listUsers({ id: userId }, { take: 1 })
+  if (!u || u.metadata?.[TEST_IDENTITY_FLAG] === true) return out
+  const email = await userEmailProven(container, u)
+  if (!email) return out
+  const access = container.resolve(APP_ACCESS_MODULE)
+  const live = (await access.listInvitations({ email: { $ilike: ilikeExact(email) }, status: "pending" }, { take: 50 }))
+    .filter((i: any) => String(i.email ?? "").toLowerCase() === email && new Date(i.expires_at).getTime() > Date.now())
+  if (!live.length) return out
+  if (!(await recentlyProven(container, userId, email))) return out
+  // Most recent first (then id, for a deterministic choice); one invitation per business.
+  const t = (i: any) => (i.created_at ? new Date(i.created_at).getTime() : 0)
+  live.sort((a: any, b: any) => t(b) - t(a) || String(b.id).localeCompare(String(a.id)))
+  const members = await container.resolve(TENANT_MODULE).listTenantMembers({ tenant_id: [...new Set(live.map((i: any) => i.tenant_id))], actor_type: "user", actor_id: userId }, { take: live.length })
+  const seen = new Set(members.map((m: any) => m.tenant_id))
+  const actor: Actor = o.actor ?? { type: "user", id: userId, scopes: "*", platformAdmin: false, memberships: {} }
+  for (const inv of live) {
+    if (seen.has(inv.tenant_id)) continue
+    seen.add(inv.tenant_id)
+    try {
+      const r = await acceptInvitation(container, inv, userId, actor)
+      out.push({ tenant_id: r.tenant_id, vendor_id: r.vendor_id ?? null, role: r.role })
+      await audit(container, actor, inv.tenant_id, "team.invitations.accept", "write", { invitation_id: inv.id, via: o.via, email_bound: true }, { tenant_id: r.tenant_id, vendor_id: r.vendor_id ?? null, role: r.role })
+    } catch (e: any) {
+      // e.g. the business's staff limit: the invitation stays pending and the person can still redeem the code.
+      console.warn(`[sedra] invitation ${logSafe(inv.id, 64)} not auto-accepted: ${logSafe(e?.details?.reason ?? e?.name ?? "Error", 64)}`)
+    }
+  }
+  return out
 }
 
 /* ---------------- Sessions ---------------- */
@@ -491,7 +525,9 @@ export async function refreshSession(container: Container, refresh: string) {
   // Remember the rotated-out token to detect reuse.
   await access.createAppSessions({ user_id: s.user_id, refresh_hash: sha(String(refresh)), expires_at: s.expires_at, revoked_at: new Date(), provider: `rotated:${s.id}` })
   // Invitations addressed to this person's proven email since they signed in (never for QA or developer sessions).
-  await acceptPendingInvitationsForUser(container, s.user_id, { via: "session_refresh", qaSession: s.provider === QA_SESSION_PROVIDER, testConfined: s.provider === "dev" })
+  // Fire-and-forget: the refresh never waits for it (it never throws, and logs its own failures); /me does the same
+  // work synchronously, so the app still sees the business on its next /me.
+  void acceptPendingInvitationsForUser(container, s.user_id, { via: "session_refresh", qaSession: s.provider === QA_SESSION_PROVIDER, testConfined: s.provider === "dev", lockTimeoutS: 1 })
   return tokensFor(s.user_id, s.id, next)
 }
 
