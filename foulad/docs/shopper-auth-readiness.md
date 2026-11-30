@@ -83,10 +83,18 @@ another method still works. Responses do not reveal whether an address has an ac
 
 Worst case for a distributed guesser: 20 codes x 5 attempts = 100 guesses a day per address (about 1 in 10,000).
 
-IP attribution: per-IP limits apply only when the IP identifies the person (`attributableClientIp`). The MCP gateway
-forwards a signed client IP. The storefront Worker does not yet, so its requests (header `cf-worker`) skip the per-IP
-limits and get the per-address and global limits only. Follow-up: the storefront forwards a signed client IP (needs a
-Worker secret).
+IP attribution (`client-ip.ts`): the MCP gateway and the storefront Workers send the person's IP signed (HMAC with
+their own secrets, `MCP_GATEWAY_SHARED_SECRET` and `SEDRA_STOREFRONT_IP_SECRET`, 60-second window). Core trusts nothing
+unsigned: without a valid signature it uses the address it sees (the right-most `x-forwarded-for` entry), which for a
+Worker is its Cloudflare egress address. The same verified IP feeds the per-minute route limits. The storefront secret
+is a prerequisite before `SEDRA_EMAIL_PRODUCTION=1` (owner checklist 4.1).
+
+Fail closed: when the shared cache (Redis) or its lock fails, sending limits and the monthly budget refuse with
+`503 email_temporarily_unavailable` and alert, instead of counting in one process's memory.
+
+Remaining risk: requests from many IPs can fill an address's daily cap (20 codes). The owner can still get codes from
+a connection that verified a code for that address in the last 30 days, or use another sign-in method; the platform is
+alerted.
 
 ### 3.2 Google and 3.3 Apple
 
@@ -135,6 +143,7 @@ switch.
 
 | Id | Check | Pass |
 | --- | --- | --- |
+| P0 | Storefront IP secret set (owner checklist 4.1) | with a low test `SEDRA_EMAIL_IP_DAILY_LIMIT`, two QA devices on different networks signing in through the same storefront each reach the per-IP limit separately (one does not block the other) |
 | P1 | #60 (linking policy), #73 amended for decision 2, #77 (account linking) merged and deployed | merged commits on `foulad/main`, deployed version shows them |
 | P2 | Providers endpoint before validation | all booleans false; `methods.<m>.reason = awaiting_validation` for the method under test |
 | P3 | Storefront sign-in page, merchant page, checkout policy | method not shown; `sign_in_available` unchanged |

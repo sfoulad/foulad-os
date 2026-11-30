@@ -1,6 +1,6 @@
 import { FouladError } from "./errors"
 import { kvCount, kvIncrLocked } from "./onboarding/kv"
-import { alertOnce as platformAlertOnce } from "./email-code-limits"
+import { alertOnce as platformAlertOnce, failClosed } from "./email-code-limits"
 
 /**
  * Monthly sending cap for every email Core sends through a provider (owner decision 2026-11-30: no unexpected cost).
@@ -49,16 +49,17 @@ export function emailBudgetExhausted(env: Env = process.env) {
 }
 
 /** Reads the shared counter and refreshes this process's answer. */
-export async function refreshEmailBudget(c: C, env: Env = process.env) {
+export async function refreshEmailBudget(c: C, env: Env = process.env, strict = false) {
   const m = month()
-  const used = await kvCount(c, counterKey(m))
+  const used = await kvCount(c, counterKey(m), strict)
   seen = { month: m, used, cap: monthlyEmailBudget(env) }
   return { month: m, used, cap: seen.cap, exhausted: used >= seen.cap }
 }
 
 /** Refuses when the cap is reached. Call before handing an email to the provider. */
 export async function assertEmailBudget(c: C, env: Env = process.env) {
-  const s = await refreshEmailBudget(c, env)
+  // Fail closed: with Redis configured but failing, nothing is sent (503 email_temporarily_unavailable, alert).
+  const s = await failClosed(c, () => refreshEmailBudget(c, env, true))
   if (s.exhausted) {
     await alertOnce(c, s.month, "exhausted", s.used, s.cap)
     throw new FouladError("unavailable", "Email is temporarily unavailable. Try again later or use another sign-in method.", { reason: "email_temporarily_unavailable" })
@@ -68,7 +69,14 @@ export async function assertEmailBudget(c: C, env: Env = process.env) {
 /** Counts one email the provider accepted; alerts at 80% and at the cap. */
 export async function countEmailSent(c: C, env: Env = process.env) {
   const m = month()
-  const used = await kvIncrLocked(c, counterKey(m), TTL_S)
+  let used: number
+  try {
+    used = await kvIncrLocked(c, counterKey(m), TTL_S, true)
+  } catch (e: any) {
+    // The email already went out; the next send fails closed in assertEmailBudget while the store is down.
+    await platformAlertOnce(c, `email_budget_uncounted:${new Date().toISOString().slice(0, 13)}`, "Email sending: monthly count not updated", `An email was sent but could not be counted (${e?.message ?? e}).`)
+    return
+  }
   const cap = monthlyEmailBudget(env)
   seen = { month: m, used, cap }
   if (used >= cap) await alertOnce(c, m, "exhausted", used, cap)

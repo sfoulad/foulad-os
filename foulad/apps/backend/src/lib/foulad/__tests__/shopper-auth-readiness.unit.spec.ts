@@ -235,12 +235,68 @@ describe("Firebase phone sign-in", () => {
   })
 })
 
-describe("attributable client IP", () => {
-  const { attributableClientIp } = require("../client-ip")
-  it("a Cloudflare Worker subrequest without a signed client IP is not attributed to one person", () => {
-    expect(attributableClientIp({ headers: { "x-forwarded-for": "104.28.0.1", "cf-worker": "sedra.one" } }, {})).toBeNull()
-    expect(attributableClientIp({ headers: { "x-forwarded-for": "198.51.100.9" } }, {})).toBe("198.51.100.9")
-    expect(attributableClientIp({ headers: {} }, {})).toBeNull()
+describe("client IP for abuse limits: signed by a Sedra Worker, never a bare header", () => {
+  const crypto = require("crypto")
+  const { attributableClientIp, clientIpDetails, verifiedStorefrontIp } = require("../client-ip")
+  const SECRET = "s".repeat(40)
+  const sign = (ip: string, ts: number, secret = SECRET, prefix = "storefront:") => ({
+    "x-sedra-client-ip": ip, "x-sedra-client-ip-ts": String(ts), "x-sedra-client-ip-sig": crypto.createHmac("sha256", secret).update(`${prefix}${ip}.${ts}`).digest("base64url"),
+  })
+  const now = () => Math.floor(Date.now() / 1000)
+  it("a spoofed cf-worker header gets no exemption: the address Core sees is used", () => {
+    expect(attributableClientIp({ headers: { "x-forwarded-for": "198.51.100.20", "cf-worker": "x" } }, {})).toBe("198.51.100.20")
+  })
+  it("a valid storefront signature is honoured, for limits and the route limiter alike", () => {
+    const headers = { "x-forwarded-for": "104.28.0.1", ...sign("203.0.113.77", now()) }
+    expect(attributableClientIp({ headers }, { SEDRA_STOREFRONT_IP_SECRET: SECRET })).toBe("203.0.113.77")
+    expect(clientIpDetails({ headers }, { SEDRA_STOREFRONT_IP_SECRET: SECRET })).toMatchObject({ ip: "203.0.113.77", source: "storefront_signed" })
+  })
+  it("an expired, forged, wrong-secret or gateway-style signature is refused (falls back to the address Core sees)", () => {
+    const env = { SEDRA_STOREFRONT_IP_SECRET: SECRET }
+    for (const h of [sign("203.0.113.77", now() - 120), sign("203.0.113.77", now(), "t".repeat(40)), sign("203.0.113.77", now(), SECRET, ""), { ...sign("203.0.113.77", now()), "x-sedra-client-ip": "203.0.113.78" }]) {
+      expect(verifiedStorefrontIp(h, SECRET)).toBeNull()
+      expect(attributableClientIp({ headers: { "x-forwarded-for": "104.28.0.1", ...h } }, env)).toBe("104.28.0.1")
+    }
+    // No secret configured (or too short): never trusted.
+    expect(verifiedStorefrontIp(sign("203.0.113.77", now(), "short", "storefront:"), "short")).toBeNull()
+  })
+  it("no request headers: no IP", () => {
+    expect(attributableClientIp({ headers: undefined } as any, {})).toBeNull()
+  })
+})
+
+describe("review fixes: owner not locked out, fail closed, attempt counted first", () => {
+  it("after others filled an address's daily cap, a connection that verified it before may still ask", async () => {
+    const { markVerifiedFrom } = require("../email-code-limits")
+    const c = container(), a = addr("cap")
+    for (let i = 0; i < EMAIL_CODE_LIMITS.perAddressPerDay; i++) await emailCodeSendCheck(c, "cust", a, `198.18.0.${i}`, {})
+    await expect(emailCodeSendCheck(c, "cust", a, "198.18.1.1", {})).rejects.toMatchObject({ details: { reason: "address_daily_limit" } })
+    await markVerifiedFrom(c, "cust", a, "198.18.1.2")
+    await expect(emailCodeSendCheck(c, "cust", a, "198.18.1.2", {})).resolves.toBeUndefined()
+    // (The once-a-day platform alert for this is asserted in "per address per day from all IPs".)
+  })
+  it("with the shared cache (Redis) failing, limits and the monthly budget fail closed (503) and alert", async () => {
+    {
+      const base = container()
+      const down = { get: async () => { throw new Error("ECONNREFUSED") }, set: async () => { throw new Error("ECONNREFUSED") }, invalidate: async () => undefined }
+      const c = { logger: base.logger, resolve: (k: string) => (k === "cache" ? down : base.resolve(k)) }
+      await expect(emailCodeSendCheck(c, "cust", addr("redis"), "198.18.2.1", {})).rejects.toMatchObject({ code: "unavailable", details: { reason: "email_temporarily_unavailable" } })
+      expect(c.logger.warn).toHaveBeenCalledWith(expect.stringContaining("limit store unavailable"))
+      const never: any = async () => { throw new Error("no provider call") }
+      await expect(sendEmail(c, { to: "x@example.test", subject: "s", text: "t" }, { ...PROD, ...RESEND }, never)).rejects.toMatchObject({ details: { reason: "email_temporarily_unavailable" } })
+    }
+  })
+  it("the attempt is recorded before the code is compared (a comparison that throws still uses an attempt)", async () => {
+    await withEnv({ NODE_ENV: "test" }, async () => {
+      const c = container(), a = addr("order")
+      await startEmailSignIn(c, a, "en", null, "cust", "192.0.2.12")
+      const code = String(c.logger.info.mock.calls.at(-1)[0]).match(/code=(\d{6})/)![1]
+      const exploding: any = { toString() { throw new Error("comparison failed") } }
+      await expect(consumeEmailCode(c, a, exploding, "cust", "192.0.2.12")).rejects.toThrow("comparison failed")
+      const wrong = code === "000000" ? "000001" : "000000"
+      // Second attempt: 3 left, so the throwing comparison above was counted.
+      await expect(consumeEmailCode(c, a, wrong, "cust", "192.0.2.12")).rejects.toMatchObject({ details: { reason: "invalid_code", attempts_left: 3 } })
+    })
   })
 })
 

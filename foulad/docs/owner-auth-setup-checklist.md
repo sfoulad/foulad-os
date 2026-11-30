@@ -154,6 +154,21 @@ Adding variables starts a redeploy; that is safe because every switch stays off.
 | `CUSTOMER_APPLE_PRIVATE_KEY` | full content of the `.p8` file, including the BEGIN and END lines | 2.2 |
 | `CLOUDFLARE_EMAIL_API_TOKEN` | Cloudflare API token | 3.3 |
 
+4.1 **Storefront IP secret (prerequisite before email codes go to production).** The storefront Workers sign each
+shopper's IP for Core, so abuse limits count per shopper instead of per Cloudflare address. Without it the per-IP limits
+would treat every storefront shopper as one. Name: `SEDRA_STOREFRONT_IP_SECRET`; the same value goes in Railway and in
+every storefront Worker; Sedra never sees it. It must be different from the MCP gateway's secret.
+
+1. Generate a random value of at least 32 characters on your own computer, for example `openssl rand -base64 48` in a
+   terminal, or a 48-character random password from your password manager. Store it in your password manager.
+2. Railway: `sedra-backend` > Variables > New Variable: `SEDRA_STOREFRONT_IP_SECRET` = that value.
+3. Cloudflare ([Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)): Workers & Pages >
+   select the Worker > **Settings** > **Variables and Secrets** > **Add** > Type **Secret**, name
+   `SEDRA_STOREFRONT_IP_SECRET`, the same value > **Deploy**. Do this for each storefront Worker: `sedra-sites`,
+   `foulad-os-store-foulad`, `foulad-os-store-market`, `foulad-os-store-midad`.
+4. Tell Sedra-Core "storefront IP secret set". Sedra checks it end to end (a shopper's IP reaches Core as
+   `storefront_signed`) before asking you for `SEDRA_EMAIL_PRODUCTION=1`.
+
 Then tell Sedra-Core, in chat, only: "secrets entered", the Google project id, the Apple Key ID and Team ID, and the
 Cloudflare Account ID (none of these four are secret).
 
@@ -177,10 +192,11 @@ Non-secret configuration that Sedra-Core will set on `sedra-backend` after you c
 | `SEDRA_EMAIL_BILLING_DAY` | the day of the month your Cloudflare billing cycle starts (Billing page), so the cap follows the cycle in which the 3,000 are counted |
 | `SEDRA_EMAIL_DAILY_BUDGET`, `SEDRA_EMAIL_APP_DAILY_BUDGET`, `SEDRA_EMAIL_IP_DAILY_LIMIT` | defaults 120, 30, 20 unless you choose otherwise |
 
-**Activation switches stay OFF** (unset) until each method's validation passes
+**Activation switches stay OFF** (unset) until each method's validation passes, and `SEDRA_EMAIL_PRODUCTION` also
+needs the storefront IP secret (4.1) in place,
 (`shopper-auth-readiness.md`, section 5), and each needs your explicit go-ahead:
 `SEDRA_EMAIL_PRODUCTION`, `SEDRA_GOOGLE_PRODUCTION`, `SEDRA_APPLE_PRODUCTION`, `SEDRA_PHONE_PRODUCTION`. While a switch
-is off, `GET https://api.sedra.one/sedra/customer/auth/providers` reports that method `false` with
+is off (the storefront sign-in form for that method is hidden; this is expected), `GET https://api.sedra.one/sedra/customer/auth/providers` reports that method `false` with
 `methods.<m>.reason = "awaiting_validation"`, and no storefront, app or checkout offers it.
 
 Check after Sedra-Core sets them (anyone can run this; it reveals nothing secret):
