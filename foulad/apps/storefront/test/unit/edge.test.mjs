@@ -527,3 +527,35 @@ test("a 4xx on revalidation evicts the stored copy (a removed business is not se
   const r = await get(w, "/products/tea")
   assert.notEqual(r.res.status, 200, "the removed business's tenant was not served from a stale copy")
 })
+
+// ---------- phase B follow-up: Core's per-IP limit on the tenant read ----------
+
+test("a 429 from Core never evicts a cached copy and falls back to it like a 5xx", async () => {
+  core()
+  let w = (await fresh(workerFile)).default
+  await get(w, "/products/tea")
+  const t = realNow() + 10 * 60_000 // past fresh and stale-while-revalidate
+  Date.now = () => t
+  withCore((u) => (u.pathname === "/store/sedra/tenant" ? json({ message: "Too many requests" }, { status: 429 }) : null))
+  const r = await get(w, "/products/tea")
+  assert.equal(r.res.status, 200)
+  assert.match(r.res.headers.get("server-timing"), /core-tenant;dur=\d+;desc="stale-if-error"/)
+  w = (await fresh(workerFile)).default // new isolate: the copy is still in the data-centre cache
+  assert.equal((await get(w, "/products/tea")).res.status, 200)
+})
+
+test("Core calls, cached reads included, carry the shopper's signed IP when the Worker has the secret", async () => {
+  core()
+  const seen = []
+  withCore((u, init) => { if (u.pathname === "/store/sedra/tenant") seen.push(init.headers ?? {}); return null })
+  const w = (await fresh(workerFile)).default
+  const secret = "s".repeat(40)
+  const ctx = ctxStub()
+  await (await w.fetch(new Request("https://store.test/products/tea", { headers: { "cf-connecting-ip": "203.0.113.7" } }), { ...ENV, SEDRA_STOREFRONT_IP_SECRET: secret }, ctx)).text()
+  await Promise.allSettled(ctx.waits)
+  assert.equal(seen.length, 1)
+  const h = seen[0]
+  assert.equal(h["x-sedra-client-ip"], "203.0.113.7")
+  const { createHmac } = await import("node:crypto")
+  assert.equal(h["x-sedra-client-ip-sig"], createHmac("sha256", secret).update(`storefront:203.0.113.7.${h["x-sedra-client-ip-ts"]}`).digest("base64url"))
+})

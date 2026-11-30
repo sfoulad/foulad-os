@@ -26,12 +26,13 @@ export const RESOLVE_STALE_IF_ERROR_S = 15 * 60
 
 type Rule = { name: string; test: RegExp; fresh: number; swr: number; staleIfError?: number }
 /** The only Store API reads that may be cached at the edge (seconds). Anything not listed is never cached. */
+// The tenant carries Core's cache_version, so its window bounds how long any versioned change takes to show (60 s).
 export const EDGE_RULES: Rule[] = [
-  { name: "tenant", test: /^\/store\/sedra\/tenant$/, fresh: 60, swr: 60 },
+  { name: "tenant", test: /^\/store\/sedra\/tenant$/, fresh: 30, swr: 30 },
   { name: "site", test: /^\/store\/sedra\/site$/, fresh: 60, swr: 60 },
-  { name: "categories", test: /^\/store\/sedra\/categories$/, fresh: 120, swr: 120 },
+  { name: "categories", test: /^\/store\/sedra\/categories$/, fresh: 60, swr: 60 },
   { name: "products", test: /^\/store\/products$/, fresh: 30, swr: 30 },
-  { name: "delivery", test: /^\/store\/sedra\/delivery-options$/, fresh: 60, swr: 60 },
+  { name: "delivery", test: /^\/store\/sedra\/delivery-options$/, fresh: 30, swr: 30 },
   { name: "resolve", test: /^\/sedra\/sites\/resolve$/, fresh: 60, swr: 60, staleIfError: RESOLVE_STALE_IF_ERROR_S },
 ]
 
@@ -74,6 +75,8 @@ export type KeyParts = {
   /** Locale and currency the request asked for (query or cookie), "default" otherwise. */
   locale: string
   currency: string
+  /** Core's cache_version for the business once the tenant is known ("-" before): a change gives new keys. */
+  version?: string
 }
 
 /** Canonical cache identity: every input that could change the response. Query parameters are sorted by name. */
@@ -82,7 +85,7 @@ export function canonicalKey(k: KeyParts): string {
   const params = [...new URLSearchParams(q)]
   // Stable sort by name only: repeated parameters (id[]) keep their order.
   params.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
-  return JSON.stringify(["sf-edge-v1", k.api.replace(/\/$/, ""), p, params, k.pk, k.host.toLowerCase(), k.base, k.locale, k.currency])
+  return JSON.stringify(["sf-edge-v1", k.api.replace(/\/$/, ""), p, params, k.pk, k.host.toLowerCase(), k.base, k.locale, k.currency, k.version ?? "-"])
 }
 
 async function sha256Hex(s: string) {
@@ -131,6 +134,8 @@ export class Obs {
   readonly t0 = Date.now()
   calls: CallTiming[] = []
   base = ""
+  /** Anonymous HTML cache result (phase B): hit, miss, stale, stale-if-error or bypass, and why it was bypassed. */
+  html?: { status: CacheStatus; reason?: string }
   constructor(private ctx?: { waitUntil?: (p: Promise<unknown>) => void }) {}
   waitUntil(p: Promise<unknown>) {
     if (this.ctx?.waitUntil) this.ctx.waitUntil(p)
@@ -147,6 +152,7 @@ export class Obs {
     const coreMs = this.calls.length ? Math.max(...this.calls.map((c) => c.ms)) : 0
     const any = (...s: CacheStatus[]) => this.calls.some((c) => s.includes(c.cache))
     const cache = any("miss") ? "miss" : any("stale", "stale-if-error") ? "stale" : any("hit") ? "hit" : "none"
+    if (this.html) parts.push(`html;desc="${this.html.status}"`)
     parts.push(`cache;desc="${cache}"`, `core;dur=${coreMs}`, `total;dur=${totalMs}`)
     return parts.join(", ")
   }
@@ -175,6 +181,8 @@ export class Obs {
       cache_hit: count("hit"),
       cache_miss: count("miss"),
       cache_stale: count("stale") + count("stale-if-error"),
+      html: this.html?.status ?? null,
+      html_reason: this.html?.reason,
       calls: this.calls.map((c) => ({ n: c.name, ms: c.ms, cache: c.cache, s: c.status })),
     }))
     return out
@@ -284,7 +292,8 @@ export async function coreCall(r: CoreRequest): Promise<CoreResult> {
   const fetchAndStore = async (): Promise<{ status: number; ok: boolean; body: string; stored: boolean }> => {
     const res = await r.send(r.url, r.init)
     const body = await res.text()
-    if (res.status >= 400 && res.status < 500) {
+    // 429 (Core's per-IP limit) says nothing about the data: it never evicts, and falls back like a 5xx below.
+    if (res.status >= 400 && res.status < 500 && res.status !== 429) {
       // Gone or no longer allowed (a removed product, a suspended business): drop the stored copy so it is never
       // served again, by stale-while-revalidate or stale-if-error.
       l1.delete(canon)
@@ -322,7 +331,7 @@ export async function coreCall(r: CoreRequest): Promise<CoreResult> {
 
   try {
     const res = await fetchAndStore()
-    if (res.status >= 500 && entry) return done({ status: 200, ok: true, json: parse(entry.body), cache: "stale-if-error" })
+    if ((res.status >= 500 || res.status === 429) && entry) return done({ status: 200, ok: true, json: parse(entry.body), cache: "stale-if-error" })
     return done({ status: res.status, ok: res.ok, json: parse(res.body), cache: "miss" })
   } catch (e) {
     if (entry) return done({ status: 200, ok: true, json: parse(entry.body), cache: "stale-if-error" })

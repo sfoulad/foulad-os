@@ -5,6 +5,7 @@ import { getCookie, setCookie, deleteCookie } from "hono/cookie"
 import { secureHeaders } from "hono/secure-headers"
 import { Store, StoreApiError, resolveSite, type Env, type KeyHints } from "./medusa"
 import { Obs, routeOf } from "./edge"
+import { CLIENT_HEADERS, htmlCache } from "./html-cache"
 import { readEdgeHealth, runEdgeProbe } from "./edge-probe"
 import { handleAddress } from "./address"
 import { t, loc, money, fmt, type Locale } from "./i18n"
@@ -47,8 +48,13 @@ app.use("*", async (c, next) => {
   }
   await next()
   // Pages may include cart/customer state: never cache HTML at any shared cache.
-  if (!c.res.headers.has("cache-control")) c.res.headers.set("cache-control", "private, no-store")
+  if (!c.res.headers.has("cache-control")) c.res.headers.set("cache-control", CLIENT_HEADERS["cache-control"])
+  // Pages differ by cookie (language, cart, account): no cache downstream may share one shopper's page with another.
+  if ((c.res.headers.get("content-type") ?? "").includes("text/html")) c.res.headers.append("vary", CLIENT_HEADERS.vary)
 })
+
+// Anonymous HTML cache (phase B, development only: HTML_CACHE=1). See html-cache.ts.
+app.use("*", htmlCache({ store: (c) => storeOf(c), refetch: (req, env, ctx) => app.fetch(req, env, ctx) }))
 
 /** Inputs that scope public cache keys for this request: host, base path, requested locale and currency. */
 function keyHints(c: C): KeyHints {
