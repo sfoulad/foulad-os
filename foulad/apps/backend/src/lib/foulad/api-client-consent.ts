@@ -5,6 +5,8 @@ import { generateSecret } from "./keys"
 import { resolveTenant } from "./pipeline"
 import { merchantOnlyActor } from "./merchant-only"
 import { TENANT_MODULE } from "../../modules/tenant"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
+import crypto from "crypto"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 
 /**
@@ -37,7 +39,31 @@ export type PendingRequest = {
   scopes: Scope[]
   tenants: Record<string, Role>
   approved: Record<string, { role: Role; scopes: Scope[] }>
+  /** Changes on every write; decisions are applied only if it is unchanged (no double finalization). */
+  rev?: string
 }
+const newRev = () => crypto.randomBytes(8).toString("hex")
+
+/**
+ * Compare-and-set of the pending request: writes `next` (the whole JSON column) only if the stored request still has
+ * the revision this decision was based on. With Postgres it is one conditional UPDATE, so two owners deciding at the
+ * same moment cannot both finalize. Returns false when someone else decided first.
+ */
+async function casPending(c: C, svc: any, client: any, p: PendingRequest, next: Record<string, unknown>) {
+  let pg: any
+  try { pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION) } catch { pg = undefined }
+  if (pg?.raw) {
+    const { rows } = await pg.raw(
+      `update "foulad_api_client" set "scopes" = ?::jsonb, "updated_at" = now() where "id" = ? and "deleted_at" is null and "status" = 'active' and coalesce("scopes"->'pending'->>'rev', '') = ? returning "id"`,
+      [JSON.stringify(next), client.id, p.rev ?? ""])
+    return rows.length === 1
+  }
+  const [fresh] = await svc.listApiClients({ id: client.id }, { take: 1 })
+  if (!fresh || fresh.status !== "active" || (pendingOf(fresh)?.rev ?? "") !== (p.rev ?? "")) return false
+  await svc.updateApiClients({ id: client.id, scopes: next })
+  return true
+}
+const decidedElsewhere = () => new FouladError("conflict", "This request was just decided by someone else; reload it", { reason: "decided_concurrently" })
 
 export const pendingOf = (client: any): PendingRequest | null => (client?.scopes?.pending && typeof client.scopes.pending === "object" ? client.scopes.pending : null)
 /** A key waiting for its first activation is unusable everywhere. (An expansion request leaves the current grant working.) */
@@ -100,7 +126,7 @@ export async function requestConsoleIssuance(c: C, admin: Actor, b: z.infer<type
   const scopes = [...new Set(presetScopes(b.preset, b.scopes as Scope[]))]
   if (!scopes.length) throw new FouladError("invalid_input", "At least one scope is required")
   const now = new Date()
-  const pending: PendingRequest = { kind: "activation", purpose: b.purpose, requested_by: admin.id, requested_at: now.toISOString(), expires_at: new Date(now.getTime() + PENDING_TTL_DAYS * 864e5).toISOString(), scopes, tenants, approved: {} }
+  const pending: PendingRequest = { kind: "activation", purpose: b.purpose, requested_by: admin.id, requested_at: now.toISOString(), expires_at: new Date(now.getTime() + PENDING_TTL_DAYS * 864e5).toISOString(), scopes, tenants, approved: {}, rev: newRev() }
   const secret = generateSecret(b.kind === "integration" ? "int" : "ai")
   const svc = c.resolve(TENANT_MODULE)
   // No memberships until owners approve: the key reaches nothing even before the pending check.
@@ -122,9 +148,15 @@ export async function requestConsoleIssuance(c: C, admin: Actor, b: z.infer<type
 export async function requestConsoleChange(c: C, admin: Actor, id: string, b: z.infer<typeof ChangeRequestBody>) {
   if (admin.type !== "user" || !admin.platformAdmin) throw new FouladError("forbidden", "Platform administrators only")
   const svc = c.resolve(TENANT_MODULE)
-  const [client] = await svc.listApiClients({ id }, { take: 1 })
+  let [client] = await svc.listApiClients({ id }, { take: 1 })
   if (!client || client.status !== "active") throw new FouladError("not_found", "API client not found")
-  if (pendingOf(client)) throw new FouladError("conflict", "A request for this credential is already waiting for the owners", { reason: "already_pending" })
+  const waiting = pendingOf(client)
+  if (waiting && expired(waiting)) {
+    // An expired request never blocks: expire it (audited), then carry on with this change.
+    await expire(c, svc, client, waiting)
+    ;[client] = await svc.listApiClients({ id }, { take: 1 })
+    if (!client || client.status !== "active") throw new FouladError("conflict", "The credential's activation request expired; it was revoked", { reason: "expired" })
+  } else if (waiting) throw new FouladError("conflict", "A request for this credential is already waiting for the owners", { reason: "already_pending" })
   const members = await svc.listTenantMembers({ actor_type: "api_client", actor_id: id }, { take: 100 })
   const current: Record<string, Role> = Object.fromEntries(members.map((m: any) => [m.tenant_id, m.role]))
   const curScopes: Scope[] = client.scopes?.scopes ?? []
@@ -138,31 +170,32 @@ export async function requestConsoleChange(c: C, admin: Actor, id: string, b: z.
       next[tenant.id] = t.role
     }
   }
+  // 1. Every reduction applies at once: removed businesses, lower roles, fewer scopes.
+  const reducedScopes = curScopes.filter((s) => nextScopes.includes(s))
+  const reducedTenants: string[] = []
+  for (const m of members) {
+    if (!next[m.tenant_id]) { await svc.deleteTenantMembers([m.id]); reducedTenants.push(m.tenant_id) }
+    else if (ROLE_RANK[next[m.tenant_id]] < ROLE_RANK[m.role]) { await svc.updateTenantMembers({ id: m.id, role: next[m.tenant_id] }); reducedTenants.push(m.tenant_id) }
+  }
+  const scopesReduced = reducedScopes.length !== curScopes.length
+  if (scopesReduced) await svc.updateApiClients({ id, scopes: { ...(client.scopes ?? {}), scopes: reducedScopes } })
+  for (const tid of scopesReduced ? Object.keys(current) : reducedTenants) {
+    await auditEvent(c, admin, tid, "api_clients.reduce", { api_client_id: id, purpose: b.purpose, scopes: reducedScopes, role: next[tid] ?? null, removed: !next[tid] }, { applied: true })
+  }
+  // 2. Anything wider (a new scope, a higher role, another business) goes to the owners.
   const addsScopes = nextScopes.some((s) => !curScopes.includes(s))
   const widened = Object.entries(next).filter(([tid, role]) => !current[tid] || ROLE_RANK[role] > ROLE_RANK[current[tid]]).map(([tid]) => tid)
+  const tenantsNow = Object.entries(next).map(([tenant_id, role]) => ({ tenant_id, role: current[tenant_id] && ROLE_RANK[role] > ROLE_RANK[current[tenant_id]] ? current[tenant_id] : role })).filter((t) => current[t.tenant_id])
   if (!addsScopes && !widened.length) {
-    // Reduction: applies immediately.
-    const removed = members.filter((m: any) => !next[m.tenant_id])
-    if (removed.length) await svc.deleteTenantMembers(removed.map((m: any) => m.id))
-    for (const m of members) if (next[m.tenant_id] && next[m.tenant_id] !== m.role) await svc.updateTenantMembers({ id: m.id, role: next[m.tenant_id] })
-    await svc.updateApiClients({ id, scopes: { ...(client.scopes ?? {}), scopes: nextScopes } })
-    for (const tid of Object.keys(current)) await auditEvent(c, admin, tid, "api_clients.reduce", { api_client_id: id, purpose: b.purpose, scopes: nextScopes, role: next[tid] ?? null }, { applied: true })
-    return { id, status: "active" as const, applied: "reduction", scopes: nextScopes, tenants: Object.entries(next).map(([tenant_id, role]) => ({ tenant_id, role })) }
+    return { id, status: "active" as const, applied: "reduction", scopes: reducedScopes, tenants: tenantsNow }
   }
-  // Removals in the same change are reductions: they apply at once.
-  const dropped = members.filter((m: any) => !next[m.tenant_id])
-  if (dropped.length) {
-    await svc.deleteTenantMembers(dropped.map((m: any) => m.id))
-    for (const m of dropped) await auditEvent(c, admin, m.tenant_id, "api_clients.reduce", { api_client_id: id, purpose: b.purpose, removed: true }, { applied: true })
-  }
-  // Expansion: every business whose grant would widen must approve (all of them when scopes are added).
   const ask = addsScopes ? Object.keys(next) : widened
   const now = new Date()
-  const pending: PendingRequest = { kind: "expansion", purpose: b.purpose, requested_by: admin.id, requested_at: now.toISOString(), expires_at: new Date(now.getTime() + PENDING_TTL_DAYS * 864e5).toISOString(), scopes: nextScopes, tenants: Object.fromEntries(ask.map((t) => [t, next[t]])), approved: {} }
-  await svc.updateApiClients({ id, scopes: { ...(client.scopes ?? {}), pending } })
+  const pending: PendingRequest = { kind: "expansion", purpose: b.purpose, requested_by: admin.id, requested_at: now.toISOString(), expires_at: new Date(now.getTime() + PENDING_TTL_DAYS * 864e5).toISOString(), scopes: nextScopes, tenants: Object.fromEntries(ask.map((t) => [t, next[t]])), approved: {}, rev: newRev() }
+  await svc.updateApiClients({ id, scopes: { ...(client.scopes ?? {}), scopes: reducedScopes, pending } })
   for (const tid of ask) await auditEvent(c, admin, tid, "api_clients.change_requested", { api_client_id: id, purpose: b.purpose, scopes: nextScopes, role: next[tid] }, { status: "pending_approval", expires_at: pending.expires_at })
   await notifyOwners(c, ask, client.name, "asked for wider access for the credential", id)
-  return { id, status: "pending_expansion" as const, waiting_for: ask, activation_expires_at: pending.expires_at }
+  return { id, status: "pending_expansion" as const, ...(reducedTenants.length || scopesReduced ? { applied: "reduction", scopes: reducedScopes, tenants: tenantsNow } : {}), waiting_for: ask, activation_expires_at: pending.expires_at }
 }
 
 function ownerOnly(actorIn: Actor, tenantId: string) {
@@ -183,9 +216,17 @@ async function loadPending(c: C, tenantId: string, id: string) {
 
 /** Expired requests: an activation revokes the never-used key; an expansion is dropped (the current grant stays). Audited. */
 async function expire(c: C, svc: any, client: any, p: PendingRequest) {
-  if (p.kind === "activation") await svc.updateApiClients({ id: client.id, status: "revoked", scopes: { ...(client.scopes ?? {}), pending: null } })
-  else await svc.updateApiClients({ id: client.id, scopes: { ...(client.scopes ?? {}), pending: null } })
+  if (!(await casPending(c, svc, client, p, { ...(client.scopes ?? {}), pending: null }))) return
+  if (p.kind === "activation") await svc.updateApiClients({ id: client.id, status: "revoked" })
   for (const tid of Object.keys({ ...p.tenants, ...p.approved })) await auditEvent(c, { type: "system", id: "sedra" }, tid, "api_clients.request_expired", { api_client_id: client.id, kind: p.kind }, { status: p.kind === "activation" ? "revoked" : "dropped" })
+}
+
+/** The administrator behind a request, as the owner must see them: name and email, not only an id. */
+async function issuerOf(c: C, userId: string) {
+  let u: any = null
+  try { [u] = (await c.resolve(Modules.USER)?.listUsers({ id: userId }, { take: 1 })) ?? [] } catch { u = null }
+  const name = u ? [u.first_name, u.last_name].filter(Boolean).join(" ") || null : null
+  return { id: userId, name, email: u?.email ?? null, role: "Sedra platform administrator" }
 }
 
 /** What an owner sees before deciding: permissions, role, purpose, issuer and expiry. */
@@ -201,7 +242,7 @@ export async function pendingRequestsFor(c: C, actorIn: Actor, tenantId: string)
     const current = p.kind === "expansion" ? (await svc.listTenantMembers({ actor_type: "api_client", actor_id: cl.id, tenant_id: tenantId }, { take: 1 }))[0]?.role ?? null : null
     out.push({
       api_client_id: cl.id, name: cl.name, kind: cl.kind, key_prefix: cl.key_prefix, request: p.kind,
-      purpose: p.purpose, issued_by: p.requested_by, requested_at: p.requested_at, expires_at: p.expires_at, credential_expires_at: cl.expires_at,
+      purpose: p.purpose, issued_by: await issuerOf(c, p.requested_by), requested_at: p.requested_at, expires_at: p.expires_at, credential_expires_at: cl.expires_at,
       requested: { role: p.tenants[tenantId], scopes: p.scopes }, current: p.kind === "expansion" ? { role: current, scopes: cl.scopes?.scopes ?? [] } : null,
     })
   }
@@ -221,11 +262,15 @@ export async function approveRequest(c: C, actorIn: Actor, tenantId: string, id:
   const tenants = { ...p.tenants }
   delete tenants[tenantId]
   const approved = { ...p.approved, [tenantId]: { role, scopes } }
-  await auditEvent(c, actorIn, tenantId, "api_clients.approve", { api_client_id: id, kind: p.kind, requested: { role: requestedRole, scopes: p.scopes } }, { granted: { role, scopes }, reduced: role !== requestedRole || scopes.length !== p.scopes.length })
+  const auditApprove = () => auditEvent(c, actorIn, tenantId, "api_clients.approve", { api_client_id: id, kind: p.kind, requested: { role: requestedRole, scopes: p.scopes } }, { granted: { role, scopes }, reduced: role !== requestedRole || scopes.length !== p.scopes.length })
   if (Object.keys(tenants).length) {
-    await svc.updateApiClients({ id, scopes: { ...(client.scopes ?? {}), pending: { ...p, tenants, approved } } })
+    if (!(await casPending(c, svc, client, p, { ...(client.scopes ?? {}), pending: { ...p, tenants, approved, rev: newRev() } }))) throw decidedElsewhere()
+    await auditApprove()
     return { id, status: p.kind === "activation" ? ("pending_activation" as const) : ("pending_expansion" as const), waiting_for: Object.keys(tenants) }
   }
+  // The last decision claims the request first: only one finalization can ever happen.
+  if (!(await casPending(c, svc, client, p, { ...(client.scopes ?? {}), pending: null }))) throw decidedElsewhere()
+  await auditApprove()
   return finalize(c, svc, client, p, approved)
 }
 
@@ -246,7 +291,13 @@ async function finalize(c: C, svc: any, client: any, p: PendingRequest, approved
       else await svc.createTenantMembers({ tenant_id: t, actor_type: "api_client", actor_id: client.id, role: approved[t].role })
     }
   } else {
-    if (tids.length) await svc.createTenantMembers(tids.map((t) => ({ tenant_id: t, actor_type: "api_client", actor_id: client.id, role: approved[t].role })))
+    // Never a second membership row for the same business.
+    const existing = await svc.listTenantMembers({ actor_type: "api_client", actor_id: client.id }, { take: 100 })
+    for (const t of tids) {
+      const m = existing.find((x: any) => x.tenant_id === t)
+      if (m) await svc.updateTenantMembers({ id: m.id, role: approved[t].role })
+      else await svc.createTenantMembers({ tenant_id: t, actor_type: "api_client", actor_id: client.id, role: approved[t].role })
+    }
   }
   if (!tids.length || !scopes.length) {
     if (p.kind === "activation") {
@@ -264,16 +315,20 @@ async function finalize(c: C, svc: any, client: any, p: PendingRequest, approved
 export async function rejectRequest(c: C, actorIn: Actor, tenantId: string, id: string) {
   ownerOnly(actorIn, tenantId)
   const { svc, client, p } = await loadPending(c, tenantId, id)
-  await auditEvent(c, actorIn, tenantId, "api_clients.reject", { api_client_id: id, kind: p.kind, requested: { role: p.tenants[tenantId], scopes: p.scopes } }, { rejected: true })
+  const auditReject = () => auditEvent(c, actorIn, tenantId, "api_clients.reject", { api_client_id: id, kind: p.kind, requested: { role: p.tenants[tenantId], scopes: p.scopes } }, { rejected: true })
   if (p.kind === "expansion") {
-    await svc.updateApiClients({ id, scopes: { ...(client.scopes ?? {}), pending: null } })
+    if (!(await casPending(c, svc, client, p, { ...(client.scopes ?? {}), pending: null }))) throw decidedElsewhere()
+    await auditReject()
     return { id, status: "active" as const, expansion: "rejected" }
   }
   const tenants = { ...p.tenants }
   delete tenants[tenantId]
   if (Object.keys(tenants).length) {
-    await svc.updateApiClients({ id, scopes: { ...(client.scopes ?? {}), pending: { ...p, tenants } } })
+    if (!(await casPending(c, svc, client, p, { ...(client.scopes ?? {}), pending: { ...p, tenants, rev: newRev() } }))) throw decidedElsewhere()
+    await auditReject()
     return { id, status: "pending_activation" as const, waiting_for: Object.keys(tenants) }
   }
+  if (!(await casPending(c, svc, client, p, { ...(client.scopes ?? {}), pending: null }))) throw decidedElsewhere()
+  await auditReject()
   return finalize(c, svc, client, p, p.approved)
 }
