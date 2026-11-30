@@ -1,0 +1,323 @@
+/**
+ * Edge layer for Store API calls (AR-03 phase A, AR-12, AR-13).
+ *
+ * - Public, non-personalised reads (tenant, site, categories, product lists and product by handle, delivery options,
+ *   address/host resolution) are cached per Cloudflare data centre with the Workers Cache API, behind a small
+ *   isolate-local copy. Short fresh TTLs, a short stale-while-revalidate window, and a longer stale-if-error window.
+ * - Everything else (carts, customers, orders, auth, previews, any call carrying a customer token, any non-GET)
+ *   bypasses the cache entirely and is never served stale.
+ * - Every Core call is timed; the timings feed `Server-Timing` and one structured log line per request (colo and
+ *   country included, so Gulf latency can be read from Workers Observability). Timeouts are the storefront's single
+ *   mechanism in medusa.ts (`send`/`timeoutFor`, SFX-15); this layer only adds caching and the stale fallback on top.
+ *
+ * HTML is NOT cached here (phase B needs owner approval).
+ */
+
+export type CacheStatus = "hit" | "miss" | "stale" | "stale-if-error" | "bypass"
+export type CallTiming = { name: string; ms: number; cache: CacheStatus; status: number }
+
+/** How long a public read may be served stale when Core is failing or too slow. */
+export const STALE_IF_ERROR_S = 6 * 60 * 60
+
+type Rule = { name: string; test: RegExp; fresh: number; swr: number }
+/** The only Store API reads that may be cached at the edge (seconds). Anything not listed is never cached. */
+export const EDGE_RULES: Rule[] = [
+  { name: "tenant", test: /^\/store\/sedra\/tenant$/, fresh: 60, swr: 60 },
+  { name: "site", test: /^\/store\/sedra\/site$/, fresh: 60, swr: 60 },
+  { name: "categories", test: /^\/store\/sedra\/categories$/, fresh: 120, swr: 120 },
+  { name: "products", test: /^\/store\/products$/, fresh: 30, swr: 30 },
+  { name: "delivery", test: /^\/store\/sedra\/delivery-options$/, fresh: 60, swr: 60 },
+  { name: "resolve", test: /^\/sedra\/sites\/resolve$/, fresh: 60, swr: 60 },
+]
+
+/** Query parameters that make a read personal or unpublished: such reads are never cached. */
+const PRIVATE_PARAMS = ["preview", "cart_id", "customer_id", "token"]
+
+/** A short name for a Core call, used in Server-Timing and logs (never the full path or query). */
+export function callName(path: string): string {
+  const p = path.split("?")[0]
+  const rule = EDGE_RULES.find((r) => r.test.test(p))
+  if (rule) return rule.name
+  if (p.startsWith("/store/carts")) return "cart"
+  if (p.startsWith("/store/sedra/payment-providers")) return "payments"
+  if (p.startsWith("/store/orders") || p.startsWith("/store/sedra/orders")) return "orders"
+  if (p.startsWith("/sedra/customer") || p.startsWith("/store/customers") || p.startsWith("/auth/")) return "customer"
+  if (p.startsWith("/store/shipping-options")) return "shipping"
+  if (p.startsWith("/store/payment-collections")) return "payment"
+  return "core"
+}
+
+/** The edge rule for a read, or null when it must not be cached. */
+export function edgeRule(method: string, pathWithQuery: string, hasAuth: boolean): Rule | null {
+  if (method !== "GET" || hasAuth) return null
+  const [p, q = ""] = pathWithQuery.split("?")
+  const params = new URLSearchParams(q)
+  if (PRIVATE_PARAMS.some((k) => params.has(k))) return null
+  return EDGE_RULES.find((r) => r.test.test(p)) ?? null
+}
+
+export type KeyParts = {
+  /** Store API base URL (environment). */
+  api: string
+  /** Path and query of the read. */
+  path: string
+  /** Publishable key: selects the business and its sales channel. */
+  pk: string
+  /** Host and base path the shopper is on (tenant scope on shared origins). */
+  host: string
+  base: string
+  /** Locale and currency the request asked for (query or cookie), "default" otherwise. */
+  locale: string
+  currency: string
+}
+
+/** Canonical cache identity: every input that could change the response. Query parameters are sorted by name. */
+export function canonicalKey(k: KeyParts): string {
+  const [p, q = ""] = k.path.split("?")
+  const params = [...new URLSearchParams(q)]
+  // Stable sort by name only: repeated parameters (id[]) keep their order.
+  params.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+  return JSON.stringify(["sf-edge-v1", k.api.replace(/\/$/, ""), p, params, k.pk, k.host.toLowerCase(), k.base, k.locale, k.currency])
+}
+
+async function sha256Hex(s: string) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("")
+}
+
+/** Cache API key: a URL on the shopper's own host (so it stays inside the zone), named by the key's hash. */
+export async function cacheKeyUrl(k: KeyParts) {
+  return `https://${k.host.toLowerCase()}/__sedra-edge/v1/${await sha256Hex(canonicalKey(k))}`
+}
+
+export type StorePolicy = { fresh: number; shared: boolean } | null
+
+function directives(v: string) {
+  const cc = v.toLowerCase()
+  const has = (d: string) => new RegExp(`(^|[\\s,])${d}($|[\\s,=])`).test(cc)
+  const num = (d: string) => { const m = new RegExp(`(?:^|[\\s,])${d}=(\\d+)`).exec(cc); return m ? Number(m[1]) : null }
+  return { has, num }
+}
+
+/**
+ * How Core's response may be stored. Core's own words win:
+ * - `Sedra-Edge-Cache-Control` (a targeted field, RFC 9213 style, addressed to this storefront edge whose keys carry
+ *   the publishable key) takes precedence when present;
+ * - otherwise `Cache-Control`: `no-store` / `no-cache` / `max-age=0` mean never store; `private` means the isolate copy
+ *   only (what the storefront already did before), never the shared Cache API;
+ * - a `max-age` / `s-maxage` shortens our TTL, it never lengthens it.
+ * Set-Cookie or any status other than 200: never stored.
+ */
+export function storePolicy(status: number, headers: Headers, ruleFresh: number): StorePolicy {
+  if (status !== 200 || headers.has("set-cookie")) return null
+  const targeted = headers.get("sedra-edge-cache-control")
+  const cc = targeted ?? headers.get("cache-control")
+  if (!cc) return { fresh: ruleFresh, shared: true }
+  const d = directives(cc)
+  if (d.has("no-store") || d.has("no-cache")) return null
+  const age = (targeted ? null : d.num("s-maxage")) ?? d.num("max-age")
+  if (age === 0) return null
+  const fresh = age ? Math.min(age, ruleFresh) : ruleFresh
+  return { fresh, shared: !d.has("private") }
+}
+
+/** Per-request observability: Core call timings, cache results, Server-Timing and the log line. */
+export class Obs {
+  readonly t0 = Date.now()
+  calls: CallTiming[] = []
+  base = ""
+  constructor(private ctx?: { waitUntil?: (p: Promise<unknown>) => void }) {}
+  waitUntil(p: Promise<unknown>) {
+    if (this.ctx?.waitUntil) this.ctx.waitUntil(p)
+    else p.catch(() => undefined)
+  }
+  get canDefer() {
+    return !!this.ctx?.waitUntil
+  }
+  record(t: CallTiming) {
+    this.calls.push(t)
+  }
+  serverTiming(totalMs: number) {
+    const parts = this.calls.map((c) => `core-${c.name};dur=${c.ms};desc="${c.cache}"`)
+    const coreMs = this.calls.length ? Math.max(...this.calls.map((c) => c.ms)) : 0
+    const cache = this.calls.some((c) => c.cache === "miss") ? "miss" : this.calls.some((c) => c.cache !== "bypass") ? "hit" : "none"
+    parts.push(`cache;desc="${cache}"`, `core;dur=${coreMs}`, `total;dur=${totalMs}`)
+    return parts.join(", ")
+  }
+  /** Finishes the request: adds Server-Timing and writes one JSON log line (no query strings, cookies or tokens). */
+  finish(req: Request, res: Response, route: string) {
+    const ms = Date.now() - this.t0
+    let out = res
+    try {
+      out = new Response(res.body, res)
+      out.headers.set("server-timing", this.serverTiming(ms))
+    } catch {}
+    const cf = (req as any).cf ?? {}
+    const count = (s: CacheStatus) => this.calls.filter((c) => c.cache === s).length
+    console.log(JSON.stringify({
+      msg: "storefront.request",
+      method: req.method,
+      host: new URL(req.url).hostname,
+      base: this.base || undefined,
+      route,
+      status: res.status,
+      ms,
+      colo: cf.colo ?? null,
+      country: cf.country ?? null,
+      core_calls: this.calls.length,
+      core_ms: this.calls.reduce((s, c) => s + c.ms, 0),
+      cache_hit: count("hit"),
+      cache_miss: count("miss"),
+      cache_stale: count("stale") + count("stale-if-error"),
+      calls: this.calls.map((c) => ({ n: c.name, ms: c.ms, cache: c.cache, s: c.status })),
+    }))
+    return out
+  }
+}
+
+/** Route shape for logs: the first segment, then placeholders (no handles, ids or queries). */
+export function routeOf(pathname: string) {
+  const segs = pathname.split("/").filter(Boolean)
+  if (!segs.length) return "/"
+  return "/" + [segs[0], ...segs.slice(1).map(() => ":p")].join("/")
+}
+
+export type CoreResult = { status: number; ok: boolean; json: any; cache: CacheStatus }
+
+type Entry = { storedAt: number; fresh: number; swr: number; body: string }
+const l1 = new Map<string, Entry>()
+const L1_MAX = 500
+const refreshing = new Set<string>()
+
+/** Exposed for tests. */
+export function resetEdgeState() {
+  l1.clear()
+  refreshing.clear()
+}
+
+function edgeCache(enabled: boolean): Cache | null {
+  if (!enabled) return null
+  try {
+    return (globalThis as any).caches?.default ?? null
+  } catch {
+    return null
+  }
+}
+
+const parse = (body: string) => {
+  try {
+    return JSON.parse(body)
+  } catch {
+    return {}
+  }
+}
+
+export type CoreRequest = {
+  url: string
+  path: string
+  init: RequestInit
+  /** The storefront's fetch with its timeout (throws on timeout or network failure). */
+  send: (url: string, init: RequestInit) => Promise<Response>
+  method: string
+  hasAuth: boolean
+  key: Omit<KeyParts, "path" | "api"> & { api: string }
+  obs?: Obs
+  /** false: skip the Cache API (kill switch EDGE_CACHE=0); the isolate copy and timeouts still apply. */
+  edge: boolean
+}
+
+/**
+ * Performs one Core call. Public reads go through the edge cache with stale-while-revalidate and
+ * stale-if-error; everything else is an uncached call. A timeout or network failure (thrown by `send`) is
+ * rethrown unless a public read has a stale copy to fall back to.
+ */
+export async function coreCall(r: CoreRequest): Promise<CoreResult> {
+  const name = callName(r.path)
+  const t = Date.now()
+  const rule = edgeRule(r.method, r.path, r.hasAuth)
+  const done = (res: CoreResult) => {
+    r.obs?.record({ name, ms: Date.now() - t, cache: res.cache, status: res.status })
+    return res
+  }
+  if (!rule) {
+    try {
+      const res = await r.send(r.url, r.init)
+      const json = await res.json().catch(() => ({}))
+      return done({ status: res.status, ok: res.ok, json, cache: "bypass" })
+    } catch (e) {
+      r.obs?.record({ name, ms: Date.now() - t, cache: "bypass", status: 503 })
+      throw e
+    }
+  }
+
+  const parts: KeyParts = { ...r.key, path: r.path }
+  const canon = canonicalKey(parts)
+  const now = Date.now()
+  const cache = edgeCache(r.edge)
+  const keyUrl = cache ? await cacheKeyUrl(parts) : ""
+
+  let entry: Entry | null = l1.get(canon) ?? null
+  if (entry && now - entry.storedAt > (entry.fresh + entry.swr + STALE_IF_ERROR_S) * 1000) entry = null
+  if (entry && now - entry.storedAt < entry.fresh * 1000) return done({ status: 200, ok: true, json: parse(entry.body), cache: "hit" })
+  if (cache) {
+    try {
+      const m = await cache.match(keyUrl)
+      if (m) {
+        const e: Entry = { storedAt: Number(m.headers.get("x-sedra-stored-at")), fresh: Number(m.headers.get("x-sedra-fresh")), swr: Number(m.headers.get("x-sedra-swr")), body: await m.text() }
+        if (!entry || e.storedAt > entry.storedAt) entry = e
+      }
+    } catch {}
+  }
+  if (entry && now - entry.storedAt < entry.fresh * 1000) {
+    remember(canon, entry)
+    return done({ status: 200, ok: true, json: parse(entry.body), cache: "hit" })
+  }
+
+  const fetchAndStore = async (): Promise<{ status: number; ok: boolean; body: string; stored: boolean }> => {
+    const res = await r.send(r.url, r.init)
+    const body = await res.text()
+    let stored = false
+    const policy = storePolicy(res.status, res.headers, rule.fresh)
+    if (policy) {
+      const fresh = policy.fresh
+      const e: Entry = { storedAt: Date.now(), fresh, swr: rule.swr, body }
+      remember(canon, e)
+      stored = true
+      if (cache && policy.shared) {
+        const put = cache.put(keyUrl, new Response(body, {
+          headers: {
+            "content-type": "application/json",
+            "cache-control": `public, max-age=${fresh + rule.swr + STALE_IF_ERROR_S}`,
+            "x-sedra-stored-at": String(e.storedAt), "x-sedra-fresh": String(fresh), "x-sedra-swr": String(rule.swr),
+          },
+        })).catch(() => undefined)
+        r.obs?.waitUntil(put)
+      }
+    }
+    return { status: res.status, ok: res.ok, body, stored }
+  }
+
+  // Stale but within the revalidation window: answer now, refresh in the background.
+  if (entry && now - entry.storedAt < (entry.fresh + entry.swr) * 1000 && r.obs?.canDefer) {
+    if (!refreshing.has(canon)) {
+      refreshing.add(canon)
+      r.obs.waitUntil(fetchAndStore().catch(() => undefined).finally(() => refreshing.delete(canon)))
+    }
+    return done({ status: 200, ok: true, json: parse(entry.body), cache: "stale" })
+  }
+
+  try {
+    const res = await fetchAndStore()
+    if (res.status >= 500 && entry) return done({ status: 200, ok: true, json: parse(entry.body), cache: "stale-if-error" })
+    return done({ status: res.status, ok: res.ok, json: parse(res.body), cache: "miss" })
+  } catch (e) {
+    if (entry) return done({ status: 200, ok: true, json: parse(entry.body), cache: "stale-if-error" })
+    r.obs?.record({ name, ms: Date.now() - t, cache: "miss", status: 503 })
+    throw e
+  }
+}
+
+function remember(canon: string, e: Entry) {
+  if (l1.size >= L1_MAX) l1.clear()
+  l1.set(canon, e)
+}

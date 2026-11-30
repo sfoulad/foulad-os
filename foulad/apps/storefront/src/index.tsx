@@ -3,7 +3,9 @@ import type { Context } from "hono"
 import type { FC } from "hono/jsx"
 import { getCookie, setCookie, deleteCookie } from "hono/cookie"
 import { secureHeaders } from "hono/secure-headers"
-import { Store, StoreApiError, type Env } from "./medusa"
+import { Store, StoreApiError, resolveSite, type Env, type KeyHints } from "./medusa"
+import { Obs, routeOf } from "./edge"
+import { readEdgeHealth, runEdgeProbe } from "./edge-probe"
 import { handleAddress } from "./address"
 import { t, loc, money, fmt, type Locale } from "./i18n"
 import { Layout, ProductCard, Totals, inStockFirst, lineAmount, shelfPrice, variantPrice, variantStock, vatFactor, withVat, type Ctx } from "./views"
@@ -23,9 +25,12 @@ app.use("*", async (c, next) => {
   const host = new URL(c.req.url).hostname.toLowerCase()
   let hit = hostCache.get(host)
   if (!hit || Date.now() - hit.at > 60_000) {
-    const r = await fetch(`${c.env.MEDUSA_URL.replace(/\/$/, "")}/sedra/sites/resolve?host=${encodeURIComponent(host)}`, { signal: AbortSignal.timeout(3_000) }).catch(() => null)
-    if (!r) return c.text("Temporarily unavailable. Please try again. / غير متاح مؤقتًا. يرجى المحاولة مرة أخرى.", 503, { "retry-after": "30", "cache-control": "no-store" })
-    const j: any = r.ok ? await r.json().catch(() => null) : null
+    let j: any
+    try {
+      j = await resolveSite(c.env, { host }, { host, base: "", locale: "default", currency: "default" })
+    } catch {
+      return c.text("Temporarily unavailable. Please try again. / غير متاح مؤقتًا. يرجى المحاولة مرة أخرى.", 503, { "retry-after": "30", "cache-control": "no-store" })
+    }
     hit = { at: Date.now(), key: j?.publishable_key ?? null }
     if (hostCache.size > 1000) hostCache.clear()
     hostCache.set(host, hit)
@@ -48,25 +53,43 @@ app.use("*", async (c, next) => {
   if (!c.res.headers.has("cache-control")) c.res.headers.set("cache-control", "private, no-store")
 })
 
+/** Inputs that scope public cache keys for this request: host, base path, requested locale and currency. */
+function keyHints(c: C): KeyHints {
+  const qLang = c.req.query("lang")
+  const cLang = getCookie(c, "fos_lang")
+  const locale = qLang === "ar" || qLang === "en" ? qLang : cLang === "ar" || cLang === "en" ? cLang : "default"
+  // No shopper currency choice exists today (the region, and so the currency, is in the query of priced reads).
+  // If one is added, it must be set here so it becomes part of every public cache key.
+  return { host: new URL(c.req.url).hostname.toLowerCase(), base: c.env.BASE_PATH ?? "", locale, currency: "default" }
+}
+
+/** One Store client per request, so independent reads can start before context() and share its per-request memo. */
+const stores = new WeakMap<object, Store>()
+function storeOf(c: C) {
+  let s = stores.get(c)
+  if (!s) {
+    s = new Store(c.env, getCookie(c, "fos_ct"))
+    s.hints = keyHints(c)
+    stores.set(c, s)
+  }
+  return s
+}
+
 async function context(c: C) {
-  const store = new Store(c.env, getCookie(c, "fos_ct"))
+  const store = storeOf(c)
   // Preview links (?preview=<token>) from the Sedra app show the unpublished draft for this browser session.
   const qPreview = c.req.query("preview")
   if (qPreview && /^[A-Za-z0-9_-]{10,200}$/.test(qPreview)) setCookie(c, "fos_preview", qPreview, { ...COOKIE, maxAge: 60 * 60 })
   const previewToken = qPreview ?? getCookie(c, "fos_preview")
-  const [tenant, site, verification] = await Promise.all([store.tenant(), store.site(previewToken), store.verification()])
+  // Tenant, site, verification and the shopper's cart are independent: one round trip instead of two.
+  const cartId = getCookie(c, "fos_cart")
+  const CART_FAILED = Symbol("cart")
+  const [tenant, site, verification, cart] = await Promise.all([store.tenant(), store.site(previewToken), store.verification(), cartId ? store.cart(cartId).catch(() => CART_FAILED) : null])
   const qLang = c.req.query("lang")
   const locale: Locale = (qLang === "ar" || qLang === "en" ? qLang : (getCookie(c, "fos_lang") as Locale)) || tenant.default_locale || "en"
   let cartCount = 0
-  const cartId = getCookie(c, "fos_cart")
-  if (cartId) {
-    try {
-      const cart = await store.cart(cartId)
-      cartCount = (cart.items ?? []).reduce((s: number, i: any) => s + Number(i.quantity), 0)
-    } catch {
-      deleteCookie(c, "fos_cart", { path: "/" })
-    }
-  }
+  if (cart === CART_FAILED) deleteCookie(c, "fos_cart", { path: "/" })
+  else if (cart) cartCount = ((cart as any).items ?? []).reduce((s: number, i: any) => s + Number(i.quantity), 0)
   const url = new URL(c.req.url)
   const ctx: Ctx = { tenant, locale, t: t(locale), path: url.pathname + url.search, cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview", verification }
   return { store, ctx }
@@ -88,6 +111,12 @@ const sandboxCheckout = (ctx: Ctx) => ctx.tenant.is_test_business === true || ct
  * Whether this store can take an order at all (SFX-01): an enabled offline method, a live gateway, or the sandbox where
  * it is allowed. When it cannot, no buy, cart or checkout control is offered and no personal data is collected.
  */
+/**
+ * Starts the payment-methods read before context(): canTakeOrders() needs the tenant to decide, but the read itself
+ * does not, and the per-request memo hands the same answer to canTakeOrders() later (never rejects).
+ */
+const prefetchPayments = (c: C) => void storeOf(c).paymentProviders()
+
 async function canTakeOrders(store: Store, ctx: Ctx) {
   if (sandboxCheckout(ctx)) return true
   const [gateways, offline] = await Promise.all([store.paymentProviders(), store.offlineMethods()])
@@ -195,9 +224,18 @@ const comingSoonPage = (c: C, ctx: Ctx) => c.html(<Layout ctx={ctx} title={`${ct
 
 app.get("/", async (c) => {
   const { store, ctx } = await context(c)
-  if (await isEmptyStore(store, ctx, ctx.site?.home?.sections ?? [])) return comingSoonPage(c, ctx)
-  if (ctx.site?.home?.sections?.length) return sitePage(c, store, ctx, ctx.site.home, true)
+  const sections = ctx.site?.home?.sections ?? []
+  if (sections.length) {
+    // The empty-store check and the sections' reads are independent: start both, then decide (the per-request memo
+    // hands sitePage() the reads already in flight).
+    const emptyP = isEmptyStore(store, ctx, sections)
+    sectionProducts(store, ctx, sections).catch(() => undefined)
+    if (await emptyP) return comingSoonPage(c, ctx)
+    return sitePage(c, store, ctx, ctx.site.home, true)
+  }
+  // No website sections: the featured-products read's total answers the empty-store check (same as isEmptyStore()).
   const [cats, prods] = await Promise.all([store.categories(), store.products(ctx.tenant.region_id, { limit: 8, order: "-created_at" })])
+  if (Number(prods.count ?? prods.products?.length ?? 0) === 0) return comingSoonPage(c, ctx)
   const tn = ctx.tenant
   return c.html(
     <Layout ctx={ctx} title={tn.name} description={tn.content?.seo_description?.[ctx.locale]} jsonLd={{ "@context": "https://schema.org", "@type": "Store", name: tn.name, url: ctx.origin, currenciesAccepted: "BHD", areaServed: "BH" }}>
@@ -216,12 +254,13 @@ app.get("/", async (c) => {
 })
 
 app.get("/products", async (c) => {
+  const catsP = storeOf(c).categories() // independent of the tenant: starts with context()
   const { store, ctx } = await context(c)
   const q = (c.req.query("q") ?? "").slice(0, 100)
   const category = c.req.query("category") ?? ""
   const sort = c.req.query("sort") ?? "newest"
   if (q.trim()) setCookie(c, "fos_recent", [q.trim().replace(/\|/g, " ").slice(0, 40), ...(getCookie(c, "fos_recent") ?? "").split("|").filter((x) => x && x !== q.trim())].slice(0, 6).join("|"), { ...COOKIE, maxAge: 60 * 60 * 24 * 90 })
-  const [cats, res] = await Promise.all([store.categories(), store.products(ctx.tenant.region_id, { q: q || undefined, category_id: category || undefined, limit: 48 })])
+  const [cats, res] = await Promise.all([catsP, store.products(ctx.tenant.region_id, { q: q || undefined, category_id: category || undefined, limit: 48 })])
   if (!q.trim() && !category && !(res.products ?? []).length && (await isEmptyStore(store, ctx))) return comingSoonPage(c, ctx)
   let products = res.products
   // Calculated prices are region-specific, so price sorting happens after retrieval.
@@ -256,8 +295,9 @@ app.get("/products", async (c) => {
 })
 
 app.get("/search", async (c) => {
-  const { store, ctx } = await context(c)
-  const cats = await store.categories().catch(() => [])
+  const catsP = storeOf(c).categories().catch(() => [])
+  const { ctx } = await context(c)
+  const cats = await catsP
   const recent = (getCookie(c, "fos_recent") ?? "").split("|").filter(Boolean).slice(0, 6)
   const ar = ctx.locale === "ar"
   return c.html(
@@ -274,7 +314,12 @@ app.get("/search", async (c) => {
 })
 
 app.get("/products/:handle", async (c) => {
+  const deliveryP = storeOf(c).deliveryOptions() // independent of the tenant and the product (never rejects)
+  prefetchPayments(c)
   const { store, ctx } = await context(c)
+  // The payment check and the wishlist state need only the tenant: they run alongside the product read.
+  const restP = Promise.all([canTakeOrders(store, ctx), ctx.loggedIn ? store.customer("GET", "/account/wishlist").catch(() => null) : null])
+  restP.catch(() => undefined)
   const res = await store.products(ctx.tenant.region_id, { handle: c.req.param("handle"), limit: 1 })
   const p = res.products?.[0]
   if (!p) return errorPage(c, ctx, ctx.t.not_found, 404)
@@ -302,11 +347,10 @@ app.get("/products/:handle", async (c) => {
     offers: variants.map((v) => ({ "@type": "Offer", sku: v.sku ?? undefined, priceCurrency: String(priceOf(v).currency).toUpperCase(), price: priceOf(v).amount, availability: stockOf(v) > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock", url })),
   }
   const cat = p.categories?.[0]
-  const [delivery, canOrder] = await Promise.all([store.deliveryOptions(), canTakeOrders(store, ctx)])
+  const [delivery, [canOrder, wish]] = await Promise.all([deliveryP, restP])
   // One sticky bar on mobile: the product's buy bar replaces the tab bar (SFX-14).
   ctx.hideTabs = true
   // Wishlist state for the heart (a real toggle with aria-pressed, SFX-25).
-  const wish = ctx.loggedIn ? await store.customer("GET", "/account/wishlist").catch(() => null) : null
   const saved = (wish?.items ?? []).find((x: any) => (x.product?.id ?? x.product_id) === p.id) as { id: string } | undefined
   const vat = vatFactor({ variants: [chosen] })
   const ar = ctx.locale === "ar"
@@ -407,6 +451,7 @@ app.post("/cart/promo", async (c) => {
 })
 
 app.get("/cart", async (c) => {
+  prefetchPayments(c)
   const { store, ctx } = await context(c)
   const id = getCookie(c, "fos_cart")
   const cart = id ? await store.cart(id).catch(() => null) : null
@@ -471,6 +516,7 @@ async function saveState(store: Store, cart: any, patch: CheckoutState) {
 const splitName = (n: string) => { const [f, ...r] = n.trim().split(/\s+/); return { first_name: f ?? "", last_name: r.join(" ") } }
 
 app.get("/checkout", async (c) => {
+  prefetchPayments(c)
   const { store, ctx } = await context(c)
   if (!(await canTakeOrders(store, ctx))) return c.redirect("/cart", 303)
   ctx.hideTabs = true
@@ -970,6 +1016,22 @@ app.onError(async (err, c) => {
 
 export default {
   async fetch(req: Request, env: Env, ctx: any) {
-    return (await handleAddress(app, req, env, ctx)) ?? app.fetch(req, env, ctx)
+    const url = new URL(req.url)
+    if (url.pathname === "/_sedra/edge-health") return readEdgeHealth(req, env)
+    const obs = new Obs(ctx)
+    const e: Env = { ...env, OBS: obs }
+    let res: Response
+    try {
+      res = (await handleAddress(app, req, e, ctx)) ?? (await app.fetch(req, e, ctx))
+    } catch (err) {
+      // Outside the app (address resolution): same answer as the app's unavailable page, never an internal message.
+      console.error(JSON.stringify({ msg: "storefront.error", kind: err instanceof StoreApiError ? `core_${err.status}` : "error" }))
+      res = new Response("Temporarily unavailable. Please try again. / غير متاح مؤقتًا. يرجى المحاولة مرة أخرى.", { status: 503, headers: { "retry-after": "30", "cache-control": "no-store", "content-type": "text/plain; charset=utf-8" } })
+    }
+    const inner = env.ROOT_HOST && url.hostname === env.ROOT_HOST ? "/" + url.pathname.split("/").slice(2).join("/") : url.pathname
+    return obs.finish(req, res, routeOf(inner))
+  },
+  async scheduled(event: { cron?: string }, env: Env, ctx: { waitUntil: (p: Promise<unknown>) => void }) {
+    ctx.waitUntil(runEdgeProbe(env, event?.cron))
   },
 }

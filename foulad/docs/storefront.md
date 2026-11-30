@@ -20,14 +20,61 @@
 - **Security:** no client JavaScript at all (`script-src 'none'`), HttpOnly cookies,
   Origin-checked POSTs, `no-store` HTML.
 - **Caching:** HTML is never shared-cached (it can contain cart and customer state).
-  Public catalog API reads are cached for 30 s per isolate, keyed by brand. On a
-  custom domain, the Cloudflare Cache API can cache catalog fragments; the
-  workers.dev subdomain has no cache.
+  Public Store API reads are cached at the edge (see "Edge caching, resilience and
+  measurement" below); carts, customers, orders and previews are never cached.
 - **Replaceable:** any frontend (Next.js, Astro, native apps) can use the same Store
   API and Foulad store routes; nothing in the backend depends on this storefront.
 
 Demo brands: **Foulad Store** (navy and gold, grid, English default) and **Midad Store**
 (green and terracotta, editorial serif, Arabic default).
+
+## Edge caching, resilience and measurement (AR-03 phase A, AR-12, AR-13)
+
+Code: `apps/storefront/src/edge.ts` (cache, timings), `src/medusa.ts` (Store client), `src/edge-probe.ts` (health probe).
+
+- **Parallel reads.** `context()` reads tenant, site, verification and the shopper's cart together. Reads that do not
+  need the tenant start before it: delivery options and payment methods on the product page, categories on the
+  product list and search, payment methods on cart and checkout. A per-request memo shares one read between callers
+  (the cart is fetched once per page) and is cleared by any write.
+- **Edge cache (Workers Cache API, per data centre, no new binding, no cost).** Only these public GET reads, and never
+  with a customer token or a `preview`/`cart_id` parameter: tenant and site (60 s fresh), categories (120 s), product
+  lists and product by handle (30 s), delivery options (60 s), site resolution (60 s). After the fresh window a copy
+  is served once more while it refreshes in the background (same length again), so prices and stock lag by at most
+  about 60 s. A small isolate copy sits in front.
+- **Cache key.** SHA-256 of: Store API base URL, path, query (sorted by name), publishable key, shopper host, base
+  path (`/<address>`), requested locale (`lang` query or `fos_lang` cookie, else `default`) and currency (`default`:
+  there is no shopper currency choice today; priced reads carry `region_id`). Stored under
+  `https://<shopper host>/__sedra-edge/v1/<hash>`.
+- **Core's directives win.** `no-store`, `no-cache`, `max-age=0`, `Set-Cookie` or any status other than 200: not
+  stored. `max-age`/`s-maxage` can only shorten our TTL. `private` keeps the copy in the isolate only, unless Core adds
+  the targeted field `Sedra-Edge-Cache-Control` (tenant, site and categories do: `max-age=60`). `EDGE_CACHE=0` turns
+  the Cache API off.
+- **Timeouts and stale fallback.** One timeout mechanism (`send`/`timeoutFor` in `medusa.ts`: 3 s reads, 10 s writes,
+  20 s order completion). When a cached public read times out or Core answers 5xx, the last copy is served for up to
+  6 hours (`stale-if-error`). Personalised reads never fall back; the page shows the bilingual 503 page with
+  `Retry-After: 30`.
+- **Server-Timing.** `core-<call>;dur=<ms>;desc="hit|miss|stale|stale-if-error|bypass"` per Core call, then
+  `cache;desc="hit|miss|none"`, `core;dur=` (slowest call) and `total;dur=`.
+- **Logs (Workers Observability).** One JSON line per request, `msg: "storefront.request"`: method, host, base,
+  route shape (`/products/:p`, no handles or queries), status, ms, `colo`, `country`, Core call count and time, cache
+  hits/misses/stale, and per-call name, ms, cache and status. No cookies, tokens, emails or query strings. Example
+  query: filter `msg = storefront.request`, group by `colo` (BAH, DXB, RUH, ...), p50/p95 of `ms`.
+- **Not done: phase B (anonymous HTML at the edge)** needs owner approval. It would add HTML cache hits at the
+  shopper's edge (no Core call and no render), but needs path locales (cookie-driven language), a `catalog_version`
+  in Core for invalidation, and `Set-Cookie` stripping.
+
+### Edge health probe (B2, inert until configured)
+
+A cron trigger can run `runEdgeProbe` to measure public storefront and API endpoints from the Cloudflare edge (4 s
+timeout, degraded above 2.5 s, down on 5xx/timeout: the same thresholds as Core's platform health). It records the
+serving colo (from `cf-ray`) and keeps the latest result plus 60 runs in KV. Core or the admin reads them from
+`GET /_sedra/edge-health` with `Authorization: Bearer <EDGE_HEALTH_TOKEN>`; the endpoint is 404 until configured.
+
+To enable (owner confirmation first; see the commented block in `wrangler.jsonc`): create a KV namespace, bind it as
+`EDGE_HEALTH` on one environment (the `sites` worker), set `EDGE_PROBE = "1"`, add a cron (`*/2 * * * *`) and the
+secret `EDGE_HEALTH_TOKEN`. Cost on Workers Paid: none expected (a 2-minute cron is about 21,600 invocations and
+21,600 KV writes a month, inside the included 10 M requests and 1 M KV writes). Core reading the endpoint is a
+separate, later change.
 
 ## Free default website address (sedra.one/&lt;address&gt;)
 

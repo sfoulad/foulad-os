@@ -12,6 +12,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     const { tenant: t } = await storeTenant(req)
     const [region] = await (req.scope as any).resolve(Modules.REGION).listRegions({ currency_code: t.default_currency_code }, { take: 1 })
     res.setHeader("Cache-Control", "private, max-age=60")
+    // Targeted at the Sedra storefront edge cache, whose keys carry the publishable key (Vary); generic shared caches stay excluded by `private`.
+    res.setHeader("Sedra-Edge-Cache-Control", "max-age=60")
     res.setHeader("Vary", "x-publishable-api-key")
     res.json({
       tenant: {

@@ -1,3 +1,5 @@
+import { coreCall, edgeRule, type Obs } from "./edge"
+
 /** Minimal Medusa Store API client for Workers (no SDK dependency, fetch only). */
 export type Env = {
   MEDUSA_URL: string
@@ -9,6 +11,18 @@ export type Env = {
   ROOT_HOST?: string
   /** Set internally for address requests ("/fouladstore"); never configured. */
   BASE_PATH?: string
+  /** "0" turns the edge (Cache API) cache for public Store API reads off. Default on. */
+  EDGE_CACHE?: string
+  /** "1" enables the scheduled edge health probe (needs the EDGE_HEALTH KV binding; inert without it). */
+  EDGE_PROBE?: string
+  /** Probe targets "name=url,name=url" (defaults in edge-probe.ts). */
+  EDGE_PROBE_URLS?: string
+  /** KV namespace holding the latest probe results (optional binding; owner confirmation before adding). */
+  EDGE_HEALTH?: KVNamespace
+  /** Secret: bearer token Core presents to read /_sedra/edge-health. The endpoint is 404 without it. */
+  EDGE_HEALTH_TOKEN?: string
+  /** Set internally per request (timings for Server-Timing and logs); never configured. */
+  OBS?: Obs
 }
 
 export class StoreApiError extends Error {
@@ -31,31 +45,76 @@ async function send(url: string, init: RequestInit, ms: number) {
   }
 }
 
-// Isolate-local cache for PUBLIC catalog reads only (never carts, customers, orders).
+
+/** Request-level inputs that are part of every public cache key (see edge.ts canonicalKey). */
+export type KeyHints = { host: string; base: string; locale: string; currency: string }
+
+const api = (env: Env) => env.MEDUSA_URL.replace(/\/$/, "")
+
+/** One Core call through the edge layer: timing, and (public reads only) the edge cache with stale fallback. */
+async function core(env: Env, hints: KeyHints | undefined, path: string, init: RequestInit & { method: string }, hasAuth: boolean) {
+  return coreCall({
+    url: api(env) + path, path, init, method: init.method, hasAuth,
+    // The one timeout mechanism (SFX-15): the edge layer only adds caching, stale fallback and timing on top.
+    send: (url, i) => send(url, i, timeoutFor(init.method, path)),
+    key: { api: api(env), pk: (init.headers as any)?.["x-publishable-api-key"] ?? "", host: hints?.host ?? "-", base: hints?.base ?? env.BASE_PATH ?? "", locale: hints?.locale ?? "default", currency: hints?.currency ?? "default" },
+    obs: env.OBS, edge: env.EDGE_CACHE !== "0",
+  })
+}
+
+/** Public site resolution (/sedra/sites/resolve) by address or host; cached at the edge. null when unknown. */
+export async function resolveSite(env: Env, params: Record<string, string>, hints?: KeyHints) {
+  const r = await core(env, hints, `/sedra/sites/resolve?${new URLSearchParams(params)}`, { method: "GET" }, false)
+  return r.ok ? r.json ?? null : null
+}
+
+// Isolate-local cache for other PUBLIC reads that are not edge-cached (payment providers). Never carts, customers, orders.
 const publicCache = new Map<string, { at: number; value: any }>()
 const PUBLIC_TTL_MS = 30_000
 
 export class Store {
+  /** Inputs added to public cache keys; set by the storefront per request. */
+  hints?: KeyHints
+  /** Per-request memo of GET calls (deduplicates the same read within one page; cleared by any mutation). */
+  private memo = new Map<string, Promise<any>>()
+
   constructor(private env: Env, private customerToken?: string) {}
 
-  async call(method: string, path: string, body?: unknown, opts: { auth?: boolean; publicCache?: boolean } = {}) {
+  call(method: string, path: string, body?: unknown, opts: { auth?: boolean; publicCache?: boolean } = {}): Promise<any> {
+    if (method !== "GET") {
+      this.memo.clear()
+      return this.fetch_(method, path, body, opts)
+    }
+    const m = `${opts.auth && this.customerToken ? "a" : "p"}:${path}`
+    let p = this.memo.get(m)
+    if (!p) {
+      p = this.fetch_(method, path, body, opts)
+      this.memo.set(m, p)
+    }
+    return p
+  }
+
+  private async fetch_(method: string, path: string, body: unknown, opts: { auth?: boolean; publicCache?: boolean }) {
     const key = `${this.env.PUBLISHABLE_KEY}:${path}`
-    if (opts.publicCache && method === "GET") {
+    // Public reads without an edge rule keep the isolate cache they had before.
+    const isolateOnly = !!opts.publicCache && method === "GET" && !edgeRule(method, path, false)
+    if (isolateOnly) {
       const hit = publicCache.get(key)
       if (hit && Date.now() - hit.at < PUBLIC_TTL_MS) return hit.value
     }
-    const res = await send(this.env.MEDUSA_URL.replace(/\/$/, "") + path, {
+    const hasAuth = !!(opts.auth && this.customerToken)
+    const r = await core(this.env, this.hints, path, {
       method,
       headers: {
         "content-type": "application/json",
         "x-publishable-api-key": this.env.PUBLISHABLE_KEY,
-        ...(opts.auth && this.customerToken ? { authorization: `Bearer ${this.customerToken}` } : {}),
+        ...(hasAuth ? { authorization: `Bearer ${this.customerToken}` } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
-    }, timeoutFor(method, path))
-    const json: any = await res.json().catch(() => ({}))
-    if (!res.ok) throw new StoreApiError(res.status, json?.message ?? `HTTP ${res.status}`, json)
-    if (opts.publicCache && method === "GET") {
+    }, hasAuth || !opts.publicCache) // only reads marked public can ever be cached
+    const json: any = r.json ?? {}
+    if (!r.ok) throw new StoreApiError(r.status, json?.message ?? `HTTP ${r.status}`, json)
+    if (isolateOnly) {
       if (publicCache.size > 500) publicCache.clear()
       publicCache.set(key, { at: Date.now(), value: json })
     }
@@ -168,13 +227,13 @@ export class Store {
   }
   /** Sedra customer account API (/sedra/customer/*): this store's view (publishable key) or the central one (no key). */
   async customer(method: string, path: string, body?: unknown, opts: { central?: boolean } = {}) {
-    const res = await send(`${this.env.MEDUSA_URL.replace(/\/$/, "")}/sedra/customer${path}`, {
+    const r = await core(this.env, this.hints, `/sedra/customer${path}`, {
       method,
       headers: { "content-type": "application/json", ...(!opts.central && this.env.PUBLISHABLE_KEY ? { "x-publishable-api-key": this.env.PUBLISHABLE_KEY } : {}), ...(this.customerToken ? { authorization: `Bearer ${this.customerToken}` } : {}) },
       body: body ? JSON.stringify(body) : undefined,
-    }, timeoutFor(method, path))
-    const json: any = await res.json().catch(() => ({}))
-    if (!res.ok) throw new StoreApiError(res.status, json?.error?.user_message?.en ?? json?.error?.message ?? `HTTP ${res.status}`, json)
+    }, true)
+    const json: any = r.json ?? {}
+    if (!r.ok) throw new StoreApiError(r.status, json?.error?.user_message?.en ?? json?.error?.message ?? `HTTP ${r.status}`, json)
     return json
   }
   /** Moves a guest cart to the signed-in customer (Medusa store route). */
