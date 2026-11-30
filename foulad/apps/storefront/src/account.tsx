@@ -30,7 +30,7 @@ const EN = {
   save: "Save", remove: "Remove", edit: "Edit", first_name: "First name", last_name: "Last name", language: "Preferred language", methods: "Sign-in methods", remove_method: "Remove",
   last_method: "You cannot remove your only sign-in method.", export: "Download my data", delete_account: "Delete my account", delete_note: "Orders and receipts stay with the stores (legal records); your name, contact details and sign-in are removed.",
   type_delete: "Type DELETE to confirm", marketing: "Offers and news from this store", transactional: "Order, payment, delivery and booking messages are always sent.",
-  all_stores: "All your Sedra stores", view_all: "See all your orders across Sedra", saved: "Saved.", save_item: "Save", saved_item: "Saved", claim: "Find my earlier guest orders", claimed: "orders added",
+  all_stores: "All your Sedra stores", view_all: "See all your orders across Sedra", saved: "Saved.", save_item: "Save", saved_item: "Saved", claim: "Find my earlier guest orders", claimed: "orders added", claim_none: "No guest orders were found for a verified email. Sign in with an email code to find orders placed with your email.",
   status: { received: "Received", preparing: "Being prepared", shipped: "On the way", delivered: "Delivered", canceled: "Cancelled" } as Record<string, string>,
   pay: { not_paid: "Not paid", partially_paid: "Partly paid", paid: "Paid", partially_refunded: "Partly refunded", refunded: "Refunded" } as Record<string, string>,
   back_to_store: "Back to the store", upcoming: "Upcoming", past: "Past", unavailable: "No longer available",
@@ -52,7 +52,7 @@ const AR: typeof EN = {
   save: "حفظ", remove: "حذف", edit: "تعديل", first_name: "الاسم الأول", last_name: "اسم العائلة", language: "اللغة المفضلة", methods: "طرق الدخول", remove_method: "إزالة",
   last_method: "لا يمكنك إزالة طريقة الدخول الوحيدة.", export: "تنزيل بياناتي", delete_account: "حذف حسابي", delete_note: "تبقى الطلبات والإيصالات لدى المتاجر (سجلات نظامية)، وتُحذف بياناتك وطرق الدخول.",
   type_delete: "اكتب DELETE للتأكيد", marketing: "العروض والأخبار من هذا المتجر", transactional: "رسائل الطلبات والدفع والتوصيل والحجوزات تُرسل دائمًا.",
-  all_stores: "كل متاجرك في سدرة", view_all: "عرض كل طلباتك في سدرة", saved: "تم الحفظ.", save_item: "حفظ", saved_item: "محفوظ", claim: "العثور على طلباتي السابقة كضيف", claimed: "طلبات أضيفت",
+  all_stores: "كل متاجرك في سدرة", view_all: "عرض كل طلباتك في سدرة", saved: "تم الحفظ.", save_item: "حفظ", saved_item: "محفوظ", claim: "العثور على طلباتي السابقة كضيف", claimed: "طلبات أضيفت", claim_none: "لم نعثر على طلبات كضيف لبريد إلكتروني موثّق. سجّل الدخول برمز البريد الإلكتروني للعثور على الطلبات المسجلة ببريدك.",
   status: { received: "تم الاستلام", preparing: "قيد التجهيز", shipped: "في الطريق", delivered: "تم التسليم", canceled: "ملغى" },
   pay: { not_paid: "غير مدفوع", partially_paid: "مدفوع جزئيًا", paid: "مدفوع", partially_refunded: "مسترد جزئيًا", refunded: "مسترد" },
   back_to_store: "العودة إلى المتجر", upcoming: "القادمة", past: "السابقة", unavailable: "لم يعد متاحًا",
@@ -334,9 +334,21 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
     </>))
   })
   app.get("/account/orders", async (c) => {
-    const r = await authed(c); if (!r) return c.redirect("/account/login", 303)
+    const r = await authed(c); if (!r) return c.redirect(`/account/login?next=${encodeURIComponent("/account/orders" + (c.req.query("claim") ? "?claim=1" : ""))}`, 303)
     const t = accountText(r.ctx.locale), o = await r.store.customer("GET", "/account/orders?limit=50").catch(() => ({ orders: [] }))
-    return c.html(page(r.ctx, t.orders, "/orders", <><h1>{t.orders}</h1><OrderRows t={t} l={r.ctx.locale} orders={o.orders} base="/account" /></>))
+    const claimed = c.req.query("claimed")
+    return c.html(page(r.ctx, t.orders, "/orders", <>
+      <h1>{t.orders}</h1>
+      {claimed !== undefined ? <div class={`alert${Number(claimed) > 0 ? " ok" : " info"}`}>{Number(claimed) > 0 ? `${Number(claimed)} ${t.claimed}` : t.claim_none}</div> : null}
+      <OrderRows t={t} l={r.ctx.locale} orders={o.orders} base="/account" />
+      <form method="post" action="/account/claim" class="claim"><button class={`btn${c.req.query("claim") ? "" : " ghost"}`} type="submit">{t.claim}</button></form>
+    </>))
+  })
+  // "Save this order to your account" (SFX-08): attaches guest orders placed with an email the customer has proved.
+  app.post("/account/claim", async (c) => {
+    const r = await authed(c); if (!r) return c.redirect(`/account/login?next=${encodeURIComponent("/account/orders?claim=1")}`, 303)
+    const res = await r.store.customer("POST", "/account/claim-orders", {}).catch(() => null)
+    return c.redirect(`/account/orders?claimed=${Math.max(0, Number(res?.claimed ?? 0) || 0)}`, 303)
   })
   app.get("/account/orders/:id", async (c) => {
     const r = await authed(c); if (!r) return c.redirect("/account/login", 303)
