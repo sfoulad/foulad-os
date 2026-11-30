@@ -250,6 +250,10 @@ export class Store {
   deliveryOptionsLive() {
     return this.call("GET", "/store/sedra/delivery-options").then((r) => (r.options ?? []) as any[])
   }
+  /** Services customers can book online (empty when the store takes no bookings). */
+  bookingServices() {
+    return this.call("GET", "/store/sedra/booking/services").then((r) => (r.services ?? []) as any[]).catch(() => [] as any[])
+  }
   /** Offline methods the business enabled (cash on delivery, cash at pickup, bank transfer, card on delivery). */
   offlineMethods() {
     return this.call("GET", "/store/sedra/payment-providers", undefined, { publicCache: true }).then((r) => (r.offline_methods ?? []) as OfflineMethod[]).catch(() => [] as OfflineMethod[])

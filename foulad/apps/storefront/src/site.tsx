@@ -3,7 +3,7 @@
  * pages, navigation, contact, social links. All merchant text is escaped by JSX; no raw HTML, no scripts.
  */
 import type { FC } from "hono/jsx"
-import { fmt, loc, type Locale } from "./i18n"
+import { fmt, loc, money, type Locale } from "./i18n"
 import { ProductCard, type Ctx } from "./views"
 import { responsiveSrcset } from "./image-sizes"
 
@@ -107,7 +107,15 @@ const cls = (s: any, base: string) => {
 }
 const Btn: FC<{ cta: any; l: Locale; ghost?: boolean }> = ({ cta, l, ghost }) => (cta ? <a class={`btn${ghost ? " ghost" : ""}`} href={cta.href}>{tx(l, cta.label)}</a> : null)
 
-export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, any[]>; categories?: any[] }> = ({ ctx, sections, products, categories }) => (
+/** How to book while the web has no booking flow (SFX-20): WhatsApp (prefilled), else a call; nothing when neither exists. */
+export const BookingAction: FC<{ ctx: Ctx; about?: string }> = ({ ctx, about }) => {
+  const c = ctx.site?.contact ?? {}
+  if (c.whatsapp) return <a class="btn" href={`https://wa.me/${c.whatsapp.replace(/\D/g, "")}?text=${encodeURIComponent(fmt(ctx.t.whatsapp_book, about ?? localizedName(ctx)))}`} rel="noopener">{ctx.t.book_whatsapp}</a>
+  if (c.phone) return <a class="btn" href={`tel:${c.phone.replace(/[^\d+]/g, "")}`}>{ctx.t.book_call} <bdi dir="ltr">{c.phone}</bdi></a>
+  return null
+}
+
+export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, any[]>; categories?: any[]; services?: any[] }> = ({ ctx, sections, products, categories, services }) => (
   <>
     {sections.map((s, i) => {
       const l = ctx.locale
@@ -204,8 +212,29 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
         case "contact":
         case "locations":
           return <div {...id} class={cls(s, "")}><Contact ctx={ctx} title={tx(l, s.title) || ctx.t.contact_us} /></div>
-        case "booking_cta":
-          return <section {...id} class={cls(s, "block cta")}><h2>{tx(l, s.title)}</h2>{s.text ? <p>{tx(l, s.text)}</p> : null}</section>
+        case "service_list": {
+          const list = (services ?? []).filter((x: any) => !s.service_ids?.length || s.service_ids.includes(x.id)).slice(0, s.limit ?? 12)
+          if (!list.length) return null
+          return (
+            <section {...id} class={cls(s, "block")}>
+              <h2>{tx(l, s.title) || ctx.t.services}</h2>
+              <ul class="services plain">
+                {list.map((x: any) => (
+                  <li class="service">
+                    <span class="grow"><strong><bdi>{loc(l, x.name, x.name_ar)}</bdi></strong>{x.description || x.description_ar ? <span class="small muted" style="display:block"><bdi>{loc(l, x.description, x.description_ar)}</bdi></span> : null}</span>
+                    {x.duration_min ? <span class="small muted">{fmt(ctx.t.minutes, x.duration_min)}</span> : null}
+                    {x.price != null ? <span class="price">{money(Number(x.price), x.currency_code ?? ctx.tenant.currency_code ?? "bhd", l)}</span> : null}
+                  </li>
+                ))}
+              </ul>
+              <BookingAction ctx={ctx} />
+            </section>
+          )
+        }
+        case "booking_cta": {
+          const svc = (services ?? []).find((x: any) => x.id === s.service_id)
+          return <section {...id} class={cls(s, "block cta")}><h2>{tx(l, s.title)}</h2>{s.text ? <p>{tx(l, s.text)}</p> : null}<BookingAction ctx={ctx} about={svc ? loc(l, svc.name, svc.name_ar) : undefined} /></section>
+        }
         default:
           return null
       }
