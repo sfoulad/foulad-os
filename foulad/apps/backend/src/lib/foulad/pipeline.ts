@@ -137,7 +137,7 @@ export async function invoke(
         return await fail(new FouladError("forbidden", `You do not have the "${cap.permission}" permission in this business`, { reason: "missing_permission", permission: cap.permission }), "denied")
       }
       if (t.status !== "active" && cap.action !== "read") {
-        return await fail(new FouladError("forbidden", "Business is suspended; writes are disabled"), "denied")
+        return await fail(new FouladError("forbidden", "Business is suspended; writes are disabled", { reason: "business_suspended" }), "denied")
       }
       // Module gate: a capability that belongs to a business module needs that module enabled AND entitled.
       const mod = moduleOfCapability(cap.name)

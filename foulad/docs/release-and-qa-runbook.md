@@ -184,7 +184,13 @@ deployment's ref; if it does not, dispatch by hand.
 5. Report to the owner, keeping the automated results separate from MANUAL real-merchant acceptance (the 5 manual
    Claude iPhone steps printed by the MCP suite).
 
-`onboarding-qa-production.mjs` (consumes single-use production invitations) is intentionally not in the workflow.
+`onboarding-qa-production.mjs` (issues and consumes single-use production invitations) is intentionally not in the workflow.
+
+**QA clean-up scope.** `POST /sedra/app/qa/cleanup` suspends only the business ids a run lists, and of those only
+self-service QA-plan test businesses created by a `qa-sedra-suite-*` identity; anything else is refused and reported
+(`refused`). There is no "all QA businesses" mode: without `tenant_ids` nothing is suspended. The suites record each
+business id as they provision it (`foulad/tools/e2e/lib/qa-suite.mjs`). Businesses of other reserved QA identities,
+such as Sedra-App's `qa-sedra-app-*`, are never touched. Reactivating a suspended QA business is an owner decision.
 
 ## Credential matrix (production)
 
@@ -195,7 +201,7 @@ identity that production confines to test businesses (not a platform admin).
 
 | Suite | Env vars read | `SECRETS` file fields read |
 | --- | --- | --- |
-| onboarding-checklist-production | `DEV_AUTH_SECRET`, `SECRETS`, `ALLOW_DEMO_MUTATIONS=1` | none (parses the file only); signs in `qa-sedra-reviewer@example.com` and fresh `qa-sedra-checklist-<run>@example.com` |
+| onboarding-checklist-production | `DEV_AUTH_SECRET`, `SECRETS`, `ALLOW_DEMO_MUTATIONS=1` | none (parses the file only); signs in `qa-sedra-reviewer@example.com` and fresh `qa-sedra-suite-checklist-<run>@example.com` (the suites' own reserved prefix `qa-sedra-suite-`, never Sedra-App's `qa-sedra-app-*`) |
 | mcp-merchant-acceptance-production | `DEV_AUTH_SECRET`, `GATEWAY` (default `https://mcp.sedra.one`), `QA_OWNER_EMAIL` | none (no `SECRETS`) |
 | prod-claude-flow.mjs | not in the repository on any fetched branch (Mac-local, untracked); the MCP suite covers the Claude flow | — |
 | compat-check | `DEV_AUTH_SECRET`, `SECRETS`, `SUPERADMIN_EMAIL`, `COMPAT_TENANT`, `COMPAT_BOOKING_TENANT`, `PLATFORM_ADMIN_TESTS` | `tenants.qa-shop.publishable_key` (production uses the public Midad key built in) |
