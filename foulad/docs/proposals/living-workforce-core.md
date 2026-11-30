@@ -135,7 +135,7 @@ migrations, new releases) overwrites a customised name or appearance.
 | `delegated_capabilities` | ADDITIVE | Capability names this specialist's skills may invoke (§8). |
 | `notification_prefs` | ADDITIVE | `{ channels: ["push","inbox"], quiet_hours: { start: "21:00", end: "08:00", timezone }, min_urgency: passive|active|time_sensitive, muted_until?: ISO, mute_categories?: string[] }`, per specialist per business. Per-person preferences (EXISTS) still apply on top. |
 | `version` | ADDITIVE | Optimistic concurrency (`if_version`), like every business-memory record. |
-| `alias` | PROPOSED (pending owner confirmation; not in the standalone identity PR #48) | Optional short name, 1-12 Unicode characters, used where space is tight. Defaults to the display name; null restores that. |
+| `alias` | NOT REQUIRED (owner, 2026-11-30; D17) | Not part of the contract. Build 13 needs display-name customisation only. (Was proposed: an optional short name of 1-12 characters.) |
 
 Defaults (authority: POLICY §2b, role labels as updated for the Merchant information architecture in `sedra-apple-development`, skills PR #3; values supplied by Sedra-Apple). All Arabic names and short role titles are approved (D10, D15). Personal names are customisable; role titles are standardised and localised and never merchant-editable. The permanent character reference for all six specialists is `docs/CHARACTER_REFERENCE.md` in sfoulad/sedra-ios (branch `feature/b13-characters`). Defaults only apply where no merchant look is set; merchant-customised looks are never overwritten. Looks use the `look:v1` format above.
 
@@ -700,7 +700,9 @@ policy text is not restated here.
 | D15 | Arabic defaults approved: خالد / المدير, سارة / المبيعات, زين / المالية, علي / المخزون, مريم / التسويق, نور / الدعم. Personal names are customisable; role titles are standardised, localised and never merchant-editable. | §4.1; PR #48 |
 | D16 | Business operating hours, booking availability and workforce office hours are separate concepts. There is no booking fallback, and office hours are visual only (relayed by Sedra-Apple). | §19.1 |
 
-D7-D9 and D16 were relayed by Sedra-Apple; D10-D15 were confirmed directly by the owner in the Core session on
+| D17 | Build 13 needs display-name customisation only; a separate `alias` field is not required (owner, 2026-11-30). | §4.1 |
+
+D7-D9 and D16 were relayed by Sedra-Apple; D10-D15 and D17 were confirmed directly by the owner in the Core session on
 2026-11-30.
 
 ### Implementation sequencing
