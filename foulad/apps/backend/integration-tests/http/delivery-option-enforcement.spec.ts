@@ -67,8 +67,10 @@ medusaIntegrationTestRunner({
 
       beforeEach(async () => {
         const c = getContainer()
-        t = await provisionTenant(c, { handle: "dopt", name: "Delivery Opt" })
-        other = await provisionTenant(c, { handle: "dotwo", name: "Other Shop" })
+        // Test businesses: their web carts pay with the platform sandbox, which real businesses never take
+        // (sandbox-payments-real-business.spec.ts).
+        t = await provisionTenant(c, { handle: "dopt", name: "Delivery Opt", settings: { test_business: true } })
+        other = await provisionTenant(c, { handle: "dotwo", name: "Other Shop", settings: { test_business: true } })
         tenantId = t.tenant.id
         pk = t.publishable_key
         regionId = t.region_id

@@ -6,7 +6,8 @@ const events: any[] = []
 const CREDIMAX = { merchant_id: "TESTQA000001", api_password: "fictional-pw", webhook_secret: "F".repeat(32) }
 const ACCOUNT = { id: "mpa_1", tenant_id: "ten_1", provider: "credimax", mode: "sandbox" }
 
-jest.mock("../root-container", () => ({ rootContainer: () => ({ resolve: () => ({ listPayments: async () => [] }) }) }))
+// Sandbox gateway sessions run for a test business only (a real business is refused: gateway-sandbox-only.unit.spec.ts).
+jest.mock("../root-container", () => ({ rootContainer: () => ({ resolve: () => ({ listPayments: async () => [], retrieveTenant: async (id: string) => ({ id, handle: "qa-shop", settings: {} }) }) }) }))
 jest.mock("../gateway-runtime", () => ({
   PUBLIC_API: () => "https://api.sedra.one",
   accountById: async () => ACCOUNT,

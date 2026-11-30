@@ -100,11 +100,11 @@ function siteOrigin(c: C, tenant: any) {
 }
 
 /**
- * Until a live payment gateway is enabled, real merchants accept no public checkout: only the sandbox exists.
- * Sandbox checkout is open on demonstration and test businesses, and on a real merchant only inside a preview
- * session opened from the Sedra app (controlled test checkout, marked on the order and excluded from reports).
+ * Sandbox (test) payment methods are offered on test businesses only. A real business never takes a sandbox payment,
+ * not even in a preview session: the backend leaves sandbox methods out of its payment-provider list and refuses a
+ * sandbox payment session on its carts (sandbox_not_available_for_real_business), so this is the matching UX.
  */
-const sandboxCheckout = (ctx: Ctx) => ctx.tenant.is_test_business === true || ctx.tenant.demo_data !== false || ctx.preview === true
+const sandboxCheckout = (ctx: Ctx) => ctx.tenant.is_test_business === true
 
 async function ensureCart(c: C, store: Store, regionId: string) {
   const id = getCookie(c, "fos_cart")
@@ -628,7 +628,6 @@ app.post("/checkout/complete", async (c) => {
     const g = (await store.paymentProviders()).find((p) => p.id === choice && p.provider !== "sedra_sandbox")
     if (!g || (g.mode !== "live" && !sandboxCheckout(ctx))) return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.checkout_closed)}`, 303)
     try {
-      if (g.mode !== "live" && ctx.tenant.demo_data === false && !ctx.tenant.is_test_business) await store.updateCart(id, { metadata: { sedra_test_checkout: true, test_checkout_via: "preview" } })
       const url = new URL(c.req.url)
       const to = await store.startGatewayPayment(id, String(f.option_id), g.id, `${url.origin}${c.env.BASE_PATH ?? ""}/checkout/return`)
       if (!to || !/^https:\/\//.test(to)) throw new Error("no payment page")
@@ -640,8 +639,6 @@ app.post("/checkout/complete", async (c) => {
   const scenario = choice === "sandbox:decline" ? "decline" : "success"
   if (!sandboxCheckout(ctx)) return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.checkout_closed)}`, 303)
   try {
-    // Mark controlled test orders on real merchants so staff and reports can tell them apart.
-    if (ctx.tenant.demo_data === false && !ctx.tenant.is_test_business) await store.updateCart(id, { metadata: { sedra_test_checkout: true, test_checkout_via: "preview" } })
     const r = await store.placeOrder(id, String(f.option_id), scenario)
     if (r.type !== "order") return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.error_payment)}`, 303)
     deleteCookie(c, "fos_cart", { path: "/" })

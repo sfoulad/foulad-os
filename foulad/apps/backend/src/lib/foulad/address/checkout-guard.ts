@@ -1,6 +1,6 @@
 import { MedusaError } from "@medusajs/framework/utils"
 import { FouladError } from "../errors"
-import { assertCartCommercial, isSandboxTestCart } from "../onboarding/commercial-gate"
+import { assertCartCommercial, assertCartSandboxAllowed, isSandboxTestCart } from "../onboarding/commercial-gate"
 import { deliveryAddressCheck } from "./delivery"
 
 type C = any
@@ -13,10 +13,18 @@ type C = any
  *
  * 1. Commercial lock (onboarding): unchanged helpers, with the same sandbox test-checkout exception as the
  *    commercialCartGuard middleware (isSandboxTestCart).
+ * 0. Sandbox payments only for test businesses (assertCartSandboxAllowed): a real business's cart with a sandbox
+ *    session never completes.
  * 2. Structured delivery address when delivery_address_enforcement is "enforce" (no sandbox exception, as in the
  *    deliveryAddressGuard middleware).
  */
 export async function assertCartMayComplete(c: C, cartId: string) {
+  try {
+    await assertCartSandboxAllowed(c, cartId)
+  } catch (e) {
+    if (e instanceof FouladError) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, `${e.message}. Reason: ${(e.details as any)?.reason ?? e.code}`)
+    throw e
+  }
   if (!(await isSandboxTestCart(c, cartId))) {
     try {
       await assertCartCommercial(c, cartId, "checkout")

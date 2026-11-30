@@ -4,6 +4,7 @@ import { BOOKING_MODULE } from "../../../modules/booking"
 import { FouladError } from "../errors"
 import { blockFor, computeSlots } from "./availability"
 import { assertCanTransact } from "../onboarding/verification"
+import { assertSandboxProviderAllowed } from "../sandbox-only"
 
 /**
  * Booking engine. Invariants:
@@ -189,6 +190,8 @@ export async function startPayment(c: Ctx, booking: any, providerId: string, ten
   if (!["deposit", "full"].includes(booking.payment_mode)) throw new FouladError("conflict", "This booking does not take online payment")
   if (booking.status !== "hold") throw new FouladError("conflict", "Payment can only be started while the booking is on hold")
   if (!tenantProviders.includes(providerId)) throw new FouladError("invalid_input", "Payment provider is not enabled for this business")
+  // A real business never takes a sandbox deposit (the booking would be confirmed without payment).
+  await assertSandboxProviderAllowed(c.container, [booking.tenant_id ?? c.tenantId], providerId)
   const pay = c.container.resolve(Modules.PAYMENT)
   const session = await pay.createPaymentSession(booking.payment_collection_id, { provider_id: providerId, currency_code: booking.currency_code, amount: Number(booking.deposit_amount), data: { ...(data ?? {}), booking_id: booking.id } })
   return { payment_collection_id: booking.payment_collection_id, payment_session: { id: session.id, provider_id: session.provider_id, status: session.status, amount: fmtMoney(booking.deposit_amount, booking.currency_code), data: session.data } }
