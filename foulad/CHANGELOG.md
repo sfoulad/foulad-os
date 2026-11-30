@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## 2026-11-30 (MCP gateway: grant guard without KV reads)
+
+- Fix: after #88 the first token refresh following a code exchange could fail with "Invalid refresh token" (acceptance M6), a replayed code could succeed and a revoked grant could stay visible for up to 60 s. The grant guard read the grant from Workers KV right after the OAuth library wrote it, and KV kept the old value cached in that location. The guard now reads nothing from KV: grants the gateway issues are marked in a Durable Object, and a revocation or invalid_grant schedules a check 90 s later (KV list) that releases the Sedra connection only if the grant is really gone.
+
 ## 2026-11-30 (MCP consent: repeated Allow, pending connections, replace by default)
 
 - Fix: a second tap on Allow (or a browser re-submit) no longer shows "Your session expired". The same browser session gets the first approval's outcome again (same code, no second connection) within 60 seconds; other browsers, a wrong CSRF token or a changed login binding still get `expired`.

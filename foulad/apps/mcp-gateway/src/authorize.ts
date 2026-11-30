@@ -1,4 +1,5 @@
 import { FouladApi, isFouladToken } from "./foulad-api"
+import { grantIssued } from "./grant-guard"
 import { claimAuthorization, readOutcome, recordOutcome, releaseAuthorization } from "./claim"
 import type { Env } from "./index"
 import {
@@ -739,6 +740,8 @@ async function complete(env: Env, v: Ui, st: AuthzState, apiToken: string, label
       scope: st.oauthReq.scope?.length ? st.oauthReq.scope : ["sedra"],
       props: { apiToken, actorId: actor.id, actorName: actor.name, ...(pending ? { activation: "pending", authz: pending.authz } : {}) },
     })
+    // Marked as issued here, so the grant guard can later release this connection if the library revokes the grant.
+    await grantIssued(env, redirectTo)
     return { ok: true, response: Response.redirect(redirectTo, 302) }
   } catch {
     return { ok: false, response: fail(v, "incomplete", "oauth_grant_failed", 500) }

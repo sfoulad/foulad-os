@@ -1,17 +1,26 @@
-import { signedReleaseHeaders } from "./security"
+import { checkGrantLater, markGrant } from "./claim"
 import type { Env } from "./index"
+export { releaseConnection } from "./release"
 
 /**
  * No orphaned Sedra credential. The OAuth grant is the only place a connection's credential is kept, and the OAuth
- * library can delete a grant on its own: a replayed authorization code (it revokes the grant, RFC 6749 4.1.2), a
- * client revoking its refresh token at the token endpoint, or an invalid_grant from tokenExchangeCallback. The library
- * has no hook for that, so the gateway checks around each token endpoint call: a grant named by the posted code or
- * token that existed before the call and is gone after it was revoked, and its Sedra connection (the grant's userId,
- * which is the connection id) is released in Core: POST /sedra/agent/connect/release, signed with
- * MCP_GATEWAY_SHARED_SECRET. Without the secret nothing is sent (local development).
+ * library can delete a grant on its own: a replayed authorization code (RFC 6749 4.1.2), a client revoking its refresh
+ * token (RFC 7009), or an invalid_grant from tokenExchangeCallback. The library has no hook for that, so:
+ *
+ * 1. When this gateway issues a grant (complete() in authorize.ts), it marks it in a Durable Object
+ *    (grant:<userId>:<grantId>; strongly consistent). Grants issued before the marker existed are never released.
+ * 2. Around a /token call the guard reads NOTHING from KV. Workers KV caches a read in the location for 60 s, and a
+ *    read made just after the library wrote a key can fetch the old value from central storage and keep it: the
+ *    library's next request then sees a stale grant (after #88: the first refresh failed with "Invalid refresh
+ *    token", and a revoked grant could stay visible). The guard only looks at the library's answer: a revocation
+ *    (200) or invalid_grant names a grant that MAY be gone.
+ * 3. For a marked grant, the object checks 90 s later, with a KV list (never cached per key), whether the grant is
+ *    really gone, and only then releases its Sedra connection (POST /sedra/agent/connect/release, signed). A token
+ *    naming another person's grant schedules nothing unless that grant is marked, and releases nothing while the
+ *    grant exists. Uncertain: nothing is released.
  */
 const REF = /^([A-Za-z0-9_-]{1,128}):([A-Za-z0-9_-]{1,128}):[A-Za-z0-9_-]+$/
-export function grantRefs(form: FormData | null): { userId: string; grantId: string }[] {
+export function grantRefs(form: FormData | URLSearchParams | null): { userId: string; grantId: string }[] {
   const out = new Map<string, { userId: string; grantId: string }>()
   for (const k of ["code", "refresh_token", "token"]) {
     const m = REF.exec(String(form?.get(k) ?? ""))
@@ -20,49 +29,34 @@ export function grantRefs(form: FormData | null): { userId: string; grantId: str
   return [...out.values()]
 }
 
+/** Marks the grant behind a just-issued authorization code (its redirect URL). Never throws. */
+export async function grantIssued(env: Env, redirectTo: string) {
+  try {
+    const m = REF.exec(new URL(redirectTo).searchParams.get("code") ?? "")
+    if (m) await markGrant(env.AUTHZ_CLAIM, m[1], m[2])
+  } catch {
+    console.log(JSON.stringify({ event: "mcp_grant_mark_failed" }))
+  }
+}
+
 /** Runs work after the response (ctx.waitUntil in the Worker); awaited inline when no context is given (tests). */
 type Later = { waitUntil(p: Promise<unknown>): void } | undefined
-const RELEASE_TIMEOUT_MS = 5000
 
 export async function withGrantGuard(request: Request, env: Env, run: () => Promise<Response>, ctx?: Later): Promise<Response> {
   if (request.method !== "POST" || new URL(request.url).pathname !== "/token") return run()
-  const refs = grantRefs(await request.clone().formData().catch(() => null))
+  const form = await request.clone().formData().catch(() => null)
+  const refs = grantRefs(form)
   if (!refs.length) return run()
-  const key = (r: { userId: string; grantId: string }) => `grant:${r.userId}:${r.grantId}`
-  const before = await Promise.all(refs.map(async (r) => !!(await env.OAUTH_KV.get(key(r)))))
+  const revocation = !form?.get("grant_type") && !!form?.get("token")
   const res = await run()
-  // Never delays the token response: checked and released after it is sent.
+  const peek = res.status === 400 ? res.clone() : null
+  // Never delays the token response, and never reads KV.
   const after = (async () => {
-    for (const [i, r] of refs.entries()) {
-      if (!before[i] || (await env.OAUTH_KV.get(key(r)))) continue
-      await releaseConnection(env, r.userId)
-    }
+    const mayBeGone = (revocation && res.status === 200) || (peek ? (await peek.json().catch(() => null) as any)?.error === "invalid_grant" : false)
+    if (!mayBeGone) return
+    for (const r of refs) await checkGrantLater(env.AUTHZ_CLAIM, r.userId, r.grantId).catch(() => undefined)
   })()
   if (ctx) ctx.waitUntil(after)
   else await after
   return res
-}
-
-/**
- * Asks Core to release connection `id` (5 s timeout). Never throws; the outcome is logged with a random reference
- * and the connection id (never a credential or signature), so a failed release can be found and finished by hand.
- */
-export async function releaseConnection(env: Env, id: string) {
-  const headers = await signedReleaseHeaders(id, env.MCP_GATEWAY_SHARED_SECRET)
-  if (!headers) return false
-  const ref = crypto.randomUUID()
-  try {
-    const r = await fetch(`${env.FOULAD_API_URL.replace(/\/$/, "")}/sedra/agent/connect/release`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "user-agent": "sedra-mcp-gateway/0.5", ...headers },
-      body: JSON.stringify({ id }),
-      signal: AbortSignal.timeout(RELEASE_TIMEOUT_MS),
-    })
-    await r.body?.cancel().catch(() => undefined)
-    console.log(JSON.stringify({ event: r.ok ? "mcp_grant_revoked_released" : "mcp_grant_release_failed", ref, connection_id: id, status: r.status }))
-    return r.ok
-  } catch (e: any) {
-    console.log(JSON.stringify({ event: "mcp_grant_release_failed", ref, connection_id: id, error: e?.name === "TimeoutError" ? "timeout" : String(e?.name ?? "error") }))
-    return false
-  }
 }
