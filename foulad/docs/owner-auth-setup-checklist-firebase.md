@@ -187,8 +187,11 @@ phone page then use Core-sent SMS, and no Sedra client calls Identity Toolkit. B
 Core checks this step itself: phone stays `test_only` until every public key Core knows (`FIREBASE_WEB_API_KEY`,
 `FIREBASE_IOS_API_KEY`, `FIREBASE_PUBLIC_API_KEYS` on Railway) answers a probe with `API_KEY_SERVICE_BLOCKED`. The
 probe sends an empty request (no number, never an SMS). A key restricted only by HTTP referrer or iOS bundle id does
-NOT pass: those are headers anyone can forge. See `public_key_lockdown` in `GET /admin/sedra/shopper-phone`
-(`?recheck=1` to probe now). List every client key of the project, or Core cannot check it.
+NOT pass: those are headers anyone can forge. Neither does `API_KEY_INVALID`: a mistyped or stale copy of a key on
+Railway would otherwise "prove" a lockdown while the real key is open. When you **delete** a client key, remove it
+from `FIREBASE_WEB_API_KEY` / `FIREBASE_IOS_API_KEY` / `FIREBASE_PUBLIC_API_KEYS` too. See `public_key_lockdown` in
+`GET /admin/sedra/shopper-phone` (`?recheck=1` to probe now). List every client key of the project, or Core cannot
+check it.
 
 Optional, not a spending control: Google Cloud > APIs and services > Identity Toolkit API > **Quotas**. Lowering
 "Queries per minute" caps all Identity Toolkit traffic, sign-ins included, with enforcement latency. Use it only as an

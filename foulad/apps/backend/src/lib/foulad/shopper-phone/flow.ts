@@ -172,7 +172,12 @@ export async function startPhoneSignIn(c: C, input: StartInput, ctx: StartContex
         ? [{ key: `rc:ip:${ipKey}:h`, limit: settings.assessments_per_ip_hour, windowEnd: inSeconds(3600) }, { key: `rc:ip:${ipKey}:d:${utcDay(now)}`, limit: settings.assessments_per_ip_day, windowEnd: endOfUtcDay(now) }]
         : appKey
         ? [{ key: `rc:app:${appKey}:h`, limit: settings.attested_app_per_hour, windowEnd: inSeconds(3600) }]
-        : [{ key: "rc:unattributed:h", limit: settings.assessments_unattributed_per_hour, windowEnd: inSeconds(3600) }]),
+        : [
+            // Requests without a verified IP can use only their own share of the platform's daily cap, so junk
+            // traffic cannot use up the day's assessments and switch phone sign-in off for verified shoppers.
+            { key: "rc:unattributed:h", limit: settings.assessments_unattributed_per_hour, windowEnd: inSeconds(3600) },
+            { key: `rc:unattributed:d:${utcDay(now)}`, limit: settings.assessments_unattributed_per_day, windowEnd: endOfUtcDay(now) },
+          ]),
     ]
     const ar = await counters().reserve(c, assess)
     if (!ar.ok) {

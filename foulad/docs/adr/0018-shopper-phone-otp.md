@@ -58,7 +58,9 @@ Facts checked on 2026-11-30 against official documentation:
       action, score of at least 0.5, and for web a hostname on the allowlist. Every assessment Core requests is
       billed, so each one is counted before it is made and **never given back**, whatever the verdict: 300 a UTC day
       and 9,000 a month for the platform (the Essentials tier is free to 10,000 a month; the setting cannot exceed
-      that), 10 an hour and 30 a day per verified IP, 20 an hour for the unattributed bucket. All in Postgres, so they
+      that), 10 an hour and 30 a day per verified IP, and for the unattributed bucket 20 an hour and 60 a day: its own share of
+      the platform's 300, at most half of it, so junk requests without a verified IP cannot use up the day and switch
+      phone sign-in off for verified shoppers (the rest stays reserved for verified-IP and App Attest traffic). All in Postgres, so they
       hold across instances (the in-memory route limiter is only a first filter).
    3. Only after the assessment passed, **per destination number**: resend cooldown of 60 s, 3 an hour, 5 a day.
       Junk requests therefore cannot lock a victim's number out (security review finding 2).
@@ -85,9 +87,10 @@ Facts checked on 2026-11-30 against official documentation:
      may call Identity Toolkit lets anyone send SMS outside them. Core probes each key it is told about
      (`FIREBASE_WEB_API_KEY`, `FIREBASE_IOS_API_KEY`, `FIREBASE_PUBLIC_API_KEYS`) at most hourly per process with
      `accounts:sendVerificationCode` and an **empty body** (no number, so nothing can be sent). Only
-     `API_KEY_SERVICE_BLOCKED` (API restrictions without Identity Toolkit, owner checklist step 10) or
-     `API_KEY_INVALID` (key deleted) counts as proof. An answer from Identity Toolkit (`public_key_open`), a refusal
-     by a referrer or app restriction, which are forgeable headers (`public_key_not_proven`), a network error or a
+     `API_KEY_SERVICE_BLOCKED` (API restrictions without Identity Toolkit, owner checklist step 10) counts as proof.
+     An answer from Identity Toolkit (`public_key_open`), a refusal by a referrer or app restriction, which are
+     forgeable headers, or `API_KEY_INVALID` (Core's copy of the key may be mistyped or stale while the real key is
+     open; a deleted key is removed from the probe list instead) (`public_key_not_proven`), a network error or a
      result older than two hours (`public_key_unknown`), and no key configured (`public_key_not_configured`) all keep
      phone `test_only`. The admin view shows the result per masked key (`public_key_lockdown`, `?recheck=1` probes
      now) and activation warns. Core cannot discover keys it is not told about: list every client key;

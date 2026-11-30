@@ -307,6 +307,16 @@ describe("spending controls and abuse limits (nothing is sent once a limit is re
     for (let i = 0; i < 2; i++) await expect(start(c2, bh())).rejects.toMatchObject({ details: { reason: "provider_error" } })
     await expect(start(c2, bh())).rejects.toMatchObject({ details: { reason: "sms_daily_limit_reached" } })
   })
+  it("junk without a verified IP uses only its own share of the daily assessment cap; verified shoppers keep the rest", async () => {
+    const c = container({ sms_enabled: true, burst_limit: 100, daily_limit: 100, monthly_limit: 300, per_ip_hour: 100, per_ip_day: 100, unattributed_per_hour: 200, assessments_per_day: 10, assessments_unattributed_per_hour: 1000, assessments_unattributed_per_day: 4 })
+    firebase({ assess: () => ({ status: 200, json: { tokenProperties: { valid: false } } }) })
+    for (let i = 0; i < 4; i++) await expect(start(c, bh(), LIVE, { ip: null })).rejects.toMatchObject({ details: { reason: "captcha_failed" } })
+    const fb = firebase()
+    await expect(start(c, bh(), LIVE, { ip: null })).rejects.toMatchObject({ details: { reason: "ip_rate_limited" } }) // its share is used up
+    for (let i = 0; i < 6; i++) await expect(start(c, bh())).resolves.toBeTruthy() // the other 6 of the 10 stay available
+    expect(fb.assessments()).toHaveLength(6)
+    await expect(updatePhoneSmsSettings(c, "admin", { assessments_unattributed_per_day: 6 }, "too large")).rejects.toMatchObject({ details: { reason: "unattributed_share_too_large" } })
+  })
   it("assessments per verified IP are durable counters (per hour), separate from the SMS slots", async () => {
     const c = container({ sms_enabled: true, burst_limit: 100, per_ip_hour: 100, per_ip_day: 100, assessments_per_ip_hour: 3 })
     firebase({ assess: () => ({ status: 200, json: { tokenProperties: { valid: false } } }) })
@@ -390,12 +400,13 @@ describe("spending controls and abuse limits (nothing is sent once a limit is re
 
 describe("public-key lockdown: production only once no client key can send SMS around Core", () => {
   const on = { sms_enabled: true, daily_limit: 10, monthly_limit: 300 }, closed = { open_until: null }
-  it("classifies the probe: API restriction or a deleted key is a proof; a forgeable referrer or app restriction is not", async () => {
+  it("classifies the probe: only an API restriction is a proof; an invalid key, or a forgeable referrer or app restriction, is not", async () => {
     const answer = (status: number, json: any) => { setIdentityToolkitTransportForTests(async () => ({ status, json: async () => json })) }
     answer(KEY_BLOCKED.status, KEY_BLOCKED.json)
     expect((await probePublicKey("k")).result).toBe("blocked")
+    // An invalid key proves nothing: Core's copy may be mistyped or stale while the real key is open.
     answer(400, { error: { code: 400, message: "API key not valid. Please pass a valid API key.", details: [{ reason: "API_KEY_INVALID" }] } })
-    expect((await probePublicKey("k")).result).toBe("blocked")
+    expect(await probePublicKey("k")).toEqual({ result: "not_proven", detail: "API_KEY_INVALID" })
     answer(403, { error: { code: 403, message: "Requests from referer <empty> are blocked.", details: [{ reason: "API_KEY_HTTP_REFERRER_BLOCKED" }] } })
     expect((await probePublicKey("k")).result).toBe("not_proven")
     answer(403, { error: { code: 403, message: "Requests from this iOS client application <empty> are blocked.", details: [{ reason: "API_KEY_IOS_APP_BLOCKED" }] } })
