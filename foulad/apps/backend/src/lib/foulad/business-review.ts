@@ -60,12 +60,10 @@ export async function buildReviewPack(c: any, tenantId: string, from: Date, to: 
     overdue: open.filter((a: any) => a.due_at && new Date(a.due_at) < to).map((a: any) => assignmentView(a, done)),
     open_count: open.length,
   }
-  let pendingApprovals = 0, policyDenials = 0
+  let pendingApprovals = 0
   try {
     const gov = c.resolve(AGENT_GOVERNANCE_MODULE)
     pendingApprovals = (await gov.listApprovalRequests({ tenant_id: tenantId, status: "pending" }, { take: 200, select: ["id"] })).length
-    const denied = await gov.listAuditLogs({ tenant_id: tenantId, status: "denied", created_at: { $gte: from, $lt: to } }, { take: 1000, select: ["id", "error"] })
-    policyDenials = denied.filter((r: any) => /policies/i.test(String(r.error ?? ""))).length
   } catch { /* optional */ }
   const behind = kpis.filter((k) => k.progress?.status === "behind").length
   const pack = {
@@ -74,7 +72,6 @@ export async function buildReviewPack(c: any, tenantId: string, from: Date, to: 
     kpis, tasks,
     decisions: decisions.filter((d: any) => inPeriod(d.decided_at, from, to)).map(decisionView),
     pending: { decisions: decisions.filter((d: any) => d.status === "proposed").length, recommendations: recs.map(recommendationView).slice(0, 10), approvals: pendingApprovals },
-    policy_denials: policyDenials,
     definitions: "KPI values come from Sedra sales analytics (production orders and reservations, per currency). Progress pace assumes a linear target over the objective's period.",
   }
   return pack

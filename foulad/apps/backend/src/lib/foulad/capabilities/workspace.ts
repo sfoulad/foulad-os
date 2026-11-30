@@ -55,7 +55,7 @@ const RuleType = z.enum(Object.keys(RULE_TYPES) as [RuleType, ...RuleType[]])
 defineCapability({
   name: "memory.policies.list",
   title: "Business policies and restrictions",
-  description: "The business's policies (for example maximum discount 15%, minimum price) with status. Active checkable policies are enforced on assistants' changes; guidelines are advisory. Proposed policies wait for a person.",
+  description: "The business's policies (for example maximum discount 15%, minimum price) with status. Check a change against the active checkable policies with memory_policies_check before making it; guidelines are advisory. Proposed policies wait for a person.",
   ...READ,
   input: z.object({ status: z.array(z.enum(["proposed", "active", "rejected", "revoked", "superseded"])).max(5).optional(), limit: z.number().int().min(1).max(200).default(50) }).strict(),
   handler: async (ctx, i) => {
@@ -135,7 +135,7 @@ defineCapability({
 defineCapability({
   name: "memory.policies.check",
   title: "Check a change against business policies",
-  description: "Before proposing a change, checks a capability call (for example promotions.create with its input) against the business's active policies. Returns violations (which would block an assistant) and the advisory guidelines.",
+  description: "Before proposing a change, checks a capability call (for example promotions.create with its input) against the business's active policies. Returns violations and the guidelines. Advisory: Sedra reports them; a person decides whether to change the policy or the proposal.",
   ...READ,
   input: z.object({ capability: z.string().min(3).max(80), input: z.record(z.string(), z.any()).default({}) }).strict(),
   handler: async (ctx, i) => {
@@ -145,7 +145,7 @@ defineCapability({
     if (!parsed.success) throw new FouladError("invalid_input", "The capability input is not valid", { reason: "invalid_capability_input" })
     const r = await checkPolicies(ctx, cap.name, parsed.data)
     const guidelines = await svc(ctx).listBusinessPolicies({ tenant_id: ctx.tenantId, status: "active", rule_type: "guideline" }, { take: 50 })
-    return { capability: cap.name, checked: !!r, allowed_for_assistants: !(r?.violations ?? []).some((v) => v.enforcement === "block"), violations: r?.violations ?? [], guidelines: guidelines.map(policyView) }
+    return { capability: cap.name, checked: !!r, within_policies: !(r?.violations ?? []).some((v) => v.enforcement === "block"), violations: r?.violations ?? [], guidelines: guidelines.map(policyView) }
   },
 })
 
@@ -406,7 +406,7 @@ defineCapability({
       objective_id: i.objective_id ?? null, plan_id: i.plan_id ?? null, status: "proposed", expires_at: i.expires_at ? new Date(i.expires_at) : null, ...prov(p), redactions: redactions.length ? redactions : null,
     })
     await logActivity(ctx, p, { entity_type: "recommendation", entity_id: row.id, action: "proposed", summary: `Recommendation: ${row.title}` })
-    return { recommendation: recommendationView(row), ...(policy ? { policy_violations: policy, notice: "The proposed change breaks active business policies; it cannot be carried out by an assistant unless the policy changes." } : {}) }
+    return { recommendation: recommendationView(row), ...(policy ? { policy_violations: policy, notice: "The proposed change breaks active business policies (advisory). A person decides whether to change the policy or the proposal." } : {}) }
   },
 })
 

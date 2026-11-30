@@ -7,10 +7,9 @@ import type { CapabilityContext } from "./registry"
  * Business policies with enforcement hooks (docs/ai-business-partner.md, section "Policies").
  *
  * A policy is checkable when its rule type maps to facts that an adapter extracts from a capability call (for
- * example promotions.create -> discount percent). The capability pipeline calls policyGate() for every capability
- * that has an adapter: violations of "block" policies stop assistants (403 policy_violation, nothing changes); people
- * get the same violations as warnings (`meta.policy_warnings`), because the policy is theirs to override.
- * "guideline" policies are advisory text shown in the business brief.
+ * example promotions.create -> discount percent). memory.policies.check and recommendations use checkPolicies()
+ * to report violations. Enforcement in the capability pipeline (blocking assistants) is a separate change, proposed
+ * in its own PR (feat/business-policy-gate). "guideline" policies are advisory text shown in the business brief.
  */
 export const RULE_TYPES = {
   max_discount_percent: { label: "Maximum discount (%)", params: z.object({ value: z.number().min(0).max(100) }).strict(), checks: ["promotions.create"] },
@@ -91,23 +90,4 @@ export async function checkPolicies(ctx: CapabilityContext, capability: string, 
   if (!policies.length) return { violations: [], facts: {} }
   const facts = await adapter(ctx, input)
   return { violations: evaluatePolicies(policies, facts), facts }
-}
-
-/**
- * Pipeline hook. Assistants (API clients) are blocked by "block" violations; people, and approved executions, get
- * warnings. If the check itself fails, assistants are refused (fail closed) and people are warned.
- */
-export async function policyGate(ctx: CapabilityContext, capability: string, input: any, o: { approved?: boolean } = {}):
-  Promise<{ block: Violation[] | null; warnings: Violation[]; unavailable?: boolean } | null> {
-  if (!ADAPTERS.has(capability)) return null
-  const enforce = ctx.actor.type !== "user" && !o.approved
-  try {
-    const r = await checkPolicies(ctx, capability, input)
-    if (!r || !r.violations.length) return null
-    const blocking = r.violations.filter((v) => v.enforcement === "block")
-    return enforce && blocking.length ? { block: r.violations, warnings: [] } : { block: null, warnings: r.violations }
-  } catch (e) {
-    ctx.container.resolve("logger")?.warn?.(`[business-policy] check failed for ${capability}: ${(e as Error).message}`)
-    return enforce ? { block: [], warnings: [], unavailable: true } : null
-  }
 }
