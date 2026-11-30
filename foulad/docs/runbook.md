@@ -8,6 +8,29 @@
 - Medusa Admin → **Sedra**: approvals queue, AI audit log, failed operations.
 - Railway → Observability dashboard and service metrics; Cloudflare → Workers observability.
 
+### Platform health in the app (`GET /sedra/app/admin/health`, super admin)
+
+Per-service checks, cached for 30 s: `postgres`, `redis`, `background_jobs`, `mcp`, `website`, `developer_portal`,
+`storefront_midad`, `storefront_market` and `backend_event_loop`. Statuses are measured and never smoothed: an HTTP
+probe is `degraded` above 2,500 ms and `down` on a 5xx, a timeout (4 s) or a network error. `overall` is the worst status.
+Probe latencies are measured with `performance.now()`.
+
+- **`backend_event_loop`** (Backend event loop): event-loop delay of the backend process
+  (`perf_hooks.monitorEventLoopDelay`, 20 ms sampling): `p99_ms`, `max_ms`, `mean_ms`, `window_s`, `threshold_ms`.
+  The monitor rotates every 30 s. `p99_ms` and `max_ms` are the worse of two 30 s windows, the current (partial) one and
+  the previous one, so they cover the last 30 to 60 s (`window_s`). It is `degraded` when that p99 > 200 ms. A blocked event loop delays every request in the process.
+- **`backend_busy`** on a probe: the backend's event loop was blocked for more than 200 ms at least once while that
+  probe was in flight. The probe also carries `event_loop_p99_ms` and `event_loop_max_ms` for that window. The probe's
+  status stays as measured; the flag only explains it. The storefront Workers call back into this backend, so a busy
+  backend makes the storefront probes slow too.
+- Every computation logs one line: `[sedra-health] event_loop status=… p99=…ms max=…ms window=…s`, followed by
+  `backend_busy: <probe>(<latency> ms, loop max <n> ms)` when a probe was affected. The line is logged at warn level
+  when the loop is degraded or a probe was affected, and at info level otherwise.
+
+When the storefronts show Degraded together with `backend_busy` and a degraded `backend_event_loop`, the cause is
+CPU work in the backend (for example a heavy admin report), not the storefront. Look at what the backend was serving
+at that time in the HTTP logs.
+
 ## Common tasks
 
 | Task | How |

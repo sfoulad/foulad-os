@@ -6,7 +6,7 @@ import { qaCleanup } from "../onboarding/qa"
 import { adminDecide, processExpiries } from "../onboarding/verification"
 import { issueApiClient, revokeApiClient } from "../api-clients"
 import { qaSessionTag } from "../onboarding/qa-suite-identity"
-import { revokeConnectionsAuthorizedBy } from "../ai-connections"
+import { revokeConnection, revokeConnectionsAuthorizedBy } from "../ai-connections"
 import { PERMANENT_QA_BUSINESSES, isPermanentQaBusiness } from "../onboarding/qa-permanent"
 import { APP_ACCESS_MODULE } from "../../../modules/app-access"
 import { redeemInvitationCode, userForIdentity } from "../app-auth"
@@ -175,13 +175,13 @@ describe("AI connections on a team change by a QA session (revokeConnectionsAuth
   it("on a permanent business, a QA session's member removal revokes only suite-issued or same-session connections; the rest stay active and are audited", async () => {
     const { c, audits, revoked } = conn("ten_01M8H7213HZ8F8QN21A9WFA61M")
     const r = await revokeConnectionsAuthorizedBy(c, "ten_01M8H7213HZ8F8QN21A9WFA61M", "u_leaving", "member_removed", qa)
-    expect(revoked).toEqual(["c_suite", "c_session"])
+    expect([...revoked].sort()).toEqual(["c_session", "c_suite"])
     expect(r.skipped).toEqual(["c_app"])
     // Another session of the same identity keeps the session-issued connection active.
     const other = conn("ten_01M8H7213HZ8F8QN21A9WFA61M")
     const r2 = await revokeConnectionsAuthorizedBy(other.c, "ten_01M8H7213HZ8F8QN21A9WFA61M", "u_leaving", "member_removed", { ...qa, qaSessionId: "sess_2" })
     expect(other.revoked).toEqual(["c_suite"])
-    expect(r2.skipped).toEqual(["c_app", "c_session"])
+    expect([...(r2.skipped ?? [])].sort()).toEqual(["c_app", "c_session"])
     const skip = audits.find((a) => a.capability === "qa.permanent_business.revocation_skipped")
     expect(skip).toMatchObject({ tenant_id: "ten_01M8H7213HZ8F8QN21A9WFA61M", status: "denied", input_redacted: { kept_active: ["c_app"], handle: "qa-sedra-app-1", why: "permanent_qa_business" } })
   })
@@ -244,7 +244,7 @@ describe("AI connections on an invitation demotion by a QA session (acceptInvita
     const f = inviteFixture(PERM)
     await redeemInvitationCode(f.c, "SDR-ABCD-EFGH", "u_leaving", qaOwner)
     expect(f.roleChanges).toEqual([expect.objectContaining({ id: "m_owner", role: "manager" })])
-    expect(f.revoked).toEqual(["c_suite", "c_session"])
+    expect([...f.revoked].sort()).toEqual(["c_session", "c_suite"])
     expect(skipped(f.audits)).toEqual([expect.objectContaining({ tenant_id: PERM, status: "denied", actor_id: "user.qa:u_leaving", input_redacted: expect.objectContaining({ reason: "owner_role_removed", kept_active: ["c_app"], why: "permanent_qa_business" }) })])
   })
 
@@ -254,7 +254,8 @@ describe("AI connections on an invitation demotion by a QA session (acceptInvita
     expect(f.accepted).toEqual([expect.objectContaining({ id: "inv_1", status: "accepted" })])
     // No session exists yet at sign-in, so only suite-issued connections may go.
     expect(f.revoked).toEqual(["c_suite"])
-    expect(skipped(f.audits)[0]).toMatchObject({ tenant_id: PERM, input_redacted: { kept_active: ["c_app", "c_session"], reason: "owner_role_removed" } })
+    expect(skipped(f.audits)[0]).toMatchObject({ tenant_id: PERM, input_redacted: { reason: "owner_role_removed" } })
+    expect([...skipped(f.audits)[0].input_redacted.kept_active].sort()).toEqual(["c_app", "c_session"])
   })
 
   it("a non-QA demotion still revokes every connection the owner authorized (redeem and sign-in), even on a permanent business", async () => {
@@ -274,5 +275,51 @@ describe("AI connections on an invitation demotion by a QA session (acceptInvita
     const g = inviteFixture("ten_run")
     await redeemInvitationCode(g.c, "SDR-ABCD-EFGH", "u_leaving", qaOwner)
     expect(g.revoked.sort()).toEqual(["c_app", "c_session", "c_suite"])
+  })
+})
+
+describe("disconnecting one AI connection by a QA session (revokeConnection)", () => {
+  const PERM = "ten_01M8H7213HZ8F8QN21A9WFA61M"
+  function one(tenantId: string, cl: any) {
+    const audits: any[] = []
+    const revoked: string[] = []
+    const services: Record<string, any> = {
+      [TENANT_MODULE]: {
+        listTenants: async (f: any) => TENANTS.filter((t) => ([] as string[]).concat(f.id).includes(t.id)),
+        listTenantMembers: async () => [{ id: `m_${cl.id}`, tenant_id: tenantId, actor_type: "api_client", actor_id: cl.id }],
+        listApiClients: async () => [cl],
+        updateApiClients: async (u: any) => { revoked.push(u.id); return u },
+        deleteTenantMembers: async () => undefined,
+      },
+      [Modules.USER]: { listUsers: async (f: any) => ([] as string[]).concat(f.id).map((id) => ({ id, email: USERS[id] })).filter((u) => u.email) },
+      [AGENT_GOVERNANCE_MODULE]: { createAuditLogs: async (a: any) => { audits.push(a); return a } },
+    }
+    return { c: { resolve: (k: string) => services[k] ?? new Proxy({}, { get: () => async () => [] }) }, audits, revoked }
+  }
+  const app = { id: "c_app", kind: "ai_assistant", status: "active", created_by: "u_other", scopes: {} }
+  const suite = { id: "c_suite", kind: "ai_assistant", status: "active", created_by: "u_suite", scopes: {} }
+  const mine = { id: "c_session", kind: "ai_assistant", status: "active", created_by: "u_qa", scopes: { issued_in_qa_session: qaSessionTag("sess_1") } }
+  const actor = (tenantId: string, extra: any = {}) => ({ type: "user", id: "u_qa", scopes: "*", platformAdmin: false, memberships: { [tenantId]: "owner" }, ...extra }) as any
+
+  it("on a permanent business, a QA session cannot disconnect a connection it did not issue (refused and audited)", async () => {
+    const f = one(PERM, app)
+    await expect(revokeConnection(f.c, actor(PERM, { qaSession: true, qaSessionId: "sess_1" }), PERM, "c_app")).rejects.toMatchObject({ details: { reason: "permanent_qa_business" } })
+    expect(f.revoked).toEqual([])
+    expect(refusals(f.audits).map((a) => a.input_redacted.action)).toEqual(["api_client.revoke"])
+  })
+
+  it("a QA session may disconnect suite-issued or same-session connections; real owners, admins and other businesses are unchanged", async () => {
+    for (const [tenantId, cl, a] of [
+      [PERM, suite, actor(PERM, { qaSession: true, qaSessionId: "sess_1" })],
+      [PERM, mine, actor(PERM, { qaSession: true, qaSessionId: "sess_1" })],
+      [PERM, app, actor(PERM)],
+      [PERM, app, actor(PERM, { qaSession: true, platformAdmin: true })],
+      ["ten_run", app, actor("ten_run", { qaSession: true, qaSessionId: "sess_1" })],
+    ] as const) {
+      const f = one(tenantId, cl)
+      await expect(revokeConnection(f.c, a, tenantId, cl.id)).resolves.toEqual({ id: cl.id, status: "revoked" })
+      expect(f.revoked).toEqual([cl.id])
+      expect(refusals(f.audits)).toEqual([])
+    }
   })
 })

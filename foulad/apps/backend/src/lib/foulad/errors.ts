@@ -12,6 +12,7 @@ export type FouladErrorCode =
   | "not_a_member"
   | "internal"
   | "unavailable"
+  | "report_window_too_large"
 
 const STATUS: Record<FouladErrorCode, number> = {
   unauthenticated: 401,
@@ -27,6 +28,7 @@ const STATUS: Record<FouladErrorCode, number> = {
   not_a_member: 403,
   internal: 500,
   unavailable: 503,
+  report_window_too_large: 422,
 }
 
 /** Short user-facing titles per stable code (the message carries specifics). Additive field: error.user_message. */
@@ -44,6 +46,7 @@ export const USER_MESSAGE: Record<FouladErrorCode, { en: string; ar: string }> =
   not_a_member: { en: "You are not a team member of this business", ar: "لست عضوًا في فريق هذا النشاط التجاري" },
   internal: { en: "Something went wrong. Try again", ar: "حدث خطأ. حاول مرة أخرى" },
   unavailable: { en: "This is temporarily unavailable. Try again shortly", ar: "هذا غير متاح مؤقتًا. حاول مرة أخرى بعد قليل" },
+  report_window_too_large: { en: "Choose a shorter period", ar: "اختر فترة أقصر" },
 }
 
 /**
