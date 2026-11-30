@@ -136,12 +136,12 @@ migrations, new releases) overwrites a customised name or appearance.
 | `notification_prefs` | ADDITIVE | `{ channels: ["push","inbox"], quiet_hours: { start: "21:00", end: "08:00", timezone }, min_urgency: passive|active|time_sensitive, muted_until?: ISO, mute_categories?: string[] }`, per specialist per business. Per-person preferences (EXISTS) still apply on top. |
 | `version` | ADDITIVE | Optimistic concurrency (`if_version`), like every business-memory record. |
 
-Defaults (authority: POLICY §2b, role labels as updated for the Merchant information architecture in `sedra-apple-development`, skills PR #3; values supplied by Sedra-Apple). The Arabic role labels remain proposals for owner and Apple review. Looks use the `look:v1` format above.
+Defaults (authority: POLICY §2b, role labels as updated for the Merchant information architecture in `sedra-apple-development`, skills PR #3; values supplied by Sedra-Apple). The Arabic role labels remain proposals for owner and Apple review. The permanent character reference for all six specialists is `docs/CHARACTER_REFERENCE.md` in sfoulad/sedra-ios (branch `feature/b13-characters`). Defaults only apply where no merchant look is set; merchant-customised looks are never overwritten. Looks use the `look:v1` format above.
 
 | key | `default_name` en / ar | `role` en | `role` ar (proposed, for owner and Apple review) | `default_appearance` |
 | --- | --- | --- | --- | --- |
 | manager | Khalid / خالد | Business Manager | مدير الأعمال | `look:v1:2,0,ghutra,7,none` |
-| sales | Sara / سارة | Sales & Orders | المبيعات والطلبات | `look:v1:1,1,short,2,none` |
+| sales | Sara / سارة | Sales & Orders | المبيعات والطلبات | `look:v1:0,1,hijab,2,none` |
 | finance | Zain / زين | Finance & Payments | المالية والمدفوعات | `look:v1:2,0,short,4,glasses` |
 | inventory | Ali / علي | Inventory & Operations | المخزون والعمليات | `look:v1:4,3,short,3,none` |
 | marketing | Maryam / مريم | Marketing | التسويق | `look:v1:3,2,hijab,5,none` |
