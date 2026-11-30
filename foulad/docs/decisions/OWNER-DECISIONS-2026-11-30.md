@@ -72,10 +72,10 @@ Cost column: "$0" means no new recurring or one-off cost. "Approval" means it wo
 | MD7 | Storefront analytics | Orders-only now | $0 | Yes | No |
 | E1 | Put api.sedra.one behind Cloudflare | Yes, by the 11-step plan, after E2 | $0 (Free plan only) | Yes (DNS-only, about 5 min) | No |
 | E2 | Backend change for the real client IP | Trust `CF-Connecting-IP` only from Cloudflare ranges plus a secret edge header | $0 | Yes | No |
-| E3 | Workers Paid | Confirm it is active (read-only); do not buy if not | $0 if already active | n/a | No |
-| E4 | DMARC for sedra.one | `p=quarantine` first, `p=reject` after 2 clean weeks | $0 | Yes | No |
+| E3 | Workers Paid | **ANSWERED 2026-11-30 (verified by Sedra-Core):** Workers Paid is active on the Cloudflare account (verified via the account subscriptions API). No purchase needed. | $0 if already active | n/a | No |
+| E4 | DMARC for sedra.one | **ANSWERED 2026-11-30 (verified by Sedra-Core):** Currently NO DMARC record on sedra.one (SPF and DKIM exist via Cloudflare Email Routing). Recommendation unchanged: add `p=quarantine`, then `p=reject` after two clean weeks. Sedra-Core can add it on approval. | $0 | Yes | No |
 | E5 | Email provider, sender, token, switch-on (PR #40, B2) | Cloudflare via PR #40 if Workers Paid is active (else Resend); `no-reply@sedra.one`; send-only token; set `SEDRA_EMAIL_PROVIDER` last | $0 up to 3,000/month; above that, or buying Workers Paid, needs approval | Yes | No |
-| E6 | made.bh ownership | Confirm ownership and that the zone stays on Sedra's account | $0 | n/a | No |
+| E6 | made.bh ownership | **ANSWERED 2026-11-30 (verified by Sedra-Core):** made.bh is a zone in the Sedra Cloudflare account, so it is owned. MD4 can proceed per its recommendation once approved. | $0 | n/a | No |
 | E7 | Google web client for MCP sign-in | Create it in the iOS client's project | $0 | Yes | No |
 | E8 | Apple Services ID for MCP sign-in | Create `com.sedra.web` under `com.sedra.app` | $0 | Yes | No |
 | SF1 | Store policies and contact pages | Ship, server-rendered, no JavaScript | $0 | Yes | No |
