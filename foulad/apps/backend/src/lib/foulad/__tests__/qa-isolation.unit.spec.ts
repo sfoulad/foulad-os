@@ -1,5 +1,6 @@
 jest.mock("../../../api/foulad/app/_route", () => ({ appRoute: (_o: unknown, fn: any) => fn }))
 jest.mock("../legacy", () => ({ legacyUsage: () => ({}) }))
+jest.mock("../scope", () => ({ TenantScope: {}, vendorOfProduct: jest.fn() }))
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
