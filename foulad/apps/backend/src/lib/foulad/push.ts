@@ -1,3 +1,4 @@
+import { specialistForNotification } from "./office"
 import { wantsPush } from "./profile"
 import http2 from "http2"
 import jwt from "jsonwebtoken"
@@ -58,6 +59,11 @@ function send(host: string, deviceToken: string, payload: object): Promise<{ sta
 }
 
 export async function notifyUsers(container: any, userIds: string[], n: { title: string; body: string; data?: Record<string, string> }) {
+  // Living Office (additive): the sending specialist's key where known (Sedra-Apple's mapping, office.ts).
+  if (n.data && !n.data.specialist) {
+    const sp = specialistForNotification(n.data)
+    if (sp) n = { ...n, data: { ...n.data, specialist: sp } }
+  }
   const logger = container.resolve("logger")
   const ids = [...new Set(userIds)].filter(Boolean)
   if (!ids.length) return { sent: 0 }
