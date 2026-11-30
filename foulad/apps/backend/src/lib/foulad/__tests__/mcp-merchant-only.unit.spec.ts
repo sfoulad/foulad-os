@@ -508,8 +508,20 @@ describe("ADR 0015: approvals of AI proposals use the approver's merchant permis
   it("a platform administrator who is not a member cannot approve an AI proposal; nothing runs", async () => {
     const { c, approvals } = container()
     approvals.push({ id: "apr_ai", tenant_id: "ten_b", capability: "website.rollback", status: "pending", requested_by_type: "api_client", requested_by_id: "apic_z", expires_at: new Date(Date.now() + 3600e3) })
-    await expect(decideApproval(c, adminMerchant, "apr_ai", "approve")).rejects.toMatchObject({ code: "not_found" })
+    await expect(decideApproval(c, adminMerchant, "apr_ai", "approve")).rejects.toMatchObject({ code: "forbidden", details: { reason: "merchant_membership_required" } })
+    // Someone with no platform role and no membership still gets not_found (no enumeration).
+    await expect(decideApproval(c, { type: "user", id: "u_x", scopes: "*", platformAdmin: false, memberships: {} }, "apr_ai", "approve")).rejects.toMatchObject({ code: "not_found" })
     expect(approvals[0].status).toBe("pending")
+  })
+
+  it("a real manager or owner by membership still decides AI proposals in the app", async () => {
+    const { c, approvals } = container()
+    approvals.push({ id: "apr_ok", tenant_id: "ten_b", capability: "website.rollback", status: "pending", requested_by_type: "api_client", requested_by_id: "apic_gone", expires_at: new Date(Date.now() + 3600e3) })
+    const mgr: Actor = { type: "user", id: "u_m", scopes: "*", platformAdmin: false, memberships: { ten_b: "manager" } }
+    await expect(decideApproval(c, mgr, "apr_ok", "reject")).resolves.toMatchObject({ status: "rejected" })
+    // A platform administrator who is ALSO a manager by membership decides with that membership.
+    approvals.push({ id: "apr_ok2", tenant_id: "ten_a", capability: "website.rollback", status: "pending", requested_by_type: "api_client", requested_by_id: "apic_gone", expires_at: new Date(Date.now() + 3600e3) })
+    await expect(decideApproval(c, adminMerchant, "apr_ok2", "reject")).resolves.toMatchObject({ status: "rejected" })
   })
 
   it("an approved AI money proposal runs as the approver without platform powers", async () => {
