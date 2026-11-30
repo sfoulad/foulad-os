@@ -162,7 +162,7 @@ export async function businessCustomers(c: C, actor: Actor, tenantId: string, q:
 }
 
 async function assertRelated(c: C, tenantId: string, customerId: string) {
-  if (!(await TenantScope.customerIds(c, tenantId)).includes(customerId)) throw new FouladError("not_found", "Customer not found")
+  if (!(await TenantScope.hasCustomer(c, tenantId, customerId))) throw new FouladError("not_found", "Customer not found")
 }
 
 export async function businessCustomer(c: C, actor: Actor, tenantId: string, customerId: string) {
@@ -328,7 +328,7 @@ export async function exchangeHandoff(c: C, tenantId: string, code: string, veri
     { actor_id: h.customer_id, actor_type: "customer", auth_identity_id: ai.id, ...(pi ? { auth_provider: pi.provider } : {}), mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { ...(ai.app_metadata ?? {}), customer_id: h.customer_id }, user_metadata: pi?.user_metadata ?? {} },
     { secret: http.jwtSecret!, expiresIn: http.jwtExpiresIn, jwtOptions: http.jwtOptions } as any
   )
-  if (tenantId && tenantId !== "local" && !(await TenantScope.customerIds(c, tenantId)).includes(h.customer_id)) {
+  if (tenantId && tenantId !== "local" && !(await TenantScope.hasCustomer(c, tenantId, h.customer_id))) {
     await c.resolve(ContainerRegistrationKeys.LINK).create({ foulad_tenant: { foulad_tenant_id: tenantId }, [Modules.CUSTOMER]: { customer_id: h.customer_id } })
   }
   return { token, token_type: "Bearer", customer_id: h.customer_id }
