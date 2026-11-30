@@ -10,6 +10,7 @@ import { Layout, ProductCard, Totals, variantPrice, type Ctx } from "./views"
 import { Pic, Sections, collectionsOf, localizedName, tx } from "./site"
 import { storeAccountRoutes, addressLine } from "./account"
 import { safeLocalPath } from "./safe-path"
+import { checkoutNotice } from "./checkout-notice"
 
 type C = Context<{ Bindings: Env }>
 const app = new Hono<{ Bindings: Env }>()
@@ -385,11 +386,13 @@ app.get("/checkout", async (c) => {
   const ar = ctx.locale === "ar"
   const st = stateOf(cart)
   const edit = Number(c.req.query("edit") ?? 0)
-  const [profile, saved, delivery, gatewaysAll, offlineAll] = await Promise.all([
+  const [profile, saved, delivery, gatewaysAll, offlineAll, policy] = await Promise.all([
     ctx.loggedIn ? store.customer("GET", "/account/profile").catch(() => null) : null,
     ctx.loggedIn ? store.customer("GET", "/account/addresses").catch(() => null) : null,
-    store.deliveryOptions(), store.paymentProviders(), store.offlineMethods(),
+    store.deliveryOptions(), store.paymentProviders(), store.offlineMethods(), store.checkoutPolicy(cart.id),
   ])
+  // Checkout authentication policy (strictest business in the cart), explained before any details are collected.
+  const notice = checkoutNotice(policy, ctx.locale, ctx.loggedIn)
   const savedAddresses: any[] = saved?.addresses ?? []
   const pickups = delivery.filter((o: any) => o.kind === "pickup"), deliveries = delivery.filter((o: any) => o.kind === "delivery")
   const gateways = gatewaysAll.filter((p) => p.provider !== "sedra_sandbox" && (p.mode === "live" || sandboxCheckout(ctx)))
@@ -417,11 +420,13 @@ app.get("/checkout", async (c) => {
     <Layout ctx={ctx} title={`${ctx.t.checkout} · ${ctx.tenant.name}`}>
       <h1 class="co-title">{ctx.t.checkout}</h1>
       {err ? <div class="alert">{err}</div> : null}
+      {notice.message ? <div class="alert info" role="status" id="co-auth">{notice.message}{notice.signIn ? <> <a href="/account/login?next=%2Fcheckout">{ar ? "تسجيل الدخول" : "Sign in"}</a></> : null}{notice.register ? <> <a href="/account/register?next=%2Fcheckout">{ar ? "إنشاء حساب" : "Create an account"}</a></> : null}</div> : null}
       <div class="two co">
         <div>
+          {notice.block ? null : <>
           <Sec n={1} title={ar ? "العميل والتوصيل" : "Customer & delivery"} summary={done1 ? `${st.name} · ${cart.email} · ${st.mode === "pickup" ? (ar ? "استلام من المتجر" : "Store pickup") : (ar ? "توصيل" : "Delivery")}` : undefined}>
             <form method="post" action="/checkout/details" class="stack">
-              {!ctx.loggedIn ? <p class="small"><a href="/account/login?next=%2Fcheckout">{ar ? "تسجيل الدخول" : "Sign in"}</a> {ar ? "أو تابع كضيف." : "or continue as a guest."}</p> : null}
+              {!ctx.loggedIn && notice.guestAllowed ? <p class="small"><a href="/account/login?next=%2Fcheckout">{ar ? "تسجيل الدخول" : "Sign in"}</a> {ar ? "أو تابع كضيف." : "or continue as a guest."}</p> : null}
               <label for="nm">{ar ? "الاسم الكامل" : "Full name"}</label><input id="nm" name="name" required autocomplete="name" value={st.name ?? pName} />
               <label for="ph">{ar ? "رقم الجوال" : "Mobile number"}</label><input id="ph" name="phone" type="tel" required autocomplete="tel" value={st.phone ?? profile?.phone ?? "+973"} />
               <label for="em">{ctx.t.email}</label><input id="em" name="email" type="email" required autocomplete="email" value={cart.email ?? profile?.email ?? ""} />
@@ -479,6 +484,7 @@ app.get("/checkout", async (c) => {
               <p class="small muted">{st.provider?.startsWith("offline:") ? (ar ? "لن يُسجَّل الطلب كمدفوع حتى يستلم المتجر المبلغ." : "Your order is not marked paid until the store receives the payment.") : null}</p>
             </section>
           ) : null}
+          </>}
         </div>
         <aside class="panel co-sum"><h2>{ar ? "الملخص" : "Summary"}</h2><Totals o={cart} ctx={ctx} /></aside>
       </div>
@@ -665,11 +671,13 @@ app.get("/order/:id", async (c) => {
   )
 })
 
-const authForm = (ctx: Ctx, mode: "login" | "register", err?: string) => (
+/** `next`: where to return after registering (already validated with safeLocalPath; "" when none). */
+const authForm = (ctx: Ctx, mode: "login" | "register", err?: string, next = "") => (
   <Layout ctx={ctx} title={mode === "login" ? ctx.t.sign_in : ctx.t.register}>
     <section class="hero"><h1>{mode === "login" ? ctx.t.sign_in : ctx.t.register}</h1></section>
     {err ? <div class="alert">{err}</div> : null}
     <form class="panel" method="post" action={`/account/${mode}`} style="max-width:460px">
+      {mode === "register" && next ? <input type="hidden" name="next" value={next} /> : null}
       {mode === "register" ? (
         <div class="form-grid">
           <div><label for="fn">{ctx.t.first_name}</label><input id="fn" name="first_name" required autocomplete="given-name" /></div>
@@ -686,7 +694,9 @@ const authForm = (ctx: Ctx, mode: "login" | "register", err?: string) => (
 
 storeAccountRoutes(app, { context, Layout, signIn: (c, token) => signIn(c, token) })
 app.get("/account/login", async (c) => c.html(authForm((await context(c)).ctx, "login")))
-app.get("/account/register", async (c) => c.html(authForm((await context(c)).ctx, "register")))
+/** A return path after registering (checkout's notice links here with next=/checkout); "" when absent or unsafe. */
+const registerNext = (c: C, v: unknown) => (typeof v === "string" && v ? safeLocalPath(v, new URL(c.req.url).origin, "", "") : "")
+app.get("/account/register", async (c) => c.html(authForm((await context(c)).ctx, "register", undefined, registerNext(c, c.req.query("next")))))
 
 async function signIn(c: C, token: string) {
   setCookie(c, "fos_ct", token, { ...COOKIE, maxAge: 60 * 60 * 24 * 14 })
@@ -718,9 +728,9 @@ app.post("/account/register", async (c) => {
   const f = await c.req.parseBody()
   try {
     await signIn(c, await store.register(String(f.email), String(f.password), String(f.first_name).slice(0, 60), String(f.last_name).slice(0, 60)))
-    return c.redirect("/account", 303)
+    return c.redirect(registerNext(c, f.next) || "/account", 303)
   } catch (e) {
-    return c.html(authForm(ctx, "register", e instanceof StoreApiError ? e.message : ctx.t.error_generic), 400)
+    return c.html(authForm(ctx, "register", e instanceof StoreApiError ? e.message : ctx.t.error_generic, registerNext(c, f.next)), 400)
   }
 })
 
