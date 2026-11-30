@@ -363,6 +363,26 @@ The inbox entry is always written (EXISTS).
   - a payment failure;
   - an approval about to expire (within 2 hours of `expires_at`);
   - a stock-out of an item that is selling (sold in the last 30 days).
+- **Approval about to expire.**
+  - Sent once per approval: `dedupe_key = approval_expiring:<approval_id>`.
+  - Skipped if a person viewed the approval in the last 2 hours.
+  - "Viewed" is recorded in ADDITIVE fields `viewed_at` and `viewed_by` on `foulad_approval_request`. The approval
+    request has no such field today; it has `decided_at`, `decided_by` and `expires_at`.
+  - They are set by an ADDITIVE `POST /sedra/app/approvals/{id}/viewed` (person session; idempotent; updates the
+    fields at most once a minute). The app calls it when the approval's detail is opened. A list view or a delivered
+    notification does not count.
+  - The check runs when Core evaluates the deadline (`next_run_at` = `expires_at` - 2 hours, existing deadline
+    mechanism).
+- **Stock-out of a selling item.**
+  - "Sold in the last 30 days" counts only real sales: order line items of non-cancelled orders.
+  - It excludes test orders and every order of a test business (`isTestBusiness`, EXISTS; and test-order markers,
+    such as sandbox payments or QA fixtures, as the reporting code already excludes them).
+  - Sent once per stock-out episode, keyed on the item and the episode start:
+    `dedupe_key = stock_out:<inventory_item_id>:<episode_started_at>`.
+  - An episode starts when available stock crosses from above zero to zero or below on an inventory-level change.
+    It ends, and a new episode can start later, only when stock goes back above zero.
+  - Evaluated only on inventory-level change events (§5.1), never per refresh or poll. The episode start is stored
+    with the outbox row that opened it.
 - `active`: everything else that needs attention (unpaid follow-ups, preparation deadlines, low stock, completed
   reports).
 - `passive`: routine work (progress, completed routine runs), inbox only.
@@ -442,8 +462,9 @@ The inbox entry is always written (EXISTS).
    approval.
 6. Delegation defaults: none, with explicit owner grants (proposed).
 7. Third-party skill packs: out of scope until review, signing and sandboxing are decided.
-8. The urgency policy (§7.1): time_sensitive only for payment failures, approvals about to expire and stock-outs of
-   selling items; everything else active; routine work passive.
+8. The urgency policy (§7.1): time_sensitive only for payment failures, approvals about to expire (once per
+   approval, skipped if viewed in the last 2 hours) and stock-outs of selling items (real sales only, once per
+   stock-out episode); everything else active; routine work passive.
 9. The daily cap on time_sensitive notifications per business (proposed 3 per day).
 
 ## 12. For Sedra-Apple (alignment points)
