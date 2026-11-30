@@ -250,13 +250,16 @@ function summarize(data: any) {
 /** Executes a previously requested sensitive operation after human approval. */
 export async function decideApproval(
   container: Container,
-  approver: Actor,
+  approverIn: Actor,
   approvalId: string,
   decision: "approve" | "reject"
 ) {
   const gov = container.resolve(AGENT_GOVERNANCE_MODULE)
   const tenants = container.resolve(TENANT_MODULE)
   const [apr] = await gov.listApprovalRequests({ id: approvalId }, { take: 1 })
+  // ADR 0015: an AI or integration proposal is decided, and its money actions run, with the approver's merchant
+  // permissions only. A platform administrator who is not a member of the business cannot approve it.
+  const approver = apr && apr.requested_by_type === "api_client" ? merchantOnlyActor(approverIn) : approverIn
   if (!apr || !hasRole(approver, apr.tenant_id, "viewer")) throw new FouladError("not_found", "Approval request not found")
   if (!hasRole(approver, apr.tenant_id, "manager")) throw new FouladError("forbidden", "Only managers or owners can decide approvals")
   const approverVendor = vendorScopeIn(approver, apr.tenant_id)
@@ -292,6 +295,8 @@ export async function rebuildRequester(container: Container, apr: any, approver:
   } else if (apr.requested_by_type === "api_client") {
     const [client] = await tenants.listApiClients({ id: apr.requested_by_id }, { take: 1 })
     if (!client || client.status !== "active") throw new FouladError("forbidden", "Requesting client is no longer active")
+    if (client.expires_at && new Date(client.expires_at).getTime() < Date.now()) throw new FouladError("forbidden", "Requesting client has expired")
+    if (client.scopes?.pending?.kind === "activation") throw new FouladError("forbidden", "Requesting client is awaiting activation")
     const members = await tenants.listTenantMembers({ actor_type: "api_client", actor_id: client.id })
     requester = {
       type: "api_client", id: client.id, scopes: (client.scopes as any)?.scopes ?? [], platformAdmin: false,
