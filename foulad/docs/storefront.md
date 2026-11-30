@@ -72,37 +72,49 @@ Code: `apps/storefront/src/edge.ts` (cache, timings), `src/medusa.ts` (Store cli
   `cache_hit` should be above zero on repeated views of the same page in one colo.
 ### Anonymous HTML cache (AR-03 phase B, development only)
 
-Code: `apps/storefront/src/html-cache.ts` (rules, key), the HTML middleware in `src/index.tsx`, and
+Code: `apps/storefront/src/html-cache.ts` (rules, key, middleware) and
 `apps/backend/src/lib/foulad/storefront-cache-version.ts` (Core's version stamp). **Off unless `HTML_CACHE=1`**;
 `EDGE_CACHE=0` also turns it off. It needs an independent review before it is enabled in production.
 
 - **What is cached.** Only anonymous `GET`s of home, product list, product page, website pages (`/pages/<slug>`)
-  and the search form (`/search`), each with only its own parameters (`lang`; `category`, `sort` on the product list;
-  `variant` on a product), each at most once. The request must carry no `Authorization` header and no cookie except a
-  valid `fos_lang` and Cloudflare's bot cookies (`__cf_bm`, `cf_clearance`, `_cfuvid`). Any `fos_*` or `sedra_*`
-  cookie (cart, customer, preview, recent searches, last order) or any unknown cookie bypasses the cache. The rendered
-  response must be a 200 `text/html` without `Set-Cookie`.
+  and the search form (`/search`), each with only its own parameters, each at most once, with checked values: `lang`
+  is `en` or `ar`; `sort` is `newest`, `price_low` or `price_high`; `category` is a `pcat_` id; `variant` is a
+  `variant_` id. The request must carry no `Authorization` header and no cookie except a valid `fos_lang` and
+  Cloudflare's bot cookies (`__cf_bm`, `cf_clearance`, `_cfuvid`). Any `fos_*` or `sedra_*` cookie (cart, customer,
+  preview, recent searches, last order) or any unknown cookie bypasses the cache. The rendered response must be a 200
+  `text/html` without `Set-Cookie` (tested end to end through the middleware with a page that sets one).
 - **Never cached.** Account, sign-in, cart, checkout, payment return, order status, language switch, search results
   (`q`), previews, sitemap and robots, anything with tracking, `error` or unknown parameters, and every other route:
   they are not on the allow-list.
-- **Key.** SHA-256 of host, base path (`/<address>`), path, normalised query (sorted by name), locale, currency,
+- **Key.** SHA-256 of scheme, host, port, base path (`/<address>`), path, the exact query string, locale, currency,
   build (the deploy's version id from the `CF_VERSION_METADATA` binding, else `RENDERER_VERSION`), Core's
-  `cache_version` and the publishable key, stored at `https://<host>/__sedra-html/v1/<hash>`. Nothing is shared
-  across businesses, domains, addresses, locales or deploys.
-- **Invalidation.** Core adds `cache_version` to `GET /store/sedra/tenant`: a hash of the business record, the
-  published website, and the products in the storefront's sales channels (membership, product, variant, price and
-  stock rows, including `reserved_quantity`, so orders change it too; deletions and row counts), and the business's
-  categories. For a cacheable request the Worker reads the tenant first and keys the page **and every Store API read
-  made while rendering it** with that version, so a change gives new keys everywhere at once. Without a version (an
-  older Core, or a failed stamp) pages are not cached.
+  `cache_version` and the publishable key, stored at `https://<host>/__sedra-html/v1/<hash>`. Canonical and hreflang
+  links are built from the request origin (or the website URL, which is in `cache_version`) and the raw path and
+  query, so every input they use is in the key. Nothing is shared across businesses, domains, addresses, schemes,
+  ports, locales or deploys.
+- **Invalidation.** Core adds `cache_version` to `GET /store/sedra/tenant`: a hash of the business record (settings,
+  theme, content, checkout policy), the published website, the public website URL (primary domain), the set of the
+  business's categories and their rows, and, for the **published** products in the storefront's sales channels:
+  membership, product, variant, price, stocked-quantity, image and option rows, product-category links (hashed, so a
+  move between categories counts), deletions and counts. **Reserved quantities are not in it**, so orders never show
+  up as version changes. For a cacheable request the Worker reads the tenant first and keys the page and every Store
+  API read made while rendering it with that version. Without a version (an older Core, or a failed stamp) pages are
+  not cached.
+- **Cost of the stamp (public endpoint).** Memoised per business and sales channels for 10 s in each Core process,
+  single-flight (concurrent requests share one computation); a business-record change skips the memo. EXPLAIN ANALYZE
+  on a local synthetic catalogue (20,000 products in two sales channels; the measured channel has 9,500 published
+  products, 28,500 variants, prices and stock levels, 19,000 images, 9,500 option links): 0.36 to 0.55 s per
+  computation; on the current production-sized data (about 30 products): about 1 ms. So at most one computation per
+  business per 10 s per process, whatever the request rate.
 - **Freshness.** Pages are fresh for 30 s, then served once more while they refresh in the background (30 s). If Core
   fails while a page is re-rendered, the last page is served for up to 6 hours.
 - **Worst-case staleness.**
-  - Price, stock, catalog, categories, website and business settings: **60 s**. That is the tenant copy's window
-    (30 s fresh plus 30 s stale-while-revalidate) before the Worker sees the new version. After that, new keys
-    everywhere, rendered from live data. Typical: under 30 s.
-  - Not in the stamp (delivery options, payment methods, verification badge): **120 s** (page 60 s plus the read's
-    own 60 s window). Checkout always reads delivery options live.
+  - In the stamp (prices, merchant stock changes, catalog, images, options, categories, website, domain, business
+    settings): **70 s** (Core's 10 s memo plus the tenant copy's 30 s fresh and 30 s stale-while-revalidate), then new
+    keys everywhere, rendered from live data. Typical: under 40 s.
+  - Not in the stamp: stock reserved by orders, delivery options, payment methods, the verification badge and booking
+    services shown in sections: **120 s** (page 60 s plus the read's own 60 s window). Checkout always reads
+    delivery options live.
   - During a Core outage, older pages and data may be served up to the stale-if-error windows, never personal data.
 - **Headers.** Shoppers always receive `Cache-Control: private, no-store` and `Vary: Cookie` for HTML, so no browser
   or proxy shares a page between people; the Worker's keyed cache is the only shared layer. `Server-Timing` has
@@ -110,8 +122,7 @@ Code: `apps/storefront/src/html-cache.ts` (rules, key), the HTML middleware in `
 - **Placement caveat.** The storefront Worker runs with Smart Placement (near the API), so the Cache API used is the
   one where the Worker runs. A hit avoids Core and rendering, but not the shopper-to-placement hop. Hits at the
   shopper's own edge would need the lookup in the front `sedra-site` Worker or a placement change (an owner decision).
-- **Cost.** None: Cache API reads and writes are not billed; one small extra Core query (about 1 ms) per tenant read
-  that misses the edge cache.
+- **Cost.** None in Cloudflare (Cache API reads and writes are not billed); the stamp above in Core.
 
 ### Edge health probe (B2, inert until configured)
 

@@ -5,7 +5,7 @@
  */
 import test, { before, after, beforeEach } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL, fileURLToPath } from "node:url"
@@ -13,7 +13,7 @@ import { build } from "esbuild"
 
 const ON = { MEDUSA_URL: "http://backend.test", PUBLISHABLE_KEY: "pk_a", HTML_CACHE: "1" }
 const ADDR = { ...ON, PUBLISHABLE_KEY: "", ROOT_HOST: "sedra.one" }
-let dir, gen = 0, workerFile, htmlFile
+let dir, gen = 0, workerFile, htmlFile, cookieAppFile
 const realFetch = globalThis.fetch
 const realNow = Date.now
 
@@ -43,6 +43,21 @@ before(async () => {
   dir = mkdtempSync(join(tmpdir(), "storefront-html-test-"))
   workerFile = await bundle("index.tsx", "worker")
   htmlFile = await bundle("html-cache.ts", "html")
+  // A minimal app behind the real middleware: one allow-listed page sets a cookie, one does not.
+  const entry = join(dir, "cookie-app.ts")
+  writeFileSync(entry, `
+    import { Hono } from "hono"
+    import { setCookie } from "hono/cookie"
+    import { htmlCache } from ${JSON.stringify(fileURLToPath(new URL("../../src/html-cache.ts", import.meta.url)))}
+    const app = new Hono()
+    app.use("*", htmlCache({ store: () => ({ tenant: async () => ({ cache_version: "v1" }) }), refetch: (r, e, x) => app.fetch(r, e, x) }))
+    app.get("/", (c) => { setCookie(c, "fos_recent", "tea", { path: "/" }); return c.html("<p>sets a cookie</p>") })
+    app.get("/products", (c) => c.html("<p>no cookie</p>"))
+    export default app
+  `)
+  const out = join(dir, "cookie-app.mjs")
+  await build({ entryPoints: [entry], bundle: true, format: "esm", platform: "neutral", target: "es2022", outfile: out, logLevel: "silent", mainFields: ["module", "main"], conditions: ["workerd", "worker", "import"], nodePaths: [fileURLToPath(new URL("../../node_modules", import.meta.url))] })
+  cookieAppFile = out
   globalThis.HTMLRewriter = class { on() { return this } transform(r) { return r } }
 })
 after(() => {
@@ -104,7 +119,8 @@ test("only anonymous GETs of allow-listed public pages with allow-listed paramet
   const h = await fresh(htmlFile)
   const ok = (path, search = "", cookie = null) => h.classifyRequest("GET", path, search, cookie, null).cacheable
   for (const p of ["/", "/products", "/products/tea", "/pages/about", "/search"]) assert.ok(ok(p), p)
-  assert.ok(ok("/products", "?sort=price_low&category=c1&lang=ar"))
+  assert.ok(ok("/products", "?sort=price_low&category=pcat_01ABC&lang=ar"))
+  assert.ok(ok("/products/tea", "?variant=variant_01ABC"))
   assert.ok(ok("/", "", "fos_lang=ar; __cf_bm=abc"), "language and Cloudflare bot cookies are neutral")
   // Never: account, cart, checkout, order status, sign-in, language switch, sitemap, anything unknown.
   for (const p of ["/cart", "/checkout", "/checkout/return", "/account", "/account/login", "/account/orders/o_1", "/order/o_1", "/lang/ar", "/sitemap.xml", "/robots.txt", "/health", "/products/tea/extra"]) assert.equal(ok(p), false, p)
@@ -112,18 +128,21 @@ test("only anonymous GETs of allow-listed public pages with allow-listed paramet
   for (const c of ["fos_cart=cart_1", "fos_ct=tok", "fos_preview=tok_1234567890", "sedra_ct=tok", "fos_recent=tea", "fos_last_order=o_1", "session=x", "fos_lang=xx", "fos_lang=ar; fos_cart=c"]) assert.equal(ok("/", "", c), false, c)
   // Never with search, preview, tracking, error or duplicate parameters.
   for (const q of ["?q=tea", "?preview=tok_1234567890", "?utm_source=x", "?error=promo", "?lang=ar&lang=en", "?lang=xx", "?next=/x", "?cart_id=c"]) assert.equal(ok("/products", q), false, q)
+  // Values are checked: sort is one of three, category and variant are ids (no unbounded key space).
+  for (const q of ["?sort=cheapest", "?sort=", "?category=../x", "?category=c1", "?category=" + "a".repeat(300)]) assert.equal(ok("/products", q), false, q)
+  for (const q of ["?variant=x", "?variant=variant_<script>"]) assert.equal(ok("/products/tea", q), false, q)
   assert.equal(h.classifyRequest("POST", "/", "", null, null).cacheable, false)
   assert.equal(h.classifyRequest("HEAD", "/", "", null, null).cacheable, false)
   assert.equal(h.classifyRequest("GET", "/", "", null, "Bearer x").cacheable, false)
-  // Normalised query: parameter order does not matter.
-  assert.equal(h.classifyRequest("GET", "/products", "?sort=a&category=b", null, null).query, h.classifyRequest("GET", "/products", "?category=b&sort=a", null, null).query)
+  // The exact query string is kept: pages render it into canonical links, so another order is another page.
+  assert.notEqual(h.classifyRequest("GET", "/products", "?sort=newest&category=pcat_1", null, null).query, h.classifyRequest("GET", "/products", "?category=pcat_1&sort=newest", null, null).query)
 })
 
 test("keys separate hosts, addresses, paths, queries, locales, currencies, builds, versions and businesses", async () => {
   const h = await fresh(htmlFile)
-  const base = { host: "a.test", base: "", path: "/products/tea", query: "", locale: "default", currency: "default", build: "b1", version: "v1", pk: "pk_a" }
+  const base = { scheme: "https:", host: "a.test", port: "", base: "", path: "/products/tea", query: "", locale: "default", currency: "default", build: "b1", version: "v1", pk: "pk_a" }
   const k = h.htmlCanonicalKey(base)
-  for (const v of [{ host: "b.test" }, { base: "/shop" }, { path: "/products/coffee" }, { query: "lang=ar" }, { locale: "ar" }, { currency: "sar" }, { build: "b2" }, { version: "v2" }, { pk: "pk_b" }]) {
+  for (const v of [{ scheme: "http:" }, { port: "8443" }, { host: "b.test" }, { base: "/shop" }, { path: "/products/coffee" }, { query: "lang=ar" }, { locale: "ar" }, { currency: "sar" }, { build: "b2" }, { version: "v2" }, { pk: "pk_b" }]) {
     assert.notEqual(h.htmlCanonicalKey({ ...base, ...v }), k, JSON.stringify(v))
   }
   assert.match(await h.htmlKeyUrl(base), /^https:\/\/a\.test\/__sedra-html\/v1\/[0-9a-f]{64}$/)
@@ -276,4 +295,39 @@ test("Core failing while a page is rendered: the last anonymous page is served i
   assert.match(r.body, /Tea pk_a/)
   assert.ok(["stale-if-error", "miss"].includes(r.html), r.html) // from the HTML copy, or rendered from stale data
   assert.ok(ok.body.length > 0)
+})
+
+test("an allow-listed page that sets a cookie is never stored (end to end through the middleware)", async () => {
+  const app = (await fresh(cookieAppFile)).default
+  const env = { MEDUSA_URL: "http://backend.test", PUBLISHABLE_KEY: "pk_a", HTML_CACHE: "1" }
+  const call = (path) => app.fetch(new Request(`https://store.test${path}`), env, ctxStub())
+  const a = await call("/")
+  assert.match(a.headers.get("set-cookie") ?? "", /fos_recent=/)
+  await call("/")
+  assert.equal(cache.htmlPuts().length, 0, "a response with Set-Cookie is not stored")
+  await call("/products")
+  assert.equal(cache.htmlPuts().length, 1, "the same middleware stores a cookie-free page")
+})
+
+test("scheme, port and query order each get their own page (canonical links use all three)", async () => {
+  core()
+  const w = (await fresh(workerFile)).default
+  const at = async (url) => {
+    const ctx = ctxStub()
+    const res = await w.fetch(new Request(url), ON, ctx)
+    const body = await res.text()
+    await Promise.allSettled(ctx.waits)
+    return { html: /html;desc="([a-z-]+)"/.exec(res.headers.get("server-timing") ?? "")?.[1], canonical: /<link rel="canonical" href="([^"]+)"/.exec(body)?.[1] }
+  }
+  const a = await at("https://store.test/products?sort=newest&category=pcat_1")
+  const b = await at("https://store.test/products?category=pcat_1&sort=newest")
+  assert.equal(b.html, "miss")
+  assert.notEqual(a.canonical, b.canonical)
+  assert.equal((await at("https://store.test/products?category=pcat_1&sort=newest")).canonical, b.canonical)
+  const http = await at("http://store.test/products?sort=newest&category=pcat_1")
+  assert.equal(http.html, "miss")
+  assert.match(http.canonical, /^http:/)
+  const port = await at("https://store.test:8443/products?sort=newest&category=pcat_1")
+  assert.equal(port.html, "miss")
+  assert.match(port.canonical, /:8443\//)
 })

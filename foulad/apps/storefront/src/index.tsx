@@ -5,7 +5,7 @@ import { getCookie, setCookie, deleteCookie } from "hono/cookie"
 import { secureHeaders } from "hono/secure-headers"
 import { Store, StoreApiError, resolveSite, type Env, type KeyHints } from "./medusa"
 import { Obs, routeOf } from "./edge"
-import { CLIENT_HEADERS, RENDERER_VERSION, ageState, classifyRequest, fromStored, htmlKeyUrl, storableResponse, toStored } from "./html-cache"
+import { CLIENT_HEADERS, htmlCache } from "./html-cache"
 import { readEdgeHealth, runEdgeProbe } from "./edge-probe"
 import { handleAddress } from "./address"
 import { t, loc, money, fmt, type Locale } from "./i18n"
@@ -58,64 +58,8 @@ app.use("*", async (c, next) => {
   if ((c.res.headers.get("content-type") ?? "").includes("text/html")) c.res.headers.append("vary", CLIENT_HEADERS.vary)
 })
 
-/**
- * Anonymous HTML cache (phase B, development only: HTML_CACHE=1). See html-cache.ts for what may be cached.
- * The tenant is read first (usually an edge hit) for Core's cache_version, which then keys the page and every
- * Store API read made while rendering it, so a catalog, price, stock, website or settings change gives new keys.
- */
-app.use("*", async (c, next) => {
-  const env = c.env
-  if (env.HTML_CACHE !== "1" || env.EDGE_CACHE === "0") return next()
-  const obs = env.OBS
-  const url = new URL(c.req.url)
-  const verdict = classifyRequest(c.req.method, url.pathname, url.search, c.req.header("cookie") ?? null, c.req.header("authorization") ?? null)
-  if (!verdict.cacheable) {
-    if (obs) obs.html = { status: "bypass", reason: verdict.reason }
-    return next()
-  }
-  const store = storeOf(c)
-  const tenant = await store.tenant()
-  const version = typeof tenant?.cache_version === "string" && tenant.cache_version ? tenant.cache_version : null
-  if (!version) {
-    if (obs) obs.html = { status: "bypass", reason: "no-version" }
-    return next()
-  }
-  store.hints = { ...store.hints!, version }
-  const h = store.hints
-  const keyUrl = await htmlKeyUrl({ host: h.host, base: h.base, path: url.pathname, query: verdict.query, locale: h.locale, currency: h.currency, build: env.CF_VERSION_METADATA?.id ?? RENDERER_VERSION, version, pk: env.PUBLISHABLE_KEY })
-  let cache: Cache | null = null
-  try { cache = (globalThis as any).caches?.default ?? null } catch {}
-  if (!cache) {
-    if (obs) obs.html = { status: "bypass", reason: "no-cache-api" }
-    return next()
-  }
-  const entry = env.HTML_REVALIDATE ? null : await cache.match(keyUrl).then(fromStored).catch(() => null)
-  const state = entry ? ageState(entry, Date.now()) : "expired"
-  const serve = (status: "hit" | "stale" | "stale-if-error") => {
-    if (obs) obs.html = { status }
-    return c.html(entry!.body, 200)
-  }
-  if (entry && state === "fresh") return serve("hit")
-  if (entry && state === "stale" && obs?.canDefer) {
-    // Refresh in the background with the same anonymous request; the shopper gets the stored page now.
-    const bg = new Obs(c.executionCtx as any)
-    obs.waitUntil(Promise.resolve(app.fetch(new Request(c.req.url, { headers: c.req.raw.headers }), { ...env, OBS: bg, HTML_REVALIDATE: true }, c.executionCtx)).then((r) => r.body?.cancel()).catch(() => undefined))
-    return serve("stale")
-  }
-  await next()
-  const res = c.res
-  if (storableResponse(res)) {
-    const body = await res.clone().text()
-    if (obs) obs.html = { status: "miss" }
-    const put = cache.put(keyUrl, toStored(body, Date.now())).catch(() => undefined)
-    if (obs) obs.waitUntil(put)
-    else await put
-  } else if (entry && res.status >= 500) {
-    // Core failing while rendering: the last anonymous page is better than an error (up to the stale-if-error window).
-    c.res = undefined as any
-    c.res = serve("stale-if-error")
-  } else if (obs) obs.html = { status: "bypass", reason: `response-${res.status}` }
-})
+// Anonymous HTML cache (phase B, development only: HTML_CACHE=1). See html-cache.ts.
+app.use("*", htmlCache({ store: (c) => storeOf(c), refetch: (req, env, ctx) => app.fetch(req, env, ctx) }))
 
 /** Inputs that scope public cache keys for this request: host, base path, requested locale and currency. */
 function keyHints(c: C): KeyHints {
