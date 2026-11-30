@@ -122,7 +122,10 @@ const ADMIN_FIELDS = new Set(["/sedra/app/me $.pending_applications"])
 const skippedKeys = new Set()
 const selfId = (await http("/sedra/app/me", { token: tok })).json?.user?.id
 // A customer related to the compat business (read-only detail endpoints).
-const customerId = (await http("/sedra/app/admin/customers?limit=20", { token: tok })).json?.customers?.find((c) => c.businesses_count > 0)?.id ?? "cus_none"
+// The production directory hides QA customers (e.g. customers of test businesses only); the detail endpoints do not, so
+// the record used for their shape is found with include_test=1 (a real customer first, else a QA one).
+const listed = (await http("/sedra/app/admin/customers?limit=50&include_test=1", { token: tok })).json?.customers ?? []
+const customerId = (listed.find((c) => c.businesses_count > 0 && !c.is_test_identity) ?? listed.find((c) => c.businesses_count > 0))?.id ?? "cus_none"
 const customerBusiness = (await http(`/sedra/app/admin/customers/${customerId}`, { token: tok })).json?.businesses?.[0]?.handle ?? T
 for (const ep of ENDPOINTS) {
   if (!PLATFORM && adminOnly(ep)) { skippedKeys.add(ep.key ?? ep.path.replace(new RegExp(T, "g"), "{tenant}")); continue }
