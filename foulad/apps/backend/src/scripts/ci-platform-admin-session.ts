@@ -51,7 +51,9 @@ export default async function ciPlatformAdminSession({ container }: ExecArgs) {
   const users: any = container.resolve(Modules.USER)
   let [user] = await users.listUsers({ email }, { take: 1 })
   if (!user) {
-    const { result } = await createUsersWorkflow(container).run({ input: { users: [{ email, first_name: "CI", last_name: "Platform Admin" }] } as any })
+    // An operator-assigned address (this CI script): marked proven, since the seeded session below would otherwise make
+    // the account look created by a sign-in (provider identity linking policy, ADR 0017).
+    const { result } = await createUsersWorkflow(container).run({ input: { users: [{ email, first_name: "CI", last_name: "Platform Admin", metadata: { sedra_email_proven: email } }] } as any })
     user = result[0]
   }
   const tenants: any = container.resolve(TENANT_MODULE)

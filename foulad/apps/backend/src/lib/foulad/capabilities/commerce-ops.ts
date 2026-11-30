@@ -33,7 +33,7 @@ defineCapability({
 defineCapability({
   name: "promotions.create",
   title: "Create a promotion code",
-  description: "Creates an order-level discount code for the selected business (percentage or fixed amount in the business currency). Created as draft unless activate=true. Supports dry_run.",
+  description: "Creates an order-level discount code for the selected business (percentage or fixed amount in the business currency). Created as draft unless activate=true. Creating it active by an AI assistant or integration only creates an approval request for a manager or owner. Supports dry_run.",
   action: "write",
   scope: "promotions:write",
   minRole: "manager",
@@ -44,6 +44,9 @@ defineCapability({
     value: z.number().positive().max(100000),
     activate: z.boolean().default(false),
   }).strict().refine((v) => v.type !== "percentage" || v.value <= 90, "Percentage promotions are capped at 90%"),
+  // An active discount code lowers what customers pay: activating needs approval for API clients (MCP-S-02 review).
+  apiClientApproval: { reason: "creating an active promotion", when: (_ctx, i) => i.activate === true },
+  preview: async (_ctx, i) => ({ will_create: { code: i.code, type: i.type, value: i.value, status: i.activate ? "active" : "draft" } }),
   handler: async (ctx, input) => {
     const c = ctx.container
     const t = await c.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
@@ -76,12 +79,19 @@ defineCapability({
 defineCapability({
   name: "promotions.set_status",
   title: "Activate or deactivate a promotion",
-  description: "Changes a promotion's status (active / inactive / draft) in the selected business.",
+  description: "Changes a promotion's status (active / inactive / draft) in the selected business. Activating by an AI assistant or integration only creates an approval request for a manager or owner. Supports dry_run.",
   action: "write",
   scope: "promotions:write",
   minRole: "manager",
   tenantScoped: true,
   input: z.object({ id: z.string(), status: z.enum(["active", "inactive", "draft"]) }).strict(),
+  // Activating a discount lowers what customers pay: needs approval for API clients (MCP-S-02 review).
+  apiClientApproval: { reason: "activating a promotion", when: (_ctx, i) => i.status === "active" },
+  preview: async (ctx, input) => {
+    if (!(await TenantScope.promotionIds(ctx.container, ctx.tenantId!)).includes(input.id)) throw new FouladError("not_found", "Promotion not found in this business")
+    const [p] = await ctx.container.resolve(Modules.PROMOTION).listPromotions({ id: input.id }, { relations: ["application_method"], take: 1 })
+    return { promotion: { id: input.id, code: p?.code, current_status: p?.status, value: Number(p?.application_method?.value ?? 0), value_type: p?.application_method?.type }, new_status: input.status }
+  },
   handler: async (ctx, input) => {
     if (!(await TenantScope.promotionIds(ctx.container, ctx.tenantId!)).includes(input.id)) throw new FouladError("not_found", "Promotion not found in this business")
     await updatePromotionsStatusWorkflow(ctx.container).run({ input: { promotionsData: [{ id: input.id, status: input.status }] } as any })

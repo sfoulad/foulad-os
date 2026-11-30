@@ -8,6 +8,10 @@ import { ACCESS, type Access } from "./ai-connections"
 import { notifyUsers } from "./push"
 import { isTestBusiness } from "./test-business"
 import { assertStaffPhone } from "./tenant-access"
+import { merchantOnlyActor } from "./merchant-only"
+
+/** Merchant View for consent (ADR 0015): only real memberships and roles count, never platform administration. */
+const merchantContext = (a: Actor): Actor => ({ ...merchantOnlyActor(a), context: "merchant" })
 
 /**
  * OAuth 2.1 login and consent for AI assistants (MCP clients such as Claude and ChatGPT).
@@ -48,7 +52,7 @@ export const SCOPE_INFO: Record<Scope, { en: string; ar: string; group: string }
 
 const HUMAN_ONLY = [
   { en: "Recording, confirming, refunding or reversing payments: AI can only propose; you approve in the Sedra app.", ar: "تسجيل المدفوعات أو تأكيدها أو ردها: المساعد يقترح فقط وأنت توافق في تطبيق سدرة." },
-  { en: "Publishing the website, bulk price changes, deletions and cancellations need your approval.", ar: "نشر الموقع وتغيير الأسعار بالجملة والحذف والإلغاء تحتاج موافقتك." },
+  { en: "Publishing the website, price changes, deletions and cancellations need your approval.", ar: "نشر الموقع وتغيير الأسعار والحذف والإلغاء تحتاج موافقتك." },
   { en: "Team, credentials, payment gateway settings and business verification are never available to AI.", ar: "الفريق وبيانات الدخول وإعدادات بوابات الدفع وتوثيق النشاط لا تتاح للمساعد." },
 ]
 
@@ -139,10 +143,12 @@ export function describeClient(ci: z.infer<typeof ClientInfo>, o: { cimdAttested
 }
 
 /** What the consent page offers this person: businesses, access levels, permissions, and existing connections. */
-export async function authorizationOptions(c: C, actor: Actor, ci: z.infer<typeof ClientInfo>, o: { cimdAttested?: boolean } = {}) {
-  if (actor.type !== "user") throw new FouladError("forbidden", "Only a person can authorize an AI assistant", { reason: "human_only" })
+export async function authorizationOptions(c: C, actorIn: Actor, ci: z.infer<typeof ClientInfo>, o: { cimdAttested?: boolean } = {}) {
+  if (actorIn.type !== "user") throw new FouladError("forbidden", "Only a person can authorize an AI assistant", { reason: "human_only" })
+  // ADR 0015: an account that is also a platform administrator is offered exactly its own businesses.
+  const actor = merchantContext(actorIn)
   const tenants = c.resolve(TENANT_MODULE)
-  const ids = actor.platformAdmin ? [] : Object.keys(actor.memberships)
+  const ids = Object.keys(actor.memberships)
   const rows = ids.length ? await tenants.listTenants({ id: ids }, { take: 200, order: { name: "ASC" } }) : []
   const client = describeClient(ci, o)
   const members = await tenants.listTenantMembers({ actor_type: "api_client", tenant_id: rows.map((t: any) => t.id) }, { take: 2000 })
@@ -189,8 +195,10 @@ export const AuthorizeBody = z.object({
  * Approve: creates the AI connection for ONE business and returns its credential to the MCP gateway, which keeps it
  * inside the encrypted OAuth grant (the person never sees it). Owner only, people only, audited, notified.
  */
-export async function authorizeAssistant(c: C, actor: Actor, b: z.infer<typeof AuthorizeBody>, o: { cimdAttested?: boolean } = {}) {
-  if (actor.type !== "user") throw new FouladError("forbidden", "Only a person can authorize an AI assistant", { reason: "human_only" })
+export async function authorizeAssistant(c: C, actorIn: Actor, b: z.infer<typeof AuthorizeBody>, o: { cimdAttested?: boolean } = {}) {
+  if (actorIn.type !== "user") throw new FouladError("forbidden", "Only a person can authorize an AI assistant", { reason: "human_only" })
+  // ADR 0015: only an owner by membership can connect an assistant; platform administration grants nothing here.
+  const actor = merchantContext(actorIn)
   const { tenantFor } = require("./tenant-access")
   const t = await tenantFor(c, actor, b.tenant, "owner")
   if (t.status !== "active") throw new FouladError("conflict", "This business is not active", { reason: "business_suspended" })
@@ -212,16 +220,22 @@ export async function authorizeAssistant(c: C, actor: Actor, b: z.infer<typeof A
     title: "AI assistant connected", body: `${client.name} can now help with ${t.name} (${b.access === "read_only" ? "read only" : "assistant"}). You can change or disconnect it any time.`,
     data: { type: "ai_connection", tenant_id: t.id, connection_id: cl.id, deep_link: `sedra://business/${t.id}/ai`, route: "business.ai" },
   }).catch(() => undefined)
-  if (b.replace_connection_id) {
+  if (b.replace_connection_id && b.replace_connection_id !== cl.id) {
+    // Replace: the earlier connection is found by its seat in this business (MCP-S-03), revoked and audited. A
+    // failure never undoes the approval just given; it is audited as failed so the owner can disconnect it.
     const { revokeConnection } = require("./ai-connections")
-    await revokeConnection(c, actor, t.id, b.replace_connection_id).catch(() => undefined)
+    const outcome: { status: string; error?: string } = await revokeConnection(c, actor, t.id, b.replace_connection_id)
+      .then(() => ({ status: "revoked" }), (e: any) => ({ status: "failed", error: `${e?.code ?? "internal"}: ${e?.message ?? e}` }))
+    await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: actor.id, tenant_id: t.id, capability: "ai.connections.revoke", action_class: "sensitive", status: outcome.status === "revoked" ? "success" : "failed", channel: "oauth", input_redacted: { id: b.replace_connection_id, reason: "replaced", replaced_by: cl.id }, result_summary: { status: outcome.status }, ...(outcome.error ? { error: outcome.error } : {}), duration_ms: 0 }).catch(() => undefined)
   }
   return { token: r.token, connection: { id: cl.id, name: client.name, access: b.access, scopes, role: ACCESS[b.access].role, expires_at: r.api_client.expires_at, tenant: { id: t.id, handle: t.handle, name: t.name } } }
 }
 
 /** Change a connection's access level or permissions (owner). Takes effect on the assistant's next call. */
-export async function updateConnection(c: C, actor: Actor, tenantId: string, id: string, b: { access?: Access; scopes?: Scope[]; name?: string }) {
-  if (actor.type !== "user") throw new FouladError("forbidden", "Only a person can change an AI connection", { reason: "human_only" })
+export async function updateConnection(c: C, actorIn: Actor, tenantId: string, id: string, b: { access?: Access; scopes?: Scope[]; name?: string }) {
+  if (actorIn.type !== "user") throw new FouladError("forbidden", "Only a person can change an AI connection", { reason: "human_only" })
+  const actor = merchantOnlyActor(actorIn) // ADR 0015: widening a connection is an owner's decision, by membership
+
   const svc = c.resolve(TENANT_MODULE)
   const [m] = await svc.listTenantMembers({ actor_type: "api_client", actor_id: id, tenant_id: tenantId }, { take: 1 })
   const [cl] = m ? await svc.listApiClients({ id, kind: "ai_assistant" }, { take: 1 }) : []

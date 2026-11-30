@@ -13,6 +13,7 @@ import { redactDeep } from "./redact"
 import { rateLimit } from "./rate-limit"
 import { activeModules, moduleOfCapability } from "./business-modules"
 import { stableHash } from "./keys"
+import { merchantOnlyActor, mustBeMerchantOnly } from "./merchant-only"
 
 export type InvokeRequest = {
   capability: string
@@ -74,6 +75,8 @@ export async function invoke(
   opts: { channel: CapabilityContext["channel"]; approvedExecution?: { approvalId: string } } = { channel: "rest" }
 ): Promise<InvokeResult> {
   const started = Date.now()
+  // ADR 0015: credentials and the MCP channel act with merchant permissions only, never platform powers.
+  if (mustBeMerchantOnly(actor, opts.channel)) actor = merchantOnlyActor(actor)
   const requestId = `req_${crypto.randomBytes(8).toString("hex")}`
   const cap = getCapability(req.capability)
   let tenantId: string | null = null
@@ -178,7 +181,9 @@ export async function invoke(
     }
 
     const asProposal = !!cap.humanApproval && actor.type !== "user"
-    if ((cap.action === "sensitive" || asProposal) && !opts.approvedExecution) {
+    // Partly sensitive capabilities (e.g. a price in catalog.variants.update) need approval for API clients only.
+    const partGated = !opts.approvedExecution && actor.type !== "user" && !!cap.apiClientApproval && (await cap.apiClientApproval.when(ctx, input))
+    if ((cap.action === "sensitive" || asProposal || partGated) && !opts.approvedExecution) {
       const preview = cap.preview ? await cap.preview(ctx, input) : null
       const approval = await gov.createApprovalRequests({
         tenant_id: tenantId!,
@@ -250,13 +255,20 @@ function summarize(data: any) {
 /** Executes a previously requested sensitive operation after human approval. */
 export async function decideApproval(
   container: Container,
-  approver: Actor,
+  approverIn: Actor,
   approvalId: string,
   decision: "approve" | "reject"
 ) {
   const gov = container.resolve(AGENT_GOVERNANCE_MODULE)
   const tenants = container.resolve(TENANT_MODULE)
   const [apr] = await gov.listApprovalRequests({ id: approvalId }, { take: 1 })
+  // ADR 0015: an AI or integration proposal is decided, and its money actions run, with the approver's merchant
+  // permissions only. A platform administrator who is not a member of the business cannot approve it.
+  const approver = apr && apr.requested_by_type === "api_client" ? merchantOnlyActor(approverIn) : approverIn
+  if (apr && approverIn.platformAdmin && !approver.platformAdmin && !hasRole(approver, apr.tenant_id, "manager")) {
+    // A platform administrator sees the request but holds no merchant role here: say so (403), not "not found".
+    throw new FouladError("forbidden", "AI and integration proposals are decided by the business's owners or managers, by membership", { reason: "merchant_membership_required" })
+  }
   if (!apr || !hasRole(approver, apr.tenant_id, "viewer")) throw new FouladError("not_found", "Approval request not found")
   if (!hasRole(approver, apr.tenant_id, "manager")) throw new FouladError("forbidden", "Only managers or owners can decide approvals")
   const approverVendor = vendorScopeIn(approver, apr.tenant_id)
@@ -292,6 +304,8 @@ export async function rebuildRequester(container: Container, apr: any, approver:
   } else if (apr.requested_by_type === "api_client") {
     const [client] = await tenants.listApiClients({ id: apr.requested_by_id }, { take: 1 })
     if (!client || client.status !== "active") throw new FouladError("forbidden", "Requesting client is no longer active")
+    if (client.expires_at && new Date(client.expires_at).getTime() < Date.now()) throw new FouladError("forbidden", "Requesting client has expired")
+    if (client.scopes?.pending?.kind === "activation") throw new FouladError("forbidden", "Requesting client is awaiting activation")
     const members = await tenants.listTenantMembers({ actor_type: "api_client", actor_id: client.id })
     requester = {
       type: "api_client", id: client.id, scopes: (client.scopes as any)?.scopes ?? [], platformAdmin: false,

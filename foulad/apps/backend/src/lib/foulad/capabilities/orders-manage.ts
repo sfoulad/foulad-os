@@ -58,7 +58,7 @@ defineCapability({
     }
     let email = i.guest?.email ?? null
     if (i.customer_id) {
-      if (!(await TenantScope.customerIds(c, ctx.tenantId!)).includes(i.customer_id)) throw new FouladError("not_found", "Customer not found in this business")
+      if (!(await TenantScope.hasCustomer(c, ctx.tenantId!, i.customer_id))) throw new FouladError("not_found", "Customer not found in this business")
       const cu = await c.resolve(Modules.CUSTOMER).retrieveCustomer(i.customer_id)
       email = cu.email ?? email
     }

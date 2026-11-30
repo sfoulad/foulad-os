@@ -3,6 +3,9 @@ import { ContainerRegistrationKeys, Modules, generateJwtToken } from "@medusajs/
 import { createCustomersWorkflow } from "@medusajs/medusa/core-flows"
 import { FouladError } from "./errors"
 import { rejectToken, verifyApple, verifyGoogle, verifyJwt } from "./app-auth"
+import { appleEmailAuthoritative, asciiEmail, emailProven, googleEmailAuthoritative, ilikeExact, linkRequired } from "./identity-policy"
+import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
+import jwt from "jsonwebtoken"
 import { sendEmail } from "./email"
 import { isTestEmail } from "./test-accounts"
 import { QA_CUSTOMER_FLAG, testCredential } from "./qa-auth"
@@ -18,8 +21,10 @@ import { kvClaimOnce, withLock } from "./onboarding/kv"
  * identities (actor type "customer"), separate from merchant and platform users. Methods:
  * - email: passwordless 6-digit code sent to the address (proves the email);
  * - apple / google: provider ID tokens verified against the configured audiences (web Services ID / client id).
- * A new method links to an existing account only through a provider-VERIFIED email that matches the account
- * (Apple private-relay addresses never match). Nothing is merged on an unverified email.
+ * A new method links to an existing account only through a PROVEN email (verified, and the provider is authoritative
+ * for it; see identity-policy.ts) that matches the account case-insensitively. Nothing is merged on an unverified or
+ * non-authoritative email: the shopper signs in as usual and adds the method from the account
+ * (POST /sedra/customer/account/sign-in-methods: recent sign-in, audited).
  * Tokens are ordinary Medusa customer JWTs, so every /store route works unchanged.
  */
 type C = any
@@ -40,7 +45,8 @@ async function drop(c: C, key: string) {
 }
 
 export const normEmail = (e: string) => String(e ?? "").trim().toLowerCase()
-const EMAIL = /^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,24}$/
+// Printable ASCII only: case-insensitive matching folds some non-ASCII letters into ASCII ones (identity-policy.ts).
+const EMAIL = /^[\x21-\x3f\x41-\x7e]{1,64}@[\x21-\x3f\x41-\x7e]{1,190}\.[\x21-\x3f\x41-\x7e]{2,24}$/
 const list = (v?: string) => (v ?? "").split(",").map((x) => x.trim()).filter(Boolean)
 
 /**
@@ -96,7 +102,7 @@ export async function startEmailSignIn(c: C, emailRaw: string, locale: "en" | "a
 
 export async function verifyEmailCode(c: C, emailRaw: string, code: string, ip?: string | null) {
   const { email, credential } = await consumeEmailCode(c, emailRaw, code, "cust", ip)
-  const out = await signInIdentity(c, { provider: "sedra_email", subject: email, email, emailVerified: true, privateRelay: false })
+  const out = await signInIdentity(c, { provider: "sedra_email", subject: email, email, emailVerified: true, emailAuthoritative: true, privateRelay: false })
   // A shopper signed in with a QA-obtained code is a QA identity for good: checkout only at test businesses.
   if (credential === "qa") await markQaCustomer(c, out.customer_id)
   return out
@@ -192,15 +198,17 @@ export async function signInWithProviderToken(c: C, provider: "apple" | "google"
     return out
   }
   const id = provider === "apple" ? await verifyApple(idToken, nonce, fullName) : await verifyGoogle(idToken, nonce)
-  return signInIdentity(c, { provider: `sedra_${provider}`, subject: id.subject, email: id.email, emailVerified: id.emailVerified, privateRelay: id.privateRelay, name: id.name ?? null }, linkTo)
+  return signInIdentity(c, { provider: `sedra_${provider}`, subject: id.subject, email: id.email, emailVerified: id.emailVerified, emailAuthoritative: id.emailAuthoritative === true, privateRelay: id.privateRelay, name: id.name ?? null }, linkTo)
 }
 
-type Ident = { provider: string; subject: string; email: string | null; emailVerified: boolean; privateRelay: boolean; name?: string | null }
+type Ident = { provider: string; subject: string; email: string | null; emailVerified: boolean; emailAuthoritative?: boolean; privateRelay: boolean; name?: string | null }
 
 /** Finds or creates the customer for a verified identity; optionally links it to the signed-in customer. */
 export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
   const auth = c.resolve(Modules.AUTH)
   const customers = c.resolve(Modules.CUSTOMER)
+  const proven = emailProven(id)
+  let emailConflictWith: string | null = null
   const [pi] = await auth.listProviderIdentities({ provider: id.provider, entity_id: id.subject }, { take: 1 })
   let authIdentityId: string | null = pi?.auth_identity_id ?? null
   let customerId: string | null = null
@@ -211,28 +219,47 @@ export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
   }
   if (!customerId) {
     if (linkTo) customerId = linkTo
-    else if (id.email && id.emailVerified && !id.privateRelay) {
-      // Link to the registered account with this provider-verified email (never on an unverified one).
-      const [cu] = await customers.listCustomers({ email: id.email, has_account: true }, { take: 1 })
-      customerId = cu?.id ?? null
+    else if (id.email && id.emailVerified && asciiEmail(id.email)) {
+      // The registered account with this email (any case). A relay address only ever matches the account created
+      // with that same relay address.
+      const [cu] = await customers.listCustomers({ email: { $ilike: ilikeExact(id.email) }, has_account: true }, { take: 1 })
+      if (cu) {
+        // Joined only when BOTH emails are proven: this sign-in's, and the account's own (by one of its methods).
+        if (!proven) throw linkRequired(id.provider, false)
+        if (await customerEmailProven(c, cu)) customerId = cu.id
+        // The account holds an address nobody proved (a stock email-and-password registration: possibly squatted).
+        // It is never joined or changed. The person who PROVES the address gets their own account below, with a
+        // placeholder email (the address stays taken in the unique (email, has_account) index), the proven method,
+        // and a record for support, who can move the address later. Guest orders follow the proven method (F1).
+        else emailConflictWith = cu.id
+      }
     }
     if (!customerId) {
       const [first, ...rest] = String(id.name ?? "").trim().split(/\s+/)
-      const { result } = await createCustomersWorkflow(c).run({ input: { customersData: [{ email: id.email ?? `${id.provider}.${sha(id.subject).slice(0, 16)}@customers.sedra.invalid`, first_name: first || null, last_name: rest.join(" ") || null, has_account: true, metadata: { sedra_account: true, created_via: id.provider } }] } as any })
+      // Only a proven email becomes the account's email; any other stays on the sign-in method only.
+      const ownEmail = proven && !emailConflictWith
+      const { result } = await createCustomersWorkflow(c).run({ input: { customersData: [{ email: ownEmail ? id.email! : `${id.provider}.${sha(id.subject).slice(0, 16)}@customers.sedra.invalid`, first_name: first || null, last_name: rest.join(" ") || null, has_account: true, metadata: { sedra_account: true, created_via: id.provider, ...(emailConflictWith ? { sedra_email_conflict: true } : {}) } }] } as any })
       customerId = result[0].id
+      if (emailConflictWith) {
+        // For support: which accounts conflict (ids only; the proven address is on the new account's sign-in method).
+        try {
+          await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "customer", actor_id: customerId, tenant_id: null, capability: "customer.account.email_conflict", action_class: "sensitive", status: "success", channel: "customer", input_redacted: { provider: id.provider }, result_summary: { unproven_account_id: emailConflictWith, new_account_id: customerId }, duration_ms: 0 })
+        } catch (e: any) { c.resolve("logger")?.error?.(`[sedra] email-conflict audit write failed: ${e?.message ?? e}`) }
+      }
     }
   }
   if (!authIdentityId) {
-    const created = await auth.createAuthIdentities({ provider_identities: [{ provider: id.provider, entity_id: id.subject, user_metadata: { email: id.email, email_verified: id.emailVerified, private_relay: id.privateRelay } }], app_metadata: { customer_id: customerId } } as any)
+    const created = await auth.createAuthIdentities({ provider_identities: [{ provider: id.provider, entity_id: id.subject, user_metadata: { email: id.email, email_verified: id.emailVerified, email_authoritative: proven, private_relay: id.privateRelay } }], app_metadata: { customer_id: customerId } } as any)
     authIdentityId = (Array.isArray(created) ? created[0] : created).id
   }
-  return { ...mintCustomerToken(c, customerId!, authIdentityId!, id.provider), customer_id: customerId, provider: id.provider.replace(/^sedra_/, "") }
+  return { ...mintCustomerToken(c, customerId!, authIdentityId!, id.provider), customer_id: customerId, provider: id.provider.replace(/^sedra_/, ""), ...(emailConflictWith ? { email_conflict: true } : {}) }
 }
 
 export function mintCustomerToken(c: C, customerId: string, authIdentityId: string, provider: string) {
   const { http } = c.resolve(ContainerRegistrationKeys.CONFIG_MODULE).projectConfig
   const token = generateJwtToken(
-    { actor_id: customerId, actor_type: "customer", auth_identity_id: authIdentityId, auth_provider: provider, mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { customer_id: customerId }, user_metadata: {} },
+    // auth_time: when this sign-in happened (seconds); refreshes do not renew it (see requireRecentCustomerSignIn).
+    { actor_id: customerId, actor_type: "customer", auth_identity_id: authIdentityId, auth_provider: provider, auth_time: Math.floor(Date.now() / 1000), mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { customer_id: customerId }, user_metadata: {} },
     { secret: http.jwtSecret!, expiresIn: http.jwtExpiresIn, jwtOptions: http.jwtOptions } as any
   )
   return { token, token_type: "Bearer" }
@@ -248,11 +275,77 @@ async function identitiesOf(c: C, customerId: string) {
   return rows as any[]
 }
 
+/**
+ * Whether a sign-in method's email is proven to Sedra. Rows created since the linking policy carry
+ * `email_authoritative`; older rows are judged by the same rules from what they stored (a Google Workspace row
+ * cannot be recognised without `hd`, so it counts as not proven until the shopper signs in again).
+ */
+export function methodEmailProven(r: { provider: string; entity_id?: string; user_metadata?: any }) {
+  const m = r.user_metadata ?? {}
+  if (typeof m.email_authoritative === "boolean") return m.email_authoritative && !!m.email
+  if (r.provider === "sedra_email") return true
+  const verified = m.email_verified === true || m.email_verified === "true"
+  if (r.provider === "sedra_google") return googleEmailAuthoritative(m.email ?? null, verified, undefined)
+  if (r.provider === "sedra_apple") return appleEmailAuthoritative(m.email ?? null, verified, m.private_relay === true)
+  return false
+}
+
+/** Whether a registered customer's own email is proven by one of its sign-in methods (an email code, or a proven provider email). */
+export async function customerEmailProven(c: C, cu: { id: string; email?: string | null }) {
+  const email = String(cu.email ?? "").toLowerCase()
+  if (!asciiEmail(email) || /\.invalid$/.test(email)) return false
+  const rows = await identitiesOf(c, cu.id)
+  return rows.some((r) => {
+    if (r.provider === "sedra_email") return String(r.entity_id).toLowerCase() === email
+    return methodEmailProven(r) && String(r.user_metadata?.email ?? "").toLowerCase() === email
+  })
+}
+
+const RECENT_SIGN_IN_MIN = 10
+/**
+ * When the shopper actually signed in: the `auth_time` claim Sedra puts in its own customer tokens (mintCustomerToken,
+ * carried unchanged through the store handoff). Medusa's stock /auth/token/refresh mints tokens without it, and `iat`
+ * is renewed by refreshes, so it is never used: no `auth_time` means "not a recent sign-in".
+ */
+export function customerAuthTime(authorization?: string): number | null {
+  const token = String(authorization ?? "").replace(/^Bearer\s+/i, "")
+  const t = (jwt.decode(token) as any)?.auth_time
+  return typeof t === "number" && Number.isFinite(t) ? t : null
+}
+
+/** A shopper adds a sign-in method only within 10 minutes of signing in (as the app's linkIdentity). */
+export function requireRecentCustomerSignIn(authorization?: string) {
+  const authTime = customerAuthTime(authorization)
+  if (authTime === null || Date.now() / 1000 - authTime > RECENT_SIGN_IN_MIN * 60) {
+    throw new FouladError("forbidden", "Please sign in again to add a sign-in method", { reason: "recent_auth_required", max_age_minutes: RECENT_SIGN_IN_MIN }, {
+      en: "Please sign in again, then add the sign-in method.", ar: "يرجى تسجيل الدخول مرة أخرى، ثم إضافة طريقة الدخول.",
+    })
+  }
+}
+
+/** Links Apple or Google to the signed-in shopper: recent sign-in, never another account's method, audited. */
+export async function linkCustomerSignInMethod(c: C, customerId: string, authorization: string | undefined, provider: "apple" | "google", idToken: string, nonce?: string) {
+  requireRecentCustomerSignIn(authorization)
+  const auditRow = async (capability: string, status: "success" | "denied", result: unknown) => {
+    try {
+      await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "customer", actor_id: customerId, tenant_id: null, capability, action_class: "sensitive", status, channel: "customer", input_redacted: { provider }, result_summary: result as any, duration_ms: 0 })
+    } catch (e: any) { c.resolve("logger")?.error?.(`[sedra] customer audit write failed: ${e?.message ?? e}`) }
+  }
+  try {
+    await signInWithProviderToken(c, provider, idToken, nonce, null, customerId)
+  } catch (e: any) {
+    if (e?.details?.reason === "identity_in_use") await auditRow("customer.sign_in_methods.link_refused", "denied", { reason: "identity_in_use" })
+    throw e
+  }
+  await auditRow("customer.sign_in_methods.link", "success", { provider })
+}
+
 export async function listSignInMethods(c: C, customerId: string) {
   const rows = await identitiesOf(c, customerId)
   return rows.map((r) => ({
     id: r.id, method: String(r.provider).replace(/^sedra_/, ""), label: r.provider === "emailpass" ? "Email and password" : r.provider === "sedra_email" ? "Email code" : r.provider === "sedra_apple" ? "Apple" : r.provider === "sedra_google" ? "Google" : r.provider,
-    email: r.user_metadata?.email ?? (String(r.entity_id).includes("@") ? r.entity_id : null), email_verified: r.user_metadata?.email_verified ?? r.provider === "sedra_email", added_at: r.created_at,
+    email: r.user_metadata?.email ?? (String(r.entity_id).includes("@") ? r.entity_id : null), email_verified: r.user_metadata?.email_verified ?? r.provider === "sedra_email",
+    email_authoritative: methodEmailProven(r), added_at: r.created_at,
   }))
 }
 

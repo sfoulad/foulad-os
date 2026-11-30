@@ -3,6 +3,14 @@
 Status: implemented and tested locally (`tools/e2e/mcp-oauth-acceptance.mjs`). Not deployed yet. All Core API
 changes are additive.
 
+> **MCP is merchant-only ([ADR 0015](adr/0015-mcp-merchant-only.md)).**
+> - Every MCP connection acts with the business memberships it was granted and nothing else. That includes a
+>   connection authorized by an account that is also a platform administrator.
+> - Platform-only tools are never listed or callable.
+> - Connection credentials are refused by the Sedra app and administration API.
+> - Only an owner by membership can connect an assistant.
+> - The mandatory regression tests are listed in the ADR. Any change to MCP must keep them passing.
+
 ## Endpoint
 
 The canonical MCP URL is **`https://mcp.sedra.one`** (Streamable HTTP at `/`: POST JSON-RPC, GET with
@@ -52,10 +60,13 @@ binding, belongs to `…/mcp`, where those clients started. A Sedra API credenti
      link to an attacker's state cannot plant a binding. "Not you?" re-binds the same authorization only for the
      browser whose own session was consenting to it (same-origin post with the CSRF token).
      - Apple's form_post: its `state` must be listed in that cookie, and the ID token's nonce must match.
-     - Google's post (fixed `login_uri`): the ID token's `nonce` names the authorization (looked up server-side; Core
-       verifies the token and the nonce), that authorization must be listed in the cookie, and `g_csrf_token` must
-       match its cookie.
+     - Google's post (fixed `login_uri`): the ID token's `nonce` is SHA-256(raw nonce) (lowercase hex; the page gives
+       Google only this commitment) and names the authorization (looked up server-side). That authorization must be
+       listed in the cookie and `g_csrf_token` must match its cookie. The gateway then sends Core the RAW nonce, which
+       no token contains; Core checks `token.nonce == SHA-256(raw)`, as for Apple.
      A provider token replayed into another browser therefore signs nobody in (no login CSRF or session swap).
+     A successful Google or Apple sign-in uses up the authorization's nonces (the `gnonce:` lookup is deleted and both
+     nonces are cleared): the same token cannot be posted again, and "Not you?" gets fresh nonces.
    - Email sign-in codes are rate-limited per IP and per authorization.
    - Fail closed: on https, without `SESSION_ENCRYPTION_KEY` (32+ characters) every sign-in is refused with a 503
      page before anything reaches Core, so production never stores plaintext Sedra tokens. Connect codes still work.
@@ -183,20 +194,81 @@ curl -s https://api.sedra.one/sedra/app/diagnostics/client-ip -H "x-sedra-dev-se
 | Authorization state: single use, bound to the browser | Gateway: KV state, atomic `AuthzClaim` claim before Core; `__Host-sedra_login` cookie for Apple and Google posts; CSRF token and same-origin check for every other post | `oauth-flow.test.mjs` (single use), `login-binding.test.mjs`, `qa-apple-login-csrf.test.mjs`, acceptance (double submit, login CSRF) |
 | Nonce bound to the authorization | Gateway keeps a random raw nonce per authorization and gives the provider only its commitment, lowercase hex SHA-256(raw), for both Apple and Google; it sends the raw nonce to Core. Core requires `token.nonce == SHA-256(raw)` (timing-safe) for every Apple audience and for every Google web client (`GOOGLE_WEB_AUDIENCES`, the storefront client and, always, the Sedra MCP web client), matched on `aud` or `azp`. The token carries only the hash, so someone holding a leaked web-client token cannot read the value Core asks for: posting the token with its own nonce claim, or with none, to the app or customer sign-in or linking routes is refused. The iOS client keeps its behaviour (nonce optional, compared as sent). | `login-binding.test.mjs`, `provider-signin.test.mjs`, `provider-tokens.unit.spec.ts` |
 | Issuer | Core: Apple `https://appleid.apple.com`; Google `https://accounts.google.com` or `accounts.google.com` | `provider-tokens.unit.spec.ts` |
-| Audience of the ID token | Core: `APPLE_AUDIENCES` (Services ID and app ids), `GOOGLE_AUDIENCES` (web and iOS client ids; `azp` must be listed too) | `provider-tokens.unit.spec.ts` |
+| Audience of the ID token | Core: `APPLE_AUDIENCES` (Services ID and app ids), `GOOGLE_AUDIENCES` (web and iOS client ids; `azp` must be listed too) | `provider-tokens.unit.spec.ts`, `mcp-provider-identity.unit.spec.ts` |
+| Same account as the app (provider `sub`), no takeover by an unverified or non-authoritative email | Core `userForIdentity` | `mcp-provider-identity.unit.spec.ts`, `provider-account-linking.unit.spec.ts` |
+| Buttons and provider posts fail closed without a well-formed id | Gateway | `provider-signin.test.mjs` |
 | Signature | Core: provider JWKS, RS256 only | `provider-tokens.unit.spec.ts` |
+| Account linking by email | Core: the `(provider, sub)` is the identity. A new Google or Apple sign-in joins an existing account by email only when the email is proven (Google: Gmail, or Workspace with `hd` equal to the domain; Apple: private relay, icloud.com, me.com, mac.com); otherwise `409 link_required` (`cause: email_not_authoritative`), nothing created, and the sign-in page shows Core's message ("Sign in with your usual method, then add Google from My Profile"). Linking then happens from a signed-in session (`POST /sedra/app/me/identities/{provider}/link`, audited). Same policy as the apps and shopper accounts ([ADR 0017](adr/0017-provider-identity-linking-policy.md)) | `provider-account-linking.unit.spec.ts` |
 | Access-token audience at the MCP resources | Gateway: exact resource match (`/` or `/mcp`); refresh cannot switch | `routing.test.mjs`, acceptance (strict audience), the compatibility run |
 
 ## Gateway configuration
 
-`wrangler.jsonc` vars (optional, public identifiers):
-- `GOOGLE_WEB_CLIENT_ID`: a Google OAuth **web** client. Authorized JavaScript origin: `https://mcp.sedra.one`.
-  Authorized redirect URI: exactly `https://mcp.sedra.one/authorize/google` (the sign-in page posts there, with no
-  query string; the authorization is found from the ID token's nonce and must be listed in the `__Host-sedra_login`
-  cookie). The same client id must be in Core `GOOGLE_AUDIENCES`. Core always treats the Sedra MCP web client as a
-  web audience (another web client also goes in `GOOGLE_WEB_AUDIENCES`): its tokens are accepted only with the raw
-  nonce whose SHA-256 is in the token, which only the gateway holds.
-- `APPLE_SERVICES_ID`: a Sign in with Apple Services ID with domain `mcp.sedra.one` and return URL `https://mcp.sedra.one/authorize/apple`. The id must be in Core `APPLE_AUDIENCES`.
+`wrangler.jsonc` vars (public identifiers, reviewed in git; never a client secret or private key):
+- `GOOGLE_WEB_CLIENT_ID` = `159424665790-ppahc0jvo883a5gf6k11rhd8altb8sl2.apps.googleusercontent.com`: a Google
+  OAuth **Web application** client. Authorized JavaScript origin: `https://mcp.sedra.one`. Authorized redirect URI:
+  exactly `https://mcp.sedra.one/authorize/google` (the sign-in page posts there, with no query string; the
+  authorization is found from the ID token's nonce and must be listed in the `__Host-sedra_login` cookie). The same
+  client id must be in Core `GOOGLE_AUDIENCES` (alongside the iOS client id); Core always treats it as a web
+  audience, so its tokens are accepted only with the raw nonce whose SHA-256 they carry.
+- `APPLE_SERVICES_ID` = `com.sedra.web`: a Sign in with Apple **Services ID** (primary App ID `com.sedra.app`, same
+  team) with domain `mcp.sedra.one` and return URL `https://mcp.sedra.one/authorize/apple`. It must be in Core
+  `APPLE_AUDIENCES` (alongside `com.sedra.app`). The App ID itself is not accepted here: Apple refuses web sign-in
+  for an App ID, so the gateway hides the button for it.
+
+Only ID tokens are used (no authorization code exchange), so neither provider needs a client secret. A button is
+shown only when its id is well-formed AND Core lists the provider in `/sedra/app/auth/providers` (fail closed); the
+POST handlers refuse everything when the id is not configured. Pages that load Google Identity Services send
+`Referrer-Policy: strict-origin-when-cross-origin` (Google checks the page origin; only the origin is sent, never the
+authorization's query string); every other page sends `no-referrer`.
+
+### Account identity (Google and Apple)
+
+Core maps a provider sign-in to a Sedra user by `(provider, sub)` only, never by the client the token was issued to
+(`userForIdentity` in `apps/backend/src/lib/foulad/app-auth.ts`; tested in `mcp-provider-identity.unit.spec.ts`):
+- Apple's `sub` is per developer team, so `com.sedra.app` (iOS) and `com.sedra.web` (MCP) give the same `sub` and
+  reach the same account. Google's `sub` is per Google account, identical for the iOS and web clients.
+- First sign-in with a provider: if the email is PROVEN (verified, and the provider is authoritative for it: Google
+  Gmail or Workspace with a matching `hd`; Apple relay or Apple domains) and a Sedra user whose own email is proven has
+  it (for example an email-code account), the identity links to that user. A verified but non-authoritative email at
+  an existing account gets `409 link_required` (nothing created); otherwise a new user is created, with a synthetic
+  `@users.sedra.invalid` address unless the email is proven. See [ADR 0017](adr/0017-provider-identity-linking-policy.md).
+- Apple private relay addresses are verified by Apple and become the account email; they never match a real address.
+- A platform administrator's account is never linked automatically (`link_required`).
+- Audiences are additive comma lists: adding the web ids does not change iOS sign-in.
+
+### Deploying Google and Apple sign-in (CORE-030)
+
+Order matters: Core must accept the web audiences before the gateway shows the buttons.
+
+1. Core (Railway, owner): `GOOGLE_AUDIENCES` contains the iOS client id AND the web client id; `APPLE_AUDIENCES`
+   contains `com.sedra.app` AND `com.sedra.web`. Check (read-only): `curl -s https://api.sedra.one/sedra/app/auth/providers`
+   lists `google` and `apple`.
+2. Google Cloud console: the web client has the origin and redirect URI above; the OAuth consent screen is
+   **In production** (in Testing only listed test users can sign in) with `sedra.one` as an authorized domain.
+3. Apple Developer: the Services ID `com.sedra.web` has Sign in with Apple enabled, primary App ID `com.sedra.app`,
+   domain `mcp.sedra.one`, return URL `https://mcp.sedra.one/authorize/apple`.
+4. Make sure the two ids are not also Worker secrets (a var and a secret with the same name conflict):
+   `cd foulad/apps/mcp-gateway && npx wrangler secret list` must not list `GOOGLE_WEB_CLIENT_ID` or `APPLE_SERVICES_ID`.
+5. Deploy from `foulad/main` after merge: `cd foulad/apps/mcp-gateway && npm ci && npx wrangler deploy`.
+   The output lists `env.GOOGLE_WEB_CLIENT_ID` and `env.APPLE_SERVICES_ID` among the bindings.
+
+Verification after deploy (no sign-in needed for 1 to 4):
+1. Start an authorization (Claude: add the custom connector `https://mcp.sedra.one`; or open
+   `https://mcp.sedra.one/authorize?...` from any MCP client). The page shows "Continue with Google" and the Apple
+   button; the browser console shows no CSP violation.
+2. Response headers of that page: `content-security-policy` contains `script-src https://accounts.google.com/gsi/client
+   https://appleid.cdn-apple.com/...appleid.auth.js`, `frame-src https://accounts.google.com/gsi/`; `referrer-policy`
+   is `strict-origin-when-cross-origin`.
+3. The Google button renders as a Google iframe (not an "origin not allowed" error).
+4. Fail closed: `curl -si -X POST https://mcp.sedra.one/authorize/google -d credential=x` and
+   `curl -si -X POST https://mcp.sedra.one/authorize/apple -d state=x` both answer 400 "Request expired" and set no
+   `__Host-sedra_sid` cookie.
+5. Sign in with Google using an account that already uses Sedra in the iOS app with Google: the consent page shows
+   the same name and the same businesses as the app (same account, no new user).
+6. Same with Apple (including a "Hide My Email" account): same account as the iOS app.
+7. Approve with a test business, check that the connection appears in the Sedra app (AI & Integrations), then revoke it.
+8. If anything fails: remove the two vars (or revert the PR) and `npx wrangler deploy` again; the buttons disappear
+   and connect codes keep working. Core audiences can stay (additive, harmless).
 
 Secrets (`wrangler secret put`), to be set by the owner:
 - `MCP_GATEWAY_SHARED_SECRET` (32+ characters): the same value as Core's `MCP_GATEWAY_SHARED_SECRET` (Railway). It
@@ -207,7 +279,7 @@ Secrets (`wrangler secret put`), to be set by the owner:
 
 Bindings added: `AUTH_RATE_LIMITER` (10 per minute per key) and the `AuthzClaim` Durable Object (migration `v2`).
 
-Without the Google and Apple ids, those buttons are hidden and email codes still work, provided production email
+Without the Google and Apple ids (or with a malformed id), those buttons are hidden and email codes still work, provided production email
 delivery is configured (`RESEND_API_KEY` and `SEDRA_EMAIL_FROM` in Core).
 
 Phone sign-in appears automatically when Core enables merchant phone verification (`SEDRA_PHONE_VERIFICATION=1`, with
