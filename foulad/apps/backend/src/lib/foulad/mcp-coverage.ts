@@ -85,6 +85,7 @@ export const CAPABILITY_EXEMPT: Record<string, string> = {
   "office.assignments.cancel": "Cancelling Sedra AI work is a manager's or owner's decision in the Sedra app; assistants update their own tasks with memory.assignments.save.",
   "office.assignments.retry": "Sedra never retries expensive or non-idempotent work automatically; a manager or owner decides each retry in the Sedra app.",
   "office.personalisation.set": "Specialists' names and looks are the merchant's own choice, made in the Sedra app.",
+  "office.ai_run.start": "Starting a Sedra AI run spends the business's AI credits; a manager or owner starts it (or approves it) in the Sedra app.",
 }
 
 /** Money and irreversible actions AI can only request (they become approvals that run as the approving person). */

@@ -24,7 +24,7 @@ const Kind = z.enum(["fact", "preference", "brand", "context", "lesson", "assump
 const Ref = z.object({ type: z.string().trim().min(2).max(40), id: z.string().max(80).optional(), capability: z.string().max(80).optional(), note: z.string().max(200).optional() }).strict()
 const Key = z.string().trim().min(2).max(80).regex(/^[a-z0-9][a-z0-9._-]*$/, "lowercase letters, digits, dot, dash, underscore")
 const Alternative = z.object({ option: z.string().trim().min(1).max(300), why_not: z.string().trim().max(500).optional() }).strict()
-const R = { returnsUntrustedContent: true as const, tenantScoped: true as const }
+const R = { returnsUntrustedContent: true as const, tenantScoped: true as const, feature: "business_workspace" as const }
 const READ = { ...R, action: "read" as const, scope: "memory:read" as const, minRole: "viewer" as const }
 const WRITE = { ...R, action: "write" as const, scope: "memory:write" as const, minRole: "operator" as const }
 

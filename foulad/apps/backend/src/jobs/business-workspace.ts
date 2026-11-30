@@ -5,6 +5,7 @@ import { withHeartbeat } from "../lib/foulad/jobs"
 import { lastCompletePeriod, prepareReview } from "../lib/foulad/business-review"
 import { notifyUsers } from "../lib/foulad/push"
 import { TENANT_MODULE } from "../modules/tenant"
+import { featureEnabled } from "../lib/foulad/feature-flags"
 
 /**
  * Business Workspace housekeeping (deterministic; no AI runs here):
@@ -13,7 +14,9 @@ import { TENANT_MODULE } from "../modules/tenant"
  * 2. Applies retention: deletes superseded/archived memory, closed tasks and activity older than the business's
  *    retention_days (only when the business set one), and expires lapsed recommendations.
  */
-export async function runBusinessWorkspace(container: any, now = new Date()) {
+export async function runBusinessWorkspace(container: any, now = new Date(), env: NodeJS.ProcessEnv = process.env) {
+  // Release flag SEDRA_BUSINESS_WORKSPACE (unset = off): no reviews, pushes or retention deletes for any business.
+  if (!featureEnabled("business_workspace", env)) return { skipped: "business_workspace_disabled" as const }
   const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const s = container.resolve(BUSINESS_MEMORY_MODULE)
   const { rows } = await pg.raw(`select distinct tenant_id from (

@@ -9,7 +9,7 @@ import { ClaudeProvider, fromClaudeResponse, liveCallBlocked, toClaudeRequest } 
  * Native AI execution with the fake provider only (owner rule: credits are for product intelligence; tests never
  * call a model). Amounts in usd_e4 (10000 = $1.00).
  */
-const ENV = { SEDRA_NATIVE_AI: "enabled" }
+const ENV = { SEDRA_NATIVE_AI: "enabled", SEDRA_LIVING_OFFICE: "1", FOULAD_BUILD_SHA: "abc1234" }
 const TEST_BIZ = { id: "ten_a", is_test_business: true }
 const ACTIVE = { deployed_sha: "abc1234", core_checks: { passed_at: "2026-11-30T08:00:00Z" }, apple_confirmed_at: "2026-11-30T08:30:00Z", apple_build: "11", owner_approved_by: "user_owner", owner_approved_at: "2026-11-30T09:00:00Z" }
 const OPEN: Partial<Control> = { enabled: true, allowed_tenants: ["ten_a"], office_activations: { ten_a: ACTIVE }, period_credit_usd_e4: 100_000, tenant_ceiling_usd_e4: 100_000, run_ceiling_usd_e4: 5_000 }

@@ -3,7 +3,7 @@ import { defineCapability, getCapability } from "../registry"
 import { FouladError } from "../errors"
 import { RULE_TYPES, checkPolicies, type RuleType } from "../business-policy"
 import { lastCompletePeriod, prepareReview } from "../business-review"
-import { lifecycleOf } from "../office"
+import { executionModeOf, lifecycleOf } from "../office"
 import {
   MEMORY_LIMITS as L, assertWriteBudget, assignmentView, claimVersion, decisionView, isPerson, logActivity, planView, policyView, provenanceOf,
   recommendationView, reviewView, screenFields, svc, type Provenance,
@@ -20,7 +20,7 @@ const Title = z.string().trim().min(1).max(L.title)
 const Text = z.string().trim().max(L.body)
 const Version = z.number().int().min(1)
 const When = z.string().datetime({ offset: true })
-const R = { returnsUntrustedContent: true as const, tenantScoped: true as const }
+const R = { returnsUntrustedContent: true as const, tenantScoped: true as const, feature: "business_workspace" as const }
 const READ = { ...R, action: "read" as const, scope: "memory:read" as const, minRole: "viewer" as const }
 const WRITE = { ...R, action: "write" as const, scope: "memory:write" as const, minRole: "operator" as const }
 const DECIDE = { ...WRITE, minRole: "manager" as const, humanApproval: true }
@@ -113,17 +113,19 @@ defineCapability({
 defineCapability({
   name: "memory.policies.decide",
   title: "Activate, reject or revoke a policy",
-  description: "A person activates or rejects a proposed policy, or revokes an active one. The act is recorded as a decision. When an assistant calls it, it only creates an approval request; it is recorded under the approving person's name.",
+  description: "A person activates or rejects a proposed policy, or revokes an active one; pass if_version (the version you read). The act is recorded as a decision. When an assistant calls it, it only creates an approval request for exactly that version: if the policy is edited afterwards, the approval no longer applies. It is recorded under the approving person's name.",
   ...DECIDE,
-  input: z.object({ id: Id, outcome: z.enum(["activate", "reject", "revoke"]), note: Text.optional() }).strict(),
-  preview: async (ctx, i) => ({ policy: policyView(await one(ctx, "listBusinessPolicies", i.id)), outcome: i.outcome, note: i.note ?? null }),
+  input: z.object({ id: Id, if_version: Version, outcome: z.enum(["activate", "reject", "revoke"]), note: Text.optional() }).strict(),
+  preview: async (ctx, i) => ({ policy: policyView(await one(ctx, "listBusinessPolicies", i.id)), version: i.if_version, outcome: i.outcome, note: i.note ?? null }),
   handler: async (ctx, i) => {
     personOnly(ctx, "decide business policies")
     const cur = await one(ctx, "listBusinessPolicies", i.id)
     const from = i.outcome === "revoke" ? ["active"] : ["proposed"]
     const to = { activate: "active", reject: "rejected", revoke: "revoked" }[i.outcome]
     const note = i.note ? screenFields({ n: i.note }).fields.n : null
-    await claimVersion(ctx, "policy", cur.id, cur.version, { status: from, set: { status: to, decided_by: ctx.actor.id, decision_note: note } })
+    // The version the decision was made on (stored in the approval request when an assistant asked): content edited
+    // after the request fails with version_mismatch instead of being activated unseen.
+    await claimVersion(ctx, "policy", cur.id, i.if_version, { status: from, set: { status: to, decided_by: ctx.actor.id, decision_note: note } })
     const row = await svc(ctx).updateBusinessPolicies({ id: cur.id, decided_at: new Date() })
     if (to === "active" && cur.supersedes_id) await svc(ctx).updateBusinessPolicies({ selector: { id: cur.supersedes_id, tenant_id: ctx.tenantId, status: "active" }, data: { status: "superseded" } })
     const p = await provenanceOf(ctx)
@@ -325,6 +327,12 @@ defineCapability({
       if (open.length) throw new FouladError("conflict", "Tasks this one depends on are not done yet", { reason: "dependencies_open", waiting_on: open })
     }
     if (status === "blocked" && !(i.blocker ?? cur?.blocker)) throw new FouladError("invalid_input", "Say what blocks the task (blocker)")
+    // Sedra AI and workflow assignments (Living Office) change only through people-only office actions
+    // (office.assignments.create/cancel/retry, office.ai_run.start): an assistant cannot rewrite their instruction,
+    // re-queue a stopped one (an AI retry) or cancel one, nor create a scheduled (workflow) task.
+    if (!isPerson(ctx) && ((cur && ["sedra_ai", "workflow"].includes(executionModeOf(cur))) || i.executor === "scheduled")) {
+      throw new FouladError("forbidden", "Sedra AI and scheduled work is changed by a person in the Sedra app", { reason: "person_required" })
+    }
     if (cur && !isPerson(ctx) && cur.assignee_type === "person" && cur.source_type === "person") {
       if ((i.assignee && (i.assignee.type !== cur.assignee_type || i.assignee.id !== cur.assignee_id)) || i.status === "cancelled") {
         throw new FouladError("forbidden", "Reassigning or cancelling a person's task is done by a person", { reason: "person_required" })

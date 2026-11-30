@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { FouladError } from "./errors"
-import { ALL_SCOPES, READ_ONLY_SCOPES, hasRole, type Actor } from "./authz"
+import { ALL_SCOPES, READ_ONLY_SCOPES, hasRole, offeredScopes, type Actor } from "./authz"
 import { generateSecret } from "./keys"
 import { resolveTenant } from "./pipeline"
 import { TENANT_MODULE } from "../../modules/tenant"
@@ -43,7 +43,7 @@ export async function issueApiClient(container: Container, actor: Actor, b: z.in
     if (!tenant || !hasRole(actor, tenant.id, "owner")) throw new FouladError("tenant_forbidden", `Not an owner of ${t.tenant}`)
     resolved.push({ tenant_id: tenant.id, role: t.role })
   }
-  const scopes = b.preset === "read_only" ? READ_ONLY_SCOPES : b.preset === "operator" ? OPERATOR_SCOPES : b.scopes ?? []
+  const scopes = offeredScopes(b.preset === "read_only" ? READ_ONLY_SCOPES : b.preset === "operator" ? OPERATOR_SCOPES : b.scopes ?? [])
   if (!scopes.length) throw new FouladError("invalid_input", "At least one scope is required")
   const secret = generateSecret(b.kind === "integration" ? "int" : "ai")
   const svc = container.resolve(TENANT_MODULE)

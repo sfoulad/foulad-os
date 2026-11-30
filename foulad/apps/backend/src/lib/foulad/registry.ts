@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { featureEnabled } from "./feature-flags"
 import type { Actor, Role, Scope } from "./authz"
 
 export type ActionClass = "read" | "write" | "sensitive"
@@ -14,6 +15,8 @@ export type CapabilityContext = {
   requestId: string
   /** The caller's idempotency key for writes (also stored by handlers that keep their own ledger). */
   idempotencyKey?: string | null
+  /** Set only by the pipeline when it executes an approved request (decideApproval); never derived from caller input. */
+  approvedExecution?: { approvalId: string } | null
 }
 
 export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {
@@ -44,6 +47,8 @@ export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {
   humanOnly?: boolean
   /** Platform operations data; only platform administrators may call it (never merchant or AI credentials). */
   platformOnly?: boolean
+  /** Release flag (feature-flags.ts): while it is off the capability is refused and not listed. */
+  feature?: import("./feature-flags").FeatureFlag
   /** Marks outputs that contain merchant/customer-authored text (prompt-injection boundary). */
   returnsUntrustedContent?: boolean
   /** Side-effect-free description of what the call would do (dry-run / approval preview). */
@@ -65,6 +70,16 @@ export function getCapability(name: string) {
 
 export function listCapabilities() {
   return [...registry.values()]
+}
+
+/** False while the capability's release flag is off: it is then refused (pipeline) and not listed to callers. */
+export function isCapabilityEnabled(cap: Capability<any>, env: NodeJS.ProcessEnv = process.env) {
+  return !cap.feature || featureEnabled(cap.feature, env)
+}
+
+/** The capabilities offered to callers (catalogs, MCP, OpenAPI): those whose release flag is on. */
+export function listEnabledCapabilities(env: NodeJS.ProcessEnv = process.env) {
+  return listCapabilities().filter((c) => isCapabilityEnabled(c, env))
 }
 
 /** Protocol-neutral, machine-readable descriptor (consumed by MCP, OpenAPI, docs). */

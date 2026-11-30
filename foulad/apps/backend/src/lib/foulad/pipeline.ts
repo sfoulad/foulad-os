@@ -8,7 +8,7 @@ import { FouladError } from "./errors"
 import { Actor, hasRole, hasScope, vendorScopeIn } from "./authz"
 import { Modules } from "@medusajs/framework/utils"
 import { actorFromUser } from "./actor"
-import { CapabilityContext, getCapability } from "./registry"
+import { CapabilityContext, getCapability, isCapabilityEnabled } from "./registry"
 import { redactDeep } from "./redact"
 import { rateLimit } from "./rate-limit"
 import { activeModules, moduleOfCapability } from "./business-modules"
@@ -99,6 +99,9 @@ export async function invoke(
 
   try {
     if (!cap) return await fail(new FouladError("not_found", `Unknown capability "${req.capability}"`), "denied", "read")
+    if (!isCapabilityEnabled(cap)) {
+      return await fail(new FouladError("forbidden", "This feature is not enabled", { reason: "feature_disabled", feature: cap.feature }), "denied")
+    }
     if (cap.humanOnly && actor.type !== "user") {
       return await fail(new FouladError("forbidden", "This operation is reserved for signed-in humans"), "denied")
     }
@@ -148,7 +151,7 @@ export async function invoke(
       return await fail(new FouladError("invalid_input", "Input failed validation", z.treeifyError(parsed.error)), "denied")
     }
     const input = parsed.data
-    const ctx: CapabilityContext = { container, actor, tenantId, vendorId, channel: opts.channel, requestId, idempotencyKey: req.idempotency_key ?? (opts.approvedExecution ? `approval:${opts.approvedExecution.approvalId}` : null) }
+    const ctx: CapabilityContext = { container, actor, tenantId, vendorId, channel: opts.channel, requestId, idempotencyKey: req.idempotency_key ?? (opts.approvedExecution ? `approval:${opts.approvedExecution.approvalId}` : null), approvedExecution: opts.approvedExecution ?? null }
     const untrusted = cap.returnsUntrustedContent ? { untrusted_content: true, notice: UNTRUSTED_NOTICE } : {}
 
     if (cap.action !== "read" && req.dry_run) {

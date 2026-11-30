@@ -14,10 +14,12 @@ import { nativeAvailability } from "../native-ai/execute"
 import { PgLedgerStore, type LedgerStore } from "../native-ai/ledger"
 import { MAX_SHARE_OF_CREDITS, officeActivated, periodOf, tenantCeiling, tenantWarning, warningLevel } from "../native-ai/control"
 import { isTestBusiness } from "../test-business"
+import { featureEnabled } from "../feature-flags"
+import { SPECIALIST_DEFAULTS, identityOf } from "../specialist-identity"
 import { CLAUDE_MODELS } from "../native-ai/providers/claude"
 import { worstCase } from "../native-ai/pricing"
 import { approvalThreshold } from "../native-ai/control"
-import { RUN_CAPABILITY, estimateRun, providerOf, runRequestFor, startNativeRun, syncRunApprovals } from "../native-ai/run-assignment"
+import { RUN_CAPABILITY, approvedRunEstimate, estimateRun, providerOf, runRequestFor, startNativeRun, syncRunApprovals } from "../native-ai/run-assignment"
 
 /**
  * Living Office capabilities (docs/living-office-contracts.md). They read and write the same assignment storage as
@@ -27,7 +29,7 @@ import { RUN_CAPABILITY, estimateRun, providerOf, runRequestFor, startNativeRun,
  */
 const Id = z.string().min(3).max(64)
 const Version = z.number().int().min(1)
-const R = { returnsUntrustedContent: true as const, tenantScoped: true as const }
+const R = { returnsUntrustedContent: true as const, tenantScoped: true as const, feature: "living_office" as const }
 const READ = { ...R, action: "read" as const, scope: "memory:read" as const, minRole: "viewer" as const }
 const WRITE = { ...R, action: "write" as const, scope: "memory:write" as const, minRole: "operator" as const }
 const DAY_MS = 864e5
@@ -97,13 +99,22 @@ const prov = (p: any) => ({ source_type: p.source_type, source_actor_id: p.sourc
  * test business with a completed activation (deployed SHA, Core integration checks, Sedra-Apple's confirmation, owner
  * approval). Lifecycle reporting (office.assignment.report) is not gated: it only writes the shared assignment model.
  */
-export async function officeEnabled(ctx: any): Promise<boolean> {
+export async function officeEnabled(ctx: any, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
   try {
     const control = await ledgerOf(ctx.container).control()
-    return isTestBusiness(await tenantOf(ctx)) && officeActivated(control, ctx.tenantId)
+    return officeActivated(control, ctx.tenantId, env) && isTestBusiness(await tenantOf(ctx))
   } catch {
     return false
   }
+}
+/** The businesses the Living Office serves now (release flag on, activated for this build, internal test business). */
+export async function servedTenants(container: any, env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
+  if (!featureEnabled("living_office", env)) return []
+  const control = await ledgerOf(container).control()
+  const ids = Object.keys(control.office_activations ?? {}).filter((t) => officeActivated(control, t, env))
+  const out: string[] = []
+  for (const tenantId of ids) if (await officeEnabled({ container, tenantId }, env)) out.push(tenantId)
+  return out
 }
 async function assertOfficeEnabled(ctx: any) {
   if (!(await officeEnabled(ctx))) throw new FouladError("forbidden", "The Living Office is not enabled for this business", { reason: "living_office_not_enabled" })
@@ -171,7 +182,6 @@ defineCapability({
       ctx.container.resolve(AGENT_GOVERNANCE_MODULE).listApprovalRequests({ tenant_id: ctx.tenantId, status: "pending" }, { take: 100 }).catch(() => []),
       aiStatus(ctx, nowMs),
     ])
-    const personal = settings?.office?.specialists ?? {}
     const pendingApprovalIds = new Set<string>(approvals.map((a: any) => a.id))
     const externalConnected = await hasLiveConnection(ctx.container, ctx.tenantId!)
     const lost = await lostConnections(ctx.container, ctx.tenantId!, all.filter((a: any) => executionModeOf(a) === "external_assistant" && isRunning(lifecycleOf(a)) && a.assignee_id).map((a: any) => a.assignee_id))
@@ -184,9 +194,10 @@ defineCapability({
       const open = work.filter((v: any) => !isTerminal(v.lifecycle))
       const count = (st: string) => open.filter((v: any) => v.state === st).length
       const recentDone = work.filter((v: any) => v.lifecycle === "completed" && v.completed_at && nowMs - +new Date(v.completed_at) <= DAY_MS)
-      const p = personal[sp.key] ?? {}
+      // Names and looks from the shared specialist identity (PR #48), the single source wherever a name is shown.
+      const id = identityOf(ctx.tenantId!, SPECIALIST_DEFAULTS.find((d) => d.key === sp.key)!, settings?.office ?? null)
       return {
-        key: sp.key, role: sp.role, name: p.display_name ?? null, default_name: sp.name, palette: p.palette ?? null,
+        key: sp.key, specialist_id: id.specialist_id, role: sp.role, name: id.display_name, default_name: sp.name, names: { en: id.name.en, ar: id.name.ar }, palette: id.palette,
         // Specialist-level connection (empty desk when false), separate from an assignment's `disconnected` state.
         assistant: { connected: ai.native.available || externalConnected, sedra_ai: ai.native.available, external: externalConnected },
         attention_kinds: sp.attention_kinds, notification_types: sp.notification_types,
@@ -397,7 +408,9 @@ defineCapability({
   ...WRITE,
   minRole: "manager",
   humanApproval: true,
-  input: z.object({ assignment_id: Id, approved_estimate_usd_e4: z.number().int().min(0).optional() }).strict(),
+  // People only: never offered to assistants or MCP; an approval for it is created by Sedra itself (run-assignment.ts).
+  humanOnly: true,
+  input: z.object({ assignment_id: Id }).strict(),
   preview: async (ctx, i) => {
     const [a] = await svc(ctx).listBusinessAssignments({ id: i.assignment_id, tenant_id: ctx.tenantId }, { take: 1 })
     if (!a) return { assignment: null }
@@ -406,10 +419,10 @@ defineCapability({
   },
   handler: async (ctx, i) => {
     await assertOfficeEnabled(ctx)
-    // Runs as the approving person after approval (pipeline), or directly when a manager starts it.
-    const approvalId = ctx.idempotencyKey?.startsWith("approval:") ? ctx.idempotencyKey.slice("approval:".length) : null
-    const r = await startNativeRun(ctx.container, ctx.tenantId!, i.assignment_id, { approvalId, approvedEstimate: approvalId ? i.approved_estimate_usd_e4 ?? null : null })
-    return r
+    // Runs as the approving person after approval (the pipeline sets ctx.approvedExecution; the idempotency key is never
+    // trusted for this), or directly when a manager starts it. The approved estimate comes from the stored approval.
+    const approved = ctx.approvedExecution ? await approvedRunEstimate(ctx.container, ctx.tenantId!, ctx.approvedExecution.approvalId, i.assignment_id) : null
+    return await startNativeRun(ctx.container, ctx.tenantId!, i.assignment_id, approved ?? {})
   },
 })
 
@@ -458,11 +471,12 @@ const sysCtx = (container: any, tenantId: string) => ({ container, tenantId, act
  * clears the condition, and only a person retries (office.assignments.retry). Nothing is retried automatically.
  */
 export const SWEEP_LIMIT = 2000
-export async function sweepConditions(container: any, o: { now?: Date } = {}) {
+export async function sweepConditions(container: any, o: { now?: Date; tenants?: string[] } = {}) {
   const s = container.resolve("foulad_business_memory")
+  if (o.tenants && !o.tenants.length) return { stalled: 0, disconnected: 0, long_running: 0 }
   const nowMs = +(o.now ?? (await dbNow(container)))
   // Bounded to running assignments only (index on lifecycle, last_report_at); idle and finished work is never read.
-  const rows = (await s.listBusinessAssignments({ lifecycle: ["started", "in_progress"], status: "in_progress" }, { take: SWEEP_LIMIT, order: { last_report_at: "ASC" } })).filter((a: any) => executionModeOf(a) !== "person")
+  const rows = (await s.listBusinessAssignments({ lifecycle: ["started", "in_progress"], status: "in_progress", ...(o.tenants ? { tenant_id: o.tenants } : {}) }, { take: SWEEP_LIMIT, order: { last_report_at: "ASC" } })).filter((a: any) => executionModeOf(a) !== "person")
   const byTenant = new Map<string, any[]>()
   for (const a of rows) byTenant.set(a.tenant_id, [...(byTenant.get(a.tenant_id) ?? []), a])
   const out = { stalled: 0, disconnected: 0, long_running: 0 }
@@ -486,11 +500,12 @@ export async function sweepConditions(container: any, o: { now?: Date } = {}) {
  * native AI is unavailable (or its budget suspended or exhausted) a Sedra AI occurrence is skipped and an alert
  * records why; workflow and assistant schedules are never affected by the AI budget.
  */
-export async function materializeDue(container: any, o: { now?: Date; available?: (tenantId: string) => Promise<{ available: boolean; reason: string | null }> } = {}) {
+export async function materializeDue(container: any, o: { now?: Date; tenants?: string[]; available?: (tenantId: string) => Promise<{ available: boolean; reason: string | null }> } = {}) {
   const s = container.resolve("foulad_business_memory")
+  if (o.tenants && !o.tenants.length) return { created: 0, skipped: 0 }
   const now = o.now ?? (await dbNow(container))
   const avail = o.available ?? ((t: string) => nativeAvailability(container, t))
-  const due = await s.listBusinessAssignments({ next_run_at: { $lte: now }, status: "todo" }, { take: 500 })
+  const due = await s.listBusinessAssignments({ next_run_at: { $lte: now }, status: "todo", ...(o.tenants ? { tenant_id: o.tenants } : {}) }, { take: 500 })
   const out = { created: 0, skipped: 0 }
   for (const t of due) {
     const ctx = sysCtx(container, t.tenant_id)

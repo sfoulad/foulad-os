@@ -1,3 +1,4 @@
+import { featureEnabled } from "./feature-flags"
 export type Role = "viewer" | "operator" | "manager" | "owner"
 export const ROLE_RANK: Record<Role, number> = { viewer: 1, operator: 2, manager: 3, owner: 4 }
 
@@ -27,6 +28,13 @@ export const ALL_SCOPES = [
 export type Scope = (typeof ALL_SCOPES)[number]
 
 export const READ_ONLY_SCOPES: Scope[] = ALL_SCOPES.filter((s) => s.endsWith(":read")) as Scope[]
+
+/** Scopes of functionality behind a release flag (feature-flags.ts): not offered or granted while it is off. */
+export const WORKSPACE_SCOPES: readonly Scope[] = ["memory:read", "memory:write"]
+/** The given scopes minus those whose feature is off (SEDRA_BUSINESS_WORKSPACE unset = memory scopes are not offered). */
+export function offeredScopes(scopes: readonly Scope[], env: NodeJS.ProcessEnv = process.env): Scope[] {
+  return featureEnabled("business_workspace", env) ? [...scopes] : scopes.filter((s) => !WORKSPACE_SCOPES.includes(s))
+}
 
 export type Actor = {
   type: "api_client" | "user" | "device"

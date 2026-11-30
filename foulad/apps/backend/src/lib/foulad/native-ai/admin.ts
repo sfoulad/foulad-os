@@ -3,7 +3,7 @@ import { FouladError } from "../errors"
 import { AI_EXECUTION_MODULE } from "../../../modules/ai-execution"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { isTestBusiness } from "../test-business"
-import { CLOSED, MAX_SHARE_OF_CREDITS, approvalThreshold, WARNING_LEVELS, effectiveCap, envEnabled, officeActivated, periodOf, warningLevel, type OfficeActivation } from "./control"
+import { CLOSED, MAX_SHARE_OF_CREDITS, approvalThreshold, WARNING_LEVELS, effectiveCap, envEnabled, isOwnerActor, officeActivated, periodOf, runningBuildSha, sameSha, warningLevel, type OfficeActivation } from "./control"
 
 /**
  * Platform control of native AI execution (docs/native-ai-execution.md §5): the Sedra owner's kill switch,
@@ -65,10 +65,14 @@ export async function setControl(c: any, actorId: string, i: z.infer<typeof Cont
     const cur: OfficeActivation = { ...(all[activation.tenant_id] ?? {}) }
     if (activation.deactivate) delete all[activation.tenant_id]
     else {
+      // Separate, ordered steps: Core checks (activation-check) -> Sedra-Apple confirmation -> owner approval.
+      if (activation.apple_confirmed_build && activation.owner_approve) throw new FouladError("invalid_input", "Record Sedra-Apple's confirmation and the owner's approval in separate calls", { reason: "separate_steps_required" })
       if (!cur.deployed_sha || !cur.core_checks?.passed_at) throw new FouladError("conflict", "Run the Core integration checks on this business first", { reason: "core_checks_missing" })
-      if (activation.apple_confirmed_build) Object.assign(cur, { apple_build: activation.apple_confirmed_build, apple_confirmed_at: new Date().toISOString() })
+      if (!sameSha(cur.deployed_sha, runningBuildSha())) throw new FouladError("conflict", "The Core checks were run on another build; run them again on this one", { reason: "stale_core_checks" })
+      if (activation.apple_confirmed_build) Object.assign(cur, { apple_build: activation.apple_confirmed_build, apple_confirmed_at: new Date().toISOString(), apple_confirmed_by: actorId, owner_approved_by: null, owner_approved_at: null })
       if (activation.owner_approve) {
         if (!cur.apple_confirmed_at) throw new FouladError("conflict", "Sedra-Apple has not confirmed its checks against this business", { reason: "apple_confirmation_missing" })
+        if (!isOwnerActor(actorId)) throw new FouladError("forbidden", "Only the owner can give the owner approval", { reason: "owner_only" })
         Object.assign(cur, { owner_approved_by: actorId, owner_approved_at: new Date().toISOString() })
       }
       all[activation.tenant_id] = cur
@@ -117,6 +121,9 @@ export async function platformUsage(c: any, period = periodOf(new Date())) {
  */
 export async function runOfficeIntegrationChecks(c: any, actorId: string, tenantId: string, deployedSha: string) {
   const results: Array<{ name: string; ok: boolean; detail?: unknown }> = []
+  // The SHA must be the running build's: the checks prove THIS deployment, never a caller-supplied claim.
+  const running = runningBuildSha()
+  results.push(sameSha(deployedSha, running) ? { name: "deployed_sha", ok: true, detail: running } : { name: "deployed_sha", ok: false, detail: running ? "does not match the running build" : "running build SHA unknown" })
   const check = async (name: string, fn: () => Promise<unknown>) => {
     try { const detail = await fn(); results.push({ name, ok: true, ...(detail !== undefined ? { detail } : {}) }) } catch (e: any) { results.push({ name, ok: false, detail: String(e?.message ?? e).slice(0, 200) }) }
   }
@@ -148,7 +155,7 @@ export async function runOfficeIntegrationChecks(c: any, actorId: string, tenant
   if (passed) {
     const row = await currentControl(c)
     const all: Record<string, OfficeActivation> = { ...(row?.office_activations ?? {}) }
-    all[tenantId] = { deployed_sha: deployedSha, core_checks: { passed_at: new Date().toISOString(), results } }
+    all[tenantId] = { deployed_sha: running!, core_checks: { passed_at: new Date().toISOString(), results } }
     const s = c.resolve(AI_EXECUTION_MODULE)
     if (row) await s.updateAiExecutionControls({ id: row.id, office_activations: all, updated_by: actorId, version: (row.version ?? 0) + 1 })
     else await s.createAiExecutionControls({ key: "global", office_activations: all, updated_by: actorId, version: 1 })

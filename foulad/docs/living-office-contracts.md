@@ -233,7 +233,14 @@ exist); 400 `invalid_schedule`.
 When a queued Sedra AI assignment is started, its worst-case cost is compared with the **human-approval
 threshold** ($0.25, configurable): above it the assignment shows `waiting_approval` with a linked approval
 (capability `office.ai_run.start`, routed to finance) and runs only after a person approves; a rejection cancels it
-with no cost (native-ai-execution.md §5).
+with no cost (native-ai-execution.md §5). The threshold applies at exactly the configured amount (an estimate of
+$0.25 needs approval). `office.ai_run.start` is people only (never offered to assistants or MCP) and takes only
+`{ assignment_id }`: an approved run reads the approved estimate from Sedra's own stored approval record, never from
+the caller's input or idempotency key.
+
+Sedra AI and workflow assignments change only through the people-only office actions: `memory.assignments.save`
+refuses an assistant's edit, re-queue or cancel of one (403 `person_required`), and an assistant cannot create a
+scheduled (workflow) task. Text not written by a person reaches the model only as quoted, labelled untrusted data.
 
 ### 5.3 POST …/office/assignments/{id}/cancel — `office.assignments.cancel` (manager+, people only)
 
@@ -335,19 +342,32 @@ personal data. Reads are marked untrusted content.
 
 ## 10. Activation checklist (per business)
 
-The Living Office is restricted to approved internal test businesses. Deploying a SHA does not enable it. A business
-is enabled only when all four steps are recorded in the execution control (`office_activations`):
+The Living Office is restricted to approved internal test businesses. Deploying a SHA does not enable it.
 
-1. **Deployed.** The release is deployed and its SHA is recorded.
+**Release flags (unset = off).** `SEDRA_LIVING_OFFICE` must be set for any of this to exist: while it is unset the
+office capabilities from this PR (`office.feed`, `office.assignment.report`, `office.assignments.*`,
+`office.ai_run.start`, `office.ai_usage`) are refused with 403 `forbidden` (`details.reason: feature_disabled`) and
+are not listed, the commerce-event subscriber and the lifecycle job do no work at all, and no activation counts.
+`SEDRA_BUSINESS_WORKSPACE` does the same for every `memory.*` capability, the `memory:read` / `memory:write` scopes
+(not offered or granted) and the workspace housekeeping job. The specialist personalisation (`office.personalisation.*`,
+PR #48) is not behind either flag. With the flag set, background work runs only for activated businesses.
+
+A business is enabled only when all four steps are recorded in the execution control (`office_activations`), for
+the build that is running now:
+
+1. **Deployed.** The release is deployed; its SHA is the running build's (`FOULAD_BUILD_SHA` or
+   `RAILWAY_GIT_COMMIT_SHA`). A new deploy (different SHA) clears the activation until the steps are repeated.
 2. **Core checks pass on that business.** A platform administrator runs `POST /sedra/app/admin/native-ai/
    activation-check { tenant_id, deployed_sha }`. The checks are deterministic, use no AI and write nothing to the
    business's data. They cover: internal test business; schema columns; database-time triggers; office capabilities
-   registered; feed reads; ledger reachable. They are recorded only when all pass. Re-running them (a new deploy)
-   resets the later steps.
+   registered; feed reads; ledger reachable; and `deployed_sha` equals the running build's SHA (a different or unknown
+   SHA fails). They are recorded only when all pass. Re-running them (a new deploy) resets the later steps.
 3. **Sedra-Apple confirms** its Build 11 checks against that business. Recorded with
    `POST …/native-ai/control { if_version, activation: { tenant_id, apple_confirmed_build } }`; refused before step 2.
-4. **Owner approves.** `POST …/native-ai/control { if_version, activation: { tenant_id, owner_approve: true } }` by
-   the owner (platform administrator); refused before step 3.
+   A new confirmation clears an earlier owner approval.
+4. **Owner approves.** `POST …/native-ai/control { if_version, activation: { tenant_id, owner_approve: true } }`, in
+   a separate call from step 3 (both in one call: 400 `separate_steps_required`), only by an actor listed in
+   `SEDRA_OWNER_ACTOR_IDS` (unset: nobody; otherwise 403 `owner_only`); refused before step 3.
 
 Only then does `capabilities.living_office` turn on for that business. Native AI additionally needs its own switches
 and the single allow-listed business (native-ai-execution.md §6). `activation: { tenant_id, deactivate: true }`

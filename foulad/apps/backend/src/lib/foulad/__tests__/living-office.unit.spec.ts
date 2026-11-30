@@ -18,6 +18,9 @@ import { assistant, ctxOf, fakeClock, fakeContainer, person, run } from "./busin
  * test businesses.
  */
 const MIN = 60_000
+// Release flags on and the running build = the activated one (the flags-off behaviour has its own describe below).
+const FLAGS_ON = { SEDRA_LIVING_OFFICE: "1", SEDRA_BUSINESS_WORKSPACE: "1", FOULAD_BUILD_SHA: "abc1234" }
+Object.assign(process.env, FLAGS_ON)
 const ACTIVE = { deployed_sha: "abc1234", core_checks: { passed_at: "2026-11-30T08:00:00Z" }, apple_confirmed_at: "2026-11-30T08:30:00Z", apple_build: "11", owner_approved_by: "user_owner", owner_approved_at: "2026-11-30T09:00:00Z" }
 const OPEN = { enabled: true, allowed_tenants: ["ten_a"], office_activations: { ten_a: ACTIVE }, period_credit_usd_e4: 1_000_000 }
 const sedraAi = (c: any) => ({ ...ctxOf(c, { ...assistant, id: "apic_sedra", name: "Sedra assistant", memberships: { ten_a: "manager" } }), channel: "sedra_ai" })
@@ -400,7 +403,7 @@ describe("living office: heartbeat is deterministic and lightweight", () => {
     const reads = jest.spyOn(svc, "listBusinessAssignments")
     const r1 = await runLivingOffice(s.c)
     const r2 = await runLivingOffice(s.c)
-    expect(r1).toEqual({ created: 0, skipped: 0, stalled: 0, disconnected: 0, long_running: 0, approvals_cancelled: 0 })
+    expect(r1).toEqual({ businesses: 1, created: 0, skipped: 0, stalled: 0, disconnected: 0, long_running: 0, approvals_cancelled: 0, runs_abandoned: 0 })
     expect(r2).toEqual(r1)
     for (const sp of spies) expect(sp).not.toHaveBeenCalled()
     // Every read is filtered to due, running or waiting rows (indexed columns), never the whole table.
@@ -499,6 +502,7 @@ describe("living office: activation gate", () => {
     const mod = { listAiExecutionControls: async () => ctl, createAiExecutionControls: async (d: any) => { const r = { id: "c1", ...d }; ctl.push(r); return r }, updateAiExecutionControls: async (d: any) => Object.assign(ctl[0], d) }
     const tenants = { listTenants: async (f: any) => [{ id: "ten_a", handle: "qa-shop" }, { id: "ten_r", handle: "real-shop" }].filter((t) => !f.handle || t.handle === f.handle) }
     const c = { resolve: (k: string) => (k === AI_EXECUTION_MODULE ? mod : k === "foulad_tenant" ? tenants : undefined) }
+    process.env.SEDRA_OWNER_ACTOR_IDS = "user_owner"
     await expect(setControl(c, "user_owner", { if_version: 0, activation: { tenant_id: "ten_a", apple_confirmed_build: "11" } })).rejects.toMatchObject({ details: { reason: "core_checks_missing" } })
     ctl.push({ id: "c1", key: "global", version: 1, office_activations: { ten_a: { deployed_sha: "abc1234", core_checks: { passed_at: "2026-11-30T08:00:00Z" } } } })
     await expect(setControl(c, "user_owner", { if_version: 1, activation: { tenant_id: "ten_a", owner_approve: true } })).rejects.toMatchObject({ details: { reason: "apple_confirmation_missing" } })
@@ -550,9 +554,10 @@ describe("living office: human-approval threshold for Sedra AI runs (owner NA5)"
     const feed = await run("office.feed", manager(s.c), {})
     expect(feed.specialists.find((x: any) => x.key === "finance").assignments[0]).toMatchObject({ state: "waiting_approval" })
     expect(feed.specialists.find((x: any) => x.key === "finance").counts.approvals_pending).toBe(1)
-    // Approval executes the capability as the approving person (pipeline sets idempotencyKey approval:<id>).
+    // Approval executes the capability as the approving person (the pipeline sets ctx.approvedExecution).
     approve(s, w.approval_id)
-    const ctx = { ...manager(s.c), idempotencyKey: `approval:${w.approval_id}` }
+    expect(apr.input).toEqual({ assignment_id: a.id }) // the approved estimate is in the stored record, not the input
+    const ctx = { ...manager(s.c), idempotencyKey: `approval:${w.approval_id}`, approvedExecution: { approvalId: w.approval_id } }
     const r = await run("office.ai_run.start", ctx, apr.input)
     expect(r).toMatchObject({ status: "completed" })
     await expect(run("office.ai_run.start", ctx, apr.input)).rejects.toMatchObject({ code: "conflict" })

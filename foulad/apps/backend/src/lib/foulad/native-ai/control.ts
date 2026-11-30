@@ -1,3 +1,5 @@
+import { featureEnabled } from "../feature-flags"
+
 /**
  * Admission and suspension rules for native AI execution (pure; docs/native-ai-execution.md §4).
  * All amounts are usd_e4 (10000 = $1.00).
@@ -29,12 +31,36 @@ export type OfficeActivation = {
   core_checks?: { passed_at?: string | null; results?: unknown } | null
   apple_confirmed_at?: string | null
   apple_build?: string | null
+  apple_confirmed_by?: string | null
   owner_approved_by?: string | null
   owner_approved_at?: string | null
 }
-export function officeActivated(c: Pick<Control, "office_activations">, tenantId: string): boolean {
+/** The commit SHA of the running build (Railway or the deploy pipeline sets it); null when unknown (local runs). */
+export function runningBuildSha(env: Record<string, string | undefined> = process.env): string | null {
+  const s = String(env.FOULAD_BUILD_SHA ?? env.RAILWAY_GIT_COMMIT_SHA ?? "").trim().toLowerCase()
+  return /^[0-9a-f]{7,40}$/.test(s) ? s : null
+}
+/** Two SHAs name the same commit when the shorter (at least 7 hex characters) is a prefix of the longer. */
+export function sameSha(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false
+  const [x, y] = [a.toLowerCase(), b.toLowerCase()].sort((m, n) => m.length - n.length)
+  return x.length >= 7 && y.startsWith(x)
+}
+
+/** Owner identities allowed to give the owner approval (SEDRA_OWNER_ACTOR_IDS, comma-separated user ids; unset = nobody). */
+export function isOwnerActor(actorId: string, env: Record<string, string | undefined> = process.env) {
+  return String(env.SEDRA_OWNER_ACTOR_IDS ?? "").split(",").map((x) => x.trim()).filter(Boolean).includes(actorId)
+}
+
+/**
+ * Active only with every step recorded AND for the build that is running now: a new deploy (different SHA) clears the
+ * activation until the steps are repeated for it. Nothing is active while the SEDRA_LIVING_OFFICE release flag is off.
+ */
+export function officeActivated(c: Pick<Control, "office_activations">, tenantId: string, env: Record<string, string | undefined> = process.env): boolean {
+  if (!featureEnabled("living_office", env)) return false
   const a = c.office_activations?.[tenantId]
-  return !!(a?.deployed_sha && a.core_checks?.passed_at && a.apple_confirmed_at && a.owner_approved_by && a.owner_approved_at)
+  if (!(a?.deployed_sha && a.core_checks?.passed_at && a.apple_confirmed_at && a.owner_approved_by && a.owner_approved_at)) return false
+  return sameSha(a.deployed_sha, runningBuildSha(env))
 }
 
 /** Owner NA5: runs estimated above this need a person's approval first ($0.25 = 2500 usd_e4). */
@@ -97,7 +123,7 @@ export function eligibility(c: Control, t: { id: string; is_test_business: boole
   const allowed = c.allowed_tenants ?? []
   if (allowed.length > MAX_ALLOWED_TENANTS || !allowed.includes(t.id)) return "not_allowed"
   if (!t.is_test_business) return "not_test_business"
-  if (!officeActivated(c, t.id)) return "not_activated"
+  if (!officeActivated(c, t.id, env)) return "not_activated"
   if (c.suspended_at) return "suspended"
   if (effectiveCap(c) == null) return "credits_unverified"
   return null
