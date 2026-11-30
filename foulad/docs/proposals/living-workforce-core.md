@@ -655,6 +655,24 @@ the Office dashboard keeps the workforce and consolidated performance. Checked a
 | Skills, runs, outcomes | Proposed (§14, §15) | Each takes an optional `specialist` filter (`office.skills.list`, `office.skill_runs.list`, `office.skills.outcomes`) |
 | Consolidated performance | EXISTS: business reports; outcomes (§15) | `office.skills.outcomes` without a filter returns all specialists for the dashboard |
 
+### 16.1 Feed additions requested by Sedra-Apple (Wave 1 prerequisites; Build 12 needs none)
+
+1. **Plain-language event title and specialist identity** (ADDITIVE to #45's `office.feed` events).
+   - #45 already has part of it:
+     - each event carries `specialist` (the key);
+     - each event carries `summary`, a short English sentence written by Core when the event happened.
+   - Added:
+     - `title: { en, ar }`, merchant-facing, rendered by Core from a per-event-type template with the event's own
+       fields (no personal data);
+     - `specialist_id` next to the existing `specialist` key.
+   - `summary` stays for compatibility. The app can stop deriving activity from the audit log.
+2. **Per-specialist attention breakdown** (ADDITIVE, optional), in the feed's `specialists[]`:
+   - Shape: `attention: [{ kind, count, records: { type, filter | id } }]`, the same `records` shape as the outcome
+     contract (§15).
+   - Example: `{ kind: "out_of_stock", count: 18, records: { type: "products", filter: { stock: "out_of_stock" } } }`.
+   - Counts come from the same queries as the dashboard attention items (EXISTS), mapped by `attention_kinds`. Today
+     the app derives this from the dashboard.
+
 ## 17. Decisions log
 
 Source: Owner approval, confirmed directly in the Core session on 2026-11-30 (also recorded in Apple's POLICY). The

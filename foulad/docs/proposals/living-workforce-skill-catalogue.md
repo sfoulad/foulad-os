@@ -1312,7 +1312,10 @@ Core prerequisites for wave 1:
 - the outbox subscriber with transactional emission (core §5);
 - the identity table and notification payload with urgency policy, quiet hours and dedupe (core §4, §7, §7.1);
 - the skill lifecycle and management contracts (core §13, §14);
-- outcome reporting (core §15).
+- outcome reporting (core §15);
+- feed additions requested by Sedra-Apple: plain-language event `title {en, ar}` with `specialist` and
+  `specialist_id`, and the optional per-specialist attention breakdown with `records` targets (core §16.1);
+- per-specialist filters (core §16).
 
 **Wave 2: P1 minus BLOCKED (20 skills).**
 - **Khalid:** `manager.weekly_review`, `manager.approval_backlog`, `manager.objective_pace_watch`,
