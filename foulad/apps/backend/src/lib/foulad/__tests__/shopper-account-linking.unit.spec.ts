@@ -48,9 +48,16 @@ function world() {
   const container = {
     resolve: (k: string) => ({
       [Modules.AUTH]: auth,
-      [Modules.CUSTOMER]: { listCustomers: async (f: any) => customers.filter((c: any) => Object.entries(f).every(([key, v]) => (typeof v === "object" ? true : c[key] === v))) },
+      [Modules.CUSTOMER]: { listCustomers: async (f: any) => customers.filter((c: any) => Object.entries(f).every(([key, v]: [string, any]) => (v && typeof v === "object" && "$ilike" in v ? String(c[key]).toLowerCase() === String(v.$ilike).replace(/\\([\\%_])/g, "$1").toLowerCase() : c[key] === v))) },
       [Modules.CACHE]: { set: async (k: string, v: any) => { cache.set(k, v) }, get: async (k: string) => cache.get(k), invalidate: async (k: string) => { cache.delete(k) } },
-      [ContainerRegistrationKeys.PG_CONNECTION]: { raw: async (_s: string, a: any[]) => ({ rows: pis.filter((p) => p.customer_id === a[0]) }) },
+      [ContainerRegistrationKeys.PG_CONNECTION]: { raw: async (sql: string, a: any[]) => {
+        if (/sedra_proven_holder/.test(sql)) {
+          const [except, e] = a
+          const hit = pis.find((p) => p.customer_id !== except && ((p.provider === "sedra_email" && String(p.entity_id).toLowerCase() === e) || (String(p.user_metadata?.email ?? "").toLowerCase() === e && p.user_metadata?.email_authoritative === true)))
+          return { rows: hit ? [{ customer_id: hit.customer_id }] : [] }
+        }
+        return { rows: pis.filter((p) => p.customer_id === a[0]) }
+      } },
       [ContainerRegistrationKeys.CONFIG_MODULE]: { projectConfig: { http: { jwtSecret: "s".repeat(32), jwtExpiresIn: "1d" } } },
       [AGENT_GOVERNANCE_MODULE]: { createAuditLogs: async (r: any) => { auditLogs.push(r); return r } },
       logger: { info: (m: string) => logs.push(m), error: jest.fn(), warn: jest.fn() },
@@ -82,7 +89,7 @@ async function startFor(w: ReturnType<typeof world>, customerId: string, binding
 
 const saved = { ...process.env }
 beforeAll(() => {
-  Object.assign(process.env, { GOOGLE_AUDIENCES: WEB, CUSTOMER_GOOGLE_CLIENT_ID: WEB, CUSTOMER_GOOGLE_CLIENT_SECRET: "secret", FIREBASE_PROJECT_ID: "sedra-test", CUSTOMER_PHONE_SIGNIN: "1", NODE_ENV: "test", SEDRA_ACCOUNT_URL: "https://sedra.one/account" })
+  Object.assign(process.env, { GOOGLE_AUDIENCES: `${WEB},ios-client`, CUSTOMER_GOOGLE_CLIENT_ID: WEB, CUSTOMER_GOOGLE_CLIENT_SECRET: "secret", FIREBASE_PROJECT_ID: "sedra-test", CUSTOMER_PHONE_SIGNIN: "1", NODE_ENV: "test", SEDRA_ACCOUNT_URL: "https://sedra.one/account" })
 })
 afterAll(() => { process.env = saved })
 
@@ -188,5 +195,66 @@ describe("apps: POST /sedra/customer/account/sign-in-methods follows the same ru
     const w = world()
     const r = await call(addMethod, w.container, { provider: "phone", id_token: phoneToken("fb-3") }, "cus_me", bearer("cus_me", 11 * 60))
     expect(r.statusCode).toBe(403)
+  })
+})
+
+describe("review fixes", () => {
+  const binding = "b".repeat(64)
+  it("completeLink checks the customer: the same browser binding with another signed-in customer is refused", async () => {
+    const w = world()
+    const start = await startFor(w, "cus_other", binding)
+    const code = new URL(await providerLeg(w, start.body.url, "g-x", "x@gmail.com")).searchParams.get("code")!
+    const r = await call(linkComplete, w.container, { code, binding }, "cus_me", bearer("cus_me"))
+    expect([r.statusCode, r.body.error.details]).toEqual([403, { reason: "link_not_bound" }])
+    expect(w.pis.filter((p) => p.entity_id === "g-x")).toHaveLength(0)
+  })
+  it("a link is refused when another account already holds a PROVEN method for that email (409 identity_in_use, audited)", async () => {
+    const w = world()
+    w.pis.push({ id: "pi_sec", provider: "sedra_email", entity_id: "shared@gmail.com", auth_identity_id: "ai_sec", customer_id: "cus_other", user_metadata: {} })
+    const r = await call(addMethod, w.container, { provider: "phone", id_token: phoneToken("fb-9") }, "cus_me", bearer("cus_me"))
+    expect(r.statusCode).toBe(200) // a phone has no email: unaffected
+    const start = await startFor(w, "cus_me", binding)
+    const code = new URL(await providerLeg(w, start.body.url, "g-shared", "shared@gmail.com")).searchParams.get("code")!
+    const refused = await call(linkComplete, w.container, { code, binding }, "cus_me", bearer("cus_me"))
+    expect([refused.statusCode, refused.body.error.details]).toEqual([409, { reason: "identity_in_use" }])
+    expect(w.pis.filter((p) => p.entity_id === "g-shared")).toHaveLength(0)
+    expect(w.auditLogs.at(-1)).toMatchObject({ capability: "customer.sign_in_methods.link_refused", result_summary: { reason: "identity_in_use" } })
+  })
+  it("link codes and sign-in codes are separate: a link code cannot sign in and a sign-in code cannot link", async () => {
+    const w = world()
+    await call(emailStart, w.container, { email: "me@outlook.com" }, "cus_me", bearer("cus_me"))
+    const linkCode = /code=(\d{6})/.exec(w.logs.join("\n"))![1]
+    expect(w.logs.join("\n")).toMatch(/Code to add this email to your Sedra account/)
+    const { verifyEmailCode, startEmailSignIn } = require("../customer-auth")
+    await expect(verifyEmailCode(w.container, "me@outlook.com", linkCode)).rejects.toBeTruthy()
+    w.logs.length = 0
+    await startEmailSignIn(w.container, "me@outlook.com", "en", null, "cust")
+    const signInCode = /code=(\d{6})/.exec(w.logs.join("\n"))![1]
+    const r = await call(emailVerify, w.container, { email: "me@outlook.com", code: signInCode }, "cus_me", bearer("cus_me"))
+    expect(r.statusCode).not.toBe(200)
+    expect(w.pis.some((p) => p.provider === "sedra_email")).toBe(false)
+  })
+  it("every failed link attempt is audited with a reason code and no personal data", async () => {
+    const w = world()
+    await startFor(w, "cus_me", binding, 11 * 60)
+    await call(linkComplete, w.container, { code: "sdr_lnk_" + "q".repeat(30), binding }, "cus_me", bearer("cus_me"))
+    await call(addMethod, w.container, { provider: "google", id_token: "eyJ" + "x".repeat(40) }, "cus_me", bearer("cus_me"))
+    const refused = w.auditLogs.filter((a) => a.capability === "customer.sign_in_methods.link_refused")
+    expect(refused.map((a) => a.result_summary.reason)).toEqual(["recent_auth_required", "link_expired", "unauthenticated"])
+    expect(JSON.stringify(refused)).not.toMatch(/@|eyJ/)
+  })
+})
+
+describe("no duplicate account for an email that is already another account's proven secondary method", () => {
+  it("a new Google sign-in with that email joins the account that holds it", async () => {
+    const w = world()
+    w.pis.push({ id: "pi_sec", provider: "sedra_email", entity_id: "second@gmail.com", auth_identity_id: "ai_sec", customer_id: "cus_me", user_metadata: {} })
+    const { POST: idToken } = require("../../../api/foulad/customer/auth/id-token/route")
+    const fetchSpy = jest.spyOn(global, "fetch" as any)
+    try {
+      const r = await call(idToken, w.container, { provider: "google", id_token: jwt.sign({ iss: "https://accounts.google.com", aud: "ios-client", azp: "ios-client", email_verified: true, sub: "g-sec", email: "second@gmail.com" }, pem, { algorithm: "RS256", keyid: "k", expiresIn: 300 }) }, null)
+      expect([r.statusCode, r.body.customer_id]).toEqual([200, "cus_me"])
+      expect(created.customers).toHaveLength(0)
+    } finally { fetchSpy.mockRestore() }
   })
 })

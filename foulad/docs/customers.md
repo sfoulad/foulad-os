@@ -90,14 +90,18 @@ One Sedra account for shoppers on every Sedra store (independent stores, marketp
 - **Adding a sign-in method to an existing account** (owner decision 2026-11-30: no silent merging; proof of ownership;
   the same rules for web, Apple and future apps). Every link needs a sign-in within the last 10 minutes AND a fresh,
   successful sign-in with the method being added. The method attaches to the signed-in account (its orders and history
-  stay), nothing is merged, and a method that belongs to another account is refused (`409 identity_in_use`). Audited as
-  `customer.sign_in_methods.link` / `link_refused`.
+  stay), nothing is merged, and a method that belongs to another account, or an email address another account already
+  holds a proven method for, is refused (`409 identity_in_use`). Every attempt is audited
+  (`customer.sign_in_methods.link`; every failure as `link_refused` with its reason code only). A first sign-in with
+  an email that is already another account's proven method (for example its secondary address) joins that account
+  instead of creating a duplicate.
   - Web (sedra.one/account, "Sign-in and security"): Google and Apple by redirect in link mode:
     `POST account/link/start {provider, binding_hash}` returns the provider URL; the callback verifies the token and
     returns a one-time code (2 minutes) to `/account/security/link/complete`; `POST account/link/complete {code,
     binding}` attaches the method only for the same signed-in shopper and the same browser (`binding` is a random
-    secret in an HttpOnly cookie; Core keeps only its SHA-256). Email address: `POST account/link/email/start {email}`,
-    then `POST account/link/email/verify {email, code}`.
+    secret in an HttpOnly cookie; Core keeps only its SHA-256). Email address: `POST account/link/email/start {email}`
+    sends a LINK code (its own namespace, never valid for signing in; the email says it adds the address to an
+    account), then `POST account/link/email/verify {email, code}`.
   - Apps: `POST sign-in-methods {provider: apple|google|phone, id_token, nonce?}` (phone: a Firebase phone token), or
     the email-code routes above.
 - Guest orders are claimed (`claim-orders`) only with a proven email of a sign-in method (`email_authoritative`;

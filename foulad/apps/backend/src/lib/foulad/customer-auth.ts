@@ -66,7 +66,7 @@ function testCode(email: string, devSecret?: string | null) {
 }
 
 /** ns separates code stores: "cust" for shoppers, "app" for merchant accounts (same rules, never interchangeable). */
-export async function startEmailSignIn(c: C, emailRaw: string, locale: "en" | "ar" = "en", devSecret?: string | null, ns: "cust" | "app" = "cust") {
+export async function startEmailSignIn(c: C, emailRaw: string, locale: "en" | "ar" = "en", devSecret?: string | null, ns: "cust" | "app" | "link" = "cust") {
   const email = normEmail(emailRaw)
   if (!EMAIL.test(email)) throw new FouladError("invalid_input", "Enter a valid email address", { reason: "invalid_email" })
   const credential = testCode(email, devSecret)
@@ -79,10 +79,16 @@ export async function startEmailSignIn(c: C, emailRaw: string, locale: "en" | "a
   await put(c, key, { hash: sha(`${email}:${code}`), attempts: 0, sent_at: Date.now(), credential }, 600)
   if (test) return { sent: true, delivery: "test", expires_in: 600, test_code: code }
   const ar = locale === "ar"
+  // A link code ("link" namespace, never valid for signing in) says it ADDS this address to an existing account.
+  const link = ns === "link"
   const delivery = await sendEmail(c, {
     to: email,
-    subject: ar ? `رمز الدخول إلى سدرة: ${code}` : `Your Sedra sign-in code: ${code}`,
-    text: ar ? `رمز الدخول: ${code}\nصالح لمدة 10 دقائق. إذا لم تطلبه فتجاهل هذه الرسالة.` : `Your sign-in code is ${code}.\nIt is valid for 10 minutes. If you did not ask for it, ignore this email.`,
+    subject: link
+      ? (ar ? `رمز إضافة هذا البريد إلى حسابك في سدرة: ${code}` : `Code to add this email to your Sedra account: ${code}`)
+      : (ar ? `رمز الدخول إلى سدرة: ${code}` : `Your Sedra sign-in code: ${code}`),
+    text: link
+      ? (ar ? `رمز إضافة هذا البريد الإلكتروني إلى حساب في سدرة: ${code}\nصالح لمدة 10 دقائق. إذا لم تطلبه فلا تشاركه مع أحد وتجاهل هذه الرسالة.` : `Someone signed in to a Sedra account asked to add this email address to it. The code is ${code}.\nIt is valid for 10 minutes. If this was not you, do not share the code and ignore this email.`)
+      : (ar ? `رمز الدخول: ${code}\nصالح لمدة 10 دقائق. إذا لم تطلبه فتجاهل هذه الرسالة.` : `Your sign-in code is ${code}.\nIt is valid for 10 minutes. If you did not ask for it, ignore this email.`),
     devCode: code,
   })
   return { sent: true, delivery, expires_in: 600 }
@@ -103,12 +109,12 @@ async function markQaCustomer(c: C, customerId: string) {
 }
 
 /** Checks (and consumes) an email code; returns the verified, normalized email. */
-export async function verifyEmailCodeOnly(c: C, emailRaw: string, code: string, ns: "cust" | "app") {
+export async function verifyEmailCodeOnly(c: C, emailRaw: string, code: string, ns: "cust" | "app" | "link") {
   return (await consumeEmailCode(c, emailRaw, code, ns)).email
 }
 
 /** Checks (and consumes) an email code; also says which test credential obtained it (null: a mailed code). */
-export async function consumeEmailCode(c: C, emailRaw: string, code: string, ns: "cust" | "app"): Promise<{ email: string; credential: "dev" | "qa" | null }> {
+export async function consumeEmailCode(c: C, emailRaw: string, code: string, ns: "cust" | "app" | "link"): Promise<{ email: string; credential: "dev" | "qa" | null }> {
   const email = normEmail(emailRaw)
   const key = `sedra:${ns}:otp:${sha(email)}`
   const st = await get(c, key)
@@ -180,6 +186,9 @@ export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
         }
       }
     }
+    // An email already linked as a proven method of another account (for example its secondary address) is that
+    // account's: join it rather than create a duplicate.
+    if (!customerId && !linkTo && proven && !emailConflictWith) customerId = await provenHolderOf(c, id.email!, "")
     if (!customerId) {
       const [first, ...rest] = String(id.name ?? "").trim().split(/\s+/)
       // Only a proven email becomes the account's email; any other stays on the sign-in method only.
@@ -299,38 +308,55 @@ export async function verifyCustomerIdent(provider: "apple" | "google" | "phone"
   return { provider: `sedra_${provider}`, subject: id.subject, email: id.email, emailVerified: id.emailVerified, emailAuthoritative: id.emailAuthoritative === true, privateRelay: id.privateRelay, name: id.name ?? null }
 }
 
+async function linkAudit(c: C, customerId: string, capability: string, status: "success" | "denied", provider: string, result: unknown) {
+  try {
+    await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "customer", actor_id: customerId, tenant_id: null, capability, action_class: "sensitive", status, channel: "customer", input_redacted: { provider }, result_summary: result as any, duration_ms: 0 })
+  } catch (e: any) { c.resolve("logger")?.error?.(`[sedra] customer audit write failed: ${e?.message ?? e}`) }
+}
+
+/**
+ * Runs a link attempt and audits every failure (customer.sign_in_methods.link_refused) with its reason code only, no
+ * personal data: a bad token, an expired or foreign link request, an old sign-in, a wrong code, a method in use.
+ */
+export async function withLinkAudit<T>(c: C, customerId: string, provider: string, job: () => Promise<T>): Promise<T> {
+  try {
+    return await job()
+  } catch (e: any) {
+    await linkAudit(c, customerId, "customer.sign_in_methods.link_refused", "denied", provider, { reason: String(e?.details?.reason ?? e?.code ?? "error").slice(0, 60) })
+    throw e
+  }
+}
+
 /**
  * Attaches a freshly proven sign-in method to the signed-in shopper (owner decision 2026-11-30: no silent merging,
- * proof of ownership, same rules for web and apps). Never creates or merges an account: a method that belongs to
- * another account is refused (409 identity_in_use). Audited: customer.sign_in_methods.link / link_refused.
+ * proof of ownership, same rules for web and apps). Never creates or merges an account. Refused (409 identity_in_use):
+ * a method that belongs to another account, or an email address another account already holds a PROVEN method for.
+ * Success is audited here (customer.sign_in_methods.link); failures by withLinkAudit.
  */
 export async function linkIdentToCustomer(c: C, customerId: string, ident: Ident) {
   const provider = ident.provider.replace(/^sedra_/, "")
-  const auditRow = async (capability: string, status: "success" | "denied", result: unknown) => {
-    try {
-      await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "customer", actor_id: customerId, tenant_id: null, capability, action_class: "sensitive", status, channel: "customer", input_redacted: { provider }, result_summary: result as any, duration_ms: 0 })
-    } catch (e: any) { c.resolve("logger")?.error?.(`[sedra] customer audit write failed: ${e?.message ?? e}`) }
+  if (ident.email && asciiEmail(ident.email) && (await provenHolderOf(c, ident.email, customerId))) {
+    throw new FouladError("conflict", "This sign-in method already belongs to another Sedra account", { reason: "identity_in_use" })
   }
-  try {
-    await signInIdentity(c, ident, customerId)
-  } catch (e: any) {
-    if (e?.details?.reason === "identity_in_use") await auditRow("customer.sign_in_methods.link_refused", "denied", { reason: "identity_in_use" })
-    throw e
-  }
-  await auditRow("customer.sign_in_methods.link", "success", { provider })
+  await signInIdentity(c, ident, customerId)
+  await linkAudit(c, customerId, "customer.sign_in_methods.link", "success", provider, { provider })
 }
 
 /** Apps: links Apple, Google or a verified phone to the signed-in shopper (recent sign-in, fresh token, audited). */
 export async function linkCustomerSignInMethod(c: C, customerId: string, authorization: string | undefined, provider: "apple" | "google" | "phone", idToken: string, nonce?: string) {
-  requireRecentCustomerSignIn(authorization)
-  await linkIdentToCustomer(c, customerId, await verifyCustomerIdent(provider, idToken, nonce))
+  return withLinkAudit(c, customerId, provider, async () => {
+    requireRecentCustomerSignIn(authorization)
+    await linkIdentToCustomer(c, customerId, await verifyCustomerIdent(provider, idToken, nonce))
+  })
 }
 
-/** Web and apps: links an email address proven by a code sent to it (recent sign-in, audited). */
+/** Web and apps: links an email address proven by a link code sent to it (recent sign-in, audited). */
 export async function linkCustomerEmail(c: C, customerId: string, authorization: string | undefined, email: string, code: string) {
-  requireRecentCustomerSignIn(authorization)
-  const { email: proven } = await consumeEmailCode(c, email, code, "cust")
-  await linkIdentToCustomer(c, customerId, { provider: "sedra_email", subject: proven, email: proven, emailVerified: true, emailAuthoritative: true, privateRelay: false })
+  return withLinkAudit(c, customerId, "email", async () => {
+    requireRecentCustomerSignIn(authorization)
+    const { email: proven } = await consumeEmailCode(c, email, code, "link")
+    await linkIdentToCustomer(c, customerId, { provider: "sedra_email", subject: proven, email: proven, emailVerified: true, emailAuthoritative: true, privateRelay: false })
+  })
 }
 
 export async function listSignInMethods(c: C, customerId: string) {
