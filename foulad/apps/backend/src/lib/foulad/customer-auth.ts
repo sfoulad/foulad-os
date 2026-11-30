@@ -381,6 +381,31 @@ export function customerSfSince(authorization?: string): number | null {
   return typeof t === "number" && Number.isFinite(t) ? t : null
 }
 
+/** Server-only revocation marker on a customer's auth identities (app_metadata is never writable by the shopper). */
+export const TOKENS_VALID_AFTER = "sedra_tokens_valid_after"
+
+/**
+ * Customer tokens are stateless JWTs. A support recovery revokes a shopper's tokens by setting
+ * `app_metadata.sedra_tokens_valid_after` (seconds) on the shopper's auth identities (server-only; never in customer
+ * metadata, which stock store routes let the shopper write) and by deleting the auth identities of removed methods.
+ * A token whose auth identity is gone is refused. Once a marker is set, only a token from a sign-in AFTER it
+ * (`auth_time`, which Sedra's own tokens carry and a refresh keeps unchanged) is accepted: refreshed tokens are refused.
+ * Checked by every Sedra customer route, the store handoff, and the stock /store/customers/me routes (bearer tokens).
+ */
+export async function assertCustomerTokenCurrent(c: C, _customerId: string, authorization?: string) {
+  const claims: any = jwt.decode(String(authorization ?? "").replace(/^Bearer\s+/i, "")) ?? {}
+  const authIdentityId = typeof claims.auth_identity_id === "string" ? claims.auth_identity_id : null
+  if (!authIdentityId) return
+  let auth: any
+  try { auth = c.resolve(Modules.AUTH) } catch { return }
+  if (!auth?.listAuthIdentities) return
+  const [ai] = await auth.listAuthIdentities({ id: authIdentityId }, { take: 1 })
+  const revoked = () => new FouladError("unauthenticated", "Please sign in again", { reason: "session_revoked" })
+  if (!ai) throw revoked()
+  const after = Number(ai.app_metadata?.[TOKENS_VALID_AFTER] ?? 0)
+  if (after && !(typeof claims.auth_time === "number" && claims.auth_time > after)) throw revoked()
+}
+
 /** A shopper adds a sign-in method only within 10 minutes of signing in (as the app's linkIdentity). */
 export function requireRecentCustomerSignIn(authorization?: string) {
   const authTime = customerAuthTime(authorization)

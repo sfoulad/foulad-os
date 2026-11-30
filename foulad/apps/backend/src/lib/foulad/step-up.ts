@@ -94,7 +94,8 @@ export async function phoneSessionCutoff(ctx: PhoneCtx): Promise<{ phone: boolea
 }
 
 export type PhoneGate =
-  | "strong" // a strong, recent sign-in (account changes, deletion, export, links)
+  | "strong" // a strong, recent sign-in, whatever the session (links)
+  | "phone_strong" // a PHONE session must make a strong, recent sign-in; other sessions pass (account changes, deletion, export)
   | "history" // a phone session is refused while older data exists in the account (the whole list is older-scoped)
   | "never" // a phone session is always refused (for example sending a link code)
   | { table: "order" | "customer_address" | "foulad_booking"; param: string } // one item: visible when created after the cutoff
@@ -104,6 +105,7 @@ export async function requirePhoneGate(ctx: PhoneCtx, gate: PhoneGate) {
   if (gate === "strong") return requireStrongRecentSignIn(ctx.scope, ctx.customerId, ctx.headers?.authorization)
   const v = await phoneSessionCutoff(ctx)
   if (!v.phone) return
+  if (gate === "phone_strong") return requireStrongRecentSignIn(ctx.scope, ctx.customerId, ctx.headers?.authorization)
   if (gate === "never") throw stepUpRequired(await strongMethodKinds(ctx.scope, ctx.customerId))
   if (v.cutoff === null) return
   if (gate === "history") throw stepUpRequired(await strongMethodKinds(ctx.scope, ctx.customerId))

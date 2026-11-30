@@ -8,4 +8,4 @@ import { customerAuthTime, customerSfSince } from "../../../../../lib/foulad/cus
  * same customer in on a store ("sedra.one/<address>" or a store's own domain). One-time code, 120 seconds, PKCE.
  */
 export const POST = route({ limit: 30, body: z.object({ host: z.string().min(4).max(260), code_challenge: z.string().length(43) }).strict() }, async (req, b) =>
-  startHandoff(req.scope, (req as any).auth_context, b.host, b.code_challenge, customerAuthTime(req.headers.authorization), customerSfSince(req.headers.authorization)))
+  startHandoff(req.scope, (req as any).auth_context, b.host, b.code_challenge, customerAuthTime(req.headers.authorization), customerSfSince(req.headers.authorization), req.headers.authorization))

@@ -1,7 +1,7 @@
 import type { MedusaNextFunction, MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import jwt from "jsonwebtoken"
-import { mintCustomerToken } from "./customer-auth"
+import { assertCustomerTokenCurrent, mintCustomerToken } from "./customer-auth"
 import { sendError } from "./http"
 import { FouladError } from "./errors"
 
@@ -22,6 +22,8 @@ export async function customerTokenRefresh(req: MedusaRequest, res: MedusaRespon
     if (t?.actor_type !== "customer" || typeof t.auth_time !== "number" || !t.auth_identity_id) return next()
     const [ai] = await (req.scope as any).resolve(Modules.AUTH).listAuthIdentities({ id: t.auth_identity_id }, { take: 1 })
     if (!ai || ai.app_metadata?.customer_id !== t.actor_id) throw new FouladError("unauthenticated", "Please sign in again", { reason: "session_revoked" })
+    // A revoked session (support recovery) cannot be refreshed either.
+    await assertCustomerTokenCurrent(req.scope, t.actor_id, raw)
     const out = mintCustomerToken(req.scope, t.actor_id, ai.id, String(t.auth_provider ?? ""), { auth_time: t.auth_time, sf_since: typeof t.sf_since === "number" ? t.sf_since : null })
     res.status(200).json({ token: out.token })
   } catch (e) {

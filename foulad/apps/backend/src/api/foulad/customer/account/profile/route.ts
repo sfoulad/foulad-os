@@ -13,5 +13,5 @@ export const POST = route({ limit: 30, stepUp: async (b: any, req: any, id: stri
   const keys = ["first_name", "last_name", "email"].filter((k) => b?.[k] !== undefined)
   if (!keys.length) return "history"
   const [cu] = await req.scope.resolve(Modules.CUSTOMER).listCustomers({ id }, { take: 1 })
-  return keys.some((k) => (b[k] ?? null) !== (cu?.[k] ?? null)) ? "strong" : "history"
+  return keys.some((k) => (b[k] ?? null) !== (cu?.[k] ?? null)) ? "phone_strong" : "history"
 }, body: z.object({ first_name: z.string().max(80).nullable().optional(), last_name: z.string().max(80).nullable().optional(), phone: z.string().max(30).nullable().optional(), preferred_language: z.enum(["en", "ar"]).nullable().optional() }).strict() }, async (req, b, id) => A.updateProfile(req.scope, id!, b))

@@ -13,6 +13,7 @@ import { assertQaBookingPaymentAllowed, assertQaCheckoutAllowed } from "../lib/f
 import { adminInviteEmailGuard } from "../lib/foulad/admin-invite-guard"
 import { customerTokenRefresh } from "../lib/foulad/customer-token-refresh"
 import { phoneSessionGuard, type PhoneGate } from "../lib/foulad/step-up"
+import { storeCustomerMetadataGuard, storeCustomerTokenGuard } from "../lib/foulad/store-customer-metadata-guard"
 import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../lib/foulad/checkout-sign-in-guards"
 import { assertDeliveryOptionsUsable, deliveryOptionRefusalBody, isDeliveryOptionRefusal } from "../lib/foulad/delivery-option-guard"
 
@@ -178,12 +179,12 @@ async function deliveryOptionGuard(req: MedusaRequest, res: MedusaResponse, next
  * (phone-session-routes.unit.spec.ts) fails when a new customer route is not covered.
  */
 const phoneCustomerAuth = authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })
-const profileChange = (req: any): PhoneGate | null => (["first_name", "last_name", "email", "phone", "metadata"].some((k) => req.body?.[k] !== undefined) ? "strong" : null)
+const profileChange = (req: any): PhoneGate | null => (["first_name", "last_name", "email", "phone", "metadata"].some((k) => req.body?.[k] !== undefined) ? "phone_strong" : "history")
 export const PHONE_GATED: [string, string[], PhoneGate | ((req: any) => PhoneGate | null)][] = [
   ...["/store/sedra", "/store/foulad"].flatMap((p) => [
     [`${p}/account`, ["GET"], "history"],
-    [`${p}/account/data-export`, ["GET"], "strong"],
-    [`${p}/account/delete-request`, ["POST"], "strong"],
+    [`${p}/account/data-export`, ["GET"], "phone_strong"],
+    [`${p}/account/delete-request`, ["POST"], "phone_strong"],
     [`${p}/orders`, ["GET"], "history"],
     [`${p}/customers/link`, ["POST"], "history"],
     [`${p}/booking/bookings`, ["GET"], "history"],
@@ -211,6 +212,13 @@ export default defineMiddlewares({
     ...PHONE_GATED.map(([matcher, methods, gate]) => ({ matcher, methods, middlewares: [phoneCustomerAuth, phoneSessionGuard(gate)] })) as any[],
     // An accepted admin invitation always gets the invitation's email (ADR 0017).
     { matcher: "/admin/invites/accept", methods: ["POST"], middlewares: [adminInviteEmailGuard] },
+    // Shoppers cannot write Sedra's server-owned customer metadata (sedra_* / foulad_*) through stock store routes.
+    { matcher: "/store/customers", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
+    { matcher: "/store/customers/me", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
+    { matcher: "/store/customers/me/addresses", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
+    { matcher: "/store/customers/me/addresses/:address_id", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
+    // A revoked customer token (support recovery) is refused on the stock /store/customers/me routes too.
+    { matcher: "/store/customers/me*", middlewares: [storeCustomerTokenGuard] },
     // Profile photos are sent as base64 JSON (at most 2 MB decoded); everything else keeps the default limit.
     { matcher: "/sedra/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },
     { matcher: "/foulad/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },

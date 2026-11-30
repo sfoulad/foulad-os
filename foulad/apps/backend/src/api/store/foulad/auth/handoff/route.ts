@@ -14,6 +14,6 @@ export const POST = async (req: AuthenticatedMedusaRequest, res: MedusaResponse)
     if (!rateLimit(`handoff:${req.auth_context.actor_id}`, 30).allowed) throw new FouladError("rate_limited", "Too many requests")
     const b = (req.body ?? {}) as any
     res.setHeader("Cache-Control", "no-store")
-    res.json(await startHandoff(req.scope, req.auth_context as any, String(b.host ?? ""), String(b.code_challenge ?? ""), customerAuthTime(req.headers.authorization), customerSfSince(req.headers.authorization)))
+    res.json(await startHandoff(req.scope, req.auth_context as any, String(b.host ?? ""), String(b.code_challenge ?? ""), customerAuthTime(req.headers.authorization), customerSfSince(req.headers.authorization), req.headers.authorization))
   } catch (e) { sendError(res, e) }
 }
