@@ -18,6 +18,28 @@ product or a replacement architecture. It reuses PR #45's existing pieces and du
 In this document, **EXISTS** means present in PR #45 today; **ADDITIVE** means a new field, table, capability or
 value that changes nothing existing, with the exact contract change given.
 
+## Shared proposal
+
+The owner asked for one shared Core and Sedra-Apple document. Its parts are linked here, not copied:
+
+| Part | Owner | Where |
+| --- | --- | --- |
+| Core architecture and contracts (this file) | Sedra Core | `foulad/docs/proposals/living-workforce-core.md` (sfoulad/sedra, branch `docs/living-workforce-proposal`, PR #47) |
+| Skill catalogue: 70 skills, benchmark, gaps, roll-up | Sedra Core | `foulad/docs/proposals/living-workforce-skill-catalogue.md` (same branch) |
+| Apple's half: workspaces (Can do / Authorised / Achieved), skill detail and configuration, authority presentation, Office representation, notifications | Sedra-Apple | §8 of `docs/LIVING_WORKFORCE_PROPOSAL.md` (sfoulad/sedra-ios, branch `feature/living-office`, PR #8) |
+| Apple appendix: skill outputs mapped to existing app screens, app gaps, Apple's P0 work | Sedra-Apple | §9 of the same file |
+
+Ownership:
+- **Core** owns the skill registry, specialist identities, event processing, execution, permissions and state.
+- **Sedra-Apple** owns the native workspaces, skill discovery and configuration UI, execution history, notifications
+  and the Office presentation.
+
+Apple's presentation rules that Core's contracts must support:
+- the three views (Can do / Authorised / Achieved);
+- approval_required uses Face ID and shows the exact diff;
+- AI steps carry a subtle "Sedra AI" marker;
+- nothing animates without a real Core state.
+
 ## 1. Principles
 
 Owner:
@@ -494,3 +516,104 @@ The inbox entry is always written (EXISTS).
   2. `time_sensitive`: answered. iOS Time Sensitive only for the urgent cases of §7.1, under a per-business daily cap.
   3. `avatar_ref`: answered. Versioned `look:v1:<skin>,<hair>,<hair_style>,<shirt>,<accessory>`; unknown versions fall
      back to the default look.
+
+## 13. Skill lifecycle (per business and skill)
+
+The skill state is configuration plus an aggregate status of the skill's runs. It is not a second run state:
+- each run stays an assignment, with PR #45's lifecycle and app states;
+- the skill state is derived from configuration and the runs, and stored only where it is configuration
+  (enabled, suspended).
+
+| State | Meaning | Stored or derived |
+| --- | --- | --- |
+| `available` | In the registry, offered to this business (its requirements are met), not enabled | derived (registry + business modules) |
+| `enabled` | Enabled with valid parameters; no trigger is pending | stored (`enabled_skills`) |
+| `monitoring` | Enabled and waiting on something real: an open deadline (`queued` run with `next_run_at`) or an event subscription | derived from runs |
+| `executing` | At least one run is `started`, `in_progress` or `long_running` | derived |
+| `awaiting_approval` | At least one run is `waiting_approval` | derived |
+| `completed` | The latest run completed and nothing is pending (shown as the last result; the skill keeps monitoring) | derived |
+| `failed` | The latest run is `failed`, `stalled` or `disconnected` and was not retried | derived |
+| `suspended` | Paused, with a reason | stored (`suspended_at`, `suspended_by`, `reason`) |
+
+Every state is reported with `since` (database time) and `reason` (a code plus en/ar text) where applicable.
+
+Mapping from runs (PR #45's ten app states):
+- **executing:** `started`, `in_progress`, `long_running`.
+- **awaiting_approval:** `waiting_approval`.
+- **failed:** `failed`, `stalled`, `disconnected`.
+- **monitoring:** `queued` with a deadline, or `blocked`; blocked shows as failed only when the blocker is a
+  failure.
+- **completed:** `completed`.
+- `cancelled` does not change the skill state.
+
+When several runs are open, the most urgent state wins: awaiting_approval > failed > executing > monitoring.
+
+Transitions and who may trigger them:
+
+| From → to | Who |
+| --- | --- |
+| available → enabled | manager or owner (`office.skills.configure`); owner if the skill needs delegated capabilities |
+| enabled → available (disable) | manager or owner; open runs are cancelled, history is kept |
+| enabled ↔ suspended | manager or owner (pause and resume, with a reason) |
+| any → suspended | system, when a required dependency disappears (module disabled, delegation revoked, capability missing); reason `dependency_missing:<what>` |
+| suspended → enabled | a person after the dependency returns (never automatic) |
+| enabled / monitoring / executing / awaiting_approval / completed / failed | system, derived from runs |
+
+**Budget suspension.** When native AI is suspended or a business's budget is exhausted, only the AI steps of
+hybrid and AI skills are affected: they take their deterministic fallback and the run log records
+`fallback: ai_budget_suspended`. An AI skill whose output has no meaningful fallback shows `suspended` with reason
+`ai_budget_suspended` and resumes automatically when the budget allows (the budget is a platform state, not a
+merchant decision). Deterministic skills are never suspended by the budget.
+
+## 14. Per-skill management contracts (no implementation)
+
+| Capability | Role | Contract |
+| --- | --- | --- |
+| `office.skills.list` | viewer | `[{ skill_key, version, kind, specialist, title, description, triggers_text: { en, ar }, params_schema, outcome_metric, requirements, state, since, reason }]` |
+| `office.skills.configure` | manager; owner for delegations | `{ skill_key, enabled?, params?, authority?, if_version }`: params validated against the eight native types; authority may be lowered by a manager, raised only within the owner's delegation |
+| `office.skills.suspend` / `.resume` | manager | `{ skill_key, reason }`: open runs are paused (deadlines kept), and resume re-arms them |
+| `office.skills.delegate` | owner | `{ specialist, capability, limits: { max_amount?, currency?, per_day?, per_run? }, reversible? }` |
+| `office.skill_runs.list` | manager | Paginated with the stable cursor (`cursor`, `limit`), filterable by `skill_key`, `state`, `from`, `to`, `has_ai`. Each run: `{ assignment_id, skill_key, skill_version, trigger, state, started_at, finished_at, cost_usd, ai: boolean, approvals, notifications, records }` |
+| `office.skill_runs.get` | manager | The run plus step evidence from the run log: `[{ step_index, step_id, type, ai: boolean, status, inputs, decision, outputs, started_at, finished_at, cost_usd, ai_run_id }]` |
+| `office.skills.outcomes` | manager | §15 |
+
+Delegated limits are structured fields, never free text: `max_amount` and `currency` (per action), `per_day` (count),
+`per_run` (count). `reversible: true` is set only where Core supports the reversal (for example hiding a product,
+or recording an offline payment that can be reversed); the app shows "can be reversed" only then.
+
+**Audit.** Every configuration, authority, delegation, suspension and resumption change writes:
+- the pipeline audit entry (EXISTS);
+- a continuity-log row `settings_skill_<change>` with the before and after values and who changed it.
+
+The app confirms these changes with Face ID (Apple §8.1).
+
+## 15. Merchant transparency, outcomes and attribution
+
+Three views per specialist (Apple §8.1), each backed by Core data:
+1. **Can do:** `office.skills.list` filtered to `available` and enabled skills.
+2. **Authorised:** enabled skills with their parameters, authority levels and delegated capabilities with limits.
+3. **Achieved:** factual outcome summaries from the run log and business data (`office.skills.outcomes`).
+
+There is no gamification: no scores, levels, ranks, streaks, badges or artificial performance ratings (POLICY §2a).
+
+Outcome contract (one per skill metric, per period):
+
+```
+{ skill_key, specialist, metric, value, unit: count|amount|percentage|duration, currency?, period: { from, to },
+  baseline?: { value, period }, attribution: { rule, window?, disclosed_text: { en, ar } },
+  records: { type: "orders"|"payments"|"products"|"approvals"|"runs"|..., filter?: {...}, id?: "..." },
+  summary: { en, ar }, measurable: true }
+or { skill_key, metric, measurable: false, reason: { en, ar } }
+```
+
+- `records` is the link-through target. The app opens the filtered list or the record. Every figure must resolve to
+  these records.
+- The summary is factual, for example "12 unpaid orders followed up; 9 paid, BHD 412 collected".
+- Attribution rules are explicit, configurable where they include a window, and disclosed with the figure. For
+  example, a payment counts as recovered only if it is recorded after the first follow-up and within
+  `attribution_window` (default 7 days).
+- Never invented. Correlation without a defensible rule is reported as "not measurable" with the reason.
+- Values are computed by Core from genuine records only (orders, payments, inventory levels, approvals, the
+  continuity log, the run log). Test businesses and test orders are excluded.
+
+Per-skill outcome fields are in the catalogue.
