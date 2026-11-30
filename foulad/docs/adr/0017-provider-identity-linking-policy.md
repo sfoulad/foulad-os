@@ -63,6 +63,21 @@ Medusa runs it once even if it is skipped on an error; it can be rerun with `med
 needs the owner's approval. A victim whose address was pre-registered by someone else gets 409 link_required and
 needs that follow-up (support) to recover the address.
 
+**Shopper step-up (owner requirement, 2026-11-30).** "SMS ownership alone must never expose a previous owner's
+sensitive data. Require additional ownership verification for account recovery, sensitive history and account
+changes." Every Sedra customer token carries `sedra_amr`, the method of the sign-in that minted it, next to
+`auth_time`. Values (stable; phone OTP reuses them): `email_code`, `google`, `apple`, `phone`, `emailpass`. It is set
+at sign-in (`mintCustomerToken`) and kept by the store handoff; stock Medusa tokens (refresh, email-and-password
+login) carry neither claim. The claim is never trusted alone: `src/lib/foulad/step-up.ts` checks it against the token's
+auth identity. A STRONG method is a proven non-phone method: an email code, Google or Apple with a proven email, or
+email and password at the account's own proven address.
+- `requireStrongRecentSignIn`: a strong sign-in within 10 minutes, for every link (start, complete, email, app),
+  unlink, a name or email change, account deletion and guest-order claims. Otherwise `403 step_up_required` with
+  `methods` (the strong method kinds the account has) or `403 recent_auth_required`.
+- `requireStepUpForPriorHistory`: a phone session sees orders, reservations, addresses and the data export only when
+  nothing of them predates its phone method; otherwise it needs the strong step-up.
+
 **Guarded by.** `src/lib/foulad/__tests__/provider-account-linking.unit.spec.ts` (route-level: Google, Apple, session
 linking, invitations, super-admin bootstrap, shopper sign-in, guest claims, case-insensitive matching, recent
-sign-in and audit), `provider-tokens.unit.spec.ts` (token checks), `provider-linking-audit.unit.spec.ts` (the audit).
+sign-in and audit), `provider-tokens.unit.spec.ts` (token checks), `provider-linking-audit.unit.spec.ts` (the audit),
+`shopper-account-linking.unit.spec.ts` (linking and step-up).

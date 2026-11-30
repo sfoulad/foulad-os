@@ -23,6 +23,15 @@ import { POST as linkComplete } from "../../../api/foulad/customer/account/link/
 import { POST as emailStart } from "../../../api/foulad/customer/account/link/email/start/route"
 import { POST as emailVerify } from "../../../api/foulad/customer/account/link/email/verify/route"
 import { POST as addMethod } from "../../../api/foulad/customer/account/sign-in-methods/route"
+import { DELETE as removeMethod } from "../../../api/foulad/customer/account/sign-in-methods/[id]/route"
+import { POST as deleteAccount } from "../../../api/foulad/customer/account/delete/route"
+import { POST as saveProfile } from "../../../api/foulad/customer/account/profile/route"
+import { POST as claimOrders } from "../../../api/foulad/customer/account/claim-orders/route"
+import { GET as listAddresses } from "../../../api/foulad/customer/account/addresses/route"
+import { GET as exportData } from "../../../api/foulad/customer/account/export/route"
+import { GET as listOrders } from "../../../api/foulad/customer/account/orders/route"
+import { linkIdentToCustomer, mintCustomerToken } from "../customer-auth"
+import { exchangeHandoff, startHandoff } from "../customers"
 
 const WEB = "159424665790-store.apps.googleusercontent.com"
 const pem = privateKey.export({ type: "pkcs8", format: "pem" }) as string
@@ -30,12 +39,15 @@ const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex")
 const googleToken = (claims: Record<string, unknown>) => jwt.sign({ iss: "https://accounts.google.com", aud: WEB, azp: WEB, email_verified: true, ...claims }, pem, { algorithm: "RS256", keyid: "k", expiresIn: 300 })
 const phoneToken = (sub: string) => jwt.sign({ iss: "https://securetoken.google.com/sedra-test", aud: "sedra-test", sub, phone_number: "+97333001122", firebase: { sign_in_provider: "phone" } }, pem, { algorithm: "RS256", keyid: "k", expiresIn: 300 })
 
-function world() {
+function world(o: { priorHistory?: boolean } = {}) {
   created.customers.length = 0
   const customers = [{ id: "cus_me", email: "me@outlook.com", has_account: true }, { id: "cus_other", email: "other@gmail.com", has_account: true }]
   const pis: any[] = [
     { id: "pi_me", provider: "emailpass", entity_id: "me@outlook.com", auth_identity_id: "ai_me", customer_id: "cus_me", user_metadata: {}, created_at: new Date() },
     { id: "pi_other", provider: "sedra_google", entity_id: "g-taken", auth_identity_id: "ai_other", customer_id: "cus_other", user_metadata: { email: "other@gmail.com" }, created_at: new Date() },
+    // The email-code methods the test sessions signed in with (strong methods).
+    { id: "pi_me_code", provider: "sedra_email", entity_id: "me.code@example.com", auth_identity_id: "authid_cus_me", customer_id: "cus_me", user_metadata: {}, created_at: new Date() },
+    { id: "pi_other_code", provider: "sedra_email", entity_id: "other.code@example.com", auth_identity_id: "authid_cus_other", customer_id: "cus_other", user_metadata: {}, created_at: new Date() },
   ]
   const auditLogs: any[] = []
   const logs: string[] = []
@@ -48,9 +60,10 @@ function world() {
   const container = {
     resolve: (k: string) => ({
       [Modules.AUTH]: auth,
-      [Modules.CUSTOMER]: { listCustomers: async (f: any) => customers.filter((c: any) => Object.entries(f).every(([key, v]: [string, any]) => (v && typeof v === "object" && "$ilike" in v ? String(c[key]).toLowerCase() === String(v.$ilike).replace(/\\([\\%_])/g, "$1").toLowerCase() : c[key] === v))) },
+      [Modules.CUSTOMER]: { listCustomerAddresses: async () => [], updateCustomers: async () => ({}), listCustomers: async (f: any) => customers.filter((c: any) => Object.entries(f).every(([key, v]: [string, any]) => (v && typeof v === "object" && "$ilike" in v ? String(c[key]).toLowerCase() === String(v.$ilike).replace(/\\([\\%_])/g, "$1").toLowerCase() : c[key] === v))) },
       [Modules.CACHE]: { set: async (k: string, v: any) => { cache.set(k, v) }, get: async (k: string) => cache.get(k), invalidate: async (k: string) => { cache.delete(k) } },
       [ContainerRegistrationKeys.PG_CONNECTION]: { raw: async (sql: string, a: any[]) => {
+        if (/sedra_prior_history/.test(sql)) return { rows: o.priorHistory ? [{ "?column?": 1 }] : [] }
         if (/sedra_proven_holder/.test(sql)) {
           const [except, e] = a
           const hit = pis.find((p) => p.customer_id !== except && ((p.provider === "sedra_email" && String(p.entity_id).toLowerCase() === e) || (String(p.user_metadata?.email ?? "").toLowerCase() === e && p.user_metadata?.email_authoritative === true)))
@@ -73,7 +86,9 @@ async function call(handler: any, container: any, body: any, customerId: string 
   await handler(req, res)
   return res
 }
-const bearer = (customerId: string, ageSeconds = 0) => `Bearer ${jwt.sign({ actor_id: customerId, actor_type: "customer", auth_time: Math.floor(Date.now() / 1000) - ageSeconds }, "s".repeat(32))}`
+/** A session from a STRONG sign-in (an email code; the account has that method, see world()). */
+const bearer = (customerId: string, ageSeconds = 0, amr = "email_code", authIdentity = `authid_${customerId}`) =>
+  `Bearer ${jwt.sign({ actor_id: customerId, actor_type: "customer", auth_identity_id: authIdentity, sedra_amr: amr, auth_time: Math.floor(Date.now() / 1000) - ageSeconds }, "s".repeat(32))}`
 
 /** Runs the provider leg: the browser follows the start URL, Google returns a code, Core exchanges it for an ID token. */
 async function providerLeg(w: ReturnType<typeof world>, startUrl: string, sub: string, email: string) {
@@ -168,7 +183,7 @@ describe("email code link (web and apps)", () => {
     expect(bad.statusCode).not.toBe(200)
     const ok = await call(emailVerify, w.container, { email: "me@outlook.com", code }, "cus_me", bearer("cus_me"))
     expect([ok.statusCode, ok.body.linked]).toEqual([200, "email"])
-    expect(w.pis.find((p) => p.provider === "sedra_email")).toMatchObject({ entity_id: "me@outlook.com", customer_id: "cus_me" })
+    expect(w.pis.find((p) => p.provider === "sedra_email" && p.entity_id === "me@outlook.com")).toMatchObject({ customer_id: "cus_me" })
     expect(w.auditLogs.at(-1)).toMatchObject({ capability: "customer.sign_in_methods.link", input_redacted: { provider: "email" } })
   })
   it("needs a recent sign-in", async () => {
@@ -232,7 +247,7 @@ describe("review fixes", () => {
     const signInCode = /code=(\d{6})/.exec(w.logs.join("\n"))![1]
     const r = await call(emailVerify, w.container, { email: "me@outlook.com", code: signInCode }, "cus_me", bearer("cus_me"))
     expect(r.statusCode).not.toBe(200)
-    expect(w.pis.some((p) => p.provider === "sedra_email")).toBe(false)
+    expect(w.pis.some((p) => p.provider === "sedra_email" && p.entity_id === "me@outlook.com")).toBe(false)
   })
   it("every failed link attempt is audited with a reason code and no personal data", async () => {
     const w = world()
@@ -256,5 +271,95 @@ describe("no duplicate account for an email that is already another account's pr
       expect([r.statusCode, r.body.customer_id]).toEqual([200, "cus_me"])
       expect(created.customers).toHaveLength(0)
     } finally { fetchSpy.mockRestore() }
+  })
+})
+
+describe("step-up: SMS ownership alone never authorises account changes or exposes earlier history", () => {
+  /** A phone session: the account has a phone method (authid_phone_<id>) besides its email-code method. */
+  function phoneWorld(o: { priorHistory?: boolean } = {}) {
+    const w = world(o)
+    w.pis.push({ id: "pi_me_phone", provider: "sedra_phone", entity_id: "fb-me", auth_identity_id: "authid_phone_cus_me", customer_id: "cus_me", user_metadata: {}, created_at: new Date() })
+    return w
+  }
+  const phone = (age = 0) => bearer("cus_me", age, "phone", "authid_phone_cus_me")
+  const callWith = async (h: any, w: any, body: any, authorization: string, params: any = {}) => {
+    const req: any = { scope: w.container, body, headers: { "x-forwarded-for": `10.8.${++seq % 250}.1`, authorization }, path: `/s/${seq}`, params, query: {}, socket: {}, auth_context: { actor_type: "customer", actor_id: "cus_me" } }
+    const res: any = { statusCode: 200, setHeader() {}, status(n: number) { this.statusCode = n; return this }, json(b: any) { this.body = b; return this } }
+    await h(req, res)
+    return res
+  }
+  it("customer tokens carry sedra_amr from the sign-in method, and the store handoff keeps it", async () => {
+    const w = world()
+    for (const [provider, amr] of [["sedra_email", "email_code"], ["sedra_google", "google"], ["sedra_apple", "apple"], ["sedra_phone", "phone"], ["emailpass", "emailpass"]]) {
+      expect((jwt.decode(mintCustomerToken(w.container, "cus_me", "ai", provider).token) as any).sedra_amr).toBe(amr)
+    }
+    const challenge = crypto.createHash("sha256").update("v".repeat(43)).digest("base64url")
+    ;(w.container as any).resolve = ((orig: any) => (k: string) => (k === "foulad_website" ? { listDomains: async () => [] } : k === Modules.AUTH ? { ...orig(k), retrieveAuthIdentity: async () => ({ id: "ai", app_metadata: { customer_id: "cus_me" }, provider_identities: [] }) } : orig(k)))(w.container.resolve)
+    const { code } = await startHandoff(w.container, { actor_id: "cus_me", auth_identity_id: "ai" }, "localhost", challenge, 123, "phone")
+    expect((jwt.decode((await exchangeHandoff(w.container, "local", code, "v".repeat(43), "localhost")).token) as any)).toMatchObject({ auth_time: 123, sedra_amr: "phone" })
+  })
+  it("a phone session cannot link, unlink, change name, delete the account or claim orders: 403 step_up_required with the strong methods", async () => {
+    const w = phoneWorld()
+    const attempts: [string, any, any, any][] = [
+      ["link start", linkStart, { provider: "google", binding_hash: "a".repeat(64) }, {}],
+      ["link complete", linkComplete, { code: "sdr_lnk_" + "c".repeat(30), binding: "b".repeat(64) }, {}],
+      ["email link", emailVerify, { email: "x@gmail.com", code: "123456" }, {}],
+      ["app link", addMethod, { provider: "phone", id_token: phoneToken("fb-z") }, {}],
+      ["unlink", removeMethod, undefined, { id: "pi_me" }],
+      ["delete", deleteAccount, { confirm: "DELETE" }, {}],
+      ["name change", saveProfile, { first_name: "Mallory" }, {}],
+      ["claim orders", claimOrders, undefined, {}],
+    ]
+    for (const [label, h, body, params] of attempts) {
+      const r = await callWith(h, w, body, phone(), params)
+      expect([label, r.statusCode, r.body?.error?.details]).toEqual([label, 403, { reason: "step_up_required", methods: ["email_code"] }])
+    }
+    expect(w.pis.find((p) => p.id === "pi_me")).toBeTruthy()
+  })
+  it("the same changes pass with a strong session (email code); saving unchanged details needs no step-up", async () => {
+    const w = phoneWorld()
+    expect((await callWith(saveProfile, w, { phone: "+97333000000" }, phone())).statusCode).toBe(200)
+    expect((await callWith(saveProfile, w, { first_name: "Mallory" }, bearer("cus_me"))).statusCode).toBe(200)
+    expect((await callWith(linkStart, w, { provider: "google", binding_hash: "a".repeat(64) }, bearer("cus_me"))).statusCode).toBe(200)
+  })
+  it("the sedra_amr claim is verified against the auth identity: a phone session claiming email_code is refused", async () => {
+    const w = phoneWorld()
+    const lying = bearer("cus_me", 0, "email_code", "authid_phone_cus_me")
+    const r = await callWith(linkStart, w, { provider: "google", binding_hash: "a".repeat(64) }, lying)
+    expect([r.statusCode, r.body.error.details.reason]).toEqual([403, "step_up_required"])
+  })
+  it("Google with an unproven (third-party) email is not a strong method", async () => {
+    const w = world()
+    w.pis.push({ id: "pi_g3", provider: "sedra_google", entity_id: "g-3p", auth_identity_id: "authid_g3", customer_id: "cus_me", user_metadata: { email: "me@outlook.com", email_verified: true, email_authoritative: false }, created_at: new Date() })
+    const r = await callWith(linkStart, w, { provider: "google", binding_hash: "a".repeat(64) }, bearer("cus_me", 0, "google", "authid_g3"))
+    expect([r.statusCode, r.body.error.details.reason]).toEqual([403, "step_up_required"])
+  })
+  it("history: a phone session sees addresses, orders and the export only when nothing predates its phone method", async () => {
+    for (const [h, label] of [[listAddresses, "addresses"], [listOrders, "orders"], [exportData, "export"]] as const) {
+      const before = await callWith(h, phoneWorld({ priorHistory: true }), undefined, phone())
+      expect([label, before.statusCode, before.body?.error?.details?.reason]).toEqual([label, 403, "step_up_required"])
+    }
+    expect((await callWith(listAddresses, phoneWorld({ priorHistory: false }), undefined, phone())).statusCode).toBe(200)
+    expect((await callWith(listAddresses, phoneWorld({ priorHistory: true }), undefined, bearer("cus_me"))).statusCode).toBe(200)
+  })
+})
+
+describe("joins and concurrency", () => {
+  it("the secondary-email join needs a PROVEN sign-in: a third-party Google address that is another account's verified secondary email does not join it", async () => {
+    const w = world()
+    w.pis.push({ id: "pi_sec", provider: "sedra_email", entity_id: "second@outlook.com", auth_identity_id: "ai_sec", customer_id: "cus_me", user_metadata: {} })
+    const { POST: idToken } = require("../../../api/foulad/customer/auth/id-token/route")
+    const r = await call(idToken, w.container, { provider: "google", id_token: jwt.sign({ iss: "https://accounts.google.com", aud: "ios-client", azp: "ios-client", email_verified: true, sub: "g-3rd", email: "second@outlook.com" }, pem, { algorithm: "RS256", keyid: "k", expiresIn: 300 }) }, null)
+    expect(r.statusCode).toBe(200)
+    expect(r.body.customer_id).not.toBe("cus_me")
+    expect(created.customers).toHaveLength(1)
+  })
+  it("concurrent links of the same email to two accounts: exactly one succeeds", async () => {
+    const w = world()
+    const ident = (sub: string) => ({ provider: "sedra_email", subject: sub, email: "shared@gmail.com", emailVerified: true, emailAuthoritative: true, privateRelay: false })
+    const results = await Promise.allSettled([linkIdentToCustomer(w.container, "cus_me", ident("shared@gmail.com")), linkIdentToCustomer(w.container, "cus_other", { ...ident("shared@gmail.com"), provider: "sedra_google", subject: "g-shared" })])
+    expect(results.map((x) => x.status).sort()).toEqual(["fulfilled", "rejected"])
+    const holders = new Set(w.pis.filter((p) => p.entity_id === "shared@gmail.com" || p.user_metadata?.email === "shared@gmail.com").map((p) => p.customer_id))
+    expect(holders.size).toBe(1)
   })
 })

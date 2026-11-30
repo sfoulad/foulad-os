@@ -127,7 +127,8 @@ async function appBearer(w: ReturnType<typeof world>, userId: string) {
   const session = await w.access.createAppSessions({ user_id: userId, provider: "apple" })
   return `Bearer ${jwt.sign({ sub: userId, sid: session.id, typ: "foulad_app" }, process.env.APP_JWT_SECRET!, { algorithm: "HS256", issuer: "foulad-os", audience: "foulad-app", expiresIn: 60 })}`
 }
-const customerBearer = (customerId: string, ageSeconds = 0) => `Bearer ${jwt.sign({ actor_id: customerId, actor_type: "customer", auth_time: Math.floor(Date.now() / 1000) - ageSeconds }, "s".repeat(32))}`
+/** A session from a STRONG sign-in (an email code: the fixture gives the account that method as authid_<id>). */
+const customerBearer = (customerId: string, ageSeconds = 0) => `Bearer ${jwt.sign({ actor_id: customerId, actor_type: "customer", auth_identity_id: `authid_${customerId}`, sedra_amr: "email_code", auth_time: Math.floor(Date.now() / 1000) - ageSeconds }, "s".repeat(32))}`
 /** A user whose own email Sedra saw proven (the sign-in marker). */
 const provenUser = (id: string, email: string) => ({ id, email, metadata: { sedra_email_proven: email.toLowerCase() } })
 /** A registered shopper whose email is proven by an email-code sign-in method. */
@@ -443,14 +444,14 @@ describe("Review finding 2: guest-order claims need a proven email", () => {
 
 describe("Review finding 6: shopper sign-in-methods POST needs a recent sign-in and is audited", () => {
   it("refuses a session older than 10 minutes", async () => {
-    const w = world({ customers: [{ id: "cus_s", email: "s@outlook.com", has_account: true }] })
+    const w = world({ customers: [{ id: "cus_s", email: "s@outlook.com", has_account: true }], providerIdentities: [provenShopper("cus_s", "s.code@example.com")] })
     const r = await call(customerAddMethod, w.container, { provider: "google", id_token: sign({ sub: "g-30", email: "s@outlook.com" }) }, { auth_context: { actor_type: "customer", actor_id: "cus_s" }, headers: { authorization: customerBearer("cus_s", 11 * 60) } })
     expect(r.statusCode).toBe(403)
     expect(r.body.error.details).toMatchObject({ reason: "recent_auth_required" })
     expect(w.auth.createAuthIdentities).not.toHaveBeenCalled()
   })
   it("links within 10 minutes (a non-authoritative email too), audited; refuses another account's method, audited", async () => {
-    const w = world({ customers: [{ id: "cus_s", email: "s@outlook.com", has_account: true }], providerIdentities: [{ provider: "sedra_apple", entity_id: "a-31", auth_identity_id: "authid_o", customer_id: "cus_other" }] })
+    const w = world({ customers: [{ id: "cus_s", email: "s@outlook.com", has_account: true }], providerIdentities: [provenShopper("cus_s", "s.code@example.com"), { provider: "sedra_apple", entity_id: "a-31", auth_identity_id: "authid_o", customer_id: "cus_other" }] })
     const ok = await call(customerAddMethod, w.container, { provider: "google", id_token: sign({ sub: "g-31", email: "s@outlook.com" }) }, { auth_context: { actor_type: "customer", actor_id: "cus_s" }, headers: { authorization: customerBearer("cus_s") } })
     expect(ok.statusCode).toBe(200)
     expect(w.providerIdentities.find((p) => p.entity_id === "g-31")).toMatchObject({ customer_id: "cus_s" })
@@ -579,7 +580,7 @@ describe("Security review F3: recent sign-in uses auth_time, which refreshes and
     expect(Math.abs(claims.auth_time - Date.now() / 1000)).toBeLessThan(5)
   })
   it("a token without auth_time (stock refresh) is not a recent sign-in, even with a fresh iat", async () => {
-    const w = world({ customers: [{ id: "cus_s", email: "s@outlook.com", has_account: true }] })
+    const w = world({ customers: [{ id: "cus_s", email: "s@outlook.com", has_account: true }], providerIdentities: [provenShopper("cus_s", "s.code@example.com")] })
     const refreshed = `Bearer ${jwt.sign({ actor_id: "cus_s", actor_type: "customer" }, "s".repeat(32))}`
     const r = await call(customerAddMethod, w.container, { provider: "google", id_token: sign({ sub: "g-40", email: "s@outlook.com" }) }, { auth_context: { actor_type: "customer", actor_id: "cus_s" }, headers: { authorization: refreshed } })
     expect(r.statusCode).toBe(403)

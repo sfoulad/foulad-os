@@ -7,13 +7,20 @@ import { rateLimit } from "../../../lib/foulad/rate-limit"
 import { TenantScope } from "../../../lib/foulad/scope"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { clientIp } from "../../../lib/foulad/client-ip"
+import { requireStepUpForPriorHistory, requireStrongRecentSignIn } from "../../../lib/foulad/step-up"
 
 /**
  * Sedra customer accounts (/sedra/customer/*): shopper sign-in and "My Account" on every Sedra store and at
  * sedra.one/account. Customer tokens are Medusa customer JWTs (separate from merchant and platform sessions).
  * An optional x-publishable-api-key narrows a view to that store's business.
  */
-export function route<T extends z.ZodTypeAny>(opts: { auth?: boolean; body?: T; limit?: number }, fn: (req: MedusaRequest, body: z.infer<T>, customerId: string | null, tenantId: string | null) => Promise<any>) {
+/**
+ * stepUp (lib/foulad/step-up.ts): "strong" = a recent sign-in with a proven non-phone method (account changes, links,
+ * deletion); "history" = a phone session sees older history only after a strong sign-in; a function decides per
+ * request from the validated body ("strong" when it returns true).
+ */
+type StepUp = "strong" | "history" | ((body: any, req: MedusaRequest, customerId: string) => boolean | Promise<boolean>)
+export function route<T extends z.ZodTypeAny>(opts: { auth?: boolean; body?: T; limit?: number; stepUp?: StepUp }, fn: (req: MedusaRequest, body: z.infer<T>, customerId: string | null, tenantId: string | null) => Promise<any>) {
   return async (req: MedusaRequest, res: MedusaResponse) => {
     try {
       const ip = clientIp(req as any)
@@ -27,6 +34,11 @@ export function route<T extends z.ZodTypeAny>(opts: { auth?: boolean; body?: T; 
         const p = opts.body.safeParse(body)
         if (!p.success) throw new FouladError("invalid_input", "Invalid request", z.treeifyError(p.error))
         body = p.data
+      }
+      if (customerId && opts.stepUp) {
+        const strong = typeof opts.stepUp === "function" ? await opts.stepUp(body, req, customerId) : opts.stepUp === "strong"
+        if (strong) await requireStrongRecentSignIn(req.scope, customerId, req.headers.authorization)
+        else if (opts.stepUp === "history") await requireStepUpForPriorHistory(req.scope, customerId, req.headers.authorization)
       }
       res.setHeader("Cache-Control", "no-store")
       res.json(await fn(req, body, customerId, await storeTenantOf(req)))

@@ -565,7 +565,7 @@ export function hubApp() {
   const sha256hex = async (v: string) => hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v))))
   const linkError = (e: unknown) => {
     const reason = e instanceof StoreApiError ? e.body?.error?.details?.reason : null
-    return reason === "identity_in_use" ? "link_in_use" : reason === "recent_auth_required" ? "link_reauth" : reason === "link_not_bound" ? "link_not_bound" : "link_failed"
+    return reason === "identity_in_use" ? "link_in_use" : reason === "recent_auth_required" || reason === "step_up_required" ? "link_reauth" : reason === "link_not_bound" ? "link_not_bound" : "link_failed"
   }
   // A GET (a plain link): browsers apply the page's form-action CSP to the redirect chain of a form post, and the chain
   // ends at Apple or Google. Starting a link from another site only ever adds the visitor's own provider account to

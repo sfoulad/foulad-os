@@ -210,11 +210,17 @@ export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
   return { ...mintCustomerToken(c, customerId!, authIdentityId!, id.provider), customer_id: customerId, provider: id.provider.replace(/^sedra_/, ""), ...(emailConflictWith ? { email_conflict: true } : {}) }
 }
 
+/** Sign-in method (provider id) -> the `sedra_amr` claim. Stable names, reused by phone OTP (#80); see ADR 0017. */
+export const AMR_OF: Record<string, "email_code" | "google" | "apple" | "phone" | "emailpass"> = {
+  sedra_email: "email_code", sedra_google: "google", sedra_apple: "apple", sedra_phone: "phone", emailpass: "emailpass",
+}
+
 export function mintCustomerToken(c: C, customerId: string, authIdentityId: string, provider: string) {
   const { http } = c.resolve(ContainerRegistrationKeys.CONFIG_MODULE).projectConfig
   const token = generateJwtToken(
     // auth_time: when this sign-in happened (seconds); refreshes do not renew it (see requireRecentCustomerSignIn).
-    { actor_id: customerId, actor_type: "customer", auth_identity_id: authIdentityId, auth_provider: provider, auth_time: Math.floor(Date.now() / 1000), mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { customer_id: customerId }, user_metadata: {} },
+    // sedra_amr: the sign-in method (see step-up.ts); the step-up gate verifies it against the auth identity.
+    { actor_id: customerId, actor_type: "customer", auth_identity_id: authIdentityId, auth_provider: provider, auth_time: Math.floor(Date.now() / 1000), ...(AMR_OF[provider] ? { sedra_amr: AMR_OF[provider] } : {}), mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { customer_id: customerId }, user_metadata: {} },
     { secret: http.jwtSecret!, expiresIn: http.jwtExpiresIn, jwtOptions: http.jwtOptions } as any
   )
   return { token, token_type: "Bearer" }
@@ -222,7 +228,7 @@ export function mintCustomerToken(c: C, customerId: string, authIdentityId: stri
 
 /* ---------------------------------------------------------------- linked sign-in methods */
 
-async function identitiesOf(c: C, customerId: string) {
+export async function identitiesOf(c: C, customerId: string) {
   const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
     `select pi.id, pi.provider, pi.entity_id, pi.user_metadata, pi.created_at, ai.id as auth_identity_id from auth_identity ai
        join provider_identity pi on pi.auth_identity_id = ai.id and pi.deleted_at is null
@@ -285,6 +291,12 @@ export function customerAuthTime(authorization?: string): number | null {
   return typeof t === "number" && Number.isFinite(t) ? t : null
 }
 
+/** The `sedra_amr` claim of a customer token (the sign-in method), or null. Verified by step-up.ts before use. */
+export function customerAmr(authorization?: string): string | null {
+  const t = (jwt.decode(String(authorization ?? "").replace(/^Bearer\s+/i, "")) as any)?.sedra_amr
+  return typeof t === "string" ? t : null
+}
+
 /** A shopper adds a sign-in method only within 10 minutes of signing in (as the app's linkIdentity). */
 export function requireRecentCustomerSignIn(authorization?: string) {
   const authTime = customerAuthTime(authorization)
@@ -335,17 +347,40 @@ export async function withLinkAudit<T>(c: C, customerId: string, provider: strin
  */
 export async function linkIdentToCustomer(c: C, customerId: string, ident: Ident) {
   const provider = ident.provider.replace(/^sedra_/, "")
-  if (ident.email && asciiEmail(ident.email) && (await provenHolderOf(c, ident.email, customerId))) {
-    throw new FouladError("conflict", "This sign-in method already belongs to another Sedra account", { reason: "identity_in_use" })
+  const job = async () => {
+    if (ident.email && asciiEmail(ident.email) && (await provenHolderOf(c, ident.email, customerId))) {
+      throw new FouladError("conflict", "This sign-in method already belongs to another Sedra account", { reason: "identity_in_use" })
+    }
+    await signInIdentity(c, ident, customerId)
   }
-  await signInIdentity(c, ident, customerId)
+  // Concurrent links of the same email to different accounts are serialized (check-then-attach under one lock).
+  if (ident.email && asciiEmail(ident.email)) await withEmailLock(c, normEmail(ident.email), job)
+  else await job()
   await linkAudit(c, customerId, "customer.sign_in_methods.link", "success", provider, { provider })
 }
+
+const emailLocks = new Map<string, Promise<unknown>>()
+/** Runs `job` under a lock on a normalised email: Medusa's locking module (Redis in production), else in-process. */
+export async function withEmailLock<T>(c: C, email: string, job: () => Promise<T>): Promise<T> {
+  let locking: any = null
+  try { locking = c.resolve(Modules.LOCKING) } catch {}
+  if (locking?.execute) return locking.execute(`sedra:link-email:${sha(email)}`, job, { timeout: 10 })
+  const prev = emailLocks.get(email) ?? Promise.resolve()
+  let release!: () => void
+  const mine = new Promise<void>((r) => (release = r))
+  const chained = prev.then(() => mine)
+  emailLocks.set(email, chained)
+  await prev
+  try { return await job() } finally { release(); if (emailLocks.get(email) === chained) emailLocks.delete(email) }
+}
+
+/** The step-up gate (step-up.ts, loaded lazily: step-up.ts imports this module). */
+const strongGate = (c: C, customerId: string, authorization?: string): Promise<void> => require("./step-up").requireStrongRecentSignIn(c, customerId, authorization)
 
 /** Apps: links Apple, Google or a verified phone to the signed-in shopper (recent sign-in, fresh token, audited). */
 export async function linkCustomerSignInMethod(c: C, customerId: string, authorization: string | undefined, provider: "apple" | "google" | "phone", idToken: string, nonce?: string) {
   return withLinkAudit(c, customerId, provider, async () => {
-    requireRecentCustomerSignIn(authorization)
+    await strongGate(c, customerId, authorization)
     await linkIdentToCustomer(c, customerId, await verifyCustomerIdent(provider, idToken, nonce))
   })
 }
@@ -353,7 +388,7 @@ export async function linkCustomerSignInMethod(c: C, customerId: string, authori
 /** Web and apps: links an email address proven by a link code sent to it (recent sign-in, audited). */
 export async function linkCustomerEmail(c: C, customerId: string, authorization: string | undefined, email: string, code: string) {
   return withLinkAudit(c, customerId, "email", async () => {
-    requireRecentCustomerSignIn(authorization)
+    await strongGate(c, customerId, authorization)
     const { email: proven } = await consumeEmailCode(c, email, code, "link")
     await linkIdentToCustomer(c, customerId, { provider: "sedra_email", subject: proven, email: proven, emailVerified: true, emailAuthoritative: true, privateRelay: false })
   })

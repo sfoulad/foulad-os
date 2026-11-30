@@ -1,8 +1,9 @@
 import crypto from "crypto"
 import { Modules } from "@medusajs/framework/utils"
 import { FouladError } from "./errors"
-import { customerProviders, issueCompletionCode, linkIdentToCustomer, requireRecentCustomerSignIn, signInWithProviderToken, verifyCustomerIdent, withLinkAudit, type Ident } from "./customer-auth"
+import { customerProviders, issueCompletionCode, linkIdentToCustomer, signInWithProviderToken, verifyCustomerIdent, withLinkAudit, type Ident } from "./customer-auth"
 import { nonceCommitment } from "./app-auth"
+import { requireStrongRecentSignIn } from "./step-up"
 
 /**
  * Web sign-in with Apple and Google for shoppers, by redirect (no scripts on store pages):
@@ -119,7 +120,7 @@ async function takePending(c: C, code: string) {
  */
 export async function startLink(c: C, customerId: string, authorization: string | undefined, provider: "apple" | "google", bindingHash: string) {
   return withLinkAudit(c, customerId, provider, async () => {
-    requireRecentCustomerSignIn(authorization)
+    await requireStrongRecentSignIn(c, customerId, authorization)
     if (!/^[0-9a-f]{64}$/.test(bindingHash)) throw new FouladError("invalid_input", "binding_hash must be SHA-256 hex", { reason: "invalid_binding" })
     return { url: await startOAuth(c, provider, null, { customer_id: customerId, binding_hash: bindingHash }) }
   })
@@ -134,7 +135,7 @@ export async function completeLink(c: C, customerId: string, authorization: stri
   return withLinkAudit(c, customerId, "web", () => completeLink_(c, customerId, authorization, code, binding))
 }
 async function completeLink_(c: C, customerId: string, authorization: string | undefined, code: string, binding: string) {
-  requireRecentCustomerSignIn(authorization)
+  await requireStrongRecentSignIn(c, customerId, authorization)
   const p = await takePending(c, String(code))
   const mismatch = () => new FouladError("forbidden", "This link request was not started here. Start again from your account.", { reason: "link_not_bound" })
   if (!p) throw new FouladError("forbidden", "This link request expired. Start again from your account.", { reason: "link_expired" })
