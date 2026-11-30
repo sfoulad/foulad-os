@@ -284,6 +284,12 @@ export async function coreCall(r: CoreRequest): Promise<CoreResult> {
   const fetchAndStore = async (): Promise<{ status: number; ok: boolean; body: string; stored: boolean }> => {
     const res = await r.send(r.url, r.init)
     const body = await res.text()
+    if (res.status >= 400 && res.status < 500) {
+      // Gone or no longer allowed (a removed product, a suspended business): drop the stored copy so it is never
+      // served again, by stale-while-revalidate or stale-if-error.
+      l1.delete(canon)
+      if (cache) r.obs?.waitUntil(cache.delete(keyUrl).catch(() => false))
+    }
     let stored = false
     const policy = storePolicy(res.status, res.headers, rule.fresh)
     if (policy) {
