@@ -10,7 +10,7 @@ import { generateSecret } from "../keys"
 import { issueApiClient, revokeApiClient } from "../api-clients"
 import { approveRequest, pendingRequestsFor, rejectRequest, requestConsoleChange, requestConsoleIssuance, PENDING_TTL_DAYS } from "../api-client-consent"
 import { appActor } from "../app-auth"
-import { authorizationOptions, authorizeAssistant } from "../ai-authorization"
+import { AuthorizeBody, authorizationOptions, authorizeAssistant } from "../ai-authorization"
 import { looksLikeApiCredential, merchantOnlyActor, mustBeMerchantOnly, usableBy } from "../merchant-only"
 import { appRoute } from "../../../api/foulad/app/_route"
 import { GET as catalogRoute } from "../../../api/foulad/agent/capabilities/route"
@@ -284,6 +284,42 @@ describe("ADR 0015: no MCP credential for a business the person does not own by 
     // Read-only access gets exactly the viewer role.
     const ro = await authorizeAssistant(c, adminMerchant, { tenant: "shop-a", access: "read_only", expires_in_days: 1, client: { name: "Claude" } } as any)
     expect(ro.connection.role).toBe("viewer")
+  })
+
+  it("read-only consent never grants a write permission: the consent page's write scopes are dropped (viewer role)", async () => {
+    const { c, clients } = container()
+    const owner: Actor = { type: "user", id: "user_o", scopes: "*", platformAdmin: false, memberships: { ten_b: "owner" } }
+    // What the MCP gateway's consent form posts under "Read only": the read scopes plus the (greyed-out) write scopes.
+    const posted = ["catalog:read", "catalog:write", "orders:read", "orders:write", "storefront:write"]
+    const ro = await authorizeAssistant(c, owner, { tenant: "shop-b", access: "read_only", scopes: posted, intersect_scopes: true, expires_in_days: 1, client: { name: "Claude" } } as any)
+    expect(ro.connection.scopes).toEqual(["catalog:read", "orders:read"])
+    expect(ro.connection.role).toBe("viewer")
+    expect(clients.at(-1)!.scopes.scopes).toEqual(["catalog:read", "orders:read"])
+    // Only write scopes under read only: nothing is left, nothing is created.
+    const before = clients.length
+    await expect(authorizeAssistant(c, owner, { tenant: "shop-b", access: "read_only", scopes: ["catalog:write"], intersect_scopes: true, expires_in_days: 1, client: { name: "Claude" } } as any)).rejects.toMatchObject({ code: "invalid_input" })
+    // Without intersect_scopes a write scope under read only is an error, never granted.
+    await expect(authorizeAssistant(c, owner, { tenant: "shop-b", access: "read_only", scopes: posted, expires_in_days: 1, client: { name: "Claude" } } as any)).rejects.toMatchObject({ code: "invalid_input" })
+    expect(clients.length).toBe(before)
+  })
+
+  it("no permission chosen on a consent page is refused (no_scopes), never widened to the access level", async () => {
+    const { c, clients } = container()
+    const owner: Actor = { type: "user", id: "user_o", scopes: "*", platformAdmin: false, memberships: { ten_b: "owner" } }
+    const az = (extra: Record<string, unknown>) => authorizeAssistant(c, owner, { tenant: "shop-b", expires_in_days: 1, client: { name: "Claude" }, ...extra } as any)
+    for (const access of ["read_only", "assistant"]) {
+      // Consent flow (intersect_scopes): missing or empty scopes.
+      for (const scopes of [undefined, []]) await expect(az({ access, scopes, intersect_scopes: true })).rejects.toMatchObject({ code: "invalid_input", details: { reason: "no_scopes" } })
+      // An explicitly empty list is refused for any caller.
+      await expect(az({ access, scopes: [] })).rejects.toMatchObject({ code: "invalid_input", details: { reason: "no_scopes" } })
+    }
+    expect(clients).toHaveLength(0)
+    // The schema lets an empty list through to that check (so the reason is no_scopes, not a generic validation error).
+    expect(AuthorizeBody.safeParse({ tenant: "shop-b", access: "assistant", scopes: [], client: { name: "Claude" } }).success).toBe(true)
+    // A direct API call that omits scopes (no intersect_scopes) keeps the access level's default.
+    const d = await az({ access: "read_only" })
+    expect(d.connection.scopes.length).toBeGreaterThan(1)
+    expect(d.connection.scopes.every((s: string) => s.endsWith(":read"))).toBe(true)
   })
 
   it("an owner who is not an administrator is unaffected; a non-owner member is refused", async () => {

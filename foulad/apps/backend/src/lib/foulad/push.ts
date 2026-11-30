@@ -1,4 +1,4 @@
-import { specialistForNotification } from "./office"
+import { apnsPayload, enrich, type NotificationInput } from "./notification-meta"
 import { wantsPush } from "./profile"
 import http2 from "http2"
 import jwt from "jsonwebtoken"
@@ -58,26 +58,28 @@ function send(host: string, deviceToken: string, payload: object): Promise<{ sta
   })
 }
 
-export async function notifyUsers(container: any, userIds: string[], n: { title: string; body: string; data?: Record<string, string> }) {
-  // Living Office (additive): the sending specialist's key where known (Sedra-Apple's mapping, office.ts).
-  if (n.data && !n.data.specialist) {
-    const sp = specialistForNotification(n.data)
-    if (sp) n = { ...n, data: { ...n.data, specialist: sp } }
-  }
+/**
+ * Stores an inbox entry for every recipient and sends APNs where configured and wanted. Every notification carries
+ * tenant_id, data.specialist (where known), data.sender, data.target, severity and requires_action, and its push has
+ * aps["thread-id"] (notification-meta.ts, docs/notifications.md). Callers may override severity and requires_action.
+ */
+export async function notifyUsers(container: any, userIds: string[], input: NotificationInput) {
   const logger = container.resolve("logger")
   const ids = [...new Set(userIds)].filter(Boolean)
   if (!ids.length) return { sent: 0 }
+  const n = await enrich(container, input)
   const access = container.resolve(APP_ACCESS_MODULE)
   // Push honours each person's notification preferences; the inbox entry below is always written.
   const pushIds: string[] = []
-  for (const id of ids) if (await wantsPush(container, id, n.data?.type ?? "general")) pushIds.push(id)
+  for (const id of ids) if (await wantsPush(container, id, n.data.type ?? "general")) pushIds.push(id)
   const devices = pushConfigured() && pushIds.length ? await access.listPushDevices({ user_id: pushIds, enabled: true }, { take: 500 }) : []
   const delivered = new Set<string>()
   const failed = new Set<string>()
   let sent = 0
+  const payload = apnsPayload(n)
   for (const d of devices) {
     const host = d.environment === "sandbox" ? "api.sandbox.push.apple.com" : "api.push.apple.com"
-    const r = await send(host, d.token, { aps: { alert: { title: n.title, body: n.body }, sound: "default" }, ...(n.data ?? {}) })
+    const r = await send(host, d.token, payload)
     if (r.status === 200) { sent++; delivered.add(d.user_id) }
     else {
       failed.add(d.user_id)
@@ -89,7 +91,8 @@ export async function notifyUsers(container: any, userIds: string[], n: { title:
   // Inbox: every recipient gets a durable record, independent of push delivery.
   try {
     await access.createAppNotifications(ids.map((user_id) => ({
-      user_id, tenant_id: n.data?.tenant_id ?? null, type: n.data?.type ?? "general", title: n.title, body: n.body, data: n.data ?? null,
+      user_id, tenant_id: n.tenant_id, type: n.data.type ?? "general", title: n.title, body: n.body, data: n.data,
+      specialist: n.specialist, severity: n.severity, requires_action: n.requires_action, action_ref: n.action_ref,
       push_status: !pushConfigured() ? "not_configured" : delivered.has(user_id) ? "sent" : failed.has(user_id) ? "failed" : "no_device",
     })))
   } catch (e: any) {
