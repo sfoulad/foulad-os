@@ -573,3 +573,80 @@ Docs (auth configuration, Cloudflare audit) can land on main at any point as doc
     - the Edge registry reference that came back as the wrong business (private registry, row 4).
 11. **Housekeeping:** OK to delete `fix/e2e-published-products` after isolation v2 merges, and to archive
     `wip/main-checkout-2026-11-30` once R6 is done.
+
+## 10. Addendum (2026-11-30, later): the "lost" Mac commits `50bd3fc61e` and `fa1a4b0770`
+
+Section 1 said both commits were local Mac commits and are gone. **That is wrong: neither is lost.** Both were
+pushed to GitHub and later replaced by force-pushes of rebased versions. GitHub still holds the objects, and they
+can be fetched by SHA.
+
+### Evidence
+
+- The repository activity API (`gh api repos/sfoulad/sedra/activity`) records the pushes (times UTC):
+
+  | Time | Event | Branch | Before -> after |
+  | --- | --- | --- | --- |
+  | 2026-11-29 19:53:50 | branch created | `feat/ai-business-partner-architecture` | `0000000000` -> `50bd3fc61e` |
+  | 2026-11-29 20:10:10 | branch created | `chore/e2e-fixture-isolation` | `0000000000` -> `fa1a4b0770` |
+  | 2026-11-29 21:02:48 | force push | `chore/e2e-fixture-isolation` | `fa1a4b0770` -> `58245294e9` |
+  | 2026-11-29 22:32:53 | force push | `feat/ai-business-partner-architecture` | `50bd3fc61e` -> `b5e053480a` |
+  | 2026-11-30 05:56:17 | push | `feat/ai-business-partner-architecture` | `b5e053480a` -> `7ec58e1ebe` |
+
+- `gh api repos/sfoulad/sedra/commits/<sha>` returns both commits. `git fetch --depth=5 origin <full sha>` retrieves
+  them:
+  - `50bd3fc61ea7aeabfae66a60f77c412f6283d963`
+  - `fa1a4b077005f7ab9b0eade375cb51a6bde91dda`
+- `sedra-internal-contracts` history: the SHAs first appear in `ASSIGNMENTS.md` at `4551c20` (2026-11-30 00:17
+  +0300, "MCP and address v2 deployed; new workstreams; weekly-limit pause"). That registry row was written from
+  the branch tips as first pushed, and was not updated after the rebases. `273b385` and the Mac's final commit
+  `863be1d` still carry the stale row. `91aa1c2` (cloud-move recovery, branch
+  `core/assignments-cloud-move-2026-11-30`) already corrects the isolation row, but calls `fa1a4b0770` "local-only
+  and lost", which this addendum corrects.
+- The Mac's final handover (`sedra-internal-contracts` `handoff/sedra-core-final-handover-2026-11-30.md`) lists
+  the Business Partner branch at `7ec58e1ebe`. It says "The Mac has no running Sedra-Core servers, subagents or
+  unpushed work"; the QA credentials note says the same. The only Mac-only losses on record stay
+  `.seed-secrets.prod.json` and the token list (section 1).
+- Neither SHA appears in `sedra-agent-skills` history or in the handoff note on `docs/sedra-core-handoff`. No
+  pull request exists for either branch.
+
+### What each commit was, and where its content is now
+
+| Lost SHA | Commit | Parent (old base) | Pushed equivalent | Comparison | Lost content |
+| --- | --- | --- | --- | --- | --- |
+| `50bd3fc61e` | "AI Business Partner: architecture proposal and MVP business memory (memory, objectives, decisions, continuity)" (16 files, +2773/-2) | `a77c1bc765` (main before the MCP security fixes) | `fba93055e7` on `feat/ai-business-partner-architecture` (parent `6c77be0513`) | `git patch-id --stable` **identical**; the 16 files are byte-identical | none |
+| `fa1a4b0770` | "E2E: fixture isolation for concurrent and repeated runs" (18 files, +900/-184) | `a16587c5eb` (`fix/e2e-published-products`) | `00d50cb2c8` on `chore/e2e-fixture-isolation` (parent `b88ca2a144`, the same published-products patch rebased onto `6c77be0513`), refined by `73e29b27ca` and `58245294e9` | patch differs only through the rebase onto main's MCP changes (`range-diff`); the rebased version adds rate-limit waits and the shared `api`/`devSignIn` helpers | none |
+
+For `fa1a4b0770`, one assertion differs: "operator credential is not offered `orders_refund`". The rebase dropped
+the branch's wording because `foulad/main` already asserts the same thing in `mcp-e2e.test.mjs` ("orders_refund
+must be hidden without payments:sensitive"), and the rebased branch keeps main's line. Nothing needs to be
+reconstructed.
+
+### Current state of the two branches (for R2 and R3)
+
+- `feat/ai-business-partner-architecture` is now at `7ec58e1ebe`: "Business Partner: stable (database time, id)
+  cursors; fix the resume-brief cursor defect", pushed by cloud Sedra-Core on 2026-11-30. It addresses finding 1 of
+  section 3.2. The Living Office contracts are still not in the branch. The Business Partner subagent owns this
+  branch; this addendum changes nothing there.
+- `chore/e2e-fixture-isolation` is still at `58245294e9`. Brief R2 stands.
+
+### Corrections to this note
+
+- Section 1, bullet 2 and section 5: replace "local commits on the Mac and are gone" with "pushed, then replaced by
+  rebased force-pushes; recoverable by SHA, nothing lost".
+- `ASSIGNMENTS.md` (row 12 in `91aa1c2`) should drop "fa1a4b0770 was local-only and is lost". Rows 12 and 13 on
+  `main` should point at `58245294e9` and `7ec58e1ebe`. That is for the next registry update by Sedra-Core; it was
+  not changed here.
+
+### Port status of the valuable groups (section 4.1)
+
+Draft PRs to `foulad/main`, each a new branch from `be2a2f132e`, rewritten against main (not cherry-picked):
+
+| Group | Branch | PR |
+| --- | --- | --- |
+| B3 | `fix/unpaid-excludes-canceled` | #34 |
+| B4 | `fix/website-delivery-claims` | #37 |
+| B1 | `feat/checkout-sign-in-policy` | #39 |
+| B2 | `feat/email-provider-adapter` | #40 |
+| B6 | `feat/catalog-image-sizes` | #41 |
+| B5 | not ported; assessment in `docs/storefront-recovery-b5` (`foulad/docs/storefront-recovery-b5.md`) | #44 |
+| B7 | handled by the governance-docs agent | n/a |
