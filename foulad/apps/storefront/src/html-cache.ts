@@ -46,7 +46,10 @@ const VALUES: Record<string, (v: string) => boolean> = {
 const NEUTRAL_COOKIES = /^(__cf_bm|cf_clearance|_cfuvid)$/
 const LOCALES = new Set(["en", "ar"])
 
-/** `query` is the exact query string as received (validated), since pages render it into canonical links. */
+/**
+ * `query` is the query string as received, which must already be in canonical form (pages render it into canonical
+ * links, so the key and the page always agree).
+ */
 export type Verdict = { cacheable: true; query: string } | { cacheable: false; reason: string }
 
 /** Whether a request may be answered from (and stored in) the HTML cache. `path` is the path inside the store. */
@@ -70,7 +73,12 @@ export function classifyRequest(method: string, path: string, search: string, co
     if (!VALUES[k]?.(v)) return { cacheable: false, reason: "query" }
     seen.add(k)
   }
-  return { cacheable: true, query: search.replace(/^\?/, "") }
+  // Only the canonical form is cached: parameters sorted by name, encoded the standard way, no stray "&", "=" or
+  // percent-encoded names. Any other spelling of the same page is served uncached, so it cannot create extra keys.
+  params.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+  const canonical = new URLSearchParams(params).toString()
+  if (search.replace(/^\?/, "") !== canonical) return { cacheable: false, reason: "query-form" }
+  return { cacheable: true, query: canonical }
 }
 
 export type HtmlKeyParts = { scheme: string; host: string; port: string; base: string; path: string; query: string; locale: string; currency: string; build: string; version: string; pk: string }

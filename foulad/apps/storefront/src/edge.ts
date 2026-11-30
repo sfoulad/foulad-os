@@ -292,7 +292,8 @@ export async function coreCall(r: CoreRequest): Promise<CoreResult> {
   const fetchAndStore = async (): Promise<{ status: number; ok: boolean; body: string; stored: boolean }> => {
     const res = await r.send(r.url, r.init)
     const body = await res.text()
-    if (res.status >= 400 && res.status < 500) {
+    // 429 (Core's per-IP limit) says nothing about the data: it never evicts, and falls back like a 5xx below.
+    if (res.status >= 400 && res.status < 500 && res.status !== 429) {
       // Gone or no longer allowed (a removed product, a suspended business): drop the stored copy so it is never
       // served again, by stale-while-revalidate or stale-if-error.
       l1.delete(canon)
@@ -330,7 +331,7 @@ export async function coreCall(r: CoreRequest): Promise<CoreResult> {
 
   try {
     const res = await fetchAndStore()
-    if (res.status >= 500 && entry) return done({ status: 200, ok: true, json: parse(entry.body), cache: "stale-if-error" })
+    if ((res.status >= 500 || res.status === 429) && entry) return done({ status: 200, ok: true, json: parse(entry.body), cache: "stale-if-error" })
     return done({ status: res.status, ok: res.ok, json: parse(res.body), cache: "miss" })
   } catch (e) {
     if (entry) return done({ status: 200, ok: true, json: parse(entry.body), cache: "stale-if-error" })

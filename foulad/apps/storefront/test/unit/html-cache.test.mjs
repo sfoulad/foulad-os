@@ -119,7 +119,7 @@ test("only anonymous GETs of allow-listed public pages with allow-listed paramet
   const h = await fresh(htmlFile)
   const ok = (path, search = "", cookie = null) => h.classifyRequest("GET", path, search, cookie, null).cacheable
   for (const p of ["/", "/products", "/products/tea", "/pages/about", "/search"]) assert.ok(ok(p), p)
-  assert.ok(ok("/products", "?sort=price_low&category=pcat_01ABC&lang=ar"))
+  assert.ok(ok("/products", "?category=pcat_01ABC&lang=ar&sort=price_low"))
   assert.ok(ok("/products/tea", "?variant=variant_01ABC"))
   assert.ok(ok("/", "", "fos_lang=ar; __cf_bm=abc"), "language and Cloudflare bot cookies are neutral")
   // Never: account, cart, checkout, order status, sign-in, language switch, sitemap, anything unknown.
@@ -134,8 +134,12 @@ test("only anonymous GETs of allow-listed public pages with allow-listed paramet
   assert.equal(h.classifyRequest("POST", "/", "", null, null).cacheable, false)
   assert.equal(h.classifyRequest("HEAD", "/", "", null, null).cacheable, false)
   assert.equal(h.classifyRequest("GET", "/", "", null, "Bearer x").cacheable, false)
-  // The exact query string is kept: pages render it into canonical links, so another order is another page.
-  assert.notEqual(h.classifyRequest("GET", "/products", "?sort=newest&category=pcat_1", null, null).query, h.classifyRequest("GET", "/products", "?category=pcat_1&sort=newest", null, null).query)
+  // Only the canonical spelling is cacheable (sorted, standard encoding): no unlimited keys from equivalent spellings.
+  assert.equal(h.classifyRequest("GET", "/products", "?category=pcat_1&sort=newest", null, null).query, "category=pcat_1&sort=newest")
+  for (const q of ["?sort=newest&category=pcat_1", "?lang=en&&&", "?lang=en&", "?&lang=en", "?%6Cang=en", "?lang=%65n", "?lang=en=", "?lang"]) {
+    const v = h.classifyRequest("GET", "/products", q, null, null)
+    assert.equal(v.cacheable, false, q)
+  }
 })
 
 test("keys separate hosts, addresses, paths, queries, locales, currencies, builds, versions and businesses", async () => {
@@ -309,7 +313,7 @@ test("an allow-listed page that sets a cookie is never stored (end to end throug
   assert.equal(cache.htmlPuts().length, 1, "the same middleware stores a cookie-free page")
 })
 
-test("scheme, port and query order each get their own page (canonical links use all three)", async () => {
+test("scheme and port each get their own page; only the canonical query spelling is cached (canonical links use all three)", async () => {
   core()
   const w = (await fresh(workerFile)).default
   const at = async (url) => {
@@ -319,15 +323,17 @@ test("scheme, port and query order each get their own page (canonical links use 
     await Promise.allSettled(ctx.waits)
     return { html: /html;desc="([a-z-]+)"/.exec(res.headers.get("server-timing") ?? "")?.[1], canonical: /<link rel="canonical" href="([^"]+)"/.exec(body)?.[1] }
   }
-  const a = await at("https://store.test/products?sort=newest&category=pcat_1")
   const b = await at("https://store.test/products?category=pcat_1&sort=newest")
   assert.equal(b.html, "miss")
+  assert.equal((await at("https://store.test/products?category=pcat_1&sort=newest")).html, "hit")
+  // Another spelling of the same page is served, uncached, with its own canonical; it never reaches the cache.
+  const a = await at("https://store.test/products?sort=newest&category=pcat_1")
+  assert.equal(a.html, "bypass")
   assert.notEqual(a.canonical, b.canonical)
-  assert.equal((await at("https://store.test/products?category=pcat_1&sort=newest")).canonical, b.canonical)
-  const http = await at("http://store.test/products?sort=newest&category=pcat_1")
+  const http = await at("http://store.test/products?category=pcat_1&sort=newest")
   assert.equal(http.html, "miss")
   assert.match(http.canonical, /^http:/)
-  const port = await at("https://store.test:8443/products?sort=newest&category=pcat_1")
+  const port = await at("https://store.test:8443/products?category=pcat_1&sort=newest")
   assert.equal(port.html, "miss")
   assert.match(port.canonical, /:8443\//)
 })

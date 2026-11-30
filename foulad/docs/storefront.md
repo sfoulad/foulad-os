@@ -79,7 +79,9 @@ Code: `apps/storefront/src/html-cache.ts` (rules, key, middleware) and
 - **What is cached.** Only anonymous `GET`s of home, product list, product page, website pages (`/pages/<slug>`)
   and the search form (`/search`), each with only its own parameters, each at most once, with checked values: `lang`
   is `en` or `ar`; `sort` is `newest`, `price_low` or `price_high`; `category` is a `pcat_` id; `variant` is a
-  `variant_` id. The request must carry no `Authorization` header and no cookie except a valid `fos_lang` and
+  `variant_` id. The query string must also be in canonical form (parameters sorted by name, standard encoding, no
+  stray `&` or `=`, no percent-encoded names); any other spelling is served uncached, so it cannot create extra keys.
+  The request must carry no `Authorization` header and no cookie except a valid `fos_lang` and
   Cloudflare's bot cookies (`__cf_bm`, `cf_clearance`, `_cfuvid`). Any `fos_*` or `sedra_*` cookie (cart, customer,
   preview, recent searches, last order) or any unknown cookie bypasses the cache. The rendered response must be a 200
   `text/html` without `Set-Cookie` (tested end to end through the middleware with a page that sets one).
@@ -95,17 +97,24 @@ Code: `apps/storefront/src/html-cache.ts` (rules, key, middleware) and
 - **Invalidation.** Core adds `cache_version` to `GET /store/sedra/tenant`: a hash of the business record (settings,
   theme, content, checkout policy), the published website, the public website URL (primary domain), the set of the
   business's categories and their rows, and, for the **published** products in the storefront's sales channels:
-  membership, product, variant, price, stocked-quantity, image and option rows, product-category links (hashed, so a
-  move between categories counts), deletions and counts. **Reserved quantities are not in it**, so orders never show
+  membership, product, variant, price, stocked-quantity, image, variant-image and option rows, product-category links
+  (hashed, so a move between categories counts), deletions (row counts and set hashes) and counts. **Reserved quantities are not in it**, so orders never show
   up as version changes. For a cacheable request the Worker reads the tenant first and keys the page and every Store
   API read made while rendering it with that version. Without a version (an older Core, or a failed stamp) pages are
   not cached.
-- **Cost of the stamp (public endpoint).** Memoised per business and sales channels for 10 s in each Core process,
-  single-flight (concurrent requests share one computation); a business-record change skips the memo. EXPLAIN ANALYZE
-  on a local synthetic catalogue (20,000 products in two sales channels; the measured channel has 9,500 published
-  products, 28,500 variants, prices and stock levels, 19,000 images, 9,500 option links): 0.36 to 0.55 s per
-  computation; on the current production-sized data (about 30 products): about 1 ms. So at most one computation per
-  business per 10 s per process, whatever the request rate.
+- **Cost of the stamp (public endpoint).** Every subquery reads live rows only (`deleted_at is null`), so Medusa's
+  partial foreign-key indexes apply. Measured on a local synthetic catalogue (20,000 products across two sales
+  channels, with soft-deleted rows): a 10-product business 1.4-1.6 ms wall time (0.7-1.7 ms under EXPLAIN ANALYZE;
+  31-34 ms before the live-row filters); a channel of 9,500 published products and 28,500 variants, prices and
+  stock levels 14-17 ms wall time (0.33-0.52 s under EXPLAIN ANALYZE, which adds instrumentation overhead). Bounds:
+  - memoised per business and sales channels for 10 s in each Core process (LRU, 1,000 entries), single flight;
+    a business-record change skips the memo;
+  - at most 2 computations at a time per process; when full, the previous value or null (no HTML caching);
+  - `statement_timeout` of 1.5 s on the query; on timeout, null;
+  - GET /store/sedra/tenant has a per-IP limit of 60 a minute (`rate_limited`, 429), keyed on the shopper IP that
+    storefront Workers sign (#78). It is enforced only once `SEDRA_STOREFRONT_IP_SECRET` is set on Core and the
+    Workers: before that every shopper of a Worker would share its egress address. Every Worker call to Core, cached
+    reads included, carries the signed IP. A 429 never evicts a cached copy and falls back to it like a 5xx.
 - **Freshness.** Pages are fresh for 30 s, then served once more while they refresh in the background (30 s). If Core
   fails while a page is re-rendered, the last page is served for up to 6 hours.
 - **Worst-case staleness.**
