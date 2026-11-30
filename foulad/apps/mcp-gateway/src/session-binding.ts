@@ -118,7 +118,15 @@ type Handler = { fetch(request: Request, env: any, ctx: any): Promise<Response> 
  * props the OAuth resource server resolved for THIS request (an OAuth grant's props, or a Sedra credential checked
  * against Sedra just now).
  */
-export function bindSessions(handler: Handler, namespace: (env: any) => DurableObjectNamespace): Handler {
+/** JSON-RPC methods that re-check the credential with Sedra before they are answered. */
+export const LIVE_CHECK_METHODS = ["initialize", "tools/list"]
+export async function rpcMethods(request: Request): Promise<string[]> {
+  if (request.method !== "POST") return []
+  const j: any = await request.clone().json().catch(() => null)
+  return (Array.isArray(j) ? j : [j]).map((m) => (typeof m?.method === "string" ? m.method : "")).filter(Boolean)
+}
+
+export function bindSessions(handler: Handler, namespace: (env: any) => DurableObjectNamespace, o: { live?: (env: any, apiToken: string) => Promise<boolean> } = {}): Handler {
   const stubFor = (env: any, sid: string) => {
     const ns = namespace(env)
     return ns.get(ns.idFromName(`streamable-http:${sid}`)) as unknown as SessionBindingStub
@@ -129,6 +137,11 @@ export function bindSessions(handler: Handler, namespace: (env: any) => DurableO
       const props = ctx?.props as AuthProps | undefined
       if (!props?.apiToken) return new Response("Unauthorized", { status: 401 })
       const hash = await credentialHash(props.apiToken)
+      if (o.live && (await rpcMethods(request)).some((m) => LIVE_CHECK_METHODS.includes(m)) && !(await o.live(env, props.apiToken))) {
+        return new Response(JSON.stringify({ error: "invalid_token", error_description: "This Sedra connection was disconnected or expired. Connect again." }), {
+          status: 401, headers: { "content-type": "application/json", "www-authenticate": 'Bearer error="invalid_token"' },
+        })
+      }
 
       const sid = request.headers.get("mcp-session-id")
       if (sid !== null) {
