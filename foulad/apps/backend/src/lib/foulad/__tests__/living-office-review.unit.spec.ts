@@ -323,3 +323,65 @@ describe("review 6: threshold, stale runs and names", () => {
     expect(feed.specialists.find((x: any) => x.key === "sales")).toMatchObject({ name: null, names: { en: "Sara", ar: "سارة" } })
   })
 })
+
+/* ------------------------------------------------------------------ follow-ups of the final review */
+
+describe("follow-up: recurring Sedra AI occurrences keep their template's source", () => {
+  const template = async (s: any, source: any) => s.service.createBusinessAssignments({
+    tenant_id: "ten_a", title: "AI cash summary", detail: "Summarise this week's payments", executor: "scheduled", execution_mode: "sedra_ai", specialist: "finance", kind: "report",
+    status: "todo", lifecycle: "queued", assignee_type: "assistant", priority: "normal", schedule: { rrule: "FREQ=DAILY;BYHOUR=7", timezone: "Asia/Bahrain" },
+    next_run_at: new Date(Date.now() - 60_000), ...source,
+  })
+  const { materializeDue } = require("../capabilities/office")
+  const occurrenceOf = (s: any, id: string) => s.db.foulad_business_assignment.find((x: any) => x.recurrence_of === id)
+
+  it("a person's own recurring instruction reaches the model as the person's instruction, not as untrusted data", async () => {
+    const s = setup()
+    const t = await template(s, { source_type: "person", source_actor_id: "user_1", source_label: null, source_channel: "app" })
+    expect(await materializeDue(s.c, { tenants: ["ten_a"], now: new Date(), available: async () => ({ available: true, reason: null }) })).toMatchObject({ created: 1 })
+    const occ = occurrenceOf(s, t.id)
+    expect(occ).toMatchObject({ source_type: "person", source_actor_id: "user_1", source_channel: "job" })
+    expect(runAssignment.runRequestFor(occ).messages[0].text).toBe("Summarise this week's payments")
+  })
+
+  it("an assistant's recurring text stays quoted untrusted data on every occurrence", async () => {
+    const s = setup()
+    const t = await template(s, { source_type: "assistant", source_actor_id: "apic_1", source_label: "My Claude", source_channel: "mcp" })
+    await materializeDue(s.c, { tenants: ["ten_a"], now: new Date(), available: async () => ({ available: true, reason: null }) })
+    const occ = occurrenceOf(s, t.id)
+    expect(occ).toMatchObject({ source_type: "assistant", source_actor_id: "apic_1", source_label: "My Claude" })
+    expect(runAssignment.runRequestFor(occ).messages[0].text).toContain("<<<UNTRUSTED_DATA")
+  })
+})
+
+describe("follow-up: the scheduled jobs, called exactly as Medusa's job loader calls them", () => {
+  // Medusa 2.23.1 (framework/dist/jobs/job-loader.js) calls handler(container, { scheduledFor }).
+  const JOBS = [["living-office", "../../../jobs/living-office"], ["business-workspace", "../../../jobs/business-workspace"]] as const
+  const medusaCall = (handler: any, c: any) => handler(c, { scheduledFor: new Date() })
+  const withJobRows = (s: any) => {
+    const gov = s.c.resolve(AGENT_GOVERNANCE_MODULE)
+    const runs: any[] = []
+    gov.listJobRuns = async (f: any) => runs.filter((r) => r.name === f.name)
+    gov.createJobRuns = async (d: any) => { const r = { id: `job_${runs.length + 1}`, ...d }; runs.push(r); return r }
+    gov.updateJobRuns = async (d: any) => Object.assign(runs.find((r) => r.id === d.id)!, d)
+    return runs
+  }
+
+  for (const [name, path] of JOBS) {
+    it(`${name}: with its flag on it runs and records its run`, async () => {
+      const s = setup()
+      const runs = withJobRows(s)
+      await medusaCall(require(path).default, s.c)
+      expect(runs).toEqual([expect.objectContaining({ name, status: "succeeded", runs: 1 })])
+      expect(String(runs[0].details?.skipped ?? "")).not.toMatch(/disabled/) // it did the work, not the flag-off return
+    })
+
+    it(`${name}: with its flag off it touches nothing, not even a job-health row`, async () => {
+      flagsOff()
+      const resolved: string[] = []
+      const c: any = { resolve: (k: string) => { resolved.push(k); throw new Error(`unexpected resolve ${k}`) } }
+      await medusaCall(require(path).default, c)
+      expect(resolved).toEqual([])
+    })
+  }
+})

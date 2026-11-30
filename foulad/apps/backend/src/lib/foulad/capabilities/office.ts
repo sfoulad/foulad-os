@@ -540,7 +540,9 @@ export async function materializeDue(container: any, o: { now?: Date; tenants?: 
     const occ = await s.createBusinessAssignments({
       tenant_id: t.tenant_id, title: t.title, detail: t.detail, specialist: t.specialist, kind: t.kind, executor: executionModeOf(t) === "workflow" ? "scheduled" : "assistant", execution_mode: executionModeOf(t) === "workflow" ? "workflow" : t.execution_mode ?? "sedra_ai",
       assignee_type: t.assignee_type, assignee_id: t.assignee_id, priority: t.priority, status: "todo", lifecycle: "queued", recurrence_of: t.id, collaborators: validCollaborators(t.collaborators),
-      source_type: "system", source_actor_id: "sedra", source_label: "Sedra", source_channel: "job",
+      // The occurrence carries its template's source: a person's own recurring instruction stays a person's
+      // instruction (run-assignment.ts instructionFor), and an assistant's stays quoted untrusted data.
+      source_type: t.source_type ?? "system", source_actor_id: t.source_actor_id ?? "sedra", source_label: t.source_type ? t.source_label ?? null : "Sedra", source_channel: "job",
     })
     await logActivity(ctx, SYSTEM, { entity_type: "assignment", entity_id: occ.id, action: "queued", summary: `Scheduled: ${t.title}`, details: eventDetails(occ, "queued", { recurrence_of: t.id }) })
     out.created++

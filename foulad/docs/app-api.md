@@ -19,7 +19,7 @@ All responses are JSON, `Cache-Control: no-store`. Errors are always
 | Endpoint | Body | Notes |
 | --- | --- | --- |
 | `POST /auth/apple` | `identity_token`, `nonce` (raw), `full_name?`, `device_name?` | Pass `SHA256(nonce)` to `ASAuthorizationAppleIDRequest.nonce`; send the **raw** nonce here. `full_name` is only available on first Apple sign-in. |
-| `POST /auth/google` | `id_token`, `nonce?`, `device_name?` | From GoogleSignIn-iOS `user.idToken.tokenString`. |
+| `POST /auth/google` | `id_token`, `nonce?`, `device_name?` | From GoogleSignIn-iOS `user.idToken.tokenString` (iOS client: nonce optional, compared as sent). A token for a Google **web** client needs the **raw** nonce, and the token's nonce must be its hex SHA-256, as for Apple. |
 | `POST /auth/dev` | `secret`, `email` | Simulator and CI only. 404 unless the server has `FOULAD_DEV_AUTH_SECRET`. Never ship it in release builds. On production it accepts only reserved test addresses (`*.test`, `example.com`, …; otherwise `403 forbidden`, reason `test_accounts_only`), its sessions are never platform admin, and they see only test businesses. Real accounts sign in with Apple or Google. |
 | `POST /auth/refresh` | `refresh_token` | Returns a **new** refresh token; the old one is dead. Reusing an old one revokes the session (theft detection). |
 | `POST /auth/logout` | – | Revokes this device's session. |
