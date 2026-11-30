@@ -87,3 +87,18 @@ export function clientIp(req: Req, env: Record<string, string | undefined> = pro
 
 /** Candidate headers as THIS request carried them (for the caller's own diagnostics; nothing is stored). */
 export const CLIENT_IP_CANDIDATE_HEADERS = ["x-real-ip", "x-forwarded-for", "cf-connecting-ip", "true-client-ip", "forwarded", "x-railway-edge", GATEWAY_IP_HEADER, GATEWAY_IP_TS_HEADER] as const
+
+/**
+ * The client IP when it really identifies the person, for per-person abuse limits; null when it does not. A request
+ * made by a Cloudflare Worker (Cloudflare adds `cf-worker` to Worker subrequests), such as the storefront calling
+ * Core server-side, carries the Worker's egress address, shared by every shopper: unless the Worker forwards a signed
+ * client IP (the MCP gateway does), per-IP limits would block everyone together, so they are skipped and per-address
+ * and global limits apply instead.
+ */
+export function attributableClientIp(req: Req, env: Record<string, string | undefined> = process.env): string | null {
+  if (!req?.headers) return null
+  const d = clientIpDetails(req, env)
+  if (d.source === "gateway_signed") return d.ip
+  if (one(req.headers["cf-worker"])) return null
+  return d.source === "unknown" ? null : d.ip
+}

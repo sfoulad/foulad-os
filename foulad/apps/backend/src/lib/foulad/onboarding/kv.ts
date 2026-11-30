@@ -28,3 +28,40 @@ export async function kvCount(c: C, key: string) {
   const cur = (await kvGet(c, key)) as { n: number; exp: number } | null
   return cur && cur.exp > Date.now() ? cur.n : 0
 }
+
+/* ---------------------------------------------------------------- serialized updates */
+
+const local = new Map<string, Promise<unknown>>()
+/** Process-local mutex, used only when the locking module cannot be resolved (unit tests, broken setups). */
+async function localLock<T>(key: string, job: () => Promise<T>): Promise<T> {
+  const prev = local.get(key) ?? Promise.resolve()
+  let release!: () => void
+  const mine = new Promise<void>((r) => (release = r))
+  const chained = prev.then(() => mine)
+  local.set(key, chained)
+  await prev
+  try { return await job() } finally { release(); if (local.get(key) === chained) local.delete(key) }
+}
+
+/**
+ * Runs `job` while holding a lock on `key`: Medusa's locking module (Redis in production, so it holds across
+ * processes), or a process-local mutex when the module is not available. Read-then-write updates of the counters
+ * above are atomic for everyone who takes the same lock.
+ */
+export async function withLock<T>(c: C, key: string, job: () => Promise<T>, timeoutS = 10): Promise<T> {
+  let locking: any = null
+  try { locking = c.resolve(Modules.LOCKING) } catch {}
+  if (!locking?.execute) return localLock(key, job)
+  return locking.execute(`sedra:${key}`, job, { timeout: timeoutS })
+}
+
+/** Atomic fixed-window increment (under a lock on the counter's key). */
+export const kvIncrLocked = (c: C, key: string, ttlS: number) => withLock(c, `kv:${key}`, () => kvIncr(c, key, ttlS))
+
+/** Atomic set-if-absent: true for the first caller only, until the marker expires. */
+export const kvClaimOnce = (c: C, key: string, ttlS: number) =>
+  withLock(c, `kv:${key}`, async () => {
+    if (await kvGet(c, key)) return false
+    await kvSet(c, key, 1, ttlS)
+    return true
+  })
