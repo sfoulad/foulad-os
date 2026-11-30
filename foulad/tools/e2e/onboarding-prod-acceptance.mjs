@@ -9,18 +9,30 @@
  *   BASE_URL=https://api.sedra.one SECRETS=... DEV_AUTH_SECRET=... ALLOW_DEMO_MUTATIONS=1 node onboarding-prod-acceptance.mjs
  */
 import fs from "node:fs"
+import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
-const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
+const S = await loadFixtures() // QA_* environment variables in production acceptance, else the SECRETS file (lib/env-fixtures.mjs)
 if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE) && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error("Set ALLOW_DEMO_MUTATIONS=1 for remote runs (test identities only)."); process.exit(2) }
 const SECRET = process.env.DEV_AUTH_SECRET
 const QA_PK = S.tenants["qa-shop"].publishable_key
 const rid = () => crypto.randomBytes(5).toString("hex")
 const num = () => `+1${crypto.randomInt(201, 999)}55501${String(crypto.randomInt(0, 100)).padStart(2, "0")}`
-let failed = 0, total = 0
+let failed = 0, total = 0, skipped = 0
 const assert = (c, m) => { if (!c) throw new Error(m) }
-async function check(name, fn) { total++; try { await fn(); console.log(`  ok   ${name}`) } catch (e) { failed++; console.log(`  FAIL ${name}: ${e.message}`) } }
+// A check may return { skipped: "<reason>" }: reported as SKIP, never counted as passed.
+async function check(name, fn) {
+  total++
+  try {
+    const r = await fn()
+    if (r && r.skipped) { total--; skipped++; console.log(`  SKIP ${name}: ${r.skipped}`) } else console.log(`  ok   ${name}`)
+  } catch (e) { failed++; console.log(`  FAIL ${name}: ${e.message}`) }
+}
+// Zero-spend rule: a cold registry cache makes the backend call Edge (paid). Remote runs skip that check unless the
+// operator opts in explicitly; local runs (no Edge key) keep it.
+const LOCAL = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)
+const PAID_CALLS_OK = LOCAL || process.env.ALLOW_PAID_EDGE_CALL === "1"
 async function http(method, path, { token, body, pk, headers } = {}) {
   for (let i = 0; ; i++) {
     const r = await fetch(BASE + path, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(pk ? { "x-publishable-api-key": pk } : {}), ...(headers ?? {}) }, body: body ? JSON.stringify(body) : undefined })
@@ -100,7 +112,9 @@ await check("invitation-only registration: no business without an invitation; no
 })
 
 await check("registry: no invented results; Edge (within the QA budget) or manual review; key never exposed", async () => {
-  // Uses only the approved reference CR (cached after the first live call), so repeated runs spend no Edge credits.
+  // Uses only the approved reference CR (cached after the first live call). The client cannot tell whether the
+  // cache is warm without calling, so remote runs skip this unless ALLOW_PAID_EDGE_CALL=1 (default off).
+  if (!PAID_CALLS_OK) { ctx.registry = { skipped: "paid Edge call not allowed" }; return { skipped: "may call the paid Edge registry on a cold cache; set ALLOW_PAID_EDGE_CALL=1 to run it" } }
   const r = await app(ctx.tok).post("/onboarding/registry-lookup", { country: "bh", licence_type: "cr", registration_number: "138139" })
   const s = JSON.stringify(r.json)
   assert(r.status === 200 && !/sk_(live|test)_/.test(s) && !s.includes("api.edge.bh"), `no key or endpoint leaked ${s.slice(0, 200)}`)
@@ -143,5 +157,5 @@ await check("existing businesses keep selling: QA business checkout gate open (n
 
 console.log(`registry: ${JSON.stringify(ctx.registry)}`)
 console.log(`\nfree plan offered: ${JSON.stringify(ctx.freePlan)}; eligibility reasons for an invited-less test account: ${JSON.stringify(ctx.reasons)}`)
-console.log(`${total - failed}/${total} passed`)
+console.log(`${total - failed}/${total} passed${skipped ? ` (${skipped} skipped)` : ""}`)
 process.exit(failed ? 1 : 0)

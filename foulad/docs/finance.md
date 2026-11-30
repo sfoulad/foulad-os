@@ -25,8 +25,9 @@ Sedra reports money in three separate domains. Their amounts are never added tog
 | `marketplace`, `vendor`, `settlement_status` | Commissions only. |
 | `plan`, `status`, `invoice_status` | Subscriptions only. |
 | `limit`, `cursor`, `sort` | Transaction lists only. |
+| `include_canceled` | Transaction lists only. With an unpaid `payment_status` (`not_paid` or `partially_paid`), canceled orders and reservations are left out unless this is `true`. Other filters keep canceled rows (marked `canceled: true`) unless it is `false`. |
 
-The summary, the series, the breakdowns and the transaction list are all computed from one filtered row set, so they always agree. The core acceptance suite checks this.
+The summary, the series, the breakdowns and the transaction list are all computed from one filtered row set, so they always agree. The core acceptance suite checks this. An unpaid transaction list leaves canceled rows out by default (see `include_canceled`), because a canceled order is never waiting for payment; the summary already excludes canceled rows from every amount, so the figures still agree.
 
 ## Test businesses
 
