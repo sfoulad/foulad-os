@@ -52,6 +52,7 @@ export const USER_MESSAGE: Record<FouladErrorCode, { en: string; ar: string }> =
  */
 export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
   business_suspended: { en: "This business is suspended. Changes are disabled until it is reactivated", ar: "هذا النشاط التجاري موقوف. التعديلات معطلة حتى تتم إعادة تفعيله" },
+  delivery_option_unavailable: { en: "This delivery option is no longer available. Please choose another.", ar: "خيار التوصيل هذا لم يعد متاحًا. يرجى اختيار خيار آخر." },
 }
 
 /** Predictable, machine-readable error used across REST, MCP and devices. */

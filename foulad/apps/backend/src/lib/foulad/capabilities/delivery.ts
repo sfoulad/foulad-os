@@ -40,12 +40,14 @@ async function zonesOf(ctx: any) {
   return out
 }
 
-export async function listOptions(ctx: any) {
+/** `tenant`: the tenant row when the caller already loaded it in this request (avoids reading it again). */
+export async function listOptions(ctx: any, tenant?: any) {
   const zones = await zonesOf(ctx)
   const ids = zones.flatMap((z) => z.option_ids)
   if (!ids.length) return []
   const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "shipping_option", fields: OPTION_FIELDS, filters: { id: ids } })
-  const cur = (await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId)).default_currency_code ?? "bhd"
+  const t = tenant && tenant.id === ctx.tenantId ? tenant : await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId)
+  const cur = t.default_currency_code ?? "bhd"
   return (data as any[])
     .filter((o) => !(o.rules ?? []).some((r: any) => r.attribute === "is_return" && String(r.value) === "true"))
     .map((o) => view(o, cur))
