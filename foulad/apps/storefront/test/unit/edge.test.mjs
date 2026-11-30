@@ -255,20 +255,26 @@ test("personalised responses are never cached: carts, customer calls, signed-in 
   assert.equal(log.filter((x) => x.path.startsWith("/store/carts/")).length, n + 1)
 })
 
-test("stale-if-error: public reads fall back to the last copy when Core fails", async () => {
+test("stale-if-error: allow-listed public reads fall back to the last copy; product reads (stock) never do; otherwise a 503 page", async () => {
   core()
   let w = (await fresh(workerFile)).default
   await get(w, "/products/tea")
-  // An hour later Core is down (5xx) or unreachable (the request throws).
-  const t = realNow() + 60 * 60 * 1000
+  // Ten minutes later Core fails for the tenant (5xx) and the product read (5xx): past fresh and revalidation windows.
+  const t = realNow() + 10 * 60 * 1000
   Date.now = () => t
-  core({ fail: { "/store/products": 503, "/store/sedra/delivery-options": "throw" }, headers: {} })
+  core({ fail: { "/store/sedra/tenant": 503 } })
   w = (await fresh(workerFile)).default
   let r = await get(w, "/products/tea")
-  // Tenant and site are past their stale windows too, so they come from Core (still up); products fall back.
   assert.equal(r.res.status, 200)
-  assert.match(r.body, /Tea pk_a/)
-  assert.match(r.res.headers.get("server-timing"), /core-products;dur=\d+;desc="stale-if-error"/)
+  assert.match(r.res.headers.get("server-timing"), /core-tenant;dur=\d+;desc="stale-if-error"/)
+  // Products carry prices and stock: a 5xx is never replaced by a stale copy (ten more minutes later).
+  Date.now = () => t + 10 * 60 * 1000
+  core({ fail: { "/store/products": 503 } })
+  w = (await fresh(workerFile)).default
+  r = await get(w, "/products/tea")
+  assert.notEqual(r.res.status, 200)
+  assert.doesNotMatch(r.body, /Tea pk_a/)
+  assert.doesNotMatch(r.res.headers.get("server-timing") ?? "", /core-products;[^,]*stale-if-error/)
   // Nothing cached and Core failing: no stale copy to serve, and no backend text reaches the shopper.
   Date.now = realNow
   cache = new FakeCache(); globalThis.caches = { default: cache }
@@ -277,6 +283,119 @@ test("stale-if-error: public reads fall back to the last copy when Core fails", 
   r = await get(w, "/products/tea")
   assert.ok(r.res.status >= 500)
   assert.doesNotMatch(r.body, /timed out|boom|Tea pk_a/)
+})
+
+// ---------- stale-if-error policy (owner decision 2026-11-30: one hour at most, public reads only) ----------
+
+test("stale-if-error windows: explicit allow-list, capped at one hour; stock, checkout and personal reads never", async () => {
+  const e = await fresh(edgeFile)
+  assert.equal(e.STALE_IF_ERROR_MAX_S, 3600)
+  const rule = (p) => e.edgeRule("GET", p, false)
+  const w = (p) => e.staleIfErrorWindow(rule(p), p)
+  assert.equal(w("/store/sedra/tenant"), 3600)
+  assert.equal(w("/store/sedra/site"), 3600)
+  assert.equal(w("/store/sedra/categories"), 3600)
+  assert.equal(w("/sedra/sites/resolve?address=x"), 15 * 60)
+  assert.equal(w("/store/products?region_id=r&fields=id,variants.inventory_quantity"), 0, "product reads carry stock")
+  assert.equal(w("/store/products?handle=tea"), 0, "product reads are not on the allow-list")
+  assert.equal(w("/store/sedra/delivery-options"), 0, "checkout data")
+  for (const r of e.EDGE_RULES) assert.ok((r.staleIfError ?? 0) <= 3600, r.name)
+  // Whatever a rule says, the window is capped at one hour and denied paths and stock fields get none.
+  const long = { name: "x", test: /./, fresh: 30, swr: 30, staleIfError: 6 * 3600 }
+  assert.equal(e.staleIfErrorWindow(long, "/store/sedra/anything"), 3600)
+  for (const p of ["/store/carts/c1", "/store/sedra/carts/c1/checkout-policy", "/store/payment-collections", "/store/sedra/payment-providers", "/store/customers/me", "/sedra/customer/account/profile", "/store/orders/o1", "/store/sedra/orders/o1", "/auth/customer/emailpass", "/store/shipping-options", "/store/sedra/inventory/levels", "/store/sedra/stock", "/store/sedra/availability", "/store/sedra/thing?fields=*variants.inventory_quantity", "/store/sedra/thing?fields=stocked_quantity"]) {
+    assert.equal(e.staleIfErrorWindow(long, p), 0, p)
+  }
+  assert.equal(e.staleIfErrorWindow(null, "/store/sedra/tenant"), 0)
+  assert.equal(e.staleIfErrorWindow({ ...long, staleIfError: undefined }, "/store/sedra/tenant"), 0, "absent means never")
+})
+
+test("stale-if-error request rules: any cookie, authorization, non-GET, or a cart/checkout/payment/account/customer/order path is excluded", async () => {
+  const e = await fresh(edgeFile)
+  const ok = (m, p, q = "", cookie = null, auth = null) => e.staleIfErrorRequest(m, p, q, cookie, auth).ok
+  assert.ok(ok("GET", "/"))
+  assert.ok(ok("GET", "/products/tea"))
+  assert.ok(ok("GET", "/shop/pages/about"))
+  assert.ok(ok("GET", "/search", "", "__cf_bm=x; _cfuvid=y; cf_clearance=z"), "Cloudflare's own bot cookies carry no Sedra state")
+  for (const cookie of ["fos_lang=ar", "fos_cart=cart_1", "fos_customer=t", "sedra_session=x", "anything=1", "fos_recent=tea"]) assert.equal(ok("GET", "/", "", cookie), false, cookie)
+  assert.equal(ok("GET", "/", "", null, "Bearer x"), false)
+  assert.equal(ok("POST", "/products"), false)
+  for (const p of ["/cart", "/checkout", "/checkout/return", "/account/login", "/order/o_1", "/shop/cart", "/shop/checkout/return", "/lang/ar", "/payment/return", "/customer"]) assert.equal(ok("GET", p), false, p)
+  assert.equal(ok("GET", "/", "?cart_id=c1"), false)
+  assert.equal(ok("GET", "/pages/x", "?preview=tok"), false)
+})
+
+test("stale-if-error ends one hour after a copy's revalidation window", async () => {
+  core()
+  let w = (await fresh(workerFile)).default
+  await get(w, "/search")
+  let t = realNow() + (30 + 30 + 3600 - 60) * 1000 // tenant: 30 s fresh + 30 s revalidation + 1 h, minus a minute
+  Date.now = () => t
+  core({ fail: { "/store/sedra/tenant": 503 } })
+  w = (await fresh(workerFile)).default
+  let r = await get(w, "/search")
+  assert.equal(r.res.status, 200, "inside the hour")
+  assert.match(r.res.headers.get("server-timing"), /core-tenant;dur=\d+;desc="stale-if-error"/)
+  t = realNow() + (30 + 30 + 3600 + 60) * 1000
+  w = (await fresh(workerFile)).default
+  r = await get(w, "/search")
+  assert.notEqual(r.res.status, 200, "past the hour: no stale copy")
+  assert.doesNotMatch(r.res.headers.get("server-timing") ?? "", /stale-if-error/)
+})
+
+test("stale-if-error is never used for a request with a cookie, authorization, or on a cart or checkout path", async () => {
+  core()
+  let w = (await fresh(workerFile)).default
+  await get(w, "/search")
+  const t = realNow() + 10 * 60_000
+  Date.now = () => t
+  core({ fail: { "/store/sedra/tenant": 503 } })
+  for (const opts of [{ cookie: "fos_lang=en" }, { cookie: "fos_cart=cart_1" }]) {
+    w = (await fresh(workerFile)).default
+    const r = await get(w, "/search", opts)
+    assert.notEqual(r.res.status, 200, JSON.stringify(opts))
+    assert.doesNotMatch(r.res.headers.get("server-timing") ?? "", /stale-if-error/, JSON.stringify(opts))
+  }
+  w = (await fresh(workerFile)).default
+  const ctx = ctxStub()
+  const res = await w.fetch(new Request("https://store.test/search", { headers: { authorization: "Bearer x" } }), ENV, ctx)
+  await res.text(); await Promise.allSettled(ctx.waits)
+  assert.notEqual(res.status, 200, "authorization")
+  for (const path of ["/cart", "/checkout"]) {
+    w = (await fresh(workerFile)).default
+    const r = await get(w, path)
+    assert.doesNotMatch(r.res.headers.get("server-timing") ?? "", /stale-if-error/, path)
+  }
+  // The same anonymous request with no cookie is still served from the copy.
+  w = (await fresh(workerFile)).default
+  assert.equal((await get(w, "/search")).res.status, 200)
+})
+
+test("a copy of a response marked private never backs a stale-if-error answer", async () => {
+  core({ headers: { "/store/sedra/tenant": { "cache-control": "private, max-age=30" } } })
+  const w = (await fresh(workerFile)).default
+  await get(w, "/search")
+  const t = realNow() + 10 * 60_000
+  Date.now = () => t
+  withCore((u) => (u.pathname === "/store/sedra/tenant" ? json({ message: "down" }, { status: 503 }) : null))
+  const r = await get(w, "/search") // same isolate: the private copy is in the isolate cache
+  assert.notEqual(r.res.status, 200)
+  assert.doesNotMatch(r.res.headers.get("server-timing") ?? "", /stale-if-error/)
+})
+
+test("responses with Set-Cookie or no-store are never stored, so never served stale", async () => {
+  for (const hd of [{ "set-cookie": "a=b" }, { "cache-control": "no-store" }]) {
+    cache = new FakeCache(); globalThis.caches = { default: cache }
+    Date.now = realNow
+    core({ headers: { "/store/sedra/tenant": hd } })
+    const w = (await fresh(workerFile)).default
+    await get(w, "/search")
+    const t = realNow() + 10 * 60_000
+    Date.now = () => t
+    withCore((u) => (u.pathname === "/store/sedra/tenant" ? json({ message: "down" }, { status: 503 }) : null))
+    const r = await get(w, "/search")
+    assert.notEqual(r.res.status, 200, JSON.stringify(hd))
+  }
 })
 
 test("a failing cart is never replaced by a stale copy", async () => {
@@ -526,4 +645,36 @@ test("a 4xx on revalidation evicts the stored copy (a removed business is not se
   w = (await fresh(workerFile)).default
   const r = await get(w, "/products/tea")
   assert.notEqual(r.res.status, 200, "the removed business's tenant was not served from a stale copy")
+})
+
+// ---------- phase B follow-up: Core's per-IP limit on the tenant read ----------
+
+test("a 429 from Core never evicts a cached copy and falls back to it like a 5xx", async () => {
+  core()
+  let w = (await fresh(workerFile)).default
+  await get(w, "/products/tea")
+  const t = realNow() + 10 * 60_000 // past fresh and stale-while-revalidate
+  Date.now = () => t
+  withCore((u) => (u.pathname === "/store/sedra/tenant" ? json({ message: "Too many requests" }, { status: 429 }) : null))
+  const r = await get(w, "/products/tea")
+  assert.equal(r.res.status, 200)
+  assert.match(r.res.headers.get("server-timing"), /core-tenant;dur=\d+;desc="stale-if-error"/)
+  w = (await fresh(workerFile)).default // new isolate: the copy is still in the data-centre cache
+  assert.equal((await get(w, "/products/tea")).res.status, 200)
+})
+
+test("Core calls, cached reads included, carry the shopper's signed IP when the Worker has the secret", async () => {
+  core()
+  const seen = []
+  withCore((u, init) => { if (u.pathname === "/store/sedra/tenant") seen.push(init.headers ?? {}); return null })
+  const w = (await fresh(workerFile)).default
+  const secret = "s".repeat(40)
+  const ctx = ctxStub()
+  await (await w.fetch(new Request("https://store.test/products/tea", { headers: { "cf-connecting-ip": "203.0.113.7" } }), { ...ENV, SEDRA_STOREFRONT_IP_SECRET: secret }, ctx)).text()
+  await Promise.allSettled(ctx.waits)
+  assert.equal(seen.length, 1)
+  const h = seen[0]
+  assert.equal(h["x-sedra-client-ip"], "203.0.113.7")
+  const { createHmac } = await import("node:crypto")
+  assert.equal(h["x-sedra-client-ip-sig"], createHmac("sha256", secret).update(`storefront:203.0.113.7.${h["x-sedra-client-ip-ts"]}`).digest("base64url"))
 })
