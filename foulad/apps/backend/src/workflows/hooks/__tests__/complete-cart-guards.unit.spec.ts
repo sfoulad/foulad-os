@@ -95,7 +95,8 @@ describe("completeCartWorkflow validate hook (webhook-driven and server-side com
     tenantsOfCart.mockResolvedValue(["strict"])
     const cart = { id: "cart_1", customer_id: null }
     await expect(webhookCompletion(container(cart, { order: "order_1" }), cart)).resolves.toBeUndefined()
-    await expect(webhookCompletion(container({ ...cart, completed_at: new Date() }), { ...cart, completed_at: new Date() })).resolves.toBeUndefined()
     expect(tenantsOfCart).not.toHaveBeenCalled()
+    // completed_at alone does not skip the check: only the order link does.
+    await expect(webhookCompletion(container({ ...cart, completed_at: new Date() }), { ...cart, completed_at: new Date() })).rejects.toMatchObject({ type: "not_allowed" })
   })
 })

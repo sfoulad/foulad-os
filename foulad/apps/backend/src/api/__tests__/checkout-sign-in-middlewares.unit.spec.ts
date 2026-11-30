@@ -138,7 +138,7 @@ describe("GET /store/sedra/carts/:id/checkout-policy (read before checkout detai
   it("marketplace cart with one vendor requiring sign-in: reason marketplace_strictest, explicit public fields only", async () => {
     tenantsOfCart.mockResolvedValue(["shop", "strict"])
     const o = await get({ id: "cart_1", customer_id: null })
-    expect(o.body).toEqual({ checkout: { sign_in_required: true, sign_in_available: true, reason: "marketplace_strictest", businesses: [{ handle: "strict", name: "strict" }], sign_in_methods: LIVE, may_checkout: false, refusal_reason: "sign_in_required" } })
+    expect(o.body).toEqual({ checkout: { sign_in_required: true, sign_in_available: true, reason: "marketplace_strictest", businesses: [{ handle: "strict", name: "strict" }], sign_in_methods: LIVE, password_registration: true, may_checkout: false, refusal_reason: "sign_in_required", user_message: { en: "Sign in to place your order", ar: "سجّل الدخول لإتمام طلبك" } } })
   })
   it("default business: guest checkout, no notice", async () => {
     tenantsOfCart.mockResolvedValue(["shop"])

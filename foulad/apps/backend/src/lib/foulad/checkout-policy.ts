@@ -34,8 +34,33 @@ export function liveSignInMethods(): SignInMethods {
   return { email: !!p.email, apple: !!p.apple, google: !!p.google, phone: !!p.phone }
 }
 
-/** Shown to merchants (app, assistants) when sign-in is required but customers cannot sign in right now. */
-export const SIGN_IN_UNAVAILABLE_WARNING = "Checkout is refused for this business until a customer sign-in method is available, because it requires customers to sign in."
+/**
+ * Email and password registration (Medusa emailpass, medusa-config.ts) is always open and is not a counted sign-in
+ * method: while no counted method is live, a shopper can still register with email and password, sign in, and
+ * check out (an unverified email; ADR 0012). The storefront links to it when this is true.
+ */
+export const PASSWORD_REGISTRATION_OPEN = true
+
+/**
+ * All checkout-authentication wording, in one place. The owner is still deciding whether unverified email and
+ * password accounts satisfy a requirement; if that changes, change PASSWORD_REGISTRATION_OPEN and this copy only.
+ * Clients show user_message from the API (the storefront's sign_in_unavailable notice too).
+ */
+export const CHECKOUT_AUTH_COPY = {
+  /** To merchants (app, assistants): sign-in required while no counted customer sign-in method is live. */
+  merchant_unavailable: "Shoppers must have an account to check out. Only email and password registration is available right now.",
+  shopper: {
+    sign_in_required: { message: "Please sign in to complete your order.", user_message: { en: "Sign in to place your order", ar: "سجّل الدخول لإتمام طلبك" } },
+    cart_not_signed_in: { message: "Sign in with the account this cart belongs to, then place your order.", user_message: { en: "Sign in with your account to place your order", ar: "سجّل الدخول بحسابك لإتمام طلبك" } },
+    sign_in_unavailable: {
+      message: "This store requires an account to order. Create one with email and password, or contact the store.",
+      user_message: { en: "This store requires an account to order. Create one with email and password, or contact the store.", ar: "يتطلب هذا المتجر حسابًا لإتمام الطلب. أنشئ حسابًا بالبريد الإلكتروني وكلمة المرور، أو تواصل مع المتجر." },
+    },
+  },
+} as const
+
+/** @deprecated name kept for callers; see CHECKOUT_AUTH_COPY.merchant_unavailable. */
+export const SIGN_IN_UNAVAILABLE_WARNING = CHECKOUT_AUTH_COPY.merchant_unavailable
 
 /** Pure policy resolution (unit-tested). The merchant's requirement is reported and enforced as set, never dropped. */
 export function resolveCheckoutPolicy(settings: any, methods: SignInMethods, requireByDefault: boolean) {
@@ -88,11 +113,22 @@ export type CartCheckoutPolicy = CheckoutPolicy & {
 /**
  * The policy that governs a cart: the strictest of the businesses in it, that is the business that owns the cart's
  * sales channel and, for a marketplace cart, every vendor with an item in it (same set as the commercial lock).
- * Strict: a failed marketplace listings lookup fails closed (503 unavailable) instead of dropping a vendor.
+ * Strict: a failed marketplace listings lookup is retried once, then fails closed (503 unavailable) instead of
+ * dropping a vendor. This applies to every marketplace cart, also one where every business allows guests.
  * null when the cart belongs to no business (no-op).
  */
+/** Strict business list of a cart, with one retry of a failed (503 unavailable) marketplace listings read. */
+async function cartTenantsWithRetry(c: any, cartId: string): Promise<string[]> {
+  try {
+    return await tenantsOfCart(c, cartId, { strict: true })
+  } catch (e: any) {
+    if (e?.code !== "unavailable") throw e
+    return await tenantsOfCart(c, cartId, { strict: true })
+  }
+}
+
 export async function checkoutPolicyOfCart(c: any, cartId: string, methods: SignInMethods = liveSignInMethods()): Promise<CartCheckoutPolicy | null> {
-  const ids: string[] = await tenantsOfCart(c, cartId, { strict: true })
+  const ids = await cartTenantsWithRetry(c, cartId)
   if (!ids.length) return null
   const tenants = c.resolve(TENANT_MODULE)
   let chosen: CheckoutPolicy | null = null
@@ -156,7 +192,7 @@ export async function cartCheckoutNotice(c: any, cartId: string, customerId: str
   const policy = await checkoutPolicyOfCart(c, cartId)
   const sign_in_methods = policy?.sign_in_methods ?? liveSignInMethods()
   if (!policy || !policy.sign_in_required) {
-    return { sign_in_required: false, sign_in_available: anyMethod(sign_in_methods), reason: null, businesses: [], sign_in_methods, may_checkout: true, refusal_reason: null }
+    return { sign_in_required: false, sign_in_available: anyMethod(sign_in_methods), reason: null, businesses: [], sign_in_methods, password_registration: PASSWORD_REGISTRATION_OPEN, may_checkout: true, refusal_reason: null, user_message: null }
   }
   const r = await mayCompleteCart(c, cartId, policy, customerId)
   const reason = !policy.sign_in_available ? "sign_in_unavailable" : policy.tenant_ids.length > 1 ? "marketplace_strictest" : "business_policy"
@@ -166,37 +202,30 @@ export async function cartCheckoutNotice(c: any, cartId: string, customerId: str
     reason: reason as "business_policy" | "marketplace_strictest" | "sign_in_unavailable",
     businesses: policy.requiring.map(({ handle, name }) => ({ handle, name })),
     sign_in_methods,
+    password_registration: PASSWORD_REGISTRATION_OPEN,
     may_checkout: r.ok,
     refusal_reason: r.ok ? null : r.reason,
+    // What to tell this shopper (CHECKOUT_AUTH_COPY), so clients do not keep their own copy of the wording.
+    user_message: r.ok ? null : { ...CHECKOUT_AUTH_COPY.shopper[r.reason].user_message },
   }
-}
-
-const UNAVAILABLE_MESSAGE = {
-  en: "This store requires an account to place an order, and sign-in isn't available right now. Please contact the store.",
-  ar: "يتطلب هذا المتجر حسابًا لإتمام الطلب، وتسجيل الدخول غير متاح حاليًا. يرجى التواصل مع المتجر.",
 }
 
 /**
  * Refusal for the store routes: Medusa-style top-level fields plus Sedra's error envelope (sendError shape), with
- * user_message as { en, ar } like errors.ts USER_MESSAGE.
+ * user_message as { en, ar } like errors.ts USER_MESSAGE. Wording: CHECKOUT_AUTH_COPY.
  * - sign_in_required: 401 (not signed in; sign in and retry).
  * - cart_not_signed_in: 403 (signed in, but the cart is not this customer's account cart).
- * - sign_in_unavailable: 403 (no sign-in method is live; checkout cannot proceed; contact the store).
+ * - sign_in_unavailable: 403 (no counted sign-in method is live; register with email and password or contact the store).
  */
 export function signInRefusal(reason: SignInRefusalReason, methods: SignInMethods, businesses?: { handle: string; name: string }[]) {
-  const details = { reason, sign_in_methods: methods, ...(businesses?.length ? { businesses } : {}) }
-  if (reason === "sign_in_unavailable") {
-    const error = new FouladError("forbidden", UNAVAILABLE_MESSAGE.en, details).toJSON()
-    return { status: 403, body: { ok: false, status: "error", type: "not_allowed", code: "sign_in_required", message: UNAVAILABLE_MESSAGE.en, error: { ...error, user_message: UNAVAILABLE_MESSAGE } } }
+  const details = { reason, sign_in_methods: methods, password_registration: PASSWORD_REGISTRATION_OPEN, ...(businesses?.length ? { businesses } : {}) }
+  const copy = CHECKOUT_AUTH_COPY.shopper[reason]
+  const unauth = reason === "sign_in_required"
+  const error = new FouladError(unauth ? "unauthenticated" : "forbidden", copy.message, details).toJSON()
+  return {
+    status: unauth ? 401 : 403,
+    body: { ok: false, status: "error", type: unauth ? "unauthorized" : "not_allowed", code: "sign_in_required", message: copy.message, error: { ...error, user_message: { ...copy.user_message } } },
   }
-  if (reason === "cart_not_signed_in") {
-    const message = "Sign in with the account this cart belongs to, then place your order."
-    const error = new FouladError("forbidden", message, details).toJSON()
-    return { status: 403, body: { ok: false, status: "error", type: "not_allowed", code: "sign_in_required", message, error: { ...error, user_message: { en: "Sign in with your account to place your order", ar: "سجّل الدخول بحسابك لإتمام طلبك" } } } }
-  }
-  const message = "Please sign in to complete your order."
-  const error = new FouladError("unauthenticated", message, details).toJSON()
-  return { status: 401, body: { ok: false, status: "error", type: "unauthorized", code: "sign_in_required", message, error: { ...error, user_message: { en: "Sign in to place your order", ar: "سجّل الدخول لإتمام طلبك" } } } }
 }
 
 /** @deprecated use signInRefusal (status + body). Kept for callers of the 401 body. */
@@ -206,7 +235,5 @@ export function signInRequiredBody(reason: SignInRefusalReason, methods: SignInM
 
 /** Message for the completion hook (MedusaError, no HTTP response): the reason is machine-readable at the end. */
 export function signInRefusalMessage(reason: SignInRefusalReason) {
-  return reason === "sign_in_unavailable"
-    ? `${UNAVAILABLE_MESSAGE.en} Reason: sign_in_unavailable`
-    : `Please sign in to complete your order. Reason: ${reason}`
+  return `${CHECKOUT_AUTH_COPY.shopper[reason].message} Reason: ${reason}`
 }

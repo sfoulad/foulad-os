@@ -13,8 +13,10 @@ check out. Marketplace carts can contain products from several businesses with d
 2. **A merchant's sign-in requirement is never silently bypassed.** If no supported customer
    sign-in method is available, checkout is prevented and the reason is explained; it is never let
    through as a guest. The fail-safe is removed. Saving "sign-in required" while no method is live is
-   allowed (it is the merchant's explicit choice); the response carries a warning that checkout is
-   refused until a method is available.
+   allowed (it is the merchant's explicit choice); the response carries a warning: "Shoppers must
+   have an account to check out. Only email and password registration is available right now."
+   Guests are refused; a shopper who registers with email and password can sign in and check out
+   (see below).
 3. **Marketplace carts follow the strictest policy among participating merchants** (the storefront
    owner and every vendor with an item in the cart), and this is communicated before checkout
    details are collected.
@@ -28,12 +30,17 @@ an explicit `true` or `false` keeps its meaning.
 | --- | --- | --- |
 | Payment-session creation | `POST /store/payment-collections/{id}/payment-sessions`, `checkoutSignInSessionGuard` (customer authentication added to this route, unauthenticated requests allowed) | Same as completion: the requester must be the signed-in customer who owns the account cart, so nobody else can start a session on someone's cart. Runs before any gateway takes money. Device vending carts never use this route (Core creates their sessions directly). |
 | Cart completion (HTTP) | `POST /store/carts/{id}/complete`, `checkoutSignInGuard` | The requester must be the signed-in customer who owns the account cart. |
-| Cart completion (any path) | `completeCartWorkflow` validate hook, `workflows/hooks/complete-cart-guards.ts` | Cart-level rule for payment webhooks and server-side completions (no requester): the cart must belong to a registered customer account; device vending carts with a server-stored vend transaction for that exact cart are exempt (cart metadata never counts). Skipped when the cart already has its order (webhook redelivery returns the existing order). |
+| Cart completion (any path) | `completeCartWorkflow` validate hook, `workflows/hooks/complete-cart-guards.ts` | Cart-level rule for payment webhooks and server-side completions (no requester): the cart must belong to a registered customer account; device vending carts with a server-stored vend transaction for that exact cart are exempt (cart metadata never counts). Skipped when the cart already has its order, decided by the order link alone, not `completed_at` (webhook redelivery returns the existing order). |
 | Before checkout details | `GET /store/sedra/carts/{id}/checkout-policy` | Read-only: the effective policy for the cart and the requester. |
 
 The cart's policy is the strictest of its businesses (`checkoutPolicyOfCart`). The business list is
-read strictly: if the marketplace listings cannot be read, the request fails closed with
-`503 unavailable` instead of dropping a vendor's requirement.
+read strictly: if the marketplace listings cannot be read, the read is retried once, then the
+request fails closed with `503 unavailable` instead of dropping a vendor's requirement. Strict reading
+applies to every marketplace cart, including one where every business is on the default (guest
+checkout): while the listings read keeps failing, `POST /store/carts/{id}/complete` and payment-session
+creation answer 503 for that cart too. A webhook completion in that state fails, and if the payment was
+already captured, `completeCartWorkflow`'s compensation refunds it (see Money safety). Accepted: a
+temporary outage must not drop a vendor's requirement.
 
 **A signed-in customer who owns the cart meets the requirement, so letting them check out is not a
 bypass** (lead decision, 2026-11-30). This holds even while no sign-in method is live (they are already
@@ -49,9 +56,12 @@ register) is always open and is not counted. It is reachable from the Sedra stor
 with a password" on the sign-in page and `/account/register` create and sign in a customer with
 `has_account = true` (the email is not verified). A guest can therefore create an account this way,
 the storefront attaches the cart to it on sign-in, and the cart then satisfies the requirement. This is
-accepted: it is a real registered account. While no counted method is live, the storefront's
-`sign_in_unavailable` notice does not link to the password pages, but a shopper who finds them can
-still register. (The Sedra Apple app was not checked from this repository.)
+accepted: it is a real registered account. The owner is still deciding whether unverified email and
+password accounts should satisfy a requirement, so all the wording (merchant warning and shopper
+messages) lives in one place, `CHECKOUT_AUTH_COPY` and `PASSWORD_REGISTRATION_OPEN` in
+`checkout-policy.ts`. The cart policy response and refusals carry `password_registration` and the
+shopper `user_message`; the storefront shows that message and links to `/account/register` when
+password registration is open. (The Sedra Apple app was not checked from this repository.)
 
 **Error codes** (store routes; top-level `code` is always `sign_in_required`, the reason is in
 `error.details.reason`, `error.user_message` is `{ en, ar }`):
@@ -60,9 +70,9 @@ still register. (The Sedra Apple app was not checked from this repository.)
 | --- | --- | --- | --- |
 | `sign_in_required` | 401 | `unauthenticated` | Not signed in; sign in and retry. |
 | `cart_not_signed_in` | 403 | `forbidden` | Signed in, but the cart is not this customer's account cart. |
-| `sign_in_unavailable` | 403 | `forbidden` | The store requires an account and sign-in is not available right now; contact the store. |
+| `sign_in_unavailable` | 403 | `forbidden` | No counted sign-in method is live: "This store requires an account to order. Create one with email and password, or contact the store." |
 
-`error.details` also carries `sign_in_methods` and, when known, `businesses: [{ handle, name }]`
+`error.details` also carries `sign_in_methods`, `password_registration` and, when known, `businesses: [{ handle, name }]`
 (the businesses that require sign-in). The completion hook throws `not_allowed` with
 `Reason: <reason>` at the end of the message.
 
@@ -70,7 +80,7 @@ Cart policy response (`GET /store/sedra/carts/{id}/checkout-policy`, fixed publi
 `fields` parameter):
 `{ checkout: { sign_in_required, sign_in_available, reason: null | "business_policy" |
 "marketplace_strictest" | "sign_in_unavailable", businesses: [{ handle, name }], sign_in_methods,
-may_checkout, refusal_reason } }`.
+password_registration, may_checkout, refusal_reason, user_message: null | { en, ar } } }`.
 The Sedra storefront shows the notice above the contact and address form (English and Arabic) and
 hides the forms when the shopper cannot check out.
 

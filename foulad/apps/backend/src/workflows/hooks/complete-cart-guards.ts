@@ -4,8 +4,8 @@ import { assertCartMayComplete } from "../../lib/foulad/address/checkout-guard"
 import { cartSignInCheck, signInRefusalMessage } from "../../lib/foulad/checkout-policy"
 
 /** The cart already became an order (webhook redelivery, retry): completion returns that order, nothing new is placed. */
-async function alreadyCompleted(container: any, cart: any, id: string) {
-  if (cart?.completed_at) return true
+async function alreadyCompleted(container: any, id: string) {
+  // The order link alone decides: it is the record that an order exists for this cart (completed_at is not used).
   const { data } = await container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "order_cart", fields: ["order_id"], filters: { cart_id: id } })
   return !!(data as any[])[0]?.order_id
 }
@@ -22,7 +22,7 @@ export async function validateCartCompletion({ input, cart }: { input: any; cart
   // Checkout authentication policy, cart-level: a cart that needs sign-in (strictest business in it) only becomes an
   // order for a registered customer account, also when a payment webhook completes it. The HTTP route also checks
   // the requester (lib/foulad/checkout-sign-in-guards.ts). Not re-checked for a cart that already has its order.
-  if (await alreadyCompleted(container, cart, id)) return
+  if (await alreadyCompleted(container, id)) return
   const r = await cartSignInCheck(container, id)
   if (!r.ok) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, signInRefusalMessage(r.reason))
 }

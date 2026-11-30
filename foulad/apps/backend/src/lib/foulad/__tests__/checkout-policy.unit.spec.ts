@@ -5,7 +5,7 @@ jest.mock("../onboarding/commercial-gate", () => ({ tenantsOfCart: (...a: any[])
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { DEVICE_MODULE } from "../../../modules/device"
-import { cartCheckoutNotice, cartSignInCheck, checkoutPolicy, checkoutPolicyOfCart, mayCompleteCart, resolveCheckoutPolicy, setGuestCheckout, signInRefusal, signInRefusalMessage, signInRequiredBody } from "../checkout-policy"
+import { CHECKOUT_AUTH_COPY, cartCheckoutNotice, cartSignInCheck, checkoutPolicy, checkoutPolicyOfCart, mayCompleteCart, resolveCheckoutPolicy, setGuestCheckout, signInRefusal, signInRefusalMessage, signInRequiredBody } from "../checkout-policy"
 
 const LIVE = { email: true, apple: false, google: false, phone: false }
 const NONE = { email: false, apple: false, google: false, phone: false }
@@ -27,7 +27,7 @@ describe("checkout sign-in policy", () => {
   it("a requirement is never dropped while no sign-in method is live: checkout is blocked instead (decision 2)", () => {
     const p: any = resolveCheckoutPolicy({ checkout: { guest_checkout: false } }, NONE, false)
     expect(p).toMatchObject({ guest_checkout: false, sign_in_required: true, sign_in_available: false, checkout_blocked_reason: "sign_in_unavailable" })
-    expect(p.warning).toMatch(/refused/)
+    expect(p.warning).toBe("Shoppers must have an account to check out. Only email and password registration is available right now.")
     expect(p.not_enforced_reason).toBeUndefined()
   })
   it("default for a new business is guest checkout, also with no sign-in method live (decision 1)", () => {
@@ -61,12 +61,12 @@ describe("setGuestCheckout", () => {
     await setGuestCheckout(f.c, "t1", null, LIVE)
     expect(f.updates[0].settings.checkout).toEqual({})
   })
-  it("stores the merchant's requirement while customers cannot sign in, with a warning that checkout is refused", async () => {
+  it("stores the merchant's requirement while customers cannot sign in, with a warning that only email and password registration is available", async () => {
     const f = fake({})
     const p: any = await setGuestCheckout(f.c, "t1", false, NONE)
     expect(f.updates[0].settings).toEqual({ checkout: { guest_checkout: false } })
     expect(p).toMatchObject({ sign_in_required: true, sign_in_available: false, checkout_blocked_reason: "sign_in_unavailable" })
-    expect(p.warning).toMatch(/refused .*until a customer sign-in method is available/)
+    expect(p.warning).toBe(CHECKOUT_AUTH_COPY.merchant_unavailable)
   })
 })
 
@@ -143,6 +143,20 @@ describe("cart-level rule (payment webhooks, payment sessions)", () => {
     tenantsOfCart.mockRejectedValue(Object.assign(new Error("x"), { code: "unavailable" }))
     await expect(cartSignInCheck(make(null).c, "c1")).rejects.toMatchObject({ code: "unavailable" })
   })
+  it("a failed listings read is retried once before failing closed", async () => {
+    const { FouladError } = jest.requireActual("../errors")
+    tenantsOfCart.mockRejectedValueOnce(new FouladError("unavailable", "x")).mockResolvedValueOnce(["strict"])
+    expect((await checkoutPolicyOfCart(make(null).c, "c1"))?.sign_in_required).toBe(true)
+    expect(tenantsOfCart).toHaveBeenCalledTimes(2)
+    tenantsOfCart.mockReset()
+    tenantsOfCart.mockRejectedValue(new FouladError("unavailable", "x"))
+    await expect(checkoutPolicyOfCart(make(null).c, "c1")).rejects.toMatchObject({ code: "unavailable" })
+    expect(tenantsOfCart).toHaveBeenCalledTimes(2)
+    tenantsOfCart.mockReset()
+    tenantsOfCart.mockRejectedValue(new Error("boom"))
+    await expect(checkoutPolicyOfCart(make(null).c, "c1")).rejects.toThrow("boom")
+    expect(tenantsOfCart).toHaveBeenCalledTimes(1)
+  })
   it("no sign-in method live: a guest cart is refused with sign_in_unavailable (decision 2)", async () => {
     tenantsOfCart.mockResolvedValue(["strict"])
     const c = make({ id: "c1", customer_id: null }).c
@@ -153,7 +167,7 @@ describe("cart-level rule (payment webhooks, payment sessions)", () => {
   it("cart notice before checkout details: marketplace with one requiring vendor says marketplace_strictest", async () => {
     tenantsOfCart.mockResolvedValue(["market", "shop", "strict"])
     const n = await cartCheckoutNotice(make({ id: "c1", customer_id: null }).c, "c1", null)
-    expect(n).toMatchObject({ sign_in_required: true, sign_in_available: true, reason: "marketplace_strictest", businesses: [{ handle: "strict", name: "STRICT" }], may_checkout: false, refusal_reason: "sign_in_required" })
+    expect(n).toMatchObject({ sign_in_required: true, sign_in_available: true, reason: "marketplace_strictest", businesses: [{ handle: "strict", name: "STRICT" }], password_registration: true, may_checkout: false, refusal_reason: "sign_in_required", user_message: CHECKOUT_AUTH_COPY.shopper.sign_in_required.user_message })
     expect(Object.keys(n.businesses[0]).sort()).toEqual(["handle", "name"])
   })
   it("cart notice: single business policy, guest default, unavailable", async () => {
@@ -163,7 +177,7 @@ describe("cart-level rule (payment webhooks, payment sessions)", () => {
     expect(await cartCheckoutNotice(make({ id: "c1" }).c, "c1", null)).toMatchObject({ sign_in_required: false, reason: null, businesses: [], may_checkout: true })
     tenantsOfCart.mockResolvedValue(["market", "strict"])
     providers.mockReturnValue(NONE)
-    expect(await cartCheckoutNotice(make({ id: "c1", customer_id: null }).c, "c1", null)).toMatchObject({ sign_in_required: true, sign_in_available: false, reason: "sign_in_unavailable", may_checkout: false, refusal_reason: "sign_in_unavailable" })
+    expect(await cartCheckoutNotice(make({ id: "c1", customer_id: null }).c, "c1", null)).toMatchObject({ sign_in_required: true, sign_in_available: false, reason: "sign_in_unavailable", may_checkout: false, refusal_reason: "sign_in_unavailable", password_registration: true, user_message: CHECKOUT_AUTH_COPY.shopper.sign_in_unavailable.user_message })
   })
   it("refusals: 401 sign_in_required, 403 cart_not_signed_in, 403 sign_in_unavailable with an English and Arabic explanation", () => {
     expect(signInRefusal("sign_in_required", LIVE).status).toBe(401)
@@ -171,8 +185,9 @@ describe("cart-level rule (payment webhooks, payment sessions)", () => {
     const u: any = signInRefusal("sign_in_unavailable", NONE, [{ handle: "strict", name: "Strict" }])
     expect(u.status).toBe(403)
     expect(u.body).toMatchObject({ code: "sign_in_required", error: { code: "forbidden", details: { reason: "sign_in_unavailable", businesses: [{ handle: "strict", name: "Strict" }] } } })
-    expect(u.body.error.user_message.en).toMatch(/requires an account.*sign-in isn't available.*contact the store/i)
-    expect(u.body.error.user_message.ar).toMatch(/تسجيل الدخول غير متاح/)
+    expect(u.body.error.user_message.en).toBe("This store requires an account to order. Create one with email and password, or contact the store.")
+    expect(u.body.error.user_message.ar).toMatch(/البريد الإلكتروني وكلمة المرور/)
+    expect(u.body.error.details.password_registration).toBe(true)
     expect(signInRefusalMessage("sign_in_unavailable")).toMatch(/Reason: sign_in_unavailable$/)
     for (const r of ["sign_in_required", "cart_not_signed_in", "sign_in_unavailable"] as const) {
       const um = signInRefusal(r, LIVE).body.error.user_message
