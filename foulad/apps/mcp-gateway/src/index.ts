@@ -141,8 +141,8 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
     return { props, hash, api: new FouladApi(this.env.FOULAD_API_URL, props.apiToken) }
   }
 
-  /** The caller's catalogue (cached 60 s per credential). Without `a`, the opener's, while a new session starts. */
-  private async catalog(a: { hash: string; api: FouladApi } | undefined = this.startAuth): Promise<Catalog> {
+  /** The catalogue of the given credential (cached 60 s per credential). Callers always name the credential. */
+  private async catalog(a: { hash: string; api: FouladApi } | undefined): Promise<Catalog> {
     if (!a) throw new Error("Not authenticated")
     if (this.catalog_ && this.catalog_.hash === a.hash && Date.now() - this.catalog_.at < 60_000) return this.catalog_.value
     const value = await a.api.catalog()
@@ -156,7 +156,7 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
     // The credential is the session opener's (startAuth, a new session only); without it, no workspace text.
     let offered = false
     try {
-      offered = !!this.startAuth && hasWorkspace(await this.catalog())
+      offered = !!this.startAuth && hasWorkspace(await this.catalog(this.startAuth))
     } catch {
       /* the catalogue is unavailable: no workspace text */
     }
