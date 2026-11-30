@@ -17,6 +17,20 @@ export class StoreApiError extends Error {
   }
 }
 
+/**
+ * Time limits for Store API calls (SFX-15): a stalled backend (about 15 s at a Railway boot) must not hang every page.
+ * Reads give up after 3 s, writes after 10 s; placing an order gets 20 s so a slow payment is not cut off mid-way.
+ * A timeout or network failure becomes a 503 StoreApiError, which the Worker renders as a branded "try again" page.
+ */
+const timeoutFor = (method: string, path: string) => (method === "GET" ? 3_000 : /\/complete$/.test(path) ? 20_000 : 10_000)
+async function send(url: string, init: RequestInit, ms: number) {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(ms) })
+  } catch {
+    throw new StoreApiError(503, "Store API unavailable", { reason: "unavailable" })
+  }
+}
+
 // Isolate-local cache for PUBLIC catalog reads only (never carts, customers, orders).
 const publicCache = new Map<string, { at: number; value: any }>()
 const PUBLIC_TTL_MS = 30_000
@@ -30,7 +44,7 @@ export class Store {
       const hit = publicCache.get(key)
       if (hit && Date.now() - hit.at < PUBLIC_TTL_MS) return hit.value
     }
-    const res = await fetch(this.env.MEDUSA_URL.replace(/\/$/, "") + path, {
+    const res = await send(this.env.MEDUSA_URL.replace(/\/$/, "") + path, {
       method,
       headers: {
         "content-type": "application/json",
@@ -38,7 +52,7 @@ export class Store {
         ...(opts.auth && this.customerToken ? { authorization: `Bearer ${this.customerToken}` } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
-    })
+    }, timeoutFor(method, path))
     const json: any = await res.json().catch(() => ({}))
     if (!res.ok) throw new StoreApiError(res.status, json?.message ?? `HTTP ${res.status}`, json)
     if (opts.publicCache && method === "GET") {
@@ -146,11 +160,11 @@ export class Store {
   }
   /** Sedra customer account API (/sedra/customer/*): this store's view (publishable key) or the central one (no key). */
   async customer(method: string, path: string, body?: unknown, opts: { central?: boolean } = {}) {
-    const res = await fetch(`${this.env.MEDUSA_URL.replace(/\/$/, "")}/sedra/customer${path}`, {
+    const res = await send(`${this.env.MEDUSA_URL.replace(/\/$/, "")}/sedra/customer${path}`, {
       method,
       headers: { "content-type": "application/json", ...(!opts.central && this.env.PUBLISHABLE_KEY ? { "x-publishable-api-key": this.env.PUBLISHABLE_KEY } : {}), ...(this.customerToken ? { authorization: `Bearer ${this.customerToken}` } : {}) },
       body: body ? JSON.stringify(body) : undefined,
-    })
+    }, timeoutFor(method, path))
     const json: any = await res.json().catch(() => ({}))
     if (!res.ok) throw new StoreApiError(res.status, json?.error?.user_message?.en ?? json?.error?.message ?? `HTTP ${res.status}`, json)
     return json

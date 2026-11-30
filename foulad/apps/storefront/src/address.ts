@@ -17,7 +17,7 @@ const TTL = 60_000
 async function resolve(env: Env, address: string) {
   const hit = cache.get(address)
   if (hit && Date.now() - hit.at < TTL) return hit.v
-  const r = await fetch(`${env.MEDUSA_URL.replace(/\/$/, "")}/sedra/sites/resolve?address=${encodeURIComponent(address)}`)
+  const r = await fetch(`${env.MEDUSA_URL.replace(/\/$/, "")}/sedra/sites/resolve?address=${encodeURIComponent(address)}`, { signal: AbortSignal.timeout(3_000) })
   const v = r.ok ? await r.json().catch(() => null) : null
   if (cache.size > 2000) cache.clear()
   cache.set(address, { at: Date.now(), v })
@@ -46,7 +46,13 @@ export async function handleAddress(app: Fetcher, req: Request, env: Env, ctx: a
   if (first === "account") return hub.fetch(req, env, ctx)
   const address = first.toLowerCase()
   if (!/^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/.test(address)) return new Response("Not found", { status: 404 })
-  let site = await resolve(env, address)
+  let site
+  try {
+    site = await resolve(env, address)
+  } catch {
+    // Backend unreachable or slow: a temporary condition, not a missing website.
+    return new Response("Temporarily unavailable. Please try again. / غير متاح مؤقتًا. يرجى المحاولة مرة أخرى.", { status: 503, headers: { "retry-after": "30", "cache-control": "no-store", "content-type": "text/plain; charset=utf-8" } })
+  }
   if (!site) {
     // Draft previews of internal test businesses: resolved privately with the preview token, never cached.
     const tok = url.searchParams.get("preview") ?? /(?:^|;\s*)fos_preview=([A-Za-z0-9_-]{10,200})/.exec(req.headers.get("cookie") ?? "")?.[1]

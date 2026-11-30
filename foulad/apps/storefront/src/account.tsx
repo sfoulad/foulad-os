@@ -31,7 +31,8 @@ const EN = {
   status: { received: "Received", preparing: "Being prepared", shipped: "On the way", delivered: "Delivered", canceled: "Cancelled" } as Record<string, string>,
   pay: { not_paid: "Not paid", partially_paid: "Partly paid", paid: "Paid", partially_refunded: "Partly refunded", refunded: "Refunded" } as Record<string, string>,
   back_to_store: "Back to the store", upcoming: "Upcoming", past: "Past", unavailable: "No longer available",
-  signin_unavailable: "Sign-in is not available yet. You can still order as a guest.", guest: "Continue as guest", terms_note: "By continuing you agree to the", terms: "Terms", notifications: "Notifications", help: "Help and support", welcome: "Welcome",
+  signin_unavailable: "Sign-in is not available yet. You can still order as a guest.", error_wait: "Please wait a few seconds before asking for another code.",
+  error_code: "That code did not work. Check it or ask for a new one.", error_signin: "We could not sign you in. Please try again.", guest: "Continue as guest", terms_note: "By continuing you agree to the", terms: "Terms", notifications: "Notifications", help: "Help and support", welcome: "Welcome",
 }
 const AR: typeof EN = {
   account: "حسابي", sign_in: "تسجيل الدخول", continue_apple: "المتابعة باستخدام Apple", continue_google: "المتابعة باستخدام Google", continue_email: "المتابعة بالبريد الإلكتروني",
@@ -49,7 +50,8 @@ const AR: typeof EN = {
   status: { received: "تم الاستلام", preparing: "قيد التجهيز", shipped: "في الطريق", delivered: "تم التسليم", canceled: "ملغى" },
   pay: { not_paid: "غير مدفوع", partially_paid: "مدفوع جزئيًا", paid: "مدفوع", partially_refunded: "مسترد جزئيًا", refunded: "مسترد" },
   back_to_store: "العودة إلى المتجر", upcoming: "القادمة", past: "السابقة", unavailable: "لم يعد متاحًا",
-  signin_unavailable: "تسجيل الدخول غير متاح بعد. يمكنك الطلب كضيف.", guest: "المتابعة كضيف", terms_note: "بالمتابعة فإنك توافق على", terms: "الشروط", notifications: "الإشعارات", help: "المساعدة والدعم", welcome: "أهلًا بك",
+  signin_unavailable: "تسجيل الدخول غير متاح بعد. يمكنك الطلب كضيف.", error_wait: "يرجى الانتظار بضع ثوانٍ قبل طلب رمز جديد.",
+  error_code: "لم ينجح هذا الرمز. تحقق منه أو اطلب رمزًا جديدًا.", error_signin: "تعذّر تسجيل دخولك. يرجى المحاولة مرة أخرى.", guest: "المتابعة كضيف", terms_note: "بالمتابعة فإنك توافق على", terms: "الشروط", notifications: "الإشعارات", help: "المساعدة والدعم", welcome: "أهلًا بك",
 }
 export const accountText = (l: Locale) => (l === "ar" ? AR : EN)
 type T = typeof EN
@@ -59,6 +61,13 @@ const COOKIE = { httpOnly: true, secure: true, sameSite: "Lax" as const }
 /* ------------------------------------------------------------------ shared components */
 
 const PROVIDER_ICON = { apple: "", google: "G", email: "✉︎" }
+/**
+ * Sign-in errors in the shopper's language (SFX-15): Core's English reasons are mapped to translated messages and the
+ * original text is never shown.
+ */
+export const authError = (t: T, raw: string) =>
+  /not available|not configured/i.test(raw) ? t.signin_unavailable : /wait|too many|rate/i.test(raw) ? t.error_wait : /code|expired|invalid/i.test(raw) ? t.error_code : t.error_signin
+
 /**
  * Only the sign-in methods the providers endpoint reports as available are shown (SFX-07): the email code form when
  * email is configured, Apple and Google when their web clients are, the central Sedra account when it can sign anyone
@@ -70,7 +79,7 @@ export const SignInChoices: FC<{ t: T; providers: any; base: string; next?: stri
   <div class="auth-card">
     <h1>{t.sign_in}</h1>
     <p class="muted">{t.one_account}</p>
-    {error ? <div class="alert">{error}</div> : null}
+    {error ? <div class="alert" role="alert">{authError(t, error)}</div> : null}
     {codeSent ? (
       <form method="post" action={`${base}/email/verify`} class="stack">
         <p>{t.code_sent} <strong>{email}</strong></p>
