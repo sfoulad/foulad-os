@@ -1,5 +1,5 @@
 import qaMetricsAuditScript from "../../../migration-scripts/qa-metrics-audit"
-import { AUDITED_BUSINESSES } from "../qa-metrics-audit"
+import { AUDITED_BUSINESSES, FORMER_SUITE_BUSINESSES } from "../qa-metrics-audit"
 import { ensureIndexOn } from "../audit-log-index"
 
 /**
@@ -37,8 +37,10 @@ function fakeContainer(sqlSeen: string[]) {
 }
 
 describe("QA metrics dry-run audit", () => {
-  it("covers noqat, arab-backup and qa-sedra-app-1 (by id, handle fallback)", () => {
-    expect(AUDITED_BUSINESSES).toEqual([{ handle: "noqat" }, { handle: "arab-backup" }, { handle: "qa-sedra-app-1", id: RAW_ID }])
+  it("audits the three permanent QA businesses (qa-sedra-app-1 by id, handle fallback); noqat and arab-backup only as real", () => {
+    expect(AUDITED_BUSINESSES).toEqual([{ handle: "qa-shop" }, { handle: "qa-market" }, { handle: "qa-sedra-app-1", id: RAW_ID }])
+    expect(AUDITED_BUSINESSES.map((b) => b.handle)).not.toEqual(expect.arrayContaining(["noqat"]))
+    expect(FORMER_SUITE_BUSINESSES).toEqual([{ handle: "noqat" }, { handle: "arab-backup" }])
   })
   it("logs one line with aggregates and 12-character hashes only: no emails, names or raw ids; reads only", async () => {
     const sql: string[] = []
@@ -49,8 +51,12 @@ describe("QA metrics dry-run audit", () => {
     for (const v of SECRET_STRINGS) expect(lines[0]).not.toContain(v)
     expect(lines[0]).not.toMatch(/@|\b(ten|vapp|apic|cus|user|onb)_[0-9A-Z]{6,}/)
     const report = JSON.parse(lines[0].slice(lines[0].indexOf("{")))
-    expect(report.businesses.map((b: any) => b.handle)).toEqual(["noqat", "arab-backup", "qa-sedra-app-1"])
+    expect(report.businesses.map((b: any) => b.handle)).toEqual(["qa-shop", "qa-market", "qa-sedra-app-1"])
+    expect(report.businesses.every((b: any) => b.classification === "permanent_qa")).toBe(true)
     expect(report.businesses[2]).toMatchObject({ exists: true, found_by: "id", handle_matches: true })
+    // noqat and arab-backup are real businesses: reported apart, labelled real, never among the QA businesses.
+    expect(report.real_businesses_formerly_used_by_suites.map((b: any) => [b.handle, b.classification])).toEqual([["noqat", "real"], ["arab-backup", "real"]])
+    expect(report.real_businesses_formerly_used_by_suites[1]).toMatchObject({ exists: false })
     expect(report.businesses[2].tenant_hash).toMatch(/^[0-9a-f]{12}$/)
     expect(report.qa_seller_applications.would_withdraw.id_hashes).toEqual([expect.stringMatching(/^[0-9a-f]{12}$/)])
     expect(sql.every((q) => /^\s*(with|select)\b/i.test(q))).toBe(true)

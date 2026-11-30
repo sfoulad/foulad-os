@@ -173,11 +173,17 @@ await adminCheck("team: vendor owner invites by code; invitee joins as operator 
 })
 await check("email invitation auto-accepts on verified sign-in", async () => {
   const email = `invitee-${rid()}@example.com`
-  const inv = await invoke(ctx.super.access_token, "team.invitations.create", "noqat", { role: "viewer", email }, { idempotency_key: `app-${rid()}` })
+  // qa-shop (a permanent QA business); the invited member is removed again, so runs never accumulate team members.
+  const inv = await invoke(ctx.super.access_token, "team.invitations.create", "qa-shop", { role: "viewer", email }, { idempotency_key: `app-${rid()}` })
   assert(inv.json.ok, JSON.stringify(inv.json))
   const s = await signIn(email)
   const me = (await http("GET", "/sedra/app/me", { token: s.access_token })).json
-  assert(me.businesses.some((b) => b.handle === "noqat" && b.role === "viewer"), JSON.stringify(me.businesses))
+  const seat = me.businesses.find((b) => b.handle === "qa-shop" && b.role === "viewer")
+  const members = (await invoke(ctx.super.access_token, "team.members.list", "qa-shop", {})).json?.data
+  const m = (members?.members ?? members ?? []).find?.((x) => x.email === email)
+  if (m) await invoke(ctx.super.access_token, "team.members.remove", "qa-shop", { member_id: m.member_id }, { idempotency_key: `app-rm-${rid()}` })
+  assert(seat, JSON.stringify(me.businesses))
+  assert(m, "invited member not listed (could not be removed again)")
 })
 await check("team operations are human-only (AI credentials refused)", async () => {
   const r = await http("POST", "/sedra/agent/invoke/team.invitations.create", { token: S.api_clients.operator.token, body: { tenant: "qa-shop", input: { role: "owner" }, idempotency_key: `ai-${rid()}` } })
@@ -580,7 +586,7 @@ await check("domains: reserved names refused, subdomain, custom domain ownership
   const host = `shop-${rid()}.example.com`
   const cust = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname: host } })
   assert(cust.status === 200 && cust.json.domain.status === "pending_verification" && cust.json.instructions.records.some((r) => r.type === "TXT" && /^sedra-verify=/.test(r.value)), JSON.stringify(cust.json).slice(0, 250))
-  const steal = await http("POST", `/sedra/app/businesses/noqat/domains`, { token: ctx.super.access_token, body: { hostname: host } })
+  const steal = await http("POST", `/sedra/app/businesses/qa-market/domains`, { token: ctx.super.access_token, body: { hostname: host } })
   assert(steal.status === 409, `takeover -> ${steal.status}`)
   const chk = await http("POST", `/sedra/app/businesses/${W}/domains/${cust.json.domain.id}/check`, { token: ctx.super.access_token })
   assert(chk.status === 200 && chk.json.domain.status === "pending_verification" && chk.json.provisioning, "no TXT → still pending")

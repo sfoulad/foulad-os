@@ -5,6 +5,7 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { TEST_IDENTITY_FLAG, testTenantFlagSql } from "./production-metrics"
 import { testEmailSql } from "./test-accounts"
 import { notifyUsers } from "./push"
+import { PERMANENT_QA_BUSINESSES } from "./qa-scope"
 
 /**
  * QA isolation monitor (owner decision 2026-11-30). A daily, read-only check of the designated QA/test businesses:
@@ -19,13 +20,11 @@ import { notifyUsers } from "./push"
  */
 type C = any
 export const QA_ISOLATION_JOB = "qa-isolation-monitor"
-export const DESIGNATED_QA_BUSINESSES: { handle: string; id?: string }[] = [
-  { handle: "qa-sedra-app-1", id: "ten_01M8H7213HZ8F8QN21A9WFA61M" },
-  { handle: "qa-shop" },
-  { handle: "qa-market" },
-  { handle: "noqat" },
-  { handle: "arab-backup" },
-]
+/**
+ * The three permanent QA businesses only (owner decision 2026-11-30; the same list as qa-scope.ts). noqat and
+ * arab-backup are real Foulad businesses: they are not monitored as QA.
+ */
+export const DESIGNATED_QA_BUSINESSES: { handle: string; id?: string }[] = PERMANENT_QA_BUSINESSES.map((b) => ({ ...b }))
 /** Isolation counts: each should stay 0 for a business that is purely QA. */
 export const ISOLATION_KEYS = ["non_test_customers", "orders_by_non_test_customers", "paid_orders_by_non_test_customers", "live_payment_accounts", "participations_with_real_businesses", "listings_in_real_marketplaces", "credentials_on_real_businesses"] as const
 

@@ -6,6 +6,7 @@ import { resolveTenant } from "./pipeline"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { hasTestIdentityFlag } from "./production-metrics"
 import { merchantOnlyActor } from "./merchant-only"
+import { assertCredentialSeats } from "./qa-scope"
 
 type Container = any
 
@@ -92,6 +93,9 @@ export async function issueApiClient(container: Container, actorIn: Actor, b: z.
     if (!tenant || !hasRole(actor, tenant.id, "owner")) throw new FouladError("tenant_forbidden", `Not an owner of ${t.tenant}`)
     resolved.push({ tenant_id: tenant.id, role: t.role })
   }
+  // QA scope (qa-scope.ts): a QA session or test identity seats credentials on permanent QA businesses only, and no
+  // credential spans test and non-test businesses. Checked before anything is created.
+  await assertCredentialSeats(container, { actor: actorIn, tenantIds: resolved.map((r) => r.tenant_id), action: "api_clients.issue" })
   // Authoritative QA flag (production-metrics.ts), stored only when the ISSUER is a test identity. Credentials granted
   // on test businesses only are classified at read time from the businesses' current flags, so they return to
   // production if a business is later unflagged.

@@ -12,10 +12,10 @@ import { devSessionsRestricted, isTestEmail } from "./test-accounts"
 import { QA_SESSION_PROVIDER, testCredential, testCredentialsEnabled, type TestCredential } from "./qa-auth"
 import { audit } from "./admin-audit"
 import { isProductionRuntime } from "./runtime-env"
-import { isTestBusiness } from "./test-business"
 import { identityProvider, registerIdentityProvider, type VerifiedIdentity } from "./identity"
 import { assertWithinLimit, staffUsage } from "./business-modules"
-import { markTestIdentity } from "./production-metrics"
+import { hasTestIdentityFlag, markTestIdentity } from "./production-metrics"
+import { assertQaActorMayAct, isQaScopedBusiness, partitionInvitationsForQaIdentity } from "./qa-scope"
 import { adminLinkRequired, appleEmailAuthoritative, asciiEmail, claimTrue, emailProven, googleEmailAuthoritative, identityRowProves, ilikeExact, linkRequired, PROVEN_EMAIL_KEY, providerEmail } from "./identity-policy"
 export { adminLinkRequired, appleEmailAuthoritative, emailProven, googleEmailAuthoritative, ilikeExact, linkRequired } from "./identity-policy"
 
@@ -340,9 +340,13 @@ export async function userForIdentity(container: Container, id: VerifiedIdentity
     if (!(await tenants.listPlatformAdmins({ user_id: userId })).length) await tenants.createPlatformAdmins({ user_id: userId })
   }
   // Auto-accept pending invitations addressed to this proven email. Anyone else redeems the invitation code.
+  // QA scope (qa-scope.ts): a developer/QA sign-in or a flagged test identity joins QA businesses only; any other
+  // invitation addressed to it is skipped (audited) and stays pending, never accepted.
   if (proven) {
     const invites = await access.listInvitations({ email: id.email, status: "pending" }, { take: 50 })
-    for (const inv of invites) await acceptInvitation(container, inv, userId!)
+    const qaIdentity = id.provider === "dev" || (await hasTestIdentityFlag(container, userId!).catch(() => false))
+    const { accept } = await partitionInvitationsForQaIdentity(container, userId!, qaIdentity, invites)
+    for (const inv of accept) await acceptInvitation(container, inv, userId!)
   }
   return userId!
 }
@@ -376,6 +380,8 @@ export async function acceptInvitation(container: Container, inv: any, userId: s
 export async function redeemInvitationCode(container: Container, code: string, userId: string) {
   const [inv] = await container.resolve(APP_ACCESS_MODULE).listInvitations({ code_hash: hashInviteCode(code) }, { take: 1 })
   if (!inv) throw new FouladError("not_found", "Invalid invitation code", { reason: "invalid_code" })
+  // QA scope: a test identity redeems codes into QA businesses only.
+  await assertQaActorMayAct(container, { type: "user", id: userId, scopes: "*", platformAdmin: false, memberships: {} }, inv.tenant_id, "invitations.accept")
   return acceptInvitation(container, inv, userId)
 }
 
@@ -455,11 +461,15 @@ export async function appActor(container: Container, authorization?: string) {
   return { actor, sessionId: s.id }
 }
 
-/** Production developer sessions and QA sessions: never platform admin, and only test-business memberships. */
+/**
+ * Production developer sessions and QA sessions: never platform admin, and only QA-business memberships (qa-scope.ts:
+ * a permanent QA business, or a flagged business a QA identity created through onboarding). A business that is merely
+ * flagged test_business, or has a qa- handle, is not enough: noqat and arab-backup were reachable that way.
+ */
 export async function confineToTestBusinesses(container: Container, actor: any) {
   const ids = Object.keys(actor.memberships ?? {})
   const tenants = ids.length ? await container.resolve(TENANT_MODULE).listTenants({ id: ids }, { take: ids.length }) : []
-  const allowed = new Set(tenants.filter((t: any) => isTestBusiness(t)).map((t: any) => t.id))
+  const allowed = new Set(tenants.filter((t: any) => isQaScopedBusiness(t)).map((t: any) => t.id))
   const keep = (o: Record<string, any> = {}) => Object.fromEntries(Object.entries(o).filter(([k]) => allowed.has(k)))
   return { ...actor, platformAdmin: false, memberships: keep(actor.memberships), vendorScopes: keep(actor.vendorScopes), testConfined: true }
 }

@@ -2,11 +2,12 @@
 /**
  * Sedra Core acceptance: business roles and sales channels, domain classification, entitlement catalog and plan
  * classification, user-facing error metadata, central customers, profile/identity/sessions, finance domains.
- * Writes only to designated test businesses (qa-shop, qa-market, noqat); reads real businesses for isolation checks; never writes to foulad-store.
+ * Writes only to the permanent QA businesses (qa-shop, qa-market, qa-sedra-app-1; qa-allowlist.mjs refuses anything else);
+ * the local platform-admin checks also read the synthetic Sedra Marketplace. noqat and arab-backup are real businesses: never used.
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... SUPERADMIN_EMAIL=... node core-acceptance.mjs
  */
 import fs from "node:fs"
-import { guardSecrets, REAL_BUSINESSES as SHARED_REAL_BUSINESSES } from "./qa-allowlist.mjs"
+import { guardSecrets, QA_PARTNER, REAL_BUSINESSES as SHARED_REAL_BUSINESSES } from "./qa-allowlist.mjs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
 import { seededPlatformAdmin } from "./platform-admin-session.mjs"
@@ -18,7 +19,9 @@ guardSecrets(S, { local: true }) // foulad-store is always refused (shared allow
 if (!LOCAL && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error(`Refusing to run write tests against ${BASE}. Set ALLOW_DEMO_MUTATIONS=1 to confirm QA data only.`); process.exit(2) }
 const DEV = process.env.DEV_AUTH_SECRET
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
-const QA = "qa-shop", MKT = "foulad-market", NOQAT = "noqat"
+// QA_MKT is the second business the QA identity belongs to in production; QA_PARTNER (qa-sedra-app-1) is used by local
+// platform-admin checks only (the production QA identity holds no seat there).
+const QA = "qa-shop", MKT = "foulad-market", QA_MKT = "qa-market"
 let failed = 0, total = 0
 const rid = () => crypto.randomBytes(6).toString("hex")
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -122,7 +125,7 @@ await adminCheck("plans carry classification; non-commercial plans are never off
   assert(bad.status === 400 && bad.json.error.details.unknown_keys?.length === 1, `unknown key rejected: ${bad.status}`)
 })
 await check("business entitlements are explained (included / custom allowance / not included / not implemented)", async () => {
-  const r = await http("GET", `/sedra/app/businesses/${NOQAT}/entitlements`, { token: admin })
+  const r = await http("GET", `/sedra/app/businesses/${QA}/entitlements`, { token: admin })
   assert(r.status === 200 && Array.isArray(r.json.definitions), `status ${r.status}`)
   const states = new Set(r.json.definitions.map((d) => d.state))
   assert(states.has("not_implemented"), "planned modules shown as not implemented")
@@ -256,7 +259,7 @@ async function registerCustomer(email, password = `Qa-${rid()}-pass`) {
 }
 const shopper = await registerCustomer(`qa-shopper-${rid()}@sedra-qa.test`)
 await check("one customer, several businesses: register once, link to two stores", async () => {
-  for (const h of [QA, NOQAT]) {
+  for (const h of [QA, QA_MKT]) {
     const r = await http("POST", "/store/sedra/customers/link", { token: shopper.token, pk: PK(h) })
     assert(r.status === 200 && r.json.linked === true, `link ${h} ${r.status}`)
   }
@@ -280,11 +283,11 @@ await adminCheck("platform directory: unique customers vs business relationships
 await adminCheck("merchant isolation: notes stay with one business; unrelated businesses get 404", async () => {
   const w = await http("PATCH", `/sedra/app/businesses/${QA}/customers/${shopper.id}`, { token: admin, body: { notes: "QA-only note", marketing_consent: true, communication_preferences: { email: true } } })
   assert(w.status === 200 && w.json.relationship.notes === "QA-only note" && w.json.relationship.marketing_consent === true, `write ${w.status} ${JSON.stringify(w.json).slice(0, 200)}`)
-  const other = await http("GET", `/sedra/app/businesses/${NOQAT}/customers/${shopper.id}`, { token: admin })
-  assert(other.status === 200 && other.json.relationship.notes === null && other.json.relationship.marketing_consent === false, "noqat does not see qa-shop's note")
-  const unrelated = await http("GET", `/sedra/app/businesses/qa-market/customers/${shopper.id}`, { token: admin })
+  const other = await http("GET", `/sedra/app/businesses/${QA_MKT}/customers/${shopper.id}`, { token: admin })
+  assert(other.status === 200 && other.json.relationship.notes === null && other.json.relationship.marketing_consent === false, "qa-market does not see qa-shop's note")
+  const unrelated = await http("GET", `/sedra/app/businesses/${QA_PARTNER}/customers/${shopper.id}`, { token: admin })
   assert(unrelated.status === 404, `unrelated ${unrelated.status}`)
-  const list = await http("GET", `/sedra/app/businesses/qa-market/customers?q=${encodeURIComponent(shopper.email)}`, { token: admin })
+  const list = await http("GET", `/sedra/app/businesses/${QA_PARTNER}/customers?q=${encodeURIComponent(shopper.email)}`, { token: admin })
   assert(list.status === 200 && list.json.count === 0, "not in another business's directory")
   const member = await signIn(qaEmail(), "QA outsider")
   const deny = await http("GET", `/sedra/app/businesses/${QA}/customers`, { token: member.access_token })
@@ -381,10 +384,10 @@ await adminCheck("sales: from inclusive, to exclusive", async () => {
 })
 await adminCheck("merchant report equals the platform report filtered to that business", async () => {
   const p = { ...YEAR, environment: "sandbox", timezone: "UTC" }
-  const m = await http("GET", `/sedra/app/businesses/${NOQAT}/reports/sales?${qs(p)}`, { token: admin })
-  const a = await http("GET", `/sedra/app/admin/finance/sales?${qs({ ...p, tenant: NOQAT })}`, { token: admin })
+  const m = await http("GET", `/sedra/app/businesses/${QA_PARTNER}/reports/sales?${qs(p)}`, { token: admin })
+  const a = await http("GET", `/sedra/app/admin/finance/sales?${qs({ ...p, tenant: QA_PARTNER })}`, { token: admin })
   assert(m.status === 200 && JSON.stringify(m.json.summary) === JSON.stringify(a.json.summary), "same numbers")
-  const mk = await http("GET", `/sedra/app/businesses/${NOQAT}/reports/marketplace?${qs(p)}`, { token: admin })
+  const mk = await http("GET", `/sedra/app/businesses/${QA_PARTNER}/reports/marketplace?${qs(p)}`, { token: admin })
   assert(mk.status === 200 && Array.isArray(mk.json.as_participant) && mk.json.as_operator === null, "marketplace channel report")
 })
 await adminCheck("commissions: Sedra vs operator split, vendor payable by settlement, payouts disabled", async () => {
@@ -445,9 +448,9 @@ await adminCheck("test businesses: excluded from merchant counts; directory filt
 await adminCheck("test businesses: flagged (not only qa- handles) are never in production reports", async () => {
   const only = (await http("GET", `/sedra/app/admin/tenants?test=only&limit=100`, { token: admin })).json.tenants
   const ids = new Set(only.map((t) => t.id))
-  assert(only.some((t) => t.handle === NOQAT), "noqat is flagged as a test business")
-  const p = await http("GET", `/sedra/app/admin/finance/sales?${qs({ ...YEAR, tenant: NOQAT, environment: "production" })}`, { token: admin })
-  assert(p.status === 200 && p.json.summary.by_currency.every((c) => c.orders_count === 0 && c.reservations_count === 0), "noqat in production sales")
+  assert(only.some((t) => t.handle === QA_PARTNER), "qa-sedra-app-1 is flagged as a test business")
+  const p = await http("GET", `/sedra/app/admin/finance/sales?${qs({ ...YEAR, tenant: QA_PARTNER, environment: "production" })}`, { token: admin })
+  assert(p.status === 200 && p.json.summary.by_currency.every((c) => c.orders_count === 0 && c.reservations_count === 0), "qa-sedra-app-1 in production sales")
   const t = await http("GET", `/sedra/app/admin/finance/transactions?${qs({ ...YEAR, environment: "production", limit: "200" })}`, { token: admin })
   assert(t.status === 200 && !t.json.transactions.some((x) => ids.has(x.tenant_id)), "production transactions include a test business")
 })
@@ -483,7 +486,7 @@ await check("merchant view: a member sees their membership role and context", as
   const s = await signIn(email)
   const exp = await http("GET", `/sedra/app/businesses/${QA}/experience`, { token: s.access_token, headers: { "x-sedra-context": "merchant" } })
   assert(exp.status === 200 && exp.json.role === "manager" && exp.json.context === "merchant", `${exp.status} ${exp.json?.role} ${exp.json?.context}`)
-  const other = await http("GET", `/sedra/app/businesses/${NOQAT}/experience`, { token: s.access_token, headers: { "x-sedra-context": "merchant" } })
+  const other = await http("GET", `/sedra/app/businesses/${QA_MKT}/experience`, { token: s.access_token, headers: { "x-sedra-context": "merchant" } })
   assert(other.status === 403 && other.json.error.code === "not_a_member", `other ${other.status}`)
 })
 
@@ -558,7 +561,7 @@ await check("api clients: a business owner issues, lists and revokes a credentia
   assert(ls.json.api_clients.some((c) => c.id === iss.json.api_client.id && !("token" in c)), "listed without token")
   const rv = await http("POST", `/sedra/app/businesses/${QA}/api-clients/${iss.json.api_client.id}/revoke`, { token: owner })
   assert(rv.status === 200 && rv.json.status === "revoked", `revoke ${rv.status}`)
-  const other = await http("POST", `/sedra/app/businesses/${NOQAT}/api-clients/${iss.json.api_client.id}/revoke`, { token: owner })
+  const other = await http("POST", `/sedra/app/businesses/${QA_MKT}/api-clients/${iss.json.api_client.id}/revoke`, { token: owner })
   assert(other.status === 403 || other.status === 404, `cross-business revoke ${other.status}`)
   // The credential itself never reaches the Sedra app API (ADR 0015).
   const asApp = await http("GET", "/sedra/app/admin/overview", { token: iss.json.token })
@@ -598,7 +601,7 @@ await check("AI connections (MCP-S-03): found by business; replace disconnects t
   assert(log.some((r) => r.capability === "ai.connections.revoke" && r.status === "success" && r.channel === "oauth"), "replace not audited")
   const rv = await http("POST", `/sedra/app/businesses/${QA}/ai/connections/${b.json.connection.id}/revoke`, { token: owner })
   assert(rv.status === 200 && rv.json.status === "revoked", `disconnect ${rv.status}`)
-  const other = await http("POST", `/sedra/app/businesses/${NOQAT}/ai/connections/${a.json.connection.id}/revoke`, { token: owner })
+  const other = await http("POST", `/sedra/app/businesses/${QA_MKT}/ai/connections/${a.json.connection.id}/revoke`, { token: owner })
   assert(other.status === 403 || other.status === 404, `cross-business disconnect ${other.status}`)
 })
 await check("dashboard: per-currency sales, counts and attention (merchant sales, never Sedra revenue)", async () => {
@@ -611,7 +614,7 @@ await check("website address: assigned automatically, reserved names refused, ch
   const r = await http("GET", `/sedra/app/website-address?address=admin`, { token: admin })
   assert(r.json.available === false, "reserved admin")
   // Taken: qa-shop's own address, checked for another test business (deterministic; no real merchant's data).
-  const taken = await http("GET", `/sedra/app/website-address?address=${encodeURIComponent(a.json.address)}&tenant=${NOQAT}`, { token: admin })
+  const taken = await http("GET", `/sedra/app/website-address?address=${encodeURIComponent(a.json.address)}&tenant=${QA_MKT}`, { token: admin })
   assert(taken.status === 200 && taken.json.available === false && taken.json.reason === "This address is taken", `${a.json.address} is taken by qa-shop: ${JSON.stringify(taken.json)}`)
   // ...and still available to qa-shop itself (folded in from #31).
   const own = await http("GET", `/sedra/app/website-address?address=${encodeURIComponent(a.json.address)}&tenant=${QA}`, { token: admin })
@@ -637,7 +640,7 @@ await check("delivery: list fees, add a pickup point, change fee and availabilit
   assert(u.json.ok && u.json.data.option.amount === 0.25 && u.json.data.option.enabled === false, JSON.stringify(u.json).slice(0, 300))
   const three = await inv5("delivery.options.update", { id, amount: 1.2345 }, true)
   assert(!three.json.ok, "more than 3 decimals refused")
-  const other = await http("POST", "/sedra/app/invoke/delivery.options.update", { token: admin, body: { tenant: NOQAT, input: { id, amount: 9 }, idempotency_key: `d-${rid()}` } })
+  const other = await http("POST", "/sedra/app/invoke/delivery.options.update", { token: admin, body: { tenant: QA_MKT, input: { id, amount: 9 }, idempotency_key: `d-${rid()}` } })
   assert(!other.json?.ok, `another business changed this option ${other.status}`)
   const d = await inv5("delivery.options.delete", { id }, true)
   assert(d.json.ok, JSON.stringify(d.json).slice(0, 200))

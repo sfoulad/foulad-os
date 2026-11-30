@@ -204,7 +204,10 @@ medusaIntegrationTestRunner({
         expect(r.metadata?.sedra_qa_identity).not.toBe(true)
 
         const tenants: any = c.resolve(TENANT_MODULE)
-        const qaIssued = await issueApiClient(c, { type: "user", id: ctx.qaUser, scopes: "*", platformAdmin: false, memberships: { [ctx.flagged.id]: "owner" } } as any, { name: "qa", kind: "ai_assistant", preset: "read_only", tenants: [{ tenant: ctx.flagged.id, role: "viewer" }], expires_in_days: 1 })
+        // A test identity seats credentials on a permanent QA business only (qa-scope.ts).
+        const qaShop = (await provisionTenant(c, { handle: "qa-shop", name: "QA Shop" })).tenant
+        await tenants.updateTenants({ id: qaShop.id, settings: { ...(qaShop.settings ?? {}), test_business: true } })
+        const qaIssued = await issueApiClient(c, { type: "user", id: ctx.qaUser, scopes: "*", platformAdmin: false, memberships: { [qaShop.id]: "owner" } } as any, { name: "qa", kind: "ai_assistant", preset: "read_only", tenants: [{ tenant: qaShop.id, role: "viewer" }], expires_in_days: 1 })
         const realIssued = await issueApiClient(c, { type: "user", id: ctx.realUser, scopes: "*", platformAdmin: false, memberships: { [ctx.real.id]: "owner" } } as any, { name: "real", kind: "ai_assistant", preset: "read_only", tenants: [{ tenant: ctx.real.id, role: "viewer" }], expires_in_days: 1 })
         const [qa] = await tenants.listApiClients({ id: qaIssued.api_client.id })
         const [real] = await tenants.listApiClients({ id: realIssued.api_client.id })
@@ -261,9 +264,6 @@ medusaIntegrationTestRunner({
 
       it("the predeploy QA metrics audit is a dry run that logs aggregates and hashes only", async () => {
         const c = getContainer()
-        const noqat = (await provisionTenant(c, { handle: "noqat", name: "Noqat Trading" })).tenant
-        await (c.resolve(TENANT_MODULE) as any).updateTenants({ id: noqat.id, settings: { ...(noqat.settings ?? {}), test_business: true } })
-        await (c.resolve(TENANT_MODULE) as any).createTenantMembers({ tenant_id: noqat.id, actor_type: "user", actor_id: ctx.realUser, role: "owner" })
         const gov: any = c.resolve(AGENT_GOVERNANCE_MODULE)
         const access: any = c.resolve(APP_ACCESS_MODULE)
         const [, auditBefore] = await gov.listAndCountAuditLogs({})
@@ -285,10 +285,12 @@ medusaIntegrationTestRunner({
         expect(lines).toHaveLength(1)
         expect(lines[0].startsWith("[sedra] QA metrics audit (dry run, nothing changed): ")).toBe(true)
         const report = JSON.parse(lines[0].slice(lines[0].indexOf("{")))
-        const [nq, ab, qa1] = report.businesses
-        expect(nq).toMatchObject({ handle: "noqat", exists: true, flags: { test_business: true }, members: { people: 1, people_without_test_flag: 1, owners_without_test_flag: 1 } })
-        expect(nq.tenant_hash).toMatch(/^[0-9a-f]{12}$/)
-        expect(ab).toEqual({ handle: "arab-backup", exists: false })
+        // The three permanent QA businesses only; noqat and arab-backup are real businesses, reported apart as real
+        // (no local fixture uses their handles: they are real production businesses).
+        const [qs, qm, qa1] = report.businesses
+        expect([qs.handle, qm.handle, qa1.handle]).toEqual(["qa-shop", "qa-market", "qa-sedra-app-1"])
+        expect(qs).toMatchObject({ classification: "permanent_qa", exists: false })
+        expect(report.real_businesses_formerly_used_by_suites).toEqual([{ handle: "noqat", classification: "real", exists: false }, { handle: "arab-backup", classification: "real", exists: false }])
         expect(qa1).toMatchObject({ handle: "qa-sedra-app-1", exists: true, found_by: "handle", flags: { test_business: true } })
         expect(qa1.customers).toMatchObject({ linked: 2, without_test_flag: 1, registered_non_test_email: 1 })
         expect(qa1.credentials).toMatchObject({ total: 1, test_identity_flagged: 0, also_on_non_test_business: 1, active: 1 })
@@ -301,11 +303,11 @@ medusaIntegrationTestRunner({
         expect(report.qa_handles_without_test_business_flag.count).toBe(1) // qa-lookalike
         // Every section ran (no query errors).
         expect(lines[0]).not.toMatch(/"error"/)
-        expect(nq.orders).toMatchObject({ valid_orders: 0 })
-        expect(nq.storefront).toHaveProperty("website_published")
-        expect(nq.financial_transactions).toMatchObject({ live_enabled: 0, live_payment_accounts: 0 })
-        expect(nq.marketplace).toHaveProperty("participations_as_merchant")
-        expect(nq.plan).toHaveProperty("billing_plan_code")
+        expect(qa1.orders).toMatchObject({ valid_orders: 0 })
+        expect(qa1.storefront).toHaveProperty("website_published")
+        expect(qa1.financial_transactions).toMatchObject({ live_enabled: 0, live_payment_accounts: 0 })
+        expect(qa1.marketplace).toHaveProperty("participations_as_merchant")
+        expect(qa1.plan).toHaveProperty("billing_plan_code")
         // No ids, emails or names in the log.
         expect(lines[0]).not.toMatch(/@|Noqat Trading|Real Co|QA Sedra App One|Layla|gmail|vapp_|apic_|cus_|ten_[0-9A-Z]{6}|user_[0-9A-Z]{6}/)
         // Nothing changed.

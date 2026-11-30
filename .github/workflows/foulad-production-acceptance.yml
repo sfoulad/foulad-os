@@ -185,8 +185,6 @@ jobs:
           QA_SECRET: ${{ secrets.SEDRA_QA_AUTH_SECRET }}
           QA_PK_QA_SHOP: ${{ secrets.QA_PK_QA_SHOP }}
           QA_PK_QA_MARKET: ${{ secrets.QA_PK_QA_MARKET }}
-          QA_PK_NOQAT: ${{ secrets.QA_PK_NOQAT }}
-          QA_PK_ARAB_BACKUP: ${{ secrets.QA_PK_ARAB_BACKUP }}
           QA_OPERATOR_TOKEN: ${{ secrets.QA_OPERATOR_TOKEN }}
         run: |
           # Individual environment secrets; the suites build their fixtures from QA_* variables
@@ -196,8 +194,10 @@ jobs:
           import fs from "node:fs"
           const Q = process.env.QA_DIR
           const die = (m) => { console.log(`::error::${m}`); process.exit(1) }
-          const names = ["QA_PK_QA_SHOP", "QA_PK_QA_MARKET", "QA_PK_NOQAT", "QA_PK_ARAB_BACKUP", "QA_OPERATOR_TOKEN"]
-          const required = ["QA_PK_QA_SHOP", "QA_PK_QA_MARKET", "QA_PK_NOQAT", "QA_OPERATOR_TOKEN"]
+          // Permanent QA businesses only (qa-shop, qa-market). noqat and arab-backup are real businesses (owner decision
+          // 2026-11-30): their keys are no longer read, and the suites refuse them (foulad/tools/e2e/qa-allowlist.mjs).
+          const names = ["QA_PK_QA_SHOP", "QA_PK_QA_MARKET", "QA_OPERATOR_TOKEN"]
+          const required = ["QA_PK_QA_SHOP", "QA_PK_QA_MARKET", "QA_OPERATOR_TOKEN"]
           if ((process.env.QA_SECRET ?? "").length < 32) die("Environment secret SEDRA_QA_AUTH_SECRET is missing or shorter than 32 characters.")
           const missing = required.filter((k) => !process.env[k])
           if (missing.length) die(`Missing environment secrets (production-qa): ${missing.join(", ")}`)

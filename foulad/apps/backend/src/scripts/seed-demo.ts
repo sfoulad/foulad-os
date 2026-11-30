@@ -120,12 +120,13 @@ export default async function seedDemo({ container }: ExecArgs) {
     secrets.api_clients = { ...(secrets.api_clients ?? {}), [key]: { id: client.id, name, token: s.token } }
     save()
   }
-  await ensureClient("operator", "QA operator (QA Shop + Noqat)", ALL_SCOPES.filter((s) => s !== "payments:sensitive"), [["qa-shop", "manager"], ["noqat", "viewer"]])
-  await ensureClient("midad_readonly", "Midad read-only assistant", READ_ONLY_SCOPES, [["midad-store", "viewer"]])
-  // Read-only key for the isolation partner (arab-backup, a test business) used by the acceptance suite.
-  // qa-fixtures.mjs creates the same key on targets where this seed cannot run (production).
-  await ensureClient("isolation_readonly", "QA read-only assistant (isolation partner)", READ_ONLY_SCOPES, [["arab-backup", "viewer"]])
-  await ensureClient("finance", "Finance assistant (refund proposals)", [...READ_ONLY_SCOPES, "payments:sensitive"], [["qa-shop", "manager"], ["arab-backup", "manager"]])
+  // QA credentials are seated on the permanent QA businesses only (qa-shop, qa-market, qa-sedra-app-1): Core refuses
+  // any other seat for a QA credential (qa-scope.ts). The QA marketplace is created below, so the operator's viewer
+  // seat there is added after it exists.
+  await ensureClient("operator", "QA operator (QA Shop + QA Marketplace viewer)", ALL_SCOPES.filter((s) => s !== "payments:sensitive"), [["qa-shop", "manager"]])
+  // Read-only key for the isolation partner (qa-sedra-app-1, a permanent QA business) used by the acceptance suite.
+  await ensureClient("isolation_readonly", "QA read-only assistant (isolation partner)", READ_ONLY_SCOPES, [["qa-sedra-app-1", "viewer"]])
+  await ensureClient("finance", "Finance assistant (refund proposals)", [...READ_ONLY_SCOPES, "payments:sensitive"], [["qa-shop", "manager"], ["qa-sedra-app-1", "manager"]])
 
   // A merchant (non-platform) owner for Midad, used to verify admin isolation.
   const midadOwner = await ensureUser(container, "owner@midad-store.demo", process.env.FOULAD_DEMO_MERCHANT_PASSWORD, "Midad Owner")
@@ -133,13 +134,15 @@ export default async function seedDemo({ container }: ExecArgs) {
   if (!(await tenants.listTenantMembers({ actor_type: "user", actor_id: midadOwner.user.id })).length) {
     await tenants.createTenantMembers({ tenant_id: provisioned["midad-store"].tenant_id, actor_type: "user", actor_id: midadOwner.user.id, role: "owner" })
   }
-  // The acceptance suite's isolation partner is arab-backup (a test business): the same merchant owner holds an
-  // owner seat there, as qa-fixtures.mjs arranges on targets where this seed cannot run.
-  const isolationPartner = provisioned["arab-backup"]?.tenant_id
-  if (isolationPartner && !(await tenants.listTenantMembers({ tenant_id: isolationPartner, actor_type: "user", actor_id: midadOwner.user.id })).length) {
-    await tenants.createTenantMembers({ tenant_id: isolationPartner, actor_type: "user", actor_id: midadOwner.user.id, role: "owner" })
+  // The acceptance suite's isolation partner is qa-sedra-app-1 (a permanent QA business). Its owner is a dedicated QA
+  // identity, never a real business's owner: a person who owns a real business is never seated on a QA business.
+  const isolationPartner = provisioned["qa-sedra-app-1"]?.tenant_id
+  const partnerEmail = "owner@qa-sedra-app-1.example.com"
+  const partnerOwner = await ensureUser(container, partnerEmail, process.env.FOULAD_DEMO_MERCHANT_PASSWORD, "QA Partner Owner")
+  if (partnerOwner.password) { secrets.isolation_owner = { email: partnerEmail, password: partnerOwner.password }; save() }
+  if (isolationPartner && !(await tenants.listTenantMembers({ tenant_id: isolationPartner, actor_type: "user", actor_id: partnerOwner.user.id })).length) {
+    await tenants.createTenantMembers({ tenant_id: isolationPartner, actor_type: "user", actor_id: partnerOwner.user.id, role: "owner" })
   }
-  if (secrets.midad_owner && !secrets.isolation_owner) { secrets.isolation_owner = secrets.midad_owner; save() }
 
   // Option (b): marketplaces with vendors. Vendor products are created BY the vendor accounts (exercises vendor scoping).
   // The Sedra Marketplace keeps its sample vendors for local development; the suites use the QA marketplace.
@@ -176,6 +179,15 @@ export default async function seedDemo({ container }: ExecArgs) {
         } }, { channel: "admin" })
         if (!r.ok) throw new Error(`vendor product ${p.handle}: ${JSON.stringify(r.error)}`)
       }
+    }
+  }
+
+  // The operator's second seat: viewer on the QA marketplace (insufficient-role checks), never on a real business.
+  {
+    const [op] = await tenants.listApiClients({ name: "QA operator (QA Shop + QA Marketplace viewer)" })
+    const mkt = provisioned[QA_MARKETPLACE.handle]?.tenant_id
+    if (op && mkt && !(await tenants.listTenantMembers({ tenant_id: mkt, actor_type: "api_client", actor_id: op.id })).length) {
+      await tenants.createTenantMembers({ tenant_id: mkt, actor_type: "api_client", actor_id: op.id, role: "viewer" })
     }
   }
 

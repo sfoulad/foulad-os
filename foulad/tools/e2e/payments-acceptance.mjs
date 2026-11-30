@@ -2,7 +2,8 @@
 /**
  * Sedra payments acceptance: merchant gateway accounts (encrypted, write-only credentials, sandbox only),
  * merchant payment ledger, platform billing (sandbox invoices, platform ledger) and ledger separation.
- * Runs on the demo business "noqat" and restores its plan and billing status afterwards.
+ * Runs on the permanent QA business qa-shop, restores its plan and billing status afterwards and removes the members it
+ * invited (noqat, used before, is a real business: owner decision 2026-11-30).
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... SUPERADMIN_EMAIL=... node payments-acceptance.mjs
  */
 import fs from "node:fs"
@@ -23,7 +24,7 @@ const S = await loadFixtures() // QA_* environment variables in production accep
 }
 const DEV = process.env.DEV_AUTH_SECRET
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
-const T = "noqat"
+const T = "qa-shop"
 const PK = S.tenants[T].publishable_key
 let failed = 0
 let total = 0
@@ -173,7 +174,7 @@ await check("remove erases credentials and hides the account", async () => {
 })
 
 await check("merchant payment ledger: decimal amounts, merchant money (not Sedra revenue)", async () => {
-  for (const h of ["qa-shop", T]) {
+  for (const h of [T, "qa-market"]) {
     const s = await http("GET", `/sedra/app/businesses/${h}/payments/summary?from=${FROM}`, { token: ctx.sa })
     assert(s.status === 200 && /not Sedra revenue/i.test(s.json.description), JSON.stringify(s.json).slice(0, 200))
     for (const r of s.json.by_currency_and_provider) assert([r.authorized, r.captured, r.refunded, r.net].every((v) => MONEY.test(v)), JSON.stringify(r))
@@ -257,9 +258,17 @@ await check("agent tools: billing.get and payments.summary", async () => {
   assert(s.status === 200, JSON.stringify(s.json).slice(0, 200))
 })
 
-// Restore the demo business.
+// Restore the QA business.
 await http("POST", `/sedra/app/admin/billing/accounts/${T}`, { token: ctx.sa, body: { ...(ctx.restore.plan_code && ctx.restore.plan_code !== "none" ? { plan_code: ctx.restore.plan_code } : { plan_code: "development" }), status: ctx.restore.status ?? "complimentary", cycle: ctx.restore.cycle ?? "monthly" } })
-for (const m of [ctx.manager, ctx.viewer]) await http("POST", `/sedra/app/admin/users/${m.uid}/memberships`, { token: ctx.sa, body: { tenant: T, remove: true } })
+// Remove the members this run added (production: through the owner's team capability), so runs never accumulate them.
+if (PLATFORM) for (const m of [ctx.manager, ctx.viewer]) await http("POST", `/sedra/app/admin/users/${m.uid}/memberships`, { token: ctx.sa, body: { tenant: T, remove: true } })
+else {
+  const list = (await http("POST", "/sedra/app/invoke/team.members.list", { token: ctx.sa, body: { tenant: T, input: {} } })).json?.data ?? []
+  for (const m of [ctx.manager, ctx.viewer]) {
+    const row = list.find?.((x) => x.user_id === m.uid)
+    if (row) await http("POST", "/sedra/app/invoke/team.members.remove", { token: ctx.sa, body: { tenant: T, input: { member_id: row.member_id }, idempotency_key: `pay-rm-${rid()}` } })
+  }
+}
 
 console.log(`\n${total - failed}/${total} passed${skipped ? `, ${skipped} skipped (platform admin, local only)` : ""}`)
 process.exit(failed ? 1 : 0)
