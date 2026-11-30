@@ -32,6 +32,18 @@ describe("sendEmail", () => {
     expect(await sendEmail(c, msg, { ...CF, NODE_ENV: "development" }, never)).toBe("dev_log")
     await expect(sendEmail(c, msg, { NODE_ENV: "production" }, never)).rejects.toMatchObject({ code: "conflict", details: { reason: "email_not_configured" } })
   })
+  it("fails closed: a Railway deployment or an unset NODE_ENV refuses without a network call and logs nothing", async () => {
+    logger.info.mockClear()
+    for (const env of [{ RAILWAY_ENVIRONMENT: "production", NODE_ENV: "development" }, {}, { ...CF }]) {
+      await expect(sendEmail(c, msg, env, never)).rejects.toMatchObject({ details: { reason: "email_not_configured" } })
+    }
+    expect(logger.info).not.toHaveBeenCalled()
+  })
+  it("existing unrelated Cloudflare variables never select a provider", () => {
+    const unrelated = { CLOUDFLARE_ACCOUNT_ID: "a", CLOUDFLARE_API_TOKEN: "t", CLOUDFLARE_SAAS_API_TOKEN: "t", CLOUDFLARE_SAAS_ZONE_ID: "z", SEDRA_EMAIL_FROM: "no-reply@example.test" }
+    expect(emailProvider(unrelated)).toBeNull()
+    expect(emailProvider({ ...unrelated, SEDRA_EMAIL_PROVIDER: "cloudflare" })).toBeNull()
+  })
   it("Cloudflare: documented endpoint and payload", async () => {
     const { f, calls } = fakeFetch(200, { success: true, errors: [], result: { delivered: ["shopper@example.test"], permanent_bounces: [], suppressed_recipients: [] } })
     expect(await sendEmail(c, msg, { ...CF, SEDRA_EMAIL_PROVIDER: "cloudflare" }, f)).toBe("email")

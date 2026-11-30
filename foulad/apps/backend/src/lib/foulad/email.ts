@@ -1,5 +1,6 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { FouladError } from "./errors"
+import { isProductionRuntime } from "./runtime-env"
 
 /**
  * Transactional email (sign-in codes, order and booking notifications) through a replaceable provider adapter.
@@ -87,7 +88,8 @@ export async function sendEmail(c: any, m: EmailMessage, env: Env = process.env,
   const p = emailProvider(env)
   if (p === "cloudflare") { await sendViaCloudflare(m, env, f); return "email" }
   if (p === "resend") { await sendViaResend(m, env, f); return "email" }
-  if (env.NODE_ENV === "production") throw new FouladError("conflict", "Email is not available yet", { reason: "email_not_configured" })
+  // Fail closed (runtime-env): only a positively identified local process may log instead of refusing.
+  if (isProductionRuntime(env)) throw new FouladError("conflict", "Email is not available yet", { reason: "email_not_configured" })
   c.resolve(ContainerRegistrationKeys.LOGGER).info(`[sedra:dev-email] to=${m.to} subject="${m.subject}"${m.devCode ? ` code=${m.devCode}` : ""}`)
   return "dev_log"
 }

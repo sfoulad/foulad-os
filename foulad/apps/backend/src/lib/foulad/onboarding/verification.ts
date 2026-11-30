@@ -274,7 +274,7 @@ export async function updateDetails(c: C, actor: Actor, tenantId: string, b: { c
   if (b.licence_type !== undefined || b.registration_number !== undefined || b.branch_number !== undefined) {
     if (!licenceType || !reg) throw new FouladError("invalid_input", "Choose the licence type and enter the registration number", { reason: "licence_details_required" })
     if (isTestRegistration(String(reg)) && !isTestBusiness(ctx.tenant)) throw new FouladError("invalid_input", "Enter the registration number as it appears on the certificate", { reason: "invalid_registration_number" })
-    lookup = await lookupRegistration(c, { country: country.code, licence_type: licenceType, registration_number: reg, branch_number: branch }, actor.id)
+    lookup = await lookupRegistration(c, { country: country.code, licence_type: licenceType, registration_number: reg, branch_number: branch }, actor.id, { noPaid: isTestBusiness(ctx.tenant) })
     Object.assign(patch, { licence_type: licenceType, registration_number: String(reg).trim(), branch_number: branch ? String(branch).trim() : null, registry: lookup, registry_source: lookup.source.provider, registry_checked_at: new Date(lookup.fetched_at) })
     const rec = lookup.outcome === "found" ? lookup.records.find((r) => !branch || r.branch_number === branch) ?? (lookup.records.length === 1 ? lookup.records[0] : null) : null
     if (rec) Object.assign(patch, { legal_name_en: rec.name_en, legal_name_ar: rec.name_ar, legal_entity_type: rec.legal_entity_type, licence_expires_at: rec.expires_at ? new Date(rec.expires_at) : null, branch_number: patch.branch_number ?? rec.branch_number })
@@ -491,7 +491,7 @@ async function registryAtApproval(c: C, ctx: any, reviewerId: string) {
   const pick = (records: RegistryRecord[] = []) => records.find((r) => !v.branch_number || r.branch_number === v.branch_number) ?? null
   const lapsed = (r: RegistryRecord | null) => !!r && (r.status !== "active" || !r.expires_at || new Date(r.expires_at).getTime() <= now)
   const prior = v.registry?.source?.mode === "authorized_api" && v.registry?.outcome === "found" ? pick(v.registry.records) : null
-  const fresh = await lookupRegistration(c, { country: v.country_code, licence_type: v.licence_type, registration_number: v.registration_number, branch_number: v.branch_number }, `reviewer:${reviewerId}`, { fresh: true, live: true })
+  const fresh = await lookupRegistration(c, { country: v.country_code, licence_type: v.licence_type, registration_number: v.registration_number, branch_number: v.branch_number }, `reviewer:${reviewerId}`, { fresh: true, live: true, noPaid: isTestBusiness(ctx.tenant) })
   const authoritative = fresh.source.mode === "authorized_api"
   const rec = authoritative && fresh.outcome === "found" ? pick(fresh.records) : null
   const summary = { checked: true, outcome: fresh.outcome, provider: fresh.source.provider, authoritative, status: rec?.status ?? null, expires_at: rec?.expires_at ?? null, fetched_at: fresh.fetched_at, prior_status: prior?.status ?? null }
@@ -517,6 +517,9 @@ export async function processExpiries(c: C, now = new Date(), only?: { tenantIds
   const s = svc(c)
   const rows = await s.listBusinessVerifications({ status: ["verified", "expiring_soon", "expired"], licence_expires_at: { $ne: null }, ...(only?.tenantIds ? { tenant_id: only.tenantIds } : {}) }, { take: 5000 })
   const out = { expiring_soon: 0, expired: 0, renewed: 0, notices: 0 }
+  // Test businesses never trigger paid registry rechecks.
+  const tenantRows = rows.length ? await c.resolve(TENANT_MODULE).listTenants({ id: [...new Set(rows.map((r: any) => r.tenant_id))] }, { take: 5000 }) : []
+  const testIds = new Set<string>(tenantRows.filter((t: any) => isTestBusiness(t)).map((t: any) => t.id))
   for (const v of rows) {
     const country = countryOf(policy, v.country_code)
     if (!country) continue
@@ -526,7 +529,7 @@ export async function processExpiries(c: C, now = new Date(), only?: { tenantIds
       const lt = country.licence_types.find((l) => l.key === v.licence_type)
       if (lt?.registry) {
         try {
-          const r = await lookupRegistration(c, { country: v.country_code, licence_type: v.licence_type, registration_number: v.registration_number, branch_number: v.branch_number }, null, { fresh: true, live: true })
+          const r = await lookupRegistration(c, { country: v.country_code, licence_type: v.licence_type, registration_number: v.registration_number, branch_number: v.branch_number }, null, { fresh: true, live: true, noPaid: testIds.has(v.tenant_id) })
           const rec = r.outcome === "found" && r.source.mode === "authorized_api" ? r.records.find((x) => !v.branch_number || x.branch_number === v.branch_number) : null
           if (rec?.status === "active" && rec.expires_at && new Date(rec.expires_at).getTime() > exp.getTime()) {
             await transition(c, v, "verified", "renewal_confirmed", { type: "system", id: null }, { licence_expires_at: new Date(rec.expires_at), last_verified_at: now, grace_until: null, expiry_notified: null, registry: r, registry_checked_at: now }, "Registry shows the renewed licence.")
