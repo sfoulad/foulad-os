@@ -94,7 +94,8 @@ async function core(env: Env, request: Request, path: string, init: { method?: s
   const cimdHeaders = await signedCimdHeaders(init.cimd ?? null, env.MCP_GATEWAY_SHARED_SECRET)
   const r = await fetch(`${api(env)}${path}`, {
     method: init.method ?? (init.body ? "POST" : "GET"),
-    headers: { "content-type": "application/json", "user-agent": "sedra-mcp-gateway/0.5", ...ipHeaders, ...cimdHeaders, ...(init.token ? { authorization: `Bearer ${init.token}` } : {}) },
+    // ADR 0015: consent is evaluated in Merchant View (real memberships only; Core enforces it as well).
+    headers: { "content-type": "application/json", "user-agent": "sedra-mcp-gateway/0.5", ...ipHeaders, ...cimdHeaders, ...(init.token ? { authorization: `Bearer ${init.token}` } : {}), ...(path.startsWith("/sedra/app/ai/") ? { "x-sedra-context": "merchant" } : {}) },
     body: init.body ? JSON.stringify(init.body) : undefined,
   })
   const j: any = await r.json().catch(() => null)
