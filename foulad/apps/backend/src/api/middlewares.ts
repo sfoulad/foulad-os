@@ -11,6 +11,7 @@ import { sendError } from "../lib/foulad/http"
 import { deliveryAddressCheck } from "../lib/foulad/address/delivery"
 import { assertQaBookingPaymentAllowed, assertQaCheckoutAllowed } from "../lib/foulad/qa-customer"
 import { adminInviteEmailGuard } from "../lib/foulad/admin-invite-guard"
+import { storeCustomerMetadataGuard, storeCustomerTokenGuard } from "../lib/foulad/store-customer-metadata-guard"
 import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../lib/foulad/checkout-sign-in-guards"
 import { assertDeliveryOptionsUsable, deliveryOptionRefusalBody, isDeliveryOptionRefusal } from "../lib/foulad/delivery-option-guard"
 
@@ -176,6 +177,13 @@ export default defineMiddlewares({
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
     // An accepted admin invitation always gets the invitation's email (ADR 0017).
     { matcher: "/admin/invites/accept", methods: ["POST"], middlewares: [adminInviteEmailGuard] },
+    // Shoppers cannot write Sedra's server-owned customer metadata (sedra_* / foulad_*) through stock store routes.
+    { matcher: "/store/customers", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
+    { matcher: "/store/customers/me", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
+    { matcher: "/store/customers/me/addresses", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
+    { matcher: "/store/customers/me/addresses/:address_id", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
+    // A revoked customer token (support recovery) is refused on the stock /store/customers/me routes too.
+    { matcher: "/store/customers/me*", middlewares: [storeCustomerTokenGuard] },
     // Profile photos are sent as base64 JSON (at most 2 MB decoded); everything else keeps the default limit.
     { matcher: "/sedra/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },
     { matcher: "/foulad/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },

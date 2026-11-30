@@ -7,6 +7,7 @@ import { rateLimit } from "../../../lib/foulad/rate-limit"
 import { TenantScope } from "../../../lib/foulad/scope"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { clientIp } from "../../../lib/foulad/client-ip"
+import { assertCustomerTokenCurrent } from "../../../lib/foulad/customer-auth"
 
 /**
  * Sedra customer accounts (/sedra/customer/*): shopper sign-in and "My Account" on every Sedra store and at
@@ -22,6 +23,7 @@ export function route<T extends z.ZodTypeAny>(opts: { auth?: boolean; body?: T; 
       const ac = (req as any).auth_context
       const customerId = ac?.actor_type === "customer" ? ac.actor_id : null
       if (opts.auth !== false && !customerId) throw new FouladError("unauthenticated", "Sign in to your Sedra account")
+      if (customerId) await assertCustomerTokenCurrent(req.scope, customerId, req.headers.authorization)
       let body: any = req.body ?? {}
       if (opts.body) {
         const p = opts.body.safeParse(body)
