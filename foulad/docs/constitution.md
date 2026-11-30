@@ -46,7 +46,7 @@ These are the permanent rules for building Sedra. Every change, whether made by 
 - Roles (owner, manager, staff, viewer) plus per-person permission overrides (`lib/foulad/permissions.ts`) decide what a person or assistant may do. Sensitive actions are audited.
 - Secrets live only in Railway variables, Wrangler secrets or gitignored files. They are never stored in the repository, in logs or in chat. Merchant gateway credentials are sealed with `SEDRA_SECRETS_KEY`.
 - Production developer sign-in is restricted to reserved test domains, and those sessions are confined to test businesses.
-- Accounts link only on verified proof (a verified email or an explicit signed-in link), never on an unverified email or phone number.
+- Accounts link on the identity provider's verified subject (`sub`). Email-based automatic linking happens only when the provider is authoritative for that verified email (see the Provider identity linking policy, owner-approved 2026-11-30); otherwise linking happens from an authenticated Sedra session. Never on an unverified email or phone number.
 
 ## 8. Event-driven integration and automation
 
