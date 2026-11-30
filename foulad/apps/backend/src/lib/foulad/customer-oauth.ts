@@ -2,6 +2,7 @@ import crypto from "crypto"
 import { Modules } from "@medusajs/framework/utils"
 import { FouladError } from "./errors"
 import { customerProviders, issueCompletionCode, signInWithProviderToken } from "./customer-auth"
+import { nonceCommitment } from "./app-auth"
 
 /**
  * Web sign-in with Apple and Google for shoppers, by redirect (no scripts on store pages):
@@ -37,11 +38,13 @@ export async function startOAuth(c: C, provider: "apple" | "google", returnTo?: 
   const redirect = `${API()}/sedra/customer/auth/${provider}/callback`
   if (provider === "google") {
     const u = new URL("https://accounts.google.com/o/oauth2/v2/auth")
-    Object.entries({ client_id: process.env.CUSTOMER_GOOGLE_CLIENT_ID!, redirect_uri: redirect, response_type: "code", scope: "openid email profile", state, nonce, prompt: "select_account" }).forEach(([k, v]) => u.searchParams.set(k, v))
+    // Google receives the commitment (SHA-256 hex) and Core verifies the token against the raw nonce kept in the state,
+    // exactly as for Apple: the storefront client is a web audience (see googleWebAudiences in app-auth.ts).
+    Object.entries({ client_id: process.env.CUSTOMER_GOOGLE_CLIENT_ID!, redirect_uri: redirect, response_type: "code", scope: "openid email profile", state, nonce: nonceCommitment(nonce), prompt: "select_account" }).forEach(([k, v]) => u.searchParams.set(k, v))
     return u.toString()
   }
   const u = new URL("https://appleid.apple.com/auth/authorize")
-  Object.entries({ client_id: process.env.CUSTOMER_APPLE_SERVICES_ID!, redirect_uri: redirect, response_type: "code id_token", response_mode: "form_post", scope: "name email", state, nonce: crypto.createHash("sha256").update(nonce).digest("hex") }).forEach(([k, v]) => u.searchParams.set(k, v))
+  Object.entries({ client_id: process.env.CUSTOMER_APPLE_SERVICES_ID!, redirect_uri: redirect, response_type: "code id_token", response_mode: "form_post", scope: "name email", state, nonce: nonceCommitment(nonce) }).forEach(([k, v]) => u.searchParams.set(k, v))
   return u.toString()
 }
 

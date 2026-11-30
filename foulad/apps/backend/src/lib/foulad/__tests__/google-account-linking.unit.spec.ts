@@ -35,7 +35,7 @@ const IOS = "159424665790-ios.apps.googleusercontent.com"
 const WEB = "159424665790-web.apps.googleusercontent.com"
 const NONCE = "bound-nonce-0123456789"
 const sign = (claims: Record<string, unknown>) => jwt.sign({ iss: "https://accounts.google.com", aud: IOS, azp: IOS, email_verified: true, ...claims }, privateKey.export({ type: "pkcs8", format: "pem" }) as string, { algorithm: "RS256", keyid: "k1", expiresIn: 300 })
-const webToken = (claims: Record<string, unknown>) => sign({ aud: WEB, azp: WEB, nonce: NONCE, ...claims })
+const webToken = (claims: Record<string, unknown>) => sign({ aud: WEB, azp: WEB, nonce: crypto.createHash("sha256").update(NONCE).digest("hex"), ...claims })
 
 const match = (row: any, f: Record<string, any>) => Object.entries(f).every(([k, v]) => row[k] === v)
 function world(opts: { users?: any[]; identities?: any[]; admins?: string[]; customers?: any[]; providerIdentities?: any[] } = {}) {

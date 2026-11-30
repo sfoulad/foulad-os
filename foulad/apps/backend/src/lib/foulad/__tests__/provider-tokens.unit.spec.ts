@@ -10,7 +10,7 @@ const { privateKey, publicKey } = crypto.generateKeyPairSync("rsa", { modulusLen
 const other = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 })
 jest.mock("jwks-rsa", () => () => ({ getSigningKey: (_kid: string, cb: any) => cb(null, { getPublicKey: () => publicKey.export({ type: "spki", format: "pem" }) }) }))
 jest.mock("../actor", () => ({ actorFromUser: jest.fn() }))
-import { verifyApple, verifyGoogle } from "../app-auth"
+import { googleWebAudiences, logSafe, nonceCommitment, rejectToken, SEDRA_GOOGLE_WEB_CLIENT_ID, verifyApple, verifyGoogle } from "../app-auth"
 
 const sign = (claims: Record<string, unknown>, key: crypto.KeyObject = privateKey) => jwt.sign({ sub: "user-1", email: "a@b.co", ...claims }, key.export({ type: "pkcs8", format: "pem" }) as string, { algorithm: "RS256", keyid: "k1", expiresIn: 300 })
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex")
@@ -52,45 +52,99 @@ describe("Google ID token: issuer, audience, nonce and signature", () => {
   })
 })
 
-describe("Google web audiences (GOOGLE_WEB_AUDIENCES) need the bound nonce; the iOS client does not", () => {
+describe("Google web audiences need the raw nonce whose SHA-256 (hex) is the token's nonce; the iOS client does not", () => {
   const WEB = "159424665790-web.apps.googleusercontent.com"
   const IOS = "159424665790-ios.apps.googleusercontent.com"
-  const prev = { aud: process.env.GOOGLE_AUDIENCES, web: process.env.GOOGLE_WEB_AUDIENCES }
+  const MCP = SEDRA_GOOGLE_WEB_CLIENT_ID
+  const prev = { aud: process.env.GOOGLE_AUDIENCES, web: process.env.GOOGLE_WEB_AUDIENCES, cust: process.env.CUSTOMER_GOOGLE_CLIENT_ID }
   let warn: jest.SpyInstance
-  beforeAll(() => { process.env.GOOGLE_AUDIENCES = `${IOS}, ${WEB}`; process.env.GOOGLE_WEB_AUDIENCES = WEB })
-  afterAll(() => { process.env.GOOGLE_AUDIENCES = prev.aud; process.env.GOOGLE_WEB_AUDIENCES = prev.web })
+  beforeAll(() => { process.env.GOOGLE_AUDIENCES = `${IOS}, ${WEB}, ${MCP}`; process.env.GOOGLE_WEB_AUDIENCES = WEB; delete process.env.CUSTOMER_GOOGLE_CLIENT_ID })
+  afterAll(() => { process.env.GOOGLE_AUDIENCES = prev.aud; process.env.GOOGLE_WEB_AUDIENCES = prev.web; if (prev.cust === undefined) delete process.env.CUSTOMER_GOOGLE_CLIENT_ID; else process.env.CUSTOMER_GOOGLE_CLIENT_ID = prev.cust })
   beforeEach(() => { warn = jest.spyOn(console, "warn").mockImplementation(() => {}) })
   afterEach(() => warn.mockRestore())
-  const web = { iss: "https://accounts.google.com", aud: WEB, azp: WEB, nonce: "bound-nonce-0123456789", email_verified: true }
+  const RAW = "raw-nonce-kept-by-the-gateway-0123456789"
+  const web = { iss: "https://accounts.google.com", aud: WEB, azp: WEB, nonce: sha(RAW), email_verified: true }
   const ios = { iss: "https://accounts.google.com", aud: IOS, azp: IOS, email_verified: true }
+  const claimOf = (t: string) => JSON.parse(Buffer.from(t.split(".")[1], "base64url").toString()).nonce
 
-  it("refuses a web-audience token posted without a nonce (no direct replay at Core)", async () => {
+  it("encodes the commitment as lowercase hex SHA-256, as for Apple", () => {
+    expect(nonceCommitment("abc")).toBe("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+  })
+  it("refuses a web-audience token posted without a nonce", async () => {
     await expect(verifyGoogle(sign(web))).rejects.toThrow(/nonce/)
     await expect(verifyGoogle(sign(web), "")).rejects.toThrow(/nonce/)
     await expect(verifyGoogle(sign({ ...web, nonce: undefined }))).rejects.toThrow(/nonce/)
   })
-  it("refuses a web-audience token with the wrong nonce", async () => {
-    await expect(verifyGoogle(sign(web), "another-nonce-0123456789")).rejects.toThrow(/nonce/)
-    await expect(verifyGoogle(sign({ ...web, nonce: undefined }), web.nonce)).rejects.toThrow(/nonce/)
+  it("refuses a leaked web token replayed with the nonce copied from its own claim", async () => {
+    const leaked = sign(web)
+    await expect(verifyGoogle(leaked, claimOf(leaked))).rejects.toThrow(/nonce/)
+    const mcp = sign({ ...web, aud: MCP, azp: MCP })
+    await expect(verifyGoogle(mcp, claimOf(mcp))).rejects.toThrow(/nonce/)
   })
-  it("accepts a web-audience token with the bound nonce", async () => {
-    await expect(verifyGoogle(sign(web), web.nonce)).resolves.toMatchObject({ provider: "google", subject: "user-1" })
+  it("refuses a web-audience token with the wrong raw nonce, a too-short one, or no nonce claim", async () => {
+    await expect(verifyGoogle(sign(web), "another-raw-nonce-0123456789")).rejects.toThrow(/nonce/)
+    await expect(verifyGoogle(sign({ ...web, nonce: sha("short") }), "short")).rejects.toThrow(/nonce/)
+    await expect(verifyGoogle(sign({ ...web, nonce: undefined }), RAW)).rejects.toThrow(/nonce/)
+    // The old scheme (raw nonce in the token, raw nonce posted) no longer works for a web client.
+    await expect(verifyGoogle(sign({ ...web, nonce: RAW }), RAW)).rejects.toThrow(/nonce/)
   })
-  it("requires the nonce when only the authorized party is the web client", async () => {
+  it("accepts a web-audience token whose nonce is the SHA-256 of the raw nonce sent", async () => {
+    await expect(verifyGoogle(sign(web), RAW)).resolves.toMatchObject({ provider: "google", subject: "user-1" })
+  })
+  it("requires the hashed nonce when only the authorized party (azp) is a web client", async () => {
     await expect(verifyGoogle(sign({ ...ios, azp: WEB }))).rejects.toThrow(/nonce/)
+    await expect(verifyGoogle(sign({ ...ios, azp: WEB, nonce: sha(RAW) }), RAW)).resolves.toMatchObject({ provider: "google" })
   })
   it("still accepts an iOS-audience token without a nonce, as today", async () => {
     await expect(verifyGoogle(sign(ios))).resolves.toMatchObject({ provider: "google", subject: "user-1", emailVerified: true })
     await expect(verifyGoogle(sign({ ...ios, azp: undefined }))).resolves.toMatchObject({ provider: "google" })
+    await expect(verifyGoogle(sign({ ...ios, nonce: "app-nonce-0123456789" }), "app-nonce-0123456789")).resolves.toMatchObject({ provider: "google" })
   })
-  it("leaves behaviour unchanged while GOOGLE_WEB_AUDIENCES is unset", async () => {
-    delete process.env.GOOGLE_WEB_AUDIENCES
-    try { await expect(verifyGoogle(sign(web))).resolves.toMatchObject({ provider: "google" }) }
-    finally { process.env.GOOGLE_WEB_AUDIENCES = WEB }
+  it("still enforces the hashed nonce for the Sedra MCP web client while GOOGLE_WEB_AUDIENCES is unset or lists another client", async () => {
+    const mcp = { ...web, aud: MCP, azp: MCP }
+    for (const v of [undefined, "", WEB]) {
+      if (v === undefined) delete process.env.GOOGLE_WEB_AUDIENCES; else process.env.GOOGLE_WEB_AUDIENCES = v
+      try {
+        expect(googleWebAudiences()).toContain(MCP)
+        await expect(verifyGoogle(sign(mcp))).rejects.toThrow(/nonce/)
+        await expect(verifyGoogle(sign({ ...mcp, nonce: RAW }), RAW)).rejects.toThrow(/nonce/)
+        await expect(verifyGoogle(sign(mcp), RAW)).resolves.toMatchObject({ provider: "google" })
+      } finally { process.env.GOOGLE_WEB_AUDIENCES = WEB }
+    }
+  })
+  it("treats the storefront client (CUSTOMER_GOOGLE_CLIENT_ID) as a web audience", async () => {
+    const SHOP = "159424665790-shop.apps.googleusercontent.com"
+    process.env.GOOGLE_AUDIENCES = `${IOS}, ${WEB}, ${MCP}, ${SHOP}`; process.env.CUSTOMER_GOOGLE_CLIENT_ID = SHOP
+    try {
+      const shop = { ...web, aud: SHOP, azp: SHOP }
+      await expect(verifyGoogle(sign(shop))).rejects.toThrow(/nonce/)
+      await expect(verifyGoogle(sign(shop), RAW)).resolves.toMatchObject({ provider: "google" })
+    } finally { process.env.GOOGLE_AUDIENCES = `${IOS}, ${WEB}, ${MCP}`; delete process.env.CUSTOMER_GOOGLE_CLIENT_ID }
   })
   it("refuses a token whose authorized party (azp) is not an allowed client", async () => {
     await expect(verifyGoogle(sign({ ...ios, azp: "999-foreign.apps.googleusercontent.com" }))).rejects.toThrow("Invalid Google ID token")
-    await expect(verifyGoogle(sign({ ...web, azp: "999-foreign.apps.googleusercontent.com" }), web.nonce)).rejects.toThrow("Invalid Google ID token")
+    await expect(verifyGoogle(sign({ ...web, azp: "999-foreign.apps.googleusercontent.com" }), RAW)).rejects.toThrow("Invalid Google ID token")
+  })
+})
+
+describe("Rejected-token log lines are sanitised", () => {
+  let warn: jest.SpyInstance
+  beforeEach(() => { warn = jest.spyOn(console, "warn").mockImplementation(() => {}) })
+  afterEach(() => warn.mockRestore())
+  it("strips control characters and truncates an attacker-controlled detail (e.g. a quoted kid)", () => {
+    const kid = `evil\n[sedra] forged line\r\u0000\u2028${"x".repeat(1000)}`
+    const e = rejectToken("google", "Invalid Google ID token", new Error(`Unable to find a signing key that matches '${kid}'`))
+    expect(e.message).toBe("Invalid Google ID token")
+    expect(warn).toHaveBeenCalledTimes(1)
+    const line = String(warn.mock.calls[0][0])
+    expect(line).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/)
+    expect(line.length).toBeLessThan(260)
+    expect(line).toMatch(/^\[sedra\] google token rejected: Error: Unable to find a signing key that matches 'evil \[sedra\] forged line/)
+  })
+  it("logSafe keeps short printable text unchanged", () => {
+    expect(logSafe("jwt audience invalid. expected: a")).toBe("jwt audience invalid. expected: a")
+    expect(logSafe("a\tb\nc")).toBe("a b c")
+    expect(logSafe("y".repeat(300)).length).toBe(203)
   })
 })
 
