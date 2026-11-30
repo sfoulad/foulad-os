@@ -38,8 +38,8 @@ predeploy audit below lists any such business so the flag can be set.
 | Approvals `GET /admin/approvals`, waiting list `GET /admin/applications`, `/me` badges, `pending_in_queue` | production only | `include_test=1` (platform admins) |
 | Marketplace participations `GET /admin/marketplace/participations` | production only | `include_test=1`; `excluded_test_participations` |
 | Marketplaces a merchant can join (`/marketplaces`, `participation.marketplaces.list`) | test marketplaces never listed | none (by design) |
-| Customer statistics `GET /admin/customers` | QA identities excluded: reserved email, QA flag, or customers of test businesses only | `include_test=1` |
-| MCP and credential usage `GET /admin/mcp` | QA credentials and calls excluded | `include_test=1`; `qa` |
+| Customer statistics `GET /admin/customers` | QA identities excluded: reserved email, or customers of test businesses only (customer metadata is never trusted: shoppers can write it) | `include_test=1` |
+| MCP and credential usage `GET /admin/mcp` | QA credentials and calls excluded; a QA credential with genuine faults on a real business is still listed (`is_test: true`) | `include_test=1`; `qa` (`production_calls_by_qa_credentials`) |
 | Native AI usage `GET /admin/native-ai/usage` | breakdowns production only; budget totals always include QA spend | `include_test=1`; `qa`, `production_committed_usd_e4` |
 | Finance and analytics (`/admin/finance*`, `/admin/analytics`) | test businesses excluded (`reporting.ts`, `analytics.ts`) | `environment=sandbox` |
 
@@ -115,14 +115,15 @@ never wait on it. Audit inserts:
 businesses: qa-sedra-app-1 (by id, then by handle), qa-shop, qa-market, noqat and arab-backup. For each one it
 records:
 - `exists`, `test_business` and `status`;
-- `non_test_customers`, `orders_by_non_test_customers` and `paid_orders_by_non_test_customers` (a non-test customer has
-  neither the QA flag nor a reserved test email);
+- `non_test_customers`, `orders_by_non_test_customers` and `paid_orders_by_non_test_customers` (a non-test customer is one
+  without a reserved test email; customer metadata is not trusted, because shoppers can write it);
 - `live_payment_accounts`;
 - `participations_with_real_businesses` and `listings_in_real_marketplaces`;
 - `credentials_on_real_businesses` (active credentials with a seat here that also hold a seat on a non-test business).
 
 The snapshot is stored as aggregates in the job's own heartbeat row (`foulad_job_run.details`). The next run compares
-against it and alerts on these changes:
+against it and alerts on these changes. A failed run keeps the previous snapshot in the job row, so the next run still
+compares against it:
 - a QA flag or status change;
 - a designated business disappearing (or reappearing);
 - any isolation count going from 0 to more than 0.
@@ -174,6 +175,44 @@ line:
 Ids appear only as 12-character sha256 hashes; there are no emails or names. The script runs once (on the first
 deploy that contains it); a later report needs a new script or a manual run of `qaMetricsAudit`. Customer metadata
 can be set by shoppers themselves, so `customers.without_test_flag` and `orders.by_customers_without_test_flag` are
-weighed together with the raw totals (`customers.linked`, `orders.valid_orders`). A section whose query fails is reported
+weighed together with the raw totals (`customers.linked`, `orders.valid_orders`) and `registered_non_test_email`. Shoppers
+can write customer metadata through the Store API (until #76's store middleware refuses or strips `sedra_*` keys), so
+these flag counts are informational; production figures and the monitor never trust customer metadata. A section whose query fails is reported
 as `{"error": "..."}`. Changing the status of noqat or arab-backup, and withdrawing historical QA applications, are
 separate owner-approved steps.
+
+## Owner-approved QA fixes (2026-11-30)
+
+Three run-once predeploy scripts (`src/migration-scripts/`). Each logs hashes only and never fails a deploy.
+
+- `qa-business-flags.ts` sets `settings.test_business = true` on `qa-sedra-app-1`, found by its exact id and its
+  handle. Both must name the same row with the audited hash `4b6849aa4b54`, or nothing is changed and a warning is
+  logged. It also flags `qa-shop` and `qa-market` (exact handles) if they are not flagged yet. Only that settings key
+  changes: no status change, no reactivation. Each change gets one audit row (`admin.tenants.test_business`, channel
+  `migration`) in the same transaction as the change. The log also lists the `qa-` handles still without the flag.
+- `qa-seller-applications-withdraw.ts` only considers applications created before 2026-11-30T15:00:00Z. If more than
+  38 (the audited count) qualify, it withdraws nothing and logs the count (`more_than_approved`). It withdraws a
+  pending seller application only when all of these hold:
+  - its target is a test business (flag) or `qa-shop` / `qa-market`;
+  - the applicant account's email is a reserved test address;
+  - the application's own email, if any, is reserved too;
+  - the applicant has no Apple or Google sign-in;
+  - the applicant has no membership in a non-test business.
+
+  The flag and recorded QA sessions count as evidence but never replace the reserved email. Any other application
+  with a test signal is skipped, and its hash is logged under `skipped_ambiguous` or `skipped_not_test_target` with
+  the reasons. The transition is the product's own withdraw (`pending` to `withdrawn`, nothing else, no event or
+  notification). Each withdrawal gets one audit row (`applications.withdraw`, channel `migration.qa`) in the same
+  transaction as the status change, and existing audit rows are untouched.
+- `real-business-qa-exposure-report.ts` is read only: one `set transaction read only` transaction (20-second
+  statement timeout), rolled back at the end. For `noqat` and `arab-backup` it lists, per person or record:
+  - owners and team members: role, joined, added_via, inviter class;
+  - customers: has_account, created, orders;
+  - pending and accepted invitations: inviter and invitee class, status, dates;
+  - credentials: issuer class, seats with their test-business state, status, created.
+
+  Each entry also has a class (`genuine`, `qa` or `ambiguous`), a masked email (`j***@f*****.com`: domain labels
+  masked except the TLD; a local part of 1-2 characters is never shown) and a
+  12-character hash. Summary counts per category come last. Log prefix: `[sedra] real-business report`.
+
+Each can be re-run by hand with `medusa exec` if the deploy log shows a caught failure (see `docs/runbook.md`).

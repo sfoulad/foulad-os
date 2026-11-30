@@ -42,6 +42,23 @@ at that time in the HTTP logs.
 | On-demand backup | `POST /admin/foulad/backups/run` (platform admin) |
 | Logs | `railway logs --service sedra-backend`; `npx wrangler tail foulad-os-mcp` |
 
+## Re-running an owner-approved predeploy script
+
+The run-once scripts in `apps/backend/src/migration-scripts/` catch their own errors so a deploy never fails, and Medusa
+records them as done. If the deploy log shows one caught a failure (a `WARN` line with `NOT applied`, `stopped` or
+`skipped`), re-run the same logic by hand from `apps/backend` with the production environment:
+
+| Script | Re-run |
+| --- | --- |
+| `qa-business-flags.ts` (QA flags on qa-sedra-app-1, qa-shop, qa-market) | `npx medusa exec ./src/scripts/qa-business-flags-rerun.ts` |
+| `qa-seller-applications-withdraw.ts` (historical QA seller applications) | `npx medusa exec ./src/scripts/qa-seller-applications-withdraw-rerun.ts` |
+| `real-business-qa-exposure-report.ts` (read-only noqat / arab-backup report) | `npx medusa exec ./src/scripts/real-business-qa-exposure-report-rerun.ts` |
+
+All three are idempotent. Each change is committed together with its audit row. The withdrawal keeps its scope
+bound (applications created before 2026-11-30T15:00:00Z, at most 38, otherwise nothing changes). A
+`more_than_approved` line is not a failure: it needs a new owner decision, not a re-run. See
+`docs/platform-metrics.md` for what each one does.
+
 ## Incidents
 
 - **API down:** check Railway deployment logs; restart the deployment; roll back if a recent deploy.
@@ -87,11 +104,11 @@ after a fresh proof; a matching email alone never suffices.
 
 Rare case ([ADR 0016](adr/0016-checkout-authentication-policy.md)): a guest started paying, then the business
 switched to "sign-in required" (or customer sign-in went offline) before the payment provider's webhook arrived.
-Completion is refused (`Reason: sign_in_required` or `Reason: sign_in_unavailable` in the backend log) and no
+Completion is refused (`Reason: sign_in_required`, `Reason: sign_in_unavailable` or `Reason: contact_unverified` in the backend log) and no
 order exists. Payment sessions created after the switch are refused up front, so only sessions started before it
 are affected.
 
-1. **Find it.** Search the backend logs (`railway logs --service sedra-backend`) for `Reason: sign_in_` and note
+1. **Find it.** Search the backend logs (`railway logs --service sedra-backend`) for `Reason: sign_in_` and `Reason: contact_unverified` and note
    the cart id, or list carts with a paid session and no order (read-only, platform admin):
    ```sql
    select c.id as cart_id, c.email, ps.id as session_id, ps.provider_id, ps.status, ps.amount, ps.currency_code,
