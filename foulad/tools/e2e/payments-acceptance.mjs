@@ -255,7 +255,8 @@ await adminCheck("draft invoice can be voided and the period invoiced again", as
 
 await check("agent tools: billing.get and payments.summary", async () => {
   const b = await http("POST", "/sedra/app/invoke/billing.get", { token: ctx.manager.tok, body: { tenant: T, input: {} } })
-  assert(b.status === 200 && JSON.stringify(b.json).includes("qa-priced"), JSON.stringify(b.json).slice(0, 200))
+  // The qa-priced plan is assigned by the platform-admin billing check, which runs only locally (or with PLATFORM_ADMIN_TESTS=1).
+  assert(b.status === 200 && b.json.capability === "billing.get" && (!PLATFORM || JSON.stringify(b.json).includes("qa-priced")), JSON.stringify(b.json).slice(0, 200))
   const s = await http("POST", "/sedra/app/invoke/payments.summary", { token: ctx.manager.tok, body: { tenant: T, input: {} } })
   assert(s.status === 200, JSON.stringify(s.json).slice(0, 200))
 })

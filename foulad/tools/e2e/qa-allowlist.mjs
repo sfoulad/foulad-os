@@ -129,6 +129,17 @@ export function installWriteGuard({ S, base = process.env.BASE_URL || "http://lo
   return state
 }
 
+/**
+ * Records the tenant id Core reported for a permanent QA business (by handle), so a write that names the business by
+ * its id (e.g. { tenant_id }) is allowed like its handle. Only a permanent QA handle can be registered.
+ */
+export function allowPermanentQaId(handle, id) {
+  if (!installed) throw new Error("installWriteGuard() first")
+  if (!PERMANENT_QA_BUSINESSES.includes(handle)) throw new Error(`${handle} is not a permanent QA business`)
+  if (typeof id !== "string" || !/^ten_[0-9A-Z]{26}$/.test(id)) throw new Error(`not a tenant id: ${id}`)
+  installed.created.add(id)
+}
+
 /** A suite that created a business this run (e.g. a fixture under a qa- handle) may write to it. */
 export function allowCreatedBusiness(ref) {
   if (!installed) throw new Error("installWriteGuard() first")
