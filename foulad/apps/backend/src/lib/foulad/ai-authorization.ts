@@ -10,6 +10,9 @@ import { isTestBusiness } from "./test-business"
 import { assertStaffPhone } from "./tenant-access"
 import { merchantOnlyActor } from "./merchant-only"
 
+/** Merchant View for consent (ADR 0015): only real memberships and roles count, never platform administration. */
+const merchantContext = (a: Actor): Actor => ({ ...merchantOnlyActor(a), context: "merchant" })
+
 /**
  * OAuth 2.1 login and consent for AI assistants (MCP clients such as Claude and ChatGPT).
  *
@@ -141,7 +144,7 @@ export function describeClient(ci: z.infer<typeof ClientInfo>, o: { cimdAttested
 export async function authorizationOptions(c: C, actorIn: Actor, ci: z.infer<typeof ClientInfo>, o: { cimdAttested?: boolean } = {}) {
   if (actorIn.type !== "user") throw new FouladError("forbidden", "Only a person can authorize an AI assistant", { reason: "human_only" })
   // ADR 0015: an account that is also a platform administrator is offered exactly its own businesses.
-  const actor = merchantOnlyActor(actorIn)
+  const actor = merchantContext(actorIn)
   const tenants = c.resolve(TENANT_MODULE)
   const ids = Object.keys(actor.memberships)
   const rows = ids.length ? await tenants.listTenants({ id: ids }, { take: 200, order: { name: "ASC" } }) : []
@@ -193,7 +196,7 @@ export const AuthorizeBody = z.object({
 export async function authorizeAssistant(c: C, actorIn: Actor, b: z.infer<typeof AuthorizeBody>, o: { cimdAttested?: boolean } = {}) {
   if (actorIn.type !== "user") throw new FouladError("forbidden", "Only a person can authorize an AI assistant", { reason: "human_only" })
   // ADR 0015: only an owner by membership can connect an assistant; platform administration grants nothing here.
-  const actor = merchantOnlyActor(actorIn)
+  const actor = merchantContext(actorIn)
   const { tenantFor } = require("./tenant-access")
   const t = await tenantFor(c, actor, b.tenant, "owner")
   if (t.status !== "active") throw new FouladError("conflict", "This business is not active", { reason: "business_suspended" })
