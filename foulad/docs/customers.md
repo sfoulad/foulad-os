@@ -61,15 +61,36 @@ One Sedra account for shoppers on every Sedra store (independent stores, marketp
 
 | Method | Status | How |
 | --- | --- | --- |
-| Email code (passwordless) | Available once an email provider is set: Resend (`RESEND_API_KEY`, `SEDRA_EMAIL_FROM`), or Cloudflare Email Service when `SEDRA_EMAIL_PROVIDER=cloudflare` with `CLOUDFLARE_EMAIL_ACCOUNT_ID`, `CLOUDFLARE_EMAIL_API_TOKEN` and `SEDRA_EMAIL_FROM` (see `lib/foulad/email.ts`). Development logs the code; reserved test addresses with the developer secret get it back (automated tests). | `POST email/start {email, locale}` then `POST email/verify {email, code}`. 6 digits, 10 minutes, 5 attempts, one code per 30 s. |
+| Email code (passwordless) | Available once an email provider is set: Resend (`RESEND_API_KEY`, `SEDRA_EMAIL_FROM`), or Cloudflare Email Service when `SEDRA_EMAIL_PROVIDER=cloudflare` with `CLOUDFLARE_EMAIL_ACCOUNT_ID`, `CLOUDFLARE_EMAIL_API_TOKEN` and `SEDRA_EMAIL_FROM` (see `lib/foulad/email.ts`). Development logs the code; reserved test addresses with the developer secret get it back (automated tests). | `POST email/start {email, locale}` then `POST email/verify {email, code}`. 6 digits, 10 minutes, 5 attempts, one code per 30 s, attempts counted before comparing; per-IP, per-address, daily and monthly sending limits, see `shopper-auth-readiness.md` 3.1 (`lib/foulad/email-code-limits.ts`, `email-budget.ts`). |
 | Apple | Pending configuration: a Services ID (`CUSTOMER_APPLE_SERVICES_ID`, also in `APPLE_AUDIENCES`), `APPLE_TEAM_ID`, `CUSTOMER_APPLE_KEY_ID`, `CUSTOMER_APPLE_PRIVATE_KEY`, and the return URL `https://api.sedra.one/sedra/customer/auth/apple/callback` | Web: `GET apple/start?return_to=` (redirect, form_post callback). Apps: `POST id-token {provider: "apple", id_token, nonce}`. |
 | Google | Pending configuration: a web OAuth client (`CUSTOMER_GOOGLE_CLIENT_ID` in `GOOGLE_AUDIENCES`, `CUSTOMER_GOOGLE_CLIENT_SECRET`), redirect `https://api.sedra.one/sedra/customer/auth/google/callback` | Web: `GET google/start?return_to=`. Apps: `POST id-token`. |
+| Phone (Firebase) | `CUSTOMER_PHONE_SIGNIN=1` with `FIREBASE_PROJECT_ID`. Test numbers only, and not offered, until `SEDRA_PHONE_PRODUCTION=1` (owner approval; phone OTP is lane PH1). The SMS code must be confirmed within 10 minutes; each token is used once (shared with merchant phone verification); the verification is recorded on the method. | Apps: `POST id-token {provider: "phone", id_token}`. No web flow yet. |
 
-`GET auth/providers` reports which methods are on. Linking rules:
+`GET auth/providers` reports which methods are on. The four booleans (`email`, `apple`, `google`, `phone`) mean "offer this method to shoppers": true only in production (configured and switched on by the owner after validation: `SEDRA_EMAIL_PRODUCTION`, `SEDRA_GOOGLE_PRODUCTION`, `SEDRA_APPLE_PRODUCTION`, `SEDRA_PHONE_PRODUCTION`), or for test-only methods in local development. `methods.<method>` gives `available` (Core accepts it), `production`, `status` (`production`, `test_only`, `off`), `proves` and, when not production, `reason`. Checkout counts only offered methods. See `shopper-auth-readiness.md`.
 
-- A new method joins an existing account only through a provider-**verified** email that matches a registered account.
-- Apple private-relay addresses never match.
-- Nothing is merged on an unverified email.
+Linking rules:
+
+- A sign-in method is identified by its provider subject: a known Google or Apple `sub` always signs in to its customer.
+- The provider identity linking policy applies ([ADR 0017](adr/0017-provider-identity-linking-policy.md), identity.md):
+  a new method joins an existing account (matched case-insensitively) only through a **proven** email (verified, and
+  the provider is authoritative: Gmail or Workspace with a matching `hd`; Apple private relay, icloud.com, me.com,
+  mac.com; email codes), and only when the account's own email is proven by one of its methods (an email code, or a
+  proven provider email). A stock email-and-password registration proves nothing, so such an account is never joined
+  by another sign-in and claims no guest orders. A proven sign-in at that address gets its own account instead
+  (placeholder email, `email_conflict: true` in the response, audited as `customer.account.email_conflict` for
+  support); the person can claim their guest orders, and support can move the address later.
+- Any other email and a registered account at it: `409 link_required` (`cause: email_not_authoritative`), en/ar
+  message, nothing created. The web redirect flow returns to the account page with `?error=link_required`, which shows
+  that message. Without a registered account at that email, a new account is created with a placeholder email
+  (`…@customers.sedra.invalid`); the provider email stays on the sign-in method with `email_authoritative: false`.
+- Adding a method from a signed-in session: `POST sign-in-methods {provider, id_token, nonce?}` needs a sign-in within
+  the last 10 minutes (`403 recent_auth_required`; read from the token's `auth_time`, which Sedra's customer tokens
+  carry and the store handoff keeps; a token refreshed by `/auth/token/refresh` has none and counts as not recent), refuses another account's method (`409 identity_in_use`), never
+  merges, and is audited (`customer.sign_in_methods.link`, `…link_refused`). The account web page has no "add a
+  method" button yet (follow-up).
+- Guest orders are claimed (`claim-orders`) only with a proven email of a sign-in method (`email_authoritative`;
+  older methods are judged by the same rules from what they stored).
+- Nothing is merged on an unverified or unproven email.
 - The last sign-in method cannot be removed.
 
 Tokens are ordinary Medusa customer JWTs, so `/store` routes (carts, checkout) work unchanged.

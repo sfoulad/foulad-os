@@ -9,7 +9,7 @@ import { ingestImage } from "./media-library"
 import { audit } from "./admin-audit"
 import type { Actor } from "./authz"
 import { isProductionRuntime } from "./runtime-env"
-import { restrictedTestCredential } from "./app-auth"
+import { emailProven, restrictedTestCredential } from "./app-auth"
 import { isTestEmail } from "./test-accounts"
 
 /**
@@ -216,7 +216,8 @@ export async function linkIdentity(c: C, actor: Actor, sessionId: string, provid
     await audit(c, actor, null, "me.identities.link_refused", "sensitive", { provider: id.provider }, { reason: "identity_in_use" })
     throw new FouladError("conflict", "This sign-in is already used by another Sedra account", { reason: "identity_in_use" })
   }
-  const row = existing ?? (await access.createAppIdentities({ provider: id.provider, subject: id.subject, email: id.email, email_verified: id.emailVerified, is_private_relay: id.privateRelay, user_id: actor.id, display_name: id.name ?? null }))
+  // email_verified records whether the email is PROVEN to Sedra (verified and authoritative), as at sign-in.
+  const row = existing ?? (await access.createAppIdentities({ provider: id.provider, subject: id.subject, email: id.email, email_verified: emailProven(id), is_private_relay: id.privateRelay, user_id: actor.id, display_name: id.name ?? null }))
   if (!existing) await audit(c, actor, null, "me.identities.link", "sensitive", { provider: id.provider }, { identity_id: row.id, private_relay: id.privateRelay })
   return { identity: identityView(row), already_linked: !!existing }
 }

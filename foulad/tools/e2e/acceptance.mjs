@@ -7,6 +7,7 @@
 import fs from "node:fs"
 import { guardSecrets } from "./qa-allowlist.mjs"
 import crypto from "node:crypto"
+import { seededPlatformAdmin } from "./platform-admin-session.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
@@ -148,7 +149,8 @@ await check("dry-run returns preview and changes nothing", async () => {
   assert(r.json.status === "dry_run" && before === after, `status ${r.json.status} ${before}->${after}`)
 })
 const createKey = `acc-${rid()}`
-const lampInput = { title: `Acceptance Lamp ${createKey}`, title_ar: "مصباح اختبار", status: "published", variants: [{ title: "Default", sku: `ACC-${createKey}`.toUpperCase(), price: 7.125, initial_stock: 10 }] }
+// AI prepares products as drafts; publishing by AI needs a person's approval (MCP-S-02).
+const lampInput = { title: `Acceptance Lamp ${createKey}`, title_ar: "مصباح اختبار", status: "draft", variants: [{ title: "Default", sku: `ACC-${createKey}`.toUpperCase(), price: 7.125, initial_stock: 10 }] }
 await check("AI creates product (audited, idempotent)", async () => {
   const r = await agent(OP, "catalog.products.create", "qa-shop", lampInput, { idempotency_key: createKey })
   assert(r.json.ok && r.json.status === "success" && r.json.meta.audit_id, JSON.stringify(r.json).slice(0, 400))
@@ -166,6 +168,15 @@ await check("idempotency key reuse with different input -> 409", async () => {
 await check("AI updates product", async () => {
   const r = await agent(OP, "catalog.products.update", "qa-shop", { id: ctx.lamp.id, description: "Updated by acceptance test" }, { idempotency_key: rid() })
   assert(r.json.ok, JSON.stringify(r.json.error))
+})
+await check("AI publishing a product -> pending approval, still a draft (MCP-S-02)", async () => {
+  const r = await agent(OP, "catalog.products.update", "qa-shop", { id: ctx.lamp.id, status: "published" }, { idempotency_key: rid() })
+  assert(r.status === 202 && r.json.status === "pending_approval", `${r.status} ${JSON.stringify(r.json).slice(0, 300)}`)
+  const p = (await agent(OP, "catalog.products.get", "qa-shop", { id: ctx.lamp.id })).json.data
+  assert(p.status === "draft", `published before approval: ${p.status}`)
+  ctx.publishApproval = r.json.approval_id
+  const c = await agent(OP, "catalog.products.create", "qa-shop", { title: `Published by AI ${rid()}`, status: "published", variants: [{ price: 0.001 }] }, { idempotency_key: rid() })
+  assert(c.status === 202 && c.json.status === "pending_approval", `create published ${c.status}`)
 })
 await check("AI inventory query + adjustment", async () => {
   const locs = (await agent(OP, "inventory.stock_locations.list", "qa-shop")).json.data
@@ -351,13 +362,44 @@ await check("merchant owner cannot decide another tenant's approval", async () =
   const r = await http("POST", `/admin/foulad/approvals/${ctx.priceApproval}/decide`, { token: ctx.merchantToken, body: { decision: "approve" } })
   assert(r.status === 404, `got ${r.status}`)
 })
+/**
+ * ADR 0015: AI proposals are decided by the business's owners or managers BY MEMBERSHIP; a platform administrator
+ * who is not a member is refused (403 merchant_membership_required). The seeded merchant owner is made a manager of
+ * qa-shop for these checks (through the administration API) and removed again afterwards.
+ */
+async function asQaShopManager(fn) {
+  const me = await http("GET", "/admin/users/me", { token: ctx.merchantToken })
+  const uid = me.json?.user?.id
+  assert(uid, `merchant user ${me.status}`)
+  const sa = await seededPlatformAdmin(BASE, process.env.SECRETS || "../../apps/backend/.seed-secrets.json")
+  assert(sa?.access_token, "seeded platform-admin app session (ci-platform-admin-session.ts)")
+  const add = await http("POST", `/sedra/app/admin/users/${uid}/memberships`, { token: sa.access_token, body: { tenant: "qa-shop", role: "manager" } })
+  assert(add.status === 200, `make manager ${add.status} ${JSON.stringify(add.json).slice(0, 200)}`)
+  try {
+    return await fn()
+  } finally {
+    await http("POST", `/sedra/app/admin/users/${uid}/memberships`, { token: sa.access_token, body: { tenant: "qa-shop", remove: true } })
+  }
+}
 await adminCheck("human approval executes the sensitive change", async () => {
-  const r = await http("POST", `/admin/foulad/approvals/${ctx.priceApproval}/decide`, { token: ctx.adminToken, body: { decision: "approve" } })
-  assert(r.json.status === "executed", JSON.stringify(r.json).slice(0, 400))
+  const refused = await http("POST", `/admin/foulad/approvals/${ctx.priceApproval}/decide`, { token: ctx.adminToken, body: { decision: "approve" } })
+  assert(refused.status === 403 && refused.json?.error?.details?.reason === "merchant_membership_required", `non-member platform admin decided an AI proposal: ${refused.status} ${JSON.stringify(refused.json).slice(0, 200)}`)
+  await asQaShopManager(async () => {
+    const r = await http("POST", `/admin/foulad/approvals/${ctx.priceApproval}/decide`, { token: ctx.merchantToken, body: { decision: "approve" } })
+    assert(r.json.status === "executed", JSON.stringify(r.json).slice(0, 400))
+    const p = (await agent(OP, "catalog.products.get", "qa-shop", { id: ctx.lamp.id })).json.data
+    assert(p.variants[0].prices.find((x) => x.currency_code === "bhd").amount === 1, "price not applied")
+    const again = await http("POST", `/admin/foulad/approvals/${ctx.priceApproval}/decide`, { token: ctx.merchantToken, body: { decision: "approve" } })
+    assert(again.status === 409, "approval executed twice")
+  })
+})
+await adminCheck("a qa-shop manager's approval publishes the AI's product (MCP-S-02, ADR 0015)", async () => {
+  await asQaShopManager(async () => {
+    const r = await http("POST", `/admin/foulad/approvals/${ctx.publishApproval}/decide`, { token: ctx.merchantToken, body: { decision: "approve" } })
+    assert(r.json.status === "executed", JSON.stringify(r.json).slice(0, 400))
+  })
   const p = (await agent(OP, "catalog.products.get", "qa-shop", { id: ctx.lamp.id })).json.data
-  assert(p.variants[0].prices.find((x) => x.currency_code === "bhd").amount === 1, "price not applied")
-  const again = await http("POST", `/admin/foulad/approvals/${ctx.priceApproval}/decide`, { token: ctx.adminToken, body: { decision: "approve" } })
-  assert(again.status === 409, "approval executed twice")
+  assert(p.status === "published", `still ${p.status}`)
 })
 await adminCheck("refund requires approval; executes after capture + approval", async () => {
   const o = (await agent(OP, "orders.get", "qa-shop", { id: ctx.order.id })).json.data
@@ -365,8 +407,10 @@ await adminCheck("refund requires approval; executes after capture + approval", 
   assert(cap.status === 200, `capture ${cap.status} ${JSON.stringify(cap.json)}`)
   const req = await agent(FIN, "orders.refund", "qa-shop", { order_id: ctx.order.id, amount: 1 }, { idempotency_key: rid(), reason: "acceptance partial refund" })
   assert(req.status === 202, `refund request ${req.status} ${JSON.stringify(req.json)}`)
-  const ok = await http("POST", `/admin/foulad/approvals/${req.json.approval_id}/decide`, { token: ctx.adminToken, body: { decision: "approve" } })
-  assert(ok.json.status === "executed", JSON.stringify(ok.json).slice(0, 400))
+  await asQaShopManager(async () => {
+    const ok = await http("POST", `/admin/foulad/approvals/${req.json.approval_id}/decide`, { token: ctx.merchantToken, body: { decision: "approve" } })
+    assert(ok.json.status === "executed", JSON.stringify(ok.json).slice(0, 400))
+  })
 })
 await check("audit log records AI actions and denials", async () => {
   const r = await agent(OP, "operations.audit_log", "qa-shop", { limit: 200 })

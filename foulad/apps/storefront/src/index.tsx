@@ -765,6 +765,8 @@ app.onError((err, c) => {
 export default {
   async fetch(req: Request, env: Env, ctx: any) {
     setCatalogImageSizes(env.CATALOG_IMAGE_SIZES === "1")
-    return (await handleAddress(app, req, env, ctx)) ?? app.fetch(req, env, ctx)
+    // Per-request copy: the shopper's IP (set by Cloudflare's edge) is signed on Core calls (medusa.ts, client-ip.ts).
+    const e: Env = { ...env, CLIENT_IP: req.headers.get("cf-connecting-ip") ?? undefined }
+    return (await handleAddress(app, req, e, ctx)) ?? app.fetch(req, e, ctx)
   },
 }

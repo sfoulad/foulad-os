@@ -5,6 +5,7 @@ import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { roleIn, vendorScopeIn } from "../authz"
 import { TenantScope } from "../scope"
+import { offeredTo, usableBy } from "../merchant-only"
 
 const tenantView = (t: any, role: string | null, vendorId: string | null = null) => ({
   id: t.id,
@@ -24,16 +25,16 @@ const tenantView = (t: any, role: string | null, vendorId: string | null = null)
 defineCapability({
   name: "platform.capabilities",
   title: "List platform capabilities",
-  description: "Lists every Sedra capability with its input schema, required scope and whether it needs approval. Only capabilities you hold the scope for are marked usable.",
+  description: "Lists every Sedra capability with its input schema, required scope and whether it needs approval. Capabilities this identity can call (scope, people-only and role) are marked usable.",
   action: "read",
   scope: "platform:read",
   minRole: "viewer",
   tenantScoped: false,
   input: z.object({}).strict(),
   handler: async (ctx) =>
-    listEnabledCapabilities().map((c) => ({
+    listEnabledCapabilities().filter((c) => offeredTo(ctx.actor, c)).map((c) => ({
       ...describeCapability(c),
-      usable: ctx.actor.scopes === "*" || (ctx.actor.scopes as string[]).includes(c.scope),
+      usable: usableBy(ctx.actor, c),
     })),
 })
 

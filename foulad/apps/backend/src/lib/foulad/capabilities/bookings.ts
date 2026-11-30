@@ -14,6 +14,8 @@ import { AddressInput, validateAddress } from "../address/core"
 import { assertWithinLimit } from "../business-modules"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TenantScope } from "../scope"
+import { stableHash } from "../keys"
+import { assertPriceUnchangedSinceRequest } from "../price-approval"
 
 /**
  * Sedra Bookings capabilities (module "reservations"). One implementation serves the Sedra app (invoke),
@@ -114,9 +116,19 @@ defineCapability({
   },
 })
 
+/** The money terms customers pay for a service (compared for approval and re-checked when it runs). */
+const moneyTerms = (x: any) => ({ price: Number(x.price), currency_code: x.currency_code ?? "bhd", tax_inclusive: x.tax_inclusive ?? true, deposit: x.deposit ?? null, cancellation_policy: x.cancellation_policy ?? null })
+/** Customers can book it: active and offered online or on the marketplace (model defaults: active, online). */
+const serviceVisible = (x: any) => (x.status ?? "active") === "active" && ((x.online_bookable ?? true) === true || x.marketplace_visible === true)
+const definedOnly = (o: any) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined))
+async function storedService(ctx: any, id: string) {
+  const [cur] = await svcOf(ctx).listBookingServices({ id, tenant_id: ctx.tenantId }, { take: 1 })
+  return cur ?? null
+}
+
 defineCapability({
   name: "bookings.services.upsert", title: "Create or update a service",
-  description: "Creates or updates a bookable service: bilingual name/description, category, images, price (exact decimal), duration, preparation/cleanup/buffer minutes, slot interval, notice and advance limits, locations, eligible staff, required resources, deposit, cancellation and rescheduling policies, online and marketplace visibility. Supports dry_run.",
+  description: "Creates or updates a bookable service: bilingual name/description, category, images, price (exact decimal), duration, preparation/cleanup/buffer minutes, slot interval, notice and advance limits, locations, eligible staff, required resources, deposit, cancellation and rescheduling policies, online and marketplace visibility. By an AI assistant or integration, changing an existing service's price, currency, tax-inclusive setting, deposit or cancellation fee, creating a service customers can book at once, making a hidden service bookable, or hiding a paid service only creates an approval request for a manager or owner; hidden services can be prepared freely. Supports dry_run.",
   action: "write", scope: "bookings:write", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({
     id: id("bsvc").optional(), ...localized, description: z.string().max(4000).optional(), description_ar: z.string().max(4000).optional(),
@@ -129,12 +141,37 @@ defineCapability({
     deposit: Deposit.optional(), cancellation_policy: Cancellation.optional(), reschedule_policy: z.object({ allowed_until_hours: z.number().int().min(0).max(720).optional() }).strict().optional(),
     online_bookable: z.boolean().optional(), marketplace_visible: z.boolean().optional(), requires_confirmation: z.boolean().optional(), status: z.enum(["active", "inactive"]).optional(),
   }).strict(),
-  preview: async (ctx, i) => ({ would: i.id ? "update" : "create", payment_plan: paymentPlan({ price: i.price, deposit: i.deposit, currency_code: i.currency_code }) }),
+  // MCP-S-02 (and its review): for API clients, approval is needed to change an existing service's money terms
+  // (price, currency, tax-inclusive, deposit, cancellation fee), to create a service customers can book at once
+  // (active and online or marketplace visible), to make a hidden service visible, and to hide a paid one
+  // (create-then-swap). Hidden services stay free to prepare.
+  apiClientApproval: { reason: "money terms of an existing service, a visible new service, or changing a service's visibility", when: async (ctx, i) => {
+    if (!i.id) return serviceVisible(i)
+    const cur = await storedService(ctx, i.id)
+    if (!cur) return false // the handler answers not_found
+    if (stableHash(moneyTerms(cur)) !== stableHash(moneyTerms({ ...cur, ...definedOnly(i) }))) return true
+    const before = serviceVisible(cur)
+    const after = serviceVisible({ ...cur, ...definedOnly(i) })
+    if (!before && after) return true
+    return before && !after && Number(cur.price) > 0
+  } },
+  preview: async (ctx, i) => {
+    const cur = i.id ? await storedService(ctx, i.id) : null
+    return {
+      would: i.id ? "update" : "create", payment_plan: paymentPlan({ price: i.price, deposit: i.deposit, currency_code: i.currency_code }),
+      ...(cur ? { money: { old: moneyTerms(cur), new: moneyTerms({ ...cur, ...definedOnly(i) }) }, visible: { old: serviceVisible(cur), new: serviceVisible({ ...cur, ...definedOnly(i) }) }, price_check: moneyTerms(cur) } : { visible: { new: serviceVisible(i) } }),
+    }
+  },
   handler: async (ctx, i) => {
     await owned(ctx, "BookingLocation", i.location_ids)
     if (i.staff_ids?.length) await owned(ctx, "BookingStaff", i.staff_ids)
     const data: any = { ...i, price: String(i.price) }
-    if (i.id) { await owned(ctx, "BookingService", [i.id]); return serviceOut(await svcOf(ctx).updateBookingServices(data)) }
+    if (i.id) {
+      await owned(ctx, "BookingService", [i.id])
+      const cur = await storedService(ctx, i.id)
+      if (cur) await assertPriceUnchangedSinceRequest(ctx, "bookings.services.upsert", moneyTerms(cur))
+      return serviceOut(await svcOf(ctx).updateBookingServices(data))
+    }
     return serviceOut(await svcOf(ctx).createBookingServices({ ...data, tenant_id: ctx.tenantId }))
   },
 })

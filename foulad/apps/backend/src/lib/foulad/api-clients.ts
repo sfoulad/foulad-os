@@ -5,6 +5,7 @@ import { generateSecret } from "./keys"
 import { resolveTenant } from "./pipeline"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { hasTestIdentityFlag } from "./production-metrics"
+import { merchantOnlyActor } from "./merchant-only"
 
 type Container = any
 
@@ -20,13 +21,54 @@ export const IssueApiClientBody = z.object({
 
 const OPERATOR_SCOPES = ALL_SCOPES.filter((s) => s !== "payments:sensitive")
 
-export async function listApiClients(container: Container, actor: Actor, filter: { status?: "active" | "revoked" } = {}) {
+const PAGE = 500
+
+/** Every row of a list call, fetched page by page in a stable order (never silently truncated). */
+export async function listAllRows(list: (filter: any, config: any) => Promise<any[]>, filter: any) {
+  const out: any[] = []
+  for (let skip = 0; ; skip += PAGE) {
+    const rows = await list(filter, { skip, take: PAGE, order: { id: "ASC" } })
+    out.push(...rows)
+    if (rows.length < PAGE) return out
+  }
+}
+
+/**
+ * API clients that hold a seat in any of these businesses, newest first, with all their seats (MCP-S-03: found by
+ * business membership, not among the newest clients platform-wide, so older connections are never lost).
+ */
+export async function apiClientsOfTenants(container: Container, tenantIds: string[], filter: { status?: "active" | "revoked"; kind?: "ai_assistant" | "integration" } = {}) {
+  if (!tenantIds.length) return { clients: [] as any[], members: [] as any[] }
   const svc = container.resolve(TENANT_MODULE)
-  let clients = await svc.listApiClients(filter.status ? { status: filter.status } : {}, { take: 500, order: { created_at: "DESC" } })
-  const members = await svc.listTenantMembers({ actor_type: "api_client" }, { take: 5000 })
-  if (!actor.platformAdmin) {
-    const mine = new Set(members.filter((m: any) => hasRole(actor, m.tenant_id, "owner")).map((m: any) => m.actor_id))
-    clients = clients.filter((c: any) => mine.has(c.id))
+  const seats = await listAllRows((f, o) => svc.listTenantMembers(f, o), { actor_type: "api_client", tenant_id: tenantIds })
+  const ids = [...new Set(seats.map((m: any) => m.actor_id as string))]
+  const clients: any[] = []
+  const members: any[] = []
+  for (let i = 0; i < ids.length; i += PAGE) {
+    const part = ids.slice(i, i + PAGE)
+    clients.push(...(await svc.listApiClients({ id: part, ...(filter.status ? { status: filter.status } : {}), ...(filter.kind ? { kind: filter.kind } : {}) }, { take: part.length })))
+    members.push(...(await listAllRows((f, o) => svc.listTenantMembers(f, o), { actor_type: "api_client", actor_id: part })))
+  }
+  clients.sort((a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime() || String(b.id).localeCompare(String(a.id)))
+  return { clients, members }
+}
+
+/**
+ * Owners see the credentials of the businesses they own (all of them, or one with `tenantId`). Platform
+ * administrators without `tenantId` see the newest 500 platform-wide (console overview).
+ */
+export async function listApiClients(container: Container, actor: Actor, filter: { status?: "active" | "revoked"; tenantId?: string } = {}) {
+  const svc = container.resolve(TENANT_MODULE)
+  let clients: any[]
+  let members: any[]
+  if (filter.tenantId || !actor.platformAdmin) {
+    const owned = filter.tenantId
+      ? (hasRole(actor, filter.tenantId, "owner") ? [filter.tenantId] : [])
+      : Object.keys(actor.memberships ?? {}).filter((t) => hasRole(actor, t, "owner"))
+    ;({ clients, members } = await apiClientsOfTenants(container, owned, { status: filter.status }))
+  } else {
+    clients = await svc.listApiClients(filter.status ? { status: filter.status } : {}, { take: 500, order: { created_at: "DESC" } })
+    members = clients.length ? await listAllRows((f, o) => svc.listTenantMembers(f, o), { actor_type: "api_client", actor_id: clients.map((c: any) => c.id) }) : []
   }
   return clients.map((c: any) => ({
     id: c.id, name: c.name, kind: c.kind, key_prefix: c.key_prefix, status: c.status, scopes: c.scopes?.scopes ?? [],
@@ -35,9 +77,15 @@ export async function listApiClients(container: Container, actor: Actor, filter:
   }))
 }
 
-/** Issues a credential. The secret is returned once; only its hash is stored. Owners of every listed business (or platform admins) only. */
-export async function issueApiClient(container: Container, actor: Actor, b: z.infer<typeof IssueApiClientBody>) {
-  if (actor.type !== "user") throw new FouladError("forbidden", "Credentials can only be issued by a person")
+/**
+ * Issues a credential for businesses the person OWNS by membership (they are the consenting owner, so it is active
+ * at once). The secret is returned once; only its hash is stored. ADR 0015: platform administration counts for
+ * nothing here; the administration console issues through api-client-consent.ts, where every key waits for the
+ * owners' approval.
+ */
+export async function issueApiClient(container: Container, actorIn: Actor, b: z.infer<typeof IssueApiClientBody>) {
+  if (actorIn.type !== "user") throw new FouladError("forbidden", "Credentials can only be issued by a person")
+  const actor = merchantOnlyActor(actorIn)
   const resolved: any[] = []
   for (const t of b.tenants) {
     const tenant = await resolveTenant(container, t.tenant)
@@ -71,6 +119,9 @@ export async function revokeApiClient(container: Container, actor: Actor, id: st
   if (!client) throw new FouladError("not_found", "API client not found")
   const members = await svc.listTenantMembers({ actor_type: "api_client", actor_id: client.id })
   if (!actor.platformAdmin && !members.some((m: any) => hasRole(actor, m.tenant_id, "owner"))) throw new FouladError("not_found", "API client not found")
-  if (client.status !== "revoked") await svc.updateApiClients({ id: client.id, status: "revoked" })
+  if (client.status !== "revoked") await svc.updateApiClients({ id: client.id, status: "revoked", ...(client.scopes?.pending ? { scopes: { ...client.scopes, pending: null } } : {}) })
+  // ADR 0015: every revocation is audited per business (immediate: Core checks the key on every call, MCP included).
+  const { audit } = require("./admin-audit")
+  for (const m of members.length ? members : [{ tenant_id: null }]) await audit(container, actor, m.tenant_id, "api_clients.revoke", "sensitive", { id: client.id, key_prefix: client.key_prefix }, { status: "revoked", previous_status: client.status })
   return { id: client.id, status: "revoked" as const }
 }

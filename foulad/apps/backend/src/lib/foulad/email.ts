@@ -1,6 +1,7 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { FouladError } from "./errors"
 import { isProductionRuntime } from "./runtime-env"
+import { assertEmailBudget, countEmailSent } from "./email-budget"
 
 /**
  * Transactional email (sign-in codes, order and booking notifications) through a replaceable provider adapter.
@@ -12,8 +13,9 @@ import { isProductionRuntime } from "./runtime-env"
  * - SEDRA_EMAIL_PROVIDER=cloudflare: Cloudflare Email Service REST API
  *   (POST https://api.cloudflare.com/client/v4/accounts/{account_id}/email/sending/send). Needs
  *   CLOUDFLARE_EMAIL_ACCOUNT_ID, CLOUDFLARE_EMAIL_API_TOKEN and SEDRA_EMAIL_FROM (an address on an onboarded sending
- *   domain). On Workers Free it only delivers to verified destination addresses (error 10208); sending to any
- *   customer needs Workers Paid, which is an owner decision.
+ *   domain). Sedra's Cloudflare account is on Workers Paid (cost-report.md), which includes 3,000 emails a month to
+ *   any recipient; a Workers Free account would only deliver to verified destination addresses (error 10208).
+ *   Every email sent through a provider counts towards SEDRA_EMAIL_MONTHLY_BUDGET (email-budget.ts).
  * - SEDRA_EMAIL_PROVIDER=resend: Resend HTTP API. Needs RESEND_API_KEY and SEDRA_EMAIL_FROM.
  * - SEDRA_EMAIL_PROVIDER=none, an unknown value, or a chosen provider that is not fully configured: no provider.
  *   There is no fallback to another provider.
@@ -86,8 +88,14 @@ export async function sendViaResend(m: EmailMessage, env: Env = process.env, f: 
 
 export async function sendEmail(c: any, m: EmailMessage, env: Env = process.env, f: Fetch = fetch): Promise<"email" | "dev_log"> {
   const p = emailProvider(env)
-  if (p === "cloudflare") { await sendViaCloudflare(m, env, f); return "email" }
-  if (p === "resend") { await sendViaResend(m, env, f); return "email" }
+  if (p) {
+    // Monthly sending cap (email-budget.ts): refused before the provider is called; counted once it accepted.
+    await assertEmailBudget(c, env)
+    if (p === "cloudflare") await sendViaCloudflare(m, env, f)
+    else await sendViaResend(m, env, f)
+    await countEmailSent(c, env)
+    return "email"
+  }
   // Fail closed (runtime-env): only a positively identified local process may log instead of refusing.
   if (isProductionRuntime(env)) throw new FouladError("conflict", "Email is not available yet", { reason: "email_not_configured" })
   c.resolve(ContainerRegistrationKeys.LOGGER).info(`[sedra:dev-email] to=${m.to} subject="${m.subject}"${m.devCode ? ` code=${m.devCode}` : ""}`)
