@@ -15,7 +15,8 @@ export const GET = route({}, async (req, _b, id) => {
   return { methods: since === null ? methods : methods.map((m: any) => ({ ...m, email: null })) }
 })
 export const POST = route({ limit: 10, body: z.object({ provider: z.enum(["apple", "google"]), id_token: z.string().min(20).max(5000), nonce: z.string().max(200).optional() }).strict() }, async (req, b, id) => {
-  await requireSecondFactorFor(req as any, id!, "change")
-  await Auth.linkCustomerSignInMethod(req.scope, id!, req.headers.authorization, b.provider, b.id_token, b.nonce)
+  // A phone-origin session links a method that keeps the session's window for good (ADR 0018).
+  const since = await requireSecondFactorFor(req as any, id!, "change")
+  await Auth.linkCustomerSignInMethod(req.scope, id!, req.headers.authorization, b.provider, b.id_token, b.nonce, since)
   return { methods: await Auth.listSignInMethods(req.scope, id!) }
 })

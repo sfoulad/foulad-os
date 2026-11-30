@@ -11,8 +11,9 @@ import { FouladError } from "./errors"
  * and keep #77's; the call sites (shopper-phone/step-up.ts) do not change.
  *
  * Stub semantics: a session whose sign-in was a phone code (`sedra_amr: "phone"`, or a cookie session made with the
- * phone method) is not strong and gets 403 `step_up_required` with the `methods` that can step it up. Every other
- * session passes (recency rules are #77's).
+ * phone method) is not strong and gets 403 `step_up_required` with the `methods` that can step it up.
+ * requireStrongRecentSignIn also needs the sign-in (`auth_time`) within the last 10 minutes (reason
+ * `recent_auth_required`); requireStrongSignIn is the same without the recency rule.
  */
 export type StepUpCtx = { scope: any; headers: Record<string, any>; auth_context?: any; customerId: string }
 export type Amr = "email_code" | "google" | "apple" | "phone" | "emailpass"
@@ -48,6 +49,15 @@ export async function stepUpMethods(ctx: StepUpCtx): Promise<string[]> {
 export const stepUpRequired = (methods: string[], extra: Record<string, unknown> = {}) =>
   new FouladError("forbidden", "Confirm it is you with your email, Google or Apple first", { reason: "step_up_required", methods, ...extra })
 
-export async function requireStrongRecentSignIn(ctx: StepUpCtx) {
+export async function requireStrongSignIn(ctx: StepUpCtx) {
   if ((await sessionAmr(ctx)) === "phone") throw stepUpRequired(await stepUpMethods(ctx))
+}
+
+export const RECENT_SIGN_IN_S = 600
+export async function requireStrongRecentSignIn(ctx: StepUpCtx) {
+  await requireStrongSignIn(ctx)
+  const t = Number(tokenClaims(ctx.headers).auth_time)
+  if (!Number.isFinite(t) || t <= 0 || Date.now() / 1000 - t > RECENT_SIGN_IN_S) {
+    throw new FouladError("forbidden", "Please sign in again to continue", { reason: "recent_auth_required", max_age_minutes: RECENT_SIGN_IN_S / 60 })
+  }
 }

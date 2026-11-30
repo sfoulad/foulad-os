@@ -200,7 +200,7 @@ Service `sedra-backend` unless noted. Secrets are marked; never paste values int
 | `SEDRA_PHONE_RECAPTCHA_HOSTNAMES` | Railway | optional, default `sedra.one,www.sedra.one` | no |
 | `FIREBASE_APP_CHECK_APP_IDS` | Railway | web and iOS App IDs, comma-separated (step 7). **Required** | no |
 | `SEDRA_PHONE_APP_CHECK` | Railway | leave unset (required in production). `optional` only for a short diagnosis | no |
-| `SEDRA_STOREFRONT_IP_SECRET` | Railway AND storefront Worker | already part of #78: signs the shopper's IP. Without it, every web request shares the 3-an-hour unattributed bucket | **yes** |
+| `SEDRA_STOREFRONT_IP_SECRET` | Railway AND storefront Worker | already part of #78: signs the shopper's IP (32+ characters). **Required for production phone sign-in**: without it phone stays `test_only` | **yes** |
 | `FIREBASE_WEB_API_KEY`, `FIREBASE_WEB_APP_ID`, `FIREBASE_PROJECT_ID`, `FIREBASE_APP_CHECK_SITE_KEY` | storefront Worker (`sedra.one`) | public web configuration for the phone page (step 7) | no |
 | `CUSTOMER_PHONE_SIGNIN` | Railway | already `1` | no |
 | `FIREBASE_TEST_PHONE_NUMBERS` | Railway | optional (#78). Only fictional numbers count as test numbers | no |

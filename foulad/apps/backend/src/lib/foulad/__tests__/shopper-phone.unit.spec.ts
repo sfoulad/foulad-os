@@ -30,7 +30,7 @@ import { createHmac } from "crypto"
 /* ---------------------------------------------------------------- fixtures */
 
 const WEB_APP = "1:123456789:web:abc", IOS_APP = "1:123456789:ios:def"
-const BASE = { NODE_ENV: "production", FIREBASE_PROJECT_ID: "proj", FIREBASE_PROJECT_NUMBER: "123456789", CUSTOMER_PHONE_SIGNIN: "1", FIREBASE_AUTH_SERVER_API_KEY: "server-key", SEDRA_PHONE_RECAPTCHA_SITE_KEY: "site-key", FIREBASE_APP_CHECK_APP_IDS: `${WEB_APP},${IOS_APP}` }
+const BASE = { NODE_ENV: "production", FIREBASE_PROJECT_ID: "proj", FIREBASE_PROJECT_NUMBER: "123456789", CUSTOMER_PHONE_SIGNIN: "1", FIREBASE_AUTH_SERVER_API_KEY: "server-key", SEDRA_PHONE_RECAPTCHA_SITE_KEY: "site-key", FIREBASE_APP_CHECK_APP_IDS: `${WEB_APP},${IOS_APP}`, SEDRA_STOREFRONT_IP_SECRET: "s".repeat(40) }
 const LIVE = { ...BASE, SEDRA_PHONE_PRODUCTION: "1" }
 const CAPTCHA = { kind: "enterprise" as const, token: "recaptcha-enterprise-token", client: "web" as const, assessment_token: "recaptcha-assessment-token" }
 const APP_CHECK = `${Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT", kid: "k" })).toString("base64url")}.${Buffer.from("{}").toString("base64url")}.sig`
@@ -264,6 +264,34 @@ describe("spending controls and abuse limits (nothing is sent once a limit is re
     const i = Math.floor(Date.now() / 600_000)
     store.rows.set(`g:burst:${i - 1}`, { n: 50, end: Date.now() + 600_000 }) // a burst just before this bucket
     await expect(start(c, bh())).rejects.toMatchObject({ details: { reason: "phone_sms_paused" } })
+  })
+  it("junk reCAPTCHA gives the shared unattributed and assessment slots back: legitimate shoppers are not locked out", async () => {
+    const c = container({ sms_enabled: true, burst_limit: 100, unattributed_per_hour: 3, assessments_per_day: 3 })
+    firebase({ assess: () => ({ status: 200, json: { tokenProperties: { valid: false } } }) })
+    for (let i = 0; i < 10; i++) await expect(start(c, bh(), LIVE, { ip: null })).rejects.toMatchObject({ details: { reason: "captcha_failed" } })
+    firebase({ assess: () => ({ status: 500, json: {} }) })
+    for (let i = 0; i < 5; i++) await expect(start(c, bh(), LIVE, { ip: null })).rejects.toMatchObject({ details: { reason: "provider_error" } })
+    firebase()
+    for (let i = 0; i < 3; i++) await expect(start(c, bh(), LIVE, { ip: null })).resolves.toBeTruthy()
+    // Now both shared slots are really used up (3 unattributed sends, 3 assessments).
+    await expect(start(c, bh(), LIVE, { ip: null })).rejects.toThrow()
+  })
+  it("an App Check-attested iOS app has its own bucket, separate from the unattributed one", async () => {
+    const c = container({ sms_enabled: true, burst_limit: 100, unattributed_per_hour: 1, attested_app_per_hour: 2 })
+    await start(c, bh(), LIVE, { ip: null })
+    await expect(start(c, bh(), LIVE, { ip: null })).rejects.toMatchObject({ details: { reason: "ip_rate_limited" } }) // web, unattributed: full
+    setAppCheckVerifierForTests(async () => ({ sub: IOS_APP }))
+    const ios = { ...CAPTCHA, client: "ios" as const }
+    const env = LIVE
+    await expect(start(c, bh(), env, { ip: null, recaptcha: ios })).resolves.toBeTruthy()
+    await expect(start(c, bh(), env, { ip: null, recaptcha: ios })).resolves.toBeTruthy()
+    await expect(start(c, bh(), env, { ip: null, recaptcha: ios })).rejects.toMatchObject({ details: { reason: "ip_rate_limited" } })
+  })
+  it("production needs the storefront IP signing secret", () => {
+    const on = { sms_enabled: true, daily_limit: 10, monthly_limit: 300 }
+    expect(phoneMode({ ...LIVE, SEDRA_STOREFRONT_IP_SECRET: "" }, on, { open_until: null }).reasons).toEqual(["storefront_ip_secret_missing"])
+    const snap = { loaded_at: Date.now(), sms_enabled: true, daily_limit: 10, monthly_limit: 300, breaker_open_until: null }
+    expect(customerAuthStatus({ ...LIVE, SEDRA_STOREFRONT_IP_SECRET: "" }, snap).phone.production).toBe(false)
   })
   it("test numbers in production use their own scope and never spend the real budget", async () => {
     const c = container({ sms_enabled: true, daily_limit: 1, burst_limit: 100 })

@@ -3,9 +3,11 @@
  * requireSecondFactorFor (built on the shared step-up gate requireStrongRecentSignIn, #77's API), the token claims
  * (sedra_amr, auth_time, sf_since) and the refresh override that keeps them.
  */
+const verifyGoogle = jest.fn()
+jest.mock("../app-auth", () => ({ ...jest.requireActual("../app-auth"), verifyGoogle: (...a: any[]) => verifyGoogle(...a) }))
 import jwt from "jsonwebtoken"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
-import { assertVisible, filterVisible, phoneSessionView, requireSecondFactorFor } from "../shopper-phone/step-up"
+import { assertVisible, filterVisible, phoneSessionView, requireSecondFactorFor, stepUp } from "../shopper-phone/step-up"
 import { requireStrongRecentSignIn } from "../step-up"
 import { mintCustomerToken } from "../customer-auth"
 import { customerTokenRefresh } from "../customer-token-refresh"
@@ -15,13 +17,18 @@ const now = () => Math.floor(Date.now() / 1000)
 const DAY = 86_400
 
 /** A container with one customer (created `ageDays` ago) and its sign-in methods. */
-function scope(ageDays: number, providers: { provider: string; created_days_ago?: number }[] = [{ provider: "sedra_phone" }]) {
+function scope(ageDays: number, providers: { provider: string; created_days_ago?: number; entity_id?: string; user_metadata?: any }[] = [{ provider: "sedra_phone" }]) {
   const created = new Date((now() - ageDays * DAY) * 1000)
-  const ais = providers.map((p, i) => ({ id: `ai_${i}`, app_metadata: { customer_id: "cus_1" }, provider_identities: [{ id: `pi_${i}`, provider: p.provider, created_at: new Date((now() - (p.created_days_ago ?? ageDays) * DAY) * 1000) }] }))
+  const ais = providers.map((p, i) => ({ id: `ai_${i}`, app_metadata: { customer_id: "cus_1" }, provider_identities: [{ id: `pi_${i}`, auth_identity_id: `ai_${i}`, provider: p.provider, entity_id: p.entity_id ?? `e${i}`, user_metadata: p.user_metadata ?? {}, created_at: new Date((now() - (p.created_days_ago ?? ageDays) * DAY) * 1000) }] }))
+  const pis = ais.flatMap((a) => a.provider_identities)
   return {
     resolve: (k: string) => {
       if (k === Modules.CUSTOMER) return { retrieveCustomer: async () => ({ id: "cus_1", created_at: created }) }
-      if (k === Modules.AUTH) return { listAuthIdentities: async () => ais, retrieveAuthIdentity: async (id: string) => ais.find((a) => a.id === id) ?? ais[0] }
+      if (k === Modules.AUTH) return {
+        listAuthIdentities: async () => ais, retrieveAuthIdentity: async (id: string) => ais.find((a) => a.id === id) ?? ais[0],
+        listProviderIdentities: async (f: any) => pis.filter((p) => p.provider === f.provider && p.entity_id === f.entity_id),
+      }
+      if (k === "foulad_agent_governance") return { createAuditLogs: async () => undefined }
       if (k === ContainerRegistrationKeys.CONFIG_MODULE) return { projectConfig: { http: { jwtSecret: SECRET, jwtExpiresIn: "1h" } } }
       throw new Error(`no ${k}`)
     },
@@ -81,6 +88,40 @@ describe("changes, deletion and export need a step-up", () => {
     // A method linked when the account was created covers everything.
     const all = req(scope(400, [{ provider: "sedra_phone" }, { provider: "sedra_email" }]), { sedra_amr: "email_code", auth_time: now(), sf_since: now() - 400 * DAY })
     await expect(requireSecondFactorFor(all, "cus_1", "delete")).resolves.toBeNull()
+  })
+})
+
+describe("step-up rules (mutation B5) and recency", () => {
+  it("a phone session cannot add a further method when the account already has one: step up with the existing one", async () => {
+    verifyGoogle.mockResolvedValue({ subject: "g-new", email: "new@gmail.com", emailVerified: true, emailAuthoritative: true, privateRelay: false })
+    const s = scope(400, [{ provider: "sedra_phone" }, { provider: "sedra_email", entity_id: "old@example.com" }])
+    await expect(stepUp(s, req(s, { sedra_amr: "phone", auth_time: now() }), "cus_1", { method: "google", id_token: "g".repeat(30) }))
+      .rejects.toMatchObject({ status: 403, details: { reason: "step_up_required", purpose: "change", methods: ["email_code"] } })
+  })
+  it("stepping up with a method that was itself added from a phone session unlocks nothing older than its anchor", async () => {
+    const anchor = now() - 5 * DAY
+    verifyGoogle.mockResolvedValue({ subject: "g-anch", email: "x@gmail.com", emailVerified: true, emailAuthoritative: true, privateRelay: false })
+    const s = scope(400, [{ provider: "sedra_phone" }, { provider: "sedra_google", entity_id: "g-anch", created_days_ago: 5, user_metadata: { linked_from_phone_session: true, linked_at: new Date(anchor * 1000).toISOString() } }])
+    const out: any = await stepUp(s, req(s, { sedra_amr: "phone", auth_time: now() }), "cus_1", { method: "google", id_token: "g".repeat(30) })
+    expect(out.sf_since).toBe(anchor)
+    // A method that existed before (no anchor) unlocks the history since it was linked.
+    verifyGoogle.mockResolvedValue({ subject: "g-old", email: "y@gmail.com", emailVerified: true, emailAuthoritative: true, privateRelay: false })
+    const s2 = scope(400, [{ provider: "sedra_phone" }, { provider: "sedra_google", entity_id: "g-old", created_days_ago: 400 }])
+    expect(((await stepUp(s2, req(s2, { sedra_amr: "phone", auth_time: now() }), "cus_1", { method: "google", id_token: "g".repeat(30) })) as any).sf_since).toBeLessThanOrEqual(now() - 399 * DAY)
+  })
+  it("a session whose method carries an anchor is restricted even without the claim (older tokens, cookies)", async () => {
+    const anchor = now() - 5 * DAY
+    const s = scope(400, [{ provider: "sedra_email", user_metadata: { linked_from_phone_session: true, linked_at: new Date(anchor * 1000).toISOString() } }])
+    const v = await phoneSessionView(req(s, { sedra_amr: "email_code", auth_time: now() }), "cus_1")
+    expect(v).toMatchObject({ phone: true, since: anchor })
+  })
+  it("deletion and export need a sign-in in the last 10 minutes, even for email sessions", async () => {
+    const s = scope(400, [{ provider: "sedra_email" }])
+    await expect(requireSecondFactorFor(req(s, { sedra_amr: "email_code", auth_time: now() - 3600 }), "cus_1", "delete")).rejects.toMatchObject({ details: { reason: "recent_auth_required" } })
+    await expect(requireSecondFactorFor(req(s, { sedra_amr: "email_code" }), "cus_1", "export")).rejects.toMatchObject({ details: { reason: "recent_auth_required" } })
+    await expect(requireSecondFactorFor(req(s, { sedra_amr: "email_code", auth_time: now() - 60 }), "cus_1", "delete")).resolves.toBeNull()
+    // Changes keep working for older email sessions.
+    await expect(requireSecondFactorFor(req(s, { sedra_amr: "email_code", auth_time: now() - 3600 }), "cus_1", "change")).resolves.toBeNull()
   })
 })
 
