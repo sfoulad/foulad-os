@@ -111,18 +111,21 @@ export async function merchantOnlyChecks(h) {
     if (!IS_LOCAL) throw skip("production has no test platform administrator; the QA identity is an ordinary merchant there")
     const admin = await h.seededPlatformAdminToken?.()
     if (!admin) throw skip("no seeded platform administrator session (SECRETS)")
-    const me = (await core("GET", "/sedra/app/me", { token: admin })).json
+    // Merchant View lists real memberships only (the platform view lists every business with role "owner").
+    const me = (await core("GET", "/sedra/app/me", { token: admin, headers: { "x-sedra-context": "merchant" } })).json
     const own = new Set((me?.businesses ?? []).filter((b) => b.role === "owner").map((b) => b.handle))
     const opts = await core("GET", "/sedra/app/ai/authorization-options?client_name=Regression", { token: admin })
     const offered = (opts.json?.businesses ?? []).map((b) => b.handle)
     const outside = offered.filter((x) => !(me?.businesses ?? []).some((b) => b.handle === x))
     assert(!outside.length, `consent offers businesses outside the admin's memberships: ${outside.join(",")}`)
     // A fresh test business provisioned from the administration console has no members, so the administrator is
-    // certainly not a member of it (the CI seed makes the administrator a member of every seeded business).
+    // certainly not a member of it. Membership is read in Merchant View: the platform view of /me lists every business.
     const target = `qa-adr15-${rid()}`
     const made = await core("POST", "/sedra/app/admin/tenants", { token: admin, body: { handle: target, name: `QA ADR 0015 ${target}`, test_business: true } })
     assert(made.status === 200 && made.json?.tenant?.is_test_business === true, `fixture business ${made.status} ${short(made.json)}`)
     void own
+    const meNow = (await core("GET", "/sedra/app/me", { token: admin, headers: { "x-sedra-context": "merchant" } })).json
+    assert(Array.isArray(meNow?.businesses) && !meNow.businesses.some((b) => b.handle === target), "the administrator must not be a member of the fixture business")
     const again = await core("GET", "/sedra/app/ai/authorization-options?client_name=Regression", { token: admin })
     assert(!(again.json?.businesses ?? []).some((b) => b.handle === target), "consent offers the fixture business to a non-member administrator")
     const az = await core("POST", "/sedra/app/ai/authorizations", { token: admin, body: { tenant: target, access: "read_only", client: { name: "ADR 0015 check" } } })

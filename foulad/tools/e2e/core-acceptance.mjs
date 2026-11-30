@@ -564,12 +564,13 @@ await check("api clients: a business owner issues, lists and revokes a credentia
 })
 await adminCheck("api clients: a platform administrator without membership cannot issue a merchant credential (ADR 0015)", async () => {
   // A fresh test business provisioned from the administration console has no members at all, so the administrator
-  // is certainly not a member of it (the CI seed makes the administrator a member of every seeded business).
+  // is certainly not a member of it. Membership is read in Merchant View: the platform view of /me lists every business.
   const target = `qa-adr15-${rid()}`
   const made = await http("POST", "/sedra/app/admin/tenants", { token: admin, body: { handle: target, name: `QA ADR 0015 ${target}`, test_business: true } })
   assert(made.status === 200 && made.json?.tenant?.is_test_business === true, `fixture business ${made.status} ${JSON.stringify(made.json).slice(0, 150)}`)
-  const me = (await http("GET", "/sedra/app/me", { token: admin })).json
-  assert(!(me?.businesses ?? []).some((b) => b.handle === target), "the administrator is not a member of the fixture business")
+  // Merchant View lists real memberships only (the platform view lists every business with role "owner").
+  const me = (await http("GET", "/sedra/app/me", { token: admin, headers: { "x-sedra-context": "merchant" } })).json
+  assert(Array.isArray(me?.businesses) && !me.businesses.some((b) => b.handle === target), `the administrator must not be a member of the fixture business (${JSON.stringify(me?.businesses?.map((b) => b.handle) ?? null).slice(0, 200)})`)
   const r = await http("POST", `/sedra/app/businesses/${target}/api-clients`, { token: admin, body: { name: `QA key ${rid()}`, preset: "read_only", role: "viewer", expires_in_days: 1 } })
   assert(r.status === 403, `platform admin issued a merchant credential for ${target}: ${r.status}`)
   const cc = await http("POST", `/sedra/app/businesses/${target}/ai/connections`, { token: admin, body: { access: "read_only", expires_in_days: 1 } })
