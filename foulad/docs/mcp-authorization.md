@@ -156,14 +156,20 @@ production has shown that the platform overwrites it (use the diagnostics route 
 ### Client IP diagnostics (reserved test path)
 
 `GET /sedra/app/diagnostics/client-ip` (also `/foulad/app/…`) shows how Core sees the caller's own request, to prove
-the trust order in production without assumptions:
+the trust order without assumptions.
+
+> Updated 2026-11-30: since #33 and #43 the developer secret is accepted only in local development and tests, and
+> `FOULAD_DEV_AUTH_SECRET` has been removed from production. The QA credential is not accepted here, so this route
+> never answers on production (it returns the framework's unknown-route 404). The production check described in the
+> last bullet below can no longer be run this way; run it against a local or development backend, or add a
+> separately reviewed production path.
 
 ```
-curl -s https://api.sedra.one/sedra/app/diagnostics/client-ip -H "x-sedra-dev-secret: $DEV_SECRET" \
+curl -s http://localhost:9000/sedra/app/diagnostics/client-ip -H "x-sedra-dev-secret: $DEV_SECRET" \
   -H "X-Real-IP: 1.2.3.4" -H "X-Forwarded-For: 5.6.7.8"
 ```
 
-- Guarded by the developer secret (`FOULAD_DEV_AUTH_SECRET`, 32+ characters), sent in the `x-sedra-dev-secret`
+- Guarded by the developer secret (`FOULAD_DEV_AUTH_SECRET`, 32+ characters, local development and tests only), sent in the `x-sedra-dev-secret`
   header, never in the URL, and never echoed. Without it (secret unset, header missing or wrong) the route does not
   answer: the request falls through to the framework's own unknown-route 404, identical to a path that does not
   exist. The developer sign-in itself keeps its 404 / 401 behaviour. 10 requests per minute, counted only after the
@@ -189,12 +195,17 @@ curl -s https://api.sedra.one/sedra/app/diagnostics/client-ip -H "x-sedra-dev-se
 
 ## Gateway configuration
 
-`wrangler.jsonc` vars (optional, public identifiers):
+`wrangler.jsonc` vars (optional, public identifiers). Full owner instructions: [auth-configuration.md](auth-configuration.md).
 - `GOOGLE_WEB_CLIENT_ID`: a Google OAuth **web** client. Authorized JavaScript origin: `https://mcp.sedra.one`.
   Authorized redirect URI: exactly `https://mcp.sedra.one/authorize/google` (the sign-in page posts there, with no
   query string; the authorization is found from the ID token's nonce and must be listed in the `__Host-sedra_login`
   cookie). The same client id must be in Core `GOOGLE_AUDIENCES`.
-- `APPLE_SERVICES_ID`: a Sign in with Apple Services ID with domain `mcp.sedra.one` and return URL `https://mcp.sedra.one/authorize/apple`. The id must be in Core `APPLE_AUDIENCES`.
+- `APPLE_SERVICES_ID`: a Sign in with Apple Services ID (planned `com.sedra.web`, primary App ID `com.sedra.app`) with
+  domain `mcp.sedra.one` and return URL `https://mcp.sedra.one/authorize/apple`. The id must be in Core
+  `APPLE_AUDIENCES`. No Apple key or client secret is needed: only the `id_token` is verified; the `code` is never
+  redeemed.
+
+Add each id to Core before setting the gateway variable.
 
 Secrets (`wrangler secret put`), to be set by the owner:
 - `MCP_GATEWAY_SHARED_SECRET` (32+ characters): the same value as Core's `MCP_GATEWAY_SHARED_SECRET` (Railway). It
@@ -206,7 +217,8 @@ Secrets (`wrangler secret put`), to be set by the owner:
 Bindings added: `AUTH_RATE_LIMITER` (10 per minute per key) and the `AuthzClaim` Durable Object (migration `v2`).
 
 Without the Google and Apple ids, those buttons are hidden and email codes still work, provided production email
-delivery is configured (`RESEND_API_KEY` and `SEDRA_EMAIL_FROM` in Core).
+delivery is configured (`RESEND_API_KEY` and `SEDRA_EMAIL_FROM` in Core today; Cloudflare Email Sending is the
+recommended replacement, see auth-configuration.md).
 
 Phone sign-in appears automatically when Core enables merchant phone verification (`SEDRA_PHONE_VERIFICATION=1`, with
 `FIREBASE_WEB_API_KEY` and `mcp.sedra.one` added to Firebase authorized domains). It is off in production.
