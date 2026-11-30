@@ -286,6 +286,23 @@ describe("ADR 0015: no MCP credential for a business the person does not own by 
     expect(ro.connection.role).toBe("viewer")
   })
 
+  it("read-only consent never grants a write permission: the consent page's write scopes are dropped (viewer role)", async () => {
+    const { c, clients } = container()
+    const owner: Actor = { type: "user", id: "user_o", scopes: "*", platformAdmin: false, memberships: { ten_b: "owner" } }
+    // What the MCP gateway's consent form posts under "Read only": the read scopes plus the (greyed-out) write scopes.
+    const posted = ["catalog:read", "catalog:write", "orders:read", "orders:write", "storefront:write"]
+    const ro = await authorizeAssistant(c, owner, { tenant: "shop-b", access: "read_only", scopes: posted, intersect_scopes: true, expires_in_days: 1, client: { name: "Claude" } } as any)
+    expect(ro.connection.scopes).toEqual(["catalog:read", "orders:read"])
+    expect(ro.connection.role).toBe("viewer")
+    expect(clients.at(-1)!.scopes.scopes).toEqual(["catalog:read", "orders:read"])
+    // Only write scopes under read only: nothing is left, nothing is created.
+    const before = clients.length
+    await expect(authorizeAssistant(c, owner, { tenant: "shop-b", access: "read_only", scopes: ["catalog:write"], intersect_scopes: true, expires_in_days: 1, client: { name: "Claude" } } as any)).rejects.toMatchObject({ code: "invalid_input" })
+    // Without intersect_scopes a write scope under read only is an error, never granted.
+    await expect(authorizeAssistant(c, owner, { tenant: "shop-b", access: "read_only", scopes: posted, expires_in_days: 1, client: { name: "Claude" } } as any)).rejects.toMatchObject({ code: "invalid_input" })
+    expect(clients.length).toBe(before)
+  })
+
   it("an owner who is not an administrator is unaffected; a non-owner member is refused", async () => {
     const { c } = container()
     const owner: Actor = { type: "user", id: "user_o", scopes: "*", platformAdmin: false, memberships: { ten_b: "owner" } }
