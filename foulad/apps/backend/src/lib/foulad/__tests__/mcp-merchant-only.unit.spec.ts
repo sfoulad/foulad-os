@@ -241,9 +241,38 @@ describe("ADR 0015: approvals stay at Core", () => {
 })
 
 describe("ADR 0015: no MCP credential for a business the person does not own by membership", () => {
-  it("a platform administrator cannot authorize an assistant for a business they are not an owner of", async () => {
+  it("a platform administrator cannot authorize an assistant for a business they are not a member of (hand-edited consent POST)", async () => {
+    const { c, clients } = container()
+    for (const tenant of ["shop-b", "ten_b", "shop-c"]) {
+      const e: any = await authorizeAssistant(c, adminMerchant, { tenant, access: "assistant", expires_in_days: 1, client: { name: "Claude" } } as any).catch((x) => x)
+      expect(["not_a_member", "tenant_forbidden"]).toContain(e?.code)
+      expect(e?.status).toBe(403)
+    }
+    expect(clients).toHaveLength(0)
+  })
+
+  it("a platform administrator who really owns a business connects it, with the access level's role and no platform powers", async () => {
+    const { c, clients, members, admins } = container()
+    admins.add("user_admin")
+    const r = await authorizeAssistant(c, adminMerchant, { tenant: "shop-a", access: "assistant", expires_in_days: 1, client: { name: "Claude" } } as any)
+    expect(r.connection).toMatchObject({ tenant: { id: "ten_a" }, role: "manager", access: "assistant" })
+    expect(clients).toHaveLength(1)
+    expect(members.filter((m) => m.actor_type === "api_client")).toEqual([expect.objectContaining({ tenant_id: "ten_a", role: "manager" })])
+    expect(clients[0].scopes.connected.authorized_by).toBe("user_admin")
+    // The credential it produced is merchant-only: shop-a with the manager role, nothing else.
+    const actor = await actorFromApiKey(c, `Bearer ${r.token}`)
+    expect(actor).toMatchObject({ platformAdmin: false, memberships: { ten_a: "manager" } })
+    // Read-only access gets exactly the viewer role.
+    const ro = await authorizeAssistant(c, adminMerchant, { tenant: "shop-a", access: "read_only", expires_in_days: 1, client: { name: "Claude" } } as any)
+    expect(ro.connection.role).toBe("viewer")
+  })
+
+  it("an owner who is not an administrator is unaffected; a non-owner member is refused", async () => {
     const { c } = container()
-    await expect(authorizeAssistant(c, adminMerchant, { tenant: "shop-b", access: "read_only", expires_in_days: 1, client: { name: "Claude" } } as any)).rejects.toMatchObject({ code: "tenant_forbidden" })
+    const owner: Actor = { type: "user", id: "user_o", scopes: "*", platformAdmin: false, memberships: { ten_b: "owner" } }
+    await expect(authorizeAssistant(c, owner, { tenant: "shop-b", access: "read_only", expires_in_days: 1, client: { name: "Claude" } } as any)).resolves.toHaveProperty("token")
+    const mgr: Actor = { type: "user", id: "user_m", scopes: "*", platformAdmin: true, memberships: { ten_b: "manager" } }
+    await expect(authorizeAssistant(c, mgr, { tenant: "shop-b", access: "read_only", expires_in_days: 1, client: { name: "Claude" } } as any)).rejects.toMatchObject({ code: "tenant_forbidden" })
   })
 
   it("a platform administrator cannot issue a merchant credential (sdr_ai_/sdr_int_) outside their memberships", async () => {
