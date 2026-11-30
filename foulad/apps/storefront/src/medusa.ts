@@ -9,6 +9,8 @@ export type Env = {
   ROOT_HOST?: string
   /** Set internally for address requests ("/fouladstore"); never configured. */
   BASE_PATH?: string
+  /** "1" once the backend's optimise-catalog-images script has made every catalog photo size (see image-sizes.ts). */
+  CATALOG_IMAGE_SIZES?: string
 }
 
 export class StoreApiError extends Error {
