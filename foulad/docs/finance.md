@@ -71,6 +71,24 @@ The overview excludes:
 
 Costs are not tracked, so `platform_costs` and `profit` are `null` and are not estimated.
 
+## Performance
+
+The backend runs on a small CPU share, and a long report blocks every other request in the process (see the
+`backend_event_loop` check in `runbook.md`). The reports therefore:
+
+- read order money with SQL: the order's current-version items, tax lines, adjustments, shipping methods, credit lines
+  and stored `order_summary`. Totals are computed with the engine's own functions (`decorateCartTotals`), so the
+  figures are identical to the engine's. Tax-inclusive prices are divided by (1 + rate) in exact decimal arithmetic. The
+  database could not do that division with the same rounding, which is why the totals are not summed in SQL. Orders
+  are processed 500 at a time, and the event loop is released between chunks;
+- build `GET /sedra/app/admin/finance` from one set of reads per request. The platform overview reuses the subscriptions
+  and commissions reports, and the commissions report reuses the sales report's order rows. This is a per-request memo,
+  not a cache: nothing is kept between requests, so every request reads current data and nothing needs invalidating;
+- read only the businesses that have a billing account, and only their invoices (filtered in the database).
+
+`integration-tests/http/finance-report-equality.spec.ts` seeds varied data and checks that every report is identical
+to the previous implementation (kept in `integration-tests/http/fixtures/reporting-reference.ts`).
+
 ## Precision
 
 All money is computed with exact decimals (Medusa `MathBN`) and returned as strings with the currency's precision; BHD has 3 decimals.

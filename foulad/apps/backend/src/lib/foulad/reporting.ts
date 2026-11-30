@@ -1,4 +1,5 @@
-import { ContainerRegistrationKeys, MathBN } from "@medusajs/framework/utils"
+import { setImmediate as yieldToEventLoop } from "node:timers/promises"
+import { ContainerRegistrationKeys, MathBN, createRawPropertiesFromBigNumber, decorateCartTotals } from "@medusajs/framework/utils"
 import { isTestBusiness } from "./test-business"
 import { DEVICE_MODULE } from "../../modules/device"
 import { BILLING_MODULE } from "../../modules/billing"
@@ -33,7 +34,22 @@ export type Filters = {
   category?: "product" | "reservation"; vendor?: string; marketplaceId?: string; settlement_status?: string
   plan?: string; status?: string; invoice_status?: string
   sort?: string; limit: number; offset: number
+  /**
+   * Optional per-request memo. When several reports are built for one request (GET /sedra/app/admin/finance), they
+   * share the same database reads instead of repeating them. Never shared across requests: nothing is cached
+   * between calls, so every request reads current data. Not part of the filters (filtersView ignores it).
+   */
+  memo?: Map<string, Promise<any>>
 }
+
+/** Runs `load` once per key within one request's memo (or every time without a memo). */
+function once<T>(f: Filters, key: string, load: () => Promise<T>): Promise<T> {
+  if (!f.memo) return load()
+  let p = f.memo.get(key)
+  if (!p) { p = load(); f.memo.set(key, p); p.catch(() => f.memo?.delete(key)) }
+  return p
+}
+const filterKey = (f: Filters) => JSON.stringify({ ...f, memo: undefined, from: f.from.toISOString(), to: f.to.toISOString() })
 
 export const FILTER_METADATA = {
   date_semantics: "from is inclusive and to is exclusive (instants, ISO 8601). Orders and reservations are dated by when they were placed (created_at). Buckets are calendar periods in the requested timezone (default UTC); weeks start on Monday.",
@@ -123,14 +139,90 @@ async function deviceChannels(c: C) {
   return new Set(d.map((x: any) => x.sales_channel_id).filter(Boolean))
 }
 
-export async function salesRows(c: C, f: Filters): Promise<SaleRow[]> {
-  const binds: any[] = [f.from.toISOString(), f.to.toISOString()]
-  const tf = f.tenantId ? (binds.push(f.tenantId), "and l.foulad_tenant_id = ?") : ""
-  const cf = f.currency ? (binds.push(f.currency), "and o.currency_code = ?") : ""
-  const rows: SaleRow[] = []
-  if (f.category !== "reservation") {
-    const { rows: orders } = await pg(c).raw(
-      `select o.id, o.display_id, o.created_at, o.currency_code, o.status, o.sales_channel_id, l.foulad_tenant_id as tenant_id, t.handle, t.name, t.mode, t.settings,
+const ORDER_CHUNK = 500
+const byKey = <T>(rows: T[], key: (r: T) => string) => {
+  const m = new Map<string, T[]>()
+  for (const r of rows) { const k = key(r); const list = m.get(k); list ? list.push(r) : m.set(k, [r]) }
+  return m
+}
+
+/**
+ * Order money for a set of orders, read with plain SQL instead of query.graph (which hydrated every item, tax line,
+ * adjustment and shipping method through the ORM and the remote joiner, 200 orders at a time).
+ * Exactness: the rows are the ones the order module loads for its totals (the order's current version, not
+ * soft-deleted), shaped the way the module's formatOrder shapes them, and the totals are computed by the same engine
+ * functions it uses (decorateCartTotals, then createRawPropertiesFromBigNumber). Tax-inclusive prices are divided by
+ * (1 + rate) with the engine's decimal arithmetic, so the item, discount, shipping and tax totals are identical; doing
+ * that division in SQL would round differently. Summary totals (original total, paid, refunded) are the stored
+ * order_summary of the order's version, as before. The event loop is released between chunks.
+ */
+async function orderMoney(c: C, ids: string[]) {
+  const out = new Map<string, any>()
+  for (let i = 0; i < ids.length; i += ORDER_CHUNK) {
+    if (i) await yieldToEventLoop()
+    const chunk = ids.slice(i, i + ORDER_CHUNK)
+    const k = pg(c)
+    const [orders, summaries, items, shipping, credit] = await Promise.all([
+      k.raw(`select id, currency_code from "order" where id = any(?)`, [chunk]),
+      k.raw(`select s.order_id, s.totals from order_summary s join "order" o on o.id = s.order_id and s.version = o.version
+              where s.order_id = any(?) and s.deleted_at is null order by s.order_id, s.id`, [chunk]),
+      k.raw(`select oi.order_id, oi.version, oi.item_id, oi.raw_quantity, oi.raw_unit_price as detail_raw_unit_price,
+                    oi.raw_return_received_quantity, oi.raw_return_dismissed_quantity, li.raw_unit_price, li.is_tax_inclusive
+               from order_item oi join "order" o on o.id = oi.order_id and oi.version = o.version
+               join order_line_item li on li.id = oi.item_id and li.deleted_at is null
+              where oi.order_id = any(?) and oi.deleted_at is null`, [chunk]),
+      k.raw(`select os.order_id, os.version, sm.id, sm.raw_amount, sm.is_tax_inclusive
+               from order_shipping os join "order" o on o.id = os.order_id and os.version = o.version
+               join order_shipping_method sm on sm.id = os.shipping_method_id and sm.deleted_at is null
+              where os.order_id = any(?) and os.deleted_at is null`, [chunk]),
+      k.raw(`select cl.order_id, cl.raw_amount from order_credit_line cl join "order" o on o.id = cl.order_id and cl.version = o.version
+              where cl.order_id = any(?) and cl.deleted_at is null`, [chunk]),
+    ])
+    const itemIds = items.rows.map((r: any) => r.item_id)
+    const smIds = shipping.rows.map((r: any) => r.id)
+    const [itemTax, itemAdj, smTax, smAdj] = await Promise.all([
+      k.raw(`select item_id, raw_rate from order_line_item_tax_line where item_id = any(?) and deleted_at is null`, [itemIds]),
+      k.raw(`select item_id, version, raw_amount, is_tax_inclusive from order_line_item_adjustment where item_id = any(?) and deleted_at is null`, [itemIds]),
+      k.raw(`select shipping_method_id, raw_rate from order_shipping_method_tax_line where shipping_method_id = any(?) and deleted_at is null`, [smIds]),
+      k.raw(`select shipping_method_id, version, raw_amount from order_shipping_method_adjustment where shipping_method_id = any(?) and deleted_at is null`, [smIds]),
+    ])
+    const sumBy = byKey(summaries.rows, (r: any) => r.order_id)
+    const itemsBy = byKey(items.rows, (r: any) => r.order_id)
+    const shipBy = byKey(shipping.rows, (r: any) => r.order_id)
+    const creditBy = byKey(credit.rows, (r: any) => r.order_id)
+    const itemTaxBy = byKey(itemTax.rows, (r: any) => r.item_id)
+    const itemAdjBy = byKey(itemAdj.rows, (r: any) => `${r.item_id}:${r.version}`)
+    const smTaxBy = byKey(smTax.rows, (r: any) => r.shipping_method_id)
+    const smAdjBy = byKey(smAdj.rows, (r: any) => `${r.shipping_method_id}:${r.version}`)
+    for (const o of orders.rows) {
+      const order: any = {
+        id: o.id, currency_code: o.currency_code,
+        credit_lines: (creditBy.get(o.id) ?? []).map((cl: any) => ({ raw_amount: cl.raw_amount })),
+        // Same shape as the order module's formatOrder: quantity and (when set) unit price come from the order item.
+        items: (itemsBy.get(o.id) ?? []).map((r: any) => ({
+          id: r.item_id, is_tax_inclusive: r.is_tax_inclusive,
+          raw_unit_price: r.detail_raw_unit_price ?? r.raw_unit_price, raw_quantity: r.raw_quantity,
+          tax_lines: (itemTaxBy.get(r.item_id) ?? []).map((t: any) => ({ raw_rate: t.raw_rate })),
+          adjustments: (itemAdjBy.get(`${r.item_id}:${r.version}`) ?? []).map((a: any) => ({ raw_amount: a.raw_amount, is_tax_inclusive: a.is_tax_inclusive })),
+          detail: { raw_quantity: r.raw_quantity, raw_return_received_quantity: r.raw_return_received_quantity, raw_return_dismissed_quantity: r.raw_return_dismissed_quantity },
+        })),
+        shipping_methods: (shipBy.get(o.id) ?? []).map((r: any) => ({
+          id: r.id, raw_amount: r.raw_amount, is_tax_inclusive: r.is_tax_inclusive,
+          tax_lines: (smTaxBy.get(r.id) ?? []).map((t: any) => ({ raw_rate: t.raw_rate })),
+          adjustments: (smAdjBy.get(`${r.id}:${r.version}`) ?? []).map((a: any) => ({ raw_amount: a.raw_amount })),
+        })),
+      }
+      const sm = sumBy.get(o.id)?.[0]?.totals
+      if (sm) order.summary = sm
+      decorateCartTotals(order)
+      createRawPropertiesFromBigNumber(order)
+      out.set(o.id, order)
+    }
+  }
+  return out
+}
+
+const ORDERS_SQL = `select o.id, o.display_id, o.created_at, o.currency_code, o.status, o.sales_channel_id, l.foulad_tenant_id as tenant_id, t.handle, t.name, t.mode, t.settings,
               coalesce((select array_agg(distinct p.provider_id) from order_payment_collection opc join payment p on p.payment_collection_id = opc.payment_collection_id and p.deleted_at is null
                          where opc.order_id = o.id and opc.deleted_at is null), '{}') as providers,
               coalesce((select array_agg(distinct ps.provider_id) from order_payment_collection opc join payment_session ps on ps.payment_collection_id = opc.payment_collection_id and ps.deleted_at is null
@@ -140,18 +232,24 @@ export async function salesRows(c: C, f: Filters): Promise<SaleRow[]> {
                  left join payment_session ps on ps.payment_collection_id = opc.payment_collection_id and ps.deleted_at is null and ps.provider_id = 'pp_offline_sedra'
                 where opc.order_id = o.id and opc.deleted_at is null and coalesce(p.id, ps.id) is not null order by opc.created_at limit 1) as offline_method
          from "order" o join ${SC_LINK} l on l.sales_channel_id = o.sales_channel_id and l.deleted_at is null join foulad_tenant t on t.id = l.foulad_tenant_id
-        where o.deleted_at is null and o.is_draft_order = false and o.created_at >= ? and o.created_at < ? ${tf} ${cf}
+        where o.deleted_at is null and o.is_draft_order = false and o.created_at >= ? and o.created_at < ?`
+
+type Scope = { from: Date; to: Date; tenantId?: string; currency?: string }
+const scopeKey = (s: Scope) => `${s.from.toISOString()}|${s.to.toISOString()}|${s.tenantId ?? ""}|${s.currency ?? ""}`
+
+/** Order rows of a period (before the environment, channel and payment filters), one database pass per request. */
+function orderSaleRows(c: C, f: Filters): Promise<SaleRow[]> {
+  return once(f, `orders:${scopeKey(f)}`, async () => {
+    const binds: any[] = [f.from.toISOString(), f.to.toISOString()]
+    const tf = f.tenantId ? (binds.push(f.tenantId), "and l.foulad_tenant_id = ?") : ""
+    const cf = f.currency ? (binds.push(f.currency), "and o.currency_code = ?") : ""
+    const { rows: orders } = await pg(c).raw(`${ORDERS_SQL} ${tf} ${cf}
         order by o.created_at`, binds)
     if (orders.length > 20000) throw new FouladError("invalid_input", "Too many orders in this period; narrow the filters", { reason: "too_many_rows", rows: orders.length })
-    const devices = await deviceChannels(c)
-    const totals = new Map<string, any>()
-    const query = c.resolve(ContainerRegistrationKeys.QUERY)
-    for (let i = 0; i < orders.length; i += 200) {
-      const { data } = await query.graph({ entity: "order", fields: ["id", "raw_total", "raw_item_subtotal", "raw_discount_total", "raw_shipping_total", "raw_tax_total", "raw_paid_total", "raw_refunded_total", "total", "item_subtotal", "discount_total", "shipping_total", "tax_total", "paid_total", "refunded_total", "summary.*"] as any, filters: { id: orders.slice(i, i + 200).map((o: any) => o.id) } })
-      for (const o of data as any[]) totals.set(o.id, o)
-    }
+    const ids = orders.map((o: any) => o.id)
+    const [devices, totals, reversals] = await Promise.all([once(f, "devices", () => deviceChannels(c)), orderMoney(c, ids), reversalsByOrder(c, ids)])
     // Reversals of manually recorded payments are corrections, not refunds: excluded from paid and refunds.
-    const reversals = await reversalsByOrder(c, orders.map((o: any) => o.id))
+    const rows: SaleRow[] = []
     for (const o of orders) {
       const t = totals.get(o.id) ?? {}
       const provider = (o.providers[0] ?? o.session_providers[0]) as string | undefined
@@ -173,8 +271,13 @@ export async function salesRows(c: C, f: Filters): Promise<SaleRow[]> {
         gross: rawOf(t, "item_subtotal"), discounts: rawOf(t, "discount_total"), refunds: refunded, shipping: rawOf(t, "shipping_total"), tax: rawOf(t, "tax_total"), total, paid,
       })
     }
-  }
-  if (f.category !== "product") {
+    return rows
+  })
+}
+
+/** Reservation rows of a period (before the environment, channel and payment filters). */
+function reservationSaleRows(c: C, f: Filters): Promise<SaleRow[]> {
+  return once(f, `bookings:${scopeKey(f)}`, async () => {
     const b2: any[] = [f.from.toISOString(), f.to.toISOString()]
     const tf2 = f.tenantId ? (b2.push(f.tenantId), "and b.tenant_id = ?") : ""
     const cf2 = f.currency ? (b2.push(f.currency), "and b.currency_code = ?") : ""
@@ -184,10 +287,10 @@ export async function salesRows(c: C, f: Filters): Promise<SaleRow[]> {
          from foulad_booking b join foulad_tenant t on t.id = b.tenant_id
         where b.deleted_at is null and b.status not in ('hold','expired','rescheduled') and b.created_at >= ? and b.created_at < ? ${tf2} ${cf2}
         order by b.created_at`, b2)
-    for (const b of bookings) {
+    return bookings.map((b: any): SaleRow => {
       const sandbox = b.providers.some(isSandboxProvider) || isTestBusiness({ handle: b.handle, settings: b.settings })
       const refunded = b.payment_status === "refunded"
-      rows.push({
+      return {
         kind: "reservation", id: b.id, reference: b.reference, created_at: new Date(b.created_at), tenant_id: b.tenant_id, handle: b.handle, business: b.name,
         channel: b.channel === "marketplace" ? "marketplace" : "website", currency_code: b.currency_code, environment: sandbox ? "sandbox" : "production",
         payment_method: b.payment_mode === "pay_at_location" ? "pay_at_location" : methodOf(b.providers[0]),
@@ -195,10 +298,17 @@ export async function salesRows(c: C, f: Filters): Promise<SaleRow[]> {
         canceled: b.status === "cancelled",
         // Reservations: gross = service price; refunds are recorded on the payment, not itemised here (0).
         gross: b.price, discounts: 0, refunds: 0, shipping: 0, tax: 0, total: b.price, paid: b.paid,
-      })
-    }
-  }
-  return rows.filter((r) =>
+      }
+    })
+  })
+}
+
+export async function salesRows(c: C, f: Filters): Promise<SaleRow[]> {
+  const [orders, reservations] = await Promise.all([
+    f.category !== "reservation" ? orderSaleRows(c, f) : [],
+    f.category !== "product" ? reservationSaleRows(c, f) : [],
+  ])
+  return [...orders, ...reservations].filter((r) =>
     r.environment === f.environment && (!f.channel || r.channel === f.channel) && (!f.payment_status || r.payment_status === f.payment_status) &&
     (!f.payment_provider || r.payment_method === f.payment_provider || r.payment_method === f.payment_provider.replace(/^pp_/, "")))
 }
@@ -226,8 +336,7 @@ function aggregate(rows: SaleRow[]) {
   })
 }
 const groupAgg = (rows: SaleRow[], key: (r: SaleRow) => string, extra?: (r: SaleRow) => Record<string, any>) => {
-  const g = new Map<string, SaleRow[]>()
-  for (const r of rows) g.set(key(r), [...(g.get(key(r)) ?? []), r])
+  const g = byKey(rows, key)
   return [...g.entries()].map(([k, rs]) => ({ key: k, ...(extra ? extra(rs[0]) : {}), by_currency: aggregate(rs) }))
 }
 
@@ -292,6 +401,16 @@ export async function salesTransactions(c: C, f: Filters) {
 /* ================================================================== C. marketplace commissions */
 
 export async function shareRows(c: C, f: Filters) {
+  const rows = await once(f, `shares:${scopeKey(f)}|${f.marketplaceId ?? ""}|${f.vendor ?? ""}`, () => shareSqlRows(c, f))
+  return rows.map((r: any) => {
+    const sedra = r.commission_recipient ? r.commission_recipient === "sedra" : isSedraMarketplace({ handle: r.marketplace_handle, mode: r.marketplace_mode, settings: r.marketplace_settings })
+    const settlement = r.settlement_status ?? (r.status === "canceled" ? "reversed" : r.status === "fulfilled" ? "payable" : "pending")
+    const env = r.providers.some(isSandboxProvider) || isTestBusiness({ handle: r.marketplace_handle, settings: r.marketplace_settings }) || isTestBusiness({ handle: r.merchant_handle, settings: r.merchant_settings }) ? "sandbox" : "production"
+    return { ...r, recipient: sedra ? "sedra" : "operator", settlement, environment: env, created_at: new Date(r.created_at) }
+  }).filter((r: any) => r.environment === f.environment && (!f.settlement_status || r.settlement === f.settlement_status))
+}
+
+async function shareSqlRows(c: C, f: Filters) {
   const b: any[] = [f.from.toISOString(), f.to.toISOString()]
   const extra = [
     f.marketplaceId ? (b.push(f.marketplaceId), "and v.tenant_id = ?") : "",
@@ -309,12 +428,7 @@ export async function shareRows(c: C, f: Filters) {
        left join foulad_tenant mt on mt.id = p.merchant_tenant_id
       where v.deleted_at is null and v.created_at >= ? and v.created_at < ? ${extra}
       order by v.created_at`, b)
-  return rows.map((r: any) => {
-    const sedra = r.commission_recipient ? r.commission_recipient === "sedra" : isSedraMarketplace({ handle: r.marketplace_handle, mode: r.marketplace_mode, settings: r.marketplace_settings })
-    const settlement = r.settlement_status ?? (r.status === "canceled" ? "reversed" : r.status === "fulfilled" ? "payable" : "pending")
-    const env = r.providers.some(isSandboxProvider) || isTestBusiness({ handle: r.marketplace_handle, settings: r.marketplace_settings }) || isTestBusiness({ handle: r.merchant_handle, settings: r.merchant_settings }) ? "sandbox" : "production"
-    return { ...r, recipient: sedra ? "sedra" : "operator", settlement, environment: env, created_at: new Date(r.created_at) }
-  }).filter((r: any) => r.environment === f.environment && (!f.settlement_status || r.settlement === f.settlement_status))
+  return rows
 }
 
 function shareAgg(rows: any[]) {
@@ -354,13 +468,16 @@ export const COMMISSION_DEFINITIONS = {
   processing_fees: "Not reported by the payment providers yet (null).",
 }
 
-export async function commissionsReport(c: C, f: Filters) {
+export function commissionsReport(c: C, f: Filters) {
+  return once(f, `commissions:${filterKey(f)}`, () => buildCommissionsReport(c, f))
+}
+
+async function buildCommissionsReport(c: C, f: Filters) {
   const rows = await shareRows(c, f)
   const sales = await salesRows(c, { ...f, category: "product", channel: "marketplace", tenantId: f.marketplaceId ?? f.tenantId })
   const gtv = aggregate(sales.filter((s) => !f.marketplaceId || s.tenant_id === f.marketplaceId)).map((a) => ({ currency_code: a.currency_code, orders_count: a.orders_count, total_sales: a.total_sales }))
   const g = (k: (r: any) => string, meta: (r: any) => any) => {
-    const m = new Map<string, any[]>()
-    for (const r of rows) m.set(k(r), [...(m.get(k(r)) ?? []), r])
+    const m = byKey(rows, k)
     return [...m.values()].map((rs) => ({ ...meta(rs[0]), by_currency: shareAgg(rs) }))
   }
   return {
@@ -378,8 +495,7 @@ export async function commissionsReport(c: C, f: Filters) {
 async function vendorSales(c: C, f: Filters) {
   if (f.category === "reservation") return []
   const rows = await shareRows(c, { ...f, marketplaceId: undefined })
-  const m = new Map<string, any[]>()
-  for (const r of rows) m.set(r.vendor_id, [...(m.get(r.vendor_id) ?? []), r])
+  const m = byKey(rows, (r: any) => r.vendor_id)
   return [...m.values()].map((rs) => ({
     vendor_id: rs[0].vendor_id, handle: rs[0].vendor_handle, name: rs[0].vendor_name, marketplace_tenant_id: rs[0].marketplace_tenant_id,
     note: "Allocation inside marketplace orders (already included once in the marketplace's sales; not additive).",
@@ -398,17 +514,23 @@ export const SUBSCRIPTION_DEFINITIONS = {
   environment: "production = live billing (none yet: live billing is not activated). sandbox = test invoices; never Sedra revenue.",
 }
 
-export async function subscriptionsReport(c: C, f: Filters) {
+export function subscriptionsReport(c: C, f: Filters) {
+  return once(f, `subscriptions:${filterKey(f)}`, () => buildSubscriptionsReport(c, f))
+}
+
+async function buildSubscriptionsReport(c: C, f: Filters) {
   const mode = f.environment === "sandbox" ? "sandbox" : "live"
   const svc = c.resolve(BILLING_MODULE)
-  const tenants = await c.resolve(TENANT_MODULE).listTenants({}, { take: 5000, select: ["id", "handle", "name", "settings"] })
-  const plans = await c.resolve(BUSINESS_MODULE).listPlans({}, { take: 500 })
+  const [plans, accountsAll] = await Promise.all([c.resolve(BUSINESS_MODULE).listPlans({}, { take: 500 }), svc.listBillingAccounts({ mode }, { take: 5000 })])
+  // Only the businesses that have a billing account matter here (test flag, plan code): load those, not every business.
+  const accountTenantIds = [...new Set<string>(accountsAll.map((a: any) => a.tenant_id))]
+  const tenants = accountTenantIds.length ? await c.resolve(TENANT_MODULE).listTenants({ id: accountTenantIds }, { take: accountTenantIds.length, select: ["id", "handle", "name", "settings"] }) : []
+  const tenantById = new Map<string, any>(tenants.map((t: any) => [t.id, t]))
   const planOf = (code: string) => plans.filter((p: any) => p.code === code && p.status === "active").sort((a: any, b: any) => b.version - a.version)[0] ?? null
-  const accountsAll = await svc.listBillingAccounts({ mode }, { take: 5000 })
   const testIds = new Set(tenants.filter(isTestBusiness).map((t: any) => t.id))
   // A test business's billing is never production revenue, even in live mode.
   const accounts = accountsAll.filter((a: any) => (mode === "sandbox" || !testIds.has(a.tenant_id)) && (!f.tenantId || a.tenant_id === f.tenantId) && (!f.status || a.status === f.status) && (!f.currency || a.currency_code === f.currency))
-    .map((a: any) => ({ ...a, plan_code: tenants.find((t: any) => t.id === a.tenant_id)?.settings?.plan_code ?? a.plan_code }))
+    .map((a: any) => ({ ...a, plan_code: tenantById.get(a.tenant_id)?.settings?.plan_code ?? a.plan_code }))
     .filter((a: any) => !f.plan || a.plan_code === f.plan)
   const countBy = (k: string) => accounts.reduce((m: any, a: any) => ((m[a[k]] = (m[a[k]] ?? 0) + 1), m), {})
   const mrr = new Map<string, any>()
@@ -417,7 +539,10 @@ export async function subscriptionsReport(c: C, f: Filters) {
     const monthly = a.cycle === "yearly" ? (priceOf(p, "yearly", a.currency_code) ? MathBN.div(priceOf(p, "yearly", a.currency_code)!, 12) : null) : priceOf(p, "monthly", a.currency_code)
     if (monthly) mrr.set(a.currency_code, add(mrr.get(a.currency_code), monthly))
   }
-  const invoices = (await svc.listBillingInvoices({ mode }, { take: 10000 })).filter((i: any) => (!f.tenantId || i.tenant_id === f.tenantId) && (!f.currency || i.currency_code === f.currency) && accounts.some((a: any) => a.tenant_id === i.tenant_id))
+  // Only the invoices of the selected accounts are read (filtered in the database, not after loading every invoice).
+  const accountIds = new Set<string>(accounts.map((a: any) => a.tenant_id))
+  const invoices = (accountIds.size ? await svc.listBillingInvoices({ mode, tenant_id: [...accountIds], ...(f.currency ? { currency_code: f.currency } : {}) }, { take: 10000 }) : [])
+    .filter((i: any) => (!f.tenantId || i.tenant_id === f.tenantId) && (!f.currency || i.currency_code === f.currency) && accountIds.has(i.tenant_id))
   const inPeriod = (d: any) => d && new Date(d) >= f.from && new Date(d) < f.to
   const invFilter = (i: any) => !f.invoice_status || i.status === f.invoice_status
   const money = (rows: any[], pick: (i: any) => any = (i) => i.total) => {
@@ -500,7 +625,19 @@ export async function platformOverview(c: C, f: Filters) {
 export async function merchantMarketplaceSales(c: C, f: Filters) {
   const rows = await shareRows(c, { ...f, tenantId: f.tenantId })
   const mine = rows.filter((r: any) => r.merchant_tenant_id === f.tenantId)
-  const m = new Map<string, any[]>()
-  for (const r of mine) m.set(r.marketplace_tenant_id, [...(m.get(r.marketplace_tenant_id) ?? []), r])
+  const m = byKey(mine, (r: any) => r.marketplace_tenant_id)
   return [...m.values()].map((rs) => ({ marketplace_tenant_id: rs[0].marketplace_tenant_id, marketplace: rs[0].marketplace_name, is_sedra_marketplace: rs[0].recipient === "sedra", by_currency: shareAgg(rs) }))
+}
+
+/**
+ * The four reports of GET /sedra/app/admin/finance, built from one set of database reads: the platform overview reuses
+ * the subscriptions and commissions reports (same filters), and the commissions report reuses the sales report's
+ * order rows. The memo lives for this call only.
+ */
+export async function adminFinanceReports(c: C, filters: Filters) {
+  const f: Filters = { ...filters, memo: filters.memo ?? new Map() }
+  const [merchant_sales, subscriptions, marketplace_commissions, sedra_platform] = await Promise.all([
+    salesReport(c, f), subscriptionsReport(c, f), commissionsReport(c, f), platformOverview(c, f),
+  ])
+  return { merchant_sales, subscriptions, marketplace_commissions, sedra_platform }
 }
