@@ -3,7 +3,7 @@
  * pages, navigation, contact, social links. All merchant text is escaped by JSX; no raw HTML, no scripts.
  */
 import type { FC } from "hono/jsx"
-import { loc, type Locale } from "./i18n"
+import { fmt, loc, type Locale } from "./i18n"
 import { ProductCard, type Ctx } from "./views"
 
 export type L = { en?: string; ar?: string } | null | undefined
@@ -35,6 +35,36 @@ export const Contact: FC<{ ctx: Ctx; title?: string }> = ({ ctx, title }) => {
         {c.email ? <li><a href={`mailto:${c.email}`}>{c.email}</a></li> : null}
         {c.opening_hours ? <li class="hours">{tx(ctx.locale, c.opening_hours)}</li> : null}
       </ul>
+    </section>
+  )
+}
+
+/** The store's contact actions (WhatsApp, call, email) and hours; null when the store published no contact details. */
+export const ContactActions: FC<{ ctx: Ctx; about?: string }> = ({ ctx, about }) => {
+  const c = ctx.site?.contact ?? {}
+  if (!c.whatsapp && !c.phone && !c.email) return c.opening_hours ? <p class="small muted">{ctx.t.hours}: <bdi>{tx(ctx.locale, c.opening_hours)}</bdi></p> : null
+  const wa = c.whatsapp ? `https://wa.me/${c.whatsapp.replace(/\D/g, "")}${about ? `?text=${encodeURIComponent(fmt(ctx.t.whatsapp_order, about))}` : ""}` : null
+  return (
+    <div class="stack contact-actions">
+      {wa ? <a class="btn" href={wa} rel="noopener">{ctx.t.message_whatsapp}</a> : null}
+      <div class="row">
+        {c.phone ? <a class="btn ghost" href={`tel:${c.phone.replace(/[^\d+]/g, "")}`}>{ctx.t.call} <bdi dir="ltr">{c.phone}</bdi></a> : null}
+        {c.email ? <a class="btn ghost" href={`mailto:${c.email}`}>{ctx.t.email_us}</a> : null}
+      </div>
+      {c.opening_hours ? <p class="small muted">{ctx.t.hours}: <bdi>{tx(ctx.locale, c.opening_hours)}</bdi></p> : null}
+    </div>
+  )
+}
+
+/** Shown instead of buy, cart and checkout controls while the store cannot take payment (SFX-01). */
+export const OrderingSoon: FC<{ ctx: Ctx; about?: string }> = ({ ctx, about }) => {
+  const c = ctx.site?.contact ?? {}
+  const reachable = !!(c.whatsapp || c.phone || c.email)
+  return (
+    <section class="panel ordering-soon" aria-labelledby="ordering-soon">
+      <h2 id="ordering-soon">{ctx.t.ordering_soon}</h2>
+      <p>{reachable ? ctx.t.ordering_soon_contact : ctx.t.ordering_soon_later}</p>
+      <ContactActions ctx={ctx} about={about} />
     </section>
   )
 }

@@ -7,7 +7,7 @@ import { Store, StoreApiError, type Env } from "./medusa"
 import { handleAddress } from "./address"
 import { t, loc, money, fmt, type Locale } from "./i18n"
 import { Layout, ProductCard, Totals, lineAmount, shelfPrice, variantPrice, vatFactor, withVat, type Ctx } from "./views"
-import { Pic, Sections, collectionsOf, localizedName, tx } from "./site"
+import { OrderingSoon, Pic, Sections, collectionsOf, localizedName, tx } from "./site"
 import { storeAccountRoutes, addressLine } from "./account"
 
 type C = Context<{ Bindings: Env }>
@@ -81,6 +81,16 @@ function siteOrigin(c: C, tenant: any) {
  * session opened from the Sedra app (controlled test checkout, marked on the order and excluded from reports).
  */
 const sandboxCheckout = (ctx: Ctx) => ctx.tenant.is_test_business === true || ctx.tenant.demo_data !== false || ctx.preview === true
+
+/**
+ * Whether this store can take an order at all (SFX-01): an enabled offline method, a live gateway, or the sandbox where
+ * it is allowed. When it cannot, no buy, cart or checkout control is offered and no personal data is collected.
+ */
+async function canTakeOrders(store: Store, ctx: Ctx) {
+  if (sandboxCheckout(ctx)) return true
+  const [gateways, offline] = await Promise.all([store.paymentProviders(), store.offlineMethods()])
+  return offline.length > 0 || gateways.some((p) => p.provider !== "sedra_sandbox" && p.mode === "live")
+}
 
 async function ensureCart(c: C, store: Store, regionId: string) {
   const id = getCookie(c, "fos_cart")
@@ -236,7 +246,7 @@ app.get("/products/:handle", async (c) => {
     offers: variants.map((v) => ({ "@type": "Offer", sku: v.sku ?? undefined, priceCurrency: String(priceOf(v).currency).toUpperCase(), price: priceOf(v).amount, availability: stockOf(v) > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock", url })),
   }
   const cat = p.categories?.[0]
-  const delivery = await store.deliveryOptions()
+  const [delivery, canOrder] = await Promise.all([store.deliveryOptions(), canTakeOrders(store, ctx)])
   const vat = vatFactor({ variants: [chosen] })
   const ar = ctx.locale === "ar"
   const soldOut = variants.every((v) => stockOf(v) <= 0)
@@ -254,7 +264,7 @@ app.get("/products/:handle", async (c) => {
           </div>
           <div class="price big">{money(amount, currency, ctx.locale)}</div>
           <p class="small muted">{stock > 0 ? (stock <= 5 ? fmt(ctx.t.only_left, stock) : ctx.t.in_stock) : ctx.t.out_of_stock}</p>
-          <form method="post" action="/cart/add" id="buy">
+          {!canOrder ? <OrderingSoon ctx={ctx} about={title} /> : <form method="post" action="/cart/add" id="buy">
             {variants.length > 1 ? (
               <fieldset class="opts">
                 <legend>{ctx.t.choose_option}</legend>
@@ -269,7 +279,7 @@ app.get("/products/:handle", async (c) => {
               <button class="btn" type="submit" disabled={soldOut}>{ctx.t.add_to_cart}</button>
               <button class="btn ghost" type="submit" name="buy_now" value="1" disabled={soldOut}>{ctx.t.buy_now}</button>
             </div>
-          </form>
+          </form>}
           {desc ? <div class="desc"><p>{desc}</p></div> : null}
           {delivery.length ? (
             <details class="ship" open>
@@ -285,6 +295,7 @@ app.get("/products/:handle", async (c) => {
 
 app.post("/cart/add", async (c) => {
   const { store, ctx } = await context(c)
+  if (!(await canTakeOrders(store, ctx))) return c.redirect("/cart", 303)
   const f = await c.req.parseBody()
   const cart = await ensureCart(c, store, ctx.tenant.region_id)
   try {
@@ -322,6 +333,7 @@ app.get("/cart", async (c) => {
   const id = getCookie(c, "fos_cart")
   const cart = id ? await store.cart(id).catch(() => null) : null
   const err = c.req.query("error")
+  const open = await canTakeOrders(store, ctx)
   if (!cart || !cart.items?.length) {
     return c.html(<Layout ctx={ctx} title={ctx.t.cart}><section class="hero"><h1>{ctx.t.cart}</h1><p>{ctx.t.empty_cart}</p></section><a class="btn" href="/products">{ctx.t.continue_shopping}</a></Layout>)
   }
@@ -329,6 +341,7 @@ app.get("/cart", async (c) => {
     <Layout ctx={ctx} title={`${ctx.t.cart} · ${ctx.tenant.name}`}>
       <section class="hero"><h1>{ctx.t.cart}</h1></section>
       {err ? <div class="alert">{err}</div> : null}
+      {!open ? <OrderingSoon ctx={ctx} /> : null}
       <div class="two">
         <div class="panel">
           <table class="lines">
@@ -357,7 +370,7 @@ app.get("/cart", async (c) => {
         <div class="panel">
           <Totals o={cart} ctx={ctx} estimate />
           <p class="small muted">{ctx.t.delivery_tax_at_checkout}</p>
-          <a class="btn" style="width:100%;margin-top:8px" href="/checkout">{ctx.t.checkout}</a>
+          {open ? <a class="btn" style="width:100%;margin-top:8px" href="/checkout">{ctx.t.checkout}</a> : null}
         </div>
       </div>
     </Layout>
@@ -378,6 +391,7 @@ const splitName = (n: string) => { const [f, ...r] = n.trim().split(/\s+/); retu
 
 app.get("/checkout", async (c) => {
   const { store, ctx } = await context(c)
+  if (!(await canTakeOrders(store, ctx))) return c.redirect("/cart", 303)
   ctx.hideTabs = true
   const id = getCookie(c, "fos_cart")
   const cart = id ? await store.cart(id).catch(() => null) : null
@@ -490,6 +504,7 @@ app.get("/checkout", async (c) => {
 
 app.post("/checkout/details", async (c) => {
   const { store, ctx } = await context(c)
+  if (!(await canTakeOrders(store, ctx))) return c.redirect("/cart", 303)
   const id = getCookie(c, "fos_cart")
   const cart = id ? await store.cart(id).catch(() => null) : null
   if (!cart) return c.redirect("/cart", 303)
@@ -506,6 +521,7 @@ app.post("/checkout/details", async (c) => {
 
 app.post("/checkout/address", async (c) => {
   const { store, ctx } = await context(c)
+  if (!(await canTakeOrders(store, ctx))) return c.redirect("/cart", 303)
   const id = getCookie(c, "fos_cart")
   const cart = id ? await store.cart(id).catch(() => null) : null
   if (!cart) return c.redirect("/cart", 303)
@@ -546,6 +562,7 @@ app.post("/checkout/address", async (c) => {
 
 app.post("/checkout/payment", async (c) => {
   const { store, ctx } = await context(c)
+  if (!(await canTakeOrders(store, ctx))) return c.redirect("/cart", 303)
   const id = getCookie(c, "fos_cart")
   const cart = id ? await store.cart(id).catch(() => null) : null
   if (!cart) return c.redirect("/cart", 303)
@@ -562,6 +579,7 @@ app.post("/checkout/payment", async (c) => {
 
 app.post("/checkout/complete", async (c) => {
   const { store, ctx } = await context(c)
+  if (!(await canTakeOrders(store, ctx))) return c.redirect("/cart", 303)
   const id = getCookie(c, "fos_cart")
   if (!id) return c.redirect("/cart", 303)
   const f = await c.req.parseBody()
