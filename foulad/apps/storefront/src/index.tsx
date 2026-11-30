@@ -283,8 +283,10 @@ app.get("/products/:handle", async (c) => {
   const stock = stockOf(chosen)
   const title = loc(ctx.locale, p.title, p.metadata?.title_ar)
   const desc = loc(ctx.locale, p.description, p.metadata?.description_ar)
-  const images = [...new Set([p.thumbnail, ...(p.images ?? []).map((i: any) => i.url)].filter(Boolean))] as string[]
-  const vLabel = (v: any) => (v.options?.length ? v.options.map((o: any) => o.value).join(" / ") : v.title)
+  // The chosen variant's own photo comes first, so the page follows the shopper's choice (SFX-13).
+  const images = [...new Set([chosen?.thumbnail, ...(chosen?.images ?? []).map((i: any) => i.url), p.thumbnail, ...(p.images ?? []).map((i: any) => i.url)].filter(Boolean))] as string[]
+  const groups = variantChoices(p, chosen)
+  const chosenOut = !!chosen && variantStock(chosen) <= 0
   const url = `${ctx.origin}/products/${p.handle}`
   const jsonLd = {
     "@context": "https://schema.org",
@@ -314,19 +316,20 @@ app.get("/products/:handle", async (c) => {
           </div>
           <div class="price big">{money(amount, currency, ctx.locale)}</div>
           {soldOut ? null : <p class="small muted">{stock > 0 ? (stock <= 5 ? fmt(ctx.t.only_left, stock) : ctx.t.in_stock) : ctx.t.out_of_stock}</p>}
-          {!canOrder ? <OrderingSoon ctx={ctx} about={title} /> : soldOut ? (
+          {groups.length && !soldOut ? groups.map((g, gi) => (
+            <div class="opts" role="group" aria-labelledby={`opt-${gi}`}>
+              <p class="opt-label" id={`opt-${gi}`}>{g.title ? <><bdi>{g.title}</bdi>: </> : ctx.t.choose_option}{g.title ? <strong><bdi>{g.selected}</bdi></strong> : null}</p>
+              {g.values.map((x) => <a class={`chip opt-chip${x.on ? " on" : ""}${x.out ? " off" : ""}`} href={`/products/${p.handle}?variant=${encodeURIComponent(x.variant)}`} aria-current={x.on ? "true" : undefined} rel="nofollow"><bdi>{x.value}</bdi>{x.out ? <span class="sr"> ({ctx.t.sold_out})</span> : null}</a>)}
+            </div>
+          )) : null}
+          {!canOrder ? <OrderingSoon ctx={ctx} about={title} /> : chosenOut && !soldOut ? <p class="alert info">{ctx.t.option_sold_out}</p> : soldOut ? (
             <div class="sold-out">
               <strong>{ctx.t.sold_out}</strong>
               <p class="muted">{ctx.t.sold_out_text}</p>
               {ctx.site?.contact?.whatsapp ? <a class="btn" href={`https://wa.me/${String(ctx.site.contact.whatsapp).replace(/\D/g, "")}?text=${encodeURIComponent(fmt(ctx.t.whatsapp_ask, title))}`} rel="noopener">{ctx.t.ask_whatsapp}</a> : <a class="btn" href={cat ? `/products?category=${cat.id}` : "/products"}>{ctx.t.see_available}</a>}
             </div>
           ) : <form method="post" action="/cart/add" id="buy">
-            {variants.length > 1 ? (
-              <fieldset class="opts">
-                <legend>{ctx.t.choose_option}</legend>
-                {variants.map((v) => <label class={stockOf(v) <= 0 ? "off" : ""}><input type="radio" name="variant_id" value={v.id} checked={v.id === chosen?.id} disabled={stockOf(v) <= 0} /><span>{vLabel(v)}</span></label>)}
-              </fieldset>
-            ) : <input type="hidden" name="variant_id" value={chosen?.id} />}
+            <input type="hidden" name="variant_id" value={chosen?.id} />
             <div class="row">
               <label class="sr" for="qty">{ctx.t.quantity}</label>
               <input id="qty" class="qty" type="number" name="quantity" min="1" max={String(Math.max(1, Math.min(stock, 20)))} value="1" inputmode="numeric" />
@@ -716,6 +719,32 @@ app.get("/checkout/return", async (c) => {
     return c.redirect(`/checkout?error=${encodeURIComponent(ctx.t.error_payment)}`, 303)
   }
 })
+
+/**
+ * Variant choices as links (SFX-13): one group per product option, or one group of variants when the product has no
+ * options. Each value links to the variant that keeps the other current choices (else the first with that value), so
+ * the server renders that variant's price, stock and photo without JavaScript.
+ */
+type Choice = { value: string; variant: string; on: boolean; out: boolean }
+function variantChoices(p: any, chosen: any): { title: string; selected: string; values: Choice[] }[] {
+  const variants: any[] = p.variants ?? []
+  if (variants.length < 2) return []
+  const val = (v: any, optId: string) => (v.options ?? []).find((x: any) => x.option_id === optId || x.option?.id === optId)?.value
+  const options = (p.options ?? []).filter((o: any) => variants.some((v) => val(v, o.id) != null))
+  if (!options.length) return [{ title: "", selected: "", values: variants.map((v) => ({ value: v.title ?? "", variant: v.id, on: v.id === chosen?.id, out: variantStock(v) <= 0 })) }]
+  return options.map((o: any) => {
+    const values = [...new Set(variants.map((v) => val(v, o.id)).filter((x) => x != null))] as string[]
+    return {
+      title: o.title ?? "",
+      selected: val(chosen, o.id) ?? "",
+      values: values.map((value) => {
+        const keep = (v: any) => options.every((x: any) => (x.id === o.id ? val(v, x.id) === value : val(v, x.id) === val(chosen, x.id)))
+        const target = variants.find(keep) ?? variants.find((v) => val(v, o.id) === value)
+        return { value, variant: target.id, on: val(chosen, o.id) === value, out: variantStock(target) <= 0 }
+      }),
+    }
+  })
+}
 
 /** Arabic product titles for cart and order lines (stored on the product, not on the line). */
 async function arabicTitles(store: Store, ctx: Ctx, items: any[]): Promise<Record<string, string>> {

@@ -46,7 +46,7 @@ export class StoreApiError extends Error {
 }
 
 /** Product fields that may be cached: no stock or availability. */
-export const CATALOG_FIELDS = "id,title,handle,subtitle,description,thumbnail,metadata,*categories,images.url,*options,*options.values,*variants.options,*variants.calculated_price,variants.sku,variants.title"
+export const CATALOG_FIELDS = "id,title,handle,subtitle,description,thumbnail,metadata,*categories,images.url,*options,*options.values,*variants.options,*variants.calculated_price,variants.sku,variants.title,variants.thumbnail,variants.images.url"
 /** Availability fields, always read live (never cached, never stale). */
 export const STOCK_FIELDS = "id,variants.id,variants.inventory_quantity,variants.manage_inventory"
 
