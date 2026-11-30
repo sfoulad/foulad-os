@@ -16,8 +16,9 @@ probe is `degraded` above 2,500 ms and `down` on a 5xx, a timeout (4 s) or a net
 Probe latencies are measured with `performance.now()`.
 
 - **`backend_event_loop`** (Backend event loop): event-loop delay of the backend process
-  (`perf_hooks.monitorEventLoopDelay`, 20 ms sampling) over the last 30 to 60 s: `p99_ms`, `max_ms`, `mean_ms`,
-  `window_s`, `threshold_ms`. It is `degraded` when p99 > 200 ms. A blocked event loop delays every request in the process.
+  (`perf_hooks.monitorEventLoopDelay`, 20 ms sampling): `p99_ms`, `max_ms`, `mean_ms`, `window_s`, `threshold_ms`.
+  The monitor rotates every 30 s. `p99_ms` and `max_ms` are the worse of two 30 s windows, the current (partial) one and
+  the previous one, so they cover the last 30 to 60 s (`window_s`). It is `degraded` when that p99 > 200 ms. A blocked event loop delays every request in the process.
 - **`backend_busy`** on a probe: the backend's event loop was blocked for more than 200 ms at least once while that
   probe was in flight. The probe also carries `event_loop_p99_ms` and `event_loop_max_ms` for that window. The probe's
   status stays as measured; the flag only explains it. The storefront Workers call back into this backend, so a busy

@@ -162,6 +162,9 @@ const byKey = <T>(rows: T[], key: (r: T) => string) => {
  * (1 + rate) with the engine's decimal arithmetic, so the item, discount, shipping and tax totals are identical; doing
  * that division in SQL would round differently. Summary totals (original total, paid, refunded) are the stored
  * order_summary of the order's version, as before. The event loop is released between chunks.
+ * The objects are internal (never returned). The reports read only item_subtotal, discount_total, shipping_total,
+ * tax_total, total and the summary's original_order_total, paid_total and refunded_total; every order item quantity is
+ * loaded anyway, so the engine's other derived totals on these objects are complete as well.
  */
 async function orderMoney(c: C, ids: string[]) {
   const out = new Map<string, any>()
@@ -174,7 +177,9 @@ async function orderMoney(c: C, ids: string[]) {
       k.raw(`select s.order_id, s.totals from order_summary s join "order" o on o.id = s.order_id and s.version = o.version
               where s.order_id = any(?) and s.deleted_at is null order by s.order_id, s.id`, [chunk]),
       k.raw(`select oi.order_id, oi.version, oi.item_id, oi.raw_quantity, oi.raw_unit_price as detail_raw_unit_price,
-                    oi.raw_return_received_quantity, oi.raw_return_dismissed_quantity, li.raw_unit_price, li.is_tax_inclusive
+                    oi.raw_fulfilled_quantity, oi.raw_delivered_quantity, oi.raw_shipped_quantity, oi.raw_return_requested_quantity,
+                    oi.raw_return_received_quantity, oi.raw_return_dismissed_quantity, oi.raw_written_off_quantity,
+                    li.raw_unit_price, li.is_tax_inclusive
                from order_item oi join "order" o on o.id = oi.order_id and oi.version = o.version
                join order_line_item li on li.id = oi.item_id and li.deleted_at is null
               where oi.order_id = any(?) and oi.deleted_at is null`, [chunk]),
@@ -211,7 +216,14 @@ async function orderMoney(c: C, ids: string[]) {
           raw_unit_price: r.detail_raw_unit_price ?? r.raw_unit_price, raw_quantity: r.raw_quantity,
           tax_lines: (itemTaxBy.get(r.item_id) ?? []).map((t: any) => ({ raw_rate: t.raw_rate })),
           adjustments: (itemAdjBy.get(`${r.item_id}:${r.version}`) ?? []).map((a: any) => ({ raw_amount: a.raw_amount, is_tax_inclusive: a.is_tax_inclusive })),
-          detail: { raw_quantity: r.raw_quantity, raw_return_received_quantity: r.raw_return_received_quantity, raw_return_dismissed_quantity: r.raw_return_dismissed_quantity },
+          // Every quantity of the order item, as in the module's detail, so all item totals the engine derives from
+          // them (refundable, fulfilled, shipped, return and write-off totals, pending_difference) are complete too.
+          detail: {
+            raw_quantity: r.raw_quantity, raw_fulfilled_quantity: r.raw_fulfilled_quantity, raw_delivered_quantity: r.raw_delivered_quantity,
+            raw_shipped_quantity: r.raw_shipped_quantity, raw_return_requested_quantity: r.raw_return_requested_quantity,
+            raw_return_received_quantity: r.raw_return_received_quantity, raw_return_dismissed_quantity: r.raw_return_dismissed_quantity,
+            raw_written_off_quantity: r.raw_written_off_quantity,
+          },
         })),
         shipping_methods: (shipBy.get(o.id) ?? []).map((r: any) => ({
           id: r.id, raw_amount: r.raw_amount, is_tax_inclusive: r.is_tax_inclusive,

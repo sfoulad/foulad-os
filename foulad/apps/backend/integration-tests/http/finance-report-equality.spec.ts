@@ -58,6 +58,8 @@ medusaIntegrationTestRunner({
           ["payment_status partially_refunded", q({ payment_status: "partially_refunded" })],
           ["payment_status refunded", q({ payment_status: "refunded" })],
           ["payment_status paid", q({ payment_status: "paid" })],
+          ["payment_status not_paid", q({ payment_status: "not_paid" })],
+          ["payment_status partially_paid", q({ payment_status: "partially_paid" })],
           ["payment_provider manual", q({ payment_provider: "pp_system_default" })],
           ["marketplace filter", q({ marketplace: seeded.handles.sedraMkt })],
           ["vendor + settlement", q({ vendor: seeded.vendorHandle, settlement_status: "payable" })],
@@ -83,6 +85,9 @@ medusaIntegrationTestRunner({
           check(`${label}: salesReport`, await next.salesReport(c, fNew), oldAll.merchant_sales)
           check(`${label}: salesReport no breakdowns`, await next.salesReport(c, fNew, { breakdowns: false }), await ref.salesReport(c, fOld, { breakdowns: false }))
           check(`${label}: salesTransactions`, await next.salesTransactions(c, { ...fNew, limit: 200 }), await ref.salesTransactions(c, { ...fOld, limit: 200 }))
+          for (const includeCanceled of [undefined, true, false]) {
+            check(`${label}: salesTransactions include_canceled=${includeCanceled}`, await next.salesTransactions(c, { ...fNew, limit: 200 }, { includeCanceled }), await ref.salesTransactions(c, { ...fOld, limit: 200 }, { includeCanceled }))
+          }
           check(`${label}: salesTransactions by total`, await next.salesTransactions(c, { ...fNew, sort: "-total", limit: 200 }), await ref.salesTransactions(c, { ...fOld, sort: "-total", limit: 200 }))
           check(`${label}: subscriptionsReport`, await next.subscriptionsReport(c, fNew), oldAll.subscriptions)
           check(`${label}: commissionsReport`, await next.commissionsReport(c, fNew), oldAll.marketplace_commissions)
@@ -124,6 +129,94 @@ medusaIntegrationTestRunner({
         const loopNew = (await measureEventLoop(async () => next.adminFinanceReports(c, await next.parseFilters(c, q())))).loop
         console.log(`[finance-equality] event loop during the request: old p99 ${loopOld.p99_ms} ms max ${loopOld.max_ms} ms; new p99 ${loopNew.p99_ms} ms max ${loopNew.max_ms} ms`)
         console.log(`[finance-equality] orders=${seeded.orders} combos=${combos.length} admin finance reports: old ${oldMs} ms, new ${newMs} ms; salesRows: old ${oldOrders} ms, new ${newOrders} ms`)
+      })
+
+      it("matches on engine edge cases (review of #66)", async () => {
+        const c = getContainer()
+        const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+        const orderSvc: any = c.resolve(Modules.ORDER)
+        const { tenant } = await provisionTenant(c, { handle: "rv-shop", name: "Rv shop", currency_code: "bhd" } as any)
+        const { rows: links } = await pg.raw(`select sales_channel_id from foulad_tenant_foulad_tenant_sales_channel_sales_channel where foulad_tenant_id = ? and deleted_at is null`, [tenant.id])
+        const sc = links[0].sales_channel_id
+        const base = (cur: string, extra: any = {}) => ({ currency_code: cur, sales_channel_id: sc, email: "rv@example.test", status: "pending", ...extra })
+        const item = (p: string, q = 1, incl = false, extra: any = {}) => ({ title: "X", quantity: q, unit_price: p, is_tax_inclusive: incl, tax_lines: [{ code: "VAT", rate: 10 }], ...extra })
+        const ship = (a: string, incl = false) => ({ name: "S", amount: a, is_tax_inclusive: incl, tax_lines: [{ code: "VAT", rate: 10 }], adjustments: [{ code: "SH", amount: "0.3" }] })
+        const named: Record<string, string> = {}
+        const mk = async (name: string, data: any) => { const [o] = await orderSvc.createOrders([data]); named[name] = o.id; return o }
+
+        await mk("shipping_only", base("bhd", { items: [], shipping_methods: [ship("1.5", true)] }))
+        await mk("jpy", base("jpy", { items: [item("1999", 3, true, { adjustments: [{ code: "P", amount: "333", is_tax_inclusive: true }] })], shipping_methods: [ship("500")] }))
+        await mk("neg_credit", base("usd", { items: [item("10.00", 1)], credit_lines: [{ amount: "-2.5", reference: "x", reference_id: "y" }] }))
+        await mk("repeating", base("kwd", { items: [item("0.333333333333333333", 7, true, { tax_lines: [{ code: "A", rate: 7.775 }, { code: "B", rate: 3.333 }] })], shipping_methods: [ship("0.777", true)] }))
+        await mk("refund_gt_paid", base("bhd", { items: [item("5.000", 1)] }))
+        await mk("del_taxline", base("bhd", { items: [item("5.000", 2)], shipping_methods: [ship("1")] }))
+        await mk("del_lineitem", base("bhd", { items: [item("5.000", 2), item("3.000", 1)] }))
+        await mk("del_adjust", base("bhd", { items: [item("5.000", 2, false, { adjustments: [{ code: "P", amount: "1" }] })] }))
+        await mk("del_credit", base("bhd", { items: [item("5.000", 2)], credit_lines: [{ amount: "1", reference: "x", reference_id: "y" }] }))
+        await mk("no_summary", base("bhd", { items: [item("5.000", 2)] }))
+        await mk("return", base("bhd", { items: [item("4.000", 3)], shipping_methods: [ship("1")] }))
+        await mk("exchange", base("bhd", { items: [item("4.000", 3)], shipping_methods: [ship("1")] }))
+        await mk("claim", base("bhd", { items: [item("4.000", 3)], shipping_methods: [ship("1")] }))
+        await mk("edit", base("bhd", { items: [item("4.000", 3, false, { adjustments: [{ code: "P", amount: "0.5" }] })], shipping_methods: [ship("1")] }))
+        await mk("two_summaries", base("bhd", { items: [item("6.000", 1)] }))
+
+        const steps: string[] = []
+        const tryStep = async (label: string, fn: () => Promise<any>) => { try { await fn(); steps.push(`ok ${label}`) } catch (e: any) { steps.push(`FAILED ${label}: ${e.message}`) } }
+        const full = await orderSvc.listOrders({ id: Object.values(named) }, { select: ["id", "total"], relations: ["items"], take: 100 })
+        const byId = new Map<string, any>(full.map((o: any) => [o.id, o]))
+        await tryStep("refund_gt_paid", () => orderSvc.addOrderTransactions([{ order_id: named.refund_gt_paid, amount: 2, currency_code: "bhd", reference: "capture" }, { order_id: named.refund_gt_paid, amount: -4, currency_code: "bhd", reference: "refund" }]))
+        await tryStep("jpy paid", () => orderSvc.addOrderTransactions([{ order_id: named.jpy, amount: Number(byId.get(named.jpy).total), currency_code: "jpy", reference: "capture" }]))
+        await tryStep("del_taxline", () => pg.raw(`update order_line_item_tax_line set deleted_at = now() where item_id in (select item_id from order_item where order_id = ?)`, [named.del_taxline]).then(() => pg.raw(`update order_shipping_method_tax_line set deleted_at = now() where shipping_method_id in (select shipping_method_id from order_shipping where order_id = ?)`, [named.del_taxline])))
+        await tryStep("del_lineitem", () => pg.raw(`update order_line_item set deleted_at = now() where id = (select item_id from order_item where order_id = ? order by id limit 1)`, [named.del_lineitem]))
+        await tryStep("del_adjust", () => pg.raw(`update order_line_item_adjustment set deleted_at = now() where item_id in (select item_id from order_item where order_id = ?)`, [named.del_adjust]))
+        await tryStep("del_credit", () => pg.raw(`update order_credit_line set deleted_at = now() where order_id = ?`, [named.del_credit]))
+        await tryStep("no_summary", () => pg.raw(`delete from order_summary where order_id = ?`, [named.no_summary]))
+        await tryStep("two_summaries", () => pg.raw(`insert into order_summary (id, order_id, version, totals, created_at, updated_at) select 'ordsum_00000rv', order_id, version, jsonb_set(totals, '{paid_total}', '999'), now(), now() from order_summary where order_id = ?`, [named.two_summaries]))
+        const itemOf = (n: string) => byId.get(named[n]).items[0].id
+        for (const n of ["return", "exchange", "claim"]) await tryStep(`fulfill ${n}`, () => orderSvc.registerFulfillment({ order_id: named[n], items: [{ id: itemOf(n), quantity: 3 }] }))
+        await tryStep("return create+receive", async () => {
+          const r = await orderSvc.createReturn({ order_id: named.return, items: [{ id: itemOf("return"), quantity: 1 }] })
+          await orderSvc.receiveReturn({ return_id: r.id, items: [{ id: itemOf("return"), quantity: 1 }] })
+      })
+        await tryStep("exchange", () => orderSvc.createExchange({ order_id: named.exchange, return_items: [{ id: itemOf("exchange"), quantity: 1 }], additional_items: [{ title: "New", quantity: 2, unit_price: 2.5, tax_lines: [{ code: "VAT", rate: 10 }] }] as any }))
+        await tryStep("claim", () => orderSvc.createClaim({ order_id: named.claim, type: "replace", claim_items: [{ id: itemOf("claim"), quantity: 1 }], additional_items: [{ title: "Repl", quantity: 1, unit_price: 4, tax_lines: [{ code: "VAT", rate: 10 }] }] as any }))
+        await tryStep("edit", async () => {
+          const o = byId.get(named.edit)
+          const ch = await orderSvc.createOrderChange({ order_id: o.id, change_type: "edit" })
+          await orderSvc.addOrderAction({ order_change_id: ch.id, order_id: o.id, version: ch.version, action: "ITEM_UPDATE", details: { reference_id: o.items[0].id, quantity: 5 } })
+          await orderSvc.confirmOrderChange(ch.id)
+      })
+        await tryStep("edit paid+refund", () => orderSvc.addOrderTransactions([{ order_id: named.edit, amount: 13.42, currency_code: "bhd", reference: "capture" }, { order_id: named.edit, amount: -1.005, currency_code: "bhd", reference: "refund" }]))
+        const { rows: vers } = await pg.raw(`select id, version from "order" where id = any(?)`, [Object.values(named)])
+        console.log("[rv66] steps\n" + steps.join("\n") + "\n" + JSON.stringify(vers))
+
+        // A real return and a real exchange cannot be seeded: the order module throws while setting them up (see the
+        // steps log). Everything else must have been applied, or the comparison below would not cover it.
+        for (const label of ["refund_gt_paid", "jpy paid", "del_taxline", "del_lineitem", "del_adjust", "del_credit", "no_summary", "two_summaries", "fulfill claim", "claim", "edit", "edit paid+refund"]) {
+          expect(steps).toContain(`ok ${label}`)
+        }
+        expect(vers.find((v: any) => v.id === named.edit).version).toBeGreaterThan(1)
+
+        const now = Date.now()
+        const q = { from: new Date(now - 864e5).toISOString(), to: new Date(now + 864e5).toISOString() }
+        const diffs: string[] = []
+        for (const extra of [{}, { payment_status: "not_paid" }, { payment_status: "refunded" }, { currency: "jpy" }, { currency: "kwd" }]) {
+          const fN = await next.parseFilters(c, { ...q, ...extra } as any), fO = await ref.parseFilters(c, { ...q, ...extra } as any)
+          const rn = await next.salesRows(c, fN), ro = await ref.salesRows(c, fO)
+          for (const [name, id] of Object.entries(named)) {
+            const a = JSON.stringify(rn.find((r) => r.id === id)), b = JSON.stringify(ro.find((r) => r.id === id))
+            if (a !== b) diffs.push(`${JSON.stringify(extra)} ${name}\n old ${b}\n new ${a}`)
+          }
+          if (JSON.stringify(rn) !== JSON.stringify(ro)) diffs.push(`${JSON.stringify(extra)} salesRows differ`)
+          for (const includeCanceled of [undefined, true, false]) {
+            if (JSON.stringify(await next.salesTransactions(c, { ...fN, limit: 200 }, { includeCanceled })) !== JSON.stringify(await ref.salesTransactions(c, { ...fO, limit: 200 }, { includeCanceled }))) diffs.push(`${JSON.stringify(extra)} transactions include_canceled=${includeCanceled} differ`)
+          }
+          const A = JSON.stringify(await next.adminFinanceReports(c, fN))
+          const B = JSON.stringify({ merchant_sales: await ref.salesReport(c, fO), subscriptions: await ref.subscriptionsReport(c, fO), marketplace_commissions: await ref.commissionsReport(c, fO), sedra_platform: await ref.platformOverview(c, fO) })
+          if (A !== B) diffs.push(`${JSON.stringify(extra)} admin reports differ`)
+        }
+        if (diffs.length) console.error("[finance-equality] edge-case diffs\n" + diffs.join("\n\n"))
+        expect(diffs).toEqual([])
       })
     })
   },
