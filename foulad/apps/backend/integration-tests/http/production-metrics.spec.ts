@@ -439,7 +439,7 @@ medusaIntegrationTestRunner({
         expect(await list("?q=qa-sedra-app-1&test=exclude")).toEqual([])
         expect(await list("?q=qa-sedra-app-1&include_test=0")).toEqual([])
         expect(await list("?q=qa-sedra-app-1&test=only")).toEqual(["qa-sedra-app-1"])
-        expect(await list("?q=%20")).not.toContain("qa-sedra-app-2") // a blank search is not a search: the plain list
+        expect(await list("?q=%20")).not.toContain("qa-sedra-app-2") // a blank search does not widen the list to every test business
       })
 
       it("record lookups are never filtered: a test customer's detail is 200 for the admin and for the merchant of the test business", async () => {
