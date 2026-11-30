@@ -120,6 +120,9 @@ export async function loadPhoneSmsSettings(c: C): Promise<{ settings: PhoneSmsSe
   const [s, b] = await Promise.all([readKey(c, SETTINGS_KEY), readKey(c, BREAKER_KEY)])
   const parsed = PhoneSmsSettingsSchema.partial().safeParse(s?.value?.value ?? {})
   const settings = { ...PHONE_SMS_DEFAULTS, ...(parsed.success ? parsed.data : {}) }
+  // Settings saved before the unattributed share existed take its default (60), which may exceed half of a lowered
+  // daily cap. Enforce the bound here too, so sending and later admin saves always see at most half the day.
+  settings.assessments_unattributed_per_day = Math.min(settings.assessments_unattributed_per_day, Math.floor(settings.assessments_per_day / 2))
   const breaker = { ...CLOSED, ...(b?.value?.value ?? {}) } as Breaker
   remember(settings, breaker)
   return { settings, breaker }

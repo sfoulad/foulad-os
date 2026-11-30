@@ -317,6 +317,18 @@ describe("spending controls and abuse limits (nothing is sent once a limit is re
     expect(fb.assessments()).toHaveLength(6)
     await expect(updatePhoneSmsSettings(c, "admin", { assessments_unattributed_per_day: 6 }, "too large")).rejects.toMatchObject({ details: { reason: "unattributed_share_too_large" } })
   })
+  it("settings saved before the unattributed share existed still get at most half of a lowered daily cap", async () => {
+    // A stored value without assessments_unattributed_per_day (saved before 81da8e8d) and a lowered daily cap.
+    const rows = [{ id: "oset_1", key: "shopper_phone_sms", value: { value: { sms_enabled: true, assessments_per_day: 100 } } }]
+    const legacy = { resolve: (k: string) => { if (k === ONBOARDING_MODULE) return { listOnboardingSettings: async (f: any) => rows.filter((r) => !f?.key || r.key === f.key), listOnboardingSettingRevisions: async () => [] }; if (k === "logger") return { info() {}, warn() {}, error() {} }; throw new Error(`no ${k}`) } }
+    const { settings } = await loadPhoneSmsSettings(legacy)
+    expect(settings.assessments_per_day).toBe(100)
+    expect(settings.assessments_unattributed_per_day).toBe(50)
+    rows[0].value.value = { sms_enabled: true, assessments_per_day: 40 } as any
+    expect((await loadPhoneSmsSettings(legacy)).settings.assessments_unattributed_per_day).toBe(20)
+    rows[0].value.value = { sms_enabled: true } as any                        // defaults: 60 of 300, unchanged
+    expect((await loadPhoneSmsSettings(legacy)).settings.assessments_unattributed_per_day).toBe(60)
+  })
   it("assessments per verified IP are durable counters (per hour), separate from the SMS slots", async () => {
     const c = container({ sms_enabled: true, burst_limit: 100, per_ip_hour: 100, per_ip_day: 100, assessments_per_ip_hour: 3 })
     firebase({ assess: () => ({ status: 200, json: { tokenProperties: { valid: false } } }) })
