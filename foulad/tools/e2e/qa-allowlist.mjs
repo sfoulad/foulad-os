@@ -2,12 +2,15 @@
  * The one allowlist every automated suite shares.
  *
  * REAL_BUSINESSES are real merchants and the Sedra Marketplace. They are ALWAYS treated as real: suites may read them
- * for isolation checks but never write to them, and they never count as QA. TEST_BUSINESSES are the designated test
- * businesses the suites write to (each flagged settings.test_business = true by qa-fixtures.mjs; QA classification in
- * the backend uses that flag, never these handles).
+ * for isolation checks but never write to them, and they never count as QA. TEST_BUSINESSES are the businesses the
+ * suites write to. QA classification in the backend uses settings.test_business, never these handles.
+ * QA_FIXTURE_BUSINESSES are the ones qa-fixtures.mjs creates and flags. noqat and arab-backup are written to by suites
+ * but their flag is NOT set by any suite: the owner decides their classification from the predeploy dry-run audit
+ * (apps/backend/src/migration-scripts/qa-metrics-audit.ts).
  */
 export const REAL_BUSINESSES = Object.freeze(["foulad-market", "foulad-store", "midad-store"])
 export const TEST_BUSINESSES = Object.freeze(["qa-shop", "qa-market", "noqat", "arab-backup"])
+export const QA_FIXTURE_BUSINESSES = Object.freeze(["qa-shop", "qa-market"])
 
 export const isRealBusiness = (handle) => REAL_BUSINESSES.includes(handle)
 export const isTestBusinessHandle = (handle) => TEST_BUSINESSES.includes(handle) && !isRealBusiness(handle)

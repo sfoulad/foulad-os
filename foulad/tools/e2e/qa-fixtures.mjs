@@ -3,12 +3,13 @@
  * Creates the "qa-shop" and "qa-market" test fixtures through the admin API (for environments where the seed script cannot
  * run, such as production) and records its keys in the secrets file used by the suites. Idempotent: existing
  * parts are reused; credentials are issued only when missing from the secrets file. Never writes to real
- * businesses (Foulad Store, Midad Store, the Sedra Marketplace); arab-backup (a test business) is the isolation partner. Marks the demo businesses as test businesses.
+ * businesses (Foulad Store, Midad Store, the Sedra Marketplace); arab-backup is the isolation partner. Flags only the QA
+ * fixtures it creates (qa-shop, qa-market) as test businesses; noqat and arab-backup await the owner decision (see 4c).
  *
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... SUPERADMIN_EMAIL=... node qa-fixtures.mjs
  */
 import fs from "node:fs"
-import { TEST_BUSINESSES, isRealBusiness } from "./qa-allowlist.mjs"
+import { QA_FIXTURE_BUSINESSES, isRealBusiness } from "./qa-allowlist.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 // Writes (creates QA businesses, issues keys): a non-local target needs ALLOW_DEMO_MUTATIONS=1.
@@ -150,9 +151,14 @@ if (!S.api_clients?.finance) {
   }
 }
 
-// 4c. Every designated test business carries the authoritative flag settings.test_business (hidden from public and
-// from reports; the backend's QA classification uses the flag, never the handle). Real businesses are never flagged.
-for (const h of [...TEST_BUSINESSES, ...(process.env.EXTRA_TEST_BUSINESSES ?? "").split(",").filter(Boolean)].filter((x) => !isRealBusiness(x))) {
+// 4c. The QA fixtures this script creates (qa-shop, qa-market) carry the authoritative flag settings.test_business
+// (hidden from public and from reports; the backend's QA classification uses the flag, never the handle).
+// TODO(owner decision, 2026-11-30): noqat and arab-backup are deliberately NOT flagged here (they used to be). Their
+// classification is pending: the owner decides after reading the predeploy dry-run audit
+// (apps/backend/src/migration-scripts/qa-metrics-audit.ts, log line "[sedra] QA metrics audit (dry run, nothing
+// changed)"). Do not add them back, here or through EXTRA_TEST_BUSINESSES, until that decision is recorded.
+const PENDING_OWNER_DECISION = new Set(["noqat", "arab-backup"])
+for (const h of [...QA_FIXTURE_BUSINESSES, ...(process.env.EXTRA_TEST_BUSINESSES ?? "").split(",").filter(Boolean)].filter((x) => !isRealBusiness(x) && !PENDING_OWNER_DECISION.has(x))) {
   const r = await http("POST", `/sedra/app/admin/tenants/${h}`, { token: tok, body: { test_business: true } })
   if (r.status !== 200) console.log(`could not flag ${h}: ${r.status}`)
 }

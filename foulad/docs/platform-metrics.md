@@ -11,7 +11,7 @@ Classification never looks at handles, emails or names.
 
 | Subject | Flag | Set by |
 | --- | --- | --- |
-| Business | `foulad_tenant.settings.test_business = true` | Platform admin (`POST /sedra/app/admin/tenants/:id {test_business}`), `qa-fixtures.mjs` for every designated test business, self-service provisioning by a test identity |
+| Business | `foulad_tenant.settings.test_business = true` | Platform admin (`POST /sedra/app/admin/tenants/:id {test_business}`), `qa-fixtures.mjs` for the fixtures it creates (`qa-shop`, `qa-market`), self-service provisioning by a test identity |
 | Person | `"user".metadata.sedra_qa_identity = true` | Every QA session and local developer session (`issueSession`, providers `qa` and `dev`). Never cleared. Customers already carry the same key. |
 | API credential | `foulad_api_client.test_identity = true` | At issue time when the issuer is a test identity or every granted business is a test business. A credential whose every seat is on a flagged test business is also QA (covers credentials issued earlier). |
 | QA session row | audit `channel` ending in `.qa`; approval `requested_by_type` `user.qa` / `user.test` | Pipeline and admin audit for QA sessions |
@@ -62,7 +62,9 @@ response has `excluded_test_applications`. `GET /sedra/app/me` for a platform ad
 
 - `tools/e2e/qa-allowlist.mjs` is the one allowlist all suites share: `foulad-market`, `foulad-store` and
   `midad-store` are always real (read for isolation checks, never written); `qa-shop`, `qa-market`, `noqat` and
-  `arab-backup` are the test businesses, and `qa-fixtures.mjs` sets their `test_business` flag.
+  `arab-backup` are the businesses suites write to. `qa-fixtures.mjs` sets the `test_business` flag only on the
+  fixtures it creates (`qa-shop`, `qa-market`). It no longer flags `noqat` or `arab-backup`: their classification
+  waits for the owner's decision on the dry-run audit below.
 - `app-acceptance.mjs` withdraws its seller application at the end of every run (`POST /sedra/app/applications/:id/withdraw`,
   status `withdrawn`, nothing deleted). Other suites that file applications decide them in the same run.
 - Approvals created by suites are decided in the run or left to the `expire-approvals` job.
