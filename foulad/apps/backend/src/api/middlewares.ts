@@ -148,7 +148,7 @@ async function deliveryAddressGuard(req: MedusaRequest, res: MedusaResponse, nex
  * Delivery option still usable (exists, enabled, belongs to the cart's business or vendor, right pickup/delivery
  * kind, not a vending machine's option on a web cart): when one is added to a cart, when a payment session is opened
  * and when the cart completes (the completion hook checks again for webhook-driven completion). 409 with code
- * delivery_option_unavailable. See lib/foulad/delivery-option-guard.ts.
+ * delivery_option_unavailable. Runs after the checkout sign-in guards, so a shopper who must sign in is asked to first. See lib/foulad/delivery-option-guard.ts.
  */
 async function deliveryOptionGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
   try {
@@ -206,8 +206,8 @@ export default defineMiddlewares({
     { matcher: "/store/foulad/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/carts/:id/promotions", methods: ["POST"], middlewares: [tenantPromotionGuard] },
-    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryOptionGuard, deliveryAddressGuard, checkoutSignInGuard] },
-    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryOptionGuard, deliveryAddressGuard, checkoutSignInSessionGuard] },
+    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInGuard, deliveryOptionGuard] },
+    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInSessionGuard, deliveryOptionGuard] },
     { matcher: "/store/carts/:id/shipping-methods", methods: ["POST"], middlewares: [deliveryOptionGuard] },
     { matcher: "/store/foulad/carts/*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/carts/*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },

@@ -1,10 +1,14 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
-import { completeCartWorkflow } from "@medusajs/medusa/core-flows"
+import { completeCartWorkflow, linkProductsToSalesChannelWorkflow, linkSalesChannelsToStockLocationWorkflow } from "@medusajs/medusa/core-flows"
+import { Modules } from "@medusajs/framework/utils"
 import { provisionTenant, SANDBOX_PROVIDER_ID } from "../../src/lib/foulad/provision"
 import { generateSecret } from "../../src/lib/foulad/keys"
 import { ALL_SCOPES } from "../../src/lib/foulad/authz"
 import { listOptions } from "../../src/lib/foulad/capabilities/delivery"
+import { registerDevice, startVend, confirmVendPayment } from "../../src/lib/foulad/devices"
 import { TENANT_MODULE } from "../../src/modules/tenant"
+import { MARKETPLACE_MODULE } from "../../src/modules/marketplace"
+import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 
 jest.setTimeout(240 * 1000)
 
@@ -25,17 +29,19 @@ medusaIntegrationTestRunner({
       let variantId: string
       let opts: Record<string, string>
       let otherBusinessOption: string
+      let t: any
+      let other: any
 
-      const invoke = (cap: string, input: any, key: string) =>
-        api.post(`/sedra/agent/invoke/${cap}`, { tenant: "dopt", idempotency_key: key, input }, { headers: { authorization: `Bearer ${token}` }, validateStatus: () => true })
+      const invoke = (cap: string, input: any, key: string, tenant = "dopt") =>
+        api.post(`/sedra/agent/invoke/${cap}`, { tenant, idempotency_key: key, input }, { headers: { authorization: `Bearer ${token}` }, validateStatus: () => true })
       const store = { headers: { "x-publishable-api-key": "" }, validateStatus: () => true }
       const setEnabled = async (id: string, enabled: boolean) => {
         const r = await invoke("delivery.options.update", { id, enabled }, `it-enable-${id}-${enabled}-${Date.now()}`)
         expect(r.status).toBe(200)
         expect(r.data.data.option.enabled).toBe(enabled)
       }
-      const newCart = async () => {
-        const r = await api.post("/store/carts", { region_id: regionId, email: "shopper@sedra-it.invalid", items: [{ variant_id: variantId, quantity: 1 }], metadata: { sedra_test_checkout: true } }, store)
+      const newCart = async (variant = variantId) => {
+        const r = await api.post("/store/carts", { region_id: regionId, email: "shopper@sedra-it.invalid", items: [{ variant_id: variant, quantity: 1 }], metadata: { sedra_test_checkout: true } }, store)
         expect(r.status).toBe(200)
         return r.data.cart.id as string
       }
@@ -45,8 +51,9 @@ medusaIntegrationTestRunner({
         expect(pc.status).toBe(200)
         return { id: pc.data.payment_collection.id as string, session: () => api.post(`/store/payment-collections/${pc.data.payment_collection.id}/payment-sessions`, { provider_id: SANDBOX_PROVIDER_ID }, store) }
       }
-      const expectRefused = (r: any) => {
+      const expectRefused = (r: any, cause?: string) => {
         expect({ status: r.status, code: r.data?.code }).toEqual({ status: 409, code: "delivery_option_unavailable" })
+        if (cause) expect(r.data.error.details.cause).toBe(cause)
         expect(r.data.error.details.reason).toBe("delivery_option_unavailable")
         expect(r.data.error.user_message.en).toBe("This delivery option is no longer available. Please choose another.")
         expect(r.data.error.user_message.ar).toEqual(expect.any(String))
@@ -54,8 +61,8 @@ medusaIntegrationTestRunner({
 
       beforeEach(async () => {
         const c = getContainer()
-        const t: any = await provisionTenant(c, { handle: "dopt", name: "Delivery Opt" })
-        const other: any = await provisionTenant(c, { handle: "dotwo", name: "Other Shop" })
+        t = await provisionTenant(c, { handle: "dopt", name: "Delivery Opt" })
+        other = await provisionTenant(c, { handle: "dotwo", name: "Other Shop" })
         tenantId = t.tenant.id
         pk = t.publishable_key
         regionId = t.region_id
@@ -64,6 +71,7 @@ medusaIntegrationTestRunner({
         const s = generateSecret("fos_ai")
         const client = await svc.createApiClients({ name: "dopt-agent", key_prefix: s.prefix, key_hash: s.hash, scopes: { scopes: ALL_SCOPES.filter((x) => x !== "payments:sensitive") } })
         await svc.createTenantMembers({ tenant_id: tenantId, actor_type: "api_client", actor_id: client.id, role: "manager" })
+        await svc.createTenantMembers({ tenant_id: other.tenant.id, actor_type: "api_client", actor_id: client.id, role: "manager" })
         token = s.token
         const p = await invoke("catalog.products.create", { title: "Delivery Mug", status: "published", variants: [{ price: 3.5, initial_stock: 20 }] }, "it-dopt-product")
         expect(p.status).toBe(200)
@@ -95,7 +103,47 @@ medusaIntegrationTestRunner({
 
       it("adding another business's option is refused", async () => {
         const cartId = await newCart()
-        expectRefused(await addMethod(cartId, otherBusinessOption))
+        // Answered like a missing option: no probing of other businesses' option ids.
+        expectRefused(await addMethod(cartId, otherBusinessOption), "not_found")
+      })
+
+      it("pickup vs delivery: the shopper's chosen mode must match the option (kind_mismatch)", async () => {
+        const cartId = await newCart()
+        const u = await api.post(`/store/carts/${cartId}`, { metadata: { sedra_test_checkout: true, sedra_checkout: { mode: "delivery" } } }, store)
+        expect(u.status).toBe(200)
+        expectRefused(await addMethod(cartId, opts.pickup), "kind_mismatch")
+        expect((await addMethod(cartId, opts.standard)).status).toBe(200)
+      })
+
+      it("marketplace: a vendor's option is usable on a cart with the vendor's item, not on other carts", async () => {
+        const c = getContainer()
+        // What approving the participation and the listing does (lib/foulad/participation.ts), set up directly.
+        const vp = await invoke("catalog.products.create", { title: "Vendor Cup", status: "published", variants: [{ price: 2, initial_stock: 10 }] }, "it-dotwo-product", "dotwo")
+        expect(vp.status).toBe(200)
+        await c.resolve(MARKETPLACE_MODULE).createMarketplaceListings({ participation_id: "mpp_it", marketplace_tenant_id: tenantId, merchant_tenant_id: other.tenant.id, kind: "product", item_id: vp.data.data.id, status: "published" })
+        await linkProductsToSalesChannelWorkflow(c).run({ input: { id: t.sales_channel_id, add: [vp.data.data.id] } })
+        await linkSalesChannelsToStockLocationWorkflow(c).run({ input: { id: other.stock_location_id, add: [t.sales_channel_id] } })
+        const { data: [prod] } = await c.resolve("query").graph({ entity: "product", fields: ["variants.id"], filters: { id: vp.data.data.id } })
+
+        const vendorCart = await newCart(prod.variants[0].id)
+        const ok = await addMethod(vendorCart, otherBusinessOption)
+        expect(ok.status).toBe(200)
+        const ownerOnlyCart = await newCart()
+        expectRefused(await addMethod(ownerOnlyCart, otherBusinessOption), "not_found")
+      })
+
+      it("vending machine: its own cart completes with the vend option; a web cart cannot use it (device_only)", async () => {
+        const c = getContainer()
+        const { device } = await registerDevice(c, tenantId, { code: "VM1", name: "Machine 1" })
+        const { data: [v] } = await c.resolve("query").graph({ entity: "variant", fields: ["inventory_items.inventory_item_id"], filters: { id: variantId } })
+        await c.resolve(Modules.INVENTORY).createInventoryLevels([{ inventory_item_id: v.inventory_items[0].inventory_item_id, location_id: device.stock_location_id, stocked_quantity: 5 }])
+        const vend = await startVend(c, device, [{ variant_id: variantId, quantity: 1 }])
+        // Completion goes through completeCartWorkflow and its validate hook (the delivery option check included).
+        const paid = await confirmVendPayment(c, device, vend.vend_id, "it-terminal-ref")
+        expect(paid).toMatchObject({ status: "paid", order_id: expect.any(String) })
+
+        const webCart = await newCart()
+        expectRefused(await addMethod(webCart, device.config.shipping_option_id), "device_only")
       })
 
       it("an option disabled after it was chosen: payment session and completion (HTTP and webhook path) are refused", async () => {
@@ -112,6 +160,9 @@ medusaIntegrationTestRunner({
         expect(errors.map((e: any) => e.error?.message).join(" ")).toMatch(/no longer available.*Reason: delivery_option_unavailable/)
         const { data: links } = await getContainer().resolve("query").graph({ entity: "order_cart", fields: ["order_id"], filters: { cart_id: cartId } })
         expect(links).toHaveLength(0)
+        // Support can explain the automatic refund: the refusal is in the audit trail with cart, cause and business.
+        const audits = await getContainer().resolve(AGENT_GOVERNANCE_MODULE).listAuditLogs({ capability: "checkout.complete.delivery_option_refused" })
+        expect(audits).toEqual(expect.arrayContaining([expect.objectContaining({ tenant_id: tenantId, status: "denied", input_redacted: expect.objectContaining({ cart_id: cartId, cause: "disabled", option_id: opts.pickup }) })]))
 
         // Re-enabled: the same cart completes.
         await setEnabled(opts.pickup, true)

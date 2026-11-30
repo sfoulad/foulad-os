@@ -18,7 +18,7 @@ export const DELIVERY_OPTION_COPY = {
   user_message: { en: "This delivery option is no longer available. Please choose another.", ar: "خيار التوصيل هذا لم يعد متاحًا. يرجى اختيار خيار آخر." },
 }
 
-export type DeliveryOptionCause = "not_found" | "disabled" | "return_option" | "other_business" | "device_only" | "kind_mismatch" | "address_mismatch"
+export type DeliveryOptionCause = "not_found" | "disabled" | "return_option" | "device_only" | "kind_mismatch" | "address_mismatch"
 
 /** What Core knows about one shipping option, relative to one cart. */
 export type OptionFacts = {
@@ -45,11 +45,14 @@ export type CartFacts = {
   country_code: string | null
 }
 
-/** Pure decision, unit-tested: the first reason the option cannot be used on this cart, or null when it can. */
+/**
+ * Pure decision, unit-tested: the first reason the option cannot be used on this cart, or null when it can.
+ * Ownership is decided first and an option of another business answers exactly like a missing one ("not_found"),
+ * so a caller cannot probe other businesses' option ids or learn anything else about them (return option, enabled).
+ */
 export function judgeDeliveryOption(o: OptionFacts, cart: CartFacts): DeliveryOptionCause | null {
-  if (!o.exists) return "not_found"
+  if (!o.exists || !o.owned) return "not_found"
   if (o.is_return) return "return_option"
-  if (!o.owned) return "other_business"
   if (o.device_only && !o.device_channel) return "device_only"
   if (!o.enabled) return "disabled"
   if (cart.mode && cart.mode !== o.kind) return "kind_mismatch"
@@ -57,8 +60,13 @@ export function judgeDeliveryOption(o: OptionFacts, cart: CartFacts): DeliveryOp
   return null
 }
 
-export function deliveryOptionError(cause: DeliveryOptionCause, optionId: string | null) {
-  return new FouladError("conflict", DELIVERY_OPTION_COPY.message, { reason: DELIVERY_OPTION_UNAVAILABLE, cause, option_id: optionId })
+/** A refusal. `audit` (cart and businesses) is for logs and the audit trail only: it is never sent to the client. */
+export type DeliveryOptionRefusal = FouladError & { audit?: { cart_id: string; tenant_ids: string[]; cause: DeliveryOptionCause; option_id: string | null } }
+
+export function deliveryOptionError(cause: DeliveryOptionCause, optionId: string | null, audit?: { cart_id: string; tenant_ids: string[] }): DeliveryOptionRefusal {
+  const e: DeliveryOptionRefusal = new FouladError("conflict", DELIVERY_OPTION_COPY.message, { reason: DELIVERY_OPTION_UNAVAILABLE, cause, option_id: optionId })
+  if (audit) e.audit = { ...audit, cause, option_id: optionId }
+  return e
 }
 
 const ruleTrue = (o: any, attribute: string) => (o.rules ?? []).some((r: any) => r.attribute === attribute && String(r.value) === "true")
@@ -143,17 +151,16 @@ export async function assertDeliveryOptionsUsable(c: C, cartId: string, optionId
   if (!cart) return
   // Completion retry or webhook redelivery for a cart that already became an order: nothing to re-check.
   if (!optionIds && (await hasOrder(c, cartId))) return
-  const methods = cart.shipping_methods ?? []
-  // A shipping method whose option no longer exists (option deleted) has no option id: refused like a deleted option.
-  if (!optionIds && methods.some((m: any) => !m.shipping_option_id)) throw deliveryOptionError("not_found", null)
-  const ids = optionIds ?? methods.map((m: any) => m.shipping_option_id)
+  // A shipping method without an option id (a custom or manual method, not a Sedra delivery option) is not judged
+  // here: upstream Medusa's own completion checks apply to it. A deleted option keeps its id and is refused below.
+  const ids = optionIds ?? (cart.shipping_methods ?? []).map((m: any) => m.shipping_option_id).filter(Boolean)
   if (!ids.length) return
   const tenants = await tenantsOfCart(c, cartId, { strict: true })
   const facts = await optionFacts(c, cart, ids, tenants)
   const cf = cartFacts(cart)
   for (const f of facts) {
     const cause = judgeDeliveryOption(f, cf)
-    if (cause) throw deliveryOptionError(cause, f.id)
+    if (cause) throw deliveryOptionError(cause, f.id, { cart_id: cartId, tenant_ids: tenants })
   }
 }
 
@@ -162,6 +169,6 @@ export function deliveryOptionRefusalBody(e: FouladError) {
   return { ok: false, status: "error", type: "not_allowed", code: DELIVERY_OPTION_UNAVAILABLE, message: DELIVERY_OPTION_COPY.message, error: { ...e.toJSON(), user_message: { ...DELIVERY_OPTION_COPY.user_message } } }
 }
 
-export function isDeliveryOptionRefusal(e: unknown): e is FouladError {
+export function isDeliveryOptionRefusal(e: unknown): e is DeliveryOptionRefusal {
   return e instanceof FouladError && (e.details as any)?.reason === DELIVERY_OPTION_UNAVAILABLE
 }

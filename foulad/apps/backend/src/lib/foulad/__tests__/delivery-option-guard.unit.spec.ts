@@ -24,8 +24,10 @@ describe("judgeDeliveryOption", () => {
     expect(judgeDeliveryOption({ ...OK, enabled: false }, NO_CART)).toBe("disabled")
     expect(judgeDeliveryOption({ ...OK, is_return: true }, NO_CART)).toBe("return_option")
   })
-  it("refuses another business's option", () => {
-    expect(judgeDeliveryOption({ ...OK, owned: false }, NO_CART)).toBe("other_business")
+  it("another business's option answers exactly like a missing one (no probing of ids, return or enabled state)", () => {
+    expect(judgeDeliveryOption({ ...OK, owned: false }, NO_CART)).toBe("not_found")
+    expect(judgeDeliveryOption({ ...OK, owned: false, is_return: true }, NO_CART)).toBe("not_found")
+    expect(judgeDeliveryOption({ ...OK, owned: false, enabled: false }, NO_CART)).toBe("not_found")
   })
   it("a vending machine's option is only for that machine's own channel", () => {
     expect(judgeDeliveryOption({ ...OK, kind: "pickup", device_only: true, device_channel: false }, NO_CART)).toBe("device_only")
@@ -84,7 +86,7 @@ describe("assertDeliveryOptionsUsable", () => {
   it("adding an unknown or another business's option is refused", async () => {
     const { c } = container({ ...DB(), cart: cart() })
     await expect(assertDeliveryOptionsUsable(c, "cart_1", ["so_missing"])).rejects.toMatchObject(reason("not_found", "so_missing"))
-    await expect(assertDeliveryOptionsUsable(c, "cart_1", ["so_other"])).rejects.toMatchObject(reason("other_business", "so_other"))
+    await expect(assertDeliveryOptionsUsable(c, "cart_1", ["so_other"])).rejects.toMatchObject(reason("not_found", "so_other"))
   })
   it("a marketplace vendor's option is the cart's business too", async () => {
     tenantsOfCart.mockResolvedValue(["shop", "vendor"])
@@ -101,9 +103,19 @@ describe("assertDeliveryOptionsUsable", () => {
     const { c } = container({ ...DB(), cart: cart(["so_off"]) })
     await expect(assertDeliveryOptionsUsable(c, "cart_1")).rejects.toMatchObject(reason("disabled", "so_off"))
   })
-  it("completion: a shipping method whose option was deleted is refused", async () => {
-    const { c } = container({ ...DB(), cart: cart([null as any]) })
-    await expect(assertDeliveryOptionsUsable(c, "cart_1")).rejects.toMatchObject(reason("not_found", null))
+  it("completion: a deleted option (its id stays on the method) is refused", async () => {
+    const { c } = container({ ...DB(), cart: cart(["so_deleted"]) })
+    await expect(assertDeliveryOptionsUsable(c, "cart_1")).rejects.toMatchObject(reason("not_found", "so_deleted"))
+  })
+  it("completion: a method without an option id (custom or manual method) is skipped and left to upstream", async () => {
+    await expect(assertDeliveryOptionsUsable(container({ ...DB(), cart: cart([null as any]) }).c, "cart_1")).resolves.toBeUndefined()
+    await expect(assertDeliveryOptionsUsable(container({ ...DB(), cart: cart([null as any, "so_off"]) }).c, "cart_1")).rejects.toMatchObject(reason("disabled", "so_off"))
+  })
+  it("a refusal carries the cart and businesses for the audit trail, never in the client details", async () => {
+    const { c } = container({ ...DB(), cart: cart(["so_off"]) })
+    const e: any = await assertDeliveryOptionsUsable(c, "cart_1").catch((x) => x)
+    expect(e.audit).toEqual({ cart_id: "cart_1", tenant_ids: ["shop"], cause: "disabled", option_id: "so_off" })
+    expect(JSON.stringify(e.toJSON())).not.toContain("tenant_ids")
   })
   it("completion: enabled option passes; no shipping method is left to the other checks", async () => {
     await expect(assertDeliveryOptionsUsable(container({ ...DB(), cart: cart(["so_on"]) }).c, "cart_1")).resolves.toBeUndefined()
