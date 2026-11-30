@@ -14,12 +14,13 @@ import { setIdentityToolkitTransportForTests } from "../shopper-phone/identity-t
 import { setAppCheckVerifierForTests } from "../shopper-phone/app-check"
 import { phoneConfig, setFirebaseTokenVerifierForTests, startPhoneSignIn, verifyPhoneSignIn } from "../shopper-phone/flow"
 import { PHONE_SMS_DEFAULTS, setPhoneSmsSnapshotForTests } from "../shopper-phone/settings"
+import { setKeyLockdownForTests } from "../shopper-phone/key-probe"
 import { phoneProviderStatus, verifyProof } from "../onboarding/phone"
 import { GET as providersGET } from "../../../api/foulad/app/auth/providers/route"
 
 const WEB = "1:123456789:web:abc"
 const ENV = {
-  NODE_ENV: "production", FIREBASE_PROJECT_ID: "proj", FIREBASE_PROJECT_NUMBER: "123456789", FIREBASE_AUTH_SERVER_API_KEY: "server-key",
+  NODE_ENV: "production", FIREBASE_WEB_API_KEY: "web-key", FIREBASE_PROJECT_ID: "proj", FIREBASE_PROJECT_NUMBER: "123456789", FIREBASE_AUTH_SERVER_API_KEY: "server-key",
   SEDRA_PHONE_RECAPTCHA_SITE_KEY: "site-key", FIREBASE_APP_CHECK_APP_IDS: WEB, SEDRA_PHONE_PRODUCTION: "1",
   SEDRA_PHONE_VERIFICATION: "1", CUSTOMER_PHONE_SIGNIN: "1", SEDRA_STOREFRONT_IP_SECRET: "s".repeat(40),
 }
@@ -40,7 +41,10 @@ beforeEach(() => {
   setAppCheckVerifierForTests(async () => ({ sub: WEB }))
   setFirebaseTokenVerifierForTests(async () => ({ subject: `fb-${lastPhone}`, phone: lastPhone }))
   sends = 0
+  setKeyLockdownForTests(null)
   setIdentityToolkitTransportForTests(async (url, init) => {
+    // The public-key lockdown probe (key-probe.ts): the web key's API restrictions exclude Identity Toolkit.
+    if (init.headers["X-Goog-Api-Key"] !== "server-key") return { status: 403, json: async () => ({ error: { code: 403, message: "Requests to this API identitytoolkit method are blocked.", details: [{ reason: "API_KEY_SERVICE_BLOCKED" }] } }) }
     if (url.endsWith("/assessments")) return { status: 200, json: async () => ({ tokenProperties: { valid: true, action: "sedra_phone_start", hostname: "sedra.one" }, riskAnalysis: { score: 0.9 } }) }
     if (url.endsWith("accounts:signInWithPhoneNumber")) return { status: 200, json: async () => ({ idToken: `id-${Math.random()}` }) }
     sends++; lastPhone = JSON.parse(init.body).phoneNumber
@@ -93,6 +97,9 @@ describe("availability", () => {
   const on = { loaded_at: Date.now(), sms_enabled: true, daily_limit: 10, monthly_limit: 300, breaker_open_until: null }
   it("production only with Core-sent SMS activated (the client-token provider never makes it production)", () => {
     setPhoneSmsSnapshotForTests(on)
+    // Merchant production also needs Core's proof that no public key can send SMS around it.
+    expect(phoneProviderStatus().production).toBe(false)
+    setKeyLockdownForTests("locked")
     expect(phoneProviderStatus()).toMatchObject({ production: true, providers: expect.arrayContaining(["sedra", "firebase"]) })
     setPhoneSmsSnapshotForTests({ ...on, sms_enabled: false })
     expect(phoneProviderStatus().production).toBe(false)
@@ -107,6 +114,7 @@ describe("iOS clients", () => {
   it("Core assesses an iOS token with the iOS site key, and refuses when that key is not configured", async () => {
     const bodies: any[] = []
     setIdentityToolkitTransportForTests(async (url, init) => {
+      if (init.headers["X-Goog-Api-Key"] !== "server-key") return { status: 403, json: async () => ({ error: { details: [{ reason: "API_KEY_SERVICE_BLOCKED" }] } }) }
       if (url.endsWith("/assessments")) { bodies.push(JSON.parse(init.body)); return { status: 200, json: async () => ({ tokenProperties: { valid: true, action: "sedra_phone_start" }, riskAnalysis: { score: 0.9 } }) } }
       return { status: 200, json: async () => ({ sessionInfo: "s" }) }
     })
@@ -132,6 +140,7 @@ describe("merchant phone config and the providers route", () => {
   it("GET /sedra/app/auth/providers no longer returns phone.web; it names the Core endpoints", async () => {
     Object.assign(process.env, { FIREBASE_WEB_API_KEY: "web-key", FIREBASE_WEB_APP_ID: WEB, FIREBASE_APP_CHECK_SITE_KEY: "ac-key" })
     setPhoneSmsSnapshotForTests({ loaded_at: Date.now(), sms_enabled: true, daily_limit: 10, monthly_limit: 300, breaker_open_until: null })
+    setKeyLockdownForTests("locked")
     let out: any
     const res: any = { status() { return res }, json(b: any) { out = b; return res }, setHeader() {}, header() { return res } }
     await providersGET({ scope: container(), headers: {}, query: {}, ip: "203.0.113.9", socket: {} } as any, res)

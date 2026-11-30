@@ -87,7 +87,7 @@ Every error carries an en/ar `user_message`.
 
 | HTTP | `details.reason` | Client action |
 | --- | --- | --- |
-| 400 | `invalid_phone`, `not_a_mobile_number`, `phone_country_not_supported`, `invalid_code_format` | Fix the input |
+| 400 | `invalid_phone`, `not_a_mobile_number`, `phone_country_not_supported`, `invalid_code_format`, `test_number_not_configured` (a fictional number not set up as a Firebase test number) | Fix the input |
 | 401 | `invalid_code` (`attempts_left`), `code_expired`, `too_many_attempts`, `captcha_failed`, `app_check_required`, `app_check_invalid`, `phone_mismatch` | Retry or start again |
 | 403 | `step_up_required` (`methods`), `recent_auth_required` | Shopper: sign in again with email, Google or Apple (one of `methods`) within 10 minutes, then retry |
 | 409 | `phone_in_use`, `phone_reassignment_check` / `phone_step_up_required` (`choices: ["new_account"]`), `phone_flow_required`, `identity_in_use`, `email_in_use` | Show the choice, or update the app |

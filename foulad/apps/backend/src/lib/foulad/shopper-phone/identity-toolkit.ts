@@ -108,3 +108,37 @@ export async function signInWithPhoneNumber(sessionInfo: string, code: string, a
   if (r.status >= 200 && r.status < 300 && typeof json?.idToken === "string") return { idToken: json.idToken, phoneNumber: json.phoneNumber ?? null }
   throw new ProviderRefusal(providerError(json), r.status)
 }
+
+/**
+ * Probes whether a PUBLIC client API key (the web or iOS key shipped in apps and pages) can still make Firebase send
+ * an SMS around Core. The probe calls accounts:sendVerificationCode with that key and an EMPTY body: no phone number,
+ * so nothing can ever be sent (an open key answers 400 MISSING_PHONE_NUMBER).
+ * - "blocked": the key cannot call the Identity Toolkit API at all: 403 API_KEY_SERVICE_BLOCKED (API restrictions
+ *   without the Identity Toolkit API, owner checklist step 10) or 400 API_KEY_INVALID (the key was deleted);
+ * - "open": the request reached Identity Toolkit (any Identity Toolkit error, or a success);
+ * - "not_proven": refused only by an APPLICATION restriction (HTTP referrer, iOS bundle id, Android app). Those are
+ *   request headers anyone can forge from a script, so they are not a spending control;
+ * - "unknown": a network failure or an unrecognised answer.
+ * Errors: https://cloud.google.com/apis/design/errors (google.rpc.ErrorInfo `reason`).
+ */
+export type KeyProbe = "blocked" | "open" | "not_proven" | "unknown"
+export async function probePublicKey(publicKey: string): Promise<{ result: KeyProbe; detail: string }> {
+  let status = 0, json: any = {}
+  try {
+    const r = await transport(`${BASE}/accounts:sendVerificationCode`, { method: "POST", headers: { "content-type": "application/json", "X-Goog-Api-Key": publicKey }, body: "{}" })
+    status = r.status
+    json = await r.json()
+  } catch {
+    return { result: "unknown", detail: "network_error" }
+  }
+  const reasons: string[] = (json?.error?.details ?? []).map((d: any) => String(d?.reason ?? "")).filter(Boolean)
+  const message = String(json?.error?.message ?? "")
+  if (reasons.includes("API_KEY_SERVICE_BLOCKED") || (status === 403 && /are blocked\.?$/.test(message) && !/referer|referrer|ios|android/i.test(message))) return { result: "blocked", detail: "API_KEY_SERVICE_BLOCKED" }
+  if (reasons.includes("API_KEY_INVALID") || /API key not valid/i.test(message)) return { result: "blocked", detail: "API_KEY_INVALID" }
+  const app = reasons.find((x) => /^API_KEY_(HTTP_REFERRER|IOS_APP|ANDROID_APP|IP_ADDRESS)_BLOCKED$/.test(x))
+  if (app) return { result: "not_proven", detail: app }
+  // Identity Toolkit itself answered (MISSING_PHONE_NUMBER, a captcha error, or a success): the key can send SMS.
+  const code = providerError(json)
+  if ((status >= 200 && status < 300) || (/^[A-Z][A-Z0-9_]+$/.test(code) && code !== "UNKNOWN")) return { result: "open", detail: status >= 200 && status < 300 ? "accepted" : code }
+  return { result: "unknown", detail: `http_${status}` }
+}

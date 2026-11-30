@@ -34,16 +34,31 @@ export const phoneCountry = (iso2?: string | null) => (iso2 ? BY_ISO.get(String(
  */
 export const FICTIONAL_TEST_NUMBER = /^\+1[2-9]\d{2}55501\d{2}$/
 
+/**
+ * The test numbers Core may ask Firebase to "send" to: fictional AND listed in FIREBASE_TEST_PHONE_NUMBERS, which must
+ * mirror the numbers configured in the Firebase console (owner checklist step 4). A fictional number that is NOT
+ * configured in Firebase would be a real send (to a US number, outside the budget), so an unlisted fictional number
+ * is refused before anything is sent (security review of #80, finding 5).
+ */
+export function configuredTestNumber(e164: string, env: Record<string, string | undefined> = process.env) {
+  const n = String(e164 ?? "").replace(/[\s()-]/g, "")
+  if (!FICTIONAL_TEST_NUMBER.test(n)) return false
+  return String(env.FIREBASE_TEST_PHONE_NUMBERS ?? "").split(",").map((x) => x.trim().replace(/[\s()-]/g, "")).includes(n)
+}
+
 export type ParsedPhone = { e164: string; country: string; test_number: boolean }
 
 /**
  * Parses a shopper's number. `defaultCountry` lets a shopper type a local number ("36001234" with BH). Refuses
  * invalid numbers, numbers that cannot receive SMS, and every country outside the allowlist. Fictional test numbers
- * are accepted (they send no SMS) and marked `test_number`.
+ * are accepted only when configured (configuredTestNumber; they send no SMS) and marked `test_number`.
  */
-export function parseShopperPhone(raw: string, defaultCountry?: string | null): ParsedPhone {
+export function parseShopperPhone(raw: string, defaultCountry?: string | null, env: Record<string, string | undefined> = process.env): ParsedPhone {
   const compact = String(raw ?? "").trim().replace(/[\s()-]/g, "")
-  if (FICTIONAL_TEST_NUMBER.test(compact)) return { e164: compact, country: "US", test_number: true }
+  if (FICTIONAL_TEST_NUMBER.test(compact)) {
+    if (!configuredTestNumber(compact, env)) throw new FouladError("invalid_input", "This test number is not configured", { reason: "test_number_not_configured" })
+    return { e164: compact, country: "US", test_number: true }
+  }
   const fallback = phoneCountry(defaultCountry)?.iso2
   const p = parsePhoneNumberFromString(String(raw ?? "").trim(), (fallback as any) || undefined)
   if (!p || !p.isValid()) throw new FouladError("invalid_input", "Enter a valid mobile number", { reason: "invalid_phone" })

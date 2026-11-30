@@ -41,8 +41,17 @@ export const PhoneSmsSettingsSchema = z.object({
    * separate from the unattributed bucket so web junk cannot block the app.
    */
   attested_app_per_hour: z.number().int().min(0).max(1_000),
-  /** Server-side reCAPTCHA Enterprise assessments per UTC day (free tier: 10,000 a month per organization). */
+  /**
+   * Server-side reCAPTCHA Enterprise assessments Core requests. Each is billed whatever its verdict, so every one
+   * counts and none is given back: per UTC day and month for the platform (the Essentials tier is free up to 10,000 a
+   * month per organization, so the monthly cap cannot exceed that), and per source (verified IP, or the shared
+   * unattributed bucket), stored in Postgres.
+   */
   assessments_per_day: z.number().int().min(0).max(5_000),
+  assessments_per_month: z.number().int().min(0).max(10_000),
+  assessments_per_ip_hour: z.number().int().min(1).max(200),
+  assessments_per_ip_day: z.number().int().min(1).max(2_000),
+  assessments_unattributed_per_hour: z.number().int().min(0).max(1_000),
   /** Minimum reCAPTCHA score (0.0 bot to 1.0 human) for a send. */
   recaptcha_min_score: z.number().min(0).max(1),
   /** Minimum seconds between two codes to the same number. */
@@ -77,6 +86,10 @@ export const PHONE_SMS_DEFAULTS: PhoneSmsSettings = {
   unattributed_per_hour: 3,
   attested_app_per_hour: 30,
   assessments_per_day: 300,
+  assessments_per_month: 9_000,
+  assessments_per_ip_hour: 10,
+  assessments_per_ip_day: 30,
+  assessments_unattributed_per_hour: 20,
   recaptcha_min_score: 0.5,
   resend_cooldown_s: 60,
   verify_attempts: 5,
@@ -123,6 +136,7 @@ export async function updatePhoneSmsSettings(c: C, actorId: string, patch: Parti
   const { settings } = await loadPhoneSmsSettings(c)
   const next = PhoneSmsSettingsSchema.parse({ ...settings, ...p.data })
   if (next.daily_limit > next.monthly_limit) throw new FouladError("invalid_input", "The daily limit cannot exceed the monthly limit", { reason: "daily_above_monthly" })
+  if (next.assessments_per_day > next.assessments_per_month) throw new FouladError("invalid_input", "The daily assessment cap cannot exceed the monthly one", { reason: "daily_above_monthly" })
   await writeKey(c, SETTINGS_KEY, next, actorId, reason ?? null)
   return (await loadPhoneSmsSettings(c)).settings
 }
@@ -163,6 +177,8 @@ export async function refreshPhoneSmsSnapshot(c: C) {
   usePhoneSettingsContainer(c)
   if (snapshot && Date.now() - snapshot.loaded_at < STALE_MS) return
   try { await loadPhoneSmsSettings(c) } catch { /* keep the previous snapshot; null stays "not production" */ }
+  // The public-key lockdown proof (key-probe.ts), refreshed at most hourly; loaded lazily (no import cycle).
+  await require("./key-probe").ensureKeyLockdown().catch(() => undefined)
 }
 
 /**

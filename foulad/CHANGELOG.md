@@ -16,6 +16,7 @@
 - `POST /sedra/customer/account/sign-in-methods` links a phone token only for the fictional test range; real numbers go through Core.
 - `POST /sedra/customer/auth/id-token` no longer accepts phone tokens for real numbers (`phone_flow_required`).
 - New table `foulad_sms_counter` (onboarding module migration).
+- Security review fixes: production also needs Core's proof that no public client key can call Identity Toolkit (probe with an empty request, hourly, shown in the admin view) and no merchant phone flow sending from the client; per-number limits are reserved only after reCAPTCHA passes; every reCAPTCHA assessment counts (per day, month, IP and unattributed bucket, never given back); orphaned phone methods are repaired; test numbers must be listed in `FIREBASE_TEST_PHONE_NUMBERS`.
 
 ## 2026-11-30 (MCP consent: repeated Allow, pending connections, replace by default)
 

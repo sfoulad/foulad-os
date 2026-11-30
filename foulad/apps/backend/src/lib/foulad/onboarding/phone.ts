@@ -1,4 +1,5 @@
 import crypto from "crypto"
+import { keyLockdown } from "../shopper-phone/key-probe"
 import { parsePhoneNumberFromString } from "libphonenumber-js/max"
 import { APP_ACCESS_MODULE } from "../../../modules/app-access"
 import { ONBOARDING_MODULE } from "../../../modules/onboarding"
@@ -111,7 +112,8 @@ export function phoneProviderStatus() {
   // Real numbers: only Core-sent SMS ("sedra"), with the owner's switch, the reCAPTCHA key and the shared SMS
   // activation within limits (the same rule as shopper phone sign-in, ADR 0018). The "firebase" client token is
   // accepted for fictional test numbers only.
-  const production = live.some((v) => v.id === "sedra") && process.env.SEDRA_PHONE_PRODUCTION === "1" && !!process.env.SEDRA_PHONE_RECAPTCHA_SITE_KEY && smsActivated(phoneSmsSnapshot())
+  // Also Core's proof that no public client key can send SMS around it (shopper-phone/key-probe.ts).
+  const production = live.some((v) => v.id === "sedra") && process.env.SEDRA_PHONE_PRODUCTION === "1" && !!process.env.SEDRA_PHONE_RECAPTCHA_SITE_KEY && smsActivated(phoneSmsSnapshot()) && keyLockdown().status === "locked"
   return {
     providers: live.filter((v) => v.id !== "dev").map((v) => v.id),
     /** Real numbers can be verified (Core-sent SMS is configured, activated and within limits). */

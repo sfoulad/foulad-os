@@ -54,8 +54,10 @@ describe("checkout sign-in policy", () => {
     expect(real.offeredSignInMethods(prod).phone).toBe(false)
     // ADR 0018: the owner's switch alone is not enough; Core's keys and the platform admin's SMS activation are needed.
     expect(real.offeredSignInMethods({ ...prod, SEDRA_PHONE_PRODUCTION: "1" }, null).phone).toBe(false)
-    const ready = { ...prod, SEDRA_PHONE_PRODUCTION: "1", FIREBASE_AUTH_SERVER_API_KEY: "k", SEDRA_PHONE_RECAPTCHA_SITE_KEY: "r", SEDRA_STOREFRONT_IP_SECRET: "s".repeat(40) }
-    expect(real.offeredSignInMethods(ready, { loaded_at: Date.now(), sms_enabled: true, daily_limit: 10, monthly_limit: 300, breaker_open_until: null }).phone).toBe(true)
+    const ready = { ...prod, SEDRA_PHONE_PRODUCTION: "1", FIREBASE_AUTH_SERVER_API_KEY: "k", SEDRA_PHONE_RECAPTCHA_SITE_KEY: "r", SEDRA_STOREFRONT_IP_SECRET: "s".repeat(40), FIREBASE_WEB_API_KEY: "public-web-key" }
+    const probe = jest.requireActual("../shopper-phone/key-probe")
+    probe.setKeyLockdownForTests("locked", ready)
+    try { expect(real.offeredSignInMethods(ready, { loaded_at: Date.now(), sms_enabled: true, daily_limit: 10, monthly_limit: 300, breaker_open_until: null }).phone).toBe(true) } finally { probe.setKeyLockdownForTests(null) }
   })
   it("default for a new business is guest checkout, also with no sign-in method live (decision 1)", () => {
     for (const m of [LIVE, NONE]) expect(checkoutPolicy({ settings: {} }, m, {})).toMatchObject({ guest_checkout: true, sign_in_required: false, source: "platform_default" })
