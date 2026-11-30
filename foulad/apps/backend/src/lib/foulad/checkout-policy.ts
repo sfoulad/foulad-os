@@ -6,7 +6,7 @@ import { customerProviders } from "./customer-auth"
 import { FouladError } from "./errors"
 
 /**
- * Checkout authentication policy (ADR 0012): a Core rule, enforced for every channel on payment-session creation,
+ * Checkout authentication policy (ADR 0016): a Core rule, enforced for every channel on payment-session creation,
  * on cart completion (POST /store/carts/:id/complete) and on completion by a payment webhook. Browsing and carts
  * never need an account.
  *
@@ -37,7 +37,7 @@ export function liveSignInMethods(): SignInMethods {
 /**
  * Email and password registration (Medusa emailpass, medusa-config.ts) is always open and is not a counted sign-in
  * method: while no counted method is live, a shopper can still register with email and password, sign in, and
- * check out (an unverified email; ADR 0012). This flag only drives what Sedra SAYS (wording below, the
+ * check out (an unverified email; ADR 0016). This flag only drives what Sedra SAYS (wording below, the
  * `password_registration` field, the storefront's registration link); it does not change what is enforced.
  */
 export const PASSWORD_REGISTRATION_OPEN = true

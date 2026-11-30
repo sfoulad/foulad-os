@@ -14,7 +14,7 @@ async function alreadyCompleted(container: any, id: string) {
  * Enforces the commercial lock, the structured delivery address and the checkout authentication policy inside cart
  * completion itself, so payment webhooks and server-side completions cannot bypass the HTTP middlewares. Runs before
  * the order is created and before payment authorization; a thrown error stops the workflow (and its compensation
- * reverts a payment that was already captured, see ADR 0012).
+ * reverts a payment that was already captured, see ADR 0016).
  */
 export async function validateCartCompletion({ input, cart }: { input: any; cart: any }, { container }: { container: any }) {
   const id = cart?.id ?? input.id

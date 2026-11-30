@@ -1,5 +1,5 @@
 /**
- * Wiring of the checkout authentication policy into cart completion (ADR 0012). The validate hook is the only
+ * Wiring of the checkout authentication policy into cart completion (ADR 0016). The validate hook is the only
  * check on completions without a shopper request: payment webhooks (processPaymentWorkflow →
  * completeCartAfterPaymentStep → completeCartWorkflow) and server-side completions.
  * The handler under test is the one registered on completeCartWorkflow.hooks.validate, not a copy.

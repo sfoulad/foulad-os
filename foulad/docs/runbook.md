@@ -31,7 +31,7 @@
 
 ## Payment taken but checkout refused (checkout authentication policy)
 
-Rare case ([ADR 0012](adr/0012-checkout-authentication-policy.md)): a guest started paying, then the business
+Rare case ([ADR 0016](adr/0016-checkout-authentication-policy.md)): a guest started paying, then the business
 switched to "sign-in required" (or customer sign-in went offline) before the payment provider's webhook arrived.
 Completion is refused (`Reason: sign_in_required` or `Reason: sign_in_unavailable` in the backend log) and no
 order exists. Payment sessions created after the switch are refused up front, so only sessions started before it
@@ -56,7 +56,7 @@ are affected.
    failure"). If `refunded` is lower than the captured amount, the automatic refund failed (logged as `Error was
    thrown trying to refund payment`): refund the remainder with the core Admin API (platform administrators
    only), `POST /admin/payments/{payment_id}/refund` with `{ "amount": …, "note": "Checkout refused: sign-in
-   policy (ADR 0012)" }`, then check reconciliation. If the Admin API refund also fails, refund in the provider's
+   policy (ADR 0016)" }`, then check reconciliation. If the Admin API refund also fails, refund in the provider's
    portal and keep its refund reference in the ticket.
 3. **Authorized only (no Sedra payment record).** Sedra never authorized the session, so nothing is held in Sedra;
    the provider's authorization hold lapses on the provider's schedule. If the shopper asks, void it in the

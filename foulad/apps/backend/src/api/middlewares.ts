@@ -143,7 +143,7 @@ async function deliveryAddressGuard(req: MedusaRequest, res: MedusaResponse, nex
   }
 }
 
-// Checkout authentication policy guards: lib/foulad/checkout-sign-in-guards.ts (ADR 0012).
+// Checkout authentication policy guards: lib/foulad/checkout-sign-in-guards.ts (ADR 0016).
 
 export default defineMiddlewares({
   routes: [

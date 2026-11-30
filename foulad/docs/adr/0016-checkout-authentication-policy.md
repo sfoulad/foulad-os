@@ -1,4 +1,4 @@
-# ADR 0012: Checkout authentication policy
+# ADR 0016: Checkout authentication policy
 Status: accepted (2026-11-30, owner decision)
 
 **Context.** A business can ask customers to sign in before placing an order (settings

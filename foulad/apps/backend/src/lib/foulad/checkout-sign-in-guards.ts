@@ -10,7 +10,7 @@ const requester = (req: MedusaRequest) => {
 }
 
 /**
- * Store-route guards for the checkout authentication policy (checkout-policy.ts, ADR 0012), registered in
+ * Store-route guards for the checkout authentication policy (checkout-policy.ts, ADR 0016), registered in
  * api/middlewares.ts. The completion hook (workflows/hooks/complete-cart-guards.ts) applies the cart-level rule to
  * webhook and server-side completions.
  */

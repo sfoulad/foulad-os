@@ -1,5 +1,5 @@
 /**
- * Wiring of the checkout authentication policy into the store routes (ADR 0012): payment-session creation and
+ * Wiring of the checkout authentication policy into the store routes (ADR 0016): payment-session creation and
  * cart completion. Checks the registered middleware chain in api/middlewares.ts and the guards' HTTP answers.
  */
 const providers = jest.fn()

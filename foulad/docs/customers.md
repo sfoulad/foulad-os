@@ -12,7 +12,7 @@ A business relationship is the `foulad_tenant` ↔ `customer` link. When a busin
 
 A customer who shops at five businesses is one customer with five relationships.
 
-Customers who are not signed in check out as guests (the default for every business). A business can require customers to sign in before ordering; that requirement is never bypassed, also not while customer sign-in is unavailable (checkout is then refused with reason `sign_in_unavailable`), and a marketplace cart follows the strictest business in it. See [ADR 0012](adr/0012-checkout-authentication-policy.md). Each guest checkout creates a guest record (`has_account = false`). Guest records are never merged into accounts by name or email, because customer emails are not verified yet. They stay separate and are reported as "ambiguous" until a claim flow with email verification exists.
+Customers who are not signed in check out as guests (the default for every business). A business can require customers to sign in before ordering; that requirement is never bypassed, also not while customer sign-in is unavailable (checkout is then refused with reason `sign_in_unavailable`), and a marketplace cart follows the strictest business in it. See [ADR 0016](adr/0016-checkout-authentication-policy.md). Each guest checkout creates a guest record (`has_account = false`). Guest records are never merged into accounts by name or email, because customer emails are not verified yet. They stay separate and are reported as "ambiguous" until a claim flow with email verification exists.
 
 ## Who sees what
 
