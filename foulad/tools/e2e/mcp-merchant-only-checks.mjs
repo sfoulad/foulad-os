@@ -82,6 +82,8 @@ export async function merchantOnlyChecks(h) {
     const role = { assistant: "manager", read_only: "viewer" }
     for (const [profile, s] of sessions()) {
       const tools = await s.list()
+      const unparsed = tools.filter((t) => !["select_business", "current_business"].includes(t.name) && !minRoleOf(t)).map((t) => t.name)
+      assert(!unparsed.length, `${profile}: minimum role not stated for ${unparsed.slice(0, 10).join(", ")}`)
       const above = tools.filter((t) => minRoleOf(t) && RANK[minRoleOf(t)] > RANK[role[profile]]).map((t) => t.name)
       assert(!above.length, `${profile} (${role[profile]}) lists ${above.join(", ")}`)
     }
@@ -120,9 +122,10 @@ export async function merchantOnlyChecks(h) {
     assert(!outside.length, `consent offers businesses outside the admin's memberships: ${outside.join(",")}`)
     // A fresh test business provisioned from the administration console has no members, so the administrator is
     // certainly not a member of it. Membership is read in Merchant View: the platform view of /me lists every business.
-    const target = `qa-adr15-${rid()}`
-    const made = await core("POST", "/sedra/app/admin/tenants", { token: admin, body: { handle: target, name: `QA ADR 0015 ${target}`, test_business: true } })
-    assert(made.status === 200 && made.json?.tenant?.is_test_business === true, `fixture business ${made.status} ${short(made.json)}`)
+    // One reused fixture business (created on first run, then reused: nothing accumulates).
+    const target = "qa-adr15-nonmember"
+    const made = await core("POST", "/sedra/app/admin/tenants", { token: admin, body: { handle: target, name: "QA ADR 0015 non-member business", test_business: true } })
+    assert((made.status === 200 && made.json?.tenant?.is_test_business === true) || made.status === 409, `fixture business ${made.status} ${short(made.json)}`)
     void own
     const meNow = (await core("GET", "/sedra/app/me", { token: admin, headers: { "x-sedra-context": "merchant" } })).json
     assert(Array.isArray(meNow?.businesses) && !meNow.businesses.some((b) => b.handle === target), "the administrator must not be a member of the fixture business")
@@ -134,6 +137,20 @@ export async function merchantOnlyChecks(h) {
     assert(cc.status === 403, `admin created a connect code for ${target}: ${cc.status}`)
     const key = await core("POST", `/sedra/app/businesses/${target}/api-clients`, { token: admin, body: { name: "ADR 0015 check", preset: "read_only", role: "viewer", expires_in_days: 1 } })
     assert(key.status === 403, `admin issued a merchant credential for ${target}: ${key.status}`)
+    // A console-issued key is pending until the business's owner approves it: refused on the Agent API and over MCP,
+    // and the administrator cannot approve it (ADR 0015).
+    const cons = await core("POST", "/sedra/app/admin/api-clients", { token: admin, body: { name: "ADR 0015 console check", kind: "ai_assistant", purpose: "MO7: pending until owner approval", preset: "read_only", tenants: [{ tenant: target, role: "viewer" }], expires_in_days: 1 } })
+    assert(cons.status === 200 && cons.json?.api_client?.status === "pending_activation", `console issuance ${cons.status} ${short(cons.json)}`)
+    try {
+      const agent = await core("POST", "/sedra/agent/invoke/tenants.list", { token: cons.json.token, body: { input: {} } })
+      assert(agent.status === 401, `pending key on the Agent API: ${agent.status}`)
+      const mcp = await fetch(GW + "/", { method: "POST", headers: { authorization: `Bearer ${cons.json.token}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "mo7", version: "1" } } }) })
+      assert(mcp.status === 401, `pending key over MCP: ${mcp.status}`)
+      const self = await core("POST", `/sedra/app/businesses/${target}/api-clients/${cons.json.api_client.id}/approve`, { token: admin, body: {} })
+      assert(self.status === 403, `administrator approved a console key: ${self.status}`)
+    } finally {
+      await core("POST", `/sedra/app/admin/api-clients/${cons.json.api_client.id}/revoke`, { token: admin, body: {} }).catch(() => null)
+    }
     return `refused on ${target}`
   })
 

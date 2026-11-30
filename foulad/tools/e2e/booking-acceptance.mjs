@@ -242,8 +242,15 @@ await check("calendar and report reflect bookings and separate collected from ou
 })
 
 await adminCheck("AI credential: can search and hold, cannot cancel directly; cancel_request needs approval; module gate applies", async () => {
-  const issued = await http("POST", "/sedra/app/admin/api-clients", { token: SA, body: { name: `QA booking AI ${rid()}`, kind: "ai_assistant", preset: "operator", tenants: [{ tenant: T, role: "manager" }], expires_in_days: 1 } })
-  assert(issued.status === 200, JSON.stringify(issued.json).slice(0, 200))
+  const issued = await http("POST", "/sedra/app/admin/api-clients", { token: SA, body: { name: `QA booking AI ${rid()}`, kind: "ai_assistant", purpose: "Booking acceptance: AI assistant", preset: "operator", tenants: [{ tenant: T, role: "manager" }], expires_in_days: 1 } })
+  assert(issued.status === 200 && issued.json.api_client.status === "pending_activation", JSON.stringify(issued.json).slice(0, 200))
+  // ADR 0015: a console-issued key works only after the business's real owner approves it.
+  const ownerEmail = `booking-owner-${rid()}@example.com`
+  const invite = await http("POST", "/sedra/app/invoke/team.invitations.create", { token: SA, body: { tenant: T, input: { role: "owner", email: ownerEmail }, idempotency_key: key() } })
+  assert(invite.status === 200, `owner invitation ${invite.status}`)
+  const ownerTok = (await signIn(ownerEmail)).access_token
+  const approved = await http("POST", `/sedra/app/businesses/${T}/api-clients/${issued.json.api_client.id}/approve`, { token: ownerTok, body: {} })
+  assert(approved.status === 200 && approved.json.status === "active", `owner approval ${approved.status}`)
   const AI = issued.json.token
   const agent = (cap, input, extra = {}) => http("POST", `/sedra/agent/invoke/${cap}`, { token: AI, body: { tenant: T, input, ...extra } })
   const s = await agent("bookings.availability.search", { service_id: ctx.massage.id, location_id: ctx.loc, from_date: ctx.day, days: 1 })

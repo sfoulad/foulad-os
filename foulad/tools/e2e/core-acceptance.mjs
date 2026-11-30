@@ -565,9 +565,9 @@ await check("api clients: a business owner issues, lists and revokes a credentia
 await adminCheck("api clients: a platform administrator without membership cannot issue a merchant credential (ADR 0015)", async () => {
   // A fresh test business provisioned from the administration console has no members at all, so the administrator
   // is certainly not a member of it. Membership is read in Merchant View: the platform view of /me lists every business.
-  const target = `qa-adr15-${rid()}`
-  const made = await http("POST", "/sedra/app/admin/tenants", { token: admin, body: { handle: target, name: `QA ADR 0015 ${target}`, test_business: true } })
-  assert(made.status === 200 && made.json?.tenant?.is_test_business === true, `fixture business ${made.status} ${JSON.stringify(made.json).slice(0, 150)}`)
+  const target = "qa-adr15-nonmember" // created on first run, then reused: nothing accumulates
+  const made = await http("POST", "/sedra/app/admin/tenants", { token: admin, body: { handle: target, name: "QA ADR 0015 non-member business", test_business: true } })
+  assert((made.status === 200 && made.json?.tenant?.is_test_business === true) || made.status === 409, `fixture business ${made.status} ${JSON.stringify(made.json).slice(0, 150)}`)
   // Merchant View lists real memberships only (the platform view lists every business with role "owner").
   const me = (await http("GET", "/sedra/app/me", { token: admin, headers: { "x-sedra-context": "merchant" } })).json
   assert(Array.isArray(me?.businesses) && !me.businesses.some((b) => b.handle === target), `the administrator must not be a member of the fixture business (${JSON.stringify(me?.businesses?.map((b) => b.handle) ?? null).slice(0, 200)})`)

@@ -43,22 +43,67 @@ gateway, or a gateway bug cannot widen access.
    calls them (`mcpCapabilities` in `apps/mcp-gateway/src/tools.ts`).
 3. **Role-aware listing.** A capability is `usable` only when one of the credential's businesses grants its minimum
    role (`usableBy`). Core still checks the exact business, role, permission, module and status on every call.
-4. **Administration routes refuse credentials.** `appRoute` (`api/foulad/app/_route.ts`) answers 403
-   `api_credential_not_allowed` to any API or connection credential before any session lookup. This covers every
-   `/sedra/app/*` route, including all of `/sedra/app/admin/*`, which also require a platform administrator session.
-   `/admin/*` accepts only Medusa user sessions.
+4. **Administration routes refuse credentials.** `appActor` (`lib/foulad/app-auth.ts`), used by every `/sedra/app/*`
+   route (through `appRoute` and directly, as app invoke and the payment attachment route do), answers 403
+   `api_credential_not_allowed` to any API or connection credential before any session lookup. This includes all of
+   `/sedra/app/admin/*`, which also requires a platform administrator session. `/admin/*` accepts only Medusa user
+   sessions (401 for a credential).
 5. **No credential beyond membership.**
-   - Issuing a credential (`issueApiClient`), the OAuth consent (`authorizationOptions`, `authorizeAssistant`), connect
-     codes and connection changes (`updateConnection`) evaluate the person by their memberships only.
-   - A platform administrator can create an MCP-usable credential only for businesses they own as a member.
-   - The single exception is the platform administration console (`/sedra/app/admin/api-clients`,
-     `/admin/foulad/api-clients`, `platformConsole: true`). It is audited, and the credential it issues is still
-     merchant-only when used.
+   - Issuing a credential (`issueApiClient`), the OAuth consent (`authorizationOptions`, `authorizeAssistant`, in
+     Merchant View), connect codes and connection changes (`updateConnection`) evaluate the person by their
+     memberships only. The owner who issues for their own business is the consenting owner, so that key is active.
+   - The platform administration console is the only other way to issue, and it needs the business owner's explicit
+     consent (next section).
 6. **Approvals stay in Core.**
    - Sensitive and money capabilities called by a credential only create approval requests (`pipeline.ts`).
    - `decideApproval` accepts only a person. No capability decides approvals.
+   - A proposal made by a credential is decided with the approver's merchant permissions (`merchantOnlyActor`): a
+     platform administrator who is not a member cannot approve it, and an approved money action runs without platform
+     powers.
+   - `rebuildRequester` refuses revoked, expired and pending requesting credentials.
 7. **Every client is treated the same.** Client identity (verified CIMD or not) only changes labels on the consent
    page and in the app. It never changes scopes, roles or tools.
+
+## Console-issued credentials: explicit merchant-owner consent
+
+Owner requirement (2026-11-30): console issuance stays for legitimate merchant onboarding, subject to explicit
+merchant-owner consent. Implementation: `lib/foulad/api-client-consent.ts`. The state lives in the credential's
+existing JSON column (`scopes.pending`, `scopes.console`), like connect codes, so there is no migration.
+
+- **Every console key starts pending, whatever the administrator's own memberships.**
+  - Routes: `POST /sedra/app/admin/api-clients` and `POST /admin/foulad/api-clients` (platform administrators only;
+    the second checks `requirePlatformAdmin`).
+  - The request carries a required `purpose`, the requested scopes and role per business, and the key's expiry. The
+    issuer is recorded.
+  - The key has no business memberships until approval. `actorFromApiKey` and `rebuildRequester` refuse it, so it fails
+    on the Agent API, over MCP and in approvals.
+- **The owner reviews, then approves, reduces or rejects.**
+  - `GET /sedra/app/businesses/:tenant/api-clients/requests` shows the requested permissions and role, purpose, issuer
+    and expiry.
+  - `POST …/api-clients/:id/approve { scopes?, role? }` approves as requested or with fewer scopes or a lower role.
+    Approval never grants more than was requested.
+  - `POST …/api-clients/:id/reject` rejects the request.
+  - These are people-only app routes for owners by real membership. Platform-administrator status counts for nothing,
+    and credentials are refused, so none of this is reachable over MCP.
+- **Several businesses.** Each business's owner decides for that business. The key gets only the scopes every approving
+  business allowed. If no business approves, the key is revoked.
+- **Expiry.** Pending requests expire after 7 days (`PENDING_TTL_DAYS`).
+  - An expired request cannot be approved.
+  - When it is next touched (approval or listing), an expired activation revokes the never-used key, and an expired
+    expansion is dropped.
+- **Changes.** `POST /sedra/app/admin/api-clients/:id/change { purpose, scopes?, tenants? }` handles later changes.
+  - Reductions (fewer scopes, a lower role, fewer businesses) apply immediately.
+  - Anything wider (a new scope, a higher role, another business) goes back to the owners of the affected businesses,
+    or of all of them when scopes are added. The current grant keeps working, and nothing extra applies until they
+    approve.
+- **Revocation.** Owners revoke immediately with `POST …/api-clients/:id/revoke`. Core checks the key on every call, MCP
+  included, so the next call fails. Administrators can still revoke.
+- **Audit and notification.**
+  - Audit events: `api_clients.console_issue`, `api_clients.approve` (granted and requested), `api_clients.reject`,
+    `api_clients.reduce`, `api_clients.change_requested`, `api_clients.request_expired` and `api_clients.revoke`.
+  - Each event records the actor, business, key id and scopes, never a secret.
+  - The business's owners are notified when a request is created.
+- **MCP.** Platform administrator privileges never carry into MCP execution (enforcement point 1).
 
 ## Business switching
 
@@ -68,7 +113,8 @@ gateway, or a gateway bug cannot widen access.
     memberships on every call. A business outside the grant answers `tenant_forbidden`, exactly like an unknown one.
   - To work on several businesses, a person connects the assistant once per business. In Claude this means one
     connector per business, or reconnecting with another business chosen on the consent page.
-  - Credentials issued by the platform administration console may list up to 50 businesses. They follow the same rules.
+  - Credentials issued by the platform administration console may list up to 50 businesses. Each business's owner
+    approves its part, and the same rules apply.
 - **Follow-up design (not implemented):** one grant covering several businesses.
   - **Consent:** lists the businesses the person owns, each with its own access level. Core creates one membership
     per chosen business and records `authorized_by` per business.
@@ -85,13 +131,22 @@ gateway, or a gateway bug cannot widen access.
 Any future MCP change must keep these passing:
 
 - **Core unit tests:** `apps/backend/src/lib/foulad/__tests__/mcp-merchant-only.unit.spec.ts`. They cover the guard,
-  the platform-only refusal and catalog, platform-wide data, roles, isolation and switching, approvals, issuance and
-  consent for administrators, and the refusal on the app and administration API.
+  the platform-only refusal and catalog, platform-wide data, roles, isolation and switching, and approvals (merchant view
+  of the approver; expired, revoked and pending requesters). They also cover issuance and OAuth consent for
+  administrators, the refusal on the app and administration API, and console consent:
+  - a pending key is refused on every path;
+  - administrators cannot approve;
+  - an owner can approve, reduce or reject, and never beyond the request;
+  - expiry blocks approval;
+  - expansion goes back to the owner, and reductions apply at once;
+  - revocation is immediate;
+  - every event is audited, and owners are notified.
 - **Gateway tests:** `apps/mcp-gateway/test/merchant-only.test.mjs`. They cover tool listing, platform-only calls, and
   the absence of any client-specific path.
 - **End-to-end checks MO1 to MO7:** `tools/e2e/mcp-merchant-only-checks.mjs`, run by the MCP regression suite
   (`tools/e2e/mcp-acceptance.mjs`) locally and in CI, and on production test businesses with the QA identity (read-only
-  checks and refusals; MO7 runs locally only).
+  checks and refusals; MO7 runs locally only and includes a pending console key refused on the Agent API and over
+  MCP).
 
 A new capability that is not tenant-scoped must be added to the reviewed list in the unit test, after a review for
 platform-wide data.
@@ -103,4 +158,5 @@ platform-wide data.
 - An account that is also a platform administrator now sees its own businesses on the consent page. Previously it saw
   none. It can no longer connect a business it does not own.
 - The merchant credential screen (`/sedra/app/businesses/:tenant/api-clients`) requires ownership by membership.
-  Platform administrators issue credentials for other businesses from the administration console.
+- Console issuance requires a `purpose`. Keys it issues stay unusable until the business's owner approves them in the
+  Sedra app, which needs the owner review screen in Sedra Apple.
