@@ -72,7 +72,8 @@ jobs:
         run: npm run test:integration:http
       - name: Migrate + seed demo data
         run: npx medusa db:migrate && npx medusa exec ./src/scripts/seed-demo.ts
-        env: { FOULAD_SEED_OUTPUT: /tmp/seed-secrets.json }
+        # The throwaway CI database is local development: isProductionRuntime() fails closed when NODE_ENV is unset.
+        env: { FOULAD_SEED_OUTPUT: /tmp/seed-secrets.json, NODE_ENV: development }
       # The production-mode server never makes developer sign-in a platform admin, so the platform-admin checks use a
       # seeded test admin: an ordinary app session issued at seed time, written only to the secrets file (never printed).
       - name: Seeded test platform admin (session in the secrets file only)
