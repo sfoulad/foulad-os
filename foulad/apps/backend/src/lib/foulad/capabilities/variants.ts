@@ -100,15 +100,22 @@ defineCapability({
   name: "catalog.variants.update",
   vendorAware: true,
   title: "Update a product variation",
-  description: "Changes a variant's title, SKU, price (business currency) or whether stock is tracked. Stock levels are changed with inventory.levels.set. Supports dry_run.",
+  description: "Changes a variant's title, SKU, price (business currency) or whether stock is tracked. Stock levels are changed with inventory.levels.set. A price change by an AI assistant or integration only creates an approval request: nothing changes until a manager or owner approves it in the Sedra app. Other changes apply directly. Supports dry_run.",
   action: "write",
   scope: "catalog:write",
   minRole: "operator",
   tenantScoped: true,
   input: z.object({ id: z.string(), title: z.string().min(1).max(100).optional(), sku: z.string().max(64).nullable().optional(), price: money.optional(), manage_inventory: z.boolean().optional() }).strict(),
+  // The consent screen promises "price changes need your approval" (ai-authorization.ts SCOPE_INFO catalog:write).
+  apiClientApproval: { reason: "price changes", when: (_ctx, i) => i.price !== undefined },
   preview: async (ctx, i) => {
-    await variantOfTenant(ctx, i.id)
-    return { will_update: i }
+    const v = await variantOfTenant(ctx, i.id)
+    if (i.price === undefined) return { will_update: i }
+    // A price change is shown to the approver with the current price (same shape as catalog.prices.bulk_update).
+    const currency = (await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)).default_currency_code
+    const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "product_variant", fields: ["id", "prices.amount", "prices.currency_code"], filters: { id: i.id } })
+    const old = ((data[0] as any)?.prices ?? []).find((p: any) => p.currency_code === currency)
+    return { will_update: i, changes: [{ variant_id: v.id, variant: v.title, currency_code: currency, old_amount: old ? Number(old.amount) : null, new_amount: i.price }] }
   },
   handler: async (ctx, i) => {
     const c = ctx.container

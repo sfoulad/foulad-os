@@ -180,6 +180,28 @@ await check("customers: AI gets no names or contact values (has_* only), cannot 
   assert(bad.status === 400, `consent accepted ${bad.status}`)
 })
 
+await check("price change (MCP-S-02): AI only proposes a variant price; other variant edits apply; a person's own price edit applies", async () => {
+  const p = (await app("catalog.products.search", { limit: 20 })).json.data.products.filter(NOT_SHARED)[0]
+  const cv = await app("catalog.variants.create", { product_id: p.id, title: `QA price ${rid()}`, price: 2, manage_inventory: false }, true)
+  assert(cv.json.ok, JSON.stringify(cv.json).slice(0, 200))
+  const id = cv.json.data.id
+  const priceOf = async () => (await app("catalog.products.get", { id: p.id })).json.data.variants.find((x) => x.id === id)?.prices?.map((x) => x.amount)
+  const pr = await ai("catalog.variants.update", { id, price: 0.01 }, true)
+  assert(pr.status === 202 && pr.json.status === "pending_approval" && pr.json.approval_id, `${pr.status} ${JSON.stringify(pr.json).slice(0, 300)}`)
+  assert((await priceOf()).includes(2) && !(await priceOf()).includes(0.01), "price changed before approval")
+  const sku = await ai("catalog.variants.update", { id, sku: `QA-AI-${rid()}` }, true)
+  assert(sku.status === 200 && sku.json.status === "success", `non-price edit ${sku.status} ${JSON.stringify(sku.json).slice(0, 200)}`)
+  const ap = (await http("GET", "/sedra/app/approvals", { token: owner })).json.approvals.find((a) => a.id === pr.json.approval_id)
+  assert(ap && ap.kind === "price_change" && ap.capability === "catalog.variants.update", JSON.stringify(ap).slice(0, 300))
+  const d = await http("POST", `/sedra/app/approvals/${pr.json.approval_id}/decide`, { token: owner, body: { decision: "approve" } })
+  assert(d.json.status === "executed", JSON.stringify(d.json).slice(0, 300))
+  assert((await priceOf()).includes(0.01), "approved price not applied")
+  const own = await app("catalog.variants.update", { id, price: 3 }, true)
+  assert(own.json.ok && own.json.status === "success" && (await priceOf()).includes(3), `person's own price edit ${JSON.stringify(own.json).slice(0, 200)}`)
+  const del = await app("catalog.variants.delete", { id }, true)
+  if (del.json.approval_id) await http("POST", `/sedra/app/approvals/${del.json.approval_id}/decide`, { token: owner, body: { decision: "approve" } })
+})
+
 await check("AI connection: one-time code, redeemed once, listed, revoked access stops working", async () => {
   const c = await http("POST", `/sedra/app/businesses/${T}/ai/connections`, { token: owner, body: { name: `QA Claude ${rid()}`, access: "read_only", expires_in_days: 1 } })
   assert(c.status === 200 && /^SDR-[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(c.json.connect_code) && c.json.mcp_url === "https://mcp.sedra.one", JSON.stringify(c.json).slice(0, 300))

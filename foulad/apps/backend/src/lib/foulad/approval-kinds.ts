@@ -4,7 +4,8 @@
  */
 const KIND: Record<string, string> = {
   "website.publish": "website_publish", "website.rollback": "website_publish",
-  "catalog.prices.bulk_update": "price_change", "catalog.products.delete": "destructive", "catalog.variants.delete": "destructive",
+  "catalog.prices.bulk_update": "price_change", "catalog.variants.update": "price_change", "delivery.options.update": "price_change", "bookings.services.upsert": "price_change",
+  "catalog.products.delete": "destructive", "catalog.variants.delete": "destructive",
   "orders.refund": "refund", "orders.cancel": "destructive",
   "payments.record": "payment_proposal", "payments.refund_record": "payment_proposal", "payments.confirm": "payment_proposal", "payments.reverse": "payment_proposal",
   "inventory.levels.set": "inventory_adjustment", "bookings.cancel_request": "destructive",

@@ -145,7 +145,7 @@ defineCapability({
 defineCapability({
   name: "delivery.options.update",
   title: "Change a delivery option",
-  description: "Changes the name, description, fee, pickup address or availability (enabled) of a delivery option of the selected business. Supports dry_run.",
+  description: "Changes the name, description, fee, pickup address or availability (enabled) of a delivery option of the selected business. A fee change by an AI assistant or integration only creates an approval request: nothing changes until a manager or owner approves it in the Sedra app. Supports dry_run.",
   action: "write",
   scope: "inventory:write",
   minRole: "manager",
@@ -159,6 +159,8 @@ defineCapability({
     enabled: z.boolean().optional(),
     pickup: Pickup.optional(),
   }).strict(),
+  // The delivery fee is a price customers pay: changing it needs approval for API clients (MCP-S-02).
+  apiClientApproval: { reason: "fee (price) changes", when: (_ctx, i) => i.amount !== undefined },
   preview: async (ctx, i) => {
     const o = await optionOfTenant(ctx, i.id)
     return { option_id: o.id, current: { name: o.name }, changes: Object.fromEntries(Object.entries(i).filter(([k]) => k !== "id")) }

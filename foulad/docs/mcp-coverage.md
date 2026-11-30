@@ -41,7 +41,7 @@ Totals: 152 merchant capabilities; 138 available to AI (13 only as approvals or 
 | bookings | `bookings.schedule.get` | yes (invoke) | yes | yes | viewer | - | - | - |
 | bookings | `bookings.schedule.set` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | booking |
 | bookings | `bookings.services.list` | yes (invoke) | yes | yes | viewer | - | - | compat-check |
-| bookings | `bookings.services.upsert` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | booking |
+| bookings | `bookings.services.upsert` | yes (invoke) | yes | yes | manager | AI: approval for price, deposit or cancellation fee changes of an existing service; dry_run + idempotency | - | booking |
 | bookings | `bookings.staff.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | bookings | `bookings.staff.upsert` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | booking |
 | bookings | `bookings.start` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | booking |
@@ -61,7 +61,7 @@ Totals: 152 merchant capabilities; 138 available to AI (13 only as approvals or 
 | catalog | `catalog.products.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | acceptance, app |
 | catalog | `catalog.variants.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | core |
 | catalog | `catalog.variants.delete` | yes (invoke) | yes | approval | manager | AI: approval | - | core |
-| catalog | `catalog.variants.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | core |
+| catalog | `catalog.variants.update` | yes (invoke) | yes | yes | operator | AI: approval for price changes; dry_run + idempotency | - | core |
 | customers | `customers.get` | yes (`GET customers/[id]`) | yes | yes | viewer | - | - | merchant-ai |
 | customers | `customers.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check |
 | customers | `customers.notes.update` | yes (`PATCH customers/[id]`, `POST customers/[id]`) | yes | yes | operator | dry_run + idempotency | - | merchant-ai |
@@ -69,7 +69,7 @@ Totals: 152 merchant capabilities; 138 available to AI (13 only as approvals or 
 | delivery | `delivery.options.create` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | core |
 | delivery | `delivery.options.delete` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | core |
 | delivery | `delivery.options.list` | yes (invoke) | yes | yes | viewer | - | - | core |
-| delivery | `delivery.options.update` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | core, merchant-ai |
+| delivery | `delivery.options.update` | yes (invoke) | yes | yes | manager | AI: approval for fee (price) changes; dry_run + idempotency | - | core, merchant-ai |
 | devices | `devices.config.update` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | - |
 | devices | `devices.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, compat-check |
 | devices | `devices.vends.list` | yes (invoke) | yes | yes | viewer | - | - | - |

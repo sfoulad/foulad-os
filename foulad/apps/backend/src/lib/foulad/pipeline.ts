@@ -175,7 +175,9 @@ export async function invoke(
     }
 
     const asProposal = !!cap.humanApproval && actor.type !== "user"
-    if ((cap.action === "sensitive" || asProposal) && !opts.approvedExecution) {
+    // Partly sensitive capabilities (e.g. a price in catalog.variants.update) need approval for API clients only.
+    const partGated = !opts.approvedExecution && actor.type !== "user" && !!cap.apiClientApproval && (await cap.apiClientApproval.when(ctx, input))
+    if ((cap.action === "sensitive" || asProposal || partGated) && !opts.approvedExecution) {
       const preview = cap.preview ? await cap.preview(ctx, input) : null
       const approval = await gov.createApprovalRequests({
         tenant_id: tenantId!,
