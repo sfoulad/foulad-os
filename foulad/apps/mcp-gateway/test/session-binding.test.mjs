@@ -384,20 +384,22 @@ test("OAuth: a refresh that Sedra answers with 404 (its own error envelope) is i
 })
 
 test("OAuth: 429, and hosting or routing faults (404 page, 400, 405), are temporary and keep the grant", async () => {
-  const t = await oauthTokens(A)
+  // Its own connection: the token endpoint allows 10 calls a minute per connection (bearer-check.ts), and the other
+  // OAuth tests already used connection A's budget this minute.
+  const t = await oauthTokens(W)
   const sid = await open(t.access_token)
   for (const answer of [{ status: 429, body: { ok: false, status: "error", error: { code: "rate_limited" } } }, { status: 404, body: "<html>Application not found</html>" }, { status: 404, body: { message: "Not Found" } }, { status: 400, body: { message: "Bad Request" } }, { status: 405, body: "Method Not Allowed" }]) {
-    core.capabilitiesAnswer.set(A, answer)
+    core.capabilitiesAnswer.set(W, answer)
     try {
       const r = await refresh(t)
       const j = await r.json()
       assert.equal(j.error, "temporarily_unavailable", `${answer.status} ${JSON.stringify(answer.body)} -> ${JSON.stringify(j)}`)
     } finally {
-      core.capabilitiesAnswer.delete(A)
+      core.capabilitiesAnswer.delete(W)
     }
   }
   // The grant survived every fault: the refresh works once Sedra answers again, and the session still answers.
   const r = await refresh(t)
   assert.equal(r.status, 200)
-  assert.equal(executedAs(await echo((await r.json()).access_token, sid)), "apic_01JXV100000000000000000000")
+  assert.equal(executedAs(await echo((await r.json()).access_token, sid)), "apic_01JXW100000000000000000000")
 })

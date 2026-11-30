@@ -116,10 +116,9 @@ binding, belongs to `…/mcp`, where those clients started. A Sedra API credenti
      `token:<connection>:*` record also in one Durable Object per connection (`kv:<connection>`, `consistent-kv.ts`),
      written before KV and read first; a deleted record stays deleted there. KV serves only records written before
      this existed. If the object cannot be reached, the request fails rather than read a possibly stale KV copy.
-   - **Made-up tokens cost nothing.** Before any Durable Object or KV lookup, an OAuth bearer token must have the
-     exact shape this gateway issues (`apic_<ULID>:<16-char grant id>:<32-char secret>`, `token-format.ts`), and
-     only exact `grant:`/`token:` record shapes reach a connection's object. Real-shaped tokens are limited by
-     `BEARER_RATE_LIMITER` (600 a minute per caller IP and per connection; over it: `429`, `Retry-After: 60`).
+   - **Token validation and abuse controls** (exact token shapes, signed grant user ids, the legacy registry,
+     per-connection limits, monitoring, usage alerts, cost and rollback) are a permanent engineering standard:
+     [security-standards.md](security-standards.md#mcp-gateway-token-validation-and-abuse-controls).
    - **A connection disconnected in the Sedra app** is refused on the very next request: tool calls by Sedra itself,
      and MCP `initialize` and `tools/list` because the gateway re-checks the credential with Sedra for them (401
      `invalid_token`; Sedra unreachable keeps the session usable). A refresh is refused too (`invalid_grant`).

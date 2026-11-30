@@ -1,5 +1,6 @@
 import { grantStore } from "./claim"
 import { GRANT_KEY, TOKEN_KEY, TOKEN_LIST_PREFIX } from "./token-format"
+import { countDo } from "./monitor"
 
 /**
  * Workers KV with strongly consistent OAuth grants and tokens. Workers KV caches a read in each location for at least
@@ -31,7 +32,9 @@ function decode(value: string, o: any) {
   throw new Error(`consistent-kv: unsupported read type ${type}`)
 }
 
-export function consistentKv(kv: KVNamespace, ns: DurableObjectNamespace): KVNamespace {
+export function consistentKv(kv: KVNamespace, nsRaw: DurableObjectNamespace): KVNamespace {
+  // Every call to a connection's object is counted toward the daily usage alerts (monitor.ts).
+  const ns = { idFromName: (n: string) => nsRaw.idFromName(n), get: (id: any) => { countDo(); return nsRaw.get(id) } } as unknown as DurableObjectNamespace
   const wrapped = {
     async get(key: string, o?: any) {
       const owner = ownerOf(key)

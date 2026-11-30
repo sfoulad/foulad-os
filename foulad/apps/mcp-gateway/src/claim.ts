@@ -10,7 +10,8 @@
  * The outcome is never a second code: it is the first response, replayed only to the same browser session.
  */
 import { releaseOutcome } from "./release"
-import { CONNECTION_ID } from "./token-format"
+import { CONNECTION_ID, connectionOf } from "./token-format"
+import { usageAlert } from "./monitor"
 import type { Env } from "./index"
 
 /** A deleted grant or token stays deleted here at least this long (and until its own expiry). */
@@ -35,6 +36,8 @@ export class AuthzClaim {
   async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname
     if (path === "/kv" && request.method === "POST") return Response.json(await this.kv((await request.json()) as any))
+    if (path === "/legacy") return Response.json(await this.legacy(Number(new URL(request.url).searchParams.get("max_age_ms")) || 3600_000))
+    if (path === "/usage" && request.method === "POST") return Response.json(await this.usage((await request.json()) as any))
     // Release: nothing was created (Core refused or was unreachable), so the person may correct and retry.
     if (request.method === "DELETE") { await this.state.storage.deleteAll(); return new Response("released") }
     if (path === "/outcome") {
@@ -92,11 +95,55 @@ export class AuthzClaim {
     const until = Math.max(now + TOMBSTONE_MS, e?.exp ?? 0)
     await s.put(`kv:${key}`, { gone: until, exp: until } satisfies Entry)
     await this.keepUntil(until + TOMBSTONE_MS)
-    if (wasLive && key.startsWith("grant:") && CONNECTION_ID.test(key.split(":")[1])) {
-      await s.put("release", { userId: key.split(":")[1], attempts: 0, at: now })
+    if (wasLive && key.startsWith("grant:") && CONNECTION_ID.test(connectionOf(key.split(":")[1]))) {
+      await s.put("release", { userId: connectionOf(key.split(":")[1]), attempts: 0, at: now })
       await this.arm()
     }
     return { ok: true }
+  }
+
+  /**
+   * Registry object ("legacy-grants"): the connections whose grants were issued before signed grant user ids
+   * (grant-id.ts), i.e. grant:<bare connection id>:* records in KV. No new ones are created, so the list is rebuilt
+   * (KV list, paginated) only when older than `maxAge` (LEGACY_REGISTRY_REBUILD_MINUTES), never per request.
+   */
+  private async legacy(maxAge: number) {
+    const now = Date.now()
+    const cur = await this.state.storage.get<{ ids: string[]; built_at: number }>("legacy")
+    if (cur && now - cur.built_at < maxAge) return cur
+    if (!this.env) return cur ?? { ids: [], built_at: 0 }
+    const ids = new Set<string>()
+    let cursor: string | undefined
+    for (let page = 0; page < 50; page++) {
+      const r: any = await this.env.OAUTH_KV.list({ prefix: "grant:", ...(cursor ? { cursor } : {}) })
+      for (const k of r.keys) { const u = String(k.name).split(":")[1]; if (CONNECTION_ID.test(u)) ids.add(u) }
+      if (r.list_complete || !r.cursor) break
+      cursor = r.cursor
+    }
+    const next = { ids: [...ids].sort(), built_at: now }
+    await this.state.storage.put("legacy", next)
+    return next
+  }
+
+  /**
+   * Usage object ("usage:<UTC day>"): the gateway's estimated Durable Object requests that day (batched by each
+   * isolate, monitor.ts). Crossing each alert percentage of the daily allowance raises one alert (log and a signed
+   * notice to Sedra Core, which notifies platform administrators).
+   */
+  private async usage(o: { add: number; misses?: number; allowance: number; percents: number[]; day: string }) {
+    const s = this.state.storage
+    const total = ((await s.get<number>("count")) ?? 0) + Math.max(0, Math.floor(o.add || 0))
+    const misses = ((await s.get<number>("misses")) ?? 0) + Math.max(0, Math.floor(o.misses || 0))
+    await s.put("count", total)
+    await s.put("misses", misses)
+    const done = (await s.get<number[]>("alerted")) ?? []
+    const crossed = (o.percents ?? []).filter((p) => !done.includes(p) && total >= (o.allowance * p) / 100)
+    if (crossed.length) {
+      await s.put("alerted", [...done, ...crossed])
+      for (const p of crossed) await usageAlert(this.env, { day: o.day, percent: p, count: total, misses, allowance: o.allowance })
+    }
+    if (!(await s.get("expire_at"))) { await s.put("expire_at", Date.now() + 3 * 86400_000); await this.arm() }
+    return { total, misses, alerted: [...done, ...crossed] }
   }
 
   /** Drops entries whose expiry and tombstone time have passed (access tokens accumulate, one per refresh). */
@@ -170,4 +217,16 @@ export async function grantStore(ns: DurableObjectNamespace, owner: string, op: 
   const r = await ns.get(ns.idFromName(`kv:${owner}`)).fetch("https://claim/kv", { method: "POST", body: JSON.stringify(op) })
   if (!r.ok) throw new Error(`grant store ${r.status}`)
   return r.json()
+}
+
+/** The registry of connections with grants from before signed user ids (rebuilt when older than `maxAgeMs`). */
+export async function legacyRegistry(ns: DurableObjectNamespace, maxAgeMs: number): Promise<{ ids: string[]; built_at: number }> {
+  const r = await ns.get(ns.idFromName("legacy-grants")).fetch(`https://claim/legacy?max_age_ms=${Math.floor(maxAgeMs)}`)
+  if (!r.ok) throw new Error(`legacy registry ${r.status}`)
+  return r.json()
+}
+/** Adds to today's usage counter. */
+export async function addUsage(ns: DurableObjectNamespace, o: { add: number; misses: number; allowance: number; percents: number[]; day: string }) {
+  const r = await ns.get(ns.idFromName(`usage:${o.day}`)).fetch("https://claim/usage", { method: "POST", body: JSON.stringify(o) })
+  return r.ok ? r.json() : null
 }

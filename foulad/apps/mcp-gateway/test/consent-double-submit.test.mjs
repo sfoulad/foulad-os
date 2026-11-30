@@ -363,7 +363,7 @@ test("Allow asks Core for one pending connection per authorization (idempotency 
   // No capability call before the code exists: the pending credential cannot call Sedra yet.
   assert.equal(coreCalls("/sedra/agent/capabilities").length, 0)
   const grant = e.OAUTH_PROVIDER.completed[0]
-  assert.equal(grant.userId, "apic_1")
+  assert.match(grant.userId, /^apic_1\.[A-Za-z0-9_-]{22}$/, "signed grant user id (grant-id.ts)")
   assert.deepEqual({ activation: grant.props.activation, authz: grant.props.authz, apiToken: grant.props.apiToken }, { activation: "pending", authz: f.s, apiToken: "sdr_ai_pending_1" })
 })
 

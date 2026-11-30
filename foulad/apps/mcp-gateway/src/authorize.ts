@@ -1,4 +1,5 @@
 import { FouladApi, isFouladToken } from "./foulad-api"
+import { signedUserId } from "./grant-id"
 import { claimAuthorization, readOutcome, recordOutcome, releaseAuthorization } from "./claim"
 import type { Env } from "./index"
 import {
@@ -734,7 +735,8 @@ async function complete(env: Env, v: Ui, st: AuthzState, apiToken: string, label
   try {
     const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
       request: st.oauthReq,
-      userId: actor.id,
+      // Signed (grant-id.ts): a token naming another connection id is refused before any lookup.
+      userId: await signedUserId(env.SESSION_ENCRYPTION_KEY, actor.id),
       metadata: { label: label ?? actor.name ?? actor.id },
       scope: st.oauthReq.scope?.length ? st.oauthReq.scope : ["sedra"],
       props: { apiToken, actorId: actor.id, actorName: actor.name, ...(pending ? { activation: "pending", authz: pending.authz } : {}) },

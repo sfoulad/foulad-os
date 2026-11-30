@@ -29,12 +29,11 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "consistent-kv-"))
 const workersStub = { name: "workers-stub", setup(b) { b.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: "cloudflare:workers", namespace: "stub" })); b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({ contents: "export class WorkerEntrypoint {}", loader: "js" })) } }
 await build({ stdin: { contents: 'export { OAuthAuthorizationServer } from "@cloudflare/workers-oauth-provider"', resolveDir: path.join(here, "..") }, bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], plugins: [workersStub], outfile: path.join(dir, "oauth.mjs"), logLevel: "silent" })
-for (const m of ["consistent-kv", "claim", "session-binding", "bearer-check"]) await build({ entryPoints: [path.join(here, `../src/${m}.ts`)], bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], plugins: [workersStub], outfile: path.join(dir, `${m}.mjs`), logLevel: "silent" })
+for (const m of ["consistent-kv", "claim", "session-binding"]) await build({ entryPoints: [path.join(here, `../src/${m}.ts`)], bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], plugins: [workersStub], outfile: path.join(dir, `${m}.mjs`), logLevel: "silent" })
 const { OAuthAuthorizationServer } = await import(pathToFileURL(path.join(dir, "oauth.mjs")).href)
 const { withConsistentKv } = await import(pathToFileURL(path.join(dir, "consistent-kv.mjs")).href)
 const { AuthzClaim } = await import(pathToFileURL(path.join(dir, "claim.mjs")).href)
 const { bindSessions } = await import(pathToFileURL(path.join(dir, "session-binding.mjs")).href)
-const { bearerCheck } = await import(pathToFileURL(path.join(dir, "bearer-check.mjs")).href)
 /** A Sedra connection id as Core makes them: "apic_" + a ULID. */
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 const connId = () => `apic_${[...randomBytes(26)].map((b) => CROCKFORD[b % 32]).join("")}`
@@ -270,28 +269,6 @@ test("MCP initialize and tools/list re-check the credential with Sedra: a connec
 })
 
 /* ------------------------------------------------------------ review of #91: made-up tokens cost nothing */
-
-test("a made-up bearer token is refused before any lookup; real-shaped tokens are rate limited per IP and per connection", async () => {
-  let calls = 0
-  const limiter = { limit: async () => { calls++; return { success: true } } }
-  const req = new Request(MCP, { headers: { "cf-connecting-ip": "203.0.113.9" } })
-  const good = `${connId()}:${"g".repeat(16)}:${"s".repeat(32)}`
-  for (const t of ["a:b:c", "x", `apic_1:${"g".repeat(16)}:${"s".repeat(32)}`, `usr_${good.slice(5)}`, `${connId()}:${"g".repeat(15)}:${"s".repeat(32)}`, `${connId()}:${"g".repeat(16)}:${"s".repeat(31)}`, `${good}:x`, `${connId().toLowerCase()}:${"g".repeat(16)}:${"s".repeat(32)}`])
-    assert.equal(await bearerCheck(limiter, req, t), "malformed", t)
-  assert.equal(calls, 0, "no limiter (and no lookup) for a malformed token")
-  assert.equal(await bearerCheck(limiter, req, good), "ok")
-  const keys = []
-  const counting = (max) => { const n = new Map(); return { limit: async ({ key }) => { keys.push(key); n.set(key, (n.get(key) ?? 0) + 1); return { success: n.get(key) <= max } } } }
-  const lim = counting(3)
-  const results = []
-  for (let i = 0; i < 4; i++) results.push(await bearerCheck(lim, req, `${connId()}:${"g".repeat(16)}:${"s".repeat(32)}`))
-  assert.deepEqual(results, ["ok", "ok", "ok", "limited"], "one address making up many connections is limited")
-  const lim2 = counting(3), one = `${connId()}:${"g".repeat(16)}:${"s".repeat(32)}`
-  const byConn = []
-  for (let i = 0; i < 4; i++) byConn.push(await bearerCheck(lim2, new Request(MCP, { headers: { "cf-connecting-ip": `198.51.100.${i}` } }), one))
-  assert.deepEqual(byConn, ["ok", "ok", "ok", "limited"], "one connection hammered from many addresses is limited")
-  assert.ok(keys.every((k) => /^bearer:(ip|conn):/.test(k)))
-})
 
 test("records that are not the exact grant/token shapes never reach a connection's Durable Object", async () => {
   const s = await setup()

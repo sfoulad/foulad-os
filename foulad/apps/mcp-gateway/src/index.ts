@@ -20,7 +20,8 @@ import { BINDING_KEY, LEGACY_PROPS_KEY, SESSION_AUTH_HEADER, START_AUTH_PROP, bi
 export { AuthzClaim } from "./claim"
 import { activateOnExchange } from "./activation"
 import { withConsistentKv } from "./consistent-kv"
-import { bearerCheck } from "./bearer-check"
+import { gate, logGate, tokenEndpointGate } from "./bearer-check"
+import { countDo, countMiss, flushUsage, tokenCheckEvent } from "./monitor"
 
 export interface Env {
   MCP_OBJECT: DurableObjectNamespace
@@ -41,8 +42,12 @@ export interface Env {
   SESSION_ENCRYPTION_KEY?: string
   /** Rate limit for email sign-in codes, per IP and per authorization. */
   AUTH_RATE_LIMITER?: { limit(o: { key: string }): Promise<{ success: boolean }> }
-  /** OAuth bearer token lookups, per caller IP and per connection (bearer-check.ts). */
-  BEARER_RATE_LIMITER?: { limit(o: { key: string }): Promise<{ success: boolean }> }
+  /** Monitoring thresholds (wrangler vars; monitor.ts and foulad/docs/security-standards.md). */
+  USAGE_DAILY_DO_ALLOWANCE?: string
+  USAGE_ALERT_PERCENTS?: string
+  LOG_SAMPLE_RATE?: string
+  LEGACY_REGISTRY_REBUILD_MINUTES?: string
+  LEGACY_REGISTRY_REFRESH_MINUTES?: string
   /** Set by the gateway per authorization-server request (never configured): the caller's cf-connecting-ip. */
   REQUEST_CLIENT_IP?: string | null
 }
@@ -318,11 +323,17 @@ function buildGateway(env: Env) {
    */
   const validator = async (resource: string, token: string, request?: Request) => {
     if (!isFouladToken(token)) {
-      // Before any lookup: only the exact shape of a token we issue, and within the bearer rate limit.
-      const check = await bearerCheck(env.BEARER_RATE_LIMITER, request, token)
-      if (check === "malformed") return null
-      if (check === "limited") throw new OAuthError("temporarily_unavailable", { description: "Too many requests; try again shortly", statusCode: 429, headers: { "retry-after": "60" } })
-      return authorizationServer.validateToken<Props>(resource, token, env)
+      // Before any lookup: the exact shape, an authentic connection, and its own rate limit (bearer-check.ts).
+      const g = await gate(env, request, token, "mcp")
+      if (!g.ok) {
+        await logGate(env, request, g)
+        if (g.reason === "throttled") throw new OAuthError("temporarily_unavailable", { description: "Too many requests; try again shortly", statusCode: 429, headers: { "retry-after": "60" } })
+        return null
+      }
+      const found = await authorizationServer.validateToken<Props>(resource, token, env)
+      if (!found) { countMiss(); await tokenCheckEvent(env, "miss", { request, connection: g.connection }) }
+      else await logGate(env, request, g)
+      return found
     }
     try {
       const cat = await new FouladApi(env.FOULAD_API_URL, token).catalog()
@@ -350,17 +361,25 @@ export default {
     const env = withConsistentKv(rawEnv)
     gateway ??= buildGateway(env)
     const g = gateway
+    // Usage counter for the daily Durable Object allowance alerts (monitor.ts), sent about once a minute.
+    flushUsage(rawEnv, ctx)
     switch (route(request)) {
       case "prm_mcp":
       case "mcp":
+        if (request.headers.has("authorization")) countDo(2) // the MCP session object: binding check and the request
         return g.mcp.fetch(request, env, ctx)
       case "prm_root":
       case "root":
+        if (request.headers.has("authorization")) countDo(2)
         return g.root.fetch(request, env, ctx)
       case "as": {
-        // The caller's IP travels to Core signed (activation at code exchange).
-        const reqEnv: Env = { ...env, REQUEST_CLIENT_IP: request.headers.get("cf-connecting-ip") }
-        return g.authorizationServer.fetch(request, reqEnv, ctx)
+        // Codes, refresh tokens and revoked tokens pass the same checks as bearer tokens before the library.
+        return tokenEndpointGate(env, request).then((refused) => {
+          if (refused) return refused
+          // The caller's IP travels to Core signed (activation at code exchange).
+          const reqEnv: Env = { ...env, REQUEST_CLIENT_IP: request.headers.get("cf-connecting-ip") }
+          return g.authorizationServer.fetch(request, reqEnv, ctx)
+        })
       }
       default:
         env.OAUTH_PROVIDER ??= g.authorizationServer.getOAuthApi(env)
