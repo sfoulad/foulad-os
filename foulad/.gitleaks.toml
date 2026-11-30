@@ -8,4 +8,25 @@ paths = [
   '''apps/backend/\.env\.test$''', '''infra/docker-compose\.dev\.yml$''',
 ]
 # Medusa publishable API keys (pk_...) are public by design: they only select a storefront sales channel.
-regexes = ['''foulad_dev_only''', '''ci-(jwt|cookie)-secret-not-for-production''', '''ci-dev-auth-secret-not-for-production-0001''', '''pk_[0-9a-f]{64}''']
+regexes = [
+  '''foulad_dev_only''', '''ci-(jwt|cookie)-secret-not-for-production''', '''ci-dev-auth-secret-not-for-production-0001''', '''pk_[0-9a-f]{64}''',
+  # Synthetic Tap/Stripe-shaped fixtures in the gateway unit tests (src/lib/__tests__) and the gateway e2e suites.
+  # Exact values only, anchored at both ends: each is a dictionary word or an ascending sequence (abcdef..., 0123...),
+  # 11-16 characters after the prefix (real keys carry 24+ random characters), and is used only against mocked
+  # fetch or the local sandbox provider. Any other key-shaped value, in any file, is still reported.
+  '''^pk_test_fictional0001$''',
+  '''^sk_test_fictional0001$''',
+  '''^sk_live_fictional0001$''',
+  '''^sk_test_someoneelse01$''',
+  '''^sk_live_ABCDEFGH1234$''',
+  '''^sk_test_SECRETVALUE01$''',
+  '''^sk_test_abcdefghijklmnop$''',
+  '''^sk_test_FICTIONALKEY01$''',
+  '''^sk_live_FICTIONALKEY01$''',  # gateway-sandbox-only.unit.spec.ts: mocked live credential (test businesses must refuse it)
+  '''^sk_test_abcdefgh123$''',
+  '''^pk_test_abcdefgh123$''',
+  '''^sk_live_abcdefgh123$''',
+  '''^pk_live_abcdefgh123$''',
+  '''^sk_test_qa0123456789$''',
+  '''^pk_test_qa0123456789$''',
+]

@@ -15,7 +15,7 @@ import crypto from "node:crypto"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
-if (!/localhost|127\.0\.0\.1/.test(BASE) && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error("Set ALLOW_DEMO_MUTATIONS=1 (test identities and QA businesses only)."); process.exit(2) }
+if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE) && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error("Set ALLOW_DEMO_MUTATIONS=1 (test identities and QA businesses only)."); process.exit(2) }
 const SECRET = process.env.DEV_AUTH_SECRET
 const CLEANUP = process.argv.includes("--cleanup")
 const rid = () => crypto.randomBytes(4).toString("hex")
