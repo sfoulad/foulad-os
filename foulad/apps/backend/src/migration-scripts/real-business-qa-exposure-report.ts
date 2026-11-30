@@ -62,7 +62,7 @@ const day = (d: any) => (d ? new Date(d).toISOString().slice(0, 10) : null)
 const flaggedSql = (alias: string) => `coalesce(${alias}.metadata->>'${TEST_IDENTITY_FLAG}', 'false') = 'true'`
 
 /** User facts used for classification, by user id. */
-const userFacts = (idCol: string) => `
+export const userFacts = (idCol: string) => `
   (select u.email from "user" u where u.id = ${idCol} and u.deleted_at is null) as email,
   (select ${flaggedSql("u")} from "user" u where u.id = ${idCol}) as flagged,
   (exists (select 1 from foulad_app_session s where s.user_id = ${idCol} and s.provider = 'qa')

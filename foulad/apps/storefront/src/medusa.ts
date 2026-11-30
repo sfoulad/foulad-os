@@ -1,5 +1,6 @@
 import type { CartCheckoutPolicy } from "./checkout-notice"
 import { signedClientIpHeaders } from "./client-ip"
+import { coreCall, edgeRule, type Obs } from "./edge"
 
 /** Minimal Medusa Store API client for Workers (no SDK dependency, fetch only). */
 export type Env = {
@@ -24,6 +25,18 @@ export type Env = {
   FIREBASE_PROJECT_ID?: string
   /** reCAPTCHA Enterprise site key registered for App Check (web). */
   FIREBASE_APP_CHECK_SITE_KEY?: string
+  /** "0" turns the edge (Cache API) cache for public Store API reads off. Default on. */
+  EDGE_CACHE?: string
+  /** "1" enables the scheduled edge health probe (needs the EDGE_HEALTH KV binding; inert without it). */
+  EDGE_PROBE?: string
+  /** Probe targets "name=url,name=url" (defaults in edge-probe.ts). */
+  EDGE_PROBE_URLS?: string
+  /** KV namespace holding the latest probe results (optional binding; owner confirmation before adding). */
+  EDGE_HEALTH?: KVNamespace
+  /** Secret: bearer token Core presents to read /_sedra/edge-health. The endpoint is 404 without it. */
+  EDGE_HEALTH_TOKEN?: string
+  /** Set internally per request (timings for Server-Timing and logs); never configured. */
+  OBS?: Obs
 }
 
 export class StoreApiError extends Error {
@@ -32,11 +45,61 @@ export class StoreApiError extends Error {
   }
 }
 
-// Isolate-local cache for PUBLIC catalog reads only (never carts, customers, orders).
+/** Product fields that may be cached: no stock or availability. */
+export const CATALOG_FIELDS = "id,title,handle,subtitle,description,thumbnail,metadata,*categories,images.url,*options,*options.values,*variants.options,*variants.calculated_price,variants.sku,variants.title"
+/** Availability fields, always read live (never cached, never stale). */
+export const STOCK_FIELDS = "id,variants.id,variants.inventory_quantity,variants.manage_inventory"
+
+/**
+ * Puts live availability on a (possibly cached) catalog answer. A variant the live read does not return, or every
+ * variant when the live read failed, is unavailable (managed, quantity 0): availability is never guessed or stale.
+ */
+export function withLiveStock(catalog: any, stock: any | null) {
+  const live = new Map<string, { inventory_quantity: number; manage_inventory: boolean }>()
+  for (const p of stock?.products ?? []) for (const v of p.variants ?? []) live.set(v.id, { inventory_quantity: Number(v.inventory_quantity ?? 0), manage_inventory: !!v.manage_inventory })
+  const products = (catalog?.products ?? []).map((p: any) => ({
+    ...p,
+    variants: (p.variants ?? []).map((v: any) => ({ ...v, ...(live.get(v.id) ?? { inventory_quantity: 0, manage_inventory: true }) })),
+  }))
+  return { ...catalog, products }
+}
+
+/** Request-level inputs that are part of every public cache key (see edge.ts canonicalKey). */
+export type KeyHints = { host: string; base: string; locale: string; currency: string }
+
+const api = (env: Env) => env.MEDUSA_URL.replace(/\/$/, "")
+
+/** One Core call through the edge layer: timing, and (public reads only) the edge cache with stale fallback. */
+async function core(env: Env, hints: KeyHints | undefined, path: string, init: RequestInit & { method: string }, hasAuth: boolean) {
+  return coreCall({
+    url: api(env) + path, path, init, method: init.method, hasAuth,
+    send: (url, i) => fetch(url, i),
+    key: { api: api(env), pk: (init.headers as any)?.["x-publishable-api-key"] ?? "", host: hints?.host ?? "-", base: hints?.base ?? env.BASE_PATH ?? "", locale: hints?.locale ?? "default", currency: hints?.currency ?? "default" },
+    obs: env.OBS, edge: env.EDGE_CACHE !== "0",
+  })
+}
+
+/** Public site resolution (/sedra/sites/resolve) by address or host; cached at the edge. null when unknown. */
+export async function resolveSite(env: Env, params: Record<string, string>, hints?: KeyHints) {
+  const r = await core(env, hints, `/sedra/sites/resolve?${new URLSearchParams(params)}`, { method: "GET" }, false)
+  return r.ok ? r.json ?? null : null
+}
+
+// Isolate-local cache for other PUBLIC reads that are not edge-cached (payment providers). Never carts, customers, orders.
 const publicCache = new Map<string, { at: number; value: any }>()
 const PUBLIC_TTL_MS = 30_000
 
 export class Store {
+  /** Inputs added to public cache keys; set by the storefront per request. */
+  hints?: KeyHints
+  /**
+   * true on cart, checkout, account and order pages and on every POST: no read is cached or served stale (tenant
+   * policy, delivery, prices), so decisions are made on Core's current answer.
+   */
+  live = false
+  /** Per-request memo of GET calls (deduplicates the same read within one page; cleared by any mutation). */
+  private memo = new Map<string, Promise<any>>()
+
   constructor(private env: Env, private customerToken?: string) {}
 
   /** The shopper's IP, signed for Core, when the secret is configured (client-ip.ts). */
@@ -44,25 +107,44 @@ export class Store {
     return signedClientIpHeaders(this.env.CLIENT_IP, this.env.SEDRA_STOREFRONT_IP_SECRET)
   }
 
-  async call(method: string, path: string, body?: unknown, opts: { auth?: boolean; publicCache?: boolean } = {}) {
+  call(method: string, path: string, body?: unknown, opts: { auth?: boolean; publicCache?: boolean } = {}): Promise<any> {
+    if (this.live && opts.publicCache) opts = { ...opts, publicCache: false }
+    if (method !== "GET") {
+      this.memo.clear()
+      return this.fetch_(method, path, body, opts)
+    }
+    // Cached and live reads of the same path are separate memo entries (a live read must never get a cached answer).
+    const m = `${opts.auth && this.customerToken ? "a" : "p"}:${opts.publicCache ? "c" : "l"}:${path}`
+    let p = this.memo.get(m)
+    if (!p) {
+      p = this.fetch_(method, path, body, opts)
+      this.memo.set(m, p)
+    }
+    return p
+  }
+
+  private async fetch_(method: string, path: string, body: unknown, opts: { auth?: boolean; publicCache?: boolean }) {
     const key = `${this.env.PUBLISHABLE_KEY}:${path}`
-    if (opts.publicCache && method === "GET") {
+    // Public reads without an edge rule keep the isolate cache they had before.
+    const isolateOnly = !!opts.publicCache && method === "GET" && !edgeRule(method, path, false)
+    if (isolateOnly) {
       const hit = publicCache.get(key)
       if (hit && Date.now() - hit.at < PUBLIC_TTL_MS) return hit.value
     }
-    const res = await fetch(this.env.MEDUSA_URL.replace(/\/$/, "") + path, {
+    const hasAuth = !!(opts.auth && this.customerToken)
+    const r = await core(this.env, this.hints, path, {
       method,
       headers: {
         "content-type": "application/json",
         ...(await this.ipHeaders()),
         "x-publishable-api-key": this.env.PUBLISHABLE_KEY,
-        ...(opts.auth && this.customerToken ? { authorization: `Bearer ${this.customerToken}` } : {}),
+        ...(hasAuth ? { authorization: `Bearer ${this.customerToken}` } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
-    })
-    const json: any = await res.json().catch(() => ({}))
-    if (!res.ok) throw new StoreApiError(res.status, json?.message ?? `HTTP ${res.status}`, json)
-    if (opts.publicCache && method === "GET") {
+    }, hasAuth || !opts.publicCache) // only reads marked public can ever be cached
+    const json: any = r.json ?? {}
+    if (!r.ok) throw new StoreApiError(r.status, json?.message ?? `HTTP ${r.status}`, json)
+    if (isolateOnly) {
       if (publicCache.size > 500) publicCache.clear()
       publicCache.set(key, { at: Date.now(), value: json })
     }
@@ -79,14 +161,25 @@ export class Store {
   categories() {
     return this.call("GET", "/store/sedra/categories", undefined, { publicCache: true }).then((r) => r.product_categories)
   }
-  products(regionId: string, q: { q?: string; category_id?: string; order?: string; limit?: number; offset?: number; handle?: string; ids?: string[] } = {}) {
-    const p = new URLSearchParams({ region_id: regionId, limit: String(q.limit ?? 24), offset: String(q.offset ?? 0), fields: "id,title,handle,subtitle,description,thumbnail,metadata,*categories,images.url,*options,*options.values,*variants.options,*variants.calculated_price,variants.inventory_quantity,variants.manage_inventory,variants.sku,variants.title" })
-    if (q.q) p.set("q", q.q)
-    if (q.category_id) p.append("category_id[]", q.category_id)
-    if (q.order) p.set("order", q.order)
-    if (q.handle) p.set("handle", q.handle)
-    for (const id of q.ids ?? []) p.append("id[]", id)
-    return this.call("GET", `/store/products?${p}`, undefined, { publicCache: true })
+  /**
+   * Products: the catalog read (no stock fields) may be cached; availability (inventory_quantity, manage_inventory)
+   * is always read live and uncached, in parallel, with the same filters, and merged in (withLiveStock).
+   */
+  async products(regionId: string, q: { q?: string; category_id?: string; order?: string; limit?: number; offset?: number; handle?: string; ids?: string[] } = {}) {
+    const query = (fields: string) => {
+      const p = new URLSearchParams({ region_id: regionId, limit: String(q.limit ?? 24), offset: String(q.offset ?? 0), fields })
+      if (q.q) p.set("q", q.q)
+      if (q.category_id) p.append("category_id[]", q.category_id)
+      if (q.order) p.set("order", q.order)
+      if (q.handle) p.set("handle", q.handle)
+      for (const id of q.ids ?? []) p.append("id[]", id)
+      return `/store/products?${p}`
+    }
+    const [catalog, stock] = await Promise.all([
+      this.call("GET", query(CATALOG_FIELDS), undefined, { publicCache: true }),
+      this.call("GET", query(STOCK_FIELDS)).catch(() => null),
+    ])
+    return withLiveStock(catalog, stock)
   }
   // ---- private, never cached ----
   cart(id: string) {
@@ -126,9 +219,16 @@ export class Store {
   paymentProviders() {
     return this.call("GET", "/store/sedra/payment-providers", undefined, { publicCache: true }).then((r) => r.payment_providers as { id: string; provider: string; name: string; mode: string }[]).catch(() => [])
   }
-  /** Enabled delivery options and pickup points (public, cached briefly). */
+  /** Enabled delivery options and pickup points (public, cached briefly): for display only. */
   deliveryOptions() {
     return this.call("GET", "/store/sedra/delivery-options", undefined, { publicCache: true }).then((r) => (r.options ?? []) as any[]).catch(() => [] as any[])
+  }
+  /**
+   * The same options read live from Core (no edge cache, no stale fallback), for decisions at checkout: an option the
+   * business just disabled must not stay selectable. Throws when Core cannot answer.
+   */
+  deliveryOptionsLive() {
+    return this.call("GET", "/store/sedra/delivery-options").then((r) => (r.options ?? []) as any[])
   }
   /** Offline methods the business enabled (cash on delivery, cash at pickup, bank transfer, card on delivery). */
   offlineMethods() {
@@ -170,13 +270,15 @@ export class Store {
   }
   /** Sedra customer account API (/sedra/customer/*): this store's view (publishable key) or the central one (no key). */
   async customer(method: string, path: string, body?: unknown, opts: { central?: boolean; headers?: Record<string, string> } = {}) {
-    const res = await fetch(`${this.env.MEDUSA_URL.replace(/\/$/, "")}/sedra/customer${path}`, {
+    // A write can change what later reads in this request return (cart, wishlist, account).
+    if (method !== "GET") this.memo.clear()
+    const r = await core(this.env, this.hints, `/sedra/customer${path}`, {
       method,
       headers: { "content-type": "application/json", ...(await this.ipHeaders()), ...(!opts.central && this.env.PUBLISHABLE_KEY ? { "x-publishable-api-key": this.env.PUBLISHABLE_KEY } : {}), ...(this.customerToken ? { authorization: `Bearer ${this.customerToken}` } : {}), ...(opts.headers ?? {}) },
       body: body ? JSON.stringify(body) : undefined,
-    })
-    const json: any = await res.json().catch(() => ({}))
-    if (!res.ok) throw new StoreApiError(res.status, json?.error?.user_message?.en ?? json?.error?.message ?? `HTTP ${res.status}`, json)
+    }, true)
+    const json: any = r.json ?? {}
+    if (!r.ok) throw new StoreApiError(r.status, json?.error?.user_message?.en ?? json?.error?.message ?? `HTTP ${r.status}`, json)
     return json
   }
   /** Moves a guest cart to the signed-in customer (Medusa store route). */
