@@ -254,27 +254,27 @@ identity that production confines to test businesses (not a platform admin).
 | onboarding-prod-acceptance | `DEV_AUTH_SECRET`, `SECRETS`, `ALLOW_DEMO_MUTATIONS` | `tenants.qa-shop.publishable_key`, `api_clients.operator.token` |
 | address-acceptance | `DEV_AUTH_SECRET`, `SECRETS`, `ALLOW_DEMO_MUTATIONS`, `SUPERADMIN_EMAIL` | `tenants.qa-shop.publishable_key`, `api_clients.operator.token` |
 | core-acceptance | `DEV_AUTH_SECRET`, `SECRETS`, `ALLOW_DEMO_MUTATIONS`, `SUPERADMIN_EMAIL`, `PLATFORM_ADMIN_TESTS` | `tenants.*.publishable_key`; refuses `foulad-store`; checks `midad-store` only if listed |
-| app-acceptance | `DEV_AUTH_SECRET`, `SECRETS`, `ALLOW_DEMO_MUTATIONS`, `SUPERADMIN_EMAIL`, `PLATFORM_ADMIN_TESTS`, `REPORT` | `tenants.{qa-shop,qa-market}.{publishable_key,region_id}`, `vendors.qa-vendor-a.owner_email`, `api_clients.operator.token`; refuses any tenant outside qa-shop, qa-market, noqat, arab-backup, foulad-market |
+| app-acceptance | `DEV_AUTH_SECRET`, `SECRETS`, `ALLOW_DEMO_MUTATIONS`, `SUPERADMIN_EMAIL`, `PLATFORM_ADMIN_TESTS`, `REPORT` | `tenants.{qa-shop,qa-market}.{publishable_key,region_id}`, `vendors.qa-vendor-a.owner_email`, `api_clients.operator.token`; refuses any tenant outside the permanent QA businesses (qa-shop, qa-market, qa-sedra-app-1; foulad-market locally only) |
 | customer-accounts-acceptance | `DEV_AUTH_SECRET`, `SECRETS`, `ALLOW_DEMO_MUTATIONS` | `tenants.qa-shop.publishable_key`, `api_clients.operator.token` |
-| booking-acceptance | `DEV_AUTH_SECRET`, `SECRETS`, `ALLOW_DEMO_MUTATIONS`, `SUPERADMIN_EMAIL`, `PLATFORM_ADMIN_TESTS`, `REPORT`, (`DATABASE_URL` local only) | `tenants.{qa-shop,noqat,qa-market}.publishable_key` |
+| booking-acceptance | `DEV_AUTH_SECRET`, `SECRETS`, `ALLOW_DEMO_MUTATIONS`, `SUPERADMIN_EMAIL`, `PLATFORM_ADMIN_TESTS`, `REPORT`, (`DATABASE_URL` local only) | `tenants.{qa-shop,qa-market}.publishable_key` |
 | merchant-ai-acceptance | `DEV_AUTH_SECRET`, `SECRETS`, `ALLOW_DEMO_MUTATIONS`, `SUPERADMIN_EMAIL` | `api_clients.operator.token` |
 | offline-payments-acceptance | `DEV_AUTH_SECRET`, `SECRETS`, `ALLOW_DEMO_MUTATIONS`, `SUPERADMIN_EMAIL` | `tenants.qa-shop.publishable_key`, `api_clients.operator.token` |
-| payments-acceptance | `DEV_AUTH_SECRET`, `SECRETS`, `ALLOW_DEMO_MUTATIONS`, `SUPERADMIN_EMAIL`, `PLATFORM_ADMIN_TESTS` | `tenants.noqat.publishable_key`; same tenant allow-list as app |
+| payments-acceptance | `DEV_AUTH_SECRET`, `SECRETS`, `ALLOW_DEMO_MUTATIONS`, `SUPERADMIN_EMAIL`, `PLATFORM_ADMIN_TESTS` | `tenants.qa-shop.publishable_key`; same tenant allow-list as app; removes the members it invited |
 
 So production acceptance needs exactly **two** credentials: the QA sign-in secret, and the operator API client
 token (`api_clients.operator`; the production suites use it on qa-shop only, and address-acceptance checks that it
-is refused on arab-backup). Publishable keys are public by design; region ids are read from `/store/regions`
+is refused on qa-sedra-app-1, where it has no seat). Publishable keys are public by design; region ids are read from `/store/regions`
 with the key; the vendor emails are fixed reserved test addresses from the seed.
 
-Other fixture keys, read only outside the production list: `api_clients.isolation_readonly` (alias
-`midad_readonly`) and `api_clients.finance` (`acceptance.mjs`, local CI, and the MCP gateway e2e tests
-`foulad/apps/mcp-gateway/test/mcp-e2e.test.mjs`), `devices.QATM-001` / `devices.FATM-001`, `isolation_owner`,
-`midad_owner`, `platform_admin` (local acceptance and `qa-fixtures.mjs`, which uses platform-admin routes and cannot
+Other fixture keys, read only outside the production list: `api_clients.isolation_readonly` (viewer on
+qa-sedra-app-1) and `api_clients.finance` (qa-shop and qa-sedra-app-1 locally, qa-shop and qa-market from `qa-fixtures.mjs`) (`acceptance.mjs`, local CI, and the MCP gateway e2e tests
+`foulad/apps/mcp-gateway/test/mcp-e2e.test.mjs`), `devices.QATM-001` / `devices.FATM-001`, `isolation_owner`
+(the dedicated QA owner of qa-sedra-app-1 in the local seed), `midad_owner`, `platform_admin` (local acceptance and `qa-fixtures.mjs`, which uses platform-admin routes and cannot
 run on production). No suite reads `firebase_phone_test`: production phone checks use the developer/QA verifier
 with fictional `+1 NXX 555-01XX` numbers, so no Firebase test number is needed.
 
 **Fixtures at run time.** The suites call `loadFixtures()` (`foulad/tools/e2e/lib/env-fixtures.mjs`): with
-`QA_PK_QA_SHOP`, `QA_PK_QA_MARKET`, `QA_PK_NOQAT`, `QA_PK_ARAB_BACKUP` (optional), `QA_OPERATOR_TOKEN` (and optionally
+`QA_PK_QA_SHOP`, `QA_PK_QA_MARKET`, `QA_PK_QA_SEDRA_APP_1` (optional), `QA_OPERATOR_TOKEN` (and optionally
 `QA_ISOLATION_READONLY_TOKEN`, `QA_FINANCE_TOKEN`, `QA_REGION_QA_SHOP`, `QA_REGION_QA_MARKET`) set, it builds the
 object from them; otherwise it reads the local `SECRETS` file as before. No secrets file exists for production.
 
@@ -423,7 +423,8 @@ Steps (each run waits for your approval):
 1. **Plan.** Actions → `foulad-production-qa-credentials` → `mode=plan`. It signs in the bootstrap identity
    `superadmin@foulad-os.test` and stops unless the session is not a platform admin and every business is a test
    business. It reads the storefront keys and lists the **revocation candidates**: id, business, created date,
-   key prefix and name of every active API client on qa-shop, qa-market, noqat and arab-backup.
+   key prefix and name of every active API client on the permanent QA businesses (qa-shop, qa-market, and
+   qa-sedra-app-1 when the QA identity owns it). noqat and arab-backup are real businesses: never listed or touched.
 2. **Issue.** `mode=issue`, optionally `qa_ci_email=qa-ci@sedra-qa.test` for a dedicated QA identity.
    - The bootstrap identity invites that identity as owner of the QA businesses and uses it if the invitation is
      admitted. If an approval is needed, it says so and keeps the bootstrap identity.
@@ -443,7 +444,7 @@ Steps (each run waits for your approval):
      MK=$(printf 'mac:%s' "$(cat "$K")" | openssl dgst -sha256 -r | cut -c1-64)   # verify before decrypting (encrypt-then-MAC)
      [ "$(openssl dgst -sha256 -mac HMAC -macopt "hexkey:$MK" -r a/qa-credentials.json.enc | cut -c1-64)" = "$(cat a/qa-credentials.json.enc.hmac)" ] || { echo "tampered artifact"; rm -f "$K"; exit 1; }
      J=$(openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in a/qa-credentials.json.enc -pass "file:$K"); rm -f "$K"
-     for n in QA_PK_QA_SHOP QA_PK_QA_MARKET QA_PK_NOQAT QA_PK_ARAB_BACKUP QA_OPERATOR_TOKEN; do
+     for n in QA_PK_QA_SHOP QA_PK_QA_MARKET QA_PK_QA_SEDRA_APP_1 QA_OPERATOR_TOKEN; do
        v=$(jq -r --arg n "$n" '.[$n] // empty' <<<"$J")
        if [ -n "$v" ]; then printf %s "$v" | gh secret set "$n" --env production-qa --repo sfoulad/sedra; fi
      done
@@ -528,7 +529,7 @@ behind the owner's approval.
 | Name | Purpose | Needed by | Storage | Created by | Rotation |
 | --- | --- | --- | --- | --- | --- |
 | `SEDRA_QA_AUTH_SECRET` | QA sign-in secret, passed to the suites as `DEV_AUTH_SECRET` | every production suite; the credential re-issue | GitHub environment secret, `production-qa` | owner, through the P2/P3 encrypted handover (`2-apply.sh`) | with `SEDRA_QA_AUTH_SECRET_SHA256` (section "QA-scoped credentials"); at least quarterly and after any suspected log leak |
-| `QA_PK_QA_SHOP`, `QA_PK_QA_MARKET`, `QA_PK_NOQAT` (`QA_PK_ARAB_BACKUP` optional) | storefront publishable keys of the QA businesses | suites through `loadFixtures()` | GitHub environment secrets, `production-qa` (public by design; stored as secrets for masking) | owner, from the re-issue artifact | only if the key is re-created |
+| `QA_PK_QA_SHOP`, `QA_PK_QA_MARKET` (`QA_PK_QA_SEDRA_APP_1` optional) | storefront publishable keys of the QA businesses | suites through `loadFixtures()` | GitHub environment secrets, `production-qa` (public by design; stored as secrets for masking) | owner, from the re-issue artifact | only if the key is re-created |
 | `QA_OPERATOR_TOKEN` | QA operator API client: manager on qa-shop, preset operator | onboarding-prod, address, app, customer-accounts, merchant-ai, offline-payments | GitHub environment secret, `production-qa` | owner, from the re-issue artifact | 90-day expiry; re-issue, verify, then revoke the old one |
 | `QA_ISOLATION_READONLY_TOKEN`, `QA_FINANCE_TOKEN` | MCP gateway e2e tests and local `acceptance.mjs` only | not the production list | not needed now | — | — |
 | `QA_REISSUE_PUBLIC_KEY` | RSA public key the re-issue encrypts for | credential re-issue | GitHub environment **variable**, `production-qa` | owner, by `1-prepare.sh` (private key stays in `~/.sedra-handover/`) | when the private key may be exposed |
@@ -553,7 +554,7 @@ details). These workflows use exactly these environments and names, and nothing 
 
 | Environment | Secrets | Variables |
 | --- | --- | --- |
-| `production-qa` | `SEDRA_QA_AUTH_SECRET`, `QA_PK_QA_SHOP`, `QA_PK_QA_MARKET`, `QA_PK_NOQAT`, `QA_PK_ARAB_BACKUP`, `QA_OPERATOR_TOKEN` | `QA_REISSUE_PUBLIC_KEY` |
+| `production-qa` | `SEDRA_QA_AUTH_SECRET`, `QA_PK_QA_SHOP`, `QA_PK_QA_MARKET`, `QA_OPERATOR_TOKEN` (`QA_PK_NOQAT` and `QA_PK_ARAB_BACKUP` are no longer read; the owner deletes them) | `QA_REISSUE_PUBLIC_KEY` |
 | `production-deploy` | `CLOUDFLARE_WORKERS_DEPLOY_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | none |
 
 1. `1-prepare.sh`: creates `production-qa` and `production-deploy` (required reviewer `sfoulad`, administrator
@@ -574,3 +575,24 @@ details). These workflows use exactly these environments and names, and nothing 
 
 Already done (2026-11-30): `SEDRA_QA_AUTH_SECRET_SHA256` in Railway, #43 deployed, `FOULAD_DEV_AUTH_SECRET`
 deleted from Railway production. Keep `NODE_ENV=production` on sedra-backend; QA confinement no longer depends on it.
+
+## QA scope: automated testing never touches real businesses (owner decision 2026-11-30)
+
+- **Permanent QA businesses:** `qa-shop`, `qa-market` and `qa-sedra-app-1`. They are the only businesses automated
+  suites write to. `noqat` and `arab-backup` are real Foulad businesses that are not migrating to Sedra and are not test businesses (owner decision 2026-11-30): no suite, fixture, workflow secret, monitor or
+  audit treats them as QA any more.
+- **Suites:** `foulad/tools/e2e/qa-allowlist.mjs` hard-refuses, before anything is sent, every write naming a business
+  outside the permanent list, and against production any session request naming a real business (real businesses
+  are public storefront GETs at most). Offline test: `node --test lib/qa-allowlist.test.mjs`.
+- **Core (`foulad/apps/backend/src/lib/foulad/qa-scope.ts`):** a QA session, a flagged test identity or a test
+  credential seats credentials only on permanent QA businesses; no credential spans test and non-test businesses;
+  a QA actor creates invitations and joins businesses (email-bound at sign-in or by code) only in QA businesses; QA
+  sessions keep only QA-business memberships. Refusals are 403 with `details.reason = "qa_credential_scope"` and an
+  audit row `qa.scope.refused` (status `denied`). Real owners and platform administrators are unaffected.
+- **Reserved handle:** `qa-isolation-probe` can never be created; negative isolation probes use it instead of a real
+  business handle.
+- The `test_business` flag, members, credentials and data of noqat and arab-backup are not changed by code or
+  migrations, and no customer, account or historical record is deleted. Revoking the QA credentials still seated
+  there and removing the suite owner seat are owner decisions after the review (`real_businesses_formerly_used_by_suites`
+  in the dry-run audit).
+- `seed-demo` (local development and CI only) refuses to run on a production runtime.

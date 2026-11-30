@@ -6,6 +6,7 @@
  */
 import fs from "node:fs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
+import { guardSecrets } from "./qa-allowlist.mjs"
 import crypto from "node:crypto"
 import { seededPlatformAdmin } from "./platform-admin-session.mjs"
 
@@ -15,9 +16,10 @@ const DEV = process.env.DEV_AUTH_SECRET
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
 const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)
 if (!local && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error(`Refusing to write booking test data to ${BASE} without ALLOW_DEMO_MUTATIONS=1`); process.exit(2) }
+guardSecrets(S, { local }) // permanent QA businesses only; installs the write guard
 const T = "qa-shop"
 const PK = S.tenants[T].publishable_key
-const OTHER = "noqat"
+const OTHER = "qa-market" // another permanent QA business (noqat is a real business, owner decision 2026-11-30)
 const OTHER_PK = S.tenants[OTHER].publishable_key
 const rid = () => crypto.randomBytes(5).toString("hex")
 const results = []

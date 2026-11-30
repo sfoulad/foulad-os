@@ -146,6 +146,11 @@ with the query in step 1 or in the audit log, follow steps 2 to 4 (refund note "
 no longer available"), and tell the business which shopper was refunded so they can order again with another
 option.
 
+**Phone session, older account email** (ADR 0017): `Reason: checkout_email_required` in the log and an audit row
+`checkout.complete.email_refused` (cart id): a phone session's cart still carried the account's older email at
+completion, also at a payment webhook, which is then refunded. The shopper enters an email for the order and pays
+again; nothing else needs doing.
+
 ## Restore
 
 ```bash

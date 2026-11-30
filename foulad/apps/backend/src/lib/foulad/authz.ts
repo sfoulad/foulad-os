@@ -54,6 +54,10 @@ export type Actor = {
   qaSessionId?: string
   /** Confined to test businesses (QA sessions, developer sessions on production); kept across approvals. */
   testConfined?: boolean
+  /** API credentials: a test credential (qa-scope.ts), usable on permanent QA businesses only. */
+  qaCredential?: boolean
+  /** API credentials: businesses where a test credential holds a seat but must be refused (403 qa_credential_scope). */
+  qaBlockedTenants?: string[]
 }
 
 /**

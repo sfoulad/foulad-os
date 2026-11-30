@@ -76,7 +76,7 @@ await check("business overview: per-currency sales with comparison, attention, t
   assert(Array.isArray(d.sales) && Array.isArray(d.attention) && Array.isArray(d.top_products) && d.website && d.is_sedra_revenue === false && d.previous_period, JSON.stringify(d).slice(0, 300))
   const p = await ai("reports.product_performance", { period: "last_30_days", limit: 5 })
   assert(p.json.ok && Array.isArray(p.json.data.products), "product performance")
-  const other = await ai("reports.business_overview", {}, false, "foulad-store")
+  const other = await ai("reports.business_overview", {}, false, "qa-isolation-probe") // reserved probe handle, never a real business
   assert(other.status === 403, `another business ${other.status}`)
 })
 

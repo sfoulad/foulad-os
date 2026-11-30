@@ -59,7 +59,7 @@ Because these values are stored on the share, changing a commission rate later n
 
 The commercial businesses are **Foulad Store**, **Midad Store** and the **Sedra Marketplace**. Automated tests never write to them.
 
-Test businesses (`is_test_business: true`): `qa-shop`, `qa-market` (the QA marketplace the suites use for vendors, orders and participations), `noqat`, `arab-backup`, and businesses the suites create through applications, which are approved with `test_business: true`. A platform admin sets the flag with `POST /sedra/app/admin/tenants/{id} {test_business}`, which is audited. A `qa-` handle can never be unflagged, and the Sedra Marketplace can never be flagged.
+Test businesses (`is_test_business: true`): the permanent QA businesses `qa-shop`, `qa-market` (the QA marketplace the suites use for vendors, orders and participations) and `qa-sedra-app-1` (Sedra-App's QA business), and businesses the suites create through applications or onboarding, which are created as test businesses. `noqat` and `arab-backup` are real Foulad businesses that are not migrating to Sedra and are not test businesses (owner decision 2026-11-30): automated tests never use them, and their external websites and services are unaffected. A platform admin sets the flag with `POST /sedra/app/admin/tenants/{id} {test_business}`, which is audited. A `qa-` handle can never be unflagged, and the Sedra Marketplace can never be flagged.
 
 Test businesses:
 - are excluded from production reports, dashboards and merchant counts;

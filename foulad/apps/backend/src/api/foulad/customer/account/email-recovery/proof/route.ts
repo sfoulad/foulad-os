@@ -6,4 +6,4 @@ import { createRecoveryProof } from "../../../../../../lib/foulad/account-recove
  * signed in NOW (within 10 minutes) with a method that proves the contested address; returns a one-time proof code
  * (15 minutes) to give to Sedra support. 403 proof_method_required / recent_auth_required; 409 nothing_to_recover.
  */
-export const POST = route({ limit: 5 }, async (req, _b, id) => createRecoveryProof(req.scope, id!, (req as any).auth_context, req.headers.authorization))
+export const POST = route({ limit: 5, stepUp: "never" }, async (req, _b, id) => createRecoveryProof(req.scope, id!, (req as any).auth_context, req.headers.authorization))

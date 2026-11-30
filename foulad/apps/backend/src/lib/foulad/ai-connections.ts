@@ -8,6 +8,7 @@ import { FouladError } from "./errors"
 import { generateSecret } from "./keys"
 import { apiClientsOfTenants, issueApiClient, listAllRows } from "./api-clients"
 import { hasRole, type Actor } from "./authz"
+import { blockedTenantsForCredential, credentialUseRefused } from "./qa-scope"
 
 /**
  * Connecting an AI assistant (Claude or another MCP client) to ONE business, without anyone handling a token:
@@ -63,6 +64,10 @@ export async function redeemConnectCode(c: C, code: string, clientName?: string)
   const [cl] = await svc.listApiClients({ id: rows[0].id }, { take: 1 })
   const conn = cl.scopes?.connect
   if (!conn || new Date(conn.expires_at).getTime() < Date.now()) throw new FouladError("unauthenticated", "This connect code expired. Create a new one in the Sedra app.", { reason: "expired" })
+  // QA scope (qa-scope.ts): a test credential's code is never redeemed for a business outside the permanent QA list.
+  const seatIds = (await svc.listTenantMembers({ actor_type: "api_client", actor_id: cl.id }, { take: 100 })).map((m: any) => m.tenant_id)
+  const blocked = await blockedTenantsForCredential(c, cl, seatIds)
+  if (blocked.length) throw await credentialUseRefused(c, { type: "api_client", id: cl.id }, blocked[0], "connect_code.redeem", { blocked: blocked.length })
   const secret = generateSecret("ai")
   const { connect: _c, ...rest } = cl.scopes ?? {}
   // connect: null explicitly (JSON updates merge keys), so the code can never be used again.

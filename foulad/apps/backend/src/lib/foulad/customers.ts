@@ -8,7 +8,7 @@ import { audit } from "./admin-audit"
 import { resolveAddress } from "./website-address"
 import type { Actor } from "./authz"
 import { isLocalDevelopment } from "./runtime-env"
-import { assertCustomerTokenCurrent } from "./customer-auth"
+import { AMR_OF, assertCustomerTokenCurrent } from "./customer-auth"
 import { testEmailSql } from "./test-accounts"
 import { testBusinessSql } from "./test-business"
 
@@ -306,14 +306,14 @@ export async function tenantOfHost(c: C, host: string) {
   return null
 }
 
-export async function startHandoff(c: C, authCtx: { actor_id: string; auth_identity_id: string }, host: string, codeChallenge: string, authTime: number | null = null, authorization?: string) {
+export async function startHandoff(c: C, authCtx: { actor_id: string; auth_identity_id: string }, host: string, codeChallenge: string, authTime: number | null = null, sfSince: number | null = null, authorization?: string) {
   // A revoked token (support recovery) cannot carry its session to another store.
   await assertCustomerTokenCurrent(c, authCtx.actor_id, authorization)
   if (!/^[A-Za-z0-9_-]{43}$/.test(codeChallenge)) throw new FouladError("invalid_input", "code_challenge must be BASE64URL(SHA-256(code_verifier))")
   const dest = await tenantOfHost(c, host)
   if (!dest) throw new FouladError("invalid_input", "Unknown store host", { reason: "unknown_host" })
   const code = `sdr_ho_${crypto.randomBytes(24).toString("base64url")}`
-  await cacheSet(c, `sedra:handoff:${sha256url(code)}`, { customer_id: authCtx.actor_id, auth_identity_id: authCtx.auth_identity_id, host: host.toLowerCase(), challenge: codeChallenge, auth_time: authTime })
+  await cacheSet(c, `sedra:handoff:${sha256url(code)}`, { customer_id: authCtx.actor_id, auth_identity_id: authCtx.auth_identity_id, host: host.toLowerCase(), challenge: codeChallenge, auth_time: authTime, sf_since: sfSince })
   return { code, expires_in: HANDOFF_TTL_S, host: host.toLowerCase() }
 }
 
@@ -328,8 +328,12 @@ export async function exchangeHandoff(c: C, tenantId: string, code: string, veri
   if (ai.app_metadata?.customer_id !== h.customer_id) throw new FouladError("unauthenticated", "Account changed", { reason: "invalid_code" })
   const { http } = c.resolve(ContainerRegistrationKeys.CONFIG_MODULE).projectConfig
   const pi = ai.provider_identities?.[0]
+  // sedra_amr is derived from the auth identity's method here (never copied from the inbound token). A phone session
+  // keeps its window (sf_since); a phone method without one gets the sign-in time, or now (nothing older visible).
+  const amr = pi ? AMR_OF[pi.provider] : undefined
+  const sfSince = amr === "phone" ? (typeof h.sf_since === "number" ? h.sf_since : typeof h.auth_time === "number" ? h.auth_time : Math.floor(Date.now() / 1000)) : null
   const token = generateJwtToken(
-    { actor_id: h.customer_id, actor_type: "customer", auth_identity_id: ai.id, ...(pi ? { auth_provider: pi.provider } : {}), ...(typeof h.auth_time === "number" ? { auth_time: h.auth_time } : {}), mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { ...(ai.app_metadata ?? {}), customer_id: h.customer_id }, user_metadata: pi?.user_metadata ?? {} },
+    { actor_id: h.customer_id, actor_type: "customer", auth_identity_id: ai.id, ...(pi ? { auth_provider: pi.provider } : {}), ...(typeof h.auth_time === "number" ? { auth_time: h.auth_time } : {}), ...(amr ? { sedra_amr: amr } : {}), ...(sfSince ? { sf_since: sfSince } : {}), mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { ...(ai.app_metadata ?? {}), customer_id: h.customer_id }, user_metadata: pi?.user_metadata ?? {} },
     { secret: http.jwtSecret!, expiresIn: http.jwtExpiresIn, jwtOptions: http.jwtOptions } as any
   )
   if (tenantId && tenantId !== "local" && !(await TenantScope.hasCustomer(c, tenantId, h.customer_id))) {
