@@ -151,7 +151,7 @@ export class Store {
     return this.call("POST", `/store/carts/${cartId}/complete`, undefined, { auth: true })
   }
   order(id: string) {
-    return this.call("GET", `/store/orders/${id}?fields=id,display_id,status,currency_code,total,subtotal,tax_total,shipping_total,discount_total,item_discount_total,credit_line_total,email,created_at,*items,*shipping_methods`, undefined, { auth: true }).then((r) => r.order)
+    return this.call("GET", `/store/orders/${id}?fields=id,display_id,status,currency_code,total,subtotal,tax_total,shipping_total,discount_total,item_discount_total,credit_line_total,email,created_at,payment_status,*items,*shipping_methods,shipping_address.*`, undefined, { auth: true }).then((r) => r.order)
   }
   myOrders() {
     return this.call("GET", "/store/sedra/orders", undefined, { auth: true }).then((r) => r.orders)
