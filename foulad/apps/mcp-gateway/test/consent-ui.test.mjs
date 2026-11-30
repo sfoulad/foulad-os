@@ -17,7 +17,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "consent-ui-"))
 for (const m of ["authorize", "security", "i18n"]) await build({ entryPoints: [path.join(here, `../src/${m}.ts`)], bundle: true, format: "esm", platform: "neutral", outfile: path.join(dir, `${m}.mjs`), logLevel: "silent" })
 const { authorizeHandler } = await import(pathToFileURL(path.join(dir, "authorize.mjs")).href)
 const { appleJsUrl, csp, errorRef, scopesForAccess, sealSession } = await import(pathToFileURL(path.join(dir, "security.mjs")).href)
-const { negotiate, pickLocale } = await import(pathToFileURL(path.join(dir, "i18n.mjs")).href)
+const { groupOf, negotiate, own, pickLocale } = await import(pathToFileURL(path.join(dir, "i18n.mjs")).href)
 
 const PROD = "https://mcp.sedra.one"
 const KEY = "k".repeat(40)
@@ -67,7 +67,8 @@ function kv() {
   const m = new Map()
   return { get: async (k) => m.get(k) ?? null, put: async (k, v) => { m.set(k, v) }, delete: async (k) => { m.delete(k) }, _m: m }
 }
-const claim = { idFromName: (n) => n, get: () => ({ fetch: async () => new Response("claimed") }) }
+const claims = []
+const claim = { idFromName: (n) => n, get: (id) => ({ fetch: async (_u, init) => { claims.push({ id, method: init?.method ?? "GET" }); return new Response("claimed") } }) }
 async function env(extra = {}) {
   const e = { OAUTH_KV: kv(), AUTHZ_CLAIM: claim, PUBLIC_URL: PROD, FOULAD_API_URL: "https://api.sedra.test", SESSION_ENCRYPTION_KEY: KEY,
     GOOGLE_WEB_CLIENT_ID: "123456789012-dummywebclientid000000000000000.apps.googleusercontent.com", APPLE_SERVICES_ID: "com.example.dummy.web", ...extra }
@@ -78,10 +79,10 @@ async function env(extra = {}) {
 }
 const cookie = `__Host-sedra_sid=${SID}`
 const consent = async (e, headers = {}, q = "") => authorizeHandler.fetch(new Request(`${PROD}/authorize/consent?s=${S}${q}`, { headers: { cookie, ...headers } }), e)
-const submit = (e, fields) => {
+const submit = (e, fields, headers = {}) => {
   const body = new URLSearchParams({ s: S, csrf: CSRF, tenant: "ten_1", decision: "approve", days: "90" })
   for (const [k, v] of fields) body.append(k, v)
-  return authorizeHandler.fetch(new Request(`${PROD}/authorize/consent`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: PROD, "sec-fetch-site": "same-origin", cookie }, body }), e)
+  return authorizeHandler.fetch(new Request(`${PROD}/authorize/consent`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: PROD, "sec-fetch-site": "same-origin", cookie, ...headers }, body }), e)
 }
 /** Runs fn while capturing console.log lines. */
 async function logs(fn) {
@@ -257,4 +258,89 @@ test("a cancelled Apple sign-in is a notice on the sign-in page, not an error pa
   const html = await res.text()
   assert.ok(html.includes("تم إلغاء تسجيل الدخول عبر Apple"))
   assert.ok(!html.includes("data-ref"))
+})
+
+test("no permission left for the access level: the page asks again (en/ar); Core is never called and nothing is claimed", async () => {
+  for (const [access, fields] of [
+    ["read_only", [["scope", "catalog:write"], ["scope", "orders:write"]]], // only greyed-out writes were posted
+    ["read_only", []],
+    ["assistant", []],
+  ]) {
+    for (const [lang, msg] of [["en", "Choose at least one permission."], ["ar", "اختر صلاحية واحدة على الأقل."]]) {
+      core.authorizations.length = 0; claims.length = 0
+      const e = await env()
+      const res = await submit(e, [["access", access], ...fields], { "accept-language": lang })
+      const label = `${access} ${JSON.stringify(fields)} ${lang}`
+      assert.equal(res.status, 400, label)
+      const html = await res.text()
+      assert.ok(html.includes(`<p class="err" role="alert">${msg}</p>`), label)
+      assert.match(html, /<form class="consent"/, `${label}: the consent form is shown again`)
+      assert.equal(core.authorizations.length, 0, `${label}: Core not called`)
+      assert.equal(claims.length, 0, `${label}: authorization not claimed`)
+      assert.ok(await e.OAUTH_KV.get(`authz:${S}`), `${label}: the authorization is kept for a retry`)
+    }
+  }
+  // Whatever is sent to Core is always an explicit, non-empty list.
+  core.authorizations.length = 0
+  await submit(await env(), [["access", "read_only"], ["scope", "reports:read"]])
+  assert.deepEqual(core.authorizations[0].scopes, ["reports:read"])
+})
+
+test("client name, business name and Core texts are escaped (no markup or attribute injection)", async () => {
+  const XSS = `<script>alert(1)</script>"><img src=x onerror=alert(2)>`
+  const ESC = "&lt;script&gt;alert(1)&lt;/script&gt;&quot;&gt;&lt;img src=x onerror=alert(2)&gt;"
+  const saved = JSON.stringify(options)
+  options.businesses = [
+    { tenant_id: `ten_${XSS}`, name: `Shop ${XSS}`, can_authorize: true, role: `owner${XSS}`, existing_connections: [] },
+    { tenant_id: "ten_2", name: "Other", can_authorize: false, reason: `odd${XSS}`, role: "viewer" },
+  ]
+  options.access_levels = [
+    { key: "read_only", label: { en: "Read only" }, default: true, scopes: [{ ...READ[0], en: `Read ${XSS}`, ar: `قراءة ${XSS}`, scope: READ[0].scope }] },
+    { key: "assistant", label: { en: "Assistant" }, scopes: [{ ...READ[0], en: `Read ${XSS}`, ar: `قراءة ${XSS}` }, info("catalog:write", `Write ${XSS}`, `كتابة ${XSS}`, `catalog${XSS}`)] },
+    { key: `custom${XSS}`, label: { en: `Custom ${XSS}`, ar: `مخصص ${XSS}` }, scopes: [] },
+  ]
+  options.human_only = [{ en: `Human ${XSS}`, ar: `بشري ${XSS}` }]
+  try {
+    for (const lang of ["en", "ar"]) {
+      const e = await env()
+      const st = JSON.parse(await e.OAUTH_KV.get(`authz:${S}`))
+      st.client = { ...st.client, name: `Claude ${XSS}` }
+      st.oauthReq.redirectUri = "https://claude.ai/api/mcp/auth_callback"
+      await e.OAUTH_KV.put(`authz:${S}`, JSON.stringify(st))
+      const html = await (await consent(e, { "accept-language": lang })).text()
+      for (const bad of ["<script>alert", "<img src=x", "onerror=alert(2)>"]) { const i = html.indexOf(bad); assert.ok(i < 0, `${lang}: ${bad} not rendered as markup: ${html.slice(Math.max(0, i - 120), i + 40)}`) }
+      // Every injected value is present, escaped: client name, business name, role, reason, access label and key,
+      // permission description, human-only text and the business id in its attribute.
+      const count = html.split(ESC).length - 1
+      assert.ok(count >= 8, `${lang}: escaped occurrences ${count}`)
+      assert.ok(html.includes(`Claude ${ESC}`), `${lang}: client name escaped`)
+      assert.ok(html.includes(`Shop ${ESC}`), `${lang}: business name escaped`)
+      assert.ok(html.includes(`value="ten_${ESC}"`), `${lang}: business id escaped in its attribute`)
+      // The sign-in page shows the client name too.
+      const login = await (await authorizeHandler.fetch(new Request(`${PROD}/authorize/resume?s=${S}`, { headers: { "accept-language": lang } }), e)).text()
+      assert.ok(!login.includes("<script>alert") && login.includes(`Claude ${ESC}`), `${lang}: sign-in page escapes the client name`)
+    }
+  } finally { Object.assign(options, JSON.parse(saved)) }
+})
+
+test("lookups by outside values use own keys only (never Object.prototype)", async () => {
+  assert.equal(groupOf("__proto__:read", "__proto__"), "operations")
+  assert.equal(groupOf("constructor:read", "toString"), "operations")
+  assert.equal(groupOf("x:read", "marketing"), "promotions")
+  assert.equal(own({ a: 1 }, "__proto__"), undefined)
+  assert.equal(own({ a: 1 }, "hasOwnProperty"), undefined)
+  assert.equal(own({ a: 1 }, "a"), 1)
+  const saved = JSON.stringify(options)
+  options.businesses = [
+    { tenant_id: "ten_1", name: "Shop", can_authorize: true, role: "constructor", existing_connections: [] },
+    { tenant_id: "ten_2", name: "Other", can_authorize: false, reason: "__proto__", role: "viewer" },
+  ]
+  options.access_levels = [{ ...options.access_levels[0] }, { ...options.access_levels[1] }, { key: "toString", label: { en: "Odd level" }, scopes: [] }]
+  try {
+    const html = await (await consent(await env())).text()
+    assert.ok(html.includes("Your role: constructor"))
+    assert.ok(html.includes("<small>__proto__</small>"))
+    assert.ok(html.includes("<strong>Odd level</strong>"))
+    assert.ok(!/function|\[object/.test(html.replace(/<style>[\s\S]*?<\/style>/, "")), "no prototype value rendered")
+  } finally { Object.assign(options, JSON.parse(saved)) }
 })

@@ -6,7 +6,7 @@ import {
   loginStates, openSession, readCookie, scopesForAccess, sealSession, sessionCookie, sessionCookieName, sessionsAllowed, sessionTtl, signedCimdHeaders, signedClientIpHeaders, unverifiedIdTokenNonce,
   type ClientIdentity, type Locale,
 } from "./security"
-import { isLocale, negotiate, pickLocale, t } from "./i18n"
+import { isLocale, negotiate, own, pickLocale, t } from "./i18n"
 import { accessOptions, clientHeader as renderClientHeader, errorPage, esc, page as renderPage, permissionGroups, providerButtons, type ErrorKind, type PageOpts, type View } from "./pages"
 
 /**
@@ -300,7 +300,7 @@ ${anyLogin ? "" : `<p>${T.noLoginHint}</p>`}
     { scripts: buttons.scripts, head: buttons.head, status })
 }
 
-async function consentPage(env: Env, request: Request, s: string, st: AuthzState, sess: Live, message?: string) {
+async function consentPage(env: Env, request: Request, s: string, st: AuthzState, sess: Live, message?: string, status = 200) {
   const v = pageView(env, request, st, `/authorize/consent?s=${encodeURIComponent(s)}`)
   const T = t(v.locale)
   const q = new URLSearchParams({ client_name: st.client.name ?? "", client_id: st.client.client_id, redirect_uri: st.oauthReq.redirectUri })
@@ -316,14 +316,14 @@ async function consentPage(env: Env, request: Request, s: string, st: AuthzState
   const assistantScopes = access.find((a) => a.key === "assistant")?.scopes ?? []
   const readScopes = new Set<string>((access.find((a) => a.key === "read_only")?.scopes ?? []).map((x: any) => x.scope))
   const mine = (b: any) => (b.existing_connections ?? []).filter((x: any) => x.authorized_by_me)
-  const role = (r: string) => esc(T.roles[r] ?? r)
+  const role = (r: string) => esc(own(T.roles, r) ?? r)
   const body = `<h1>${T.consentH1}</h1>${clientHeader(st, v.locale)}
 <div class="who"><span>${T.signedInAs} <strong><bdi>${esc(name)}</bdi></strong></span><form method="post" action="/authorize/signout"><input type="hidden" name="s" value="${esc(s)}">${csrfField(st)}<button class="link" type="submit">${T.notYou}</button></form></div>
 ${message ? `<p class="err" role="alert">${esc(message)}</p>` : ""}
 ${!o.businesses.length ? `<p class="err">${T.noBusiness}</p><p>${T.createBusiness}</p>` : `
 <form class="consent" method="post" action="/authorize/consent"><input type="hidden" name="s" value="${esc(s)}">${csrfField(st)}
 <h2 id="h-business">${T.business}</h2><div role="radiogroup" aria-labelledby="h-business">
-${o.businesses.map((b: any) => `<label class="opt${b.can_authorize ? "" : " disabled"}"><input type="radio" name="tenant" value="${esc(b.tenant_id)}" ${b.can_authorize ? "" : "disabled"} ${b.can_authorize && b.tenant_id === usable[0]?.tenant_id ? "checked" : ""} required><span><bdi>${esc(b.name)}</bdi>${b.is_test_business ? ` (${T.test})` : ""}<small>${b.can_authorize ? `${T.yourRole} ${role(b.role)}` : esc(T.reasons[b.reason] ?? b.reason)}${mine(b).length ? ` · ${T.connectedBefore(mine(b).length)}` : ""}</small></span></label>`).join("")}</div>
+${o.businesses.map((b: any) => `<label class="opt${b.can_authorize ? "" : " disabled"}"><input type="radio" name="tenant" value="${esc(b.tenant_id)}" ${b.can_authorize ? "" : "disabled"} ${b.can_authorize && b.tenant_id === usable[0]?.tenant_id ? "checked" : ""} required><span><bdi>${esc(b.name)}</bdi>${b.is_test_business ? ` (${T.test})` : ""}<small>${b.can_authorize ? `${T.yourRole} ${role(b.role)}` : esc(own(T.reasons, b.reason) ?? b.reason)}${mine(b).length ? ` · ${T.connectedBefore(mine(b).length)}` : ""}</small></span></label>`).join("")}</div>
 ${usable.some((b: any) => mine(b).length) ? `<label class="opt"><input type="checkbox" name="replace" value="1"><span>${T.replace}<small>${T.replaceHelp}</small></span></label>` : ""}
 <h2 id="h-access">${T.access}</h2>
 ${accessOptions(v.locale, access)}
@@ -333,7 +333,7 @@ ${permissionGroups(v.locale, assistantScopes, readScopes)}
 <label for="d">${T.expiresAfter}</label><select id="d" name="days"><option value="30">${T.days30}</option><option value="90" selected>${T.days90}</option><option value="180">${T.days180}</option><option value="365">${T.year1}</option></select>
 <div class="row"><button class="ghost" type="submit" name="decision" value="deny" formnovalidate>${T.deny}</button><button type="submit" name="decision" value="approve" ${usable.length ? "" : "disabled"}>${T.allow}</button></div>
 <p class="kv">${T.changeLater}</p></form>`}`
-  return page(v, T.consentTitle, body)
+  return page(v, T.consentTitle, body, { status })
 }
 
 /* ---------------------------------------------------------------- handler */
@@ -521,20 +521,23 @@ document.getElementById("verify").onclick=function(){if(!conf){e.textContent=d.s
       const sess = await sessionToken(env, request, { validate: true })
       if (sess === "unavailable") return unavailable(V(st), "core_session_unreachable")
       if (!sess || st.sid !== sess.sid || !st.user_id || st.user_id !== sess.user_id) return loginPage(env, request, s, st, t(V(st).locale).signInAgain)
-      // Claim the authorization atomically before Core creates anything: a double submit gets nothing.
-      if (!(await claimAuthorization(env.AUTHZ_CLAIM, s))) return expired(V(st), "already_claimed")
-      await env.OAUTH_KV.delete(`authz:${s}`)
       const tenant = f("tenant")
       const access = f("access") === "assistant" ? "assistant" : "read_only"
       // Read only never carries a write permission, whatever the form posted (the page only greys them out with CSS);
       // Core intersects with the access level again.
       const scopes = scopesForAccess(access, (form?.getAll("scope") ?? []).map(String))
+      // Nothing ticked (for this access level): ask again. Never send an empty or missing list, which an older Core
+      // widened to every permission of the access level; Core now refuses it too (no_scopes).
+      if (!scopes.length) return consentPage(env, request, s, st, sess, t(V(st).locale).noScopes, 400)
+      // Claim the authorization atomically before Core creates anything: a double submit gets nothing.
+      if (!(await claimAuthorization(env.AUTHZ_CLAIM, s))) return expired(V(st), "already_claimed")
+      await env.OAUTH_KV.delete(`authz:${s}`)
       const r = await core(env, request, "/sedra/app/ai/authorizations", {
         cimd: cimdOf(st),
         token: sess.access,
         body: {
           tenant, access,
-          scopes: scopes.length ? scopes : undefined, intersect_scopes: true,
+          scopes, intersect_scopes: true,
           expires_in_days: Math.min(365, Math.max(1, Number(f("days")) || 90)),
           client: { name: st.client.name ?? undefined, client_id: st.client.client_id, redirect_uri: st.oauthReq.redirectUri },
           ...(f("replace") === "1" ? { replace_connection_id: await replaceTarget(env, request, sess.access, st, tenant) } : {}),

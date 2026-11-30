@@ -7,7 +7,7 @@
  * write permissions with :has(). The server never relies on that: it drops write permissions under read only.
  */
 import { appleJsUrl, csp, errorRef, GOOGLE_GSI, referrerPolicy, type ClientIdentity, type Locale, type PageScripts } from "./security"
-import { dirOf, groupOf, GROUP_ORDER, langCookie, t, type Group } from "./i18n"
+import { dirOf, groupOf, GROUP_ORDER, langCookie, own, t, type Group } from "./i18n"
 
 export const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!)
 
@@ -220,7 +220,7 @@ export function accessOptions(locale: Locale, access: AccessLevel[]) {
   const T = t(locale)
   const known: Record<string, [string, string]> = { read_only: [T.readOnly, T.readOnlyHelp], assistant: [T.assistant, T.assistantHelp] }
   return `<div class="access" role="radiogroup" aria-labelledby="h-access">${access.map((a) => {
-    const [title, help] = known[a.key] ?? [(locale === "ar" ? a.label?.ar : a.label?.en) ?? a.label?.en ?? a.key, ""]
+    const [title, help] = own(known, a.key) ?? [(locale === "ar" ? a.label?.ar : a.label?.en) ?? a.label?.en ?? a.key, ""]
     return `<label class="opt"><input type="radio" name="access" value="${esc(a.key)}" ${a.default ? "checked" : ""} required><span><strong>${esc(title)}</strong>${help ? `<small>${esc(help)}</small>` : ""}</span></label>`
   }).join("")}</div>`
 }

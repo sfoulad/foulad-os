@@ -10,7 +10,7 @@ import { generateSecret } from "../keys"
 import { issueApiClient, revokeApiClient } from "../api-clients"
 import { approveRequest, pendingRequestsFor, rejectRequest, requestConsoleChange, requestConsoleIssuance, PENDING_TTL_DAYS } from "../api-client-consent"
 import { appActor } from "../app-auth"
-import { authorizationOptions, authorizeAssistant } from "../ai-authorization"
+import { AuthorizeBody, authorizationOptions, authorizeAssistant } from "../ai-authorization"
 import { looksLikeApiCredential, merchantOnlyActor, mustBeMerchantOnly, usableBy } from "../merchant-only"
 import { appRoute } from "../../../api/foulad/app/_route"
 import { GET as catalogRoute } from "../../../api/foulad/agent/capabilities/route"
@@ -301,6 +301,25 @@ describe("ADR 0015: no MCP credential for a business the person does not own by 
     // Without intersect_scopes a write scope under read only is an error, never granted.
     await expect(authorizeAssistant(c, owner, { tenant: "shop-b", access: "read_only", scopes: posted, expires_in_days: 1, client: { name: "Claude" } } as any)).rejects.toMatchObject({ code: "invalid_input" })
     expect(clients.length).toBe(before)
+  })
+
+  it("no permission chosen on a consent page is refused (no_scopes), never widened to the access level", async () => {
+    const { c, clients } = container()
+    const owner: Actor = { type: "user", id: "user_o", scopes: "*", platformAdmin: false, memberships: { ten_b: "owner" } }
+    const az = (extra: Record<string, unknown>) => authorizeAssistant(c, owner, { tenant: "shop-b", expires_in_days: 1, client: { name: "Claude" }, ...extra } as any)
+    for (const access of ["read_only", "assistant"]) {
+      // Consent flow (intersect_scopes): missing or empty scopes.
+      for (const scopes of [undefined, []]) await expect(az({ access, scopes, intersect_scopes: true })).rejects.toMatchObject({ code: "invalid_input", details: { reason: "no_scopes" } })
+      // An explicitly empty list is refused for any caller.
+      await expect(az({ access, scopes: [] })).rejects.toMatchObject({ code: "invalid_input", details: { reason: "no_scopes" } })
+    }
+    expect(clients).toHaveLength(0)
+    // The schema lets an empty list through to that check (so the reason is no_scopes, not a generic validation error).
+    expect(AuthorizeBody.safeParse({ tenant: "shop-b", access: "assistant", scopes: [], client: { name: "Claude" } }).success).toBe(true)
+    // A direct API call that omits scopes (no intersect_scopes) keeps the access level's default.
+    const d = await az({ access: "read_only" })
+    expect(d.connection.scopes.length).toBeGreaterThan(1)
+    expect(d.connection.scopes.every((s: string) => s.endsWith(":read"))).toBe(true)
   })
 
   it("an owner who is not an administrator is unaffected; a non-owner member is refused", async () => {

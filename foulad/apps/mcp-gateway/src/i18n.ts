@@ -92,7 +92,7 @@ const en = {
   alwaysYours: "Always yours to decide", expiresAfter: "Connection expires after",
   days30: "30 days", days90: "90 days", days180: "180 days", year1: "1 year",
   deny: "Deny", allow: "Allow", changeLater: "You can change permissions or disconnect at any time in the Sedra app (AI &amp; Integrations).",
-  notAccepted: "Sedra did not accept this authorization.",
+  notAccepted: "Sedra did not accept this authorization.", noScopes: "Choose at least one permission.",
   groups: { catalog: "Catalog", inventory: "Inventory", orders: "Orders", customers: "Customers", promotions: "Promotions", reports: "Reports", website: "Website", operations: "Operations", bookings: "Bookings" },
   roles: { owner: "Owner", manager: "Manager", staff: "Staff", viewer: "Viewer" } as Record<string, string>,
   reasons: { owner_only: "Only the owner can connect an assistant", business_suspended: "Business not active", phone_verification_required: "Verify your mobile number in the Sedra app first" } as Record<string, string>,
@@ -143,7 +143,7 @@ const ar: Strings = {
   alwaysYours: "قرارات تبقى لك دائمًا", expiresAfter: "تنتهي صلاحية الربط بعد",
   days30: "30 يومًا", days90: "90 يومًا", days180: "180 يومًا", year1: "سنة واحدة",
   deny: "رفض", allow: "سماح", changeLater: "يمكنك تغيير الصلاحيات أو فصل الربط في أي وقت من تطبيق سدرة (الذكاء الاصطناعي والتكاملات).",
-  notAccepted: "لم تقبل سدرة هذا التفويض.",
+  notAccepted: "لم تقبل سدرة هذا التفويض.", noScopes: "اختر صلاحية واحدة على الأقل.",
   groups: { catalog: "المنتجات", inventory: "المخزون", orders: "الطلبات", customers: "العملاء", promotions: "العروض", reports: "التقارير", website: "الموقع", operations: "العمليات", bookings: "الحجوزات" },
   roles: { owner: "المالك", manager: "مدير", staff: "موظف", viewer: "مشاهد" },
   reasons: { owner_only: "يمكن للمالك فقط ربط مساعد", business_suspended: "النشاط التجاري غير نشط", phone_verification_required: "وثّق رقم جوالك في تطبيق سدرة أولًا" },
@@ -159,5 +159,10 @@ export type Group = (typeof GROUP_ORDER)[number]
 const GROUP_OF: Record<string, Group> = { catalog: "catalog", inventory: "inventory", orders: "orders", customers: "customers", marketing: "promotions", promotions: "promotions", reports: "reports", website: "website", storefront: "website", bookings: "bookings" }
 /** The category of a permission: Core's group, else the scope's resource; anything unknown is Operations. */
 export function groupOf(scope: string, coreGroup?: string | null): Group {
-  return GROUP_OF[String(coreGroup ?? "")] ?? GROUP_OF[scope.split(":")[0]] ?? "operations"
+  return own(GROUP_OF, String(coreGroup ?? "")) ?? own(GROUP_OF, scope.split(":")[0]) ?? "operations"
+}
+
+/** A table lookup by a value from outside (Core, the request): own keys only, never Object.prototype ("__proto__"). */
+export function own<V>(table: Record<string, V>, key: string | null | undefined): V | undefined {
+  return typeof key === "string" && Object.hasOwn(table, key) ? table[key] : undefined
 }

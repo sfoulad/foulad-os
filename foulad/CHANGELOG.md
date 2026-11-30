@@ -7,6 +7,7 @@
 - Read only switches the write permissions off on the page (CSS only); the gateway drops write scopes under read only and Core intersects again.
 - Permissions grouped by category with plain-language descriptions; scope ids under "Technical details".
 - Error pages explain the cause and show a random reference that is logged with the reason.
+- Fix: unticking every permission on the consent page no longer grants the whole access level. The gateway asks again, and Core refuses a consent request (`intersect_scopes`) without scopes, and an empty list from any caller, with `no_scopes`.
 
 ## foulad-v0.1.0 (2026-11-28)
 
