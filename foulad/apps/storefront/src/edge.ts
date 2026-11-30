@@ -18,8 +18,13 @@ export type CallTiming = { name: string; ms: number; cache: CacheStatus; status:
 
 /** How long a public read may be served stale when Core is failing or too slow. */
 export const STALE_IF_ERROR_S = 6 * 60 * 60
+/**
+ * Site resolution (address or host to business) is served stale for 15 minutes at most: during an outage a removed
+ * domain or a suspended business must not keep being served for hours.
+ */
+export const RESOLVE_STALE_IF_ERROR_S = 15 * 60
 
-type Rule = { name: string; test: RegExp; fresh: number; swr: number }
+type Rule = { name: string; test: RegExp; fresh: number; swr: number; staleIfError?: number }
 /** The only Store API reads that may be cached at the edge (seconds). Anything not listed is never cached. */
 export const EDGE_RULES: Rule[] = [
   { name: "tenant", test: /^\/store\/sedra\/tenant$/, fresh: 60, swr: 60 },
@@ -27,7 +32,7 @@ export const EDGE_RULES: Rule[] = [
   { name: "categories", test: /^\/store\/sedra\/categories$/, fresh: 120, swr: 120 },
   { name: "products", test: /^\/store\/products$/, fresh: 30, swr: 30 },
   { name: "delivery", test: /^\/store\/sedra\/delivery-options$/, fresh: 60, swr: 60 },
-  { name: "resolve", test: /^\/sedra\/sites\/resolve$/, fresh: 60, swr: 60 },
+  { name: "resolve", test: /^\/sedra\/sites\/resolve$/, fresh: 60, swr: 60, staleIfError: RESOLVE_STALE_IF_ERROR_S },
 ]
 
 /** Query parameters that make a read personal or unpublished: such reads are never cached. */
@@ -140,7 +145,8 @@ export class Obs {
   serverTiming(totalMs: number) {
     const parts = this.calls.map((c) => `core-${c.name};dur=${c.ms};desc="${c.cache}"`)
     const coreMs = this.calls.length ? Math.max(...this.calls.map((c) => c.ms)) : 0
-    const cache = this.calls.some((c) => c.cache === "miss") ? "miss" : this.calls.some((c) => c.cache !== "bypass") ? "hit" : "none"
+    const any = (...s: CacheStatus[]) => this.calls.some((c) => s.includes(c.cache))
+    const cache = any("miss") ? "miss" : any("stale", "stale-if-error") ? "stale" : any("hit") ? "hit" : "none"
     parts.push(`cache;desc="${cache}"`, `core;dur=${coreMs}`, `total;dur=${totalMs}`)
     return parts.join(", ")
   }
@@ -257,14 +263,16 @@ export async function coreCall(r: CoreRequest): Promise<CoreResult> {
   const keyUrl = cache ? await cacheKeyUrl(parts) : ""
 
   let entry: Entry | null = l1.get(canon) ?? null
-  if (entry && now - entry.storedAt > (entry.fresh + entry.swr + STALE_IF_ERROR_S) * 1000) entry = null
+  const sie = rule.staleIfError ?? STALE_IF_ERROR_S
+  const tooOld = (e: Entry) => now - e.storedAt > (e.fresh + e.swr + sie) * 1000
+  if (entry && tooOld(entry)) entry = null
   if (entry && now - entry.storedAt < entry.fresh * 1000) return done({ status: 200, ok: true, json: parse(entry.body), cache: "hit" })
   if (cache) {
     try {
       const m = await cache.match(keyUrl)
       if (m) {
         const e: Entry = { storedAt: Number(m.headers.get("x-sedra-stored-at")), fresh: Number(m.headers.get("x-sedra-fresh")), swr: Number(m.headers.get("x-sedra-swr")), body: await m.text() }
-        if (!entry || e.storedAt > entry.storedAt) entry = e
+        if (!tooOld(e) && (!entry || e.storedAt > entry.storedAt)) entry = e
       }
     } catch {}
   }
@@ -287,7 +295,7 @@ export async function coreCall(r: CoreRequest): Promise<CoreResult> {
         const put = cache.put(keyUrl, new Response(body, {
           headers: {
             "content-type": "application/json",
-            "cache-control": `public, max-age=${fresh + rule.swr + STALE_IF_ERROR_S}`,
+            "cache-control": `public, max-age=${fresh + rule.swr + sie}`,
             "x-sedra-stored-at": String(e.storedAt), "x-sedra-fresh": String(fresh), "x-sedra-swr": String(rule.swr),
           },
         })).catch(() => undefined)

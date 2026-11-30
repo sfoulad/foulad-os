@@ -85,7 +85,8 @@ export class Store {
       this.memo.clear()
       return this.fetch_(method, path, body, opts)
     }
-    const m = `${opts.auth && this.customerToken ? "a" : "p"}:${path}`
+    // Cached and live reads of the same path are separate memo entries (a live read must never get a cached answer).
+    const m = `${opts.auth && this.customerToken ? "a" : "p"}:${opts.publicCache ? "c" : "l"}:${path}`
     let p = this.memo.get(m)
     if (!p) {
       p = this.fetch_(method, path, body, opts)
@@ -175,9 +176,16 @@ export class Store {
   paymentProviders() {
     return this.call("GET", "/store/sedra/payment-providers", undefined, { publicCache: true }).then((r) => r.payment_providers as { id: string; provider: string; name: string; mode: string }[]).catch(() => [])
   }
-  /** Enabled delivery options and pickup points (public, cached briefly). */
+  /** Enabled delivery options and pickup points (public, cached briefly): for display only. */
   deliveryOptions() {
     return this.call("GET", "/store/sedra/delivery-options", undefined, { publicCache: true }).then((r) => (r.options ?? []) as any[]).catch(() => [] as any[])
+  }
+  /**
+   * The same options read live from Core (no edge cache, no stale fallback), for decisions at checkout: an option the
+   * business just disabled must not stay selectable. Throws when Core cannot answer.
+   */
+  deliveryOptionsLive() {
+    return this.call("GET", "/store/sedra/delivery-options").then((r) => (r.options ?? []) as any[])
   }
   /** The Sedra Verified Business badge, computed live by Core (public, cached briefly). Null when unavailable. */
   verification() {
@@ -227,6 +235,8 @@ export class Store {
   }
   /** Sedra customer account API (/sedra/customer/*): this store's view (publishable key) or the central one (no key). */
   async customer(method: string, path: string, body?: unknown, opts: { central?: boolean } = {}) {
+    // A write can change what later reads in this request return (cart, wishlist, account).
+    if (method !== "GET") this.memo.clear()
     const r = await core(this.env, this.hints, `/sedra/customer${path}`, {
       method,
       headers: { "content-type": "application/json", ...(!opts.central && this.env.PUBLISHABLE_KEY ? { "x-publishable-api-key": this.env.PUBLISHABLE_KEY } : {}), ...(this.customerToken ? { authorization: `Bearer ${this.customerToken}` } : {}) },

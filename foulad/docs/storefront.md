@@ -38,7 +38,9 @@ Code: `apps/storefront/src/edge.ts` (cache, timings), `src/medusa.ts` (Store cli
   (the cart is fetched once per page) and is cleared by any write.
 - **Edge cache (Workers Cache API, per data centre, no new binding, no cost).** Only these public GET reads, and never
   with a customer token or a `preview`/`cart_id` parameter: tenant and site (60 s fresh), categories (120 s), product
-  lists and product by handle (30 s), delivery options (60 s), site resolution (60 s). After the fresh window a copy
+  lists and product by handle (30 s), delivery options (60 s), site resolution (60 s). The cached delivery list is for
+  display only: the checkout POST handlers read delivery options live (`deliveryOptionsLive()`, no cache, no stale
+  copy), so an option the business just disabled is refused. After the fresh window a copy
   is served once more while it refreshes in the background (same length again), so prices and stock lag by at most
   about 60 s. A small isolate copy sits in front.
 - **Cache key.** SHA-256 of: Store API base URL, path, query (sorted by name), publishable key, shopper host, base
@@ -51,14 +53,19 @@ Code: `apps/storefront/src/edge.ts` (cache, timings), `src/medusa.ts` (Store cli
   the Cache API off.
 - **Timeouts and stale fallback.** One timeout mechanism (`send`/`timeoutFor` in `medusa.ts`: 3 s reads, 10 s writes,
   20 s order completion). When a cached public read times out or Core answers 5xx, the last copy is served for up to
-  6 hours (`stale-if-error`). Personalised reads never fall back; the page shows the bilingual 503 page with
-  `Retry-After: 30`.
+  6 hours (`stale-if-error`); site resolution (address or host to business) only for 15 minutes, so a removed domain
+  or a suspended business is not served for hours during an outage. A 4xx is never replaced by a stale copy.
+  Personalised reads never fall back; the page shows the bilingual 503 page with `Retry-After: 30`.
 - **Server-Timing.** `core-<call>;dur=<ms>;desc="hit|miss|stale|stale-if-error|bypass"` per Core call, then
-  `cache;desc="hit|miss|none"`, `core;dur=` (slowest call) and `total;dur=`.
+  `cache;desc="miss|stale|hit|none"` (miss if any call missed, else stale if any answer was stale), `core;dur=`
+  (slowest call) and `total;dur=`.
 - **Logs (Workers Observability).** One JSON line per request, `msg: "storefront.request"`: method, host, base,
   route shape (`/products/:p`, no handles or queries), status, ms, `colo`, `country`, Core call count and time, cache
   hits/misses/stale, and per-call name, ms, cache and status. No cookies, tokens, emails or query strings. Example
   query: filter `msg = storefront.request`, group by `colo` (BAH, DXB, RUH, ...), p50/p95 of `ms`.
+- **After deploy, check `cache_hit` per host.** The Cache API is a no-op on `workers.dev`, and its behaviour on custom
+  domains and on `sedra.one/<address>` (reached through a service binding) should be confirmed from the logs:
+  `cache_hit` should be above zero on repeated views of the same page in one colo.
 - **Not done: phase B (anonymous HTML at the edge)** needs owner approval. It would add HTML cache hits at the
   shopper's edge (no Core call and no render), but needs path locales (cookie-driven language), a `catalog_version`
   in Core for invalidation, and `Set-Cookie` stripping.
@@ -67,13 +74,17 @@ Code: `apps/storefront/src/edge.ts` (cache, timings), `src/medusa.ts` (Store cli
 
 A cron trigger can run `runEdgeProbe` to measure public storefront and API endpoints from the Cloudflare edge (4 s
 timeout, degraded above 2.5 s, down on 5xx/timeout: the same thresholds as Core's platform health). It records the
-serving colo (from `cf-ray`) and keeps the latest result plus 60 runs in KV. Core or the admin reads them from
+serving colo (from `cf-ray`) and keeps the latest result plus 60 runs in KV. The cron runs in whatever data centre
+Cloudflare schedules it in, which is not necessarily in the Gulf: use it for availability and relative latency, and use
+the request logs (`colo`) for shoppers' latency. Core or the admin reads them from
 `GET /_sedra/edge-health` with `Authorization: Bearer <EDGE_HEALTH_TOKEN>`; the endpoint is 404 until configured.
 
 To enable (owner confirmation first; see the commented block in `wrangler.jsonc`): create a KV namespace, bind it as
 `EDGE_HEALTH` on one environment (the `sites` worker), set `EDGE_PROBE = "1"`, add a cron (`*/2 * * * *`) and the
-secret `EDGE_HEALTH_TOKEN`. Cost on Workers Paid: none expected (a 2-minute cron is about 21,600 invocations and
-21,600 KV writes a month, inside the included 10 M requests and 1 M KV writes). Core reading the endpoint is a
+secret `EDGE_HEALTH_TOKEN`. Cost on Workers Paid: none expected. A 2-minute cron is about 21,600 invocations a month;
+each run makes 7 outbound probes, about 151,200 subrequests a month, of which about 108,000 (the 5 storefront and
+website targets) are themselves Worker requests; plus 21,600 KV writes. All of it is inside the included 10 M requests
+and 1 M KV writes. Core reading the endpoint is a
 separate, later change.
 
 ## Free default website address (sedra.one/&lt;address&gt;)

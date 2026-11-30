@@ -254,7 +254,9 @@ app.get("/", async (c) => {
 })
 
 app.get("/products", async (c) => {
-  const catsP = storeOf(c).categories() // independent of the tenant: starts with context()
+  // Independent of the tenant: starts with context(). Caught here so a failure is never an unhandled rejection
+  // while context() is awaited; the page then shows no category chips, as /search does.
+  const catsP = storeOf(c).categories().catch(() => [] as any[])
   const { store, ctx } = await context(c)
   const q = (c.req.query("q") ?? "").slice(0, 100)
   const category = c.req.query("category") ?? ""
@@ -657,7 +659,8 @@ app.post("/checkout/address", async (c) => {
   const s = (k: string, n = 120) => String(f[k] ?? "").trim().slice(0, n)
   const st = stateOf(cart)
   const optionId = s("option_id", 64)
-  const delivery = await store.deliveryOptions()
+  // Live, never cached or stale: a just-disabled option must not be accepted.
+  const delivery = await store.deliveryOptionsLive().catch(() => [] as any[])
   const option = delivery.find((o: any) => o.id === optionId && o.kind === (st.mode === "pickup" ? "pickup" : "delivery"))
   if (!option) return c.redirect("/checkout?edit=2&error=generic", 303)
   const nm = splitName(st.name ?? "")
@@ -711,6 +714,9 @@ app.post("/checkout/complete", async (c) => {
   const id = getCookie(c, "fos_cart")
   if (!id) return c.redirect("/cart", 303)
   const f = await c.req.parseBody()
+  // The chosen delivery option must still be enabled, read live (never a cached or stale list).
+  const live = await store.deliveryOptionsLive().catch(() => [] as any[])
+  if (!live.some((o: any) => o.id === String(f.option_id ?? ""))) return c.redirect("/checkout?edit=2&error=generic", 303)
   const choice = String(f.provider ?? (f.scenario ? `sandbox:${f.scenario}` : "sandbox:success"))
   if (choice.startsWith("offline:")) {
     // Offline payment: the order is placed NOT PAID; the business records the payment when it receives it.

@@ -360,3 +360,87 @@ test("edge health read endpoint needs the token and the binding", async () => {
   assert.equal(ok.status, 200)
   assert.equal((await ok.json()).latest.overall, "ok")
 })
+
+// ---------- review follow-ups ----------
+
+test("stale-while-revalidate: after the fresh window the copy is served once and refreshed in the background", async () => {
+  core()
+  const w = (await fresh(workerFile)).default
+  await get(w, "/products/tea")
+  const n = log.filter((x) => x.path === "/store/products").length
+  const t = realNow() + 40_000 // products: 30 s fresh, then 30 s stale-while-revalidate
+  Date.now = () => t
+  const { res } = await get(w, "/products/tea")
+  assert.match(res.headers.get("server-timing"), /core-products;dur=\d+;desc="stale"/)
+  assert.match(res.headers.get("server-timing"), /cache;desc="(stale|miss)"/, "the summary never calls a stale answer a hit")
+  assert.equal(log.filter((x) => x.path === "/store/products").length, n + 1, "refreshed in the background")
+  const again = await get(w, "/products/tea")
+  assert.match(again.res.headers.get("server-timing"), /core-products;dur=\d+;desc="hit"/)
+})
+
+test("query order is normalised: the same read with parameters in another order is a hit", async () => {
+  core()
+  const e = await fresh(edgeFile)
+  e.resetEdgeState()
+  const send = (url, init) => fetch(url, init)
+  const call = (path) => e.coreCall({ url: "http://backend.test" + path, path, init: { method: "GET", headers: {} }, method: "GET", hasAuth: false, send, key: { api: "http://backend.test", pk: "pk_a", host: "a.test", base: "", locale: "default", currency: "default" }, edge: true })
+  assert.equal((await call("/store/products?region_id=r1&limit=8&order=-created_at")).cache, "miss")
+  assert.equal((await call("/store/products?order=-created_at&limit=8&region_id=r1")).cache, "hit")
+})
+
+test("a 4xx from Core is never replaced by a stale copy (a removed product is gone)", async () => {
+  core()
+  const w = (await fresh(workerFile)).default
+  await get(w, "/products/tea")
+  const t = realNow() + 10 * 60_000 // past fresh and stale-while-revalidate, inside stale-if-error
+  Date.now = () => t
+  globalThis.fetch = ((orig) => async (input, init) => {
+    const u = new URL(typeof input === "string" ? input : input.url)
+    return u.pathname === "/store/products" ? json({ message: "not found" }, { status: 404 }) : orig(input, init)
+  })(globalThis.fetch)
+  const { res, body } = await get(w, "/products/tea")
+  assert.doesNotMatch(body, /Tea pk_a/)
+  assert.notEqual(res.status, 200)
+})
+
+test("checkout accepts only delivery options that are enabled now (live read, not the cached list)", async () => {
+  core()
+  const w = (await fresh(workerFile)).default
+  await get(w, "/products/tea") // caches delivery options with so_1
+  // The business disables so_1: Core's live list is empty, the edge copy still has it.
+  globalThis.fetch = ((orig) => async (input, init) => {
+    const u = new URL(typeof input === "string" ? input : input.url)
+    return u.pathname === "/store/sedra/delivery-options" ? json({ options: [] }) : orig(input, init)
+  })(globalThis.fetch)
+  const post = async (path, form) => {
+    const ctx = ctxStub()
+    const res = await w.fetch(new Request(`https://store.test${path}`, { method: "POST", headers: { cookie: "fos_cart=cart_1", origin: "https://store.test", "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form) }), ENV, ctx)
+    await Promise.allSettled(ctx.waits)
+    return res
+  }
+  for (const path of ["/checkout/address", "/checkout/complete"]) {
+    const res = await post(path, { option_id: "so_1", area: "1", road: "2", building: "3", city: "Manama", provider: "sandbox:success" })
+    assert.equal(res.status, 303, path)
+    assert.match(res.headers.get("location") ?? "", /\/checkout\?edit=2&error=/, path)
+  }
+  assert.ok(!log.some((x) => x.method === "POST" && /shipping-methods|complete/.test(x.path)), "nothing was submitted to Core")
+})
+
+test("site resolution is served stale for 15 minutes at most during an outage", async () => {
+  core()
+  const env = { ...ENV, PUBLISHABLE_KEY: "", ROOT_HOST: "sedra.one" }
+  let w = (await fresh(workerFile)).default
+  await get(w, "/shop/products/tea", { env, host: "sedra.one" })
+  const down = ((orig) => async (input, init) => {
+    const u = new URL(typeof input === "string" ? input : input.url)
+    return u.pathname === "/sedra/sites/resolve" ? json({ message: "down" }, { status: 503 }) : orig(input, init)
+  })(globalThis.fetch)
+  globalThis.fetch = down
+  let t = realNow() + 10 * 60_000
+  Date.now = () => t
+  w = (await fresh(workerFile)).default
+  assert.equal((await get(w, "/shop/products/tea", { env, host: "sedra.one" })).res.status, 200, "10 minutes: still served")
+  t = realNow() + 20 * 60_000
+  w = (await fresh(workerFile)).default
+  assert.equal((await get(w, "/shop/products/tea", { env, host: "sedra.one" })).res.status, 404, "20 minutes: no longer served")
+})
