@@ -152,8 +152,10 @@ export async function storefront({ env = ENV, origin = ORIGIN } = {}) {
     const res = respond(backend, method, u, body)
     if (init.signal && res instanceof Promise) {
       return new Promise((resolve, reject) => {
-        init.signal.addEventListener("abort", () => reject(init.signal.reason ?? new DOMException("aborted", "TimeoutError")))
-        res.then(resolve, reject)
+        // AbortSignal.timeout() timers do not keep Node's event loop alive; a referenced timer does, until the abort.
+        const keepAlive = setTimeout(() => reject(new Error("fixture stall outlived the Worker's time limit")), 30_000)
+        init.signal.addEventListener("abort", () => { clearTimeout(keepAlive); reject(init.signal.reason ?? new DOMException("aborted", "TimeoutError")) })
+        res.then((v) => { clearTimeout(keepAlive); resolve(v) }, reject)
       })
     }
     return res
