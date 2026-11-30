@@ -17,6 +17,12 @@ import { checkoutNotice } from "./checkout-notice"
 import { cartTotalsNote } from "./totals"
 
 type C = Context<{ Bindings: Env }>
+/**
+ * Hosts a checkout form post may be redirected to. Chrome applies form-action to the redirect that follows a form post,
+ * so without these the 303 to a gateway's hosted page is blocked. The API host serves the CrediMax pay page; BENEFIT's
+ * hosts are from its merchant kit. The Tap host (*.tap.company) is not confirmed against a live Tap payment yet.
+ */
+const GATEWAY_FORM_HOSTS = ["https://www.test.benefit-gateway.bh", "https://www.benefit-gateway.bh", "https://*.tap.company"]
 const app = new Hono<{ Bindings: Env }>()
 
 const COOKIE = { httpOnly: true, secure: true, sameSite: "Lax" as const, path: "/" }
@@ -38,7 +44,7 @@ app.use("*", async (c, next) => {
   return next()
 })
 
-app.use("*", secureHeaders({ xFrameOptions: "DENY", referrerPolicy: "strict-origin-when-cross-origin", contentSecurityPolicy: { defaultSrc: ["'self'"], imgSrc: ["'self'", "https:", "data:"], styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"], fontSrc: ["https://fonts.gstatic.com"], scriptSrc: ["'none'"], formAction: ["'self'"], frameAncestors: ["'none'"], baseUri: ["'self'"] } }))
+app.use("*", secureHeaders({ xFrameOptions: "DENY", referrerPolicy: "strict-origin-when-cross-origin", contentSecurityPolicy: { defaultSrc: ["'self'"], imgSrc: ["'self'", "https:", "data:"], styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"], fontSrc: ["https://fonts.gstatic.com"], scriptSrc: ["'none'"], formAction: ["'self'", (c: any) => new URL(c.env.MEDUSA_URL).origin, ...GATEWAY_FORM_HOSTS], frameAncestors: ["'none'"], baseUri: ["'self'"] } }))
 
 // CSRF: state-changing requests must come from our own origin (plus SameSite=Lax cookies).
 app.use("*", async (c, next) => {
@@ -601,7 +607,7 @@ app.get("/checkout", async (c) => {
               <form method="post" action="/checkout/payment" class="stack">
                 <p class="small muted">{ctx.t.choose_method}</p>
                 {offline.map((m, i) => <label class="opt"><input type="radio" name="provider" value={`offline:${m.method}`} checked={st.provider ? st.provider === `offline:${m.method}` : i === 0} /> <span class="grow"><strong>{ar ? m.name_ar : m.name_en}</strong><span class="small muted" style="display:block">{(ar ? m.instructions_ar : m.instructions_en) || (m.method === "bank_transfer" ? ctx.t.instructions_after : ctx.t.pay_when_received)}</span></span></label>)}
-                {gateways.map((g) => <label class="opt"><input type="radio" name="provider" value={g.id} checked={st.provider === g.id} /> <span class="grow">{g.name}{g.mode === "sandbox" ? ` (${ctx.t.test})` : ""}</span></label>)}
+                {gateways.map((g, i) => <label class="opt"><input type="radio" name="provider" value={g.id} checked={st.provider ? st.provider === g.id : !offline.length && i === 0} /> <span class="grow">{g.name}{g.mode === "sandbox" ? ` (${ctx.t.test})` : ""}</span></label>)}
                 {sandboxCheckout(ctx) ? <><p class="small muted">{ctx.tenant.demo_data === false ? ctx.t.test_checkout : ctx.t.sandbox_note}</p><label class="opt"><input type="radio" name="provider" value="sandbox:success" checked={!st.provider && !offline.length && !gateways.length} /> {ctx.t.scenario_success}</label><label class="opt"><input type="radio" name="provider" value="sandbox:decline" /> {ctx.t.scenario_decline}</label></> : null}
                 <button class="btn" type="submit">{ctx.t.review_order}</button>
               </form>
@@ -710,20 +716,23 @@ app.post("/checkout/complete", async (c) => {
   const id = getCookie(c, "fos_cart")
   if (!id) return c.redirect("/cart", 303)
   const f = await c.req.parseBody()
-  // The cart's own delivery choice (saved state and shipping method), and the posted one, must still be enabled,
-  // read live (never a cached or stale list).
+  // The cart's own delivery choice (saved at the address step and validated against the delivery mode there), its
+  // shipping method and the posted one must still be enabled, read live (never a cached or stale list). The order is
+  // placed with the saved choice, never a form field, so a shopper cannot swap in a pickup or hidden option here.
   const cart = await store.cart(id).catch(() => null)
   if (!cart) return c.redirect("/cart", 303)
+  const optionId = String(stateOf(cart).option_id ?? "")
+  if (!optionId) return c.redirect("/checkout?edit=2&error=generic", 303)
   const live = await store.deliveryOptionsLive().catch(() => [] as any[])
-  const chosen = [String(f.option_id ?? ""), stateOf(cart).option_id, ...(cart.shipping_methods ?? []).map((m: any) => m.shipping_option_id)].filter(Boolean) as string[]
-  if (!chosen.length || !chosen.every((o) => live.some((x: any) => x.id === o))) return c.redirect("/checkout?edit=2&error=generic", 303)
+  const chosen = [String(f.option_id ?? ""), optionId, ...(cart.shipping_methods ?? []).map((m: any) => m.shipping_option_id)].filter(Boolean) as string[]
+  if (!chosen.every((o) => live.some((x: any) => x.id === o))) return c.redirect("/checkout?edit=2&error=generic", 303)
   const choice = String(f.provider ?? (f.scenario ? `sandbox:${f.scenario}` : "sandbox:success"))
   if (choice.startsWith("offline:")) {
     // Offline payment: the order is placed NOT PAID; the business records the payment when it receives it.
     const method = choice.slice(8)
     if (!(await store.offlineMethods()).some((m) => m.method === method)) return c.redirect("/checkout?edit=3&error=closed", 303)
     try {
-      const r = await store.placeOfflineOrder(id, String(f.option_id), method)
+      const r = await store.placeOfflineOrder(id, optionId, method)
       if (r.type !== "order") return c.redirect("/checkout?edit=3&error=generic", 303)
       deleteCookie(c, "fos_cart", { path: "/" })
       setCookie(c, "fos_last_order", r.order.id, { ...COOKIE, maxAge: 3600 })
@@ -740,7 +749,7 @@ app.post("/checkout/complete", async (c) => {
     if (!g || (g.mode !== "live" && !sandboxCheckout(ctx))) return c.redirect("/checkout?edit=3&error=closed", 303)
     try {
       const url = new URL(c.req.url)
-      const to = await store.startGatewayPayment(id, String(f.option_id), g.id, `${url.origin}${c.env.BASE_PATH ?? ""}/checkout/return`)
+      const to = await store.startGatewayPayment(id, optionId, g.id, `${url.origin}${c.env.BASE_PATH ?? ""}/checkout/return`)
       if (!to || !/^https:\/\//.test(to)) throw new Error("no payment page")
       return c.redirect(to, 303)
     } catch {
@@ -750,7 +759,7 @@ app.post("/checkout/complete", async (c) => {
   const scenario = choice === "sandbox:decline" ? "decline" : "success"
   if (!sandboxCheckout(ctx)) return c.redirect("/checkout?edit=3&error=closed", 303)
   try {
-    const r = await store.placeOrder(id, String(f.option_id), scenario)
+    const r = await store.placeOrder(id, optionId, scenario)
     if (r.type !== "order") return c.redirect("/checkout?edit=3&error=payment", 303)
     deleteCookie(c, "fos_cart", { path: "/" })
     setCookie(c, "fos_last_order", r.order.id, { ...COOKIE, maxAge: 3600 })
