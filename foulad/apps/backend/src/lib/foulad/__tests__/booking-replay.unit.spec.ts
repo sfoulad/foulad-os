@@ -6,9 +6,10 @@ import { BOOKING_MODULE } from "../../../modules/booking"
 import { createHold } from "../booking/engine"
 
 const startsAt = new Date("2026-12-01T10:00:00Z")
-const prev = { id: "bk_1", service_id: "svc_1", starts_at: startsAt, customer_id: "cus_owner", idempotency_key: "key-12345678" }
+const REPLAYED = "same-request-1"
+const prev = { id: "bk_1", service_id: "svc_1", starts_at: startsAt, customer_id: "cus_owner", idempotency_key: REPLAYED }
 const ctx = (booking: any) => ({ tenantId: "t_1", container: { resolve: (k: string) => (k === BOOKING_MODULE ? { listBookings: async () => [booking] } : k === ContainerRegistrationKeys.PG_CONNECTION ? {} : undefined) } }) as any
-const input = (customerId: string | null) => ({ serviceId: "svc_1", locationId: "loc_1", startsAt, customerId, channel: "website", createdBy: "x", idempotencyKey: "key-12345678" })
+const input = (customerId: string | null) => ({ serviceId: "svc_1", locationId: "loc_1", startsAt, customerId, channel: "website", createdBy: "x", idempotencyKey: REPLAYED })
 
 describe("booking idempotent replay", () => {
   it("replays for the same customer", async () => {
