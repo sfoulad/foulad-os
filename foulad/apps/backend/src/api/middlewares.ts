@@ -10,6 +10,7 @@ import { assertPaymentProviderAllowed, testBusinessMayUseProvider } from "../lib
 import { sendError } from "../lib/foulad/http"
 import { deliveryAddressCheck } from "../lib/foulad/address/delivery"
 import { assertQaBookingPaymentAllowed, assertQaCheckoutAllowed } from "../lib/foulad/qa-customer"
+import { adminInviteEmailGuard } from "../lib/foulad/admin-invite-guard"
 import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../lib/foulad/checkout-sign-in-guards"
 
 /**
@@ -150,6 +151,8 @@ export default defineMiddlewares({
     // Payment providers (inside the payment module) need the application container; see lib/foulad/root-container.
     { matcher: "*", middlewares: [(req: any, _res: any, next: any) => { setRootContainer(req.scope); next() }] },
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
+    // An accepted admin invitation always gets the invitation's email (ADR 0017).
+    { matcher: "/admin/invites/accept", methods: ["POST"], middlewares: [adminInviteEmailGuard] },
     // Profile photos are sent as base64 JSON (at most 2 MB decoded); everything else keeps the default limit.
     { matcher: "/sedra/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },
     { matcher: "/foulad/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },

@@ -59,15 +59,19 @@ export class FouladError extends Error {
   code: FouladErrorCode
   status: number
   details?: unknown
-  constructor(code: FouladErrorCode, message: string, details?: unknown) {
+  /** A specific en/ar user message for this error; defaults to the per-code title. */
+  userMessage?: { en: string; ar: string }
+  constructor(code: FouladErrorCode, message: string, details?: unknown, userMessage?: { en: string; ar: string }) {
     super(message)
     this.code = code
     this.status = STATUS[code]
     this.details = details
+    this.userMessage = userMessage
   }
   toJSON() {
+    // An error's own en/ar message first, then the per-reason one, then the per-code title.
     const reason = (this.details as { reason?: unknown } | undefined)?.reason
     const specific = typeof reason === "string" && Object.prototype.hasOwnProperty.call(REASON_USER_MESSAGE, reason) ? REASON_USER_MESSAGE[reason] : undefined
-    return { code: this.code, message: this.message, ...(this.details ? { details: this.details } : {}), user_message: specific ?? USER_MESSAGE[this.code] }
+    return { code: this.code, message: this.message, ...(this.details ? { details: this.details } : {}), user_message: this.userMessage ?? specific ?? USER_MESSAGE[this.code] }
   }
 }

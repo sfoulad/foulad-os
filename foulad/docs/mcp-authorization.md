@@ -185,6 +185,7 @@ curl -s https://api.sedra.one/sedra/app/diagnostics/client-ip -H "x-sedra-dev-se
 | Issuer | Core: Apple `https://appleid.apple.com`; Google `https://accounts.google.com` or `accounts.google.com` | `provider-tokens.unit.spec.ts` |
 | Audience of the ID token | Core: `APPLE_AUDIENCES` (Services ID and app ids), `GOOGLE_AUDIENCES` (web and iOS client ids; `azp` must be listed too) | `provider-tokens.unit.spec.ts` |
 | Signature | Core: provider JWKS, RS256 only | `provider-tokens.unit.spec.ts` |
+| Account linking by email | Core: the `(provider, sub)` is the identity. A new Google or Apple sign-in joins an existing account by email only when the email is proven (Google: Gmail, or Workspace with `hd` equal to the domain; Apple: private relay, icloud.com, me.com, mac.com); otherwise `409 link_required` (`cause: email_not_authoritative`), nothing created, and the sign-in page shows Core's message ("Sign in with your usual method, then add Google from My Profile"). Linking then happens from a signed-in session (`POST /sedra/app/me/identities/{provider}/link`, audited). Same policy as the apps and shopper accounts ([ADR 0017](adr/0017-provider-identity-linking-policy.md)) | `provider-account-linking.unit.spec.ts` |
 | Access-token audience at the MCP resources | Gateway: exact resource match (`/` or `/mcp`); refresh cannot switch | `routing.test.mjs`, acceptance (strict audience), the compatibility run |
 
 ## Gateway configuration
