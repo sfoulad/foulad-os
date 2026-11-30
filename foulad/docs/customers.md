@@ -75,7 +75,8 @@ One Sedra account for shoppers on every Sedra store (independent stores, marketp
   proven provider email). A stock email-and-password registration proves nothing, so such an account is never joined
   by another sign-in and claims no guest orders. A proven sign-in at that address gets its own account instead
   (placeholder email, `email_conflict: true` in the response, audited as `customer.account.email_conflict` for
-  support); the person can claim their guest orders, and support can move the address later.
+  support); the person can claim their guest orders, and support can move the address later with a fresh proof
+  (`POST account/email-recovery/proof`, then the admin recovery; see runbook "Shopper email recovery").
 - Any other email and a registered account at it: `409 link_required` (`cause: email_not_authoritative`), en/ar
   message, nothing created. The web redirect flow returns to the account page with `?error=link_required`, which shows
   that message. Without a registered account at that email, a new account is created with a placeholder email

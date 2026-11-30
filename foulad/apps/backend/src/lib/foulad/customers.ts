@@ -8,6 +8,7 @@ import { audit } from "./admin-audit"
 import { resolveAddress } from "./website-address"
 import type { Actor } from "./authz"
 import { isLocalDevelopment } from "./runtime-env"
+import { assertCustomerTokenCurrent } from "./customer-auth"
 import { isTestEmail, testEmailSql } from "./test-accounts"
 import { testBusinessSql } from "./test-business"
 
@@ -298,7 +299,9 @@ export async function tenantOfHost(c: C, host: string) {
   return null
 }
 
-export async function startHandoff(c: C, authCtx: { actor_id: string; auth_identity_id: string }, host: string, codeChallenge: string, authTime: number | null = null) {
+export async function startHandoff(c: C, authCtx: { actor_id: string; auth_identity_id: string }, host: string, codeChallenge: string, authTime: number | null = null, authorization?: string) {
+  // A revoked token (support recovery) cannot carry its session to another store.
+  await assertCustomerTokenCurrent(c, authCtx.actor_id, authorization)
   if (!/^[A-Za-z0-9_-]{43}$/.test(codeChallenge)) throw new FouladError("invalid_input", "code_challenge must be BASE64URL(SHA-256(code_verifier))")
   const dest = await tenantOfHost(c, host)
   if (!dest) throw new FouladError("invalid_input", "Unknown store host", { reason: "unknown_host" })

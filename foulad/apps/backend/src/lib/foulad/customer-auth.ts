@@ -257,6 +257,20 @@ export function customerAuthTime(authorization?: string): number | null {
   return typeof t === "number" && Number.isFinite(t) ? t : null
 }
 
+/**
+ * Customer tokens are stateless JWTs. A support recovery revokes a shopper's tokens by setting
+ * `metadata.sedra_tokens_valid_after` (seconds): a token signed in (auth_time, else iat) at or before it is refused by
+ * every Sedra customer route and the store handoff. Stock Medusa /store routes accept it until it expires.
+ */
+export async function assertCustomerTokenCurrent(c: C, customerId: string, authorization?: string) {
+  const [cu] = await c.resolve(Modules.CUSTOMER).listCustomers({ id: customerId }, { take: 1 })
+  const after = Number(cu?.metadata?.sedra_tokens_valid_after ?? 0)
+  if (!after) return
+  const claims: any = jwt.decode(String(authorization ?? "").replace(/^Bearer\s+/i, "")) ?? {}
+  const t = typeof claims.auth_time === "number" ? claims.auth_time : typeof claims.iat === "number" ? claims.iat : 0
+  if (t <= after) throw new FouladError("unauthenticated", "Please sign in again", { reason: "session_revoked" })
+}
+
 /** A shopper adds a sign-in method only within 10 minutes of signing in (as the app's linkIdentity). */
 export function requireRecentCustomerSignIn(authorization?: string) {
   const authTime = customerAuthTime(authorization)
