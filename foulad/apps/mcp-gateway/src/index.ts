@@ -18,6 +18,7 @@ import { resourcesFor, route } from "./routing"
 import { BINDING_KEY, LEGACY_PROPS_KEY, SESSION_AUTH_HEADER, START_AUTH_PROP, bindSessions, credentialHash, decodeAuth, refreshDecision, sameHash, type AuthProps } from "./session-binding"
 
 export { AuthzClaim } from "./claim"
+import { activateOnExchange } from "./activation"
 
 export interface Env {
   MCP_OBJECT: DurableObjectNamespace
@@ -278,6 +279,7 @@ function buildGateway(env: Env) {
      * invalid_grant, which also revokes this grant; anything else that is not a 2xx is temporary (refreshDecision).
      */
     tokenExchangeCallback: async (opts: any) => {
+      if (opts.grantType === "authorization_code") return activateOnExchange(env, opts.props)
       if (opts.grantType !== "refresh_token") return undefined
       const apiToken = opts.props?.apiToken
       if (!apiToken) throw new OAuthError("invalid_grant", { description: "This connection has no Sedra authorization" })

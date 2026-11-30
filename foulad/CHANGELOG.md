@@ -1,5 +1,14 @@
 # Sedra changelog
 
+## 2026-11-30 (MCP consent: repeated Allow, pending connections, replace by default)
+
+- Fix: a second tap on Allow (or a browser re-submit) no longer shows "Your session expired". The same browser session gets the first approval's outcome again (same code, no second connection) within 60 seconds; other browsers, a wrong CSRF token or a changed login binding still get `expired`.
+- After Allow, web assistants see a "Connected, returning to <app>" page that continues to the registered redirect URI (meta refresh and a button, no script). Loopback and app-scheme redirects keep the direct 302.
+- Core creates consent connections as pending (`activate_on_exchange`); the gateway activates them at the OAuth code exchange (`POST /sedra/agent/connect/activate`). A pending credential authenticates nowhere; one never exchanged expires after 12 minutes (job `sedra-expire-pending-ai-connections`, audited `ai.connections.pending_expired`).
+- One authorization request, one connection: `idempotency_key` on `POST /sedra/app/ai/authorizations`.
+- Connecting the same app again replaces the person's earlier connection by default (`connection_mode: replace`), when the new one activates; the consent page offers "Replace the existing connection" or "Add another connection" (en/ar).
+- Connections list: additive `lifecycle`, `access_detail`, `permissions` (en/ar), `group_key`, `authorized_by_me`, `metadata_host`; existing keys and status values unchanged (a pending OAuth connection is `waiting_for_assistant`).
+
 ## 2026-11-30 (MCP sign-in and consent pages)
 
 - Sign-in and consent pages in English and Arabic (`dir="rtl"`, Tajawal), from `?lang=`, the assistant's `ui_locales` or `Accept-Language`.

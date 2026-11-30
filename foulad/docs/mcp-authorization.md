@@ -87,14 +87,38 @@ binding, belongs to `…/mcp`, where those clients started. A Sedra API credenti
    - permissions, which can be unticked
    - what always stays human
    - expiry: 30, 90 or 180 days, or 1 year
-   - an option, **unticked by default**, to disconnect the person's own earlier connection of the same app (same
-     `client_id` and return host; never matched by name, never someone else's connection)
-5. **Allow**: the authorization is claimed atomically first (a double submit creates one connection). Core creates the
-   AI connection (an ordinary scoped `ai_assistant` API client, owner only, audited, owners notified). Its credential
-   goes straight into the gateway's encrypted OAuth grant. The assistant gets an OAuth access token bound to the
-   resource it asked for, never the Sedra credential. If the OAuth grant cannot be completed after Core approved, the
-   gateway disconnects the new connection again. The redirect goes only to the registered redirect URI, with `code`,
-   `state` and `iss`. **Deny**: the redirect carries `error=access_denied` and `state`.
+   - when the person already connected this same app to a business (same `client_id` and return host; never matched
+     by name, never someone else's connection, "you connected this same app N×"), a choice:
+     **Replace the existing connection** (the default) or **Add another connection**. Core enforces the default: a
+     request without a choice replaces.
+5. **Allow**: the authorization is claimed atomically first (a Durable Object per authorization). Core creates the
+   AI connection (an ordinary scoped `ai_assistant` API client, owner only, audited) as **pending**: its credential
+   authenticates nowhere yet. The credential goes straight into the gateway's encrypted OAuth grant. The assistant
+   gets an OAuth access token bound to the resource it asked for, never the Sedra credential. If the OAuth grant
+   cannot be completed after Core approved, the gateway disconnects the new connection again.
+   - Web (https) redirect URIs: Allow answers `303` to a same-origin **Connected** page that continues at once to
+     the registered redirect URI (meta refresh, no script; the URL is exactly the one the OAuth library built, with
+     `code`, `state` and `iss`) and shows a "Continue to <app>" button. A slow assistant callback therefore never
+     leaves the consent page and its Allow button on screen. Loopback and app-scheme redirect URIs keep the direct
+     `302`. **Deny**: the redirect carries `error=access_denied` and `state`.
+   - **Repeated Allow** (double tap, browser re-submit, or a second tap because the callback was slow): the same
+     outcome as the first, never a second code or connection, and only for the same browser: the same gateway
+     session (session cookie, still signed in, same person), the same login-binding cookie, the authorization's CSRF
+     token, and within 60 seconds. A repeat that arrives while the first is still running waits for its outcome.
+     Once the assistant exchanged the code, a repeat only shows "Connected" (a used code is never handed out again:
+     the OAuth library would revoke the grant on a replayed code). Anything else stays `expired` (`state_not_found`
+     or `already_claimed`).
+   - **Activation at code exchange**: when the assistant exchanges the code at `/token`, the gateway calls
+     `POST /sedra/agent/connect/activate` with the pending credential; only then is the connection active, the owners
+     notified, and the connections it replaces disconnected (audited `ai.connections.revoke`, reason `replaced`).
+     Core refusing (expired, revoked, the person no longer owns the business) fails the exchange with `invalid_grant`;
+     Core unreachable gives `temporarily_unavailable` and the code can be retried.
+   - **Never exchanged** (the browser stopped, the assistant failed): the pending connection expires 12 minutes after
+     approval (the 10-minute code lifetime plus a margin). The `sedra-expire-pending-ai-connections` job (every 5
+     minutes) disconnects it, audited `ai.connections.pending_expired`. It never authenticated.
+   - One authorization request is one connection: the gateway sends an `idempotency_key` derived from the
+     authorization id, and Core returns the same connection for the same key (with a new credential while it is
+     still pending; refused with `already_authorized` once it is active).
 6. The connection appears in the Sedra app, where permissions can be changed and it can be disconnected at any time.
    Permission changes apply on the assistant's next call (Core checks every call; the tool list refreshes within a
    minute).
@@ -128,12 +152,30 @@ prices, deletions and cancellations become approvals). `payments:sensitive` can 
 | `GET /sedra/app/auth/providers` | public | Additive: `email.available`; `phone { available, production, web }` (the public Firebase web config appears only when merchant phone sign-in is enabled) |
 | `GET /sedra/app/ai/permissions` | public | Access levels, every permission (en/ar) and what stays human-only |
 | `GET /sedra/app/ai/authorization-options?client_name&client_id&redirect_uri` | signed-in person | `client { name, identity (verified_domain \| unverified), verified_domain, verified_platform, metadata_host, redirect_host, client_id }`; `businesses[] { tenant_id, name, role, can_authorize, reason (owner_only, business_suspended, phone_verification_required), existing_connections[] }` (same `client_id` and redirect host only); `access_levels[]`; `human_only[]`; `expiry_days` |
-| `POST /sedra/app/ai/authorizations` | owner, people only | `{ tenant, access: read_only \| assistant, scopes?, intersect_scopes?, expires_in_days?, client { name, client_id, redirect_uri }, replace_connection_id? }` returns the credential **once** plus `connection`. `scopes` omitted means the whole access level, except with `intersect_scopes` (consent pages), where it is required; missing there, or an empty list for any caller, is `no_scopes`. Reasons: `scope_not_allowed`, `no_scopes`, `business_suspended`, `tenant_forbidden`. |
-| `GET /sedra/app/businesses/{t}/ai/connections` | owner | Additive: `method` (`oauth_login`, `connect_code`, `api_key`), `platform` (only for a verified CIMD client; older records show `null`), `identity`, `verified_domain`, `redirect_host`, `authorized_by` |
+| `POST /sedra/app/ai/authorizations` | owner, people only | `{ tenant, access: read_only \| assistant, scopes?, intersect_scopes?, expires_in_days?, client { name, client_id, redirect_uri }, replace_connection_id?, connection_mode?: replace \| add, idempotency_key?, activate_on_exchange? }` returns the credential **once** plus `connection { id, name, access, scopes, role, expires_at, status: pending \| active, group_key, tenant }`. `scopes` omitted means the whole access level, except with `intersect_scopes` (consent pages), where it is required; missing there, or an empty list for any caller, is `no_scopes`. `connection_mode` defaults to `replace`: the person's own active connections of the same assistant (`group_key`) in this business are disconnected when the new one is active (`add` keeps them; `replace_connection_id` names one explicitly). `activate_on_exchange`: created pending (see Allow above). `idempotency_key` (16 to 128 of `A-Za-z0-9_-`): the same key returns the same connection. Reasons: `scope_not_allowed`, `no_scopes`, `business_suspended`, `tenant_forbidden`, `already_authorized`. |
+| `POST /sedra/agent/connect/activate` | MCP gateway token endpoint (`Authorization: Bearer` the pending credential) | `200 { id, status: "active" }` (also for an already active connection). `401` unknown credential; `409` `revoked` or `pending_expired`. A pending credential authenticates nowhere else (`401`, reason `connection_pending`). |
+| `GET /sedra/app/businesses/{t}/ai/connections` | owner | `{ connections: [AIConnection] }`, see below |
 | `POST /sedra/app/businesses/{t}/ai/connections/{id}` | owner | `{ access?, scopes?, name? }` changes the access level or permissions. It takes effect on the assistant's next call. |
 | `POST /sedra/app/businesses/{t}/ai/connections/{id}/revoke` | owner | Disconnect. The credential stops working immediately; the assistant's next call fails. |
 | `POST /sedra/app/businesses/{t}/ai/connections` | owner | Create a connect code (alternative method) |
 | `team.members.remove`, `team.members.set_role` | owner | Additive result field `ai_connections_disconnected` |
+
+### Connections list (`AIConnection`), for the Sedra apps
+
+Compatible with Sedra for iOS builds 12 and 13: every earlier key keeps its type, and richer data is only under new
+keys. Dates are ISO 8601 strings.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `id`, `status` | string (required) | `status`: `active`; `waiting_for_assistant` (a connect code not yet redeemed, or an OAuth approval whose code was not exchanged yet); `code_expired`; `expired`; `revoked`. No new values: builds 12 and 13 show only `active` and `waiting_for_assistant`. |
+| `name`, `client_name`, `kind` (`oauth`, `api_key`), `access` (`read_only`, `assistant`), `role`, `connected_at`, `last_used_at`, `expires_at`, `created_at`, `platform`, `identity`, `verified_domain`, `metadata_host` | string or null | as before (`metadata_host` is new, same type) |
+| `scopes` | string[] | the permission ids |
+| `method`, `redirect_host`, `authorized_by` | string or null | `authorized_by` is the authorizing person's user id |
+| `lifecycle` | string, new | normalized: `pending`, `active`, `expired`, `revoked` |
+| `access_detail` | object or null, new | `{ key, role, label { en, ar } }` |
+| `permissions` | array, new | `[{ scope, en, ar, group }]` in the person's words |
+| `group_key` | string or null, new | the assistant: `client_id` + `\|` + redirect host. The same key means the same app (for "connected N×" and spotting duplicates); null for connect codes and developer keys |
+| `authorized_by_me` | boolean, new | the signed-in owner authorized it |
 
 Notifications: `type: "ai_connection"` with `tenant_id`, `deep_link: "sedra://business/{tenant}/ai"` and
 `route: "business.ai"` (connected; and disconnected because the authorizing person lost access).
@@ -191,7 +233,7 @@ curl -s https://api.sedra.one/sedra/app/diagnostics/client-ip -H "x-sedra-dev-se
 
 | Check | Where | Tests |
 | --- | --- | --- |
-| Authorization state: single use, bound to the browser | Gateway: KV state, atomic `AuthzClaim` claim before Core; `__Host-sedra_login` cookie for Apple and Google posts; CSRF token and same-origin check for every other post | `oauth-flow.test.mjs` (single use), `login-binding.test.mjs`, `qa-apple-login-csrf.test.mjs`, acceptance (double submit, login CSRF) |
+| Authorization state: single use, bound to the browser | Gateway: KV state, atomic `AuthzClaim` claim before Core; `__Host-sedra_login` cookie for Apple and Google posts; CSRF token and same-origin check for every other post | `oauth-flow.test.mjs` (single use), `consent-double-submit.test.mjs` (repeated Allow: same outcome, same browser only), `login-binding.test.mjs`, `qa-apple-login-csrf.test.mjs`, acceptance (double submit, login CSRF) |
 | Nonce bound to the authorization | Gateway keeps a random raw nonce per authorization and gives the provider only its commitment, lowercase hex SHA-256(raw), for both Apple and Google; it sends the raw nonce to Core. Core requires `token.nonce == SHA-256(raw)` (timing-safe) for every Apple audience and for every Google web client (`GOOGLE_WEB_AUDIENCES`, the storefront client and, always, the Sedra MCP web client), matched on `aud` or `azp`. The token carries only the hash, so someone holding a leaked web-client token cannot read the value Core asks for: posting the token with its own nonce claim, or with none, to the app or customer sign-in or linking routes is refused. The iOS client keeps its behaviour (nonce optional, compared as sent). | `login-binding.test.mjs`, `provider-signin.test.mjs`, `provider-tokens.unit.spec.ts` |
 | Issuer | Core: Apple `https://appleid.apple.com`; Google `https://accounts.google.com` or `accounts.google.com` | `provider-tokens.unit.spec.ts` |
 | Audience of the ID token | Core: `APPLE_AUDIENCES` (Services ID and app ids), `GOOGLE_AUDIENCES` (web and iOS client ids; `azp` must be listed too) | `provider-tokens.unit.spec.ts`, `mcp-provider-identity.unit.spec.ts` |

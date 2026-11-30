@@ -1,8 +1,8 @@
 import { FouladApi, isFouladToken } from "./foulad-api"
-import { claimAuthorization, releaseAuthorization } from "./claim"
+import { claimAuthorization, readOutcome, recordOutcome, releaseAuthorization } from "./claim"
 import type { Env } from "./index"
 import {
-  accessCacheUntil, appleServicesId, browserOpened, clientIdentity, FIREBASE_SCRIPTS, googleLoginUri, googleWebClientId, isSameOriginPost, loginStateCookie,
+  accessCacheUntil, appleServicesId, browserOpened, clientIdentity, FIREBASE_SCRIPTS, googleLoginUri, googleWebClientId, isSameOriginPost, loginStateCookie, loginStateCookieName,
   loginStates, openSession, readCookie, scopesForAccess, sealSession, sessionCookie, sessionCookieName, sessionsAllowed, sessionTtl, signedCimdHeaders, signedClientIpHeaders, unverifiedIdTokenNonce,
   type ClientIdentity, type Locale,
 } from "./security"
@@ -324,7 +324,9 @@ ${!o.businesses.length ? `<p class="err">${T.noBusiness}</p><p>${T.createBusines
 <form class="consent" method="post" action="/authorize/consent"><input type="hidden" name="s" value="${esc(s)}">${csrfField(st)}
 <h2 id="h-business">${T.business}</h2><div role="radiogroup" aria-labelledby="h-business">
 ${o.businesses.map((b: any) => `<label class="opt${b.can_authorize ? "" : " disabled"}"><input type="radio" name="tenant" value="${esc(b.tenant_id)}" ${b.can_authorize ? "" : "disabled"} ${b.can_authorize && b.tenant_id === usable[0]?.tenant_id ? "checked" : ""} required><span><bdi>${esc(b.name)}</bdi>${b.is_test_business ? ` (${T.test})` : ""}<small>${b.can_authorize ? `${T.yourRole} ${role(b.role)}` : esc(own(T.reasons, b.reason) ?? b.reason)}${mine(b).length ? ` · ${T.connectedBefore(mine(b).length)}` : ""}</small></span></label>`).join("")}</div>
-${usable.some((b: any) => mine(b).length) ? `<label class="opt"><input type="checkbox" name="replace" value="1"><span>${T.replace}<small>${T.replaceHelp}</small></span></label>` : ""}
+${usable.some((b: any) => mine(b).length) ? `<h2 id="h-conn">${T.connectionChoice}</h2><div role="radiogroup" aria-labelledby="h-conn">
+<label class="opt"><input type="radio" name="connection" value="replace" checked><span>${T.replaceMode}<small>${T.replaceModeHelp}</small></span></label>
+<label class="opt"><input type="radio" name="connection" value="add"><span>${T.addMode}<small>${T.addModeHelp}</small></span></label></div>` : ""}
 <h2 id="h-access">${T.access}</h2>
 ${accessOptions(v.locale, access)}
 <h2>${T.permissions}</h2>
@@ -334,6 +336,91 @@ ${permissionGroups(v.locale, assistantScopes, readScopes)}
 <div class="row"><button class="ghost" type="submit" name="decision" value="deny" formnovalidate>${T.deny}</button><button type="submit" name="decision" value="approve" ${usable.length ? "" : "disabled"}>${T.allow}</button></div>
 <p class="kv">${T.changeLater}</p></form>`}`
   return page(v, T.consentTitle, body, { status })
+}
+
+/* ---------------------------------------------------------------- after Allow */
+
+/**
+ * The outcome of an approved authorization, kept (sealed) in its claim object: the OAuth redirect and the browser
+ * session it belongs to. A repeated submit of the same consent form (double tap, or a second tap because the
+ * assistant's callback was slow, as on Claude for iOS) gets this same outcome instead of "expired": never a second
+ * code, never a second connection, and only for the same browser (session id cookie, login-binding cookie and the
+ * authorization's CSRF token) within REPEAT_WINDOW_MS. Once the assistant exchanged the code, the repeat shows
+ * "Connected" and never the code again (replaying a used code would make the OAuth library revoke the grant).
+ */
+type Outcome = { v: 1; at: number; failed?: true; redirect?: string; sid?: string; user_id?: string | null; csrf?: string; bind?: string; client?: string; locale?: Locale }
+const REPEAT_WINDOW_MS = 60_000
+/** How long a repeat waits for the first submit, still running (Core call and grant), to record its outcome. */
+const REPEAT_WAIT_MS = 15_000
+const bindHash = async (env: Env, request: Request) => sha256hex(`bind:${readCookie(request, loginStateCookieName(env.PUBLIC_URL)) ?? ""}`)
+/** Web redirect URIs get the "Connected" page first; loopback and app-scheme callbacks keep the direct 302. */
+const viaDonePage = (redirect: string) => { try { return new URL(redirect).protocol === "https:" } catch { return false } }
+const toDone = (s: string) => new Response(null, { status: 303, headers: { location: `/authorize/done?s=${encodeURIComponent(s)}`, "cache-control": "no-store" } })
+
+/** Records the approval's outcome, then shows "Connected" (web callbacks) or redirects straight to the assistant. */
+async function approved(env: Env, request: Request, v: Ui, s: string, st: AuthzState, sess: Live, response: Response) {
+  const redirect = response.headers.get("location")
+  if (!redirect) return response
+  const rec: Outcome = { v: 1, at: Date.now(), redirect, sid: sess.sid, user_id: sess.user_id, csrf: await sha256hex(st.csrf), bind: await bindHash(env, request), client: st.client.name ?? "AI assistant", locale: v.locale }
+  const kept = await recordOutcome(env.AUTHZ_CLAIM, s, await sealSession(rec, env.SESSION_ENCRYPTION_KEY)).catch(() => false)
+  // Without a recorded outcome the "Connected" page could not find it: the standard direct redirect.
+  return kept && viaDonePage(redirect) ? toDone(s) : response
+}
+
+/**
+ * The recorded outcome of authorization `s`, only for the browser session that approved it (and, for a form post,
+ * with its CSRF token). Waits for a first submit that is still running. Null when there is none or it is not this
+ * browser's.
+ */
+async function approvedOutcome(env: Env, request: Request, s: string, csrf: string | null): Promise<{ rec: Outcome; exchanged: boolean } | null> {
+  if (!/^[A-Za-z0-9_-]{20,64}$/.test(s)) return null
+  const sid = readCookie(request, sessionCookieName(env.PUBLIC_URL))
+  if (!sid || !/^[A-Za-z0-9_-]{30,64}$/.test(sid)) return null
+  const deadline = Date.now() + REPEAT_WAIT_MS
+  for (;;) {
+    const o = await readOutcome(env.AUTHZ_CLAIM, s)
+    // Not claimed (or released because nothing was created): there is nothing to repeat.
+    if (!o || !o.claimed) return null
+    if (o.outcome) {
+      const rec = await openSession<Outcome>(o.outcome, env.SESSION_ENCRYPTION_KEY)
+      if (!rec || rec.failed || !rec.redirect || !rec.sid) return null
+      if (sid !== rec.sid) return null
+      if (csrf !== null && (await sha256hex(csrf)) !== rec.csrf) return null
+      if ((await bindHash(env, request)) !== rec.bind) return null
+      // The session must still be alive and the same person's (signed out, ended or replaced: nothing to show).
+      const live = await loadSession(env, sid)
+      if (!live || sessionTtl(live) <= 0 || (live.user_id ?? null) !== (rec.user_id ?? null)) return null
+      if (!o.exchanged && Date.now() - rec.at > REPEAT_WINDOW_MS) return null
+      return { rec, exchanged: o.exchanged }
+    }
+    if (Date.now() >= deadline) return null
+    await sleep(250)
+  }
+}
+
+/** A repeated Allow: the first submit's outcome (see Outcome), or null when this request may not have it. */
+async function repeatedApproval(env: Env, request: Request, s: string, csrf: string) {
+  if (!csrf) return null
+  const o = await approvedOutcome(env, request, s, csrf)
+  if (!o) return null
+  console.log(JSON.stringify({ event: "mcp_authorize_repeat", exchanged: o.exchanged, path: "/authorize/consent" }))
+  if (viaDonePage(o.rec.redirect!)) return toDone(s)
+  if (o.exchanged) return donePage(pageView(env, request, { ui_locale: o.rec.locale }), o.rec, true)
+  return Response.redirect(o.rec.redirect!, 302)
+}
+
+/**
+ * "Connected": shown at once after Allow, so a slow assistant callback never leaves the consent page (and its Allow
+ * button) on screen. It continues to the assistant's registered redirect URI (meta refresh, no script; the URL is
+ * exactly the one the OAuth library built), with a button in case the browser does not follow. Once the code was
+ * exchanged it only says that the connection is ready.
+ */
+function donePage(v: Ui, rec: Outcome, exchanged: boolean) {
+  const T = t(v.locale), c = esc(rec.client ?? "AI assistant")
+  if (exchanged) return page({ ...v, switchHref: null }, T.doneTitle, `<h1>${T.doneH1}</h1><p class="lead">${T.doneFinished(c)}</p>`)
+  const to = esc(rec.redirect)
+  return page({ ...v, switchHref: null }, T.doneTitle, `<h1>${T.doneH1}</h1><p class="lead">${T.doneReturning(c)}</p>
+<p><a class="button" href="${to}">${T.doneContinue(c)}</a></p><p class="kv">${T.doneSlow}</p>`, { head: `<meta http-equiv="refresh" content="0;url=${to}">` })
 }
 
 /* ---------------------------------------------------------------- handler */
@@ -511,7 +598,13 @@ document.getElementById("verify").onclick=function(){if(!conf){e.textContent=d.s
       return consentPage(env, request, s!, st, sess)
     }
     if (url.pathname === "/authorize/consent" && request.method === "POST") {
-      const fs = await formState(); if (!fs) return formRefused()
+      const fs = await formState()
+      if (!fs) {
+        // A repeat of an approval that already went through (double tap, browser re-submit): the same outcome, for the
+        // same browser session only. Never a second code or a second connection.
+        if (!csrfMismatch && f("decision") !== "deny") { const again = await repeatedApproval(env, request, f("s"), f("csrf")); if (again) return again }
+        return formRefused()
+      }
       const { s, st } = fs
       if (f("decision") === "deny") {
         await env.OAUTH_KV.delete(`authz:${s}`)
@@ -530,7 +623,7 @@ document.getElementById("verify").onclick=function(){if(!conf){e.textContent=d.s
       // widened to every permission of the access level; Core now refuses it too (no_scopes).
       if (!scopes.length) return consentPage(env, request, s, st, sess, t(V(st).locale).noScopes, 400)
       // Claim the authorization atomically before Core creates anything: a double submit gets nothing.
-      if (!(await claimAuthorization(env.AUTHZ_CLAIM, s))) return expired(V(st), "already_claimed")
+      if (!(await claimAuthorization(env.AUTHZ_CLAIM, s))) return (await repeatedApproval(env, request, s, f("csrf"))) ?? expired(V(st), "already_claimed")
       await env.OAUTH_KV.delete(`authz:${s}`)
       const r = await core(env, request, "/sedra/app/ai/authorizations", {
         cimd: cimdOf(st),
@@ -540,7 +633,13 @@ document.getElementById("verify").onclick=function(){if(!conf){e.textContent=d.s
           scopes, intersect_scopes: true,
           expires_in_days: Math.min(365, Math.max(1, Number(f("days")) || 90)),
           client: { name: st.client.name ?? undefined, client_id: st.client.client_id, redirect_uri: st.oauthReq.redirectUri },
-          ...(f("replace") === "1" ? { replace_connection_id: await replaceTarget(env, request, sess.access, st, tenant) } : {}),
+          // Default: replace the person's earlier connection(s) of this same assistant in this business (Core decides
+          // which, and revokes them only when the new one is activated). "add" keeps them: an explicit choice.
+          connection_mode: f("connection") === "add" ? "add" : "replace",
+          // The same authorization never creates two connections: Core returns the same one for the same key.
+          idempotency_key: await sha256hex(`mcp-authz:${s}`),
+          // The connection stays pending (cannot authenticate) until the assistant exchanges the code (token endpoint).
+          activate_on_exchange: true,
         },
       }).catch(() => null)
       if (!r?.ok || !r.json?.token) {
@@ -552,11 +651,21 @@ document.getElementById("verify").onclick=function(){if(!conf){e.textContent=d.s
         return consentPage(env, request, s, st, sess, errText(r.json, t(V(st).locale).notAccepted, V(st).locale))
       }
       const conn = r.json.connection
-      const done = await complete(env, V(st), st, r.json.token, `${st.client.name ?? "AI assistant"} · ${conn.tenant.name}`)
-      if (done.ok) return done.response
+      const pending = conn?.status === "pending" ? { id: String(conn.id), name: String(conn.name ?? st.client.name ?? "AI assistant"), authz: s } : undefined
+      const done = await complete(env, V(st), st, r.json.token, `${st.client.name ?? "AI assistant"} · ${conn.tenant.name}`, pending)
+      if (done.ok) return approved(env, request, V(st), s, st, sess, done.response)
+      await recordOutcome(env.AUTHZ_CLAIM, s, await sealSession({ v: 1, failed: true, at: Date.now() }, env.SESSION_ENCRYPTION_KEY)).catch(() => null)
       // Core approved but the OAuth grant could not be completed: disconnect the new connection again.
       await core(env, request, `/sedra/app/businesses/${encodeURIComponent(conn.tenant.id)}/ai/connections/${encodeURIComponent(conn.id)}/revoke`, { method: "POST", body: {}, token: sess.access }).catch(() => null)
       return done.response
+    }
+
+    // After Allow: "Connected, returning to the assistant", then on to its redirect URI (see approved()).
+    if (url.pathname === "/authorize/done" && request.method === "GET") {
+      const s = url.searchParams.get("s") ?? ""
+      const o = await approvedOutcome(env, request, s, null)
+      if (!o) return expired(V(), "done_not_found")
+      return donePage(pageView(env, request, { ui_locale: o.rec.locale }), o.rec, o.exchanged)
     }
 
     // Sign out: a same-origin POST with the authorization's CSRF token. Revokes the Sedra session too.
@@ -601,20 +710,20 @@ document.getElementById("verify").onclick=function(){if(!conf){e.textContent=d.s
   },
 }
 
-async function replaceTarget(env: Env, request: Request, token: string, st: AuthzState, tenant: string) {
-  const q = new URLSearchParams({ client_name: st.client.name ?? "", client_id: st.client.client_id, redirect_uri: st.oauthReq.redirectUri })
-  const o = await core(env, request, `/sedra/app/ai/authorization-options?${q}`, { token, cimd: cimdOf(st) })
-  const b = (o.json?.businesses ?? []).find((x: any) => x.tenant_id === tenant)
-  // The person's own most recent connection of this same client (same client_id and return host; never someone else's).
-  return b?.existing_connections?.find((x: any) => x.authorized_by_me)?.id
-}
-
-async function complete(env: Env, v: Ui, st: AuthzState, apiToken: string, label?: string): Promise<{ ok: boolean; response: Response }> {
-  let actor
-  try {
-    actor = (await new FouladApi(env.FOULAD_API_URL, apiToken).catalog()).actor
-  } catch {
-    return { ok: false, response: fail(v, "credential_rejected", "credential_catalog_refused", 401) }
+/**
+ * Completes the OAuth grant with the Sedra credential. A pending connection (consent with activate_on_exchange)
+ * cannot call Sedra yet, so its identity comes from Core's answer; it is activated when the code is exchanged
+ * (index.ts, tokenExchangeCallback). Any other credential (connect code, developer key) is checked with Sedra now.
+ */
+async function complete(env: Env, v: Ui, st: AuthzState, apiToken: string, label?: string, pending?: { id: string; name: string; authz: string }): Promise<{ ok: boolean; response: Response }> {
+  let actor: { id: string; name?: string }
+  if (pending) actor = { id: pending.id, name: pending.name }
+  else {
+    try {
+      actor = (await new FouladApi(env.FOULAD_API_URL, apiToken).catalog()).actor
+    } catch {
+      return { ok: false, response: fail(v, "credential_rejected", "credential_catalog_refused", 401) }
+    }
   }
   try {
     const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
@@ -622,7 +731,7 @@ async function complete(env: Env, v: Ui, st: AuthzState, apiToken: string, label
       userId: actor.id,
       metadata: { label: label ?? actor.name ?? actor.id },
       scope: st.oauthReq.scope?.length ? st.oauthReq.scope : ["sedra"],
-      props: { apiToken, actorId: actor.id, actorName: actor.name },
+      props: { apiToken, actorId: actor.id, actorName: actor.name, ...(pending ? { activation: "pending", authz: pending.authz } : {}) },
     })
     return { ok: true, response: Response.redirect(redirectTo, 302) }
   } catch {

@@ -72,25 +72,49 @@ export async function redeemConnectCode(c: C, code: string, clientName?: string)
   return { token: secret.token, api_client_id: cl.id, tenant: t ? { handle: t.handle, name: t.name } : null }
 }
 
-/** The AI connections of one business, newest first: every one of them, however many clients exist platform-wide. */
+/**
+ * The AI connections of one business, newest first: every one of them, however many clients exist platform-wide.
+ * Compatibility (Sedra for iOS, builds 12 and 13): every earlier key keeps its type; `access` stays the access key
+ * string; `status` keeps its values (an OAuth approval whose code was not exchanged yet is `waiting_for_assistant`,
+ * like a connect code; past its deadline it is `expired`). Richer data lives under additive keys: `lifecycle`,
+ * `access_detail`, `permissions`, `group_key`, `authorized_by_me`, `metadata_host`.
+ */
 export async function listConnections(c: C, actor: Actor, tenantId: string) {
   if (!hasRole(actor, tenantId, "owner")) return []
+  const { SCOPE_INFO, groupKey, isPendingConnection, pendingExpired } = require("./ai-authorization")
   const { clients, members } = await apiClientsOfTenants(c, [tenantId], { kind: "ai_assistant" })
+  const iso = (d: any) => (d ? new Date(d).toISOString() : null)
   return clients.map((raw: any) => {
     const pending = raw.scopes?.connect
     const connected = raw.scopes?.connected
+    const oauthPending = isPendingConnection(raw)
+    const expired = !!raw.expires_at && new Date(raw.expires_at).getTime() < Date.now()
+    const status = raw.status === "revoked" ? "revoked"
+      : pending ? (new Date(pending.expires_at).getTime() < Date.now() ? "code_expired" : "waiting_for_assistant")
+      : oauthPending ? (pendingExpired(raw) ? "expired" : "waiting_for_assistant")
+      : expired ? "expired" : "active"
+    const lifecycle = status === "waiting_for_assistant" ? "pending" : status === "code_expired" ? "expired" : status
+    const accessKey: Access | null = connected?.access ?? pending?.access ?? null
+    const scopes: string[] = raw.scopes?.scopes ?? []
     return {
-      id: raw.id, name: raw.name, client_name: connected?.client ?? null, kind: connected || pending ? "oauth" : "api_key",
-      access: connected?.access ?? pending?.access ?? null, role: members.find((m: any) => m.actor_id === raw.id && m.tenant_id === tenantId)?.role, scopes: raw.scopes?.scopes ?? [],
-      status: raw.status === "revoked" ? "revoked" : pending ? (new Date(pending.expires_at).getTime() < Date.now() ? "code_expired" : "waiting_for_assistant") : raw.expires_at && new Date(raw.expires_at).getTime() < Date.now() ? "expired" : "active",
-      connected_at: connected?.at ?? null, last_used_at: raw.last_used_at, expires_at: raw.expires_at, created_at: raw.created_at,
+      id: raw.id, name: raw.name ?? null, client_name: connected?.client ?? null, kind: connected || pending ? "oauth" : "api_key",
+      access: accessKey, role: members.find((m: any) => m.actor_id === raw.id && m.tenant_id === tenantId)?.role ?? null, scopes,
+      status,
+      connected_at: connected?.at ?? null, last_used_at: iso(raw.last_used_at), expires_at: iso(raw.expires_at), created_at: iso(raw.created_at),
       // Additive (OAuth login & consent): how it was authorized, by whom, and the assistant's platform.
       method: connected?.method ?? (connected ? "connect_code" : pending ? "connect_code" : "api_key"),
       // Records from before identity verification derived the platform from the redirect host alone: not shown.
       platform: connected?.identity === "verified_domain" ? connected.verified_platform ?? null : null, redirect_host: connected?.redirect_host ?? null,
       // Additive: verified only for Client ID Metadata Document clients; older records count as unverified.
-      identity: connected?.identity ?? "unverified", verified_domain: connected?.verified_domain ?? null,
+      identity: connected?.identity ?? "unverified", verified_domain: connected?.verified_domain ?? null, metadata_host: connected?.metadata_host ?? null,
       authorized_by: connected?.authorized_by ?? null,
+      // Additive (connection management): normalized state, the access level and permissions in words, and the
+      // assistant group (client_id + redirect host) so apps can show "connected N times" and spot duplicates.
+      lifecycle,
+      access_detail: accessKey && ACCESS[accessKey] ? { key: accessKey, role: ACCESS[accessKey].role, label: ACCESS[accessKey].label } : null,
+      permissions: scopes.filter((x) => SCOPE_INFO[x]).map((x) => ({ scope: x, en: SCOPE_INFO[x].en, ar: SCOPE_INFO[x].ar, group: SCOPE_INFO[x].group })),
+      group_key: groupKey(connected?.client_id ?? null, connected?.redirect_host ?? null),
+      authorized_by_me: !!connected?.authorized_by && connected.authorized_by === actor.id,
     }
   })
 }
