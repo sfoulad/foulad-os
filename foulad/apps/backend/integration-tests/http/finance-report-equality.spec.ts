@@ -217,6 +217,20 @@ medusaIntegrationTestRunner({
         }
         if (diffs.length) console.error("[finance-equality] edge-case diffs\n" + diffs.join("\n\n"))
         expect(diffs).toEqual([])
+
+        // Safety net: a period with more orders than the bound is refused before anything is loaded.
+        const prev = process.env.SEDRA_REPORT_MAX_ORDERS
+        process.env.SEDRA_REPORT_MAX_ORDERS = "3"
+        try {
+          const err: any = await next.adminFinanceReports(c, await next.parseFilters(c, q as any)).then(() => null, (e) => e)
+          expect(err?.code).toBe("report_window_too_large")
+          expect(err?.status).toBe(422)
+          expect(err?.toJSON().user_message).toEqual({ en: "Choose a shorter period", ar: "اختر فترة أقصر" })
+          expect(err?.details).toEqual(expect.objectContaining({ reason: "report_window_too_large", max_orders: 3 }))
+        } finally {
+          if (prev === undefined) delete process.env.SEDRA_REPORT_MAX_ORDERS
+          else process.env.SEDRA_REPORT_MAX_ORDERS = prev
+        }
       })
     })
   },

@@ -1,5 +1,5 @@
-import { setImmediate as yieldToEventLoop } from "node:timers/promises"
-import { ContainerRegistrationKeys, MathBN, createRawPropertiesFromBigNumber, decorateCartTotals } from "@medusajs/framework/utils"
+import { setImmediate as yieldToEventLoop, setTimeout as sleep } from "node:timers/promises"
+import { BigNumber, ContainerRegistrationKeys, MathBN, decorateCartTotals, isDefined, transformPropertiesToBigNumber, trimZeros } from "@medusajs/framework/utils"
 import { isTestBusiness } from "./test-business"
 import { DEVICE_MODULE } from "../../modules/device"
 import { BILLING_MODULE } from "../../modules/billing"
@@ -146,7 +146,50 @@ async function deviceChannels(c: C) {
   return new Set(d.map((x: any) => x.sales_channel_id).filter(Boolean))
 }
 
-const ORDER_CHUNK = 100
+/** Orders per database round (the computation itself is time-sliced, see SLICE_MS). */
+const ORDER_CHUNK = 200
+/**
+ * Longest stretch of report computation between two event-loop yields. Store API requests in the same process get the
+ * loop between slices, so a request waits at most about this long per step instead of a whole chunk.
+ */
+const SLICE_MS = 8
+/**
+ * Pause after each slice. Reports run at low priority: on 0.5 vCPU the store API alone uses most of the CPU, so a
+ * report that only yields (setImmediate) still takes CPU time from every store request. Pausing as long as it worked
+ * caps a report at about half of the process's CPU time and leaves the rest to the store API; the report takes
+ * longer instead. Set SEDRA_REPORT_PAUSE_MS=0 to only yield.
+ */
+const reportPauseMs = () => { const v = Number(process.env.SEDRA_REPORT_PAUSE_MS ?? SLICE_MS); return Number.isFinite(v) && v >= 0 ? v : SLICE_MS }
+
+/**
+ * Largest number of orders one report may cover (one period, after the tenant and currency filters). Above it the
+ * request is refused with 422 report_window_too_large before anything is loaded, so a long period can never exhaust
+ * the backend's memory (it shares one process with the store API). Override with SEDRA_REPORT_MAX_ORDERS.
+ */
+export const REPORT_MAX_ORDERS_DEFAULT = 20000
+export const reportMaxOrders = () => {
+  const v = Number(process.env.SEDRA_REPORT_MAX_ORDERS)
+  return Number.isInteger(v) && v > 0 ? v : REPORT_MAX_ORDERS_DEFAULT
+}
+
+/** Returns a function that yields to the event loop once SLICE_MS of work has run since the last yield. */
+const ticker = () => {
+  let since = performance.now()
+  const pause = reportPauseMs()
+  return async () => {
+    if (performance.now() - since < SLICE_MS) return
+    await (pause > 0 ? sleep(pause) : yieldToEventLoop())
+    since = performance.now()
+  }
+}
+
+/** byKey with event-loop yields (the key function may be costly, e.g. calendar buckets). */
+async function groupRows<T>(rows: T[], key: (r: T) => string) {
+  const tick = ticker()
+  const m = new Map<string, T[]>()
+  for (const r of rows) { const k = key(r); const list = m.get(k); list ? list.push(r) : m.set(k, [r]); await tick() }
+  return m
+}
 const byKey = <T>(rows: T[], key: (r: T) => string) => {
   const m = new Map<string, T[]>()
   for (const r of rows) { const k = key(r); const list = m.get(k); list ? list.push(r) : m.set(k, [r]) }
@@ -158,45 +201,150 @@ const byKey = <T>(rows: T[], key: (r: T) => string) => {
  * adjustment and shipping method through the ORM and the remote joiner, 200 orders at a time).
  * Exactness: the rows are the ones the order module loads for its totals (the order's current version, not
  * soft-deleted), shaped the way the module's formatOrder shapes them, and the totals are computed by the same engine
- * functions it uses (decorateCartTotals, then createRawPropertiesFromBigNumber). Tax-inclusive prices are divided by
+ * function it uses (decorateCartTotals; the raw values are then read exactly as createRawPropertiesFromBigNumber
+ * would write them, see decoratedRaw). Tax-inclusive prices are divided by
  * (1 + rate) with the engine's decimal arithmetic, so the item, discount, shipping and tax totals are identical; doing
  * that division in SQL would round differently. Summary totals (original total, paid, refunded) are the stored
  * order_summary of the order's version, as before. The event loop is released between chunks.
- * The objects are internal (never returned). The reports read only item_subtotal, discount_total, shipping_total,
- * tax_total, total and the summary's original_order_total, paid_total and refunded_total; every order item quantity is
- * loaded anyway, so the engine's other derived totals on these objects are complete as well.
+ * The decorated objects are internal and dropped per chunk: only moneyOf's figures are kept, which are item_subtotal,
+ * discount_total, shipping_total, tax_total and total, and the summary's original_order_total, paid_total and
+ * refunded_total. Nothing else on these objects is valid or read (see the detail note below).
  */
-async function orderMoney(c: C, ids: string[]) {
-  const out = new Map<string, any>()
-  for (let i = 0; i < ids.length; i += ORDER_CHUNK) {
-    if (i) await yieldToEventLoop()
-    const chunk = ids.slice(i, i + ORDER_CHUNK)
+type OrderMoney = { total: any; paid0: any; ref0: any; gross: any; discounts: any; shipping: any; tax: any }
+
+/**
+ * rawOf(createRawPropertiesFromBigNumber(o), k) for one field, without walking and copying the whole order: the
+ * engine stores a BigNumber field as raw_<k> = { ...raw, value: trimZeros(raw.value) } and leaves other fields as they
+ * are. Same duck-typing as the engine (an object with raw_ and numeric_).
+ */
+function decoratedRaw(o: any, k: string) {
+  const v = o?.[k]
+  if (v != null && typeof v === "object" && v.raw_ != null && v.numeric_ != null) return trimZeros(v.raw_.value)
+  return rawOf(o, k)
+}
+
+/**
+ * item_subtotal, discount_total, shipping_total and tax_total of an order, computed with the same decimal operations,
+ * in the same order, as the engine's decorateCartTotals / getLineItemTotals / getShippingMethodTotals /
+ * calculateAdjustmentTotal / calculateTaxTotal (@medusajs/utils totals), but without the totals the reports never read
+ * (original, refundable, per-unit, credit-line and lifecycle totals) and without wrapping every intermediate value.
+ * The engine runs on bignumber.js values at full precision and only rounds when it stores a field
+ * (new BigNumber(x): 20 significant digits), so the result is the same: each figure is returned as a BigNumber of the
+ * full-precision sum, as decorateCartTotals would set it. The equality suite (integration-tests/http/
+ * finance-report-equality.spec.ts) checks this against the engine on tax-inclusive and exclusive lines, discounts,
+ * returns, repeating decimals and every currency precision. Input: an order shaped as in orderMoney (raw_* values).
+ */
+function engineFigures(order: any) {
+  const conv = (raw: any) => (raw == null ? undefined : MathBN.convert(raw))
+  let itemsSubtotal = MathBN.convert(0), itemsTax = MathBN.convert(0), discountTotal = MathBN.convert(0)
+  for (const it of order.items) {
+    const isTaxInclusive = !!it.is_tax_inclusive
+    const rates = it.tax_lines.map((t: any) => conv(t.raw_rate))
+    const sumTaxRate = MathBN.div(MathBN.sum(...rates), 100)
+    const unitPrice = conv(it.raw_unit_price), quantity = conv(it.raw_quantity)
+    // calculateAdjustmentTotal (only the per-item subtotal is needed here)
+    let adjustmentsSubtotal = MathBN.convert(0)
+    for (const adj of it.adjustments) {
+      const amount = conv(adj.raw_amount)
+      if (!isDefined(amount)) continue
+      const adjustmentSubtotal = adj.is_tax_inclusive ? MathBN.div(amount!, MathBN.add(1, sumTaxRate)) : amount!
+      adjustmentsSubtotal = MathBN.add(adjustmentsSubtotal, adjustmentSubtotal)
+    }
+    const adjQuantity = quantity ?? MathBN.convert(1)
+    const adjustmentSubtotalPerItem = MathBN.eq(adjQuantity, 0) ? MathBN.convert(0) : MathBN.div(adjustmentsSubtotal, adjQuantity)
+    // getLineItemTotals: current quantity excludes received and dismissed returns
+    const returned = MathBN.sum(conv(it.detail.raw_return_received_quantity) ?? 0, conv(it.detail.raw_return_dismissed_quantity) ?? 0)
+    const currentQuantity = MathBN.sub(quantity as any, returned)
+    const currentTotalItemPrice = MathBN.mult(unitPrice as any, currentQuantity)
+    const currentSubtotal = isTaxInclusive ? MathBN.div(currentTotalItemPrice, MathBN.add(1, sumTaxRate)) : currentTotalItemPrice
+    const currentDiscountsSubtotal = MathBN.mult(adjustmentSubtotalPerItem ?? 0, currentQuantity)
+    const taxableAmount = MathBN.sub(currentSubtotal, currentDiscountsSubtotal)
+    let taxTotal = MathBN.convert(0), originalTaxTotal = MathBN.convert(0)
+    for (const r of rates) taxTotal = MathBN.add(taxTotal, MathBN.mult(taxableAmount, MathBN.div(r as any, 100)))
+    for (const r of rates) originalTaxTotal = MathBN.add(originalTaxTotal, MathBN.mult(currentSubtotal, MathBN.div(r as any, 100)))
+    itemsSubtotal = MathBN.add(itemsSubtotal, currentSubtotal)
+    itemsTax = MathBN.add(itemsTax, taxTotal)
+    discountTotal = MathBN.add(discountTotal, MathBN.add(currentDiscountsSubtotal, MathBN.sub(originalTaxTotal, taxTotal)))
+  }
+  let shippingTotal = MathBN.convert(0), shippingTax = MathBN.convert(0)
+  for (const sm of order.shipping_methods) {
+    const isTaxInclusive = !!sm.is_tax_inclusive
+    const amount = MathBN.convert(conv(sm.raw_amount) as any)
+    const rates = sm.tax_lines.map((t: any) => conv(t.raw_rate))
+    const sumTaxRate = MathBN.div(MathBN.sum(...rates), 100)
+    const subtotal = isTaxInclusive ? MathBN.div(amount, MathBN.add(1, sumTaxRate)) : amount
+    let discountsSubtotal = MathBN.convert(0), discountsTotal = MathBN.convert(0)
+    for (const adj of sm.adjustments) {
+      const a = conv(adj.raw_amount)
+      if (!isDefined(a)) continue
+      const adjustmentTaxTotal = MathBN.mult(a!, sumTaxRate)
+      discountsSubtotal = MathBN.add(discountsSubtotal, a!)
+      discountsTotal = MathBN.add(discountsTotal, MathBN.add(a!, adjustmentTaxTotal))
+    }
+    const taxableAmount = MathBN.sub(subtotal, discountsSubtotal)
+    let taxTotal = MathBN.convert(0)
+    for (const r of rates) taxTotal = MathBN.add(taxTotal, MathBN.mult(taxableAmount, MathBN.div(r as any, 100)))
+    shippingTotal = MathBN.add(shippingTotal, MathBN.sum(taxableAmount, taxTotal))
+    shippingTax = MathBN.add(shippingTax, taxTotal)
+    discountTotal = MathBN.add(discountTotal, discountsTotal)
+  }
+  return {
+    item_subtotal: new BigNumber(itemsSubtotal), discount_total: new BigNumber(discountTotal),
+    shipping_total: new BigNumber(shippingTotal), tax_total: new BigNumber(MathBN.add(itemsTax, shippingTax)),
+  }
+}
+
+/** The figures the reports take from a decorated order (or from {} when the order was not found). */
+function moneyOf(t: any): OrderMoney {
+  // Order money comes from Medusa's order summary (captures and refunds). Refunds lower Medusa's current
+  // total (credit lines), so sales use the original order total and refunds are reported separately.
+  const sm = t.summary ?? {}
+  return {
+    total: sm.original_order_total !== undefined ? decoratedRaw(sm, "original_order_total") : decoratedRaw(t, "total"),
+    paid0: sm.paid_total !== undefined ? decoratedRaw(sm, "paid_total") : decoratedRaw(t, "paid_total"),
+    ref0: sm.refunded_total !== undefined ? decoratedRaw(sm, "refunded_total") : decoratedRaw(t, "refunded_total"),
+    gross: decoratedRaw(t, "item_subtotal"), discounts: decoratedRaw(t, "discount_total"), shipping: decoratedRaw(t, "shipping_total"), tax: decoratedRaw(t, "tax_total"),
+  }
+}
+
+/**
+ * One chunk of orders (at most ORDER_CHUNK). Returns only the money figures per order; the decorated order objects
+ * (items, tax lines, BigNumbers) are dropped as soon as the chunk is done, so memory does not grow with the period.
+ */
+async function sequential(steps: Array<() => Promise<any>>) {
+  const out: any[] = []
+  for (const step of steps) out.push(await step())
+  return out
+}
+
+async function orderMoney(c: C, chunk: string[]): Promise<Map<string, OrderMoney>> {
+  const out = new Map<string, OrderMoney>()
+  {
     const k = pg(c)
-    const [orders, summaries, items, shipping, credit] = await Promise.all([
-      k.raw(`select id, currency_code from "order" where id = any(?)`, [chunk]),
-      k.raw(`select s.order_id, s.totals from order_summary s join "order" o on o.id = s.order_id and s.version = o.version
+    // One query at a time: the pool is small (DB_POOL_MAX 5) and shared with the store API.
+    const [orders, summaries, items, shipping, credit] = await sequential([
+      () => k.raw(`select id, currency_code from "order" where id = any(?)`, [chunk]),
+      () => k.raw(`select s.order_id, s.totals from order_summary s join "order" o on o.id = s.order_id and s.version = o.version
               where s.order_id = any(?) and s.deleted_at is null order by s.order_id, s.id`, [chunk]),
-      k.raw(`select oi.order_id, oi.version, oi.item_id, oi.raw_quantity, oi.raw_unit_price as detail_raw_unit_price,
-                    oi.raw_fulfilled_quantity, oi.raw_delivered_quantity, oi.raw_shipped_quantity, oi.raw_return_requested_quantity,
-                    oi.raw_return_received_quantity, oi.raw_return_dismissed_quantity, oi.raw_written_off_quantity,
-                    li.raw_unit_price, li.is_tax_inclusive
+      () => k.raw(`select oi.order_id, oi.version, oi.item_id, oi.raw_quantity, oi.raw_unit_price as detail_raw_unit_price,
+                    oi.raw_return_received_quantity, oi.raw_return_dismissed_quantity, li.raw_unit_price, li.is_tax_inclusive
                from order_item oi join "order" o on o.id = oi.order_id and oi.version = o.version
                join order_line_item li on li.id = oi.item_id and li.deleted_at is null
               where oi.order_id = any(?) and oi.deleted_at is null`, [chunk]),
-      k.raw(`select os.order_id, os.version, sm.id, sm.raw_amount, sm.is_tax_inclusive
+      () => k.raw(`select os.order_id, os.version, sm.id, sm.raw_amount, sm.is_tax_inclusive
                from order_shipping os join "order" o on o.id = os.order_id and os.version = o.version
                join order_shipping_method sm on sm.id = os.shipping_method_id and sm.deleted_at is null
               where os.order_id = any(?) and os.deleted_at is null`, [chunk]),
-      k.raw(`select cl.order_id, cl.raw_amount from order_credit_line cl join "order" o on o.id = cl.order_id and cl.version = o.version
+      () => k.raw(`select cl.order_id, cl.raw_amount from order_credit_line cl join "order" o on o.id = cl.order_id and cl.version = o.version
               where cl.order_id = any(?) and cl.deleted_at is null`, [chunk]),
     ])
     const itemIds = items.rows.map((r: any) => r.item_id)
     const smIds = shipping.rows.map((r: any) => r.id)
-    const [itemTax, itemAdj, smTax, smAdj] = await Promise.all([
-      k.raw(`select item_id, raw_rate from order_line_item_tax_line where item_id = any(?) and deleted_at is null`, [itemIds]),
-      k.raw(`select item_id, version, raw_amount, is_tax_inclusive from order_line_item_adjustment where item_id = any(?) and deleted_at is null`, [itemIds]),
-      k.raw(`select shipping_method_id, raw_rate from order_shipping_method_tax_line where shipping_method_id = any(?) and deleted_at is null`, [smIds]),
-      k.raw(`select shipping_method_id, version, raw_amount from order_shipping_method_adjustment where shipping_method_id = any(?) and deleted_at is null`, [smIds]),
+    const [itemTax, itemAdj, smTax, smAdj] = await sequential([
+      () => k.raw(`select item_id, raw_rate from order_line_item_tax_line where item_id = any(?) and deleted_at is null`, [itemIds]),
+      () => k.raw(`select item_id, version, raw_amount, is_tax_inclusive from order_line_item_adjustment where item_id = any(?) and deleted_at is null`, [itemIds]),
+      () => k.raw(`select shipping_method_id, raw_rate from order_shipping_method_tax_line where shipping_method_id = any(?) and deleted_at is null`, [smIds]),
+      () => k.raw(`select shipping_method_id, version, raw_amount from order_shipping_method_adjustment where shipping_method_id = any(?) and deleted_at is null`, [smIds]),
     ])
     const sumBy = byKey(summaries.rows, (r: any) => r.order_id)
     const itemsBy = byKey(items.rows, (r: any) => r.order_id)
@@ -206,7 +354,9 @@ async function orderMoney(c: C, ids: string[]) {
     const itemAdjBy = byKey(itemAdj.rows, (r: any) => `${r.item_id}:${r.version}`)
     const smTaxBy = byKey(smTax.rows, (r: any) => r.shipping_method_id)
     const smAdjBy = byKey(smAdj.rows, (r: any) => `${r.shipping_method_id}:${r.version}`)
+    const tick = ticker()
     for (const o of orders.rows) {
+      await tick()
       const order: any = {
         id: o.id, currency_code: o.currency_code,
         credit_lines: (creditBy.get(o.id) ?? []).map((cl: any) => ({ raw_amount: cl.raw_amount })),
@@ -216,14 +366,12 @@ async function orderMoney(c: C, ids: string[]) {
           raw_unit_price: r.detail_raw_unit_price ?? r.raw_unit_price, raw_quantity: r.raw_quantity,
           tax_lines: (itemTaxBy.get(r.item_id) ?? []).map((t: any) => ({ raw_rate: t.raw_rate })),
           adjustments: (itemAdjBy.get(`${r.item_id}:${r.version}`) ?? []).map((a: any) => ({ raw_amount: a.raw_amount, is_tax_inclusive: a.is_tax_inclusive })),
-          // Every quantity of the order item, as in the module's detail, so all item totals the engine derives from
-          // them (refundable, fulfilled, shipped, return and write-off totals, pending_difference) are complete too.
-          detail: {
-            raw_quantity: r.raw_quantity, raw_fulfilled_quantity: r.raw_fulfilled_quantity, raw_delivered_quantity: r.raw_delivered_quantity,
-            raw_shipped_quantity: r.raw_shipped_quantity, raw_return_requested_quantity: r.raw_return_requested_quantity,
-            raw_return_received_quantity: r.raw_return_received_quantity, raw_return_dismissed_quantity: r.raw_return_dismissed_quantity,
-            raw_written_off_quantity: r.raw_written_off_quantity,
-          },
+          // Only the quantities that change the figures the reports read (the current quantity excludes received and
+          // dismissed returns). The engine's other derived totals (refundable, fulfilled, shipped, return-requested,
+          // write-off totals and the summary's pending_difference) are therefore NOT valid on these objects and must
+          // not be read: loading every quantity made them complete but cost about a quarter of the report's CPU on
+          // 0.5 vCPU (six more decimal products per item, and the garbage they create).
+          detail: { raw_quantity: r.raw_quantity, raw_return_received_quantity: r.raw_return_received_quantity, raw_return_dismissed_quantity: r.raw_return_dismissed_quantity },
         })),
         shipping_methods: (shipBy.get(o.id) ?? []).map((r: any) => ({
           id: r.id, raw_amount: r.raw_amount, is_tax_inclusive: r.is_tax_inclusive,
@@ -232,16 +380,22 @@ async function orderMoney(c: C, ids: string[]) {
         })),
       }
       const sm = sumBy.get(o.id)?.[0]?.totals
-      if (sm) order.summary = sm
-      decorateCartTotals(order)
-      createRawPropertiesFromBigNumber(order)
-      out.set(o.id, order)
+      if (sm && sm.original_order_total !== undefined && sm.paid_total !== undefined && sm.refunded_total !== undefined) {
+        // Usual case: the summary gives total, paid and refunded, so only four figures need computing.
+        transformPropertiesToBigNumber(sm)
+        out.set(o.id, moneyOf({ summary: sm, ...engineFigures(order) }))
+      } else {
+        // No (complete) summary: the reports fall back to computed order totals, so run the whole engine.
+        if (sm) order.summary = sm
+        decorateCartTotals(order)
+        out.set(o.id, moneyOf(order))
+      }
     }
   }
   return out
 }
 
-const ORDERS_SQL = `select o.id, o.display_id, o.created_at, o.currency_code, o.status, o.sales_channel_id, l.foulad_tenant_id as tenant_id, t.handle, t.name, t.mode, t.settings,
+const ORDERS_SQL = `select o.id, o.display_id, o.created_at, o.currency_code, o.status, o.sales_channel_id, l.foulad_tenant_id as tenant_id,
               coalesce((select array_agg(distinct p.provider_id) from order_payment_collection opc join payment p on p.payment_collection_id = opc.payment_collection_id and p.deleted_at is null
                          where opc.order_id = o.id and opc.deleted_at is null), '{}') as providers,
               coalesce((select array_agg(distinct ps.provider_id) from order_payment_collection opc join payment_session ps on ps.payment_collection_id = opc.payment_collection_id and ps.deleted_at is null
@@ -250,6 +404,9 @@ const ORDERS_SQL = `select o.id, o.display_id, o.created_at, o.currency_code, o.
                  left join payment p on p.payment_collection_id = opc.payment_collection_id and p.deleted_at is null and p.provider_id = 'pp_offline_sedra'
                  left join payment_session ps on ps.payment_collection_id = opc.payment_collection_id and ps.deleted_at is null and ps.provider_id = 'pp_offline_sedra'
                 where opc.order_id = o.id and opc.deleted_at is null and coalesce(p.id, ps.id) is not null order by opc.created_at limit 1) as offline_method
+         from "order" o join ${SC_LINK} l on l.sales_channel_id = o.sales_channel_id and l.deleted_at is null join foulad_tenant t on t.id = l.foulad_tenant_id
+        where o.deleted_at is null and o.is_draft_order = false and o.created_at >= ? and o.created_at < ?`
+const ORDERS_COUNT_SQL = `select count(*)::int as n
          from "order" o join ${SC_LINK} l on l.sales_channel_id = o.sales_channel_id and l.deleted_at is null join foulad_tenant t on t.id = l.foulad_tenant_id
         where o.deleted_at is null and o.is_draft_order = false and o.created_at >= ? and o.created_at < ?`
 
@@ -262,33 +419,43 @@ function orderSaleRows(c: C, f: Filters): Promise<SaleRow[]> {
     const binds: any[] = [f.from.toISOString(), f.to.toISOString()]
     const tf = f.tenantId ? (binds.push(f.tenantId), "and l.foulad_tenant_id = ?") : ""
     const cf = f.currency ? (binds.push(f.currency), "and o.currency_code = ?") : ""
+    // Safety net: count first and refuse a period that is too large, before loading anything.
+    const { rows: [{ n }] } = await pg(c).raw(`${ORDERS_COUNT_SQL} ${tf} ${cf}`, binds)
+    const max = reportMaxOrders()
+    if (n > max) {
+      throw new FouladError("report_window_too_large", `This period has ${n} orders; a report can cover at most ${max}. Choose a shorter period or add a business or currency filter.`, { reason: "report_window_too_large", orders: n, max_orders: max })
+    }
     const { rows: orders } = await pg(c).raw(`${ORDERS_SQL} ${tf} ${cf}
         order by o.created_at`, binds)
-    if (orders.length > 20000) throw new FouladError("invalid_input", "Too many orders in this period; narrow the filters", { reason: "too_many_rows", rows: orders.length })
-    const ids = orders.map((o: any) => o.id)
-    const [devices, totals, reversals] = await Promise.all([once(f, "devices", () => deviceChannels(c)), orderMoney(c, ids), reversalsByOrder(c, ids)])
+    const tenantIds = [...new Set<string>(orders.map((o: any) => o.tenant_id))]
+    const [devices, reversals, tenantRows] = await Promise.all([
+      once(f, "devices", () => deviceChannels(c)), reversalsByOrder(c, orders.map((o: any) => o.id)),
+      tenantIds.length ? pg(c).raw(`select id, handle, name, mode, settings from foulad_tenant where id = any(?)`, [tenantIds]).then((r: any) => r.rows) : [],
+    ])
+    const tenantOf = new Map<string, any>(tenantRows.map((t: any) => [t.id, t]))
     // Reversals of manually recorded payments are corrections, not refunds: excluded from paid and refunds.
     const rows: SaleRow[] = []
-    for (const o of orders) {
-      const t = totals.get(o.id) ?? {}
-      const provider = (o.providers[0] ?? o.session_providers[0]) as string | undefined
-      const sandbox = [...o.providers, ...o.session_providers].some(isSandboxProvider) || isTestBusiness({ handle: o.handle, settings: o.settings })
-      const rev = reversals.get(o.id) ?? 0
-      // Order money comes from Medusa's order summary (captures and refunds). Refunds lower Medusa's current
-      // total (credit lines), so sales use the original order total and refunds are reported separately.
-      const sm = t.summary ?? {}
-      const total = sm.original_order_total !== undefined ? rawOf(sm, "original_order_total") : rawOf(t, "total")
-      const paid0 = sm.paid_total !== undefined ? rawOf(sm, "paid_total") : rawOf(t, "paid_total")
-      const ref0 = sm.refunded_total !== undefined ? rawOf(sm, "refunded_total") : rawOf(t, "refunded_total")
-      const paid = rev ? MathBN.sub(paid0, rev) : paid0, refunded = rev ? MathBN.sub(ref0, rev) : ref0
-      rows.push({
-        kind: "order", id: o.id, reference: `#${o.display_id}`, created_at: new Date(o.created_at), tenant_id: o.tenant_id, handle: o.handle, business: o.name,
-        channel: devices.has(o.sales_channel_id) ? "vending" : o.mode === "marketplace" ? "marketplace" : "website",
-        currency_code: o.currency_code, environment: sandbox ? "sandbox" : "production", payment_method: o.offline_method ?? methodOf(provider),
-        payment_status: gt(refunded, 0) ? (MathBN.gte(refunded, paid) ? "refunded" : "partially_refunded") : !gt(paid, 0) ? "not_paid" : MathBN.gte(paid, total) ? "paid" : "partially_paid",
-        canceled: o.status === "canceled",
-        gross: rawOf(t, "item_subtotal"), discounts: rawOf(t, "discount_total"), refunds: refunded, shipping: rawOf(t, "shipping_total"), tax: rawOf(t, "tax_total"), total, paid,
-      })
+    const tick = ticker()
+    for (let i = 0; i < orders.length; i += ORDER_CHUNK) {
+      const chunk = orders.slice(i, i + ORDER_CHUNK)
+      const money = await orderMoney(c, chunk.map((o: any) => o.id))
+      for (const o of chunk) {
+        await tick()
+        const t = tenantOf.get(o.tenant_id) ?? {}
+        const { total, paid0, ref0, gross, discounts, shipping, tax } = money.get(o.id) ?? moneyOf({})
+        const provider = (o.providers[0] ?? o.session_providers[0]) as string | undefined
+        const sandbox = [...o.providers, ...o.session_providers].some(isSandboxProvider) || isTestBusiness({ handle: t.handle, settings: t.settings })
+        const rev = reversals.get(o.id) ?? 0
+        const paid = rev ? MathBN.sub(paid0, rev) : paid0, refunded = rev ? MathBN.sub(ref0, rev) : ref0
+        rows.push({
+          kind: "order", id: o.id, reference: `#${o.display_id}`, created_at: new Date(o.created_at), tenant_id: o.tenant_id, handle: t.handle, business: t.name,
+          channel: devices.has(o.sales_channel_id) ? "vending" : t.mode === "marketplace" ? "marketplace" : "website",
+          currency_code: o.currency_code, environment: sandbox ? "sandbox" : "production", payment_method: o.offline_method ?? methodOf(provider),
+          payment_status: gt(refunded, 0) ? (MathBN.gte(refunded, paid) ? "refunded" : "partially_refunded") : !gt(paid, 0) ? "not_paid" : MathBN.gte(paid, total) ? "paid" : "partially_paid",
+          canceled: o.status === "canceled",
+          gross, discounts, refunds: refunded, shipping, tax, total, paid,
+        })
+      }
     }
     return rows
   })
@@ -333,9 +500,11 @@ export async function salesRows(c: C, f: Filters): Promise<SaleRow[]> {
 }
 
 type Agg = { currency_code: string; orders: number; reservations: number; canceled: number; gross: any; discounts: any; refunds: any; net: any; shipping: any; tax: any; total: any; paid: any; outstanding: any }
-function aggregate(rows: SaleRow[]) {
+async function aggregate(rows: SaleRow[]) {
+  const tick = ticker()
   const by = new Map<string, Agg>()
   for (const r of rows) {
+    await tick()
     const a = by.get(r.currency_code) ?? { currency_code: r.currency_code, orders: 0, reservations: 0, canceled: 0, gross: 0, discounts: 0, refunds: 0, net: 0, shipping: 0, tax: 0, total: 0, paid: 0, outstanding: 0 }
     if (r.canceled) { a.canceled++; by.set(r.currency_code, a); continue }
     r.kind === "order" ? a.orders++ : a.reservations++
@@ -354,9 +523,11 @@ function aggregate(rows: SaleRow[]) {
     }
   })
 }
-const groupAgg = (rows: SaleRow[], key: (r: SaleRow) => string, extra?: (r: SaleRow) => Record<string, any>) => {
-  const g = byKey(rows, key)
-  return [...g.entries()].map(([k, rs]) => ({ key: k, ...(extra ? extra(rs[0]) : {}), by_currency: aggregate(rs) }))
+const groupAgg = async (rows: SaleRow[], key: (r: SaleRow) => string, extra?: (r: SaleRow) => Record<string, any>) => {
+  const g = await groupRows(rows, key)
+  const out: Array<{ key: string; by_currency: Awaited<ReturnType<typeof aggregate>> } & Record<string, any>> = []
+  for (const [k, rs] of g.entries()) out.push({ key: k, ...(extra ? extra(rs[0]) : {}), by_currency: await aggregate(rs) })
+  return out
 }
 
 export const SALES_DEFINITIONS = {
@@ -470,9 +641,11 @@ async function shareSqlRows(c: C, f: Filters) {
   return rows
 }
 
-function shareAgg(rows: any[]) {
+async function shareAgg(rows: any[]) {
+  const tick = ticker()
   const by = new Map<string, any>()
   for (const r of rows) {
+    await tick()
     const a = by.get(r.currency_code) ?? { currency_code: r.currency_code, shares: 0, reversed_shares: 0, base: 0, sedra: 0, operator: 0, reversed: 0, vendor_gross: 0, vendor_net: 0, pending: 0, payable: 0, settled: 0, rates: new Set<number>() }
     if (r.settlement === "reversed") { a.reversed_shares++; a.reversed = add(a.reversed, r.commission) }
     else {
@@ -514,18 +687,20 @@ export function commissionsReport(c: C, f: Filters) {
 async function buildCommissionsReport(c: C, f: Filters) {
   const rows = await shareRows(c, f)
   const sales = await salesRows(c, { ...f, category: "product", channel: "marketplace", tenantId: f.marketplaceId ?? f.tenantId })
-  const gtv = aggregate(sales.filter((s) => !f.marketplaceId || s.tenant_id === f.marketplaceId)).map((a) => ({ currency_code: a.currency_code, orders_count: a.orders_count, total_sales: a.total_sales }))
-  const g = (k: (r: any) => string, meta: (r: any) => any) => {
-    const m = byKey(rows, k)
-    return [...m.values()].map((rs) => ({ ...meta(rs[0]), by_currency: shareAgg(rs) }))
+  const gtv = (await aggregate(sales.filter((s) => !f.marketplaceId || s.tenant_id === f.marketplaceId))).map((a) => ({ currency_code: a.currency_code, orders_count: a.orders_count, total_sales: a.total_sales }))
+  const g = async (k: (r: any) => string, meta: (r: any) => any) => {
+    const m = await groupRows(rows, k)
+    const out: any[] = []
+    for (const rs of m.values()) out.push({ ...meta(rs[0]), by_currency: await shareAgg(rs) })
+    return out
   }
   return {
     domain: "marketplace_commissions", period: periodView(f), filters: filtersView(f),
     marketplace_gross_transaction_volume: gtv,
-    summary: { by_currency: shareAgg(rows) },
-    series: g((r) => bucketOf(r.created_at, f.interval, f.timezone), (r) => ({ bucket: bucketOf(r.created_at, f.interval, f.timezone) })).sort((a, b) => a.bucket.localeCompare(b.bucket)),
-    by_marketplace: g((r) => r.marketplace_tenant_id, (r) => ({ tenant_id: r.marketplace_tenant_id, handle: r.marketplace_handle, name: r.marketplace_name, commission_recipient: r.recipient })),
-    by_vendor: g((r) => r.vendor_id, (r) => ({ vendor_id: r.vendor_id, handle: r.vendor_handle, name: r.vendor_name, merchant_tenant_id: r.merchant_tenant_id ?? null })),
+    summary: { by_currency: await shareAgg(rows) },
+    series: (await g((r) => bucketOf(r.created_at, f.interval, f.timezone), (r) => ({ bucket: bucketOf(r.created_at, f.interval, f.timezone) }))).sort((a, b) => a.bucket.localeCompare(b.bucket)),
+    by_marketplace: await g((r) => r.marketplace_tenant_id, (r) => ({ tenant_id: r.marketplace_tenant_id, handle: r.marketplace_handle, name: r.marketplace_name, commission_recipient: r.recipient })),
+    by_vendor: await g((r) => r.vendor_id, (r) => ({ vendor_id: r.vendor_id, handle: r.vendor_handle, name: r.vendor_name, merchant_tenant_id: r.merchant_tenant_id ?? null })),
     payouts: { enabled: process.env.SEDRA_PAYOUTS_ENABLED === "1", confirmed: rows.filter((r) => r.settlement === "settled").length, note: "Payouts are not enabled yet; payable amounts accrue and nothing is paid out. Only shares marked settled with a payout reference count as paid out. Nothing here moves money." },
     definitions: COMMISSION_DEFINITIONS,
   }
@@ -534,12 +709,14 @@ async function buildCommissionsReport(c: C, f: Filters) {
 async function vendorSales(c: C, f: Filters) {
   if (f.category === "reservation") return []
   const rows = await shareRows(c, { ...f, marketplaceId: undefined })
-  const m = byKey(rows, (r: any) => r.vendor_id)
-  return [...m.values()].map((rs) => ({
+  const m = await groupRows(rows, (r: any) => r.vendor_id)
+  const out: any[] = []
+  for (const rs of m.values()) out.push({
     vendor_id: rs[0].vendor_id, handle: rs[0].vendor_handle, name: rs[0].vendor_name, marketplace_tenant_id: rs[0].marketplace_tenant_id,
     note: "Allocation inside marketplace orders (already included once in the marketplace's sales; not additive).",
-    by_currency: shareAgg(rs).map((a) => ({ currency_code: a.currency_code, shares_count: a.shares_count, vendor_gross_sales: a.vendor_gross_earnings, commission: fmtMoney(MathBN.add(a.commission_earned.sedra, a.commission_earned.operators), a.currency_code), vendor_net: a.vendor_net_earnings })),
-  }))
+    by_currency: (await shareAgg(rs)).map((a) => ({ currency_code: a.currency_code, shares_count: a.shares_count, vendor_gross_sales: a.vendor_gross_earnings, commission: fmtMoney(MathBN.add(a.commission_earned.sedra, a.commission_earned.operators), a.currency_code), vendor_net: a.vendor_net_earnings })),
+  })
+  return out
 }
 
 /* ================================================================== B. Sedra subscriptions */
@@ -664,8 +841,10 @@ export async function platformOverview(c: C, f: Filters) {
 export async function merchantMarketplaceSales(c: C, f: Filters) {
   const rows = await shareRows(c, { ...f, tenantId: f.tenantId })
   const mine = rows.filter((r: any) => r.merchant_tenant_id === f.tenantId)
-  const m = byKey(mine, (r: any) => r.marketplace_tenant_id)
-  return [...m.values()].map((rs) => ({ marketplace_tenant_id: rs[0].marketplace_tenant_id, marketplace: rs[0].marketplace_name, is_sedra_marketplace: rs[0].recipient === "sedra", by_currency: shareAgg(rs) }))
+  const m = await groupRows(mine, (r: any) => r.marketplace_tenant_id)
+  const out: any[] = []
+  for (const rs of m.values()) out.push({ marketplace_tenant_id: rs[0].marketplace_tenant_id, marketplace: rs[0].marketplace_name, is_sedra_marketplace: rs[0].recipient === "sedra", by_currency: await shareAgg(rs) })
+  return out
 }
 
 /**
