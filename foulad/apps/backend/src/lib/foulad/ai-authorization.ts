@@ -346,7 +346,13 @@ export async function activateConnection(c: C, authorization?: string) {
   const replaces: string[] = Array.isArray(connected.pending?.replaces) ? connected.pending.replaces : []
   // Compare-and-set pending -> active: of two concurrent exchanges only one activates (notifies, replaces); the other
   // finds it already active and is a no-op.
-  if (!(await claimActivation(c, cl.id, cl.key_hash))) return { id: cl.id, status: "active" as const }
+  if (!(await claimActivation(c, cl.id, cl.key_hash))) {
+    // Lost the compare-and-set: active only if another exchange activated it with THIS credential. Revoked, expired
+    // or rotated at the same moment: refused, so the gateway never issues tokens backed by a dead credential.
+    const [now] = await svc.listApiClients({ id: cl.id }, { take: 1 })
+    if (now?.status === "active" && now.key_hash === cl.key_hash && !isPendingConnection(now)) return { id: cl.id, status: "active" as const }
+    throw new FouladError("conflict", "This connection was disconnected", { reason: "revoked" })
+  }
   await gov.createAuditLogs({ actor_type: "user", actor_id: person.id, tenant_id: tenantId, capability: "ai.connections.activate", action_class: "sensitive", status: "success", channel: "oauth", input_redacted: { id: cl.id }, result_summary: { status: "active", ...(replaces.length ? { replaces } : {}) }, duration_ms: 0 }).catch(() => undefined)
   const [t] = await svc.listTenants({ id: tenantId }, { take: 1 })
   await connectedNow(c, person, { id: tenantId, name: t?.name ?? "your business" }, cl.id, connected.client ?? cl.name, connected.access, replaces)

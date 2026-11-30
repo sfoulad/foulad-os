@@ -114,12 +114,15 @@ binding, belongs to `…/mcp`, where those clients started. A Sedra API credenti
      check. The grant is the only holder of the connection's credential, so the gateway checks each `/token` call:
      a grant named by the posted code or token that existed before and is gone after is released in Core
      (`POST /sedra/agent/connect/release`, signed with `MCP_GATEWAY_SHARED_SECRET`): the connection is disconnected
-     and audited (`ai.connections.revoke`, reason `oauth_grant_revoked`).
+     and audited (`ai.connections.revoke`, reason `oauth_grant_revoked`). The release runs after the token response
+     (`waitUntil`, 5 s timeout); a failure is logged as `mcp_grant_release_failed` with a reference and the connection
+     id, so it can be finished by hand.
    - **Activation at code exchange**: when the assistant exchanges the code at `/token`, the gateway calls
      `POST /sedra/agent/connect/activate` with the pending credential and the caller's IP signed as for every Core
      call; only then is the connection active, the owners notified, and the connections it replaces disconnected
      (audited `ai.connections.revoke`, reason `replaced`). Activation is a compare-and-set: of two concurrent
-     exchanges one activates and the other is a no-op. Limits: 10 a minute per credential, 600 a minute per caller IP.
+     exchanges one activates and the other is a no-op; one that loses to a revoke or a credential rotation is
+     refused (`409`), and the token exchange fails with `invalid_grant`. Limits: 10 a minute per credential, 600 a minute per caller IP.
      Core refusing (expired, revoked, the person no longer owns the business) fails the exchange with `invalid_grant`;
      Core unreachable gives `temporarily_unavailable` and the code can be retried.
    - **Never exchanged** (the browser stopped, the assistant failed): the pending connection expires 12 minutes after
@@ -181,7 +184,7 @@ keys. Dates are ISO 8601 strings.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `id`, `status` | string (required) | `status`: `active`; `waiting_for_assistant` (a connect code not yet redeemed); `code_expired`; `expired`; `revoked`. No new values: builds 12 and 13 show only `active` and `waiting_for_assistant` (as "Waiting for sign-in"). An OAuth approval whose code was not exchanged yet is **left out** of the list until the apps can show it as its own state (APL-182); it never authenticates and expires on its own. |
+| `id`, `status` | string (required) | `status`: `active`; `waiting_for_assistant` (a connect code not yet redeemed); `code_expired`; `expired`; `revoked`. No new values: builds 12 and 13 show only `active` and `waiting_for_assistant` (as "Waiting for sign-in"). An OAuth approval that was never activated is **left out** of the list: still waiting for the code exchange (until the apps can show it as its own state, APL-182), withdrawn because the choices changed, or expired. It never authenticated; the audit log keeps it. |
 | `name`, `client_name`, `kind` (`oauth`, `api_key`), `access` (`read_only`, `assistant`), `role`, `connected_at`, `last_used_at`, `expires_at`, `created_at`, `platform`, `identity`, `verified_domain`, `metadata_host` | string or null | as before (`metadata_host` is new, same type) |
 | `scopes` | string[] | the permission ids |
 | `method`, `redirect_host`, `authorized_by` | string or null | `authorized_by` is the authorizing person's user id |

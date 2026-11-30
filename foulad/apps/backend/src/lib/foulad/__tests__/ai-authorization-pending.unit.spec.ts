@@ -9,6 +9,7 @@ import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { activateConnection, authorizeAssistant, AuthorizeBody, expirePendingConnections, groupKey, PENDING_TTL_MS, releaseConnection } from "../ai-authorization"
 import { notifyUsers } from "../push"
+import { POST as releaseRoute } from "../../../api/foulad/agent/connect/release/route"
 import { verifiedGatewayRelease } from "../client-ip"
 import crypto from "crypto"
 import { listConnections } from "../ai-connections"
@@ -27,6 +28,8 @@ function fakeContainer() {
   const clients: any[] = []
   const members: any[] = [{ id: "mem_u", tenant_id: "ten_a", actor_type: "user", actor_id: "u_owner", role: "owner" }]
   let seq = 0
+  /** Runs inside activation's compare-and-set, before it is evaluated (a concurrent revoke or rotation). */
+  const hooks: { beforeActivate?: () => void } = {}
   const match = (row: any, f: any) => Object.entries(f).every(([k, v]) => (Array.isArray(v) ? v.includes(row[k]) : row[k] === v))
   const page = (rows: any[], o: any = {}) => rows.slice(o.skip ?? 0, o.take === undefined ? undefined : (o.skip ?? 0) + o.take)
   const tenants = {
@@ -41,6 +44,7 @@ function fakeContainer() {
   const pg = { raw: jest.fn(async (sql: string, args: any[] = []) => {
     if (/^\s*update foulad_api_client/.test(sql)) {
       const [at, id, keyHash] = args
+      hooks.beforeActivate?.()
       const row = clients.find((c) => c.id === id && c.key_hash === keyHash && c.status === "active" && c.scopes?.connected?.pending)
       if (!row) return { rows: [] }
       row.scopes = { ...row.scopes, connected: { ...row.scopes.connected, pending: null, activated_at: at } }
@@ -59,7 +63,7 @@ function fakeContainer() {
     return { token: s.token, api_client: { id, expires_at } }
   })
   const container = { resolve: (k: string) => (k === TENANT_MODULE ? tenants : k === AGENT_GOVERNANCE_MODULE ? audit : k === ContainerRegistrationKeys.PG_CONNECTION ? pg : null) }
-  return { container, clients, members, audit }
+  return { container, clients, members, audit, hooks }
 }
 
 const owner: Actor = { type: "user", id: "u_owner", scopes: "*", platformAdmin: false, memberships: { ten_a: "owner" } } as any
@@ -94,6 +98,16 @@ describe("AI authorization: pending until the code is exchanged", () => {
     expect(audits(audit, "ai.connections.activate")).toHaveLength(2) // first and second connection, once each
     expect(audits(audit, "ai.connections.revoke")).toEqual([expect.objectContaining({ status: "success", input_redacted: expect.objectContaining({ id: first.connection.id }) })])
     expect(clients.find((c) => c.id === first.connection.id).status).toBe("revoked")
+  })
+
+  it("losing the compare-and-set to a revoke or a credential rotation is refused (409), never reported active", async () => {
+    for (const race of ["revoked", "rotated"]) {
+      const { container, clients, hooks } = fakeContainer()
+      const r = await authorizeAssistant(container, owner, consent({ idempotency_key: KEY1 }))
+      hooks.beforeActivate = () => { if (race === "revoked") clients[0].status = "revoked"; else clients[0].key_hash = "0".repeat(64) }
+      await expect(activateConnection(container, `Bearer ${r.token}`)).rejects.toMatchObject({ code: "conflict", status: 409, details: { reason: "revoked" } })
+      expect(clients[0].scopes.connected.pending).toBeTruthy() // never activated
+    }
   })
 
   it("activation needs the pending credential itself", async () => {
@@ -220,6 +234,18 @@ describe("connections list: Sedra for iOS (builds 12, 13) compatibility", () => 
     return x
   }
 
+  it("approvals that never activated (withdrawn or expired) are left out of the list; the audit keeps them", async () => {
+    const { container, clients, audit } = fakeContainer()
+    await authorizeAssistant(container, owner, consent({ idempotency_key: KEY1 }))
+    const b = await authorizeAssistant(container, owner, consent({ idempotency_key: KEY1, access: "assistant", scopes: ["catalog:write"] })) // withdraws the first
+    clients.find((c) => c.id === b.connection.id).scopes.connected.pending.expires_at = new Date(Date.now() - 1000).toISOString()
+    await expirePendingConnections(container)
+    expect(clients.map((c) => c.status)).toEqual(["revoked", "revoked"])
+    expect(await listConnections(container, owner, "ten_a")).toEqual([])
+    expect(audits(audit, "ai.connections.revoke").map((a: any) => a.input_redacted.reason)).toEqual(["choices_changed_before_use"])
+    expect(audits(audit, "ai.connections.pending_expired")).toHaveLength(1)
+  })
+
   it("decodes strictly; a pending OAuth approval is left out (the app would show it as a connect code); richer data only under new keys", async () => {
     const { container } = fakeContainer()
     const active = await authorizeAssistant(container, owner, consent({ idempotency_key: KEY1 }))
@@ -265,5 +291,65 @@ describe("orphaned credentials: the gateway lost the OAuth grant", () => {
     expect(verifiedGatewayRelease(h("apic_1", String(Math.floor(now / 1000) - 120)), "apic_1", SECRET, now)).toBe(false)
     expect(verifiedGatewayRelease(h("apic_1"), "apic_1", "short", now)).toBe(false)
     expect(verifiedGatewayRelease({} as any, "apic_1", SECRET, now)).toBe(false)
+  })
+})
+
+describe("POST /sedra/agent/connect/release (gateway-signed)", () => {
+  const SECRET = "g".repeat(40)
+  const sign = (id: string, ts: string, secret = SECRET) => crypto.createHmac("sha256", secret).update(`release:${id}.${ts}`).digest("base64url")
+  const nowTs = () => String(Math.floor(Date.now() / 1000))
+  const call = async (container: any, id: string, headers: Record<string, string>) => {
+    const res: any = { statusCode: 200, setHeader() {}, status(c: number) { this.statusCode = c; return this }, json(b: any) { this.body = b; return this } }
+    await releaseRoute({ body: { id }, headers, scope: container } as any, res)
+    return res
+  }
+  const signed = (id: string, ts = nowTs()) => ({ "x-sedra-release-ts": ts, "x-sedra-release-sig": sign(id, ts) })
+  let saved: string | undefined
+  beforeAll(() => { saved = process.env.MCP_GATEWAY_SHARED_SECRET; process.env.MCP_GATEWAY_SHARED_SECRET = SECRET })
+  afterAll(() => { if (saved === undefined) delete process.env.MCP_GATEWAY_SHARED_SECRET; else process.env.MCP_GATEWAY_SHARED_SECRET = saved })
+
+  it("refuses a missing, bad, truncated, other-key or stale signature (401) and changes nothing", async () => {
+    const { container, clients } = fakeContainer()
+    const a = await authorizeAssistant(container, owner, consent({ idempotency_key: KEY1 }))
+    await activateConnection(container, `Bearer ${a.token}`)
+    const id = a.connection.id, ts = nowTs()
+    for (const headers of [
+      {},
+      { "x-sedra-release-ts": ts, "x-sedra-release-sig": "bad" },
+      { "x-sedra-release-ts": ts, "x-sedra-release-sig": sign(id, ts).slice(0, 20) },
+      { "x-sedra-release-ts": ts, "x-sedra-release-sig": sign(id, ts, "h".repeat(40)) },
+      { "x-sedra-release-ts": ts, "x-sedra-release-sig": sign("apic_other", ts) },
+      signed(id, String(Math.floor(Date.now() / 1000) - 120)),
+      { "x-sedra-release-ts": "abc", "x-sedra-release-sig": sign(id, "abc") },
+    ]) expect((await call(container, id, headers)).statusCode).toBe(401)
+    expect(clients[0].status).toBe("active")
+  })
+
+  it("a short shared secret is never accepted", () => {
+    const ts = nowTs()
+    expect(verifiedGatewayRelease({ "x-sedra-release-ts": ts, "x-sedra-release-sig": sign("apic_1", ts, "short") } as any, "apic_1", "short")).toBe(false)
+  })
+
+  it("unknown id and other kinds of credential: 404, nothing changes", async () => {
+    const { container, clients } = fakeContainer()
+    clients.push({ id: "apic_int", kind: "integration", status: "active", scopes: { scopes: [], connected: { method: "oauth_login" } } })
+    expect((await call(container, "apic_missing", signed("apic_missing"))).statusCode).toBe(404)
+    expect((await call(container, "apic_int", signed("apic_int"))).statusCode).toBe(404)
+    expect(clients[0].status).toBe("active")
+  })
+
+  it("happy path: 200, disconnected, one audit row; idempotent", async () => {
+    const { container, clients, audit } = fakeContainer()
+    const a = await authorizeAssistant(container, owner, consent({ idempotency_key: KEY1 }))
+    await activateConnection(container, `Bearer ${a.token}`)
+    const id = a.connection.id
+    const res = await call(container, id, signed(id))
+    expect(res.statusCode).toBe(200)
+    expect(res.body).toEqual({ id, status: "revoked" })
+    expect(clients[0].status).toBe("revoked")
+    const rows = audits(audit, "ai.connections.revoke")
+    expect(rows).toEqual([expect.objectContaining({ actor_type: "system", actor_id: "sedra-mcp-gateway", tenant_id: "ten_a", status: "success", channel: "oauth", input_redacted: { id, reason: "oauth_grant_revoked" } })])
+    expect((await call(container, id, signed(id))).body).toEqual({ id, status: "revoked" })
+    expect(audits(audit, "ai.connections.revoke")).toHaveLength(1)
   })
 })

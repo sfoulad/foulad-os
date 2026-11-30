@@ -84,10 +84,10 @@ export async function listConnections(c: C, actor: Actor, tenantId: string) {
   const { SCOPE_INFO, groupKey, isPendingConnection } = require("./ai-authorization")
   const { clients, members } = await apiClientsOfTenants(c, [tenantId], { kind: "ai_assistant" })
   const iso = (d: any) => (d ? new Date(d).toISOString() : null)
-  // An OAuth approval whose code the assistant has not exchanged yet is not a connection yet, and the apps' only
-  // waiting state reads "Waiting for sign-in" (a connect code): such rows are left out until the apps can tell them
-  // apart (APL-182). They never authenticate and expire on their own.
-  return clients.filter((raw: any) => !(isPendingConnection(raw) && raw.status !== "revoked")).map((raw: any) => {
+  // An OAuth approval that was never activated is not a connection: still waiting for the code exchange (the apps'
+  // only waiting state reads "Waiting for sign-in", a connect code; APL-182), withdrawn because the choices changed,
+  // or expired. Such rows are left out, so abandoned flows add no visible "revoked" rows; the audit log keeps them.
+  return clients.filter((raw: any) => !isPendingConnection(raw)).map((raw: any) => {
     const pending = raw.scopes?.connect
     const connected = raw.scopes?.connected
     const expired = !!raw.expires_at && new Date(raw.expires_at).getTime() < Date.now()

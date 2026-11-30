@@ -441,3 +441,47 @@ test("grant guard: a grant the OAuth library deletes (replayed code, revoked ref
   await withGrantGuard(token({ grant_type: "authorization_code", code: "apic_7:grantA:s3cr3t" }), dev, async () => { await dev.OAUTH_KV.delete("grant:apic_7:grantA"); return new Response(null, { status: 400 }) })
   assert.equal(coreCalls("/sedra/agent/connect/release").length, 2)
 })
+
+test("grant guard: the release runs after the token response (waitUntil), with a timeout, and a failure is logged with a reference", async () => {
+  reset()
+  const SECRET = "g".repeat(40)
+  const e = { ...(await env()), MCP_GATEWAY_SHARED_SECRET: SECRET }
+  await e.OAUTH_KV.put("grant:apic_7:grantA", "{}")
+  const req = () => new Request(`${PROD}/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "authorization_code", code: "apic_7:grantA:s3cr3t" }) })
+  const later = []
+  const ctx = { waitUntil: (p) => later.push(p) }
+  const res = await withGrantGuard(req(), e, async () => { await e.OAUTH_KV.delete("grant:apic_7:grantA"); return Response.json({ error: "invalid_grant" }, { status: 400 }) }, ctx)
+  assert.equal(res.status, 400)
+  assert.equal(later.length, 1, "scheduled with waitUntil")
+  assert.equal(coreCalls("/sedra/agent/connect/release").length, 0, "not before the response")
+  await Promise.all(later)
+  assert.equal(coreCalls("/sedra/agent/connect/release").length, 1)
+  // Core unreachable: never throws into waitUntil; logged with a reference and the connection id, no secrets.
+  const realFetch = globalThis.fetch
+  let signal
+  globalThis.fetch = async (_u, init) => { signal = init.signal; throw Object.assign(new Error("connect failed"), { name: "TypeError" }) }
+  try {
+    await e.OAUTH_KV.put("grant:apic_8:grantB", "{}")
+    const later2 = []
+    const { lines } = await logs(async () => {
+      await withGrantGuard(new Request(`${PROD}/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: "apic_8:grantB:r3fr3sh" }) }), e, async () => { await e.OAUTH_KV.delete("grant:apic_8:grantB"); return new Response("", { status: 200 }) }, { waitUntil: (p) => later2.push(p) })
+      await Promise.all(later2)
+    })
+    assert.ok(signal instanceof AbortSignal, "the release call has a timeout signal")
+    const line = lines.map((l) => JSON.parse(l)).find((x) => x.event === "mcp_grant_release_failed")
+    assert.ok(line, "failure logged")
+    assert.match(line.ref, /^[0-9a-f-]{36}$/)
+    assert.equal(line.connection_id, "apic_8")
+    const raw = lines.join("\n")
+    for (const secret of [SECRET, "r3fr3sh", "x-sedra-release-sig"]) assert.ok(!raw.includes(secret), `no ${secret} in logs`)
+  } finally {
+    globalThis.fetch = realFetch
+  }
+})
+
+test("activation refused by Core (409, e.g. revoked at the same moment) fails the token exchange with invalid_grant", async () => {
+  reset()
+  const e = await env()
+  core.activate = Response.json({ error: { code: "conflict", details: { reason: "revoked" } } }, { status: 409 })
+  await assert.rejects(activateOnExchange(e, { apiToken: "sdr_ai_x", activation: "pending", authz: "stateA0123456789abcdefgh" }), (err) => err.code === "invalid_grant")
+})

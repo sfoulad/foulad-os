@@ -20,29 +20,49 @@ export function grantRefs(form: FormData | null): { userId: string; grantId: str
   return [...out.values()]
 }
 
-export async function withGrantGuard(request: Request, env: Env, run: () => Promise<Response>): Promise<Response> {
+/** Runs work after the response (ctx.waitUntil in the Worker); awaited inline when no context is given (tests). */
+type Later = { waitUntil(p: Promise<unknown>): void } | undefined
+const RELEASE_TIMEOUT_MS = 5000
+
+export async function withGrantGuard(request: Request, env: Env, run: () => Promise<Response>, ctx?: Later): Promise<Response> {
   if (request.method !== "POST" || new URL(request.url).pathname !== "/token") return run()
   const refs = grantRefs(await request.clone().formData().catch(() => null))
   if (!refs.length) return run()
   const key = (r: { userId: string; grantId: string }) => `grant:${r.userId}:${r.grantId}`
   const before = await Promise.all(refs.map(async (r) => !!(await env.OAUTH_KV.get(key(r)))))
   const res = await run()
-  for (const [i, r] of refs.entries()) {
-    if (!before[i] || (await env.OAUTH_KV.get(key(r)))) continue
-    await releaseConnection(env, r.userId).catch(() => undefined)
-  }
+  // Never delays the token response: checked and released after it is sent.
+  const after = (async () => {
+    for (const [i, r] of refs.entries()) {
+      if (!before[i] || (await env.OAUTH_KV.get(key(r)))) continue
+      await releaseConnection(env, r.userId)
+    }
+  })()
+  if (ctx) ctx.waitUntil(after)
+  else await after
   return res
 }
 
+/**
+ * Asks Core to release connection `id` (5 s timeout). Never throws; the outcome is logged with a random reference
+ * and the connection id (never a credential or signature), so a failed release can be found and finished by hand.
+ */
 export async function releaseConnection(env: Env, id: string) {
   const headers = await signedReleaseHeaders(id, env.MCP_GATEWAY_SHARED_SECRET)
   if (!headers) return false
-  const r = await fetch(`${env.FOULAD_API_URL.replace(/\/$/, "")}/sedra/agent/connect/release`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "user-agent": "sedra-mcp-gateway/0.5", ...headers },
-    body: JSON.stringify({ id }),
-  })
-  await r.body?.cancel().catch(() => undefined)
-  console.log(JSON.stringify({ event: "mcp_grant_revoked_released", status: r.status }))
-  return r.ok
+  const ref = crypto.randomUUID()
+  try {
+    const r = await fetch(`${env.FOULAD_API_URL.replace(/\/$/, "")}/sedra/agent/connect/release`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "user-agent": "sedra-mcp-gateway/0.5", ...headers },
+      body: JSON.stringify({ id }),
+      signal: AbortSignal.timeout(RELEASE_TIMEOUT_MS),
+    })
+    await r.body?.cancel().catch(() => undefined)
+    console.log(JSON.stringify({ event: r.ok ? "mcp_grant_revoked_released" : "mcp_grant_release_failed", ref, connection_id: id, status: r.status }))
+    return r.ok
+  } catch (e: any) {
+    console.log(JSON.stringify({ event: "mcp_grant_release_failed", ref, connection_id: id, error: e?.name === "TimeoutError" ? "timeout" : String(e?.name ?? "error") }))
+    return false
+  }
 }

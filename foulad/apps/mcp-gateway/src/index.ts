@@ -339,7 +339,7 @@ export default {
         // The caller's IP travels to Core signed (activation at code exchange); grants the library deletes on its
         // own release their Sedra connection (grant-guard.ts).
         const reqEnv: Env = { ...env, REQUEST_CLIENT_IP: request.headers.get("cf-connecting-ip") }
-        return withGrantGuard(request, reqEnv, () => g.authorizationServer.fetch(request, reqEnv, ctx))
+        return withGrantGuard(request, reqEnv, () => g.authorizationServer.fetch(request, reqEnv, ctx), ctx)
       }
       default:
         env.OAUTH_PROVIDER ??= g.authorizationServer.getOAuthApi(env)
