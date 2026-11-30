@@ -21,8 +21,15 @@ const TEXT: Record<string, (a: Record<string, string>) => string> = {
   collect_payments: () => "List orders still to be paid with finance_transactions (payment_status not_paid and partially_paid) and the dashboard attention item awaiting_offline_payment. For each, show the outstanding amount and method. If the owner confirms money was received, prepare a payments_record proposal. It is only a proposal: tell the owner to approve it in the Sedra app, where it is recorded under their name.",
 }
 
-export function promptMessages(name: string, args: Record<string, string>) {
-  const p = PROMPTS.find((x) => x.name === name)
+/** Prompts built on the Business Workspace (memory_* tools): offered only when the workspace is (see workspace.ts). */
+export const WORKSPACE_PROMPTS = ["resume_business", "grow_sales", "business_review"]
+
+export function promptsFor(workspace: boolean) {
+  return PROMPTS.filter((p) => workspace || !WORKSPACE_PROMPTS.includes(p.name))
+}
+
+export function promptMessages(name: string, args: Record<string, string>, o: { workspace?: boolean } = {}) {
+  const p = promptsFor(!!o.workspace).find((x) => x.name === name)
   if (!p) throw new Error(`Unknown prompt ${name}`)
   return { description: p.description, messages: [{ role: "user" as const, content: { type: "text" as const, text: TEXT[name](args) } }] }
 }

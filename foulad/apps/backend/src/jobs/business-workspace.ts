@@ -66,8 +66,10 @@ export async function runBusinessWorkspace(container: any, now = new Date(), env
   return out
 }
 
-export default async function businessWorkspace(container: MedusaContainer) {
-  await withHeartbeat(container, "business-workspace", () => runBusinessWorkspace(container))
+export default async function businessWorkspace(container: MedusaContainer, env: NodeJS.ProcessEnv = process.env) {
+  // Release flag off: no job-health row either (no writes at all on the schedule).
+  if (!featureEnabled("business_workspace", env)) return
+  await withHeartbeat(container, "business-workspace", () => runBusinessWorkspace(container, new Date(), env))
 }
 
 export const config = { name: "sedra-business-workspace", schedule: "30 4 * * *" }

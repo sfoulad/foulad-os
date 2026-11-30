@@ -323,3 +323,58 @@ describe("review 6: threshold, stale runs and names", () => {
     expect(feed.specialists.find((x: any) => x.key === "sales")).toMatchObject({ name: null, names: { en: "Sara", ar: "سارة" } })
   })
 })
+
+/* ------------------------------------------------------------------ follow-ups of the final review */
+
+describe("follow-up: recurring Sedra AI occurrences keep their template's source", () => {
+  const template = async (s: any, source: any) => s.service.createBusinessAssignments({
+    tenant_id: "ten_a", title: "AI cash summary", detail: "Summarise this week's payments", executor: "scheduled", execution_mode: "sedra_ai", specialist: "finance", kind: "report",
+    status: "todo", lifecycle: "queued", assignee_type: "assistant", priority: "normal", schedule: { rrule: "FREQ=DAILY;BYHOUR=7", timezone: "Asia/Bahrain" },
+    next_run_at: new Date(Date.now() - 60_000), ...source,
+  })
+  const { materializeDue } = require("../capabilities/office")
+  const occurrenceOf = (s: any, id: string) => s.db.foulad_business_assignment.find((x: any) => x.recurrence_of === id)
+
+  it("a person's own recurring instruction reaches the model as the person's instruction, not as untrusted data", async () => {
+    const s = setup()
+    const t = await template(s, { source_type: "person", source_actor_id: "user_1", source_label: null, source_channel: "app" })
+    expect(await materializeDue(s.c, { tenants: ["ten_a"], now: new Date(), available: async () => ({ available: true, reason: null }) })).toMatchObject({ created: 1 })
+    const occ = occurrenceOf(s, t.id)
+    expect(occ).toMatchObject({ source_type: "person", source_actor_id: "user_1", source_channel: "job" })
+    expect(runAssignment.runRequestFor(occ).messages[0].text).toBe("Summarise this week's payments")
+  })
+
+  it("an assistant's recurring text stays quoted untrusted data on every occurrence", async () => {
+    const s = setup()
+    const t = await template(s, { source_type: "assistant", source_actor_id: "apic_1", source_label: "My Claude", source_channel: "mcp" })
+    await materializeDue(s.c, { tenants: ["ten_a"], now: new Date(), available: async () => ({ available: true, reason: null }) })
+    const occ = occurrenceOf(s, t.id)
+    expect(occ).toMatchObject({ source_type: "assistant", source_actor_id: "apic_1", source_label: "My Claude" })
+    expect(runAssignment.runRequestFor(occ).messages[0].text).toContain("<<<UNTRUSTED_DATA")
+  })
+})
+
+describe("follow-up: with the flags unset the scheduled jobs write nothing, not even a job-health row", () => {
+  it("the living-office and business-workspace jobs return before touching the container", async () => {
+    flagsOff()
+    const livingOffice = require("../../../jobs/living-office").default
+    const businessWorkspace = require("../../../jobs/business-workspace").default
+    const resolved: string[] = []
+    const c: any = { resolve: (k: string) => { resolved.push(k); throw new Error(`unexpected resolve ${k}`) } }
+    await livingOffice(c)
+    await businessWorkspace(c)
+    expect(resolved).toEqual([])
+  })
+
+  it("with the flag on the job records its run as before", async () => {
+    const livingOffice = require("../../../jobs/living-office").default
+    const s = setup()
+    const gov = s.c.resolve(AGENT_GOVERNANCE_MODULE)
+    const runs: any[] = []
+    gov.listJobRuns = async () => runs
+    gov.createJobRuns = async (d: any) => { const r = { id: "job_1", ...d }; runs.push(r); return r }
+    gov.updateJobRuns = async (d: any) => Object.assign(runs[0], d)
+    await livingOffice(s.c)
+    expect(runs[0]).toMatchObject({ name: "living-office", status: "succeeded" })
+  })
+})
