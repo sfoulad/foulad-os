@@ -7,7 +7,7 @@ import { Store, StoreApiError, type Env } from "./medusa"
 import { handleAddress } from "./address"
 import { t, loc, money, fmt, type Locale } from "./i18n"
 import { Layout, ProductCard, Totals, inStockFirst, lineAmount, shelfPrice, variantPrice, variantStock, vatFactor, withVat, type Ctx } from "./views"
-import { ComingSoon, OrderingSoon, Pic, Sections, collectionsOf, localizedName, tx } from "./site"
+import { ComingSoon, ContactActions, OrderingSoon, Pic, Sections, collectionsOf, localizedName, tx } from "./site"
 import { storeAccountRoutes, addressLine } from "./account"
 
 type C = Context<{ Bindings: Env }>
@@ -354,7 +354,7 @@ app.get("/cart", async (c) => {
   const id = getCookie(c, "fos_cart")
   const cart = id ? await store.cart(id).catch(() => null) : null
   const err = c.req.query("error")
-  const open = await canTakeOrders(store, ctx)
+  const [open, titles] = await Promise.all([canTakeOrders(store, ctx), arabicTitles(store, ctx, cart?.items ?? [])])
   if (!cart || !cart.items?.length) {
     return c.html(<Layout ctx={ctx} title={ctx.t.cart}><section class="hero"><h1>{ctx.t.cart}</h1><p>{ctx.t.empty_cart}</p></section><a class="btn" href="/products">{ctx.t.continue_shopping}</a></Layout>)
   }
@@ -369,7 +369,7 @@ app.get("/cart", async (c) => {
             {cart.items.map((i: any) => (
               <tr>
                 <td style="width:64px">{i.thumbnail ? <img src={i.thumbnail} alt="" /> : null}</td>
-                <td><bdi>{loc(ctx.locale, i.product_title ?? i.title, i.variant?.product?.metadata?.title_ar)}</bdi><div class="small muted">{money(lineAmount(i).unit, cart.currency_code, ctx.locale)}</div></td>
+                <td><bdi>{lineTitle(ctx, i, titles)}</bdi><div class="small muted">{money(lineAmount(i).unit, cart.currency_code, ctx.locale)}</div></td>
                 <td>
                   <div class="stepper">
                     <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value={String(Number(i.quantity) - 1)} /><button type="submit" aria-label="−">−</button></form>
@@ -420,10 +420,10 @@ app.get("/checkout", async (c) => {
   const ar = ctx.locale === "ar"
   const st = stateOf(cart)
   const edit = Number(c.req.query("edit") ?? 0)
-  const [profile, saved, delivery, gatewaysAll, offlineAll] = await Promise.all([
+  const [profile, saved, delivery, gatewaysAll, offlineAll, titles] = await Promise.all([
     ctx.loggedIn ? store.customer("GET", "/account/profile").catch(() => null) : null,
     ctx.loggedIn ? store.customer("GET", "/account/addresses").catch(() => null) : null,
-    store.deliveryOptions(), store.paymentProviders(), store.offlineMethods(),
+    store.deliveryOptions(), store.paymentProviders(), store.offlineMethods(), arabicTitles(store, ctx, cart.items),
   ])
   const savedAddresses: any[] = saved?.addresses ?? []
   const vat = vatFactor(cart)
@@ -506,7 +506,7 @@ app.get("/checkout", async (c) => {
           {open === 4 ? (
             <section class="co-sec open">
               <div class="co-head"><h2><span class="co-n">4</span>{ctx.t.review_order}</h2></div>
-              <table class="lines">{cart.items.map((i: any) => <tr><td>{loc(ctx.locale, i.product_title ?? i.title, i.variant?.product?.metadata?.title_ar)} × {i.quantity}</td><td class="price">{money(lineAmount(i).total, cart.currency_code, ctx.locale)}</td></tr>)}</table>
+              <table class="lines">{cart.items.map((i: any) => <tr><td><bdi>{lineTitle(ctx, i, titles)}</bdi> × {i.quantity}</td><td class="price">{money(lineAmount(i).total, cart.currency_code, ctx.locale)}</td></tr>)}</table>
               <form method="post" action="/checkout/complete">
                 <input type="hidden" name="option_id" value={st.option_id} />
                 <input type="hidden" name="provider" value={st.provider} />
@@ -666,6 +666,19 @@ app.get("/checkout/return", async (c) => {
   }
 })
 
+/** Arabic product titles for cart and order lines (stored on the product, not on the line). */
+async function arabicTitles(store: Store, ctx: Ctx, items: any[]): Promise<Record<string, string>> {
+  const ids = [...new Set(items.map((i) => i.product_id ?? i.variant?.product_id).filter(Boolean))] as string[]
+  if (ctx.locale !== "ar" || !ids.length) return {}
+  const r = await store.products(ctx.tenant.region_id, { ids, limit: ids.length }).catch(() => ({ products: [] }))
+  return Object.fromEntries((r.products ?? []).filter((p: any) => p.metadata?.title_ar).map((p: any) => [p.id, p.metadata.title_ar]))
+}
+const lineTitle = (ctx: Ctx, i: any, ar: Record<string, string>) => loc(ctx.locale, i.product_title ?? i.title, ar[i.product_id ?? i.variant?.product_id] ?? i.variant?.product?.metadata?.title_ar)
+
+/**
+ * Order confirmation (SFX-08): what happens next, the payment state in plain words, delivery or pickup details, how to
+ * reach the store, a printable receipt, and "save this order to your account" through the existing guest-order claim.
+ */
 app.get("/order/:id", async (c) => {
   const { store, ctx } = await context(c)
   const oid = c.req.param("id")
@@ -674,39 +687,82 @@ app.get("/order/:id", async (c) => {
   const o = await store.order(oid).catch(() => null)
   if (!o) return errorPage(c, ctx, ctx.t.not_found, 404)
   const lastMethod = getCookie(c, "fos_last_method")
-  const pay = lastMethod ? (await store.offlineMethods()).find((m) => m.method === lastMethod) : undefined
+  const [offline, delivery, titles] = await Promise.all([store.offlineMethods(), store.deliveryOptions(), arabicTitles(store, ctx, o.items ?? [])])
+  const pay = lastMethod ? offline.find((m) => m.method === lastMethod) : undefined
   const ar = ctx.locale === "ar"
+  const sm = (o.shipping_methods ?? [])[0]
+  const opt = delivery.find((x: any) => x.id === sm?.shipping_option_id)
+  const pickup = opt?.kind === "pickup"
+  const methodName = opt ? (ar && opt.name_ar) || opt.name : sm?.name
+  const ps = String(o.payment_status ?? "")
+  const payState = pay ? ctx.t.payment_pending : ["captured", "paid"].includes(ps) ? ctx.t.pay_paid : ps === "authorized" ? ctx.t.pay_authorized : ctx.t.pay_not_yet
+  const test = ctx.tenant.demo_data !== false || ctx.tenant.is_test_business === true || ctx.preview === true
+  const a = o.shipping_address
+  const steps = [ctx.t.st_received, ctx.t.st_preparing, pickup ? ctx.t.st_ready : ctx.t.st_on_the_way, pickup ? ctx.t.st_collected : ctx.t.st_delivered]
   return c.html(
-    <Layout ctx={ctx} title={`${ctx.t.order} #${o.display_id}`}>
+    <Layout ctx={ctx} title={`${ctx.t.order} #${o.display_id}`} noindex>
       <div class="confirm">
         <span class="ok-mark" aria-hidden="true">✓</span>
         <h1>{ctx.t.order_received}</h1>
         <p>{ctx.t.order} #{o.display_id}</p>
-        {pay ? <p><span class="chip">{ctx.t.payment_pending}</span></p> : null}
-        {pay ? <p class="small muted">{ctx.t.follow_instructions}</p> : null}
-        <div class="row" style="justify-content:center">{ctx.loggedIn ? <a class="btn" href={`/account/orders/${o.id}`}>{ctx.t.view_order}</a> : null}<a class="btn ghost" href="/products">{ctx.t.continue_shopping}</a></div>
+        <ol class="timeline" aria-label={ctx.t.next_steps}>{steps.map((x, i) => <li class={i === 0 ? "done" : ""} aria-current={i === 0 ? "step" : undefined}>{x}</li>)}</ol>
       </div>
-      {pay ? (
-        <div class="panel">
-          <h2>{ctx.t.payment_instructions}: {ar ? pay.name_ar : pay.name_en}</h2>
-          {(ar ? pay.instructions_ar : pay.instructions_en) ? <p>{ar ? pay.instructions_ar : pay.instructions_en}</p> : null}
-          {pay.bank ? (
-            <table class="lines">
-              <tr><td>{ctx.t.bank_name}</td><td>{pay.bank.bank_name}</td></tr>
-              <tr><td>{ctx.t.account_name}</td><td>{pay.bank.account_name}</td></tr>
-              <tr><td>{ctx.t.iban}</td><td dir="ltr">{pay.bank.iban}</td></tr>
-              {pay.bank.swift ? <tr><td>{ctx.t.swift}</td><td dir="ltr">{pay.bank.swift}</td></tr> : null}
-            </table>
-          ) : null}
-          {pay.bank && (ar ? pay.bank.reference_instructions_ar : pay.bank.reference_instructions_en) ? <p class="small">{ar ? pay.bank.reference_instructions_ar : pay.bank.reference_instructions_en} #{o.display_id}</p> : null}
+      <div class="two confirm-grid">
+        <div>
+          <section class="panel" aria-labelledby="pay-h">
+            <h2 id="pay-h">{ctx.t.payment}</h2>
+            <p><span class="chip">{payState}</span>{!pay && test && ps ? <span class="small muted"> · {ctx.t.pay_test}</span> : null}</p>
+            {pay ? <p class="small muted">{ctx.t.follow_instructions}</p> : null}
+            {pay ? (
+              <>
+                <h3>{ctx.t.payment_instructions}: {ar ? pay.name_ar : pay.name_en}</h3>
+                {(ar ? pay.instructions_ar : pay.instructions_en) ? <p><bdi>{ar ? pay.instructions_ar : pay.instructions_en}</bdi></p> : null}
+                {pay.bank ? (
+                  <table class="lines">
+                    <tr><td>{ctx.t.bank_name}</td><td><bdi>{pay.bank.bank_name}</bdi></td></tr>
+                    <tr><td>{ctx.t.account_name}</td><td><bdi>{pay.bank.account_name}</bdi></td></tr>
+                    <tr><td>{ctx.t.iban}</td><td dir="ltr">{pay.bank.iban}</td></tr>
+                    {pay.bank.swift ? <tr><td>{ctx.t.swift}</td><td dir="ltr">{pay.bank.swift}</td></tr> : null}
+                  </table>
+                ) : null}
+                {pay.bank && (ar ? pay.bank.reference_instructions_ar : pay.bank.reference_instructions_en) ? <p class="small"><bdi>{ar ? pay.bank.reference_instructions_ar : pay.bank.reference_instructions_en}</bdi> #{o.display_id}</p> : null}
+              </>
+            ) : null}
+          </section>
+          <section class="panel" aria-labelledby="del-h">
+            <h2 id="del-h">{pickup ? ctx.t.pickup_details : ctx.t.delivery_details}</h2>
+            {methodName ? <p><strong><bdi>{methodName}</bdi></strong></p> : null}
+            {pickup && opt?.pickup ? <p class="small muted"><bdi>{[opt.pickup.name, opt.pickup.address, opt.pickup.city, opt.pickup.hours].filter(Boolean).join(" · ")}</bdi></p> : null}
+            {!pickup && a ? <p class="small muted"><bdi>{[a.address_1, a.address_2, a.city].filter(Boolean).join(ctx.t.list_sep)}</bdi></p> : null}
+            <p class="small">{pickup ? ctx.t.next_pickup : ctx.t.next_delivery}</p>
+          </section>
+          <section class="panel no-print" aria-labelledby="help-h">
+            <h2 id="help-h">{ctx.t.questions}</h2>
+            <ContactActions ctx={ctx} about={`${ctx.t.order} #${o.display_id}`} />
+            {!ctx.site?.contact?.whatsapp && !ctx.site?.contact?.phone && !ctx.site?.contact?.email ? <p class="small muted">{ctx.t.keep_number}</p> : null}
+          </section>
         </div>
-      ) : null}
-      <div class="panel">
-        <h2>{ctx.t.order} #{o.display_id}</h2>
-        <table class="lines">{(o.items ?? []).map((i: any) => <tr><td><bdi>{loc(ctx.locale, i.product_title ?? i.title, i.variant?.product?.metadata?.title_ar)}</bdi></td><td>× {i.quantity}</td><td class="price">{money(lineAmount(i).total, o.currency_code, ctx.locale)}</td></tr>)}</table>
-        <Totals o={o} ctx={ctx} />
+        <div>
+          <section class="panel receipt" aria-labelledby="rc-h">
+            <h2 id="rc-h">{ctx.t.order} #{o.display_id}</h2>
+            <table class="lines">{(o.items ?? []).map((i: any) => <tr><td><bdi>{lineTitle(ctx, i, titles)}</bdi></td><td>× {i.quantity}</td><td class="price">{money(lineAmount(i).total, o.currency_code, ctx.locale)}</td></tr>)}</table>
+            <Totals o={o} ctx={ctx} />
+            <p class="small muted no-print">{ctx.t.print_hint}</p>
+          </section>
+          <section class="panel no-print" aria-labelledby="save-h">
+            <h2 id="save-h">{ctx.t.save_order}</h2>
+            {ctx.loggedIn ? (
+              <form method="post" action="/account/claim"><button class="btn" type="submit">{ctx.t.save_order_btn}</button></form>
+            ) : (
+              <>
+                <p class="small">{ctx.t.save_order_text}</p>
+                <a class="btn" href={`/account/login?next=${encodeURIComponent("/account/orders?claim=1")}`}>{ctx.t.save_order_signin}</a>
+              </>
+            )}
+          </section>
+        </div>
       </div>
-      <a class="btn ghost" href="/products">{ctx.t.continue_shopping}</a>
+      <a class="btn ghost no-print" href="/products">{ctx.t.continue_shopping}</a>
     </Layout>
   )
 })
