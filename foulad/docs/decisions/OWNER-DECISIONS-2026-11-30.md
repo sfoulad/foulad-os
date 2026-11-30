@@ -12,6 +12,11 @@ Policy applied to every answer:
 
 Production is `foulad/main` at `be2a2f132e`. Nothing in this file has been changed in code, DNS or any console.
 
+**Silence is not approval: every item stays open until the owner answers.**
+
+The current release is the onboarding release `2f7d34dfa6`, followed by the CI and infrastructure merges. Only
+**R0** blocks it.
+
 ## Already decided (recorded, not asked again)
 
 | Item | Decision |
@@ -20,6 +25,7 @@ Production is `foulad/main` at `be2a2f132e`. Nothing in this file has been chang
 | AI budget | Up to **80%** of the verified monthly included Claude credits, with a **20% reserve**. **No auto-reload.** One shared initial budget. Costs measured by business, specialist, assignment and model. |
 | Assignment heartbeat | A **5-minute** heartbeat timeout, configurable. States distinguished: stalled, disconnected, long-running, failed, completed. |
 | Retries | **No automatic retries** of expensive or non-idempotent assignments. |
+| Native AI suspension scope | A suspended or exhausted AI budget stops **only `sedra_ai` work**. External MCP assistants and deterministic workflows keep running. |
 | Developer portal | The MCP direct sign-in docs (`feat/mcp-oauth-login-docs` in the portal repository) stay **unpublished until direct sign-in is verified in production**. |
 | Email provider preference | Cloudflare Email Service (the handoff records this choice). Only the integration path and DNS details remain (E4, E5). |
 
@@ -27,65 +33,91 @@ Production is `foulad/main` at `be2a2f132e`. Nothing in this file has been chang
 
 Cost column: "$0" means no new recurring or one-off cost. "Approval" means it would cost money and needs your yes.
 
-| # | Question | Recommendation | Cost | Reversible |
-| --- | --- | --- | --- | --- |
-| C1 | Role name: constitution says `staff`, code says `operator` | Fix the constitution to `operator` | $0 | Yes |
-| C2 | Where secrets live | Add the protected GitHub environments `production-qa` and `production-deploy` to the constitution | $0 | Yes |
-| C3 | Developer sign-in in production | Remove it. Production QA uses only the separate, narrowly scoped QA credential | $0 | Yes |
-| C4 | `feeds.ts` adapter that does not exist | Mark product feeds "planned"; remove the file name | $0 | Yes |
-| C5 | compat-check run against production | Move it into the `production-qa` workflow | $0 | Yes |
-| BP1 | Memory access for AI connections | New connections by preset; existing ones offered, never auto-granted | $0 | Yes |
-| BP2 | Memory about individual customers | Not now; keep removing personal data | $0 | Yes |
-| BP3 | Who decides | Manager minimum; optional `memory.decide` permission later | $0 | Yes |
-| BP4 | Approval expiry 24 h | Keep 24 h; the proposal itself stays open | $0 | Yes |
-| BP5 | Tasks for assistants and people | Assistants may own tasks; assigning a person needs approval | $0 | Yes |
-| BP6 | Retention and "forget" | Keep by default; per-business retention; owner-only forget | $0 | Setting yes; a forget is permanent by design |
-| BP7 | Native assistant | **Decided: yes**, internal test businesses first | Within the decided AI budget | Yes (gate) |
-| BP8 | Approval screen | Generic now; dedicated screen later with Sedra-Apple | $0 | Yes |
-| AS1 | Third-party code | External-only; no Workers for Platforms | $0 (WfP would be $25/month) | Yes |
-| AS2 | Who installs apps | Owner only | $0 | Yes |
-| AS3 | Public app credentials | OAuth 2.1 on the existing MCP gateway | $0 | Yes |
-| AS4 | App access for AI connections | Same rule as BP1; AI only proposes | $0 | Yes |
-| AS5 | Categories | Your list plus `operations` and `other` | $0 | Yes |
-| AS6 | App approval screen | Generic now | $0 | Yes |
-| AS7 | Plan gate for third-party installs | Gate on `features.ai_integrations` | $0 | Yes |
-| AS8 | Business country | Add `country_code` at onboarding, default BH | $0 | Yes |
-| AS9 | Event delivery at scale | In-process job now; Cloudflare Queues later | $0 | Yes |
-| AS10 | Does Sedra sell apps | Not now | $0 | Yes |
-| AS11 | Revenue share and fees | Decide later | $0 | Yes |
-| AS12 | First Bahrain integrations | Google Merchant feed, then WhatsApp (merchant's account), then courier, then Zoho/Odoo | $0 to Sedra | Yes |
-| AS13 | Developer programme | Private apps only until terms and review exist | $0 | Yes |
-| AS14 | "Coming soon" in TestFlight | Hide | $0 | Yes |
-| MD1 | Refuse merchant subdomains (409) and deploy slice 1 | Yes: Apple notice, QA, reserved-word check, then deploy | $0 | Yes |
-| MD2 | Sales channel per network | Shared channel plus order metadata | $0 | Yes |
-| MD3 | Default content on a second network | `mirror` (canonical to the primary) | $0 | Yes |
-| MD4 | made.bh settings | `planned` until confirmed; then application, BH, ar+en, no fees | $0 | Yes |
-| MD5 | Retire foulad.sedra.one / midad.sedra.one | 301 redirects, retire after 30 quiet days | $0 | Yes (30 days) |
-| MD6 | Slug per network | Different slugs allowed, default the same | $0 | Yes |
-| MD7 | Storefront analytics | Orders-only now | $0 | Yes |
-| E1 | Put api.sedra.one behind Cloudflare | Yes, by the 11-step plan, after E2 | $0 (Free plan only) | Yes (DNS-only, about 5 min) |
-| E2 | Backend change for the real client IP | Trust `CF-Connecting-IP` only from Cloudflare ranges plus a secret edge header | $0 | Yes |
-| E3 | Workers Paid | Confirm it is active (read-only); do not buy if not | $0 if already active | n/a |
-| E4 | DMARC for sedra.one | `p=quarantine` first, `p=reject` after 2 clean weeks | $0 | Yes |
-| E5 | Email provider, sender, token, switch-on (PR #40, B2) | Cloudflare via PR #40 if Workers Paid is active (else Resend); `no-reply@sedra.one`; send-only token; set `SEDRA_EMAIL_PROVIDER` last | $0 up to 3,000/month; above that, or buying Workers Paid, needs approval | Yes |
-| E6 | made.bh ownership | Confirm ownership and that the zone stays on Sedra's account | $0 | n/a |
-| E7 | Google web client for MCP sign-in | Create it in the iOS client's project | $0 | Yes |
-| E8 | Apple Services ID for MCP sign-in | Create `com.sedra.web` under `com.sedra.app` | $0 | Yes |
-| SF1 | Store policies and contact pages | Ship, server-rendered, no JavaScript | $0 | Yes |
-| SF2 | Google and ACP-style product feeds | Ship, server-rendered; canonical links; no exact stock; checkout "not enabled" | $0 | Yes |
-| SF3 | `llms.txt` per store | Ship; merchant-facing text only | $0 | Yes |
-| SF4 | sedra.one sitemap index | Do not port the WIP; rebuild on the multi-domain registry | $0 | Yes |
-| SF5 | Phone sign-in page on the web (Firebase scripts) | Do not ship; phone stays in the native app; ADR 0006 unchanged | $0 (SMS would be paid) | Yes |
-| SF6 | `/s.js` add-to-cart script | Drop; the plain form already works | $0 | Yes |
-| SF7 | Browsing improvements and colour scheme | Ship, server-rendered and CSS only | $0 | Yes |
-| SF8 | Order relative to multi-domain (`website.ts`) | Land B5 after multi-domain, rebased onto it | $0 | Yes |
-| CK1 | When to require customer sign-in by default (`SEDRA_SIGN_IN_REQUIRED_DEFAULT=1`, PR #39) | Only after customer sign-in works in production | $0 | Yes |
-| CK2 | Keep "sign-in required" unenforced while no sign-in method is live | Yes, so customers are never locked out | $0 | Yes |
-| IMG1 | Write derived catalog images to R2, and who runs the script (PR #41) | Approve, after a dry run reports expected storage and bandwidth savings; you (or the QA workflow) run it | $0 (R2 free tier) | Yes (sizes deletable; originals untouched) |
-| IMG2 | When to set `CATALOG_IMAGE_SIZES=1` | Only after an apply run with 0 errors and a later dry run with 0 missing sizes | $0 | Yes |
-| IMG3 | Default media allowance | 500 MB per business | $0 at current volume | Yes |
-| N1 | Sedra-Apple notice for B3 (PR #34) | Approve: unpaid lists may get shorter | $0 | Yes |
-| N2 | Sedra-Apple notice for B1 (PR #39) | Approve: checkout settings screen and route, `checkout` field, possible 401 `sign_in_required` | $0 | Yes |
+| # | Question | Recommendation | Cost | Reversible | Blocks current release? |
+| --- | --- | --- | --- | --- | --- |
+| R0 | Provide the Sedra Marketplace (`foulad-market`) publishable key as `QA_PK_FOULAD_MARKET` for core-acceptance, or approve deploying with that one check unrunnable | Provide the key | $0 | Yes | **Yes** |
+| C1 | Role name: constitution says `staff`, code says `operator` | Fix the constitution to `operator` | $0 | Yes | No |
+| C2 | Where secrets live | Add the protected GitHub environments `production-qa` and `production-deploy` to the constitution | $0 | Yes | No |
+| C3 | Developer sign-in in production | Remove it. Production QA uses only the separate, narrowly scoped QA credential | $0 | Yes | No |
+| C4 | `feeds.ts` adapter that does not exist | Mark product feeds "planned"; remove the file name | $0 | Yes | No |
+| C5 | compat-check run against production | Move it into the `production-qa` workflow | $0 | Yes | No |
+| BP1 | Memory access for AI connections | New connections by preset; existing ones offered, never auto-granted | $0 | Yes | No |
+| BP2 | Memory about individual customers | Not now; keep removing personal data | $0 | Yes | No |
+| BP3 | Who decides | Manager minimum; optional `memory.decide` permission later | $0 | Yes | No |
+| BP4 | Approval expiry 24 h | Keep 24 h; the proposal itself stays open | $0 | Yes | No |
+| BP5 | Tasks for assistants and people | Assistants may own tasks; assigning a person needs approval | $0 | Yes | No |
+| BP6 | Retention and "forget" | Keep by default; per-business retention; owner-only forget | $0 | Setting yes; a forget is permanent by design | No |
+| BP7 | Native assistant | **Decided: yes**, internal test businesses first | Within the decided AI budget | Yes (gate) | No |
+| BP8 | Approval screen | Generic now; dedicated screen later with Sedra-Apple | $0 | Yes | No |
+| AS1 | Third-party code | External-only; no Workers for Platforms | $0 (WfP would be $25/month) | Yes | No |
+| AS2 | Who installs apps | Owner only | $0 | Yes | No |
+| AS3 | Public app credentials | OAuth 2.1 on the existing MCP gateway | $0 | Yes | No |
+| AS4 | App access for AI connections | Same rule as BP1; AI only proposes | $0 | Yes | No |
+| AS5 | Categories | Your list plus `operations` and `other` | $0 | Yes | No |
+| AS6 | App approval screen | Generic now | $0 | Yes | No |
+| AS7 | Plan gate for third-party installs | Gate on `features.ai_integrations` | $0 | Yes | No |
+| AS8 | Business country | Add `country_code` at onboarding, default BH | $0 | Yes | No |
+| AS9 | Event delivery at scale | In-process job now; Cloudflare Queues later | $0 | Yes | No |
+| AS10 | Does Sedra sell apps | Not now | $0 | Yes | No |
+| AS11 | Revenue share and fees | Decide later | $0 | Yes | No |
+| AS12 | First Bahrain integrations | Google Merchant feed, then WhatsApp (merchant's account), then courier, then Zoho/Odoo | $0 to Sedra | Yes | No |
+| AS13 | Developer programme | Private apps only until terms and review exist | $0 | Yes | No |
+| AS14 | "Coming soon" in TestFlight | Hide | $0 | Yes | No |
+| MD1 | Refuse merchant subdomains (409) and deploy slice 1 | Yes: Apple notice, QA, reserved-word check, then deploy | $0 | Yes | No |
+| MD2 | Sales channel per network | Shared channel plus order metadata | $0 | Yes | No |
+| MD3 | Default content on a second network | `mirror` (canonical to the primary) | $0 | Yes | No |
+| MD4 | made.bh settings | `planned` until confirmed; then application, BH, ar+en, no fees | $0 | Yes | No |
+| MD5 | Retire foulad.sedra.one / midad.sedra.one | 301 redirects, retire after 30 quiet days | $0 | Yes (30 days) | No |
+| MD6 | Slug per network | Different slugs allowed, default the same | $0 | Yes | No |
+| MD7 | Storefront analytics | Orders-only now | $0 | Yes | No |
+| E1 | Put api.sedra.one behind Cloudflare | Yes, by the 11-step plan, after E2 | $0 (Free plan only) | Yes (DNS-only, about 5 min) | No |
+| E2 | Backend change for the real client IP | Trust `CF-Connecting-IP` only from Cloudflare ranges plus a secret edge header | $0 | Yes | No |
+| E3 | Workers Paid | Confirm it is active (read-only); do not buy if not | $0 if already active | n/a | No |
+| E4 | DMARC for sedra.one | `p=quarantine` first, `p=reject` after 2 clean weeks | $0 | Yes | No |
+| E5 | Email provider, sender, token, switch-on (PR #40, B2) | Cloudflare via PR #40 if Workers Paid is active (else Resend); `no-reply@sedra.one`; send-only token; set `SEDRA_EMAIL_PROVIDER` last | $0 up to 3,000/month; above that, or buying Workers Paid, needs approval | Yes | No |
+| E6 | made.bh ownership | Confirm ownership and that the zone stays on Sedra's account | $0 | n/a | No |
+| E7 | Google web client for MCP sign-in | Create it in the iOS client's project | $0 | Yes | No |
+| E8 | Apple Services ID for MCP sign-in | Create `com.sedra.web` under `com.sedra.app` | $0 | Yes | No |
+| SF1 | Store policies and contact pages | Ship, server-rendered, no JavaScript | $0 | Yes | No |
+| SF2 | Google and ACP-style product feeds | Ship, server-rendered; canonical links; no exact stock; checkout "not enabled" | $0 | Yes | No |
+| SF3 | `llms.txt` per store | Ship; merchant-facing text only | $0 | Yes | No |
+| SF4 | sedra.one sitemap index | Do not port the WIP; rebuild on the multi-domain registry | $0 | Yes | No |
+| SF5 | Phone sign-in page on the web (Firebase scripts) | Do not ship; phone stays in the native app; ADR 0006 unchanged | $0 (SMS would be paid) | Yes | No |
+| SF6 | `/s.js` add-to-cart script | Drop; the plain form already works | $0 | Yes | No |
+| SF7 | Browsing improvements and colour scheme | Ship, server-rendered and CSS only | $0 | Yes | No |
+| SF8 | Order relative to multi-domain (`website.ts`) | Land B5 after multi-domain, rebased onto it | $0 | Yes | No |
+| CK1 | When to require customer sign-in by default (`SEDRA_SIGN_IN_REQUIRED_DEFAULT=1`, PR #39) | Only after customer sign-in works in production | $0 | Yes | No |
+| CK2 | Keep "sign-in required" unenforced while no sign-in method is live | Yes, so customers are never locked out | $0 | Yes | No |
+| IMG1 | Write derived catalog images to R2, and who runs the script (PR #41) | Approve, after a dry run reports expected storage and bandwidth savings; you (or the QA workflow) run it | $0 (R2 free tier) | Yes (sizes deletable; originals untouched) | No |
+| IMG2 | When to set `CATALOG_IMAGE_SIZES=1` | Only after an apply run with 0 errors and a later dry run with 0 missing sizes | $0 | Yes | No |
+| IMG3 | Default media allowance | 500 MB per business | $0 at current volume | Yes | No |
+| N1 | Sedra-Apple notice for B3 (PR #34) | Approve: unpaid lists may get shorter | $0 | Yes | No |
+| N2 | Sedra-Apple notice for B1 (PR #39) | Approve: checkout settings screen and route, `checkout` field, possible 401 `sign_in_required` | $0 | Yes | No |
+| NA1 | Verified monthly included Claude API credit amount | Set it from the Anthropic Console figure; execution stays off until set (80% ceiling, 20% reserve decided) | Included credits only, no reload | Yes | No |
+| NA2 | Default per-business cap and per-run cap | Keep $5 per business per month and $1 per run for the internal test phase | Inside the 80% ceiling | Yes | No |
+| NA3 | First allow-listed internal test businesses | One dedicated internal test business (`qa-` handle) first; a second after a clean week | $0 beyond the caps | Yes | No |
+| NA4 | Plan limits for Sedra AI assignments | Keep 20 open and 10 recurring per business during the test phase; map to plans later | $0 | Yes | No |
+| NA5 | Person's approval before costly runs | Yes, above $0.25 worst-case per run; below runs within the caps | $0 | Yes | No |
+| NA6 | Managed Agents (not ZDR-eligible) with merchant data | No. Evaluate only with synthetic data from internal test businesses | Inside the caps | Yes | No |
+
+---
+
+## 0. Current release blocker
+
+### R0. Marketplace publishable key for core-acceptance
+
+- **Question.** The onboarding release `2f7d34dfa6` runs core-acceptance. Its marketplace checks read the public
+  tenant response of the Sedra Marketplace (`foulad-market`) with that store's publishable key. Provide the key as
+  `QA_PK_FOULAD_MARKET`, or approve deploying with that one check unrunnable?
+- **Recommendation.** Provide the key. It is a publishable (`pk_...`) key, public by design. Store it as a secret
+  in the protected `production-qa` environment, so it sits with the other QA values and stays out of logs.
+- **Rationale.** The check proves the marketplace still resolves and that test businesses stay out of it. Releasing
+  without it leaves one production behaviour unverified.
+- **Alternatives.** Deploy with the check marked unrunnable and run it later, accepting one unverified area.
+- **Cost.** $0.
+- **Architecture.** None. It is one more QA value next to the existing QA credentials.
+- **Code today.** `foulad/tools/e2e/core-acceptance.mjs` on the release branch uses the `foulad-market` key for the
+  marketplace tenant checks. Without the key, that check cannot run.
 
 ---
 
@@ -1086,6 +1118,149 @@ the B5 decisions by section 6 (SF5 phone sign-in, SF6 `/s.js`).
 - **Architecture.** The app gains one settings screen. Assistants change the setting only through approval.
 - **Code today.** PR #39 is not merged.
 
+## 8. Native AI execution parameters
+
+Source: `foulad/docs/native-ai-execution.md` and `living-office-contracts.md` on branch `feat/living-office-core`
+(PR #45). That branch is not merged, not deployed and makes no model calls.
+
+Already decided (see the table at the top):
+
+- Q7 yes, for internal test businesses first;
+- at most 80% of the verified monthly included credits, with a 20% reserve and no auto-reload;
+- one shared budget;
+- costs measured by business, specialist, assignment and model;
+- a 5-minute configurable heartbeat;
+- no automatic retries;
+- suspension that stops only `sedra_ai` work.
+
+**How a run is admitted today (PR #45).** All of these must hold:
+
+1. the environment switch `SEDRA_NATIVE_AI=enabled`;
+2. the runtime switch is on;
+3. the business is allow-listed **and** is an internal test business;
+4. the budget is not suspended;
+5. the verified credits are configured;
+6. the worst-case cost is within the per-run cap;
+7. the shared pool plus the worst case stays within the effective cap;
+8. the business total plus the worst case stays within the business cap.
+
+The reservation is atomic under a Postgres lock. Warnings fire at 50%, 75% and 90% of the cap. Suspension is
+automatic and sticky until a platform administrator resumes it. Prices are defaults in `pricing.ts`, marked "to
+verify" against Anthropic's current price list.
+
+### NA1. The verified monthly included Claude API credit amount
+
+- **Question.** How much Claude API credit is included each month? Native execution stays off until this figure is
+  configured.
+- **Recommendation.**
+  - Read the figure in the Anthropic Console (Billing) for the "Sedra production" workspace and set it in the
+    execution control (`POST /sedra/app/admin/native-ai/control`, platform administrators only).
+  - Set the Console workspace's own spend limit at or below 80% of it, as a second, provider-side guard.
+  - Re-verify at the start of each period and after any plan change.
+- **Rationale.** Every ceiling is derived from this figure, and the system never assumes one. A provider-side limit
+  protects against a bug in Sedra's ledger.
+- **Alternatives.** A lower figure than the real one (more conservative); leave it unset (execution stays off).
+- **Cost.** Included credits only. No auto-reload and no extra usage. The 20% reserve is never touched.
+- **Architecture.** Effective cap = the lower of your optional platform ceiling and (credits minus reserve). Warnings
+  at 40%, 60% and 72% of the credits.
+- **Code today.** PR #45: credits are configuration in `foulad_ai_execution_control`. No value means no execution.
+  Main: nothing.
+
+### NA2. Default per-business cap and per-run cap
+
+- **Question.** Keep the implemented defaults of **$5 per business per month** and **$1 per run**?
+- **Recommendation.** Keep both for the internal test phase. Raise a single business's cap with a per-business
+  override only after you have seen its usage report.
+- **Rationale.** At the default Opus prices ($4 input and $20 output per million tokens, to verify), $1 covers about
+  100,000 input plus 30,000 output tokens, enough for one substantial run. $5 lets a test business run about 5 to 50
+  times a month, depending on the model route. Small caps limit both a runaway loop and tenant cross-subsidy.
+- **Alternatives.**
+  - Smaller caps ($2 and $0.50): safer, may cut useful runs short.
+  - Larger caps ($20 and $2): more room, more exposure.
+  - No per-business cap: not recommended (isolation).
+- **Cost.** Always inside the 80% ceiling. A run's worst case is reserved before the call. A failed or abandoned run
+  is charged its full reservation, because its usage is unknown.
+- **Architecture.**
+  - Per-business `ai_budget_exhausted` stops only that business's Sedra AI work.
+  - The shared ceiling suspends all `sedra_ai` work and nothing else.
+- **Code today.** PR #45: `tenant_ceiling_usd_e4` defaults to $5, the per-run ceiling to $1, both overridable.
+
+### NA3. Which internal test businesses are allow-listed first
+
+- **Question.** Which businesses may use native execution first?
+- **Recommendation.**
+  - Start with **one dedicated internal test business** that has a `qa-` handle and realistic synthetic data, used
+    only for Living Office validation.
+  - Add a second after a week with no incidents and the usage report checked.
+  - Name the handles in your reply; the control refuses any business that is not an internal test business.
+- **Rationale.**
+  - It keeps usage attributable and small.
+  - It keeps acceptance-suite fixtures separate, so QA runs never spend credits by accident.
+  - Real merchants stay out until a new decision.
+- **Alternatives.**
+  - All `qa-` businesses: too broad; QA fixtures would spend credits.
+  - A real pilot merchant: needs a new owner decision, privacy wording and Sedra-Apple readiness.
+- **Cost.** Within NA2's caps.
+- **Architecture.** `allowed_tenants` in the execution control. `capabilities.assign_work` stays false for every
+  other business.
+- **Code today.** PR #45: allow-list plus a test-business check (`qa-` handle or the `test_business` flag). The list
+  is empty by default.
+
+### NA4. Plan limits for Sedra AI assignments
+
+- **Question.** Keep the implemented limits of **20 open and 10 recurring** Sedra AI assignments per business, and
+  how do they map to plans?
+- **Recommendation.** Keep 20 and 10 for the test phase as a platform default. Map them to commercial plans (as
+  entitlements) when free-plan values are decided; that is still open from the handoff.
+- **Rationale.**
+  - The limits bound scheduled spending: 10 recurring runs times the per-run cap is the most a schedule can commit.
+  - Mapping to plans before plans are priced would be guesswork.
+- **Alternatives.** Lower limits (10 and 5) for the first test business; plan-based limits now.
+- **Cost.** $0 by itself. It bounds credit use together with NA2.
+- **Architecture.** A `409 plan_limit_reached` on creation. Assignments run by external MCP assistants are not
+  counted here.
+- **Code today.** PR #45: 20 open and 10 recurring per business, enforced on creation.
+
+### NA5. A person's approval before costly runs
+
+- **Question.** Should a run whose estimated cost is above a threshold wait for a person's approval, and should this
+  apply to all runs or only above an amount?
+- **Recommendation.** Only above an amount: any run whose worst-case reservation exceeds **$0.25** needs approval
+  by a manager or owner of that business, using the existing approval flow. Runs at or below $0.25 proceed within
+  the caps. Scheduled runs follow the same rule, so a recurring run above the threshold asks each time.
+- **Rationale.**
+  - Small runs (briefs, short recommendations) stay seamless.
+  - Expensive ones (long reviews, Opus with a large context) get a human check.
+  - It matches "AI proposes, people decide" and the no-automatic-retries rule.
+- **Alternatives.**
+  - Approval for every run: safest, too much friction.
+  - No approval, caps only: simplest, but one business can use its whole cap in a few runs.
+  - A different threshold.
+- **Cost.** $0. It reduces the risk of spend.
+- **Architecture.**
+  - A new admission step before reservation: an approval request of kind `config_change`, with a cost preview.
+  - An approved run is admitted again at execution, against the current budget.
+- **Code today.** Not in PR #45's admission checks. The rule exists only in the `sedra-ai-credits` skill. It needs
+  a small change once you decide.
+
+### NA6. Managed Agents and merchant data
+
+- **Question.** Claude Managed Agents are on the list of allowed evaluation purposes but are **not eligible for zero
+  data retention (ZDR)**. May merchant data be processed there?
+- **Recommendation.** No. Evaluate Managed Agents only with synthetic data from internal test businesses: no
+  customer personal data and no real merchant data. Revisit if they become ZDR-eligible or the privacy policy and
+  merchant terms say so explicitly.
+- **Rationale.**
+  - Merchant and customer data would be retained by a third party beyond Sedra's control.
+  - That conflicts with the minimum-necessary AI disclosure rule (Address v2) and would need new disclosure.
+- **Alternatives.**
+  - Allow with merchant opt-in and updated terms.
+  - Do not evaluate Managed Agents at all.
+- **Cost.** Evaluation runs come from the same shared budget, inside the caps.
+- **Architecture.** If ever allowed, Managed Agents calls go through the same ledger and allow-list, plus a
+  per-business opt-in.
+- **Code today.** Not built (PR #45 §9). The purpose `managed_agents_evaluation` exists in `PURPOSES`.
+
 ---
 
 ## Reference documents (detail, not needed to decide)
@@ -1100,7 +1275,8 @@ the B5 decisions by section 6 (SF5 phone sign-in, SF6 `/s.js`).
 - PR #36 (`docs/governance-ai-policy-2026-11-30`): constitution, ADR 0012-0014, continuity policy.
 - PR #32 (`chore/production-acceptance-workflow`): the `production-qa` workflow and release runbook.
 - PR #34 (B3 unpaid lists), PR #39 (B1 checkout sign-in policy), PR #40 (B2 email provider adapter), PR #41 (B6
-  catalog image sizes), PR #44 (`docs/storefront-recovery-b5`, the B5 assessment).
+  catalog image sizes), PR #44 (`docs/storefront-recovery-b5`, the B5 assessment), PR #45 (`feat/living-office-core`,
+  `native-ai-execution.md` and `living-office-contracts.md`).
 - `foulad/docs/storefront-recovery-b5.md` on branch `docs/storefront-recovery-b5`: the B5 assessment and the
   recommended branch split.
 - `foulad/docs/adr/0006-storefront-hono-ssr-no-js.md` on `foulad/main`.
