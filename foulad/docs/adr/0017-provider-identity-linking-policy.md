@@ -1,0 +1,68 @@
+# ADR 0017: Provider identity linking policy (Google and Apple)
+Status: accepted (owner, 2026-11-30)
+
+**Context.** Sign in with Google and Sign in with Apple prove a person through a stable subject (`sub`) and also report
+an email. Before this decision, any provider-verified email could link a new sign-in to an existing account, become a
+new account's email, auto-accept invitations and claim guest orders. A provider can verify an address once yet not be
+its authority: a Google or Apple Account can use a third-party address whose ownership has since changed (a former
+employee's work address, a recycled domain). Google's guidance says so explicitly
+([Verify the Google ID token](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)) and tells
+relying parties to key on `sub` ([OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)).
+
+**Decision.** One policy, implemented once (`src/lib/foulad/identity-policy.ts`), for merchant and platform accounts
+(`app-auth.ts`), shopper accounts (`customer-auth.ts`, `customer-oauth.ts`), the iOS app, the web and MCP.
+
+1. The provider's verified `sub` is the identity. A known `(provider, sub)` always reaches its own account, whatever
+   email it carries now, or none (Apple sends the email only at first sign-in). Existing links are never rewritten.
+2. An email is **proven** only when verified AND the provider is authoritative for it:
+   - Google: `@gmail.com`, `@googlemail.com`, or a Workspace account with `hd` equal to the email's domain;
+   - Apple: private relay addresses (`@privaterelay.appleid.com`; unique per user and team, so they only ever match
+     the same Apple user) and Apple-owned domains `icloud.com`, `me.com`, `mac.com`;
+   - an email code (it proves the address).
+   `email_verified` and `is_private_email` are accepted as booleans or strings.
+3. Only a proven email may: link a NEW sign-in to an EXISTING account (compared case-insensitively); become a new
+   account's email; auto-accept invitations; show pending invitations or pick up a registration invitation; bootstrap
+   a configured super administrator; claim guest orders. Only printable-ASCII addresses can be proven or matched
+   (case folding maps some non-ASCII letters to ASCII ones).
+3a. Joining needs BOTH emails proven: the new sign-in's AND the existing account's own. An account whose email nobody
+   proved (a stock email-and-password shopper registration, or a merchant or shopper account created before this
+   policy from a third-party Google or Apple address) is never joined by email; it answers 409 link_required.
+   - Merchant: the account's email counts when a `sedra_email_proven` marker in the user's metadata equals it
+     (written when a proven sign-in carries that address, and at creation), or one of its sign-in rows proves it by
+     the domain rules (email code; Google Gmail; Apple relay or Apple domains; rows from before this policy included,
+     no data change), or the account was NOT created by a sign-in: an operator, a Medusa admin invitation (emailed
+     token, whose email the invitation fixes) or a seed assigned the address: no sign-in row and no app session within
+     60 s of the account's creation, and no audited unlink (sessions are never deleted, so unlinking the original row
+     changes nothing). An account created by a sign-in whose email proved nothing stays unproven, even if that
+     provider account changes its email later. A Workspace account becomes proven at its next Workspace sign-in.
+     Merchant users cannot self-register otherwise.
+   - Shopper: by an email-code method, or a method whose `email_authoritative` (or, for older rows, the domain rules)
+     proves it. Email-and-password registrations prove nothing. When a PROVEN sign-in meets such an unproven account
+     at its address, the unproven account is left untouched and the person gets their own account with a placeholder
+     email (the address stays taken in the unique (email, has_account) index) and the proven method, recorded as
+     `customer.account.email_conflict` for support, who can move the address later. Guest orders follow the proven
+     method.
+4. An unproven email at an existing account: `409 conflict`, `details.reason = "link_required"`,
+   `details.cause = "email_not_authoritative"`, en/ar `user_message`. No account, identity or session is created.
+   With no account at that email, a new account is created with a placeholder email, so legitimate users are never
+   blocked; the provider email stays on the sign-in method as unproven.
+5. Secure linking is done from an authenticated session, with the existing routes: merchant
+   `POST /sedra/app/me/identities/{provider}/link`, shopper `POST /sedra/customer/account/sign-in-methods`. Both
+   require a recent sign-in, refuse a sign-in owned by another account (`identity_in_use`), never merge, and are
+   audited. For shoppers "recent" reads the `auth_time` claim Sedra puts in its customer tokens (kept through the
+   store handoff); stock refreshed tokens have none and count as not recent.
+6. Platform administrators are never linked automatically, whatever the email. An unproven email is checked first,
+   so an administrator's account answers exactly like any other.
+
+**Consequences.** No data migration. A Google Workspace user on a secondary domain (`hd` differs) or an Apple user
+with a third-party address links once from a signed-in session. Invitations to such users are redeemed with the
+invitation code. Shopper sign-in methods record `email_authoritative`; older rows are judged by the same rules from
+what they stored (a Workspace row is treated as unproven). Historical exposure is measured by the read-only, run-once
+predeploy script `src/migration-scripts/provider-linking-audit.ts` (aggregates and 12-character sha256 id hashes).
+Medusa runs it once even if it is skipped on an error; it can be rerun with `medusa exec`. Any follow-up per item
+needs the owner's approval. A victim whose address was pre-registered by someone else gets 409 link_required and
+needs that follow-up (support) to recover the address.
+
+**Guarded by.** `src/lib/foulad/__tests__/provider-account-linking.unit.spec.ts` (route-level: Google, Apple, session
+linking, invitations, super-admin bootstrap, shopper sign-in, guest claims, case-insensitive matching, recent
+sign-in and audit), `provider-tokens.unit.spec.ts` (token checks), `provider-linking-audit.unit.spec.ts` (the audit).

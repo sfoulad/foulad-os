@@ -298,12 +298,12 @@ export async function tenantOfHost(c: C, host: string) {
   return null
 }
 
-export async function startHandoff(c: C, authCtx: { actor_id: string; auth_identity_id: string }, host: string, codeChallenge: string) {
+export async function startHandoff(c: C, authCtx: { actor_id: string; auth_identity_id: string }, host: string, codeChallenge: string, authTime: number | null = null) {
   if (!/^[A-Za-z0-9_-]{43}$/.test(codeChallenge)) throw new FouladError("invalid_input", "code_challenge must be BASE64URL(SHA-256(code_verifier))")
   const dest = await tenantOfHost(c, host)
   if (!dest) throw new FouladError("invalid_input", "Unknown store host", { reason: "unknown_host" })
   const code = `sdr_ho_${crypto.randomBytes(24).toString("base64url")}`
-  await cacheSet(c, `sedra:handoff:${sha256url(code)}`, { customer_id: authCtx.actor_id, auth_identity_id: authCtx.auth_identity_id, host: host.toLowerCase(), challenge: codeChallenge })
+  await cacheSet(c, `sedra:handoff:${sha256url(code)}`, { customer_id: authCtx.actor_id, auth_identity_id: authCtx.auth_identity_id, host: host.toLowerCase(), challenge: codeChallenge, auth_time: authTime })
   return { code, expires_in: HANDOFF_TTL_S, host: host.toLowerCase() }
 }
 
@@ -319,7 +319,7 @@ export async function exchangeHandoff(c: C, tenantId: string, code: string, veri
   const { http } = c.resolve(ContainerRegistrationKeys.CONFIG_MODULE).projectConfig
   const pi = ai.provider_identities?.[0]
   const token = generateJwtToken(
-    { actor_id: h.customer_id, actor_type: "customer", auth_identity_id: ai.id, ...(pi ? { auth_provider: pi.provider } : {}), mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { ...(ai.app_metadata ?? {}), customer_id: h.customer_id }, user_metadata: pi?.user_metadata ?? {} },
+    { actor_id: h.customer_id, actor_type: "customer", auth_identity_id: ai.id, ...(pi ? { auth_provider: pi.provider } : {}), ...(typeof h.auth_time === "number" ? { auth_time: h.auth_time } : {}), mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { ...(ai.app_metadata ?? {}), customer_id: h.customer_id }, user_metadata: pi?.user_metadata ?? {} },
     { secret: http.jwtSecret!, expiresIn: http.jwtExpiresIn, jwtOptions: http.jwtOptions } as any
   )
   if (tenantId && tenantId !== "local" && !(await TenantScope.hasCustomer(c, tenantId, h.customer_id))) {
