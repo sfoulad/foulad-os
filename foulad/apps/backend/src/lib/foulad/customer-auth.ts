@@ -9,8 +9,8 @@ import jwt from "jsonwebtoken"
 import { sendEmail, emailConfigured } from "./email"
 import { isTestEmail } from "./test-accounts"
 import { QA_CUSTOMER_FLAG, testCredential } from "./qa-auth"
-import { isLocalDevelopment } from "./runtime-env"
-import { phoneProviderStatus } from "./onboarding/phone"
+import { customerAuthStatus, productionSignInMethods } from "./customer-auth-status"
+import { emailCodeSendAllowed, emailCodeVerifyAllowed, recordEmailCodeFailure } from "./email-code-limits"
 
 /**
  * One Sedra customer account for every Sedra store (independent stores, marketplaces, reservation sites).
@@ -46,13 +46,20 @@ export const normEmail = (e: string) => String(e ?? "").trim().toLowerCase()
 const EMAIL = /^[\x21-\x3f\x41-\x7e]{1,64}@[\x21-\x3f\x41-\x7e]{1,190}\.[\x21-\x3f\x41-\x7e]{2,24}$/
 const list = (v?: string) => (v ?? "").split(",").map((x) => x.trim()).filter(Boolean)
 
+/**
+ * GET /sedra/customer/auth/providers. The four booleans are unchanged ("Core accepts this method here"; phone is
+ * true with Firebase test numbers only on the Spark plan). `methods` is additive and authoritative for shoppers:
+ * per method `available`, `production` (a real shopper can complete it), `status` and `proves`
+ * (customer-auth-status.ts). Clients show a method to shoppers only when `methods.<m>.production` is true.
+ */
 export function customerProviders() {
+  const methods = customerAuthStatus()
   return {
-    // Phone codes via Firebase Authentication (free Spark plan, test numbers only): prepared, off until approved.
-    phone: !!process.env.FIREBASE_PROJECT_ID && process.env.CUSTOMER_PHONE_SIGNIN === "1",
-    email: emailConfigured() || isLocalDevelopment(),
-    apple: !!process.env.CUSTOMER_APPLE_SERVICES_ID && list(process.env.APPLE_AUDIENCES).includes(process.env.CUSTOMER_APPLE_SERVICES_ID),
-    google: !!process.env.CUSTOMER_GOOGLE_CLIENT_ID && !!process.env.CUSTOMER_GOOGLE_CLIENT_SECRET && list(process.env.GOOGLE_AUDIENCES).includes(process.env.CUSTOMER_GOOGLE_CLIENT_ID),
+    phone: methods.phone.available,
+    email: methods.email.available,
+    apple: methods.apple.available,
+    google: methods.google.available,
+    methods,
   }
 }
 
@@ -76,6 +83,7 @@ export async function startEmailSignIn(c: C, emailRaw: string, locale: "en" | "a
   const key = `sedra:${ns}:otp:${sha(email)}`
   const prev = await get(c, key)
   if (prev && Date.now() - prev.sent_at < 30_000) throw new FouladError("rate_limited", "Wait a few seconds before asking for another code", { retry_after_ms: 30_000 - (Date.now() - prev.sent_at) })
+  if (!test) await emailCodeSendAllowed(c, ns, email)
   const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0")
   await put(c, key, { hash: sha(`${email}:${code}`), attempts: 0, sent_at: Date.now(), credential }, 600)
   if (test) return { sent: true, delivery: "test", expires_in: 600, test_code: code }
@@ -114,9 +122,12 @@ export async function consumeEmailCode(c: C, emailRaw: string, code: string, ns:
   const key = `sedra:${ns}:otp:${sha(email)}`
   const st = await get(c, key)
   if (!st) throw new FouladError("unauthenticated", "The code expired. Ask for a new one.", { reason: "code_expired" })
+  const mailed = st.credential !== "qa" && st.credential !== "dev"
+  if (mailed) await emailCodeVerifyAllowed(c, ns, email)
   if (st.attempts >= 5) { await drop(c, key); throw new FouladError("unauthenticated", "Too many attempts. Ask for a new code.", { reason: "too_many_attempts" }) }
   if (!/^\d{6}$/.test(String(code)) || sha(`${email}:${code}`) !== st.hash) {
     await put(c, key, { ...st, attempts: st.attempts + 1 }, 600)
+    if (mailed) await recordEmailCodeFailure(c, ns, email)
     throw new FouladError("unauthenticated", "That code is not right", { reason: "invalid_code", attempts_left: 4 - st.attempts })
   }
   await drop(c, key)
@@ -126,19 +137,32 @@ export async function consumeEmailCode(c: C, emailRaw: string, code: string, ns:
 /* ---------------------------------------------------------------- Apple / Google ID tokens */
 
 /** Firebase Authentication ID token for a verified phone number (Spark plan; real SMS stays off until approved). */
-export async function verifyFirebasePhone(idToken: string) {
+/**
+ * Like merchant phone verification (onboarding/phone.ts): the SMS code must have been confirmed within the last
+ * 10 minutes (`auth_time`, which Firebase keeps unchanged when it refreshes an ID token), and each token signs in
+ * once (with the container, the token's hash is remembered for an hour, its maximum lifetime).
+ */
+export const PHONE_TOKEN_MAX_AGE_S = 600
+export async function verifyFirebasePhone(idToken: string, container?: C) {
   const project = process.env.FIREBASE_PROJECT_ID
   if (!project || process.env.CUSTOMER_PHONE_SIGNIN !== "1") throw new FouladError("conflict", "Phone sign-in is not available", { reason: "provider_not_configured" })
   let c: any
   try { c = await verifyJwt(idToken, "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com", { issuer: `https://securetoken.google.com/${project}`, audience: project }) }
   catch (e: any) { throw rejectToken("phone", "Invalid phone sign-in token", e) }
   if (c.firebase?.sign_in_provider !== "phone" || !c.phone_number) throw new FouladError("unauthenticated", "Not a phone sign-in")
+  const authTime = Number(c.auth_time ?? 0)
+  if (!authTime || Date.now() / 1000 - authTime > PHONE_TOKEN_MAX_AGE_S) throw new FouladError("unauthenticated", "The code was confirmed too long ago. Verify your number again.", { reason: "verification_too_old" })
+  if (container) {
+    const used = `sedra:cust:phone:used:${sha(idToken)}`
+    if (await get(container, used)) throw new FouladError("unauthenticated", "This verification was already used. Verify your number again.", { reason: "token_reused" })
+    await put(container, used, 1, 3600)
+  }
   return { subject: String(c.sub), phone: String(c.phone_number) }
 }
 
 export async function signInWithProviderToken(c: C, provider: "apple" | "google" | "phone", idToken: string, nonce?: string, fullName?: string | null, linkTo?: string | null) {
   if (provider === "phone") {
-    const p = await verifyFirebasePhone(idToken)
+    const p = await verifyFirebasePhone(idToken, c)
     // A phone number never links to an existing account by itself (no email proof): new account, or explicit linking.
     return signInIdentity(c, { provider: "sedra_phone", subject: p.subject, email: null, emailVerified: false, privateRelay: false }, linkTo)
   }
@@ -247,34 +271,30 @@ export async function customerEmailProven(c: C, cu: { id: string; email?: string
 }
 
 /**
- * Shopper sign-in methods that are OPERATIONAL for production shoppers (Core's authoritative availability; ADR 0016):
- * email codes (a configured email provider; local development counts), Apple and Google (configured), and phone codes
- * only when phone verification is production-ready (onboarding/phone.ts phoneProviderStatus().production: a production
- * provider plus the owner's SEDRA_PHONE_PRODUCTION=1). Test-number-only phone does not count.
+ * Shopper sign-in methods that count for checkout (ADR 0016): Core's authoritative production availability
+ * (customer-auth-status.ts productionSignInMethods): a method counts only when any real shopper can complete it.
+ * Test-only methods (email codes written to the server log, Firebase test numbers) do not count.
  */
 export function customerOperationalMethods() {
-  const p = customerProviders()
-  return { email: !!p.email, apple: !!p.apple, google: !!p.google, phone: !!p.phone && phoneProviderStatus().production }
+  return productionSignInMethods()
+}
+
+/** Whether a sign-in method proves an email for checkout (methodEmailProven: email code, or authoritative Google or Apple). */
+export function methodVerifiesEmail(r: { provider: string; entity_id?: string; user_metadata?: any }) {
+  return methodEmailProven(r)
 }
 
 /**
- * Whether a sign-in method verifies a contact for checkout (ADR 0016, decisions 2 and 3): a proven email
- * (methodEmailProven: email code, or authoritative Google or Apple), or a phone verified by a code. A phone method
- * counts only while phone verification is production-ready, so phone accounts made with test numbers never qualify.
- */
-export function methodVerifiesContact(r: { provider: string; entity_id?: string; user_metadata?: any }, phoneProduction: boolean) {
-  return methodEmailProven(r) || (r.provider === "sedra_phone" && phoneProduction)
-}
-
-/**
- * Whether a registered customer has a verified contact on any of its sign-in methods. Checkout uses this for
- * businesses that require sign-in: a password-only account has none. Wider than customerEmailProven on purpose: when
- * a proven address is already held by an unproven password account, the linking policy (ADR 0017) creates a separate
- * account with a placeholder email and keeps the proven address only on its sign-in method; that account must qualify.
+ * Whether a registered customer has a verified contact (ADR 0016, owner decisions 2 and 3): a proven email on one of
+ * its sign-in methods, or a verified phone (customerHasVerifiedPhone). The phone counts only while phone sign-in is
+ * production-ready (productionSignInMethods().phone), so accounts made with Firebase test numbers never qualify.
+ * Wider than customerEmailProven on purpose: when a proven address is already held by an unproven password account,
+ * the linking policy (ADR 0017) creates a separate account with a placeholder email and keeps the proven address only
+ * on its sign-in method; that account must qualify.
  */
 export async function customerHasVerifiedContact(c: C, customerId: string) {
-  const phoneProduction = phoneProviderStatus().production
-  return (await identitiesOf(c, customerId)).some((r) => methodVerifiesContact(r, phoneProduction))
+  if ((await identitiesOf(c, customerId)).some((r) => methodVerifiesEmail(r))) return true
+  return productionSignInMethods().phone && (await customerHasVerifiedPhone(c, customerId))
 }
 
 const RECENT_SIGN_IN_MIN = 10
@@ -351,4 +371,18 @@ export async function takeCompletionCode(c: C, code: string) {
   if (!v) throw new FouladError("unauthenticated", "Sign-in expired. Try again.", { reason: "invalid_code" })
   await drop(c, k)
   return v
+}
+
+/* ---------------------------------------------------------------- verified phone (owner decision 2026-11-30) */
+
+/**
+ * Whether a registered customer has a verified mobile number: a Firebase phone sign-in method ("sedra_phone"),
+ * which is only ever created from a verified Firebase phone token (verifyFirebasePhone). Owner decision
+ * (2026-11-30): a verified phone-only account satisfies a business's mandatory sign-in requirement, so checkout
+ * (ADR 0016) accepts this as well as a proven email. Not wired into checkout here: see the checkout policy change.
+ * Before production, the Firebase project must hold no test phone numbers outside the fictional 555-01XX range,
+ * because a test number signs in with a fixed code and would count as verified.
+ */
+export async function customerHasVerifiedPhone(c: C, customerId: string) {
+  return (await identitiesOf(c, customerId)).some((r) => r.provider === "sedra_phone")
 }
