@@ -3,7 +3,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { APPLE_OWNED_DOMAINS, APPLE_RELAY_DOMAIN } from "./identity-policy"
 
 /**
- * READ-ONLY historical exposure audit for the provider identity linking policy (ADR provider-identity-linking-policy).
+ * READ-ONLY historical exposure audit for the provider identity linking policy (ADR 0013, foulad/docs/adr/0013-provider-identity-linking-policy.md).
  * Before the policy, a Google or Apple sign-in with a verified but NON-authoritative email (a third-party address) could
  * join an existing account by email, become a new account's email, auto-accept invitations and claim guest orders.
  * This counts what may have happened. It changes nothing: every query runs in a READ ONLY transaction.

@@ -1,4 +1,4 @@
-# ADR 0012: Provider identity linking policy (Google and Apple)
+# ADR 0013: Provider identity linking policy (Google and Apple)
 Status: accepted (owner, 2026-11-30)
 
 **Context.** Sign in with Google and Sign in with Apple prove a person through a stable subject (`sub`) and also report

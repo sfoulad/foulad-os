@@ -1,5 +1,5 @@
 /**
- * Provider identity linking policy (ADR foulad/docs/adr/provider-identity-linking-policy.md), Google and Apple.
+ * Provider identity linking policy (ADR foulad/docs/adr/0013-provider-identity-linking-policy.md), Google and Apple.
  *
  * The verified `sub` is the identity. A provider email is PROVEN only when verified AND the provider is authoritative
  * for it (Google: Gmail, or Workspace with `hd` equal to the domain; Apple: private relay, icloud.com, me.com, mac.com).

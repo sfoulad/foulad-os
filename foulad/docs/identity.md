@@ -22,7 +22,7 @@ Memberships, roles and vendor seats belong to the user, not to the provider.
 
 ### Linking by email: the provider identity linking policy
 
-Decision record: [ADR 0012](adr/0012-provider-identity-linking-policy.md). Code: `src/lib/foulad/identity-policy.ts`.
+Decision record: [ADR 0013](adr/0013-provider-identity-linking-policy.md). Code: `src/lib/foulad/identity-policy.ts`.
 
 A provider email is **proven** to Sedra only when it is verified AND the provider is authoritative for it:
 

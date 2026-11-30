@@ -68,7 +68,7 @@ One Sedra account for shoppers on every Sedra store (independent stores, marketp
 `GET auth/providers` reports which methods are on. Linking rules:
 
 - A sign-in method is identified by its provider subject: a known Google or Apple `sub` always signs in to its customer.
-- The provider identity linking policy applies ([ADR 0012](adr/0012-provider-identity-linking-policy.md), identity.md):
+- The provider identity linking policy applies ([ADR 0013](adr/0013-provider-identity-linking-policy.md), identity.md):
   a new method joins an existing account (matched case-insensitively) only through a **proven** email (verified, and
   the provider is authoritative: Gmail or Workspace with a matching `hd`; Apple private relay, icloud.com, me.com,
   mac.com; email codes).

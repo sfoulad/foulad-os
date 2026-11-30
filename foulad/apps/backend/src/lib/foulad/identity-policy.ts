@@ -2,7 +2,7 @@ import { FouladError } from "./errors"
 import type { VerifiedIdentity } from "./identity"
 
 /**
- * Provider identity linking policy (ADR: foulad/docs/adr/provider-identity-linking-policy.md). One implementation
+ * Provider identity linking policy (ADR: foulad/docs/adr/0013-provider-identity-linking-policy.md). One implementation
  * for Google and Apple, merchant and shopper accounts, iOS, web and MCP.
  *
  * - The provider's verified subject (`sub`) is the identity. A known (provider, sub) always reaches its own account.
