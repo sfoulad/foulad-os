@@ -45,7 +45,7 @@ jobs:
             elif [ ! -f "$SKILL/scripts/gate.py" ]; then
               echo "Classifier not available at ref ${{ vars.SEDRA_SKILLS_REF || 'main' }} (no scripts/gate.py). Nothing was checked."
             elif ! python3 "$SKILL/scripts/gate.py" classify --policy "$SKILL/policy.json" --project sedra-core \
-                --checkout sedra --base "$BASE" --head "$HEAD" --format markdown; then
+                --checkout sedra --base "$(git -C sedra merge-base "$BASE" "$HEAD")" --head "$HEAD" --format markdown; then
               echo "Classifier failed; see the log. This job is advisory and does not block."
             fi
           } >> "$GITHUB_STEP_SUMMARY" 2>&1
