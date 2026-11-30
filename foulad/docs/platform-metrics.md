@@ -175,8 +175,8 @@ line:
 Ids appear only as 12-character sha256 hashes; there are no emails or names. The script runs once (on the first
 deploy that contains it); a later report needs a new script or a manual run of `qaMetricsAudit`. Customer metadata
 can be set by shoppers themselves, so `customers.without_test_flag` and `orders.by_customers_without_test_flag` are
-weighed together with the raw totals (`customers.linked`, `orders.valid_orders`) and `registered_non_test_email`. Since
-the follow-up hardening, the Store API strips `sedra_qa_identity` from shopper metadata writes (`POST /store/customers`,
-`POST /store/customers/me`), so only the server sets the flag from then on; earlier values may still be shopper-written. A section whose query fails is reported
+weighed together with the raw totals (`customers.linked`, `orders.valid_orders`) and `registered_non_test_email`. Shoppers
+can write customer metadata through the Store API (until #76's store middleware refuses or strips `sedra_*` keys), so
+these flag counts are informational; production figures and the monitor never trust customer metadata. A section whose query fails is reported
 as `{"error": "..."}`. Changing the status of noqat or arab-backup, and withdrawing historical QA applications, are
 separate owner-approved steps.

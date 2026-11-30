@@ -10,7 +10,6 @@ import { assertPaymentProviderAllowed, testBusinessMayUseProvider } from "../lib
 import { sendError } from "../lib/foulad/http"
 import { deliveryAddressCheck } from "../lib/foulad/address/delivery"
 import { assertQaBookingPaymentAllowed, assertQaCheckoutAllowed } from "../lib/foulad/qa-customer"
-import { QA_CUSTOMER_FLAG } from "../lib/foulad/qa-auth"
 import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../lib/foulad/checkout-sign-in-guards"
 
 /**
@@ -67,22 +66,6 @@ function legacyPath(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFun
   try {
     recordLegacyUse(path, req.headers["user-agent"] as string | undefined, (req.scope as any).resolve(ContainerRegistrationKeys.LOGGER))
   } catch {}
-  next()
-}
-
-/**
- * Server-only customer metadata: the QA identity flag (qa-auth.ts QA_CUSTOMER_FLAG) is set only by the server at a QA
- * sign-in. The Store API lets a shopper write their own metadata, so the key is removed from those writes.
- */
-export function stripServerOnlyCustomerMetadata(req: MedusaRequest, _res: MedusaResponse, next: MedusaNextFunction) {
-  // Both the raw body and the validated body (Medusa's validator may already have run): the route reads validatedBody.
-  for (const body of [(req as any).body, (req as any).validatedBody]) {
-    const m = body?.metadata
-    if (m && typeof m === "object" && !Array.isArray(m) && QA_CUSTOMER_FLAG in m) {
-      const { [QA_CUSTOMER_FLAG]: _drop, ...rest } = m
-      body.metadata = rest
-    }
-  }
   next()
 }
 
@@ -199,8 +182,6 @@ export default defineMiddlewares({
     // Booking: signed-in customers book as themselves; guests are allowed (token-based access).
     { matcher: "/store/foulad/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
-    { matcher: "/store/customers", methods: ["POST"], middlewares: [stripServerOnlyCustomerMetadata] },
-    { matcher: "/store/customers/me", methods: ["POST"], middlewares: [stripServerOnlyCustomerMetadata] },
     { matcher: "/store/carts/:id/promotions", methods: ["POST"], middlewares: [tenantPromotionGuard] },
     { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInGuard] },
     { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInSessionGuard] },

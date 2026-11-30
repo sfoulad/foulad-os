@@ -49,9 +49,7 @@ medusaIntegrationTestRunner({
         const tenants: any = c.resolve(TENANT_MODULE)
         const gov: any = c.resolve(AGENT_GOVERNANCE_MODULE)
         const access: any = c.resolve(APP_ACCESS_MODULE)
-        const realP: any = await provisionTenant(c, { handle: "realco", name: "Real Co" })
-        const real = realP.tenant
-        ctx.realPk = realP.publishable_key
+        const real = (await provisionTenant(c, { handle: "realco", name: "Real Co" })).tenant
         // A qa- handle WITHOUT the flag: production (naming is never used for metrics).
         const lookalike = (await provisionTenant(c, { handle: "qa-lookalike", name: "Lookalike" })).tenant
         // A flagged test business with an ordinary handle: QA.
@@ -454,7 +452,7 @@ medusaIntegrationTestRunner({
         expect(perBusiness.status).toBe(200)
       })
 
-      it("shopper-writable metadata never hides a customer; the Store API cannot set the QA flag", async () => {
+      it("shopper-writable metadata never hides a customer from the directory", async () => {
         const c = getContainer()
         const link: any = c.resolve(ContainerRegistrationKeys.LINK)
         // A real customer whose metadata carries the QA key (as a shopper could have written it before this fix).
@@ -463,20 +461,8 @@ medusaIntegrationTestRunner({
         const dir = (await api.get("/sedra/app/admin/customers", H(ctx.admin))).data
         expect(dir.customers.map((x: any) => x.id)).toContain(selfFlagged.id)
         expect(dir.totals.unique_registered_customers).toBe(1)
-
-        // Store API: register, then try to set the flag on create and on update.
-        const email = "shopper-store@realmail.bh", password = "Str0ng-pass-123!"
-        const reg = await api.post("/auth/customer/emailpass/register", { email, password }, { validateStatus: () => true })
-        expect(reg.status).toBe(200)
-        const pk = { "x-publishable-api-key": ctx.realPk }
-        const created = await api.post("/store/customers", { email, metadata: { sedra_qa_identity: true, note: "kept" } }, { headers: { authorization: `Bearer ${reg.data.token}`, ...pk }, validateStatus: () => true })
-        expect(created.status).toBe(200)
-        const login = await api.post("/auth/customer/emailpass", { email, password }, { validateStatus: () => true })
-        const upd = await api.post("/store/customers/me", { metadata: { sedra_qa_identity: true } }, { headers: { authorization: `Bearer ${login.data.token}`, ...pk }, validateStatus: () => true })
-        expect(upd.status).toBe(200)
-        const [stored] = await (c.resolve(Modules.CUSTOMER) as any).listCustomers({ id: created.data.customer.id })
-        expect(stored.metadata?.sedra_qa_identity).toBeUndefined()
-        expect(stored.metadata?.note).toBe("kept")
+        // Stripping sedra_* keys from Store API customer writes is #76's middleware; this suite only proves the
+        // directory never trusts the key.
       })
 
       it("the MCP page lists a QA credential's genuine faults on a real business", async () => {
