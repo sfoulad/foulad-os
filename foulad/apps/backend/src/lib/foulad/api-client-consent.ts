@@ -4,6 +4,7 @@ import { ALL_SCOPES, READ_ONLY_SCOPES, ROLE_RANK, hasRole, type Actor, type Role
 import { generateSecret } from "./keys"
 import { resolveTenant } from "./pipeline"
 import { merchantOnlyActor } from "./merchant-only"
+import { resolveNotificationActions } from "./notification-meta"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import crypto from "crypto"
@@ -219,6 +220,7 @@ async function expire(c: C, svc: any, client: any, p: PendingRequest) {
   if (!(await casPending(c, svc, client, p, { ...(client.scopes ?? {}), pending: null }))) return
   if (p.kind === "activation") await svc.updateApiClients({ id: client.id, status: "revoked" })
   for (const tid of Object.keys({ ...p.tenants, ...p.approved })) await auditEvent(c, { type: "system", id: "sedra" }, tid, "api_clients.request_expired", { api_client_id: client.id, kind: p.kind }, { status: p.kind === "activation" ? "revoked" : "dropped" })
+  await resolveNotificationActions(c, Object.keys({ ...p.tenants, ...p.approved }).map((tid) => `api_client_consent:${client.id}:${tid}`))
 }
 
 /** The administrator behind a request, as the owner must see them: name and email, not only an id. */
@@ -262,7 +264,11 @@ export async function approveRequest(c: C, actorIn: Actor, tenantId: string, id:
   const tenants = { ...p.tenants }
   delete tenants[tenantId]
   const approved = { ...p.approved, [tenantId]: { role, scopes } }
-  const auditApprove = () => auditEvent(c, actorIn, tenantId, "api_clients.approve", { api_client_id: id, kind: p.kind, requested: { role: requestedRole, scopes: p.scopes } }, { granted: { role, scopes }, reduced: role !== requestedRole || scopes.length !== p.scopes.length })
+  // This business's decision is made: its owners' consent notifications stop requiring action (CORE-105).
+  const auditApprove = async () => {
+    await auditEvent(c, actorIn, tenantId, "api_clients.approve", { api_client_id: id, kind: p.kind, requested: { role: requestedRole, scopes: p.scopes } }, { granted: { role, scopes }, reduced: role !== requestedRole || scopes.length !== p.scopes.length })
+    await resolveNotificationActions(c, [`api_client_consent:${id}:${tenantId}`])
+  }
   if (Object.keys(tenants).length) {
     if (!(await casPending(c, svc, client, p, { ...(client.scopes ?? {}), pending: { ...p, tenants, approved, rev: newRev() } }))) throw decidedElsewhere()
     await auditApprove()
@@ -315,7 +321,11 @@ async function finalize(c: C, svc: any, client: any, p: PendingRequest, approved
 export async function rejectRequest(c: C, actorIn: Actor, tenantId: string, id: string) {
   ownerOnly(actorIn, tenantId)
   const { svc, client, p } = await loadPending(c, tenantId, id)
-  const auditReject = () => auditEvent(c, actorIn, tenantId, "api_clients.reject", { api_client_id: id, kind: p.kind, requested: { role: p.tenants[tenantId], scopes: p.scopes } }, { rejected: true })
+  const auditReject = async () => {
+    await auditEvent(c, actorIn, tenantId, "api_clients.reject", { api_client_id: id, kind: p.kind, requested: { role: p.tenants[tenantId], scopes: p.scopes } }, { rejected: true })
+    // An expansion rejected by one business is dropped for all of them; otherwise only this business decided.
+    await resolveNotificationActions(c, (p.kind === "expansion" ? Object.keys({ ...p.tenants, ...p.approved }) : [tenantId]).map((t) => `api_client_consent:${id}:${t}`))
+  }
   if (p.kind === "expansion") {
     if (!(await casPending(c, svc, client, p, { ...(client.scopes ?? {}), pending: null }))) throw decidedElsewhere()
     await auditReject()

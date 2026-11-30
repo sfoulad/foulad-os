@@ -27,3 +27,10 @@ First deployed foundation on Medusa 2.23.1.
 - Legacy `/foulad/*` responses carry `Deprecation` and `Link: rel="successor-version"` headers; usage is counted (overview `legacy_api_usage`) and logged (`[sedra-legacy]`).
 - Upstream licence: `/LICENSE` and `/ENTERPRISE-LICENSE.md` kept unmodified and checksum-verified in CI; `foulad/NOTICE` added and shipped in the backend image.
 - Public website sedra.one published (apex + www redirect).
+
+## 2026-11-30 (grouped notifications, CORE-105)
+
+- Notifications carry `severity` (info, warning, critical), `requires_action` and `action_resolved_at`. These are derived from the type in `notifyUsers`. Resolving an approval, a credential consent, a verification review or information request, or a seller application clears `requires_action`.
+- Every inbox item and push carries `tenant_id`, `target {kind, id}` and `data.sender {key, display_name, role, avatar_ref}`. Pushes add `aps["thread-id"]` = `<tenant_id|account>.<specialist|general>`. A flat `data.display_name` is never sent.
+- New `POST /sedra/app/notifications/unread`. Read and unread also accept the filters `tenant_id`, `specialist` and `before`, scoped to the caller. New `GET /sedra/app/notifications/summary?group_by=specialist|tenant`. The list adds the filters `requires_action`, `tenant_id` and `specialist`.
+- Contract: `docs/notifications.md`. All changes are additive, so Build 12 and Build 13 are unaffected.

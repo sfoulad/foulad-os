@@ -6,6 +6,7 @@ import { TENANT_MODULE } from "../../../../../../../modules/tenant"
 import { MARKETPLACE_MODULE } from "../../../../../../../modules/marketplace"
 import { FouladError } from "../../../../../../../lib/foulad/errors"
 import { provisionTenant } from "../../../../../../../lib/foulad/provision"
+import { resolveNotificationActions } from "../../../../../../../lib/foulad/notification-meta"
 import { AGENT_GOVERNANCE_MODULE } from "../../../../../../../modules/agent-governance"
 
 const slug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "seller"
@@ -56,6 +57,8 @@ export const POST = appRoute(
     }
     const updated = await access.updateVendorApplications({ id: a.id, status: b.decision === "approve" ? "approved" : "rejected", result, ...decided })
     await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: ctx!.actor.id, tenant_id: result?.tenant_id ?? null, capability: "platform.applications.decide", action_class: "write", status: "success", channel: "app", input_redacted: { application_id: a.id, decision: b.decision }, result_summary: result, duration_ms: 0 })
+    // The application is decided: the admins' "new application" notifications no longer require action (CORE-105).
+    await resolveNotificationActions(c, [`application:${a.id}`])
     await c.resolve(Modules.EVENT_BUS).emit({ name: "foulad.application.decided", data: { id: a.id, status: updated.status, applicant_user_id: a.applicant_user_id, business_name: a.business_name } }).catch(() => undefined)
     return { application: updated }
   }

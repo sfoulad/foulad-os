@@ -1,0 +1,225 @@
+# Notifications: inbox, push and grouping
+
+Sedra sends notifications to people who use the Sedra app. Every notification is written to the person's inbox. It
+is also pushed over APNs when push is configured, the person has a registered device, and their notification
+preferences allow it.
+
+Implementation:
+- `src/lib/foulad/push.ts` (`notifyUsers`)
+- `src/lib/foulad/notification-meta.ts` (prominence, grouping keys, targets, resolution)
+- `src/lib/foulad/notification-inbox.ts` (the inbox endpoints)
+
+Every path below is under `/sedra/app`. The `/foulad/app` aliases behave identically. Each endpoint needs a signed-in
+person (`Authorization: Bearer <app session>`). API and AI connection credentials are refused.
+
+## Grouped notifications contract (CORE-105, Sedra-Apple Build 14)
+
+All of these changes are additive. Build 12 and Build 13 keep working unchanged:
+- `GET /notifications` keeps every field it returned before.
+- `POST /notifications/read` still accepts `{ ids }` and `{ all: true }` and returns `{ marked_read }`.
+- `data.specialist`, `data.deep_link` and `data.route` are unchanged.
+- No flat `data.display_name` is ever sent. Build 13 reads a flat `display_name` as the sender, so the sender's name
+  is only in `data.sender.display_name`. If a caller passes a flat `display_name`, it is removed before the
+  notification is stored or pushed.
+
+### Per-person scope
+
+Every inbox query filters on the caller's own `user_id` first, and nothing in a request can widen it:
+- `ids` that belong to another person match nothing (they are ignored, not refused).
+- A `user_id` field in a body is refused (400), because the bodies are strict.
+- The summary and the list count only the caller's own rows.
+
+### Inbox item (`GET /notifications`)
+
+```
+GET /sedra/app/notifications?unread=1&requires_action=1&tenant_id=<id|account>&specialist=<key|general>&limit=&cursor=
+```
+
+The query parameters are all optional:
+- `unread=1` returns only unread notifications.
+- `requires_action=1` returns only notifications whose action is still open.
+- `tenant_id=account` selects account-level notifications.
+- `specialist=general` selects notifications that Sedra itself sends.
+
+`limit` and `cursor` work as before.
+
+```
+{
+  notifications: [{
+    id, type, title, body, created_at, read_at,          // unchanged
+    tenant_id: string | null,                            // null = account-level
+    specialist: "manager"|"sales"|"finance"|"inventory"|"marketing"|"support" | null,
+    severity: "info" | "warning" | "critical",
+    requires_action: boolean,                            // false once the decision is resolved
+    action_resolved_at: string | null,                   // ISO time the decision was resolved
+    target: { kind: string, id: string | null },         // same as data.target
+    data: {
+      type, ...type-specific ids..., deep_link?, route?, specialist?,   // unchanged
+      sender: {
+        key: "manager"|"sales"|"finance"|"inventory"|"marketing"|"support"|"general",
+        display_name: string,          // the business's personal name for the specialist, else the English default; "Sedra" for general
+        role: { en: string, ar: string },
+        avatar_ref: string | null,     // the specialist's default look "look:v1:…"; null for general
+        name: { en: string, ar: string },
+        specialist_id: string | null   // "spc_…", stable per business and key; null without a business
+      },
+      target: { kind, id }
+    }
+  }],
+  unread_count: number,
+  next_cursor: string | null
+}
+```
+
+Notes on these fields:
+- The personal name in `sender.display_name` is merchant-authored content.
+- `avatar_ref` is the default look. To show a business's personalised palette, read
+  `GET /businesses/{t}/office/personalisation` (see [specialist-identity.md](specialist-identity.md)).
+- Rows written before this change have no stored `sender` or `target`. Core builds both when the row is read.
+- Older rows keep the defaults `severity: "info"` and `requires_action: false`.
+
+### Mark read / mark unread
+
+```
+POST /sedra/app/notifications/read    { ids?: string[], all?: true, tenant_id?: string | null, specialist?: string, before?: string }
+POST /sedra/app/notifications/unread  (same body)
+```
+
+The body fields:
+- `ids` takes at most 200 ids.
+- `all: true` selects every notification.
+- `tenant_id` takes a business id. `"account"` or `null` selects account-level notifications.
+- `specialist` takes a specialist key, or `"general"` for Sedra's own notifications.
+- `before` takes an ISO 8601 date-time and selects notifications created strictly before it.
+
+The body needs `ids`, `all`, or at least one filter. Otherwise the request fails with 400 `invalid_input`. When the
+body has both `ids` and filters, only notifications that match both are changed.
+
+The responses are `{ marked_read: n }` and `{ marked_unread: n }`. `n` counts only the notifications that changed
+state. A notification that is already in the requested state is not counted.
+
+### Summary
+
+```
+GET /sedra/app/notifications/summary?group_by=specialist|tenant     (default specialist)
+```
+
+```
+{
+  group_by: "specialist" | "tenant",
+  groups: [
+    { key: "<specialist key>|general", unread: n, requires_action: n }                    // group_by=specialist
+    { key: "<tenant_id>|account", tenant_id: string | null, unread: n, requires_action: n }  // group_by=tenant
+  ],
+  totals: { unread: n, requires_action: n }
+}
+```
+
+How the summary is built:
+- It lists only groups that have unread notifications or open actions.
+- Groups are sorted by `requires_action` descending, then by `unread` descending.
+- A notification counts towards `requires_action` while it requires action and is unresolved, whether or not it has
+  been read.
+- Any other `group_by` value fails with 400.
+- The summary is one grouped query over the caller's unread or action-required rows. It uses the index
+  `(user_id, read_at)`.
+
+### Push (APNs) payload
+
+```
+{
+  aps: { alert: { title, body }, sound: "default", "thread-id": "<tenant_id or 'account'>.<specialist key or 'general'>" },
+  ...data,                 // type, ids, deep_link, route, specialist, sender {…}, target {…}
+  tenant_id: string | null,
+  severity, requires_action
+}
+```
+
+Some examples of `thread-id`:
+- `ten_01J….finance` for an approval in a business
+- `ten_01J….sales` for an order
+- `account.general` for an account security alert
+- `account.manager` for a seller application sent to platform admins
+
+### Prominence
+
+Core derives `severity` and `requires_action` from the type when it creates the notification. A caller can
+override either value by passing `severity` or `requires_action` to `notifyUsers`.
+
+| Type | severity | requires_action |
+| --- | --- | --- |
+| `approval` | info | **true** until the approval is approved, rejected or expired |
+| `api_client_consent` | info | **true** until this business's owners approve or reject the credential request, or it expires |
+| `verification_review` (platform admins) | info | **true** until a reviewer approves, rejects, requests information, suspends, revokes or reinstates |
+| `application` with `event: "created"` (platform admins) | info | **true** until the application is decided |
+| `business_verification` with `status: "info_required"` | warning | **true** until the owner resubmits |
+| `business_verification` with `status: "suspended"` or `"revoked"` | **critical** | false |
+| `business_verification` with `status: "expiring_soon"`, `"expired"` or `"rejected"` | warning | false |
+| `account_security` | **critical** | false |
+| `platform_alert` | **critical** | false |
+| `qa_monitoring` | warning | false |
+| every other type | info | false |
+
+### Clearing requires_action
+
+When the underlying decision is resolved, Core clears `requires_action` and sets `action_resolved_at` on every
+related notification, for every recipient. The list then returns `requires_action: false`. The decisions are
+resolved in these places:
+- Approvals:
+  - `decideApproval`, on approve, reject, or a late decision that finds the approval expired or already decided
+  - the `expire-approvals` job
+- Credential consent: `approveRequest`, `rejectRequest`, and request expiry. A rejected expansion clears the
+  notification for every business that was asked.
+- Business verification:
+  - `adminDecide` clears the review for platform admins.
+  - `submitVerification` clears the information request for the owners.
+- Seller applications: the application decide route.
+
+Clearing is best-effort. It never fails the decision itself.
+
+### Targets per type
+
+`target` tells the app what to open. The existing `deep_link` and `route` are kept where they were already sent.
+
+| Type | target.kind | target.id | Existing deep_link / route |
+| --- | --- | --- | --- |
+| `approval` | `approval` | approval id | none |
+| `order` | `order` | order id | none |
+| `booking` | `booking` | booking id | none |
+| `application` | `application` | application id | none |
+| `business_review` | `business_review` | review id | `sedra://business/{t}/workspace/reviews/{id}`, `business.workspace.review` |
+| `onboarding` | `business_setup` | tenant id | `sedra://business/{t}/setup`, `business.setup` |
+| `api_client_consent` | `api_client_request` | API client id | route `business.api_clients` |
+| `ai_connection` | `ai_connections` | tenant id | `sedra://business/{t}/ai`, `business.ai` |
+| `business_verification` | `business_verification` | tenant id | `sedra://business/{t}/verification`, `business.verification` |
+| `verification_review` | `admin_verification` | tenant id | `sedra://admin/verifications/{t}`, `admin.verification` |
+| `account_security` | `account_security` | null | none |
+| `platform_alert` | `platform_alert` | alert name | none |
+| `qa_monitoring` | `qa_monitoring` | null | none |
+| `general` and unknown types | `inbox` | null | none |
+
+The app should treat an unknown `target.kind` as `inbox`.
+
+### Sender per type
+
+`data.specialist` and `data.sender.key` come from the specialist registry (`office.ts`):
+- `order` and `booking` come from `sales`.
+- `business_review`, `application` and `onboarding` come from `manager`.
+- `approval` is routed by capability (`specialistForCapability`): refunds and payments go to `finance`, catalog and
+  price to `inventory`, website and promotions to `marketing`, orders and bookings to `sales`, customers and support
+  to `support`, and anything else to `manager`.
+- Every other type has the sender `general` (Sedra).
+
+### Storage
+
+`foulad_app_notification` adds these columns:
+- `specialist`
+- `severity` (default `info`)
+- `requires_action` (default false)
+- `action_resolved_at`
+- `action_ref` (internal and never returned, for example `approval:apr_…`)
+
+It also adds the indexes `(user_id, read_at)` and a partial index on `action_ref`.
+
+The migration was generated with `medusa db:generate`. The run-once migration script
+`notification-specialist-backfill` copies `data.specialist` into the new column for older rows.

@@ -1,0 +1,10 @@
+import { appRoute } from "../../_route"
+import { FouladError } from "../../../../../lib/foulad/errors"
+import { inboxSummary } from "../../../../../lib/foulad/notification-inbox"
+
+/** GET /sedra/app/notifications/summary?group_by=specialist|tenant — my unread and requires_action counts per group. */
+export const GET = appRoute({}, async (req, _b, ctx) => {
+  const g = String((req.query as any).group_by ?? "specialist")
+  if (g !== "specialist" && g !== "tenant") throw new FouladError("invalid_input", "group_by must be specialist or tenant")
+  return inboxSummary(req.scope as any, ctx!.actor.id, g)
+})
