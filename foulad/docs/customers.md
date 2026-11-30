@@ -61,11 +61,14 @@ One Sedra account for shoppers on every Sedra store (independent stores, marketp
 
 | Method | Status | How |
 | --- | --- | --- |
-| Email code (passwordless) | Available once an email provider is set: Resend (`RESEND_API_KEY`, `SEDRA_EMAIL_FROM`), or Cloudflare Email Service when `SEDRA_EMAIL_PROVIDER=cloudflare` with `CLOUDFLARE_EMAIL_ACCOUNT_ID`, `CLOUDFLARE_EMAIL_API_TOKEN` and `SEDRA_EMAIL_FROM` (see `lib/foulad/email.ts`). Development logs the code; reserved test addresses with the developer secret get it back (automated tests). | `POST email/start {email, locale}` then `POST email/verify {email, code}`. 6 digits, 10 minutes, 5 attempts, one code per 30 s. |
+| Email code (passwordless) | Available once an email provider is set: Resend (`RESEND_API_KEY`, `SEDRA_EMAIL_FROM`), or Cloudflare Email Service when `SEDRA_EMAIL_PROVIDER=cloudflare` with `CLOUDFLARE_EMAIL_ACCOUNT_ID`, `CLOUDFLARE_EMAIL_API_TOKEN` and `SEDRA_EMAIL_FROM` (see `lib/foulad/email.ts`). Development logs the code; reserved test addresses with the developer secret get it back (automated tests). | `POST email/start {email, locale}` then `POST email/verify {email, code}`. 6 digits, 10 minutes, 5 attempts, one code per 30 s; per address at most 5 codes an hour, 10 a day and 15 wrong codes a day; at most `SEDRA_EMAIL_DAILY_BUDGET` codes a day in total (default 500) (`lib/foulad/email-code-limits.ts`). |
 | Apple | Pending configuration: a Services ID (`CUSTOMER_APPLE_SERVICES_ID`, also in `APPLE_AUDIENCES`), `APPLE_TEAM_ID`, `CUSTOMER_APPLE_KEY_ID`, `CUSTOMER_APPLE_PRIVATE_KEY`, and the return URL `https://api.sedra.one/sedra/customer/auth/apple/callback` | Web: `GET apple/start?return_to=` (redirect, form_post callback). Apps: `POST id-token {provider: "apple", id_token, nonce}`. |
 | Google | Pending configuration: a web OAuth client (`CUSTOMER_GOOGLE_CLIENT_ID` in `GOOGLE_AUDIENCES`, `CUSTOMER_GOOGLE_CLIENT_SECRET`), redirect `https://api.sedra.one/sedra/customer/auth/google/callback` | Web: `GET google/start?return_to=`. Apps: `POST id-token`. |
+| Phone (Firebase) | `CUSTOMER_PHONE_SIGNIN=1` with `FIREBASE_PROJECT_ID`. Test numbers only until the Firebase project is on Blaze and `SEDRA_PHONE_PRODUCTION=1` is set (real SMS, owner approval). The SMS code must be confirmed within 10 minutes and each token signs in once. | Apps: `POST id-token {provider: "phone", id_token}`. No web flow yet. |
 
-`GET auth/providers` reports which methods are on. Linking rules:
+`GET auth/providers` reports which methods are on. The four booleans (`email`, `apple`, `google`, `phone`) mean "Core accepts this method here" and are unchanged. `methods.<method>` is authoritative for shoppers: `available`, `production` (any real shopper can complete it; false for logged-only email codes and for Firebase test numbers), `status` (`production`, `test_only` or `off`) and `proves` (`email` or `phone`). Show a method to shoppers only when `methods.<method>.production` is true. See `shopper-auth-readiness.md`.
+
+Linking rules:
 
 - A new method joins an existing account only through a provider-**verified** email that matches a registered account.
 - Apple private-relay addresses never match.
