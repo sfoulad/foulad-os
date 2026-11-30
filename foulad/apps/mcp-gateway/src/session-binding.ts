@@ -8,8 +8,10 @@
  *   (strongly consistent; the credential itself is never stored there);
  * - every later request that names a session must present the same credential, or it gets 404 "Session not found"
  *   (indistinguishable from an unknown session, and the session itself is left alone);
- * - the object never receives props at start; each request carries its own auth context in an internal header that
- *   the Worker always overwrites, so a restarted object cannot adopt anyone's identity;
+ * - each request carries its own auth context in an internal header that the Worker always overwrites; the object's
+ *   start props are empty except on `initialize` of a new session id, where they carry the opener's context so the
+ *   initialize response's instructions match that credential (used once, never stored), so a restarted object
+ *   cannot adopt anyone's identity;
  * - revocation follows the credential: Sedra re-checks it on every call, a revoked OAuth grant fails at the resource
  *   server, and a new credential cannot take over the old session.
  */
@@ -26,6 +28,8 @@ export const BINDING_KEY = "sedra:credential_sha256"
  * Sedra credential there; the session object deletes it whenever it is found (see FouladMCP.scrubLegacyProps).
  */
 export const LEGACY_PROPS_KEY = "props"
+/** Start prop holding the opener's encoded auth context; set only on initialize of a new session (see bindSessions). */
+export const START_AUTH_PROP = "sedraStartAuth"
 
 /** Session ids the library issues (DurableObjectId.toString()): 64 lowercase hex characters. */
 export const isSessionId = (s: string | null): s is string => !!s && /^[0-9a-f]{64}$/.test(s)
@@ -133,8 +137,10 @@ export function bindSessions(handler: Handler, namespace: (env: any) => DurableO
       const headers = new Headers(request.headers)
       headers.set(SESSION_AUTH_HEADER, encodeAuth(props))
       const forwarded = new Request(request, { headers })
-      // The session object gets no props at start: identity travels per request in SESSION_AUTH_HEADER only.
-      const innerCtx = { props: {}, waitUntil: (p: Promise<unknown>) => ctx.waitUntil(p), passThroughOnException: () => ctx.passThroughOnException?.() }
+      // Identity travels per request in SESSION_AUTH_HEADER. Start props are empty, except on initialize (a new session
+      // id is created by this very request), where they carry the opener's context for the instructions only.
+      const opening = sid === null && request.method === "POST"
+      const innerCtx = { props: opening ? { [START_AUTH_PROP]: encodeAuth(props) } : {}, waitUntil: (p: Promise<unknown>) => ctx.waitUntil(p), passThroughOnException: () => ctx.passThroughOnException?.() }
       const res = await handler.fetch(forwarded, env, innerCtx)
 
       // initialize: the library created a new session; bind it before the client can learn its id.

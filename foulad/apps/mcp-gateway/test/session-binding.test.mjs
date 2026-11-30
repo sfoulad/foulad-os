@@ -62,12 +62,15 @@ test("auth context round-trips (including non-ASCII names); garbage decodes to n
 const A = "sdr_ai_aaaaaaaaaaaa_" + "A".repeat(43) // victim: business ten_victim
 const B = "sdr_ai_bbbbbbbbbbbb_" + "B".repeat(43) // another valid credential: business ten_attacker
 const A2 = "sdr_ai_cccccccccccc_" + "C".repeat(43) // A's person reconnects with a new credential
+const W = "sdr_ai_dddddddddddd_" + "D".repeat(43) // a credential whose catalogue offers the Business Workspace
 const actors = {
   [A]: { id: "apic_victim", name: "Victim connection", scopes: ["catalog:read"], memberships: { ten_victim: "viewer" } },
   [B]: { id: "apic_attacker", name: "Other connection", scopes: ["catalog:read"], memberships: { ten_attacker: "viewer" } },
   [A2]: { id: "apic_victim_2", name: "Victim reconnected", scopes: ["catalog:read"], memberships: { ten_victim: "viewer" } },
+  [W]: { id: "apic_workspace", name: "Workspace connection", scopes: ["catalog:read", "memory:read"], memberships: { ten_ws: "manager" } },
 }
 const cap = { name: "whoami.echo", title: "Echo", description: "echo", action: "read", scope: "catalog:read", min_role: "viewer", tenant_scoped: false, requires_approval: false, requires_idempotency_key: false, supports_dry_run: false, returns_untrusted_content: false, input_schema: { type: "object", properties: {} }, usable: true }
+const memoryCap = { ...cap, name: "memory.context", title: "Business brief", scope: "memory:read", tenant_scoped: true }
 /** capabilitiesAnswer: token -> { status, body } forced on /agent/capabilities (body: object = JSON, string = raw text). */
 const core = { calls: [], revoked: new Set(), capabilitiesAnswer: new Map() }
 const coreServer = http.createServer((req, res) => {
@@ -85,7 +88,7 @@ const coreServer = http.createServer((req, res) => {
       return res.end(typeof forced.body === "string" ? forced.body : JSON.stringify(forced.body))
     }
     if (!actor) { res.statusCode = 401; return res.end(JSON.stringify({ ok: false, error: { code: "unauthenticated" } })) }
-    if (req.url.endsWith("/agent/capabilities")) return res.end(JSON.stringify({ actor, capabilities: [cap] }))
+    if (req.url.endsWith("/agent/capabilities")) return res.end(JSON.stringify({ actor, capabilities: tok === W ? [cap, memoryCap] : [cap] }))
     if (req.url.includes("/agent/invoke/")) return res.end(JSON.stringify({ ok: true, status: "success", data: { executed_as: actor.id } }))
     res.statusCode = 404
     res.end("{}")
@@ -152,10 +155,11 @@ async function rpc(tok, sid, msg, url = MCP) {
   return { status: r.status, sid: r.headers.get("mcp-session-id"), body }
 }
 let nextId = 1
-async function open(tok, url = MCP) {
+async function open(tok, url = MCP, onInit = () => {}) {
   const init = await rpc(tok, null, { jsonrpc: "2.0", id: nextId++, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "session-binding-test", version: "1" } } }, url)
   assert.equal(init.status, 200, JSON.stringify(init.body))
   assert.ok(init.sid)
+  onInit(init)
   const n = await rpc(tok, init.sid, { jsonrpc: "2.0", method: "notifications/initialized" }, url)
   assert.equal(n.status, 202)
   return init.sid
@@ -278,6 +282,25 @@ test("a plaintext credential left in session storage by pre-binding sessions is 
   await stopWorker()
   for (const sid of [bound, legacy]) assert.ok(!storedKeys(sid).includes("props"), `props left in session ${sid}`)
   await startWorker()
+})
+
+test("workspace text follows the session's own credential: instructions at initialize, resource and prompts per request", async () => {
+  let wInit, aInit
+  const ws = await open(W, MCP, (r) => (wInit = r))
+  const plain = await open(A, MCP, (r) => (aInit = r))
+  assert.match(wInit.body.result.instructions, /memory_context/, "the opener's catalogue offers the workspace")
+  assert.doesNotMatch(aInit.body.result.instructions, /memory_/, "no workspace text without memory.context")
+  const list = async (tok, sid, method, key) => (await rpc(tok, sid, { jsonrpc: "2.0", id: nextId++, method, params: {} })).body.result[key]
+  assert.ok((await list(W, ws, "resources/list", "resources")).some((r) => r.uri === "sedra://workspace"))
+  assert.ok(!(await list(A, plain, "resources/list", "resources")).some((r) => r.uri === "sedra://workspace"))
+  assert.ok((await list(W, ws, "prompts/list", "prompts")).some((p) => p.name === "resume_business"))
+  assert.ok(!(await list(A, plain, "prompts/list", "prompts")).some((p) => p.name === "resume_business"))
+  // Nobody else can read the workspace session's lists.
+  assert.equal((await rpc(A, ws, { jsonrpc: "2.0", id: nextId++, method: "resources/list", params: {} })).status, 404)
+  // After a restart (no start identity at all), per-request lists still follow the session's credential.
+  await restartWorker()
+  assert.ok((await list(W, ws, "resources/list", "resources")).some((r) => r.uri === "sedra://workspace"))
+  assert.ok(!(await list(A, plain, "prompts/list", "prompts")).some((p) => p.name === "resume_business"))
 })
 
 test("revoking the credential kills the session; a new credential cannot take it over", async () => {

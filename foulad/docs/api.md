@@ -48,6 +48,8 @@ HTTP: 200 success/dry-run/replay, 202 pending approval, 400 invalid, 401, 403 fo
 ## Foulad store routes
 
 `GET /store/sedra/tenant` · `GET /store/sedra/categories` ·
-`GET /store/sedra/orders` (customer) · `POST /store/sedra/customers/link` (customer)
+`GET /store/sedra/orders` (customer) · `POST /store/sedra/customers/link` (customer) ·
+`GET /store/sedra/carts/{id}/checkout-policy` (checkout authentication policy of the cart; read before
+collecting checkout details, see [ADR 0016](adr/0016-checkout-authentication-policy.md))
 
 Health: `GET /health` (liveness) · `GET /sedra/health` (database, jobs, memory, version).

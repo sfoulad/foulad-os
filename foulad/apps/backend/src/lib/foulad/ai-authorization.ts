@@ -2,7 +2,7 @@ import { z } from "zod"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { FouladError } from "./errors"
-import { ALL_SCOPES, READ_ONLY_SCOPES, hasRole, type Actor, type Scope } from "./authz"
+import { ALL_SCOPES, READ_ONLY_SCOPES, hasRole, offeredScopes, type Actor, type Scope } from "./authz"
 import { issueApiClient } from "./api-clients"
 import { ACCESS, type Access } from "./ai-connections"
 import { notifyUsers } from "./push"
@@ -22,7 +22,7 @@ import { assertStaffPhone } from "./tenant-access"
 type C = any
 
 const OPERATOR_SCOPES = ALL_SCOPES.filter((s) => s !== "payments:sensitive")
-const presetScopes = (a: Access): readonly Scope[] => (a === "read_only" ? READ_ONLY_SCOPES : OPERATOR_SCOPES)
+const presetScopes = (a: Access): readonly Scope[] => offeredScopes(a === "read_only" ? READ_ONLY_SCOPES : OPERATOR_SCOPES)
 
 export const SCOPE_INFO: Record<Scope, { en: string; ar: string; group: string }> = {
   "platform:read": { en: "See which businesses and features you can use", ar: "عرض الأنشطة والميزات المتاحة", group: "business" },
@@ -42,6 +42,8 @@ export const SCOPE_INFO: Record<Scope, { en: string; ar: string; group: string }
   "operations:read": { en: "Read setup status, activity and approvals", ar: "قراءة حالة الإعداد والنشاط والموافقات", group: "business" },
   "bookings:read": { en: "Read services, availability and bookings", ar: "قراءة الخدمات والمواعيد والحجوزات", group: "bookings" },
   "bookings:write": { en: "Manage bookings (cancellations need your approval)", ar: "إدارة الحجوزات (الإلغاء يحتاج موافقتك)", group: "bookings" },
+  "memory:read": { en: "Read the business workspace: memory, goals, policies, plans, decisions and reviews", ar: "قراءة مساحة العمل: الذاكرة والأهداف والسياسات والخطط والقرارات والمراجعات", group: "workspace" },
+  "memory:write": { en: "Save business memory, propose goals, plans and policies, and update tasks (decisions and policies need your approval)", ar: "حفظ ذاكرة النشاط واقتراح الأهداف والخطط والسياسات وتحديث المهام (القرارات والسياسات تحتاج موافقتك)", group: "workspace" },
 }
 
 const HUMAN_ONLY = [
@@ -236,4 +238,4 @@ export async function updateConnection(c: C, actor: Actor, tenantId: string, id:
   return { id, access, role: ACCESS[access].role, scopes }
 }
 
-export const PERMISSION_CATALOG = () => ({ scopes: ALL_SCOPES.map((s) => ({ scope: s, ...SCOPE_INFO[s] })), access_levels: (Object.keys(ACCESS) as Access[]).map((k) => ({ key: k, label: ACCESS[k].label, role: ACCESS[k].role, scopes: presetScopes(k) })), human_only: HUMAN_ONLY })
+export const PERMISSION_CATALOG = () => ({ scopes: offeredScopes(ALL_SCOPES).map((s) => ({ scope: s, ...SCOPE_INFO[s] })), access_levels: (Object.keys(ACCESS) as Access[]).map((k) => ({ key: k, label: ACCESS[k].label, role: ACCESS[k].role, scopes: presetScopes(k) })), human_only: HUMAN_ONLY })
