@@ -18,6 +18,7 @@ jest.mock("@medusajs/medusa/core-flows", () => ({
 import { verifyApple, verifyGoogle, userForIdentity } from "../app-auth"
 import { APP_ACCESS_MODULE } from "../../../modules/app-access"
 import { TENANT_MODULE } from "../../../modules/tenant"
+import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 
 const sign = (claims: Record<string, unknown>) => jwt.sign({ exp: Math.floor(Date.now() / 1000) + 300, ...claims }, privateKey.export({ type: "pkcs8", format: "pem" }) as string, { algorithm: "RS256", keyid: "k1" })
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex")
@@ -27,7 +28,9 @@ function fakeContainer(o: { users?: any[]; admins?: string[] } = {}) {
   const users = [...(o.users ?? [])]
   const identities: any[] = []
   const admins = [...(o.admins ?? [])]
-  const match = (row: any, f: any) => Object.entries(f).every(([k, v]) => row[k] === v)
+  // Exact values, or { $ilike } (case-insensitive exact match, wildcards escaped) as the module services accept.
+  const match = (row: any, f: any) => Object.entries(f).every(([k, v]: [string, any]) =>
+    v && typeof v === "object" && "$ilike" in v ? String(row[k] ?? "").toLowerCase() === String(v.$ilike).replace(/\\([\\%_])/g, "$1").toLowerCase() : row[k] === v)
   const services: Record<string, any> = {
     user: { listUsers: async (f: any) => users.filter((u) => match(u, f)) },
     [APP_ACCESS_MODULE]: {
@@ -35,7 +38,9 @@ function fakeContainer(o: { users?: any[]; admins?: string[] } = {}) {
       createAppIdentities: async (d: any) => { const i = { id: `ident_${identities.length + 1}`, ...d }; identities.push(i); return i },
       updateAppIdentities: async (d: any) => Object.assign(identities.find((i) => i.id === d.id), d),
       listInvitations: async () => [],
+      listAppSessions: async () => [],
     },
+    [AGENT_GOVERNANCE_MODULE]: { listAuditLogs: async () => [] },
     [TENANT_MODULE]: { listPlatformAdmins: async (f: any) => admins.filter((id) => id === f.user_id).map((user_id) => ({ user_id })) },
   }
   return { container: { resolve: (k: string) => services[k] }, users, identities }
@@ -98,12 +103,22 @@ describe("one person, one Sedra account across the app and MCP", () => {
     expect(again).toBe(first)
     expect(again).not.toBe("user_other")
   })
-  it("a provider-verified email that matches an existing account (e.g. email-code sign-in) links to it, no duplicate", async () => {
-    for (const id of [await google(WEB_GOOGLE), await apple("com.sedra.web")]) {
-      const f = fakeContainer({ users: [{ id: "user_existing", email: "owner@example.com" }] })
+  // Provider identity linking policy (ADR 0017, #60): only an email the provider is AUTHORITATIVE for links a new
+  // sign-in to an existing account (Google: Gmail or Workspace with a matching hd; Apple: relay or Apple domains).
+  it("an authoritative verified email that matches an existing account (e.g. email-code sign-in) links to it, no duplicate", async () => {
+    for (const id of [await google(WEB_GOOGLE, { email: "owner@gmail.com" }), await apple("com.sedra.web", { email: "owner@icloud.com" })]) {
+      const f = fakeContainer({ users: [{ id: "user_existing", email: id.email }] })
       expect(await userForIdentity(f.container, id)).toBe("user_existing")
       expect(created).toHaveLength(0)
       expect(f.identities[0]).toMatchObject({ provider: id.provider, user_id: "user_existing" })
+    }
+  })
+  it("a verified but NON-authoritative email (a third-party address) never links and creates no duplicate: link_required", async () => {
+    for (const id of [await google(WEB_GOOGLE), await apple("com.sedra.web")]) {
+      const f = fakeContainer({ users: [{ id: "user_existing", email: "owner@example.com" }] })
+      await expect(userForIdentity(f.container, id)).rejects.toMatchObject({ details: { reason: "link_required", cause: "email_not_authoritative" } })
+      expect(created).toHaveLength(0)
+      expect(f.identities).toHaveLength(0)
     }
   })
   it("an UNVERIFIED email never links: a separate account with a synthetic address is created", async () => {
@@ -127,8 +142,8 @@ describe("one person, one Sedra account across the app and MCP", () => {
     expect(await userForIdentity(f.container, await apple("com.sedra.app", { email: "abc123@privaterelay.appleid.com", is_private_email: "true" }))).toBe(u)
   })
   it("a matching verified email of a platform administrator is never merged automatically (link_required)", async () => {
-    const f = fakeContainer({ users: [{ id: "user_admin", email: "owner@example.com" }], admins: ["user_admin"] })
-    await expect(userForIdentity(f.container, await google(WEB_GOOGLE))).rejects.toMatchObject({ details: { reason: "link_required" } })
+    const f = fakeContainer({ users: [{ id: "user_admin", email: "owner@gmail.com" }], admins: ["user_admin"] })
+    await expect(userForIdentity(f.container, await google(WEB_GOOGLE, { email: "owner@gmail.com" }))).rejects.toMatchObject({ details: { reason: "link_required" } })
     expect(created).toHaveLength(0)
   })
 })
