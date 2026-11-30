@@ -127,6 +127,9 @@ jobs:
         with: { node-version: "${{ env.NODE_VERSION }}", cache: npm, cache-dependency-path: "foulad/apps/${{ matrix.app }}/package-lock.json" }
       - run: npm install -g npm@11.19.1 && npm ci --no-audit --no-fund
       - run: npx tsc --noEmit
+      - name: Unit tests (offline)
+        if: matrix.app == 'storefront'
+        run: npm run test:unit
       - name: Gateway offline tests (no backend; mcp-e2e and oauth-flow need a live stack)
         if: matrix.app == 'mcp-gateway'
         run: node --test $(ls test/*.test.mjs | grep -v -e mcp-e2e -e oauth-flow)

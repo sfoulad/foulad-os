@@ -9,6 +9,7 @@ import { t, loc, money, fmt, type Locale } from "./i18n"
 import { Layout, ProductCard, Totals, variantPrice, type Ctx } from "./views"
 import { Pic, Sections, collectionsOf, localizedName, tx } from "./site"
 import { storeAccountRoutes, addressLine } from "./account"
+import { safeLocalPath } from "./safe-path"
 
 type C = Context<{ Bindings: Env }>
 const app = new Hono<{ Bindings: Env }>()
@@ -99,8 +100,8 @@ const errorPage = (c: C, ctx: Ctx, msg: string, status = 500) => c.html(<Layout 
 app.get("/lang/:l", (c) => {
   const l = c.req.param("l") === "ar" ? "ar" : "en"
   setCookie(c, "fos_lang", l, { ...COOKIE, httpOnly: false, maxAge: 60 * 60 * 24 * 365 })
-  const next = c.req.query("next") ?? "/"
-  return c.redirect(next.startsWith("/") && !next.startsWith("//") ? next.replace(/([?&])lang=(en|ar)&?/, "$1") : "/")
+  const next = safeLocalPath(c.req.query("next"), new URL(c.req.url).origin)
+  return c.redirect(next.replace(/([?&])lang=(en|ar)&?/, "$1"))
 })
 
 /** Fetches the products each product_collection section shows. */
