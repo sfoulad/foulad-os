@@ -90,6 +90,9 @@ jobs:
           cp -r node_modules .medusa/server/ 2>/dev/null || true
           cd .medusa/server && (SEDRA_QA_AUTH_SECRET_SHA256="$(printf %s "$SEDRA_QA_AUTH_SECRET" | sha256sum | cut -d' ' -f1)" NODE_ENV=production SEDRA_LOCAL_MEDIA=1 npx medusa start > /tmp/medusa.log 2>&1 &)
           for i in $(seq 1 60); do curl -sf localhost:9000/health && break; sleep 3; done
+      - name: QA suite identities and clean-up scope (offline)
+        working-directory: foulad/tools/e2e
+        run: node --test lib/qa-suite.test.mjs
       - name: Acceptance suite (48 black-box checks)
         working-directory: foulad/tools/e2e
         run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json REPORT=/tmp/acceptance-report.json node acceptance.mjs
@@ -130,6 +133,9 @@ jobs:
       - name: Unit tests (offline)
         if: matrix.app == 'storefront'
         run: npm run test:unit
+      - name: Unit tests (offline; the live mcp-e2e and oauth-flow tests need a server)
+        if: matrix.app == 'mcp-gateway'
+        run: node --test $(ls test/*.test.mjs | grep -vE 'mcp-e2e|oauth-flow')
       - name: Bundle check (no deploy)
         run: npx wrangler deploy --dry-run --outdir /tmp/bundle ${{ matrix.app == 'storefront' && '--env foulad' || '' }}
 

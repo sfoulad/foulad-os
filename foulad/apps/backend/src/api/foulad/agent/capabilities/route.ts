@@ -1,5 +1,5 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
-import { describeCapability, listCapabilities } from "../../../../lib/foulad/capabilities"
+import { describeCapability, listEnabledCapabilities } from "../../../../lib/foulad/capabilities"
 import { actorFromApiKey } from "../../../../lib/foulad/actor"
 import { sendError } from "../../../../lib/foulad/http"
 import { offeredTo, usableBy } from "../../../../lib/foulad/merchant-only"
@@ -10,7 +10,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     const actor = await actorFromApiKey(req.scope, req.headers.authorization)
     // ADR 0015: platform-only capabilities are not described to credentials at all. "usable" = this credential can
     // call it: in scope, not reserved for people, and one of its businesses grants the minimum role.
-    const caps = listCapabilities().filter((c) => offeredTo(actor, c)).map((c) => ({
+    const caps = listEnabledCapabilities().filter((c) => offeredTo(actor, c)).map((c) => ({
       ...describeCapability(c),
       usable: usableBy(actor, c),
     }))
