@@ -31,7 +31,7 @@ import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { appleEmailAuthoritative, googleEmailAuthoritative, ilikeExact } from "../identity-policy"
 import { userEmailProven, userForIdentity } from "../app-auth"
-import { methodEmailProven, mintCustomerToken } from "../customer-auth"
+import { methodEmailProven, mintCustomerToken, signInIdentity } from "../customer-auth"
 import { exchangeHandoff, startHandoff } from "../customers"
 import { claimGuestOrders } from "../account-center"
 import { POST as googleSignIn } from "../../../api/foulad/app/auth/google/route"
@@ -93,6 +93,12 @@ function world(opts: { users?: any[]; identities?: any[]; admins?: string[]; cus
   const config = { projectConfig: { http: { jwtSecret: "s".repeat(32), jwtExpiresIn: "1d" } } }
   // PG raw: the sign-in methods of a customer, then the guest orders a claim would take (by proven email).
   const raw = jest.fn(async (sql: string, args: any[]) => {
+    if (/sedra_proven_holder/.test(sql)) {
+      const [except, e] = args
+      const hit = providerIdentities.filter((p) => p.customer_id !== except && [...customers, ...created.customers].some((c) => c.id === p.customer_id && c.has_account)
+        && ((p.provider === "sedra_email" && String(p.entity_id).toLowerCase() === e) || (String(p.user_metadata?.email ?? "").toLowerCase() === e && p.user_metadata?.email_authoritative === true)))
+      return { rows: hit.slice(0, 1).map((p) => ({ customer_id: p.customer_id })) }
+    }
     if (/from auth_identity/.test(sql)) return { rows: providerIdentities.filter((p) => p.customer_id === args[0]) }
     if (/from "order"/.test(sql)) return { rows: orders.filter((o) => args[0].includes(String(o.email).toLowerCase())) }
     return { rows: [] }
@@ -121,7 +127,8 @@ async function appBearer(w: ReturnType<typeof world>, userId: string) {
   const session = await w.access.createAppSessions({ user_id: userId, provider: "apple" })
   return `Bearer ${jwt.sign({ sub: userId, sid: session.id, typ: "foulad_app" }, process.env.APP_JWT_SECRET!, { algorithm: "HS256", issuer: "foulad-os", audience: "foulad-app", expiresIn: 60 })}`
 }
-const customerBearer = (customerId: string, ageSeconds = 0) => `Bearer ${jwt.sign({ actor_id: customerId, actor_type: "customer", auth_time: Math.floor(Date.now() / 1000) - ageSeconds }, "s".repeat(32))}`
+/** A session from a STRONG sign-in (an email code: the fixture gives the account that method as authid_<id>). */
+const customerBearer = (customerId: string, ageSeconds = 0) => `Bearer ${jwt.sign({ actor_id: customerId, actor_type: "customer", auth_identity_id: `authid_${customerId}`, sedra_amr: "email_code", auth_time: Math.floor(Date.now() / 1000) - ageSeconds }, "s".repeat(32))}`
 /** A user whose own email Sedra saw proven (the sign-in marker). */
 const provenUser = (id: string, email: string) => ({ id, email, metadata: { sedra_email_proven: email.toLowerCase() } })
 /** A registered shopper whose email is proven by an email-code sign-in method. */
@@ -437,14 +444,14 @@ describe("Review finding 2: guest-order claims need a proven email", () => {
 
 describe("Review finding 6: shopper sign-in-methods POST needs a recent sign-in and is audited", () => {
   it("refuses a session older than 10 minutes", async () => {
-    const w = world({ customers: [{ id: "cus_s", email: "s@outlook.com", has_account: true }] })
+    const w = world({ customers: [{ id: "cus_s", email: "s@outlook.com", has_account: true }], providerIdentities: [provenShopper("cus_s", "s.code@example.com")] })
     const r = await call(customerAddMethod, w.container, { provider: "google", id_token: sign({ sub: "g-30", email: "s@outlook.com" }) }, { auth_context: { actor_type: "customer", actor_id: "cus_s" }, headers: { authorization: customerBearer("cus_s", 11 * 60) } })
     expect(r.statusCode).toBe(403)
     expect(r.body.error.details).toMatchObject({ reason: "recent_auth_required" })
     expect(w.auth.createAuthIdentities).not.toHaveBeenCalled()
   })
   it("links within 10 minutes (a non-authoritative email too), audited; refuses another account's method, audited", async () => {
-    const w = world({ customers: [{ id: "cus_s", email: "s@outlook.com", has_account: true }], providerIdentities: [{ provider: "sedra_apple", entity_id: "a-31", auth_identity_id: "authid_o", customer_id: "cus_other" }] })
+    const w = world({ customers: [{ id: "cus_s", email: "s@outlook.com", has_account: true }], providerIdentities: [provenShopper("cus_s", "s.code@example.com"), { provider: "sedra_apple", entity_id: "a-31", auth_identity_id: "authid_o", customer_id: "cus_other" }] })
     const ok = await call(customerAddMethod, w.container, { provider: "google", id_token: sign({ sub: "g-31", email: "s@outlook.com" }) }, { auth_context: { actor_type: "customer", actor_id: "cus_s" }, headers: { authorization: customerBearer("cus_s") } })
     expect(ok.statusCode).toBe(200)
     expect(w.providerIdentities.find((p) => p.entity_id === "g-31")).toMatchObject({ customer_id: "cus_s" })
@@ -476,6 +483,18 @@ describe("Security review F1 and re-review 3: a shopper account registered with 
     // The next sign-in reaches the same account (known sub), no further conflict record.
     const again = await call(customerIdToken, w.container, { provider: "google", id_token: sign({ sub: "g-victim", email: "victim@gmail.com" }) })
     expect([again.body.customer_id, again.body.email_conflict, created.customers.length]).toEqual(["cus_new_1", undefined, 1])
+  })
+  it("a second proven method of the victim (email code after Google) joins the victim's own account, never the squatter's, and creates no second placeholder", async () => {
+    const w = trap()
+    const first = await call(customerIdToken, w.container, { provider: "google", id_token: sign({ sub: "g-victim", email: "victim@gmail.com" }) })
+    expect(first.body.customer_id).toBe("cus_new_1")
+    const viaCode = await signInIdentity(w.container, { provider: "sedra_email", subject: "victim@gmail.com", email: "victim@gmail.com", emailVerified: true, emailAuthoritative: true, privateRelay: false })
+    expect(viaCode).toMatchObject({ customer_id: "cus_new_1" })
+    expect((viaCode as any).email_conflict).toBeUndefined()
+    expect(created.customers).toHaveLength(1)
+    expect(w.providerIdentities.filter((p) => p.customer_id === "cus_trap").map((p) => p.provider)).toEqual(["emailpass"])
+    expect(w.providerIdentities.filter((p) => p.customer_id === "cus_new_1").map((p) => p.provider).sort()).toEqual(["sedra_email", "sedra_google"])
+    expect(w.auditLogs.filter((a) => a.capability === "customer.account.email_conflict")).toHaveLength(1)
   })
   it("the victim's Apple (iCloud) sign-in is handled the same way", async () => {
     const w = world({ customers: [{ id: "cus_trap", email: "victim@icloud.com", has_account: true }], providerIdentities: [{ provider: "emailpass", entity_id: "victim@icloud.com", auth_identity_id: "a", customer_id: "cus_trap", user_metadata: {} }] })
@@ -561,7 +580,7 @@ describe("Security review F3: recent sign-in uses auth_time, which refreshes and
     expect(Math.abs(claims.auth_time - Date.now() / 1000)).toBeLessThan(5)
   })
   it("a token without auth_time (stock refresh) is not a recent sign-in, even with a fresh iat", async () => {
-    const w = world({ customers: [{ id: "cus_s", email: "s@outlook.com", has_account: true }] })
+    const w = world({ customers: [{ id: "cus_s", email: "s@outlook.com", has_account: true }], providerIdentities: [provenShopper("cus_s", "s.code@example.com")] })
     const refreshed = `Bearer ${jwt.sign({ actor_id: "cus_s", actor_type: "customer" }, "s".repeat(32))}`
     const r = await call(customerAddMethod, w.container, { provider: "google", id_token: sign({ sub: "g-40", email: "s@outlook.com" }) }, { auth_context: { actor_type: "customer", actor_id: "cus_s" }, headers: { authorization: refreshed } })
     expect(r.statusCode).toBe(403)

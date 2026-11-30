@@ -80,6 +80,8 @@ Linking rules:
   (placeholder email, `email_conflict: true` in the response, audited as `customer.account.email_conflict` for
   support); the person can claim their guest orders, and support can move the address later with a fresh proof
   (`POST account/email-recovery/proof`, then the admin recovery; see runbook "Shopper email recovery").
+  A later proven sign-in at the same address (another method of the same person) joins that account, never the
+  unproven one, and creates no second placeholder account.
 - Any other email and a registered account at it: `409 link_required` (`cause: email_not_authoritative`), en/ar
   message, nothing created. The web redirect flow returns to the account page with `?error=link_required`, which shows
   that message. Without a registered account at that email, a new account is created with a placeholder email
@@ -89,6 +91,31 @@ Linking rules:
   carry and the store handoff keeps; a token refreshed by `/auth/token/refresh` has none and counts as not recent), refuses another account's method (`409 identity_in_use`), never
   merges, and is audited (`customer.sign_in_methods.link`, `…link_refused`). The account web page has no "add a
   method" button yet (follow-up).
+- **Step-up (SMS ownership is not enough; ADR 0017).** Linking, unlinking, a name or email change, account deletion,
+  the data export and guest-order claims need a sign-in within 10 minutes with a strong method (email code, or
+  Google/Apple/password with a proven email): `403 step_up_required` with `methods` otherwise. A phone session sees
+  only data created since its own sign-in (`sf_since`): on an older account, order, reservation and address lists,
+  the profile, sign-in methods, preferences, wishlist and saved cart are refused, single items created before the
+  sign-in are refused, and it can never request a link code. Its orders and payments use only an email it enters
+  for the cart (the account's older email is cleared: `400 checkout_email_required` until one is entered). Tokens carry `auth_time`, `sedra_amr` and `sf_since`
+  (kept by refresh and the store handoff).
+- **Adding a sign-in method to an existing account** (owner decision 2026-11-30: no silent merging; proof of ownership;
+  the same rules for web, Apple and future apps). Every link needs a sign-in within the last 10 minutes AND a fresh,
+  successful sign-in with the method being added. The method attaches to the signed-in account (its orders and history
+  stay), nothing is merged, and a method that belongs to another account, or an email address another account already
+  holds a proven method for, is refused (`409 identity_in_use`). Every attempt is audited
+  (`customer.sign_in_methods.link`; every failure as `link_refused` with its reason code only). A first sign-in with
+  an email that is already another account's proven method (for example its secondary address) joins that account
+  instead of creating a duplicate.
+  - Web (sedra.one/account, "Sign-in and security"): Google and Apple by redirect in link mode:
+    `POST account/link/start {provider, binding_hash}` returns the provider URL; the callback verifies the token and
+    returns a one-time code (2 minutes) to `/account/security/link/complete`; `POST account/link/complete {code,
+    binding}` attaches the method only for the same signed-in shopper and the same browser (`binding` is a random
+    secret in an HttpOnly cookie; Core keeps only its SHA-256). Email address: `POST account/link/email/start {email}`
+    sends a LINK code (its own namespace, never valid for signing in; the email says it adds the address to an
+    account), then `POST account/link/email/verify {email, code}`.
+  - Apps: `POST sign-in-methods {provider: apple|google|phone, id_token, nonce?}` (phone: a Firebase phone token), or
+    the email-code routes above.
 - Guest orders are claimed (`claim-orders`) only with a proven email of a sign-in method (`email_authoritative`;
   older methods are judged by the same rules from what they stored).
 - Nothing is merged on an unverified or unproven email.
