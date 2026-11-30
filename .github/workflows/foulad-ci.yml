@@ -111,9 +111,19 @@ jobs:
       - name: API backward compatibility (recorded response shapes of app and storefront endpoints)
         working-directory: foulad/tools/e2e
         run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json DEV_AUTH_SECRET=$SEDRA_QA_AUTH_SECRET SUPERADMIN_EMAIL=superadmin@foulad-os.test node compat-check.mjs
+      # MCP regression: the gateway runs locally (wrangler dev, no Cloudflare account) in front of the production-mode
+      # server above. --local-upstream keeps request URLs on localhost (the config routes mcp.sedra.one).
+      - name: MCP regression suite (OAuth, tool baseline, scopes, isolation, approvals, revocation)
+        working-directory: foulad/apps/mcp-gateway
+        env: { WRANGLER_SEND_METRICS: "false" }
+        run: |
+          npm ci --no-audit --no-fund
+          (npx wrangler dev --ip 127.0.0.1 --port 8790 --local-upstream 127.0.0.1:8790 --var FOULAD_API_URL:http://localhost:9000 --var PUBLIC_URL:http://127.0.0.1:8790 > /tmp/mcp-gateway.log 2>&1 &)
+          for i in $(seq 1 60); do curl -sf -o /dev/null 127.0.0.1:8790/.well-known/oauth-authorization-server && break; sleep 2; done
+          cd ../../tools/e2e && GATEWAY=http://127.0.0.1:8790 BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json DEV_AUTH_SECRET=$SEDRA_QA_AUTH_SECRET REPORT=/tmp/mcp-acceptance-report.json node mcp-acceptance.mjs
       - name: Server log on failure
         if: failure()
-        run: tail -200 /tmp/medusa.log || true
+        run: tail -200 /tmp/medusa.log || true; tail -50 /tmp/mcp-gateway.log 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: acceptance-reports, path: "/tmp/*acceptance-report.json", if-no-files-found: ignore, retention-days: 30 }

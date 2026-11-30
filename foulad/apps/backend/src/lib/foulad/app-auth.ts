@@ -434,6 +434,8 @@ export async function revokeSession(container: Container, sessionId: string) {
 export async function appActor(container: Container, authorization?: string) {
   const token = authorization?.replace(/^Bearer\s+/i, "")
   if (!token) throw new FouladError("unauthenticated", "Sign in required")
+  // ADR 0015: API and AI connection credentials never use the Sedra app API (403 on every app route).
+  if (/^(fos|sdr)_(ai|int)_/.test(token.trim())) throw new FouladError("forbidden", "API and AI connection credentials cannot use the Sedra app API", { reason: "api_credential_not_allowed" })
   let claims: any
   try {
     claims = jwt.verify(token, signingKey(), { algorithms: ["HS256"], issuer: "foulad-os", audience: "foulad-app" })
