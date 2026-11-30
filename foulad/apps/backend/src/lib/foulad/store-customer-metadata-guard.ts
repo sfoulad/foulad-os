@@ -1,14 +1,18 @@
 import type { MedusaNextFunction, MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
-import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import jwt from "jsonwebtoken"
 import { assertCustomerTokenCurrent } from "./customer-auth"
 import { sendError } from "./http"
 
 /**
  * Server-owned customer metadata. Keys starting with `sedra_` or `foulad_` are written by Sedra only (for example the
- * QA test-identity flag `sedra_qa_identity`, token revocation, account notices and email-conflict records). Medusa's
- * stock store routes let a shopper write `metadata` on their own customer record and addresses, so those writes are
- * refused (400) when they carry such a key. Other metadata keys are untouched.
+ * QA test-identity flag `sedra_qa_identity`, account notices and email-conflict records). Medusa's stock store routes
+ * let a shopper write `metadata` on their own customer record and addresses, so on those routes:
+ * - `metadata` must be absent or a plain object (null, arrays and scalars are refused: an ORM write of null or of a
+ *   bare object REPLACES the column and would wipe the server-owned keys);
+ * - reserved keys are refused (400);
+ * - on POST /store/customers/me, the customer's current server-owned keys are copied into the submitted metadata, so a
+ *   replacing write can never drop them. That needs the customer: a bearer token is required to send metadata there.
  */
 export const RESERVED_METADATA_KEY = /^(sedra|foulad)_/i
 
@@ -17,13 +21,38 @@ export function reservedMetadataKeys(body: unknown): string[] {
   if (!meta || typeof meta !== "object" || Array.isArray(meta)) return []
   return Object.keys(meta).filter((k) => RESERVED_METADATA_KEY.test(k))
 }
+const isPlainObject = (v: unknown) => !!v && typeof v === "object" && !Array.isArray(v)
+const refuse = (res: MedusaResponse, message: string) => { res.status(400).json({ type: "invalid_data", message }) }
 
-export function storeCustomerMetadataGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
-  if (reservedMetadataKeys((req as any).body).length) {
-    res.status(400).json({ type: "invalid_data", message: "Metadata keys starting with sedra_ or foulad_ are reserved." })
-    return
+export async function storeCustomerMetadataGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
+  try {
+    const body: any = (req as any).body
+    if (!body || typeof body !== "object" || !("metadata" in body)) return next()
+    if (!isPlainObject(body.metadata)) return refuse(res, "metadata must be an object.")
+    if (reservedMetadataKeys(body).length) return refuse(res, "Metadata keys starting with sedra_ or foulad_ are reserved.")
+    const path = String((req as any).originalUrl ?? (req as any).path ?? "").split("?")[0]
+    if (/^\/store\/customers\/me\/?$/.test(path)) {
+      const customerId = bearerCustomerId(req)
+      if (!customerId) return refuse(res, "Send a bearer token to update metadata.")
+      const [cu] = await (req.scope as any).resolve(Modules.CUSTOMER).listCustomers({ id: customerId }, { take: 1 })
+      const kept = Object.fromEntries(Object.entries(cu?.metadata ?? {}).filter(([k]) => RESERVED_METADATA_KEY.test(k)))
+      ;(req as any).body = { ...body, metadata: { ...body.metadata, ...kept } }
+      if ((req as any).validatedBody) (req as any).validatedBody = { ...(req as any).validatedBody, metadata: { ...body.metadata, ...kept } }
+    }
+    next()
+  } catch (e) {
+    sendError(res, e)
   }
-  next()
+}
+
+function bearerCustomerId(req: MedusaRequest): string | null {
+  const raw = String(req.headers.authorization ?? "")
+  if (!/^Bearer\s+/i.test(raw)) return null
+  try {
+    const { http } = (req.scope as any).resolve(ContainerRegistrationKeys.CONFIG_MODULE).projectConfig
+    const claims: any = jwt.verify(raw.replace(/^Bearer\s+/i, ""), http.jwtSecret)
+    return claims?.actor_type === "customer" ? String(claims.actor_id) : null
+  } catch { return null }
 }
 
 /**

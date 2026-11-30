@@ -187,6 +187,35 @@ describe("recovery is refused", () => {
     expect([r.statusCode, r.body.error.details]).toEqual([409, { reason: "nothing_to_recover" }])
     expect(w.customers[1].email).toMatch(/\.invalid$/)
   })
+  it("when the holder's email changed since the proof was made (re-checked at recovery)", async () => {
+    const w = world()
+    const proof = await claimantProof(w)
+    w.customers[0].email = "someone-else@outlook.com"
+    const r = await recover(w, proof.body.proof_code, true)
+    expect([r.statusCode, r.body.error.details]).toEqual([409, { reason: "nothing_to_recover" }])
+    expect(w.customers[1].email).toMatch(/\.invalid$/)
+  })
+  it("for a holder with a Google method for the address stored WITHOUT email_verified (missing means protected)", async () => {
+    const WS = "victim@shop.bh"
+    const w = world({ email: WS, holderExtra: [{ id: "pi_old", provider: "sedra_google", entity_id: "g-old", user_metadata: { email: WS }, auth_identity_id: "ai_old", customer_id: "cus_holder" }] })
+    const r = await claimantProof(w)
+    expect([r.statusCode, r.body.error.details]).toEqual([409, { reason: "holder_verified" }])
+  })
+  it("removes a holder Google method for the address only when it is EXPLICITLY unverified", async () => {
+    const w = world({ holderExtra: [{ id: "pi_unv", provider: "sedra_google", entity_id: "g-unv", user_metadata: { email: EMAIL, email_verified: false }, auth_identity_id: "ai_unv", customer_id: "cus_holder" }] })
+    const proof = await claimantProof(w)
+    const preview = await recover(w, proof.body.proof_code)
+    expect(preview.body.methods_to_remove).toEqual(["emailpass", "google"])
+  })
+  it("in production without REDIS_URL (in-memory cache and locking), recovery answers 503", async () => {
+    const w = world()
+    const prev = { NODE_ENV: process.env.NODE_ENV, REDIS_URL: process.env.REDIS_URL }
+    process.env.NODE_ENV = "production"; delete process.env.REDIS_URL
+    try {
+      const r = await claimantProof(w)
+      expect([r.statusCode, r.body.error.details]).toEqual([503, { reason: "store_unavailable" }])
+    } finally { process.env.NODE_ENV = prev.NODE_ENV; if (prev.REDIS_URL !== undefined) process.env.REDIS_URL = prev.REDIS_URL }
+  })
   it("for a holder with a VERIFIED Google method for the address stored before email_authoritative (Workspace), or a phone", async () => {
     const WS = "victim@shop.bh"
     for (const extra of [

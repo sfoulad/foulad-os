@@ -43,16 +43,26 @@ const pg = (c: any) => c.resolve(C.PG_CONNECTION)
 
 const memory = new Map<string, { v: string; exp: number }>()
 const unavailable = () => new FouladError("unavailable", "Recovery is temporarily unavailable. Try again shortly.", { reason: "store_unavailable" })
+/**
+ * Production needs the shared Redis cache and locking (medusa-config.ts uses them only when REDIS_URL is set; without
+ * it Medusa silently falls back to per-process in-memory modules, which would make the code neither shared nor
+ * atomic across instances). Recovery refuses with 503 in that case.
+ */
+function assertSharedStore() {
+  if (isProductionRuntime() && !String(process.env.REDIS_URL ?? "").trim()) throw unavailable()
+}
 const cacheOf = (c: any) => { try { const m = c.resolve(Modules.CACHE); return m && typeof m.get === "function" ? m : null } catch { return null } }
 const lockingOf = (c: any) => { try { const m = c.resolve(Modules.LOCKING); return m && typeof m.execute === "function" ? m : null } catch { return null } }
 
 async function put(c: any, key: string, value: any) {
+  assertSharedStore()
   const cache = cacheOf(c)
   if (cache) { try { await cache.set(key, value, PROOF_TTL_S); return } catch { if (isProductionRuntime()) throw unavailable() } }
   else if (isProductionRuntime()) throw unavailable()
   memory.set(key, { v: JSON.stringify(value), exp: Date.now() + PROOF_TTL_S * 1000 })
 }
 async function peek(c: any, key: string) {
+  assertSharedStore()
   const cache = cacheOf(c)
   if (cache) { try { const v = await cache.get(key); if (v) return v } catch { if (isProductionRuntime()) throw unavailable() } }
   else if (isProductionRuntime()) throw unavailable()
@@ -61,6 +71,7 @@ async function peek(c: any, key: string) {
 }
 const localLocks = new Map<string, Promise<unknown>>()
 async function withLock<T>(c: any, key: string, job: () => Promise<T>): Promise<T> {
+  assertSharedStore()
   const locking = lockingOf(c)
   if (locking) return locking.execute(`sedra:${key}`, job, { timeout: 10 })
   if (isProductionRuntime()) throw unavailable()
@@ -94,12 +105,13 @@ async function methodsOf(c: any, customerId: string) {
 }
 const methodEmail = (r: any) => String(r.provider === "sedra_email" || r.provider === "emailpass" ? r.entity_id : r.user_metadata?.email ?? "").toLowerCase()
 const proves = (r: any, email: string) => methodEmail(r) === email && (r.provider === "sedra_email" || methodEmailProven(r))
-const verifiedFlag = (r: any) => r.user_metadata?.email_verified === true || r.user_metadata?.email_verified === "true"
-/** A holder method that marks a real, verified person: Google/Apple verified for this address, or any phone. */
+/** Explicitly unverified (false or "false"). A missing flag (older rows) is NOT unverified: missing means protected. */
+const explicitlyUnverified = (r: any) => r.user_metadata?.email_verified === false || r.user_metadata?.email_verified === "false"
+/** A holder method that marks a real person: Google/Apple for this address unless explicitly unverified, or any phone. */
 const protectedMethod = (r: any, email: string) =>
-  r.provider === "sedra_phone" || ((r.provider === "sedra_google" || r.provider === "sedra_apple") && methodEmail(r) === email && verifiedFlag(r))
-/** Holder methods the recovery removes: email-and-password (or any unverified method) for the address. */
-const removable = (r: any, email: string) => methodEmail(r) === email && (r.provider === "emailpass" || !verifiedFlag(r)) && r.provider !== "sedra_email"
+  r.provider === "sedra_phone" || ((r.provider === "sedra_google" || r.provider === "sedra_apple") && methodEmail(r) === email && !explicitlyUnverified(r))
+/** Holder methods the recovery removes: email-and-password, or a provider method explicitly unverified, for the address. */
+const removable = (r: any, email: string) => methodEmail(r) === email && (r.provider === "emailpass" || ((r.provider === "sedra_google" || r.provider === "sedra_apple") && explicitlyUnverified(r)))
 const kinds = (rows: any[]) => [...new Set(rows.map((r) => String(r.provider).replace(/^sedra_/, "")))].sort()
 
 /** The registered account holding `email` whose own email is unproven (the holder), or null. */

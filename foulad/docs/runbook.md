@@ -42,15 +42,18 @@ after a fresh proof; a matching email alone never suffices.
 2. **Preview.** A platform administrator, signed in to the Sedra app (never with API credentials or through MCP), calls
    `POST /sedra/app/admin/customers/email-recovery { proof_code, reason }`. The answer lists the sign-in method kinds
    of both accounts and what would be removed (no personal data); the code stays valid. If the other account has a
-   verified Google or Apple method for the address (for example a Google Workspace account) or a verified phone, the
-   answer is `409 holder_verified`: do not recover; contact both people instead.
+   Google or Apple method for the address that is not explicitly unverified (for example a Google Workspace account,
+   also one stored before Sedra recorded verification) or a phone, the answer is `409 holder_verified`: do not
+   recover; contact both people instead. Production needs Redis (`REDIS_URL`): without it recovery answers 503.
 3. **Recover.** Repeat with `confirm: true`. The audit row is written first (if it cannot be written, nothing changes:
    `503 audit_unavailable`). The code works once. Every condition is checked again.
 4. **What changes.** The claimant's placeholder becomes the proven address. The other account's address becomes
    `recovered.<hash>@customers.sedra.invalid`; nothing else changes (no deletion, no merge, no order moves). Its
    email-and-password (or unverified) methods for the address are removed, and its customer tokens are revoked by a
    server-only marker on its auth identities: Sedra customer routes, the store handoff and the stock
-   `/store/customers/me*` routes refuse them (401); a new sign-in with a remaining Sedra method works. Residual risk:
+   `/store/customers/me*` routes refuse them (401); a new sign-in with a remaining Sedra method works. Refreshing does
+   not help: a token refreshed with `/auth/token/refresh` keeps no sign-in time, so after a recovery the holder must sign
+   in again (Apple, Google or an email code); tell them so if they contact support. Residual risk:
    other stock `/store` routes and cookie sessions accept an old token until it expires (at most a day).
 5. **Records.** Audit rows `customer.email_recovery.proof` (claimant) and `admin.customers.email_recovery` (admin,
    reason, proof method, hashed account ids, time). The claimant is emailed (when email is configured; the result
