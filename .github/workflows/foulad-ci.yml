@@ -63,6 +63,11 @@ jobs:
       - name: Migrate + seed demo data
         run: npx medusa db:migrate && npx medusa exec ./src/scripts/seed-demo.ts
         env: { FOULAD_SEED_OUTPUT: /tmp/seed-secrets.json }
+      # The production-mode server never makes developer sign-in a platform admin, so the platform-admin checks use a
+      # seeded test admin: an ordinary app session issued at seed time, written only to the secrets file (never printed).
+      - name: Seeded test platform admin (session in the secrets file only)
+        run: npx medusa exec ./src/scripts/ci-platform-admin-session.ts
+        env: { FOULAD_SEED_OUTPUT: /tmp/seed-secrets.json, NODE_ENV: development }
       - name: Start production server
         run: |
           cp -r node_modules .medusa/server/ 2>/dev/null || true
