@@ -8,6 +8,9 @@ import { FouladError } from "./errors"
 import { actorFromUser } from "./actor"
 import { hashInviteCode } from "./invites"
 import { devSessionsRestricted, isTestEmail } from "./test-accounts"
+import { QA_SESSION_PROVIDER, testCredential, testCredentialsEnabled, type TestCredential } from "./qa-auth"
+import { audit } from "./admin-audit"
+import { isProductionRuntime } from "./runtime-env"
 import { isTestBusiness } from "./test-business"
 import { identityProvider, registerIdentityProvider, type VerifiedIdentity } from "./identity"
 import { assertWithinLimit, staffUsage } from "./business-modules"
@@ -72,27 +75,30 @@ export async function verifyGoogle(idToken: string, nonce?: string): Promise<Ver
   return { provider: "google", subject: String(c.sub), email: c.email ? String(c.email).toLowerCase() : null, emailVerified: c.email_verified === true, privateRelay: false, name: c.name ?? null }
 }
 
-/** Development-only sign-in for simulators/CI. Enabled only when FOULAD_DEV_AUTH_SECRET (>= 32 chars) is set. */
-/** True only when FOULAD_DEV_AUTH_SECRET (32+ characters) is set and `secret` equals it (constant-time). */
-export function devSecretMatches(secret: unknown) {
-  const expected = process.env.FOULAD_DEV_AUTH_SECRET ?? ""
-  if (expected.length < 32) return false
-  const a = Buffer.from(String(secret ?? "")), b = Buffer.from(expected)
-  return a.length === b.length && crypto.timingSafeEqual(a, b)
+/**
+ * Developer-style sign-in for simulators, CI and production acceptance (see qa-auth.ts):
+ * - the development secret (FOULAD_DEV_AUTH_SECRET) only in local development and tests;
+ * - the QA secret (production keeps only SEDRA_QA_AUTH_SECRET_SHA256), always restricted.
+ */
+export { devSecretMatches } from "./qa-auth"
+
+/** The developer sign-in guard: 404 when no test credential is configured here, 401 when wrong. Returns which one. */
+export function assertDevSecret(secret: unknown): TestCredential {
+  if (!testCredentialsEnabled()) throw new FouladError("not_found", "Not found")
+  const kind = testCredential(secret)
+  if (!kind) throw new FouladError("unauthenticated", "Invalid developer secret")
+  return kind
 }
 
-/** The developer sign-in guard: 404 when the secret is unset, 401 when wrong. */
-export function assertDevSecret(secret: unknown) {
-  if ((process.env.FOULAD_DEV_AUTH_SECRET ?? "").length < 32) throw new FouladError("not_found", "Not found")
-  if (!devSecretMatches(secret)) throw new FouladError("unauthenticated", "Invalid developer secret")
-}
+/** QA sign-ins, and every developer sign-in on production, are limited to reserved test identities. */
+export const restrictedTestCredential = (kind: TestCredential) => kind === "qa" || devSessionsRestricted()
 
 export function verifyDev(secret: string, email: string): VerifiedIdentity {
-  assertDevSecret(secret)
+  const kind = assertDevSecret(secret)
   const e = String(email).trim().toLowerCase()
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) throw new FouladError("invalid_input", "Valid email required")
-  if (devSessionsRestricted() && !isTestEmail(e)) throw new FouladError("forbidden", "Developer sign-in is limited to test accounts", { reason: "test_accounts_only" })
-  return { provider: "dev", subject: `dev:${e}`, email: e, emailVerified: true, privateRelay: false }
+  if (restrictedTestCredential(kind) && !isTestEmail(e)) throw new FouladError("forbidden", "Developer sign-in is limited to test accounts", { reason: "test_accounts_only" })
+  return { provider: "dev", subject: `dev:${e}`, email: e, emailVerified: true, privateRelay: false, credential: kind }
 }
 
 /* ---------------- Registered sign-in providers ---------------- */
@@ -109,7 +115,7 @@ registerIdentityProvider({
 })
 registerIdentityProvider({
   id: "dev", displayName: "Developer sign-in", public: false,
-  enabled: () => (process.env.FOULAD_DEV_AUTH_SECRET ?? "").length >= 32,
+  enabled: () => testCredentialsEnabled(),
   verify: async (i: { secret: string; email: string }) => verifyDev(i.secret, i.email),
 })
 
@@ -118,8 +124,36 @@ export async function signInWith(container: Container, providerId: string, input
   const p = identityProvider(providerId)
   if (!p) throw new FouladError(providerId === "dev" ? "not_found" : "conflict", providerId === "dev" ? "Not found" : `Sign-in with ${providerId} is not configured`)
   const id = await p.verify(input)
+  const restricted = id.provider === "dev" && restrictedTestCredential(id.credential ?? "dev")
+  // A restricted developer sign-in can only ever reach an account whose own email is a reserved test address,
+  // even if a dev identity was linked to another account earlier.
+  if (restricted) {
+    const [identity] = await container.resolve(APP_ACCESS_MODULE).listAppIdentities({ provider: id.provider, subject: id.subject }, { take: 1 })
+    if (identity?.user_id) {
+      const [user] = await container.resolve(Modules.USER).listUsers({ id: identity.user_id }, { take: 1 })
+      if (!user || !isTestEmail(user.email)) throw new FouladError("forbidden", "Developer sign-in is limited to test accounts", { reason: "test_accounts_only" })
+    }
+  }
   const userId = await userForIdentity(container, id)
-  return issueSession(container, userId, id.provider, deviceName)
+  const qa = id.provider === "dev" && id.credential === "qa"
+  if (qa) await auditQaSession(container, userId, "dev", id.email)
+  return issueSession(container, userId, qa ? QA_SESSION_PROVIDER : id.provider, deviceName)
+}
+
+/** Audit record of a new QA session (tagged ".qa" like every row of the session). */
+export async function auditQaSession(container: Container, userId: string, provider: string, email: string | null) {
+  await audit(container, { type: "user", id: userId, qaSession: true } as any, null, "auth.qa_session.create", "sensitive", { provider, credential: "qa", email }, { qa_session: true })
+}
+
+/**
+ * The configured super-admin bootstrap never applies to a QA sign-in, nor (on production) to a reserved test address
+ * whatever the provider: production has no test platform administrators.
+ */
+export function superAdminBootstrapAllowed(id: VerifiedIdentity) {
+  if (id.credential === "qa") return false
+  if (id.provider === "dev" && devSessionsRestricted()) return false
+  if (isProductionRuntime() && isTestEmail(id.email)) return false
+  return true
 }
 
 /* ---------------- Identity -> user ---------------- */
@@ -152,7 +186,7 @@ export async function userForIdentity(container: Container, id: VerifiedIdentity
   await access.updateAppIdentities({ id: identity.id, last_login_at: new Date(), ...(id.email ? { email: id.email, email_verified: id.emailVerified } : {}) })
 
   // Super-admin bootstrap from configuration (never from client input).
-  if (!(id.provider === "dev" && devSessionsRestricted()) && id.email && id.emailVerified && list(process.env.FOULAD_SUPERADMIN_EMAILS).map((e) => e.toLowerCase()).includes(id.email)) {
+  if (superAdminBootstrapAllowed(id) && id.email && id.emailVerified && list(process.env.FOULAD_SUPERADMIN_EMAILS).map((e) => e.toLowerCase()).includes(id.email)) {
     const tenants = container.resolve(TENANT_MODULE)
     if (!(await tenants.listPlatformAdmins({ user_id: userId })).length) await tenants.createPlatformAdmins({ user_id: userId })
   }
@@ -261,15 +295,17 @@ export async function appActor(container: Container, authorization?: string) {
   const [s] = await container.resolve(APP_ACCESS_MODULE).listAppSessions({ id: claims.sid }, { take: 1 })
   if (!s || s.revoked_at || s.user_id !== claims.sub) throw new FouladError("unauthenticated", "Session revoked")
   const actor = await actorFromUser(container, claims.sub)
+  // QA sessions are confined everywhere; developer sessions wherever developer sessions are restricted.
+  if (s.provider === QA_SESSION_PROVIDER) return { actor: { ...(await confineToTestBusinesses(container, actor)), qaSession: true }, sessionId: s.id }
   if (s.provider === "dev" && devSessionsRestricted()) return { actor: await confineToTestBusinesses(container, actor), sessionId: s.id }
   return { actor, sessionId: s.id }
 }
 
-/** Production developer sessions: never platform admin, and only test-business memberships. */
-async function confineToTestBusinesses(container: Container, actor: any) {
+/** Production developer sessions and QA sessions: never platform admin, and only test-business memberships. */
+export async function confineToTestBusinesses(container: Container, actor: any) {
   const ids = Object.keys(actor.memberships ?? {})
   const tenants = ids.length ? await container.resolve(TENANT_MODULE).listTenants({ id: ids }, { take: ids.length }) : []
   const allowed = new Set(tenants.filter((t: any) => isTestBusiness(t)).map((t: any) => t.id))
   const keep = (o: Record<string, any> = {}) => Object.fromEntries(Object.entries(o).filter(([k]) => allowed.has(k)))
-  return { ...actor, platformAdmin: false, memberships: keep(actor.memberships), vendorScopes: keep(actor.vendorScopes) }
+  return { ...actor, platformAdmin: false, memberships: keep(actor.memberships), vendorScopes: keep(actor.vendorScopes), testConfined: true }
 }

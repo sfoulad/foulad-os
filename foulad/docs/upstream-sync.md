@@ -50,5 +50,8 @@ Full comparison on 2026-11-29 (foulad/main 9f81f008c5 vs v2.23.1): 878 files und
 
 **None.** All Foulad changes are additions:
 `foulad/**`, `.github/workflows/foulad-ci.yml`, `.github/workflows/foulad-security.yml`, `.github/workflows/foulad-upstream-guard.yml`.
+Exception (an added file, not a modified one): outside `foulad/`, one new file is approved: `.claude/settings.json`, which registers the
+Claude Code cloud SessionStart hook (`foulad/tools/cloud/session-start.sh`); Claude Code reads project hooks
+only from that path. Upstream has no file there, so upgrades are unaffected unless Medusa adds one.
 Upstream GitHub workflows are disabled through the GitHub API (repository setting,
 not a file change). Keep this list current if that ever changes.

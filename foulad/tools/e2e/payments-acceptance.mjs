@@ -8,6 +8,7 @@
 import fs from "node:fs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
+import { seededPlatformAdmin } from "./platform-admin-session.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = await loadFixtures() // QA_* environment variables in production acceptance, else the SECRETS file (lib/env-fixtures.mjs)
@@ -42,6 +43,8 @@ async function http(method, path, { token, pk, body } = {}) {
   throw new Error(`${path} stayed rate limited`)
 }
 async function signIn(email) {
+  // The seeded test platform administrator (CI) comes first; developer sign-in is the local fallback.
+  if (email === SUPER) { const seeded = await seededPlatformAdmin(BASE, process.env.SECRETS || "../../apps/backend/.seed-secrets.json", SUPER); if (seeded) return seeded.access_token }
   const r = await http("POST", "/sedra/app/auth/dev", { body: { secret: DEV, email, device_name: "payments-acceptance" } })
   if (!r.json?.access_token) throw new Error(`sign-in failed ${JSON.stringify(r.json)}`)
   return r.json.access_token
@@ -111,7 +114,8 @@ await check("owner connects a Tap sandbox account; secret values are never retur
 
 await check("live mode is refused (live processing not authorized)", async () => {
   const r = await http("POST", A(), { token: ctx.sa, body: { provider: "benefit", mode: "live", config: {} } })
-  assert(r.status === 403 && r.json.error.details?.reason === "live_payments_not_authorized", JSON.stringify(r.json))
+  // QA Shop is a test business: it is refused as sandbox-only (S4) before the general live gate applies.
+  assert(r.status === 403 && ["test_business_sandbox_only", "live_payments_not_authorized"].includes(r.json.error.details?.reason), JSON.stringify(r.json))
 })
 
 await check("live credentials in a sandbox account, unknown fields and duplicates are refused", async () => {

@@ -19,6 +19,7 @@ import { activePhone, FICTIONAL_TEST_NUMBER, phoneView } from "./phone"
 import { isTestEmail } from "../test-accounts"
 import { TenantScope } from "../scope"
 import { lookupRegistration } from "./business-registry"
+import { consumeInvitation, expireInvitation, invitationEvent } from "./invitations"
 import { commercialState, verificationOf } from "./verification"
 import { websiteUrl } from "../website-address"
 
@@ -121,7 +122,7 @@ export async function eligibility(c: C, actor: Actor, opts: { retryOf?: string }
   const existingMerchant = realOwned.length > 0
   const invitation = policy.registration_mode === "invitation_only" && !existingMerchant ? await invitationFor(c, actor.id) : null
   if (policy.registration_mode === "invitation_only" && !existingMerchant && !invitation && !actor.platformAdmin) reasons.push("registration_invitation_required")
-  const qa = await isTestIdentity(c, actor.id)
+  const qa = actor.qaSession === true || (await isTestIdentity(c, actor.id))
   const fp = await freePlan(c, policy, qa)
   if (fp.problem) reasons.push(fp.problem)
   // Test identities count only their QA businesses against the QA limit; real accounts count free businesses.
@@ -149,6 +150,7 @@ export async function createRegistrationInvitation(c: C, actor: Actor, b: { emai
   if (!actor.platformAdmin) throw new FouladError("forbidden", "Platform Admin only")
   const code = `SDR-R-${crypto.randomBytes(6).toString("hex").toUpperCase()}`
   const inv = await svc(c).createRegistrationInvitations({ code_hash: hashInviteCode(code), email: b.email?.toLowerCase() ?? null, phone_e164: b.phone_e164 ?? null, note: b.note ?? null, status: "pending", expires_at: new Date(Date.now() + (b.days ?? 14) * 864e5), created_by: actor.id })
+  await invitationEvent(c, actor.id, "created", { invitation_ids: [inv.id], email: inv.email, phone: inv.phone_e164 ? "set" : null, expires_at: inv.expires_at, kind: "admin" })
   return { invitation: { id: inv.id, email: inv.email, expires_at: inv.expires_at, status: inv.status }, code }
 }
 
@@ -160,7 +162,7 @@ export async function redeemRegistrationInvitation(c: C, actor: Actor, code: str
   if (inv.status === "used") throw new FouladError("conflict", inv.used_by === actor.id ? "You already used this invitation" : "This invitation was already used", { reason: inv.used_by === actor.id ? "invitation_already_redeemed" : "invitation_used" })
   if (inv.status === "revoked") throw new FouladError("conflict", "This invitation was cancelled", { reason: "invitation_revoked" })
   if (inv.status === "expired" || new Date(inv.expires_at).getTime() < Date.now()) {
-    if (inv.status !== "expired") await s.updateRegistrationInvitations({ id: inv.id, status: "expired" })
+    if (inv.status !== "expired") await expireInvitation(c, inv.id)
     throw new FouladError("conflict", "This invitation has expired", { reason: "invitation_expired" })
   }
   if (inv.email || inv.phone_e164) {
@@ -170,7 +172,7 @@ export async function redeemRegistrationInvitation(c: C, actor: Actor, code: str
     const ok = (inv.email && u?.email?.toLowerCase() === inv.email) || (inv.phone_e164 && phone?.phone_e164 === inv.phone_e164)
     if (!ok) throw new FouladError("forbidden", "This invitation was sent to a different email or mobile number", { reason: "wrong_account" })
   }
-  await s.updateRegistrationInvitations({ id: inv.id, status: "used", used_by: actor.id, used_at: new Date() })
+  if (!(await consumeInvitation(c, inv.id, actor.id, { via: "code" }))) throw new FouladError("conflict", "This invitation was already used", { reason: "invitation_used" })
   return { redeemed: true, invitation_id: inv.id }
 }
 
@@ -216,6 +218,25 @@ export async function abandonDraft(c: C, actor: Actor) {
 /* ---------------------------------------------------------------- provisioning */
 
 const slug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 36) || "business"
+
+/**
+ * Handle for a new self-service business. A "qa-" handle marks a test business (test-business.ts) and "sedra…" is
+ * reserved (website-address.ts), so a real identity's business named e.g. "QA Consulting" or "Sedra Flowers" gets
+ * "shop-qa-consulting" / "shop-sedra-flowers" instead. Test identities keep the plain slug ("qa-…" stays a test handle).
+ */
+export const isTestOrReservedHandle = (h: string) => /^qa(-|$)/.test(h) || h.startsWith("sedra")
+/** The application's saved handle, or "" when it must be recomputed (a qa-/sedra… handle saved for a real identity). */
+export async function usableReservedHandle(tenants: any, handle: string | null | undefined, appId: string, testIdentity: boolean) {
+  if (!handle) return ""
+  if (testIdentity || !isTestOrReservedHandle(handle)) return handle
+  const [existing] = await tenants.listTenants({ handle }, { take: 1 })
+  return existing && settingsOf(existing).onboarding?.application_id === appId ? handle : ""
+}
+export function handleBaseFor(name: string, testIdentity: boolean) {
+  const base = slug(name)
+  if (testIdentity || !isTestOrReservedHandle(base)) return base
+  return `shop-${base}`.slice(0, 36).replace(/-+$/, "")
+}
 
 async function claim(c: C, appId: string) {
   const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
@@ -271,8 +292,13 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     const tenants = c.resolve(TENANT_MODULE)
     // 1. A handle reserved for this application (stable across retries).
     let handle: string = app.data?.reserved_handle
+    // A QA session always provisions as a test identity (phone-only QA accounts have no reserved email).
+    const qaIdentity = actor.qaSession === true || (await isTestIdentity(c, actor.id))
+    // A qa-/sedra… handle reserved for a real identity before handleBaseFor existed is recomputed, unless this
+    // application already created its business under it (then it is kept; src/scripts/qa-handle-real-owners.ts lists those).
+    handle = await usableReservedHandle(tenants, handle, app.id, qaIdentity)
     if (!handle) {
-      const base = slug(d.business!.name!)
+      const base = handleBaseFor(d.business!.name!, qaIdentity)
       handle = base
       for (let i = 2; (await tenants.listTenants({ handle }, { take: 1 })).length; i++) handle = `${base}-${i}`
       await s.updateOnboardingApplications({ id: app.id, data: { ...app.data, reserved_handle: handle } })
@@ -282,19 +308,19 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     const tenant = r.tenant
     const owner = settingsOf(tenant).onboarding?.application_id
     if (owner && owner !== app.id) throw new FouladError("conflict", "Business address collision; retry", { reason: "handle_collision" })
-    const qaIdentity = await isTestIdentity(c, actor.id)
     const fp = await freePlan(c, policy, qaIdentity)
     if (!fp.plan || fp.problem) throw new FouladError("conflict", "The free plan is not available", { reason: fp.problem ?? "free_plan_not_configured" })
     let invitation = await invitationFor(c, actor.id)
     if (invitation && invitation.status === "pending") {
-      // Email-bound invitation for this verified email: consumed now.
-      invitation = await svc(c).updateRegistrationInvitations({ id: invitation.id, status: "used", used_by: actor.id, used_at: new Date() })
+      // Email-bound invitation for this verified email: consumed now, atomically (single use), audited.
+      if (!(await consumeInvitation(c, invitation.id, actor.id, { application_id: app.id, via: "email" }))) throw new FouladError("forbidden", "Your registration invitation is no longer valid", { reason: "registration_invitation_required" })
+      invitation = { ...invitation, status: "used" }
     }
     // Businesses created by test identities (reserved test emails, fictional test numbers) are test businesses:
     // hidden from the public and reports, and still subject to the commercial lock so QA can exercise it.
     const [me] = await c.resolve(Modules.USER).listUsers({ id: actor.id }, { take: 1 })
     const myPhone = await activePhone(c, actor.id)
-    const testIdentity = isTestEmail(String(me?.email ?? "")) || FICTIONAL_TEST_NUMBER.test(myPhone?.phone_e164 ?? "")
+    const testIdentity = actor.qaSession === true || isTestEmail(String(me?.email ?? "")) || FICTIONAL_TEST_NUMBER.test(myPhone?.phone_e164 ?? "")
     const settings = {
       ...settingsOf(tenant), ...(testIdentity ? { test_business: true, verification_gate_test: true } : {}), demo_data: false, plan_code: fp.plan.code, business_name_ar: d.business!.name_ar ?? undefined,
       onboarding: { self_service: true, application_id: app.id, created_by: actor.id, country: country.code, activities: d.business!.activities, free_plan: !qaIdentity, qa_plan: qaIdentity, terms_version: b.accept_terms.version, created_at: settingsOf(tenant).onboarding?.created_at ?? new Date().toISOString() },
@@ -321,7 +347,7 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     const v = await verificationOf(c, tenant.id, { country: country.code })
     if (d.business!.registration_number && d.business!.licence_type && v.status === "not_started") {
       try {
-        const lk = await lookupRegistration(c, { country: country.code, licence_type: d.business!.licence_type, registration_number: d.business!.registration_number, branch_number: d.business!.branch_number ?? null }, actor.id)
+        const lk = await lookupRegistration(c, { country: country.code, licence_type: d.business!.licence_type, registration_number: d.business!.registration_number, branch_number: d.business!.branch_number ?? null }, actor.id, { noPaid: qaIdentity })
         const rec = lk.outcome === "found" ? lk.records.find((x) => !d.business!.branch_number || x.branch_number === d.business!.branch_number) ?? null : null
         await svc(c).updateBusinessVerifications({ id: v.id, status: "in_progress", licence_type: d.business!.licence_type, registration_number: d.business!.registration_number, branch_number: d.business!.branch_number ?? rec?.branch_number ?? null, registry: lk, registry_source: lk.source.provider, registry_checked_at: new Date(lk.fetched_at), ...(rec ? { legal_name_en: rec.name_en, legal_name_ar: rec.name_ar, legal_entity_type: rec.legal_entity_type, licence_expires_at: rec.expires_at ? new Date(rec.expires_at) : null } : {}) })
       } catch {

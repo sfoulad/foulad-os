@@ -16,6 +16,7 @@ import fs from "node:fs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { seededPlatformAdmin } from "./platform-admin-session.mjs"
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const BASELINE = path.join(HERE, "compat-baseline.json")
@@ -47,7 +48,8 @@ async function http(p, { token, pk, method = "GET", body } = {}) {
   }
   throw new Error(`${p} stayed rate limited`)
 }
-const sign = await fetch(BASE + "/sedra/app/auth/dev", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ secret: process.env.DEV_AUTH_SECRET, email: SUPER, device_name: "compat-check" }) }).then((r) => r.json())
+// The seeded test platform administrator (CI) comes first; developer sign-in is the local fallback.
+const sign = (await seededPlatformAdmin(BASE, process.env.SECRETS || path.join(HERE, "../../apps/backend/.seed-secrets.json"), SUPER)) ?? await fetch(BASE + "/sedra/app/auth/dev", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ secret: process.env.DEV_AUTH_SECRET, email: SUPER, device_name: "compat-check" }) }).then((r) => r.json())
 if (!sign.access_token) { console.error("sign-in failed", sign); process.exit(1) }
 const tok = sign.access_token
 
@@ -76,7 +78,7 @@ const ENDPOINTS = [
   APP("/admin/finance/commissions"), APP("/admin/finance/overview"), APP(`/admin/analytics?tenant=${T}&interval=week`),
   APP(`/businesses/${T}/reports/sales`), APP(`/businesses/${T}/reports/transactions`), APP(`/businesses/${T}/reports/marketplace`),
   // Build 5 (merchant experience) and the free website address.
-  APP(`/businesses/${T}/website/address`), APP(`/businesses/${T}/dashboard`), APP(`/businesses/${T}/api-clients`), APP("/website-address?address=fouladstore"),
+  APP(`/businesses/${T}/website/address`), APP(`/businesses/${T}/dashboard`), APP(`/businesses/${T}/api-clients`), APP("/website-address?address=admin"),
   { path: "/sedra/sites/resolve?address=midadstore", auth: "none" },
   STORE("/tenant"), STORE("/categories"), STORE("/site"), STORE("/payment-providers"), { ...STORE("/booking/services"), pk: "booking" }, { ...STORE("/booking/locations"), pk: "booking" },
   // Read-only capabilities the Sedra app calls through /sedra/app/invoke (tenant: business handle, or none).
