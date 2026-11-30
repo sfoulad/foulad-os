@@ -405,6 +405,38 @@ medusaIntegrationTestRunner({
         expect(ovAll.approvals.pending).toBe(6)
       })
 
+      it("record lookups are never filtered: a test customer's detail is 200 for the admin and for the merchant of the test business", async () => {
+        const c = getContainer()
+        const tenants: any = c.resolve(TENANT_MODULE)
+        const qaShop = (await provisionTenant(c, { handle: "qa-shop", name: "QA Shop" })).tenant
+        await tenants.updateTenants({ id: qaShop.id, settings: { ...(qaShop.settings ?? {}), test_business: true } })
+        const [qaOnly, flagged] = await (c.resolve(Modules.CUSTOMER) as any).createCustomers([
+          { email: "sam@shopper.bh", has_account: true },
+          { email: "kim@shopper.bh", has_account: true, metadata: { sedra_qa_identity: true } },
+        ])
+        const link: any = c.resolve(ContainerRegistrationKeys.LINK)
+        await link.create([qaOnly, flagged].map((cu: any) => ({ foulad_tenant: { foulad_tenant_id: qaShop.id }, [Modules.CUSTOMER]: { customer_id: cu.id } })))
+        const merchantId = await user("owner@qa-shop-merchant.bh")
+        await tenants.createTenantMembers({ tenant_id: qaShop.id, actor_type: "user", actor_id: merchantId, role: "owner" })
+        const merchant = (await issueSession(c, merchantId, "email")).access_token
+
+        // Hidden from the platform's production directory by default...
+        expect((await api.get("/sedra/app/admin/customers", H(ctx.admin))).data.customers.map((x: any) => x.id)).not.toContain(qaOnly.id)
+        for (const cu of [qaOnly, flagged]) {
+          // ...but a lookup by id is unchanged, for the platform admin and for the merchant of the (test) business.
+          expect((await api.get(`/sedra/app/admin/customers/${cu.id}`, H(ctx.admin))).status).toBe(200)
+          expect((await api.get(`/sedra/app/businesses/qa-shop/customers/${cu.id}`, H(merchant))).status).toBe(200)
+          expect((await api.get(`/sedra/app/businesses/qa-shop/customers/${cu.id}`, H(ctx.admin))).status).toBe(200)
+        }
+        // The merchant's own list on its own (test) business shows all its customers.
+        const own = await api.get("/sedra/app/businesses/qa-shop/customers", H(merchant))
+        expect(own.status).toBe(200)
+        expect(own.data.customers.map((x: any) => x.id).sort()).toEqual([qaOnly.id, flagged.id].sort())
+        // And the admin's per-business list for the test business is not filtered either.
+        const perBusiness = await api.get(`/sedra/app/admin/tenants/qa-shop/customers`, H(ctx.admin))
+        expect(perBusiness.status).toBe(200)
+      })
+
       it("builds the audit-log index concurrently: audit writes continue and none is lost", async () => {
         const c = getContainer()
         const knex: any = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
