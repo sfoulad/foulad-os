@@ -76,6 +76,8 @@ One Sedra account for shoppers on every Sedra store (independent stores, marketp
   by another sign-in and claims no guest orders. A proven sign-in at that address gets its own account instead
   (placeholder email, `email_conflict: true` in the response, audited as `customer.account.email_conflict` for
   support); the person can claim their guest orders, and support can move the address later.
+  A later proven sign-in at the same address (another method of the same person) joins that account, never the
+  unproven one, and creates no second placeholder account.
 - Any other email and a registered account at it: `409 link_required` (`cause: email_not_authoritative`), en/ar
   message, nothing created. The web redirect flow returns to the account page with `?error=link_required`, which shows
   that message. Without a registered account at that email, a new account is created with a placeholder email

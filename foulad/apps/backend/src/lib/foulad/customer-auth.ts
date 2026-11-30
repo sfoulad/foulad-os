@@ -170,7 +170,14 @@ export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
         // It is never joined or changed. The person who PROVES the address gets their own account below, with a
         // placeholder email (the address stays taken in the unique (email, has_account) index), the proven method,
         // and a record for support, who can move the address later. Guest orders follow the proven method (F1).
-        else emailConflictWith = cu.id
+        else {
+          emailConflictWith = cu.id
+          // The same person may already have their own account from an earlier proven sign-in at this address (for
+          // example Google first, then an email code): join THAT account, never the unproven one, and never create a
+          // second placeholder account.
+          customerId = await provenHolderOf(c, id.email, cu.id)
+          if (customerId) emailConflictWith = null
+        }
       }
     }
     if (!customerId) {
@@ -227,6 +234,23 @@ export function methodEmailProven(r: { provider: string; entity_id?: string; use
   if (r.provider === "sedra_google") return googleEmailAuthoritative(m.email ?? null, verified, undefined)
   if (r.provider === "sedra_apple") return appleEmailAuthoritative(m.email ?? null, verified, m.private_relay === true)
   return false
+}
+
+/**
+ * The registered customer (other than `exceptId`) that already has a PROVEN sign-in method for `email`: an email code
+ * for it, or a provider method recorded as authoritative for it. The oldest such method wins. Null when none.
+ */
+export async function provenHolderOf(c: C, email: string, exceptId: string): Promise<string | null> {
+  const e = String(email).toLowerCase()
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+    `/* sedra_proven_holder */ select cu.id as customer_id from provider_identity pi
+       join auth_identity ai on ai.id = pi.auth_identity_id and ai.deleted_at is null
+       join customer cu on cu.id = ai.app_metadata->>'customer_id' and cu.deleted_at is null and cu.has_account = true
+      where pi.deleted_at is null and cu.id <> ?
+        and ((pi.provider = 'sedra_email' and lower(pi.entity_id) = ?)
+          or (lower(pi.user_metadata->>'email') = ? and pi.user_metadata->>'email_authoritative' = 'true'))
+      order by pi.created_at asc limit 1`, [exceptId, e, e])
+  return (rows as any[])[0]?.customer_id ?? null
 }
 
 /** Whether a registered customer's own email is proven by one of its sign-in methods (an email code, or a proven provider email). */

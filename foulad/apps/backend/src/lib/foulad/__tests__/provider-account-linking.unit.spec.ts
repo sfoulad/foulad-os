@@ -31,7 +31,7 @@ import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { appleEmailAuthoritative, googleEmailAuthoritative, ilikeExact } from "../identity-policy"
 import { userEmailProven, userForIdentity } from "../app-auth"
-import { methodEmailProven, mintCustomerToken } from "../customer-auth"
+import { methodEmailProven, mintCustomerToken, signInIdentity } from "../customer-auth"
 import { exchangeHandoff, startHandoff } from "../customers"
 import { claimGuestOrders } from "../account-center"
 import { POST as googleSignIn } from "../../../api/foulad/app/auth/google/route"
@@ -93,6 +93,12 @@ function world(opts: { users?: any[]; identities?: any[]; admins?: string[]; cus
   const config = { projectConfig: { http: { jwtSecret: "s".repeat(32), jwtExpiresIn: "1d" } } }
   // PG raw: the sign-in methods of a customer, then the guest orders a claim would take (by proven email).
   const raw = jest.fn(async (sql: string, args: any[]) => {
+    if (/sedra_proven_holder/.test(sql)) {
+      const [except, e] = args
+      const hit = providerIdentities.filter((p) => p.customer_id !== except && [...customers, ...created.customers].some((c) => c.id === p.customer_id && c.has_account)
+        && ((p.provider === "sedra_email" && String(p.entity_id).toLowerCase() === e) || (String(p.user_metadata?.email ?? "").toLowerCase() === e && p.user_metadata?.email_authoritative === true)))
+      return { rows: hit.slice(0, 1).map((p) => ({ customer_id: p.customer_id })) }
+    }
     if (/from auth_identity/.test(sql)) return { rows: providerIdentities.filter((p) => p.customer_id === args[0]) }
     if (/from "order"/.test(sql)) return { rows: orders.filter((o) => args[0].includes(String(o.email).toLowerCase())) }
     return { rows: [] }
@@ -476,6 +482,18 @@ describe("Security review F1 and re-review 3: a shopper account registered with 
     // The next sign-in reaches the same account (known sub), no further conflict record.
     const again = await call(customerIdToken, w.container, { provider: "google", id_token: sign({ sub: "g-victim", email: "victim@gmail.com" }) })
     expect([again.body.customer_id, again.body.email_conflict, created.customers.length]).toEqual(["cus_new_1", undefined, 1])
+  })
+  it("a second proven method of the victim (email code after Google) joins the victim's own account, never the squatter's, and creates no second placeholder", async () => {
+    const w = trap()
+    const first = await call(customerIdToken, w.container, { provider: "google", id_token: sign({ sub: "g-victim", email: "victim@gmail.com" }) })
+    expect(first.body.customer_id).toBe("cus_new_1")
+    const viaCode = await signInIdentity(w.container, { provider: "sedra_email", subject: "victim@gmail.com", email: "victim@gmail.com", emailVerified: true, emailAuthoritative: true, privateRelay: false })
+    expect(viaCode).toMatchObject({ customer_id: "cus_new_1" })
+    expect((viaCode as any).email_conflict).toBeUndefined()
+    expect(created.customers).toHaveLength(1)
+    expect(w.providerIdentities.filter((p) => p.customer_id === "cus_trap").map((p) => p.provider)).toEqual(["emailpass"])
+    expect(w.providerIdentities.filter((p) => p.customer_id === "cus_new_1").map((p) => p.provider).sort()).toEqual(["sedra_email", "sedra_google"])
+    expect(w.auditLogs.filter((a) => a.capability === "customer.account.email_conflict")).toHaveLength(1)
   })
   it("the victim's Apple (iCloud) sign-in is handled the same way", async () => {
     const w = world({ customers: [{ id: "cus_trap", email: "victim@icloud.com", has_account: true }], providerIdentities: [{ provider: "emailpass", entity_id: "victim@icloud.com", auth_identity_id: "a", customer_id: "cus_trap", user_metadata: {} }] })
