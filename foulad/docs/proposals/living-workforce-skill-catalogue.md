@@ -782,3 +782,323 @@ exhausted; only AI steps are gated, and they fall back.
 - **Notify**: inventory / passive / `tpl.inventory.recount`
 - **Office**: queued (task) → completed.
 - **Audit**: adjustment audit ids.
+
+### 3.5 Maryam (marketing): marketing, retention, abandoned checkout, segmentation, campaigns, content
+
+All customer-facing marketing messages require recorded marketing consent (`foulad_customer_relationship.
+marketing_consent`, EXISTS) and are approval_required by default.
+
+#### `marketing.abandoned_checkout@1` · Abandoned checkout recovery
+- **Purpose**: remind a consenting customer who left items in the checkout. **Benefit**: recovered sales
+  (benchmark: Shopify, Klaviyo).
+- **Triggers**: `cart.updated` with items and a known customer → deadline `+ wait`; stopped by `order.placed` for
+  that cart. Abandonment is derived (no event, §2.1).
+- **Needs**: consent, an active customer channel (email/SMS/WhatsApp), `promotions.create` for an optional code.
+- **Class** deterministic · **Authority** approval_required · **Prio** P1 · **Cov** BLOCKED (no active customer
+  channel)
+- **Config**: `wait (duration, 4h)`, `include_discount (boolean, false)`, `discount (percentage, 5)`
+- **Approval/escalation**: owner approves the template once (delegation) or each batch.
+- **Outputs**: one message per cart.
+- **Dedupe**: `abandoned:<cart_id>` · **Fail**: no consent → skipped (recorded, no message).
+- **Notify**: marketing / passive / `tpl.marketing.abandoned.sent`
+- **Office**: queued (deadline) → waiting_approval → completed.
+- **Audit**: consent record id per recipient.
+
+#### `marketing.welcome_series@1` · Welcome message
+- **Purpose**: welcome a new customer who opted in. **Benefit**: first-to-second order conversion.
+- **Triggers**: `customer.created` + consent recorded.
+- **Needs**: consent, customer channel.
+- **Class** deterministic · **Authority** approval_required · **Prio** P2 · **Cov** BLOCKED (no active customer
+  channel)
+- **Config**: `delay (duration, 1h)`, `welcome_discount (percentage, 0)`
+- **Approval/escalation**: template approval, then delegated.
+- **Outputs**: welcome message.
+- **Dedupe**: `welcome:<customer_id>` · **Fail**: no consent → skipped.
+- **Notify**: marketing / passive / `tpl.marketing.welcome.sent`
+- **Office**: queued → completed.
+- **Audit**: consent id.
+
+#### `marketing.winback@1` · Win-back
+- **Purpose**: reach consenting customers who have not ordered for N days. **Benefit**: reactivation.
+- **Triggers**: deadline `last_order + inactive_for`, created by each `order.placed` (reset on each order).
+- **Needs**: consent, channel, segments.
+- **Class** hybrid (rule selection; optional AI copy variant; fallback template) · **Authority** approval_required
+  · **Prio** P3 · **Cov** BLOCKED (no active customer channel)
+- **Config**: `inactive_for (duration, 90d)`, `offer (percentage, 10)`
+- **Approval/escalation**: batch approval.
+- **Outputs**: messages.
+- **Dedupe**: `winback:<customer_id>:<last_order_id>` · **Fail**: fallback template.
+- **Notify**: marketing / passive / `tpl.marketing.winback.sent`
+- **Office**: queued → waiting_approval → completed.
+- **Audit**: segment rule, AI run id if any.
+
+#### `marketing.customer_segments@1` · Customer segmentation (RFM)
+- **Purpose**: segment customers by recency, frequency and monetary value (statistics). **Benefit**: targeted
+  campaigns; no AI needed.
+- **Triggers**: `order.placed` (debounced daily per business).
+- **Needs**: `customers.list`, orders (non-cancelled, non-test).
+- **Class** deterministic · **Authority** observe · **Prio** P1 · **Cov** NEW (segment storage)
+- **Config**: `recency_window (duration, 365d)`
+- **Approval/escalation**: none; segments are business-private data.
+- **Outputs**: segment per customer (business-private), segment counts.
+- **Dedupe**: `segments:<local_date>` · **Fail**: none.
+- **Notify**: none (visible in the workspace).
+- **Office**: started → completed.
+- **Audit**: thresholds per segment.
+
+#### `marketing.promotion_report@1` · Promotion results
+- **Purpose**: report a promotion's results when it ends. **Benefit**: decisions based on results.
+- **Triggers**: `promotion.updated` to inactive or the end date as deadline.
+- **Needs**: `promotions.performance` (EXISTS).
+- **Class** deterministic · **Authority** observe · **Prio** P1 · **Cov** REUSE
+- **Config**: none.
+- **Approval/escalation**: none.
+- **Outputs**: report (orders, revenue, discount cost).
+- **Dedupe**: `promotion_report:<promotion_id>` · **Fail**: none.
+- **Notify**: marketing / passive / `tpl.marketing.promotion.report`
+- **Office**: started → completed (deliver).
+- **Audit**: promotion id, figures.
+
+#### `marketing.promotion_watch@1` · Promotion ending or unused
+- **Purpose**: warn before a promotion ends, and when an active promotion has had no use for N days.
+  **Benefit**: no wasted campaign.
+- **Triggers**: `promotion.created` / `promotion.updated` → deadlines `end − lead` and `start + idle_for`.
+- **Needs**: `promotions.list`, `promotions.performance`.
+- **Class** deterministic · **Authority** observe · **Prio** P2 · **Cov** REUSE
+- **Config**: `lead (duration, 1d)`, `idle_for (duration, 3d)`
+- **Approval/escalation**: none.
+- **Outputs**: alert.
+- **Dedupe**: `promotion_watch:<promotion_id>:<kind>` · **Fail**: none.
+- **Notify**: marketing / active / `tpl.marketing.promotion.watch`
+- **Office**: queued → completed.
+- **Audit**: usage counts.
+
+#### `marketing.product_content_check@1` · Product content quality
+- **Purpose**: find products missing images, descriptions, Arabic text or categories. **Benefit**: better
+  conversion and search.
+- **Triggers**: `product.created`, `product.updated`.
+- **Needs**: `catalog.products.get`.
+- **Class** deterministic · **Authority** observe · **Prio** P1 · **Cov** REUSE
+- **Config**: `require_arabic (boolean, true)`, `min_images (integer, 1)`
+- **Approval/escalation**: none.
+- **Outputs**: task per product with the missing items.
+- **Dedupe**: `content_check:<product_id>:<missing_hash>` · **Fail**: none.
+- **Notify**: marketing / passive / `tpl.marketing.content.missing`
+- **Office**: queued (task) → completed when fixed.
+- **Audit**: missing fields.
+
+#### `marketing.product_description_draft@1` · Product description drafts
+- **Purpose**: draft English and Arabic descriptions from product attributes. **Benefit**: content in minutes.
+- **Triggers**: dependency from `marketing.product_content_check@1`; manual.
+- **Needs**: native AI; `catalog.products.update` (approval).
+- **Class** AI (fallback: structured template from attributes) · **Authority** approval_required · **Prio** P2 ·
+  **Cov** REUSE
+- **Config**: `tone (enum formal|friendly, formal)`
+- **Approval/escalation**: the merchant approves the exact text (diff).
+- **Outputs**: draft text.
+- **Dedupe**: `description_draft:<product_id>:<version>` · **Fail**: fallback template.
+- **Notify**: approvals / active / `tpl.marketing.description.ready`
+- **Office**: started → in_progress → waiting_approval → completed; "Sedra AI" marker on the AI step.
+- **Audit**: AI run id, cost, approved text hash.
+
+#### `marketing.website_change_review@1` · Website draft review
+- **Purpose**: remind the owner to review a website draft changed by an assistant before publishing. **Benefit**:
+  nothing unreviewed goes live.
+- **Triggers**: website draft change by an assistant (EXISTS `last_changed_by`); deadline `+ review_within`.
+- **Needs**: `website.diff`, `website.publish` (approval).
+- **Class** deterministic · **Authority** observe · **Prio** P2 · **Cov** REUSE
+- **Config**: `review_within (duration, 1d)`
+- **Approval/escalation**: publish stays an approval.
+- **Outputs**: reminder with the diff link.
+- **Dedupe**: `site_review:<draft_revision>` · **Fail**: none.
+- **Notify**: marketing / active / `tpl.marketing.site.review`
+- **Office**: queued → completed.
+- **Audit**: revision.
+
+#### `marketing.campaign_brief@1` · Campaign brief
+- **Purpose**: a campaign plan for a season (e.g. Ramadan, Eid, National Day) from top products and last year's
+  sales. **Benefit**: planned campaigns.
+- **Triggers**: relative deadline `season_start − lead` (seasons as configured dates); manual.
+- **Needs**: `reports.product_performance`, segments; native AI optional; `memory.plans.save`.
+- **Class** hybrid (data pack; optional AI plan; fallback: template plan) · **Authority** prepare · **Prio** P3 ·
+  **Cov** REUSE
+- **Config**: `lead (duration, 21d)`
+- **Approval/escalation**: plan approved by a person (EXISTS plans).
+- **Outputs**: draft plan.
+- **Dedupe**: `campaign_brief:<season>:<year>` · **Fail**: fallback.
+- **Notify**: marketing / passive / `tpl.marketing.campaign.brief`
+- **Office**: started → completed.
+- **Audit**: data used, AI run id.
+
+#### `marketing.consent_hygiene@1` · Consent hygiene
+- **Purpose**: keep marketing audiences consistent with consent: report opt-outs and exclude customers without
+  consent. **Benefit**: compliance and trust.
+- **Triggers**: consent change (`setMarketingConsent`, NEW activity row).
+- **Needs**: `foulad_customer_relationship` consent fields (EXISTS).
+- **Class** deterministic · **Authority** delegated (exclusion only) · **Prio** P1 · **Cov** REUSE
+- **Config**: none.
+- **Approval/escalation**: none.
+- **Outputs**: audience exclusions; monthly opt-out count.
+- **Dedupe**: `consent:<customer_id>:<consent_updated_at>` · **Fail**: none.
+- **Notify**: none.
+- **Office**: none (no animation for bookkeeping).
+- **Audit**: consent source and time.
+
+### 3.6 Noor (support): support, enquiries, returns, feedback, delivery issues, experience
+
+#### `support.return_request@1` · Return request check
+- **Purpose**: check a customer's return request against the return policy and prepare the decision.
+  **Benefit**: quick, consistent answers.
+- **Triggers**: `order.return_requested`; `foulad.customer.request` with kind return.
+- **Needs**: `orders.get`; return window from the business's policy.
+- **Class** deterministic · **Authority** approval_required (accept or decline is communicated to the customer) ·
+  **Prio** P0 · **Cov** REUSE
+- **Config**: `return_window (duration, 14d)`
+- **Approval/escalation**: a person accepts or declines; reminder at 24 hours.
+- **Outputs**: approval request with policy check result.
+- **Dedupe**: `return_request:<order_id>:<request_id>` · **Fail**: none.
+- **Notify**: orders / active / `tpl.support.return.requested`
+- **Office**: waiting_approval → completed.
+- **Audit**: window check.
+
+#### `support.return_received@1` · Return received
+- **Purpose**: when a return arrives, check items and hand over to the refund review. **Benefit**: no returned item
+  waits.
+- **Triggers**: `order.return_received`.
+- **Needs**: `orders.get`.
+- **Class** deterministic · **Authority** prepare · **Prio** P1 · **Cov** REUSE
+- **Config**: none.
+- **Approval/escalation**: hands off to `finance.refund_review@1`.
+- **Outputs**: inspection task; dependency.
+- **Dedupe**: `return_received:<return_id>` · **Fail**: none.
+- **Notify**: orders / passive / `tpl.support.return.received`
+- **Office**: completed; Apple `handover` to finance.
+- **Audit**: return id.
+
+#### `support.delivery_issue@1` · Delivery issue watch
+- **Purpose**: open a support task when an order is late or a fulfilment was cancelled. **Benefit**: proactive
+  contact before the customer complains.
+- **Triggers**: `sales.preparation_deadline@1` overdue; `order.fulfillment_canceled`; shipment without delivery
+  after `late_after`.
+- **Needs**: `orders.get`.
+- **Class** deterministic · **Authority** observe · **Prio** P1 · **Cov** REUSE
+- **Config**: `late_after (duration, 3d)`
+- **Approval/escalation**: contacting the customer is a person's act until a channel exists.
+- **Outputs**: support task with order context.
+- **Dedupe**: `delivery_issue:<order_id>:<kind>` · **Fail**: none.
+- **Notify**: orders / active / `tpl.support.delivery.issue`
+- **Office**: queued (task) → completed.
+- **Audit**: trigger event.
+
+#### `support.enquiry_inbox@1` · Enquiry inbox routing
+- **Purpose**: route customer enquiries to the right person with order context. **Benefit**: faster answers
+  (benchmark: helpdesk ticketing).
+- **Triggers**: inbound message events.
+- **Needs**: a support inbox or ticketing module and inbound channels.
+- **Class** deterministic · **Authority** observe · **Prio** P1 · **Cov** BLOCKED (no support inbox or ticketing)
+- **Config**: `business_hours (time_of_day range)`
+- **Approval/escalation**: unassigned → owner after SLA.
+- **Outputs**: assigned enquiries.
+- **Dedupe**: `enquiry:<message_id>` · **Fail**: unroutable → owner.
+- **Notify**: support / active / `tpl.support.enquiry.new`
+- **Office**: queued → completed.
+- **Audit**: routing rule.
+
+#### `support.reply_drafts@1` · Reply drafts
+- **Purpose**: draft replies to routine enquiries with order facts. **Benefit**: faster, consistent replies
+  (benchmark: helpdesk AI agent with hand-off).
+- **Triggers**: dependency from `support.enquiry_inbox@1`.
+- **Needs**: inbox; native AI.
+- **Class** AI (fallback: saved reply templates) · **Authority** approval_required (external communication) ·
+  **Prio** P2 · **Cov** BLOCKED (no support inbox)
+- **Config**: `tone (enum formal|friendly, formal)`
+- **Approval/escalation**: a person sends the reply.
+- **Outputs**: draft.
+- **Dedupe**: `reply_draft:<message_id>` · **Fail**: template.
+- **Notify**: support / passive / `tpl.support.reply.draft`
+- **Office**: in_progress → waiting_approval → completed; AI marker.
+- **Audit**: AI run id.
+
+#### `support.response_sla@1` · Response time watch
+- **Purpose**: warn when an enquiry has no answer within the target time. **Benefit**: service level kept.
+- **Triggers**: enquiry received → deadline `+ target`.
+- **Needs**: inbox.
+- **Class** deterministic · **Authority** observe · **Prio** P2 · **Cov** BLOCKED (no support inbox)
+- **Config**: `target (duration, 4h)`
+- **Approval/escalation**: owner after 2x.
+- **Outputs**: alert.
+- **Dedupe**: `sla:<conversation_id>` · **Fail**: none.
+- **Notify**: support / active / `tpl.support.sla`
+- **Office**: queued → completed.
+- **Audit**: timestamps.
+
+#### `support.post_delivery_feedback@1` · Post-delivery feedback request
+- **Purpose**: ask consenting customers for feedback after delivery. **Benefit**: service quality signal.
+- **Triggers**: `delivery.created` → deadline `+ wait`.
+- **Needs**: customer channel; a feedback or review store.
+- **Class** deterministic · **Authority** approval_required · **Prio** P3 · **Cov** BLOCKED (no channel; no
+  feedback store)
+- **Config**: `wait (duration, 2d)`
+- **Approval/escalation**: template approval, then delegated.
+- **Outputs**: request message.
+- **Dedupe**: `feedback:<order_id>` · **Fail**: skipped without consent.
+- **Notify**: support / passive / `tpl.support.feedback.sent`
+- **Office**: queued → completed.
+- **Audit**: consent id.
+
+#### `support.negative_feedback_alert@1` · Negative feedback alert
+- **Purpose**: alert on a low rating or negative review (benchmark: Shopify alert on negative reviews).
+  **Benefit**: fast recovery.
+- **Triggers**: feedback or review submitted with rating <= `threshold`.
+- **Needs**: feedback or review store.
+- **Class** hybrid (rule on rating; optional AI summary of the text) · **Authority** observe · **Prio** P3 · **Cov**
+  BLOCKED (no feedback store)
+- **Config**: `threshold (integer, 2, 1-5)`
+- **Approval/escalation**: none.
+- **Outputs**: alert and task.
+- **Dedupe**: `negative_feedback:<feedback_id>` · **Fail**: rule only.
+- **Notify**: support / active / `tpl.support.feedback.negative`
+- **Office**: queued → completed.
+- **Audit**: rating.
+
+#### `support.repeat_issue_customer@1` · Repeat issues
+- **Purpose**: note customers with repeated returns, claims or cancellations. **Benefit**: careful handling and
+  abuse detection.
+- **Triggers**: `order.return_requested`, `order.claim_created`, `order.canceled`; condition: >= `count` in 90 days.
+- **Needs**: `customers.notes.update`.
+- **Class** deterministic · **Authority** observe · **Prio** P2 · **Cov** REUSE
+- **Config**: `count (integer, 3)`
+- **Approval/escalation**: none.
+- **Outputs**: private note; alert.
+- **Dedupe**: `repeat_issue:<customer_id>:<quarter>` · **Fail**: none.
+- **Notify**: support / passive / `tpl.support.repeat_issue`
+- **Office**: completed.
+- **Audit**: counted order ids.
+
+#### `support.data_request@1` · Customer data request
+- **Purpose**: prepare a customer's data export or erasure request for this business. **Benefit**: privacy
+  obligations met on time.
+- **Triggers**: customer data request (account centre; NEW activity row).
+- **Needs**: customer relationship (EXISTS `status` erased), export.
+- **Class** deterministic · **Authority** approval_required (customer data) · **Prio** P1 · **Cov** REUSE
+- **Config**: `respond_within (duration, 30d)`
+- **Approval/escalation**: owner approves; reminders before the deadline.
+- **Outputs**: approval with what will be exported or erased.
+- **Dedupe**: `data_request:<request_id>` · **Fail**: none.
+- **Notify**: approvals / active / `tpl.support.data_request`
+- **Office**: waiting_approval → completed.
+- **Audit**: request, decision.
+
+#### `support.claim_exchange_followup@1` · Claim and exchange follow-up
+- **Purpose**: make sure claims and exchanges are resolved by a deadline. **Benefit**: no open claims.
+- **Triggers**: `order.claim_created`, `order.exchange_created` → deadline `+ resolve_within`; stopped by fulfilment
+  of the replacement or refund.
+- **Needs**: `orders.get`.
+- **Class** deterministic · **Authority** observe · **Prio** P2 · **Cov** REUSE
+- **Config**: `resolve_within (duration, 5d)`
+- **Approval/escalation**: owner after the deadline.
+- **Outputs**: reminder.
+- **Dedupe**: `claim_followup:<claim_or_exchange_id>` · **Fail**: none.
+- **Notify**: orders / active / `tpl.support.claim.followup`
+- **Office**: queued → completed.
+- **Audit**: event ids.
