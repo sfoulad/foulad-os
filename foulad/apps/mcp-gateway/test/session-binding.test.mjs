@@ -44,7 +44,7 @@ test("refresh: only Sedra saying the connection is gone revokes; hosting and rou
 })
 
 test("auth context round-trips (including non-ASCII names); garbage decodes to null", async () => {
-  const p = { apiToken: "sdr_ai_aaaaaaaaaaaa_" + "A".repeat(43), actorId: "apic_1", actorName: "متجر" }
+  const p = { apiToken: "sdr_ai_aaaaaaaaaaaa_" + "A".repeat(43), actorId: "apic_01JX1100000000000000000000", actorName: "متجر" }
   assert.deepEqual(decodeAuth(encodeAuth(p)), p)
   for (const v of [null, "", "%%%", btoa("{}"), btoa('{"apiToken":""}')]) assert.equal(decodeAuth(v), null, String(v))
   // FIPS 180-2 test vector. Credentials are random 256-bit-class tokens, not passwords: a fast digest is correct here.
@@ -64,10 +64,10 @@ const B = "sdr_ai_bbbbbbbbbbbb_" + "B".repeat(43) // another valid credential: b
 const A2 = "sdr_ai_cccccccccccc_" + "C".repeat(43) // A's person reconnects with a new credential
 const W = "sdr_ai_dddddddddddd_" + "D".repeat(43) // a credential whose catalogue offers the Business Workspace
 const actors = {
-  [A]: { id: "apic_victim", name: "Victim connection", scopes: ["catalog:read"], memberships: { ten_victim: "viewer" } },
-  [B]: { id: "apic_attacker", name: "Other connection", scopes: ["catalog:read"], memberships: { ten_attacker: "viewer" } },
-  [A2]: { id: "apic_victim_2", name: "Victim reconnected", scopes: ["catalog:read"], memberships: { ten_victim: "viewer" } },
-  [W]: { id: "apic_workspace", name: "Workspace connection", scopes: ["catalog:read", "memory:read"], memberships: { ten_ws: "manager" } },
+  [A]: { id: "apic_01JXV100000000000000000000", name: "Victim connection", scopes: ["catalog:read"], memberships: { ten_victim: "viewer" } },
+  [B]: { id: "apic_01JXA100000000000000000000", name: "Other connection", scopes: ["catalog:read"], memberships: { ten_attacker: "viewer" } },
+  [A2]: { id: "apic_01JXV200000000000000000000", name: "Victim reconnected", scopes: ["catalog:read"], memberships: { ten_victim: "viewer" } },
+  [W]: { id: "apic_01JXW100000000000000000000", name: "Workspace connection", scopes: ["catalog:read", "memory:read"], memberships: { ten_ws: "manager" } },
 }
 const cap = { name: "whoami.echo", title: "Echo", description: "echo", action: "read", scope: "catalog:read", min_role: "viewer", tenant_scoped: false, requires_approval: false, requires_idempotency_key: false, supports_dry_run: false, returns_untrusted_content: false, input_schema: { type: "object", properties: {} }, usable: true }
 const memoryCap = { ...cap, name: "memory.context", title: "Business brief", scope: "memory:read", tenant_scoped: true }
@@ -169,7 +169,7 @@ const executedAs = (r) => r.body?.result?.structuredContent?.data?.executed_as
 
 test("another valid credential presenting a session id it did not open gets 404, and Core sees no call as the owner", async () => {
   const sid = await open(A)
-  assert.equal(executedAs(await echo(A, sid)), "apic_victim")
+  assert.equal(executedAs(await echo(A, sid)), "apic_01JXV100000000000000000000")
 
   const mark = core.calls.length
   const x = await echo(B, sid)
@@ -185,15 +185,15 @@ test("another valid credential presenting a session id it did not open gets 404,
   await g.body?.cancel()
   const d = await fetch(MCP, { method: "DELETE", headers: headers(B, sid) })
   assert.equal(d.status, 404)
-  assert.deepEqual(callsAs("apic_victim", mark), [], "Core must see no call made with the owner's credential")
+  assert.deepEqual(callsAs("apic_01JXV100000000000000000000", mark), [], "Core must see no call made with the owner's credential")
 
   // The owner's session is untouched.
-  assert.equal(executedAs(await echo(A, sid)), "apic_victim")
+  assert.equal(executedAs(await echo(A, sid)), "apic_01JXV100000000000000000000")
 })
 
 test("a client-sent internal auth header is overwritten: B forging A's context on B's own session still runs as B", async () => {
   const sid = await open(B)
-  const forgedAuth = Buffer.from(JSON.stringify({ apiToken: A, actorId: "apic_victim", actorName: "Victim connection" })).toString("base64")
+  const forgedAuth = Buffer.from(JSON.stringify({ apiToken: A, actorId: "apic_01JXV100000000000000000000", actorName: "Victim connection" })).toString("base64")
   const mark = core.calls.length
   const send = async (msg) => {
     const r = await fetch(MCP, { method: "POST", headers: { ...headers(B, sid), "x-sedra-mcp-auth": forgedAuth }, body: JSON.stringify(msg) })
@@ -203,30 +203,30 @@ test("a client-sent internal auth header is overwritten: B forging A's context o
   }
   const call = await send({ jsonrpc: "2.0", id: nextId++, method: "tools/call", params: { name: "whoami_echo", arguments: {} } })
   assert.equal(call.status, 200, JSON.stringify(call.body))
-  assert.equal(executedAs(call), "apic_attacker")
+  assert.equal(executedAs(call), "apic_01JXA100000000000000000000")
   const who = await send({ jsonrpc: "2.0", id: nextId++, method: "resources/read", params: { uri: "sedra://whoami" } })
-  assert.equal(JSON.parse(who.body.result.contents[0].text).id, "apic_attacker")
-  assert.deepEqual(callsAs("apic_victim", mark), [], "Core must see no call made with the forged credential")
+  assert.equal(JSON.parse(who.body.result.contents[0].text).id, "apic_01JXA100000000000000000000")
+  assert.deepEqual(callsAs("apic_01JXV100000000000000000000", mark), [], "Core must see no call made with the forged credential")
   // Also on initialize: a session opened with a forged header is bound to the real caller (B), not to A.
   const init = await fetch(MCP, { method: "POST", headers: { ...headers(B, null), "x-sedra-mcp-auth": forgedAuth }, body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "forged", version: "1" } } }) })
   assert.equal(init.status, 200)
   await init.body?.cancel()
   const sid2 = init.headers.get("mcp-session-id")
   assert.equal((await echo(A, sid2)).status, 404)
-  assert.equal(executedAs(await echo(B, sid2)), "apic_attacker")
+  assert.equal(executedAs(await echo(B, sid2)), "apic_01JXA100000000000000000000")
 })
 
 test("the root endpoint enforces the same binding", async () => {
   const sid = await open(A, `${GW}/`)
-  assert.equal(executedAs(await echo(A, sid, `${GW}/`)), "apic_victim")
+  assert.equal(executedAs(await echo(A, sid, `${GW}/`)), "apic_01JXV100000000000000000000")
   const mark = core.calls.length
   assert.equal((await echo(B, sid, `${GW}/`)).status, 404)
-  assert.deepEqual(callsAs("apic_victim", mark), [])
+  assert.deepEqual(callsAs("apic_01JXV100000000000000000000", mark), [])
 })
 
 test("after the session object restarts, the owner keeps working as itself and a different first caller cannot adopt it", async () => {
   const sid = await open(A)
-  assert.equal(executedAs(await echo(A, sid)), "apic_victim")
+  assert.equal(executedAs(await echo(A, sid)), "apic_01JXV100000000000000000000")
   const other = await open(B)
 
   await restartWorker()
@@ -234,13 +234,13 @@ test("after the session object restarts, the owner keeps working as itself and a
   // The first request after the restart comes from B with A's session id.
   const mark = core.calls.length
   assert.equal((await echo(B, sid)).status, 404)
-  assert.deepEqual(callsAs("apic_victim", mark), [])
+  assert.deepEqual(callsAs("apic_01JXV100000000000000000000", mark), [])
   // A then continues in its session as A (not as whoever reached the restarted object first).
   const r = await echo(A, sid)
   assert.equal(r.status, 200, JSON.stringify(r.body))
-  assert.equal(executedAs(r), "apic_victim")
+  assert.equal(executedAs(r), "apic_01JXV100000000000000000000")
   // And B's own session still runs as B.
-  assert.equal(executedAs(await echo(B, other)), "apic_attacker")
+  assert.equal(executedAs(await echo(B, other)), "apic_01JXA100000000000000000000")
 })
 
 /* Local Durable Object storage (wrangler dev): one SQLite file per object, `_cf_KV` holds ctx.storage (V8-serialized
@@ -276,7 +276,7 @@ test("a plaintext credential left in session storage by pre-binding sessions is 
   assert.equal(storageContains(bound, A), false, "new sessions never store the credential text")
   await stopWorker()
   // Recreate what sessions opened before this change hold: start-time props with the plaintext Sedra credential.
-  const legacyProps = v8.serialize({ apiToken: A, actorId: "apic_victim", actorName: "Victim connection" })
+  const legacyProps = v8.serialize({ apiToken: A, actorId: "apic_01JXV100000000000000000000", actorName: "Victim connection" })
   for (const sid of [bound, legacy]) {
     const db = sessionDb(sid)
     db.prepare("INSERT OR REPLACE INTO _cf_KV (key, value) VALUES ('props', ?)").run(legacyProps)
@@ -287,7 +287,7 @@ test("a plaintext credential left in session storage by pre-binding sessions is 
   assert.ok(storedKeys(bound).includes("props") && storedKeys(legacy).includes("props"))
   assert.ok(storageContains(bound, A) && storageContains(legacy, A), "the search finds the planted credential")
   await startWorker()
-  assert.equal(executedAs(await echo(A, bound)), "apic_victim")
+  assert.equal(executedAs(await echo(A, bound)), "apic_01JXV100000000000000000000")
   // An unbound (pre-binding) session is not adopted, even by the credential that opened it: the client re-initializes.
   assert.equal((await echo(A, legacy)).status, 404)
   await stopWorker()
@@ -318,7 +318,7 @@ test("workspace text follows the session's own credential: instructions at initi
 
 test("revoking the credential kills the session; a new credential cannot take it over", async () => {
   const sid = await open(A2)
-  assert.equal(executedAs(await echo(A2, sid)), "apic_victim_2")
+  assert.equal(executedAs(await echo(A2, sid)), "apic_01JXV200000000000000000000")
   core.revoked.add(A2)
   try {
     const r = await echo(A2, sid)
@@ -356,15 +356,15 @@ test("OAuth: another grant's access token cannot use a session opened by this gr
   const ta = await oauthTokens(A)
   const tb = await oauthTokens(B)
   const sid = await open(ta.access_token)
-  assert.equal(executedAs(await echo(ta.access_token, sid)), "apic_victim")
+  assert.equal(executedAs(await echo(ta.access_token, sid)), "apic_01JXV100000000000000000000")
   const mark = core.calls.length
   assert.equal((await echo(tb.access_token, sid)).status, 404)
-  assert.deepEqual(callsAs("apic_victim", mark), [])
+  assert.deepEqual(callsAs("apic_01JXV100000000000000000000", mark), [])
   // The owner's refreshed access token (same grant, same Sedra credential) keeps the session.
   const r = await refresh(ta)
   assert.equal(r.status, 200)
   const fresh = await r.json()
-  assert.equal(executedAs(await echo(fresh.access_token, sid)), "apic_victim")
+  assert.equal(executedAs(await echo(fresh.access_token, sid)), "apic_01JXV100000000000000000000")
 })
 
 test("OAuth: a refresh that Sedra answers with 404 (its own error envelope) is invalid_grant and revokes the grant", async () => {
@@ -384,20 +384,22 @@ test("OAuth: a refresh that Sedra answers with 404 (its own error envelope) is i
 })
 
 test("OAuth: 429, and hosting or routing faults (404 page, 400, 405), are temporary and keep the grant", async () => {
-  const t = await oauthTokens(A)
+  // Its own connection: the token endpoint allows 10 calls a minute per connection (bearer-check.ts), and the other
+  // OAuth tests already used connection A's budget this minute.
+  const t = await oauthTokens(W)
   const sid = await open(t.access_token)
   for (const answer of [{ status: 429, body: { ok: false, status: "error", error: { code: "rate_limited" } } }, { status: 404, body: "<html>Application not found</html>" }, { status: 404, body: { message: "Not Found" } }, { status: 400, body: { message: "Bad Request" } }, { status: 405, body: "Method Not Allowed" }]) {
-    core.capabilitiesAnswer.set(A, answer)
+    core.capabilitiesAnswer.set(W, answer)
     try {
       const r = await refresh(t)
       const j = await r.json()
       assert.equal(j.error, "temporarily_unavailable", `${answer.status} ${JSON.stringify(answer.body)} -> ${JSON.stringify(j)}`)
     } finally {
-      core.capabilitiesAnswer.delete(A)
+      core.capabilitiesAnswer.delete(W)
     }
   }
   // The grant survived every fault: the refresh works once Sedra answers again, and the session still answers.
   const r = await refresh(t)
   assert.equal(r.status, 200)
-  assert.equal(executedAs(await echo((await r.json()).access_token, sid)), "apic_victim")
+  assert.equal(executedAs(await echo((await r.json()).access_token, sid)), "apic_01JXW100000000000000000000")
 })
