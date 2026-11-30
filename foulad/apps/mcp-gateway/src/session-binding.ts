@@ -1,0 +1,138 @@
+/**
+ * MCP session binding (no Worker-only imports; unit-tested in test/session-binding.test.mjs and exercised end to end
+ * in test/session-binding.e2e.test.mjs).
+ *
+ * The MCP library keeps one Durable Object per `Mcp-Session-Id` and hands it the caller's props only when the object
+ * starts. On its own that means the session id, not the credential, decides who a request runs as. Here:
+ * - at `initialize` the session is bound to sha256(Sedra credential) in the session object's own storage
+ *   (strongly consistent; the credential itself is never stored there);
+ * - every later request that names a session must present the same credential, or it gets 404 "Session not found"
+ *   (indistinguishable from an unknown session, and the session itself is left alone);
+ * - the object never receives props at start; each request carries its own auth context in an internal header that
+ *   the Worker always overwrites, so a restarted object cannot adopt anyone's identity;
+ * - revocation follows the credential: Sedra re-checks it on every call, a revoked OAuth grant fails at the resource
+ *   server, and a new credential cannot take over the old session.
+ */
+
+/** The per-request auth context: the Sedra credential behind this request and the actor it resolved to. */
+export type AuthProps = { apiToken: string; actorId?: string; actorName?: string }
+
+/** Internal header, Worker -> session object only. Any value a client sends is removed before forwarding. */
+export const SESSION_AUTH_HEADER = "x-sedra-mcp-auth"
+/** Storage key in the session object: sha256 hex of the credential that opened the session. */
+export const BINDING_KEY = "sedra:credential_sha256"
+
+/** Session ids the library issues (DurableObjectId.toString()): 64 lowercase hex characters. */
+export const isSessionId = (s: string | null): s is string => !!s && /^[0-9a-f]{64}$/.test(s)
+
+export async function credentialHash(token: string): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("")
+}
+
+/** Constant-time comparison of two hex digests. */
+export function sameHash(a: unknown, b: unknown): boolean {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length || a.length === 0) return false
+  let diff = 0
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return diff === 0
+}
+
+export function encodeAuth(p: AuthProps): string {
+  const bytes = new TextEncoder().encode(JSON.stringify({ apiToken: p.apiToken, actorId: p.actorId, actorName: p.actorName }))
+  let bin = ""
+  for (const b of bytes) bin += String.fromCharCode(b)
+  return btoa(bin)
+}
+
+export function decodeAuth(v: string | null | undefined): AuthProps | null {
+  if (!v) return null
+  try {
+    const bin = atob(v)
+    const p = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))))
+    return p && typeof p.apiToken === "string" && p.apiToken ? p : null
+  } catch {
+    return null
+  }
+}
+
+/** JSON-RPC "Session not found", the answer the MCP library gives for an unknown session (clients re-initialize). */
+export function sessionNotFound(): Response {
+  return new Response(JSON.stringify({ jsonrpc: "2.0", error: { code: -32001, message: "Session not found" }, id: null }), {
+    status: 404,
+    headers: { "content-type": "application/json" },
+  })
+}
+
+/**
+ * What the gateway does with a refresh, given Sedra's answer to the credential check (null = unreachable).
+ * Any 4xx except 429 means the connection is gone (revoked, expired, narrowed away, or the route no longer knows it):
+ * invalid_grant, which also revokes the grant. 429 and 5xx are transient.
+ */
+export function refreshDecision(status: number | null): "ok" | "invalid_grant" | "temporarily_unavailable" {
+  if (status === null || status >= 500 || status === 429) return "temporarily_unavailable"
+  if (status >= 400) return "invalid_grant"
+  return "ok"
+}
+
+/** The RPC surface the session object exposes for binding (implemented by FouladMCP). */
+export interface SessionBindingStub {
+  sedraBindCredential(hash: string): Promise<boolean>
+  sedraCredentialMatches(hash: string): Promise<boolean>
+}
+
+type Handler = { fetch(request: Request, env: any, ctx: any): Promise<Response> }
+
+/**
+ * Wraps a `McpAgent.serve()` handler (Streamable HTTP, including its GET SSE stream and DELETE). `ctx.props` are the
+ * props the OAuth resource server resolved for THIS request (an OAuth grant's props, or a Sedra credential checked
+ * against Sedra just now).
+ */
+export function bindSessions(handler: Handler, namespace: (env: any) => DurableObjectNamespace): Handler {
+  const stubFor = (env: any, sid: string) => {
+    const ns = namespace(env)
+    return ns.get(ns.idFromName(`streamable-http:${sid}`)) as unknown as SessionBindingStub
+  }
+  return {
+    async fetch(request, env, ctx) {
+      if (request.method === "OPTIONS") return handler.fetch(request, env, ctx)
+      const props = ctx?.props as AuthProps | undefined
+      if (!props?.apiToken) return new Response("Unauthorized", { status: 401 })
+      const hash = await credentialHash(props.apiToken)
+
+      const sid = request.headers.get("mcp-session-id")
+      if (sid !== null) {
+        if (!isSessionId(sid)) return sessionNotFound()
+        // A session answers only to the credential that opened it. Unknown, unbound (opened before binding existed)
+        // and foreign sessions all look the same to the caller.
+        if (!(await stubFor(env, sid).sedraCredentialMatches(hash))) return sessionNotFound()
+      }
+
+      const headers = new Headers(request.headers)
+      headers.set(SESSION_AUTH_HEADER, encodeAuth(props))
+      const forwarded = new Request(request, { headers })
+      // The session object gets no props at start: identity travels per request in SESSION_AUTH_HEADER only.
+      const innerCtx = { props: {}, waitUntil: (p: Promise<unknown>) => ctx.waitUntil(p), passThroughOnException: () => ctx.passThroughOnException?.() }
+      const res = await handler.fetch(forwarded, env, innerCtx)
+
+      // initialize: the library created a new session; bind it before the client can learn its id.
+      const created = res.headers.get("mcp-session-id")
+      if (sid === null && request.method === "POST" && res.ok && created) {
+        let bound = false
+        try {
+          bound = isSessionId(created) && (await stubFor(env, created).sedraBindCredential(hash))
+        } catch {
+          bound = false
+        }
+        if (!bound) {
+          await res.body?.cancel().catch(() => {})
+          return new Response(JSON.stringify({ jsonrpc: "2.0", error: { code: -32603, message: "Could not start the session; try again" }, id: null }), {
+            status: 500,
+            headers: { "content-type": "application/json" },
+          })
+        }
+      }
+      return res
+    },
+  }
+}
