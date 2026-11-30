@@ -660,3 +660,26 @@ describe("platform-admin view", () => {
 })
 
 afterEach(() => setPhoneSmsSnapshotForTests(null))
+
+import { ipBucket } from "../shopper-phone/flow"
+
+describe("ipBucket (per-source limits count an IPv6 /64, not one address)", () => {
+  it("keeps IPv4 as is and maps IPv4-in-IPv6 to IPv4", () => {
+    expect(ipBucket("203.0.113.7")).toBe("203.0.113.7")
+    expect(ipBucket("::ffff:203.0.113.7")).toBe("203.0.113.7")
+  })
+  it("groups every address in one /64 into the same bucket", () => {
+    const a = ipBucket("2001:db8:1:2::1")
+    expect(ipBucket("2001:db8:1:2:ffff:ffff:ffff:ffff")).toBe(a)
+    expect(ipBucket("2001:0DB8:0001:0002:0:0:0:9")).toBe(a)
+    expect(ipBucket("[2001:db8:1:2::abcd]")).toBe(a)
+  })
+  it("separates different /64 networks", () => {
+    expect(ipBucket("2001:db8:1:3::1")).not.toBe(ipBucket("2001:db8:1:2::1"))
+    expect(ipBucket("2001:db8::1")).not.toBe(ipBucket("2001:db9::1"))
+  })
+  it("never throws on odd input", () => {
+    expect(ipBucket("not-an-ip")).toBe("not-an-ip")
+    expect(ipBucket("1:2:3")).toBe("1:2:3")
+  })
+})
