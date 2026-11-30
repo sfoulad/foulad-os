@@ -8,6 +8,7 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { storeObject } from "./profile"
 import { entitlementsOf } from "./business-modules"
+import { defaultMediaAllowanceMb } from "./entitlement-catalog"
 import { TenantScope } from "./scope"
 import { writeSiteJson } from "./website"
 
@@ -25,13 +26,12 @@ type C = any
 export const VARIANT_WIDTHS = [480, 960, 1600] as const
 export const MAX_INPUT_BYTES = 15 * 1024 * 1024
 const MAX_SIDE = 2400
-const DEFAULT_ALLOWANCE_MB = 500
 const svc = (c: C) => c.resolve(WEBSITE_MODULE)
 
 export async function allowanceBytes(c: C, tenantId: string) {
   const ent = await entitlementsOf(c, tenantId)
   const mb = (ent.limits as any)?.media_storage_mb
-  return mb === null ? null : (typeof mb === "number" ? mb : DEFAULT_ALLOWANCE_MB) * 1024 * 1024
+  return mb === null ? null : (typeof mb === "number" ? mb : defaultMediaAllowanceMb()) * 1024 * 1024
 }
 
 export async function mediaUsage(c: C, tenantId: string) {

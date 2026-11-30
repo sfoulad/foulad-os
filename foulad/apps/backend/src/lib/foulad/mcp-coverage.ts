@@ -52,6 +52,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET payments/reconciliation": { capability: "finance.reconciliation" }, "GET payments/records/[id]/attachment": { exempt: EX.receipt },
   "GET payments/summary": { capability: "payments.summary" }, "GET payments/transactions": { capability: "finance.transactions" },
   "POST profile": { capability: "business.profile.update" },
+  "GET checkout-settings": { capability: "checkout.settings.get" }, "POST checkout-settings": { capability: "checkout.settings.set" },
   "GET reports/marketplace": { capability: "finance.marketplace" }, "GET reports/sales": { capability: "finance.sales_report" }, "GET reports/transactions": { capability: "finance.transactions" },
   "GET sales-channels": { capability: "business.sales_channels" },
   "GET website": { capability: "website.get" }, "GET website/address": { capability: "website.status" }, "POST website/address": { exempt: EX.address },
@@ -63,7 +64,11 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET orders/[id]/location-shares": { exempt: "Shared location links reveal a customer's address; they are created and managed by people in the Sedra app." },
   "POST orders/[id]/location-shares": { exempt: "Shared location links reveal a customer's address; they are created and managed by people in the Sedra app." },
   "POST orders/[id]/location-shares/[share]/revoke": { exempt: "Shared location links reveal a customer's address; they are created and managed by people in the Sedra app." },
-  "GET office/personalisation": { capability: "office.personalisation.get" }, "POST office/personalisation": { capability: "office.personalisation.set" },
+  "GET workspace": { capability: "memory.context" },
+  "GET office/feed": { capability: "office.feed" }, "POST office/assignments": { capability: "office.assignments.create" },
+  "POST office/assignments/[id]/cancel": { capability: "office.assignments.cancel" }, "POST office/assignments/[id]/report": { capability: "office.assignment.report" },
+  "POST office/assignments/[id]/retry": { capability: "office.assignments.retry" },
+  "GET office/ai-usage": { capability: "office.ai_usage" }, "GET office/personalisation": { capability: "office.personalisation.get" }, "POST office/personalisation": { capability: "office.personalisation.set" },
   "GET verification": { capability: "business.verification.status" }, "POST verification": { exempt: EX.verification },
   "POST verification/documents": { exempt: EX.verification }, "POST verification/documents/[id]/link": { exempt: EX.verification }, "POST verification/submit": { exempt: EX.verification },
 }
@@ -79,7 +84,11 @@ export const CAPABILITY_EXEMPT: Record<string, string> = {
   "payments.records.attach": EX.receipt,
   "bookings.cancel": "AI assistants use bookings.cancel_request, which needs a person's approval.",
   "bookings.payment.record": "AI assistants propose payments with payments.record, which a person approves.",
+  "office.assignments.create": "Starting Sedra's own AI work spends the business's AI credits; a manager or owner starts it in the Sedra app. Assistants plan work with memory.assignments.save.",
+  "office.assignments.cancel": "Cancelling Sedra AI work is a manager's or owner's decision in the Sedra app; assistants update their own tasks with memory.assignments.save.",
+  "office.assignments.retry": "Sedra never retries expensive or non-idempotent work automatically; a manager or owner decides each retry in the Sedra app.",
   "office.personalisation.set": "Specialists' names and looks are the merchant's own choice, made in the Sedra app.",
+  "office.ai_run.start": "Starting a Sedra AI run spends the business's AI credits; a manager or owner starts it (or approves it) in the Sedra app.",
 }
 
 /** Money and irreversible actions AI can only request (they become approvals that run as the approving person). */

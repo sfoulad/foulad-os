@@ -18,13 +18,24 @@ const SUMMARY: Record<string, { en: string; ar: string }> = {
   inventory_adjustment: { en: "Adjust stock", ar: "تعديل المخزون" },
   config_change: { en: "Change settings", ar: "تغيير الإعدادات" },
 }
+/** Capability-specific summaries that keep an existing kind (no new kind values reach the apps). */
+const CAP_SUMMARY: Record<string, { en: string; ar: string }> = {
+  "memory.decisions.decide": { en: "Business decision proposed by an assistant: review and decide", ar: "قرار مقترح من المساعد: راجعه واتخذ القرار" },
+  "memory.objectives.set_status": { en: "Change the status of a business objective", ar: "تغيير حالة هدف من أهداف النشاط" },
+  "memory.entries.confirm": { en: "Confirm business knowledge saved by an assistant", ar: "تأكيد معلومة حفظها المساعد" },
+  "memory.policies.decide": { en: "Business policy: review and decide", ar: "سياسة النشاط: راجعها واتخذ القرار" },
+  "memory.plans.decide": { en: "Plan or campaign: review and decide", ar: "خطة أو حملة: راجعها واتخذ القرار" },
+  "memory.recommendations.respond": { en: "Recommendation from an assistant: accept or reject", ar: "توصية من المساعد: اقبلها أو ارفضها" },
+  "memory.reviews.complete": { en: "Review notes proposed by an assistant", ar: "ملاحظات مراجعة مقترحة من المساعد" },
+  "memory.settings.set": { en: "Change Business Workspace settings", ar: "تغيير إعدادات مساحة العمل" },
+}
 export function approvalPresentation(r: { capability: string; tenant_id: string; input?: any; preview?: any }) {
   const kind = KIND[r.capability] ?? "config_change"
   const i = r.input ?? {}
   const target = r.capability.startsWith("website.") ? { type: "website", id: r.tenant_id }
     : i.order_id ? { type: "order", id: i.order_id } : i.booking_id ? { type: "booking", id: i.booking_id }
-    : i.record_id ? { type: "payment_record", id: i.record_id } : i.id ? { type: r.capability.split(".")[0], id: i.id } : { type: "business", id: r.tenant_id }
-  const s = SUMMARY[kind]
+    : i.record_id ? { type: "payment_record", id: i.record_id } : r.capability.startsWith("memory.") ? { type: "business", id: r.tenant_id } : i.id ? { type: r.capability.split(".")[0], id: i.id } : { type: "business", id: r.tenant_id }
+  const s = CAP_SUMMARY[r.capability] ?? SUMMARY[kind]
   const amount = i.amount !== undefined ? ` (${i.amount}${i.method ? `, ${i.method}` : ""})` : ""
   return { kind, target, summary: { en: s.en + amount, ar: s.ar + amount } }
 }

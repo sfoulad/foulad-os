@@ -5,11 +5,12 @@
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... SUPERADMIN_EMAIL=... node app-acceptance.mjs
  */
 import fs from "node:fs"
+import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
 import { seededPlatformAdmin } from "./platform-admin-session.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
-const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
+const S = await loadFixtures() // QA_* environment variables in production acceptance, else the SECRETS file (lib/env-fixtures.mjs)
 
 // ---- Safety: these suites WRITE data (orders, refunds, products, approvals). ----
 // Against anything but a local server they run only with ALLOW_DEMO_MUTATIONS=1, and only on the seeded
@@ -21,7 +22,9 @@ const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/
     process.exit(2)
   }
   if (Object.keys(S.tenants ?? {}).includes("foulad-store")) { console.error("Refusing: foulad-store is a real merchant and must never be used by test suites. Use qa-shop."); process.exit(2) }
-  const DEMO = new Set(["qa-shop", "qa-market", "noqat", "arab-backup", "foulad-market"])
+  // Remote (production) runs: QA businesses only. The real Sedra Marketplace (foulad-market) is never a fixture
+  // there; local runs skip this check, so the local seed may still list it.
+  const DEMO = new Set(["qa-shop", "qa-market", "noqat", "arab-backup"])
   const unknown = Object.keys(S.tenants ?? {}).filter((h) => !DEMO.has(h))
   if (!local && unknown.length) { console.error(`Refusing: secrets file lists non-demo businesses: ${unknown.join(", ")}`); process.exit(2) }
 }
