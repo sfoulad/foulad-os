@@ -132,6 +132,8 @@ async function ensureCart(c: C, store: Store, regionId: string) {
   return cart
 }
 
+const HEART = <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 20s-7-4.35-7-10a4 4 0 0 1 7-2.65A4 4 0 0 1 19 10c0 5.65-7 10-7 10Z" /></svg>
+
 /** Branded, bilingual error page inside the store layout (SFX-15): what happened, a search box and two ways back. */
 const errorPage = (c: C, ctx: Ctx, msg: string, status = 500) => {
   const title = status === 404 ? ctx.t.err_404 : status === 503 ? ctx.t.err_503 : ctx.t.err_500
@@ -279,6 +281,7 @@ app.get("/products", async (c) => {
           <button class="btn ghost" type="submit">{ctx.t.sort}</button>
         </form>
       </div>
+      {products.length ? <h2 class="sr">{ctx.t.products}</h2> : null}
       {products.length ? <div class="grid">{products.map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div> : <div class="empty"><p>{ctx.t.no_results}</p><a class="btn ghost" href="/products">{ctx.t.see_all}</a></div>}
     </Layout>
   )
@@ -333,9 +336,11 @@ app.get("/products/:handle", async (c) => {
     offers: variants.map((v) => ({ "@type": "Offer", sku: v.sku ?? undefined, priceCurrency: String(priceOf(v).currency).toUpperCase(), price: priceOf(v).amount, availability: stockOf(v) > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock", url })),
   }
   const cat = p.categories?.[0]
-  const [delivery, canOrder] = await Promise.all([deliveryP, canTakeOrders(store, ctx)])
+  // Wishlist state for the heart (a real toggle with aria-pressed, SFX-25), read in the same round (private, never cached).
+  const [delivery, canOrder, wish] = await Promise.all([deliveryP, canTakeOrders(store, ctx), ctx.loggedIn ? store.customer("GET", "/account/wishlist").catch(() => null) : null])
   // One sticky bar on mobile: the product's buy bar replaces the tab bar (SFX-14).
   ctx.hideTabs = true
+  const saved = (wish?.items ?? []).find((x: any) => (x.product?.id ?? x.product_id) === p.id) as { id: string } | undefined
   const ar = ctx.locale === "ar"
   const soldOut = variants.every((v) => stockOf(v) <= 0)
   return c.html(
@@ -346,10 +351,14 @@ app.get("/products/:handle", async (c) => {
           {images.length > 1 ? <nav class="thumbs" aria-label={ctx.t.photos}>{images.map((u, i) => <a href={`#m-${i + 1}`} aria-label={fmt(ctx.t.photo_n, `${i + 1} / ${images.length}`)}><Pic src={u} sizes="72px" /></a>)}</nav> : null}
         </div>
         <div class="pinfo">
-          <a class="small muted" href={cat ? `/products?category=${cat.id}` : "/products"}>{cat ? loc(ctx.locale, cat.name, cat.name_ar) : ctx.t.back}</a>
+          <a class="small muted crumb" href={cat ? `/products?category=${cat.id}` : "/products"}>{cat ? <bdi>{loc(ctx.locale, cat.name, cat.name_ar)}</bdi> : ctx.t.back}</a>
           <div class="row" style="justify-content:space-between;align-items:flex-start;flex-wrap:nowrap">
             <h1><bdi>{title}</bdi></h1>
-            <form method="post" action="/account/wishlist"><input type="hidden" name="product_id" value={p.id} /><input type="hidden" name="back" value={`/products/${p.handle}`} /><button class="icon heart" type="submit" aria-label={ctx.t.save_wishlist}>♡</button></form>
+            {saved ? (
+              <form method="post" action={`/account/wishlist/${encodeURIComponent(saved.id)}/delete`}><button class="icon heart on" type="submit" aria-pressed="true" aria-label={ctx.t.save_wishlist}>{HEART}</button></form>
+            ) : (
+              <form method="post" action="/account/wishlist"><input type="hidden" name="product_id" value={p.id} /><input type="hidden" name="back" value={`/products/${p.handle}`} /><button class="icon heart" type="submit" aria-pressed="false" aria-label={ctx.t.save_wishlist}>{HEART}</button></form>
+            )}
           </div>
           <div class="price big">{money(amount, currency, ctx.locale)}</div>
           {soldOut ? null : <p class="small muted">{stock > 0 ? (stock <= 5 ? fmt(ctx.t.only_left, stock) : ctx.t.in_stock) : ctx.t.out_of_stock}</p>}
@@ -454,11 +463,11 @@ app.get("/cart", async (c) => {
                 <td><bdi>{lineTitle(ctx, i, titles)}</bdi><div class="small muted">{money(Number(i.unit_price), cart.currency_code, ctx.locale)}</div></td>
                 <td>
                   <div class="stepper">
-                    <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value={String(Number(i.quantity) - 1)} /><button type="submit" aria-label="−">−</button></form>
-                    <span aria-label={ctx.t.quantity}>{i.quantity}</span>
-                    {Number(i.quantity) < Math.min(20, lp.stock[i.variant_id] ?? Infinity) ? <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value={String(Number(i.quantity) + 1)} /><button type="submit" aria-label="+">+</button></form> : <span class="step-max" aria-hidden="true" />}
+                    <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value={String(Number(i.quantity) - 1)} /><button type="submit" aria-label={fmt(ctx.t.qty_less, lineTitle(ctx, i, titles))}><span aria-hidden="true">−</span></button></form>
+                    <output aria-label={fmt(ctx.t.qty_of, lineTitle(ctx, i, titles))}>{i.quantity}</output>
+                    {Number(i.quantity) < Math.min(20, lp.stock[i.variant_id] ?? Infinity) ? <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value={String(Number(i.quantity) + 1)} /><button type="submit" aria-label={fmt(ctx.t.qty_more, lineTitle(ctx, i, titles))}><span aria-hidden="true">+</span></button></form> : <span class="step-max" aria-hidden="true" />}
                   </div>
-                  <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value="0" /><button class="linkish small" type="submit">{ctx.t.remove}</button></form>
+                  <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value="0" /><button class="linkish small" type="submit">{ctx.t.remove}<span class="sr"> <bdi>{lineTitle(ctx, i, titles)}</bdi></span></button></form>
                 </td>
               </tr>
             ))}
