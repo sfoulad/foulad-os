@@ -8,6 +8,8 @@ import { issueApiClient, revokeApiClient } from "../api-clients"
 import { qaSessionTag } from "../onboarding/qa-suite-identity"
 import { revokeConnectionsAuthorizedBy } from "../ai-connections"
 import { PERMANENT_QA_BUSINESSES, isPermanentQaBusiness } from "../onboarding/qa-permanent"
+import { APP_ACCESS_MODULE } from "../../../modules/app-access"
+import { redeemInvitationCode, userForIdentity } from "../app-auth"
 
 /**
  * Designated permanent QA businesses (owner, 2026-11-30): no automated or QA path may suspend or otherwise disable
@@ -192,5 +194,85 @@ describe("AI connections on a team change by a QA session (revokeConnectionsAuth
       expect(r.skipped).toBeUndefined()
       expect(audits.some((a) => a.capability === "qa.permanent_business.revocation_skipped")).toBe(false)
     }
+  })
+})
+
+describe("AI connections on an invitation demotion by a QA session (acceptInvitation)", () => {
+  // u_leaving owns the business and authorized three connections; a pending invitation takes them down to manager.
+  const PERM = "ten_01M8H7213HZ8F8QN21A9WFA61M"
+  function inviteFixture(tenantId: string) {
+    const audits: any[] = []
+    const revoked: string[] = []
+    const roleChanges: any[] = []
+    const accepted: any[] = []
+    const clients = [
+      { id: "c_app", kind: "ai_assistant", status: "active", created_by: "u_other", scopes: { connected: { authorized_by: "u_leaving" } } },
+      { id: "c_suite", kind: "ai_assistant", status: "active", created_by: "u_suite", scopes: { connected: { authorized_by: "u_leaving" } } },
+      { id: "c_session", kind: "ai_assistant", status: "active", created_by: "u_qa", scopes: { issued_in_qa_session: qaSessionTag("sess_1"), connected: { authorized_by: "u_leaving" } } },
+    ]
+    const inv = { id: "inv_1", tenant_id: tenantId, email: USERS.u_leaving, role: "manager", status: "pending", expires_at: new Date(Date.now() + 3600_000).toISOString() }
+    const services: Record<string, any> = {
+      [APP_ACCESS_MODULE]: {
+        listAppIdentities: async () => [{ id: "ident_1", user_id: "u_leaving" }],
+        updateAppIdentities: async (u: any) => u,
+        listInvitations: async () => [inv],
+        updateInvitations: async (u: any) => { accepted.push(u); return u },
+      },
+      [TENANT_MODULE]: {
+        listTenants: async (f: any) => TENANTS.filter((t) => ([] as string[]).concat(f.id).includes(t.id)),
+        listTenantMembers: async (f: any) => {
+          if (f.actor_type === "user" && f.actor_id === "u_leaving") return [{ id: "m_owner", tenant_id: tenantId, actor_type: "user", actor_id: "u_leaving", role: "owner" }]
+          if (f.actor_type === "api_client" && !f.actor_id) return clients.map((cl) => ({ id: `m_${cl.id}`, tenant_id: tenantId, actor_id: cl.id }))
+          if (f.actor_type === "api_client") return [{ id: `m_${f.actor_id}`, tenant_id: tenantId, actor_id: f.actor_id }]
+          return []
+        },
+        updateTenantMembers: async (u: any) => { roleChanges.push(u); return u },
+        listApiClients: async () => clients,
+        updateApiClients: async (u: any) => { revoked.push(u.id); return u },
+        deleteTenantMembers: async () => undefined,
+        listPlatformAdmins: async () => [],
+      },
+      [Modules.USER]: { listUsers: async (f: any) => ([] as string[]).concat(f.id).map((id) => ({ id, email: USERS[id] })).filter((u) => u.email) },
+      [AGENT_GOVERNANCE_MODULE]: { createAuditLogs: async (a: any) => { audits.push(a); return a } },
+    }
+    return { c: { resolve: (k: string) => services[k] ?? new Proxy({}, { get: () => async () => [] }) }, audits, revoked, roleChanges, accepted }
+  }
+  const skipped = (audits: any[]) => audits.filter((a) => a.capability === "qa.permanent_business.revocation_skipped")
+  const qaOwner = { type: "user", id: "u_leaving", scopes: "*", memberships: {}, qaSession: true, qaSessionId: "sess_1", platformAdmin: false } as any
+
+  it("a QA session redeeming a demoting code on a permanent business keeps others' connections and audits the skip", async () => {
+    const f = inviteFixture(PERM)
+    await redeemInvitationCode(f.c, "SDR-ABCD-EFGH", "u_leaving", qaOwner)
+    expect(f.roleChanges).toEqual([expect.objectContaining({ id: "m_owner", role: "manager" })])
+    expect(f.revoked).toEqual(["c_suite", "c_session"])
+    expect(skipped(f.audits)).toEqual([expect.objectContaining({ tenant_id: PERM, status: "denied", actor_id: "user.qa:u_leaving", input_redacted: expect.objectContaining({ reason: "owner_role_removed", kept_active: ["c_app"], why: "permanent_qa_business" }) })])
+  })
+
+  it("a QA sign-in that applies a demoting invitation on a permanent business keeps others' connections and audits the skip", async () => {
+    const f = inviteFixture(PERM)
+    await userForIdentity(f.c as any, { provider: "dev", subject: `dev:${USERS.u_leaving}`, email: USERS.u_leaving, emailVerified: true, privateRelay: false, credential: "qa" } as any)
+    expect(f.accepted).toEqual([expect.objectContaining({ id: "inv_1", status: "accepted" })])
+    // No session exists yet at sign-in, so only suite-issued connections may go.
+    expect(f.revoked).toEqual(["c_suite"])
+    expect(skipped(f.audits)[0]).toMatchObject({ tenant_id: PERM, input_redacted: { kept_active: ["c_app", "c_session"], reason: "owner_role_removed" } })
+  })
+
+  it("a non-QA demotion still revokes every connection the owner authorized (redeem and sign-in), even on a permanent business", async () => {
+    const realOwner = { type: "user", id: "u_leaving", scopes: "*", memberships: {}, platformAdmin: false } as any
+    const admin = { ...qaOwner, platformAdmin: true }
+    for (const actor of [realOwner, admin, undefined]) {
+      const f = inviteFixture(PERM)
+      await redeemInvitationCode(f.c, "SDR-ABCD-EFGH", "u_leaving", actor)
+      expect(f.revoked.sort()).toEqual(["c_app", "c_session", "c_suite"])
+      expect(skipped(f.audits)).toEqual([])
+    }
+    const f = inviteFixture(PERM)
+    await userForIdentity(f.c as any, { provider: "apple", subject: "apple-sub", email: USERS.u_leaving, emailVerified: true, privateRelay: false } as any)
+    expect(f.revoked.sort()).toEqual(["c_app", "c_session", "c_suite"])
+    expect(skipped(f.audits)).toEqual([])
+    // A QA session on a business that is not permanent keeps the normal behaviour too.
+    const g = inviteFixture("ten_run")
+    await redeemInvitationCode(g.c, "SDR-ABCD-EFGH", "u_leaving", qaOwner)
+    expect(g.revoked.sort()).toEqual(["c_app", "c_session", "c_suite"])
   })
 })

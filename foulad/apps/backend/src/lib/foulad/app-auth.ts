@@ -14,6 +14,7 @@ import { isProductionRuntime } from "./runtime-env"
 import { isTestBusiness } from "./test-business"
 import { identityProvider, registerIdentityProvider, type VerifiedIdentity } from "./identity"
 import { assertWithinLimit, staffUsage } from "./business-modules"
+import type { Actor } from "./authz"
 
 type Container = any
 export type { VerifiedIdentity }
@@ -258,12 +259,15 @@ export async function userForIdentity(container: Container, id: VerifiedIdentity
   // Auto-accept pending invitations addressed to this verified, non-relay email.
   if (id.email && id.emailVerified) {
     const invites = await access.listInvitations({ email: id.email, status: "pending" }, { take: 50 })
-    for (const inv of invites) await acceptInvitation(container, inv, userId!)
+    // A QA sign-in accepts as a QA session (never a platform admin), so the permanent-QA-business revoke rule applies.
+    const actor: Actor | undefined = id.credential === "qa" ? { type: "user", id: userId!, scopes: "*", platformAdmin: false, memberships: {}, qaSession: true } : undefined
+    for (const inv of invites) await acceptInvitation(container, inv, userId!, actor)
   }
   return userId!
 }
 
-export async function acceptInvitation(container: Container, inv: any, userId: string) {
+/** `actor` is who accepts (a QA session's demotion keeps others' AI connections on a permanent QA business). */
+export async function acceptInvitation(container: Container, inv: any, userId: string, actor?: Actor) {
   const access = container.resolve(APP_ACCESS_MODULE)
   const tenants = container.resolve(TENANT_MODULE)
   if (inv.status !== "pending") throw new FouladError("conflict", `Invitation is ${inv.status}`, { reason: inv.status === "accepted" && inv.accepted_by === userId ? "invitation_already_redeemed" : `invitation_${inv.status === "accepted" ? "used" : inv.status}` })
@@ -282,17 +286,17 @@ export async function acceptInvitation(container: Container, inv: any, userId: s
     await tenants.updateTenantMembers({ id: existing.id, role: inv.role, vendor_id: inv.vendor_id ?? null })
     // An invitation that takes an owner down to another role also ends the AI connections they authorized here.
     const { losesAuthorizerRight, revokeConnectionsAuthorizedBy } = require("./ai-connections")
-    if (losesAuthorizerRight(previousRole, { role: inv.role })) await revokeConnectionsAuthorizedBy(container, inv.tenant_id, userId, "owner_role_removed")
+    if (losesAuthorizerRight(previousRole, { role: inv.role })) await revokeConnectionsAuthorizedBy(container, inv.tenant_id, userId, "owner_role_removed", actor)
   }
   else await tenants.createTenantMembers({ tenant_id: inv.tenant_id, actor_type: "user", actor_id: userId, role: inv.role, vendor_id: inv.vendor_id ?? null })
   await access.updateInvitations({ id: inv.id, status: "accepted", accepted_by: userId, accepted_at: new Date() })
   return { tenant_id: inv.tenant_id, vendor_id: inv.vendor_id, role: inv.role }
 }
 
-export async function redeemInvitationCode(container: Container, code: string, userId: string) {
+export async function redeemInvitationCode(container: Container, code: string, userId: string, actor?: Actor) {
   const [inv] = await container.resolve(APP_ACCESS_MODULE).listInvitations({ code_hash: hashInviteCode(code) }, { take: 1 })
   if (!inv) throw new FouladError("not_found", "Invalid invitation code", { reason: "invalid_code" })
-  return acceptInvitation(container, inv, userId)
+  return acceptInvitation(container, inv, userId, actor)
 }
 
 /* ---------------- Sessions ---------------- */
