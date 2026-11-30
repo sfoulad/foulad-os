@@ -8,6 +8,7 @@
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... SUPERADMIN_EMAIL=... node qa-fixtures.mjs
  */
 import fs from "node:fs"
+import { TEST_BUSINESSES, isRealBusiness } from "./qa-allowlist.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 // Writes (creates QA businesses, issues keys): a non-local target needs ALLOW_DEMO_MUTATIONS=1.
@@ -149,8 +150,9 @@ if (!S.api_clients?.finance) {
   }
 }
 
-// 4c. Demo and leftover test businesses are flagged as test businesses (hidden from public and from reports).
-for (const h of ["noqat", "arab-backup", ...(process.env.EXTRA_TEST_BUSINESSES ?? "").split(",").filter(Boolean)]) {
+// 4c. Every designated test business carries the authoritative flag settings.test_business (hidden from public and
+// from reports; the backend's QA classification uses the flag, never the handle). Real businesses are never flagged.
+for (const h of [...TEST_BUSINESSES, ...(process.env.EXTRA_TEST_BUSINESSES ?? "").split(",").filter(Boolean)].filter((x) => !isRealBusiness(x))) {
   const r = await http("POST", `/sedra/app/admin/tenants/${h}`, { token: tok, body: { test_business: true } })
   if (r.status !== 200) console.log(`could not flag ${h}: ${r.status}`)
 }

@@ -10,6 +10,7 @@ import { getPolicy } from "../../../lib/foulad/onboarding/policy"
 import { activePhone, phoneView } from "../../../lib/foulad/onboarding/phone"
 import { commercialState } from "../../../lib/foulad/onboarding/verification"
 import { applicationView, currentApplication, eligibility } from "../../../lib/foulad/onboarding/provisioning"
+import { pendingApplicationsSplit, pendingApprovalsSplit } from "../../../lib/foulad/production-metrics"
 
 /** What the app should show for this person: super admin, merchant/vendor seats, or the waiting-list flow. */
 export async function describeAccess(container: any, actor: Actor) {
@@ -34,9 +35,11 @@ export async function describeAccess(container: any, actor: Actor) {
     }
   })
   const [app] = await access.listVendorApplications({ applicant_user_id: actor.id }, { take: 1, order: { created_at: "DESC" } })
-  const pendingFilter: any = actor.platformAdmin ? { status: "pending" } : { status: "pending", tenant_id: Object.keys(actor.memberships) }
-  const [, pending] = actor.platformAdmin || Object.keys(actor.memberships).length ? await gov.listAndCountApprovalRequests(pendingFilter, { take: 1 }) : [[], 0]
-  const [, applicationsPending] = actor.platformAdmin ? await access.listAndCountVendorApplications({ status: "pending" }, { take: 1 }) : [[], 0]
+  // Platform-wide badges count production only: QA activity (authoritative flags, production-metrics.ts) is excluded.
+  const pendingFilter: any = { status: "pending", tenant_id: Object.keys(actor.memberships) }
+  const pending = actor.platformAdmin ? (await pendingApprovalsSplit(container)).production.pending
+    : Object.keys(actor.memberships).length ? (await gov.listAndCountApprovalRequests(pendingFilter, { take: 1 }))[1] : 0
+  const applicationsPending = actor.platformAdmin ? (await pendingApplicationsSplit(container)).production.pending : 0
   const status = actor.platformAdmin || businesses.length ? "active" : app?.status === "pending" ? "application_pending" : app?.status === "rejected" ? "application_rejected" : "no_access"
   // Additive (2026-11-29): account routing for onboarding, phone verification and business verification.
   const routing = await accountRouting(container, actor, businesses, app, u)

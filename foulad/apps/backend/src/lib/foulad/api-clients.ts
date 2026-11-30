@@ -4,6 +4,7 @@ import { ALL_SCOPES, READ_ONLY_SCOPES, hasRole, type Actor } from "./authz"
 import { generateSecret } from "./keys"
 import { resolveTenant } from "./pipeline"
 import { TENANT_MODULE } from "../../modules/tenant"
+import { hasTestIdentityFlag, isFlaggedTestBusiness } from "./production-metrics"
 
 type Container = any
 
@@ -38,18 +39,22 @@ export async function listApiClients(container: Container, actor: Actor, filter:
 export async function issueApiClient(container: Container, actor: Actor, b: z.infer<typeof IssueApiClientBody>) {
   if (actor.type !== "user") throw new FouladError("forbidden", "Credentials can only be issued by a person")
   const resolved: any[] = []
+  let allTestBusinesses = true
   for (const t of b.tenants) {
     const tenant = await resolveTenant(container, t.tenant)
     if (!tenant || !hasRole(actor, tenant.id, "owner")) throw new FouladError("tenant_forbidden", `Not an owner of ${t.tenant}`)
     resolved.push({ tenant_id: tenant.id, role: t.role })
+    if (!isFlaggedTestBusiness(tenant)) allTestBusinesses = false
   }
+  // Authoritative QA flag (production-metrics.ts): issued by a test identity, or granted on test businesses only.
+  const testIdentity = actor.qaSession === true || allTestBusinesses || (await hasTestIdentityFlag(container, actor.id))
   const scopes = b.preset === "read_only" ? READ_ONLY_SCOPES : b.preset === "operator" ? OPERATOR_SCOPES : b.scopes ?? []
   if (!scopes.length) throw new FouladError("invalid_input", "At least one scope is required")
   const secret = generateSecret(b.kind === "integration" ? "int" : "ai")
   const svc = container.resolve(TENANT_MODULE)
   const client = await svc.createApiClients({
     name: b.name, kind: b.kind, key_prefix: secret.prefix, key_hash: secret.hash, scopes: { scopes },
-    created_by: actor.id, expires_at: new Date(Date.now() + b.expires_in_days * 864e5),
+    created_by: actor.id, expires_at: new Date(Date.now() + b.expires_in_days * 864e5), test_identity: testIdentity,
   })
   await svc.createTenantMembers(resolved.map((r) => ({ ...r, actor_type: "api_client", actor_id: client.id })))
   return {

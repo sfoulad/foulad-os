@@ -58,11 +58,15 @@ describe("platform customer directory", () => {
 })
 
 describe("platform statistics", () => {
-  it("24-hour operations leave out QA sessions and test businesses", async () => {
+  it("24-hour operations leave out QA sessions, test businesses and test identities (authoritative flags)", async () => {
     let sql = ""
-    await operationsByChannel({ resolve: () => ({ raw: async (q: string) => ((sql = q), { rows: [] }) }) }, new Date())
-    expect(sql).toContain("a.channel not like '%.qa'")
-    expect(sql).toContain("tx.handle like 'qa-%'")
+    const rows = [{ channel: "app", status: "success", qa: false, calls: 2 }, { channel: "app.qa", status: "denied", qa: true, calls: 5 }]
+    const out = await operationsByChannel({ resolve: () => ({ raw: async (q: string) => ((sql = q), { rows }) }) }, new Date())
+    expect(out).toEqual([{ channel: "app", status: "success", calls: 2 }])
+    expect(sql).toContain("a.channel like '%.qa'")
+    expect(sql).toContain("settings->>'test_business'")
+    expect(sql).toContain("sedra_qa_identity")
+    expect(sql).not.toContain("handle")
   })
   it("a test business's live ledger is never Sedra revenue", async () => {
     let sql = ""
@@ -84,13 +88,16 @@ describe("platform statistics", () => {
     }
     const devices = { listDevices: async () => [{ id: "d1", tenant_id: "t_qa", status: "active" }, { id: "d2", tenant_id: "t_real", status: "active" }] }
     const access = { listAndCountVendorApplications: async () => [[], 0] }
-    const pg = { raw: async () => ({ rows: [] }) }
+    // Recent activity comes from one classified query that leaves QA rows out (production-metrics.ts).
+    let recentSql = ""
+    const pg = { raw: async (q: string) => (/order by a\.created_at desc/.test(q) ? ((recentSql = q), { rows: [{ id: "a3", tenant_id: "t_real", channel: "app", qa: false }] }) : { rows: [] }) }
     const scope = { resolve: (k: string) => ({ [TENANT_MODULE]: tenants, [AGENT_GOVERNANCE_MODULE]: gov, [DEVICE_MODULE]: devices, [APP_ACCESS_MODULE]: access, [ContainerRegistrationKeys.PG_CONNECTION]: pg } as any)[k] }
     const r: any = await (overview as any)({ scope, query: {} })
     expect(r.businesses).toMatchObject({ total: 1, test_businesses: 1 })
     expect(r.ai_and_integrations).toMatchObject({ active: 1, revoked: 1, test_credentials: 1 })
     expect(r.devices).toMatchObject({ total: 1, test_devices: 1 })
     expect(r.recent_activity.map((a: any) => a.id)).toEqual(["a3"])
+    expect(recentSql).toMatch(/and not \(a\.channel like '%\.qa' or a\.tenant_id in \(select id from qa_tenant\)/)
   })
   it("audit rows of a QA session carry the .qa channel tag", async () => {
     const createAuditLogs = jest.fn(async () => ({}))
