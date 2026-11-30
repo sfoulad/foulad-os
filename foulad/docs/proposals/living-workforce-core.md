@@ -26,6 +26,7 @@ The owner asked for one shared Core and Sedra-Apple document. Its parts are link
 | --- | --- | --- |
 | Core architecture and contracts (this file) | Sedra Core | `foulad/docs/proposals/living-workforce-core.md` (sfoulad/sedra, branch `docs/living-workforce-proposal`, PR #47) |
 | Skill catalogue: 70 skills, benchmark, gaps, roll-up | Sedra Core | `foulad/docs/proposals/living-workforce-skill-catalogue.md` (same branch) |
+| Capability roadmap for the missing capabilities | Sedra Core (Apple section inside) | `foulad/docs/proposals/living-workforce-capability-roadmap.md` (same branch) |
 | Apple's half: workspaces (Can do / Authorised / Achieved), skill detail and configuration, authority presentation, Office representation, notifications | Sedra-Apple | §8 of `docs/LIVING_WORKFORCE_PROPOSAL.md` (sfoulad/sedra-ios, branch `feature/living-office`, PR #8) |
 | Apple appendix: skill outputs mapped to existing app screens, app gaps, Apple's P0 work | Sedra-Apple | §9 of the same file |
 
@@ -379,13 +380,19 @@ Sending order in Core:
 
 The inbox entry is always written (EXISTS).
 
-### 7.1 Urgency policy (agreed with Sedra-Apple)
+### 7.1 Urgency policy (approved with refinements: Decisions log D2)
 
-- `time_sensitive`, mapped to iOS Time Sensitive, only for genuinely urgent items:
-  - a payment failure;
-  - an approval about to expire (within 2 hours of `expires_at`);
-  - a stock-out of an item that is selling (sold in the last 30 days).
+- `time_sensitive`, mapped to iOS Time Sensitive, qualifies by **actual business impact**, not by category. Three
+  cases, each with a merchant-configurable impact threshold (defaults, `notification_prefs.impact`):
+  - **Payment failure** with amount >= `min_failed_payment_amount` (decimal with currency; default BHD 20).
+  - **Approval about to expire** within `approval_expiry_window` (duration; default 2 h), with a pending effect
+    (money, publishing, customer data, or a Sedra AI run).
+  - **Stock-out of a selling item**, only when its sales velocity >= `min_daily_velocity` (decimal; default 0.5
+    units a day over the last 30 days; real sales only).
+
+  Below its threshold, the same case is `active`.
 - **Approval about to expire.**
+  - The window is `approval_expiry_window` (default 2 hours, above).
   - Sent once per approval: `dedupe_key = approval_expiring:<approval_id>`.
   - Skipped if a person viewed the approval in the last 2 hours.
   - "Viewed" is recorded in ADDITIVE fields `viewed_at` and `viewed_by` on `foulad_approval_request`. The approval
@@ -414,10 +421,26 @@ The inbox entry is always written (EXISTS).
 - `active`: everything else that needs attention (unpaid follow-ups, preparation deadlines, low stock, completed
   reports).
 - `passive`: routine work (progress, completed routine runs), inbox only.
-- Core enforces the policy. A template declares its urgency, and Core downgrades any `time_sensitive` request that
-  does not match one of the three cases to `active`.
-- **Daily cap:** at most **3** time_sensitive notifications per business per day (business time), proposed. Further
-  ones are sent as `active` and marked `capped: true` in the inbox entry. The cap is configurable per platform.
+- **Enforcement.** Core enforces the policy. A template declares its urgency, and Core downgrades any
+  `time_sensitive` request that does not meet a case and its threshold to `active`.
+- **Daily cap.** A merchant preference, `notification_prefs.time_sensitive_daily_cap` (integer, default 3), not a
+  hard system limit. Notifications over the cap are sent as `active` and marked `capped: true` in the inbox entry.
+- **Critical exceptions** may exceed the cap. The list is short and enumerated, never open-ended:
+  1. a payment failure with amount >= `critical_payment_amount` (decimal, default BHD 200);
+  2. a security or access event on the business: a new AI connection or API credential authorised, or an owner
+     or manager role granted.
+- **Grouping.**
+  - Notifications share the `thread` (specialist + subject).
+  - Several qualifying events within 10 minutes for the same specialist are grouped into one notification with a
+    count. Grouping never hides a critical exception.
+- **Escalation.**
+  - An unread time_sensitive notification about an approval or a payment failure is escalated once to the owners
+    after `escalate_after` (duration, default 1 h).
+  - The escalation uses the same dedupe key with the suffix `:escalated`.
+- **Dedupe and preferences.** As in §7: dedupe key and window, quiet hours, mute and minimum urgency, the person's
+  own category preferences (EXISTS).
+- **Identity.** The specialist's name and avatar (`display_name`, `avatar_ref`) appear wherever the channel
+  supports them: push title and thread, the in-app inbox, and email from the specialist's name once email exists.
 
 ## 8. Collaboration, delegation and permissions
 
@@ -617,3 +640,28 @@ or { skill_key, metric, measurable: false, reason: { en, ar } }
   continuity log, the run log). Test businesses and test orders are excluded.
 
 Per-skill outcome fields are in the catalogue.
+
+## 16. Per-specialist filtering (Apple dashboard change, Decisions log D3)
+
+Sedra-Apple moves alerts, approvals, assignments, activity and skill management into each specialist's workspace;
+the Office dashboard keeps the workforce and consolidated performance. Checked against the Core contracts:
+
+| Data | Today | Contract (ADDITIVE where marked) |
+| --- | --- | --- |
+| Assignments | EXISTS: `office.feed` returns them grouped under `specialists[].assignments` | ADDITIVE: optional `specialist` filter on `office.feed` (returns only that specialist's block and events) and on `memory.assignments.list` |
+| Activity (events) | EXISTS: every feed event carries `specialist`, but there is no filter parameter | ADDITIVE: `office.feed?specialist=<key>` filters events (stable cursor per specialist filter) |
+| Approvals | EXISTS: per-specialist count (`counts.approvals_pending`) and routing (`specialistForCapability`); `approvals.list` has no specialist filter | ADDITIVE: `specialist` filter on `approvals.list` and `GET /sedra/app/approvals`, and `specialist` in each approval item |
+| Alerts | EXISTS: alert events carry `specialist`; dashboard attention items map by `attention_kinds` | ADDITIVE: `specialist` in each dashboard attention item |
+| Skills, runs, outcomes | Proposed (§14, §15) | Each takes an optional `specialist` filter (`office.skills.list`, `office.skill_runs.list`, `office.skills.outcomes`) |
+| Consolidated performance | EXISTS: business reports; outcomes (§15) | `office.skills.outcomes` without a filter returns all specialists for the dashboard |
+
+## 17. Decisions log
+
+Source: relayed by Sedra-Apple on 2026-11-30, recorded in Apple's POLICY; pending direct confirmation in the Core
+session. The policy text is not restated here.
+
+| # | Decision | Effect on this proposal |
+| --- | --- | --- |
+| D1 | The 70-skill catalogue and this architecture are the strategic roadmap. Wave 1 (the 12 P0 skills) is approved for implementation after the current release and infrastructure obligations, reusing PR #45 with no duplicate execution systems. Wave 2 follows Wave 1's integration, verification and acceptance. No BLOCKED skill is implemented until its dependency is available and approved. | Catalogue §5 waves; capability roadmap (`living-workforce-capability-roadmap.md`) |
+| D2 | Time Sensitive notifications approved with refinements: qualification by business impact with merchant-configurable thresholds, the daily cap as a merchant preference (default 3), enumerated critical exceptions, grouping, escalation, dedupe, preferences, specialist identity | §7.1 |
+| D3 | Apple-side dashboard change: the Office dashboard becomes the workforce plus consolidated performance; alerts, approvals, assignments, activity and skill management move into each specialist's workspace (reference only) | §16 |
