@@ -217,6 +217,17 @@ async function sessionToken(env: Env, request: Request, o: { validate?: boolean 
   await putSession(env, sid, s)
   return { sid, access: s.access!, user_id: s.user_id ?? null, me }
 }
+/**
+ * After a successful Google or Apple sign-in, the authorization's provider nonces are used up: the Google lookup
+ * (gnonce:<commitment>) is deleted and both nonces are cleared, so a still-valid token from that sign-in cannot be
+ * posted again, and "Not you?" gets fresh nonces on the next sign-in page.
+ */
+async function burnProviderNonces(env: Env, s: string, st: AuthzState) {
+  if (st.google_nonce) await env.OAUTH_KV.delete(`gnonce:${await sha256hex(st.google_nonce)}`)
+  if (!st.google_nonce && !st.apple_nonce) return
+  delete st.google_nonce; delete st.apple_nonce
+  await putState(env, s, st)
+}
 async function signedIn(env: Env, request: Request, s: string, tokens: any) {
   if (!sessionsAllowed(env.PUBLIC_URL, env.SESSION_ENCRYPTION_KEY)) {
     // Never keep plaintext Sedra tokens: end the Sedra session that was just created.
@@ -453,6 +464,7 @@ export const authorizeHandler = {
       if (!csrfBody || csrfBody !== csrfCookie) return loginPage(env, request, s!, st, "Google sign-in could not be verified. Try again.")
       const r = await core(env, request, "/sedra/app/auth/google", { body: { id_token: f("credential"), nonce: st.google_nonce, device_name: DEVICE_NAME } })
       if (!r.ok || !r.json?.access_token) return loginPage(env, request, s!, st, errText(r.json, "Google sign-in failed."))
+      await burnProviderNonces(env, s!, st)
       return signedIn(env, request, s!, r.json)
     }
 
@@ -470,6 +482,7 @@ export const authorizeHandler = {
       try { const u = JSON.parse(f("user") || "null"); fullName = [u?.name?.firstName, u?.name?.lastName].filter(Boolean).join(" ") || undefined } catch {}
       const r = await core(env, request, "/sedra/app/auth/apple", { body: { identity_token: f("id_token"), nonce: st.apple_nonce, full_name: fullName, device_name: DEVICE_NAME } })
       if (!r.ok || !r.json?.access_token) return loginPage(env, request, s, st, errText(r.json, "Apple sign-in failed."))
+      await burnProviderNonces(env, s, st)
       return signedIn(env, request, s, r.json)
     }
 

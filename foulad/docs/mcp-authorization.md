@@ -57,6 +57,8 @@ binding, belongs to `…/mcp`, where those clients started. A Sedra API credenti
        listed in the cookie and `g_csrf_token` must match its cookie. The gateway then sends Core the RAW nonce, which
        no token contains; Core checks `token.nonce == SHA-256(raw)`, as for Apple.
      A provider token replayed into another browser therefore signs nobody in (no login CSRF or session swap).
+     A successful Google or Apple sign-in uses up the authorization's nonces (the `gnonce:` lookup is deleted and both
+     nonces are cleared): the same token cannot be posted again, and "Not you?" gets fresh nonces.
    - Email sign-in codes are rate-limited per IP and per authorization.
    - Fail closed: on https, without `SESSION_ENCRYPTION_KEY` (32+ characters) every sign-in is refused with a 503
      page before anything reaches Core, so production never stores plaintext Sedra tokens. Connect codes still work.

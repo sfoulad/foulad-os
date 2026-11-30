@@ -140,6 +140,44 @@ test("Google: the ID token's nonce (SHA-256 of the raw nonce) names the authoriz
   assert.equal((await post(env, `/authorize/google?s=${A}`, { credential: idToken(HA), g_csrf_token: "t" }, `g_csrf_token=t; __Host-sedra_login=${A}`)).status, 403)
 })
 
+test("a successful Google or Apple sign-in uses up the authorization's nonces: no re-post, and fresh nonces afterwards", async () => {
+  const env = await setup()
+  const HA = sha("googleNonceA0123456789abc")
+  const g = () => post(env, "/authorize/google", { credential: idToken(HA), g_csrf_token: "t" }, `g_csrf_token=t; __Host-sedra_login=${A}`)
+  assert.equal((await g()).status, 303)
+  // The lookup and both nonces are gone.
+  assert.equal(await env.OAUTH_KV.get(`gnonce:${HA}`), null)
+  const st = JSON.parse(await env.OAUTH_KV.get(`authz:${A}`))
+  assert.equal(st.google_nonce, undefined)
+  assert.equal(st.apple_nonce, undefined)
+  // The same, still-valid Google token posted again (even with the binding restored, as after "Not you?") is refused
+  // before Core is asked.
+  calls.length = 0
+  assert.equal((await g()).status, 400)
+  assert.ok(!calls.some((u) => u.endsWith("/auth/google")))
+  // Apple: the same for a re-posted Apple token.
+  const a = () => post(env, "/authorize/apple", { state: A, id_token: "apple.id.token" }, `__Host-sedra_login=${A}`)
+  assert.equal((await a()).status, 400)
+  assert.ok(!calls.some((u) => u.endsWith("/auth/apple")))
+  // The next sign-in page (e.g. after "Not you?") issues fresh nonces, which differ from the used ones.
+  const page = await authorizeHandler.fetch(new Request(`${PROD}/authorize/resume?s=${A}`, { headers: { cookie: `__Host-sedra_login=${A}` } }), env)
+  assert.equal(page.status, 200)
+  const html = await page.text()
+  const fresh = JSON.parse(await env.OAUTH_KV.get(`authz:${A}`))
+  assert.ok(fresh.google_nonce && fresh.google_nonce !== "googleNonceA0123456789abc")
+  assert.ok(fresh.apple_nonce && fresh.apple_nonce !== "apple-raw-nonce-A")
+  assert.ok(html.includes(`data-nonce="${sha(fresh.google_nonce)}"`))
+  assert.equal(await env.OAUTH_KV.get(`gnonce:${sha(fresh.google_nonce)}`), A)
+
+  // Apple first, on the other authorization: its nonces and Google lookup are used up as well.
+  const HB = sha("googleNonceB0123456789abc")
+  assert.equal((await post(env, "/authorize/apple", { state: B, id_token: "apple.id.token" }, `__Host-sedra_login=${B}`)).status, 303)
+  const stB = JSON.parse(await env.OAUTH_KV.get(`authz:${B}`))
+  assert.equal(stB.apple_nonce, undefined)
+  assert.equal(stB.google_nonce, undefined)
+  assert.equal(await env.OAUTH_KV.get(`gnonce:${HB}`), null)
+})
+
 test("production without SESSION_ENCRYPTION_KEY refuses sign-in before calling Core (fail closed)", async () => {
   const env = await setup({ SESSION_ENCRYPTION_KEY: undefined })
   calls.length = 0
