@@ -2,25 +2,25 @@
  * Checkout authentication notice (pure, unit-tested). Core decides the policy for the cart (the strictest business
  * in it) and enforces it on payment and completion; the storefront explains it BEFORE collecting contact and
  * address details, in English and Arabic, from GET /store/sedra/carts/:id/checkout-policy.
- * A business that requires sign-in also requires a verified email (owner decision 2026-11-30): a password-only
- * account must verify its email with an email code, Google or Apple before it can order.
+ * A business that requires sign-in also requires a verified contact (owner decisions 2026-11-30): a password-only
+ * account must verify an email (email code, Google or Apple) or a phone number before it can order.
  */
 type Bi = { en: string; ar: string }
 
 export type CartCheckoutPolicy = {
   sign_in_required: boolean
   sign_in_available: boolean
-  /** A requirement also needs the account's email proven. */
-  verified_email_required?: boolean
+  /** A requirement also needs a verified contact (email or phone) on the account. */
+  verified_contact_required?: boolean
   reason: null | "business_policy" | "marketplace_strictest" | "sign_in_unavailable"
   businesses: { handle: string; name: string }[]
-  /** Email and password registration is open (the account still has to verify its email before ordering). */
+  /** Email and password registration is open (the account still has to verify a contact before ordering). */
   password_registration?: boolean
   may_checkout: boolean
-  refusal_reason: null | "sign_in_required" | "cart_not_signed_in" | "sign_in_unavailable" | "email_unverified"
+  refusal_reason: null | "sign_in_required" | "cart_not_signed_in" | "sign_in_unavailable" | "contact_unverified"
   /** Core's wording for this shopper (single source of the copy). */
   user_message?: Bi | null
-  /** Core's note that a password account must verify its email (shown with a sign-in request). */
+  /** Core's note that a password account must verify a contact (shown with a sign-in request). */
   registration_note?: Bi | null
 }
 
@@ -29,7 +29,7 @@ export type CheckoutNotice = {
   block: boolean
   /** true: offer the sign-in link. */
   signIn: boolean
-  /** true: offer the verify-email link (the sign-in choices: email code, Google, Apple). */
+  /** true: offer the verify link (the sign-in choices: email code, Google, Apple, phone). */
   verify: boolean
   /** true: offer the email and password registration link (/account/register?next=/checkout). */
   register: boolean
@@ -48,11 +48,11 @@ export function checkoutNotice(p: CartCheckoutPolicy | null, locale: "en" | "ar"
   if (p.may_checkout) return NONE
   if (p.reason === "sign_in_unavailable" || !p.sign_in_available) {
     // Wording comes from Core (CHECKOUT_AUTH_COPY); the fallback only covers an older API. No registration link:
-    // a new password account could not verify its email while no sign-in method is live.
+    // a new password account could not verify a contact while no eligible method is operational.
     return { ...NONE, block: true, message: pick(p.user_message, ar) ?? (ar ? "يتطلب هذا المتجر حسابًا لإتمام الطلب." : "This store requires an account to order.") }
   }
-  if (p.refusal_reason === "email_unverified") {
-    return { ...NONE, block: true, verify: true, message: pick(p.user_message, ar) ?? (ar ? "أكّد بريدك الإلكتروني لإتمام طلبك." : "Verify your email to place your order.") }
+  if (p.refusal_reason === "contact_unverified") {
+    return { ...NONE, block: true, verify: true, message: pick(p.user_message, ar) ?? (ar ? "أكّد بريدك الإلكتروني أو رقم هاتفك لإتمام طلبك." : "Verify your email or phone number to place your order.") }
   }
   if (p.refusal_reason === "cart_not_signed_in" && loggedIn) {
     return { ...NONE, block: true, signIn: true, message: ar ? "هذه السلة ليست مرتبطة بحسابك. سجّل الدخول بالحساب الصحيح لإتمام الطلب." : "This cart is not linked to your account. Sign in with the right account to place your order." }

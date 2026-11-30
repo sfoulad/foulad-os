@@ -33,11 +33,11 @@
 
 Rare case ([ADR 0016](adr/0016-checkout-authentication-policy.md)): a guest started paying, then the business
 switched to "sign-in required" (or customer sign-in went offline) before the payment provider's webhook arrived.
-Completion is refused (`Reason: sign_in_required` or `Reason: sign_in_unavailable` in the backend log) and no
+Completion is refused (`Reason: sign_in_required`, `Reason: sign_in_unavailable` or `Reason: contact_unverified` in the backend log) and no
 order exists. Payment sessions created after the switch are refused up front, so only sessions started before it
 are affected.
 
-1. **Find it.** Search the backend logs (`railway logs --service sedra-backend`) for `Reason: sign_in_` and note
+1. **Find it.** Search the backend logs (`railway logs --service sedra-backend`) for `Reason: sign_in_` and `Reason: contact_unverified` and note
    the cart id, or list carts with a paid session and no order (read-only, platform admin):
    ```sql
    select c.id as cart_id, c.email, ps.id as session_id, ps.provider_id, ps.status, ps.amount, ps.currency_code,

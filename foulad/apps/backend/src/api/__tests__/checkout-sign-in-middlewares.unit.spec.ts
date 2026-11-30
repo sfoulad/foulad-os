@@ -4,7 +4,7 @@
  */
 const providers = jest.fn()
 const proven = jest.fn(async (..._a: any[]) => true)
-jest.mock("../../lib/foulad/customer-auth", () => ({ ...jest.requireActual("../../lib/foulad/customer-auth"), customerProviders: () => providers(), customerHasProvenEmail: (...a: any[]) => proven(...a) }))
+jest.mock("../../lib/foulad/customer-auth", () => ({ ...jest.requireActual("../../lib/foulad/customer-auth"), customerOperationalMethods: () => providers(), customerHasVerifiedContact: (...a: any[]) => proven(...a) }))
 const tenantsOfCart = jest.fn()
 const cartOfPaymentCollection = jest.fn()
 jest.mock("../../lib/foulad/onboarding/commercial-gate", () => ({
@@ -96,11 +96,11 @@ describe("payment-session guard", () => {
     expect(await run(checkoutSignInSessionGuard, sreq(owned))).toMatchObject({ next: false, status: 401, body: { error: { details: { reason: "sign_in_required" } } } })
     expect(await run(checkoutSignInSessionGuard, sreq(owned, "cus_2"))).toMatchObject({ next: false, status: 403, body: { error: { details: { reason: "cart_not_signed_in" } } } })
   })
-  it("owner decision: the signed-in owner of a password-only account cannot start a session (403 email_unverified)", async () => {
+  it("owner decision: the signed-in owner of a password-only account cannot start a session (403 contact_unverified)", async () => {
     cartOfPaymentCollection.mockResolvedValue("cart_1")
     tenantsOfCart.mockResolvedValue(["strict"])
     proven.mockResolvedValueOnce(false)
-    expect(await run(checkoutSignInSessionGuard, sreq(owned, "cus_1"))).toMatchObject({ next: false, status: 403, body: { code: "sign_in_required", error: { details: { reason: "email_unverified" } } } })
+    expect(await run(checkoutSignInSessionGuard, sreq(owned, "cus_1"))).toMatchObject({ next: false, status: 403, body: { code: "sign_in_required", error: { details: { reason: "contact_unverified" } } } })
   })
   it("a failed marketplace lookup fails closed (503), never lets the session start", async () => {
     cartOfPaymentCollection.mockResolvedValue("cart_1")
@@ -126,10 +126,10 @@ describe("cart completion guard", () => {
     tenantsOfCart.mockResolvedValue(["strict"])
     expect(await run(checkoutSignInGuard, req({ id: "cart_1", customer_id: "cus_1", customer: { has_account: true } }, "cus_2"))).toMatchObject({ next: false, status: 403, body: { error: { details: { reason: "cart_not_signed_in" } } } })
   })
-  it("owner decision: the signed-in owner of a password-only account cannot complete (403 email_unverified)", async () => {
+  it("owner decision: the signed-in owner of a password-only account cannot complete (403 contact_unverified)", async () => {
     tenantsOfCart.mockResolvedValue(["strict"])
     proven.mockResolvedValueOnce(false)
-    expect(await run(checkoutSignInGuard, req({ id: "cart_1", customer_id: "cus_1", customer: { has_account: true, email: "a@x.com" } }, "cus_1"))).toMatchObject({ next: false, status: 403, body: { error: { details: { reason: "email_unverified" } } } })
+    expect(await run(checkoutSignInGuard, req({ id: "cart_1", customer_id: "cus_1", customer: { has_account: true, email: "a@x.com" } }, "cus_1"))).toMatchObject({ next: false, status: 403, body: { error: { details: { reason: "contact_unverified" } } } })
   })
   it("the signed-in owner completes", async () => {
     tenantsOfCart.mockResolvedValue(["strict"])
@@ -152,17 +152,17 @@ describe("GET /store/sedra/carts/:id/checkout-policy (read before checkout detai
   it("marketplace cart with one vendor requiring sign-in: reason marketplace_strictest, explicit public fields only", async () => {
     tenantsOfCart.mockResolvedValue(["shop", "strict"])
     const o = await get({ id: "cart_1", customer_id: null })
-    expect(o.body).toEqual({ checkout: { sign_in_required: true, sign_in_available: true, reason: "marketplace_strictest", businesses: [{ handle: "strict", name: "strict" }], sign_in_methods: LIVE, verified_email_required: true, password_registration: true, may_checkout: false, refusal_reason: "sign_in_required", user_message: { en: "Sign in to place your order", ar: "سجّل الدخول لإتمام طلبك" }, registration_note: { en: "You can create an account with a password, but you need to verify its email before you order.", ar: "يمكنك إنشاء حساب بكلمة مرور، لكن يلزم تأكيد بريده الإلكتروني قبل الطلب." } } })
+    expect(o.body).toEqual({ checkout: { sign_in_required: true, sign_in_available: true, reason: "marketplace_strictest", businesses: [{ handle: "strict", name: "strict" }], sign_in_methods: LIVE, verified_contact_required: true, password_registration: true, may_checkout: false, refusal_reason: "sign_in_required", user_message: { en: "Sign in to place your order", ar: "سجّل الدخول لإتمام طلبك" }, registration_note: { en: "You can create an account with a password, but you need to verify an email or phone number before you order.", ar: "يمكنك إنشاء حساب بكلمة مرور، لكن يلزم تأكيد بريد إلكتروني أو رقم هاتف قبل الطلب." } } })
   })
   it("default business: guest checkout, no notice", async () => {
     tenantsOfCart.mockResolvedValue(["shop"])
     expect((await get({ id: "cart_1" })).body.checkout).toMatchObject({ sign_in_required: false, reason: null, may_checkout: true })
   })
-  it("signed-in password-only owner: email_unverified before any checkout details", async () => {
+  it("signed-in password-only owner: contact_unverified before any checkout details", async () => {
     tenantsOfCart.mockResolvedValue(["strict"])
     proven.mockResolvedValueOnce(false)
     const o = await get({ id: "cart_1", customer_id: "cus_1", customer: { has_account: true, email: "a@x.com" } }, "cus_1")
-    expect(o.body.checkout).toMatchObject({ may_checkout: false, refusal_reason: "email_unverified", verified_email_required: true, user_message: { en: expect.stringMatching(/^Verify your email/) } })
+    expect(o.body.checkout).toMatchObject({ may_checkout: false, refusal_reason: "contact_unverified", verified_contact_required: true, user_message: { en: expect.stringMatching(/^Verify your email/) } })
   })
   it("no sign-in method live: reason sign_in_unavailable", async () => {
     tenantsOfCart.mockResolvedValue(["strict"])

@@ -1,12 +1,12 @@
 const providers = jest.fn(() => ({ email: true, apple: false, google: false, phone: false }))
 const proven = jest.fn(async (..._a: any[]) => true)
-jest.mock("../customer-auth", () => ({ customerProviders: () => providers(), customerHasProvenEmail: (...a: any[]) => proven(...a) }))
+jest.mock("../customer-auth", () => ({ customerOperationalMethods: () => providers(), customerHasVerifiedContact: (...a: any[]) => proven(...a) }))
 const tenantsOfCart = jest.fn()
 jest.mock("../onboarding/commercial-gate", () => ({ tenantsOfCart: (...a: any[]) => tenantsOfCart(...a) }))
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { DEVICE_MODULE } from "../../../modules/device"
-import { CHECKOUT_AUTH_COPY, cartCheckoutNotice, cartSignInCheck, checkoutPolicy, checkoutPolicyOfCart, mayCompleteCart, resolveCheckoutPolicy, setGuestCheckout, signInRefusal, signInRefusalMessage, signInRequiredBody } from "../checkout-policy"
+import { CHECKOUT_AUTH_COPY, checkoutPolicySummary, cartCheckoutNotice, cartSignInCheck, checkoutPolicy, checkoutPolicyOfCart, mayCompleteCart, resolveCheckoutPolicy, setGuestCheckout, signInRefusal, signInRefusalMessage, signInRequiredBody } from "../checkout-policy"
 
 const LIVE = { email: true, apple: false, google: false, phone: false }
 const NONE = { email: false, apple: false, google: false, phone: false }
@@ -31,13 +31,27 @@ describe("checkout sign-in policy", () => {
     const p: any = resolveCheckoutPolicy({ checkout: { guest_checkout: false } }, NONE, false)
     expect(p).toMatchObject({ guest_checkout: false, sign_in_required: true, sign_in_available: false, checkout_blocked_reason: "sign_in_unavailable" })
     expect(p.warning).toBe(CHECKOUT_AUTH_COPY.merchant_unavailable)
-    expect(p.warning).toMatch(/verified email/)
+    expect(p.warning).toMatch(/no eligible customer sign-in method .* is operational right now, so checkout is refused/)
     expect(p.not_enforced_reason).toBeUndefined()
   })
-  it("phone sign-in proves no email, so it does not make a requirement satisfiable (decision 4)", () => {
+  it("an operational (production) phone method makes a requirement satisfiable (decision 2)", () => {
     const p: any = resolveCheckoutPolicy({ checkout: { guest_checkout: false } }, { email: false, apple: false, google: false, phone: true }, false)
-    expect(p).toMatchObject({ sign_in_required: true, sign_in_available: false, checkout_blocked_reason: "sign_in_unavailable" })
-    expect(p.sign_in_methods.phone).toBe(true)
+    expect(p).toMatchObject({ sign_in_required: true, sign_in_available: true })
+    expect(p.checkout_blocked_reason).toBeUndefined()
+  })
+  it("operational methods come from Core: test-number-only phone does not count (decision 2)", () => {
+    const real = jest.requireActual("../customer-auth")
+    const env = { ...process.env }
+    try {
+      process.env.FIREBASE_PROJECT_ID = "p"; process.env.CUSTOMER_PHONE_SIGNIN = "1"; process.env.SEDRA_PHONE_VERIFICATION = "1"
+      delete process.env.SEDRA_PHONE_PRODUCTION
+      expect(real.customerProviders().phone).toBe(true)
+      expect(real.customerOperationalMethods().phone).toBe(false)
+      process.env.SEDRA_PHONE_PRODUCTION = "1"
+      expect(real.customerOperationalMethods().phone).toBe(true)
+    } finally {
+      process.env = env
+    }
   })
   it("default for a new business is guest checkout, also with no sign-in method live (decision 1)", () => {
     for (const m of [LIVE, NONE]) expect(checkoutPolicy({ settings: {} }, m, {})).toMatchObject({ guest_checkout: true, sign_in_required: false, source: "platform_default" })
@@ -70,12 +84,31 @@ describe("setGuestCheckout", () => {
     await setGuestCheckout(f.c, "t1", null, LIVE)
     expect(f.updates[0].settings.checkout).toEqual({})
   })
-  it("stores the merchant's requirement while customers cannot sign in, with a warning that checkout is refused", async () => {
-    const f = fake({})
-    const p: any = await setGuestCheckout(f.c, "t1", false, NONE)
-    expect(f.updates[0].settings).toEqual({ checkout: { guest_checkout: false } })
-    expect(p).toMatchObject({ sign_in_required: true, sign_in_available: false, checkout_blocked_reason: "sign_in_unavailable" })
-    expect(p.warning).toBe(CHECKOUT_AUTH_COPY.merchant_unavailable)
+  it("decision 4: requiring sign-in while no eligible method is operational is refused, nothing stored", async () => {
+    const f = fake({ checkout: { guest_checkout: true } })
+    await expect(setGuestCheckout(f.c, "t1", false, NONE)).rejects.toMatchObject({ code: "conflict", details: { reason: "no_eligible_sign_in_method" } })
+    expect(f.updates).toEqual([])
+    try { await setGuestCheckout(f.c, "t1", false, NONE) } catch (e: any) {
+      const j = e.toJSON()
+      expect(j.user_message.en).toMatch(/can't require customers to sign in yet/)
+      expect(j.user_message.ar).toMatch(/لا يمكنك اشتراط تسجيل دخول العملاء/)
+    }
+  })
+  it("decision 4: turning the requirement off (or back to the default) always works, also with no method operational", async () => {
+    const f = fake({ checkout: { guest_checkout: false } })
+    expect((await setGuestCheckout(f.c, "t1", true, NONE)).guest_checkout).toBe(true)
+    await setGuestCheckout(f.c, "t1", null, NONE)
+    expect(f.updates).toHaveLength(2)
+  })
+  it("decision 4: platform admins see the persistent warning on the business detail", () => {
+    expect(checkoutPolicySummary({ settings: { checkout: { guest_checkout: false } } }, NONE)).toEqual({ sign_in_required: true, sign_in_available: false, source: "business", checkout_blocked_reason: "sign_in_unavailable", warning: CHECKOUT_AUTH_COPY.merchant_unavailable })
+    expect(checkoutPolicySummary({ settings: {} }, NONE)).toMatchObject({ sign_in_required: false, checkout_blocked_reason: null, warning: null })
+  })
+  it("decision 4: an existing stored requirement is kept as is and reported with a persistent warning (never rewritten)", () => {
+    const stored = { checkout: { guest_checkout: false } }
+    const p: any = checkoutPolicy({ settings: stored }, NONE, {})
+    expect(stored).toEqual({ checkout: { guest_checkout: false } })
+    expect(p).toMatchObject({ sign_in_required: true, sign_in_available: false, checkout_blocked_reason: "sign_in_unavailable", warning: CHECKOUT_AUTH_COPY.merchant_unavailable })
   })
 })
 
@@ -94,10 +127,10 @@ describe("mayCompleteCart", () => {
     expect(await mayCompleteCart(container({ id: "c1", customer_id: null }), "c1", blocked, null)).toEqual({ ok: false, reason: "sign_in_unavailable" })
     expect(await mayCompleteCart(container({ id: "c1", customer_id: "cus_2", customer: { has_account: true } }), "c1", blocked, "cus_1")).toEqual({ ok: false, reason: "sign_in_unavailable" })
   })
-  it("owner decision: a signed-in owner whose email is not proven (password-only) is refused with email_unverified", async () => {
+  it("owner decision: a signed-in owner whose email is not proven (password-only) is refused with contact_unverified", async () => {
     proven.mockResolvedValueOnce(false)
     const cart = { id: "c1", customer_id: "cus_1", customer: { has_account: true, email: "a@outlook.com" } }
-    expect(await mayCompleteCart(container(cart), "c1", required, "cus_1")).toEqual({ ok: false, reason: "email_unverified" })
+    expect(await mayCompleteCart(container(cart), "c1", required, "cus_1")).toEqual({ ok: false, reason: "contact_unverified" })
     expect(proven).toHaveBeenLastCalledWith(expect.anything(), "cus_1")
   })
   it("only the signed-in owner of the cart, with an account, passes", async () => {
@@ -135,10 +168,10 @@ describe("cart-level rule (payment webhooks, payment sessions)", () => {
     tenantsOfCart.mockResolvedValue(["market", "shop", "strict"])
     expect((await checkoutPolicyOfCart(make(null).c, "c1"))?.sign_in_required).toBe(true)
   })
-  it("owner decision: a registered account cart without a proven email is refused with email_unverified (webhook path)", async () => {
+  it("owner decision: a registered account cart without a proven email is refused with contact_unverified (webhook path)", async () => {
     tenantsOfCart.mockResolvedValue(["strict"])
     proven.mockResolvedValue(false)
-    expect(await cartSignInCheck(make({ id: "c1", customer_id: "cus_1", customer: { has_account: true, email: "a@x.com" } }).c, "c1")).toMatchObject({ ok: false, reason: "email_unverified" })
+    expect(await cartSignInCheck(make({ id: "c1", customer_id: "cus_1", customer: { has_account: true, email: "a@x.com" } }).c, "c1")).toMatchObject({ ok: false, reason: "contact_unverified" })
     // a vend transaction for this cart still exempts it (no shopper)
     expect((await cartSignInCheck(make({ id: "c1", customer_id: "cus_1", customer: { has_account: true } }, [{ id: "v1", cart_id: "c1" }]).c, "c1")).ok).toBe(true)
     proven.mockResolvedValue(true)
@@ -202,23 +235,24 @@ describe("cart-level rule (payment webhooks, payment sessions)", () => {
     providers.mockReturnValue(NONE)
     expect(await cartCheckoutNotice(make({ id: "c1", customer_id: null }).c, "c1", null)).toMatchObject({ sign_in_required: true, sign_in_available: false, reason: "sign_in_unavailable", may_checkout: false, refusal_reason: "sign_in_unavailable", password_registration: true, user_message: CHECKOUT_AUTH_COPY.shopper.sign_in_unavailable(NONE).user_message })
   })
-  it("cart notice before checkout details: a signed-in password-only owner sees email_unverified with how to verify", async () => {
+  it("cart notice before checkout details: a signed-in password-only owner sees contact_unverified with how to verify", async () => {
     tenantsOfCart.mockResolvedValue(["strict"])
     proven.mockResolvedValue(false)
     const n = await cartCheckoutNotice(make({ id: "c1", customer_id: "cus_1", customer: { has_account: true, email: "a@x.com" } }).c, "c1", "cus_1")
-    expect(n).toMatchObject({ sign_in_required: true, verified_email_required: true, may_checkout: false, refusal_reason: "email_unverified", registration_note: null })
-    expect(n.user_message?.en).toBe("Verify your email to place your order: sign in with an email code.")
+    expect(n).toMatchObject({ sign_in_required: true, verified_contact_required: true, may_checkout: false, refusal_reason: "contact_unverified", registration_note: null })
+    expect(n.user_message?.en).toBe("Verify your email or phone number to place your order: sign in with an email code.")
     proven.mockResolvedValue(true)
   })
-  it("email_unverified wording follows the live methods; with no email code, Google or Apple there is no way to verify", () => {
-    const all = { email: true, apple: true, google: true, phone: false }
-    expect(signInRefusal("email_unverified", all).body.error.user_message.en).toBe("Verify your email to place your order: sign in with an email code, Google or Apple.")
-    expect(signInRefusal("email_unverified", { ...all, email: false }).body.error.user_message.en).toBe("Verify your email to place your order: sign in with Google or Apple.")
-    expect(signInRefusal("email_unverified", { ...all, email: false }).body.error.user_message.ar).toMatch(/Google أو Apple/)
-    const none: any = signInRefusal("email_unverified", { email: false, apple: false, google: false, phone: true })
+  it("contact_unverified wording follows the operational methods; with none there is no way to verify", () => {
+    const all = { email: true, apple: true, google: true, phone: true }
+    expect(signInRefusal("contact_unverified", all).body.error.user_message.en).toBe("Verify your email or phone number to place your order: sign in with an email code, Google, Apple or a phone code.")
+    expect(signInRefusal("contact_unverified", { ...all, email: false, phone: false }).body.error.user_message.en).toBe("Verify your email or phone number to place your order: sign in with Google or Apple.")
+    expect(signInRefusal("contact_unverified", { ...all, email: false, phone: false }).body.error.user_message.ar).toMatch(/Google أو Apple/)
+    expect(signInRefusal("contact_unverified", { email: false, apple: false, google: false, phone: true }).body.error.user_message.ar).toMatch(/رمز يُرسل إلى هاتفك/)
+    const none: any = signInRefusal("contact_unverified", { email: false, apple: false, google: false, phone: false })
     expect(none.body.error.user_message.en).toMatch(/verification isn't available right now\. Please contact the store/)
-    expect(none).toMatchObject({ status: 403, body: { code: "sign_in_required", error: { code: "forbidden", details: { reason: "email_unverified" } } } })
-    expect(signInRefusalMessage("email_unverified", all)).toMatch(/Reason: email_unverified$/)
+    expect(none).toMatchObject({ status: 403, body: { code: "sign_in_required", error: { code: "forbidden", details: { reason: "contact_unverified" } } } })
+    expect(signInRefusalMessage("contact_unverified", all)).toMatch(/Reason: contact_unverified$/)
   })
   it("registration note: shown to a shopper who must sign in while password registration is open", async () => {
     tenantsOfCart.mockResolvedValue(["strict"])
@@ -236,7 +270,7 @@ describe("cart-level rule (payment webhooks, payment sessions)", () => {
     expect(u.body.error.user_message.ar).toMatch(/غير متاح حاليًا/)
     expect(u.body.error.details.password_registration).toBe(true)
     expect(signInRefusalMessage("sign_in_unavailable")).toMatch(/Reason: sign_in_unavailable$/)
-    for (const r of ["sign_in_required", "cart_not_signed_in", "sign_in_unavailable", "email_unverified"] as const) {
+    for (const r of ["sign_in_required", "cart_not_signed_in", "sign_in_unavailable", "contact_unverified"] as const) {
       const um = signInRefusal(r, LIVE).body.error.user_message
       expect(Object.keys(um).sort()).toEqual(["ar", "en"])
     }

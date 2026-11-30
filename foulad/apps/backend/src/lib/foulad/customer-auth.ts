@@ -10,6 +10,7 @@ import { sendEmail, emailConfigured } from "./email"
 import { isTestEmail } from "./test-accounts"
 import { QA_CUSTOMER_FLAG, testCredential } from "./qa-auth"
 import { isLocalDevelopment } from "./runtime-env"
+import { phoneProviderStatus } from "./onboarding/phone"
 
 /**
  * One Sedra customer account for every Sedra store (independent stores, marketplaces, reservation sites).
@@ -246,14 +247,34 @@ export async function customerEmailProven(c: C, cu: { id: string; email?: string
 }
 
 /**
- * Whether a registered customer has a proven email on any of its sign-in methods (an email code, or an authoritative
- * Google or Apple email; methodEmailProven). Checkout uses this for businesses that require sign-in (ADR 0016,
- * decision 4): a password-only account has none. It is wider than customerEmailProven on purpose: when a proven
- * address is already held by an unproven password account, the linking policy (ADR 0017) creates a separate account
- * with a placeholder email and keeps the proven address only on its sign-in method; that account must qualify.
+ * Shopper sign-in methods that are OPERATIONAL for production shoppers (Core's authoritative availability; ADR 0016):
+ * email codes (a configured email provider; local development counts), Apple and Google (configured), and phone codes
+ * only when phone verification is production-ready (onboarding/phone.ts phoneProviderStatus().production: a production
+ * provider plus the owner's SEDRA_PHONE_PRODUCTION=1). Test-number-only phone does not count.
  */
-export async function customerHasProvenEmail(c: C, customerId: string) {
-  return (await identitiesOf(c, customerId)).some((r) => methodEmailProven(r))
+export function customerOperationalMethods() {
+  const p = customerProviders()
+  return { email: !!p.email, apple: !!p.apple, google: !!p.google, phone: !!p.phone && phoneProviderStatus().production }
+}
+
+/**
+ * Whether a sign-in method verifies a contact for checkout (ADR 0016, decisions 2 and 3): a proven email
+ * (methodEmailProven: email code, or authoritative Google or Apple), or a phone verified by a code. A phone method
+ * counts only while phone verification is production-ready, so phone accounts made with test numbers never qualify.
+ */
+export function methodVerifiesContact(r: { provider: string; entity_id?: string; user_metadata?: any }, phoneProduction: boolean) {
+  return methodEmailProven(r) || (r.provider === "sedra_phone" && phoneProduction)
+}
+
+/**
+ * Whether a registered customer has a verified contact on any of its sign-in methods. Checkout uses this for
+ * businesses that require sign-in: a password-only account has none. Wider than customerEmailProven on purpose: when
+ * a proven address is already held by an unproven password account, the linking policy (ADR 0017) creates a separate
+ * account with a placeholder email and keeps the proven address only on its sign-in method; that account must qualify.
+ */
+export async function customerHasVerifiedContact(c: C, customerId: string) {
+  const phoneProduction = phoneProviderStatus().production
+  return (await identitiesOf(c, customerId)).some((r) => methodVerifiesContact(r, phoneProduction))
 }
 
 const RECENT_SIGN_IN_MIN = 10

@@ -1,5 +1,5 @@
 # ADR 0016: Checkout authentication policy
-Status: accepted (2026-11-30, owner decisions; decision 4 added the same day)
+Status: accepted (2026-11-30, owner decisions; second set of owner decisions the same day)
 
 **Context.** A business can ask customers to sign in before placing an order (settings
 `checkout.guest_checkout = false`). The first implementation had a fail-safe: while no customer
@@ -10,36 +10,68 @@ check out. Marketplace carts can contain products from several businesses with d
 1. **Guest checkout is the default for new businesses.** Merchants can explicitly require customer
    authentication. `SEDRA_SIGN_IN_REQUIRED_DEFAULT` stays unset (guest); setting it to `1` changes
    only businesses that made no choice. A business's explicit choice always wins.
-2. **A merchant's sign-in requirement is never silently bypassed.** If no supported customer
-   sign-in method is available, checkout is prevented and the reason is explained; it is never let
-   through as a guest. The fail-safe is removed. Saving "sign-in required" while no method is live is
-   allowed (it is the merchant's explicit choice); the response carries a warning: "Shoppers must
-   sign in with a verified email to check out, and no customer sign-in method is available right
-   now, so checkout is refused." Guests are refused.
+2. **A merchant's sign-in requirement is never silently bypassed.** Checkout that cannot meet the
+   requirement is prevented and the reason is explained; it is never let through as a guest. The
+   original fail-safe is removed.
 3. **Marketplace carts follow the strictest policy among participating merchants** (the storefront
    owner and every vendor with an item in the cart), and this is communicated before checkout
    details are collected.
-4. **Unverified email-and-password accounts must not satisfy a merchant's mandatory sign-in
-   requirement until email ownership is verified** (owner decision, 2026-11-30). When a business
-   requires sign-in, the signed-in cart owner's account must have a proven email
-   (`customerHasProvenEmail` in `lib/foulad/customer-auth.ts`): one of its sign-in methods is an
-   email code, or Google or Apple with an authoritative email (`methodEmailProven`, ADR 0017). A
-   password-only account is refused with reason `email_unverified`. Customer metadata is never trusted
-   for this (shoppers can write it). The check is wider than `customerEmailProven` (proven method
-   email equal to the account email) on purpose: when a proven address is already held by an
-   unproven password account, ADR 0017 creates a separate account with a placeholder email and keeps
-   the proven address on its sign-in method, and that account must qualify.
 
-Existing merchant configurations are preserved: no data migration, `tenant.settings` is only read;
-an explicit `true` or `false` keeps its meaning.
+Owner decisions, 2026-11-30 (second set, quoted):
+> 2. Verified phone-only accounts should satisfy the mandatory sign-in requirement. Production phone
+>    verification must be fully operational, not restricted to test numbers.
+> 3. Unverified email-and-password accounts must not satisfy mandatory sign-in until they verify an
+>    eligible contact method.
+> 4. Guest checkout remains the default. If a merchant requires sign-in but no eligible authentication
+>    method is operational, show a clear warning and prevent activation of that checkout policy. Handle
+>    existing configurations safely without silently changing them.
+>
+> Core remains the authoritative source for authentication availability and verification status.
+> Web, Apple and future applications must follow the same rules.
+
+How they are implemented:
+4. **Eligible contact (decisions 2 and 3).** When a business requires sign-in, the signed-in cart
+   owner's account must have a verified contact (`customerHasVerifiedContact` in
+   `lib/foulad/customer-auth.ts`): a sign-in method with a proven email (`methodEmailProven`: email
+   code, or Google or Apple with an authoritative email, ADR 0017) or a verified phone (a
+   `sedra_phone` method). A phone method counts only while phone verification is production-ready,
+   so accounts made with test numbers never qualify. A password-only account is refused with reason
+   `contact_unverified`. Customer metadata is never trusted for this (shoppers can write it). The
+   check accepts any verified method, not only one equal to the account email: when a proven address
+   is already held by an unproven password account, ADR 0017 creates a separate account with a
+   placeholder email and keeps the proven address on its sign-in method, and that account must
+   qualify.
+5. **Operational methods (Core is authoritative).** `customerOperationalMethods()` decides which
+   shopper methods count: email codes (an email provider configured; local development counts),
+   Apple and Google (configured), and phone codes only when `phoneProviderStatus().production` is
+   true (a production provider plus the owner's `SEDRA_PHONE_PRODUCTION=1`); test-number-only phone
+   does not count. `GET /sedra/customer/auth/providers` keeps its booleans and adds `operational`
+   with the same values. Clients render availability from Core, never from their own configuration.
+6. **Activation guard (decision 4).** Setting a business to "sign-in required"
+   (`checkout.settings.set { guest_checkout: false }`, app route `POST .../checkout-settings`) while
+   no eligible method is operational is refused: `409 conflict`, reason `no_eligible_sign_in_method`,
+   with an en/ar message ("You can't require customers to sign in yet: no eligible sign-in method
+   (email code, Google, Apple or phone code) is available for customers. Guest checkout stays on.").
+   Allowing guests (`true`) or returning to the default (`null`) is always accepted.
+7. **Existing configurations (decision 4).** A stored setting is never rewritten. A business that
+   already requires sign-in while no eligible method is operational keeps its requirement, and it is
+   still enforced: checkout is refused with `sign_in_unavailable`, never opened to guests. A
+   persistent warning is shown to the merchant (`checkout.settings.get` and the app's settings screen:
+   `checkout_blocked_reason: "sign_in_unavailable"` and `warning`: "This business requires customers to
+   sign in, but no eligible customer sign-in method (email code, Google, Apple or phone code) is
+   operational right now, so checkout is refused. Turn off the requirement, or wait until a method is
+   available.") and to platform admins (`checkout_policy` on `GET /sedra/app/admin/tenants/{id}`). A
+   read-only predeploy script (`migration-scripts/checkout-policy-audit.ts`) logs one line,
+   `[sedra] checkout policy audit (read-only, nothing changed): {...}`, with the operational methods,
+   the number of businesses requiring sign-in and of those blocked, and 12-character hashed ids only.
 
 **Enforcement points** (`foulad/apps/backend/src/lib/foulad/checkout-policy.ts`):
 
 | Point | Where | Rule |
 | --- | --- | --- |
-| Payment-session creation | `POST /store/payment-collections/{id}/payment-sessions`, `checkoutSignInSessionGuard` (customer authentication added to this route, unauthenticated requests allowed) | Same as completion: the requester must be the signed-in customer who owns the account cart, with a proven email, so nobody else can start a session on someone's cart. Runs before any gateway takes money. Device vending carts never use this route (Core creates their sessions directly). |
-| Cart completion (HTTP) | `POST /store/carts/{id}/complete`, `checkoutSignInGuard` | The requester must be the signed-in customer who owns the account cart, with a proven email. |
-| Cart completion (any path) | `completeCartWorkflow` validate hook, `workflows/hooks/complete-cart-guards.ts` | Cart-level rule for payment webhooks and server-side completions (no requester): the cart must belong to a registered customer account with a proven email (`email_unverified` otherwise); device vending carts with a server-stored vend transaction for that exact cart are exempt (cart metadata never counts). Skipped when the cart already has its order, decided by the order link alone, not `completed_at` (webhook redelivery returns the existing order). |
+| Payment-session creation | `POST /store/payment-collections/{id}/payment-sessions`, `checkoutSignInSessionGuard` (customer authentication added to this route, unauthenticated requests allowed) | Same as completion: the requester must be the signed-in customer who owns the account cart, with a verified contact, so nobody else can start a session on someone's cart. Runs before any gateway takes money. Device vending carts never use this route (Core creates their sessions directly). |
+| Cart completion (HTTP) | `POST /store/carts/{id}/complete`, `checkoutSignInGuard` | The requester must be the signed-in customer who owns the account cart, with a verified contact. |
+| Cart completion (any path) | `completeCartWorkflow` validate hook, `workflows/hooks/complete-cart-guards.ts` | Cart-level rule for payment webhooks and server-side completions (no requester): the cart must belong to a registered customer account with a verified contact (`contact_unverified` otherwise); device vending carts with a server-stored vend transaction for that exact cart are exempt (cart metadata never counts). Skipped when the cart already has its order, decided by the order link alone, not `completed_at` (webhook redelivery returns the existing order). |
 | Before checkout details | `GET /store/sedra/carts/{id}/checkout-policy` | Read-only: the effective policy for the cart and the requester. |
 
 The cart's policy is the strictest of its businesses (`checkoutPolicyOfCart`). The business list is
@@ -51,52 +83,44 @@ creation answer 503 for that cart too. A webhook completion in that state fails,
 already captured, `completeCartWorkflow`'s compensation refunds it (see Money safety). Accepted: a
 temporary outage must not drop a vendor's requirement.
 
-**A signed-in customer who owns the cart, with a proven email, meets the requirement, so letting them
-check out is not a bypass** (lead decision, 2026-11-30; proven email per decision 4). This holds even
-while no sign-in method is live (they are already signed in and verified); a signed-in owner without a
-proven email gets `email_unverified`, everyone else `sign_in_unavailable`.
-
-**What "a sign-in method is available" means.** Customer sign-in methods are platform-wide
-(`customerProviders` in `lib/foulad/customer-auth.ts`): passwordless email code, Apple, Google and
-phone. Since decision 4, a requirement counts as available (`sign_in_available`) when a method that
-proves an email is live: email code, Apple or Google. Phone sign-in is still listed in
-`sign_in_methods` but proves no email, so it no longer counts, and a phone-only account gets
-`email_unverified` (open owner question: should a phone-verified account satisfy a requirement?).
+**A signed-in customer who owns the cart and has a verified contact meets the requirement, so letting
+them check out is not a bypass** (lead decision, 2026-11-30). This holds even while no method is
+operational (they are already signed in and verified); a signed-in owner without a verified contact
+gets `contact_unverified`, everyone else `sign_in_unavailable` while no method is operational and
+`sign_in_required` otherwise. `sign_in_available` means "an eligible method is operational"
+(`customerOperationalMethods`).
 
 Medusa's email and password route (`/auth/customer/emailpass`, with `POST /store/customers` to
-register) is always open and is not counted. It is reachable from the Sedra storefront UI: "Sign in
-with a password" on the sign-in page and `/account/register` create and sign in a customer with
-`has_account = true`, without verifying the email. Under decision 4 such an account does not satisfy
-a requirement until its email is proven. Registration still creates the account; the notice says the
-email must be verified before ordering (`registration_note`), and the storefront links to
-`/account/register?next=%2Fcheckout` (validated as a safe local path) only while a method that proves
-an email is live. Otherwise there is no registration link, because a new password account could not
-verify. All wording lives in one place, `CHECKOUT_AUTH_COPY` in `checkout-policy.ts`;
+register) is always open and is not an eligible method. It is reachable from the Sedra storefront UI:
+"Sign in with a password" on the sign-in page and `/account/register` create and sign in a customer
+with `has_account = true`, without verifying anything. Such an account does not satisfy a requirement
+until it verifies an eligible contact (decision 3). Registration still creates the account; the
+notice says an email or phone number must be verified before ordering (`registration_note`), and the
+storefront links to `/account/register?next=%2Fcheckout` (validated as a safe local path) only while
+an eligible method is operational. All wording lives in `CHECKOUT_AUTH_COPY` in `checkout-policy.ts`;
 `PASSWORD_REGISTRATION_OPEN` only drives `password_registration`, the note and the link, never
-enforcement. (The Sedra Apple app was not checked from this repository.)
+enforcement.
 
-**How a password-only shopper verifies.** The `email_unverified` message names the live methods
-that prove an email ("Verify your email to place your order: sign in with an email code, Google or
-Apple."), and the storefront's "Verify your email" link opens the sign-in choices
-(`/account/login?next=%2Fcheckout`).
-- On the web, signing in with an email code, Google or Apple does not join the unproven password
-  account (ADR 0017): the shopper is signed in to the account that holds that proven method (a new
-  one, with a placeholder email when the password account holds the same address). The storefront
-  moves the cart to it on sign-in, and checkout continues. The password account's earlier orders stay
-  on that account.
-- Apps can instead link Google or Apple to the signed-in password account
+**How a password-only shopper verifies.** The `contact_unverified` message names the operational
+methods ("Verify your email or phone number to place your order: sign in with an email code, Google,
+Apple or a phone code."), and the storefront's "Verify your email or phone" link opens the sign-in
+choices (`/account/login?next=%2Fcheckout`).
+- Web: the storefront offers email codes, Google and Apple (it has no client JavaScript, so no phone
+  sign-in). Signing in with one of them does not join the unproven password account (ADR 0017): the
+  shopper is signed in to the account that holds the verified method (a new one, with a placeholder
+  email, when the password account holds the same address). The storefront moves the cart to it and
+  checkout continues; the password account's earlier orders stay on that account.
+- Apps: phone sign-in, or linking Google or Apple to the signed-in password account
   (`POST /sedra/customer/account/sign-in-methods`, within 10 minutes of sign-in); the account then
-  qualifies and keeps its history. The web storefront has no such button yet.
+  qualifies and keeps its history.
 
-**Production today (2026-11-30).** `GET https://api.sedra.one/sedra/customer/auth/providers` returns
-`{"phone":true,"email":false,"apple":false,"google":false}`, and phone codes are test numbers only.
-No method that proves an email is live, so at a business that requires sign-in: `sign_in_available` is
-false, the merchant sees the "checkout is refused" warning, guests get `sign_in_unavailable`, and a
-signed-in password-only shopper gets `email_unverified` with "This store requires a verified email to
-order, and email verification isn't available right now. Please contact the store." Nobody can verify,
-so no shopper without an already proven method can order there. **Open owner question:** enable email
-codes (or Google or Apple) on production before any business requires sign-in, or provide another
-verification route.
+**Production today (2026-11-30).** `GET https://api.sedra.one/sedra/customer/auth/providers` returned
+`{"phone":true,"email":false,"apple":false,"google":false}`; phone codes are test numbers only, so no
+eligible method is operational. After this change: requiring sign-in is refused for every business;
+any business that already requires it is listed (hashed) by the predeploy audit, keeps refusing
+checkout with `sign_in_unavailable`, and shows the warning. Owner action: make one eligible method
+operational for production shoppers (production phone verification per decision 2, or email codes,
+Google or Apple).
 
 **Error codes** (store routes; top-level `code` is always `sign_in_required`, the reason is in
 `error.details.reason`, `error.user_message` is `{ en, ar }`):
@@ -105,8 +129,11 @@ verification route.
 | --- | --- | --- | --- |
 | `sign_in_required` | 401 | `unauthenticated` | Not signed in; sign in and retry. |
 | `cart_not_signed_in` | 403 | `forbidden` | Signed in, but the cart is not this customer's account cart. |
-| `sign_in_unavailable` | 403 | `forbidden` | No counted sign-in method is live: "This store requires a verified account to order, and account verification isn't available right now. Please contact the store." |
-| `email_unverified` | 403 | `forbidden` | Signed-in owner without a proven email: "Verify your email to place your order: sign in with an email code, Google or Apple." (lists only the live methods; with none live, says verification isn't available and to contact the store). |
+| `sign_in_unavailable` | 403 | `forbidden` | No eligible method is operational: "This store requires a verified account to order, and account verification isn't available right now. Please contact the store." |
+| `contact_unverified` | 403 | `forbidden` | Signed-in owner without a verified contact: "Verify your email or phone number to place your order: sign in with an email code, Google, Apple or a phone code." (lists only the operational methods; with none, says verification isn't available and to contact the store). |
+
+Setting refusal: `checkout.settings.set` answers `409 conflict` with reason `no_eligible_sign_in_method`
+(decision 4).
 
 `error.details` also carries `sign_in_methods`, `password_registration` and, when known, `businesses: [{ handle, name }]`
 (the businesses that require sign-in). The completion hook throws `not_allowed` with
@@ -114,9 +141,9 @@ verification route.
 
 Cart policy response (`GET /store/sedra/carts/{id}/checkout-policy`, fixed public shape, no
 `fields` parameter):
-`{ checkout: { sign_in_required, sign_in_available, verified_email_required, reason: null |
+`{ checkout: { sign_in_required, sign_in_available, verified_contact_required, reason: null |
 "business_policy" | "marketplace_strictest" | "sign_in_unavailable", businesses: [{ handle, name }],
-sign_in_methods, password_registration, may_checkout, refusal_reason (adds "email_unverified"),
+sign_in_methods, password_registration, may_checkout, refusal_reason (adds "contact_unverified"),
 user_message: null | { en, ar }, registration_note: null | { en, ar } } }`.
 The Sedra storefront shows the notice above the contact and address form (English and Arabic) and
 hides the forms when the shopper cannot check out.
@@ -124,8 +151,8 @@ hides the forms when the shopper cannot check out.
 **Money safety.** The session guard refuses before a payment session exists, so for new sessions a
 webhook-time refusal is unreachable. Residual case: the policy changes (a business switches to
 "sign-in required", or sign-in methods go offline) between session creation and the payment webhook
-for a guest cart, or (once decision 4 is deployed) a password-only account whose payment session was
-started before the deploy. Completion is then refused and no order is created:
+for a guest cart, or (once this is deployed) a password-only account whose payment session was started
+before the deploy. Completion is then refused and no order is created:
 - payment already captured (a `successful` webhook captures before completing the cart):
   `completeCartWorkflow`'s compensation (`compensatePaymentIfNeededStep`) refunds it and recreates the
   payment session. The refund is best effort: if the provider refuses it, the error is logged and the
@@ -134,26 +161,32 @@ started before the deploy. Completion is then refused and no order is created:
   only after the hook, so Sedra records no payment; the provider's authorization hold is not voided
   by Sedra and lapses on the provider's schedule.
 Accepted (review of 2026-11-30); operators see the refusal (`Reason: sign_in_required`,
-`sign_in_unavailable` or `email_unverified`) in the logs. The manual refund and void procedure, with the audit trail, is in
+`sign_in_unavailable` or `contact_unverified`) in the logs. The manual refund and void procedure, with the audit trail, is in
 [runbook.md](../runbook.md) ("Payment taken but checkout refused").
 
 **Regression tests.**
 - `foulad/apps/backend/src/lib/foulad/__tests__/checkout-policy.unit.spec.ts`: default guest,
-  existing configurations unchanged, requirement never dropped, saving with a warning,
-  `sign_in_unavailable`, `email_unverified` (owner, webhook path, cart notice, wording by live
-  methods, registration note), strictest policy, strict listings, vending exemption not claimable through
-  cart metadata, cart notice reasons, refusal shapes.
-- `foulad/apps/backend/src/lib/foulad/__tests__/customer-proven-email.unit.spec.ts`: which methods
-  prove an email (password and phone do not).
+  existing configurations unchanged and never rewritten, requirement never dropped, activation refused
+  without an operational method (`no_eligible_sign_in_method`) and turning it off always allowed,
+  admin summary with the warning, operational methods from Core (test-number phone does not count,
+  production phone does), `sign_in_unavailable`, `contact_unverified` (owner, webhook path, cart
+  notice, wording by operational methods, registration note), strictest policy, strict listings,
+  vending exemption not claimable through cart metadata, refusal shapes.
+- `foulad/apps/backend/src/lib/foulad/__tests__/customer-verified-contact.unit.spec.ts`: which methods
+  verify a contact (password never; phone only while production-ready).
+- `foulad/apps/backend/src/lib/foulad/__tests__/checkout-policy-audit.unit.spec.ts`: the predeploy
+  audit is read-only, logs hashed ids only and never fails a deploy.
 - `foulad/apps/backend/src/workflows/hooks/__tests__/complete-cart-guards.unit.spec.ts`: the
-  registered validate hook (webhook-driven completion), including `email_unverified`.
+  registered validate hook (webhook-driven completion), including `contact_unverified`.
 - `foulad/apps/backend/src/api/__tests__/checkout-sign-in-middlewares.unit.spec.ts`: the
   registered middleware chain (customer authentication before both guards), session and completion
-  guards (only the signed-in owner with a proven email starts a session or completes), and the cart
-  policy route (`email_unverified` before checkout details).
+  guards (only the signed-in owner with a verified contact starts a session or completes), and the
+  cart policy route (`contact_unverified` before checkout details).
 - `foulad/apps/storefront/test/checkout-notice.test.mjs`: the storefront notice.
 
-**Consequences.** Clients (storefront, Sedra Apple) read the cart policy before asking for checkout
-details and handle 401/403 `sign_in_required` by reason. Decision 4 changes behaviour for existing
-password-only shoppers at businesses that require sign-in: they must verify their email first. Customer sign-in methods are platform-wide
-today (`customerProviders`), so "available" is the same for every business.
+**Consequences.** Clients (storefront, Sedra Apple, future apps) read the cart policy and Core's
+operational methods before asking for checkout details, and handle 401/403 `sign_in_required` by
+reason. Existing password-only shoppers at businesses that require sign-in must verify a contact
+first. Customer sign-in methods are platform-wide today, so "operational" is the same for every
+business. Release order: after ADR 0017's change (#60), with an independent security review and full
+regression testing.
