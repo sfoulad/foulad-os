@@ -8,7 +8,7 @@ was postponed (2026-11-28); nothing in Sedra calls it, configures it or waits fo
 
 | Surface | Who | Mechanism | Code |
 | --- | --- | --- | --- |
-| Sedra App API (`/sedra/app`, legacy `/foulad/app`) | Super admins, merchants, vendors, applicants | **Sign in with Apple** (identity token, JWKS, issuer, audience, SHA-256 nonce) or **Google Sign-In** (ID token, JWKS, issuer, audience, optional nonce) → Sedra session: 30-minute HS256 access token + rotating opaque refresh token with reuse detection | `src/lib/foulad/identity.ts`, `app-auth.ts`, `src/api/foulad/app/auth/*` |
+| Sedra App API (`/sedra/app`, legacy `/foulad/app`) | Super admins, merchants, vendors, applicants | **Sign in with Apple** (identity token, JWKS, issuer, audience, SHA-256 nonce) or **Google Sign-In** (ID token, JWKS, issuer, audience; nonce optional for the iOS client, SHA-256 nonce required for web clients) → Sedra session: 30-minute HS256 access token + rotating opaque refresh token with reuse detection | `src/lib/foulad/identity.ts`, `app-auth.ts`, `src/api/foulad/app/auth/*` |
 | App API, development only | Simulators, CI | Developer sign-in with `FOULAD_DEV_AUTH_SECRET` (404 when unset) | same |
 | Merchant Agent API (`/sedra/agent`) | Integrations, AI assistants | Hashed API credentials `sdr_int_…` / `sdr_ai_…` (legacy `fos_`), scope + tenant role per call | `src/lib/foulad/actor.ts`, `keys.ts` |
 | MCP server (`mcp.sedra.one`) | AI assistants | OAuth 2.1 (PKCE S256, dynamic client registration, RFC 9728 metadata); the consent page accepts an `sdr_ai_` credential once. Bearer `sdr_ai_` also accepted. | `apps/mcp-gateway` |

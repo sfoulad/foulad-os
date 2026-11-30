@@ -2,6 +2,7 @@ import type { SubscriberArgs, SubscriberConfig } from "@medusajs/framework"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { notifyUsers, recipientsFor } from "../lib/foulad/push"
 import { TenantScope } from "../lib/foulad/scope"
+import { specialistForCapability } from "../lib/foulad/office"
 import { TENANT_MODULE } from "../modules/tenant"
 import { MARKETPLACE_MODULE } from "../modules/marketplace"
 
@@ -13,7 +14,7 @@ export default async function appNotifications({ event, container }: SubscriberA
     if (event.name === "foulad.approval.created") {
       const d = event.data
       const t = await tenants.retrieveTenant(d.tenant_id)
-      await notifyUsers(container, await recipientsFor(container, d.tenant_id, d.vendor_id), { title: `${t.name}: approval needed`, body: `${d.summary?.en ?? d.capability} is waiting for your decision.`, data: { type: "approval", approval_id: d.id, tenant_id: d.tenant_id, kind: d.kind ?? null, target_type: d.target?.type ?? null, target_id: d.target?.id ?? null } })
+      await notifyUsers(container, await recipientsFor(container, d.tenant_id, d.vendor_id), { title: `${t.name}: approval needed`, body: `${d.summary?.en ?? d.capability} is waiting for your decision.`, data: { type: "approval", approval_id: d.id, tenant_id: d.tenant_id, kind: d.kind ?? null, target_type: d.target?.type ?? null, target_id: d.target?.id ?? null, specialist: specialistForCapability(d.capability) } })
     } else if (event.name === "foulad.application.created") {
       const admins = await tenants.listPlatformAdmins({}, { take: 50 })
       await notifyUsers(container, admins.map((a: any) => a.user_id), { title: "New seller application", body: `${event.data.business_name} wants to join (${event.data.kind === "own_store" ? "own store" : "marketplace vendor"}).`, data: { type: "application", application_id: event.data.id } })

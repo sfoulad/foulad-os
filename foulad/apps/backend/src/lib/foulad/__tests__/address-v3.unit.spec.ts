@@ -1,7 +1,7 @@
 /** Address v2 re-review: address book serializer, people's view of orders.get, payment-session delivery guard. */
 const check = jest.fn()
 jest.mock("../address/delivery", () => ({ deliveryAddressCheck: (...a: any[]) => check(...a) }))
-jest.mock("../onboarding/commercial-gate", () => ({ assertCartCommercial: jest.fn(), isSandboxTestCart: jest.fn(async () => false), cartOfPaymentCollection: jest.fn(async () => "cart_1") }))
+jest.mock("../onboarding/commercial-gate", () => ({ assertCartCommercial: jest.fn(), isSandboxTestCart: jest.fn(async () => false), cartOfPaymentCollection: jest.fn(async () => "cart_1"), tenantsOfCart: jest.fn(async () => []) }))
 jest.mock("@medusajs/medusa/core-flows", () => ({
   createOrderFulfillmentWorkflow: jest.fn(), refundPaymentWorkflow: jest.fn(), updateCartWorkflow: jest.fn(),
   getOrdersListWorkflow: () => ({ run: async () => ({ result: [order] }) }),
@@ -49,7 +49,7 @@ describe("payment-session delivery guard", () => {
   const guard = () => {
     const cfg = require("../../../api/middlewares").default
     const route = cfg.routes.find((r: any) => r.matcher === "/store/payment-collections/:id/payment-sessions")
-    return route.middlewares[route.middlewares.length - 1]
+    return route.middlewares.find((m: any) => m.name === "deliveryAddressGuard")
   }
   const call = async () => {
     const res: any = { status: jest.fn(() => res), json: jest.fn(() => res) }

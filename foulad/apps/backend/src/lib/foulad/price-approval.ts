@@ -8,13 +8,12 @@ import { stableHash } from "./keys"
  * refuses if it changed in the meantime, so a person never approves "10 to 8" and gets "15 to 8".
  */
 
-/** The approval being executed, when this call is an approved execution (pipeline sets `approval:<id>`). */
-export function approvalIdOf(ctx: { idempotencyKey?: string | null }) {
-  const k = ctx.idempotencyKey ?? ""
-  return k.startsWith("approval:") ? k.slice("approval:".length) : null
+/** The approval being executed: set only by the pipeline for an approved execution, never from caller input. */
+export function approvalIdOf(ctx: { approvedExecution?: { approvalId: string } | null }) {
+  return ctx.approvedExecution?.approvalId ?? null
 }
 
-export async function assertPriceUnchangedSinceRequest(ctx: { container: any; tenantId: string | null; idempotencyKey?: string | null }, capability: string, current: unknown) {
+export async function assertPriceUnchangedSinceRequest(ctx: { container: any; tenantId: string | null; approvedExecution?: { approvalId: string } | null }, capability: string, current: unknown) {
   const id = approvalIdOf(ctx)
   if (!id) return
   const [apr] = await ctx.container.resolve(AGENT_GOVERNANCE_MODULE).listApprovalRequests({ id }, { take: 1 })

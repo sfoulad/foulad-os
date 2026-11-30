@@ -13,6 +13,7 @@
  * testers' and customers' devices. Add a new field instead, and announce removals before they happen.
  */
 import fs from "node:fs"
+import { loadFixtures } from "./lib/env-fixtures.mjs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { seededPlatformAdmin } from "./platform-admin-session.mjs"
@@ -20,7 +21,7 @@ import { seededPlatformAdmin } from "./platform-admin-session.mjs"
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const BASELINE = path.join(HERE, "compat-baseline.json")
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
-const S = JSON.parse(fs.readFileSync(process.env.SECRETS || path.join(HERE, "../../apps/backend/.seed-secrets.json"), "utf8"))
+const S = await loadFixtures({ defaultFile: path.join(HERE, "../../apps/backend/.seed-secrets.json") }) // see lib/env-fixtures.mjs
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
 const WRITE = process.argv.includes("--write")
 // Production has no test platform administrator: developer sessions there see test businesses only. So against

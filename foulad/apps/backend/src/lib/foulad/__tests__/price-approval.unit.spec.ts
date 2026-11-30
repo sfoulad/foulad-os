@@ -19,6 +19,7 @@ const MONEY_FIELD = /(^|_)(price|prices|amount|amounts|value|values|fee|fees|dep
 
 /** Documented exemptions: capabilities whose money-named input never changes what customers pay. */
 const PRICE_EXEMPT: Record<string, string> = {
+  "memory.objectives.save": "Business Workspace objectives: baseline, target and current values are KPI figures (for example monthly sales) that are recorded and reported, never charged to customers; an assistant's objective stays proposed until a person activates it.",
 }
 
 /**
@@ -196,7 +197,8 @@ describe("MCP-S-02: money changes by API clients need approval", () => {
 describe("approver consent: the price is re-read when the approved change runs", () => {
   const { assertPriceUnchangedSinceRequest } = require("../price-approval")
   const apr = { id: "apr_1", tenant_id: "ten_a", capability: "delivery.options.update", status: "approved", preview: { price_check: { currency_code: "bhd", amount: 2.5 } } }
-  const ctxFor = (key: string | null, tenantId = "ten_a") => ({ tenantId, idempotencyKey: key, container: { resolve: () => ({ listApprovalRequests: async (f: any) => (f.id === apr.id ? [apr] : []) }) } })
+  // ctx.approvedExecution is set only by the pipeline; a caller's idempotency key never counts.
+  const ctxFor = (key: string | null, tenantId = "ten_a") => ({ tenantId, approvedExecution: key?.startsWith("approval:") ? { approvalId: key.slice(9) } : null, idempotencyKey: key, container: { resolve: () => ({ listApprovalRequests: async (f: any) => (f.id === apr.id ? [apr] : []) }) } })
   it("runs when the price is what the person approved against", async () => {
     await expect(assertPriceUnchangedSinceRequest(ctxFor("approval:apr_1"), "delivery.options.update", { currency_code: "bhd", amount: 2.5 })).resolves.toBeUndefined()
   })
@@ -206,6 +208,8 @@ describe("approver consent: the price is re-read when the approved change runs",
   it("does nothing outside an approved execution, or for another business's or capability's approval", async () => {
     await expect(assertPriceUnchangedSinceRequest(ctxFor(null), "delivery.options.update", { amount: 9 })).resolves.toBeUndefined()
     await expect(assertPriceUnchangedSinceRequest(ctxFor("client-key-123"), "delivery.options.update", { amount: 9 })).resolves.toBeUndefined()
+    // A caller-chosen idempotency key that looks like an approval is not an approved execution.
+    await expect(assertPriceUnchangedSinceRequest({ ...ctxFor(null), idempotencyKey: "approval:apr_1" }, "delivery.options.update", { amount: 9 })).resolves.toBeUndefined()
     await expect(assertPriceUnchangedSinceRequest(ctxFor("approval:apr_1", "ten_b"), "delivery.options.update", { amount: 9 })).resolves.toBeUndefined()
     await expect(assertPriceUnchangedSinceRequest(ctxFor("approval:apr_1"), "catalog.variants.update", { amount: 9 })).resolves.toBeUndefined()
   })
