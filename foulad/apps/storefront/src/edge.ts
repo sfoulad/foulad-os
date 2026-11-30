@@ -16,18 +16,22 @@
 export type CacheStatus = "hit" | "miss" | "stale" | "stale-if-error" | "bypass"
 export type CallTiming = { name: string; ms: number; cache: CacheStatus; status: number }
 
-/** How long a public read may be served stale when Core is failing or too slow. */
-export const STALE_IF_ERROR_S = 6 * 60 * 60
+/** How long a public read may be served stale when Core is failing (owner rule: one hour at most). */
+export const STALE_IF_ERROR_S = 60 * 60
 /**
  * Site resolution (address or host to business) is served stale for 15 minutes at most: during an outage a removed
  * domain or a suspended business must not keep being served for hours.
  */
 export const RESOLVE_STALE_IF_ERROR_S = 15 * 60
 
+/**
+ * staleIfError: seconds a copy may be served when Core fails, capped at STALE_IF_ERROR_S; 0 means never. The tenant
+ * carries the checkout and sign-in policy and the sandbox flags, so it is never served on error.
+ */
 type Rule = { name: string; test: RegExp; fresh: number; swr: number; staleIfError?: number }
 /** The only Store API reads that may be cached at the edge (seconds). Anything not listed is never cached. */
 export const EDGE_RULES: Rule[] = [
-  { name: "tenant", test: /^\/store\/sedra\/tenant$/, fresh: 60, swr: 60 },
+  { name: "tenant", test: /^\/store\/sedra\/tenant$/, fresh: 60, swr: 60, staleIfError: 0 },
   { name: "site", test: /^\/store\/sedra\/site$/, fresh: 60, swr: 60 },
   { name: "categories", test: /^\/store\/sedra\/categories$/, fresh: 120, swr: 120 },
   { name: "products", test: /^\/store\/products$/, fresh: 30, swr: 30 },
@@ -41,6 +45,8 @@ const PRIVATE_PARAMS = ["preview", "cart_id", "customer_id", "token"]
 /** A short name for a Core call, used in Server-Timing and logs (never the full path or query). */
 export function callName(path: string): string {
   const p = path.split("?")[0]
+  // The live availability read (never cached) is reported apart from the cacheable catalog read.
+  if (p === "/store/products" && path.includes("inventory_quantity")) return "stock"
   const rule = EDGE_RULES.find((r) => r.test.test(p))
   if (rule) return rule.name
   if (p.startsWith("/store/carts")) return "cart"
@@ -113,8 +119,25 @@ function directives(v: string) {
  * - a `max-age` / `s-maxage` shortens our TTL, it never lengthens it.
  * Set-Cookie or any status other than 200: never stored.
  */
+/**
+ * Vary fields a stored copy may carry. The key already holds the publishable key. `Origin` is what Core's CORS layer
+ * adds to every /store response; the Worker never sends an Origin header to Core, so every copy answers the same
+ * (Origin-less) request. Anything else (or `*`) means the answer depends on a request field the key does not hold.
+ */
+const VARY_OK = new Set(["x-publishable-api-key", "origin"])
+export function varyAllowed(vary: string | null) {
+  if (!vary) return true
+  return vary.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean).every((x) => VARY_OK.has(x))
+}
+
+/** Pages whose responses depend on the shopper (cart, checkout, account, orders): read live, never timed publicly. */
+export function isPrivatePage(path: string) {
+  return /^\/(cart|checkout|account|order|orders)(\/|$)/.test(path)
+}
+
 export function storePolicy(status: number, headers: Headers, ruleFresh: number): StorePolicy {
   if (status !== 200 || headers.has("set-cookie")) return null
+  if (!varyAllowed(headers.get("vary"))) return null
   const targeted = headers.get("sedra-edge-cache-control")
   const cc = targeted ?? headers.get("cache-control")
   if (!cc) return { fresh: ruleFresh, shared: true }
@@ -150,14 +173,19 @@ export class Obs {
     parts.push(`cache;desc="${cache}"`, `core;dur=${coreMs}`, `total;dur=${totalMs}`)
     return parts.join(", ")
   }
-  /** Finishes the request: adds Server-Timing and writes one JSON log line (no query strings, cookies or tokens). */
-  finish(req: Request, res: Response, route: string) {
+  /**
+   * Finishes the request: writes one JSON log line (no query strings, cookies or tokens) and, only when `timing` is
+   * true (a debug request carrying the token, never a cart, checkout, account or order page), adds Server-Timing.
+   */
+  finish(req: Request, res: Response, route: string, timing = false) {
     const ms = Date.now() - this.t0
     let out = res
-    try {
-      out = new Response(res.body, res)
-      out.headers.set("server-timing", this.serverTiming(ms))
-    } catch {}
+    if (timing) {
+      try {
+        out = new Response(res.body, res)
+        out.headers.set("server-timing", this.serverTiming(ms))
+      } catch {}
+    }
     const cf = (req as any).cf ?? {}
     const count = (s: CacheStatus) => this.calls.filter((c) => c.cache === s).length
     console.log(JSON.stringify({
@@ -263,7 +291,7 @@ export async function coreCall(r: CoreRequest): Promise<CoreResult> {
   const keyUrl = cache ? await cacheKeyUrl(parts) : ""
 
   let entry: Entry | null = l1.get(canon) ?? null
-  const sie = rule.staleIfError ?? STALE_IF_ERROR_S
+  const sie = Math.min(rule.staleIfError ?? STALE_IF_ERROR_S, STALE_IF_ERROR_S)
   const tooOld = (e: Entry) => now - e.storedAt > (e.fresh + e.swr + sie) * 1000
   if (entry && tooOld(entry)) entry = null
   if (entry && now - entry.storedAt < entry.fresh * 1000) return done({ status: 200, ok: true, json: parse(entry.body), cache: "hit" })
@@ -322,10 +350,10 @@ export async function coreCall(r: CoreRequest): Promise<CoreResult> {
 
   try {
     const res = await fetchAndStore()
-    if (res.status >= 500 && entry) return done({ status: 200, ok: true, json: parse(entry.body), cache: "stale-if-error" })
+    if (res.status >= 500 && entry && sie > 0) return done({ status: 200, ok: true, json: parse(entry.body), cache: "stale-if-error" })
     return done({ status: res.status, ok: res.ok, json: parse(res.body), cache: "miss" })
   } catch (e) {
-    if (entry) return done({ status: 200, ok: true, json: parse(entry.body), cache: "stale-if-error" })
+    if (entry && sie > 0) return done({ status: 200, ok: true, json: parse(entry.body), cache: "stale-if-error" })
     r.obs?.record({ name, ms: Date.now() - t, cache: "miss", status: 503 })
     throw e
   }

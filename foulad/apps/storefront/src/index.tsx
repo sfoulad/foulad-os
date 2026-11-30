@@ -4,8 +4,8 @@ import type { FC } from "hono/jsx"
 import { getCookie, setCookie, deleteCookie } from "hono/cookie"
 import { secureHeaders } from "hono/secure-headers"
 import { Store, StoreApiError, resolveSite, type Env, type KeyHints } from "./medusa"
-import { Obs, routeOf } from "./edge"
-import { readEdgeHealth, runEdgeProbe } from "./edge-probe"
+import { Obs, isPrivatePage, routeOf } from "./edge"
+import { readEdgeHealth, runEdgeProbe, sameSecret } from "./edge-probe"
 import { handleAddress } from "./address"
 import { t, loc, money, fmt, type Locale } from "./i18n"
 import { Layout, ProductCard, Totals, variantPrice, type Ctx } from "./views"
@@ -67,6 +67,8 @@ function storeOf(c: C) {
   if (!s) {
     s = new Store(c.env, getCookie(c, "fos_ct"))
     s.hints = keyHints(c)
+    // Cart, checkout, account and order pages, and every POST, read everything live (tenant policy included).
+    s.live = c.req.method !== "GET" || isPrivatePage(c.req.path)
     stores.set(c, s)
   }
   return s
@@ -819,7 +821,9 @@ export default {
       res = new Response("Temporarily unavailable. Please try again. / غير متاح مؤقتًا. يرجى المحاولة مرة أخرى.", { status: 503, headers: { "retry-after": "30", "cache-control": "no-store", "content-type": "text/plain; charset=utf-8" } })
     }
     const inner = env.ROOT_HOST && url.hostname === env.ROOT_HOST ? "/" + url.pathname.split("/").slice(2).join("/") : url.pathname
-    return obs.finish(req, res, routeOf(inner))
+    // Server-Timing only for a debug request carrying the edge-health token, and never on shopper-specific pages.
+    const debug = !!env.EDGE_HEALTH_TOKEN && sameSecret(req.headers.get("x-sedra-debug") ?? "", env.EDGE_HEALTH_TOKEN)
+    return obs.finish(req, res, routeOf(inner), debug && !isPrivatePage(inner))
   },
   async scheduled(event: { cron?: string }, env: Env, ctx: { waitUntil: (p: Promise<unknown>) => void }) {
     ctx.waitUntil(runEdgeProbe(env, event?.cron))

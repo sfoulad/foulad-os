@@ -450,7 +450,8 @@ export function hubApp() {
   })
   const P = { ...COOKIE, path: "/account" }
   const L = (c: C): Locale => (getCookie(c, "sedra_lang") === "ar" ? "ar" : "en")
-  const S = (c: C) => new Store({ ...c.env, PUBLISHABLE_KEY: "" }, getCookie(c, "sedra_ct"))
+  // Central account pages: every read live (never the edge cache).
+  const S = (c: C) => Object.assign(new Store({ ...c.env, PUBLISHABLE_KEY: "" }, getCookie(c, "sedra_ct")), { live: true })
   const API = (c: C) => c.env.MEDUSA_URL.replace(/\/$/, "")
   const safeNext = (c: C, n?: string | null) => safeLocalPath(n, new URL(c.req.url).origin, "/account")
   const page = (c: C, title: string, active: string, body: Child) => c.html(<HubLayout l={L(c)} title={title}><div class="acct"><AccountNav t={accountText(L(c))} base="/account" active={active} central /><div>{body}</div></div></HubLayout>)

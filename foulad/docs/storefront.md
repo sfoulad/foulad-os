@@ -40,26 +40,36 @@ Code: `apps/storefront/src/edge.ts` (cache, timings), `src/medusa.ts` (Store cli
   methods on checkout. A per-request memo shares one read between callers
   (the cart is fetched once per page) and is cleared by any write.
 - **Edge cache (Workers Cache API, per data centre, no new binding, no cost).** Only these public GET reads, and never
-  with a customer token or a `preview`/`cart_id` parameter: tenant and site (60 s fresh), categories (120 s), product
+  with a customer token or a `preview`/`cart_id` parameter, and never on cart, checkout, account or order pages or
+  any POST (those read everything live, tenant included): tenant and site (60 s fresh), categories (120 s), product
   lists and product by handle (30 s), delivery options (60 s), site resolution (60 s). The cached delivery list is for
   display only: the checkout POST handlers read delivery options live (`deliveryOptionsLive()`, no cache, no stale
   copy), so an option the business just disabled is refused. After the fresh window a copy
-  is served once more while it refreshes in the background (same length again), so prices and stock lag by at most
-  about 60 s. A small isolate copy sits in front.
+  is served once more while it refreshes in the background (same length again), so catalog content and prices lag by
+  at most about 60 s. A small isolate copy sits in front.
+- **Stock is always live.** The cached product read asks for no stock fields (`CATALOG_FIELDS`). Availability
+  (`inventory_quantity`, `manage_inventory`) is a second, small read with the same filters (`STOCK_FIELDS`), made in
+  parallel on every view, never cached and never served stale, and merged in (`withLiveStock`). If it fails, or a
+  variant is missing from it, the variant is shown as unavailable: availability is never guessed.
 - **Cache key.** SHA-256 of: Store API base URL, path, query (sorted by name), publishable key, shopper host, base
   path (`/<address>`), requested locale (`lang` query or `fos_lang` cookie, else `default`) and currency (`default`:
   there is no shopper currency choice today; priced reads carry `region_id`). Stored under
   `https://<shopper host>/__sedra-edge/v1/<hash>`.
 - **Core's directives win.** `no-store`, `no-cache`, `max-age=0`, `Set-Cookie` or any status other than 200: not
-  stored. `max-age`/`s-maxage` can only shorten our TTL. `private` keeps the copy in the isolate only, unless Core adds
+  stored, nor is a `Vary` on anything but `x-publishable-api-key` (already in the key) or `Origin` (Core's CORS layer
+  adds it to every `/store` answer; the Worker never sends an Origin to Core). `max-age`/`s-maxage` can only shorten
+  our TTL. `private` keeps the copy in the isolate only, unless Core adds
   the targeted field `Sedra-Edge-Cache-Control` (tenant, site and categories do: `max-age=60`). `EDGE_CACHE=0` turns
   the Cache API off.
-- **Stale fallback.** When a cached public read fails (network error) or Core answers 5xx, the last copy is served for up to
-  6 hours (`stale-if-error`); site resolution (address or host to business) only for 15 minutes, so a removed domain
-  or a suspended business is not served for hours during an outage. A 4xx is never replaced by a stale copy.
+- **Stale fallback.** When a cached public read fails (network error) or Core answers 5xx, the last copy is served for at
+  most 1 hour (`stale-if-error`, owner rule; `STALE_IF_ERROR_S`); site resolution (address or host to business) only
+  for 15 minutes. The tenant (it carries the checkout and sign-in policy and the sandbox flags) is never served on
+  error. A 4xx is never replaced by a stale copy. Known limit: a product unpublished during a Core outage can stay
+  listed for up to that hour (it cannot be bought: stock is live and checkout needs Core).
   Personalised reads never fall back. A Core failure during address resolution answers the bilingual 503 page with
   `Retry-After: 30`. Store API calls have no time limit of their own yet.
-- **Server-Timing.** `core-<call>;dur=<ms>;desc="hit|miss|stale|stale-if-error|bypass"` per Core call, then
+- **Server-Timing (debug only).** Sent only when the request carries `x-sedra-debug: <EDGE_HEALTH_TOKEN>`, and never
+  on cart, checkout, account or order pages. Format: `core-<call>;dur=<ms>;desc="hit|miss|stale|stale-if-error|bypass"` per Core call, then
   `cache;desc="miss|stale|hit|none"` (miss if any call missed, else stale if any answer was stale), `core;dur=`
   (slowest call) and `total;dur=`.
 - **Logs (Workers Observability).** One JSON line per request, `msg: "storefront.request"`: method, host, base,
@@ -83,12 +93,12 @@ the request logs (`colo`) for shoppers' latency. Core or the admin reads them fr
 `GET /_sedra/edge-health` with `Authorization: Bearer <EDGE_HEALTH_TOKEN>`; the endpoint is 404 until configured.
 
 To enable (owner confirmation first; see the commented block in `wrangler.jsonc`): create a KV namespace, bind it as
-`EDGE_HEALTH` on one environment (the `sites` worker), set `EDGE_PROBE = "1"`, add a cron (`*/2 * * * *`) and the
-secret `EDGE_HEALTH_TOKEN`. Cost on Workers Paid: none expected. A 2-minute cron is about 21,600 invocations a month;
-each run makes 7 outbound probes, about 151,200 subrequests a month, of which about 108,000 (the 5 storefront and
-website targets) are themselves Worker requests; plus 21,600 KV writes. All of it is inside the included 10 M requests
-and 1 M KV writes. Core reading the endpoint is a
-separate, later change.
+`EDGE_HEALTH` on one environment (the `sites` worker), set `EDGE_PROBE = "1"`, add a cron no more often than every
+5 minutes (`*/5 * * * *`, the documented default; the line stays commented out until then) and the secret
+`EDGE_HEALTH_TOKEN`. At 5 minutes that is 288 runs a day: 288 KV writes a day (one per run), within the Workers Free
+plan's 1,000 KV writes a day; each run makes 7 outbound probes (2,016 subrequests a day), of which the 5 storefront
+and website targets are themselves Worker requests (1,440 a day, inside the Free plan's 100,000 requests a day).
+Core reading the endpoint is a separate, later change.
 
 ## Free default website address (sedra.one/&lt;address&gt;)
 

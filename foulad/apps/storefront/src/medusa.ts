@@ -39,6 +39,25 @@ export class StoreApiError extends Error {
   }
 }
 
+/** Product fields that may be cached: no stock or availability. */
+export const CATALOG_FIELDS = "id,title,handle,subtitle,description,thumbnail,metadata,*categories,images.url,*options,*options.values,*variants.options,*variants.calculated_price,variants.sku,variants.title"
+/** Availability fields, always read live (never cached, never stale). */
+export const STOCK_FIELDS = "id,variants.id,variants.inventory_quantity,variants.manage_inventory"
+
+/**
+ * Puts live availability on a (possibly cached) catalog answer. A variant the live read does not return, or every
+ * variant when the live read failed, is unavailable (managed, quantity 0): availability is never guessed or stale.
+ */
+export function withLiveStock(catalog: any, stock: any | null) {
+  const live = new Map<string, { inventory_quantity: number; manage_inventory: boolean }>()
+  for (const p of stock?.products ?? []) for (const v of p.variants ?? []) live.set(v.id, { inventory_quantity: Number(v.inventory_quantity ?? 0), manage_inventory: !!v.manage_inventory })
+  const products = (catalog?.products ?? []).map((p: any) => ({
+    ...p,
+    variants: (p.variants ?? []).map((v: any) => ({ ...v, ...(live.get(v.id) ?? { inventory_quantity: 0, manage_inventory: true }) })),
+  }))
+  return { ...catalog, products }
+}
+
 /** Request-level inputs that are part of every public cache key (see edge.ts canonicalKey). */
 export type KeyHints = { host: string; base: string; locale: string; currency: string }
 
@@ -67,6 +86,11 @@ const PUBLIC_TTL_MS = 30_000
 export class Store {
   /** Inputs added to public cache keys; set by the storefront per request. */
   hints?: KeyHints
+  /**
+   * true on cart, checkout, account and order pages and on every POST: no read is cached or served stale (tenant
+   * policy, delivery, prices), so decisions are made on Core's current answer.
+   */
+  live = false
   /** Per-request memo of GET calls (deduplicates the same read within one page; cleared by any mutation). */
   private memo = new Map<string, Promise<any>>()
 
@@ -78,6 +102,7 @@ export class Store {
   }
 
   call(method: string, path: string, body?: unknown, opts: { auth?: boolean; publicCache?: boolean } = {}): Promise<any> {
+    if (this.live && opts.publicCache) opts = { ...opts, publicCache: false }
     if (method !== "GET") {
       this.memo.clear()
       return this.fetch_(method, path, body, opts)
@@ -130,14 +155,25 @@ export class Store {
   categories() {
     return this.call("GET", "/store/sedra/categories", undefined, { publicCache: true }).then((r) => r.product_categories)
   }
-  products(regionId: string, q: { q?: string; category_id?: string; order?: string; limit?: number; offset?: number; handle?: string; ids?: string[] } = {}) {
-    const p = new URLSearchParams({ region_id: regionId, limit: String(q.limit ?? 24), offset: String(q.offset ?? 0), fields: "id,title,handle,subtitle,description,thumbnail,metadata,*categories,images.url,*options,*options.values,*variants.options,*variants.calculated_price,variants.inventory_quantity,variants.manage_inventory,variants.sku,variants.title" })
-    if (q.q) p.set("q", q.q)
-    if (q.category_id) p.append("category_id[]", q.category_id)
-    if (q.order) p.set("order", q.order)
-    if (q.handle) p.set("handle", q.handle)
-    for (const id of q.ids ?? []) p.append("id[]", id)
-    return this.call("GET", `/store/products?${p}`, undefined, { publicCache: true })
+  /**
+   * Products: the catalog read (no stock fields) may be cached; availability (inventory_quantity, manage_inventory)
+   * is always read live and uncached, in parallel, with the same filters, and merged in (withLiveStock).
+   */
+  async products(regionId: string, q: { q?: string; category_id?: string; order?: string; limit?: number; offset?: number; handle?: string; ids?: string[] } = {}) {
+    const query = (fields: string) => {
+      const p = new URLSearchParams({ region_id: regionId, limit: String(q.limit ?? 24), offset: String(q.offset ?? 0), fields })
+      if (q.q) p.set("q", q.q)
+      if (q.category_id) p.append("category_id[]", q.category_id)
+      if (q.order) p.set("order", q.order)
+      if (q.handle) p.set("handle", q.handle)
+      for (const id of q.ids ?? []) p.append("id[]", id)
+      return `/store/products?${p}`
+    }
+    const [catalog, stock] = await Promise.all([
+      this.call("GET", query(CATALOG_FIELDS), undefined, { publicCache: true }),
+      this.call("GET", query(STOCK_FIELDS)).catch(() => null),
+    ])
+    return withLiveStock(catalog, stock)
   }
   // ---- private, never cached ----
   cart(id: string) {

@@ -75,13 +75,13 @@ export async function runEdgeProbe(env: Env, cron?: string): Promise<EdgeHealth 
     history = ((await env.EDGE_HEALTH.get(KV_KEY, "json")) as any)?.history ?? []
   } catch {}
   history = [result, ...history].slice(0, HISTORY_MAX)
-  // One write per run: at a 2-minute cron that is about 21,600 writes a month.
+  // One write per run: at the documented 5-minute cron that is 288 writes a day.
   await env.EDGE_HEALTH.put(KV_KEY, JSON.stringify({ latest: result, history }))
   console.log(JSON.stringify({ msg: "edge-probe.result", overall: result.overall, probes: probes.map((p) => ({ n: p.name, s: p.status, ms: p.latency_ms, http: p.http, colo: p.colo })) }))
   return result
 }
 
-function sameSecret(a: string, b: string) {
+export function sameSecret(a: string, b: string) {
   if (a.length !== b.length) return false
   let d = 0
   for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i)

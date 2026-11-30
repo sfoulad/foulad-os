@@ -90,7 +90,10 @@ function core({ delay = 20, fail = {}, headers = {} } = {}) {
     if (u.pathname === "/store/sedra/delivery-options") return json({ options: [{ id: "so_1", name: `Courier ${pk}`, amount: 1, currency_code: "bhd", kind: "delivery" }] }, { headers: hd })
     if (u.pathname === "/store/products") {
       const handle = u.searchParams.get("handle")
-      const p = { id: "prod_1", title: `Tea ${pk}`, handle: handle ?? "tea", variants: [{ id: "var_1", calculated_price: { calculated_amount: 2, currency_code: "bhd" }, manage_inventory: false }] }
+      // Like Core, only the requested fields: stock only when the read asks for it.
+      const stock = decodeURIComponent(u.search).includes("inventory_quantity")
+      const p = stock ? { id: "prod_1", variants: [{ id: "var_1", manage_inventory: false, inventory_quantity: 0 }] }
+        : { id: "prod_1", title: `Tea ${pk}`, handle: handle ?? "tea", variants: [{ id: "var_1", calculated_price: { calculated_amount: 2, currency_code: "bhd" } }] }
       return json({ products: [p], count: 1 }, { headers: hd })
     }
     if (u.pathname.startsWith("/store/carts/")) return json({ cart: { id: "cart_1", items: [{ id: "li_1", quantity: 2, unit_price: 2, title: `Secret ${pk}` }], currency_code: "bhd", metadata: {} } }, { headers: { "set-cookie": "x=1", ...hd } })
@@ -104,9 +107,15 @@ const ctxStub = () => {
   const waits = []
   return { waits, waitUntil: (p) => waits.push(p), passThroughOnException() {} }
 }
-async function get(w, path, { env = ENV, cookie, host = "store.test" } = {}) {
+/** The cacheable catalog read (not the live availability read, which asks for stock fields only). */
+const isCatalog = (x) => x.path === "/store/products" && !decodeURIComponent(x.query).includes("inventory_quantity")
+const isStock = (x) => x.path === "/store/products" && decodeURIComponent(x.query).includes("inventory_quantity")
+const DEBUG_TOKEN = "debug_token_for_tests_0123456789"
+/** debug (default): the request carries the debug token, so Server-Timing is added (on public pages only). */
+async function get(w, path, { env = ENV, cookie, host = "store.test", debug = true, headers = {} } = {}) {
   const ctx = ctxStub()
-  const res = await w.fetch(new Request(`https://${host}${path}`, { headers: cookie ? { cookie } : {} }), env, ctx)
+  const h = { ...(cookie ? { cookie } : {}), ...(debug ? { "x-sedra-debug": DEBUG_TOKEN } : {}), ...headers }
+  const res = await w.fetch(new Request(`https://${host}${path}`, { headers: h }), { EDGE_HEALTH_TOKEN: DEBUG_TOKEN, ...env }, ctx)
   const body = await res.text()
   await Promise.allSettled(ctx.waits)
   return { res, body }
@@ -182,7 +191,7 @@ test("product page: independent Core calls run in parallel (2 rounds; the cart j
   assert.equal(res.status, 200)
   assert.ok(sawOthers, "site, delivery options and the cart were requested before the tenant answered")
   const tenantEnd = log.find((x) => x.path === "/store/sedra/tenant").end
-  assert.ok(log.find((x) => x.path === "/store/products").start >= tenantEnd - 1, "the product read waits only for the tenant (region)")
+  assert.ok(log.find((x) => isCatalog(x)).start >= tenantEnd - 1, "the product read waits only for the tenant (region)")
 })
 
 test("cart page fetches the cart once, in parallel with the tenant", async () => {
@@ -218,16 +227,16 @@ test("second view is served from the edge cache in a new isolate; tenants never 
   const w2 = (await fresh(workerFile)).default // new isolate: empty isolate cache, same data centre cache
   const { body } = await get(w2, "/products/tea")
   assert.match(body, /Tea pk_a/)
-  assert.equal(log.filter((x) => x.path === "/store/products").length, 1, "products came from the edge cache")
+  assert.equal(log.filter((x) => isCatalog(x)).length, 1, "products came from the edge cache")
   assert.ok(log.length - calls <= 2, "only private-marked reads (tenant, site) go back to Core without Core's opt-in")
   // Another business (publishable key) on the same host: nothing leaks across.
   const { body: b2 } = await get(w2, "/products/tea", { env: { ...ENV, PUBLISHABLE_KEY: "pk_b" } })
   assert.match(b2, /Tea pk_b/)
   assert.doesNotMatch(b2, /pk_a/)
   // Another locale: separate entry.
-  const before = log.filter((x) => x.path === "/store/products").length
+  const before = log.filter((x) => isCatalog(x)).length
   await get(w2, "/products/tea?lang=ar")
-  assert.equal(log.filter((x) => x.path === "/store/products").length, before + 1)
+  assert.equal(log.filter((x) => isCatalog(x)).length, before + 1)
 })
 
 test("Core's private tenant/site/categories stay out of the shared cache unless Core opts in", async () => {
@@ -373,13 +382,13 @@ test("stale-while-revalidate: after the fresh window the copy is served once and
   core()
   const w = (await fresh(workerFile)).default
   await get(w, "/products/tea")
-  const n = log.filter((x) => x.path === "/store/products").length
+  const n = log.filter((x) => isCatalog(x)).length
   const t = realNow() + 40_000 // products: 30 s fresh, then 30 s stale-while-revalidate
   Date.now = () => t
   const { res } = await get(w, "/products/tea")
   assert.match(res.headers.get("server-timing"), /core-products;dur=\d+;desc="stale"/)
   assert.match(res.headers.get("server-timing"), /cache;desc="(stale|miss)"/, "the summary never calls a stale answer a hit")
-  assert.equal(log.filter((x) => x.path === "/store/products").length, n + 1, "refreshed in the background")
+  assert.equal(log.filter((x) => isCatalog(x)).length, n + 1, "refreshed in the background")
   const again = await get(w, "/products/tea")
   assert.match(again.res.headers.get("server-timing"), /core-products;dur=\d+;desc="hit"/)
 })
@@ -526,4 +535,122 @@ test("a 4xx on revalidation evicts the stored copy (a removed business is not se
   w = (await fresh(workerFile)).default
   const r = await get(w, "/products/tea")
   assert.notEqual(r.res.status, 200, "the removed business's tenant was not served from a stale copy")
+})
+
+// ---------- review fixes (#92) ----------
+
+/** Live stock override: the availability read answers with `qty` (managed inventory); null = Core fails it. */
+const withStock = (get) => withCore((u) => {
+  if (u.pathname !== "/store/products" || !decodeURIComponent(u.search).includes("inventory_quantity")) return null
+  const q = get()
+  return q === null ? json({ message: "down" }, { status: 503 }) : json({ products: [{ id: "prod_1", variants: [{ id: "var_1", inventory_quantity: q, manage_inventory: true }] }] })
+})
+
+test("stock is always live: the cached catalog read has no stock fields and availability is read every view", async () => {
+  core()
+  let qty = 5, reads = 0
+  withStock(() => (reads++, qty))
+  const w = (await fresh(workerFile)).default
+  let r = await get(w, "/products/tea")
+  assert.match(r.body, /schema.org\/InStock/)
+  // Second view: the catalog is a cache hit, availability is read again from Core.
+  qty = 0
+  r = await get(w, "/products/tea")
+  assert.match(r.res.headers.get("server-timing"), /core-products;dur=\d+;desc="hit"/)
+  assert.match(r.res.headers.get("server-timing"), /core-stock;dur=\d+;desc="bypass"/)
+  assert.match(r.body, /schema.org\/OutOfStock/)
+  assert.doesNotMatch(r.body, /schema.org\/InStock/)
+  assert.match(r.body, /type="submit" disabled=""/, "buy controls disabled when the live read says sold out")
+  assert.equal(reads, 2, "one live availability read per view")
+  for (const x of log.filter(isCatalog)) assert.doesNotMatch(decodeURIComponent(x.query), /inventory_quantity|manage_inventory/)
+  for (const p of cache.puts) assert.doesNotMatch(p.body, /inventory_quantity|manage_inventory/, "no stock in any stored copy")
+})
+
+test("stock read failing: availability is never guessed or served stale (sold out until Core answers)", async () => {
+  core()
+  let qty = 5
+  withStock(() => qty)
+  const w = (await fresh(workerFile)).default
+  await get(w, "/products/tea")
+  qty = null
+  const r = await get(w, "/products/tea")
+  assert.equal(r.res.status, 200)
+  assert.match(r.body, /schema.org\/OutOfStock/)
+  assert.doesNotMatch(r.body, /schema.org\/InStock/)
+})
+
+test("withLiveStock: live values win; a variant missing from the live read is unavailable", async () => {
+  const m = await fresh(medusaFile)
+  const catalog = { count: 1, products: [{ id: "p", variants: [{ id: "a", inventory_quantity: 99, manage_inventory: false }, { id: "b" }] }] }
+  const out = m.withLiveStock(catalog, { products: [{ id: "p", variants: [{ id: "a", inventory_quantity: 3, manage_inventory: true }] }] })
+  assert.deepEqual(out.products[0].variants.map((v) => [v.id, v.inventory_quantity, v.manage_inventory]), [["a", 3, true], ["b", 0, true]])
+  assert.equal(out.count, 1)
+  assert.deepEqual(m.withLiveStock(catalog, null).products[0].variants.map((v) => v.inventory_quantity), [0, 0])
+  assert.doesNotMatch(m.CATALOG_FIELDS, /inventory|manage_inventory/)
+})
+
+test("stale-if-error is capped at one hour, and the tenant (checkout and sign-in policy) is never served on error", async () => {
+  const e = await fresh(edgeFile)
+  assert.equal(e.STALE_IF_ERROR_S, 3600)
+  assert.ok(e.EDGE_RULES.every((r) => (r.staleIfError ?? e.STALE_IF_ERROR_S) <= 3600))
+  e.resetEdgeState()
+  core()
+  const call = (path) => e.coreCall({ url: "http://backend.test" + path, path, init: { method: "GET", headers: {} }, method: "GET", hasAuth: false, send: (u, i) => fetch(u, i), key: { api: "http://backend.test", pk: "pk_a", host: "a.test", base: "", locale: "default", currency: "default" }, edge: true })
+  await call("/store/products?limit=1")
+  await call("/store/sedra/tenant")
+  const t0 = realNow()
+  core({ fail: { "/store/products": 503, "/store/sedra/tenant": 503 } })
+  // 50 minutes later: products fall back (inside fresh + swr + 1 h); the tenant does not.
+  Date.now = () => t0 + 50 * 60 * 1000
+  assert.equal((await call("/store/products?limit=1")).cache, "stale-if-error")
+  const ten = await call("/store/sedra/tenant")
+  assert.equal(ten.status, 503)
+  assert.equal(ten.cache, "miss")
+  // Past fresh + swr + 1 h: no copy is served any more.
+  Date.now = () => t0 + (30 + 30 + 3600 + 5) * 1000
+  assert.equal((await call("/store/products?limit=1")).status, 503)
+  Date.now = realNow
+})
+
+test("cart, checkout, account and order pages read everything live, tenant included", async () => {
+  core()
+  const w = (await fresh(workerFile)).default
+  await get(w, "/products/tea") // fills the cache with tenant and site
+  const before = log.filter((x) => x.path === "/store/sedra/tenant").length
+  for (const p of ["/cart", "/checkout", "/account/login", "/order/order_1"]) await get(w, p, { cookie: "fos_cart=cart_1" })
+  assert.equal(log.filter((x) => x.path === "/store/sedra/tenant").length, before + 4, "tenant read from Core on every private page")
+})
+
+test("Server-Timing only with the debug token, and never on cart, checkout, account or order pages", async () => {
+  core()
+  const w = (await fresh(workerFile)).default
+  assert.equal((await get(w, "/products/tea", { debug: false })).res.headers.get("server-timing"), null)
+  assert.equal((await get(w, "/products/tea", { debug: false, headers: { "x-sedra-debug": "wrong_token_for_tests_0123456789" } })).res.headers.get("server-timing"), null)
+  assert.equal((await get(w, "/products/tea", { debug: false, env: { ...ENV, EDGE_HEALTH_TOKEN: undefined }, headers: { "x-sedra-debug": "" } })).res.headers.get("server-timing"), null)
+  assert.ok((await get(w, "/products/tea")).res.headers.get("server-timing"))
+  for (const p of ["/cart", "/checkout", "/account/login", "/order/order_1"]) {
+    const { res } = await get(w, p, { cookie: "fos_cart=cart_1" })
+    assert.equal(res.headers.get("server-timing"), null, p)
+  }
+})
+
+test("storePolicy refuses a Vary on anything but the publishable key (and Core's CORS Origin)", async () => {
+  const e = await fresh(edgeFile)
+  const H = (h) => new Headers(h)
+  assert.ok(e.storePolicy(200, H({ vary: "x-publishable-api-key" }), 60))
+  assert.ok(e.storePolicy(200, H({ vary: "Origin, X-Publishable-Api-Key" }), 60))
+  assert.equal(e.storePolicy(200, H({ vary: "Accept-Language" }), 60), null)
+  assert.equal(e.storePolicy(200, H({ vary: "x-publishable-api-key, Authorization" }), 60), null)
+  assert.equal(e.storePolicy(200, H({ vary: "*" }), 60), null)
+})
+
+test("edge probe stays inert in config, with a documented default of every 5 minutes at most", async () => {
+  const { readFileSync } = await import("node:fs")
+  const w = readFileSync(fileURLToPath(new URL("../../wrangler.jsonc", import.meta.url)), "utf8")
+  const crons = [...w.matchAll(/^(\s*)(\/\/)?\s*"triggers"\s*:\s*\{\s*"crons"\s*:\s*\[([^\]]*)\]/gm)]
+  assert.ok(crons.length >= 1)
+  for (const m of crons) {
+    assert.equal(m[2], "//", "the cron stays commented out")
+    assert.match(m[3], /"\*\/(5|[1-9]\d+) \* \* \* \*"/)
+  }
 })
