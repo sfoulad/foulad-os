@@ -3,6 +3,14 @@
 Status: implemented and tested locally (`tools/e2e/mcp-oauth-acceptance.mjs`). Not deployed yet. All Core API
 changes are additive.
 
+> **MCP is merchant-only ([ADR 0015](adr/0015-mcp-merchant-only.md)).**
+> - Every MCP connection acts with the business memberships it was granted and nothing else. That includes a
+>   connection authorized by an account that is also a platform administrator.
+> - Platform-only tools are never listed or callable.
+> - Connection credentials are refused by the Sedra app and administration API.
+> - Only an owner by membership can connect an assistant.
+> - The mandatory regression tests are listed in the ADR. Any change to MCP must keep them passing.
+
 ## Endpoint
 
 The canonical MCP URL is **`https://mcp.sedra.one`** (Streamable HTTP at `/`: POST JSON-RPC, GET with

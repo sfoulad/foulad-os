@@ -12,7 +12,7 @@ import { promptMessages, promptsFor } from "./prompts"
 import { WORKSPACE_RESOURCE, hasWorkspace, serverInstructions } from "./workspace"
 import { OAuthAuthorizationServer, OAuthError, OAuthResourceServer } from "@cloudflare/workers-oauth-provider"
 import { FouladApi, isFouladToken, type Catalog } from "./foulad-api"
-import { UNTRUSTED_NOTICE, toInvokeBody, toMcpTool, toolName, toToolResult } from "./tools"
+import { UNTRUSTED_NOTICE, mcpCapabilities, toInvokeBody, toMcpTool, toolName, toToolResult } from "./tools"
 import { authorizeHandler } from "./authorize"
 import { resourcesFor, route } from "./routing"
 import { BINDING_KEY, LEGACY_PROPS_KEY, SESSION_AUTH_HEADER, START_AUTH_PROP, bindSessions, credentialHash, decodeAuth, refreshDecision, sameHash, type AuthProps } from "./session-binding"
@@ -163,8 +163,8 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
     this.server = newServer(offered)
     this.server.setRequestHandler(ListToolsRequestSchema, async (_req, extra) => {
       const cat = await this.catalog(await this.auth(extra))
-      // Only tools this credential can actually use: in scope, not human-only, not platform-only.
-      return { tools: [...GATEWAY_TOOLS, ...cat.capabilities.filter((c) => c.usable).map(toMcpTool)] as any }
+      // Only tools this credential can actually use: in scope, role, not human-only, never platform-only (ADR 0015).
+      return { tools: [...GATEWAY_TOOLS, ...mcpCapabilities(cat.capabilities).map(toMcpTool)] as any }
     })
 
     this.server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
@@ -184,7 +184,8 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       }
 
       const cat = await this.catalog(a)
-      const cap = cat.capabilities.find((c) => toolName(c.name) === name)
+      // Platform-only capabilities do not exist over MCP; everything else is decided by Core (exact error codes).
+      const cap = cat.capabilities.find((c) => toolName(c.name) === name && !c.platform_only)
       if (!cap) return toToolResult({ ok: false, status: "error", error: { code: "not_found", message: `Unknown tool ${name}` } }, false)
       const r = await a.api.invoke(cap.name, toInvokeBody(cap, args, this.state.tenant))
       return toToolResult(r.json, cap.returns_untrusted_content)
@@ -210,7 +211,7 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       const a = await this.auth(extra)
       const cat = await this.catalog(a)
       if (uri === "sedra://whoami") return json(cat.actor)
-      if (uri === "sedra://capabilities") return json(cat.capabilities.map((c) => ({ name: c.name, domain: (c as any).domain, action: c.action, usable: c.usable, min_role: c.min_role, requires_approval: c.requires_approval, permission: (c as any).permission ?? null })))
+      if (uri === "sedra://capabilities") return json(cat.capabilities.filter((c) => !c.platform_only).map((c) => ({ name: c.name, domain: (c as any).domain, action: c.action, usable: c.usable, min_role: c.min_role, requires_approval: c.requires_approval, permission: (c as any).permission ?? null })))
       if (uri === "sedra://website/schema") return json((await a.api.invoke("website.schema", { input: { part: "all" } })).json?.data)
       if (uri === "sedra://workspace" && hasWorkspace(cat)) {
         const tenant = this.state.tenant ?? Object.keys(cat.actor.memberships ?? {})[0] ?? null
