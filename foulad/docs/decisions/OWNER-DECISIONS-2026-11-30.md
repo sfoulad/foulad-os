@@ -67,7 +67,7 @@ Cost column: "$0" means no new recurring or one-off cost. "Approval" means it wo
 | E2 | Backend change for the real client IP | Trust `CF-Connecting-IP` only from Cloudflare ranges plus a secret edge header | $0 | Yes |
 | E3 | Workers Paid | Confirm it is active (read-only); do not buy if not | $0 if already active | n/a |
 | E4 | DMARC for sedra.one | `p=quarantine` first, `p=reject` after 2 clean weeks | $0 | Yes |
-| E5 | Email integration path | Cloudflare Email Service through the inert adapter (PR #40), narrowly scoped token | $0 up to 3,000/month; above that approval | Yes |
+| E5 | Email provider, sender, token, switch-on (PR #40, B2) | Cloudflare via PR #40 if Workers Paid is active (else Resend); `no-reply@sedra.one`; send-only token; set `SEDRA_EMAIL_PROVIDER` last | $0 up to 3,000/month; above that, or buying Workers Paid, needs approval | Yes |
 | E6 | made.bh ownership | Confirm ownership and that the zone stays on Sedra's account | $0 | n/a |
 | E7 | Google web client for MCP sign-in | Create it in the iOS client's project | $0 | Yes |
 | E8 | Apple Services ID for MCP sign-in | Create `com.sedra.web` under `com.sedra.app` | $0 | Yes |
@@ -79,6 +79,13 @@ Cost column: "$0" means no new recurring or one-off cost. "Approval" means it wo
 | SF6 | `/s.js` add-to-cart script | Drop; the plain form already works | $0 | Yes |
 | SF7 | Browsing improvements and colour scheme | Ship, server-rendered and CSS only | $0 | Yes |
 | SF8 | Order relative to multi-domain (`website.ts`) | Land B5 after multi-domain, rebased onto it | $0 | Yes |
+| CK1 | When to require customer sign-in by default (`SEDRA_SIGN_IN_REQUIRED_DEFAULT=1`, PR #39) | Only after customer sign-in works in production | $0 | Yes |
+| CK2 | Keep "sign-in required" unenforced while no sign-in method is live | Yes, so customers are never locked out | $0 | Yes |
+| IMG1 | Write derived catalog images to R2, and who runs the script (PR #41) | Approve, after a dry run reports expected storage and bandwidth savings; you (or the QA workflow) run it | $0 (R2 free tier) | Yes (sizes deletable; originals untouched) |
+| IMG2 | When to set `CATALOG_IMAGE_SIZES=1` | Only after an apply run with 0 errors and a later dry run with 0 missing sizes | $0 | Yes |
+| IMG3 | Default media allowance | 500 MB per business | $0 at current volume | Yes |
+| N1 | Sedra-Apple notice for B3 (PR #34) | Approve: unpaid lists may get shorter | $0 | Yes |
+| N2 | Sedra-Apple notice for B1 (PR #39) | Approve: checkout settings screen and route, `checkout` field, possible 401 `sign_in_required` | $0 | Yes |
 
 ---
 
@@ -698,35 +705,57 @@ Facts marked "verify in dashboard" could not be confirmed with the audit's read-
 - **Architecture.** The apex MX and SPF used by Email Routing are unchanged.
 - **Code today.** No DMARC record (public DNS, 2026-11-29/30).
 
-### E5. Email integration path
+### E5. Email provider, sender, token and switch-on (also answers PR #40, B2)
 
-- **Question.** How does Core send sign-in codes and notifications through Cloudflare Email Service (your chosen
-  provider)?
+This one item answers both the Cloudflare email question and the decisions PR #40 asks for. It is not asked twice.
+
+- **Question.** Four parts:
+  1. Which provider sends sign-in codes and notifications: Cloudflare Email Service or Resend?
+  2. Which sender address?
+  3. What token scope?
+  4. When is `SEDRA_EMAIL_PROVIDER` set?
 - **Recommendation.**
-  - Use the provider adapter in PR #40: Cloudflare's REST API, inert until `SEDRA_EMAIL_PROVIDER=cloudflare` is
-    set.
-  - Use an API token limited to **Account, Email Sending, Edit** for the Sedra account only.
-  - Keep the audit's `sedra-email` Worker design (no Cloudflare token in Railway, template-only requests) as a later
-    hardening step.
-  - Onboard sedra.one after E3 and E4.
+  1. **Provider: Cloudflare Email Service** (your stated preference), through the inert adapter in PR #40
+     (Cloudflare REST API). It is conditional on E3: Workers Paid must already be active. Workers **Free** sends
+     only to verified addresses in the account, so real customers would get `recipient_plan_restricted`.
+  2. **Sender:** `SEDRA_EMAIL_FROM=Sedra <no-reply@sedra.one>`. Separate senders (`orders@`, `support@`) come later,
+     when notifications and support replies are added.
+  3. **Token:** a custom API token `CLOUDFLARE_EMAIL_API_TOKEN` with only **Account, Email Sending, Edit** on the
+     Sedra account. No zone or other permissions. Stored only in Railway. `CLOUDFLARE_EMAIL_ACCOUNT_ID` is not
+     secret.
+  4. **Switch-on:** set `SEDRA_EMAIL_PROVIDER=cloudflare` last, after all of these:
+     - PR #40 is merged and deployed;
+     - Workers Paid is confirmed (E3);
+     - DMARC is decided (E4);
+     - sedra.one is onboarded in Email Sending with all records healthy;
+     - one test code sent to your own address shows `spf=pass`, `dkim=pass` and `dmarc=pass`.
+
+  Later hardening: the audit's `sedra-email` Worker, so no Cloudflare token is in Railway and Core can request only
+  fixed templates.
 - **Rationale.**
-  - The adapter already exists, is tested and changes nothing until chosen.
-  - The narrowly scoped token limits a leak to sending mail.
-  - The Worker adds isolation, but also one more component to run now.
+  - No new vendor or account, and no recurring cost inside Workers Paid.
+  - The adapter is already tested and changes nothing until chosen: setting the Cloudflare variables alone does
+    nothing, and there is no silent fallback.
+  - The send-only token limits a leak to sending mail.
 - **Alternatives.**
-  - The `sedra-email` Worker first (safer token handling, about a day of work).
-  - Resend (works today with no code change, but a new vendor with a 100 a day free cap).
+  - **Resend:** works with today's code. It is an external vendor with a free tier of 3,000 a month and 100 a day,
+    needs its own DNS records and API key, and is set with `SEDRA_EMAIL_PROVIDER=resend` plus `RESEND_API_KEY`.
+    Use it if Workers Paid is **not** active and you do not want to buy it.
+  - The `sedra-email` Worker first: safer token handling, about one more day of work.
 - **Cost.**
-  - $0 up to 3,000 emails a month per account (shared).
-  - Then $0.35 per 1,000, which **needs approval**. Set a usage alert.
-  - Email Sending is beta: a launch spike could hit the starting daily quota. The connect code, Apple and Google
-    sign-in remain fallbacks.
+  - Cloudflare on Workers Paid: $0 up to 3,000 emails a month per account. The allowance is shared with Midad, Dudo
+    and Foulad web if they send.
+  - Above that, $0.35 per 1,000, which **needs approval**. Set a usage alert.
+  - Buying Workers Paid if it is not active: $5 a month, **approval**.
+  - Resend free tier: $0.
+  - Email Sending is beta, and a launch spike could hit the starting daily quota. The connect code and Apple and
+    Google sign-in remain fallbacks.
 - **Architecture.**
-  - Email becomes a replaceable adapter.
-  - New Railway variables: `SEDRA_EMAIL_PROVIDER` and the Cloudflare account id and token names from PR #40.
-  - There is no automatic fallback between providers.
-- **Code today.** Main supports Resend only, and it is not configured, so production refuses to send email. PR #40
-  is not merged.
+  - Email becomes a replaceable adapter. The provider is chosen explicitly, with no automatic fallback.
+  - Railway variables: `SEDRA_EMAIL_PROVIDER`, `SEDRA_EMAIL_FROM`, `CLOUDFLARE_EMAIL_ACCOUNT_ID`,
+    `CLOUDFLARE_EMAIL_API_TOKEN`, or `RESEND_API_KEY` for Resend.
+- **Code today.** Main supports Resend only and it is not configured, so production refuses to send email and the
+  sign-in page hides email codes. PR #40 (`feat/email-provider-adapter`) is not merged.
 
 ### E6. made.bh ownership
 
@@ -927,6 +956,136 @@ site Worker has no sitemap index. All B5 code exists only on the WIP branch, kep
 - **Architecture.** One storefront engine and one source of canonical URLs.
 - **Code today.** Multi-domain slice 1 is on `feat/multi-domain-storefronts` (awaiting QA). B5 is unported.
 
+## 7. Ported WIP groups (B1, B3, B6) and Sedra-Apple notices
+
+Sources: the descriptions of PR #39 (B1), PR #41 (B6) and PR #34 (B3). The B2 email decisions are answered by E5;
+the B5 decisions by section 6 (SF5 phone sign-in, SF6 `/s.js`).
+
+### CK1. When to require customer sign-in by default (B1)
+
+- **Question.** PR #39 lets each business require customers to sign in before ordering. The platform default stays
+  "guest checkout allowed" until `SEDRA_SIGN_IN_REQUIRED_DEFAULT=1` is set. When should it be set?
+- **Recommendation.** Only after customer sign-in works in production: at least one method (email codes, Apple or
+  Google on the web) is live and tested end to end through the QA workflow. Until then, leave it unset. A business's
+  own explicit choice always wins over the default.
+- **Rationale.** Requiring sign-in before shoppers can sign in would stop orders. Merchants who want it can still opt
+  in per business once a method is live.
+- **Alternatives.**
+  - Never switch the default; per-business opt-in only.
+  - Switch immediately (blocked by CK2's fail-safe anyway).
+- **Cost.** $0. Sign-in methods depend on E5 (email) and E7/E8 plus shopper web sign-in, all $0 within the plans
+  above.
+- **Architecture.**
+  - The rule is enforced in Core at cart completion, so every channel obeys it: the website, the app, MCP and the
+    Agent API.
+  - The public store tenant response tells clients which sign-in methods exist.
+- **Code today.**
+  - Main: no checkout sign-in policy; every order may be a guest order.
+  - PR #39 (not merged): `checkout-policy.ts`, `checkoutSignInGuard`, the capabilities `checkout.settings.get` and
+    `checkout.settings.set` (the latter needs approval for AI), and the app route `checkout-settings`. The default
+    stays "guest allowed".
+
+### CK2. "Sign-in required" while no sign-in method is live (B1)
+
+- **Question.** If a business requires sign-in but no customer sign-in method is live, should checkout be blocked?
+- **Recommendation.** No. Keep the fail-safe as built:
+  - sign-in is not enforced, reported as `not_enforced_reason: "no_sign_in_method_live"`;
+  - setting `guest_checkout=false` is refused with `invalid_input` while no method is live.
+- **Rationale.** Customers are never locked out of ordering by a configuration gap.
+- **Alternatives.** Enforce anyway (orders stop until sign-in is configured).
+- **Cost.** $0.
+- **Architecture.** The enforcement depends on live provider configuration (`customerProviders()`), so turning on a
+  sign-in method can start enforcement for businesses that opted in. The app should show this state.
+- **Code today.** Implemented in PR #39 (new in porting, not in the WIP). Not on main.
+
+### IMG1. Writing derived catalog images to R2, and who runs it (B6)
+
+- **Question.** May responsive WebP sizes (480, 960 and 1600 px) be generated from imported product photos and
+  written to the existing media R2 bucket? Who runs the script?
+- **Recommendation.** Approve, in this order:
+  1. A **dry run first** (the default), whose report you review. It must show the number of images, the expected
+     extra storage and the expected bandwidth saving per page view. That is your condition before any production
+     asset is modified.
+  2. The apply run (`SEDRA_CATALOG_IMAGES_APPLY=1`), optionally limited with `SEDRA_CATALOG_IMAGES_TENANTS` and
+     `SEDRA_CATALOG_IMAGES_MAX`.
+  Who runs it: you, or the protected `production-qa`/`production-deploy` workflow with a reviewer. Never a
+  development session, and never automatically at deploy.
+- **Rationale.**
+  - Phones currently download full-size photos.
+  - Originals and product records are never changed: the ingest only accepts the `-w480/-w960/-w1600.webp` names.
+  - The script is a manual operator step, not a deploy-time migration.
+- **Alternatives.**
+  - Cloudflare Image Transformations: 5,000 free a month, then $0.50 per 1,000. Not recommended (audit §5.5).
+  - Do nothing.
+- **Cost.** $0. R2 storage stays within the 10 GB free tier (Sedra uses about 275 MB of the account's 3.7 GB; three
+  WebP sizes are much smaller than the originals). Writes and reads stay far below the free operation counts. The
+  dry run must confirm this before applying.
+- **Architecture.** The media Worker's ingest accepts only the size names. The storefront offers `srcset` only when
+  IMG2's flag is set, and the original always stays the `src`.
+- **Code today.**
+  - Main: no derived catalog images.
+  - PR #41 (not merged): `catalog-images.ts`, `scripts/optimise-catalog-images.ts` (dry run by default, never run),
+    the media Worker pattern and the storefront gate.
+  - Note: ADR 0006 is unaffected, because `srcset` is HTML, not script.
+
+### IMG2. When to turn on catalog image sizes (B6)
+
+- **Question.** When should `CATALOG_IMAGE_SIZES=1` be set on the storefront Workers?
+- **Recommendation.** Only when both hold:
+  - the apply run reported **0 errors**;
+  - a **later dry run** reports **`missing_sizes: 0`**.
+- **Rationale.** Setting it earlier would show broken images for products without generated sizes.
+- **Alternatives.** Per-store enablement (more code); never.
+- **Cost.** $0.
+- **Architecture.** A Worker variable. Unset means exactly today's behaviour; unsetting it again is an instant
+  rollback.
+- **Code today.** PR #41 gates `srcset` on the variable; it is unset by default.
+
+### IMG3. Default media allowance (B6)
+
+- **Question.** Confirm 500 MB as the default media storage allowance per business.
+- **Recommendation.** Confirm 500 MB. Plans may set more (`limits.media_storage_mb`).
+- **Rationale.**
+  - It matches what is enforced today, so nobody is affected.
+  - 20 businesses at the full allowance would use the whole free R2 tier together with the account's other
+    projects. Watch it as businesses grow.
+- **Alternatives.** 250 MB (tighter, protects the free tier longer); 1 GB (more generous, may reach paid R2 storage
+  sooner).
+- **Cost.** $0 at current volume. R2 beyond 10 GB costs about $0.015 per GB-month, which needs approval when
+  approached.
+- **Architecture.** The allowance becomes visible in the entitlement catalog, so the app and admins can show it.
+- **Code today.**
+  - Main: `media-library.ts` enforces a hard-coded `DEFAULT_ALLOWANCE_MB = 500` (or the plan's value).
+  - PR #41 moves the default into the entitlement catalog.
+
+### N1. Sedra-Apple notice for B3: unpaid lists may get shorter
+
+- **Question.** Approve telling Sedra-Apple about PR #34?
+  - Canceled orders and reservations no longer appear in "not paid" or "partially paid" transaction lists.
+  - A new optional `include_canceled=true` brings them back.
+- **Recommendation.** Approve the notice, then merge and deploy PR #34 after QA.
+- **Rationale.** A canceled order is never "waiting for payment". The input is additive and the response shape is
+  unchanged, so the app needs no change; only counts may drop.
+- **Alternatives.** Hold the change.
+- **Cost.** $0.
+- **Architecture.** The same rule applies to the MCP capability and both app routes.
+- **Code today.** Main lists canceled rows under unpaid filters. PR #34 is not merged.
+
+### N2. Sedra-Apple notice for B1: checkout settings
+
+- **Question.** Approve telling Sedra-Apple about PR #39?
+  - a new settings screen and app route `GET/POST /sedra/app/businesses/{tenant}/checkout-settings`;
+  - an additive `checkout` object (`guest_checkout`, `sign_in_required`, `sign_in_methods`) in
+    `GET /store/sedra/tenant`;
+  - a possible `401` with `code: sign_in_required` from cart completion for businesses that opt in.
+- **Recommendation.** Approve, and send the notice before PR #39 is deployed.
+- **Rationale.** The app should decode the new field as optional and handle the 401 by offering sign-in. Nothing
+  changes for any business until it opts in (and CK2 prevents lockout).
+- **Alternatives.** Hold PR #39 until the app screen is ready (the backend change is harmless without it).
+- **Cost.** $0.
+- **Architecture.** The app gains one settings screen. Assistants change the setting only through approval.
+- **Code today.** PR #39 is not merged.
+
 ---
 
 ## Reference documents (detail, not needed to decide)
@@ -940,7 +1099,8 @@ site Worker has no sitemap index. All B5 code exists only on the WIP branch, kep
   Google, Apple, email, shopper sign-in and phone.
 - PR #36 (`docs/governance-ai-policy-2026-11-30`): constitution, ADR 0012-0014, continuity policy.
 - PR #32 (`chore/production-acceptance-workflow`): the `production-qa` workflow and release runbook.
-- PR #40 (`feat/email-provider-adapter`): the email provider adapter.
+- PR #34 (B3 unpaid lists), PR #39 (B1 checkout sign-in policy), PR #40 (B2 email provider adapter), PR #41 (B6
+  catalog image sizes), PR #44 (`docs/storefront-recovery-b5`, the B5 assessment).
 - `foulad/docs/storefront-recovery-b5.md` on branch `docs/storefront-recovery-b5`: the B5 assessment and the
   recommended branch split.
 - `foulad/docs/adr/0006-storefront-hono-ssr-no-js.md` on `foulad/main`.
