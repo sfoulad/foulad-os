@@ -3,7 +3,7 @@
  * cart completion. Checks the registered middleware chain in api/middlewares.ts and the guards' HTTP answers.
  */
 const providers = jest.fn()
-jest.mock("../../lib/foulad/customer-auth", () => ({ ...jest.requireActual("../../lib/foulad/customer-auth"), customerProviders: () => providers() }))
+jest.mock("../../lib/foulad/customer-auth-status", () => ({ ...jest.requireActual("../../lib/foulad/customer-auth-status"), offeredSignInMethods: () => providers() }))
 const tenantsOfCart = jest.fn()
 const cartOfPaymentCollection = jest.fn()
 jest.mock("../../lib/foulad/onboarding/commercial-gate", () => ({

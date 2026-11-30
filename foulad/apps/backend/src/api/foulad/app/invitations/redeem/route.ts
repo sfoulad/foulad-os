@@ -6,6 +6,6 @@ import { describeAccess } from "../../_access"
 
 /** POST /foulad/app/invitations/redeem { code } — join a business with an invite code (works with Apple "Hide my email"). */
 export const POST = appRoute({ limit: 10, body: z.object({ code: z.string().regex(/^(FOS|SDR)-[A-Z0-9]{4}-[A-Z0-9]{4}$/i) }) }, async (req, b, ctx) => {
-  const joined = await redeemInvitationCode(req.scope, b.code, ctx!.actor.id)
+  const joined = await redeemInvitationCode(req.scope, b.code, ctx!.actor.id, ctx!.actor)
   return { joined, me: await describeAccess(req.scope, await actorFromUser(req.scope, ctx!.actor.id)) }
 })

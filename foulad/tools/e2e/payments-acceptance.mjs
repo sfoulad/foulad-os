@@ -6,6 +6,7 @@
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... SUPERADMIN_EMAIL=... node payments-acceptance.mjs
  */
 import fs from "node:fs"
+import { guardSecrets } from "./qa-allowlist.mjs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
 import { seededPlatformAdmin } from "./platform-admin-session.mjs"
@@ -18,12 +19,7 @@ const S = await loadFixtures() // QA_* environment variables in production accep
     console.error(`Refusing to run write tests against ${BASE}. Set ALLOW_DEMO_MUTATIONS=1 to confirm this is the development environment with demo data only.`)
     process.exit(2)
   }
-  if (Object.keys(S.tenants ?? {}).includes("foulad-store")) { console.error("Refusing: foulad-store is a real merchant and must never be used by test suites. Use qa-shop."); process.exit(2) }
-  // Remote (production) runs: QA businesses only. The real Sedra Marketplace (foulad-market) is never a fixture
-  // there; local runs skip this check, so the local seed may still list it.
-  const DEMO = new Set(["qa-shop", "qa-market", "noqat", "arab-backup"])
-  const unknown = Object.keys(S.tenants ?? {}).filter((h) => !DEMO.has(h))
-  if (!local && unknown.length) { console.error(`Refusing: secrets file lists non-demo businesses: ${unknown.join(", ")}`); process.exit(2) }
+  guardSecrets(S, { local })
 }
 const DEV = process.env.DEV_AUTH_SECRET
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"

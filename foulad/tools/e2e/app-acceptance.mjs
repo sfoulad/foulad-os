@@ -5,6 +5,7 @@
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... SUPERADMIN_EMAIL=... node app-acceptance.mjs
  */
 import fs from "node:fs"
+import { guardSecrets } from "./qa-allowlist.mjs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
 import { seededPlatformAdmin } from "./platform-admin-session.mjs"
@@ -21,12 +22,7 @@ const S = await loadFixtures() // QA_* environment variables in production accep
     console.error(`Refusing to run write tests against ${BASE}. Set ALLOW_DEMO_MUTATIONS=1 to confirm this is the development environment with demo data only.`)
     process.exit(2)
   }
-  if (Object.keys(S.tenants ?? {}).includes("foulad-store")) { console.error("Refusing: foulad-store is a real merchant and must never be used by test suites. Use qa-shop."); process.exit(2) }
-  // Remote (production) runs: QA businesses only. The real Sedra Marketplace (foulad-market) is never a fixture
-  // there; local runs skip this check, so the local seed may still list it.
-  const DEMO = new Set(["qa-shop", "qa-market", "noqat", "arab-backup"])
-  const unknown = Object.keys(S.tenants ?? {}).filter((h) => !DEMO.has(h))
-  if (!local && unknown.length) { console.error(`Refusing: secrets file lists non-demo businesses: ${unknown.join(", ")}`); process.exit(2) }
+  guardSecrets(S, { local })
 }
 const DEV = process.env.DEV_AUTH_SECRET
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
@@ -122,8 +118,11 @@ ctx.super = await signIn(SUPER)
 await adminCheck("super admin: experience, queue, non-admins blocked from admin API", async () => {
   const me = (await http("GET", "/sedra/app/me", { token: ctx.super.access_token })).json
   assert(me.is_super_admin && me.experience === "super_admin" && me.businesses.length >= 5, JSON.stringify(me).slice(0, 300))
-  const q = (await http("GET", "/sedra/app/admin/applications", { token: ctx.super.access_token })).json
-  assert(q.applications.some((a) => a.id === ctx.appId && a.queue_position >= 1), "application not in queue")
+  // The applicant is a QA identity: its application is QA activity, hidden from the production waiting list by default.
+  const prod = (await http("GET", "/sedra/app/admin/applications", { token: ctx.super.access_token })).json
+  assert(!prod.applications.some((a) => a.id === ctx.appId) && prod.excluded_test_applications >= 1, "QA application listed in the production queue")
+  const q = (await http("GET", "/sedra/app/admin/applications?include_test=1", { token: ctx.super.access_token })).json
+  assert(q.applications.some((a) => a.id === ctx.appId && a.queue_position >= 1 && a.is_test === true), "application not in queue (include_test=1)")
   const blocked = await http("GET", "/sedra/app/admin/applications", { token: ctx.applicant.access_token })
   assert(blocked.status === 403, `applicant got ${blocked.status}`)
 })
@@ -590,6 +589,20 @@ await check("domains: reserved names refused, subdomain, custom domain ownership
   const prim = await http("POST", `/sedra/app/businesses/${W}/domains/${cust.json.domain.id}/primary`, { token: ctx.super.access_token })
   assert(prim.status === 409, "unverified domain cannot be primary")
   for (const id of [sub.json.domain.id, cust.json.domain.id]) assert((await http("POST", `/sedra/app/businesses/${W}/domains/${id}/remove`, { token: ctx.super.access_token })).status === 200, "remove")
+})
+
+// Leave no pending seller application behind (production runs skip the admin decision above): the applicant withdraws
+// it through the customer-side withdraw endpoint. Status becomes "withdrawn"; nothing is deleted.
+await check("cleanup: the suite's seller application is not left pending", async () => {
+  if (!ctx.appId || !ctx.applicant?.access_token) return "no application filed"
+  const mine = (await http("GET", "/sedra/app/applications", { token: ctx.applicant.access_token })).json
+  const a = mine?.applications?.find((x) => x.id === ctx.appId)
+  if (a && a.status === "pending") {
+    const w = await http("POST", `/sedra/app/applications/${ctx.appId}/withdraw`, { token: ctx.applicant.access_token })
+    assert(w.status === 200 && w.json.status === "withdrawn", `withdraw ${w.status} ${JSON.stringify(w.json).slice(0, 160)}`)
+    return "withdrawn"
+  }
+  return `already ${a?.status ?? "resolved"}`
 })
 
 console.log(`\n${results.length - failed}/${results.length} passed${skipped ? `, ${skipped} skipped (platform admin, local only)` : ""}`)

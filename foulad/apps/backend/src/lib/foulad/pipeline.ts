@@ -4,7 +4,7 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { hasPermission } from "./permissions"
 import { approvalPresentation } from "./approval-kinds"
-import { FouladError } from "./errors"
+import { FouladError, codeForEngineErrorType } from "./errors"
 import { Actor, hasRole, hasScope, vendorScopeIn } from "./authz"
 import { Modules } from "@medusajs/framework/utils"
 import { actorFromUser } from "./actor"
@@ -181,7 +181,9 @@ export async function invoke(
     }
 
     const asProposal = !!cap.humanApproval && actor.type !== "user"
-    if ((cap.action === "sensitive" || asProposal) && !opts.approvedExecution) {
+    // Partly sensitive capabilities (e.g. a price in catalog.variants.update) need approval for API clients only.
+    const partGated = !opts.approvedExecution && actor.type !== "user" && !!cap.apiClientApproval && (await cap.apiClientApproval.when(ctx, input))
+    if ((cap.action === "sensitive" || asProposal || partGated) && !opts.approvedExecution) {
       const preview = cap.preview ? await cap.preview(ctx, input) : null
       const approval = await gov.createApprovalRequests({
         tenant_id: tenantId!,
@@ -234,7 +236,7 @@ export async function invoke(
     }
     return result
   } catch (e: any) {
-    const err = e instanceof FouladError ? e : new FouladError(e?.type === "not_found" ? "not_found" : e?.type === "invalid_data" ? "invalid_input" : "internal", e?.type ? e.message : "Operation failed")
+    const err = e instanceof FouladError ? e : new FouladError(codeForEngineErrorType(e?.type), e?.type ? e.message : "Operation failed")
     if (!(e instanceof FouladError) && !e?.type) container.resolve("logger")?.error?.(e)
     return await fail(err, "failed")
   }

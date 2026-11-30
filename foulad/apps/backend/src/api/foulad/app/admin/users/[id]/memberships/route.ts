@@ -44,7 +44,7 @@ export const POST = appRoute({ superAdmin: true, limit: 30, body: Body }, async 
   }
   if (existing && losesAuthorizerRight(previousRole, { removed: !!b.remove, role: b.role })) {
     // AI connections this person authorized for the business stop with their owner access.
-    await revokeConnectionsAuthorizedBy(req.scope, t.id, user.id, b.remove ? "member_removed" : "owner_role_removed")
+    await revokeConnectionsAuthorizedBy(req.scope, t.id, user.id, b.remove ? "member_removed" : "owner_role_removed", ctx!.actor)
   }
   await audit(req.scope, ctx!.actor, t.id, "admin.memberships.set", "sensitive", { user_id: user.id, ...b }, result)
   return result
