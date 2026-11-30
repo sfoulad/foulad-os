@@ -29,7 +29,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
         theme: t.theme ?? {},
         content: t.content ?? {},
         // Additive: canonical public website URL (primary custom domain, else https://sedra.one/<address>).
-        website_url: await websiteUrl(req.scope, t.id),
+        website_url: await websiteUrl(req.scope, t.id, t),
       },
     })
   } catch (e) {
