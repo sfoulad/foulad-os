@@ -8,7 +8,10 @@ import { ensureIndexOn } from "../audit-log-index"
  * none of them may reach the log line.
  */
 const RAW_ID = "ten_01M8H7213HZ8F8QN21A9WFA61M"
-const SECRET_STRINGS = ["layla.real@gmail.com", "qa-shopper@sedra-qa.test", "Layla Real", "Noqat Trading", RAW_ID, "vapp_01ABCDEF", "apic_01ABCDEF", "cus_01ABCDEF", "user_01ABCDEF"]
+// Fake record ids, built at run time (placeholders, not secrets): prefix + "_" + 8 x "X".
+const fakeId = (prefix: string) => `${prefix}_${"X".repeat(8)}`
+const APP_ID = fakeId("vapp"), TENANT_ID_2 = fakeId("ten"), QA_HANDLE_ID = fakeId("ten") + "Q"
+const SECRET_STRINGS = ["layla.real@gmail.com", "qa-shopper@sedra-qa.test", "Layla Real", "Noqat Trading", RAW_ID, TENANT_ID_2, QA_HANDLE_ID, APP_ID, fakeId("apic"), fakeId("cus"), fakeId("user"), fakeId("onb")]
 
 function fakeContainer(sqlSeen: string[]) {
   const pg = {
@@ -18,12 +21,12 @@ function fakeContainer(sqlSeen: string[]) {
       if (/from foulad_tenant where (id|handle) = \?/.test(sql)) {
         const ref = b[0]
         if (ref === "arab-backup") return { rows: [] }
-        return { rows: [{ id: ref === RAW_ID || ref === "qa-sedra-app-1" ? RAW_ID : "ten_01NOQATRAW", handle: ref === RAW_ID ? "qa-sedra-app-1" : ref, name: "Noqat Trading", status: "active", mode: "single", created_at: new Date("2026-11-01"), settings: { test_business: true, onboarding: { application_id: "onb_01ABCDEF" } } }] }
+        return { rows: [{ id: ref === RAW_ID || ref === "qa-sedra-app-1" ? RAW_ID : TENANT_ID_2, handle: ref === RAW_ID ? "qa-sedra-app-1" : ref, name: "Noqat Trading", status: "active", mode: "single", created_at: new Date("2026-11-01"), settings: { test_business: true, onboarding: { application_id: fakeId("onb") } } }] }
       }
       if (/from foulad_vendor_application v\b/.test(sql) && /select v\.id/.test(sql)) {
-        return { rows: [{ id: "vapp_01ABCDEF", status: "pending", age: "1-7d", target: "test_business", applicant: "not_flagged", applicant_email: "layla.real@gmail.com" }] }
+        return { rows: [{ id: APP_ID, status: "pending", age: "1-7d", target: "test_business", applicant: "not_flagged", applicant_email: "layla.real@gmail.com" }] }
       }
-      if (/handle like 'qa-%'/.test(sql)) return { rows: [{ id: "ten_01QAHANDLE" }] }
+      if (/handle like 'qa-%'/.test(sql)) return { rows: [{ id: QA_HANDLE_ID }] }
       // Aggregate queries: numeric columns only in reality; a careless spread of a row would leak these extras.
       return { rows: [{ n: 1, total: 1, owners: 1, qa_owners: 0, flagged: false, reserved: false, status: "active", mode: "live", kind: "custom", provider: "other", payments: 1, captured: 1, refunds: 0 }] }
     },
