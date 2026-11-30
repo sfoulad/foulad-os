@@ -35,8 +35,10 @@ test("auth context round-trips (including non-ASCII names); garbage decodes to n
   const p = { apiToken: "sdr_ai_aaaaaaaaaaaa_" + "A".repeat(43), actorId: "apic_1", actorName: "متجر" }
   assert.deepEqual(decodeAuth(encodeAuth(p)), p)
   for (const v of [null, "", "%%%", btoa("{}"), btoa('{"apiToken":""}')]) assert.equal(decodeAuth(v), null, String(v))
+  // FIPS 180-2 test vector. Credentials are random 256-bit-class tokens, not passwords: a fast digest is correct here.
+  assert.equal(await credentialHash("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
   const h = await credentialHash(p.apiToken)
-  assert.equal(h, crypto.createHash("sha256").update(p.apiToken).digest("hex"))
+  assert.match(h, /^[0-9a-f]{64}$/)
   assert.ok(sameHash(h, h))
   assert.ok(!sameHash(h, h.replace(/.$/, h.endsWith("0") ? "1" : "0")))
   assert.ok(!sameHash(undefined, h) && !sameHash("", ""))
