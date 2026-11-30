@@ -37,6 +37,10 @@ export type Actor = {
   vendorScopes?: Record<string, string>
   /** "merchant" when the app asked for Merchant View: platform powers are dropped and only memberships count. */
   context?: "merchant"
+  /** Signed in with the QA secret (qa-auth.ts): always confined to test businesses, tagged in the audit log. */
+  qaSession?: boolean
+  /** Confined to test businesses (QA sessions, developer sessions on production); kept across approvals. */
+  testConfined?: boolean
 }
 
 /**

@@ -1,4 +1,4 @@
-import { bookingRoute, ownBooking } from "../../../_shared"
+import { assertQaBookingAllowed, bookingRoute, ownBooking } from "../../../_shared"
 import { startPayment } from "../../../../../../../lib/foulad/booking/engine"
 import { TENANT_MODULE } from "../../../../../../../modules/tenant"
 
@@ -8,6 +8,7 @@ import { TENANT_MODULE } from "../../../../../../../modules/tenant"
  */
 export const POST = bookingRoute({ limit: 20, key: "payment" }, async (req, t) => {
   const b = await ownBooking(req, t.id, req.params.id)
+  await assertQaBookingAllowed(req, b.tenant_id, b)
   // Payment goes to the business that delivers the service (its own providers), never to the marketplace.
   const owner = b.tenant_id === t.id ? t : await (req.scope as any).resolve(TENANT_MODULE).retrieveTenant(b.tenant_id)
   const providers: string[] = owner.settings?.payment_providers ?? []

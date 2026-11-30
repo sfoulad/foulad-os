@@ -4,6 +4,7 @@
  * (status lookup, signed webhook, or the provider's encrypted response) before an order is completed.
  */
 import crypto from "crypto"
+import { isLocalDevelopment } from "../runtime-env"
 
 export type Mode = "sandbox" | "live"
 export type Creds = Record<string, string>
@@ -101,3 +102,20 @@ export function safeEqual(a: unknown, b: unknown) {
 export const sha256 = (s: string) => crypto.createHash("sha256").update(s).digest("hex")
 /** Stable provider-safe id derived from an idempotency key (same key, same id: retries never refund twice). */
 export const stableRef = (prefix: string, key: string, len = 24) => `${prefix}${sha256(key).slice(0, len)}`
+
+/**
+ * A provider-host override (TAP_API_URL, CREDIMAX_API_BASE, BENEFIT_SANDBOX_HOST, BENEFIT_LIVE_HOST) is honoured
+ * only for a local stand-in: in positively identified local development, and only when it points at a loopback
+ * host (localhost, *.localhost, 127.0.0.1, ::1). Anything else (a production process, a live or third-party host,
+ * an unparsable value) returns null and the caller uses the provider's own host. Credentials therefore never
+ * reach a host chosen through the environment, and a sandbox account can never be pointed at a live endpoint.
+ */
+export function localStandIn(raw: string | undefined): string | null {
+  if (!raw || !isLocalDevelopment()) return null
+  let u: URL
+  try { u = new URL(raw) } catch { return null }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return null
+  const h = u.hostname.replace(/^\[|\]$/g, "").toLowerCase()
+  if (!(h === "localhost" || h.endsWith(".localhost") || h === "127.0.0.1" || h === "::1")) return null
+  return raw.replace(/\/$/, "")
+}
