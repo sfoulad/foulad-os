@@ -3,6 +3,7 @@ import { recordPayment } from "../offline-payments"
 import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
 import { maskEmail, maskPhone } from "../redact"
+import { isPerson, withholdContact, withholdText } from "../ai-disclosure"
 import { BOOKING_MODULE } from "../../../modules/booking"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { computeSlots } from "../booking/availability"
@@ -44,6 +45,29 @@ export function publicBooking(b: any, opts: { includeContact?: boolean } = {}) {
     created_at: b.created_at,
   }
 }
+/**
+ * What a booking caller sees. People in the Sedra app: publicBooking unchanged. AI assistants and API clients:
+ * minimum-necessary disclosure (lib/foulad/ai-disclosure.ts): guest name, email and phone are null with has_* flags,
+ * customer_note, internal_notes and cancellation reasons are withheld (has_* flags); the business reads them in the app.
+ */
+export function bookingFor(actor: any, b: any, extra: Record<string, any> = {}) {
+  const v: any = { ...publicBooking(b), ...extra }
+  if (isPerson(actor)) return v
+  if (v.customer && !v.customer.customer_id) {
+    const g = b.guest ?? {}
+    v.customer = { name: null, email: null, phone: null, has_name: !!g.name, has_email: !!g.email, has_phone: !!g.phone }
+  }
+  const out: any = withholdText(v, ["customer_note", "internal_notes"])
+  if (out.cancellation && typeof out.cancellation === "object") out.cancellation = withholdText(out.cancellation, ["reason", "note"])
+  return withholdContact(out)
+}
+
+/** Booking history for assistants: event notes, reasons and messages withheld (has_* flags). */
+export function historyFor(actor: any, events: any[]) {
+  if (isPerson(actor)) return events
+  return withholdContact(events.map((e: any) => ({ ...e, data: e.data && typeof e.data === "object" ? withholdText(e.data, ["note", "reason", "message"]) : e.data })))
+}
+
 const serviceOut = (s: any) => ({ ...s, price: fmtMoney(s.price, s.currency_code), raw_price: undefined })
 
 /* ------------------------------------------------------------------ setup: locations, services, staff, resources, schedules */
@@ -227,7 +251,7 @@ const BookingFilter = z.object({
 }).strict()
 
 defineCapability({
-  name: "bookings.list", title: "List bookings", description: "Bookings in a period (default next 7 days), filterable by status, staff, location or customer (appointment history). Contact details are masked.",
+  name: "bookings.list", title: "List bookings", description: "Bookings in a period (default next 7 days), filterable by status, staff, location or customer (appointment history). Contact details are masked; for AI assistants the guest's name, email, phone and notes are withheld (has_* flags).",
   action: "read", scope: "bookings:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true, input: BookingFilter,
   handler: async (ctx, i) => {
     const filters: any = { tenant_id: ctx.tenantId }
@@ -235,7 +259,7 @@ defineCapability({
     for (const k of ["staff_id", "location_id", "customer_id"] as const) if (i[k]) filters[k] = i[k]
     if (i.status) filters.status = i.status
     const [rows, count] = await svcOf(ctx).listAndCountBookings(filters, { take: i.limit, skip: i.offset, order: { starts_at: i.customer_id ? "DESC" : "ASC" } })
-    return { bookings: rows.map((b: any) => publicBooking(b)), count }
+    return { bookings: rows.map((b: any) => bookingFor(ctx.actor, b)), count }
   },
 })
 
@@ -245,7 +269,7 @@ defineCapability({
   handler: async (ctx, i) => {
     const [b] = await owned(ctx, "Booking", [i.id])
     const history = await svcOf(ctx).listBookingEvents({ booking_id: b.id }, { take: 500, order: { created_at: "ASC" } })
-    return { booking: { ...publicBooking(b), internal_notes: b.internal_notes ?? [] }, cancellation_terms: ACTIVE.includes(b.status) ? cancellationTerms(b, new Date(), true) : null, history }
+    return { booking: bookingFor(ctx.actor, b, { internal_notes: b.internal_notes ?? [] }), cancellation_terms: ACTIVE.includes(b.status) ? cancellationTerms(b, new Date(), true) : null, history: historyFor(ctx.actor, history) }
   },
 })
 
@@ -262,7 +286,7 @@ defineCapability({
   },
   handler: async (ctx, i) => {
     const r = await createHold({ container: ctx.container, tenantId: ctx.tenantId! }, { serviceId: i.service_id, locationId: i.location_id, staffId: i.staff_id, startsAt: new Date(i.starts_at), customerId: i.customer_id ?? null, guest: i.guest ?? null, channel: ctx.channel, createdBy: `${ctx.actor.type}:${ctx.actor.id}`, customerNote: i.note, holdMinutes: i.hold_minutes })
-    return { booking: publicBooking(r.booking) }
+    return { booking: bookingFor(ctx.actor, r.booking) }
   },
 })
 
@@ -272,7 +296,7 @@ const simple = (name: string, title: string, to: any, description: string, minRo
     name, title, description, action: "write", scope: "bookings:write", minRole, tenantScoped: true, input: z.object({ id: id("bkg"), note: z.string().max(500).optional() }).strict(),
     handler: async (ctx, i) => {
       await owned(ctx, "Booking", [i.id])
-      return { booking: publicBooking((await transition({ container: ctx.container, tenantId: ctx.tenantId! }, i.id, to, actorOf(ctx), { note: i.note ?? null })).booking) }
+      return { booking: bookingFor(ctx.actor, (await transition({ container: ctx.container, tenantId: ctx.tenantId! }, i.id, to, actorOf(ctx), { note: i.note ?? null })).booking) }
     },
   })
 
@@ -280,7 +304,7 @@ defineCapability({
   name: "bookings.confirm", title: "Confirm a booking hold",
   description: "Confirms a hold. Free and pay-at-location bookings confirm directly; deposit/prepaid bookings confirm only after the payment provider authorizes the payment server-side. accept_policy records the customer's acceptance of the cancellation policy when it has fees.",
   action: "write", scope: "bookings:write", minRole: "operator", tenantScoped: true, input: z.object({ id: id("bkg"), accept_policy: z.boolean().optional() }).strict(),
-  handler: async (ctx, i) => ({ booking: publicBooking((await confirmHold({ container: ctx.container, tenantId: ctx.tenantId! }, i.id, actorOf(ctx), { acceptPolicy: i.accept_policy })).booking) }),
+  handler: async (ctx, i) => ({ booking: bookingFor(ctx.actor, (await confirmHold({ container: ctx.container, tenantId: ctx.tenantId! }, i.id, actorOf(ctx), { acceptPolicy: i.accept_policy })).booking) }),
 })
 simple("bookings.approve", "Approve a pending booking", "confirmed", "Approves a booking waiting for merchant confirmation (services that require confirmation).", "manager")
 simple("bookings.check_in", "Check a customer in", "checked_in", "Marks the customer as arrived.")
@@ -296,7 +320,7 @@ defineCapability({
   handler: async (ctx, i) => {
     await owned(ctx, "Booking", [i.id])
     const r = await rescheduleBooking({ container: ctx.container, tenantId: ctx.tenantId! }, i.id, actorOf(ctx), { startsAt: new Date(i.starts_at), staffId: i.staff_id, byMerchant: true, channel: ctx.channel })
-    return { booking: publicBooking(r.booking), previous_booking_id: r.previous_booking_id }
+    return { booking: bookingFor(ctx.actor, r.booking), previous_booking_id: r.previous_booking_id }
   },
 })
 
@@ -307,7 +331,7 @@ defineCapability({
     const [b] = await owned(ctx, "Booking", [i.id])
     if (b.staff_id === i.staff_id) throw new FouladError("conflict", "Already assigned to this staff member")
     const r = await rescheduleBooking({ container: ctx.container, tenantId: ctx.tenantId! }, i.id, actorOf(ctx), { startsAt: new Date(b.starts_at), staffId: i.staff_id, byMerchant: true, channel: ctx.channel })
-    return { booking: publicBooking(r.booking), previous_booking_id: r.previous_booking_id }
+    return { booking: bookingFor(ctx.actor, r.booking), previous_booking_id: r.previous_booking_id }
   },
 })
 
@@ -330,7 +354,7 @@ defineCapability({
   input: z.object({ id: id("bkg"), reason: z.string().max(500).optional() }).strict(),
   handler: async (ctx, i) => {
     await owned(ctx, "Booking", [i.id])
-    return { booking: publicBooking((await cancelBooking({ container: ctx.container, tenantId: ctx.tenantId! }, i.id, actorOf(ctx), { reason: i.reason, byMerchant: true })).booking) }
+    return { booking: bookingFor(ctx.actor, (await cancelBooking({ container: ctx.container, tenantId: ctx.tenantId! }, i.id, actorOf(ctx), { reason: i.reason, byMerchant: true })).booking) }
   },
 })
 
@@ -345,7 +369,7 @@ defineCapability({
   },
   handler: async (ctx, i) => {
     await owned(ctx, "Booking", [i.id])
-    return { booking: publicBooking((await cancelBooking({ container: ctx.container, tenantId: ctx.tenantId! }, i.id, actorOf(ctx), { reason: i.reason, byMerchant: true })).booking) }
+    return { booking: bookingFor(ctx.actor, (await cancelBooking({ container: ctx.container, tenantId: ctx.tenantId! }, i.id, actorOf(ctx), { reason: i.reason, byMerchant: true })).booking) }
   },
 })
 
@@ -375,7 +399,7 @@ defineCapability({
     const tz = i.location_id ? (await owned(ctx, "BookingLocation", [i.location_id]))[0].timezone : (await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)).timezone ?? "Asia/Bahrain"
     const w = windowFor(i.date, i.view, tz)
     const rows = await svcOf(ctx).listBookings({ tenant_id: ctx.tenantId, starts_at: { $gte: w.start, $lt: w.end }, status: ["hold", "pending_confirmation", "confirmed", "checked_in", "in_progress", "completed", "no_show"], ...(i.location_id ? { location_id: i.location_id } : {}), ...(i.staff_id ? { staff_id: i.staff_id } : {}) }, { take: 2000, order: { starts_at: "ASC" } })
-    return { view: i.view, timezone: tz, from: w.from, to: w.to, bookings: rows.map((b: any) => ({ ...publicBooking(b), block_starts_at: b.block_starts_at, block_ends_at: b.block_ends_at })) }
+    return { view: i.view, timezone: tz, from: w.from, to: w.to, bookings: rows.map((b: any) => bookingFor(ctx.actor, b, { block_starts_at: b.block_starts_at, block_ends_at: b.block_ends_at })) }
   },
 })
 

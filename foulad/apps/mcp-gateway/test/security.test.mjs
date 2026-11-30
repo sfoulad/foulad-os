@@ -24,9 +24,9 @@ test("only a pinned CIMD client_id URL is verified, not every document on that h
 })
 
 test("only a CIMD client on an exact allowlisted host is verified", () => {
-  const cc = clientIdentity({ clientId: "https://claude.ai/oauth/claude-code-client-metadata", clientName: "Claude Code", isCimd: true, redirectIsLoopback: true })
+  const cc = clientIdentity({ clientId: "https://claude.ai/oauth/claude-code-client-metadata", clientName: "Claude Code", isCimd: true, redirectIsLoopback: true, redirectUri: "http://localhost:53682/callback" })
   assert.equal(cc.verified_domain, "claude.ai")
-  assert.equal(cc.verified_platform, "Claude")
+  assert.equal(cc.verified_platform, "Claude Code")
   assert.equal(cc.redirect_loopback, true)
   const other = clientIdentity({ clientId: "https://agent.acme.example/client.json", clientName: "Acme", isCimd: true })
   assert.equal(other.verified_domain, null)
@@ -138,4 +138,18 @@ test("the Google ID token nonce is read only to find the authorization", () => {
   assert.equal(unverifiedIdTokenNonce(jwt({ nonce: "bad nonce" })), null)
   assert.equal(unverifiedIdTokenNonce("not-a-jwt"), null)
   assert.equal(unverifiedIdTokenNonce(jwt({})), null)
+})
+
+test("Claude (claude.ai web, desktop and iPhone) is verified only with its published callback", () => {
+  const id = "https://claude.ai/oauth/mcp-oauth-client-metadata"
+  const ok = clientIdentity({ clientId: id, clientName: "Claude", isCimd: true, redirectUri: "https://claude.ai/api/mcp/auth_callback" })
+  assert.deepEqual([ok.verified_domain, ok.verified_platform], ["claude.ai", "Claude"])
+  for (const r of ["https://evil.example/cb", "https://claude.ai/api/mcp/auth_callback?x=1", "https://claude.ai/api/mcp/auth_callback/", "http://claude.ai/api/mcp/auth_callback", "https://claude.ai/other", null]) {
+    const c = clientIdentity({ clientId: id, clientName: "Claude", isCimd: true, redirectUri: r })
+    assert.deepEqual([c.verified_domain, c.verified_platform, c.metadata_host], [null, null, "claude.ai"], String(r))
+  }
+  // Claude Code: loopback on any port, but only the published host and path, and never https or another path.
+  const code = "https://claude.ai/oauth/claude-code-client-metadata"
+  for (const r of ["http://127.0.0.1:1/callback", "http://localhost/callback"]) assert.equal(clientIdentity({ clientId: code, isCimd: true, redirectUri: r }).verified_platform, "Claude Code", r)
+  for (const r of ["http://localhost:5000/other", "https://localhost/callback", "http://evil.example/callback"]) assert.equal(clientIdentity({ clientId: code, isCimd: true, redirectUri: r }).verified_platform, null, r)
 })

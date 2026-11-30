@@ -50,7 +50,7 @@ function page(env: Env, title: string, body: string, o: Opts = {}) {
 .card{width:100%;margin-top:1.5rem;padding:1.5rem;background:#fff;border-top:1px solid var(--slate-200);border-bottom:1px solid var(--slate-200);box-shadow:0 1px 2px 0 rgb(0 0 0/.05)}
 @media (min-width:640px){.card{max-width:30rem;border:1px solid var(--slate-200);border-radius:.75rem}}
 h1{font-weight:600;font-size:1.125rem;line-height:1.75rem;margin:0}h2{font-size:.9375rem;font-weight:600;margin:1.25rem 0 .25rem}p{margin:.5rem 0 0;font-size:.9375rem;color:var(--slate-700)}.kv{font-size:.8125rem;color:var(--slate-500);word-break:break-all}
-.id{margin-top:.75rem;padding:.6rem .75rem;border:1px solid var(--slate-200);border-radius:.5rem;font-size:.875rem;color:var(--slate-900);word-break:break-all}.id.unverified{border-style:dashed}
+.id{margin-top:.75rem;padding:.6rem .75rem;border:1px solid var(--slate-200);border-radius:.5rem;font-size:.875rem;color:var(--slate-900);overflow-wrap:break-word}.id.unverified{border-style:dashed}.id .host{overflow-wrap:anywhere;color:var(--slate-500)}.id .sub{display:block;margin-top:.25rem;font-size:.75rem;color:var(--slate-500)}.id .badge{display:inline-block;padding:0 .4rem;border-radius:999px;background:var(--slate-900);color:#fff;font-size:.7rem;font-weight:600;vertical-align:1px}code{overflow-wrap:anywhere}
 label{display:block;margin-top:1rem;font-weight:500;font-size:.875rem;color:var(--slate-700)}
 input[type=text],input[type=email],input[type=password],input[type=tel],select{display:block;width:100%;margin-top:.25rem;padding:.55rem .75rem;font:inherit;font-size:.875rem;color:var(--slate-900);border:1px solid var(--slate-300);border-radius:.5rem;background:#fff}
 input:focus,select:focus{outline:none;border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
@@ -257,9 +257,9 @@ export function clientHeader(st: Pick<AuthzState, "oauthReq" | "client">) {
   const c = st.client
   const name = c.name ? `<p class="kv">Name provided by the app: <strong>${esc(c.name)}</strong></p>` : ""
   const primary = c.verified_domain
-    ? `<p class="id">Verified domain: <strong>${esc(c.verified_domain)}</strong> — Client ID Metadata Document</p>`
+    ? `<p class="id"><span class="badge">Verified</span> <strong>${esc(c.verified_platform ?? c.verified_domain)}</strong> <span class="host">${esc(c.verified_domain)}</span><span class="sub">Checked against the app's published client metadata and return address</span></p>`
     : c.metadata_host
-      ? `<p class="id unverified">Unverified app published at <strong>${esc(c.metadata_host)}</strong> (Client ID Metadata Document)</p>`
+      ? `<p class="id unverified">Unverified app published at <span class="host">${esc(c.metadata_host)}</span><span class="sub">Client ID Metadata Document</span></p>`
       : `<p class="id unverified">Unverified app: name provided by the app itself. It returns to <strong>${esc(host)}</strong></p>`
   const loopback = c.redirect_loopback ? `<p class="kv">This returns to an app on this computer. Continue only if you started the connection yourself.</p>` : ""
   return `<p>An app wants to connect to your Sedra business.</p>${primary}${name}<p class="kv">Returns to: <code>${esc(host)}</code></p>${loopback}`
@@ -393,7 +393,7 @@ export const authorizeHandler = {
       const s = rand(24)
       const st: AuthzState = {
         oauthReq, csrf: rand(24),
-        client: clientIdentity({ clientId: oauthReq.clientId, clientName: d?.clientName, isCimd: !!d?.clientDomain, redirectIsLoopback: !!d?.redirectIsLoopback }),
+        client: clientIdentity({ clientId: oauthReq.clientId, clientName: d?.clientName, isCimd: !!d?.clientDomain, redirectIsLoopback: !!d?.redirectIsLoopback, redirectUri: oauthReq.redirectUri }),
       }
       await putState(env, s, st)
       const sess = await sessionToken(env, request)

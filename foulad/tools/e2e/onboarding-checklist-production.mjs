@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 /**
  * Platform Admin acceptance checklist A1–A20 (docs/launch-readiness.md, section 3) in PRODUCTION, using authorized QA
- * identities only: qa-sedra-checklist-1/-2@example.com (email-bound registration invitations) and the QA reviewer
+ * identities only: fresh qa-sedra-checklist-<run>@example.com identities whose email-bound invitations the QA reviewer issues, and the QA reviewer
  * qa-sedra-reviewer@example.com (test businesses only). No Platform Admin is used. Items that need a real Platform
  * Admin or an owner decision are reported as OWNER-ONLY, never silently skipped. Uses no Edge credits.
- *   BASE_URL=https://api.sedra.one SECRETS=... DEV_AUTH_SECRET=... ALLOW_DEMO_MUTATIONS=1 node onboarding-checklist-production.mjs [--cleanup]
+ * Then the QA safeguards S1–S6 (owner rules for the QA invitation mechanism). Every run cleans up after itself:
+ * its QA businesses are suspended (kept for audit, hidden, cannot transact) and its unused invitations revoked;
+ * --keep leaves them for manual inspection.
+ *   BASE_URL=https://api.sedra.one SECRETS=... DEV_AUTH_SECRET=... ALLOW_DEMO_MUTATIONS=1 node onboarding-checklist-production.mjs [--keep]
  */
 import fs from "node:fs"
 import crypto from "node:crypto"
@@ -47,6 +50,20 @@ async function provision(a, name, acts = ["retail_goods", "services_bookings"]) 
 const c = {}
 console.log(`Platform Admin acceptance checklist A1–A20 against ${BASE}`)
 c.rv = app(await signIn("qa-sedra-reviewer@example.com"))
+// Fresh reserved QA identities for every run (single-use invitations, issued by the QA reviewer).
+const RUN = rid()
+const OWNER = `qa-sedra-checklist-${RUN}@example.com`, OTHER = `qa-sedra-checklist-${RUN}-b@example.com`, RACE = `qa-sedra-checklist-${RUN}-race@example.com`
+const KEEP = process.argv.includes("--keep")
+const runEmails = [OWNER, OTHER, RACE]
+const runTenantIds = () => [c.B1?.tenant_id, ...(c.extra ?? []).map((b) => b?.tenant_id)].filter(Boolean)
+/** This run's clean-up (suspend its QA businesses, revoke its identities' unused invitations); never needs c.B1. */
+const cleanup = (dry_run = KEEP) => c.rv.post("/qa/cleanup", { dry_run, tenant_ids: runTenantIds(), emails: runEmails })
+let fatal = null
+try {
+for (const [email, count] of [[OWNER, 4], [OTHER, 1]]) {
+  const r = await c.rv.post("/qa/registration-invitations", { email, count })
+  if (r.status !== 200) throw new Error(`cannot issue QA invitations: ${show(r)}`)
+}
 
 await item("A1", "Registration policy", async () => {
   const r = await c.rv.get("/qa/policy")
@@ -66,7 +83,7 @@ await item("A3", "Free plan", async () => {
   throw ownerOnly("free_plan_code is not configured (owner decision on Free plan values, docs/commercial-catalog.md); real identities get free_plan_not_configured; QA identities use the internal qa-test plan")
 })
 await item("A5", "Phone requirement", async () => {
-  c.o1t = await signIn("qa-sedra-checklist-1@example.com")
+  c.o1t = await signIn(OWNER)
   c.o1 = app(c.o1t)
   const ph = await c.o1.get("/me/phone")
   if (!ph.json.phone.verified) {
@@ -190,9 +207,9 @@ await item("A17", "Multiple businesses", async () => {
   return "separate verification, billing and permissions; business 1's employee cannot open business 2"
 })
 await item("A18", "Isolation", async () => {
-  const o2 = app(await signIn("qa-sedra-checklist-2@example.com"))
+  const o2 = app(await signIn(OTHER))
   for (const p of [`/businesses/${c.B1.tenant_id}/verification`, `/businesses/${c.B1.tenant_id}/dashboard`]) { const r = await o2.get(p); assert(r.status === 403 || r.status === 404, `${p} ${r.status}`) }
-  const ord = await http("POST", "/sedra/app/invoke/orders.list", { token: (await signIn("qa-sedra-checklist-2@example.com")), body: { tenant: c.B1.tenant_id, input: {} } })
+  const ord = await http("POST", "/sedra/app/invoke/orders.list", { token: (await signIn(OTHER)), body: { tenant: c.B1.tenant_id, input: {} } })
   assert(ord.status >= 400, "orders closed")
   assert((await c.rv.get("/qa/verifications/foulad-store")).status === 404, "the QA reviewer cannot see a real business")
   assert((await c.rv.get("/admin/verifications")).status === 403, "the QA reviewer is not Platform Admin")
@@ -203,16 +220,86 @@ await item("A19", "Existing merchants (read-only)", async () => {
   assert(r.status === 200 && r.json.real_businesses > 0 && r.json.real_can_transact_now === r.json.real_businesses, show(r))
   return `${r.json.real_can_transact_now}/${r.json.real_businesses} real businesses can still transact (${JSON.stringify(r.json.real_reasons)})`
 })
-await item("A20", "Clean-up", async () => {
-  const ids = [c.B1.tenant_id, ...(c.extra ?? []).map((b) => b.tenant_id)]
-  const r = await c.rv.post("/qa/cleanup", { dry_run: !process.argv.includes("--cleanup"), tenant_ids: ids })
-  assert(r.status === 200 && r.json.businesses.length === ids.length, show(r))
-  return process.argv.includes("--cleanup") ? `suspended ${ids.length} QA businesses` : `dry run: ${ids.length} QA businesses would be suspended (run with --cleanup)`
+
+// ---------------------------------------------------------------- QA safeguards (owner rules, 2026-11-30)
+await item("S1", "Only authorized QA reviewers issue QA invitations", async () => {
+  const notReviewer = await c.o1.post("/qa/registration-invitations", { email: `qa-sedra-s1-${rid()}@example.com` })
+  assert(notReviewer.status === 403 && reason(notReviewer) === "qa_reviewer_only", show(notReviewer))
+  const realEmail = await c.rv.post("/qa/registration-invitations", { email: "someone@foulad.com" })
+  assert(realEmail.status === 403 && reason(realEmail) === "qa_identity_only", show(realEmail))
+  const otherTest = await c.rv.post("/qa/registration-invitations", { email: `onb-${rid()}@example.com` })
+  assert(otherTest.status === 403 && reason(otherTest) === "qa_identity_only", show(otherTest))
+  return "a QA business owner is refused (qa_reviewer_only); real and non-reserved emails are refused (qa_identity_only)"
+})
+await item("S2", "Invitation limit holds under concurrent requests", async () => {
+  c.s2 = RACE
+  const rs = await Promise.all(Array.from({ length: 8 }, () => c.rv.post("/qa/registration-invitations", { email: c.s2 })))
+  const ok = rs.filter((r) => r.status === 200).length, limited = rs.filter((r) => reason(r) === "qa_invitation_limit").length
+  assert(ok === 5 && limited === 3, `8 concurrent requests: ${ok} issued, ${limited} limited (${rs.map((r) => r.status).join(",")})`)
+  return "8 concurrent requests: exactly 5 issued, 3 refused (qa_invitation_limit)"
+})
+await item("S3", "Test businesses stay out of public discovery and marketplaces", async () => {
+  const addr = new URL(c.B1.website_url).pathname.replace(/^\//, "")
+  const site = await http("GET", `/sedra/sites/resolve?address=${encodeURIComponent(addr)}`)
+  assert(site.status === 404, `public site ${site.status}`)
+  const mk = await c.o1.get("/marketplaces")
+  assert(mk.status === 200 && !(mk.json.marketplaces ?? []).some((m) => /^qa-/.test(m.handle) || m.tenant_id === c.B1.tenant_id), "no test marketplace listed")
+  return "storefront not served publicly (404); no test business in the marketplace directory; real-merchant counts exclude it (A19)"
+})
+await item("S4", "No real money and no paid external services for test identities", async () => {
+  const live = await c.o1.post(`/businesses/${c.B1.tenant_id}/payments/accounts`, { provider: "tap", mode: "live", config: {} })
+  assert(live.status === 403 && reason(live) === "test_business_sandbox_only", show(live))
+  const lk = await c.o1.post("/onboarding/registry-lookup", { country: "bh", licence_type: "cr", registration_number: "138139" })
+  // business-registry.ts: every path without a provider call returns cached === true (cache hit) or outcome
+  // "manual_only" (no registry, provider not authorized, daily_limit / monthly_budget reached, test identity,
+  // reviewers-only). A non-cached found / not_found / unavailable means a live provider call was made.
+  const noCall = lk.json?.cached === true || lk.json?.outcome === "manual_only" || (lk.json?.limited_by ?? []).some((x) => /no_paid_lookups|reviewers_only/.test(x))
+  const liveCall = lk.json?.cached !== true && ["found", "not_found", "unavailable"].includes(lk.json?.outcome) && lk.json?.source?.provider !== "test_registry"
+  assert(lk.status === 200 && noCall && !liveCall, show(lk))
+  return `live payment account refused (test_business_sandbox_only); registry: ${lk.json.cached ? "cached result" : `manual_only${lk.json.limited_by ? ` (${lk.json.limited_by.join(", ")})` : ""}`}, no paid call`
+})
+await item("S5", "Invitation events are audited", async () => {
+  const ev = (await c.rv.get(`/qa/invitation-events?email=${encodeURIComponent(OWNER)}`)).json?.events ?? []
+  const created = ev.filter((e) => e.event === "created").flatMap((e) => e.invitation_ids).length, used = ev.filter((e) => e.event === "used").length
+  assert(created === 4 && used === 3 && ev.every((e) => e.at && e.actor), JSON.stringify(ev).slice(0, 300))
+  return `${OWNER}: created ×4 (QA reviewer), used ×3 (email-bound, by the owner); revoked and expired are recorded the same way`
 })
 
+await item("A20", "Clean-up", async () => {
+  const ids = runTenantIds()
+  const r = await cleanup()
+  c.cleaned = r.status === 200
+  assert(r.status === 200 && r.json.businesses.length === ids.length, show(r))
+  if (KEEP) return `--keep: ${ids.length} QA businesses and ${r.json.invitations_pending} unused invitations left for inspection`
+  const again = await c.rv.post("/qa/cleanup", { dry_run: true, tenant_ids: ids, emails: runEmails })
+  assert(again.json.businesses.every((b) => b.status === "suspended") && again.json.invitations_pending === 0, show(again))
+  c.revoked = r.json.invitations_revoked
+  return `this run's ${ids.length} QA businesses suspended (hidden, cannot transact, kept for audit); ${r.json.invitations_revoked} unused invitations revoked`
+})
+await item("S6", "Repeated runs do not accumulate data", async () => {
+  if (KEEP) throw ownerOnly("--keep was used")
+  const ev = (await c.rv.get(`/qa/invitation-events?email=${encodeURIComponent(OTHER)}`)).json?.events ?? []
+  assert(ev.some((e) => e.event === "revoked"), "revocation audited")
+  const pend = await c.rv.post("/qa/cleanup", { dry_run: true, emails: runEmails })
+  assert(pend.json.invitations_pending === 0, show(pend))
+  return "no unused invitation or active QA business is left by this run (revocation audited); total unused QA invitations are capped at 50"
+})
+} catch (e) {
+  fatal = e
+  console.error(`  ABORTED: ${e.message}`)
+} finally {
+  // Guaranteed clean-up, even when the run stopped early (A20 not reached or failed); --keep leaves everything.
+  if (!KEEP && !c.cleaned) {
+    const r = await cleanup(false).catch((e) => ({ status: 0, json: { error: String(e) } }))
+    console.log(r.status === 200 ? `  clean-up (finally): ${r.json.businesses.length} QA businesses suspended, ${r.json.invitations_revoked} unused invitations revoked` : `  clean-up (finally) FAILED: ${show(r)}`)
+  }
+}
+
 const order = ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10", "A11", "A12", "A13", "A14", "A15", "A16", "A17", "A18", "A19", "A20"]
-console.log("\nSummary:")
+console.log("\nSummary (automated; QA identities and test businesses, not real merchant acceptance):")
 for (const id of order) { const r = results.find((x) => x[0] === id); console.log(`  ${id.padEnd(4)} ${r ? r[1] : "NOT RUN"}`) }
-const fails = results.filter((r) => r[1] === "FAIL").length
+console.log("QA safeguards:")
+for (const id of ["S1", "S2", "S3", "S4", "S5", "S6"]) { const r = results.find((x) => x[0] === id); console.log(`  ${id.padEnd(4)} ${r ? r[1] : "NOT RUN"}`) }
+const fails = results.filter((r) => r[1] === "FAIL").length + (fatal ? 1 : 0)
 console.log(`\n${results.filter((r) => r[1] === "PASS").length} PASS, ${results.filter((r) => r[1] === "OWNER-ONLY").length} OWNER-ONLY, ${fails} FAIL`)
 process.exit(fails ? 1 : 0)

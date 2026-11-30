@@ -7,7 +7,7 @@ import { TENANT_MODULE } from "../../../modules/tenant"
 import { MARKETPLACE_MODULE } from "../../../modules/marketplace"
 import { assertScopedOrder, TenantScope } from "../scope"
 import { businessCustomer, businessCustomers, updateRelationship } from "../customers"
-import { maskEmail, maskPhone } from "../redact"
+import { CUSTOMER_LOOKUP, assertAssistantLookup, isPerson, withholdContact } from "../ai-disclosure"
 import { applyToMarketplace, setParticipationStatus, submitListing, unpublishListing } from "../participation"
 import { isTestBusiness } from "../test-business"
 import { entitlementsOf, INDUSTRIES, moduleStates } from "../business-modules"
@@ -23,12 +23,10 @@ import { mediaUsage } from "../media-library"
  * shipping and delivery, marketplace participation, promotion performance and business usage.
  */
 const mask = (ctx: any, v: any) => {
-  if (ctx.actor.type === "user") return v
-  // AI assistants see contact details masked: they can identify and segment customers, not harvest them.
-  const walk = (o: any): any => Array.isArray(o) ? o.map(walk) : o && typeof o === "object"
-    ? Object.fromEntries(Object.entries(o).map(([k, x]) => [k, /email/i.test(k) && typeof x === "string" ? maskEmail(x) : /phone/i.test(k) && typeof x === "string" ? maskPhone(x) : walk(x)]))
-    : o
-  return walk(v)
+  if (isPerson(ctx.actor)) return v
+  // AI assistants and API clients: minimum-necessary disclosure. They can identify and segment customers by id,
+  // spending and activity; names and contact values are withheld (has_email / has_phone say whether one exists).
+  return withholdContact(v)
 }
 
 /* ---------------------------------------------------------------- customers */
@@ -36,7 +34,7 @@ const mask = (ctx: any, v: any) => {
 defineCapability({
   name: "customers.get",
   title: "Customer profile",
-  description: "A customer of this business: profile, order and reservation history with this business only, spending, notes and communication preferences. Never shows activity with other businesses. Contact details are masked for AI assistants.",
+  description: "A customer of this business: profile, order and reservation history with this business only, spending, notes and communication preferences. Never shows activity with other businesses. For AI assistants names and contact details are withheld (has_email and has_phone say whether they exist).",
   action: "read", scope: "customers:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({ customer_id: z.string().min(3).max(64) }).strict(),
   handler: async (ctx, i) => mask(ctx, await businessCustomer(ctx.container, ctx.actor, ctx.tenantId!, i.customer_id)),
@@ -45,10 +43,13 @@ defineCapability({
 defineCapability({
   name: "customers.search",
   title: "Search customers",
-  description: "Searches this business's customers (name or email) with spending and activity, for segmentation (for example repeat buyers or customers who have not ordered for a while). Contact details are masked for AI assistants.",
+  description: "Searches this business's customers (name or email; people only, AI assistants cannot search by name, email or phone) with spending and activity, for segmentation (for example repeat buyers or customers who have not ordered for a while). For AI assistants names and contact details are withheld (has_email and has_phone say whether they exist).",
   action: "read", scope: "customers:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({ q: z.string().max(100).optional(), sort: z.string().max(30).optional(), limit: z.number().int().min(1).max(100).default(25), cursor: z.string().max(200).optional() }).strict(),
-  handler: async (ctx, i) => mask(ctx, await businessCustomers(ctx.container, ctx.actor, ctx.tenantId!, i)),
+  handler: async (ctx, i) => {
+    assertAssistantLookup(ctx.actor, i.q, CUSTOMER_LOOKUP)
+    return mask(ctx, await businessCustomers(ctx.container, ctx.actor, ctx.tenantId!, i))
+  },
 })
 
 defineCapability({
