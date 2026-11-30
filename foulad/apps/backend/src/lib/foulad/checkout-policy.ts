@@ -37,25 +37,34 @@ export function liveSignInMethods(): SignInMethods {
 /**
  * Email and password registration (Medusa emailpass, medusa-config.ts) is always open and is not a counted sign-in
  * method: while no counted method is live, a shopper can still register with email and password, sign in, and
- * check out (an unverified email; ADR 0012). The storefront links to it when this is true.
+ * check out (an unverified email; ADR 0012). This flag only drives what Sedra SAYS (wording below, the
+ * `password_registration` field, the storefront's registration link); it does not change what is enforced.
  */
 export const PASSWORD_REGISTRATION_OPEN = true
 
 /**
- * All checkout-authentication wording, in one place. The owner is still deciding whether unverified email and
- * password accounts satisfy a requirement; if that changes, change PASSWORD_REGISTRATION_OPEN and this copy only.
- * Clients show user_message from the API (the storefront's sign_in_unavailable notice too).
+ * All checkout-authentication wording, in one place. Clients show user_message from the API (the storefront's
+ * sign_in_unavailable notice too). The sign_in_unavailable texts mention email and password only while
+ * PASSWORD_REGISTRATION_OPEN is true.
+ *
+ * The owner is still deciding whether unverified email and password accounts should satisfy a requirement. Today
+ * they do: mayCompleteCart and cartSignInCheck accept any registered account (has_account). Turning the flag off
+ * would NOT stop them; enforcing that needs a verified-email check in mayCompleteCart and cartSignInCheck (and the
+ * flag and this copy updated to match).
  */
+const SHOPPER_UNAVAILABLE = PASSWORD_REGISTRATION_OPEN
+  ? { en: "This store requires an account to order. Create one with email and password, or contact the store.", ar: "يتطلب هذا المتجر حسابًا لإتمام الطلب. أنشئ حسابًا بالبريد الإلكتروني وكلمة المرور، أو تواصل مع المتجر." }
+  : { en: "This store requires an account to order, and sign-in isn't available right now. Please contact the store.", ar: "يتطلب هذا المتجر حسابًا لإتمام الطلب، وتسجيل الدخول غير متاح حاليًا. يرجى التواصل مع المتجر." }
+
 export const CHECKOUT_AUTH_COPY = {
   /** To merchants (app, assistants): sign-in required while no counted customer sign-in method is live. */
-  merchant_unavailable: "Shoppers must have an account to check out. Only email and password registration is available right now.",
+  merchant_unavailable: PASSWORD_REGISTRATION_OPEN
+    ? "Shoppers must have an account to check out. Only email and password registration is available right now."
+    : "Shoppers must have an account to check out, and no customer sign-in method is available right now, so checkout is refused.",
   shopper: {
     sign_in_required: { message: "Please sign in to complete your order.", user_message: { en: "Sign in to place your order", ar: "سجّل الدخول لإتمام طلبك" } },
     cart_not_signed_in: { message: "Sign in with the account this cart belongs to, then place your order.", user_message: { en: "Sign in with your account to place your order", ar: "سجّل الدخول بحسابك لإتمام طلبك" } },
-    sign_in_unavailable: {
-      message: "This store requires an account to order. Create one with email and password, or contact the store.",
-      user_message: { en: "This store requires an account to order. Create one with email and password, or contact the store.", ar: "يتطلب هذا المتجر حسابًا لإتمام الطلب. أنشئ حسابًا بالبريد الإلكتروني وكلمة المرور، أو تواصل مع المتجر." },
-    },
+    sign_in_unavailable: { message: SHOPPER_UNAVAILABLE.en, user_message: SHOPPER_UNAVAILABLE },
   },
 } as const
 

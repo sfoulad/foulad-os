@@ -59,9 +59,13 @@ the storefront attaches the cart to it on sign-in, and the cart then satisfies t
 accepted: it is a real registered account. The owner is still deciding whether unverified email and
 password accounts should satisfy a requirement, so all the wording (merchant warning and shopper
 messages) lives in one place, `CHECKOUT_AUTH_COPY` and `PASSWORD_REGISTRATION_OPEN` in
-`checkout-policy.ts`. The cart policy response and refusals carry `password_registration` and the
-shopper `user_message`; the storefront shows that message and links to `/account/register` when
-password registration is open. (The Sedra Apple app was not checked from this repository.)
+`checkout-policy.ts`; the `sign_in_unavailable` texts mention email and password only while the flag
+is on. The flag changes only the wording, not enforcement: to stop unverified password accounts from
+satisfying a requirement, `mayCompleteCart` and `cartSignInCheck` would need a verified-email check.
+The cart policy response and refusals carry `password_registration` and the shopper `user_message`;
+the storefront shows that message and links to `/account/register?next=%2Fcheckout` when password
+registration is open (the return path is validated as a safe local path, so the shopper comes back
+to checkout after registering). (The Sedra Apple app was not checked from this repository.)
 
 **Error codes** (store routes; top-level `code` is always `sign_in_required`, the reason is in
 `error.details.reason`, `error.user_message` is `{ en, ar }`):
