@@ -34,13 +34,23 @@ jobs:
       REDIS_URL: redis://localhost:56379
       JWT_SECRET: ci-jwt-secret-not-for-production
       COOKIE_SECRET: ci-cookie-secret-not-for-production
-      SANDBOX_PAYMENT_WEBHOOK_SECRET: ci-webhook
       FOULAD_DEV_AUTH_SECRET: ci-dev-auth-secret-not-for-production-0001
       FOULAD_SUPERADMIN_EMAILS: superadmin@foulad-os.test
-      # Test-only encryption key for merchant payment credentials (production uses its own key in Railway).
-      SEDRA_SECRETS_KEY: pEfdQR2UQQx3oLdAA6e0t+CIABM54YjHurlXgrtfZDE=
+      # Encryption key for merchant payment credentials: generated per run (step below), never committed.
+      # Production uses its own key in Railway. The database is fresh each run, so no fixed value is needed.
       SEDRA_SECRETS_KEY_ID: ci
     steps:
+      - name: Per-run test secrets (masked)
+        working-directory: ${{ github.workspace }}
+        run: |
+          # Generated per run, never committed. The database is fresh each run, so no fixed value is needed.
+          key="$(openssl rand -base64 32)"
+          echo "::add-mask::$key"
+          echo "SEDRA_SECRETS_KEY=$key" >> "$GITHUB_ENV"
+          # Sandbox webhook secret: a production runtime requires 32+ characters (see #33), so CI uses a full-length random value.
+          hook="$(openssl rand -hex 32)"
+          echo "::add-mask::$hook"
+          echo "SANDBOX_PAYMENT_WEBHOOK_SECRET=$hook" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - name: Upstream licence notices are intact
         working-directory: ${{ github.workspace }}
