@@ -11,6 +11,7 @@ import { sendError } from "../lib/foulad/http"
 import { deliveryAddressCheck } from "../lib/foulad/address/delivery"
 import { assertQaBookingPaymentAllowed, assertQaCheckoutAllowed } from "../lib/foulad/qa-customer"
 import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../lib/foulad/checkout-sign-in-guards"
+import { assertDeliveryOptionsUsable, deliveryOptionRefusalBody, isDeliveryOptionRefusal } from "../lib/foulad/delivery-option-guard"
 
 /**
  * Core Medusa Admin routes are NOT tenant-aware, so they are reserved for
@@ -143,6 +144,28 @@ async function deliveryAddressGuard(req: MedusaRequest, res: MedusaResponse, nex
   }
 }
 
+/**
+ * Delivery option still usable (exists, enabled, belongs to the cart's business or vendor, right pickup/delivery
+ * kind, not a vending machine's option on a web cart): when one is added to a cart, when a payment session is opened
+ * and when the cart completes (the completion hook checks again for webhook-driven completion). 409 with code
+ * delivery_option_unavailable. Runs after the checkout sign-in guards, so a shopper who must sign in is asked to first. See lib/foulad/delivery-option-guard.ts.
+ */
+async function deliveryOptionGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
+  try {
+    const pc = req.path.includes("/payment-collections/")
+    const cartId = pc ? await cartOfPaymentCollection(req.scope, req.params.id) : req.params.id
+    if (!cartId) return next()
+    const adding = req.path.endsWith("/shipping-methods")
+    const optionId = adding ? String((req.body as any)?.option_id ?? "") : ""
+    if (adding && !optionId) return next() // the route's own validation answers a missing option_id
+    await assertDeliveryOptionsUsable(req.scope, cartId, adding ? [optionId] : undefined)
+    next()
+  } catch (e) {
+    if (isDeliveryOptionRefusal(e)) return res.status(409).json(deliveryOptionRefusalBody(e))
+    sendError(res, e)
+  }
+}
+
 // Checkout authentication policy guards: lib/foulad/checkout-sign-in-guards.ts (ADR 0016).
 
 export default defineMiddlewares({
@@ -183,8 +206,9 @@ export default defineMiddlewares({
     { matcher: "/store/foulad/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/carts/:id/promotions", methods: ["POST"], middlewares: [tenantPromotionGuard] },
-    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInGuard] },
-    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInSessionGuard] },
+    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInGuard, deliveryOptionGuard] },
+    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInSessionGuard, deliveryOptionGuard] },
+    { matcher: "/store/carts/:id/shipping-methods", methods: ["POST"], middlewares: [deliveryOptionGuard] },
     { matcher: "/store/foulad/carts/*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/carts/*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
   ],

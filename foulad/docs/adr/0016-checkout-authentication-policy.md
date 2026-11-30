@@ -103,6 +103,15 @@ Accepted (review of 2026-11-30); operators see the refusal (`Reason: sign_in_req
 `sign_in_unavailable`) in the logs. The manual refund and void procedure, with the audit trail, is in
 [runbook.md](../runbook.md) ("Payment taken but checkout refused").
 
+**The same residual case for the delivery option** (added 2026-11-30, PR #74). The completion hook also refuses a
+cart whose delivery option can no longer be used (`Reason: delivery_option_unavailable`, see
+`lib/foulad/delivery-option-guard.ts`): it was disabled, deleted or does not belong to the cart's businesses. The
+payment-session and completion routes refuse it up front (409 `delivery_option_unavailable`, after the sign-in
+guards), so a webhook-time refusal needs the merchant to change the option between session creation and the
+webhook. A captured payment is then refunded by the same compensation, with no order and no message to the
+shopper. Accepted; so support can explain the refund, the hook logs a warning (cart, cause, option, business) and
+writes an audit row (`checkout.complete.delivery_option_refused`, status `denied`). Same runbook procedure.
+
 **Regression tests.**
 - `foulad/apps/backend/src/lib/foulad/__tests__/checkout-policy.unit.spec.ts`: default guest,
   existing configurations unchanged, requirement never dropped, saving with a warning,
