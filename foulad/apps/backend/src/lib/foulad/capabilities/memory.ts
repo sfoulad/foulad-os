@@ -2,6 +2,7 @@ import { z } from "zod"
 import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
 import { SECTIONS, buildBrief } from "../business-brief"
+import { SETTLE_MS, dbNow, decodeCursor, encodeCursor, pageAfter } from "../stable-cursor"
 import { KPIS, measureKpi, previousPeriod, progressOf, type Kpi } from "../business-kpi"
 import {
   MEMORY_LIMITS as L, activityView, assertWriteBudget, claimVersion, decisionView, entryView, isPerson, isUniqueViolation,
@@ -43,7 +44,7 @@ defineCapability({
   ...READ,
   input: z.object({
     sections: z.array(z.enum(SECTIONS)).max(SECTIONS.length).optional(),
-    cursor: z.string().max(200).optional(),
+    cursor: z.string().max(16000).optional(),
     focus: z.object({ objective_id: Id.optional(), plan_id: Id.optional(), q: z.string().max(80).optional() }).strict().optional(),
     limit: z.number().int().min(1).max(30).default(8),
   }).strict(),
@@ -367,12 +368,23 @@ defineCapability({
 defineCapability({
   name: "memory.activity.list",
   title: "Business continuity log",
-  description: "What changed in the shared business state (memory, objectives, decisions) and session hand-off notes, newest first, with who did it and through which assistant.",
+  description: "What changed in the shared business state (memory, objectives, decisions, plans, tasks, policies, recommendations) and session hand-off notes, with who did it and through which assistant. Without a cursor: the newest entries, newest first. For incremental sync pass `cursor` (from a previous response's next_cursor; start with cursor \"start\" for the oldest): entries come oldest first, strictly after the cursor, with no gaps or repeats; keep paging while has_more is true. `since` (an ISO time) is kept for compatibility and is lossy at equal timestamps: prefer the cursor.",
   ...READ,
-  input: z.object({ since: z.string().datetime({ offset: true }).optional(), entity_type: z.enum(["memory", "objective", "decision", "handoff"]).optional(), limit: z.number().int().min(1).max(100).default(30) }).strict(),
+  input: z.object({
+    since: z.string().datetime({ offset: true }).optional(),
+    cursor: z.string().max(16000).optional(),
+    entity_type: z.enum(["memory", "objective", "decision", "handoff", "policy", "plan", "assignment", "recommendation", "review", "settings"]).optional(),
+    limit: z.number().int().min(1).max(100).default(30),
+  }).strict(),
   handler: async (ctx, i) => {
-    const rows = await svc(ctx).listBusinessActivities({ tenant_id: ctx.tenantId, ...(i.entity_type ? { entity_type: i.entity_type } : {}), ...(i.since ? { created_at: { $gt: new Date(i.since) } } : {}) }, { take: i.limit, order: { created_at: "DESC" } })
-    return { count: rows.length, activity: rows.map(activityView) }
+    const filter = { tenant_id: ctx.tenantId, ...(i.entity_type ? { entity_type: i.entity_type } : {}) }
+    if (i.cursor) {
+      const db = await dbNow(ctx.container)
+      const r = await pageAfter({ list: (f, o) => svc(ctx).listBusinessActivities(f, o), filter, field: "updated_at", cursor: i.cursor === "start" ? null : decodeCursor(i.cursor), limit: i.limit, horizonMs: +db - SETTLE_MS })
+      return { count: r.items.length, activity: r.items.map(activityView), next_cursor: encodeCursor(r.cursor), has_more: r.has_more, order: "oldest_first" }
+    }
+    const rows = await svc(ctx).listBusinessActivities({ ...filter, ...(i.since ? { updated_at: { $gt: new Date(i.since) } } : {}) }, { take: i.limit, order: { updated_at: "DESC" } })
+    return { count: rows.length, activity: rows.map(activityView), order: "newest_first" }
   },
 })
 

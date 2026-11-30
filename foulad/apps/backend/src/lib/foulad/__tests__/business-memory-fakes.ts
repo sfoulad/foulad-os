@@ -12,7 +12,26 @@ const TABLE: Record<string, string> = {
 }
 let seq = 0
 
-export function fakeContainer(o: { members?: Row[]; approvals?: Row[]; salesSummary?: Row[] } = {}) {
+/**
+ * The fake database clock. Like the foulad_stamp_db_time trigger, the "database" stamps created_at / updated_at itself
+ * (millisecond precision) and the app's Date.now() never enters a row. `skewMs` shifts the database clock away from
+ * the app clock; `freeze(ms)` pins it so several rows share one timestamp. Unfrozen, it advances by at least 1 ms per
+ * stamp (clock_timestamp() between statements).
+ */
+export type FakeClock = { skewMs: number; frozen: number | null; last: number; now(): number; stamp(): Date; freeze(ms?: number): void; unfreeze(): void }
+export function fakeClock(skewMs = 0): FakeClock {
+  const k: FakeClock = {
+    skewMs, frozen: null, last: 0,
+    now: () => k.frozen ?? Math.max(Date.now() + k.skewMs, k.last),
+    stamp: () => { const t = k.frozen ?? Math.max(Date.now() + k.skewMs, k.last + 1); k.last = Math.max(k.last, t); return new Date(t) },
+    freeze: (ms) => { k.frozen = ms ?? k.now() },
+    unfreeze: () => { k.frozen = null },
+  }
+  return k
+}
+
+export function fakeContainer(o: { members?: Row[]; approvals?: Row[]; salesSummary?: Row[]; clock?: FakeClock } = {}) {
+  const clock = o.clock ?? fakeClock()
   const db: Record<string, Row[]> = Object.fromEntries(Object.values(TABLE).map((t) => [t, []]))
   const cmp = (rv: any, v: any) => {
     if (Array.isArray(v)) return v.includes(rv)
@@ -33,23 +52,24 @@ export function fakeContainer(o: { members?: Row[]; approvals?: Row[]; salesSumm
       return rows.slice(0, opt.take ?? 1000)
     }
     service[`create${name}`] = async (d: Row) => {
-      const now = new Date(Date.now() + ++seq)
-      const row: Row = { id: `${table.replace("foulad_", "")}_${seq}`, version: 1, created_at: now, updated_at: now, deleted_at: null, ...d }
+      const now = clock.stamp()
+      const row: Row = { id: `${table.replace("foulad_", "")}_${String(++seq).padStart(6, "0")}`, version: 1, deleted_at: null, ...d, created_at: now, updated_at: now }
       if (table === "foulad_memory_entry" && row.key && db[table].some((r) => r.tenant_id === row.tenant_id && r.key === row.key && r.status === "active")) throw Object.assign(new Error("duplicate key"), { code: "23505" })
       db[table].push(row)
       return row
     }
     service[`update${name}`] = async (d: any) => {
       if (Array.isArray(d)) return Promise.all(d.map((x) => service[`update${name}`](x)))
-      if (d.selector) { const rows = db[table].filter((r) => match(r, d.selector)); rows.forEach((r) => Object.assign(r, d.data, { updated_at: new Date(Date.now() + ++seq) })); return rows }
+      if (d.selector) { const rows = db[table].filter((r) => match(r, d.selector)); rows.forEach((r) => Object.assign(r, d.data, { updated_at: clock.stamp() })); return rows }
       const r = db[table].find((x) => x.id === d.id)!
-      Object.assign(r, d, { updated_at: new Date(Date.now() + ++seq) })
+      Object.assign(r, d, { created_at: r.created_at, updated_at: clock.stamp() })
       return r
     }
     service[`delete${name}`] = async (ids: string[]) => { db[table] = db[table].filter((r) => !ids.includes(r.id)) }
   }
   const pg = {
     raw: async (sql: string, params: any[] = []) => {
+      if (sql.includes("clock_timestamp()")) return { rows: [{ ms: String(clock.now()) }] }
       const table = sql.match(/"(foulad_[a-z_]+)"/)?.[1]
       if (!table) return { rows: [...new Set(db.foulad_business_objective.concat(db.foulad_business_assignment).map((r) => r.tenant_id))].map((tenant_id) => ({ tenant_id })) }
       if (sql.startsWith("select")) { const r = db[table].find((x) => x.id === params[0] && x.tenant_id === params[1]); return { rows: r ? [r] : [] } }
@@ -60,7 +80,7 @@ export function fakeContainer(o: { members?: Row[]; approvals?: Row[]; salesSumm
       if (!r) return { rows: [] }
       cols.forEach((c, n) => (r[c] = vals[n]))
       if (sql.includes("version = version + 1")) r.version++
-      r.updated_at = new Date(Date.now() + ++seq)
+      r.updated_at = clock.stamp()
       return { rows: [{ version: r.version }] }
     },
   }
@@ -73,7 +93,7 @@ export function fakeContainer(o: { members?: Row[]; approvals?: Row[]; salesSumm
   }
   const gov = { listApprovalRequests: async () => o.approvals ?? [], listAuditLogs: async () => [] }
   const c = { resolve: (k: string) => (k === BUSINESS_MEMORY_MODULE ? service : k === TENANT_MODULE ? tenants : k === AGENT_GOVERNANCE_MODULE ? gov : k === "__pg_connection__" ? pg : k === "logger" ? { warn() {}, error() {} } : undefined) }
-  return { c, db }
+  return { c, db, clock }
 }
 
 export const assistant = { type: "api_client" as const, id: "apic_1", name: "AI", scopes: ["memory:read", "memory:write"] as any, platformAdmin: false, memberships: { ten_a: "manager" as const } }

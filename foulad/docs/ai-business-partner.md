@@ -86,7 +86,16 @@ attributed to it and bounded by the same scopes.
    to 400 characters), the latest hand-off note, recent activity, counts and `as_of`.
 3. Work, reading full entries with `memory_entries_get` when needed.
 4. Before ending, `memory_handoff_write` (summary, open questions, next steps).
-5. Next time (any assistant): `memory_context { since: <as_of from last time> }` returns only what changed.
+5. Next time (any assistant): `memory_context { cursor: <cursor from last time> }` returns only what changed.
+
+Cursors (fix 2026-11-30, `lib/foulad/stable-cursor.ts`): timestamps on business-memory rows are written by the
+database only (trigger `foulad_stamp_db_time`, millisecond precision; migration `Migration20261130090000`), and a
+cursor is the pair (database timestamp, id) compared strictly-after, with id as the deterministic tie-breaker.
+The app server's clock never enters a cursor. Because a transaction can commit after a read with an earlier
+timestamp, the cursor's watermark stays `SETTLE_MS` (5 s) behind the database clock and carries a short tail of
+records already delivered above it, so nothing is skipped or repeated. `memory_activity_list { cursor }` pages the
+continuity log oldest first for incremental sync (`cursor: "start"` begins at the oldest; `next_cursor`,
+`has_more`); its `since` parameter is kept for compatibility but is lossy at equal timestamps.
 
 An MCP prompt `resume_business` (gateway `prompts.ts`) and one sentence in the gateway `instructions` ("start with
 memory_context; end with memory_handoff_write") are proposed for Phase 1b. They are not in this slice because the

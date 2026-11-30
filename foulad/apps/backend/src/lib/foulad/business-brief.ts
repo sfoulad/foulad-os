@@ -3,6 +3,7 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { MERCHANT_PAYMENTS_MODULE } from "../../modules/merchant-payments"
 import { MODULES, activeModules } from "./business-modules"
 import { approvalPresentation } from "./approval-kinds"
+import { SETTLE_MS, cmpKey, dbNow, decodeCursor, encodeCursor, isAfter, keyOf, nextCursor } from "./stable-cursor"
 import { measureKpi, progressOf, type Kpi } from "./business-kpi"
 import {
   MEMORY_LIMITS as L, activityView, assignmentView, decisionView, entryView, notExpired, objectiveView, planView, policyView, recommendationView, reviewView, svc,
@@ -14,7 +15,9 @@ import {
  *
  * - Sections can be selected; each returns at most `limit` items, most relevant first, plus `more` (how many were
  *   left out and which capability pages through them).
- * - `cursor`: pass the previous call's cursor for a delta (only what changed since, plus the change log).
+ * - `cursor`: pass the previous call's cursor for a delta (only what changed since, plus the change log). Cursors are
+ *   (database timestamp, id) pairs with a settling tail (stable-cursor.ts): never the app clock, nothing skipped or
+ *   repeated between calls.
  * - `focus`: an objective, a plan or a text query narrows plans, tasks, decisions, recommendations and memory.
  * - Bodies are shortened; full records come from the per-type capabilities.
  * - Never contains conversation transcripts: only explicit records.
@@ -33,18 +36,6 @@ export function registerBriefSource(name: string, section: "integrations" | "ski
   SOURCES.set(name, { section, fn })
 }
 
-export const encodeCursor = (d: Date) => Buffer.from(JSON.stringify({ v: 1, t: d.toISOString() })).toString("base64url")
-export function decodeCursor(s?: string | null): Date | null {
-  if (!s) return null
-  try {
-    const o = JSON.parse(Buffer.from(s, "base64url").toString("utf8"))
-    const d = new Date(o.t)
-    return isNaN(+d) ? null : d
-  } catch {
-    return null
-  }
-}
-
 const PRIORITY: Record<string, number> = { urgent: 0, high: 1, normal: 2, low: 3 }
 const STATUS_ORDER: Record<string, number> = { blocked: 0, in_progress: 1, todo: 2 }
 const page = <T>(rows: T[], limit: number, capability: string) => ({ items: rows.slice(0, limit), ...(rows.length > limit ? { more: { count: rows.length - limit, capability } } : {}) })
@@ -52,15 +43,18 @@ const textHit = (q: string | undefined, ...parts: any[]) => !q || parts.filter(B
 
 export async function buildBrief(c: any, tenantId: string, o: { sections?: Section[]; cursor?: string | null; focus?: Focus; limit?: number; now?: Date } = {}) {
   const s = svc({ container: c })
-  const now = o.now ?? new Date()
   const since = decodeCursor(o.cursor)
+  const db = await dbNow(c)
+  const horizon = +db - SETTLE_MS
+  // `now` is only for business semantics (overdue, expired); cursors use the database clock.
+  const now = o.now ?? db
   const want = new Set<Section>(o.sections?.length ? o.sections : SECTIONS)
   const limit = o.limit ?? 8
   const focus = o.focus ?? {}
-  const changed = (r: any) => !since || new Date(r.updated_at ?? r.created_at) > since
+  const changed = (r: any) => isAfter(since, keyOf(r, "updated_at"))
   const t = { tenant_id: tenantId }
 
-  const [objectives, policies, plans, assignments, decisions, recs, entries, reviews, activity] = await Promise.all([
+  const [objectives, policies, plans, assignments, decisions, recs, entries, reviews, activityRows] = await Promise.all([
     s.listBusinessObjectives({ ...t, status: ["active", "proposed"] }, { take: L.open_objectives, order: { updated_at: "DESC" } }),
     s.listBusinessPolicies({ ...t, status: ["active", "proposed"] }, { take: 200, order: { updated_at: "DESC" } }),
     s.listBusinessPlans({ ...t, status: ["draft", "proposed", "approved", "active"] }, { take: 200, order: { updated_at: "DESC" } }),
@@ -69,8 +63,11 @@ export async function buildBrief(c: any, tenantId: string, o: { sections?: Secti
     s.listBusinessRecommendations({ ...t, status: ["proposed", "accepted"] }, { take: 200, order: { updated_at: "DESC" } }),
     s.listMemoryEntries({ ...t, status: "active" }, { take: L.active_entries, order: { updated_at: "DESC" } }),
     s.listBusinessReviews({ ...t }, { take: 3, order: { period_end: "DESC" } }),
-    s.listBusinessActivities({ ...t, ...(since ? { created_at: { $gt: since } } : {}) }, { take: 100, order: { created_at: "DESC" } }),
+    s.listBusinessActivities({ ...t, ...(since ? { updated_at: { $gte: new Date(since.t) } } : {}) }, { take: 100, order: { updated_at: "DESC" } }),
   ])
+  const activity = activityRows.filter(changed)
+  // Every record this brief examined counts as delivered: the next delta starts strictly after them.
+  const examined = [objectives, policies, plans, assignments, decisions, recs, entries, reviews, activity].flat().filter(changed).map((r: any) => keyOf(r, "updated_at")).sort(cmpKey)
 
   // Focus: an objective pulls in its plans; a plan pulls in its objective.
   const focusPlanIds = new Set<string>(focus.plan_id ? [focus.plan_id] : [])
@@ -81,7 +78,7 @@ export async function buildBrief(c: any, tenantId: string, o: { sections?: Secti
   const doneIds = new Set<string>(assignments.filter((a: any) => a.status === "done").map((a: any) => a.id))
   const open = assignments.filter((a: any) => !["done", "cancelled"].includes(a.status))
   const live = entries.filter((e: any) => notExpired(e, now.getTime()))
-  const out: any = { as_of: now.toISOString(), cursor: encodeCursor(now), mode: since ? "delta" : "full", ...(since ? { since: since.toISOString() } : {}) }
+  const out: any = { as_of: db.toISOString(), cursor: encodeCursor(nextCursor(since, examined, horizon, true)), mode: since ? "delta" : "full", ...(since ? { since: new Date(since.t).toISOString() } : {}) }
 
   if (want.has("summary")) {
     const overdue = open.filter((a: any) => a.due_at && new Date(a.due_at) < now).length
