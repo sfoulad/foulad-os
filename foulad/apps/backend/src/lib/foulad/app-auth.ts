@@ -234,6 +234,10 @@ export function superAdminBootstrapAllowed(id: VerifiedIdentity) {
 
 /* ---------------- Identity -> user ---------------- */
 
+/** When a proven sign-in last carried the user's own email (ISO time), next to PROVEN_EMAIL_KEY. */
+export const PROVEN_EMAIL_AT_KEY = "sedra_email_proven_at"
+const PROVEN_AT_REFRESH_MS = 864e5
+
 /** An account counts as created BY a sign-in when its first sign-in row was made within this window of the account. */
 const CREATED_BY_SIGN_IN_MS = 60_000
 
@@ -290,8 +294,12 @@ async function hasUnlinked(container: Container, userId: string) {
 async function markEmailProven(container: Container, userId: string, email: string) {
   try {
     const [u] = await container.resolve(Modules.USER).listUsers({ id: userId }, { take: 1 })
-    if (!u || String(u.email ?? "").toLowerCase() !== email || u.metadata?.[PROVEN_EMAIL_KEY] === email) return
-    await updateUsersWorkflow(container).run({ input: { updates: [{ id: userId, metadata: { ...(u.metadata ?? {}), [PROVEN_EMAIL_KEY]: email } }] } as any })
+    if (!u || String(u.email ?? "").toLowerCase() !== email) return
+    // The time of this proof is kept too (refreshed at most daily), for proof-recency checks such as auto-accepting
+    // invitations outside sign-in (provenRecently).
+    const at = Date.parse(String(u.metadata?.[PROVEN_EMAIL_AT_KEY] ?? ""))
+    if (u.metadata?.[PROVEN_EMAIL_KEY] === email && Number.isFinite(at) && Date.now() - at < PROVEN_AT_REFRESH_MS) return
+    await updateUsersWorkflow(container).run({ input: { updates: [{ id: userId, metadata: { ...(u.metadata ?? {}), [PROVEN_EMAIL_KEY]: email, [PROVEN_EMAIL_AT_KEY]: new Date().toISOString() } }] } as any })
   } catch (e: any) {
     console.warn(`[sedra] proven-email marker not written: ${e?.name ?? "Error"}`)
   }
@@ -413,22 +421,28 @@ export async function forgetNoPendingInvitations(container: Container, email: st
 }
 
 /**
- * Whether a sign-in that PROVED this email happened within RECENT_PROOF_MS: a Google, Apple or email-code sign-in
- * row for this address, recorded as proven, with last_login_at that recent. Every sign-in rewrites email_verified
- * with the current policy's verdict (userForIdentity), so a recent row's flag is the policy's own answer.
+ * Whether a sign-in that PROVED this email happened within RECENT_PROOF_MS. Judged by the policy, never by a stored
+ * email_verified flag (an Apple row keeps an old flag when later Apple sign-ins omit the email, while last_login_at
+ * still moves):
+ * - a Google, Apple or email-code sign-in row for this address, used that recently, that the policy says proves it
+ *   (identityRowProves: email codes; Google for Gmail; Apple for relay and Apple domains). Developer rows never count;
+ * - or the proof time markEmailProven records at a sign-in that proved the address by the full policy (this is how
+ *   Google Workspace addresses count: `hd` is checked at sign-in and never stored on the row).
  */
-async function recentlyProven(container: Container, userId: string, email: string) {
-  const rows = await container.resolve(APP_ACCESS_MODULE).listAppIdentities({ user_id: userId }, { take: 50 })
+async function recentlyProven(container: Container, user: { id: string; metadata?: any }, email: string) {
   const since = Date.now() - RECENT_PROOF_MS
-  return rows.some((r: any) => ["google", "apple", "email"].includes(r.provider) && r.email_verified === true
-    && String(r.email ?? "").toLowerCase() === email && r.last_login_at && new Date(r.last_login_at).getTime() >= since)
+  const at = Date.parse(String(user.metadata?.[PROVEN_EMAIL_AT_KEY] ?? ""))
+  if (String(user.metadata?.[PROVEN_EMAIL_KEY] ?? "").toLowerCase() === email && Number.isFinite(at) && at >= since && at <= Date.now() + 60_000) return true
+  const rows = await container.resolve(APP_ACCESS_MODULE).listAppIdentities({ user_id: user.id }, { take: 50 })
+  return rows.some((r: any) => ["google", "apple", "email"].includes(r.provider) && identityRowProves(r, email)
+    && r.last_login_at && new Date(r.last_login_at).getTime() >= since)
 }
 
 /**
  * Accepts pending, unexpired invitations addressed to the signed-in person's OWN email, on session refresh and on
  * /me, so a new invitation does not wait for the next provider sign-in. The policy is the sign-in one, tightened:
- * - the user's email must be proven (userEmailProven) AND proven by a sign-in within RECENT_PROOF_MS (a Google,
- *   Apple or email-code row for that address); an older proof leaves the invitation pending (sign-in and the code
+ * - the user's email must be proven (userEmailProven) AND proven by a sign-in within RECENT_PROOF_MS, judged by the
+ *   policy (recentlyProven), not by stored flags; an older proof leaves the invitation pending (sign-in and the code
  *   still work). Placeholder (@users.sedra.invalid) and unproven addresses never accept anything;
  * - the invitation's email equals the user's email, compared case-insensitively;
  * - a business the person already belongs to is left alone (no role change: that is what redeeming a code is for);
@@ -465,7 +479,7 @@ async function acceptLocked(container: Container, userId: string, o: { via: "ses
   const live = (await access.listInvitations({ email: { $ilike: ilikeExact(email) }, status: "pending" }, { take: 50 }))
     .filter((i: any) => String(i.email ?? "").toLowerCase() === email && new Date(i.expires_at).getTime() > Date.now())
   if (!live.length) return out
-  if (!(await recentlyProven(container, userId, email))) return out
+  if (!(await recentlyProven(container, u, email))) return out
   // Most recent first (then id, for a deterministic choice); one invitation per business.
   const t = (i: any) => (i.created_at ? new Date(i.created_at).getTime() : 0)
   live.sort((a: any, b: any) => t(b) - t(a) || String(b.id).localeCompare(String(a.id)))

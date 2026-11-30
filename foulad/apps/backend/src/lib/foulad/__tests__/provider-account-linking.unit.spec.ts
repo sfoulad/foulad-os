@@ -533,13 +533,13 @@ describe("Security review F2: merchant accounts created before the policy with a
     })
     expect(await Promise.all(w.users.map((u) => userEmailProven(w.container, u)))).toEqual(["a@gmail.com", "b@icloud.com", "c@co.bh", null])
     await signIn(w.container, sign({ sub: "g-ws", email: "d@shop.bh", hd: "shop.bh" }))
-    expect(w.users[3].metadata).toEqual({ sedra_email_proven: "d@shop.bh" })
+    expect(w.users[3].metadata).toEqual({ sedra_email_proven: "d@shop.bh", sedra_email_proven_at: expect.any(String) })
     expect(await userEmailProven(w.container, w.users[3])).toBe("d@shop.bh")
   })
   it("an account created by a proven sign-in carries the marker", async () => {
     const w = world()
     await signIn(w.container, sign({ sub: "g-new", email: "new@gmail.com" }))
-    expect(created.users[0].metadata).toEqual({ sedra_email_proven: "new@gmail.com" })
+    expect(created.users[0].metadata).toEqual({ sedra_email_proven: "new@gmail.com", sedra_email_proven_at: expect.any(String) })
   })
 })
 
@@ -597,7 +597,7 @@ describe("Accounts created by a trusted server path (operator, admin invitation,
     const userId = await userForIdentity(w.container, { provider: "email", subject: "owner@qa-vendor-a.example.com", email: "owner@qa-vendor-a.example.com", emailVerified: true, emailAuthoritative: true, privateRelay: false })
     expect(userId).toBe("u_vendor")
     expect(w.invitations[0]).toMatchObject({ status: "accepted", accepted_by: "u_vendor" })
-    expect(w.users[0].metadata).toEqual({ sedra_email_proven: "owner@qa-vendor-a.example.com" })
+    expect(w.users[0].metadata).toEqual({ sedra_email_proven: "owner@qa-vendor-a.example.com", sedra_email_proven_at: expect.any(String) })
   })
   it("an operator-created account stays trusted after it links a third-party Google address later", async () => {
     const w = world({ users: [{ id: "u_op", email: "ops@shop.bh", created_at: old }], identities: [{ id: "i", provider: "google", user_id: "u_op", email: "ops@shop.bh", email_verified: false, created_at: new Date() }] })

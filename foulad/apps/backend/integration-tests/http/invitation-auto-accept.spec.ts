@@ -2,7 +2,7 @@ import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { Modules } from "@medusajs/framework/utils"
 import { createUsersWorkflow } from "@medusajs/medusa/core-flows"
 import { provisionTenant } from "../../src/lib/foulad/provision"
-import { forgetNoPendingInvitations, issueSession } from "../../src/lib/foulad/app-auth"
+import { forgetNoPendingInvitations, issueSession, PROVEN_EMAIL_AT_KEY, userForIdentity } from "../../src/lib/foulad/app-auth"
 import { generateInviteCode } from "../../src/lib/foulad/invites"
 import { kvDel, kvGet, kvSet, withLock } from "../../src/lib/foulad/onboarding/kv"
 import { QA_SESSION_PROVIDER } from "../../src/lib/foulad/qa-auth"
@@ -32,16 +32,22 @@ medusaIntegrationTestRunner({
 
       const DAY = 864e5
       /**
-       * A signed-in person. proof "recent": the proven marker and a proven Google row used today; "old": the same row
-       * last used 10 days ago; "none": an unproven Apple row and no marker (an address "created by a sign-in").
+       * A signed-in person. proof "recent": the proven marker and an email-code sign-in row for the address used
+       * today (a row the policy says proves it); "old": the same row last used 10 days ago; "none": an unproven Apple
+       * row and no marker (an address "created by a sign-in").
        */
       async function signedIn(email: string, proof: "recent" | "old" | "none", sessionProvider = "google") {
         const { result } = await createUsersWorkflow(getContainer()).run({ input: { users: [{ email, ...(proof !== "none" ? { metadata: { [PROVEN_EMAIL_KEY]: email.toLowerCase() } } : {}) }] } as any })
         const id = result[0].id as string
         const proven = proof !== "none"
-        const row = await svc(APP_ACCESS_MODULE).createAppIdentities({ provider: proven ? "google" : "apple", subject: `sub-${++n}`, email: email.toLowerCase(), email_verified: proven, is_private_relay: false, user_id: id, last_login_at: new Date(Date.now() - (proof === "old" ? 10 * DAY : 0)) })
+        const row = await svc(APP_ACCESS_MODULE).createAppIdentities({ provider: proven ? "email" : "apple", subject: proven ? email.toLowerCase() : `sub-${++n}`, email: email.toLowerCase(), email_verified: proven, is_private_relay: false, user_id: id, last_login_at: new Date(Date.now() - (proof === "old" ? 10 * DAY : 0)) })
         const s = await issueSession(getContainer(), id, sessionProvider, "test")
         return { id, row, ...s }
+      }
+      const setMeta = async (userId: string, patch: Record<string, unknown>) => {
+        const users = svc(Modules.USER)
+        const [u] = await users.listUsers({ id: userId }, { take: 1 })
+        await users.updateUsers({ id: userId, metadata: { ...(u.metadata ?? {}), ...patch } })
       }
       /** Removes the test-identity flag that QA and developer sessions set, so only the session guard is left. */
       async function unflag(userId: string) {
@@ -132,6 +138,46 @@ medusaIntegrationTestRunner({
         await kvDel(getContainer(), `sedra:invites:none:${me.id}`)
         expect((await api.get("/sedra/app/me", H(me.access_token))).data.businesses.map((b: any) => b.tenant_id)).toEqual([shop.id])
         expect((await invitation(inv.id)).status).toBe("accepted")
+      })
+
+      it("a recent Apple row flagged verified on a third-party domain (a stale pre-policy flag) does NOT count", async () => {
+        const me = await signedIn("rana@shop.bh", "old")
+        // Pre-ADR-0017 row: email_verified=true for a non-Apple domain; later Apple sign-ins omit the email, so the
+        // flag stays while last_login_at moves. The policy (identityRowProves) says Apple proves only relay/Apple domains.
+        await svc(APP_ACCESS_MODULE).createAppIdentities({ provider: "apple", subject: `sub-${++n}`, email: "rana@shop.bh", email_verified: true, is_private_relay: false, user_id: me.id, last_login_at: new Date() })
+        const inv = await invite("rana@shop.bh")
+        expect((await api.get("/sedra/app/me", H(me.access_token))).data.businesses).toEqual([])
+        await kvDel(getContainer(), `sedra:invites:none:${me.id}`)
+        expect((await refresh(me.refresh_token)).status).toBe(200)
+        expect(await eventually(inv.id, "accepted")).toBe(false)
+        expect(await memberships(me.id)).toEqual([])
+      })
+
+      it("Google Workspace: a recent row alone does not count (hd is not stored); a recent proof time from a proven sign-in does", async () => {
+        const me = await signedIn("ali@shop.bh", "old")
+        await svc(APP_ACCESS_MODULE).createAppIdentities({ provider: "google", subject: `sub-${++n}`, email: "ali@shop.bh", email_verified: true, is_private_relay: false, user_id: me.id, last_login_at: new Date() })
+        const inv = await invite("ali@shop.bh")
+        expect((await api.get("/sedra/app/me", H(me.access_token))).data.businesses).toEqual([])
+        // A proof time 10 days old does not count either ...
+        await setMeta(me.id, { [PROVEN_EMAIL_AT_KEY]: new Date(Date.now() - 10 * DAY).toISOString() })
+        await kvDel(getContainer(), `sedra:invites:none:${me.id}`)
+        expect((await api.get("/sedra/app/me", H(me.access_token))).data.businesses).toEqual([])
+        // ... a recent one (what markEmailProven writes at a sign-in that passed the hd check) does.
+        await setMeta(me.id, { [PROVEN_EMAIL_AT_KEY]: new Date().toISOString() })
+        await kvDel(getContainer(), `sedra:invites:none:${me.id}`)
+        expect((await api.get("/sedra/app/me", H(me.access_token))).data.businesses.map((b: any) => b.tenant_id)).toEqual([shop.id])
+        expect((await invitation(inv.id)).status).toBe("accepted")
+      })
+
+      it("a proven sign-in records the proof time; an unproven one does not", async () => {
+        const email = `pt${++n}@gmail.com`
+        const id = await userForIdentity(getContainer(), { provider: "google", subject: `g-${n}`, email, emailVerified: true, emailAuthoritative: true, privateRelay: false } as any)
+        const [u] = await svc(Modules.USER).listUsers({ id }, { take: 1 })
+        expect(u.metadata?.[PROVEN_EMAIL_KEY]).toBe(email)
+        expect(Date.now() - Date.parse(u.metadata?.[PROVEN_EMAIL_AT_KEY])).toBeLessThan(60_000)
+        const other = await userForIdentity(getContainer(), { provider: "google", subject: `g-${++n}`, email: `x${n}@shop.bh`, emailVerified: true, emailAuthoritative: false, privateRelay: false } as any)
+        const [o] = await svc(Modules.USER).listUsers({ id: other }, { take: 1 })
+        expect(o.metadata?.[PROVEN_EMAIL_AT_KEY]).toBeUndefined()
       })
 
       it("a recent sign-in that did NOT prove the address (unverified row) does not count", async () => {
