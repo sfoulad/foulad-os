@@ -93,13 +93,23 @@ export async function listConnections(c: C, actor: Actor, tenantId: string) {
   })
 }
 
-/** Disconnects one AI connection of this business: checked by its seat in the business and the caller's owner role. */
+/**
+ * Disconnects one AI connection from this business: checked by its seat in the business and the caller's owner role.
+ * When the connection also serves other businesses, only this business's seat is removed (`detached: true`).
+ */
 export async function revokeConnection(c: C, actor: Actor, tenantId: string, id: string) {
   if (!hasRole(actor, tenantId, "owner")) throw new FouladError("not_found", "Connection not found")
   const svc = c.resolve(TENANT_MODULE)
   const [seat] = await svc.listTenantMembers({ actor_type: "api_client", actor_id: id, tenant_id: tenantId }, { take: 1 })
   const [cl] = seat ? await svc.listApiClients({ id, kind: "ai_assistant" }, { take: 1 }) : []
   if (!cl) throw new FouladError("not_found", "Connection not found")
+  // A connection that also serves other businesses loses only this business (as in revokeConnectionsAuthorizedBy):
+  // one business's owner cannot disconnect another business's assistant.
+  const seats = await listAllRows((f, o) => svc.listTenantMembers(f, o), { actor_type: "api_client", actor_id: cl.id })
+  if (cl.status !== "revoked" && seats.some((m: any) => m.tenant_id !== tenantId)) {
+    await svc.deleteTenantMembers(seats.filter((m: any) => m.tenant_id === tenantId).map((m: any) => m.id))
+    return { id: cl.id, status: "revoked" as const, detached: true }
+  }
   if (cl.status !== "revoked") await svc.updateApiClients({ id: cl.id, status: "revoked" })
   return { id: cl.id, status: "revoked" as const }
 }

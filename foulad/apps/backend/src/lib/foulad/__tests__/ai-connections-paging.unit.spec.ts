@@ -24,6 +24,10 @@ function fakeContainer(nOther: number) {
   // A newer connection of ten_a too, and an integration (not an AI connection).
   clients.push({ id: "apic_9998_new", kind: "ai_assistant", status: "active", name: "New Claude", created_at: at(nOther + 1), scopes: { scopes: [] } })
   members.push({ id: "mem_9998", tenant_id: "ten_a", actor_type: "api_client", actor_id: "apic_9998_new", role: "manager" })
+  // One connection that serves ten_a and ten_b.
+  clients.push({ id: "apic_9997_multi", kind: "ai_assistant", status: "active", name: "Shared Claude", created_at: at(nOther + 1), scopes: { scopes: [] } })
+  members.push({ id: "mem_9997a", tenant_id: "ten_a", actor_type: "api_client", actor_id: "apic_9997_multi", role: "viewer" })
+  members.push({ id: "mem_9997b", tenant_id: "ten_b", actor_type: "api_client", actor_id: "apic_9997_multi", role: "viewer" })
   clients.push({ id: "apic_9999_int", kind: "integration", status: "active", name: "ERP", created_at: at(nOther + 2), scopes: { scopes: [] } })
   members.push({ id: "mem_9999", tenant_id: "ten_a", actor_type: "api_client", actor_id: "apic_9999_int", role: "viewer" })
 
@@ -38,10 +42,11 @@ function fakeContainer(nOther: number) {
     listTenantMembers: jest.fn(async (f: any, o?: any) => page(members.filter((m) => match(m, f)), o)),
     listApiClients: jest.fn(async (f: any, o?: any) => page(clients.filter((c) => match(c, f)), o)),
     updateApiClients: jest.fn(async (u: any) => Object.assign(clients.find((c) => c.id === u.id)!, u)),
+    deleteTenantMembers: jest.fn(async (ids: any) => { for (const id of [].concat(ids)) members.splice(members.findIndex((m) => m.id === id), 1) }),
   }
   const audit = { createAuditLogs: jest.fn().mockResolvedValue({}) }
   const container = { resolve: (k: string) => (k === TENANT_MODULE ? tenants : k === AGENT_GOVERNANCE_MODULE ? audit : null) }
-  return { container, tenants, clients }
+  return { container, tenants, clients, members }
 }
 
 const owner: Actor = { type: "user", id: "u_owner", scopes: "*", platformAdmin: false, memberships: { ten_a: "owner" } }
@@ -52,8 +57,8 @@ describe("MCP-S-03: AI connections per business, with more than 500 clients on t
   it("the owner lists every connection of the business, including the oldest one on the platform", async () => {
     const { container } = fakeContainer(1200)
     const list = await listConnections(container, owner, "ten_a")
-    expect(list.map((x: any) => x.id)).toEqual(["apic_9998_new", "apic_0000_old"])
-    expect(list[1]).toMatchObject({ name: "Old Claude", status: "active", access: "read_only", role: "viewer", method: "oauth_login", scopes: ["catalog:read"] })
+    expect(list.map((x: any) => x.id)).toEqual(["apic_9998_new", "apic_9997_multi", "apic_0000_old"])
+    expect(list[2]).toMatchObject({ name: "Old Claude", status: "active", access: "read_only", role: "viewer", method: "oauth_login", scopes: ["catalog:read"] })
   })
 
   it("the owner revokes the oldest connection", async () => {
@@ -80,9 +85,22 @@ describe("MCP-S-03: AI connections per business, with more than 500 clients on t
   it("owners' credential lists include the oldest client, per business and across the businesses they own", async () => {
     const { container } = fakeContainer(1200)
     const one = await listApiClients(container, owner, { tenantId: "ten_a" })
-    expect(one.map((c: any) => c.id)).toEqual(["apic_9999_int", "apic_9998_new", "apic_0000_old"])
-    expect(one[2].tenants).toEqual([{ tenant_id: "ten_a", role: "viewer" }])
+    expect(one.map((c: any) => c.id)).toEqual(["apic_9999_int", "apic_9998_new", "apic_9997_multi", "apic_0000_old"])
+    expect(one[3].tenants).toEqual([{ tenant_id: "ten_a", role: "viewer" }])
     expect((await listApiClients(container, owner)).map((c: any) => c.id)).toContain("apic_0000_old")
     expect(await listApiClients(container, otherOwner, { tenantId: "ten_a" })).toEqual([])
+  })
+
+  it("disconnecting a connection that also serves another business removes only this business's seat", async () => {
+    const { container, clients, members } = fakeContainer(600)
+    const ownerOfBoth: Actor = { ...owner, memberships: { ten_a: "owner", ten_b: "owner" } }
+    await expect(revokeConnection(container, owner, "ten_a", "apic_9997_multi")).resolves.toEqual({ id: "apic_9997_multi", status: "revoked", detached: true })
+    expect(clients.find((c) => c.id === "apic_9997_multi")!.status).toBe("active")
+    expect(members.filter((m) => m.actor_id === "apic_9997_multi").map((m) => m.tenant_id)).toEqual(["ten_b"])
+    expect((await listConnections(container, owner, "ten_a")).map((x: any) => x.id)).not.toContain("apic_9997_multi")
+    expect((await listConnections(container, ownerOfBoth, "ten_b")).find((x: any) => x.id === "apic_9997_multi")?.status).toBe("active")
+    // The last business disconnecting it revokes it.
+    await expect(revokeConnection(container, ownerOfBoth, "ten_b", "apic_9997_multi")).resolves.toEqual({ id: "apic_9997_multi", status: "revoked" })
+    expect(clients.find((c) => c.id === "apic_9997_multi")!.status).toBe("revoked")
   })
 })
