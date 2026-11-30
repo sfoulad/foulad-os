@@ -8,6 +8,7 @@ import { handleAddress } from "./address"
 import { t, loc, money, fmt, type Locale } from "./i18n"
 import { Layout, ProductCard, Totals, variantPrice, type Ctx } from "./views"
 import { Pic, Sections, collectionsOf, localizedName, tx } from "./site"
+import { setCatalogImageSizes } from "./image-sizes"
 import { storeAccountRoutes, addressLine } from "./account"
 import { safeLocalPath } from "./safe-path"
 import { checkoutNotice } from "./checkout-notice"
@@ -763,6 +764,7 @@ app.onError((err, c) => {
 
 export default {
   async fetch(req: Request, env: Env, ctx: any) {
+    setCatalogImageSizes(env.CATALOG_IMAGE_SIZES === "1")
     return (await handleAddress(app, req, env, ctx)) ?? app.fetch(req, env, ctx)
   },
 }
