@@ -36,6 +36,11 @@ export const PhoneSmsSettingsSchema = z.object({
    * put every shopper behind one address, or let one client rotate addresses).
    */
   unattributed_per_hour: z.number().int().min(0).max(200),
+  /**
+   * Requests from an App Check-attested iOS app without a verified IP: one bucket per App Check app id (App Attest),
+   * separate from the unattributed bucket so web junk cannot block the app.
+   */
+  attested_app_per_hour: z.number().int().min(0).max(1_000),
   /** Server-side reCAPTCHA Enterprise assessments per UTC day (free tier: 10,000 a month per organization). */
   assessments_per_day: z.number().int().min(0).max(5_000),
   /** Minimum reCAPTCHA score (0.0 bot to 1.0 human) for a send. */
@@ -70,6 +75,7 @@ export const PHONE_SMS_DEFAULTS: PhoneSmsSettings = {
   per_ip_hour: 5,
   per_ip_day: 10,
   unattributed_per_hour: 3,
+  attested_app_per_hour: 30,
   assessments_per_day: 300,
   recaptcha_min_score: 0.5,
   resend_cooldown_s: 60,

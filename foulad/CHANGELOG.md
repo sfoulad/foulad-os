@@ -12,6 +12,8 @@
   - Linking only from a recent signed-in session, with no merge.
   - A dormant number (90 days) never enters an existing account; only a new account is offered.
 - Phone sessions see only data created since they signed in and need a step-up (`POST /sedra/customer/account/step-up`) for account changes (403 `step_up_required`).
+- A method added from a phone session keeps a permanent anchor: later sign-ins, refreshes and store handoffs with it never show older data.
+- Deletion and export need a sign-in in the last 10 minutes.
 - Customer tokens carry `auth_time` and `sedra_amr`; `/auth/token/refresh` keeps them.
 - `POST /sedra/customer/auth/id-token` no longer accepts phone tokens for real numbers (`phone_flow_required`).
 - New table `foulad_sms_counter` (onboarding module migration).

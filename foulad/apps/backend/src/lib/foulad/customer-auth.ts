@@ -182,7 +182,7 @@ export function isTestPhoneNumber(e164: string, env: Record<string, string | und
   return FICTIONAL_NUMBER.test(n) || list(env.FIREBASE_TEST_PHONE_NUMBERS).map((x) => x.replace(/[\s()-]/g, "")).includes(n)
 }
 
-export async function signInWithProviderToken(c: C, provider: "apple" | "google" | "phone", idToken: string, nonce?: string, fullName?: string | null, linkTo?: string | null) {
+export async function signInWithProviderToken(c: C, provider: "apple" | "google" | "phone", idToken: string, nonce?: string, fullName?: string | null, linkTo?: string | null, anchorSince?: number | null) {
   if (provider === "phone") {
     const p = await verifyFirebasePhone(idToken, c)
     // ADR 0018: real numbers sign in only through Core (POST /sedra/customer/auth/phone/start and /verify), which
@@ -198,10 +198,37 @@ export async function signInWithProviderToken(c: C, provider: "apple" | "google"
     return { token: out.token, token_type: out.token_type, customer_id: out.customer_id, provider: "phone" }
   }
   const id = provider === "apple" ? await verifyApple(idToken, nonce, fullName) : await verifyGoogle(idToken, nonce)
-  return signInIdentity(c, { provider: `sedra_${provider}`, subject: id.subject, email: id.email, emailVerified: id.emailVerified, emailAuthoritative: id.emailAuthoritative === true, privateRelay: id.privateRelay, name: id.name ?? null }, linkTo)
+  return signInIdentity(c, { provider: `sedra_${provider}`, subject: id.subject, email: id.email, emailVerified: id.emailVerified, emailAuthoritative: id.emailAuthoritative === true, privateRelay: id.privateRelay, name: id.name ?? null, anchorSince: anchorSince ?? null }, linkTo)
 }
 
-type Ident = { provider: string; subject: string; email: string | null; emailVerified: boolean; emailAuthoritative?: boolean; privateRelay: boolean; name?: string | null }
+type Ident = { provider: string; subject: string; email: string | null; emailVerified: boolean; emailAuthoritative?: boolean; privateRelay: boolean; name?: string | null; anchorSince?: number | null }
+
+/* ---------------------------------------------------------------- phone-session anchors (ADR 0018 section 8) */
+
+/**
+ * A sign-in method added from a phone session (or that joins an account only through such a method's email) carries a
+ * permanent anchor on its identity: `linked_from_phone_session: true` and `linked_at` (ISO). Every token minted from it
+ * gets `sf_since` = linked_at, so it sees only data created since then, like the phone session that added it. Only a
+ * method that existed before (no anchor) or support-led recovery (#76) shows older data. SMS ownership alone never
+ * exposes an earlier owner's data.
+ */
+export const anchorOf = (r: { user_metadata?: any } | null | undefined): number | null => {
+  const m = r?.user_metadata ?? {}
+  if (m.linked_from_phone_session !== true) return null
+  const t = Math.floor(new Date(m.linked_at ?? 0).getTime() / 1000)
+  return Number.isFinite(t) && t > 0 ? t : Math.floor(Date.now() / 1000)
+}
+const anchorMeta = (since: number | null | undefined) => (since ? { linked_from_phone_session: true, linked_at: new Date(since * 1000).toISOString() } : {})
+
+/**
+ * Joining an existing account through a proven email: the new method inherits the anchor of the account's methods that
+ * prove that email. Null (no restriction) if any of them existed without an anchor; else the earliest anchor.
+ */
+async function inheritedAnchor(c: C, customerId: string, email: string) {
+  const rows = (await identitiesOf(c, customerId)).filter((r) => methodEmailProven(r) && String(r.user_metadata?.email ?? r.entity_id).toLowerCase() === email.toLowerCase())
+  if (!rows.length || rows.some((r) => anchorOf(r) === null)) return null
+  return Math.min(...rows.map((r) => anchorOf(r)!))
+}
 
 /** Finds or creates the customer for a verified identity; optionally links it to the signed-in customer. */
 export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
@@ -212,13 +239,15 @@ export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
   const [pi] = await auth.listProviderIdentities({ provider: id.provider, entity_id: id.subject }, { take: 1 })
   let authIdentityId: string | null = pi?.auth_identity_id ?? null
   let customerId: string | null = null
+  // ADR 0018: the anchor of an existing method, or the one a new method gets (session link or email join).
+  let anchor: number | null = pi ? anchorOf(pi) : null
   if (authIdentityId) {
     const ai = await auth.retrieveAuthIdentity(authIdentityId)
     customerId = ai.app_metadata?.customer_id ?? null
     if (linkTo && customerId && customerId !== linkTo) throw new FouladError("conflict", "This sign-in method already belongs to another Sedra account", { reason: "identity_in_use" })
   }
   if (!customerId) {
-    if (linkTo) customerId = linkTo
+    if (linkTo) { customerId = linkTo; anchor = id.anchorSince ?? null }
     else if (id.email && id.emailVerified && asciiEmail(id.email)) {
       // The registered account with this email (any case). A relay address only ever matches the account created
       // with that same relay address.
@@ -226,7 +255,7 @@ export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
       if (cu) {
         // Joined only when BOTH emails are proven: this sign-in's, and the account's own (by one of its methods).
         if (!proven) throw linkRequired(id.provider, false)
-        if (await customerEmailProven(c, cu)) customerId = cu.id
+        if (await customerEmailProven(c, cu)) { customerId = cu.id; anchor = await inheritedAnchor(c, cu.id, id.email) }
         // The account holds an address nobody proved (a stock email-and-password registration: possibly squatted).
         // It is never joined or changed. The person who PROVES the address gets their own account below, with a
         // placeholder email (the address stays taken in the unique (email, has_account) index), the proven method,
@@ -249,10 +278,10 @@ export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
     }
   }
   if (!authIdentityId) {
-    const created = await auth.createAuthIdentities({ provider_identities: [{ provider: id.provider, entity_id: id.subject, user_metadata: { email: id.email, email_verified: id.emailVerified, email_authoritative: proven, private_relay: id.privateRelay } }], app_metadata: { customer_id: customerId } } as any)
+    const created = await auth.createAuthIdentities({ provider_identities: [{ provider: id.provider, entity_id: id.subject, user_metadata: { email: id.email, email_verified: id.emailVerified, email_authoritative: proven, private_relay: id.privateRelay, ...anchorMeta(anchor) } }], app_metadata: { customer_id: customerId } } as any)
     authIdentityId = (Array.isArray(created) ? created[0] : created).id
   }
-  return { ...mintCustomerToken(c, customerId!, authIdentityId!, id.provider), customer_id: customerId, provider: id.provider.replace(/^sedra_/, ""), ...(emailConflictWith ? { email_conflict: true } : {}) }
+  return { ...mintCustomerToken(c, customerId!, authIdentityId!, id.provider, { sf_since: anchor }), customer_id: customerId, provider: id.provider.replace(/^sedra_/, ""), ...(emailConflictWith ? { email_conflict: true } : {}) }
 }
 
 /**
@@ -332,7 +361,8 @@ export function requireRecentCustomerSignIn(authorization?: string) {
 }
 
 /** Links Apple or Google to the signed-in shopper: recent sign-in, never another account's method, audited. */
-export async function linkCustomerSignInMethod(c: C, customerId: string, authorization: string | undefined, provider: "apple" | "google", idToken: string, nonce?: string) {
+/** `anchorSince`: the linking session's window when it is a phone-origin session (ADR 0018): the new method keeps it. */
+export async function linkCustomerSignInMethod(c: C, customerId: string, authorization: string | undefined, provider: "apple" | "google", idToken: string, nonce?: string, anchorSince?: number | null) {
   requireRecentCustomerSignIn(authorization)
   const auditRow = async (capability: string, status: "success" | "denied", result: unknown) => {
     try {
@@ -340,7 +370,7 @@ export async function linkCustomerSignInMethod(c: C, customerId: string, authori
     } catch (e: any) { c.resolve("logger")?.error?.(`[sedra] customer audit write failed: ${e?.message ?? e}`) }
   }
   try {
-    await signInWithProviderToken(c, provider, idToken, nonce, null, customerId)
+    await signInWithProviderToken(c, provider, idToken, nonce, null, customerId, anchorSince)
   } catch (e: any) {
     if (e?.details?.reason === "identity_in_use") await auditRow("customer.sign_in_methods.link_refused", "denied", { reason: "identity_in_use" })
     throw e

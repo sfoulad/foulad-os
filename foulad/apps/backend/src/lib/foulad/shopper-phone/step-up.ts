@@ -4,7 +4,7 @@ import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import * as Auth from "../customer-auth"
 import * as AppAuth from "../app-auth"
 import { PHONE_PROVIDER, SECOND_FACTOR_PROVIDERS, otherVerifiedMethods } from "./identity"
-import { AMR_OF_PROVIDER, requireStrongRecentSignIn, sessionAmr, stepUpMethods, stepUpRequired, tokenClaims, type StepUpCtx } from "../step-up"
+import { AMR_OF_PROVIDER, requireStrongRecentSignIn, requireStrongSignIn, sessionAmr, stepUpMethods, stepUpRequired, tokenClaims, type StepUpCtx } from "../step-up"
 
 /**
  * Second-factor gate for phone sessions (owner decision 2026-11-30, ADR 0018 section 8): owning an SMS number must
@@ -40,9 +40,19 @@ export type PhoneSessionView = { phone: boolean; since: number | null; stepped_u
  * Whether this session started with a phone code, and from when its data is visible (null: everything). A phone
  * session has `sedra_amr: "phone"`; after a step-up the token carries the stepped-up method's amr and `sf_since`.
  */
+/** The anchor of the sign-in method behind this session (a method linked from a phone session), or null. */
+async function methodAnchor(req: Req, authIdentityId?: string | null) {
+  if (!authIdentityId) return null
+  const ai = await req.scope.resolve(Modules.AUTH).retrieveAuthIdentity(authIdentityId, { relations: ["provider_identities"] }).catch(() => null)
+  const anchors = (ai?.provider_identities ?? []).map((p: any) => Auth.anchorOf(p)).filter((a: any) => a !== null) as number[]
+  return anchors.length ? Math.min(...anchors) : null
+}
+
 export async function phoneSessionView(req: Req, customerId: string): Promise<PhoneSessionView> {
   const t = claims(req)
-  const sf = Number(t.sf_since)
+  let sf = Number(t.sf_since)
+  // A method linked from a phone session stays anchored even if a token lacks the claim (older tokens, cookies).
+  if (!(Number.isFinite(sf) && sf > 0)) sf = Number(await methodAnchor(req, req.auth_context?.auth_identity_id ?? t.auth_identity_id))
   const steppedUp = Number.isFinite(sf) && sf > 0
   if (!steppedUp && (await sessionAmr(ctxOf(req, customerId))) !== "phone") return { phone: false, since: null, stepped_up: false }
   const at = Number(t.auth_time)
@@ -63,7 +73,10 @@ export async function phoneSessionView(req: Req, customerId: string): Promise<Ph
 export async function requireSecondFactorFor(req: Req, customerId: string, purpose: Purpose): Promise<number | null> {
   const v = await phoneSessionView(req, customerId)
   if (purpose === "history") return v.phone ? v.since : null
-  await requireStrongRecentSignIn(ctxOf(req, customerId))
+  // Changes: a strong session (a phone session steps up first). Deletion and export: also a sign-in in the last
+  // 10 minutes.
+  if (purpose === "change") await requireStrongSignIn(ctxOf(req, customerId))
+  else await requireStrongRecentSignIn(ctxOf(req, customerId))
   if ((purpose === "delete" || purpose === "export") && v.phone && v.since !== null) throw stepUpRequired(["support"], { purpose })
   return v.phone ? v.since : null
 }
@@ -135,7 +148,9 @@ export async function stepUp(c: C, req: Req, customerId: string, input: StepUpIn
       await audit(c, customerId, "customer.step_up.refused", "denied", { method: input.method, reason: "identity_in_use" })
       throw new FouladError("conflict", "This sign-in method already belongs to another Sedra account", { reason: "identity_in_use" })
     }
-    linkedAt = sec(pi.created_at)
+    // An anchored method (itself added from a phone session) never shows more than its anchor; only a method that
+    // existed before (no anchor) unlocks the history since it was linked.
+    linkedAt = Auth.anchorOf(pi) ?? sec(pi.created_at)
   } else {
     // Adding a further method when the account already has one needs a step-up with an existing one first.
     if ((await otherVerifiedMethods(c, customerId)) > 0) throw stepUpRequired(await stepUpMethodsOf(c, customerId), { purpose: "change" })
@@ -147,8 +162,9 @@ export async function stepUp(c: C, req: Req, customerId: string, input: StepUpIn
         throw new FouladError("conflict", "This email already belongs to another Sedra account", { reason: "email_in_use" })
       }
     }
-    await Auth.signInIdentity(c, { provider, subject, email, emailVerified, emailAuthoritative, privateRelay }, customerId)
+    // Linked from a phone session: a permanent anchor (now). Signing in with it later still shows nothing older.
     linkedAt = Math.floor(Date.now() / 1000)
+    await Auth.signInIdentity(c, { provider, subject, email, emailVerified, emailAuthoritative, privateRelay, anchorSince: linkedAt }, customerId)
     await audit(c, customerId, "customer.sign_in_methods.link", "success", { provider, via: "phone_step_up" })
   }
   await audit(c, customerId, "customer.step_up", "success", { method: input.method, sf_since: linkedAt })

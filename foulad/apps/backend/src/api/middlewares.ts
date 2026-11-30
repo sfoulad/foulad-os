@@ -13,7 +13,7 @@ import { deliveryAddressCheck } from "../lib/foulad/address/delivery"
 import { assertQaBookingPaymentAllowed, assertQaCheckoutAllowed } from "../lib/foulad/qa-customer"
 import { adminInviteEmailGuard } from "../lib/foulad/admin-invite-guard"
 import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../lib/foulad/checkout-sign-in-guards"
-import { requireSecondFactorFor, type Purpose } from "../lib/foulad/shopper-phone/step-up"
+import { phoneSessionView, requireSecondFactorFor, secondFactorRequired, type Purpose } from "../lib/foulad/shopper-phone/step-up"
 import { customerTokenRefresh } from "../lib/foulad/customer-token-refresh"
 import { assertDeliveryOptionsUsable, deliveryOptionRefusalBody, isDeliveryOptionRefusal } from "../lib/foulad/delivery-option-guard"
 
@@ -180,8 +180,12 @@ const phoneSessionGuard = (purpose: Purpose) => async (req: MedusaRequest, res: 
   const ac = (req as any).auth_context
   if (ac?.actor_type !== "customer" || !ac.actor_id) return next()
   try {
-    // "history" here means the whole history (no filtering possible): the same rule as an export.
-    await requireSecondFactorFor(req as any, ac.actor_id, purpose === "history" ? "export" : purpose)
+    // "history" here means the whole history (no filtering possible): refused while the phone window does not cover
+    // the whole account. Other sessions pass (no recency rule on reads).
+    if (purpose === "history") {
+      const v = await phoneSessionView(req as any, ac.actor_id)
+      if (v.phone && v.since !== null) throw secondFactorRequired("history")
+    } else await requireSecondFactorFor(req as any, ac.actor_id, purpose)
     next()
   } catch (e) {
     sendError(res, e)
@@ -202,6 +206,15 @@ const PHONE_GATED: [string, string[], Purpose][] = [
   ["/store/foulad/account/data-export", ["GET"], "export"],
   ["/store/sedra/account/delete-request", ["POST"], "delete"],
   ["/store/foulad/account/delete-request", ["POST"], "delete"],
+  // Bookings of the account (a guest booking by token is not a customer session and is not affected).
+  ...["/store/sedra", "/store/foulad"].flatMap((p) => [
+    [`${p}/booking/bookings`, ["GET"], "history"],
+    [`${p}/booking/bookings/:id`, ["GET"], "history"],
+    [`${p}/booking/bookings/:id/cancel`, ["POST"], "change"],
+    [`${p}/booking/bookings/:id/reschedule`, ["POST"], "change"],
+    [`${p}/booking/bookings/:id/confirm`, ["POST"], "change"],
+    [`${p}/booking/bookings/:id/payment`, ["POST"], "change"],
+  ] as [string, string[], Purpose][]),
 ]
 
 export default defineMiddlewares({

@@ -129,8 +129,24 @@ Facts checked on 2026-11-30 against official documentation:
      - the stock `/store` customer, order and account routes answer 403 to such sessions.
    - **Step-up** (`POST /sedra/customer/account/step-up`) proves an email code, Google or Apple. The new token
      carries that method's `sedra_amr` and `sf_since`: when the method was linked to the account, so data from then on
-     becomes visible. A phone-only account adds its first method there, but that unlocks nothing older (it was linked
-     now). Another account holding the method or the email: 409 `identity_in_use` / `email_in_use`, never a merge.
+     becomes visible. Another account holding the method or the email: 409 `identity_in_use` / `email_in_use`, never a
+     merge.
+   - **Permanent anchors.** A method added from a phone-origin session carries `linked_from_phone_session: true` and
+     `linked_at` on its identity: the step-up's first method, a method linked from a stepped-up session through
+     `sign-in-methods`, and a method that later joins the account only through such a method's email. Every token
+     minted from it has `sf_since = linked_at`: an email, Google or Apple sign-in with it, a refresh, and the store
+     handoff exchange (derived from the method). So a new holder who adds their own email gets a fresh, restricted
+     view, never the old history. The restriction lifts only with a method that existed before (no anchor), or with
+     support-led recovery (#76).
+   - **Store handoff:** derived from the sign-in method, never from the session. A phone method gives a phone session
+     on the store (a step-up is not carried: the shopper steps up again on each store); an anchored method keeps its
+     anchor.
+   - **Gated routes:**
+     - addresses, orders, bookings, wishlist, saved cart, profile, sign-in methods, preferences, export and deletion;
+     - the stock `/store` customer, order and account routes;
+     - `/store/{sedra,foulad}/booking/bookings`, `:id`, `cancel`, `reschedule`, `confirm` and `payment`.
+   - **Recency:** deletion and export also need a sign-in in the last 10 minutes, for every session (the stub of #77's
+     `requireStrongRecentSignIn`).
    - The gate is `requireSecondFactorFor(req, customerId, purpose)` (`shopper-phone/step-up.ts`), built on the shared
      `requireStrongRecentSignIn(ctx)` (`lib/foulad/step-up.ts`). That file is a stub of #77's API until #77 merges.
    - Customer tokens carry `auth_time` (as #73) and `sedra_amr` (as #77). `/auth/token/refresh` keeps them and
@@ -148,7 +164,16 @@ Facts checked on 2026-11-30 against official documentation:
    until the RBAC module is installed) and a platform-admin check in each route.
 10. **Client IP.** Per-IP limits use only an IP that #78's `clientIpDetails` verified: signed by the storefront Worker
     (`verifiedStorefrontIp`, `SEDRA_STOREFRONT_IP_SECRET`) or by the MCP gateway, or from a configured trusted header.
-    Everything else shares the unattributed bucket (3 an hour).
+    Everything else shares the unattributed bucket (3 an hour), except a verified App Attest iOS app, which has its
+    own bucket per App Check app id (30 an hour). Production phone mode requires `SEDRA_STOREFRONT_IP_SECRET`
+    (32+ characters); without it every web request would share the unattributed bucket.
+
+    **Residual denial-of-service risk.** A failed or invalid reCAPTCHA assessment gives back its unattributed and
+    assessment slots, so junk tokens cannot drain them. Valid reCAPTCHA tokens with a passing score still consume them:
+    a determined attacker who passes reCAPTCHA can use up the unattributed bucket (unsigned callers only) and the daily
+    assessment cap, which pauses phone sign-in for everyone until the next window. Verified-IP shoppers and the iOS
+    bucket are unaffected by the unattributed bucket, but share the daily budget and the assessment cap. Mitigations:
+    reCAPTCHA SMS defense (checklist step 9), the admin limits, and other sign-in methods staying available.
 
 11. **Every SMS path, one budget** (PR `feat/merchant-phone-core-sms`):
     - Merchant phone verification (`POST /sedra/app/me/phone`) and merchant phone sign-in (`POST /sedra/app/auth/phone/verify`,

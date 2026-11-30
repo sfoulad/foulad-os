@@ -21,7 +21,7 @@ const WEB = "1:123456789:web:abc"
 const ENV = {
   NODE_ENV: "production", FIREBASE_PROJECT_ID: "proj", FIREBASE_PROJECT_NUMBER: "123456789", FIREBASE_AUTH_SERVER_API_KEY: "server-key",
   SEDRA_PHONE_RECAPTCHA_SITE_KEY: "site-key", FIREBASE_APP_CHECK_APP_IDS: WEB, SEDRA_PHONE_PRODUCTION: "1",
-  SEDRA_PHONE_VERIFICATION: "1", CUSTOMER_PHONE_SIGNIN: "1",
+  SEDRA_PHONE_VERIFICATION: "1", CUSTOMER_PHONE_SIGNIN: "1", SEDRA_STOREFRONT_IP_SECRET: "s".repeat(40),
 }
 const APP_CHECK = `${Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url")}.e30.sig`
 const RECAPTCHA = { kind: "enterprise" as const, token: "t".repeat(30), assessment_token: "a".repeat(30), client: "web" as const }

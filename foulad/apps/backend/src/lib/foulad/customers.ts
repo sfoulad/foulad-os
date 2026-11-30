@@ -8,6 +8,8 @@ import { audit } from "./admin-audit"
 import { resolveAddress } from "./website-address"
 import type { Actor } from "./authz"
 import { isLocalDevelopment } from "./runtime-env"
+import { anchorOf } from "./customer-auth"
+import { AMR_OF_PROVIDER } from "./step-up"
 import { isTestEmail, testEmailSql } from "./test-accounts"
 import { testBusinessSql } from "./test-business"
 
@@ -318,8 +320,13 @@ export async function exchangeHandoff(c: C, tenantId: string, code: string, veri
   if (ai.app_metadata?.customer_id !== h.customer_id) throw new FouladError("unauthenticated", "Account changed", { reason: "invalid_code" })
   const { http } = c.resolve(ContainerRegistrationKeys.CONFIG_MODULE).projectConfig
   const pi = ai.provider_identities?.[0]
+  // ADR 0018, derived from the sign-in method, never from the session: a phone method makes a phone session on the store
+  // (its window starts at auth_time; a step-up is NOT carried, the shopper steps up again on each store: the safer
+  // default), and a method linked from a phone session keeps its permanent anchor (sf_since).
+  const amr = pi ? AMR_OF_PROVIDER[pi.provider] : undefined
+  const sfSince = anchorOf(pi)
   const token = generateJwtToken(
-    { actor_id: h.customer_id, actor_type: "customer", auth_identity_id: ai.id, ...(pi ? { auth_provider: pi.provider } : {}), ...(typeof h.auth_time === "number" ? { auth_time: h.auth_time } : {}), mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { ...(ai.app_metadata ?? {}), customer_id: h.customer_id }, user_metadata: pi?.user_metadata ?? {} },
+    { actor_id: h.customer_id, actor_type: "customer", auth_identity_id: ai.id, ...(pi ? { auth_provider: pi.provider } : {}), ...(typeof h.auth_time === "number" ? { auth_time: h.auth_time } : {}), ...(amr ? { sedra_amr: amr } : {}), ...(sfSince ? { sf_since: sfSince } : {}), mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { ...(ai.app_metadata ?? {}), customer_id: h.customer_id }, user_metadata: pi?.user_metadata ?? {} },
     { secret: http.jwtSecret!, expiresIn: http.jwtExpiresIn, jwtOptions: http.jwtOptions } as any
   )
   if (tenantId && tenantId !== "local" && !(await TenantScope.hasCustomer(c, tenantId, h.customer_id))) {

@@ -59,6 +59,8 @@ export function phoneMode(env: Env, s: Pick<PhoneSmsSettings, "sms_enabled" | "d
   if (reasons.length) return { mode: "off", reasons }
   if (env.SEDRA_PHONE_PRODUCTION !== "1") reasons.push("production_flag_off")
   if (!env.SEDRA_PHONE_RECAPTCHA_SITE_KEY) reasons.push("recaptcha_not_configured")
+  // Without the storefront's IP signature every web request would share the unattributed bucket (denial of service).
+  if (!env.SEDRA_STOREFRONT_IP_SECRET || env.SEDRA_STOREFRONT_IP_SECRET.length < 32) reasons.push("storefront_ip_secret_missing")
   if (!s.sms_enabled) reasons.push("sms_disabled_by_admin")
   if (s.daily_limit <= 0) reasons.push("daily_limit_zero")
   if (s.monthly_limit <= 0) reasons.push("monthly_limit_zero")
@@ -139,8 +141,13 @@ export async function startPhoneSignIn(c: C, input: StartInput, ctx: StartContex
       { key: `${scope}:ip:${ip}:h`, limit: settings.per_ip_hour, windowEnd: inSeconds(3600) },
       { key: `${scope}:ip:${ip}:d:${utcDay(now)}`, limit: settings.per_ip_day, windowEnd: endOfUtcDay(now) },
     )
+  } else if (appCheck.verified && appCheck.app_id && /:ios:/.test(appCheck.app_id)) {
+    // An App Attest-backed iOS app has its own bucket per app id, separate from the unattributed one.
+    abuse.push({ key: `${scope}:app:${hashKey(`app:${appCheck.app_id}`)}:h`, limit: settings.attested_app_per_hour, windowEnd: inSeconds(3600) })
   } else abuse.push({ key: `${scope}:unattributed:h`, limit: settings.unattributed_per_hour, windowEnd: inSeconds(3600) })
   if (real) abuse.push({ key: `rc:d:${utcDay(now)}`, limit: settings.assessments_per_day, windowEnd: endOfUtcDay(now) })
+  // Shared slots a failed reCAPTCHA assessment gives back, so junk tokens cannot drain them for everyone.
+  const sharedSlots = abuse.filter((k) => k.key.includes(":unattributed:") || k.key.startsWith("rc:d:")).map((k) => k.key)
   const a = await counters().reserve(c, abuse)
   if (!a.ok) {
     const k = a.key
@@ -153,12 +160,13 @@ export async function startPhoneSignIn(c: C, input: StartInput, ctx: StartContex
   // 3. reCAPTCHA Enterprise assessment by Core (a token of its own; Firebase gets the other one).
   if (real) {
     const t = input.recaptcha.assessment_token
-    if (!t || input.recaptcha.kind !== "enterprise") throw captchaFailed()
+    const refundShared = () => counters().refund(c, sharedSlots).catch(() => undefined)
+    if (!t || input.recaptcha.kind !== "enterprise") { await refundShared(); throw captchaFailed() }
     let r: Awaited<ReturnType<typeof assessRecaptcha>>
-    try { r = await assessRecaptcha(t, env, input.recaptcha.client) } catch { throw unavailable("provider_error", "The code could not be sent. Try again later or use another sign-in method.") }
+    try { r = await assessRecaptcha(t, env, input.recaptcha.client) } catch { await refundShared(); throw unavailable("provider_error", "The code could not be sent. Try again later or use another sign-in method.") }
     const hosts = (env.SEDRA_PHONE_RECAPTCHA_HOSTNAMES || "sedra.one,www.sedra.one").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)
     const hostOk = input.recaptcha.client !== "web" || (!!r.hostname && hosts.includes(r.hostname.toLowerCase()))
-    if (!r.valid || r.action !== CORE_RECAPTCHA_ACTION || (r.score ?? 0) < settings.recaptcha_min_score || !hostOk) throw captchaFailed()
+    if (!r.valid || r.action !== CORE_RECAPTCHA_ACTION || (r.score ?? 0) < settings.recaptcha_min_score || !hostOk) { await refundShared(); throw captchaFailed() }
   }
 
   // 4. Spending budget: only the two shared budget keys in this reservation.

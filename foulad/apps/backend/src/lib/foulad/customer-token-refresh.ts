@@ -1,7 +1,7 @@
 import jwt from "jsonwebtoken"
 import type { MedusaNextFunction, MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
-import { mintCustomerToken } from "./customer-auth"
+import { anchorOf, mintCustomerToken } from "./customer-auth"
 
 /**
  * POST /auth/token/refresh for Sedra customer tokens (ADR 0018). Medusa's stock refresh re-mints a token without
@@ -18,10 +18,10 @@ export async function customerTokenRefresh(req: MedusaRequest, res: MedusaRespon
     let t: any
     try { t = jwt.verify(raw, http.jwtSecret, { ...(http.jwtVerifyOptions ?? {}) }) } catch { return next() }
     if (t?.actor_type !== "customer" || !t.actor_id || !t.auth_identity_id || !Number.isFinite(Number(t.auth_time))) return next()
-    const ai = await (req.scope as any).resolve(Modules.AUTH).retrieveAuthIdentity(t.auth_identity_id).catch(() => null)
+    const ai = await (req.scope as any).resolve(Modules.AUTH).retrieveAuthIdentity(t.auth_identity_id, { relations: ["provider_identities"] }).catch(() => null)
     // The sign-in method must still exist and still belong to this account (a removed method cannot refresh).
     if (!ai || ai.app_metadata?.customer_id !== t.actor_id) return res.status(401).json({ type: "unauthorized", message: "Unauthorized" })
-    const out = mintCustomerToken(req.scope, t.actor_id, ai.id, String(t.auth_provider ?? ""), { auth_time: Number(t.auth_time), sf_since: Number(t.sf_since) || null, ...(typeof t.sedra_amr === "string" ? { sedra_amr: t.sedra_amr } : {}) })
+    const out = mintCustomerToken(req.scope, t.actor_id, ai.id, String(t.auth_provider ?? ""), { auth_time: Number(t.auth_time), sf_since: Number(t.sf_since) || anchorOf(ai.provider_identities?.find((p: any) => anchorOf(p) !== null)) || null, ...(typeof t.sedra_amr === "string" ? { sedra_amr: t.sedra_amr } : {}) })
     return res.json({ token: out.token })
   } catch (e) {
     return next(e)
