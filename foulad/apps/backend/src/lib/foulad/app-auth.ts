@@ -51,9 +51,12 @@ export async function verifyApple(identityToken: string, rawNonce: string | unde
   try {
     c = await verifyJwt(identityToken, "https://appleid.apple.com/auth/keys", { issuer: "https://appleid.apple.com", audience: audience as [string, ...string[]] })
   } catch (e: any) {
-    throw new FouladError("unauthenticated", `Invalid Apple identity token: ${e.message}`)
+    throw rejectToken("apple", "Invalid Apple identity token", e)
   }
-  if (!rawNonce || c.nonce !== crypto.createHash("sha256").update(rawNonce).digest("hex")) throw new FouladError("unauthenticated", "Apple nonce mismatch")
+  // The nonce is required for every Apple audience (app and web Services ID alike), so no web-only list is needed.
+  // A missing or wrong-typed nonce (e.g. a number from an unchecked body) is a 401, never a 500.
+  if (typeof rawNonce !== "string" || !rawNonce || rawNonce.length > 512) throw new FouladError("unauthenticated", "Apple nonce mismatch")
+  if (typeof c.nonce !== "string" || !safeEqual(c.nonce, nonceCommitment(rawNonce))) throw new FouladError("unauthenticated", "Apple nonce mismatch")
   return {
     provider: "apple", subject: String(c.sub), email: c.email ? String(c.email).toLowerCase() : null,
     emailVerified: c.email_verified === true || c.email_verified === "true",
@@ -61,7 +64,31 @@ export async function verifyApple(identityToken: string, rawNonce: string | unde
   }
 }
 
-/** Google Sign-In for iOS: send the ID token (and the nonce if the app set one). */
+/**
+ * The nonce commitment used for Apple and for Google web clients: lowercase hex SHA-256 of the raw nonce (64 chars).
+ * The provider receives (and puts in the token) only the commitment; Core receives the raw nonce. A token alone
+ * therefore never reveals the value Core asks for.
+ */
+export const nonceCommitment = (raw: string) => crypto.createHash("sha256").update(raw, "utf8").digest("hex")
+
+/** The Sedra MCP Google web client (a public id). Always a web audience, so the nonce check is never silently off. */
+export const SEDRA_GOOGLE_WEB_CLIENT_ID = "159424665790-ppahc0jvo883a5gf6k11rhd8altb8sl2.apps.googleusercontent.com"
+
+/**
+ * Google web clients whose tokens need the hashed nonce: `GOOGLE_WEB_AUDIENCES`, the storefront client
+ * (`CUSTOMER_GOOGLE_CLIENT_ID`) and, always, the Sedra MCP web client.
+ */
+export function googleWebAudiences(): string[] {
+  return [...new Set([SEDRA_GOOGLE_WEB_CLIENT_ID, ...list(process.env.GOOGLE_WEB_AUDIENCES), ...list(process.env.CUSTOMER_GOOGLE_CLIENT_ID)])]
+}
+
+/**
+ * Google ID token. `GOOGLE_AUDIENCES` lists every accepted client (iOS and web); a token's `azp`, when present, must be
+ * listed too. Web clients (`googleWebAudiences()`, matched on `aud` or `azp`) use a hash commitment like Apple: the
+ * sign-in page gives Google SHA-256(raw nonce) (hex), and the caller sends the RAW nonce here. Web tokens pass through
+ * browsers and other services, and their nonce claim is readable, so a copied claim (or no nonce) is refused. The iOS
+ * app's own client keeps its behaviour: no nonce, or the nonce claim itself.
+ */
 export async function verifyGoogle(idToken: string, nonce?: string): Promise<VerifiedIdentity> {
   const audience = list(process.env.GOOGLE_AUDIENCES)
   if (!audience.length) throw new FouladError("conflict", "Google sign-in is not configured (GOOGLE_AUDIENCES)")
@@ -69,10 +96,48 @@ export async function verifyGoogle(idToken: string, nonce?: string): Promise<Ver
   try {
     c = await verifyJwt(idToken, "https://www.googleapis.com/oauth2/v3/certs", { issuer: ["https://accounts.google.com", "accounts.google.com"], audience: audience as [string, ...string[]] })
   } catch (e: any) {
-    throw new FouladError("unauthenticated", `Invalid Google ID token: ${e.message}`)
+    throw rejectToken("google", "Invalid Google ID token", e)
   }
-  if (nonce && c.nonce !== nonce) throw new FouladError("unauthenticated", "Google nonce mismatch")
+  // The authorized party (the client the token was issued to) must be one of ours too.
+  if (c.azp !== undefined && !audience.includes(String(c.azp))) throw rejectToken("google", "Invalid Google ID token", new Error("azp not allowed"))
+  const web = googleWebAudiences()
+  const parties = [...(Array.isArray(c.aud) ? c.aud : [c.aud]), c.azp].filter((v) => v !== undefined).map(String)
+  const mismatch = () => new FouladError("unauthenticated", "Google nonce mismatch")
+  // A wrong-typed nonce (e.g. a number or an object from an unchecked body) is a 401, never a 500.
+  if (nonce !== undefined && nonce !== null && typeof nonce !== "string") throw mismatch()
+  if (parties.some((p) => web.includes(p))) {
+    // Web client: the raw nonce is required and the token must carry its commitment.
+    if (typeof nonce !== "string" || nonce.length < 16 || nonce.length > 512) throw mismatch()
+    if (typeof c.nonce !== "string" || !safeEqual(c.nonce, nonceCommitment(nonce))) throw mismatch()
+  } else if (nonce && (typeof c.nonce !== "string" || !safeEqual(c.nonce, nonce))) {
+    throw mismatch()
+  }
   return { provider: "google", subject: String(c.sub), email: c.email ? String(c.email).toLowerCase() : null, emailVerified: c.email_verified === true, privateRelay: false, name: c.name ?? null }
+}
+
+function safeEqual(a: string, b: string) {
+  const x = Buffer.from(a), y = Buffer.from(b)
+  return x.length === y.length && crypto.timingSafeEqual(x, y)
+}
+
+/**
+ * Log-safe text: control characters, line separators and bidirectional controls (which can reorder what a log viewer
+ * shows) become spaces, and the result is at most `max` characters.
+ */
+export function logSafe(v: unknown, max = 200): string {
+  const s = String(v ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, " ")
+  return s.length > max ? `${s.slice(0, max)}...` : s
+}
+
+/**
+ * A fixed client message for a rejected provider token. The library's message (it can name the configured audiences
+ * or issuers, or quote the token's own `kid`) is logged server-side only, sanitised and truncated; the token itself is
+ * never logged.
+ */
+export function rejectToken(provider: string, message: string, e: unknown): FouladError {
+  const err = e as { name?: string; message?: string } | undefined
+  console.warn(`[sedra] ${provider} token rejected: ${logSafe(`${err?.name ?? "Error"}: ${err?.message ?? String(e)}`)}`)
+  return new FouladError("unauthenticated", message)
 }
 
 /**
