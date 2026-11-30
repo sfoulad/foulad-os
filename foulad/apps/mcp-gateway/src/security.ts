@@ -190,11 +190,8 @@ export function readCookie(request: Request, name: string) {
  */
 export function isSameOriginPost(request: Request, origin: string) {
   const o = request.headers.get("origin")
-  const site = request.headers.get("sec-fetch-site")
-  // `Origin: null` (a page served with Referrer-Policy no-referrer, e.g. a tab opened before this fix) is accepted only
-  // when the browser itself reports the request as same-origin; the form's own CSRF token is still checked afterwards.
-  if (o === "null") return site === "same-origin"
   if (o && o !== origin) return false
+  const site = request.headers.get("sec-fetch-site")
   if (site && site !== "same-origin" && site !== "none") return false
   return true
 }

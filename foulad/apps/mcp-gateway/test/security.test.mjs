@@ -82,8 +82,8 @@ test("form posts must be same-origin (login CSRF and session swap)", () => {
   assert.equal(isSameOriginPost(req({ "sec-fetch-site": "cross-site" }), PROD), false)
   assert.equal(isSameOriginPost(req({ "sec-fetch-site": "same-site" }), PROD), false)
   assert.equal(isSameOriginPost(req({ "sec-fetch-site": "same-origin", origin: PROD }), PROD), true)
-  // Origin: null (no-referrer pages): only with the browser's own same-origin report.
-  assert.equal(isSameOriginPost(req({ origin: "null", "sec-fetch-site": "same-origin" }), PROD), true)
+  // Origin: null is never accepted (the fix is the pages' same-origin referrer policy, not a looser check).
+  assert.equal(isSameOriginPost(req({ origin: "null", "sec-fetch-site": "same-origin" }), PROD), false)
   assert.equal(isSameOriginPost(req({ origin: "null" }), PROD), false)
   assert.equal(isSameOriginPost(req({ origin: "null", "sec-fetch-site": "cross-site" }), PROD), false)
   assert.equal(isSameOriginPost(req({ origin: "null", "sec-fetch-site": "none" }), PROD), false)
