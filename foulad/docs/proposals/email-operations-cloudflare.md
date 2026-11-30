@@ -11,6 +11,16 @@ Personal addresses are masked (`s***@foulad.com`).
 
 ---
 
+## 0. Scope
+
+| | Scope | In this proposal |
+| --- | --- | --- |
+| **A. Now** | Sedra's **own internal operational email** (`*@sedra.one`). Authorised Claude agents and named people securely monitor and manage Sedra's operational addresses through one centralised inbox, with **no mailbox purchases** (no Google Workspace, Microsoft 365 or similar seats). | Yes: everything below |
+| **B. Later** | **Merchant-facing email** (businesses on Sedra receiving or sending mail through Sedra). | **No features, no scope.** Only the reuse points in §3.14, so A does not have to be rebuilt for B |
+
+Every component in A is built so that B could reuse it later, but nothing in this proposal adds a merchant feature,
+a merchant address, a merchant route or merchant data.
+
 ## 1. Executive summary
 
 **Can it be done on Workers Paid with no additional mandatory subscription? Yes, for inbound processing, storage,
@@ -131,7 +141,8 @@ flowchart LR
   4. Insert one metadata row in D1 (ids, envelope, auth verdict, size, R2 key, status `received`).
   5. Enqueue `{ id }` only (no content) on `mail-inbound`.
   6. For human addresses, `message.forward(<verified destination>, { "X-Sedra-Mail-Id": id })` (only `X-` headers
-     are kept). Forwarding happens even if steps 3 to 5 fail, so delivery to people never depends on the pipeline.
+     are kept). In the implementation forwarding runs **first** (§7.1), so delivery to people never depends on
+     steps 3 to 5.
 - Unknown recipients: `setReject`. No auto-reply from the ingress Worker (avoids backscatter).
 
 ### 3.2 Storage of raw MIME and attachments: R2
@@ -240,6 +251,90 @@ Run in order; the first match decides the category. All are pure functions with 
 - Approvals: the existing approval requests; the feed's `approvals.pending` count shows them.
 - Events: assignment lifecycle events already appear in `office.feed`. No new event stream, no new table in Postgres.
 - The email system authenticates as an API client on the house tenant with `memory:write` only.
+
+### 3.11 Required capabilities for scope A
+
+| Capability | How it works | Where |
+| --- | --- | --- |
+| **Centralised inbox** | Every message to an approved `@sedra.one` address lands in one store (D1 metadata + R2 raw), one list across addresses, filtered by the viewer's permissions (§3.12). No mailbox seats: people keep receiving forwards in their existing mailbox during and after the parallel run, and read the inbox through the scoped API (agents via `mcp.sedra.one`; people via the Living Office assignment that links to the thread, or an internal read-only page behind Cloudflare Access; Access on the Zero Trust Free plan is **verify**) | D1 `message`, `thread` |
+| **Address-based permissions** | An `address_grant` table: (address, principal, rights). Principals are named people and gateway clients, each client bound to one specialist. Checked on every API and MCP call, deny by default | D1 `address`, `address_grant` |
+| **History and threads** | Threads built from `Message-ID`/`In-Reply-To`/`References` (fallback: normalised subject + participants within 30 days). Outbound replies join the same thread. History is immutable; corrections are new rows | D1 `thread`, `message` |
+| **Search** | Full-text search over sanitised subject and text (SQLite FTS5 in D1, **verify** FTS5 support), plus filters (address, sender domain, category, state, date, risk). Results are filtered by `address_grant` before they are returned. Privacy and legal text is not indexed for agents | D1 FTS table |
+| **Assignment** | A thread needing work becomes a PR #45 assignment (specialist + optional person). One thread, at most one open assignment | PR #45 `memory.assignments.*` |
+| **Response drafting** | Templates by default; AI drafts only where D4 allows. Drafts are versioned and tied to the thread | D1 `draft` |
+| **Approval** | Every outbound reply needs an approval request in the existing approvals model; the approver must hold `A` on the address. Owner-only for privacy, legal, financial and security | PR #45 approvals, D1 `draft.approval_id` |
+| **Escalation** | Deterministic rules: (1) category or risk signal (privacy, legal, money, security, high phishing risk) → owner immediately; (2) no first action within the address SLA (for example 1 business day, `support@` 4 business hours) → manager, then owner after a second SLA; (3) assignment `stalled`/`failed` per PR #45 → manager; (4) sender asks for a human → person with `A` on the address. Each escalation is one audit row and one Living Office event | D1 `escalation`, PR #45 activity |
+
+### 3.12 Permission model and audit trail
+
+Rights: **R** read sanitised text, **R+** read original (raw MIME and released attachments), **D** draft, **A** approve
+and send, **M** metadata only (sender, subject, time, category; no body), **F** receives forwards, **—** none.
+"Agent: x" is an authorised Claude agent connected through the gateway as the specialist `x` of the house tenant.
+
+| Address | Owner | Manager (person) | Agent: manager | Agent: support | Agent: sales | Agent: marketing | Agent: finance | Agent: inventory | Pipeline (deterministic) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `privacy@` | F R+ D A | — | — | — | — | — | — | — | classify, store, forward |
+| `legal@` | F R+ D A | — | — | — | — | — | — | — | classify, store, forward |
+| `security@` | F R+ D A | M | — | — | — | — | — | — | classify, template ack after approval |
+| `abuse@` | F R+ D A | R | — | — | — | — | — | — | ARF parsing |
+| `postmaster@` | F R+ A | R | — | — | — | — | — | — | bounce/DSN parsing |
+| `dmarc@` | F R+ | M | — | — | — | — | — | — | DMARC parsing (no replies) |
+| `billing@` | F R+ A | R | M | — | — | — | R D | — | classify |
+| `finance@` | F R+ A | R | M | — | — | — | R D | — | classify |
+| `support@` | R+ A | R+ A | M | R D | — | — | — | — | classify |
+| `sales@` | R+ A | R+ A | M | — | R D | — | — | — | classify |
+| `marketing@` | R+ A | R+ A | M | — | — | R D | — | — | classify |
+| `inventory@` | R+ A | R+ A | M | — | — | — | — | R D | classify |
+| `office@` | R+ A | R+ A | R D | — | — | — | — | — | classify |
+
+Rules:
+- Agents never hold **A**, **R+** or **F**. They cannot send, cannot see raw MIME or attachments a person has not
+  released, and never see role addresses.
+- A thread re-routed to another specialist (for example `support@` mail about a refund) gives the new specialist R D
+  on that thread only, logged; the original grant is unchanged.
+- Grants change only by owner action, recorded in the audit trail. Revoking a gateway client (existing OAuth
+  revocation) removes its access immediately.
+- The deterministic pipeline has no read API: it is code with bindings, not a principal that agents can call.
+
+Audit trail (append-only D1 `audit`, never updated or deleted before the retention of the data it covers):
+
+| Field | Example |
+| --- | --- |
+| `at` | database time |
+| `actor_type`, `actor_id` | `person`/`gateway_client`/`pipeline`, id (never an email address) |
+| `action` | `received`, `forwarded`, `classified`, `read`, `read_raw`, `searched`, `assigned`, `drafted`, `approval_requested`, `approved`, `rejected`, `sent`, `escalated`, `quarantined`, `released`, `grant_changed`, `deleted` |
+| `address`, `thread_id`, `message_id` | what it touched |
+| `decision` | `allowed`/`denied` (denied reads are logged too) |
+| `detail` | small JSON (classifier version, approval id, search terms hashed) |
+
+The owner can export the audit for any address or thread; a monthly deterministic summary (counts by action and
+actor, denied attempts) goes to the manager specialist's feed.
+
+### 3.13 Provider independence
+
+Four interfaces keep providers swappable; each has one Cloudflare implementation in scope A.
+
+| Interface | Responsibility | Implementation now | Swap path |
+| --- | --- | --- | --- |
+| `InboundSource` | Turn a provider event into `{ envelope, trusted_auth_results, raw_stream, size }`; reject or forward | Email Routing + Email Worker | Any provider that delivers raw MIME by webhook or object store; MX change only |
+| `MessageStore` | Put/get raw MIME and attachments by key | R2 (S3 API) | Any S3-compatible store |
+| `MailIndex` | Metadata, threads, grants, search, drafts, audit | D1 | Postgres in the backend (D1 decision) |
+| `OutboundSender` | Send an approved message from an address | Email Service `send_email` binding | Same contract as PR #40's adapter: Email Service REST or Resend, chosen by configuration, no automatic fallback |
+
+The classifiers are pure functions over the parsed message and depend on none of these. The agent API (gateway
+tools) is defined over `MailIndex` and `MessageStore`, so agents see no provider detail. No subscription beyond
+Workers Paid is needed for any implementation listed as "now".
+
+### 3.14 Reuse points for scope B (later; not proposed now)
+
+Listed only so A is built in a reusable shape:
+- Every table carries `tenant_id` (scope A uses the house tenant only).
+- `address` has an owning `tenant_id`; grants are per tenant.
+- R2 keys are prefixed `t/<tenant_id>/…`; per-tenant data keys derived from a master secret, so one tenant's data can
+  be exported or erased alone.
+- `OutboundSender` takes the from-address and checks it is owned by the caller's tenant.
+- Retention classes and the audit model are tenant-scoped.
+- Gateway scopes already resolve a tenant per client (ADR 0004).
 
 ## 4. Security
 
@@ -369,15 +464,41 @@ Sources: [Workers pricing](https://developers.cloudflare.com/workers/platform/pr
 
 ## 7. Implementation proposal
 
-Nothing changes until the owner approves each phase. `privacy@` forwarding stays untouched until a cut-over plan is
-approved (Phase 1 exit includes that plan; the cut-over itself is a separate approval).
+Nothing changes until the owner approves each phase. `privacy@` forwarding stays fully operational and untouched
+until the replacement is verified and the owner approves the parallel run in §7.1 (decision D11); even then the
+forward to the owner never stops.
 
 | Phase | Scope | Effort | Exit criteria | Owner decisions |
 | --- | --- | --- | --- | --- |
-| **0. DMARC monitoring** (approved A2) | Owner adds `_dmarc.sedra.one` `v=DMARC1; p=none; rua=mailto:dmarc@sedra.one` and the `dmarc@` → owner forward | 15 minutes (owner) | Reports arrive at the owner mailbox for 2 weeks | none beyond A2 |
-| **1. Inbound capture and DMARC parsing** (deterministic only) | R2 bucket, D1 database, `mail-inbound` queue, ingress Worker, DMARC/bounce/auto-reply/list classifiers, retention rules, audit; route `dmarc@` through the Worker (Worker forwards to the owner as before); written cut-over plan for `privacy@` and the other role addresses | 3 to 4 days | `dmarc@` reports parsed into metrics with fixture tests; zero lost forwards for 2 weeks (Worker forwards first); cost check shows $0; rollback = point the rule back to the destination | D1 (store), D2 (address plan), D3 (route `dmarc@` via Worker), D6 (retention), D7 (encryption) |
-| **2. Specialist routing, agent API, approvals** | House tenant with Living Office activated; assignment creation per §3.6; MCP tools read/draft only; approvals; templates; prompt-injection tests | 5 to 7 days | Agent addresses create assignments; agents see only sanitised text of their own specialist; injection test suite passes; owner approves `privacy@` cut-over (or keeps it as is) | D5 (house tenant), D9 (new MCP tools and scopes), D4 (AI drafting yes/no) |
+| **0. DMARC monitoring** (approved A2), **in this order** | (1) Create the Email Routing rule `dmarc@sedra.one` → the owner's already verified destination. (2) Send a test message to `dmarc@sedra.one` from an outside mailbox. (3) Confirm it arrived at the owner mailbox (check the `Authentication-Results` header). (4) Only then publish `_dmarc.sedra.one` `v=DMARC1; p=none; rua=mailto:dmarc@sedra.one`. If step 3 fails, stop: no DMARC record is published until the reporting address is proven | 20 minutes (owner) | Test message delivered before the record exists; first aggregate reports arrive within about 1 to 2 days; reports keep arriving for 2 weeks | none beyond A2 |
+| **1. Inbound capture and DMARC parsing** (deterministic only) | R2 bucket, D1 database, `mail-inbound` queue, ingress Worker behind the §3.13 interfaces, DMARC/bounce/auto-reply/list classifiers, retention rules, audit; move `dmarc@` to the Worker using the §7.1 parallel-run procedure (Worker stores, parses **and** forwards to the owner) | 3 to 4 days | `dmarc@` reports parsed into metrics with fixture tests; parallel run passes §7.1 checks; cost check shows $0; `privacy@` untouched | D1 (store), D2 (address plan), D3 (route `dmarc@` via Worker), D6 (retention), D7 (encryption) |
+| **2. Inbox, permissions, specialist routing, agent API, approvals** | §3.11 capabilities and §3.12 grants; house tenant with Living Office activated; assignment creation per §3.6; MCP tools read/draft only; approvals; escalation rules; templates; prompt-injection tests; new addresses created directly on the Worker (no existing delivery to protect) | 6 to 8 days | Agent addresses create assignments; permission tests prove every "—" in §3.12 is denied and logged; injection test suite passes; `privacy@` parallel run (§7.1) started only after owner approval | D5 (house tenant), D9 (new MCP tools and scopes), D4 (AI drafting yes/no), D11 (`privacy@` parallel run) |
 | **3. Outbound** | Onboard `sedra.one` for sending (DMARC record reconciled), `mail-outbound` queue, sender Worker, suppression handling, warm-up | 3 to 4 days | First approved replies delivered with DKIM and DMARC pass (checked in the recipient's headers); bounces recorded; no quota errors; PR #40 provider decision taken | D10 (onboard sending), PR #40 provider choice, from-addresses |
+
+### 7.1 Cut-over and rollback for existing addresses (no delivery gap)
+
+Applies to `dmarc@` (Phase 1) and, only after separate owner approval, `privacy@` (Phase 2 or later). The
+direct forward keeps working until the replacement is verified and the owner approves.
+
+1. **Prepare (no change to delivery).** Deploy the ingress Worker with the address in its config and a self-test:
+   the Worker's own handler forwards **first**, then stores and enqueues, so a storage or queue failure never blocks
+   delivery. If `forward()` itself throws, the Worker does not reject the message (it lets Email Routing retry where
+   the platform allows, **verify** the retry semantics) and raises an owner alert.
+2. **Shadow test.** Send test messages to a temporary test address (for example `mailtest@`) routed to the Worker;
+   confirm forward, storage, classification and audit. Delete the test address afterwards.
+3. **Switch the rule** for the address from "send to destination" to "send to Worker" (one rule edit, applied
+   atomically by Email Routing). The Worker forwards to the same verified destination, so the owner keeps receiving
+   every message: this is the **parallel run**.
+4. **Verify immediately**: send a test message; confirm it arrives at the owner mailbox and appears in the inbox
+   store with the same `Message-ID`. If not, roll back at once (step 7).
+5. **Parallel run for 14 days** (privacy: 30 days). Daily deterministic check: every message in D1 has a `forwarded`
+   audit row; the owner confirms no missing mail (compare against the owner mailbox count for that address).
+6. **Owner sign-off.** The forward stays on permanently for `privacy@`, `legal@` and `security@` (people own them);
+   the parallel run only adds recording and the inbox. Turning a forward off is a separate decision and is not
+   proposed.
+7. **Rollback (any time, about one minute):** edit the rule back to "send to destination" (the verified
+   destination still exists). Mail stored so far stays in R2/D1; nothing is lost and nothing is replayed. The
+   rollback is an owner (or owner-approved) dashboard action, since agents do not hold DNS or routing permissions.
 
 ## 8. Owner decisions
 
@@ -393,7 +514,9 @@ approved (Phase 1 exit includes that plan; the cut-over itself is a separate app
 | D8 | Malware scanning | Not now; review at 3 months | Email Security quote; third-party API | quote / paid (**verify**) | Nothing |
 | D9 | New MCP email tools and per-specialist scopes | Read and draft only, no send | No agent access (humans only) | $0 | Phase 2 |
 | D10 | Onboard `sedra.one` for Email Sending (Beta) | Yes in Phase 3, after 4 to 6 weeks of DMARC data | Use Resend via PR #40; or a sending subdomain (for example `mail.sedra.one`) to isolate reputation | $0 within 3,000/month, then $0.35/1,000 | Phase 3 |
-| D11 | `privacy@` cut-over | Keep the direct forward; add the Worker only after the cut-over plan is approved | Never move it | $0 | Nothing |
+| D11 | `privacy@` parallel run | After Phase 2 exit, run §7.1 for 30 days; the Worker keeps forwarding to the owner permanently | Keep the direct forward and never record `privacy@` in the inbox | $0 | Nothing (only `privacy@` in the inbox) |
+| D12 | Inbox access for people | Through Living Office assignments and the owner's forwarded mail first; an internal read page behind Cloudflare Access only if needed | Buy mailbox seats (not proposed) | $0 (Access Free tier **verify**) | Nothing |
+| D13 | Scope B (merchant email) | Not now; only the §3.14 reuse points are built into A | Start B design after A Phase 3 | $0 | Nothing |
 
 ## 9. Sources (read 2026-11-30)
 
@@ -416,4 +539,5 @@ Items marked **verify**: Email Security price; malware-scan options' prices; R2 
 encryption statement; sending-onboarding behaviour with an existing DMARC record and its DKIM `d=`/selector; whether
 sending onboarding coexists with Email Routing without changes on the apex; current account usage of the shared R2
 free tier and Workers allowances; Queues on this account (the read-only token could not list queues); PR #45
-`Ref.type` values; legal retention periods.
+`Ref.type` values; legal retention periods; FTS5 availability in D1; Cloudflare Access on the Zero Trust Free plan;
+Email Routing retry behaviour when an Email Worker throws.
