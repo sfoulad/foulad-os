@@ -70,7 +70,14 @@ const COOKIE = { httpOnly: true, secure: true, sameSite: "Lax" as const }
 /* ------------------------------------------------------------------ shared components */
 
 const PROVIDER_ICON = { apple: "", google: "G", email: "✉︎" }
-export const SignInChoices: FC<{ t: T; providers: any; base: string; next?: string; error?: string; email?: string; codeSent?: boolean; passwordHref?: string; sedraHref?: string; guestHref?: string; phoneHref?: string }> = ({ t, providers, base, next, error, email, codeSent, passwordHref, sedraHref, guestHref, phoneHref }) => (
+/**
+ * Only the sign-in methods the providers endpoint reports as available are shown (SFX-07): the email code form when
+ * email is configured, Apple and Google when their web clients are, the central Sedra account when it can sign anyone
+ * in, and password sign-in (store only) as the main action when email is off.
+ */
+export const SignInChoices: FC<{ t: T; providers: any; base: string; next?: string; error?: string; email?: string; codeSent?: boolean; passwordHref?: string; sedraHref?: string; guestHref?: string; phoneHref?: string }> = ({ t, providers, base, next, error, email, codeSent, passwordHref, sedraHref, guestHref, phoneHref }) => {
+  const central = !!(providers?.email || providers?.apple || providers?.google || providers?.phone)
+  return (
   <div class="auth-card">
     <h1>{t.sign_in}</h1>
     <p class="muted">{t.one_account}</p>
@@ -89,22 +96,25 @@ export const SignInChoices: FC<{ t: T; providers: any; base: string; next?: stri
       <div class="stack">
         {providers?.apple ? <a class="btn sso apple" href={`${base}/via/apple${next ? `?next=${encodeURIComponent(next)}` : ""}`}><span aria-hidden="true">{PROVIDER_ICON.apple}</span>{t.continue_apple}</a> : null}
         {providers?.google ? <a class="btn sso google" href={`${base}/via/google${next ? `?next=${encodeURIComponent(next)}` : ""}`}><span aria-hidden="true">{PROVIDER_ICON.google}</span>{t.continue_google}</a> : null}
-        {sedraHref ? <a class="btn sso" href={sedraHref}>{t.continue_sedra}</a> : null}
+        {sedraHref && central ? <a class="btn sso" href={sedraHref}>{t.continue_sedra}</a> : null}
         {providers?.phone && phoneHref ? <a class="btn sso" href={`${phoneHref}${next ? `?next=${encodeURIComponent(next)}` : ""}`}>{t.continue_phone}</a> : null}
-        {providers?.email ? <form method="post" action={`${base}/email`} class="stack">
-          {next ? <input type="hidden" name="next" value={next} /> : null}
-          <label for="em">{t.email}</label>
-          <input id="em" name="email" type="email" autocomplete="email" required value={email ?? ""} />
-          <button class="btn ghost" type="submit">{t.continue_email}</button>
-        </form> : null}
-        {!providers?.email && !providers?.apple && !providers?.google && !sedraHref ? <p class="muted">{t.no_methods}</p> : null}
+        {providers?.email ? (
+          <form method="post" action={`${base}/email`} class="stack">
+            {next ? <input type="hidden" name="next" value={next} /> : null}
+            <label for="em">{t.email}</label>
+            <input id="em" name="email" type="email" autocomplete="email" required value={email ?? ""} />
+            <button class="btn ghost" type="submit">{t.continue_email}</button>
+          </form>
+        ) : null}
+        {passwordHref ? (providers?.email ? <a class="small muted" href={passwordHref}>{t.password_login}</a> : <a class="btn" href={passwordHref}>{t.password_login}</a>) : null}
+        {!central && !passwordHref ? <p class="muted">{t.no_methods}</p> : null}
         {guestHref ? <a class="btn ghost" href={guestHref}>{t.guest}</a> : null}
-        {passwordHref ? <a class="small muted" href={passwordHref}>{t.password_login}</a> : null}
         <p class="small muted">{t.terms_note} <a href="https://sedra.one/terms">{t.terms}</a> · <a href="https://sedra.one/privacy">{t.privacy}</a></p>
       </div>
     )}
   </div>
-)
+  )
+}
 
 export const AccountNav: FC<{ t: T; base: string; active: string; central?: boolean }> = ({ t, base, active, central }) => (
   <nav class="acct-nav" aria-label={t.account}>
