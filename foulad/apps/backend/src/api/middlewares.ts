@@ -8,6 +8,8 @@ import { setRootContainer } from "../lib/foulad/root-container"
 import { assertCartCommercial, cartOfPaymentCollection, isSandboxTestCart } from "../lib/foulad/onboarding/commercial-gate"
 import { sendError } from "../lib/foulad/http"
 import { deliveryAddressCheck } from "../lib/foulad/address/delivery"
+import { checkoutPolicy, mayCompleteCart } from "../lib/foulad/checkout-policy"
+import { TENANT_MODULE } from "../modules/tenant"
 
 /**
  * Core Medusa Admin routes are NOT tenant-aware, so they are reserved for
@@ -116,6 +118,28 @@ async function deliveryAddressGuard(req: MedusaRequest, res: MedusaResponse, nex
   }
 }
 
+/**
+ * Checkout sign-in policy (lib/foulad/checkout-policy.ts): a business that requires sign-in only completes carts
+ * owned by the signed-in customer account. No-op for every business on the platform default (guest allowed).
+ */
+async function checkoutSignInGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
+  try {
+    const query = (req.scope as any).resolve(ContainerRegistrationKeys.QUERY)
+    const { data: [cart] } = await query.graph({ entity: "cart", fields: ["sales_channel_id"], filters: { id: req.params.id } })
+    if (!cart?.sales_channel_id) return next()
+    const tenantId = await TenantScope.tenantOfSalesChannel(req.scope, cart.sales_channel_id)
+    if (!tenantId) return next()
+    const policy = checkoutPolicy(await (req.scope as any).resolve(TENANT_MODULE).retrieveTenant(tenantId))
+    const auth = (req as any).auth_context
+    const customerId = auth?.actor_type === "customer" && auth.actor_id ? String(auth.actor_id) : null
+    const r = await mayCompleteCart(req.scope, req.params.id, policy, customerId)
+    if (r.ok) return next()
+    return res.status(401).json({ ok: false, status: "error", type: "unauthorized", code: "sign_in_required", message: "Please sign in to complete your order.", error: { code: "unauthenticated", details: { reason: r.reason, sign_in_methods: policy.sign_in_methods } } })
+  } catch (e) {
+    sendError(res, e)
+  }
+}
+
 export default defineMiddlewares({
   routes: [
     // Payment providers (inside the payment module) need the application container; see lib/foulad/root-container.
@@ -154,7 +178,7 @@ export default defineMiddlewares({
     { matcher: "/store/foulad/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/carts/:id/promotions", methods: ["POST"], middlewares: [tenantPromotionGuard] },
-    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), commercialCartGuard, deliveryAddressGuard] },
+    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), commercialCartGuard, deliveryAddressGuard, checkoutSignInGuard] },
     { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [commercialCartGuard, deliveryAddressGuard] },
     { matcher: "/store/foulad/carts/*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/carts/*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },

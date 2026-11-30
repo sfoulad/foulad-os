@@ -17,6 +17,7 @@ import { findOrderIds } from "../order-queries"
 import { periodRange } from "./intelligence"
 import { decimalsOf } from "../offline-payments"
 import { mediaUsage } from "../media-library"
+import { checkoutPolicy, setGuestCheckout } from "../checkout-policy"
 
 /**
  * Merchant operations shared by the Sedra app and AI assistants: customers (data-minimised for AI), orders
@@ -303,4 +304,25 @@ defineCapability({
     const r = await checkDomain(ctx.container, ctx.tenantId!, i.domain_id)
     return { domain: { id: r.domain.id, hostname: r.domain.hostname, status: r.domain.status, ssl_status: r.domain.ssl_status }, provisioning: r.provisioning, note: r.note }
   },
+})
+
+/* ---------------------------------------------------------------- checkout sign-in policy */
+
+defineCapability({
+  name: "checkout.settings.get",
+  title: "Checkout settings",
+  description: "Whether customers must sign in to complete checkout or may check out as guests, where the setting comes from (the business or the platform default), and which customer sign-in methods are live. Browsing and carts never need an account.",
+  action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true,
+  input: z.object({}).strict(),
+  handler: async (ctx) => checkoutPolicy(await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)),
+})
+
+defineCapability({
+  name: "checkout.settings.set",
+  title: "Change guest checkout",
+  description: "Allows or stops guest checkout. guest_checkout=false means customers sign in before placing an order; Sedra enforces it on every order, not only on the website. Refused while no customer sign-in method is live. null returns to the platform default (guest checkout allowed). Managers and owners; an assistant's change waits for approval in the Sedra app.",
+  action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true, humanApproval: true,
+  input: z.object({ guest_checkout: z.boolean().nullable() }).strict(),
+  preview: async (ctx, i) => ({ current: checkoutPolicy(await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)), will_set_guest_checkout: i.guest_checkout }),
+  handler: async (ctx, i) => setGuestCheckout(ctx.container, ctx.tenantId!, i.guest_checkout),
 })
