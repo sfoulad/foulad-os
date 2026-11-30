@@ -140,7 +140,7 @@ function constraint() {
       const base = [...pre, "systemd-run", "--scope", "--quiet", ...(uid === 0 ? [] : [`--uid=${uid}`, `--gid=${gid}`])]
       if (spawnSync(base[0], [...base.slice(1), "-p", "CPUQuota=50%", "true"]).status !== 0) continue
       const props = ["-p", `CPUQuota=${cpuQuota}%`, "-p", `MemoryMax=${memoryMb}M`, "-p", "MemorySwapMax=0"]
-      return { method: `systemd-run scope: CPUQuota=${cpuQuota}% MemoryMax=${memoryMb}M`, wrap: (c, a) => [base[0], [...base.slice(1), ...props, c, ...a]], cleanup: () => {}, memPeak: () => null }
+      return { method: `systemd-run scope: CPUQuota=${cpuQuota}% MemoryMax=${memoryMb}M`, wrap: (c, a) => [base[0], [...base.slice(1), ...props, c, ...a]], cleanup: () => true, memPeak: () => null }
     }
   }
   const v1 = "/sys/fs/cgroup"
@@ -154,14 +154,14 @@ function constraint() {
       fs.writeFileSync(`${cpuDir}/cpu.cfs_period_us`, "100000"); fs.writeFileSync(`${cpuDir}/cpu.cfs_quota_us`, String(quotaUs))
       fs.writeFileSync(`${memDir}/memory.limit_in_bytes`, String(memBytes))
       const wrap = (c, a) => ["sh", ["-c", `echo $$ > ${cpuDir}/cgroup.procs && echo $$ > ${memDir}/cgroup.procs && exec "$@"`, "sh", c, ...a]]
-      const cleanup = () => { for (const d of [cpuDir, memDir]) { try { fs.rmdirSync(d) } catch {} } }
+      const cleanup = () => { for (const d of [cpuDir, memDir]) { try { if (fs.existsSync(d)) fs.rmdirSync(d) } catch {} } return !fs.existsSync(cpuDir) && !fs.existsSync(memDir) }
       const memPeak = () => { try { return Math.round(Number(fs.readFileSync(`${memDir}/memory.max_usage_in_bytes`, "utf8")) / 1048576) } catch { return null } }
       const throttled = () => { try { return Object.fromEntries(fs.readFileSync(`${cpuDir}/cpu.stat`, "utf8").trim().split("\n").map((l) => l.split(" ")).map(([k, v]) => [k, Number(v)])) } catch { return null } }
       return { method: `cgroup v1: cpu.cfs_quota_us=${quotaUs}/100000 (${cpuQuota}% of one core), memory.limit_in_bytes=${memoryMb} MB`, wrap, cleanup, memPeak, throttled }
     } catch (e) { log(`cgroup v1 not usable (${e.message}); falling back`) }
   }
-  if (which("taskset")) return { method: "taskset -c 0 (one full core, NO memory limit; approximation)", wrap: (c, a) => ["taskset", ["-c", "0", c, ...a]], cleanup: () => {}, memPeak: () => null }
-  return { method: "none (unconstrained; results are optimistic)", wrap: (c, a) => [c, a], cleanup: () => {}, memPeak: () => null }
+  if (which("taskset")) return { method: "taskset -c 0 (one full core, NO memory limit; approximation)", wrap: (c, a) => ["taskset", ["-c", "0", c, ...a]], cleanup: () => true, memPeak: () => null }
+  return { method: "none (unconstrained; results are optimistic)", wrap: (c, a) => [c, a], cleanup: () => true, memPeak: () => null }
 }
 
 async function startServer(db, runDir) {
@@ -201,8 +201,8 @@ async function startServer(db, runDir) {
     try { process.kill(-child.pid, "SIGTERM") } catch {}
     for (let i = 0; i < 20 && child.exitCode === null; i++) await sleep(250)
     try { process.kill(-child.pid, "SIGKILL") } catch {}
-    await sleep(300)
-    c.cleanup()
+    // cgroup directories can only be removed once the killed process has fully left them.
+    for (let i = 0; i < 20; i++) { await sleep(300); if (c.cleanup()) break }
   }
   return { child, constraint: c, bootMs: Date.now() - t0, stop }
 }
