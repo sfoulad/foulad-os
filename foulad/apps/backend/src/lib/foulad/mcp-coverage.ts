@@ -24,6 +24,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET ai/activity": { capability: "operations.audit_log" },
   "GET ai/connections": { exempt: EX.credentials }, "POST ai/connections": { exempt: EX.credentials }, "POST ai/connections/[id]/revoke": { exempt: EX.credentials }, "POST ai/connections/[id]": { exempt: EX.credentials },
   "GET api-clients": { exempt: EX.credentials }, "POST api-clients": { exempt: EX.credentials }, "POST api-clients/[id]/revoke": { exempt: EX.credentials },
+  "GET storefront-key": { exempt: EX.credentials },
   "GET billing": { capability: "billing.get" }, "GET billing/invoices/[id]": { capability: "billing.get" },
   "GET customers": { capability: "customers.search" }, "GET customers/[id]": { capability: "customers.get" },
   "PATCH customers/[id]": { capability: "customers.notes.update" }, "POST customers/[id]": { capability: "customers.notes.update" },
@@ -61,6 +62,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET orders/[id]/location-shares": { exempt: "Shared location links reveal a customer's address; they are created and managed by people in the Sedra app." },
   "POST orders/[id]/location-shares": { exempt: "Shared location links reveal a customer's address; they are created and managed by people in the Sedra app." },
   "POST orders/[id]/location-shares/[share]/revoke": { exempt: "Shared location links reveal a customer's address; they are created and managed by people in the Sedra app." },
+  "GET office/personalisation": { capability: "office.personalisation.get" }, "POST office/personalisation": { capability: "office.personalisation.set" },
   "GET verification": { capability: "business.verification.status" }, "POST verification": { exempt: EX.verification },
   "POST verification/documents": { exempt: EX.verification }, "POST verification/documents/[id]/link": { exempt: EX.verification }, "POST verification/submit": { exempt: EX.verification },
 }
@@ -76,6 +78,7 @@ export const CAPABILITY_EXEMPT: Record<string, string> = {
   "payments.records.attach": EX.receipt,
   "bookings.cancel": "AI assistants use bookings.cancel_request, which needs a person's approval.",
   "bookings.payment.record": "AI assistants propose payments with payments.record, which a person approves.",
+  "office.personalisation.set": "Specialists' names and looks are the merchant's own choice, made in the Sedra app.",
 }
 
 /** Money and irreversible actions AI can only request (they become approvals that run as the approving person). */

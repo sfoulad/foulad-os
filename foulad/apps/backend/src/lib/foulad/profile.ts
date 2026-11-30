@@ -8,6 +8,9 @@ import { identityProvider } from "./identity"
 import { ingestImage } from "./media-library"
 import { audit } from "./admin-audit"
 import type { Actor } from "./authz"
+import { isProductionRuntime } from "./runtime-env"
+import { restrictedTestCredential } from "./app-auth"
+import { isTestEmail } from "./test-accounts"
 
 /**
  * My Profile for every Sedra user (any role). The Medusa user stays the single identity record:
@@ -106,7 +109,7 @@ export async function storeObject(c: C, key: string, body: Buffer, type: string)
     if (!r.ok) throw new FouladError("conflict", "The photo could not be stored. Try again.", { reason: "media_store_failed", status: r.status })
     return `${mediaBase()}/${key}`
   }
-  if (process.env.NODE_ENV === "production" && process.env.SEDRA_LOCAL_MEDIA !== "1") throw new FouladError("conflict", "Profile photos are not available yet", { reason: "media_not_configured" })
+  if (isProductionRuntime() && process.env.SEDRA_LOCAL_MEDIA !== "1") throw new FouladError("conflict", "Profile photos are not available yet", { reason: "media_not_configured" })
   // Development and CI: Medusa's configured file provider (local disk).
   const [f] = await c.resolve(Modules.FILE).createFiles([{ filename: key.split("/").pop(), mimeType: type, content: body.toString("base64"), access: "public" }])
   return f.url as string
@@ -201,6 +204,12 @@ export async function linkIdentity(c: C, actor: Actor, sessionId: string, provid
   if (!p || (!p.public && providerId !== "dev")) throw new FouladError("not_found", `Sign-in with ${providerId} is not available`)
   await requireRecentAuth(c, actor, sessionId, reauth)
   const id = await p.verify(input)
+  // A restricted developer identity (QA secret, or any developer sign-in on production) may only be linked to an
+  // account whose own email is a reserved test address, so it can never become a way into a real account.
+  if (id.provider === "dev" && restrictedTestCredential(id.credential ?? "dev")) {
+    const [me] = await c.resolve(Modules.USER).listUsers({ id: actor.id }, { take: 1 })
+    if (!me || !isTestEmail(me.email)) throw new FouladError("forbidden", "Developer sign-in is limited to test accounts", { reason: "test_accounts_only" })
+  }
   const access = c.resolve(APP_ACCESS_MODULE)
   const [existing] = await access.listAppIdentities({ provider: id.provider, subject: id.subject }, { take: 1 })
   if (existing && existing.user_id !== actor.id) {

@@ -5,9 +5,11 @@ import { isPlatformAdmin } from "../lib/foulad/actor"
 import { TenantScope } from "../lib/foulad/scope"
 import { recordLegacyUse, successorPath } from "../lib/foulad/legacy"
 import { setRootContainer } from "../lib/foulad/root-container"
-import { assertCartCommercial, cartOfPaymentCollection, isSandboxTestCart } from "../lib/foulad/onboarding/commercial-gate"
+import { assertCartCommercial, cartOfPaymentCollection, isSandboxTestCart, tenantsOfCart } from "../lib/foulad/onboarding/commercial-gate"
+import { assertPaymentProviderAllowed, testBusinessMayUseProvider } from "../lib/foulad/sandbox-only"
 import { sendError } from "../lib/foulad/http"
 import { deliveryAddressCheck } from "../lib/foulad/address/delivery"
+import { assertQaBookingPaymentAllowed, assertQaCheckoutAllowed } from "../lib/foulad/qa-customer"
 import { checkoutPolicy, mayCompleteCart } from "../lib/foulad/checkout-policy"
 import { TENANT_MODULE } from "../modules/tenant"
 
@@ -94,8 +96,32 @@ async function commercialCartGuard(req: MedusaRequest, res: MedusaResponse, next
     const cartId = req.params.id && req.path.includes("/carts/") ? req.params.id : await cartOfPaymentCollection(req.scope, req.params.id)
     if (!cartId) return next()
     if (req.path.endsWith("/complete") && (await isSandboxTestCart(req.scope, cartId))) return next()
-    if (req.path.includes("/payment-sessions") && /sandbox/.test(String((req.body as any)?.provider_id ?? ""))) return next()
-    await assertCartCommercial(req.scope, cartId, "checkout")
+    let tenants: string[] | undefined
+    if (req.path.includes("/payment-sessions")) {
+      const providerId = String((req.body as any)?.provider_id ?? "")
+      if (/sandbox/.test(providerId)) return next()
+      if (!testBusinessMayUseProvider(providerId)) {
+        // S4: test businesses never start a live gateway session (sandbox and offline only). Strict: a failed
+        // listings lookup fails closed instead of dropping a merchant; the result is reused for the commercial lock.
+        tenants = await tenantsOfCart(req.scope, cartId, { strict: true })
+        await assertPaymentProviderAllowed(req.scope, tenants, providerId)
+      }
+    }
+    await assertCartCommercial(req.scope, cartId, "checkout", tenants)
+    next()
+  } catch (e) {
+    sendError(res, e)
+  }
+}
+
+/** QA shoppers (QA sign-in, or reserved test emails on production) check out and pay deposits only at test businesses. */
+async function qaCustomerGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
+  try {
+    const pc = req.path.includes("/payment-collections/")
+    const cartId = pc ? await cartOfPaymentCollection(req.scope, req.params.id) : req.params.id
+    if (cartId) await assertQaCheckoutAllowed(req.scope, cartId)
+    // A booking deposit's collection has no cart: its booking decides.
+    else if (pc) await assertQaBookingPaymentAllowed(req.scope, req.params.id)
     next()
   } catch (e) {
     sendError(res, e)
@@ -178,8 +204,8 @@ export default defineMiddlewares({
     { matcher: "/store/foulad/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/carts/:id/promotions", methods: ["POST"], middlewares: [tenantPromotionGuard] },
-    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), commercialCartGuard, deliveryAddressGuard, checkoutSignInGuard] },
-    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [commercialCartGuard, deliveryAddressGuard] },
+    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInGuard] },
+    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [qaCustomerGuard, commercialCartGuard, deliveryAddressGuard] },
     { matcher: "/store/foulad/carts/*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/carts/*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
   ],
