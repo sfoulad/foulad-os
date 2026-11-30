@@ -7,6 +7,7 @@
  */
 import fs from "node:fs"
 import crypto from "node:crypto"
+import { seededPlatformAdmin } from "./platform-admin-session.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
@@ -42,6 +43,8 @@ let skipped = 0
 const adminCheck = (name, fn) => (PLATFORM ? check(name, fn) : (skipped++, console.log(`  skip ${name} (platform admin, local only)`), Promise.resolve()))
 const assert = (c, m) => { if (!c) throw new Error(m) }
 export const signIn = async (email, device = "core-acceptance") => {
+  // The seeded test platform administrator (CI) comes first; developer sign-in is the local fallback.
+  if (email === SUPER) { const seeded = await seededPlatformAdmin(BASE, process.env.SECRETS || "../../apps/backend/.seed-secrets.json", SUPER); if (seeded) return seeded }
   const r = await http("POST", "/sedra/app/auth/dev", { body: { secret: DEV, email, device_name: device } })
   assert(r.status === 200 && r.json?.access_token, `sign-in ${email}: ${r.status} ${JSON.stringify(r.json).slice(0, 200)}`)
   return r.json
@@ -556,8 +559,12 @@ await check("website address: assigned automatically, reserved names refused, ch
   assert(a.status === 200 && a.json.address && a.json.url.startsWith("https://sedra.one/"), JSON.stringify(a.json))
   const r = await http("GET", `/sedra/app/website-address?address=admin`, { token: admin })
   assert(r.json.available === false, "reserved admin")
-  const taken = await http("GET", `/sedra/app/website-address?address=fouladstore&tenant=${QA}`, { token: admin })
-  assert(taken.json.available === false, "fouladstore is taken by Foulad Store")
+  // Taken: qa-shop's own address, checked for another test business (deterministic; no real merchant's data).
+  const taken = await http("GET", `/sedra/app/website-address?address=${encodeURIComponent(a.json.address)}&tenant=${NOQAT}`, { token: admin })
+  assert(taken.status === 200 && taken.json.available === false && taken.json.reason === "This address is taken", `${a.json.address} is taken by qa-shop: ${JSON.stringify(taken.json)}`)
+  // ...and still available to qa-shop itself (folded in from #31).
+  const own = await http("GET", `/sedra/app/website-address?address=${encodeURIComponent(a.json.address)}&tenant=${QA}`, { token: admin })
+  assert(own.status === 200 && own.json.available === true, `qa-shop's own address stays available to it: ${JSON.stringify(own.json)}`)
   const next = `qashop-${rid().slice(0, 6)}`
   const ch = await http("POST", `/sedra/app/businesses/${QA}/website/address`, { token: admin, body: { address: next } })
   assert(ch.status === 200 && ch.json.address === next && ch.json.previous.includes(a.json.address), JSON.stringify(ch.json))
