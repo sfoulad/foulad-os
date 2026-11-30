@@ -184,7 +184,7 @@ export default defineMiddlewares({
     { matcher: "/store/sedra/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/carts/:id/promotions", methods: ["POST"], middlewares: [tenantPromotionGuard] },
     { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInGuard] },
-    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInSessionGuard] },
+    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInSessionGuard] },
     { matcher: "/store/foulad/carts/*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/carts/*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
   ],

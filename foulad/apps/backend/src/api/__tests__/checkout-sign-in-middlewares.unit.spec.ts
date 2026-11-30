@@ -12,6 +12,11 @@ jest.mock("../../lib/foulad/onboarding/commercial-gate", () => ({
   cartOfPaymentCollection: (...a: any[]) => cartOfPaymentCollection(...a),
 }))
 
+jest.mock("@medusajs/framework/http", () => {
+  const actual = jest.requireActual("@medusajs/framework/http")
+  return { ...actual, authenticate: (...a: any[]) => Object.assign(actual.authenticate(...a), { __authenticate: a }) }
+})
+
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { DEVICE_MODULE } from "../../modules/device"
@@ -45,13 +50,18 @@ beforeEach(() => {
 describe("registered middleware chain", () => {
   const routes: any[] = (config as any).routes
   const chain = (matcher: string) => routes.filter((r) => r.matcher === matcher && (r.methods ?? []).includes("POST")).flatMap((r) => r.middlewares)
-  it("payment-session creation runs the session guard", () => {
-    expect(chain("/store/payment-collections/:id/payment-sessions")).toContain(checkoutSignInSessionGuard)
+  const authIndex = (c: any[]) => c.findIndex((m) => m.__authenticate?.[0] === "customer" && m.__authenticate?.[2]?.allowUnauthenticated === true)
+  it("payment-session creation authenticates the customer, then runs the session guard", () => {
+    const c = chain("/store/payment-collections/:id/payment-sessions")
+    expect(c).toContain(checkoutSignInSessionGuard)
+    expect(authIndex(c)).toBeGreaterThanOrEqual(0)
+    expect(authIndex(c)).toBeLessThan(c.indexOf(checkoutSignInSessionGuard))
   })
   it("cart completion authenticates the customer first, then runs the completion guard", () => {
     const c = chain("/store/carts/:id/complete")
     expect(c).toContain(checkoutSignInGuard)
-    expect(c.indexOf(checkoutSignInGuard)).toBeGreaterThan(0)
+    expect(authIndex(c)).toBeGreaterThanOrEqual(0)
+    expect(authIndex(c)).toBeLessThan(c.indexOf(checkoutSignInGuard))
   })
 })
 
@@ -73,6 +83,15 @@ describe("payment-session guard", () => {
     providers.mockReturnValue(NONE)
     const o = await run(checkoutSignInSessionGuard, { scope: scope({ id: "cart_1", customer_id: null }), params: { id: "pay_col_1" } })
     expect(o).toMatchObject({ next: false, status: 403, body: { code: "sign_in_required", error: { details: { reason: "sign_in_unavailable", businesses: [{ handle: "strict", name: "strict" }] } } } })
+  })
+  const sreq = (cart: any, actor?: string) => ({ scope: scope(cart), params: { id: "pay_col_1" }, auth_context: actor ? { actor_type: "customer", actor_id: actor } : undefined })
+  const owned = { id: "cart_1", customer_id: "cus_1", customer: { has_account: true } }
+  it("explicit require: only the signed-in owner of the account cart starts a session", async () => {
+    cartOfPaymentCollection.mockResolvedValue("cart_1")
+    tenantsOfCart.mockResolvedValue(["strict"])
+    expect((await run(checkoutSignInSessionGuard, sreq(owned, "cus_1"))).next).toBe(true)
+    expect(await run(checkoutSignInSessionGuard, sreq(owned))).toMatchObject({ next: false, status: 401, body: { error: { details: { reason: "sign_in_required" } } } })
+    expect(await run(checkoutSignInSessionGuard, sreq(owned, "cus_2"))).toMatchObject({ next: false, status: 403, body: { error: { details: { reason: "cart_not_signed_in" } } } })
   })
   it("a failed marketplace lookup fails closed (503), never lets the session start", async () => {
     cartOfPaymentCollection.mockResolvedValue("cart_1")

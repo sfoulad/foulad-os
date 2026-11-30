@@ -29,6 +29,43 @@
 - **Leaked secret:** rotate in Railway or Cloudflare, redeploy; API client and device
   secrets are revoked and re-issued.
 
+## Payment taken but checkout refused (checkout authentication policy)
+
+Rare case ([ADR 0012](adr/0012-checkout-authentication-policy.md)): a guest started paying, then the business
+switched to "sign-in required" (or customer sign-in went offline) before the payment provider's webhook arrived.
+Completion is refused (`Reason: sign_in_required` or `Reason: sign_in_unavailable` in the backend log) and no
+order exists. Payment sessions created after the switch are refused up front, so only sessions started before it
+are affected.
+
+1. **Find it.** Search the backend logs (`railway logs --service sedra-backend`) for `Reason: sign_in_` and note
+   the cart id, or list carts with a paid session and no order (read-only, platform admin):
+   ```sql
+   select c.id as cart_id, c.email, ps.id as session_id, ps.provider_id, ps.status, ps.amount, ps.currency_code,
+          p.id as payment_id, p.captured_at, p.canceled_at,
+          (select coalesce(sum(r.amount), 0) from refund r where r.payment_id = p.id and r.deleted_at is null) as refunded
+   from cart c
+   join cart_payment_collection cpc on cpc.cart_id = c.id and cpc.deleted_at is null
+   join payment_session ps on ps.payment_collection_id = cpc.payment_collection_id and ps.deleted_at is null
+   left join payment p on p.payment_session_id = ps.id and p.deleted_at is null
+   left join order_cart oc on oc.cart_id = c.id and oc.deleted_at is null
+   where oc.order_id is null and c.completed_at is null and ps.status in ('authorized', 'captured')
+   order by ps.created_at desc limit 50;
+   ```
+   The provider's own reference (for example the Tap charge id) is in `payment_session.data`.
+2. **Captured payment.** Cart completion refunds it automatically (refund note "Refunded due to cart completion
+   failure"). If `refunded` is lower than the captured amount, the automatic refund failed (logged as `Error was
+   thrown trying to refund payment`): refund the remainder with the core Admin API (platform administrators
+   only), `POST /admin/payments/{payment_id}/refund` with `{ "amount": …, "note": "Checkout refused: sign-in
+   policy (ADR 0012)" }`, then check reconciliation. If the Admin API refund also fails, refund in the provider's
+   portal and keep its refund reference in the ticket.
+3. **Authorized only (no Sedra payment record).** Sedra never authorized the session, so nothing is held in Sedra;
+   the provider's authorization hold lapses on the provider's schedule. If the shopper asks, void it in the
+   provider's merchant portal using the reference from step 1.
+4. **Audit trail.** Record the cart id, session id, provider reference, amount, action and who did it in the
+   incident ticket. Refunds made through Sedra or the Admin API are stored as `refund` rows on the payment (with
+   the note); actions taken in a provider portal exist only there and in the ticket. Tell the business which
+   shopper was refunded so they can ask them to sign in and order again.
+
 ## Restore
 
 ```bash
