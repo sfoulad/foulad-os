@@ -136,14 +136,14 @@ migrations, new releases) overwrites a customised name or appearance.
 | `notification_prefs` | ADDITIVE | `{ channels: ["push","inbox"], quiet_hours: { start: "21:00", end: "08:00", timezone }, min_urgency: passive|active|time_sensitive, muted_until?: ISO, mute_categories?: string[] }`, per specialist per business. Per-person preferences (EXISTS) still apply on top. |
 | `version` | ADDITIVE | Optimistic concurrency (`if_version`), like every business-memory record. |
 
-Defaults (authority: POLICY §2b; values supplied by Sedra-Apple). Looks use the `look:v1` format above.
+Defaults (authority: POLICY §2b, role labels as updated for the Merchant information architecture in `sedra-apple-development`, skills PR #3; values supplied by Sedra-Apple). The Arabic role labels remain proposals for owner and Apple review. Looks use the `look:v1` format above.
 
 | key | `default_name` en / ar | `role` en | `role` ar (proposed, for owner and Apple review) | `default_appearance` |
 | --- | --- | --- | --- | --- |
-| manager | Khalid / خالد | Business Partner | شريك الأعمال | `look:v1:2,0,ghutra,7,none` |
-| sales | Sara / سارة | Sales and Orders | المبيعات والطلبات | `look:v1:1,1,short,2,none` |
-| finance | Zain / زين | Finance and Payments | المالية والمدفوعات | `look:v1:2,0,short,4,glasses` |
-| inventory | Ali / علي | Inventory and Operations | المخزون والعمليات | `look:v1:4,3,short,3,none` |
+| manager | Khalid / خالد | Business Manager | مدير الأعمال | `look:v1:2,0,ghutra,7,none` |
+| sales | Sara / سارة | Sales & Orders | المبيعات والطلبات | `look:v1:1,1,short,2,none` |
+| finance | Zain / زين | Finance & Payments | المالية والمدفوعات | `look:v1:2,0,short,4,glasses` |
+| inventory | Ali / علي | Inventory & Operations | المخزون والعمليات | `look:v1:4,3,short,3,none` |
 | marketing | Maryam / مريم | Marketing | التسويق | `look:v1:3,2,hijab,5,none` |
 | support | Noor / نور | Customer Support | دعم العملاء | `look:v1:1,4,long,6,headset` |
 
@@ -808,3 +808,75 @@ Written by Sedra-Apple in the shared skills: `sedra-apple-development` (sfoulad/
 - **Benchmarks.** Run on the oldest supported iPhone, a current iPhone, an iPad and iPhone Duo, with owner approval
   per model (§18.6). iPhone Duo is Apple's foldable iPhone (outer and inner displays) and a permanent first-class
   target, recorded in `sedra-apple-development`.
+
+## 19. Business capabilities (single availability source)
+
+Merchant information architecture and terminology: owner-approved for app Build 13, recorded in
+`sedra-apple-development` (skills PR #3). This section is Core's contract for it.
+
+**Choice: extend the existing `GET /sedra/app/businesses/{t}/experience` response.** No new endpoint.
+- Today it returns, for the requesting member, the screens they may see: active modules ∩ entitlements ∩ role,
+  restricted for vendor seats.
+- Fields today: `tenant_id`, `role`, `context`, `vendor_id`, `screens[]`, `active_modules[]`, `sales_channels[]`,
+  `entitlements { plan, features, limits }`, `business_roles`, `marketplace_operator`.
+- It already resolves the member, role and modules, so it is the natural single source.
+
+ADDITIVE field:
+
+```
+capabilities: {
+  version: 1,
+  flags: { <name>: { available: boolean, enabled: boolean, reason?: "not_implemented" | "not_enabled" | "not_permitted" | "plan" | "activation_pending" | "<capability_missing>" } }
+}
+```
+
+- **Modelling choice.** Each flag is an object `{ available, enabled, reason? }`:
+  - `available`: implemented in Core and permitted for the requesting member;
+  - `enabled`: switched on for this business.
+- The app shows a feature only when both are true; otherwise `reason` explains why, for an informative empty state.
+- **Additive and versioned.** Flags the app does not know are ignored, and flags missing from the response mean false.
+- **First Wave 1 item.** This is a small read-only contract and comes first in Wave 1. It lets Build 13 gate Settings
+  without app-side backend logic. Until the routes behind a flag exist, the flag reports
+  `available: false, reason: "not_implemented"`.
+
+| Flag | Turns on with | Today |
+| --- | --- | --- |
+| `skills_registry` | Wave 1 registry (§6.1) and activation (§10 of the contracts) | not_implemented |
+| `skill_configuration` | Wave 1 configuration (§14) | not_implemented |
+| `automation_rules` | Wave 1 rule parameters (§6.1.1, rule kind) | not_implemented |
+| `ai_usage` | PR #45 `office.ai_usage` and the activation gate | implemented in #45, not deployed; activation_pending |
+| `ai_authority` | §14 authority and delegation | not_implemented |
+| `on_device_models` | §18 model registry (after the approval gate) | not_implemented |
+| `workforce_notifications` | §7 notification prefs (Wave 1) | not_implemented |
+| `business_communication` | capability roadmap §1 (customer channels with consent) | channel_missing |
+| `settlements_payouts` | capability roadmap §3 (live payments and settlement) | live payments off |
+| `taxes_invoicing` | not in the roadmap yet (VAT reporting exists in reports; invoicing is new): owner decision | not_implemented |
+| `courier_integrations` | capability roadmap §5 | not_implemented |
+| `pos` | not planned (sales channel "pos" is `planned`) | not_implemented |
+| `vending` | existing `devices.vending` module (preview) | available where the module is active |
+
+Each flag also applies the member's role, using the same rules as `screens`. Configuration and authority flags need
+manager; delegation needs owner; vendor seats never see them.
+
+## 20. Needs Core support (hidden until available)
+
+The app hides these until the matching capability flag is on.
+- **Specialist settings:** enabled skills, authority and notification preferences (§4, §14; Wave 1).
+- **AI credits per specialist** and an ai-usage breakdown by specialist.
+  - PR #45's ledger can attribute it: every `foulad_ai_run` row has `specialist`, and the platform report already
+    groups by specialist.
+  - What is missing is a per-business, per-specialist breakdown in `office.ai_usage` (ADDITIVE:
+    `breakdown.by_specialist[]`).
+- **Capability roadmap items:** settlements and payouts (§3), VAT and invoicing (to add to the roadmap), courier
+  (§5) and communication channels (§1).
+
+**Reused unchanged** (existing screens and contracts):
+- Business Information;
+- Preferences (time zone, currency, hours);
+- Team;
+- Verification;
+- Payments;
+- Delivery;
+- Domains;
+- Marketplace;
+- MCP connections and access keys.

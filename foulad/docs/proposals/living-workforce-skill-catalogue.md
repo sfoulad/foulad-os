@@ -1294,7 +1294,7 @@ named, until the owner approves and the capability exists.
 Counts: 70 skills (Khalid 12, Sara 12, Zain 12, Ali 12, Maryam 11, Noor 11); classification: 61 deterministic,
 6 hybrid, 3 AI; coverage: 3 EXISTS, 45 REUSE, 7 NEW, 15 BLOCKED; priority: 12 P0, 23 P1, 25 P2, 10 P3.
 
-**Wave 1: the 12 P0 skills.** All are deterministic, need no new integration and send no external communication.
+**Wave 1 starts with the business capabilities contract** (core §19, the first Wave 1 item), then **the 12 P0 skills.** All are deterministic, need no new integration and send no external communication.
 - **EXISTS or REUSE (8):** `manager.daily_briefing`, `manager.workforce_health`, `sales.new_order_check`,
   `sales.booking_reminders`, `sales.cancellation_request`, `finance.offline_payment_confirmation`,
   `finance.daily_reconciliation`, `support.return_request`.
