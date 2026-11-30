@@ -51,7 +51,11 @@ Every release follows the same steps:
 
 Until P2/P3 is done, step 5 is run by the lead Sedra-Core session with the owner's
 `qa/run-regression.sh` (`sfoulad/sedra-internal-contracts`), which reads the QA secret from a local mode-600 file
-(`QA_AUTH_SECRET_FILE`) and never prints it. Afterwards it runs only in GitHub Actions (section 4).
+(`QA_AUTH_SECRET_FILE`) and never prints it. Afterwards it runs only in GitHub Actions (section 4): once the first
+approved `foulad-production-acceptance` run is green, Sedra-Core deletes `/root/.config/sedra/qa-auth-secret` (and
+`/root/.config/sedra/qa-prod.json`) from the cloud session and records the date in `ASSIGNMENTS.md`, so the
+production suites then run only behind the `production-qa` approval. The owner decides whether to keep the Mac
+Keychain copy (`sedra-qa-auth-secret`).
 
 ## 1. Development
 
@@ -419,9 +423,10 @@ behind the owner's approval.
   - Runs `npm ci`, the typecheck and the offline tests, records the live version, runs `wrangler deploy`, then
     `wrangler deployments list`.
   - Verifies: `GET https://mcp.sedra.one/.well-known/oauth-protected-resource` is 200 with resource
-    `https://mcp.sedra.one`, and the authorize page loads (200 with the sign-in form) for Claude's public client
-    metadata URL and callback with a throwaway PKCE challenge. It reports whether Google and Apple sign-in are
-    offered (informational; they depend on Worker configuration). Nothing is signed in or created.
+    `https://mcp.sedra.one`, and the authorize page for Claude's public client metadata URL and callback (with a
+    throwaway PKCE challenge) is 200 with a Content-Security-Policy header, is not an error page, and offers at
+    least one sign-in option: the connect-code form, Google, Apple or email (email sign-in is off in production, so
+    it is not required). The summary lists the options found. Nothing is signed in or created.
   - Optionally starts the production acceptance checklist afterwards.
   - On failure the summary prints `npx wrangler rollback <previous version>` (run from `foulad/apps/mcp-gateway`
     with the same token on a trusted machine), or redeploy the previous commit.
@@ -432,8 +437,10 @@ behind the owner's approval.
   - Dispatch-only from `foulad/main`, in `production-deploy`. Runs `npm ci`, `npm run typecheck`,
     `npm run test:unit`, records each environment's live version, deploys them one by one, then lists
     `wrangler deployments list --env <env>`.
-  - Verifies: `https://market.sedra.one/` and `https://sedra.one/fouladstore` return 200, and
-    `https://market.sedra.one/lang/en?next=/%5Cexample.com` redirects on the same origin (the open-redirect fix, #52).
+  - Verifies each deployed environment, and only those: for `foulad`, `midad` and `market`, the root of
+    `https://<env>.sedra.one/` returns 200 and `https://<env>.sedra.one/lang/en?next=/%5Cexample.com` redirects on
+    the same origin (the open-redirect fix, #52). `sites` has no default tenant at its root, so it is checked through
+    `https://sedra.one/fouladstore` (200) and has no redirect check.
   - On failure the summary lists, per environment, `npx wrangler rollback --env <env> <previous version>` (run
     from `foulad/apps/storefront`).
 - **Cloudflare token `CLOUDFLARE_WORKERS_DEPLOY_TOKEN`** (token name `sedra-workers-deploy`; one token for both
@@ -507,7 +514,8 @@ details). These workflows use exactly these environments and names, and nothing 
    `gh secret set CLOUDFLARE_ACCOUNT_ID --env production-deploy --repo sfoulad/sedra` (both prompt for the value).
 4. Tell Sedra-Core "GitHub setup done". Sedra-Core checks the names only, then dispatches
    `foulad-production-acceptance` (`suites=all`) on `foulad/main` and you approve it in the GitHub UI. Record the
-   first green run in `releases/`.
+   first green run in `releases/`. Then Sedra-Core deletes the cloud session's QA secret file
+   (`/root/.config/sedra/qa-auth-secret`); you decide whether to keep the Keychain copy.
 5. Later, only when needed: re-issue the QA credentials (section "Re-issuing the production QA credentials").
 6. Cloud environment: no `RAILWAY_TOKEN` or `CLOUDFLARE_API_TOKEN`; a local-only `FOULAD_DEV_AUTH_SECRET` for
    development.

@@ -80,12 +80,24 @@ jobs:
           # a throwaway PKCE challenge. Nothing is signed in or created; the page only stores a short-lived state.
           cc=$(openssl rand -hex 32 | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
           q="response_type=code&client_id=https%3A%2F%2Fclaude.ai%2Foauth%2Fmcp-oauth-client-metadata&redirect_uri=https%3A%2F%2Fclaude.ai%2Fapi%2Fmcp%2Fauth_callback&code_challenge=$cc&code_challenge_method=S256&state=deploy-check&resource=https%3A%2F%2Fmcp.sedra.one"
-          code=$(curl -s -o "$RUNNER_TEMP/authz.html" -w '%{http_code}' "https://mcp.sedra.one/authorize?$q" || true)
-          [ "$code" = 200 ] && grep -q 'action="/authorize/email/start"' "$RUNNER_TEMP/authz.html" \
-            || { echo "::error::GET /authorize: HTTP $code, or the sign-in form is missing."; exit 1; }
-          echo "authorize page: 200, sign-in form present."
-          grep -q 'accounts.google.com/gsi/client' "$RUNNER_TEMP/authz.html" && echo "  Google sign-in: offered" || echo "  Google sign-in: not offered (not configured)"
-          grep -q 'appleid-signin-client-id' "$RUNNER_TEMP/authz.html" && echo "  Apple sign-in: offered" || echo "  Apple sign-in: not offered (not configured)"
+          code=$(curl -s -D "$RUNNER_TEMP/authz.h" -o "$RUNNER_TEMP/authz.html" -w '%{http_code}' "https://mcp.sedra.one/authorize?$q" || true)
+          H="$RUNNER_TEMP/authz.html"
+          [ "$code" = 200 ] || { echo "::error::GET /authorize: HTTP $code (expected 200)."; exit 1; }
+          grep -qi '^content-security-policy:' "$RUNNER_TEMP/authz.h" || { echo "::error::GET /authorize: no Content-Security-Policy header."; exit 1; }
+          # An error page (invalid request, blocked or unsupported client, expired) or an inline error fails the check.
+          if grep -qE '<title>(Authorization error|Blocked|Expired|Invalid credential)</title>|class="err"' "$H"; then
+            echo "::error::GET /authorize returned an error page: $(grep -oE '<title>[^<]*</title>' "$H" | head -1)"; exit 1
+          fi
+          # Any one sign-in option is enough; which ones are offered depends on configuration (email sign-in is off in
+          # production).
+          offered=""
+          grep -q 'action="/authorize/code"' "$H" && offered="$offered connect-code"
+          grep -q 'class="g_id_signin"' "$H" && offered="$offered google"
+          grep -q 'id="appleid-signin"' "$H" && offered="$offered apple"
+          grep -q 'action="/authorize/email/start"' "$H" && offered="$offered email"
+          [ -n "$offered" ] || { echo "::error::GET /authorize: 200 but no sign-in option (connect code, Google, Apple or email) on the page."; exit 1; }
+          echo "authorize page: 200 with CSP; sign-in options:$offered"
+          echo "- mcp.sedra.one: protected-resource metadata 200; authorize page 200 with CSP; options:$offered" >> "$GITHUB_STEP_SUMMARY"
       - name: How to roll back
         if: failure() && steps.before.outputs.version != ''
         env:
