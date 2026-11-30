@@ -301,6 +301,18 @@ export async function customerEmailProven(c: C, cu: { id: string; email?: string
   })
 }
 
+/**
+ * Whether a registered customer has a verified contact (ADR 0016, owner decisions 2 and 3): a sign-in method with a
+ * proven email (methodEmailProven: email code, or authoritative Google or Apple) or a verified phone
+ * (methodPhoneVerified: a recorded production verification of a real number; customerHasVerifiedPhone). Wider than
+ * customerEmailProven on purpose: when a proven address is already held by an unproven password account, the linking
+ * policy (ADR 0017) creates a separate account with a placeholder email and keeps the proven address only on its
+ * sign-in method; that account must qualify.
+ */
+export async function customerHasVerifiedContact(c: C, customerId: string) {
+  return (await identitiesOf(c, customerId)).some((r) => methodEmailProven(r) || methodPhoneVerified(r))
+}
+
 const RECENT_SIGN_IN_MIN = 10
 /**
  * When the shopper actually signed in: the `auth_time` claim Sedra puts in its own customer tokens (mintCustomerToken,

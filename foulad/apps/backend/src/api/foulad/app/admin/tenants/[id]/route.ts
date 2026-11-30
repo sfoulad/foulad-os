@@ -12,6 +12,7 @@ import { audit } from "../../../../../../lib/foulad/admin-audit"
 import { businessRoles, isSedraMarketplace } from "../../../../../../lib/foulad/architecture"
 import { isTestBusiness } from "../../../../../../lib/foulad/test-business"
 import { assertNoRealParticipations } from "../../../../../../lib/foulad/participation"
+import { checkoutPolicySummary } from "../../../../../../lib/foulad/checkout-policy"
 
 /** GET /sedra/app/admin/tenants/:id — store directory detail: configuration, team, channels, domains, devices, credentials, counts. */
 export const GET = appRoute({ superAdmin: true }, async (req) => {
@@ -39,6 +40,9 @@ export const GET = appRoute({ superAdmin: true }, async (req) => {
     sales_channels: channels.map((c: any) => ({ id: c.id, name: c.name, disabled: c.is_disabled })),
     devices: devices.map((d: any) => ({ id: d.id, code: d.code, status: d.status, last_seen_at: d.last_seen_at })),
     counts: { products: await counts("foulad_tenant_foulad_tenant_product_product"), customers: await counts("foulad_tenant_foulad_tenant_customer_customer") },
+    // Additive: checkout authentication policy, with the persistent warning when sign-in is required but no eligible
+    // method is operational (checkout refused; ADR 0016 decision 4).
+    checkout_policy: checkoutPolicySummary(t),
   }
 })
 
