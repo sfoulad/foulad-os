@@ -7,7 +7,8 @@ import { QA_CTES, includeTestParam, qaAuditSql } from "../../../../../lib/foulad
  * GET /sedra/app/admin/mcp?days=1|7|30[&include_test=1] — MCP and AI governance: credentials, usage by credential and
  * channel, denials and pending approvals they created. One aggregate query; no per-business loops.
  * Production by default: QA credentials (test_identity, or every seat on a test business) and QA calls (production-
- * metrics.ts) are left out and summarised under `qa`; include_test=1 lists them too, labelled is_test.
+ * metrics.ts) are left out and summarised under `qa`; include_test=1 lists them too, labelled is_test. A QA credential
+ * with production calls in the window (a genuine fault on a real business) is always listed (is_test: true).
  */
 export const GET = appRoute({ superAdmin: true, limit: 60 }, async (req) => {
   const days = [1, 7, 30].includes(Number((req.query as any).days)) ? Number((req.query as any).days) : 7
@@ -33,7 +34,10 @@ export const GET = appRoute({ superAdmin: true, limit: 60 }, async (req) => {
     const sum = (f: (r: any) => boolean) => u.filter(f).reduce((n: number, r: any) => n + r.calls, 0)
     return { total: sum(() => true), via_mcp: sum((r) => r.channel === "mcp"), denied: sum((r) => r.status === "denied"), failed: sum((r) => r.status === "failed"), approvals_requested: sum((r) => r.status === "pending_approval") }
   }
-  const listed = clients.filter((c: any) => includeTest || !testClient.has(c.id))
+  // A QA credential's calls on REAL businesses that are genuine faults count as production (production-metrics.ts), so
+  // a QA credential with such calls in the window is listed by default too (is_test: true), never hidden.
+  const withProductionCalls = new Set(rows.filter((r: any) => !r.qa).map((r: any) => r.actor_id))
+  const listed = clients.filter((c: any) => includeTest || !testClient.has(c.id) || withProductionCalls.has(c.id))
   return {
     endpoint: "https://mcp.sedra.one",
     window_days: days,
@@ -44,6 +48,10 @@ export const GET = appRoute({ superAdmin: true, limit: 60 }, async (req) => {
       calls: tally(usage(c.id)),
     })),
     excluded_test_credentials: clients.length - listed.length,
-    qa: { credentials: clients.filter((c: any) => testClient.has(c.id)).length, calls: tally(rows.filter((r: any) => r.qa)) },
+    qa: {
+      credentials: clients.filter((c: any) => testClient.has(c.id)).length, calls: tally(rows.filter((r: any) => r.qa)),
+      // Faults of QA credentials on real businesses: counted in production and listed above.
+      production_calls_by_qa_credentials: tally(rows.filter((r: any) => !r.qa && testClient.has(r.actor_id))),
+    },
   }
 })

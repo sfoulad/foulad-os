@@ -38,8 +38,8 @@ predeploy audit below lists any such business so the flag can be set.
 | Approvals `GET /admin/approvals`, waiting list `GET /admin/applications`, `/me` badges, `pending_in_queue` | production only | `include_test=1` (platform admins) |
 | Marketplace participations `GET /admin/marketplace/participations` | production only | `include_test=1`; `excluded_test_participations` |
 | Marketplaces a merchant can join (`/marketplaces`, `participation.marketplaces.list`) | test marketplaces never listed | none (by design) |
-| Customer statistics `GET /admin/customers` | QA identities excluded: reserved email, QA flag, or customers of test businesses only | `include_test=1` |
-| MCP and credential usage `GET /admin/mcp` | QA credentials and calls excluded | `include_test=1`; `qa` |
+| Customer statistics `GET /admin/customers` | QA identities excluded: reserved email, or customers of test businesses only (customer metadata is never trusted: shoppers can write it) | `include_test=1` |
+| MCP and credential usage `GET /admin/mcp` | QA credentials and calls excluded; a QA credential with genuine faults on a real business is still listed (`is_test: true`) | `include_test=1`; `qa` (`production_calls_by_qa_credentials`) |
 | Native AI usage `GET /admin/native-ai/usage` | breakdowns production only; budget totals always include QA spend | `include_test=1`; `qa`, `production_committed_usd_e4` |
 | Finance and analytics (`/admin/finance*`, `/admin/analytics`) | test businesses excluded (`reporting.ts`, `analytics.ts`) | `environment=sandbox` |
 
@@ -115,14 +115,15 @@ never wait on it. Audit inserts:
 businesses: qa-sedra-app-1 (by id, then by handle), qa-shop, qa-market, noqat and arab-backup. For each one it
 records:
 - `exists`, `test_business` and `status`;
-- `non_test_customers`, `orders_by_non_test_customers` and `paid_orders_by_non_test_customers` (a non-test customer has
-  neither the QA flag nor a reserved test email);
+- `non_test_customers`, `orders_by_non_test_customers` and `paid_orders_by_non_test_customers` (a non-test customer is one
+  without a reserved test email; customer metadata is not trusted, because shoppers can write it);
 - `live_payment_accounts`;
 - `participations_with_real_businesses` and `listings_in_real_marketplaces`;
 - `credentials_on_real_businesses` (active credentials with a seat here that also hold a seat on a non-test business).
 
 The snapshot is stored as aggregates in the job's own heartbeat row (`foulad_job_run.details`). The next run compares
-against it and alerts on these changes:
+against it and alerts on these changes. A failed run keeps the previous snapshot in the job row, so the next run still
+compares against it:
 - a QA flag or status change;
 - a designated business disappearing (or reappearing);
 - any isolation count going from 0 to more than 0.
@@ -174,6 +175,8 @@ line:
 Ids appear only as 12-character sha256 hashes; there are no emails or names. The script runs once (on the first
 deploy that contains it); a later report needs a new script or a manual run of `qaMetricsAudit`. Customer metadata
 can be set by shoppers themselves, so `customers.without_test_flag` and `orders.by_customers_without_test_flag` are
-weighed together with the raw totals (`customers.linked`, `orders.valid_orders`). A section whose query fails is reported
+weighed together with the raw totals (`customers.linked`, `orders.valid_orders`) and `registered_non_test_email`. Since
+the follow-up hardening, the Store API strips `sedra_qa_identity` from shopper metadata writes (`POST /store/customers`,
+`POST /store/customers/me`), so only the server sets the flag from then on; earlier values may still be shopper-written. A section whose query fails is reported
 as `{"error": "..."}`. Changing the status of noqat or arab-backup, and withdrawing historical QA applications, are
 separate owner-approved steps.
