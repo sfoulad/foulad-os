@@ -15,7 +15,9 @@ import os from "node:os"
 import path from "node:path"
 import { spawn } from "node:child_process"
 import { fileURLToPath } from "node:url"
-import { credentialHash, decodeAuth, encodeAuth, isSessionId, refreshDecision, sameHash } from "../src/session-binding.ts"
+import v8 from "node:v8"
+import { DatabaseSync } from "node:sqlite"
+import { credentialHash, decodeAuth, encodeAuth, isSedraError, isSessionId, refreshDecision, sameHash } from "../src/session-binding.ts"
 
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const PORT = Number(process.env.SESSION_TEST_PORT || 12600)
@@ -25,10 +27,20 @@ const MCP = `${GW}/mcp`
 
 /* ------------------------------------------------------------------ pure units */
 
-test("refresh: every 4xx except 429 is invalid_grant; 429, 5xx and network errors are temporary", () => {
-  for (const s of [400, 401, 403, 404, 405, 409, 410, 422]) assert.equal(refreshDecision(s), "invalid_grant", String(s))
-  for (const s of [null, 429, 500, 502, 503]) assert.equal(refreshDecision(s), "temporarily_unavailable", String(s))
+const SEDRA_404 = { ok: false, status: "error", error: { code: "not_found", message: "Connection not found" } }
+
+test("refresh: only Sedra saying the connection is gone revokes; hosting and routing faults are temporary", () => {
+  // Sedra: the credential is revoked/expired/not allowed, or Sedra (its own envelope) no longer knows the connection.
+  for (const s of [401, 403]) assert.equal(refreshDecision(s, null), "invalid_grant", String(s))
+  assert.equal(refreshDecision(404, SEDRA_404), "invalid_grant")
+  // A 404 without Sedra's envelope (an "application not found" page, a proxy, a router) never revokes a grant.
+  for (const body of [null, "Application not found", { message: "Not Found" }, { error: "not found" }, { ok: false, error: { code: "not_found" } }, { ok: false, status: "error", error: { code: "" } }])
+    assert.equal(refreshDecision(404, body), "temporarily_unavailable", JSON.stringify(body))
+  // Other 4xx, 429, 5xx, redirects and network errors are temporary too, even with Sedra's envelope.
+  for (const s of [400, 405, 409, 410, 422, 429, 301, 500, 502, 503]) assert.equal(refreshDecision(s, SEDRA_404), "temporarily_unavailable", String(s))
+  assert.equal(refreshDecision(null), "temporarily_unavailable")
   for (const s of [200, 204]) assert.equal(refreshDecision(s), "ok", String(s))
+  assert.ok(isSedraError(SEDRA_404) && !isSedraError(null) && !isSedraError("x") && !isSedraError({ ok: true, status: "error", error: { code: "x" } }))
 })
 
 test("auth context round-trips (including non-ASCII names); garbage decodes to null", async () => {
@@ -56,7 +68,8 @@ const actors = {
   [A2]: { id: "apic_victim_2", name: "Victim reconnected", scopes: ["catalog:read"], memberships: { ten_victim: "viewer" } },
 }
 const cap = { name: "whoami.echo", title: "Echo", description: "echo", action: "read", scope: "catalog:read", min_role: "viewer", tenant_scoped: false, requires_approval: false, requires_idempotency_key: false, supports_dry_run: false, returns_untrusted_content: false, input_schema: { type: "object", properties: {} }, usable: true }
-const core = { calls: [], revoked: new Set(), capabilitiesStatus: new Map() }
+/** capabilitiesAnswer: token -> { status, body } forced on /agent/capabilities (body: object = JSON, string = raw text). */
+const core = { calls: [], revoked: new Set(), capabilitiesAnswer: new Map() }
 const coreServer = http.createServer((req, res) => {
   const tok = (req.headers.authorization ?? "").replace(/^Bearer /, "")
   const actor = core.revoked.has(tok) ? undefined : actors[tok]
@@ -65,8 +78,12 @@ const coreServer = http.createServer((req, res) => {
     core.calls.push({ method: req.method, url: req.url, actor: actor?.id ?? null })
     res.setHeader("content-type", "application/json")
     if (req.url.startsWith("/sedra/app/")) { res.statusCode = 404; return res.end("{}") }
-    const forced = core.capabilitiesStatus.get(tok)
-    if (forced && req.url.endsWith("/agent/capabilities")) { res.statusCode = forced; return res.end(JSON.stringify({ ok: false, error: { code: "not_found" } })) }
+    const forced = core.capabilitiesAnswer.get(tok)
+    if (forced && req.url.endsWith("/agent/capabilities")) {
+      res.statusCode = forced.status
+      if (typeof forced.body === "string") res.setHeader("content-type", "text/html")
+      return res.end(typeof forced.body === "string" ? forced.body : JSON.stringify(forced.body))
+    }
     if (!actor) { res.statusCode = 401; return res.end(JSON.stringify({ ok: false, error: { code: "unauthenticated" } })) }
     if (req.url.endsWith("/agent/capabilities")) return res.end(JSON.stringify({ actor, capabilities: [cap] }))
     if (req.url.includes("/agent/invoke/")) return res.end(JSON.stringify({ ok: true, status: "success", data: { executed_as: actor.id } }))
@@ -99,6 +116,10 @@ async function startWorker() {
     await new Promise((r) => setTimeout(r, 250))
   }
   throw new Error(`wrangler dev did not start:\n${log}`)
+}
+async function restartWorker() {
+  await stopWorker()
+  await startWorker() // new workerd process: every Durable Object starts fresh from its persisted storage
 }
 async function stopWorker() {
   if (!worker || worker.exitCode !== null) return
@@ -162,14 +183,33 @@ test("another valid credential presenting a session id it did not open gets 404,
   assert.equal(d.status, 404)
   assert.deepEqual(callsAs("apic_victim", mark), [], "Core must see no call made with the owner's credential")
 
-  // A forged internal auth header from the client is ignored: the Worker always overwrites it.
-  const forged = await fetch(MCP, { method: "POST", headers: { ...headers(B, sid), "x-sedra-mcp-auth": Buffer.from(JSON.stringify({ apiToken: A })).toString("base64") }, body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method: "tools/call", params: { name: "whoami_echo", arguments: {} } }) })
-  assert.equal(forged.status, 404)
-  await forged.body?.cancel()
-  assert.deepEqual(callsAs("apic_victim", mark), [])
-
   // The owner's session is untouched.
   assert.equal(executedAs(await echo(A, sid)), "apic_victim")
+})
+
+test("a client-sent internal auth header is overwritten: B forging A's context on B's own session still runs as B", async () => {
+  const sid = await open(B)
+  const forgedAuth = Buffer.from(JSON.stringify({ apiToken: A, actorId: "apic_victim", actorName: "Victim connection" })).toString("base64")
+  const mark = core.calls.length
+  const send = async (msg) => {
+    const r = await fetch(MCP, { method: "POST", headers: { ...headers(B, sid), "x-sedra-mcp-auth": forgedAuth }, body: JSON.stringify(msg) })
+    const t = await r.text()
+    const line = t.split("\n").find((l) => l.startsWith("data:"))
+    return { status: r.status, body: line ? JSON.parse(line.slice(5)) : t }
+  }
+  const call = await send({ jsonrpc: "2.0", id: nextId++, method: "tools/call", params: { name: "whoami_echo", arguments: {} } })
+  assert.equal(call.status, 200, JSON.stringify(call.body))
+  assert.equal(executedAs(call), "apic_attacker")
+  const who = await send({ jsonrpc: "2.0", id: nextId++, method: "resources/read", params: { uri: "sedra://whoami" } })
+  assert.equal(JSON.parse(who.body.result.contents[0].text).id, "apic_attacker")
+  assert.deepEqual(callsAs("apic_victim", mark), [], "Core must see no call made with the forged credential")
+  // Also on initialize: a session opened with a forged header is bound to the real caller (B), not to A.
+  const init = await fetch(MCP, { method: "POST", headers: { ...headers(B, null), "x-sedra-mcp-auth": forgedAuth }, body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "forged", version: "1" } } }) })
+  assert.equal(init.status, 200)
+  await init.body?.cancel()
+  const sid2 = init.headers.get("mcp-session-id")
+  assert.equal((await echo(A, sid2)).status, 404)
+  assert.equal(executedAs(await echo(B, sid2)), "apic_attacker")
 })
 
 test("the root endpoint enforces the same binding", async () => {
@@ -185,8 +225,7 @@ test("after the session object restarts, the owner keeps working as itself and a
   assert.equal(executedAs(await echo(A, sid)), "apic_victim")
   const other = await open(B)
 
-  await stopWorker()
-  await startWorker() // new workerd process: every Durable Object starts fresh from its persisted storage
+  await restartWorker()
 
   // The first request after the restart comes from B with A's session id.
   const mark = core.calls.length
@@ -198,6 +237,47 @@ test("after the session object restarts, the owner keeps working as itself and a
   assert.equal(executedAs(r), "apic_victim")
   // And B's own session still runs as B.
   assert.equal(executedAs(await echo(B, other)), "apic_attacker")
+})
+
+/* Local Durable Object storage (wrangler dev): one SQLite file per object, `_cf_KV` holds ctx.storage (V8-serialized
+   values) and `__miniflare_do_name` the object's name, here "streamable-http:<session id>". */
+const DO_DIR = path.join(persist, "v3", "do", "foulad-os-mcp-FouladMCP")
+function sessionDb(sid) {
+  for (const f of fs.readdirSync(DO_DIR).filter((x) => x.endsWith(".sqlite") && x !== "metadata.sqlite")) {
+    const db = new DatabaseSync(path.join(DO_DIR, f))
+    const row = db.prepare("SELECT name FROM __miniflare_do_name").get()
+    if (row?.name === `streamable-http:${sid}`) return db
+    db.close()
+  }
+  throw new Error(`no storage for session ${sid}`)
+}
+const storedKeys = (sid) => {
+  const db = sessionDb(sid)
+  try { return db.prepare("SELECT key FROM _cf_KV").all().map((r) => r.key) } finally { db.close() }
+}
+
+test("a plaintext credential left in session storage by pre-binding sessions is deleted", async () => {
+  const bound = await open(A)
+  const legacy = await open(A)
+  assert.ok(!storedKeys(bound).includes("props"), "new sessions never store props")
+  await stopWorker()
+  // Recreate what sessions opened before this change hold: start-time props with the plaintext Sedra credential.
+  const legacyProps = v8.serialize({ apiToken: A, actorId: "apic_victim", actorName: "Victim connection" })
+  for (const sid of [bound, legacy]) {
+    const db = sessionDb(sid)
+    db.prepare("INSERT OR REPLACE INTO _cf_KV (key, value) VALUES ('props', ?)").run(legacyProps)
+    // The legacy session also predates binding.
+    if (sid === legacy) db.prepare("DELETE FROM _cf_KV WHERE key = 'sedra:credential_sha256'").run()
+    db.close()
+  }
+  assert.ok(storedKeys(bound).includes("props") && storedKeys(legacy).includes("props"))
+  await startWorker()
+  assert.equal(executedAs(await echo(A, bound)), "apic_victim")
+  // An unbound (pre-binding) session is not adopted, even by the credential that opened it: the client re-initializes.
+  assert.equal((await echo(A, legacy)).status, 404)
+  await stopWorker()
+  for (const sid of [bound, legacy]) assert.ok(!storedKeys(sid).includes("props"), `props left in session ${sid}`)
+  await startWorker()
 })
 
 test("revoking the credential kills the session; a new credential cannot take it over", async () => {
@@ -251,10 +331,10 @@ test("OAuth: another grant's access token cannot use a session opened by this gr
   assert.equal(executedAs(await echo(fresh.access_token, sid)), "apic_victim")
 })
 
-test("OAuth: a refresh that Sedra answers with 404 is invalid_grant and revokes the grant", async () => {
+test("OAuth: a refresh that Sedra answers with 404 (its own error envelope) is invalid_grant and revokes the grant", async () => {
   const t = await oauthTokens(A)
   const sid = await open(t.access_token)
-  core.capabilitiesStatus.set(A, 404)
+  core.capabilitiesAnswer.set(A, { status: 404, body: SEDRA_404 })
   try {
     const r = await refresh(t)
     const j = await r.json()
@@ -263,19 +343,25 @@ test("OAuth: a refresh that Sedra answers with 404 is invalid_grant and revokes 
     // The revoked grant's access token no longer reaches the session.
     assert.equal((await echo(t.access_token, sid)).status, 401)
   } finally {
-    core.capabilitiesStatus.delete(A)
+    core.capabilitiesAnswer.delete(A)
   }
 })
 
-test("OAuth: a refresh that Sedra answers with 429 is temporary and keeps the grant", async () => {
+test("OAuth: 429, and hosting or routing faults (404 page, 400, 405), are temporary and keep the grant", async () => {
   const t = await oauthTokens(A)
-  core.capabilitiesStatus.set(A, 429)
-  try {
-    const r = await refresh(t)
-    const j = await r.json()
-    assert.equal(j.error, "temporarily_unavailable", JSON.stringify(j))
-  } finally {
-    core.capabilitiesStatus.delete(A)
+  const sid = await open(t.access_token)
+  for (const answer of [{ status: 429, body: { ok: false, status: "error", error: { code: "rate_limited" } } }, { status: 404, body: "<html>Application not found</html>" }, { status: 404, body: { message: "Not Found" } }, { status: 400, body: { message: "Bad Request" } }, { status: 405, body: "Method Not Allowed" }]) {
+    core.capabilitiesAnswer.set(A, answer)
+    try {
+      const r = await refresh(t)
+      const j = await r.json()
+      assert.equal(j.error, "temporarily_unavailable", `${answer.status} ${JSON.stringify(answer.body)} -> ${JSON.stringify(j)}`)
+    } finally {
+      core.capabilitiesAnswer.delete(A)
+    }
   }
-  assert.equal((await refresh(t)).status, 200)
+  // The grant survived every fault: the refresh works once Sedra answers again, and the session still answers.
+  const r = await refresh(t)
+  assert.equal(r.status, 200)
+  assert.equal(executedAs(await echo((await r.json()).access_token, sid)), "apic_victim")
 })

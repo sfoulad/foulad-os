@@ -1,6 +1,6 @@
 /**
- * MCP session binding (no Worker-only imports; unit-tested in test/session-binding.test.mjs and exercised end to end
- * in test/session-binding.e2e.test.mjs).
+ * MCP session binding (no Worker-only imports). Unit-tested and exercised end to end (fake Sedra Core plus the real
+ * Worker under wrangler dev) in test/session-binding.test.mjs.
  *
  * The MCP library keeps one Durable Object per `Mcp-Session-Id` and hands it the caller's props only when the object
  * starts. On its own that means the session id, not the credential, decides who a request runs as. Here:
@@ -21,6 +21,11 @@ export type AuthProps = { apiToken: string; actorId?: string; actorName?: string
 export const SESSION_AUTH_HEADER = "x-sedra-mcp-auth"
 /** Storage key in the session object: sha256 hex of the credential that opened the session. */
 export const BINDING_KEY = "sedra:credential_sha256"
+/**
+ * Storage key where the MCP library persists start-time props. Sessions opened before binding existed hold a plaintext
+ * Sedra credential there; the session object deletes it whenever it is found (see FouladMCP.scrubLegacyProps).
+ */
+export const LEGACY_PROPS_KEY = "props"
 
 /** Session ids the library issues (DurableObjectId.toString()): 64 lowercase hex characters. */
 export const isSessionId = (s: string | null): s is string => !!s && /^[0-9a-f]{64}$/.test(s)
@@ -69,15 +74,27 @@ export function sessionNotFound(): Response {
   })
 }
 
+/** True for Sedra Core's own error envelope: `{ ok: false, status: "error", error: { code, ... } }`. */
+export function isSedraError(body: unknown): boolean {
+  const b = body as any
+  return !!b && typeof b === "object" && b.ok === false && b.status === "error" && !!b.error && typeof b.error.code === "string" && b.error.code.length > 0
+}
+
 /**
- * What the gateway does with a refresh, given Sedra's answer to the credential check (null = unreachable).
- * Any 4xx except 429 means the connection is gone (revoked, expired, narrowed away, or the route no longer knows it):
- * invalid_grant, which also revokes the grant. 429 and 5xx are transient.
+ * What the gateway does with a refresh, given Sedra's answer to the credential check (status null = unreachable;
+ * body = the parsed JSON body, if any). invalid_grant also revokes the grant, permanently, so it is reserved for
+ * answers that can only come from Sedra itself saying the connection is gone:
+ * - 401 / 403: the credential is revoked, expired or no longer allowed;
+ * - 404 with Sedra's own error envelope: Sedra no longer knows the connection.
+ * Everything else that is not a 2xx (429, 5xx, network errors, and any 4xx without Sedra's envelope, such as a
+ * hosting or routing fault answering 400/404/405) is temporary, so a platform incident never revokes grants.
  */
-export function refreshDecision(status: number | null): "ok" | "invalid_grant" | "temporarily_unavailable" {
-  if (status === null || status >= 500 || status === 429) return "temporarily_unavailable"
-  if (status >= 400) return "invalid_grant"
-  return "ok"
+export function refreshDecision(status: number | null, body?: unknown): "ok" | "invalid_grant" | "temporarily_unavailable" {
+  if (status === null) return "temporarily_unavailable"
+  if (status >= 200 && status < 300) return "ok"
+  if (status === 401 || status === 403) return "invalid_grant"
+  if (status === 404 && isSedraError(body)) return "invalid_grant"
+  return "temporarily_unavailable"
 }
 
 /** The RPC surface the session object exposes for binding (implemented by FouladMCP). */

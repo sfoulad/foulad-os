@@ -14,7 +14,7 @@ import { FouladApi, isFouladToken, type Catalog } from "./foulad-api"
 import { toInvokeBody, toMcpTool, toolName, toToolResult } from "./tools"
 import { authorizeHandler } from "./authorize"
 import { resourcesFor, route } from "./routing"
-import { BINDING_KEY, SESSION_AUTH_HEADER, bindSessions, credentialHash, decodeAuth, refreshDecision, sameHash, type AuthProps } from "./session-binding"
+import { BINDING_KEY, LEGACY_PROPS_KEY, SESSION_AUTH_HEADER, bindSessions, credentialHash, decodeAuth, refreshDecision, sameHash, type AuthProps } from "./session-binding"
 
 export { AuthzClaim } from "./claim"
 
@@ -83,8 +83,23 @@ export class FouladMCP extends McpAgent<Env, State, Props> {
   )
   private catalog_?: { at: number; hash: string; value: Catalog }
 
+  /**
+   * Removes start-time props from storage. The Worker passes empty props, but sessions opened before binding existed
+   * still hold a plaintext Sedra credential there; it is deleted the first time the object runs or is asked about.
+   */
+  private async scrubLegacyProps() {
+    if ((await this.ctx.storage.get(LEGACY_PROPS_KEY)) !== undefined) await this.ctx.storage.delete(LEGACY_PROPS_KEY)
+    this.props = {} as Props
+  }
+
+  async onStart(props?: Props) {
+    await super.onStart(props)
+    await this.scrubLegacyProps()
+  }
+
   /** Binds this session to a credential hash at initialize. Never rebinds to a different credential. */
   async sedraBindCredential(hash: string): Promise<boolean> {
+    await this.scrubLegacyProps()
     const current = await this.ctx.storage.get<string>(BINDING_KEY)
     if (current) return sameHash(current, hash)
     await this.ctx.storage.put(BINDING_KEY, hash)
@@ -93,6 +108,7 @@ export class FouladMCP extends McpAgent<Env, State, Props> {
 
   /** True only when the session exists, is bound, and is bound to this credential hash. */
   async sedraCredentialMatches(hash: string): Promise<boolean> {
+    await this.scrubLegacyProps()
     if (!(await this.getInitializeRequest())) return false
     return sameHash(await this.ctx.storage.get<string>(BINDING_KEY), hash)
   }
@@ -218,15 +234,17 @@ function buildGateway(env: Env) {
     clientIdMetadataDocumentEnabled: true,
     /**
      * Revocation follows Sedra: on every refresh the gateway asks Sedra whether the connection is still active.
-     * Disconnected, expired or narrowed-away connections (any 4xx but 429) fail with invalid_grant, which also
-     * revokes this grant; 429, 5xx and network errors are temporary.
+     * Disconnected, expired or narrowed-away connections (401/403, or a 404 in Sedra's own error envelope) fail with
+     * invalid_grant, which also revokes this grant; anything else that is not a 2xx is temporary (refreshDecision).
      */
     tokenExchangeCallback: async (opts: any) => {
       if (opts.grantType !== "refresh_token") return undefined
       const apiToken = opts.props?.apiToken
       if (!apiToken) throw new OAuthError("invalid_grant", { description: "This connection has no Sedra authorization" })
       const r = await fetch(`${env.FOULAD_API_URL.replace(/\/$/, "")}/sedra/agent/capabilities`, { headers: { authorization: `Bearer ${apiToken}`, "user-agent": "sedra-mcp-gateway/0.5" } }).catch(() => null)
-      const decision = refreshDecision(r ? r.status : null)
+      const body = r && !r.ok ? await r.json().catch(() => null) : null
+      if (r?.ok) await r.body?.cancel()
+      const decision = refreshDecision(r ? r.status : null, body)
       if (decision === "temporarily_unavailable") throw new OAuthError("temporarily_unavailable", { description: "Sedra is temporarily unavailable; try again", statusCode: 503 })
       if (decision === "invalid_grant") throw new OAuthError("invalid_grant", { description: "This Sedra connection was disconnected or expired. Connect again." })
       return undefined
