@@ -303,10 +303,11 @@ export async function savedCart(c: C, customerId: string, tenantId: string) {
   return { cart_id: cart && !cart.completed_at && cart.customer_id === customerId ? id : null }
 }
 
-/** Attaches past guest orders placed with an email the customer has PROVED (email code or provider-verified). */
+/** Attaches past guest orders placed with an email the customer has PROVED (email code, or an authoritative provider). */
 export async function claimGuestOrders(c: C, customerId: string) {
   const methods = await listSignInMethods(c, customerId)
-  const verified = [...new Set(methods.filter((m) => m.email && m.email_verified).map((m) => String(m.email).toLowerCase()))]
+  // Only an email PROVEN to Sedra (email code, or a provider authoritative for it) claims orders; see identity-policy.ts.
+  const verified = [...new Set(methods.filter((m) => m.email && m.email_authoritative).map((m) => String(m.email).toLowerCase()))]
   if (!verified.length) return { claimed: 0, note: "Sign in with an email code (or a provider with a verified email) to claim past guest orders." }
   const { rows } = await pg(c).raw(
     `select o.id from "order" o left join customer cu on cu.id = o.customer_id

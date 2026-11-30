@@ -20,31 +20,41 @@ Accounts: one Sedra user per person. A sign-in is identified by its provider and
 (`sub`), never by its email: a known `(provider, sub)` always reaches its own user, whatever email it now carries.
 Memberships, roles and vendor seats belong to the user, not to the provider.
 
-### Automatic linking by email (new identities only)
+### Linking by email: the provider identity linking policy
 
-A NEW identity joins an EXISTING account automatically only when the provider is **authoritative** for the email
-(`VerifiedIdentity.emailAuthoritative`), meaning it proves the person controls that address now:
+Decision record: [ADR 0012](adr/0012-provider-identity-linking-policy.md). Code: `src/lib/foulad/identity-policy.ts`.
 
-| Provider | Authoritative when |
+A provider email is **proven** to Sedra only when it is verified AND the provider is authoritative for it:
+
+| Provider | Authoritative for |
 | --- | --- |
-| Google | `email_verified` is true and the email is `@gmail.com` / `@googlemail.com`, or the token has `hd` equal to the email's domain (Google Workspace). Google: "When `email` does not contain a `@gmail.com` suffix and `hd` is absent, Google is not authoritative ... ownership of the third party email account may have since changed" ([Verify the Google ID token](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)); always key on `sub` ([OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)). |
-| Apple | `email_verified` (Apple verifies the Apple Account email, or issues the private relay address for our team; [Receiving a user's identity token](https://developer.apple.com/documentation/signinwithapple/receiving-a-users-identity-token)). Unchanged. |
+| Google | `@gmail.com`, `@googlemail.com`, or a Workspace account whose `hd` equals the email's domain. Google: "When `email` does not contain a `@gmail.com` suffix and `hd` is absent, Google is not authoritative ... ownership of the third party email account may have since changed" ([Verify the Google ID token](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)); key on `sub` ([OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)). |
+| Apple | Private relay addresses (`@privaterelay.appleid.com`, Hide My Email: unique per user and team) and Apple-owned domains `icloud.com`, `me.com`, `mac.com`. Not a third-party address on an Apple Account. `email_verified` and `is_private_email` are read in both their boolean and string forms. |
 | Email code, developer sign-in | Always (the code proves the address; developer sign-in is limited to test accounts). |
 
-Otherwise:
+Only a proven email:
 
-- an existing account at that email: `409 conflict` with `details { reason: "link_required", cause:
-  "email_not_authoritative", provider }` and an en/ar `user_message` ("A Sedra account already uses this email. Sign in
-  with your usual method, then add Google from Account settings."). No account, identity or session is created.
-- no account at that email: a new account, as before (legitimate users are never blocked).
-- the person signs in with their usual method and adds the provider from inside the session:
-  `POST /sedra/app/me/identities/{provider}/link` (recent sign-in or `reauth`; audited as `me.identities.link`;
-  `409 identity_in_use` when it belongs to another user).
+- links a NEW sign-in to an EXISTING account (looked up case-insensitively);
+- becomes a new account's email (otherwise the account gets `<provider>.<hash>@users.sedra.invalid` and the provider
+  email stays on the sign-in method, recorded with `email_verified: false`);
+- auto-accepts pending invitations addressed to it (anyone else redeems the invitation code);
+- shows pending invitations on the account screen (`userEmailProven`);
+- bootstraps a configured super administrator.
 
-Unchanged: an unverified or missing email never links (a new account with a placeholder address); platform
-administrators are never linked automatically (`link_required` without a `cause`); existing links keep working.
-The same rule applies to the iOS app, the web and MCP (they share `POST /sedra/app/auth/google`) and to shopper
-accounts (see customers.md).
+An existing account at an unproven verified email: `409 conflict`, `details { reason: "link_required", cause:
+"email_not_authoritative", provider }`, en/ar `user_message` ("A Sedra account already uses this email. Sign in with
+your usual method, then add Google from My Profile."). Nothing is created. The person signs in as usual and adds the
+method from a signed-in session: `POST /sedra/app/me/identities/{google|apple}/link` (recent sign-in or `reauth`;
+`409 identity_in_use` for another user's sign-in; audited as `me.identities.link` / `me.identities.link_refused`;
+never merges).
+
+Unchanged: a known `(provider, sub)` always signs in to its account, whatever email it carries now or if it carries
+none (Apple sends the email only at first sign-in); an unverified or missing email never links; platform
+administrators are never linked automatically (`link_required` without a `cause`). The same rules apply to the iOS
+app, the web and MCP (all use `/sedra/app/auth/{google,apple}`) and to shopper accounts (see customers.md).
+
+Historical exposure is measured by the read-only, run-once predeploy script
+`src/migration-scripts/provider-linking-audit.ts` (aggregates and 12-character sha256 id hashes in the deploy log).
 
 ## Extension point for central identity / SSO later
 

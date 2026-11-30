@@ -14,6 +14,8 @@ import { isProductionRuntime } from "./runtime-env"
 import { isTestBusiness } from "./test-business"
 import { identityProvider, registerIdentityProvider, type VerifiedIdentity } from "./identity"
 import { assertWithinLimit, staffUsage } from "./business-modules"
+import { adminLinkRequired, appleEmailAuthoritative, claimTrue, emailProven, googleEmailAuthoritative, ilikeExact, linkRequired } from "./identity-policy"
+export { adminLinkRequired, appleEmailAuthoritative, emailProven, googleEmailAuthoritative, ilikeExact, linkRequired } from "./identity-policy"
 
 type Container = any
 export type { VerifiedIdentity }
@@ -57,28 +59,11 @@ export async function verifyApple(identityToken: string, rawNonce: string | unde
   if (!rawNonce || typeof c.nonce !== "string" || !safeEqual(c.nonce, nonceCommitment(rawNonce))) throw new FouladError("unauthenticated", "Apple nonce mismatch")
   return {
     provider: "apple", subject: String(c.sub), email: c.email ? String(c.email).toLowerCase() : null,
-    emailVerified: c.email_verified === true || c.email_verified === "true",
-    // Apple verifies the Apple Account email (or issues the private relay address for this team) and reports it as
-    // verified; a verified Apple email is treated as authoritative, as before this change. See docs/mcp-authorization.md.
-    emailAuthoritative: c.email_verified === true || c.email_verified === "true",
-    privateRelay: c.is_private_email === true || c.is_private_email === "true", name: fullName ?? null,
+    emailVerified: claimTrue(c.email_verified),
+    // Apple is authoritative only for its private relay addresses and Apple-owned domains (identity-policy.ts).
+    emailAuthoritative: appleEmailAuthoritative(c.email ? String(c.email) : null, claimTrue(c.email_verified), claimTrue(c.is_private_email)),
+    privateRelay: claimTrue(c.is_private_email) || /@privaterelay\.appleid\.com$/i.test(String(c.email ?? "")), name: fullName ?? null,
   }
-}
-
-/**
- * Whether Google is authoritative for a verified Google email, per Google's "Verify the Google ID token on your server
- * side" guide (https://developers.google.com/identity/gsi/web/guides/verify-google-id-token): a Gmail address
- * (@gmail.com, @googlemail.com), or a Google Workspace account (`hd` set). Sedra also requires `hd` to equal the email's
- * domain. Any other Google Account email ("a third-party email") was verified when the Google Account was created, but
- * "ownership of the third party email account may have since changed", so it never links to an existing account.
- */
-export function googleEmailAuthoritative(email: string | null | undefined, emailVerified: boolean, hd: unknown): boolean {
-  if (!email || !emailVerified) return false
-  const at = email.lastIndexOf("@")
-  if (at < 1) return false
-  const domain = email.slice(at + 1).toLowerCase()
-  if (domain === "gmail.com" || domain === "googlemail.com") return true
-  return typeof hd === "string" && hd.trim().toLowerCase() === domain
 }
 
 /**
@@ -128,7 +113,7 @@ export async function verifyGoogle(idToken: string, nonce?: string): Promise<Ver
     throw mismatch()
   }
   const email = c.email ? String(c.email).toLowerCase() : null
-  const emailVerified = c.email_verified === true || c.email_verified === "true"
+  const emailVerified = claimTrue(c.email_verified)
   // The verified `sub` is the identity; the email is only a hint for linking, and only when Google is authoritative.
   return { provider: "google", subject: String(c.sub), email, emailVerified, emailAuthoritative: googleEmailAuthoritative(email, emailVerified, c.hd), privateRelay: false, name: c.name ?? null }
 }
@@ -238,63 +223,58 @@ export function superAdminBootstrapAllowed(id: VerifiedIdentity) {
 
 /* ---------------- Identity -> user ---------------- */
 
-const PROVIDER_NAME: Record<string, string> = { google: "Google", apple: "Apple" }
-
 /**
- * 409 link_required (cause email_not_authoritative), with an en/ar message the apps, the web and MCP show as is.
- * `settings` says where the person adds the method once signed in (the merchant apps' Account settings); without it
- * (shopper accounts, whose web account page has no "add a method" button yet) the message only says how to sign in.
+ * Whether this user's own email is proven: a linked sign-in whose email matches it (any case) is recorded as verified.
+ * Since this change an identity's `email_verified` means "proven to Sedra" (verified and authoritative), recomputed at
+ * every sign-in. Placeholder addresses (`*.invalid`) are never proven.
  */
-export function linkRequired(provider: string, settings = true) {
-  const p = provider.replace(/^sedra_/, "")
-  const name = PROVIDER_NAME[p] ?? p
-  const en = settings
-    ? `A Sedra account already uses this email. Sign in with your usual method, then add ${name} from Account settings.`
-    : `A Sedra account already uses this email. Sign in with the method you used before.`
-  const ar = settings
-    ? `يوجد حساب في سدرة بهذا البريد الإلكتروني. سجّل الدخول بطريقتك المعتادة، ثم أضف ${name} من إعدادات الحساب.`
-    : `يوجد حساب في سدرة بهذا البريد الإلكتروني. سجّل الدخول بالطريقة التي استخدمتها من قبل.`
-  return new FouladError("conflict", en, { reason: "link_required", cause: "email_not_authoritative", provider: p }, { en, ar })
+export async function userEmailProven(container: Container, user: { id: string; email?: string | null } | null | undefined) {
+  const email = user?.email ? String(user.email).toLowerCase() : null
+  if (!email || /\.invalid$/.test(email)) return null
+  const ids = await container.resolve(APP_ACCESS_MODULE).listAppIdentities({ user_id: user!.id }, { take: 50 })
+  return ids.some((i: any) => i.email_verified && String(i.email ?? "").toLowerCase() === email) ? email : null
 }
 
 export async function userForIdentity(container: Container, id: VerifiedIdentity) {
   const access = container.resolve(APP_ACCESS_MODULE)
   const users = container.resolve(Modules.USER)
+  const proven = emailProven(id)
   let [identity] = await access.listAppIdentities({ provider: id.provider, subject: id.subject }, { take: 1 })
   let userId: string | undefined = identity?.user_id
   if (!userId) {
-    // Link to an existing account only by a provider-verified email.
+    // Link to an existing account only by a provider-verified email (compared case-insensitively).
     if (id.email && id.emailVerified) {
-      const [existing] = await users.listUsers({ email: id.email }, { take: 1 })
+      const [existing] = await users.listUsers({ email: { $ilike: ilikeExact(id.email) } }, { take: 1 })
       // Never merge a new sign-in into a privileged account automatically: platform administrators link
       // additional methods from My Profile (proof of both identities). Configured super admins are exempt.
       const configured = list(process.env.FOULAD_SUPERADMIN_EMAILS).map((e) => e.toLowerCase()).includes(id.email)
-      if (existing && !configured && (await container.resolve(TENANT_MODULE).listPlatformAdmins({ user_id: existing.id })).length) {
-        throw new FouladError("conflict", "Sign in with your existing method, then link this one from My Profile", { reason: "link_required" })
-      }
+      if (existing && !configured && (await container.resolve(TENANT_MODULE).listPlatformAdmins({ user_id: existing.id })).length) throw adminLinkRequired()
       // The provider must be authoritative for the email (Google: Gmail, or Workspace with a matching `hd`). Otherwise
       // the address may have changed hands since the provider verified it: no link, no second account. The person
-      // signs in as usual and adds this method from Account settings (POST /sedra/app/me/identities/{provider}/link).
-      if (existing && !id.emailAuthoritative) throw linkRequired(id.provider)
+      // signs in as usual and adds this method from My Profile (POST /sedra/app/me/identities/{provider}/link).
+      if (existing && !proven) throw linkRequired(id.provider)
       userId = existing?.id
     }
     if (!userId) {
       const [first, ...rest] = (id.name ?? "").split(" ")
-      const email = id.email && id.emailVerified ? id.email : `${id.provider}.${crypto.createHash("sha256").update(id.subject).digest("hex").slice(0, 16)}@users.sedra.invalid`
+      // Only a proven email becomes the account's email. A verified but non-authoritative one (a Google account on a
+      // third-party address) stays on the identity only, so it can never be found by email later (email-code sign-in,
+      // invitations, the super-admin list) and the address's real owner gets their own account.
+      const email = proven ? id.email! : `${id.provider}.${crypto.createHash("sha256").update(id.subject).digest("hex").slice(0, 16)}@users.sedra.invalid`
       const { result } = await createUsersWorkflow(container).run({ input: { users: [{ email, first_name: first || null, last_name: rest.join(" ") || null }] } as any })
       userId = result[0].id
     }
-    identity = await access.createAppIdentities({ provider: id.provider, subject: id.subject, email: id.email, email_verified: id.emailVerified, is_private_relay: id.privateRelay, user_id: userId, display_name: id.name ?? null })
+    identity = await access.createAppIdentities({ provider: id.provider, subject: id.subject, email: id.email, email_verified: proven, is_private_relay: id.privateRelay, user_id: userId, display_name: id.name ?? null })
   }
-  await access.updateAppIdentities({ id: identity.id, last_login_at: new Date(), ...(id.email ? { email: id.email, email_verified: id.emailVerified } : {}) })
+  await access.updateAppIdentities({ id: identity.id, last_login_at: new Date(), ...(id.email ? { email: id.email, email_verified: proven } : {}) })
 
-  // Super-admin bootstrap from configuration (never from client input).
-  if (superAdminBootstrapAllowed(id) && id.email && id.emailVerified && list(process.env.FOULAD_SUPERADMIN_EMAILS).map((e) => e.toLowerCase()).includes(id.email)) {
+  // Super-admin bootstrap from configuration (never from client input), only for a proven email.
+  if (superAdminBootstrapAllowed(id) && proven && list(process.env.FOULAD_SUPERADMIN_EMAILS).map((e) => e.toLowerCase()).includes(id.email!)) {
     const tenants = container.resolve(TENANT_MODULE)
     if (!(await tenants.listPlatformAdmins({ user_id: userId })).length) await tenants.createPlatformAdmins({ user_id: userId })
   }
-  // Auto-accept pending invitations addressed to this verified, non-relay email.
-  if (id.email && id.emailVerified) {
+  // Auto-accept pending invitations addressed to this proven email. Anyone else redeems the invitation code.
+  if (proven) {
     const invites = await access.listInvitations({ email: id.email, status: "pending" }, { take: 50 })
     for (const inv of invites) await acceptInvitation(container, inv, userId!)
   }

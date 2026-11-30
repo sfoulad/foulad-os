@@ -2,7 +2,10 @@ import crypto from "crypto"
 import { ContainerRegistrationKeys, Modules, generateJwtToken } from "@medusajs/framework/utils"
 import { createCustomersWorkflow } from "@medusajs/medusa/core-flows"
 import { FouladError } from "./errors"
-import { linkRequired, rejectToken, verifyApple, verifyGoogle, verifyJwt } from "./app-auth"
+import { rejectToken, verifyApple, verifyGoogle, verifyJwt } from "./app-auth"
+import { appleEmailAuthoritative, emailProven, googleEmailAuthoritative, ilikeExact, linkRequired } from "./identity-policy"
+import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
+import jwt from "jsonwebtoken"
 import { sendEmail, emailConfigured } from "./email"
 import { isTestEmail } from "./test-accounts"
 import { QA_CUSTOMER_FLAG, testCredential } from "./qa-auth"
@@ -14,10 +17,10 @@ import { isLocalDevelopment } from "./runtime-env"
  * identities (actor type "customer"), separate from merchant and platform users. Methods:
  * - email: passwordless 6-digit code sent to the address (proves the email);
  * - apple / google: provider ID tokens verified against the configured audiences (web Services ID / client id).
- * A new method links to an existing account only through a provider-VERIFIED email that matches the account, and only
- * when the provider is AUTHORITATIVE for it (Google: Gmail, or Workspace with a matching `hd`; see app-auth.ts). Apple
- * private-relay addresses never match. Nothing is merged on an unverified or non-authoritative email: the shopper
- * signs in as usual and adds the method from the account (POST /sedra/customer/account/sign-in-methods).
+ * A new method links to an existing account only through a PROVEN email (verified, and the provider is authoritative
+ * for it; see identity-policy.ts) that matches the account case-insensitively. Nothing is merged on an unverified or
+ * non-authoritative email: the shopper signs in as usual and adds the method from the account
+ * (POST /sedra/customer/account/sign-in-methods: recent sign-in, audited).
  * Tokens are ordinary Medusa customer JWTs, so every /store route works unchanged.
  */
 type C = any
@@ -147,6 +150,7 @@ type Ident = { provider: string; subject: string; email: string | null; emailVer
 export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
   const auth = c.resolve(Modules.AUTH)
   const customers = c.resolve(Modules.CUSTOMER)
+  const proven = emailProven(id)
   const [pi] = await auth.listProviderIdentities({ provider: id.provider, entity_id: id.subject }, { take: 1 })
   let authIdentityId: string | null = pi?.auth_identity_id ?? null
   let customerId: string | null = null
@@ -157,21 +161,22 @@ export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
   }
   if (!customerId) {
     if (linkTo) customerId = linkTo
-    else if (id.email && id.emailVerified && !id.privateRelay) {
-      // Link to the registered account with this provider-verified email (never on an unverified one).
-      const [cu] = await customers.listCustomers({ email: id.email, has_account: true }, { take: 1 })
-      // Only an authoritative email links; otherwise no link and no second account (see app-auth.ts linkRequired).
-      if (cu && !id.emailAuthoritative) throw linkRequired(id.provider, false)
+    else if (id.email && id.emailVerified) {
+      // The registered account with this email (any case). Only a proven email joins it; otherwise no link and no
+      // second account. A relay address only ever matches the account created with that same relay address.
+      const [cu] = await customers.listCustomers({ email: { $ilike: ilikeExact(id.email) }, has_account: true }, { take: 1 })
+      if (cu && !proven) throw linkRequired(id.provider, false)
       customerId = cu?.id ?? null
     }
     if (!customerId) {
       const [first, ...rest] = String(id.name ?? "").trim().split(/\s+/)
-      const { result } = await createCustomersWorkflow(c).run({ input: { customersData: [{ email: id.email ?? `${id.provider}.${sha(id.subject).slice(0, 16)}@customers.sedra.invalid`, first_name: first || null, last_name: rest.join(" ") || null, has_account: true, metadata: { sedra_account: true, created_via: id.provider } }] } as any })
+      // Only a proven email becomes the account's email; any other stays on the sign-in method only.
+      const { result } = await createCustomersWorkflow(c).run({ input: { customersData: [{ email: proven ? id.email! : `${id.provider}.${sha(id.subject).slice(0, 16)}@customers.sedra.invalid`, first_name: first || null, last_name: rest.join(" ") || null, has_account: true, metadata: { sedra_account: true, created_via: id.provider } }] } as any })
       customerId = result[0].id
     }
   }
   if (!authIdentityId) {
-    const created = await auth.createAuthIdentities({ provider_identities: [{ provider: id.provider, entity_id: id.subject, user_metadata: { email: id.email, email_verified: id.emailVerified, private_relay: id.privateRelay } }], app_metadata: { customer_id: customerId } } as any)
+    const created = await auth.createAuthIdentities({ provider_identities: [{ provider: id.provider, entity_id: id.subject, user_metadata: { email: id.email, email_verified: id.emailVerified, email_authoritative: proven, private_relay: id.privateRelay } }], app_metadata: { customer_id: customerId } } as any)
     authIdentityId = (Array.isArray(created) ? created[0] : created).id
   }
   return { ...mintCustomerToken(c, customerId!, authIdentityId!, id.provider), customer_id: customerId, provider: id.provider.replace(/^sedra_/, "") }
@@ -196,11 +201,56 @@ async function identitiesOf(c: C, customerId: string) {
   return rows as any[]
 }
 
+/**
+ * Whether a sign-in method's email is proven to Sedra. Rows created since the linking policy carry
+ * `email_authoritative`; older rows are judged by the same rules from what they stored (a Google Workspace row
+ * cannot be recognised without `hd`, so it counts as not proven until the shopper signs in again).
+ */
+export function methodEmailProven(r: { provider: string; entity_id?: string; user_metadata?: any }) {
+  const m = r.user_metadata ?? {}
+  if (typeof m.email_authoritative === "boolean") return m.email_authoritative && !!m.email
+  if (r.provider === "sedra_email") return true
+  const verified = m.email_verified === true || m.email_verified === "true"
+  if (r.provider === "sedra_google") return googleEmailAuthoritative(m.email ?? null, verified, undefined)
+  if (r.provider === "sedra_apple") return appleEmailAuthoritative(m.email ?? null, verified, m.private_relay === true)
+  return false
+}
+
+const RECENT_SIGN_IN_MIN = 10
+/** A shopper adds a sign-in method only within 10 minutes of signing in (as the app's linkIdentity). */
+export function requireRecentCustomerSignIn(authorization?: string) {
+  const token = String(authorization ?? "").replace(/^Bearer\s+/i, "")
+  const iat = (jwt.decode(token) as any)?.iat
+  if (typeof iat !== "number" || Date.now() / 1000 - iat > RECENT_SIGN_IN_MIN * 60) {
+    throw new FouladError("forbidden", "Please sign in again to add a sign-in method", { reason: "recent_auth_required", max_age_minutes: RECENT_SIGN_IN_MIN }, {
+      en: "Please sign in again, then add the sign-in method.", ar: "يرجى تسجيل الدخول مرة أخرى، ثم إضافة طريقة الدخول.",
+    })
+  }
+}
+
+/** Links Apple or Google to the signed-in shopper: recent sign-in, never another account's method, audited. */
+export async function linkCustomerSignInMethod(c: C, customerId: string, authorization: string | undefined, provider: "apple" | "google", idToken: string, nonce?: string) {
+  requireRecentCustomerSignIn(authorization)
+  const auditRow = async (capability: string, status: "success" | "denied", result: unknown) => {
+    try {
+      await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "customer", actor_id: customerId, tenant_id: null, capability, action_class: "sensitive", status, channel: "customer", input_redacted: { provider }, result_summary: result as any, duration_ms: 0 })
+    } catch (e: any) { c.resolve("logger")?.error?.(`[sedra] customer audit write failed: ${e?.message ?? e}`) }
+  }
+  try {
+    await signInWithProviderToken(c, provider, idToken, nonce, null, customerId)
+  } catch (e: any) {
+    if (e?.details?.reason === "identity_in_use") await auditRow("customer.sign_in_methods.link_refused", "denied", { reason: "identity_in_use" })
+    throw e
+  }
+  await auditRow("customer.sign_in_methods.link", "success", { provider })
+}
+
 export async function listSignInMethods(c: C, customerId: string) {
   const rows = await identitiesOf(c, customerId)
   return rows.map((r) => ({
     id: r.id, method: String(r.provider).replace(/^sedra_/, ""), label: r.provider === "emailpass" ? "Email and password" : r.provider === "sedra_email" ? "Email code" : r.provider === "sedra_apple" ? "Apple" : r.provider === "sedra_google" ? "Google" : r.provider,
-    email: r.user_metadata?.email ?? (String(r.entity_id).includes("@") ? r.entity_id : null), email_verified: r.user_metadata?.email_verified ?? r.provider === "sedra_email", added_at: r.created_at,
+    email: r.user_metadata?.email ?? (String(r.entity_id).includes("@") ? r.entity_id : null), email_verified: r.user_metadata?.email_verified ?? r.provider === "sedra_email",
+    email_authoritative: methodEmailProven(r), added_at: r.created_at,
   }))
 }
 
