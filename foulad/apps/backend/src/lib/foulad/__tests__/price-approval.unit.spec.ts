@@ -3,7 +3,7 @@ import { z } from "zod"
 import { Modules } from "@medusajs/framework/utils"
 import { listCapabilities, getCapability } from "../capabilities"
 import { defineCapability, type Capability } from "../registry"
-import { invoke } from "../pipeline"
+import { decideApproval, invoke } from "../pipeline"
 import type { Actor } from "../authz"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
@@ -284,5 +284,73 @@ describe("MCP-S-02: the pipeline turns a gated part into an approval request for
     expect(r.status).toBe("dry_run")
     expect(handler).not.toHaveBeenCalled()
     expect(gov.createApprovalRequests).not.toHaveBeenCalled()
+  })
+})
+
+describe("approver consent end to end: decideApproval -> pipeline ctx.approvedExecution -> price re-check", () => {
+  const { assertPriceUnchangedSinceRequest } = require("../price-approval")
+  // The stored price of a fake item; the handler applies a new one only if it is still what the request saw.
+  const store = { price: 10 }
+  const applied = jest.fn()
+  defineCapability({
+    name: "zz_test.price.update", title: "Test", description: "Test capability: a price change needs approval for API clients.", action: "write",
+    scope: "catalog:write", minRole: "operator", tenantScoped: true,
+    input: z.object({ id: z.string(), price: z.number() }).strict(),
+    apiClientApproval: { reason: "price changes", when: () => true },
+    preview: async (_ctx, i) => ({ old_amount: store.price, new_amount: i.price, price_check: { amount: store.price } }),
+    handler: async (ctx, i) => {
+      await assertPriceUnchangedSinceRequest(ctx, "zz_test.price.update", { amount: store.price })
+      store.price = i.price
+      applied(i.price)
+      return { id: i.id, price: i.price }
+    },
+  })
+
+  function container() {
+    const approvals: any[] = []
+    const gov = {
+      createAuditLogs: jest.fn(async (r: any) => ({ id: `aud_${Math.random()}`, ...r })),
+      listIdempotencyRecords: jest.fn(async () => []),
+      createIdempotencyRecords: jest.fn(async (r: any) => r),
+      createApprovalRequests: jest.fn(async (r: any) => { const row = { id: `apr_${approvals.length + 1}`, status: "pending", ...r }; approvals.push(row); return row }),
+      listApprovalRequests: jest.fn(async (f: any) => approvals.filter((a) => a.id === f.id).map((a) => ({ ...a }))),
+      updateApprovalRequests: jest.fn(async (u: any) => Object.assign(approvals.find((a) => a.id === u.id), u)),
+    }
+    const tenants = {
+      listTenants: async () => [{ id: "ten_a", handle: "shop", status: "active", settings: {} }],
+      listApiClients: async (f: any) => (f.id === "apic_1" ? [{ id: "apic_1", status: "active", scopes: { scopes: ["catalog:write"] } }] : []),
+      listTenantMembers: async (f: any) => (f.actor_id === "apic_1" ? [{ tenant_id: "ten_a", role: "manager", actor_type: "api_client", actor_id: "apic_1" }] : []),
+    }
+    const c = { resolve: (k: string) => (({ [TENANT_MODULE]: tenants, [AGENT_GOVERNANCE_MODULE]: gov, [Modules.EVENT_BUS]: { emit: async () => undefined }, logger: { error: () => undefined } } as any)[k]) }
+    return { c, approvals }
+  }
+  const ai: Actor = { type: "api_client", id: "apic_1", scopes: ["catalog:write"], platformAdmin: false, memberships: { ten_a: "manager" } }
+  const owner: Actor = { type: "user", id: "user_owner", scopes: "*", platformAdmin: false, memberships: { ten_a: "owner" } }
+  let n = 0
+  const propose = (c: any, price: number) => invoke(c, ai, { capability: "zz_test.price.update", tenant: "ten_a", input: { id: "x1", price }, idempotency_key: `e2e-key-${++n}` }, { channel: "mcp" })
+  beforeEach(() => { store.price = 10; applied.mockClear() })
+
+  it("a normal approved price change applies", async () => {
+    const { c } = container()
+    const p = await propose(c, 8)
+    expect(p.status).toBe("pending_approval")
+    expect(applied).not.toHaveBeenCalled()
+    const d: any = await decideApproval(c, owner, p.approval_id!, "approve")
+    expect(d.status).toBe("executed")
+    expect(applied).toHaveBeenCalledWith(8)
+    expect(store.price).toBe(8)
+  })
+
+  it("an approved change is refused with price_changed when the price changed after the request", async () => {
+    const { c, approvals } = container()
+    const p = await propose(c, 8)
+    store.price = 15 // a person changed the price in the meantime
+    const d: any = await decideApproval(c, owner, p.approval_id!, "approve")
+    expect(d.status).toBe("failed")
+    expect(d.result.error).toMatchObject({ code: "conflict", details: { reason: "price_changed" } })
+    expect(d.result.error.message).toMatch(/price changed since this was requested/)
+    expect(applied).not.toHaveBeenCalled()
+    expect(store.price).toBe(15)
+    expect(approvals[0].status).toBe("failed")
   })
 })
