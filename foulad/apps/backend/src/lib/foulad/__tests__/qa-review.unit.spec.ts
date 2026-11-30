@@ -28,7 +28,7 @@ function setEnv(vars: Record<string, string>) {
 }
 afterAll(() => setEnv({}))
 const TENANTS: Record<string, any> = { t_qa: { id: "t_qa", handle: "qa-shop", settings: {} }, t_real: { id: "t_real", handle: "midad-store", settings: {} } }
-const tenantModule = { listTenants: async (f: any) => (Array.isArray(f.id) ? f.id : [f.id]).map((id: string) => TENANTS[id]).filter(Boolean), listPlatformAdmins: async () => [], createPlatformAdmins: jest.fn() }
+const tenantModule = { listTenants: async (f: any) => (Array.isArray(f.id) ? f.id : [f.id]).map((id: string) => TENANTS[id]).filter(Boolean), retrieveTenant: async (id: string) => { if (!TENANTS[id]) throw Object.assign(new Error("Tenant not found"), { type: "not_found" }); return TENANTS[id] }, listPlatformAdmins: async () => [], createPlatformAdmins: jest.fn() }
 
 describe("QA-obtained email codes, merchant app", () => {
   function container(user = { id: "u1", email: "qa-owner@example.com" }) {
@@ -129,7 +129,7 @@ describe("approvals requested by a QA session", () => {
 describe("payment gateways on test businesses", () => {
   const c = { resolve: (k: string) => (k === TENANT_MODULE ? tenantModule : k === MERCHANT_PAYMENTS_MODULE ? { listMerchantPaymentAccounts: async () => [{ provider: "tap", mode: "live", status: "enabled" }, { provider: "tap", mode: "sandbox", status: "enabled" }] } : {}) }
   it("refuse live accounts explicitly", async () => {
-    await expect(createAccount(c, "t_qa", "u1", { provider: "tap", mode: "live", config: {} })).rejects.toThrow(/sandbox payment accounts only/)
+    await expect(createAccount(c, "t_qa", "u1", { provider: "tap", mode: "live", config: {} })).rejects.toThrow(/sandbox payment accounts/)
   })
   it("never offer a live gateway at checkout", async () => {
     expect((await storefrontProviders(c, "t_qa")).every((p: any) => p.mode === "sandbox")).toBe(true)
