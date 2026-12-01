@@ -179,8 +179,11 @@ async function soldOutProduct() {
     assert(r.json?.ok, `create sold-out fixture ${brief(r)}`)
     p = (await storeProducts(SHOP)).find((x) => x.handle === SOLD_OUT_HANDLE)
   }
-  const v = p.variants[0]
-  if (!v.manage_inventory || Number(v.inventory_quantity) !== 0) { await setAvailable(v.id, 0); p = (await storeProducts(SHOP)).find((x) => x.handle === SOLD_OUT_HANDLE) }
+  // Every variant goes back to zero: other QA suites may add an in-stock variant to a qa-shop product, and one
+  // in-stock variant makes the whole product page available.
+  const stocked = p.variants.filter((v) => !v.manage_inventory || Number(v.inventory_quantity) !== 0)
+  for (const v of stocked) await setAvailable(v.id, 0)
+  if (stocked.length) p = (await storeProducts(SHOP)).find((x) => x.handle === SOLD_OUT_HANDLE)
   return p
 }
 
