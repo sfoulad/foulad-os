@@ -39,6 +39,11 @@ cd foulad/apps/media && ../storefront/node_modules/.bin/wrangler deploy
 cd foulad/apps/backup-ingest && ../storefront/node_modules/.bin/wrangler deploy
 ```
 
+The protected storefront workflow (`foulad-storefront-deploy.yml`) deploys the media Worker first, then the
+selected storefronts; if the media Worker fails, no storefront is deployed. The storefronts serve catalog photo sizes
+(`CATALOG_IMAGE_SIZES=1`); a size not made yet is answered by the media Worker with the original (GET only, cached
+5 minutes; HEAD stays 404 so `scripts/optimise-catalog-images.ts` still finds it).
+
 ## Releases
 
 Tag `foulad-vX.Y.Z` on `foulad/main` (no clash with upstream `vX.Y.Z` tags), with

@@ -61,12 +61,24 @@ export default {
     const key = path
     if (key === "health") return Response.json({ service: "sedra-media", ok: true })
     if (!ALLOWED.test(key) || key.includes("..")) return new Response("Not found", { status: 404 })
-    const obj = await env.MEDIA.get(key, { onlyIf: req.headers, range: req.headers })
+    let obj = await env.MEDIA.get(key, { onlyIf: req.headers, range: req.headers })
+    let fallback = false
+    if (!obj && req.method === "GET" && PRODUCT_VARIANT.test(key)) {
+      // A catalog size that was not made yet: serve the original so a storefront srcset never shows a broken image.
+      // GET only: HEAD still answers 404, which is how the size script finds the sizes it must make.
+      const stem = key.replace(/-w(480|960|1600)\.webp$/, "")
+      for (const ext of ["jpg", "png", "jpeg", "JPG", "PNG", "JPEG"]) {
+        obj = await env.MEDIA.get(`${stem}.${ext}`, { onlyIf: req.headers, range: req.headers })
+        if (obj) { fallback = true; break }
+      }
+    }
     if (!obj) return new Response("Not found", { status: 404 })
     const headers = new Headers()
     obj.writeHttpMetadata(headers)
     headers.set("etag", obj.httpEtag)
-    headers.set("cache-control", "public, max-age=86400, stale-while-revalidate=604800")
+    // A fallback is cached briefly, so the real size takes over soon after it is made.
+    headers.set("cache-control", fallback ? "public, max-age=300" : "public, max-age=86400, stale-while-revalidate=604800")
+    if (fallback) headers.set("x-sedra-size-fallback", "original")
     headers.set("access-control-allow-origin", "*")
     headers.set("x-content-type-options", "nosniff")
     // SVGs are served with a locked-down CSP so embedded scripts can never run.

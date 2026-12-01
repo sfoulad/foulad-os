@@ -1,5 +1,11 @@
 # Sedra changelog
 
+## Unreleased (catalog image sizes rollout)
+
+- Media Worker: a catalog photo size (`media/<business>/products/<name>-w480|960|1600.webp`) that was not made yet is answered with the original on GET (cached 5 minutes, `x-sedra-size-fallback: original`); HEAD stays 404 so the size script still finds it. Originals are never changed.
+- Storefronts: `CATALOG_IMAGE_SIZES=1` in the foulad, market, midad and sites environments, so phones download the 480 or 960 px WebP instead of the full-size original. The original stays the `src`.
+- `foulad-storefront-deploy.yml` deploys the media Worker before the storefronts and stops if it fails.
+
 ## Unreleased (D5 Commerce Calendar and campaign packs, part 1: Core)
 
 - New modules `foulad_commerce_calendar` (events, 18-month occurrences, preferences) and `foulad_campaign` (campaigns and their append-only audit). Migrations `Migration20261201114627` and `Migration20261201114628`; migration script `seed-commerce-calendar-v1` writes Sedra's dataset v1 (global reference rows only) when `SEDRA_CAMPAIGNS` is on; otherwise the sedra-campaigns job seeds it on its first tick after the flag is switched on.
