@@ -93,7 +93,7 @@ medusaIntegrationTestRunner({
         // The merchant's product is sold on the shop's storefront (as a published marketplace listing would be).
         await linkProductsToSalesChannelWorkflow(c).run({ input: { id: shop.sales_channel_id, add: [merchantProduct] } })
         await linkSalesChannelsToStockLocationWorkflow(c).run({ input: { id: merchant.stock_location_id, add: [shop.sales_channel_id] } })
-        await setVatRegistration(c, merchant.tenant.id, { registered: true }, "user:it")
+        await setVatRegistration(c, merchant.tenant.id, { registered: true, number: "200000000000003" }, "user:it")
         const x = await cart([{ variant_id: shopVariant, quantity: 1 }, { variant_id: merchantVariant, quantity: 1 }])
         const byProduct = Object.fromEntries(x.items.map((i: any) => [i.product_id, (i.tax_lines ?? []).length]))
         expect(byProduct).toEqual({ [merchantProduct]: 1, [x.items.find((i: any) => i.product_id !== merchantProduct).product_id]: 0 })
@@ -112,7 +112,7 @@ medusaIntegrationTestRunner({
         const done = await api.post(`/store/carts/${cartId}/complete`, {}, store)
         expect(done.data.type).toBe("order")
         expect(Number(done.data.order.tax_total)).toBe(0)
-        await setVatRegistration(getContainer(), shop.tenant.id, { registered: true }, "user:it")
+        await setVatRegistration(getContainer(), shop.tenant.id, { registered: true, number: "200000000000003" }, "user:it")
         const { data: [o] }: any = await getContainer().resolve("query").graph({ entity: "order", fields: ["id", "tax_total", "items.tax_lines.*"], filters: { id: done.data.order.id } })
         expect(Number(o.tax_total)).toBe(0)
         expect(o.items[0].tax_lines ?? []).toEqual([])

@@ -57,6 +57,13 @@ export function normalizeVatNumber(raw: unknown): string | null {
  */
 export async function setVatRegistration(c: any, tenantId: string, input: { registered: boolean; number?: string | null }, actorId: string) {
   const number = normalizeVatNumber(input.number)
+  // A registered seller's invoices must show its VAT account number, so registering needs one.
+  if (input.registered === true && !number) {
+    throw new FouladError("invalid_input", "A VAT-registered business needs its VAT number", { field: "number", reason: "vat_number_required" }, {
+      en: "Enter the 15-digit VAT account number from your NBR registration.",
+      ar: "أدخل رقم حساب ضريبة القيمة المضافة المكوّن من 15 رقمًا من تسجيلك لدى الجهاز الوطني للإيرادات.",
+    })
+  }
   const tenants = c.resolve(TENANT_MODULE)
   const t = await tenants.retrieveTenant(tenantId)
   const s = settingsOf(t)

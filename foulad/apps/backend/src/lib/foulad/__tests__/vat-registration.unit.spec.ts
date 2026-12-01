@@ -35,6 +35,12 @@ describe("VAT registration setting", () => {
     }
   })
 
+  it("registering without a VAT number is refused", async () => {
+    const c = { resolve: () => ({ retrieveTenant: async () => ({ id: "ten_1", settings: {} }), updateTenants: jest.fn() }) }
+    await expect(setVatRegistration(c, "ten_1", { registered: true }, "user:u1")).rejects.toMatchObject({ details: { reason: "vat_number_required" } })
+    await expect(setVatRegistration(c, "ten_1", { registered: true, number: " " }, "user:u1")).rejects.toMatchObject({ details: { reason: "vat_number_required" } })
+  })
+
   it("setVatRegistration changes only settings.vat and returns the new status", async () => {
     const tenant = { id: "ten_1", settings: { checkout: { guest_checkout: false }, name_ar: "س" } }
     const updates: any[] = []
