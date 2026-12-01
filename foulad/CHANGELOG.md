@@ -19,6 +19,13 @@
   shows the seller's legal name and CR when entered.
 - Media cleanup treats the profile's logo and favicon as in use.
 - Migration (`foulad_business`): table `foulad_business_profile` (`Migration20261201155458`), additive.
+## Unreleased (MCP gateway: tool list follows permission changes)
+
+- The MCP gateway advertises `tools.listChanged` and sends `notifications/tools/list_changed` when a connection's usable tools change (an owner switches its access between View and Edit, or changes its permissions in the Sedra app), so the assistant gets the new tools without reconnecting. Nothing else changes: the list is still exactly what Core allows the credential.
+
+## Unreleased (MCP: offline payment methods as owner-approved proposals)
+
+- `payments.offline_methods.set` (cash on delivery, cash at pickup, bank transfer, card terminal, cash in store) is offered to AI assistants with Assistant access as a **proposal**: the call creates an approval request, nothing changes until an owner approves it in the Sedra app, and it then runs as that owner. Bank transfer details are never accepted from AI (`bank_details_human_only`). People: owners only, unchanged (managers still get 403 `tenant_forbidden`). Online payment providers are not part of this capability. Approval summary: "Change how customers can pay".
 
 ## Unreleased (catalog image sizes rollout)
 
