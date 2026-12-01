@@ -456,7 +456,7 @@ app.get("/checkout", async (c) => {
     <Layout ctx={ctx} title={`${ctx.t.checkout} · ${ctx.tenant.name}`}>
       <h1 class="co-title">{ctx.t.checkout}</h1>
       {err ? <div class="alert">{err}</div> : null}
-      {notice.message ? <div class="alert info" role="status" id="co-auth">{notice.message}{notice.signIn ? <> <a href="/account/login?next=%2Fcheckout">{ar ? "تسجيل الدخول" : "Sign in"}</a></> : null}{notice.verify ? <> <a href="/account/login?next=%2Fcheckout">{ar ? "تأكيد البريد أو الهاتف" : "Verify your email or phone"}</a></> : null}{notice.register ? <> <a href="/account/register?next=%2Fcheckout">{ar ? "إنشاء حساب" : "Create an account"}</a></> : null}</div> : null}
+      {notice.message ? <div class="alert info" role="status" id="co-auth">{notice.message}{notice.signIn ? <> <a href="/account/login?next=%2Fcheckout">{ctx.t.sign_in}</a></> : null}{notice.verify ? <> <a href="/account/login?next=%2Fcheckout">{ctx.t.verify_contact}</a></> : null}{notice.register ? <> <a href="/account/register?next=%2Fcheckout">{ctx.t.create_account}</a></> : null}</div> : null}
       <div class="two co">
         <div>
           {notice.block ? null : <>

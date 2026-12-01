@@ -2,7 +2,7 @@ export type Locale = "en" | "ar"
 
 const en = {
   shop: "Shop", search: "Search products", search_btn: "Search", all: "All", cart: "Cart", account: "Account",
-  sign_in: "Sign in", sign_out: "Sign out", register: "Create account", email: "Email", password: "Password",
+  sign_in: "Sign in", sign_out: "Sign out", register: "Create account", create_account: "Create an account", verify_contact: "Verify your email or phone", email: "Email", password: "Password",
   first_name: "First name", last_name: "Last name", phone: "Phone", address: "Address", city: "City",
   add_to_cart: "Add to cart", out_of_stock: "Out of stock", in_stock: "In stock", only_left: "Only {n} left",
   quantity: "Quantity", subtotal: "Subtotal", shipping: "Shipping", tax: "VAT", discount: "Discount", total: "Total",
@@ -40,7 +40,7 @@ const en = {
 }
 const ar: typeof en = {
   shop: "المتجر", search: "ابحث عن المنتجات", search_btn: "بحث", all: "الكل", cart: "السلة", account: "حسابي",
-  sign_in: "تسجيل الدخول", sign_out: "تسجيل الخروج", register: "إنشاء حساب", email: "البريد الإلكتروني", password: "كلمة المرور",
+  sign_in: "تسجيل الدخول", sign_out: "تسجيل الخروج", register: "إنشاء حساب", create_account: "إنشاء حساب", verify_contact: "تأكيد البريد أو الهاتف", email: "البريد الإلكتروني", password: "كلمة المرور",
   first_name: "الاسم الأول", last_name: "اسم العائلة", phone: "الهاتف", address: "العنوان", city: "المدينة",
   add_to_cart: "أضف إلى السلة", out_of_stock: "غير متوفر", in_stock: "متوفر", only_left: "تبقّى {n} فقط",
   quantity: "الكمية", subtotal: "المجموع الفرعي", shipping: "التوصيل", tax: "ضريبة القيمة المضافة", discount: "الخصم", total: "الإجمالي",
