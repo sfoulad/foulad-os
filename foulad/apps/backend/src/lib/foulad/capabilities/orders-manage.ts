@@ -7,6 +7,7 @@ import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { DEVICE_MODULE } from "../../../modules/device"
 import { assertCanTransact } from "../onboarding/verification"
+import { setOrderMetadataKey } from "../order-metadata"
 
 /**
  * Manual orders and cancellation for merchants (Sedra app Orders tab). A manual order is created pending and
@@ -119,7 +120,7 @@ defineCapability({
     } catch (e: any) {
       throw new FouladError("conflict", /fulfillment/i.test(e?.message ?? "") ? "Cancel the order's fulfilments first" : e?.message ?? "This order cannot be canceled", { reason: "not_cancelable" })
     }
-    await c.resolve(Modules.ORDER).updateOrders(i.order_id, { metadata: { ...(o.metadata ?? {}), cancel_reason: i.reason } })
+    await setOrderMetadataKey(c, i.order_id, "cancel_reason", i.reason)
     return { order_id: i.order_id, status: "canceled", reason: i.reason }
   },
 })

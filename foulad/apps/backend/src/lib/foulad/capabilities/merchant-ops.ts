@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
-import { createOrderShipmentWorkflow, markOrderFulfillmentAsDeliveredWorkflow, updateOrderWorkflow } from "@medusajs/medusa/core-flows"
+import { createOrderShipmentWorkflow, markOrderFulfillmentAsDeliveredWorkflow } from "@medusajs/medusa/core-flows"
 import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
@@ -19,6 +19,7 @@ import { decimalsOf } from "../offline-payments"
 import { mediaUsage } from "../media-library"
 import { checkoutPolicy, setGuestCheckout } from "../checkout-policy"
 import { vatRegistrationOf } from "../vat"
+import { setOrderMetadataKey } from "../order-metadata"
 
 /**
  * Merchant operations shared by the Sedra app and AI assistants: customers (data-minimised for AI), orders
@@ -118,8 +119,8 @@ defineCapability({
   input: z.object({ order_id: z.string(), note: z.string().max(1000).nullable() }).strict(),
   handler: async (ctx, i) => {
     await assertScopedOrder(ctx, i.order_id)
-    const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "order", fields: ["id", "metadata"], filters: { id: i.order_id } })
-    await updateOrderWorkflow(ctx.container).run({ input: { id: i.order_id, user_id: ctx.actor.id, metadata: { ...((data[0] as any)?.metadata ?? {}), note: i.note } } as any })
+    // Sets only metadata.note (one jsonb_set UPDATE), so it can never wipe another key such as sedra_preparation.
+    await setOrderMetadataKey(ctx.container, i.order_id, "note", i.note)
     return { order_id: i.order_id, note: i.note }
   },
 })
