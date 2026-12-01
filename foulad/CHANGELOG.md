@@ -4,6 +4,10 @@
 
 - The MCP gateway advertises `tools.listChanged` and sends `notifications/tools/list_changed` when a connection's usable tools change (an owner switches its access between View and Edit, or changes its permissions in the Sedra app), so the assistant gets the new tools without reconnecting. Nothing else changes: the list is still exactly what Core allows the credential.
 
+## Unreleased (MCP: offline payment methods as owner-approved proposals)
+
+- `payments.offline_methods.set` (cash on delivery, cash at pickup, bank transfer, card terminal, cash in store) is offered to AI assistants with Assistant access as a **proposal**: the call creates an approval request, nothing changes until an owner approves it in the Sedra app, and it then runs as that owner. Bank transfer details are never accepted from AI (`bank_details_human_only`). People: owners only, unchanged (managers still get 403 `tenant_forbidden`). Online payment providers are not part of this capability. Approval summary: "Change how customers can pay".
+
 ## Unreleased (catalog image sizes rollout)
 
 - Media Worker: a catalog photo size (`media/<business>/products/<name>-w480|960|1600.webp`) that was not made yet is answered with the original on GET (cached 5 minutes, `x-sedra-size-fallback: original`); HEAD stays 404 so the size script still finds it. Originals are never changed.
