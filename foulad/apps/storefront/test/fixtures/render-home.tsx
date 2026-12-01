@@ -64,7 +64,7 @@ export function renderHome(theme: ThemeFixture, locale: "en" | "ar", siteRespons
 }
 
 /** D5: the home page with a campaign in the resolver's slot (the bar, the accent and the after_hero slot). */
-export { SectionsWithCampaign, CampaignSlot, liveCampaign, textOn, featuredQuery, inStock } from "../../src/campaign"
+export { SectionsWithCampaign, CampaignSlot, liveCampaign, textOn, featuredQuery, inStock, campaignPreviewCookieStale } from "../../src/campaign"
 import { CampaignSlot as Slot, SectionsWithCampaign as WithSlot } from "../../src/campaign"
 export function renderCampaignHome(theme: ThemeFixture, locale: "en" | "ar", campaign: any, opts: { preview?: boolean; products?: any[] } = {}) {
   const site = { mode: "published", version: 3, theme: { id: theme.id, version: 1, layout: theme.layout }, config: siteFor(theme), campaign }

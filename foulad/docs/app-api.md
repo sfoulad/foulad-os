@@ -171,12 +171,13 @@ UUID per user action) and `dry_run`; errors use the standard envelope with `deta
   revision that is no longer current, or an assistant's request that went stale), 409 `campaign_overlap` (another
   scheduled or active campaign in the period; details name it), 409 `website_unpublished`, 409 `window_passed`,
   400 `invalid_overlay` (with JSON-pointer `issues`), 400 `accent_contrast`, 400 `window_required`,
-  400 `window_too_long` (45 days).
+  400 `window_too_long` (45 days), 409 `occurrence_cancelled`. Campaign views carry `occurrence_status` (confirmed,
+  tentative or cancelled) when the campaign comes from the calendar.
 - **Overlay** (outside `SiteConfig`; the draft, published website and versions are never written):
   `announcement {en,ar}` ≤ 90 characters, optional `accent` (only if white or near-black text reaches 4.5:1;
   `on_accent` gives that colour), optional `banner {title, subtitle?, image_url? (media.sedra.one only), cta?
   {label, href: /products… or /categories…}}` (shown below the hero, at most 140 px tall at 375 px wide),
-  optional `featured {title?, source: merchant_pick|top_sellers_in_stock|category, product_ids ≤ 8, category_id?}`.
+  optional `featured {title?, source: merchant_pick|newest_in_stock|category, product_ids ≤ 8, category_id?}`.
 - **Scheduling is the approval.** The owner's schedule call approves exactly `if_revision`. For assistants
   (MCP/API) `campaigns.schedule` creates an approval request (kind `website_publish`, target
   `{type: "campaign", id}`); the campaign shows `pending_approval`; a manager or owner approves it under
@@ -187,7 +188,9 @@ UUID per user action) and `dry_run`; errors use the standard envelope with `deta
 - **Store route.** `GET /store/sedra/site` adds `site.campaign`: `null` or
   `{ id, overlay, on_accent, starts_at, ends_at, limits: { banner_max_height_mobile_px } }`, only while the campaign
   is scheduled or active, now is inside its window and the content is the approved snapshot (edge cache ≤ 60 s).
-  `?campaign_preview=<token>` (from `preview-token`) returns one campaign's overlay whatever its dates (`no-store`).
+  `?campaign_preview=<token>` (from `preview-token`) returns one campaign's overlay whatever its dates (`no-store`);
+  an invalid or expired token returns `campaign: null`, never an error. The overlay is hidden while its activation
+  checks fail. The storefront edge never serves the site stale, so a cancel shows within about 60 s.
 - Hijri confirmation is a private platform-admin route (documented in sedra-internal-contracts).
 
 ## On-device AI (Apple Foundation Models), additive (2026-12-01)

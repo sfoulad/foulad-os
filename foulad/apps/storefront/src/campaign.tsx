@@ -99,6 +99,7 @@ export function featuredQuery(c: Campaign): { ids?: string[]; category_id?: stri
   const ids = Array.isArray(f.product_ids) ? f.product_ids.filter((x: unknown) => typeof x === "string").slice(0, 8) : []
   if (ids.length) return { ids, limit: 8 }
   if (f.source === "category" && typeof f.category_id === "string") return { category_id: f.category_id, limit: 8, order: "-created_at" }
+  // newest_in_stock (and any other source without a pick): the newest products, filtered to available ones.
   return { limit: 16, order: "-created_at" }
 }
 /** Products shown in the featured rail: available ones only (sold-out items are never featured). */
@@ -120,3 +121,6 @@ export const SectionsWithCampaign: FC<{ ctx: Ctx; sections: any[]; products: Rec
     </>
   )
 }
+
+/** True when a campaign preview token was sent but no campaign came back: the storefront then clears its cookie. */
+export const campaignPreviewCookieStale = (token: string | undefined | null, site: { campaign?: unknown } | null | undefined) => !!token && !site?.campaign

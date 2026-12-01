@@ -32,7 +32,9 @@ type Rule = { name: string; test: RegExp; fresh: number; swr: number; staleIfErr
 /** The only Store API reads that may be cached at the edge (seconds). Anything not listed is never cached. */
 export const EDGE_RULES: Rule[] = [
   { name: "tenant", test: /^\/store\/sedra\/tenant$/, fresh: 60, swr: 60, staleIfError: 0 },
-  { name: "site", test: /^\/store\/sedra\/site$/, fresh: 60, swr: 60 },
+  // The site carries the campaign overlay (D5): at most 60 s old, never revalidated in the background or served stale
+  // on error, so a cancelled or ended campaign disappears within about a minute.
+  { name: "site", test: /^\/store\/sedra\/site$/, fresh: 60, swr: 0, staleIfError: 0 },
   { name: "categories", test: /^\/store\/sedra\/categories$/, fresh: 120, swr: 120 },
   { name: "products", test: /^\/store\/products$/, fresh: 30, swr: 30 },
   { name: "delivery", test: /^\/store\/sedra\/delivery-options$/, fresh: 60, swr: 60 },
@@ -43,7 +45,7 @@ export const EDGE_RULES: Rule[] = [
 ]
 
 /** Query parameters that make a read personal or unpublished: such reads are never cached. */
-const PRIVATE_PARAMS = ["preview", "cart_id", "customer_id", "token"]
+const PRIVATE_PARAMS = ["preview", "campaign_preview", "cart_id", "customer_id", "token"]
 
 /** A short name for a Core call, used in Server-Timing and logs (never the full path or query). */
 export function callName(path: string): string {

@@ -4,7 +4,7 @@ import { tenantFor } from "../../../../../../../../lib/foulad/tenant-access"
 import { audit } from "../../../../../../../../lib/foulad/admin-audit"
 import { featureEnabled } from "../../../../../../../../lib/foulad/feature-flags"
 import { FouladError } from "../../../../../../../../lib/foulad/errors"
-import { campaignOf, campaignView, scheduleCampaign } from "../../../../../../../../lib/foulad/campaigns"
+import { campaignOf, campaignViewOf, scheduleCampaign } from "../../../../../../../../lib/foulad/campaigns"
 
 /**
  * POST …/campaigns/:id/schedule { if_revision, dry_run? } — the owner approves this exact revision and Core schedules
@@ -16,9 +16,9 @@ export const POST = appRoute({ limit: 20, body: z.object({ if_revision: z.number
   if (!featureEnabled("campaigns")) throw new FouladError("forbidden", "This feature is not enabled", { reason: "feature_disabled", feature: "campaigns" })
   const t = await tenantFor(req.scope, ctx!.actor, req.params.tenant, "owner")
   const cp = await campaignOf(req.scope, t.id, req.params.id)
-  if (b.dry_run) return { status: "dry_run", preview: { ...campaignView(cp), revision_matches: cp.revision === b.if_revision } }
-  if ((cp.state === "scheduled" || cp.state === "active") && cp.revision === b.if_revision && cp.approved_by === `user:${ctx!.actor.id}`) return { ...campaignView(cp), replayed: true }
+  if (b.dry_run) return { status: "dry_run", preview: { ...(await campaignViewOf(req.scope, cp)), revision_matches: cp.revision === b.if_revision } }
+  if ((cp.state === "scheduled" || cp.state === "active") && cp.revision === b.if_revision && cp.approved_by === `user:${ctx!.actor.id}`) return { ...(await campaignViewOf(req.scope, cp)), replayed: true }
   const row = await scheduleCampaign(req.scope, t.id, { id: cp.id, if_revision: b.if_revision }, { type: "user", id: ctx!.actor.id, channel: "app" })
   await audit(req.scope, ctx!.actor, t.id, "campaigns.schedule", "sensitive", { id: cp.id, if_revision: b.if_revision }, { state: row.state, snapshot_hash: row.snapshot_hash })
-  return campaignView(row)
+  return campaignViewOf(req.scope, row)
 })

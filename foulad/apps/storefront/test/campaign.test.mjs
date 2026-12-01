@@ -69,6 +69,13 @@ test("featured products: the merchant's pick, a category, or newest in stock; so
   assert.ok(!kept.some((p) => p.id === "p0"))
 })
 
+test("a preview link that brings back no campaign is forgotten (cookie cleared)", () => {
+  assert.equal(r.campaignPreviewCookieStale("cp_x", { campaign: null }), true)
+  assert.equal(r.campaignPreviewCookieStale("cp_x", null), true)
+  assert.equal(r.campaignPreviewCookieStale("cp_x", { campaign: { id: "c" } }), false)
+  assert.equal(r.campaignPreviewCookieStale(undefined, { campaign: null }), false)
+})
+
 test("banner images only from the Sedra media library; links stay in the store", () => {
   const html = r.renderCampaignHome(retail, "en", { ...bh, overlay: { ...bh.overlay, banner: { ...bh.overlay.banner, image_url: "https://evil.example/x.jpg", cta: { label: { en: "Go" }, href: "https://evil.example" } } } })
   assert.doesNotMatch(html, /evil\.example/)

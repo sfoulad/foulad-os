@@ -2,8 +2,8 @@ import { z } from "zod"
 import { defineCapability, type CapabilityContext } from "../registry"
 import { MerchantEventInput, PreferencesInput, createMerchantEvent, deleteMerchantEvent, preferencesOf, setPreferences, upcoming } from "../calendar"
 import {
-  CancelInput, CreateInput, RetryInput, ScheduleInput, UpdateInput, STATES, PACKS, campaignOf, campaignPreviewToken, campaignView, cancelCampaign, checkOverlay,
-  createCampaign, historyOf, listCampaigns, packSummary, retryCampaign, scheduleCampaign, snapshotHash, updateCampaign, type CampaignActor,
+  CancelInput, CreateInput, RetryInput, ScheduleInput, UpdateInput, STATES, PACKS, campaignOf, campaignPreviewToken, cancelCampaign, checkOverlay,
+  campaignViewOf, createCampaign, historyOf, occurrenceStatuses, listCampaigns, packSummary, retryCampaign, scheduleCampaign, snapshotHash, updateCampaign, type CampaignActor,
 } from "../campaigns"
 import { websiteUrl } from "../website-address"
 
@@ -61,7 +61,7 @@ defineCapability({
 
 defineCapability({
   name: "campaigns.packs.list", title: "Campaign packs",
-  description: "Ready-made campaign packs (for example Bahrain National Day and New Year): bilingual announcement, compact banner, accent colours already checked for readable contrast, and the featured-products rule. Packs contain no prices or claims.",
+  description: "Ready-made campaign packs (for example Bahrain National Day and New Year): bilingual announcement, compact banner, accent colours already checked for readable contrast, and the featured-products rule (merchant_pick, newest_in_stock or category). Packs contain no prices or claims.",
   action: "read", minRole: "viewer", ...common, input: z.object({}).strict(),
   handler: async () => ({ packs: PACKS.map(packSummary) }),
 })
@@ -79,7 +79,7 @@ defineCapability({
   description: "One campaign with its overlay (announcement, accent, banner, featured products), window, revision (send it back as if_revision), approval and failure details.",
   action: "read", minRole: "viewer", ...common, returnsUntrustedContent: true,
   input: z.object({ id: z.string().max(60) }).strict(),
-  handler: async (ctx, i) => campaignView(await campaignOf(ctx.container, ctx.tenantId!, i.id)),
+  handler: async (ctx, i) => campaignViewOf(ctx.container, await campaignOf(ctx.container, ctx.tenantId!, i.id)),
 })
 
 defineCapability({
@@ -97,7 +97,7 @@ defineCapability({
   preview: async (ctx, i) => {
     try { if (i.overlay) await checkOverlay(ctx.container, ctx.tenantId!, i.overlay); return { valid: true, would_create: i } } catch (e: any) { return { valid: false, error: e?.toJSON?.() ?? String(e) } }
   },
-  handler: async (ctx, i) => campaignView(await createCampaign(ctx.container, ctx.tenantId!, i, actorOf(ctx))),
+  handler: async (ctx, i) => campaignViewOf(ctx.container, await createCampaign(ctx.container, ctx.tenantId!, i, actorOf(ctx))),
 })
 
 defineCapability({
@@ -105,7 +105,7 @@ defineCapability({
   description: "Edits a campaign's title, overlay or window. Pass if_revision (from campaigns.get); a stale revision is refused with 409 revision_conflict. Any edit returns the campaign to draft, so an earlier approval no longer applies; a running campaign cannot be edited (cancel it instead). Supports dry_run.",
   action: "write", minRole: "manager", ...writes, returnsUntrustedContent: true, input: UpdateInput,
   preview: async (ctx, i) => { const cp = await campaignOf(ctx.container, ctx.tenantId!, i.id); return { state: cp.state, returns_to_draft: cp.state !== "draft", revision_matches: cp.revision === i.if_revision } },
-  handler: async (ctx, i) => campaignView(await updateCampaign(ctx.container, ctx.tenantId!, i, actorOf(ctx))),
+  handler: async (ctx, i) => campaignViewOf(ctx.container, await updateCampaign(ctx.container, ctx.tenantId!, i, actorOf(ctx))),
 })
 
 defineCapability({
@@ -126,9 +126,10 @@ defineCapability({
   action: "sensitive", minRole: "manager", ...writes, input: ScheduleInput,
   preview: async (ctx, i) => {
     const cp = await campaignOf(ctx.container, ctx.tenantId!, i.id)
-    return { id: cp.id, title: cp.title, revision: cp.revision, revision_matches: cp.revision === i.if_revision, starts_at: cp.starts_at, ends_at: cp.ends_at, timezone: cp.timezone, overlay: cp.overlay, snapshot_hash: (() => { try { return snapshotHash(cp) } catch { return null } })() }
+    const occurrence_status = (await occurrenceStatuses(ctx.container, [cp])).get(cp.occurrence_id) ?? null
+    return { id: cp.id, title: cp.title, revision: cp.revision, revision_matches: cp.revision === i.if_revision, occurrence_id: cp.occurrence_id, occurrence_status, starts_at: cp.starts_at, ends_at: cp.ends_at, timezone: cp.timezone, overlay: cp.overlay, snapshot_hash: (() => { try { return snapshotHash(cp) } catch { return null } })() }
   },
-  handler: async (ctx, i) => campaignView(await scheduleCampaign(ctx.container, ctx.tenantId!, i, actorOf(ctx), { approvalId: ctx.approvedExecution?.approvalId ?? null })),
+  handler: async (ctx, i) => campaignViewOf(ctx.container, await scheduleCampaign(ctx.container, ctx.tenantId!, i, actorOf(ctx), { approvalId: ctx.approvedExecution?.approvalId ?? null })),
 })
 
 defineCapability({
@@ -136,7 +137,7 @@ defineCapability({
   description: "Emergency stop: cancels a campaign immediately (the storefront stops showing it within 60 seconds). The website itself was never changed, so there is nothing to restore. An assistant's call only creates an approval request for a person. Supports dry_run.",
   action: "write", minRole: "manager", ...writes, input: CancelInput, apiClientApproval: peopleDecide,
   preview: async (ctx, i) => { const cp = await campaignOf(ctx.container, ctx.tenantId!, i.id); return { id: cp.id, title: cp.title, state: cp.state, would_become: "cancelled" } },
-  handler: async (ctx, i) => campaignView(await cancelCampaign(ctx.container, ctx.tenantId!, i, actorOf(ctx))),
+  handler: async (ctx, i) => campaignViewOf(ctx.container, await cancelCampaign(ctx.container, ctx.tenantId!, i, actorOf(ctx))),
 })
 
 defineCapability({
@@ -144,5 +145,5 @@ defineCapability({
   description: "Schedules a failed campaign again after checking everything once more (same approved content and window). An assistant's call only creates an approval request for a person. Supports dry_run.",
   action: "write", minRole: "manager", ...writes, input: RetryInput, apiClientApproval: peopleDecide,
   preview: async (ctx, i) => { const cp = await campaignOf(ctx.container, ctx.tenantId!, i.id); return { id: cp.id, state: cp.state, failure: cp.failure } },
-  handler: async (ctx, i) => campaignView(await retryCampaign(ctx.container, ctx.tenantId!, i, actorOf(ctx))),
+  handler: async (ctx, i) => campaignViewOf(ctx.container, await retryCampaign(ctx.container, ctx.tenantId!, i, actorOf(ctx))),
 })

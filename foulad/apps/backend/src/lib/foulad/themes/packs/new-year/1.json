@@ -13,7 +13,7 @@
       "cta": { "label": { "en": "Shop now", "ar": "تسوّق الآن" }, "href": "/products" }
     },
     "accent": "#1B2A4A",
-    "featured": { "title": { "en": "Start the year with these", "ar": "ابدأ العام بهذه" }, "source": "top_sellers_in_stock", "product_ids": [] }
+    "featured": { "title": { "en": "Start the year with these", "ar": "ابدأ العام بهذه" }, "source": "newest_in_stock", "product_ids": [] }
   },
   "accent_options": ["#1B2A4A", "#C9A227"],
   "notes": "Gold #C9A227 is used with dark text (on-accent #111111). Packs contain no prices, discounts or claims."

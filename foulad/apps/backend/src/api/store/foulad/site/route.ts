@@ -10,7 +10,8 @@ import { liveCampaignRecord, previewCampaign, renderExtras } from "../../../../l
  * Additive (D5, SEDRA_CAMPAIGNS on): `site.campaign` is the campaign overlay live now, through the site resolver's
  * overlay slot ({ id, overlay, starts_at, ends_at } plus on_accent and limits, or null). The window is checked at read
  * time so it starts and ends on time even if the job is late. `?campaign_preview=<token>` shows one campaign's overlay
- * whatever its dates (no-store). Flag off: no field (the response is unchanged).
+ * whatever its dates (no-store); an invalid or expired token gives `campaign: null`, never an error. Flag off: no
+ * field (the response is unchanged).
  */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
@@ -26,7 +27,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     const record = campaigns && !campaignPreview ? await liveCampaignRecord(req.scope, tenant.id) : null
     const site: any = await publicSite(req.scope, tenant.id, preview, record)
     if (campaigns) {
-      if (campaignPreview) site.campaign = await previewCampaign(req.scope, tenant.id, campaignPreview)
+      // A bad or expired preview link never breaks the store: it just shows no campaign (the storefront then drops it).
+      if (campaignPreview) site.campaign = await previewCampaign(req.scope, tenant.id, campaignPreview).catch(() => null)
       else site.campaign = site.campaign ? { ...site.campaign, ...renderExtras(site.campaign.overlay) } : null
     }
     res.json({ site })

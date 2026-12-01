@@ -11,7 +11,7 @@ import { t, loc, money, fmt, type Locale } from "./i18n"
 import { Layout, ProductCard, Totals, inStockFirst, isSoldOut, variantPrice, variantStock, type Ctx } from "./views"
 import { collectionsOf, ComingSoon, ContactActions, localizedName, OrderingSoon, Pic, Sections, tx } from "./site"
 import { resolveRender } from "./theme"
-import { CampaignSlot, SectionsWithCampaign, featuredQuery, inStock, liveCampaign, type Campaign } from "./campaign"
+import { CampaignSlot, SectionsWithCampaign, campaignPreviewCookieStale, featuredQuery, inStock, liveCampaign, type Campaign } from "./campaign"
 import { setCatalogImageSizes } from "./image-sizes"
 import { storeAccountRoutes, addressLine } from "./account"
 import { safeLocalPath } from "./safe-path"
@@ -99,6 +99,8 @@ async function context(c: C) {
   const [tenant, site, cart, verification] = await Promise.all([store.tenant(), store.site(previewToken, campaignToken), cartId ? store.cart(cartId).catch(() => CART_FAILED) : null, store.verification()])
   const qLang = c.req.query("lang")
   const locale: Locale = (qLang === "ar" || qLang === "en" ? qLang : (getCookie(c, "fos_lang") as Locale)) || tenant.default_locale || "en"
+  // A preview link that no longer shows a campaign (expired, cancelled, wrong) is forgotten at once.
+  if (campaignPreviewCookieStale(campaignToken, site)) deleteCookie(c, "fos_cpreview", { path: "/" })
   let cartCount = 0
   if (cart === CART_FAILED) deleteCookie(c, "fos_cart", { path: "/" })
   else if (cart) cartCount = ((cart as any).items ?? []).reduce((s: number, i: any) => s + Number(i.quantity), 0)

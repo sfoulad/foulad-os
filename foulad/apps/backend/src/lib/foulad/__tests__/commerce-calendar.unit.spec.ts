@@ -100,6 +100,8 @@ describe("Campaign packs and overlay (D5)", () => {
       expect(p.overlay.featured!.product_ids!.length).toBeLessThanOrEqual(LIMITS.featured_max_products)
     }
     expect(packOf("bh-national-day")!.locale_first).toBe("ar")
+    expect(packOf("new-year")!.overlay.featured!.source).toBe("newest_in_stock")
+    expect(Overlay.safeParse({ announcement: { en: "x" }, featured: { source: "top_sellers_in_stock" } }).success).toBe(false)
   })
 
   it("the overlay accepts only media-library images, in-store links and at most 8 products", () => {
@@ -134,6 +136,9 @@ describe("Campaign packs and overlay (D5)", () => {
     expect(isLive({ ...cp, state: "cancelled" }, new Date("2026-12-16T10:00:00Z"))).toBe(false)
     expect(isLive({ ...cp, state: "draft" }, new Date("2026-12-16T10:00:00Z"))).toBe(false)
     expect(isLive({ ...cp, overlay: { announcement: { en: "Changed" } } }, new Date("2026-12-16T10:00:00Z"))).toBe(false)
+    // Hidden while its activation checks are failing and being retried (N3).
+    expect(isLive({ ...cp, failure: { reason: "website_unpublished", attempts: 1 } }, new Date("2026-12-16T10:00:00Z"))).toBe(false)
+    expect(isLive({ ...cp, failure: null }, new Date("2026-12-16T10:00:00Z"))).toBe(true)
   })
 })
 

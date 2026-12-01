@@ -2,7 +2,7 @@
 
 ## Unreleased (D5 Commerce Calendar and campaign packs, part 1: Core)
 
-- New modules `foulad_commerce_calendar` (events, 18-month occurrences, preferences) and `foulad_campaign` (campaigns and their append-only audit). Migrations `Migration20261201114627` and `Migration20261201114628`; migration script `seed-commerce-calendar-v1` writes Sedra's dataset v1 (global reference rows only).
+- New modules `foulad_commerce_calendar` (events, 18-month occurrences, preferences) and `foulad_campaign` (campaigns and their append-only audit). Migrations `Migration20261201114627` and `Migration20261201114628`; migration script `seed-commerce-calendar-v1` writes Sedra's dataset v1 (global reference rows only) when `SEDRA_CAMPAIGNS` is on; otherwise the sedra-campaigns job seeds it on its first tick after the flag is switched on.
 - GCC-first dataset v1: BH, QA, AE, OM, KW and SA national days, New Year, Valentine's, Mother's Day, 11.11, White Friday and Cyber Monday (rule), back to school (tentative), Ramadan, Gergaoon, Eid al-Fitr, Eid al-Adha and Hijri New Year (Hijri dates computed locally with ICU Umm al-Qura and tentative until a platform administrator confirms them), plus each business's own events and its anniversary.
 - Campaign packs `bh-national-day@1` (Arabic-first, Bahrain red #CE1126) and `new-year@1`: announcement, accent options pre-checked for contrast, compact banner, featured-products rule. No prices or claims.
 - Campaign lifecycle with snapshot approval (owner in the app, approval request for assistants), overlap refusal (409 `campaign_overlap`), stale snapshot refusal (409 `snapshot_changed`), emergency cancel, retry, failed activation after 3 attempts with a critical notification, and Hijri corrections that return linked campaigns to draft.
@@ -10,6 +10,7 @@
 - Notifications: new types `campaign` (sender `marketing`) and the `campaign_opportunity` target (used from D6).
 - Overlay through the site resolver: `publicSite(c, tenant, preview, overlay)` passes the live campaign record to `resolveSite`; the store route adds `on_accent` and `limits`.
 - Storefront (`src/campaign.tsx`): while a campaign is live, its announcement replaces the announcement bar (slot `top`), its accent overrides `--accent` only with ≥ 4.5:1 text, and a compact banner (≤ 140 px at 375 px) and up to 8 in-stock featured products follow the hero (slot `after_hero`). No script, no animation, no CSS without a campaign: the 7 legacy themes stay byte-identical. `?campaign_preview=<token>` previews one campaign for an hour.
+- Review round (#123): an invalid or expired `campaign_preview` token gives `campaign: null` (never an error) and the storefront clears its preview cookie; an overlay is hidden while its activation checks fail; each state change and its audit row commit in one transaction; the admin calendar routes and the seed script follow `SEDRA_CAMPAIGNS` (the job seeds the calendar when the flag is on); the site edge rule is never revalidated in the background or served stale (a cancel shows within about 60 s); cancelled occurrences are refused (409 `occurrence_cancelled`) and campaign views show `occurrence_status`; featured source `top_sellers_in_stock` is renamed `newest_in_stock` (what it does).
 
 ## Unreleased (Apple Foundation Models contract, Core side: D7)
 

@@ -130,3 +130,7 @@ cached for up to 60 s):
 
 Without a live campaign nothing is rendered and no CSS is added. `?campaign_preview=<token>` (from
 `campaigns/{id}/preview-token`) sets a one-hour `fos_cpreview` cookie and shows that campaign whatever its dates.
+When the preview link no longer brings back a campaign (expired, cancelled or wrong), the cookie is cleared at once
+and the store renders normally. The site read (`/store/sedra/site`) is cached at the edge for at most 60 s and is
+never revalidated in the background or served stale on error, so a cancelled or ended campaign disappears within
+about a minute; `campaign_preview` reads are never cached.

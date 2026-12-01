@@ -112,6 +112,18 @@ medusaIntegrationTestRunner({
         expect(fromPack.status).toBe(200)
         expect(fromPack.data).toMatchObject({ state: "draft", revision: 1, pack: { id: "bh-national-day", version: 1 }, starts_at: "2026-12-15T21:00:00.000Z", ends_at: "2026-12-17T21:00:00.000Z", timezone: "Asia/Bahrain", on_accent: "#FFFFFF" })
         expect(fromPack.data.overlay.announcement.ar).toBeTruthy()
+        expect(fromPack.data.occurrence_status).toBe("confirmed")
+        const ramadan = (await api.get(`${P("campco")}/calendar/upcoming?from=2027-02-01&to=2027-02-28`, H(ctx.tok_viewer))).data.items.find((i: any) => i.event_key === "ramadan" && i.country === "BH")
+        // Hijri windows are still in the future here; the view says the dates are tentative (N8).
+        const ram = await draft(ctx.tok_manager, { title: "Ramadan", occurrence_id: ramadan.occurrence_id, overlay: { announcement: { en: "Ramadan Kareem", ar: "رمضان كريم" } } })
+        expect(ram.data.occurrence_status).toBe("tentative")
+        const prevSch = await api.post(`${P("campco")}/campaigns/${ram.data.id}/schedule`, { if_revision: 1, dry_run: true }, H(ctx.tok_owner))
+        expect(prevSch.data.preview.occurrence_status).toBe("tentative")
+        // A cancelled occurrence cannot start a campaign (N8).
+        await (getContainer().resolve(COMMERCE_CALENDAR_MODULE) as any).updateCalendarOccurrences({ id: occ.occurrence_id, status: "cancelled" })
+        const refused = await draft(ctx.tok_manager, { pack_id: "bh-national-day", occurrence_id: occ.occurrence_id })
+        expect(refused.status).toBe(409)
+        expect(refused.data.error.details.reason).toBe("occurrence_cancelled")
 
         // A short real window, so the storefront's read-time check is observed without the job.
         const cp = (await draft(ctx.tok_manager, { pack_id: "new-year", starts_at: iso(4000), ends_at: iso(9000), timezone: "Asia/Bahrain" })).data
@@ -121,7 +133,11 @@ medusaIntegrationTestRunner({
         const pv = await api.get(`/store/sedra/site?campaign_preview=${token}`, S(ctx.pk))
         expect(pv.headers["cache-control"]).toBe("no-store")
         expect(pv.data.site.campaign).toMatchObject({ id: cp.id, overlay: { accent: "#1B2A4A" }, on_accent: "#FFFFFF", limits: { banner_max_height_mobile_px: 140 } })
-        expect((await api.get(`/store/sedra/site?campaign_preview=cp_wrong`, S(ctx.pk))).status).toBe(401)
+        // A bad or stale preview link never breaks the store (N2): the site is served, with no campaign.
+        const bad = await api.get(`/store/sedra/site?campaign_preview=cp_wrong_token_value`, S(ctx.pk))
+        expect(bad.status).toBe(200)
+        expect(bad.data.site.campaign).toBeNull()
+        expect(bad.data.site.config).toBeTruthy()
         expect((await site()).campaign).toBeNull()
 
         expect((await api.post(`${P("campco")}/campaigns/${cp.id}/schedule`, { if_revision: 1 }, H(ctx.tok_manager))).status).toBe(403)
@@ -146,6 +162,7 @@ medusaIntegrationTestRunner({
         expect(tick.expired).toBeGreaterThanOrEqual(1)
         const h = await api.get(`${P("campco")}/campaigns/${cp.id}/history`, H(ctx.tok_viewer))
         expect(h.data.events.map((e: any) => e.to)).toEqual(["draft", "scheduled", "expired"])
+        expect(new Set(h.data.events.map((e: any) => e.revision)).size).toBe(1)
         expect(h.data.events[1]).toMatchObject({ reason: "approved", actor_type: "user", actor_id: ctx.owner, channel: "app" })
         expect(await websiteHash(ctx.t.id)).toEqual(ctx.before)
       })
@@ -189,7 +206,10 @@ medusaIntegrationTestRunner({
         const s = await getSite(c, ctx.t.id)
         await web.updateWebsites({ id: s.id, published_version: 0 })
         const t0 = Date.now()
+        expect((await site()).campaign?.id).toBe(cp.id)
         expect((await runCampaignTick(c, new Date(t0))).retrying).toBe(1)
+        // Hidden while its activation checks fail (N3).
+        expect((await site()).campaign).toBeNull()
         expect((await runCampaignTick(c, new Date(t0 + 60_000))).retrying).toBe(0)
         expect((await runCampaignTick(c, new Date(t0 + 5 * 60_000 + 1000))).retrying).toBe(1)
         expect((await runCampaignTick(c, new Date(t0 + 10 * 60_000 + 2000))).failed).toBe(1)

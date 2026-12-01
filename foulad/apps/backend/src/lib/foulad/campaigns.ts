@@ -1,9 +1,10 @@
 import crypto from "crypto"
 import { z } from "zod"
-import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, generateEntityId } from "@medusajs/framework/utils"
 import bhNationalDay1 from "./themes/packs/bh-national-day/1.json"
 import newYear1 from "./themes/packs/new-year/1.json"
 import { CAMPAIGN_MODULE } from "../../modules/campaign"
+import { COMMERCE_CALENDAR_MODULE } from "../../modules/commerce-calendar"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { WEBSITE_MODULE } from "../../modules/website"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
@@ -58,7 +59,8 @@ export const Overlay = z.object({
   banner: z.object({ title: Tr(60), subtitle: T(120).optional(), image_url: mediaUrl.optional(), cta: z.object({ label: Tr(30), href: storeHref }).strict().optional() }).strict().nullable().optional(),
   featured: z.object({
     title: T(60).optional(),
-    source: z.enum(["merchant_pick", "top_sellers_in_stock", "category"]),
+    /** newest_in_stock: the newest products that are available (sold-out ones are never featured). */
+    source: z.enum(["merchant_pick", "newest_in_stock", "category"]),
     product_ids: z.array(pid).max(LIMITS.featured_max_products).optional(),
     category_id: pid.optional(),
   }).strict().nullable().optional(),
@@ -93,10 +95,23 @@ export function snapshotHash(cp: any) {
   return sha(JSON.stringify({ overlay: o, starts_at: iso(cp.starts_at), ends_at: iso(cp.ends_at), timezone: cp.timezone, pack: cp.pack_id ? `${cp.pack_id}@${cp.pack_version}` : null }))
 }
 
-export function campaignView(cp: any, now = new Date()) {
+/** Statuses (confirmed, tentative, cancelled) of the calendar occurrences behind these campaigns. */
+export async function occurrenceStatuses(c: C, rows: any[]): Promise<Map<string, string>> {
+  const ids = [...new Set(rows.map((r) => r.occurrence_id).filter(Boolean))]
+  if (!ids.length) return new Map()
+  const occ = await c.resolve(COMMERCE_CALENDAR_MODULE).listCalendarOccurrences({ id: ids }, { take: ids.length, select: ["id", "status"] })
+  return new Map(occ.map((o: any) => [o.id, o.status]))
+}
+/** One campaign's view with the status of its calendar occurrence (tentative dates are shown as such). */
+export async function campaignViewOf(c: C, cp: any) {
+  return campaignView(cp, new Date(), (await occurrenceStatuses(c, [cp])).get(cp.occurrence_id) ?? null)
+}
+
+export function campaignView(cp: any, now = new Date(), occurrenceStatus: string | null = null) {
   const inWindow = +new Date(cp.starts_at) <= +now && +now < +new Date(cp.ends_at)
   return {
     id: cp.id, title: cp.title, state: cp.state, revision: cp.revision, pack: cp.pack_id ? { id: cp.pack_id, version: cp.pack_version } : null, occurrence_id: cp.occurrence_id,
+    occurrence_status: cp.occurrence_id ? occurrenceStatus : null,
     overlay: cp.overlay, on_accent: cp.overlay?.accent ? onAccent(cp.overlay.accent) : null, starts_at: iso(cp.starts_at), ends_at: iso(cp.ends_at), timezone: cp.timezone,
     approved: cp.snapshot_hash ? { by: cp.approved_by, at: iso(cp.approved_at), approval_id: cp.approval_id } : null,
     failure: cp.failure ?? null, activated_at: iso(cp.activated_at), ended_at: iso(cp.ended_at),
@@ -119,7 +134,12 @@ export async function campaignOf(c: C, tenantId: string, id: string) {
 }
 
 async function record(c: C, cp: any, from: string | null, to: string, actor: CampaignActor, reason?: string | null, details?: any) {
-  await svcOf(c).createCampaignEvents({ tenant_id: cp.tenant_id, campaign_id: cp.id, from_state: from, to_state: to, revision: cp.revision, actor_type: actor.type, actor_id: actor.id, channel: actor.channel, reason: reason ?? null, details: details ?? null, at: new Date() })
+  await recordIn(pgOf(c), cp, from, to, actor, reason, details)
+}
+/** Writes one audit row with the given connection or transaction (so a state change and its audit commit together). */
+async function recordIn(db: any, cp: any, from: string | null, to: string, actor: CampaignActor, reason?: string | null, details?: any) {
+  await db.raw(`insert into "foulad_campaign_event" ("id", "tenant_id", "campaign_id", "from_state", "to_state", "revision", "actor_type", "actor_id", "channel", "reason", "details", "at", "created_at", "updated_at") values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, now(), now(), now())`,
+    [generateEntityId(undefined, "campev"), cp.tenant_id, cp.id, from, to, cp.revision, actor.type, actor.id, actor.channel, reason ?? null, details == null ? null : JSON.stringify(details)])
 }
 
 const COLS = new Set(["state", "revision", "title", "overlay", "starts_at", "ends_at", "timezone", "snapshot_hash", "approval_id", "approved_by", "approved_at", "failure", "activated_at", "ended_at", "preview_token_hash", "preview_expires_at", "occurrence_id"])
@@ -140,10 +160,13 @@ async function cas(db: any, cp: any, set: Record<string, unknown>) {
 }
 const pgOf = (c: C) => c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
 
+/** A state change and its audit row, in one transaction (both or neither). */
 async function transition(c: C, cp: any, to: State, set: Record<string, unknown>, actor: CampaignActor, reason?: string | null, details?: any) {
-  const row = await cas(pgOf(c), cp, { ...set, state: to })
-  await record(c, row, cp.state, to, actor, reason, details)
-  return row
+  return pgOf(c).transaction(async (trx: any) => {
+    const row = await cas(trx, cp, { ...set, state: to })
+    await recordIn(trx, row, cp.state, to, actor, reason, details)
+    return row
+  })
 }
 
 /* ------------------------------------------------------------------ validation */
@@ -187,6 +210,7 @@ export async function createCampaign(c: C, tenantId: string, input: z.infer<type
   const pack = input.pack_id ? packOf(input.pack_id, input.pack_version) : null
   if (input.pack_id && !pack) throw new FouladError("not_found", "Campaign pack not found")
   const occ = input.occurrence_id ? await occurrenceFor(c, tenantId, input.occurrence_id) : null
+  if (occ?.status === "cancelled") throw new FouladError("conflict", "This event was cancelled for this year", { reason: "occurrence_cancelled" })
   const t = await c.resolve(TENANT_MODULE).retrieveTenant(tenantId)
   const w = occ ? windowOf(occ) : null
   const timezone = input.timezone ?? w?.timezone ?? t.timezone ?? "Asia/Bahrain"
@@ -225,7 +249,8 @@ export async function updateCampaign(c: C, tenantId: string, input: z.infer<type
 
 export async function listCampaigns(c: C, tenantId: string, q: { state?: State[]; limit?: number } = {}) {
   const rows = await svcOf(c).listCampaigns({ tenant_id: tenantId, ...(q.state?.length ? { state: q.state } : {}) }, { take: q.limit ?? 50, order: { starts_at: "DESC" } })
-  return rows.map((r: any) => campaignView(r))
+  const occ = await occurrenceStatuses(c, rows)
+  return rows.map((r: any) => campaignView(r, new Date(), occ.get(r.occurrence_id) ?? null))
 }
 
 export async function historyOf(c: C, tenantId: string, id: string) {
@@ -250,13 +275,15 @@ export async function campaignPreviewToken(c: C, tenantId: string, id: string) {
  * Overlap guard and state change in one transaction under a per-business advisory lock, so two approvals at the
  * same moment cannot both schedule overlapping campaigns.
  */
-async function scheduleLocked(c: C, cp: any, set: Record<string, unknown>) {
+async function scheduleLocked(c: C, cp: any, set: Record<string, unknown>, audit: { actor: CampaignActor; reason: string; details?: (row: any) => any }) {
   return pgOf(c).transaction(async (trx: any) => {
     await trx.raw("select pg_advisory_xact_lock(hashtext(?))", [`sedra-campaign:${cp.tenant_id}`])
     const r = await trx.raw(`select id, title, starts_at, ends_at from "foulad_campaign" where tenant_id = ? and id <> ? and state in ('scheduled', 'active') and deleted_at is null and starts_at < ? and ends_at > ? limit 1`, [cp.tenant_id, cp.id, new Date(cp.ends_at), new Date(cp.starts_at)])
     const o = r.rows?.[0]
     if (o) throw new FouladError("conflict", "Another campaign already runs in this period", { reason: "campaign_overlap", campaign_id: o.id, title: o.title, starts_at: iso(o.starts_at), ends_at: iso(o.ends_at) })
-    return cas(trx, cp, { ...set, state: "scheduled" })
+    const row = await cas(trx, cp, { ...set, state: "scheduled" })
+    await recordIn(trx, row, cp.state, "scheduled", audit.actor, audit.reason, audit.details?.(row) ?? null)
+    return row
   })
 }
 
@@ -288,8 +315,8 @@ export async function scheduleCampaign(c: C, tenantId: string, input: z.infer<ty
     const [apr] = await c.resolve(AGENT_GOVERNANCE_MODULE).listApprovalRequests({ id: opts.approvalId }, { take: 1 })
     if (apr?.decided_by) approvedBy = `user:${apr.decided_by}`
   }
-  const row = await scheduleLocked(c, cp, { snapshot_hash: snapshotHash(cp), approval_id: opts.approvalId ?? null, approved_by: approvedBy, approved_at: new Date(), failure: null })
-  await record(c, row, cp.state, "scheduled", actor, "approved", { approval_id: opts.approvalId ?? null, approved_by: approvedBy, snapshot_hash: row.snapshot_hash })
+  const row = await scheduleLocked(c, cp, { snapshot_hash: snapshotHash(cp), approval_id: opts.approvalId ?? null, approved_by: approvedBy, approved_at: new Date(), failure: null },
+    { actor, reason: "approved", details: (r) => ({ approval_id: opts.approvalId ?? null, approved_by: approvedBy, snapshot_hash: r.snapshot_hash }) })
   return row
 }
 
@@ -329,17 +356,20 @@ export async function retryCampaign(c: C, tenantId: string, input: z.infer<typeo
   if (cp.state !== "failed") throw new FouladError("conflict", "Only a failed campaign can be retried", { reason: "invalid_state", state: cp.state })
   if (!cp.snapshot_hash || snapshotHash(cp) !== cp.snapshot_hash) throw new FouladError("conflict", "The campaign is not the one that was approved", { reason: "snapshot_changed" })
   await checkRunnable(c, cp, now)
-  const row = await scheduleLocked(c, cp, { failure: null })
-  await record(c, row, "failed", "scheduled", actor, "retried")
+  const row = await scheduleLocked(c, cp, { failure: null }, { actor, reason: "retried" })
   await resolveNotificationActions(c, [`campaign:${cp.id}`])
   return row
 }
 
 /* ------------------------------------------------------------------ storefront (read time) */
 
-/** Whether a campaign may be shown now: scheduled or active, inside its window, and still the approved snapshot. */
+/**
+ * Whether a campaign may be shown now: scheduled or active, inside its window, still the approved snapshot, and not
+ * failing its activation checks (hidden while they are retried; shown again once a check passes).
+ */
 export function isLive(cp: any, now = new Date()) {
   if (cp.state !== "scheduled" && cp.state !== "active") return false
+  if (Number(cp.failure?.attempts ?? 0) > 0) return false
   if (!(+new Date(cp.starts_at) <= +now && +now < +new Date(cp.ends_at))) return false
   try { return !!cp.snapshot_hash && snapshotHash(cp) === cp.snapshot_hash } catch { return false }
 }
