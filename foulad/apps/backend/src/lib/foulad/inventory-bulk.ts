@@ -3,7 +3,7 @@ import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { batchInventoryItemLevelsWorkflow } from "@medusajs/medusa/core-flows"
 import { TenantScope, scopedProductIds } from "./scope"
 import { FouladError } from "./errors"
-import { kvGet, kvSet, withLock } from "./onboarding/kv"
+import { KvUnavailable, kvDel, kvGet, kvSet, withLock } from "./onboarding/kv"
 
 /**
  * Bulk stock updates (inventory.levels.bulk_set, CSV import and export for the Sedra app).
@@ -22,7 +22,7 @@ export const MAX_STOCK = 1_000_000
 export const CSV_MAX_BYTES = 512 * 1024
 export const PREVIEW_TTL_S = 30 * 60
 
-type Ctx = { container: any; tenantId: string | null; vendorId?: string | null; actor?: any }
+type Ctx = { container: any; tenantId: string | null; vendorId?: string | null; actor?: any; idempotencyKey?: string | null }
 
 export type BulkRowInput = { variant_id?: string; sku?: string; location_id?: string; location_code?: string; stocked_quantity?: number; adjust_by?: number }
 
@@ -55,7 +55,7 @@ export const ROW_REASON_TEXT: Record<RowReason, { en: string; ar: string }> = {
   quantity_too_large: { en: "The quantity is too large (at most 1,000,000)", ar: "الكمية كبيرة جدًا (الحد الأقصى 1,000,000)" },
   missing_variant: { en: "Give a SKU or a variant id", ar: "أدخل رمز الصنف أو معرّفه" },
   missing_quantity: { en: "Give a quantity or an adjustment", ar: "أدخل الكمية أو مقدار التعديل" },
-  both_quantity_and_adjust: { en: "Give either a quantity or an adjustment, not both", ar: "أدخل الكمية أو مقدار التعديل، وليس كليهما" },
+  both_quantity_and_adjust: { en: "Give either a quantity or an adjustment, not both", ar: "أدخل الكمية أو مقدار التعديل\u060C وليس كليهما" },
   invalid_quantity: { en: "The quantity must be a whole number", ar: "يجب أن تكون الكمية عددًا صحيحًا" },
   invalid_row: { en: "This row could not be read", ar: "تعذّرت قراءة هذا السطر" },
 }
@@ -210,7 +210,9 @@ export async function planBulkSet(ctx: Ctx, input: { rows: (BulkRowInput & { lin
     Object.assign(base, { before, reserved, after, _item: item.inventory_item_id, _exists: !!lvl })
     if (after < 0) return fail(rowError("negative_stock", `Stock would be ${after} (current ${before})`))
     if (after > MAX_STOCK) return fail(rowError("quantity_too_large"))
-    if (after < reserved) return fail(rowError("below_reserved", `Stock would be ${after} but ${reserved} are reserved for orders`))
+    // Lowering stock below what orders already reserved is refused; leaving it unchanged or raising it (an oversold
+    // item being restocked) is always allowed.
+    if (after < reserved && after < before) return fail(rowError("below_reserved", `Stock would be ${after} but ${reserved} are reserved for orders`))
     return { ...base, status: after === before && lvl ? "unchanged" : "change" }
   })
 
@@ -240,35 +242,99 @@ export function publicPlan(plan: Plan) {
   }
 }
 
+const APPLYING_TTL_S = 10 * 60
+const APPLIED_TTL_S = 7 * 24 * 3600 // as long as idempotency records are kept
+
+function bulkInvalid(plan: Plan) {
+  const p = publicPlan(plan)
+  return new FouladError("invalid_input", `${plan.counts.errors} of ${plan.counts.rows} rows are invalid; nothing was changed`,
+    { reason: "bulk_rows_invalid", counts: plan.counts, errors: p.errors.slice(0, BULK_MAX_ROWS) },
+    { en: "Some rows have problems. Nothing was changed. Fix them and try again", ar: "بعض الأسطر فيها مشكلات. لم يتغيّر شيء. صحّحها وحاول مرة أخرى" })
+}
+
 /**
- * Applies a batch: re-plans against current stock under a per-business lock, refuses the whole batch when any row
- * is invalid, then writes every change in one workflow (rolled back as a whole on failure).
+ * Runs `job` holding Medusa's own locks on the inventory items (the same keys, without a prefix, that cart and
+ * order reservations and stock adjustments take), so no reservation or adjustment changes these items between
+ * planning and writing. Without a locking module (unit tests) the job runs directly.
  */
-export async function applyBulkSet(ctx: Ctx, input: { rows: BulkRowInput[]; default_location_id?: string }) {
-  return withLock(ctx.container, `inventory-bulk:${ctx.tenantId}`, async () => {
-    const plan = await planBulkSet(ctx, input)
-    if (!plan.valid) {
-      const p = publicPlan(plan)
-      throw new FouladError("invalid_input", `${plan.counts.errors} of ${plan.counts.rows} rows are invalid; nothing was changed`,
-        { reason: "bulk_rows_invalid", counts: plan.counts, errors: p.errors.slice(0, BULK_MAX_ROWS) },
-        { en: "Some rows have problems. Nothing was changed. Fix them and try again", ar: "بعض الأسطر فيها مشكلات. لم يتغيّر شيء. صحّحها وحاول مرة أخرى" })
+async function withInventoryItemLocks<T>(c: any, itemIds: string[], job: () => Promise<T>): Promise<T> {
+  let locking: any = null
+  try { locking = c.resolve(Modules.LOCKING) } catch {}
+  const keys = [...new Set(itemIds.filter(Boolean))].sort()
+  if (!locking?.execute || !keys.length) return job()
+  return locking.execute(keys, job, { timeout: 30 })
+}
+
+async function kvStrict<T>(fn: () => Promise<T>): Promise<T> {
+  try { return await fn() } catch (e) {
+    if (e instanceof KvUnavailable) throw new FouladError("unavailable", "Stock updates are temporarily unavailable; nothing was changed", { reason: "idempotency_store_unavailable" })
+    throw e
+  }
+}
+
+/**
+ * Applies a batch, at most once per idempotency key:
+ * 1. Under a per-business lock, the request is claimed atomically (business, caller, idempotency key). A second
+ *    apply with the same key (a concurrent retry, or the same import preview token) never writes again: it gets
+ *    409 `already_applied` with the first result (or `apply_in_progress`), and a different input with the same key
+ *    gets `idempotency_conflict`. This closes the window before the pipeline stores its idempotency record.
+ * 2. Under Medusa's locks on the affected inventory items, the batch is re-planned against current stock, refused
+ *    as a whole when any row is invalid, then written in one workflow (rolled back as a whole on failure).
+ * A failed apply releases its claim so the caller can retry with the same key.
+ */
+export async function applyBulkSet(ctx: Ctx, input: { rows: BulkRowInput[]; default_location_id?: string; note?: string }) {
+  const c = ctx.container
+  return withLock(c, `inventory-bulk:${ctx.tenantId}`, async () => {
+    const claimKey = ctx.idempotencyKey ? `inventory-bulk-apply:${ctx.tenantId}:${actorKey(ctx.actor)}:${sha(ctx.idempotencyKey)}` : null
+    const requestHash = sha(JSON.stringify(input))
+    if (claimKey) {
+      const prev: any = await kvStrict(() => kvGet(c, claimKey, true))
+      if (prev) {
+        if (prev.h !== requestHash) throw new FouladError("idempotency_conflict", "idempotency_key was already used with a different request")
+        if (prev.state === "done") {
+          throw new FouladError("conflict", "This batch was already applied; nothing was changed again", { reason: "already_applied", result: prev.result },
+            { en: "These stock changes were already saved", ar: "تم حفظ تغييرات المخزون هذه من قبل" })
+        }
+        throw new FouladError("conflict", "This batch is being applied; try again shortly", { reason: "apply_in_progress" },
+          { en: "These stock changes are being saved. Try again shortly", ar: "يجري حفظ تغييرات المخزون هذه. حاول مرة أخرى بعد قليل" })
+      }
+      await kvStrict(() => kvSet(c, claimKey, { h: requestHash, state: "applying" }, APPLYING_TTL_S, true))
     }
-    const changes = plan.rows.filter((r) => r.status === "change")
-    const create = changes.filter((r) => !r._exists).map((r) => ({ inventory_item_id: r._item!, location_id: r.location_id!, stocked_quantity: r.after! }))
-    const update = changes.filter((r) => r._exists).map((r) => ({ inventory_item_id: r._item!, location_id: r.location_id!, stocked_quantity: r.after! }))
-    if (create.length || update.length) await batchInventoryItemLevelsWorkflow(ctx.container).run({ input: { create, update, delete: [] } as any })
-    const p = publicPlan(plan)
-    return {
-      applied: true,
-      counts: { rows: plan.counts.rows, updated: update.length, created_levels: create.length, unchanged: plan.counts.unchanged },
-      rows: p.rows.map(({ error, ...r }) => r),
+    try {
+      const first = await planBulkSet(ctx, input)
+      if (!first.valid) throw bulkInvalid(first)
+      const locked = first.rows.map((r) => r._item!).filter(Boolean)
+      const result = await withInventoryItemLocks(c, locked, async () => {
+        const plan = await planBulkSet(ctx, input)
+        if (!plan.valid) throw bulkInvalid(plan)
+        const lockedSet = new Set(locked)
+        if (plan.rows.some((r) => r._item && !lockedSet.has(r._item))) {
+          throw new FouladError("conflict", "The catalog changed while applying; nothing was changed. Try again", { reason: "inventory_changed" })
+        }
+        const changes = plan.rows.filter((r) => r.status === "change")
+        const create = changes.filter((r) => !r._exists).map((r) => ({ inventory_item_id: r._item!, location_id: r.location_id!, stocked_quantity: r.after! }))
+        const update = changes.filter((r) => r._exists).map((r) => ({ inventory_item_id: r._item!, location_id: r.location_id!, stocked_quantity: r.after! }))
+        if (create.length || update.length) await batchInventoryItemLevelsWorkflow(c).run({ input: { create, update, delete: [] } as any })
+        const p = publicPlan(plan)
+        return {
+          applied: true,
+          counts: { rows: plan.counts.rows, updated: update.length, created_levels: create.length, unchanged: plan.counts.unchanged },
+          rows: p.rows.map(({ error, ...r }) => r),
+        }
+      })
+      // Written changes are never undone; if recording the claim fails it simply expires after APPLYING_TTL_S.
+      if (claimKey) await kvSet(c, claimKey, { h: requestHash, state: "done", result }, APPLIED_TTL_S).catch(() => {})
+      return result
+    } catch (e) {
+      if (claimKey) await kvDel(c, claimKey)
+      throw e
     }
   }, 30)
 }
 
 /* ---------------------------------------------------------------- CSV */
 
-const BIDI_AND_ZW = /[​-‏‪-‮⁦-⁩﻿\u0000]/g
+const BIDI_AND_ZW = /[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF\u0000]/g
 const ARABIC_DIGITS: Record<string, string> = {}
 for (let i = 0; i < 10; i++) { ARABIC_DIGITS[String.fromCharCode(0x0660 + i)] = String(i); ARABIC_DIGITS[String.fromCharCode(0x06f0 + i)] = String(i) }
 
@@ -277,7 +343,7 @@ export const cleanCell = (s: string) => s.replace(BIDI_AND_ZW, "").trim()
 
 /** Parses a whole number written with Latin, Arabic-Indic or Eastern Arabic-Indic digits ("+5", "-3", "١٢"). */
 export function parseIntCell(raw: string): number | null {
-  const s = cleanCell(raw).replace(/[٠-٩۰-۹]/g, (d) => ARABIC_DIGITS[d]).replace(/^−/, "-")
+  const s = cleanCell(raw).replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (d) => ARABIC_DIGITS[d]).replace(/^\u2212/, "-")
   if (!/^[+-]?\d{1,9}$/.test(s)) return null
   return Number(s)
 }
@@ -326,6 +392,9 @@ const HEADER_ALIASES: Record<"sku" | "variant_id" | "quantity" | "adjust" | "loc
   location: ["location", "location_id", "location code", "location_code", "الموقع", "رمز الموقع"],
 }
 const normHeader = (h: string) => cleanCell(h).toLocaleLowerCase().replace(/[\s_]+/g, " ").trim()
+/** Normalised header names per column, computed once. */
+const HEADER_SETS = (Object.entries(HEADER_ALIASES) as [keyof typeof HEADER_ALIASES, string[]][]).map(([k, names]) => [k, new Set(names.map(normHeader))] as const)
+export const CSV_MAX_HEADER_CELLS = 100
 
 export type CsvParse = {
   delimiter: string
@@ -342,20 +411,24 @@ export type CsvParse = {
  */
 export function parseInventoryCsv(text: string): CsvParse {
   if (Buffer.byteLength(text, "utf8") > CSV_MAX_BYTES) throw new FouladError("invalid_input", `The file is larger than ${CSV_MAX_BYTES / 1024} KB`, { reason: "csv_too_large", max_bytes: CSV_MAX_BYTES }, CSV_TEXT.csv_too_large)
-  if (text.includes("�")) throw new FouladError("invalid_input", "The file is not valid UTF-8 text", { reason: "csv_not_utf8" }, CSV_TEXT.csv_not_utf8)
-  const body = text.replace(/^﻿/, "")
+  // Lone surrogates (not well-formed UTF-16) and replacement characters both mean the bytes were not UTF-8 text.
+  if (!isWellFormed(text) || text.includes("\uFFFD")) throw new FouladError("invalid_input", "The file is not valid UTF-8 text", { reason: "csv_not_utf8" }, CSV_TEXT.csv_not_utf8)
+  const body = text.replace(/^\uFEFF/, "")
   const firstLine = body.split(/\r\n|\n|\r/, 1)[0] ?? ""
-  const delimiter = [",", ";", "\t", "،"].map((d) => [d, firstLine.split(d).length] as const).sort((a, b) => b[1] - a[1])[0][0]
+  const delimiter = [",", ";", "\t", "\u060C"].map((d) => [d, firstLine.split(d).length] as const).sort((a, b) => b[1] - a[1])[0][0]
   const all = parseCsvText(body, delimiter).filter((r) => r.cells.some((x) => cleanCell(x) !== ""))
   if (!all.length) throw new FouladError("invalid_input", "The file is empty", { reason: "csv_empty" }, CSV_TEXT.csv_empty)
+  if (all[0].cells.length > CSV_MAX_HEADER_CELLS) {
+    throw new FouladError("invalid_input", `The header row has more than ${CSV_MAX_HEADER_CELLS} columns`, { reason: "csv_missing_columns", max_columns: CSV_MAX_HEADER_CELLS }, CSV_TEXT.csv_missing_columns)
+  }
   const header = all[0].cells.map(normHeader)
   const columns: CsvParse["columns"] = {}
-  for (const [k, names] of Object.entries(HEADER_ALIASES) as [keyof typeof HEADER_ALIASES, string[]][]) {
-    const idx = header.findIndex((h) => names.map(normHeader).includes(h))
+  for (const [k, names] of HEADER_SETS) {
+    const idx = header.findIndex((h) => names.has(h))
     if (idx >= 0) columns[k] = idx
   }
   if ((columns.sku === undefined && columns.variant_id === undefined) || (columns.quantity === undefined && columns.adjust === undefined)) {
-    throw new FouladError("invalid_input", "The header row must name a sku (or variant_id) column and a quantity (or adjust) column", { reason: "csv_missing_columns", found: header }, CSV_TEXT.csv_missing_columns)
+    throw new FouladError("invalid_input", "The header row must name a sku (or variant_id) column and a quantity (or adjust) column", { reason: "csv_missing_columns", found: header.map((h) => h.slice(0, 64)) }, CSV_TEXT.csv_missing_columns)
   }
   const data = all.slice(1)
   if (!data.length) throw new FouladError("invalid_input", "The file has no rows after the header", { reason: "csv_empty" }, CSV_TEXT.csv_empty)
@@ -395,6 +468,13 @@ export const CSV_TEXT = {
   preview_expired: { en: "This preview expired. Upload the file again", ar: "انتهت صلاحية هذه المعاينة. ارفع الملف مرة أخرى" },
 } as const
 
+/** String.prototype.isWellFormed (Node 20+), with a fallback: no unpaired UTF-16 surrogates. */
+export function isWellFormed(text: string): boolean {
+  const f = (text as any).isWellFormed
+  if (typeof f === "function") return f.call(text)
+  return !/[\uD800-\uDFFF]/.test(text.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, ""))
+}
+
 /** Strict UTF-8 decoding of base64 file bytes (invalid sequences are refused, never replaced). */
 export function decodeCsvBase64(b64: string): string {
   const bytes = Buffer.from(b64, "base64")
@@ -412,7 +492,7 @@ export function csvCell(v: unknown): string {
   if (typeof v === "number") return String(v)
   let s = String(v)
   if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`
-  return /[",;\r\n\t،]/.test(s) || s !== s.trim() ? `"${s.replace(/"/g, '""')}"` : s
+  return /[",;\r\n\t\u060C]/.test(s) || s !== s.trim() ? `"${s.replace(/"/g, '""')}"` : s
 }
 
 export const EXPORT_COLUMNS = ["sku", "variant_id", "product", "variant", "location", "location_name", "quantity", "reserved", "available"] as const
@@ -421,7 +501,7 @@ export const EXPORT_COLUMNS = ["sku", "variant_id", "product", "variant", "locat
 export function toInventoryCsv(rows: { sku: string | null; variant_id: string; product: string | null; variant: string | null; location_id: string; location_name: string | null; stocked_quantity: number; reserved_quantity: number; available_quantity: number }[]) {
   const lines = [EXPORT_COLUMNS.join(",")]
   for (const r of rows) lines.push([r.sku, r.variant_id, r.product, r.variant, r.location_id, r.location_name, r.stocked_quantity, r.reserved_quantity, r.available_quantity].map(csvCell).join(","))
-  return "﻿" + lines.join("\r\n") + "\r\n"
+  return "\uFEFF" + lines.join("\r\n") + "\r\n"
 }
 
 /* ---------------------------------------------------------------- import previews (app) */

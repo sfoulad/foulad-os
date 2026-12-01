@@ -41,12 +41,15 @@ Input (strict):
   marked `sedra_default`, else the oldest warehouse, which is the one created with the business).
 - `note`: optional, kept in the audit row.
 
-Rules: stock never goes below 0 and never below the quantity reserved for orders (`below_reserved`). A
-variation and location may appear once per batch.
+Rules: stock never goes below 0. A row that would **lower** stock below the quantity reserved for orders is refused
+(`below_reserved`); leaving it unchanged or raising it is always allowed, so an oversold item can be restocked step
+by step. A variation and location may appear once per batch.
 
 **Atomicity: all or nothing.** If any row is invalid, nothing is written and every row's problem is reported. A
 valid batch is written in one workflow run (existing levels updated, missing levels created), which rolls back as a
-whole if the write fails. Apply re-checks every row against current stock under a per-business lock. Why: a stock
+whole if the write fails. Apply re-checks every row against current stock while holding a per-business lock and the
+commerce engine's own locks on the affected inventory items (the locks that order reservations take), so no order
+can reserve those items between the check and the write. Why: a stock
 count is usually one document (one shelf count, one supplier delivery). Applying part of it leaves the
 merchant unsure which rows landed, and retrying a partial batch with `adjust_by` rows would apply them twice.
 
@@ -84,7 +87,10 @@ Invalid batch on apply: 400 `invalid_input`, `details.reason: "bulk_rows_invalid
 changed. Fix them and try again" / ar "بعض الأسطر فيها مشكلات. لم يتغيّر شيء. صحّحها وحاول مرة أخرى".
 
 Idempotency and audit: the standard pipeline. Repeating the same `idempotency_key` with the same input returns the
-stored result (`status: "replayed"`); a different input is 409 `idempotency_conflict`. Each batch writes **one**
+stored result (`status: "replayed"`); a different input is 409 `idempotency_conflict`. The key is also claimed
+atomically before planning, so two calls racing with the same key write once: the other gets 409 `already_applied`
+with the first result in `details.result` (or `apply_in_progress` while the first is still writing). A failed
+apply releases the claim, so the same key can be retried. Each batch writes **one**
 audit row (`dry_run` or `success`) with the input and `result_summary.counts`.
 
 ### Per-row reasons (`error.reason`)
@@ -106,8 +112,17 @@ audit row (`dry_run` or `success`) with the input and `result_summary.counts`.
 | `invalid_quantity` (CSV) | The quantity must be a whole number | يجب أن تكون الكمية عددًا صحيحًا |
 | `invalid_row` (CSV) | This row could not be read | تعذّرت قراءة هذا السطر |
 
-Call-level errors: 400 `invalid_input` (schema), 404 `not_found` (`default_location_id` not in the business), 403
-(role or business), 429 (30 writes per minute per person).
+Call-level errors:
+
+| Status, reason | en | ar |
+| --- | --- | --- |
+| 409 `already_applied` | These stock changes were already saved | تم حفظ تغييرات المخزون هذه من قبل |
+| 409 `apply_in_progress` | These stock changes are being saved. Try again shortly | يجري حفظ تغييرات المخزون هذه. حاول مرة أخرى بعد قليل |
+| 409 `inventory_changed` | This cannot be done in the current state (retry) | لا يمكن تنفيذ ذلك في الحالة الحالية |
+| 503 `idempotency_store_unavailable` | This is temporarily unavailable. Try again shortly | هذا غير متاح مؤقتًا. حاول مرة أخرى بعد قليل |
+
+Also 400 `invalid_input` (schema), 404 `not_found` (`default_location_id` not in the business), 403 (role or
+business), 429 (30 writes per minute per person).
 
 ## 2. `POST /sedra/app/businesses/{tenant}/inventory/import` (CSV, two calls)
 
@@ -147,8 +162,8 @@ Response 200 (nothing changes; one `dry_run` audit row):
 ```
 
 Apply re-checks against current stock (all or nothing; `bulk_rows_invalid` as above if, for example, new orders
-reserved stock in between). Sending the same token again returns the stored result with `status: "replayed"`; the
-batch is never applied twice (the idempotency key is derived from the token).
+reserved stock in between). The token is claimed under the business's lock before anything is written: sending it
+again, even concurrently, returns the first result with `status: "replayed"`; the batch is never applied twice.
 
 CSV format:
 
@@ -159,7 +174,8 @@ CSV format:
 - UTF-8 (BOM optional). Delimiter comma, semicolon, tab or Arabic comma (detected from the header). Quoted fields
   per RFC 4180. Direction marks and zero-width characters are removed. Whole numbers only, with Latin or
   Arabic-Indic digits (`١٥`), optional sign for `adjust`. Blank lines are skipped.
-- Limits: 500 data rows and 512 KB.
+- Limits: 500 data rows, 100 header columns, 512 KB. Text that is not well-formed (for example a lone UTF-16
+  surrogate) is refused as `csv_not_utf8`.
 
 File-level errors (400 `invalid_input`, `details.reason`):
 
@@ -173,7 +189,8 @@ File-level errors (400 `invalid_input`, `details.reason`):
 
 Apply errors: 409 `conflict`, `details.reason: "preview_expired"` (expired, another person's or another business's
 token): en "This preview expired. Upload the file again" / ar "انتهت صلاحية هذه المعاينة. ارفع الملف مرة أخرى".
-Other: 403 (viewer, or not a member of the business), 429 (30 calls per minute).
+Other: 403 (viewer, or not a member of the business; also when no row of the file could be read), 429 (30 calls per
+minute).
 
 ## 3. `GET /sedra/app/businesses/{tenant}/inventory/export`
 

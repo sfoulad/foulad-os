@@ -82,6 +82,27 @@ medusaIntegrationTestRunner({
         expect(audits[0].result_summary.counts).toEqual({ rows: 2, updated: 2, created_levels: 0, unchanged: 0 })
       })
 
+      it("two concurrent applies with the same idempotency key apply adjust_by once (review B1)", async () => {
+        const input = { rows: [{ sku: "QH-1", adjust_by: 5 }] }
+        const [a, b] = await Promise.all([bulk(ctx.shop.id, input, { idempotency_key: "it-bulk-race-1" }), bulk(ctx.shop.id, input, { idempotency_key: "it-bulk-race-1" })])
+        expect(await stocked(ctx.coffee.item, ctx.loc)).toBe(15)
+        const outcomes = [a, b].map((r: any) => (r.ok ? r.status : r.error.details?.reason)).sort()
+        expect(outcomes).toEqual(expect.arrayContaining(["success"]))
+        expect(outcomes.filter((o) => o === "success")).toHaveLength(1)
+        for (const o of outcomes.filter((x) => x !== "success")) expect(["already_applied", "replayed"]).toContain(o)
+        const again = await bulk(ctx.shop.id, input, { idempotency_key: "it-bulk-race-1" })
+        expect(again.ok ? again.status : again.error.details.reason).toMatch(/replayed|already_applied/)
+        expect(await stocked(ctx.coffee.item, ctx.loc)).toBe(15)
+      })
+
+      it("an oversold item can be restocked even while still below reserved", async () => {
+        await getContainer().resolve(Modules.INVENTORY).createReservationItems([{ inventory_item_id: ctx.mug.item, location_id: ctx.loc, quantity: 2 }])
+        await getContainer().resolve(Modules.INVENTORY).updateInventoryLevels([{ inventory_item_id: ctx.mug.item, location_id: ctx.loc, stocked_quantity: 1 }])
+        const up = await bulk(ctx.shop.id, { rows: [{ sku: "MUG-1", adjust_by: 0 }, { sku: "QH-1", stocked_quantity: 10 }] }, { dry_run: true })
+        expect(up.data.preview.rows.map((r: any) => r.status)).toEqual(["unchanged", "unchanged"])
+        expect((await bulk(ctx.shop.id, { rows: [{ sku: "MUG-1", stocked_quantity: 1 }] }, { idempotency_key: "it-bulk-oversold-1" })).ok).toBe(true)
+      })
+
       it("is all or nothing, refuses stock below reserved, and never reaches another business", async () => {
         await getContainer().resolve(Modules.INVENTORY).createReservationItems([{ inventory_item_id: ctx.coffee.item, location_id: ctx.loc, quantity: 4 }])
         const r = await bulk(ctx.shop.id, { rows: [{ sku: "MUG-1", stocked_quantity: 50 }, { sku: "QH-1", stocked_quantity: 3 }, { sku: "OTH-1", stocked_quantity: 1 }, { variant_id: ctx.foreign.variant, stocked_quantity: 1 }] }, { idempotency_key: "it-bulk-bad-1" })
@@ -120,6 +141,14 @@ medusaIntegrationTestRunner({
         expect(await stocked(ctx.coffee.item, ctx.loc)).toBe(15)
         const replay = await api.post(`/sedra/app/businesses/${ctx.shop.handle}/inventory/import`, { preview_token: prev.data.preview_token }, H(ctx.tOwner))
         expect(replay.data.status).toBe("replayed")
+
+        // Two concurrent applies of one new preview (adjust): applied once, the other call gets the first result.
+        const prev2 = await api.post(`/sedra/app/businesses/${ctx.shop.handle}/inventory/import`, { csv: "sku,adjust\nQH-1,5\n" }, H(ctx.tOwner))
+        expect(prev2.data.valid).toBe(true)
+        const both = await Promise.all([1, 2].map(() => api.post(`/sedra/app/businesses/${ctx.shop.handle}/inventory/import`, { preview_token: prev2.data.preview_token }, H(ctx.tOwner))))
+        expect(both.map((r) => r.status)).toEqual([200, 200])
+        expect(both.map((r) => r.data.status).sort()).toEqual(["applied", "replayed"])
+        expect(await stocked(ctx.coffee.item, ctx.loc)).toBe(20)
       })
 
       it("CSV preview reports row errors by line and gives no token; file and role limits apply", async () => {
@@ -135,6 +164,9 @@ medusaIntegrationTestRunner({
         expect(bad.data.error.details.reason).toBe("csv_not_utf8")
         const viewer = await api.post(url, { csv: "sku,quantity\nMUG-1,4\n" }, H(ctx.tViewer))
         expect(viewer.status).toBe(403)
+        // Even when no row parses, a viewer is refused (no preview of a file it may not import).
+        const viewerBad = await api.post(url, { csv: "sku,quantity\nMUG-1,abc\n" }, H(ctx.tViewer))
+        expect(viewerBad.status).toBe(403)
         const foreign = await api.post(`/sedra/app/businesses/${ctx.other.handle}/inventory/import`, { csv: "sku,quantity\nOTH-1,4\n" }, H(ctx.tOwner))
         expect(foreign.status).toBe(403)
         expect(await stocked(ctx.mug.item, ctx.loc)).toBe(2)

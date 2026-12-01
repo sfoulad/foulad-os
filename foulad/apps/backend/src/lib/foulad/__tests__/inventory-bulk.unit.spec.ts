@@ -29,6 +29,7 @@ import {
 const VARIANTS = [
   { id: "var_a1", sku: "A-1", title: "Small", product_id: "prod_a", product: { title: "قهوة عربية" }, inventory_items: [{ inventory_item_id: "iitem_a1", inventory: { location_levels: [{ location_id: "sloc_main", stocked_quantity: 10, reserved_quantity: 4 }] } }] },
   { id: "var_b1", sku: "B-1", title: "One", product_id: "prod_b", product: { title: "Mug" }, inventory_items: [{ inventory_item_id: "iitem_b1", inventory: { location_levels: [] } }] },
+  { id: "var_c1", sku: "C-1", title: "Oversold", product_id: "prod_b", product: { title: "Tea" }, inventory_items: [{ inventory_item_id: "iitem_c1", inventory: { location_levels: [{ location_id: "sloc_main", stocked_quantity: 2, reserved_quantity: 5 }] } }] },
   { id: "var_nt", sku: "NT", title: "Gift card", product_id: "prod_b", product: { title: "Gift" }, inventory_items: [] },
   { id: "var_x", sku: "X-1", title: "Other", product_id: "prod_other", product: { title: "Other shop" }, inventory_items: [{ inventory_item_id: "iitem_x", inventory: { location_levels: [{ location_id: "sloc_other", stocked_quantity: 5, reserved_quantity: 0 }] } }] },
 ]
@@ -123,11 +124,20 @@ describe("planBulkSet (dry run)", () => {
     ])
     for (const r of plan.rows.filter((x) => x.error)) {
       expect(r.error!.user_message.en.length).toBeGreaterThan(5)
-      expect(r.error!.user_message.ar).toMatch(/[؀-ۿ]/)
+      expect(r.error!.user_message.ar).toMatch(/[\u0600-ۿ]/)
     }
     // Another business's variant is never described (no title, no stock).
     expect(plan.rows[2]).toMatchObject({ variant_id: null, before: null, after: null })
     expect(JSON.stringify(plan.rows[3])).not.toMatch(/Other shop|sloc_other/)
+  })
+
+  it("an oversold item may be left unchanged or restocked, but never lowered further", async () => {
+    const plan = await planBulkSet(ctx(), { rows: [{ sku: "C-1", stocked_quantity: 2 }] })
+    expect(plan.rows[0]).toMatchObject({ status: "unchanged", before: 2, reserved: 5 })
+    const up = await planBulkSet(ctx(), { rows: [{ sku: "C-1", adjust_by: 1 }] })
+    expect(up.rows[0]).toMatchObject({ status: "change", after: 3 })
+    const down = await planBulkSet(ctx(), { rows: [{ sku: "C-1", stocked_quantity: 1 }] })
+    expect(down.rows[0].error?.reason).toBe("below_reserved")
   })
 
   it("an unchanged quantity is reported as unchanged", async () => {
@@ -163,7 +173,7 @@ describe("applyBulkSet", () => {
     expect(e.details.reason).toBe("bulk_rows_invalid")
     expect(e.details.counts).toMatchObject({ rows: 2, errors: 1 })
     expect(e.details.errors).toEqual([expect.objectContaining({ row: 2, reason: "negative_stock" })])
-    expect(e.toJSON().user_message.ar).toMatch(/[؀-ۿ]/)
+    expect(e.toJSON().user_message.ar).toMatch(/[\u0600-ۿ]/)
     expect(batchRun).not.toHaveBeenCalled()
   })
 
@@ -182,6 +192,45 @@ describe("applyBulkSet", () => {
     expect(out.rows[0]).toMatchObject({ before: 10, after: 15, status: "change" })
   })
 
+  it("two concurrent applies with the same idempotency key write once (adjust_by is never applied twice)", async () => {
+    const lvl = VARIANTS[0].inventory_items[0].inventory.location_levels[0]
+    const saved = lvl.stocked_quantity
+    batchRun.mockImplementation(async ({ input }: any) => {
+      await new Promise((r) => setTimeout(r, 20))
+      for (const u of input.update) if (u.inventory_item_id === "iitem_a1" && u.location_id === "sloc_main") lvl.stocked_quantity = u.stocked_quantity
+      return { result: {} }
+    })
+    try {
+      const c = ctx({ idempotencyKey: "same-key-0001" })
+      const input = { rows: [{ sku: "A-1", adjust_by: 5 }] }
+      const [a, b] = await Promise.allSettled([applyBulkSet(c, input), applyBulkSet({ ...c }, input)])
+      expect(batchRun).toHaveBeenCalledTimes(1)
+      expect(lvl.stocked_quantity).toBe(saved + 5)
+      const ok = [a, b].filter((x) => x.status === "fulfilled") as PromiseFulfilledResult<any>[]
+      const no = [a, b].filter((x) => x.status === "rejected") as PromiseRejectedResult[]
+      expect(ok).toHaveLength(1)
+      expect(no[0].reason).toMatchObject({ code: "conflict", details: { reason: "already_applied", result: { counts: { updated: 1 } } } })
+      // A later retry with the same key still never writes; a different input with the same key is a conflict.
+      await expect(applyBulkSet(c, input)).rejects.toMatchObject({ details: { reason: "already_applied" } })
+      await expect(applyBulkSet(c, { rows: [{ sku: "A-1", adjust_by: 6 }] })).rejects.toMatchObject({ code: "idempotency_conflict" })
+      expect(batchRun).toHaveBeenCalledTimes(1)
+      // A different key is a new batch.
+      await applyBulkSet(ctx({ idempotencyKey: "other-key-0002" }), input)
+      expect(lvl.stocked_quantity).toBe(saved + 10)
+    } finally {
+      lvl.stocked_quantity = saved
+      batchRun.mockImplementation(async () => ({ result: {} }))
+    }
+  })
+
+  it("a failed apply releases its claim so the same key can be retried", async () => {
+    const c = ctx({ idempotencyKey: "retry-key-0003" })
+    await expect(applyBulkSet(c, { rows: [{ sku: "A-1", stocked_quantity: 1 }] })).rejects.toMatchObject({ details: { reason: "bulk_rows_invalid" } })
+    batchRun.mockImplementationOnce(async () => { throw new Error("db down") })
+    await expect(applyBulkSet(c, { rows: [{ sku: "B-1", stocked_quantity: 4 }] })).rejects.toThrow("db down")
+    await expect(applyBulkSet(c, { rows: [{ sku: "B-1", stocked_quantity: 4 }] })).resolves.toMatchObject({ applied: true })
+  })
+
   it("does not run the workflow when nothing changes", async () => {
     const out = await applyBulkSet(ctx(), { rows: [{ sku: "A-1", stocked_quantity: 10 }] })
     expect(batchRun).not.toHaveBeenCalled()
@@ -191,7 +240,7 @@ describe("applyBulkSet", () => {
 
 describe("CSV import parsing", () => {
   it("reads English headers, quotes, CRLF and a BOM; ignores extra columns and blank lines", () => {
-    const p = parseInventoryCsv('﻿sku,product,quantity,location\r\nA-1,"Coffee, large",12,Main warehouse\r\n\r\nB-1,"Mug ""blue""",0,\r\n')
+    const p = parseInventoryCsv('\uFEFFsku,product,quantity,location\r\nA-1,"Coffee, large",12,Main warehouse\r\n\r\nB-1,"Mug ""blue""",0,\r\n')
     expect(p.rows).toEqual([
       { line: 2, sku: "A-1", location_code: "Main warehouse", stocked_quantity: 12 },
       { line: 4, sku: "B-1", stocked_quantity: 0 },
@@ -199,12 +248,12 @@ describe("CSV import parsing", () => {
   })
 
   it("is Arabic-safe: Arabic headers, Arabic-Indic digits, Arabic comma or semicolon, direction marks", () => {
-    const p = parseInventoryCsv("رمز المنتج؛الكمية\nA-1;١٢\n‏B-1‏;۳\n".replace(/؛/g, ";"))
+    const p = parseInventoryCsv("رمز المنتج\u061Bالكمية\nA-1;١٢\n\u200FB-1\u200F;۳\n".replace(/\u061B/g, ";"))
     expect(p.rows.map((r) => [r.sku, r.stocked_quantity])).toEqual([["A-1", 12], ["B-1", 3]])
-    const q = parseInventoryCsv("sku،adjust\nقهوة-١،-٥\n")
+    const q = parseInventoryCsv("sku\u060Cadjust\nقهوة-١\u060C-٥\n")
     expect(q.rows).toEqual([{ line: 2, sku: "قهوة-١", adjust_by: -5 }])
-    expect(parseIntCell("− 3")).toBeNull()
-    expect(parseIntCell("−3")).toBe(-3)
+    expect(parseIntCell("\u2212 3")).toBeNull()
+    expect(parseIntCell("\u22123")).toBe(-3)
     expect(parseIntCell("+7")).toBe(7)
     expect(parseIntCell("1.5")).toBeNull()
     expect(parseIntCell("1,000")).toBeNull()
@@ -225,7 +274,10 @@ describe("CSV import parsing", () => {
     expect(code(() => parseInventoryCsv("sku,quantity\n" + "A,1\n".repeat(BULK_MAX_ROWS + 1)))).toBe("csv_too_many_rows")
     expect(code(() => parseInventoryCsv("sku,quantity\n" + "A,1\n".repeat(BULK_MAX_ROWS)))).toBeNull()
     expect(code(() => parseInventoryCsv("sku,quantity\nA,1," + "x".repeat(600 * 1024) + "\n"))).toBe("csv_too_large")
-    expect(code(() => parseInventoryCsv("sku,quantity\nA�,1\n"))).toBe("csv_not_utf8")
+    expect(code(() => parseInventoryCsv("sku,quantity\nA\uFFFD,1\n"))).toBe("csv_not_utf8")
+    expect(code(() => parseInventoryCsv("sku,quantity\nA\uD800,1\n"))).toBe("csv_not_utf8")
+    expect(code(() => parseInventoryCsv(Array.from({ length: 101 }, (_, i) => (i === 0 ? "sku" : i === 1 ? "quantity" : `c${i}`)).join(",") + "\nA,1\n"))).toBe("csv_missing_columns")
+    expect(code(() => parseInventoryCsv(Array.from({ length: 100 }, (_, i) => (i === 0 ? "sku" : i === 1 ? "quantity" : `c${i}`)).join(",") + "\nA,1\n"))).toBeNull()
     expect(code(() => decodeCsvBase64(Buffer.from([0x73, 0x6b, 0x75, 0xff, 0xfe]).toString("base64")))).toBe("csv_not_utf8")
     expect(decodeCsvBase64(Buffer.from("sku,الكمية\n", "utf8").toString("base64"))).toBe("sku,الكمية\n")
   })
@@ -238,10 +290,10 @@ describe("CSV export", () => {
     expect(csvCell("a,b")).toBe('"a,b"')
     expect(csvCell(-3)).toBe("-3")
     const csv = toInventoryCsv([
-      { sku: "=A-1", variant_id: "var_a1", product: "قهوة عربية، كبيرة", variant: "Small", location_id: "sloc_main", location_name: "Main", stocked_quantity: 10, reserved_quantity: 4, available_quantity: 6 },
+      { sku: "=A-1", variant_id: "var_a1", product: "قهوة عربية\u060C كبيرة", variant: "Small", location_id: "sloc_main", location_name: "Main", stocked_quantity: 10, reserved_quantity: 4, available_quantity: 6 },
       { sku: null, variant_id: "var_b1", product: "Mug", variant: "One", location_id: "sloc_main", location_name: "Main", stocked_quantity: 0, reserved_quantity: 0, available_quantity: 0 },
     ])
-    expect(csv.startsWith("﻿sku,variant_id,product,variant,location,location_name,quantity,reserved,available\r\n")).toBe(true)
+    expect(csv.startsWith("\uFEFFsku,variant_id,product,variant,location,location_name,quantity,reserved,available\r\n")).toBe(true)
     const back = parseInventoryCsv(csv)
     expect(back.rows).toEqual([
       { line: 2, sku: "=A-1", variant_id: "var_a1", location_code: "sloc_main", stocked_quantity: 10 },
@@ -252,7 +304,7 @@ describe("CSV export", () => {
   it("export capability returns CSV of the business's own levels only", async () => {
     const c = container()
     const out: any = await getCapability("inventory.levels.export")!.handler({ container: c, tenantId: "ten_1", vendorId: null, actor: { type: "user", id: "u" } as any, channel: "test", requestId: "r" }, {})
-    expect(out).toMatchObject({ row_count: 1, columns: expect.arrayContaining(["sku", "quantity"]), default_location_id: "sloc_main", max_import_rows: BULK_MAX_ROWS })
+    expect(out).toMatchObject({ row_count: 2, columns: expect.arrayContaining(["sku", "quantity"]), default_location_id: "sloc_main", max_import_rows: BULK_MAX_ROWS })
     expect(out.csv).toContain("A-1,var_a1,قهوة عربية,Small,sloc_main,Main warehouse,10,4,6")
     expect(out.csv).not.toContain("sloc_other")
     await expect(getCapability("inventory.levels.export")!.handler({ container: c, tenantId: "ten_1", vendorId: null, actor: {} as any, channel: "test", requestId: "r" }, { location_id: "sloc_other" })).rejects.toMatchObject({ code: "not_found" })

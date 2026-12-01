@@ -3,6 +3,9 @@ import "../../../../../../../lib/foulad/capabilities"
 import { appRoute } from "../../../../_route"
 import { invoke, resolveTenant } from "../../../../../../../lib/foulad/pipeline"
 import { FouladError } from "../../../../../../../lib/foulad/errors"
+import { getCapability } from "../../../../../../../lib/foulad/registry"
+import { hasRole, hasScope, vendorScopeIn, type Actor } from "../../../../../../../lib/foulad/authz"
+import { qaScopeError } from "../../../../../../../lib/foulad/qa-scope"
 import { CSV_MAX_BYTES, decodeCsvBase64, loadPreview, parseInventoryCsv, savePreview, type BulkRowInput } from "../../../../../../../lib/foulad/inventory-bulk"
 
 /**
@@ -25,6 +28,18 @@ const Body = z.object({
   preview_token: z.string().min(1).max(200).optional(),
 }).strict().refine((b) => [b.csv, b.csv_base64, b.preview_token].filter((x) => x !== undefined).length === 1, "Send exactly one of csv, csv_base64 or preview_token")
 
+/** The pipeline's tenant checks for inventory.levels.bulk_set, without running it (no rows to plan). */
+async function assertMayBulkSet(req: any, actor: Actor) {
+  const cap = getCapability("inventory.levels.bulk_set")!
+  const t = await resolveTenant(req.scope, req.params.tenant)
+  if (!hasScope(actor, cap.scope)) throw new FouladError("forbidden", `Missing scope ${cap.scope}`)
+  if (t && actor.qaBlockedTenants?.includes(t.id)) throw qaScopeError("be used")
+  if (t && actor.context === "merchant" && !actor.memberships[t.id]) throw new FouladError("not_a_member", `You are not a team member of "${req.params.tenant}"`)
+  if (!t || !hasRole(actor, t.id, cap.minRole)) throw new FouladError("tenant_forbidden", `Not authorized for business "${req.params.tenant}" with role >= ${cap.minRole}`)
+  if (vendorScopeIn(actor, t.id) && !cap.vendorAware) throw new FouladError("forbidden", "Not available to marketplace vendor accounts")
+  if (t.status !== "active") throw new FouladError("forbidden", "Business is suspended; writes are disabled", { reason: "business_suspended" })
+}
+
 const fail = (r: any) => {
   throw new FouladError(r.error.code, r.error.message, r.error.details, r.error.user_message)
 }
@@ -35,7 +50,12 @@ export const POST = appRoute({ body: Body, limit: 30 }, async (req, b, ctx) => {
     const t = await resolveTenant(req.scope, req.params.tenant)
     if (!t) throw new FouladError("not_found", "Business not found")
     const { payload, idempotency_key } = await loadPreview(req.scope, t.id, actor, b.preview_token)
+    // The token's idempotency key is claimed under the business's bulk lock (inventory-bulk.ts applyBulkSet), so
+    // the same preview is applied at most once even when two apply calls race; the loser gets the first result.
     const r: any = await invoke(req.scope, actor, { capability: "inventory.levels.bulk_set", tenant: req.params.tenant, input: payload, idempotency_key }, { channel: "app" })
+    if (!r.ok && r.error?.details?.reason === "already_applied" && r.error.details.result) {
+      return { status: "replayed", ...r.error.details.result, audit_id: r.meta?.audit_id ?? null }
+    }
     if (!r.ok) fail(r)
     return { status: r.status === "replayed" ? "replayed" : "applied", ...r.data, audit_id: r.meta?.audit_id ?? null }
   }
@@ -55,9 +75,9 @@ export const POST = appRoute({ body: Body, limit: 30 }, async (req, b, ctx) => {
     if (!r.ok) fail(r)
     preview = r.data.preview
   } else {
-    // Every row failed to parse: still confirm the caller may manage this business's stock before answering.
-    const r: any = await invoke(req.scope, actor, { capability: "inventory.stock_locations.list", tenant: req.params.tenant, input: {} }, { channel: "app" })
-    if (!r.ok) fail(r)
+    // Every row failed to parse: still confirm the caller may update this business's stock (the same scope, role
+    // and vendor rule as inventory.levels.bulk_set) before answering.
+    await assertMayBulkSet(req, actor)
   }
 
   // Merge capability rows (valid CSV rows, in order) with CSV parse errors, keyed by CSV line.
