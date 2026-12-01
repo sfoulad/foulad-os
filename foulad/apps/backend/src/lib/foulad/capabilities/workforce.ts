@@ -179,7 +179,7 @@ defineCapability({
       q(`select id, skill_key, specialist, status, trigger_type, started_at, created_at, next_attempt_at from foulad_workforce_run where tenant_id = ? and status in ('running', 'queued') and deleted_at is null order by created_at`, [t]),
       q(`select * from (select id, skill_key, specialist, status, trigger_type, started_at, finished_at, outcome, dry_run, row_number() over (partition by specialist order by finished_at desc) rn
           from foulad_workforce_run where tenant_id = ? and status in ('succeeded', 'failed') and dry_run = false and deleted_at is null and finished_at > ${since}) x where rn <= 5`, [t, i.period_days]),
-      q(`select id, skill_key, specialist, subject_type, subject_id, severity, opened_at, escalation_level, task_id, data->>'label' as label, links from foulad_workforce_episode where tenant_id = ? and state = 'open' and deleted_at is null order by opened_at desc limit 500`, [t]),
+      q(`select id, skill_key, specialist, subject_key, subject_type, subject_id, severity, opened_at, escalation_level, task_id, data->>'label' as label, links from foulad_workforce_episode where tenant_id = ? and state = 'open' and deleted_at is null order by opened_at desc limit 500`, [t]),
       q(`select specialist, count(*)::int as raised, count(*) filter (where state = 'resolved')::int as resolved, count(*) filter (where escalation_level > 0)::int as escalated,
           count(task_id)::int as tasks_created, percentile_cont(0.5) within group (order by extract(epoch from (resolved_at - opened_at)) / 60) filter (where state = 'resolved' and resolution = 'cleared') as median_minutes
           from foulad_workforce_episode where tenant_id = ? and deleted_at is null and opened_at > ${since} group by specialist`, [t, i.period_days]),
@@ -219,7 +219,7 @@ defineCapability({
           },
           completed: done.map((r) => ({ run_id: r.id, skill_key: r.skill_key, status: r.status, trigger: r.trigger_type, started_at: at(r.started_at), finished_at: at(r.finished_at), outcome: r.outcome })),
           needs_attention: {
-            open_alerts: eps.slice(0, 50).map((e) => ({ episode_id: e.id, skill_key: e.skill_key, subject: { type: e.subject_type, id: e.subject_id, label: e.label ?? null }, severity: e.severity, opened_at: at(e.opened_at), escalation_level: e.escalation_level, task_id: e.task_id ?? null, linked_specialists: (e.links ?? []).map((l: any) => l.specialist) })),
+            open_alerts: eps.slice(0, 50).map((e) => ({ episode_id: e.id, skill_key: e.skill_key, subject_key: e.subject_key, subject: { type: e.subject_type, id: e.subject_id, label: e.label ?? null }, severity: e.severity, opened_at: at(e.opened_at), escalation_level: e.escalation_level, task_id: e.task_id ?? null, linked_specialists: (e.links ?? []).map((l: any) => l.specialist) })),
             open_alerts_count: eps.length, open_tasks: openTasks, pending_approvals: pendingApprovals,
           },
           outcomes: {

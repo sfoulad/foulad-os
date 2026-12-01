@@ -1,5 +1,37 @@
 # Sedra changelog
 
+## Unreleased (D11 Living Workforce engine, wave 1)
+
+- One shared, server-side engine for every specialist (`lib/foulad/workforce`, module `foulad_workforce`, job
+  `sedra-living-workforce` every 5 minutes, subscriber on order, payment, preparation, approval and inventory events),
+  behind the new release flag `SEDRA_LIVING_WORKFORCE` (unset = off). Every skill is off per business until a manager
+  enables it.
+- Engine guarantees:
+  - schedule and deadline triggers, and event triggers coalesced per 30-second window with a trailing run;
+  - exactly-once runs (unique per business, skill and trigger) and threshold episodes (one open episode per subject
+    across specialists, which fires once, escalates once per level and re-arms when cleared);
+  - persisted run state with leases, retry with backoff (1, 5 and 15 minutes, 3 attempts) and recovery of runs whose
+    worker died;
+  - least-privilege system actors (`sedra_workforce:<tenant>:<role key>`, channel `workflow`; sensitive
+    capabilities can never be declared);
+  - a daily notification budget per business, token accounting on every run, and dry runs recorded as such.
+- Five deterministic skills:
+  - `inventory.stock_watch`;
+  - `sales.preparation_watch`;
+  - `finance.unpaid_followup`;
+  - `manager.approvals_watch`;
+  - `manager.daily_briefing`, with an optional AI focus line, off by default, through the native-AI controls.
+  - All text is bilingual (en/ar).
+- Capabilities (Sedra app and MCP): `workforce.specialists.status` (what each specialist is doing now, completed,
+  needs attention, outcomes), `workforce.skills.list`, `workforce.runs.list`; people only: `workforce.skills.configure`,
+  `workforce.skills.run` (`dry_run` or `execute`).
+- Notifications: new type `workforce` and preference category `workforce`, with `data.sender_role` and `data.i18n`.
+- Shared files: `Actor.type` adds `system`; `CapabilityContext.channel` adds `workflow`; `featureEnabled` adds
+  `living_workforce`.
+- Migration `Migration20261201154659` (generated) creates `foulad_workforce_skill`, `foulad_workforce_episode` and
+  `foulad_workforce_run`.
+- Readiness report for Business Workspace and Living Office: docs/reports/business-workspace-living-office-readiness-2026-12-01.md.
+
 ## Unreleased (Theme Store v1, part 2: Essential, Editorial and Market)
 
 - Three new themes as manifests: Essential (small catalogue, fastest path to buy), Editorial (the product is the story) and Market (many categories, repeat buying). They are listed after the seven existing themes in `website.schema` and `GET /sedra/app/themes`, so the current Apple ThemeChooser lists and applies them unchanged. `website.apply_template` builds their starter sections from real data only.

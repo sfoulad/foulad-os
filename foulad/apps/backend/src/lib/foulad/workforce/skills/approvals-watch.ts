@@ -35,7 +35,7 @@ export default defineSkill({
     const esc = Number(ctx.params.escalate_after_hours) * 3600e3
     const warn = Number(ctx.params.expiry_warning_hours) * 3600e3
     const list: any[] = await ctx.call("approvals.list", { status: "pending", limit: 100 })
-    const openedAt = await ctx.openedAt()
+    const opened = await ctx.openEpisodes()
     const breaches: Breach[] = []
     let next: Date | null = null
     for (const a of list) {
@@ -49,7 +49,7 @@ export default defineSkill({
         subject_key: `approval:${a.id}`, subject_type: "approval", subject_id: a.id, severity: "warning",
         data: { expiring: at2 <= ctx.now, label: p?.summary?.en ?? a.capability, label_ar: p?.summary?.ar ?? a.capability, kind: p?.kind ?? null, capability: a.capability, related_specialist: specialistForCapability(a.capability), created_at: a.created_at, expires_at: a.expires_at },
         // Opened for waiting too long: one more notice when it is about to expire. Opened already expiring: none.
-        escalations: (openedAt.get(`approval:${a.id}`) ?? ctx.now) < at2 ? [{ level: 1, at: at2, to: "owners" }] : [],
+        escalations: (opened.get(`approval:${a.id}`)?.data?.expiring ?? at2 <= ctx.now) ? [] : [{ level: 1, at: at2, to: "owners" }],
       })
     }
     return { breaches, next_check_at: next, decision: { pending: list.length, waiting_long: breaches.length } }

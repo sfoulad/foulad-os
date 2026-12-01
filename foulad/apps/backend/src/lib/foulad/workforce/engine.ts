@@ -41,7 +41,8 @@ export const ENGINE = {
   EVENT_COALESCE_MS: 30_000,
   /** Per business, rolling 24 hours, across all specialists (owner rule: no notification floods). */
   NOTIFICATIONS_PER_DAY: 40,
-  MAX_OPEN_PER_RUN: 50,
+  /** A first run on a business with a backlog opens it all at once, with one grouped notification. */
+  MAX_OPEN_PER_RUN: 1000,
   MAX_TASKS_PER_RUN: 10,
 }
 
@@ -217,8 +218,12 @@ function makeCtx(c: any, run: any, skill: SkillDef, tenant: TenantInfo, params: 
 
     /** When each of this skill's open episodes opened (subject_key -> time): escalation clocks start there. */
     async openedAt(): Promise<Map<string, Date>> {
-      const open = await svc(c).listWorkforceEpisodes({ tenant_id: tenant.id, skill_key: skill.key, state: "open" }, { take: 5000, select: ["subject_key", "opened_at"] })
-      return new Map(open.map((e: any) => [e.subject_key as string, new Date(e.opened_at)]))
+      return new Map([...(await ctx.openEpisodes()).entries()].map(([k, e]) => [k, new Date(e.opened_at)]))
+    },
+    /** This skill's open episodes by subject_key (opened_at, data as stored when it opened). */
+    async openEpisodes(): Promise<Map<string, any>> {
+      const open = await svc(c).listWorkforceEpisodes({ tenant_id: tenant.id, skill_key: skill.key, state: "open" }, { take: 5000, select: ["id", "subject_key", "opened_at", "data", "escalation_level"] })
+      return new Map(open.map((e: any) => [e.subject_key as string, e]))
     },
 
     /** Calls a declared capability through the pipeline as the specialist; records the audit id. Throws on refusal. */
@@ -496,8 +501,17 @@ export async function wake(c: any, tenantId: string, event: string, ref: string 
     const skill = getSkill(st.skill_key)!
     const bucket = Math.floor(Date.now() / ENGINE.EVENT_COALESCE_MS)
     const { run, created } = await enqueueRun(c, tenantId, skill, { type: "event", ref: `${event}:${ref ?? ""}`.slice(0, 200), dedupe: `evt:${bucket}` })
-    if (created) { await executeRun(c, run.id, { env }); woken++ }
-    else await rows(c, `update foulad_workforce_skill set next_run_at = least(coalesce(next_run_at, now()), now() + (? * interval '1 millisecond')), updated_at = now() where id = ?`, [ENGINE.EVENT_COALESCE_MS, st.id])
+    if (created) { await executeRun(c, run.id, { env }); woken++; continue }
+    // Coalesced: one trailing run when this window closes sees every change made inside it. It is queued in the
+    // database (the tick runs it if this process stops) and started in-process at the window's end.
+    const nextBucket = bucket + 1
+    const trailing = await enqueueRun(c, tenantId, skill, { type: "event", ref: `${event}:${ref ?? ""}`.slice(0, 200), dedupe: `evt:${nextBucket}` })
+    if (trailing.created) {
+      const at = new Date(nextBucket * ENGINE.EVENT_COALESCE_MS)
+      await rows(c, `update foulad_workforce_run set next_attempt_at = ? where id = ? and status = 'queued'`, [at.toISOString(), trailing.run.id])
+      const timer = setTimeout(() => { executeRun(c, trailing.run.id, { env }).catch(() => undefined) }, Math.max(0, at.getTime() - Date.now()) + 250)
+      ;(timer as any).unref?.()
+    }
   }
   return { woken }
 }

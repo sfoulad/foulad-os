@@ -36,7 +36,7 @@ export default defineSkill({
     for (const x of r.low_stock ?? []) {
       const out = Number(x.available_quantity) <= 0
       if (!out && !ctx.params.alert_low_stock) continue
-      const label = [x.product, x.variant && x.variant !== "Default variant" ? x.variant : null].filter(Boolean).join(" / ") || x.sku || x.variant_id
+      const label = [x.product, x.variant && !/^default( variant)?$/i.test(String(x.variant).trim()) ? x.variant : null].filter(Boolean).join(" / ") || x.sku || x.variant_id
       breaches.push({
         subject_key: `${out ? "stock_out" : "stock_low"}:${x.variant_id}:${x.location_id}`, subject_type: "variant", subject_id: x.variant_id,
         severity: out ? "warning" : "info",

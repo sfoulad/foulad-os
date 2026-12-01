@@ -1,0 +1,78 @@
+# Living Workforce engine (D11, wave 1)
+
+One shared, server-side engine runs every specialist's skills. It depends on no device: the Sedra app does not need
+to be open and the merchant's phone may be offline. It is deterministic. The one optional AI step is off by default
+and goes through the native-AI controls.
+
+- Code: `src/lib/foulad/workforce/` (engine, skills), `src/modules/workforce/` (state), `src/jobs/living-workforce.ts`,
+  `src/subscribers/living-workforce.ts`, `src/lib/foulad/capabilities/workforce.ts`.
+- Release flag: `SEDRA_LIVING_WORKFORCE` (unset = off). While it is off, the `workforce.*` capabilities answer 403
+  `feature_disabled` and are not listed, the job writes nothing (not even a job-health row), and the subscriber
+  returns at once.
+- With the flag on, a skill runs for a business only after a manager or owner enables it
+  (`workforce.skills.configure`). Every skill is off by default for every business.
+- Tests: `integration-tests/http/living-workforce.spec.ts` (real Postgres) and
+  `src/lib/foulad/__tests__/living-workforce.unit.spec.ts`.
+- Production acceptance: `foulad/tools/e2e/workforce-acceptance-production.mjs`.
+
+## How it works
+
+| Concern | Mechanism |
+| --- | --- |
+| Triggers | Schedules and deadlines: `foulad_workforce_skill.next_run_at`, claimed with `FOR UPDATE SKIP LOCKED` by the job (every 5 minutes). A monitor brings `next_run_at` forward to its next known deadline, for example an order's preparation time. Events (see the table below) wake the skills that listen to them. A manual run is a person's "run now" or a dry run. |
+| Runs | One row per execution in `foulad_workforce_run`, unique per (business, skill, `dedupe_key`). A schedule slot, an event window or a manual request runs at most once, whichever worker sees it. The run state is persisted: queued, running (leased for 5 minutes), then succeeded, failed or skipped. |
+| Retries and recovery | Errors retry with a backoff of 1, 5 and 15 minutes, up to 3 attempts, and then fail visibly. The failure goes into the continuity log and into the daily briefing. A run whose worker died (expired lease) is re-queued, or failed once its attempts are used up, by the next tick. Retrying is safe because episodes, notification claims and the pipeline's idempotency keys are all exactly-once. |
+| Thresholds | `foulad_workforce_episode` has one open episode per (business, `subject_key`) across all specialists, enforced by a partial unique index. An episode notifies once when it opens (a compare-and-set on `notified_at`). It escalates at most once per level (a compare-and-set on `escalation_level`). It resolves when the condition clears, and then re-arms for the next crossing. |
+| Collaboration | The skill that opened an episode owns it. Another skill that meets the same open subject adds itself to `links` and does not send a second alert. The daily briefing reports the specialists' open alerts and does not repeat them. |
+| Actions | Every action calls an existing capability through the normal pipeline as the specialist's system actor: `type: system`, id `sedra_workforce:<tenant>:<role key>`, channel `workflow`. The actor has the role operator and only the scopes of the skill's declared capabilities. It has no people permissions and no platform powers. The pipeline audits each call, and the run records its `audit_id`. |
+| Sensitive actions | Skills cannot declare sensitive, people-only or approval-gated capabilities (`assertLeastPrivilege`): money, refunds, customer messages, publishing, prices and cancellations. For these a skill creates a task or an approval for a person. Wave 1 skills create tasks (`memory.assignments.save`) and notifications only. |
+| Budgets | Each business has a rolling budget of 40 workforce notifications per 24 hours; over it, notifications are suppressed and the suppression is recorded. Events are coalesced per business and skill into 30-second windows, with one trailing run per window. Work per tick is bounded: 100 due skills and 100 retries. |
+| Token accounting | Every run records `usage`. Deterministic runs record `mode: deterministic` with zero tokens. The optional AI step, `ctx.ai`, runs only when the skill's `ai_assist` parameter is on and native AI admits the business. Native AI checks the kill switches, the allow-list, the per-business cap and the platform ceiling. It reserves the worst case before the call and settles afterwards from the provider's usage. Any denial falls back to the deterministic text. |
+| Dry runs | `workforce.skills.run { mode: "dry_run" }` evaluates the skill and records a run with `dry_run: true`, listing `would_open`, `would_resolve`, `would_escalate` and `would_send`. It changes nothing and sends nothing, and it also works before a skill is enabled. Outcome figures never count dry runs. |
+| Tenant isolation | The engine reads only through tenant-scoped capabilities. Every engine row carries `tenant_id`, and every read filters on it. The actor is a member of one business only. |
+| Audit | There are three audit records: the run row (decision, actions with audit ids, outcome, usage); the pipeline audit row of every capability call; and continuity-log rows (`entity_type: alert`, actions `workforce_alert_opened`, `_escalated`, `_resolved`, `workforce_run_failed`). The continuity-log rows feed the Living Office. |
+
+Events that wake skills: `order.placed`, `order.canceled`, `order.fulfillment_created`, `payment.captured`,
+`foulad.order.preparation_changed`, `foulad.approval.created` and `inventory.inventory-level.updated`.
+
+## Wave 1 skills
+
+| Skill | Specialist | Covers (catalogue) | Trigger | Action |
+| --- | --- | --- | --- | --- |
+| `inventory.stock_watch` | inventory | low_stock_watch, stockout_alert | Stock changes, orders, every 30 minutes | Alerts once per item and location when it falls to the threshold (default 5) or runs out. Adds a restock task for items that run out. Escalates to the owners once if the item is still out after 24 hours. Resolves on restock and closes the task. |
+| `sales.preparation_watch` | sales | preparation_deadline, fulfilment_backlog (overdue part) | Order and preparation events, each order's deadline, every 30 minutes | Alerts once when an order is not ready within the preparation time (default 24 hours) and adds a "prepare order" task. Escalates to the owners after a further 24 hours. Resolves when the order is ready, fulfilled or canceled. |
+| `finance.unpaid_followup` | finance | unpaid_followup, cod_collection | Orders, payments, cancellations, hourly | Alerts once when a cash-on-delivery order (or, by setting, any order) is still unpaid after the follow-up time (default 48 hours) and adds a "collect and record the payment" task. Escalates to the owners after a further 72 hours. Never records money itself. |
+| `manager.approvals_watch` | manager | approval_backlog, approval_expiry_watch | New approvals, deadlines, every 15 minutes | Tells the owners once when an approval has waited past the delay (default 4 hours), and once more shortly before it expires (default 2 hours before). Never repeats the existing "approval needed" notification. Resolves when the approval is decided or expires. |
+| `manager.daily_briefing` | manager | daily_briefing, sales_anomaly_watch, approval digest, workforce_health | Daily at the chosen time in the business's time zone (default 08:00) | One briefing: yesterday against last week, a flag on a sharp drop (default 40 %), orders to prepare, low stock, approvals waiting, open alerts per specialist, and failed checks. Optional AI focus line (off). |
+
+## Contract (Sedra app and MCP: one set of capabilities)
+
+The app calls `POST /sedra/app/invoke/{capability}`; MCP and API clients use the same capabilities.
+
+| Capability | Role | MCP | Returns |
+| --- | --- | --- | --- |
+| `workforce.specialists.status` | viewer | yes | For each specialist: its role key and merchant-set name; its responsibilities (skills and whether each is on); its activity (`state`: working, queued, attention or idle, with `since`, runs in progress with their real `started_at`, the queue, `next_run_at` and `last_finished`); what it completed; what needs attention (open alerts with their tasks, open tasks, approvals routed to it); and outcomes for the period (alerts raised and resolved, median minutes to resolve, escalations, tasks created and completed, runs, notifications, AI usage). The Apple specialist animations read this. Nothing in it is simulated. |
+| `workforce.skills.list` | viewer | yes | Skills with en/ar title, description and trigger text, a parameter schema (integer, hours, percentage, boolean, time_of_day, enum, with en/ar labels), current values, state and last run. |
+| `workforce.runs.list` | viewer | yes | Run history, newest first: trigger, `dry_run`, status, attempts, timestamps, decision, actions (with audit ids), outcome and usage. Page with `before`. |
+| `workforce.skills.configure` | manager, people only | exempt | Enables or disables a skill and sets its parameters (`if_version`). Disabling resolves the skill's open alerts. Audited, with a continuity-log row recording the values before and after. |
+| `workforce.skills.run` | manager, people only | exempt | `mode: dry_run \| execute`; returns the recorded run. |
+
+**Notifications.** Type `workforce`, category `workforce` ("Specialist updates" / "تحديثات المختصين"), which is
+additive in the profile's notification categories.
+- `data` carries `specialist` and `sender_role` (the role key), `sender` (from the identity endpoint: the
+  merchant's name and look for that specialist), `skill_key`, `run_id`, `kind` (opened, escalated, resolved or
+  briefing), `episode_ids`, `deep_link` (`sedra://business/{t}/workforce/{role key}`) and
+  `i18n: { title: {en, ar}, body: {en, ar} }`.
+- The stored title and body are in each person's profile language, falling back to the business's default locale.
+
+## Rollout
+
+1. Merge and deploy. The flag is off, so nothing changes.
+2. Set `SEDRA_LIVING_WORKFORCE=true`. Nothing runs until a skill is enabled.
+3. On qa-shop, a QA person with a manager or owner seat runs `workforce-acceptance-production.mjs`
+   (`QA_AUTH_SECRET_FILE`, `QA_EMAIL`). That script enables the five skills and records a dry run, a persisted run,
+   exactly-once and escalation evidence, run history with audit ids, specialist status, inbox notifications, and two
+   resolutions on QA data (an overdue order made ready and an out-of-stock item restocked). It writes the evidence
+   (run ids, episode ids and audit ids) to a JSON report.
+4. Merchants enable skills in the app. Tasks need `SEDRA_BUSINESS_WORKSPACE`; while that flag is off, the task step
+   is recorded as refused (`feature_disabled`) and the notification is still sent.

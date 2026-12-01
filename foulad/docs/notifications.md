@@ -216,6 +216,7 @@ Clearing is best-effort. It never fails the decision itself.
 | `website_schedule` | `website` | tenant id | none (`data.schedule_id`, `data.reason`) |
 | `campaign` (sender `marketing`) | `campaign` | campaign id | none |
 | `campaign_opportunity` (sender `marketing`; sent from D6) | `campaign_opportunity` | opportunity id | none |
+| `workforce` (sender: the skill's specialist; Living Workforce, behind `SEDRA_LIVING_WORKFORCE`) | `inbox` | null | `sedra://business/{t}/workforce/{role key}`, `business.workforce.specialist` |
 | `general` and unknown types | `inbox` | null | none |
 
 The app should treat an unknown `target.kind` as `inbox`.
@@ -228,6 +229,10 @@ The app should treat an unknown `target.kind` as `inbox`.
 - `approval` is routed by capability (`specialistForCapability`): refunds and payments go to `finance`, catalog and
   price to `inventory`, website and promotions to `marketing`, orders and bookings to `sales`, customers and support
   to `support`, and anything else to `manager`.
+- `workforce` comes from the specialist that owns the skill. It is sent as `data.specialist` and `data.sender_role`
+  (the role key), so the app shows the merchant-set name and look from the identity endpoint. `data.i18n` carries the
+  title and body in English and Arabic; the stored title and body are in the recipient's profile language. Its
+  preference category is `workforce` ("Specialist updates"). See docs/living-workforce-engine.md.
 - Every other type has the sender `general` (Sedra).
 
 ### Storage
