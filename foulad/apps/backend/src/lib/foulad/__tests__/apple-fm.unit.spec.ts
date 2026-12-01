@@ -101,7 +101,10 @@ describe("guided-generation schema", () => {
 
   it("mobile-first limits: few sections, short texts, few items, light animations", () => {
     const g = generationSchema("site", "retail")!
-    expect(g.schema.properties.home.properties.sections.maxItems).toBe(8)
+    // The retail manifest's default_sections_max (6) tightens the default of 8.
+    expect(g.schema.properties.home.properties.sections.maxItems).toBe(6)
+    expect(g.theme.manifest_version).toBe(1)
+    expect(g.limits).toMatchObject({ home_sections_max: 6, banner_max_height_mobile_px: 140 })
     const secs = g.schema.properties.home.properties.sections.items.anyOf
     const hero = secs.find((x: any) => x.properties.type.const === "hero")
     expect(hero.properties.title.properties.en.maxLength).toBe(60)

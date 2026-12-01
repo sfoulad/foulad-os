@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { Section, THEMES, themeOf, type Theme } from "../website"
+import { manifestOf } from "../themes"
 import { GENERATABLE_SECTIONS, itemsMax, limitsFor, numberMax, textMax, type GenerationLimits } from "./limits"
 import { CampaignOverlayDraft, CopyDraft, MEDIA_ID_PATTERN, ON_DEVICE_LOCALES, type GenerationTarget } from "./shapes"
 
@@ -89,7 +90,9 @@ function sectionSchemas(theme: Theme, l: GenerationLimits): J[] {
 export function generationSchema(target: GenerationTarget, themeId?: string | null) {
   const theme = (themeId ? themeOf(themeId) : THEMES[0]) ?? null
   if (!theme) return null
-  const l = limitsFor(theme as any)
+  // Limits come from the theme manifest (D4, themes/manifests): it can tighten the mobile-first defaults, never loosen them.
+  const manifest = manifestOf(theme.id) ?? null
+  const l = limitsFor(manifest)
   const sections = sectionSchemas(theme, l)
   const L = (max: number) => ({ type: "object", properties: { en: { type: "string", maxLength: max }, ar: { type: "string", maxLength: max } }, additionalProperties: false })
   let schema: J
@@ -111,7 +114,7 @@ export function generationSchema(target: GenerationTarget, themeId?: string | nu
     generation_version: GENERATION_SCHEMA_VERSION,
     format_version: 2,
     target,
-    theme: { id: theme.id, version: theme.version, ...((theme as any).manifest_version != null ? { manifest_version: (theme as any).manifest_version } : {}) },
+    theme: { id: theme.id, version: theme.version, manifest_version: manifest?.version ?? null },
     on_device_locales: [...ON_DEVICE_LOCALES],
     allowed_sections: target === "site" || target === "section" ? generatableSections(theme) : [],
     limits: l,

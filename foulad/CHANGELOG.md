@@ -8,6 +8,13 @@
 - `website.update_draft` and `POST …/website/draft` accept `assisted_by`; AI-assisted writes are validated first and recorded in `draft_changed_by.assisted_by`.
 - `ai.device_tools.list`, `ai.routing_policy`, `ai.device_usage.record` / `.summary` (people only). On-device usage is counted in the new table `foulad_ai_device_usage` (migration), apart from the cloud ledger, with no text stored.
 
+## Unreleased (Theme Store v1, part 1: theme manifests and the layered site resolver)
+
+- Themes are now repo data: `apps/backend/src/lib/foulad/themes/manifests/<id>/<version>.json`, Zod-validated at boot and in CI (`themes/manifest.ts`). The seven existing themes (retail, services, salon, boutique, cafe, noir, hybrid) are version 1 manifests with identical values; `THEMES`, `GET /sedra/app/themes` and `website.schema` return byte-identical theme objects (golden test against the pre-manifest output).
+- Layered site resolver `resolveSite(published, overlay | null)` (`themes/resolver.ts`): theme manifest, then the merchant's SiteConfig, then a campaign overlay slot. `publicSite` (`GET /store/sedra/site`) passes `null` for now, so the store response is unchanged. With an overlay record it adds `campaign` (only while scheduled or active and inside its window, checked at read time; an accent that cannot reach AA contrast is dropped). The overlay never writes to the draft, the published config or the versions.
+- Storefront: the same layering on the render side (`src/theme.ts`, `resolveRender`), with manifest variants mapped to body classes (`v-<slot>-<value>`; none for legacy themes). Golden test: the home page of all seven legacy themes renders byte-identically in EN and AR (`test/theme-golden.test.mjs`).
+- Contract test: `website.schema` still decodes under the Sedra-Apple Builds 12-15 rules (required fields, names and integer `version`).
+
 ## Unreleased (VAT by registration status, release 2 of 2: tax provider switch)
 
 - Migration script `switch-bahrain-tax-region-to-sedra-vat` switches the Bahrain tax region from `tp_system` to `tp_sedra_vat` (registered by release 1). From then on every business's carts carry no VAT until its owner records a VAT registration; registered businesses keep 10 % on top. Idempotent; a failed switch throws so the script is retried. Tax lines on placed orders are not touched.

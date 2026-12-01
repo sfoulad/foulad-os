@@ -23,7 +23,7 @@ envelope; branch on `details.reason`.
 
 | Route | Capability (min role) | Request | Response |
 | --- | --- | --- | --- |
-| `GET /website/generation-schema?target=site\|section\|campaign_overlay\|copy&theme_id` | `website.generation_schema` (any signed-in person; not tenant-scoped) | query | `{ generation_version: 1, format_version: 2, target, theme: {id, version, manifest_version?}, on_device_locales: ["en"], allowed_sections[], limits, schema, instructions: {en}, validate: {method, path, body}, notes[] }`. Unknown theme: 400 `unknown_theme`. |
+| `GET /website/generation-schema?target=site\|section\|campaign_overlay\|copy&theme_id` | `website.generation_schema` (any signed-in person; not tenant-scoped) | query | `{ generation_version: 1, format_version: 2, target, theme: {id, version, manifest_version}, on_device_locales: ["en"], allowed_sections[], limits, schema, instructions: {en}, validate: {method, path, body}, notes[] }`. Unknown theme: 400 `unknown_theme`. |
 | `POST /businesses/{t}/website/validate` | `website.validate_draft` (manager; read, writes nothing) | `{ target?: "site" (default) \| "section" \| "campaign_overlay" \| "copy", patch: object, theme_id?, if_revision?, assisted_by?: "on_device" \| "cloud" \| "template" \| "manual" }` | `{ valid, target, theme_id, assisted_by, issues: [{pointer, code, message}], warnings: [{pointer, code, message}], limits, normalized_patch (null unless valid), draft_revision, revision_matches }` |
 | `POST /businesses/{t}/website/draft` (existing) | `website.update_draft` (manager) | additive `assisted_by` | unchanged. With `assisted_by` `on_device` or `cloud` the patch is validated in full first and the normalized patch is saved; invalid: 400 `invalid_input`, `details.reason: "draft_validation_failed"`, `details.issues`. `draft_changed_by.assisted_by` records it. Without `assisted_by` (or `manual`/`template`) behaviour is exactly as before. |
 | `GET /businesses/{t}/ai/device-tools` | `ai.device_tools.list` (viewer; people only) | none | `{ tools: [{name, capability, title, description, input_schema, returns_untrusted_content, tenant_scoped, invoke: {method: "POST", path: "/sedra/app/invoke/{capability}", body}}], unavailable: [{capability, reason}], policy }` |
@@ -49,8 +49,9 @@ Every capability is also callable through `POST /sedra/app/invoke/{capability}`.
 - `copy`: `{ title?, subtitle?, body?, cta_label?, announcement?, seo_title?, seo_description? }` (at least one).
 - The app writes English only on device (`on_device_locales: ["en"]`); Arabic comes from curated templates or the merchant.
 
-**Mobile-first limits** (`limits` in both responses; a theme manifest from D4 can tighten them through
-`theme.limits`, never loosen them): home sections 8; announcement 90 characters; title 60, subtitle 140, eyebrow 30,
+**Mobile-first limits** (`limits` in both responses). They come from the theme manifest (`themes/manifests`, D4):
+its `limits` tighten the defaults below, never loosen them. Home sections: at most the manifest's
+`default_sections_max` (6 for every current manifest; default 8); `banner_max_height_mobile_px` is passed through. Announcement 90 characters; announcement 90 characters; title 60, subtitle 140, eyebrow 30,
 body 1200, text 300 (split 600, feature text 120, feature title 40), button label 24, alt 120, FAQ question 120 and
 answer 400, SEO title 60 and description 155; features 4 items, FAQ 6, gallery 6, product ids 8, category and service
 ids 8; product and service list `limit` 12, category grid 8.
@@ -128,6 +129,6 @@ not a schedule. `fallback` says what to do if the chosen path fails at run time 
 
 ## Next
 
-- D4: theme manifests feed `theme.limits` and `manifest_version`; the themes tools become available automatically.
+- D4 (manifests merged in #115 and already used here for limits): the themes tools become available automatically once `website.themes.*` exist.
 - D5: calendar and campaigns tools become available; the campaign record re-validates overlays with the same checks.
 - Sedra-Apple: adopt `generation-schema`, `validate`, `assisted_by` on draft writes, the tool list, routing and telemetry.

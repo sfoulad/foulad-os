@@ -24,6 +24,8 @@ export type ManifestLimits = Partial<{ default_sections_max: number; home_sectio
 
 export type GenerationLimits = {
   home_sections_max: number
+  /** From the theme manifest (informative for the app; the storefront enforces it when rendering). */
+  banner_max_height_mobile_px: number
   announcement_max_chars: number
   featured_max_products: number
   categories_max: number
@@ -39,6 +41,7 @@ export type GenerationLimits = {
 
 export const DEFAULT_LIMITS: GenerationLimits = {
   home_sections_max: 8,
+  banner_max_height_mobile_px: 140,
   announcement_max_chars: 90,
   featured_max_products: 8,
   categories_max: 8,
@@ -68,6 +71,7 @@ export function limitsFor(theme?: { limits?: ManifestLimits | null } | null): Ge
   return {
     ...DEFAULT_LIMITS,
     home_sections_max: home,
+    banner_max_height_mobile_px: min(DEFAULT_LIMITS.banner_max_height_mobile_px, m.banner_max_height_mobile_px),
     announcement_max_chars: ann,
     featured_max_products: min(DEFAULT_LIMITS.featured_max_products, m.featured_max_products),
     text_max: { ...DEFAULT_LIMITS.text_max, "announcement.text": ann, announcement: ann },
