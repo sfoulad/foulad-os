@@ -171,6 +171,7 @@ override either value by passing `severity` or `requires_action` to `notifyUsers
 | `account_security` | **critical** | false |
 | `platform_alert` | **critical** | false |
 | `qa_monitoring` | warning | false |
+| `website_schedule` (scheduled website publish) | info when published; warning when void (`reason: "snapshot_changed"`); **critical** when failed | false |
 | every other type | info | false |
 
 ### Clearing requires_action
@@ -209,6 +210,7 @@ Clearing is best-effort. It never fails the decision itself.
 | `account_security` | `account_security` | null | none |
 | `platform_alert` | `platform_alert` | alert name | none |
 | `qa_monitoring` | `qa_monitoring` | null | none |
+| `website_schedule` | `website` | tenant id | none (`data.schedule_id`, `data.reason`) |
 | `general` and unknown types | `inbox` | null | none |
 
 The app should treat an unknown `target.kind` as `inbox`.

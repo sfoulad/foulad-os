@@ -1,5 +1,23 @@
 # Sedra changelog
 
+## Unreleased (Theme Store v1, part 2: Essential, Editorial and Market)
+
+- Three new themes as manifests: Essential (small catalogue, fastest path to buy), Editorial (the product is the story) and Market (many categories, repeat buying). They are listed after the seven existing themes in `website.schema` and `GET /sedra/app/themes`, so the current Apple ThemeChooser lists and applies them unchanged. `website.apply_template` builds their starter sections from real data only.
+- Storefront variant vocabulary (header, hero, product_card, product_collection, category_grid, features, announcement) as CSS classes, mobile first. On every phone viewport a product is on the first screen.
+- Contrast enforced at render (fixes C5): derived `--on-primary`, `--on-accent` and `--accent-text`, plus `--text`/`--muted` corrections, for any merchant colours. Palettes that already pass render byte for byte as before. Six legacy default palettes get an appended `/*aa*/` block:
+  - the hero eyebrow text in five of them;
+  - salon's muted text;
+  - hybrid's text on the accent colour.
+- Catalogue: `GET website/themes` (paging, collection/industry/modules/favourites filters, recommended, compatibility) and `GET website/themes/{id}`.
+- Favourites: `PUT`/`DELETE website/themes/{id}/favourite` (idempotent).
+- Preview with real products: `POST website/preview-token { theme_id }`. The draft is never written.
+- Scheduled publish (theme switch at a set time): `GET/POST website/schedule`, `POST website/schedule/cancel`, and the job `sedra-website-scheduled-publish` (every minute).
+  - Scheduling freezes the draft at `if_revision`; it is the owner's approval.
+  - Any later edit voids it, and the team is notified (`website_schedule`).
+  - Publishing creates an ordinary version, so rollback is unchanged.
+- The live site now uses the theme of its published version, so a theme chosen in the draft is not live before it is published. The store payload adds `site.theme.manifest`.
+- Migration (`foulad_website`): tables `foulad_theme_favourite` and `foulad_website_schedule` (one scheduled row per business, unique partial index), and the column `foulad_website.preview_params`.
+
 ## Unreleased (Theme Store v1, part 1: theme manifests and the layered site resolver)
 
 - Themes are now repo data: `apps/backend/src/lib/foulad/themes/manifests/<id>/<version>.json`, Zod-validated at boot and in CI (`themes/manifest.ts`). The seven existing themes (retail, services, salon, boutique, cafe, noir, hybrid) are version 1 manifests with identical values; `THEMES`, `GET /sedra/app/themes` and `website.schema` return byte-identical theme objects (golden test against the pre-manifest output).

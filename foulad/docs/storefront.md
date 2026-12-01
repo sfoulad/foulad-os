@@ -115,3 +115,16 @@ Owner decision (2026-11-29): subdomains are for Sedra services (api, media, mark
 ## Published website rendering
 
 The storefront renders the website the business publishes from the app (`/store/sedra/site`): home sections (hero, text, image_banner, faq, contact/locations, product_collection, booking_cta), pages at `/pages/{slug}`, header and footer navigation, social links, contact details, logo, favicon and SEO (title, description, Open Graph image). `?preview=<token>` shows the draft for one browser session (noindex, banner). Product pages offer variant choice, a gallery and one JSON-LD offer per variant. Unpublished websites fall back to the default layout.
+
+
+### Theme Store themes and contrast (2026-12-08)
+
+- Themes are repo manifests (`apps/backend/src/lib/foulad/themes/manifests/<id>/<version>.json`). The site resolver layers the manifest, then the merchant's configuration, then a campaign overlay slot (`resolveSite`, backend; `resolveRender`, storefront).
+- Variants are body classes (`tsv v-<slot>-<value>`) styled in `src/theme-css.ts`. There is no per-theme code. Legacy themes use `classic` for every slot and get no classes.
+  - Essential: minimal header with the search row, no hero, compact 2-column grid, category chips, inline facts.
+  - Editorial: centred serif header, a 4:5 image hero at most 52vh on phones, a peeking product rail, a category rail, a facts list.
+  - Market: sticky search header, category chips, a dense grid (2/3/5 columns).
+- Contrast is enforced at render (`src/contrast.ts`):
+  - `--on-primary`, `--on-accent`, `--accent-text`, and `--text`/`--muted` where needed, all reach WCAG AA for any merchant colours.
+  - A palette that already passes renders byte for byte as before. Corrections are appended as a `/*aa*/` block.
+  - `test/theme-golden.test.mjs` pins the seven legacy themes and their contrast blocks.

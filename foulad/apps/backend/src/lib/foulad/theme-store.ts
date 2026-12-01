@@ -1,0 +1,222 @@
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { WEBSITE_MODULE } from "../../modules/website"
+import { TENANT_MODULE } from "../../modules/tenant"
+import { FouladError } from "./errors"
+import { activeModules, entitlementsOf } from "./business-modules"
+import { CATALOGUE, LATEST, MANIFESTS, manifestOf, type ThemeManifestT } from "./themes"
+import { checkCompat, draftRevision, getSite, publish, SiteConfig, themeOf } from "./website"
+
+/**
+ * Theme Store v1 (D4): the catalogue (list, get), favourites and scheduled publishing. Themes are repo data
+ * (themes/manifests); nothing here writes the draft or the published site except the scheduled publish, which runs the
+ * existing publish() on the exact snapshot the owner approved.
+ */
+type C = any
+
+/* ------------------------------------------------------------------ catalogue */
+
+export type CatalogueQuery = { collection?: string; industry?: string; modules?: "all" | "any"; favourites?: boolean; cursor?: string; limit?: number }
+
+/** Sections of a configuration the theme does not support, and theme modules the business has not switched on. */
+export function compatibilityOf(m: ThemeManifestT, draft: any, active: Set<string>) {
+  const types = new Set<string>([...(draft?.home?.sections ?? []), ...((draft?.pages ?? []).flatMap((p: any) => p.sections ?? []))].map((s: any) => String(s?.type)))
+  return { unsupported_sections: [...types].filter((t) => !m.sections.includes(t)).sort(), missing_modules: m.modules.filter((x) => !active.has(x)) }
+}
+
+const DAY = 864e5
+export const isNew = (m: ThemeManifestT, now = new Date()) => now.getTime() - new Date(`${m.released_at}T00:00:00Z`).getTime() < CATALOGUE.new_days * DAY && new Date(`${m.released_at}T00:00:00Z`).getTime() <= now.getTime() + 30 * DAY
+
+/**
+ * Deterministic recommendation: every module the theme needs is active and the business's industry is one the theme is
+ * made for. (Seasonal reasons arrive with the Commerce Calendar.) Never personalised beyond these facts.
+ */
+export function recommendationOf(m: ThemeManifestT, industry: string | null, active: Set<string>) {
+  const fits = m.modules.every((x) => active.has(x))
+  if (fits && industry && m.tags.industries.includes(industry)) return { recommended: true, reason_code: "industry_match" as const }
+  return { recommended: false, reason_code: null }
+}
+
+function summary(m: ThemeManifestT, ctx: { favourites: Set<string>; industry: string | null; active: Set<string>; draft: any; currentId: string; now: Date }) {
+  return {
+    id: m.id, version: m.version, name: m.name, description: m.description, layout: m.layout, modules: m.modules,
+    tags: m.tags, colors: m.defaults.colors, fonts: { latin: m.defaults.font_latin, arabic: m.defaults.font_arabic, ...(m.defaults.heading_font ? { heading: m.defaults.heading_font } : {}) },
+    variants: m.variants, is_current: m.id === ctx.currentId, is_favourite: ctx.favourites.has(m.id), is_new: isNew(m, ctx.now),
+    ...recommendationOf(m, ctx.industry, ctx.active), compatibility: compatibilityOf(m, ctx.draft, ctx.active), released_at: m.released_at,
+  }
+}
+
+async function context(c: C, tenantId: string, userId: string) {
+  const [site, active, tenant, favs] = await Promise.all([
+    getSite(c, tenantId), activeModules(c, tenantId), c.resolve(TENANT_MODULE).retrieveTenant(tenantId),
+    c.resolve(WEBSITE_MODULE).listThemeFavourites({ tenant_id: tenantId, user_id: userId }, { take: 200, select: ["theme_id"] }),
+  ])
+  return { favourites: new Set<string>(favs.map((f: any) => f.theme_id)), industry: (tenant.industry as string | null) ?? null, active, draft: site.draft, currentId: site.theme_id, currentVersion: site.theme_version, now: new Date() }
+}
+
+/** GET website/themes: the catalogue, filtered and paged (offset cursor; the catalogue is fixed repo data). */
+export async function listThemes(c: C, tenantId: string, userId: string, q: CatalogueQuery) {
+  if (q.collection && !CATALOGUE.collections.some((x) => x.id === q.collection)) throw new FouladError("invalid_input", "Unknown collection", { reason: "unknown_collection", collections: CATALOGUE.collections.map((x) => x.id) })
+  const ctx = await context(c, tenantId, userId)
+  let list = LATEST
+  if (q.collection) list = list.filter((m) => m.tags.collections.includes(q.collection!) || (q.collection === "new_releases" && isNew(m, ctx.now)))
+  if (q.industry) list = list.filter((m) => m.tags.industries.includes(q.industry!))
+  if (q.modules === "all") list = list.filter((m) => m.modules.every((x) => ctx.active.has(x)))
+  else if (q.modules === "any") list = list.filter((m) => !m.modules.length || m.modules.some((x) => ctx.active.has(x)))
+  if (q.favourites) list = list.filter((m) => ctx.favourites.has(m.id))
+  const limit = Math.min(Math.max(q.limit ?? 20, 1), 50)
+  let offset = 0
+  if (q.cursor) {
+    offset = Number(Buffer.from(q.cursor, "base64url").toString())
+    if (!Number.isInteger(offset) || offset < 0) throw new FouladError("invalid_input", "Invalid cursor", { reason: "invalid_cursor" })
+  }
+  const page = list.slice(offset, offset + limit)
+  return {
+    themes: page.map((m) => summary(m, ctx)),
+    total: list.length,
+    next_cursor: offset + page.length < list.length ? Buffer.from(String(offset + page.length)).toString("base64url") : null,
+    collections: CATALOGUE.collections,
+  }
+}
+
+/** GET website/themes/{id}?version: one theme (a released version, default the newest). */
+export async function getTheme(c: C, tenantId: string, userId: string, id: string, version?: number) {
+  const m = manifestOf(id, version ?? null)
+  if (!m) throw new FouladError("not_found", "Theme not found", { reason: "theme_not_found" })
+  const ctx = await context(c, tenantId, userId)
+  const versions = MANIFESTS.filter((x) => x.id === id).map((x) => ({ version: x.version, released_at: x.released_at })).sort((a, b) => b.version - a.version)
+  return {
+    theme: {
+      ...summary(m, ctx), defaults: m.defaults, limits: m.limits, starter_sections: m.starter_sections.map((s) => String(s.type)), sections: m.sections,
+      versions, update_available: m.id === ctx.currentId && Math.max(...versions.map((v) => v.version)) > Number(ctx.currentVersion ?? 1),
+    },
+  }
+}
+
+/* ------------------------------------------------------------------ favourites */
+
+/** Idempotent: setting a favourite twice keeps one row; removing a missing one is fine. Per person and business. */
+export async function setFavourite(c: C, tenantId: string, userId: string, themeId: string, on: boolean) {
+  if (!LATEST.some((m) => m.id === themeId)) throw new FouladError("not_found", "Theme not found", { reason: "theme_not_found" })
+  const svc = c.resolve(WEBSITE_MODULE)
+  const [row] = await svc.listThemeFavourites({ tenant_id: tenantId, user_id: userId, theme_id: themeId }, { take: 1 })
+  if (on && !row) {
+    try { await svc.createThemeFavourites({ tenant_id: tenantId, user_id: userId, theme_id: themeId }) }
+    catch (e) {
+      // A concurrent identical request won the unique index: the outcome is the same.
+      const [again] = await svc.listThemeFavourites({ tenant_id: tenantId, user_id: userId, theme_id: themeId }, { take: 1 })
+      if (!again) throw e
+    }
+  } else if (!on && row) await svc.deleteThemeFavourites(row.id)
+  return { theme_id: themeId, is_favourite: on }
+}
+
+/* ------------------------------------------------------------------ scheduled publish (theme switch at a set time) */
+
+export const SCHEDULE_MIN_LEAD_MS = 5 * 60e3
+export const SCHEDULE_MAX_LEAD_MS = 90 * DAY
+
+const view = (s: any, currentRevision?: string, currentThemeId?: string) => s ? {
+  id: s.id, state: s.state, run_at: new Date(s.run_at).toISOString(), theme_id: s.theme_id, theme_version: s.theme_version, draft_revision: s.draft_revision, note: s.note ?? null,
+  scheduled_by: s.scheduled_by, scheduled_at: s.created_at, published_version: s.published_version ?? null, outcome: s.outcome ?? null,
+  ...(s.state === "scheduled" && currentRevision !== undefined ? { snapshot_matches_draft: currentRevision === s.draft_revision && currentThemeId === s.theme_id } : {}),
+} : null
+
+/** Current schedule (if any) and the last few, newest first. */
+export async function getSchedule(c: C, tenantId: string) {
+  const site = await getSite(c, tenantId)
+  const rows = await c.resolve(WEBSITE_MODULE).listWebsiteSchedules({ tenant_id: tenantId }, { take: 10, order: { created_at: "DESC" } })
+  const cur = rows.find((r: any) => r.state === "scheduled") ?? null
+  return { schedule: view(cur, draftRevision(site.draft), site.theme_id), recent: rows.filter((r: any) => r !== cur).map((r: any) => view(r)) }
+}
+
+/** Checks everything publish() would check, so a schedule is refused now rather than failing later. */
+async function publishable(c: C, tenantId: string, site: any) {
+  const ent = await entitlementsOf(c, tenantId)
+  if (ent.features.website_publishing !== true) throw new FouladError("forbidden", "Website publishing is not included in this business's plan", { feature: "website_publishing" })
+  const cfg = SiteConfig.safeParse(site.draft)
+  if (!cfg.success) throw new FouladError("conflict", "The draft cannot be published", { reason: "draft_invalid" })
+  const theme = themeOf(site.theme_id)
+  if (!theme) throw new FouladError("conflict", "The draft's theme is not available", { reason: "theme_not_found" })
+  const problems = checkCompat(theme, cfg.data, await activeModules(c, tenantId))
+  if (problems.length) throw new FouladError("conflict", "The draft cannot be published", { reason: "draft_incompatible", problems })
+  return cfg.data
+}
+
+/**
+ * Schedules the current draft (exactly as it is now, at if_revision) to publish at run_at. This is the approval: the
+ * owner approves this frozen snapshot. Any later edit to the draft voids it at run time (state "void", reason
+ * snapshot_changed); nothing else is published.
+ */
+export async function schedulePublish(c: C, tenantId: string, by: string, i: { run_at: string; if_revision: string; note?: string }, now = new Date()) {
+  const at = new Date(i.run_at)
+  if (isNaN(at.getTime())) throw new FouladError("invalid_input", "run_at must be an ISO 8601 date-time", { reason: "invalid_run_at" })
+  if (at.getTime() < now.getTime() + SCHEDULE_MIN_LEAD_MS) throw new FouladError("invalid_input", "Schedule at least 5 minutes ahead; publish now instead", { reason: "run_at_too_soon" })
+  if (at.getTime() > now.getTime() + SCHEDULE_MAX_LEAD_MS) throw new FouladError("invalid_input", "Schedule at most 90 days ahead", { reason: "run_at_too_far" })
+  const site = await getSite(c, tenantId)
+  const revision = draftRevision(site.draft)
+  if (i.if_revision !== revision) throw new FouladError("conflict", "The website draft changed since you read it. Review it again before scheduling.", { reason: "revision_conflict", current_revision: revision })
+  const cfg = await publishable(c, tenantId, site)
+  const svc = c.resolve(WEBSITE_MODULE)
+  const [existing] = await svc.listWebsiteSchedules({ tenant_id: tenantId, state: "scheduled" }, { take: 1 })
+  if (existing) throw new FouladError("conflict", "A website publish is already scheduled. Cancel it first.", { reason: "schedule_exists", schedule_id: existing.id })
+  let row: any
+  try {
+    row = await svc.createWebsiteSchedules({ tenant_id: tenantId, run_at: at, state: "scheduled", draft_revision: revision, theme_id: site.theme_id, theme_version: site.theme_version ?? 1, config: cfg, note: i.note ?? null, scheduled_by: by })
+  } catch {
+    throw new FouladError("conflict", "A website publish is already scheduled. Cancel it first.", { reason: "schedule_exists" })
+  }
+  return { schedule: view(row, revision, site.theme_id) }
+}
+
+export async function cancelSchedule(c: C, tenantId: string, by: string) {
+  const svc = c.resolve(WEBSITE_MODULE)
+  const [cur] = await svc.listWebsiteSchedules({ tenant_id: tenantId, state: "scheduled" }, { take: 1 })
+  if (!cur) throw new FouladError("not_found", "No website publish is scheduled", { reason: "no_schedule" })
+  const claimed = await claim(c, cur.id, "scheduled", "cancelled")
+  if (!claimed) throw new FouladError("conflict", "The scheduled publish has already started", { reason: "schedule_running" })
+  const [row] = await svc.listWebsiteSchedules({ id: cur.id }, { take: 1 })
+  await svc.updateWebsiteSchedules({ id: cur.id, cancelled_by: by, outcome: { reason: "cancelled", at: new Date().toISOString() } })
+  return { schedule: view({ ...row, cancelled_by: by }) }
+}
+
+/** Atomic state transition (one runner wins, even with several server instances). */
+async function claim(c: C, id: string, from: string, to: string) {
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const r = await pg.raw(`update foulad_website_schedule set state = ?, updated_at = now() where id = ? and state = ? and deleted_at is null returning id`, [to, id, from])
+  return (r.rows ?? r).length > 0
+}
+
+async function notifyOwners(c: C, tenantId: string, input: { title: string; body: string; data: Record<string, any>; severity?: any }) {
+  const { notifyUsers } = require("./push")
+  const owners = await c.resolve(TENANT_MODULE).listTenantMembers({ tenant_id: tenantId, actor_type: "user", role: ["owner", "manager"] }, { take: 20 }).catch(() => [])
+  await notifyUsers(c, owners.map((m: any) => m.actor_id), input).catch(() => undefined)
+}
+
+/** Runs due schedules (job). Publishes only the approved snapshot; anything else voids it and tells the team. */
+export async function runDueSchedules(c: C, now = new Date()) {
+  const svc = c.resolve(WEBSITE_MODULE)
+  const due = await svc.listWebsiteSchedules({ state: "scheduled", run_at: { $lte: now } }, { take: 50, order: { run_at: "ASC" } })
+  const out = { published: 0, void: 0, failed: 0 }
+  for (const s of due) {
+    if (!(await claim(c, s.id, "scheduled", "publishing"))) continue
+    const site = await getSite(c, s.tenant_id)
+    if (draftRevision(site.draft) !== s.draft_revision || site.theme_id !== s.theme_id) {
+      await svc.updateWebsiteSchedules({ id: s.id, state: "void", outcome: { reason: "snapshot_changed", at: new Date().toISOString() } })
+      await notifyOwners(c, s.tenant_id, { title: "Scheduled website change not published", body: "The website draft was edited after the change was scheduled, so nothing was published. Review the draft and schedule or publish it again.", data: { type: "website_schedule", tenant_id: s.tenant_id, schedule_id: s.id, reason: "snapshot_changed" }, severity: "warning" })
+      out.void++
+      continue
+    }
+    try {
+      const r = await publish(c, s.tenant_id, `schedule:${s.id}`, s.note ?? `scheduled publish ${s.id}`)
+      await svc.updateWebsiteSchedules({ id: s.id, state: "published", published_version: r.version, outcome: { reason: "published", at: new Date().toISOString() } })
+      await notifyOwners(c, s.tenant_id, { title: "Scheduled website change published", body: `Your website is now live as version ${r.version}. You can roll back from the website history.`, data: { type: "website_schedule", tenant_id: s.tenant_id, schedule_id: s.id, version: r.version } })
+      out.published++
+    } catch (e: any) {
+      const reason = e?.details?.reason ?? e?.code ?? "publish_failed"
+      await svc.updateWebsiteSchedules({ id: s.id, state: "failed", outcome: { reason, at: new Date().toISOString() } })
+      await notifyOwners(c, s.tenant_id, { title: "Scheduled website change failed", body: "Sedra could not publish the scheduled website change. Nothing changed on your website. Open the website editor to review it.", data: { type: "website_schedule", tenant_id: s.tenant_id, schedule_id: s.id, reason }, severity: "critical" })
+      out.failed++
+    }
+  }
+  return out
+}

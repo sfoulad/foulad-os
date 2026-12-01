@@ -6,7 +6,7 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { deprovision, edgeConfigured, provisionCustomHostname, provisionSubdomain } from "./edge"
 import { activeModules, entitlementsOf } from "./business-modules"
-import { LATEST, MANIFESTS, legacyTheme, resolveSite, validateStarterSections, type LegacyTheme, type PublicSite } from "./themes"
+import { LATEST, MANIFESTS, legacyTheme, manifestOf, manifestRender, resolveSite, validateStarterSections, type LegacyTheme, type PublicSite } from "./themes"
 
 /**
  * Merchant websites: configuration-driven (validated sections, no custom code), rendered by the shared storefront.
@@ -143,7 +143,7 @@ export async function getSite(c: C, tenantId: string) {
   return svc.createWebsites({ tenant_id: tenantId, theme_id: theme.id, theme_version: theme.version, draft: defaultConfig(t, theme) })
 }
 
-function checkCompat(theme: Theme, cfg: SiteConfigT, active: Set<string>) {
+export function checkCompat(theme: Theme, cfg: SiteConfigT, active: Set<string>) {
   const problems: string[] = []
   const all = [...cfg.home.sections, ...cfg.pages.flatMap((p) => p.sections)]
   for (const s of all) {
@@ -189,12 +189,18 @@ export async function updateDraft(c: C, tenantId: string, patch: Record<string, 
   return { site: updated, warnings: problems, revision: draftRevision(updated.draft) }
 }
 
-export async function createPreviewToken(c: C, tenantId: string) {
+/** Optional preview of another theme: the draft rendered as that theme's starter with the business's real data. */
+export type PreviewParams = { theme_id?: string; theme_version?: number }
+
+export async function createPreviewToken(c: C, tenantId: string, params: PreviewParams = {}) {
   const site = await getSite(c, tenantId)
+  if (params.theme_id && !manifestOf(params.theme_id, params.theme_version ?? null)) throw new FouladError("not_found", "Theme not found", { reason: "theme_not_found" })
   const token = crypto.randomBytes(24).toString("base64url")
   const expires = new Date(Date.now() + 24 * 3600 * 1000)
-  await c.resolve(WEBSITE_MODULE).updateWebsites({ id: site.id, preview_token_hash: sha(token), preview_expires_at: expires })
-  return { preview_token: token, expires_at: expires.toISOString(), how_to_use: "GET /store/sedra/site?preview=<token> (with the storefront's publishable key) returns the draft" }
+  const preview_params = params.theme_id ? { theme_id: params.theme_id, ...(params.theme_version ? { theme_version: params.theme_version } : {}) } : null
+  // Writes only the token columns: the draft, its revision and the published site are never touched by a preview.
+  await c.resolve(WEBSITE_MODULE).updateWebsites({ id: site.id, preview_token_hash: sha(token), preview_expires_at: expires, preview_params })
+  return { preview_token: token, expires_at: expires.toISOString(), how_to_use: "GET /store/sedra/site?preview=<token> (with the storefront's publishable key) returns the draft", ...(preview_params ? { theme_id: preview_params.theme_id } : {}) }
 }
 
 function syncLegacy(cfg: SiteConfigT, theme: Theme) {
@@ -239,6 +245,12 @@ export async function rollback(c: C, tenantId: string, version: number, actor: s
   return publish(c, tenantId, actor, `rollback to version ${version}`)
 }
 
+/** The theme part of the store payload: legacy fields, plus the manifest's render subset (additive). */
+function themePayload(theme: Theme, version?: number | null) {
+  const m = manifestOf(theme.id, version ?? theme.version) ?? manifestOf(theme.id)
+  return { id: theme.id, version: theme.version, layout: theme.layout, ...(m ? { manifest: manifestRender(m) } : {}) }
+}
+
 /** Public, customer-safe configuration (published, or draft with a valid preview token), through the site resolver. */
 export async function publicSite(c: C, tenantId: string, previewToken?: string) {
   const site = await getSite(c, tenantId)
@@ -247,9 +259,21 @@ export async function publicSite(c: C, tenantId: string, previewToken?: string) 
   if (previewToken) {
     const ok = site.preview_token_hash && site.preview_expires_at && new Date(site.preview_expires_at) > new Date() && crypto.timingSafeEqual(Buffer.from(sha(previewToken)), Buffer.from(site.preview_token_hash))
     if (!ok) throw new FouladError("unauthenticated", "Invalid or expired preview token")
-    base = { mode: "preview", theme: { id: theme.id, version: theme.version, layout: theme.layout }, config: site.draft }
-  } else if (!site.published) base = { mode: "unpublished", theme: { id: theme.id, version: theme.version, layout: theme.layout }, config: null }
-  else base = { mode: "published", version: site.published_version, published_at: site.published_at, theme: { id: theme.id, version: theme.version, layout: theme.layout }, config: site.published }
+    const pp = site.preview_params as PreviewParams | null
+    const other = pp?.theme_id ? themeOf(pp.theme_id) : null
+    if (other) {
+      // Preview of another theme: its starter built from the business's real data, rendered without writing anything.
+      const { professionalDraft } = require("./website-templates")
+      const p = await professionalDraft(c, tenantId, { theme_id: other.id })
+      base = { mode: "preview", theme: themePayload(other, pp!.theme_version), config: p.draft, preview_theme_id: other.id }
+    } else base = { mode: "preview", theme: themePayload(theme, site.theme_version), config: site.draft }
+  } else if (!site.published) base = { mode: "unpublished", theme: themePayload(theme, site.theme_version), config: null }
+  else {
+    // The live site shows the theme it was published with (a theme chosen in the draft is not live until published).
+    const [v] = await c.resolve(WEBSITE_MODULE).listWebsiteVersions({ tenant_id: tenantId, version: site.published_version }, { take: 1, select: ["theme_id", "theme_version"] })
+    const live = (v && themeOf(v.theme_id)) || theme
+    base = { mode: "published", version: site.published_version, published_at: site.published_at, theme: themePayload(live, v && live.id === v.theme_id ? v.theme_version : site.theme_version), config: site.published }
+  }
   // Overlay slot (layer 3): the Commerce Calendar deliverable passes the business's campaign record here.
   return resolveSite(base, null)
 }

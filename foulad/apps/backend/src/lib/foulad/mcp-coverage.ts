@@ -61,6 +61,9 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET website/diff": { capability: "website.diff" }, "POST website/draft": { capability: "website.update_draft" }, "POST website/draft/discard": { capability: "website.discard_draft" },
   "POST website/preview-token": { capability: "website.preview_link" }, "POST website/publish": { capability: "website.publish" }, "POST website/rollback": { capability: "website.rollback" },
   "GET website/versions": { capability: "website.versions.list" },
+  "GET website/themes": { capability: "website.themes.list" }, "GET website/themes/[id]": { capability: "website.themes.get" },
+  "PUT website/themes/[id]/favourite": { capability: "website.themes.favourite" }, "DELETE website/themes/[id]/favourite": { capability: "website.themes.favourite" },
+  "GET website/schedule": { capability: "website.schedule.get" }, "POST website/schedule": { capability: "website.schedule_publish" }, "POST website/schedule/cancel": { capability: "website.schedule.cancel" },
   "GET setup": { capability: "business.setup.status" },
   "GET orders/[id]/delivery-location": { capability: "orders.delivery_location.get" },
   "GET orders/[id]/location-shares": { exempt: "Shared location links reveal a customer's address; they are created and managed by people in the Sedra app." },
@@ -90,6 +93,7 @@ export const CAPABILITY_EXEMPT: Record<string, string> = {
   "office.assignments.cancel": "Cancelling Sedra AI work is a manager's or owner's decision in the Sedra app; assistants update their own tasks with memory.assignments.save.",
   "office.assignments.retry": "Sedra never retries expensive or non-idempotent work automatically; a manager or owner decides each retry in the Sedra app.",
   "office.personalisation.set": "Specialists' names and looks are the merchant's own choice, made in the Sedra app.",
+  "website.themes.favourite": "Favourite themes are a person's own shortlist in the Sedra app; AI assistants browse themes with website.themes.list and website.themes.get.",
   "office.ai_run.start": "Starting a Sedra AI run spends the business's AI credits; a manager or owner starts it (or approves it) in the Sedra app.",
 }
 

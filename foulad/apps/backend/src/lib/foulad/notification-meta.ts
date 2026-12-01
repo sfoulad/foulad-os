@@ -41,6 +41,7 @@ export const TARGETS: Record<string, { kind: string; id: string | null }> = {
   account_security: { kind: "account_security", id: null },
   platform_alert: { kind: "platform_alert", id: "alert" },
   qa_monitoring: { kind: "qa_monitoring", id: null },
+  website_schedule: { kind: "website", id: "tenant_id" },
   general: { kind: "inbox", id: null },
 }
 

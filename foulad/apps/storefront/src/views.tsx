@@ -4,6 +4,7 @@ import { money, loc, fmt, type Dict, type Locale } from "./i18n"
 import { FooterSite, Pic, localizedName, tx } from "./site"
 import { totalsLines } from "./totals"
 import { resolveRender, variantClasses, type RenderModel } from "./theme"
+import { VARIANT_CSS, contrastCss } from "./theme-css"
 
 export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean; render?: RenderModel }
 
@@ -22,11 +23,14 @@ const FONTS: Record<string, string> = {
   Montserrat: "Montserrat:wght@400;600;700",
   "Readex Pro": "Readex+Pro:wght@400;600;700",
   "Noto Naskh Arabic": "Noto+Naskh+Arabic:wght@400;600;700",
+  // Theme Store v1 (Essential, Editorial).
+  "Instrument Sans": "Instrument+Sans:wght@400;500;600;700",
+  Fraunces: "Fraunces:wght@500;600",
 }
-const SERIF = /Lora|Amiri|Playfair|Cormorant|Naskh/
+const SERIF = /Lora|Amiri|Playfair|Cormorant|Naskh|Fraunces/
 
 /** Theme tokens come from the tenant record; dark mode is derived, not stored. */
-function themeCss(theme: any) {
+function themeCss(theme: any, onPrimary = "#fff", headingArabic: string | null = null) {
   const c = { primary: "#111827", accent: "#2563eb", background: "#ffffff", surface: "#f9fafb", text: "#111827", muted: "#6b7280", ...(theme?.colors ?? {}) }
   const latin = theme?.font_latin ?? "Inter"
   const arabic = theme?.font_arabic ?? "IBM Plex Sans Arabic"
@@ -35,7 +39,7 @@ function themeCss(theme: any) {
   const g = theme?.gradient ?? { from: c.primary, to: c.accent, angle: 135 }
   const btn = theme?.button_style === "pill" ? "999px" : theme?.button_style === "square" ? "0px" : "var(--radius)"
   const scale = theme?.type_scale === "large" ? 1.12 : theme?.type_scale === "compact" ? 0.94 : 1
-  return `:root{--primary:${c.primary};--accent:${c.accent};--bg:${c.background};--surface:${c.surface};--text:${c.text};--muted:${c.muted};--line:color-mix(in srgb,var(--text) 12%,transparent);--radius:${theme?.radius ?? "8px"};--font:"${latin}","${arabic}",${serif ? "Georgia,serif" : "system-ui,sans-serif"};--head:"${head}","${arabic}",${SERIF.test(head) ? "Georgia,serif" : "system-ui,sans-serif"};--grad:linear-gradient(${g.angle ?? 135}deg,${g.from},${g.to});--btn-radius:${btn};--scale:${scale};--on-primary:#fff}
+  return `:root{--primary:${c.primary};--accent:${c.accent};--bg:${c.background};--surface:${c.surface};--text:${c.text};--muted:${c.muted};--line:color-mix(in srgb,var(--text) 12%,transparent);--radius:${theme?.radius ?? "8px"};--font:"${latin}","${arabic}",${serif ? "Georgia,serif" : "system-ui,sans-serif"};--head:"${head}","${headingArabic ?? arabic}",${SERIF.test(head) ? "Georgia,serif" : "system-ui,sans-serif"};--grad:linear-gradient(${g.angle ?? 135}deg,${g.from},${g.to});--btn-radius:${btn};--scale:${scale};--on-primary:${onPrimary}}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:color-mix(in srgb,${c.primary} 22%,#0a0a0a);--surface:color-mix(in srgb,${c.primary} 30%,#141414);--text:#ece8e1;--muted:#a8a29a}}
 :root[data-theme=dark]{--bg:color-mix(in srgb,${c.primary} 22%,#0a0a0a);--surface:color-mix(in srgb,${c.primary} 30%,#141414);--text:#ece8e1;--muted:#a8a29a}`
 }
@@ -138,7 +142,10 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
   // shown: published, or the draft in a preview).
   const r = ctx.render ?? resolveRender(tn, ctx.site ? { mode: "published", config: ctx.site } : null)
   const theme = r.theme
-  const fonts = [...new Set([theme.font_latin ?? "Inter", theme.font_arabic ?? "IBM Plex Sans Arabic", theme.heading_font].filter(Boolean))].map((f) => FONTS[f as string]).filter(Boolean)
+  const fonts = [...new Set([theme.font_latin ?? "Inter", theme.font_arabic ?? "IBM Plex Sans Arabic", theme.heading_font, r.headingArabic].filter(Boolean))].map((f) => FONTS[f as string]).filter(Boolean)
+  // Theme Store variants and contrast enforced at render (both empty for compliant legacy themes: byte-identical).
+  const hasVariants = Object.keys(r.variants).length > 0
+  const aa = contrastCss(theme.colors, { variants: hasVariants })
   const other: Locale = ctx.locale === "ar" ? "en" : "ar"
   const site = ctx.site
   const logo = site ? localizedName(ctx) : theme.logo_text?.[ctx.locale] ?? tn.name
@@ -167,7 +174,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />
         {fonts.length ? <link rel="stylesheet" href={`https://fonts.googleapis.com/css2?${fonts.map((f) => `family=${f}`).join("&")}&display=swap`} /> : null}
-        <style>{raw(themeCss(theme) + BASE_CSS)}</style>
+        <style>{raw(themeCss(theme, aa.onPrimary, r.headingArabic) + BASE_CSS + (hasVariants ? "\n" + VARIANT_CSS : "") + aa.css)}</style>
         {jsonLd ? <script type="application/ld+json">{raw(JSON.stringify(jsonLd).replace(/</g, "\\u003c"))}</script> : null}
       </head>
       <body class={`layout-${theme.layout ?? "grid"} motion-${theme.motion ?? "subtle"}${variantClasses(r.variants)}`}>

@@ -1,0 +1,57 @@
+/**
+ * Theme Store themes (Essential, Editorial, Market) render through the same Layout and Sections, with variant classes
+ * and no per-theme code. Offline: node --test test/theme-store.test.mjs. Manifests are read from the backend repo data.
+ */
+import test from "node:test"
+import assert from "node:assert/strict"
+import fs from "node:fs"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import { renderFixtures } from "./fixtures/bundle.mjs"
+import { contrastTokens, contrast } from "../src/contrast.ts"
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const manifest = (id) => JSON.parse(fs.readFileSync(path.join(here, `../../backend/src/lib/foulad/themes/manifests/${id}/1.json`), "utf8"))
+const r = await renderFixtures()
+
+function siteOf(id) {
+  const m = manifest(id)
+  const theme = { id, layout: m.layout, defaults: m.defaults }
+  const config = r.siteFor(theme)
+  config.branding = { ...config.branding, heading_font: m.defaults.heading_font, button_style: m.defaults.button_style, type_scale: m.defaults.type_scale, motion: m.defaults.motion, gradient: undefined }
+  const render = { version: 1, variants: m.variants, limits: { banner_max_height_mobile_px: 140, announcement_max_chars: 90, featured_max_products: 8 }, min_storefront_variants: 2, ...(m.defaults.heading_font_arabic ? { fonts: { heading_arabic: m.defaults.heading_font_arabic } } : {}) }
+  return { theme, site: { mode: "published", theme: { id, version: 1, layout: m.layout, manifest: render }, config } }
+}
+const body = (html) => /<body class="([^"]*)"/.exec(html)[1]
+
+for (const id of ["essential", "editorial", "market"]) for (const locale of ["en", "ar"]) {
+  test(`${id} (${locale}): variant classes, variant CSS, fonts, no client script`, () => {
+    const { theme, site } = siteOf(id)
+    const html = r.renderHome(theme, locale, site)
+    const m = manifest(id)
+    const cls = body(html)
+    assert.match(cls, /(^| )tsv( |$)/)
+    for (const [slot, v] of Object.entries(m.variants)) assert.ok(cls.includes(`v-${slot.replace(/_/g, "-")}-${v.replace(/_/g, "-")}`), `${slot}=${v}`)
+    assert.match(html, /\.v-product-collection-grid-2 \.grid/)
+    assert.match(html, /\/\*aa\*\/:root\{--on-accent:/)
+    assert.match(html, new RegExp(`family=${m.defaults.font_latin.replace(/ /g, "\\+")}`))
+    if (m.defaults.heading_font_arabic) assert.match(html, new RegExp(`--head:"${m.defaults.heading_font}","${m.defaults.heading_font_arabic}"`))
+    assert.equal((html.match(/<script(?![^>]*application\/ld\+json)/g) ?? []).length, 0)
+    assert.match(html, locale === "ar" ? /<html lang="ar" dir="rtl"/ : /<html lang="en" dir="ltr"/)
+    assert.equal(html.includes(`layout-${m.layout}`), true)
+  })
+}
+test("the three themes render visibly different pages (distinct classes and tokens)", () => {
+  const pages = ["essential", "editorial", "market"].map((id) => { const { theme, site } = siteOf(id); return r.renderHome(theme, "en", site) })
+  const bodies = pages.map(body)
+  assert.equal(new Set(bodies).size, 3)
+  const primary = pages.map((h) => /--primary:(#[0-9A-Fa-f]{6})/.exec(h)[1])
+  assert.equal(new Set(primary).size, 3)
+})
+test("the default palettes reach AA without corrections for text, muted text and text on primary", () => {
+  for (const id of ["essential", "editorial", "market"]) {
+    const t = contrastTokens(manifest(id).defaults.colors)
+    assert.ok(!t.fixes.includes("text") && !t.fixes.includes("muted") && !t.fixes.includes("on-primary"), `${id} ${t.fixes}`)
+    assert.ok(contrast(t.accentText, manifest(id).defaults.colors.background) >= 4.5)
+  }
+})

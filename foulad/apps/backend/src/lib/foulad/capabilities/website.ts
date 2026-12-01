@@ -3,6 +3,8 @@ import { z } from "zod"
 import { defineCapability } from "../registry"
 import { getSite, publish, themeOf, updateDraft, instructionsFor, draftRevision, diffDraft, discardDraft, createPreviewToken, rollback, THEMES, SiteConfig, Section, SECTION_ANIMATIONS, FEATURE_ICONS } from "../website"
 import { professionalDraft } from "../website-templates"
+import { manifestOf } from "../themes"
+import { cancelSchedule, getSchedule, getTheme, listThemes, schedulePublish, setFavourite } from "../theme-store"
 import { FouladError } from "../errors"
 import { WEBSITE_MODULE } from "../../../modules/website"
 
@@ -55,7 +57,7 @@ defineCapability({
     .map((d: any) => ({ id: d.id, hostname: d.hostname, kind: d.kind, status: d.status, is_primary: d.is_primary, ssl_status: d.ssl_status, last_checked_at: d.last_checked_at, records: instructionsFor(d).records.map((r: any) => ({ type: r.type, name: r.name, purpose: r.purpose })) })),
 })
 
-const FONTS = { latin: ["Figtree", "Inter", "DM Sans", "Playfair Display", "Lora", "Cormorant Garamond", "Montserrat"], arabic: ["Tajawal", "IBM Plex Sans Arabic", "Cairo", "Noto Kufi Arabic", "Amiri", "Readex Pro", "Noto Naskh Arabic"] }
+const FONTS = { latin: ["Figtree", "Inter", "DM Sans", "Playfair Display", "Lora", "Cormorant Garamond", "Montserrat", "Instrument Sans", "Fraunces", "Readex Pro"], arabic: ["Tajawal", "IBM Plex Sans Arabic", "Cairo", "Noto Kufi Arabic", "Amiri", "Readex Pro", "Noto Naskh Arabic"] }
 
 defineCapability({
   name: "website.schema",
@@ -70,7 +72,11 @@ defineCapability({
       notes: ["Localized text is { en, ar }; give both for a bilingual site.", "Images are https URLs, preferably from the media library (media.search, media.import_url).", "Each section accepts optional style { background, align, spacing, width, animation } and anchor.", "branding.motion sets the overall animation level (none, subtle, expressive); visitors who prefer reduced motion never see animations."],
       animations: SECTION_ANIMATIONS, feature_icons: FEATURE_ICONS, fonts: FONTS,
     }
-    if (i.part === "all" || i.part === "themes") out.themes = THEMES
+    // Additive per theme (Sedra-Apple Builds 12-15 ignore them): manifest_version, name_ar, tags, limits, variants.
+    if (i.part === "all" || i.part === "themes") out.themes = THEMES.map((t) => {
+      const m = manifestOf(t.id)
+      return m ? { ...t, manifest_version: m.version, name_ar: m.name.ar, description_ar: m.description.ar, tags: m.tags, limits: m.limits, variants: m.variants } : t
+    })
     if (i.part === "all" || i.part === "sections") out.sections = js(Section)
     if (i.part === "all" || i.part === "config") out.config = js(SiteConfig)
     return out
@@ -80,11 +86,11 @@ defineCapability({
 defineCapability({
   name: "website.preview_link",
   title: "Preview the website draft",
-  description: "Creates a private 24-hour link that shows the unpublished draft exactly as customers would see it. Share it with the owner to review before publishing.",
+  description: "Creates a private 24-hour link that shows the unpublished draft exactly as customers would see it. Share it with the owner to review before publishing. With theme_id it shows that theme (Theme Store) built from the business's real products and categories, without changing the draft.",
   action: "write", scope: "storefront:read", minRole: "manager", tenantScoped: true,
-  input: z.object({}).strict(),
-  handler: async (ctx) => {
-    const t = await createPreviewToken(ctx.container, ctx.tenantId!)
+  input: z.object({ theme_id: z.string().max(40).optional(), theme_version: z.number().int().min(1).optional() }).strict(),
+  handler: async (ctx, i) => {
+    const t = await createPreviewToken(ctx.container, ctx.tenantId!, { theme_id: i.theme_id, theme_version: i.theme_version })
     const base = (await websiteUrl(ctx.container, ctx.tenantId!)) ?? null
     return { preview_url: base ? `${base.replace(/\/$/, "")}/?preview=${t.preview_token}` : null, expires_at: t.expires_at }
   },
@@ -144,4 +150,64 @@ defineCapability({
   input: z.object({}).strict(),
   preview: async (ctx) => { const s = await getSite(ctx.container, ctx.tenantId!); return diffDraft(s.draft, s.published) },
   handler: async (ctx) => discardDraft(ctx.container, ctx.tenantId!, changedBy(ctx)),
+})
+
+/* ------------------------------------------------------------------ Theme Store v1 (D4) */
+
+defineCapability({
+  name: "website.themes.list",
+  title: "Browse website themes",
+  description: "The Theme Store catalogue: every theme with its name (en, ar), layout, modules, colours, fonts, whether it is new, recommended (with reason_code), a favourite of the person, and compatibility with the current draft (unsupported sections, missing modules). Filters: collection, industry, modules (all = every module the theme needs is active; any), favourites. Paged with cursor and limit (at most 50).",
+  action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true,
+  input: z.object({ collection: z.string().max(40).optional(), industry: z.string().max(40).optional(), modules: z.enum(["all", "any"]).optional(), favourites: z.boolean().optional(), cursor: z.string().max(40).optional(), limit: z.number().int().min(1).max(50).default(20) }).strict(),
+  handler: async (ctx, i) => listThemes(ctx.container, ctx.tenantId!, ctx.actor.id, i),
+})
+
+defineCapability({
+  name: "website.themes.get",
+  title: "Get a website theme",
+  description: "One Theme Store theme (newest version, or the given version): default design tokens, variants, limits, starter section types, released versions, compatibility with the current draft and whether an update is available for the current theme. To try it, use website.preview_link with theme_id; to use it, website.apply_template with theme_id (a draft; nothing is published).",
+  action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true,
+  input: z.object({ theme_id: z.string().max(40), version: z.number().int().min(1).optional() }).strict(),
+  handler: async (ctx, i) => getTheme(ctx.container, ctx.tenantId!, ctx.actor.id, i.theme_id, i.version),
+})
+
+defineCapability({
+  name: "website.themes.favourite",
+  title: "Mark a theme as a favourite",
+  description: "Adds or removes a Theme Store theme from the person's favourites for this business. Idempotent.",
+  action: "write", scope: "storefront:read", minRole: "viewer", tenantScoped: true, humanOnly: true,
+  input: z.object({ theme_id: z.string().max(40), favourite: z.boolean() }).strict(),
+  handler: async (ctx, i) => setFavourite(ctx.container, ctx.tenantId!, ctx.actor.id, i.theme_id, i.favourite),
+})
+
+defineCapability({
+  name: "website.schedule.get",
+  title: "Scheduled website publish",
+  description: "The website publish scheduled for later (for example a theme switch at a set time), whether the draft still matches the approved snapshot, and recent schedules with their outcome (published, void because the draft changed, cancelled, failed).",
+  action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true,
+  input: z.object({}).strict(),
+  handler: async (ctx) => getSchedule(ctx.container, ctx.tenantId!),
+})
+
+defineCapability({
+  name: "website.schedule_publish",
+  title: "Schedule the website publish",
+  description: "Schedules the current draft, exactly as it is at if_revision, to publish at run_at (5 minutes to 90 days ahead) as a new version. Scheduling is the approval: any later edit to the draft voids it and nothing is published. Rollback works as for any version. AI assistants only create an approval request; a person approves it in the Sedra app.",
+  action: "sensitive", scope: "storefront:write", minRole: "manager", tenantScoped: true,
+  input: z.object({ run_at: z.string().datetime({ offset: true }), if_revision: z.string().max(32), note: z.string().max(200).optional() }).strict(),
+  preview: async (ctx, i) => {
+    const s = await getSite(ctx.container, ctx.tenantId!)
+    return { run_at: i.run_at, theme_id: s.theme_id, revision_matches: i.if_revision === draftRevision(s.draft), diff: diffDraft(s.draft, s.published) }
+  },
+  handler: async (ctx, i) => schedulePublish(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`, i),
+})
+
+defineCapability({
+  name: "website.schedule.cancel",
+  title: "Cancel the scheduled website publish",
+  description: "Cancels the scheduled website publish before it runs. Nothing on the live website changes.",
+  action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true,
+  input: z.object({}).strict(),
+  handler: async (ctx) => cancelSchedule(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`),
 })
