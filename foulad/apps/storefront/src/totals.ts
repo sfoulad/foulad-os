@@ -1,7 +1,7 @@
 /**
  * VAT display (pure, unit-tested). Core adds VAT only for VAT-registered businesses (owner directive 2026-12-01), so
  * the storefront shows a VAT line only when the cart or order actually carries VAT (tax_total > 0), and mentions VAT
- * before checkout only for a business that charges it (tenant.vat_registered). No VAT: no VAT line, no VAT wording.
+ * before checkout only for a business that charges it (tenant.charges_vat). No VAT: no VAT line, no VAT wording.
  */
 export function showsVat(o: { tax_total?: unknown } | null | undefined): boolean {
   const n = Number(o?.tax_total ?? 0)

@@ -6,7 +6,7 @@ import { isSedraMarketplace } from "../../../../lib/foulad/architecture"
 import { isTestBusiness } from "../../../../lib/foulad/test-business"
 import { websiteUrl } from "../../../../lib/foulad/website-address"
 import { checkoutPolicy } from "../../../../lib/foulad/checkout-policy"
-import { vatRegistrationOf } from "../../../../lib/foulad/vat"
+import { chargesVat, vatRegistrationOf } from "../../../../lib/foulad/vat"
 
 /** GET /store/foulad/tenant — public storefront configuration (explicit allow-list of fields). */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
@@ -37,9 +37,11 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
         // Additive: this business's checkout authentication policy (enforced by Core either way). A marketplace cart
         // follows its strictest business: read GET /store/sedra/carts/:id/checkout-policy before checkout. Public fields only.
         checkout: (({ guest_checkout, sign_in_required, sign_in_available, sign_in_methods }) => ({ guest_checkout, sign_in_required, sign_in_available, sign_in_methods }))(checkoutPolicy(t)),
-        // Additive: whether this business charges VAT (it has recorded a VAT registration). Carts and orders carry VAT
-        // only for registered businesses' lines; show a VAT line only when tax_total > 0.
+        // Additive: whether this business has recorded a VAT registration, and whether its own lines are charged VAT
+        // now (charges_vat: registered once the Bahrain region uses the Sedra VAT provider, every business before).
+        // Show a VAT line only when tax_total > 0.
         vat_registered: vatRegistrationOf(t).registered,
+        charges_vat: await chargesVat(req.scope, t),
       },
     })
   } catch (e) {

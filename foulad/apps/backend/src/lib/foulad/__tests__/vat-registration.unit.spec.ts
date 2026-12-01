@@ -3,8 +3,8 @@
  * number) and the Sedra tax provider's decision (only registered businesses' lines get VAT, per line on marketplace
  * carts, shipping follows the storefront's business, no VAT when the business can't be read).
  */
-import { normalizeVatNumber, registeredLines, setVatRegistration, vatRegistrationOf, vatTaxLines } from "../vat"
-import SedraVatTaxProvider from "../../../modules/tax-sedra/service"
+import { chargesVat, normalizeVatNumber, registeredLines, setVatRegistration, vatAuditOf, vatRegistrationOf, vatTaxLines } from "../vat"
+import SedraVatTaxProvider, { VAT_LOOKUP_FAILED } from "../../../modules/tax-sedra/service"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { ROUTE_COVERAGE } from "../mcp-coverage"
 
@@ -41,16 +41,40 @@ describe("VAT registration setting", () => {
     await expect(setVatRegistration(c, "ten_1", { registered: true, number: " " }, "user:u1")).rejects.toMatchObject({ details: { reason: "vat_number_required" } })
   })
 
-  it("setVatRegistration changes only settings.vat and returns the new status", async () => {
+  it("setVatRegistration writes only settings.vat, atomically (jsonb_set), and returns the new status (N3)", async () => {
     const tenant = { id: "ten_1", settings: { checkout: { guest_checkout: false }, name_ar: "س" } }
-    const updates: any[] = []
-    const svc = { retrieveTenant: jest.fn(async () => tenant), updateTenants: jest.fn(async (u: any) => updates.push(u)) }
-    const c = { resolve: (k: string) => (k === TENANT_MODULE ? svc : null) }
+    const raws: any[] = []
+    const svc = { retrieveTenant: jest.fn(async () => tenant), updateTenants: jest.fn() }
+    const pg = { raw: jest.fn(async (sql: string, b: any[]) => (raws.push({ sql, b }), { rows: [{ id: "ten_1" }] })) }
+    const c = { resolve: (k: string) => (k === TENANT_MODULE ? svc : k === "__pg_connection__" ? pg : null) }
     const r = await setVatRegistration(c, "ten_1", { registered: true, number: "200-000-000-000-003" }, "user:u1")
     expect(r).toEqual({ previous: { registered: false, number: null }, vat: { registered: true, number: "200000000000003" } })
-    expect(updates[0].settings).toEqual({ checkout: { guest_checkout: false }, name_ar: "س", vat: { registered: true, number: "200000000000003", updated_at: expect.any(String), updated_by: "user:u1" } })
+    // One statement that touches only the vat key: concurrent writers of other keys can't revert it (no read-modify-write).
+    expect(svc.updateTenants).not.toHaveBeenCalled()
+    expect(raws).toHaveLength(1)
+    expect(raws[0].sql).toMatch(/jsonb_set\(.*'\{vat\}'/s)
+    expect(JSON.parse(raws[0].b[0])).toEqual({ registered: true, number: "200000000000003", updated_at: expect.any(String), updated_by: "user:u1" })
+    expect(raws[0].b[1]).toBe("ten_1")
     await expect(setVatRegistration(c, "ten_1", { registered: true, number: "123" }, "user:u1")).rejects.toMatchObject({ code: "invalid_input" })
-    expect(updates).toHaveLength(1)
+    expect(raws).toHaveLength(1)
+    pg.raw.mockResolvedValueOnce({ rows: [] } as any)
+    await expect(setVatRegistration(c, "ten_1", { registered: false }, "user:u1")).rejects.toMatchObject({ code: "not_found" })
+  })
+
+  it("the audit keeps whether a number is set, never the number (O1)", () => {
+    expect(vatAuditOf({ registered: true, number: "200000000000003" })).toEqual({ registered: true, number_set: true })
+    expect(vatAuditOf({ registered: false, number: null })).toEqual({ registered: false, number_set: false })
+    expect(JSON.stringify(vatAuditOf({ registered: true, number: "200000000000003" }))).not.toContain("2000")
+  })
+
+  it("charges_vat: by registration once the region uses tp_sedra_vat, always while it is on tp_system", async () => {
+    const reg = { settings: { vat: { registered: true, number: "200000000000003" } } }
+    const c = (provider_id: string | null) => ({ resolve: () => ({ listTaxRegions: async () => (provider_id ? [{ id: "r", provider_id }] : []) }) })
+    expect(await chargesVat(c("tp_system"), {})).toBe(true)
+    expect(await chargesVat(c("tp_sedra_vat"), {})).toBe(false)
+    expect(await chargesVat(c("tp_sedra_vat"), reg)).toBe(true)
+    expect(await chargesVat(c(null), reg)).toBe(false)
+    expect(await chargesVat({ resolve: () => { throw new Error("x") } }, reg)).toBe(true)
   })
 
   it("the app route is mapped: GET readable through checkout.settings.get, POST owner-only (not an AI tool)", () => {
@@ -122,16 +146,62 @@ describe("Sedra VAT tax provider", () => {
 
   it("fails closed: when the business can't be read, no VAT is added", async () => {
     const lookup = jest.fn(async () => {
-      throw new Error("db down")
+      throw Object.assign(new Error("relation for p1 customer ali@example.com"), { code: "57P01" })
     })
     const p = new SedraVatTaxProvider({ __pg_connection__: {}, logger }, {}, lookup as any)
-    expect(await p.getTaxLines([item("li_1", "p1")] as any, [ship("sm_1")] as any, ctx)).toEqual([])
-    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining("no VAT added"))
+    expect(await p.getTaxLines([item("li_1", "p1"), item("li_2", "p2")] as any, [ship("sm_1")] as any, ctx)).toEqual([])
+    // N2: a stable tag and counts only, for alerting; no ids, names or error text that could carry personal data.
+    const msg = logger.error.mock.calls.at(-1)[0] as string
+    expect(VAT_LOOKUP_FAILED).toBe("[sedra] vat_lookup_failed")
+    expect(msg.startsWith("[sedra] vat_lookup_failed items=2 shipping=1")).toBe(true)
+    expect(msg).toContain("57P01")
+    expect(msg).not.toMatch(/p1|li_1|sm_1|ali@|customer/)
   })
 
   it("no lines: no lookup", async () => {
     const lookup = jest.fn()
     expect(await new SedraVatTaxProvider({}, {}, lookup as any).getTaxLines([], [], ctx)).toEqual([])
     expect(lookup).not.toHaveBeenCalled()
+  })
+})
+
+/* ---------------- This release keeps the Bahrain region on tp_system (B1) ---------------- */
+jest.mock("@medusajs/medusa/core-flows", () => {
+  const wf = (name: string) => jest.fn(() => ({ run: jest.fn(async (a: any) => (mockRuns.push({ name, input: a?.input }), { result: [{ id: `${name}_1` }] })) }))
+  return {
+    createApiKeysWorkflow: wf("createApiKeys"), createRegionsWorkflow: wf("createRegions"), createSalesChannelsWorkflow: wf("createSalesChannels"),
+    createShippingOptionsWorkflow: wf("createShippingOptions"), createShippingProfilesWorkflow: wf("createShippingProfiles"),
+    createStockLocationsWorkflow: wf("createStockLocations"), createTaxRegionsWorkflow: wf("createTaxRegions"),
+    linkSalesChannelsToApiKeyWorkflow: wf("linkSalesChannelsToApiKey"), linkSalesChannelsToStockLocationWorkflow: wf("linkSalesChannelsToStockLocation"),
+    updateStoresWorkflow: wf("updateStores"), updateTaxRegionsWorkflow: wf("updateTaxRegions"),
+  }
+})
+const mockRuns: any[] = []
+import { ensurePlatformBase } from "../provision"
+import { Modules } from "@medusajs/framework/utils"
+
+describe("ensurePlatformBase (this release)", () => {
+  const container = (taxRegions: any[]) => ({
+    resolve: (k: string) =>
+      ({
+        [Modules.STORE]: { listStores: async () => [{ id: "store_1" }] },
+        [Modules.REGION]: { listRegions: async () => [{ id: "reg_bh" }] },
+        [Modules.TAX]: { listTaxRegions: async () => taxRegions },
+        [Modules.FULFILLMENT]: { listShippingProfiles: async () => [{ id: "sp_1" }] },
+      } as any)[k],
+  })
+  beforeEach(() => mockRuns.splice(0))
+
+  it("creates a missing Bahrain tax region on tp_system (the switch ships in the next release)", async () => {
+    await ensurePlatformBase(container([]))
+    const created = mockRuns.find((r) => r.name === "createTaxRegions")
+    expect(created.input[0]).toMatchObject({ country_code: "bh", provider_id: "tp_system" })
+  })
+
+  it("never changes an existing region's provider", async () => {
+    for (const provider_id of ["tp_system", "tp_sedra_vat"]) {
+      await ensurePlatformBase(container([{ id: "txreg_bh", country_code: "bh", provider_id }]))
+      expect(mockRuns.some((r) => r.name === "updateTaxRegions" || r.name === "createTaxRegions")).toBe(false)
+    }
   })
 })

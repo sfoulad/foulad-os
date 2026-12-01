@@ -2,6 +2,9 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { ITaxProvider, ItemTaxCalculationLine, ShippingTaxCalculationLine, TaxCalculationContext, ItemTaxLineDTO, ShippingTaxLineDTO } from "@medusajs/framework/types"
 import { registeredLines, vatTaxLines } from "../../lib/foulad/vat"
 
+/** Log tag when a business's VAT registration can't be read (alert on it). */
+export const VAT_LOOKUP_FAILED = "[sedra] vat_lookup_failed"
+
 /**
  * VAT only for VAT-registered businesses (owner directive 2026-12-01). Same rates and arithmetic as Medusa's system
  * provider (tp_system: the tax region's rates, prices exclusive, VAT added on top), but a line gets tax lines only
@@ -36,7 +39,8 @@ export default class SedraVatTaxProvider implements ITaxProvider {
       return vatTaxLines(itemLines as any, shippingLines as any, registered, this.getIdentifier()) as any
     } catch (e: any) {
       try {
-        this.cradle[ContainerRegistrationKeys.LOGGER]?.error?.(`[sedra] VAT registration lookup failed; no VAT added: ${e?.message ?? e}`)
+        // Stable tag for alerting; counts only, no personal or business data.
+        this.cradle[ContainerRegistrationKeys.LOGGER]?.error?.(`${VAT_LOOKUP_FAILED} items=${itemLines.length} shipping=${shippingLines.length} (no VAT added): ${String(e?.code ?? e?.name ?? "Error")}`)
       } catch {}
       return []
     }

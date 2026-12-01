@@ -2,7 +2,7 @@ import { z } from "zod"
 import { appRoute } from "../../../_route"
 import { tenantFor } from "../../../../../../lib/foulad/tenant-access"
 import { audit } from "../../../../../../lib/foulad/admin-audit"
-import { setVatRegistration, vatRegistrationOf } from "../../../../../../lib/foulad/vat"
+import { setVatRegistration, vatAuditOf, vatRegistrationOf } from "../../../../../../lib/foulad/vat"
 
 /**
  * GET  …/vat — the business's VAT registration { registered, number } (team members; also in GET checkout-settings).
@@ -21,7 +21,8 @@ export const POST = appRoute(
   async (req, b, ctx) => {
     const t = await tenantFor(req.scope, ctx!.actor, req.params.tenant, "owner")
     const r = await setVatRegistration(req.scope, t.id, b, `${ctx!.actor.type}:${ctx!.actor.id}`)
-    await audit(req.scope, ctx!.actor, t.id, "business.vat.set", "sensitive", b, r)
+    // The audit keeps whether a number was set, never the number (O1).
+    await audit(req.scope, ctx!.actor, t.id, "business.vat.set", "sensitive", vatAuditOf(b), { previous: vatAuditOf(r.previous), vat: vatAuditOf(r.vat) })
     return { vat: r.vat }
   }
 )

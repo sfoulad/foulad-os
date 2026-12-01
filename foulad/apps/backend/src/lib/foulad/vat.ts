@@ -1,3 +1,4 @@
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { FouladError } from "./errors"
 import { TENANT_MODULE } from "../../modules/tenant"
 
@@ -64,13 +65,39 @@ export async function setVatRegistration(c: any, tenantId: string, input: { regi
       ar: "أدخل رقم حساب ضريبة القيمة المضافة المكوّن من 15 رقمًا من تسجيلك لدى الجهاز الوطني للإيرادات.",
     })
   }
-  const tenants = c.resolve(TENANT_MODULE)
-  const t = await tenants.retrieveTenant(tenantId)
-  const s = settingsOf(t)
+  const t = await c.resolve(TENANT_MODULE).retrieveTenant(tenantId)
   const vat = { registered: input.registered === true, number, updated_at: new Date().toISOString(), updated_by: actorId }
-  await tenants.updateTenants({ id: tenantId, settings: { ...s, vat } })
+  // Only settings.vat is written, in one statement: a concurrent writer of other settings keys can't revert it, and
+  // this write can't revert theirs.
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+    `update foulad_tenant
+        set settings = jsonb_set(case when jsonb_typeof(settings) = 'object' then settings else '{}'::jsonb end, '{vat}', ?::jsonb, true),
+            updated_at = now()
+      where id = ? and deleted_at is null
+  returning id`,
+    [JSON.stringify(vat), t.id]
+  )
+  if (!rows?.length) throw new FouladError("not_found", "Business not found")
   return { previous: vatRegistrationOf(t), vat: vatRegistrationOf({ settings: { vat } }) }
 }
+
+/**
+ * Whether a business's own lines are charged VAT now: by its registration when the Bahrain tax region uses the Sedra
+ * VAT provider, and always (as before) while the region is still on tp_system. Errors fall back to the registration.
+ */
+export async function chargesVat(c: any, t: any, providerId = "tp_sedra_vat"): Promise<boolean> {
+  const registered = vatRegistrationOf(t).registered
+  try {
+    const [r] = await c.resolve(Modules.TAX).listTaxRegions({ country_code: "bh", parent_id: null }, { take: 1, select: ["id", "provider_id"] })
+    if (!r) return false
+    return r.provider_id === providerId ? registered : true
+  } catch {
+    return registered
+  }
+}
+
+/** What the audit log keeps of a VAT registration change: never the number itself. */
+export const vatAuditOf = (v: { registered: boolean; number?: string | null }) => ({ registered: v.registered === true, number_set: !!v.number })
 
 /* ---------------- Tax line decision (pure, unit-tested) ---------------- */
 

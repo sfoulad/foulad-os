@@ -385,7 +385,7 @@ app.get("/cart", async (c) => {
         </div>
         <div class="panel">
           <Totals o={cart} ctx={ctx} />
-          <p class="small muted">{cartTotalsNote(ctx.locale, ctx.tenant?.vat_registered === true)}</p>
+          <p class="small muted">{cartTotalsNote(ctx.locale, ctx.tenant?.charges_vat === true)}</p>
           <a class="btn" style="width:100%;margin-top:8px" href="/checkout">{ctx.t.checkout}</a>
         </div>
       </div>
