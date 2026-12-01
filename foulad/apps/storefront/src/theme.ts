@@ -12,7 +12,7 @@ export type Variants = Partial<Record<VariantSlot, string>>
 /** The store route's site payload (GET /store/sedra/site). Fields after `config` are optional and additive. */
 export type SiteResponse = {
   mode: "preview" | "published" | "unpublished"
-  theme?: { id: string; version: number; layout?: string; manifest?: { variants?: Variants; limits?: Record<string, number> } }
+  theme?: { id: string; version: number; layout?: string; manifest?: { variants?: Variants; limits?: Record<string, number>; fonts?: { heading_arabic?: string } } }
   config: any
   campaign?: { id: string; overlay: any; starts_at: string; ends_at: string } | null
 } | null
@@ -22,6 +22,8 @@ export type RenderModel = {
   theme: any
   /** Non-classic variants only; empty for every legacy theme. */
   variants: Variants
+  /** Arabic heading face from the manifest (Theme Store themes), else null. */
+  headingArabic: string | null
   /** The live campaign overlay, or null (rendered by the Commerce Calendar deliverable). */
   campaign: NonNullable<NonNullable<SiteResponse>["campaign"]> | null
 }
@@ -36,8 +38,17 @@ export function resolveRender(tenant: any, site: SiteResponse): RenderModel {
   const variants: Variants = {}
   const declared = site?.theme?.manifest?.variants ?? {}
   for (const k of VARIANT_SLOTS) { const v = declared[k]; if (typeof v === "string" && v !== "classic" && /^[a-z0-9_]{1,20}$/.test(v)) variants[k] = v }
-  return { theme: themeTokens(tenant, site?.config ?? null), variants, campaign: site?.campaign ?? null }
+  const ha = site?.theme?.manifest?.fonts?.heading_arabic
+  let theme = themeTokens(tenant, site?.config ?? null)
+  // Manifest-aware payloads carry the theme being shown (the published version's, or the previewed one): its layout
+  // wins over the tenant record, which is only synced at publish time.
+  const layout = site?.theme?.manifest ? site.theme.layout : undefined
+  if ((layout === "grid" || layout === "editorial") && layout !== theme.layout) theme = { ...theme, layout }
+  return { theme, variants, headingArabic: typeof ha === "string" && /^[A-Za-z0-9 ]{1,40}$/.test(ha) ? ha : null, campaign: site?.campaign ?? null }
 }
 
-/** Body classes for the variants (`v-<slot>-<value>`); empty string for legacy themes. */
-export const variantClasses = (v: Variants) => VARIANT_SLOTS.filter((k) => v[k]).map((k) => ` v-${k.replace(/_/g, "-")}-${v[k]!.replace(/_/g, "-")}`).join("")
+/** Body classes for the variants (` tsv v-<slot>-<value>`; tsv marks a Theme Store theme); empty for legacy themes. */
+export const variantClasses = (v: Variants) => {
+  const c = VARIANT_SLOTS.filter((k) => v[k]).map((k) => ` v-${k.replace(/_/g, "-")}-${v[k]!.replace(/_/g, "-")}`).join("")
+  return c ? ` tsv${c}` : ""
+}

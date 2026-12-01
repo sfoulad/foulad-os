@@ -577,6 +577,64 @@ await check("website: publish updates the live storefront; preview token; rollba
   const vendorTry = await http("POST", `/sedra/app/businesses/${MKT}/website/publish`, { token: ctx.applicant.access_token, body: {} })
   assert(vendorTry.status === 403, `vendor seat publish -> ${vendorTry.status}`)
 })
+await check("theme store: catalogue, favourites, preview with real products, schedule, Apple schema, isolation", async () => {
+  const W = "qa-shop", pk = S.tenants[W].publishable_key, tok = ctx.super.access_token, base = `/sedra/app/businesses/${W}/website`
+  // Catalogue: all ten themes, paged, filtered by collection and modules.
+  const all = (await http("GET", `${base}/themes?limit=50`, { token: tok })).json
+  assert(all.total >= 10 && ["essential", "editorial", "market", "retail", "noir"].every((id) => all.themes.some((t) => t.id === id)), JSON.stringify(all).slice(0, 200))
+  const p1 = (await http("GET", `${base}/themes?limit=4`, { token: tok })).json
+  const p2 = (await http("GET", `${base}/themes?limit=4&cursor=${p1.next_cursor}`, { token: tok })).json
+  assert(p1.themes.length === 4 && p2.themes.length === 4 && !p2.themes.some((t) => p1.themes.some((x) => x.id === t.id)), "paging")
+  const nr = (await http("GET", `${base}/themes?collection=new_releases`, { token: tok })).json.themes.map((t) => t.id).sort()
+  assert(JSON.stringify(nr) === JSON.stringify(["editorial", "essential", "market"]), `collection filter ${nr}`)
+  const fit = (await http("GET", `${base}/themes?modules=all&limit=50`, { token: tok })).json.themes
+  assert(fit.every((t) => t.compatibility.missing_modules.length === 0), "modules=all")
+  assert((await http("GET", `${base}/themes?collection=nope`, { token: tok })).status === 400, "unknown collection")
+  const one = (await http("GET", `${base}/themes/market`, { token: tok })).json.theme
+  assert(one.variants.header === "search" && one.versions[0].version === 1, JSON.stringify(one).slice(0, 200))
+  assert((await http("GET", `${base}/themes/nope`, { token: tok })).status === 404, "unknown theme")
+  // Favourites are idempotent.
+  for (let i = 0; i < 2; i++) assert((await http("PUT", `${base}/themes/editorial/favourite`, { token: tok, body: { idempotency_key: `fav-${rid()}` } })).json.is_favourite === true, "favourite")
+  const favs = (await http("GET", `${base}/themes?favourites=true`, { token: tok })).json.themes
+  assert(favs.length === 1 && favs[0].id === "editorial" && favs[0].is_favourite, JSON.stringify(favs).slice(0, 120))
+  for (let i = 0; i < 2; i++) assert((await http("DELETE", `${base}/themes/editorial/favourite`, { token: tok })).json.is_favourite === false, "unfavourite")
+  // Preview another theme with real products: the draft revision does not change.
+  const before = (await http("GET", base, { token: tok })).json.website.draft_revision
+  const pt = (await http("POST", `${base}/preview-token`, { token: tok, body: { theme_id: "essential" } })).json
+  const pv = (await http("GET", `/store/sedra/site?preview=${pt.preview_token}`, { pk })).json.site
+  assert(pv.mode === "preview" && pv.theme.id === "essential" && pv.theme.manifest.variants.hero === "none" && pv.config.home.sections.some((s) => s.type === "product_collection"), JSON.stringify(pv).slice(0, 240))
+  assert((await http("GET", base, { token: tok })).json.website.draft_revision === before, "preview with theme_id leaves the draft unchanged")
+  // A preview token opens only its own business's draft: another storefront's key gets 401, never the draft.
+  const other = await http("GET", `/store/sedra/site?preview=${pt.preview_token}`, { pk: S.tenants[MKT].publishable_key })
+  assert(other.status === 401 && !JSON.stringify(other.json).includes(pv.config.branding?.store_name?.en ?? "\u0000"), `cross-tenant preview -> ${other.status}`)
+  const live = (await http("GET", "/store/sedra/site", { pk })).json.site
+  assert(live.mode !== "published" || live.theme.manifest, "store payload carries the manifest render subset")
+  // Old Apple builds: required schema fields keep their names and types; the three themes are listed.
+  const sch = (await http("GET", "/sedra/app/website/schema?part=themes", { token: tok })).json
+  assert(Number.isInteger(sch.format_version) && Array.isArray(sch.fonts.latin) && ["essential", "editorial", "market"].every((id) => sch.themes.some((t) => t.id === id && typeof t.name === "string" && Array.isArray(t.modules) && Array.isArray(t.sections) && Number.isInteger(t.version))), "schema")
+  // Schedule: frozen at a revision, owner only, validated, cancellable.
+  const soon = await http("POST", `${base}/schedule`, { token: tok, body: { run_at: new Date(Date.now() + 60e3).toISOString(), if_revision: before } })
+  assert(soon.status === 400 && soon.json.error.details.reason === "run_at_too_soon", `too soon -> ${soon.status}`)
+  const stale = await http("POST", `${base}/schedule`, { token: tok, body: { run_at: new Date(Date.now() + 3600e3).toISOString(), if_revision: "0000000000000000" } })
+  assert(stale.status === 409 && stale.json.error.details.reason === "revision_conflict", `stale -> ${stale.status}`)
+  const schBody = { run_at: new Date(Date.now() + 3600e3).toISOString(), if_revision: before, idempotency_key: `sch-${rid()}` }
+  const sc = await http("POST", `${base}/schedule`, { token: tok, body: schBody })
+  if (sc.status === 200) {
+    assert(sc.json.schedule.state === "scheduled" && sc.json.schedule.snapshot_matches_draft === true, JSON.stringify(sc.json).slice(0, 200))
+    const again = await http("POST", `${base}/schedule`, { token: tok, body: schBody })
+    assert(again.status === 200 && again.json.replayed === true && again.json.schedule.id === sc.json.schedule.id, `retry -> ${again.status}`)
+    const dup = await http("POST", `${base}/schedule`, { token: tok, body: { run_at: new Date(Date.now() + 7200e3).toISOString(), if_revision: before } })
+    assert(dup.status === 409 && dup.json.error.details.reason === "schedule_exists", `second schedule -> ${dup.status}`)
+    assert((await http("POST", `${base}/schedule/cancel`, { token: tok, body: {} })).json.schedule.state === "cancelled", "cancel")
+  } else assert(sc.status === 409 && ["draft_incompatible", "draft_invalid"].includes(sc.json.error.details.reason), `schedule -> ${sc.status} ${JSON.stringify(sc.json).slice(0, 160)}`)
+  assert((await http("GET", `${base}/schedule`, { token: tok })).json.schedule === null, "nothing left scheduled")
+  // Isolation: a person without a seat in this business is refused, whatever the endpoint.
+  for (const [m, path] of [["GET", `${base}/themes`], ["PUT", `${base}/themes/market/favourite`], ["POST", `${base}/preview-token`], ["GET", `${base}/schedule`], ["POST", `${base}/schedule`], ["POST", `${base}/schedule/cancel`]]) {
+    const body = m === "GET" ? undefined : path.endsWith("/schedule") ? { run_at: new Date(Date.now() + 3600e3).toISOString(), if_revision: before } : {}
+    const r = await http(m, path, { token: ctx.applicant.access_token, body })
+    assert(r.status === 403, `${m} ${path} as an outsider -> ${r.status}`)
+  }
+})
 await check("domains: reserved names refused, subdomain, custom domain ownership proof, no takeover, no secret leak", async () => {
   const W = "qa-shop"
   const reserved = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname: "api.sedra.one" } })

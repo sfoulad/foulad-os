@@ -97,6 +97,22 @@ Platform administration routes (`/sedra/app/admin/*`, super admins only) are doc
 repository `sfoulad/sedra-internal-contracts` (contract and route guide). They are intentionally not
 described in public repositories, the developer portal or AI-readable exports.
 
+## Theme Store v1 (additive, 2026-12-08)
+
+All under `/sedra/app/businesses/{t}/` (`/foulad` aliases too). Writes take `idempotency_key`; errors carry `details.reason`.
+
+| Endpoint | Capability (role) | Notes |
+| --- | --- | --- |
+| `GET website/themes?collection&industry&modules=all\|any&favourites=true&cursor&limit` | `website.themes.list` (viewer) | Ten themes. Each: `name{en,ar}`, layout, modules, colours, fonts, variants, `is_current`, `is_favourite`, `is_new`, `recommended` + `reason_code` (`industry_match`), `compatibility{unsupported_sections[],missing_modules[]}`. `limit` at most 50, `next_cursor`. Unknown collection: 400 `unknown_collection`. |
+| `GET website/themes/{id}?version` | `website.themes.get` (viewer) | Adds defaults, limits, starter section types, `versions[]`, `update_available`. 404 `theme_not_found`. |
+| `PUT` / `DELETE website/themes/{id}/favourite` | `website.themes.favourite` (viewer, people only) | Idempotent; per person and business. |
+| `POST website/preview-token { theme_id?, theme_version? }` | `website.preview_link` (manager) | With `theme_id`: the theme's starter built from the business's real products and categories. The draft and its revision are unchanged. A business has one preview token at a time: creating a new one (with or without `theme_id`) replaces the previous token and its theme choice, so an older preview link stops working. |
+| `GET website/schedule` | `website.schedule.get` (viewer) | The scheduled publish (`snapshot_matches_draft`) and recent ones (published, void, cancelled, failed). |
+| `POST website/schedule { run_at, if_revision, note? }` | `website.schedule_publish` (sensitive; owner in the app, approval for AI) | Freezes the current draft (and theme) at `if_revision`; publishes it at `run_at` (5 minutes to 90 days ahead) as an ordinary version, so rollback works as today. Any later draft or theme edit voids it at once (`snapshot_changed`, team notified); the job also publishes with a compare-and-swap, so a changed draft is never published. 400 `run_at_too_soon` / `run_at_too_far` / `invalid_run_at`; 409 `revision_conflict`, `schedule_exists`, `draft_incompatible`. |
+| `POST website/schedule/cancel` | `website.schedule.cancel` (manager) | 404 `no_schedule`. |
+
+`GET /sedra/app/website/schema` keeps every field Builds 12-15 decode. Additive per theme: `manifest_version`, `name_ar`, `description_ar`, `tags`, `limits`, `variants`; fonts add Instrument Sans, Fraunces and Readex Pro (Latin). `GET /store/sedra/site` adds `site.theme.manifest` (variants, limits, fonts); the live site uses the theme of its published version.
+
 ## Merchant experience (Sedra app build 5, 2026-11-29)
 
 All additive. Send `X-Sedra-Context: merchant` for Merchant View (see api.md).

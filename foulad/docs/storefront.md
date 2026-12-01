@@ -116,6 +116,16 @@ Owner decision (2026-11-29): subdomains are for Sedra services (api, media, mark
 
 The storefront renders the website the business publishes from the app (`/store/sedra/site`): home sections (hero, text, image_banner, faq, contact/locations, product_collection, booking_cta), pages at `/pages/{slug}`, header and footer navigation, social links, contact details, logo, favicon and SEO (title, description, Open Graph image). `?preview=<token>` shows the draft for one browser session (noindex, banner). Product pages offer variant choice, a gallery and one JSON-LD offer per variant. Unpublished websites fall back to the default layout.
 
+
+### Theme Store themes and contrast (2026-12-08)
+
+- Themes are repo manifests (`apps/backend/src/lib/foulad/themes/manifests/<id>/<version>.json`). The site resolver layers the manifest, then the merchant's configuration, then a campaign overlay slot (`resolveSite`, backend; `resolveRender`, storefront).
+- Variants are body classes (`tsv v-<slot>-<value>`) styled in `src/theme-css.ts`. There is no per-theme code. Legacy themes use `classic` for every slot and get no classes.
+  - Essential: minimal header with the search row, no hero, compact 2-column grid, category chips, inline facts.
+  - Editorial: centred serif header, a 4:5 image hero at most 52vh on phones, a peeking product rail, a category rail, a facts list.
+  - Market: sticky search header, category chips, a dense grid (2/3/5 columns).
+- Colours come from the render-time contrast tokens (`themeTokens` in `views.tsx`); the variant CSS uses those tokens only. `test/theme-golden.test.mjs` pins the seven legacy themes byte for byte; `test/theme-store.test.mjs` covers the new themes.
+
 ## Campaign overlay (D5, `SEDRA_CAMPAIGNS`)
 
 `site.campaign` from `GET /store/sedra/site` (the resolver's overlay slot) is rendered by `src/campaign.tsx`, home page

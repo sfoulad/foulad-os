@@ -41,6 +41,7 @@ export const TARGETS: Record<string, { kind: string; id: string | null }> = {
   account_security: { kind: "account_security", id: null },
   platform_alert: { kind: "platform_alert", id: "alert" },
   qa_monitoring: { kind: "qa_monitoring", id: null },
+  website_schedule: { kind: "website", id: "tenant_id" },
   // Commerce Calendar and campaigns (D5; campaign_opportunity is sent from D6).
   campaign: { kind: "campaign", id: "campaign_id" },
   campaign_opportunity: { kind: "campaign_opportunity", id: "opportunity_id" },

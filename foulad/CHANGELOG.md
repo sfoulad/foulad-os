@@ -7,6 +7,25 @@
 - `orders.list`: each row adds `payment_summary` (same as `orders.get`), computed for the page in one batch (`orderPaymentSummaries`: one orders query, one ledger query). Not for vendor seats.
 - Reconciliation (`GET payments/reconciliation`, `finance.reconciliation`): `cursor` paging with `count` and `next_cursor`; ties ordered by payment id. Default response unchanged apart from the two new fields.
 
+## Unreleased (Theme Store v1, part 2: Essential, Editorial and Market)
+
+- Three new themes as manifests: Essential (small catalogue, fastest path to buy), Editorial (the product is the story) and Market (many categories, repeat buying). They are listed after the seven existing themes in `website.schema` and `GET /sedra/app/themes`, so the current Apple ThemeChooser lists and applies them unchanged. `website.apply_template` builds their starter sections from real data only.
+- Storefront variant vocabulary (header, hero, product_card, product_collection, category_grid, features, announcement) as CSS classes, mobile first. On every phone viewport a product is on the first screen.
+- Colours: the themes use the render-time contrast tokens from #116 (`--on-primary`, `--on-accent`, `--accent-ink`, `--primary-ink`, `--on-grad`); the variant CSS adds no colour of its own except white text over the Editorial hero photo's dark scrim. The seven legacy themes render byte for byte as #116's goldens.
+- Catalogue: `GET website/themes` (paging, collection/industry/modules/favourites filters, recommended, compatibility) and `GET website/themes/{id}`.
+- Favourites: `PUT`/`DELETE website/themes/{id}/favourite` (idempotent).
+- Preview with real products: `POST website/preview-token { theme_id }`. The draft is never written.
+- Scheduled publish (theme switch at a set time): `GET/POST website/schedule`, `POST website/schedule/cancel`, and the job `sedra-website-scheduled-publish` (every minute).
+  - Scheduling freezes the draft at `if_revision`; it is the owner's approval.
+  - Any later edit voids it, and the team is notified (`website_schedule`).
+  - Publishing creates an ordinary version, so rollback is unchanged.
+  - The job publishes with a compare-and-swap (`publish(…, expected)`): the draft is published only if, in the same read, it is still the approved revision and theme. Otherwise the schedule is `void` (`snapshot_changed`) and nothing is published.
+  - Editing the draft (or its theme, discarding or rolling back) voids the schedule at once and notifies the team.
+  - A run left in `publishing` for more than 10 minutes is marked `failed` (`publish_interrupted`) and reported.
+  - Every outcome (published, void, failed, cancelled) is written to the audit log.
+- The live site now uses the theme of its published version, so a theme chosen in the draft is not live before it is published. The storefront also takes the page layout (`grid` or `editorial`) from the site payload (`site.theme.layout`, when it carries a manifest) instead of the tenant record, which is synced only at publish time. A preview therefore shows the previewed theme's layout, and the live site shows its published theme's layout. The store payload adds `site.theme.manifest`.
+- Migration (`foulad_website`): tables `foulad_theme_favourite` and `foulad_website_schedule` (one scheduled row per business, unique partial index), and the column `foulad_website.preview_params`.
+
 ## Unreleased (D5 Commerce Calendar and campaign packs, part 1: Core)
 
 - New modules `foulad_commerce_calendar` (events, 18-month occurrences, preferences) and `foulad_campaign` (campaigns and their append-only audit). Migrations `Migration20261201114627` and `Migration20261201114628`; migration script `seed-commerce-calendar-v1` writes Sedra's dataset v1 (global reference rows only) when `SEDRA_CAMPAIGNS` is on; otherwise the sedra-campaigns job seeds it on its first tick after the flag is switched on.

@@ -6,6 +6,10 @@ import boutique1 from "./manifests/boutique/1.json"
 import cafe1 from "./manifests/cafe/1.json"
 import noir1 from "./manifests/noir/1.json"
 import hybrid1 from "./manifests/hybrid/1.json"
+import essential1 from "./manifests/essential/1.json"
+import editorial1 from "./manifests/editorial/1.json"
+import market1 from "./manifests/market/1.json"
+import catalogueJson from "./catalogue.json"
 
 /**
  * Every released theme manifest, in catalogue order. To release a theme or a new version, add its JSON file under
@@ -19,7 +23,14 @@ export const MANIFESTS: ThemeManifestT[] = loadManifests([
   { file: "cafe/1.json", data: cafe1 },
   { file: "noir/1.json", data: noir1 },
   { file: "hybrid/1.json", data: hybrid1 },
+  // Theme Store v1 (2026-12-08).
+  { file: "essential/1.json", data: essential1 },
+  { file: "editorial/1.json", data: editorial1 },
+  { file: "market/1.json", data: market1 },
 ])
+
+/** Theme Store collections (display data) and how long a release counts as new. */
+export const CATALOGUE = catalogueJson as { version: number; collections: { id: string; kind: string; name: { en: string; ar: string } }[]; new_days: number }
 
 /** The newest version of each theme. */
 export const LATEST: ThemeManifestT[] = latestOf(MANIFESTS)
@@ -32,3 +43,4 @@ export function manifestOf(id: string, version?: number | null): ThemeManifestT 
 
 export * from "./manifest"
 export * from "./resolver"
+export * from "./starter"
