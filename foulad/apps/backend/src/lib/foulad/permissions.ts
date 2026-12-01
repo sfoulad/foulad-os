@@ -10,6 +10,7 @@ export const PERMISSIONS = {
   "payments.confirm": { default_min_role: "manager", label: { en: "Confirm recorded payments", ar: "تأكيد المدفوعات المسجلة" }, description: "Mark a recorded payment as checked (for example against the bank statement or the cash drawer)." },
   "payments.refund_record": { default_min_role: "manager", label: { en: "Record offline refunds", ar: "تسجيل المبالغ المستردة" }, description: "Record money given back to a customer outside an online gateway." },
   "payments.reverse": { default_min_role: "owner", label: { en: "Reverse recorded payments", ar: "عكس المدفوعات المسجلة" }, description: "Reverse a payment that was recorded by mistake. The original entry and the reversal both stay in the history." },
+  "expenses.record": { default_min_role: "manager", label: { en: "Record business expenses", ar: "تسجيل مصروفات النشاط" }, description: "Record, correct and delete business expenses (rent, salaries, purchases and other costs). Every change is kept in the expense history." },
 } as const satisfies Record<string, { default_min_role: Role; label: { en: string; ar: string }; description: string }>
 
 export type PermissionKey = keyof typeof PERMISSIONS
