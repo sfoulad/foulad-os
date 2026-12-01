@@ -15,6 +15,7 @@ import { Store, StoreApiError, type Env } from "./medusa"
 import { money, type Locale } from "./i18n"
 import { safeLocalPath } from "./safe-path"
 import { offeredMethods } from "./sign-in-methods"
+import { prepLabel } from "./order-prep"
 
 /* ------------------------------------------------------------------ text */
 
@@ -32,6 +33,7 @@ const EN = {
   type_delete: "Type DELETE to confirm", marketing: "Offers and news from this store", transactional: "Order, payment, delivery and booking messages are always sent.",
   all_stores: "All your Sedra stores", view_all: "See all your orders across Sedra", saved: "Saved.", save_item: "Save", saved_item: "Saved", claim: "Find my earlier guest orders", claimed: "orders added", claim_none: "No guest orders were found for a verified email. Sign in with an email code to find orders placed with your email.",
   status: { received: "Received", preparing: "Being prepared", shipped: "On the way", delivered: "Delivered", canceled: "Cancelled" } as Record<string, string>,
+  prep: { accepted: "Accepted by the store", preparing: "The store is preparing your order", ready: "Ready", ready_pickup: "Ready for pickup", ready_dispatch: "Ready, about to be sent out" } as Record<string, string>,
   pay: { not_paid: "Not paid", partially_paid: "Partly paid", paid: "Paid", partially_refunded: "Partly refunded", refunded: "Refunded" } as Record<string, string>,
   back_to_store: "Back to the store", upcoming: "Upcoming", past: "Past", unavailable: "No longer available",
   link_required: "A Sedra account already uses this email. Sign in with the method you used before.",
@@ -55,6 +57,7 @@ const AR: typeof EN = {
   type_delete: "اكتب DELETE للتأكيد", marketing: "العروض والأخبار من هذا المتجر", transactional: "رسائل الطلبات والدفع والتوصيل والحجوزات تُرسل دائمًا.",
   all_stores: "كل متاجرك في سدرة", view_all: "عرض كل طلباتك في سدرة", saved: "تم الحفظ.", save_item: "حفظ", saved_item: "محفوظ", claim: "العثور على طلباتي السابقة كضيف", claimed: "طلبات أضيفت", claim_none: "لم نعثر على طلبات كضيف لبريد إلكتروني موثّق. سجّل الدخول برمز البريد الإلكتروني للعثور على الطلبات المسجلة ببريدك.",
   status: { received: "تم الاستلام", preparing: "قيد التجهيز", shipped: "في الطريق", delivered: "تم التسليم", canceled: "ملغى" },
+  prep: { accepted: "قبل المتجر طلبك", preparing: "يجهّز المتجر طلبك", ready: "جاهز", ready_pickup: "جاهز للاستلام", ready_dispatch: "جاهز، وسيُرسل قريبًا" },
   pay: { not_paid: "غير مدفوع", partially_paid: "مدفوع جزئيًا", paid: "مدفوع", partially_refunded: "مسترد جزئيًا", refunded: "مسترد" },
   back_to_store: "العودة إلى المتجر", upcoming: "القادمة", past: "السابقة", unavailable: "لم يعد متاحًا",
   link_required: "يوجد حساب في سدرة بهذا البريد الإلكتروني. سجّل الدخول بالطريقة التي استخدمتها من قبل.",
@@ -157,6 +160,7 @@ export const OrderDetail: FC<{ t: T; l: Locale; o: any; base: string; storeLink?
     </div>
     <p class="muted">{o.merchant?.name ? `${o.merchant.name} · ` : ""}{t.placed} {date(o.created_at, l)}</p>
     <ol class="steps">{["received", "preparing", "shipped", "delivered"].map((s, i, a) => <li class={a.indexOf(o.delivery_status) >= i ? "done" : ""}>{t.status[s]}</li>)}</ol>
+    {prepLabel(t, o) ? <p class="small">{prepLabel(t, o)}</p> : null}
     <div class="two">
       <div class="panel">
         <h2>{t.items}</h2>

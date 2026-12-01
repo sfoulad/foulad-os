@@ -15,6 +15,24 @@
 - The live site now uses the theme of its published version, so a theme chosen in the draft is not live before it is published. The store payload adds `site.theme.manifest`.
 - Migration (`foulad_website`): tables `foulad_theme_favourite` and `foulad_website_schedule` (one scheduled row per business, unique partial index), and the column `foulad_website.preview_params`.
 
+## Unreleased (order preparation states, lane D8b)
+
+- New capabilities `orders.accept`, `orders.prepare` and `orders.ready` (app invoke, Agent API, MCP `orders_accept`, `orders_prepare`, `orders_ready`): placed -> accepted -> preparing -> ready (`ready_for` pickup or dispatch). Operator role like fulfilment, vendor-aware (vendor seats move only their own share), idempotency key, dry_run, audit; one timestamp per step; who did it is in the audit log and in `history[]` (metadata, which shoppers can read, holds no user, API client or vendor ids; vendor entries are keyed by the opaque share id). Stored as `metadata.sedra_preparation` on the order with one conditional UPDATE (no skipped or repeated steps under concurrency; other metadata keys kept); the Medusa order status is unchanged.
+- Order metadata writers set only their own key (`setOrderMetadataKey`, one `jsonb_set` UPDATE): `orders.note.update` (note), `orders.cancel` (cancel_reason), the order.placed delivery snapshot (sedra_delivery, once only) and the building contribution marker. Before, each wrote the whole metadata back and could wipe a concurrent change.
+- Fulfilment implies ready: fulfilment, shipment and delivered stay valid from any step. Cancel and "reject at accept" stay `orders.cancel` with a reason.
+- Additive: `orders.get` and `orders.list` return `preparation_status` and `preparation`; `history[]` adds accepted, preparing and ready; `orders.list` filters by `preparation_status`. My Account orders add `preparation_status` and `preparation` (no actor). The storefront order page shows the store's step in EN and AR.
+- Event `foulad.order.preparation_changed` for later notification hooks; no push is sent (Core has no fulfilment push today).
+- MCP tools baseline records the three new tools and the new `orders_list.preparation_status` argument (additions only). Contract: `docs/contracts/order-preparation-states.md`.
+
+## Unreleased (merchant expenses, lane D8c)
+
+- Merchants record business expenses: `finance.expenses.create`, `.update`, `.delete` (soft), `.list`, `.get` and `.summary`, and app routes under `/sedra/app/businesses/{t}/finance/expenses`. The fields are date, amount in the business currency (BHD 3 decimals, exact sums), a fixed category, payment method, supplier, description and a receipt (reuses the private payment attachments).
+- Every change is kept in the expense history with from/to values. `if_revision` refuses stale edits (409 `revision_conflict`).
+- New business permission `expenses.record` (default managers and owners). AI and integration writes are proposals that run as the approving person, like `payments.record`. Reads need manager role.
+- The sales report (`finance.sales_report`, `GET …/reports/sales`) and `reports.business_overview` add `expenses_total` and `net_before_tax` per currency (same currency only) and an `expenses` block for managers and owners. Existing fields are unchanged.
+- New tables `foulad_expense` and `foulad_expense_event` (merchant payments module; generated migration).
+- Contract: `docs/contracts/merchant-expenses.md`.
+
 ## Unreleased (Theme Store v1, part 1: theme manifests and the layered site resolver)
 
 - Themes are now repo data: `apps/backend/src/lib/foulad/themes/manifests/<id>/<version>.json`, Zod-validated at boot and in CI (`themes/manifest.ts`). The seven existing themes (retail, services, salon, boutique, cafe, noir, hybrid) are version 1 manifests with identical values; `THEMES`, `GET /sedra/app/themes` and `website.schema` return byte-identical theme objects (golden test against the pre-manifest output).
