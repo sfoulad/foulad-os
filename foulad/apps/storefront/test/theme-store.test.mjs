@@ -70,3 +70,18 @@ test("the compact hero never clips its title or button (no max-height or overflo
   const rules = r.VARIANT_CSS.match(/\.v-hero-compact[^{]*\{[^}]*\}/g).join("")
   assert.doesNotMatch(rules.replace(/\.lead\{[^}]*\}/g, ""), /max-height|overflow:hidden/)
 })
+test("a D5 campaign renders through the resolver on a Theme Store theme (bar, accent, variants kept)", () => {
+  const { theme, site } = siteOf("market")
+  const now = Date.now()
+  const campaign = { id: "camp_bh", starts_at: new Date(now - 3600e3).toISOString(), ends_at: new Date(now + 3600e3).toISOString(), on_accent: "#FFFFFF", overlay: { announcement: { en: "Celebrating Bahrain National Day with you", ar: "نحتفل معكم بالعيد الوطني البحريني" }, accent: "#CE1126" } }
+  for (const locale of ["en", "ar"]) {
+    const html = r.renderHome(theme, locale, { ...site, campaign })
+    assert.match(html, /<div class="bar cmp-bar" role="note">/)
+    assert.match(html, locale === "ar" ? /نحتفل معكم/ : /Celebrating Bahrain National Day/)
+    assert.match(html, /--accent:#CE1126;--on-accent:#ffffff/)
+    assert.match(body(html), /tsv v-header-search .*v-product-card-dense/)
+  }
+  // Outside its window the overlay is not rendered and the theme renders as without a campaign.
+  const ended = { ...campaign, starts_at: new Date(now - 7200e3).toISOString(), ends_at: new Date(now - 3600e3).toISOString() }
+  assert.doesNotMatch(r.renderHome(theme, "en", { ...site, campaign: ended }), /cmp-bar/)
+})

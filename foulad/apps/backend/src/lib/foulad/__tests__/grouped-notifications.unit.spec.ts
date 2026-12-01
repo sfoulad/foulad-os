@@ -70,7 +70,7 @@ describe("notification prominence (CORE-105)", () => {
     expect(targetOf({ type: "business_verification", tenant_id: "t1" })).toEqual({ kind: "business_verification", id: "t1" })
     expect(targetOf({ type: "account_security" })).toEqual({ kind: "account_security", id: null })
     expect(targetOf({ type: "something_new" })).toEqual({ kind: "inbox", id: null })
-    expect(Object.keys(TARGETS).sort()).toEqual(["account_security", "ai_connection", "api_client_consent", "application", "approval", "booking", "business_review", "business_verification", "general", "onboarding", "order", "platform_alert", "qa_monitoring", "verification_review", "website_schedule"])
+    expect(Object.keys(TARGETS).sort()).toEqual(["account_security", "ai_connection", "api_client_consent", "application", "approval", "booking", "business_review", "business_verification", "campaign", "campaign_opportunity", "general", "onboarding", "order", "platform_alert", "qa_monitoring", "verification_review", "website_schedule"])
   })
 
   it("action refs identify the pending decision", () => {

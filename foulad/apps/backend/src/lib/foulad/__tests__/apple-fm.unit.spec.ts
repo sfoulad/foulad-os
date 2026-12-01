@@ -241,6 +241,22 @@ describe("validate_draft", () => {
     expect(t.issues.map((i) => i.code)).toContain("section_not_generatable")
   })
 
+  it("limits never block an AI edit over sections a person or template kept unchanged", async () => {
+    const kept = [{ id: "sec_t", type: "features", items: [{ icon: "delivery", title: { en: "Fast" } }], style: { animation: "stagger" } }]
+    const person = await validateDraft(container().c, "ten_qa", { patch: { home: { sections: kept } }, assisted_by: "manual" })
+    expect(person.valid).toBe(true)
+    const sections = (person.normalized_patch as any).home.sections
+    const { c } = container({ site: { id: "site_1", tenant_id: "ten_qa", theme_id: "retail", draft: { ...baseDraft(), home: { sections } }, published: null } })
+    const added = { type: "text", body: { en: "Hello" }, style: { animation: "rise" } }
+    const ok = await validateDraft(c, "ten_qa", { patch: { home: { sections: [...sections, added] } }, assisted_by: "on_device" })
+    expect(ok.issues).toEqual([])
+    expect(ok.warnings.map((w) => w.code)).toContain("animation_not_allowed")
+    const newStagger = await validateDraft(c, "ten_qa", { patch: { home: { sections: [...sections, { ...added, style: { animation: "stagger" } }] } }, assisted_by: "on_device" })
+    expect(newStagger.issues).toEqual([{ pointer: "/home/sections/1/style/animation", code: "animation_not_allowed", message: expect.any(String) }])
+    const edited = await validateDraft(c, "ten_qa", { patch: { home: { sections: [{ ...sections[0], items: [{ icon: "delivery", title: { en: "Faster" } }] }] } }, assisted_by: "on_device" })
+    expect(edited.issues.map((i) => i.code)).toEqual(["animation_not_allowed"])
+  })
+
   it("AI SEO suggestions keep the merchant's SEO image", async () => {
     const { c } = container()
     const r = await validateDraft(c, "ten_qa", { patch: { seo: { title: { en: "QA Shop" } } }, assisted_by: "on_device" })

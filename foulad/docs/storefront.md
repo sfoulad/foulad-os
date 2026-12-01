@@ -125,3 +125,22 @@ The storefront renders the website the business publishes from the app (`/store/
   - Editorial: centred serif header, a 4:5 image hero at most 52vh on phones, a peeking product rail, a category rail, a facts list.
   - Market: sticky search header, category chips, a dense grid (2/3/5 columns).
 - Colours come from the render-time contrast tokens (`themeTokens` in `views.tsx`); the variant CSS uses those tokens only. `test/theme-golden.test.mjs` pins the seven legacy themes byte for byte; `test/theme-store.test.mjs` covers the new themes.
+
+## Campaign overlay (D5, `SEDRA_CAMPAIGNS`)
+
+`site.campaign` from `GET /store/sedra/site` (the resolver's overlay slot) is rendered by `src/campaign.tsx`, home page
+only, and only while now is inside `[starts_at, ends_at)` (re-checked at render time because the site response is
+cached for up to 60 s):
+- slot `top`: the campaign announcement replaces the site announcement bar;
+- accent: `--accent` is overridden only when white or near-black text reaches 4.5:1 (`--cmp-on` is that text colour,
+  also used by badges, accent buttons and accent sections);
+- slot `after_hero`: right after the first section when it is the hero (otherwise first), a compact banner (at most
+  140 px tall at 375 px; image only from media.sedra.one; link only to /products or /categories) and up to 8
+  featured products (the merchant's pick, a category, or the newest; sold-out products are never featured).
+
+Without a live campaign nothing is rendered and no CSS is added. `?campaign_preview=<token>` (from
+`campaigns/{id}/preview-token`) sets a one-hour `fos_cpreview` cookie and shows that campaign whatever its dates.
+When the preview link no longer brings back a campaign (expired, cancelled or wrong), the cookie is cleared at once
+and the store renders normally. The site read (`/store/sedra/site`) is cached at the edge for at most 60 s and is
+never revalidated in the background or served stale on error, so a cancelled or ended campaign disappears within
+about a minute; `campaign_preview` reads are never cached.

@@ -128,6 +128,8 @@ module.exports = defineConfig({
     { resolve: "./src/modules/address" },
     { resolve: "./src/modules/business-memory" },
     { resolve: "./src/modules/ai-execution" },
+    { resolve: "./src/modules/commerce-calendar" },
+    { resolve: "./src/modules/campaign" },
     {
       resolve: "@medusajs/medusa/payment",
       options: {

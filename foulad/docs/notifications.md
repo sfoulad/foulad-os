@@ -172,6 +172,8 @@ override either value by passing `severity` or `requires_action` to `notifyUsers
 | `platform_alert` | **critical** | false |
 | `qa_monitoring` | warning | false |
 | `website_schedule` (scheduled website publish) | info when published; warning when void (`reason: "snapshot_changed"`); **critical** when failed | false |
+| `campaign` with `status: "failed"` | **critical** | **true** until a person retries, edits or cancels the campaign |
+| `campaign` with `status: "reverted_to_draft"` | warning | false |
 | every other type | info | false |
 
 ### Clearing requires_action
@@ -188,6 +190,7 @@ resolved in these places:
   - `adminDecide` clears the review for platform admins.
   - `submitVerification` clears the information request for the owners.
 - Seller applications: the application decide route.
+- Campaigns (D5): `retryCampaign`, `updateCampaign` and `cancelCampaign` clear a failed campaign's notification (`campaign:<id>`).
 
 Clearing is best-effort. It never fails the decision itself.
 
@@ -211,6 +214,8 @@ Clearing is best-effort. It never fails the decision itself.
 | `platform_alert` | `platform_alert` | alert name | none |
 | `qa_monitoring` | `qa_monitoring` | null | none |
 | `website_schedule` | `website` | tenant id | none (`data.schedule_id`, `data.reason`) |
+| `campaign` (sender `marketing`) | `campaign` | campaign id | none |
+| `campaign_opportunity` (sender `marketing`; sent from D6) | `campaign_opportunity` | opportunity id | none |
 | `general` and unknown types | `inbox` | null | none |
 
 The app should treat an unknown `target.kind` as `inbox`.

@@ -52,7 +52,7 @@ export function specialistForCapability(capability: string | null | undefined): 
   if (c === "office.ai_run.start") return "finance"
   if (/refund|^payments\.|^finance\.|\.payment\./.test(c)) return "finance"
   if (/^catalog\.|^inventory\.|price/.test(c)) return "inventory"
-  if (/^website\.|^promotions\./.test(c)) return "marketing"
+  if (/^website\.|^promotions\.|^campaigns\.|^calendar\./.test(c)) return "marketing"
   if (/^orders\.|^bookings\./.test(c)) return "sales"
   if (/^customers\.|^support\./.test(c)) return "support"
   return "manager"

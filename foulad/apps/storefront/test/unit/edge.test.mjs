@@ -656,3 +656,11 @@ test("edge probe stays inert in config, with a documented default of every 5 min
     assert.match(m[3], /"\*\/(5|[1-9]\d+) \* \* \* \*"/)
   }
 })
+
+test("D5: the site (campaign overlay) is never revalidated in the background or served stale; campaign previews are never cached", async () => {
+  const e = await fresh(edgeFile)
+  const site = e.EDGE_RULES.find((r) => r.name === "site")
+  assert.deepEqual([site.fresh, site.swr, site.staleIfError], [60, 0, 0])
+  assert.equal(e.edgeRule("GET", "/store/sedra/site", false)?.name, "site")
+  assert.equal(e.edgeRule("GET", "/store/sedra/site?campaign_preview=cp_x", false), null)
+})
