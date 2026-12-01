@@ -1,5 +1,12 @@
 # Sedra changelog
 
+## Unreleased (Build 15 order subtotals, list payment summary and reconciliation paging, lane D8 P)
+
+- Additive. Contract: docs/contracts/order-totals-and-reconciliation-paging.md.
+- `orders.get`: `item_subtotal`, `shipping_subtotal` and `discount_subtotal` from Medusa's computed order totals (vendor seats: their share, 0 for shipping and discounts).
+- `orders.list`: each row adds `payment_summary` (same as `orders.get`), computed for the page in one batch (`orderPaymentSummaries`: one orders query, one ledger query). Not for vendor seats.
+- Reconciliation (`GET payments/reconciliation`, `finance.reconciliation`): `cursor` paging with `count` and `next_cursor`; ties ordered by payment id. Default response unchanged apart from the two new fields.
+
 ## Unreleased (D5 Commerce Calendar and campaign packs, part 1: Core)
 
 - New modules `foulad_commerce_calendar` (events, 18-month occurrences, preferences) and `foulad_campaign` (campaigns and their append-only audit). Migrations `Migration20261201114627` and `Migration20261201114628`; migration script `seed-commerce-calendar-v1` writes Sedra's dataset v1 (global reference rows only) when `SEDRA_CAMPAIGNS` is on; otherwise the sedra-campaigns job seeds it on its first tick after the flag is switched on.
