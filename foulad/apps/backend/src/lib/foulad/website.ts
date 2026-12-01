@@ -4,6 +4,7 @@ import { z } from "zod"
 import { WEBSITE_MODULE } from "../../modules/website"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
+import { applyProfile, publicProfile } from "./business-profile"
 import { deprovision, edgeConfigured, provisionCustomHostname, provisionSubdomain } from "./edge"
 import { activeModules, entitlementsOf } from "./business-modules"
 import { scanUnsafe, type DraftIssue } from "./apple-fm/safety"
@@ -288,6 +289,15 @@ export async function publicSite(c: C, tenantId: string, previewToken?: string, 
     const [v] = await c.resolve(WEBSITE_MODULE).listWebsiteVersions({ tenant_id: tenantId, version: site.published_version }, { take: 1, select: ["theme_id", "theme_version"] })
     const live = (v && themeOf(v.theme_id)) || theme
     base = { mode: "published", version: site.published_version, published_at: site.published_at, theme: themePayload(live, v && live.id === v.theme_id ? v.theme_version : site.theme_version), config: site.published }
+  }
+  // Central business profile (additive): its public subset rides along as `business`, and the configuration shown
+  // takes the profile's contact, opening hours, logo, favicon and social links (the website's own values are the
+  // fallback) with {{profile tokens}} in texts resolved. Never written back; a profile problem never breaks the store.
+  try {
+    const business = await publicProfile(c, tenantId, base.config ?? null)
+    base = { ...base, config: base.config ? applyProfile(base.config, business) : base.config, business }
+  } catch (e) {
+    try { c.resolve("logger")?.warn?.(`[foulad] business profile not applied to the site: ${(e as Error).message}`) } catch {}
   }
   // Overlay slot (layer 3): the business's live campaign record (campaigns.ts liveCampaignRecord), or null.
   return resolveSite(base, overlay)
