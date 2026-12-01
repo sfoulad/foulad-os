@@ -17,6 +17,7 @@ import { customerTokenRefresh } from "../lib/foulad/customer-token-refresh"
 import { markSessionEmail, phoneCartTransfer, phoneCheckoutEmailGuard } from "../lib/foulad/phone-checkout-email"
 import { phoneSessionCartRedaction, phoneSessionGuard, type PhoneGate } from "../lib/foulad/step-up"
 import { storeCustomerMetadataGuard, storeCustomerTokenGuard } from "../lib/foulad/store-customer-metadata-guard"
+import { storeOrderMetadataRedaction } from "../lib/foulad/store-order-redaction"
 import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../lib/foulad/checkout-sign-in-guards"
 import { assertDeliveryOptionsUsable, deliveryOptionRefusalBody, isDeliveryOptionRefusal } from "../lib/foulad/delivery-option-guard"
 
@@ -255,6 +256,9 @@ export default defineMiddlewares({
     { matcher: "/admin/sedra/shopper-phone/*", methods: ["POST"], middlewares: [authorize({ resource: "sedra_shopper_phone", operation: "update" })] },
     // An accepted admin invitation always gets the invitation's email (ADR 0017).
     { matcher: "/admin/invites/accept", methods: ["POST"], middlewares: [adminInviteEmailGuard] },
+    // Store order responses never carry the merchant's internal note or other staff-only order metadata.
+    { matcher: "/store/orders", methods: ["GET"], middlewares: [storeOrderMetadataRedaction()] },
+    { matcher: "/store/orders/:id", methods: ["GET"], middlewares: [storeOrderMetadataRedaction()] },
     // Shoppers cannot write Sedra's server-owned customer metadata (sedra_* / foulad_*) through stock store routes.
     { matcher: "/store/customers", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
     { matcher: "/store/customers/me", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },

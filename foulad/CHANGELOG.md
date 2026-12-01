@@ -1,5 +1,13 @@
 # Sedra changelog
 
+## Unreleased (order preparation states, lane D8b)
+
+- New capabilities `orders.accept`, `orders.prepare` and `orders.ready` (app invoke, Agent API, MCP `orders_accept`, `orders_prepare`, `orders_ready`): placed -> accepted -> preparing -> ready (`ready_for` pickup or dispatch). Operator role like fulfilment, vendor-aware (vendor seats move only their own share), idempotency key, dry_run, audit; one timestamp per step; who did it is in the audit log and in `history[]` (metadata, which shoppers can read, holds no user, API client or vendor ids; vendor entries are keyed by the opaque share id). Stored as `metadata.sedra_preparation` on the order with one conditional UPDATE (no skipped or repeated steps under concurrency; other metadata keys kept); the Medusa order status is unchanged.
+- Order metadata writers set only their own key (`setOrderMetadataKey`, one `jsonb_set` UPDATE): `orders.note.update` (note), `orders.cancel` (cancel_reason), the order.placed delivery snapshot (sedra_delivery, once only) and the building contribution marker. Before, each wrote the whole metadata back and could wipe a concurrent change.
+- Fulfilment implies ready: fulfilment, shipment and delivered stay valid from any step. Cancel and "reject at accept" stay `orders.cancel` with a reason.
+- Additive: `orders.get` and `orders.list` return `preparation_status` and `preparation`; `history[]` adds accepted, preparing and ready; `orders.list` filters by `preparation_status`. My Account orders add `preparation_status` and `preparation` (no actor). The storefront order page shows the store's step in EN and AR.
+- Event `foulad.order.preparation_changed` for later notification hooks; no push is sent (Core has no fulfilment push today).
+- MCP tools baseline records the three new tools and the new `orders_list.preparation_status` argument (additions only). Contract: `docs/contracts/order-preparation-states.md`.
 ## Unreleased (bulk stock update, lane D8a)
 
 - New capability `inventory.levels.bulk_set` (operator, `inventory:write`, vendor-aware, MCP `inventory_levels_bulk_set`): up to 500 rows by `variant_id` or `sku`, absolute `stocked_quantity` or relative `adjust_by`, at a given location or the business's default stock location. `dry_run` previews before/after/errors per row. All or nothing: one invalid row (`variant_not_found`, `below_reserved`, `negative_stock`, `duplicate_row`, ...) means nothing is written (`bulk_rows_invalid`); valid batches are written in one workflow run under a per-business lock. One audit row per batch with counts.
