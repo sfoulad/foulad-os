@@ -26,7 +26,7 @@ export const VARIANTS = {
 } as const
 export type VariantSlot = keyof typeof VARIANTS
 /** Highest variant vocabulary the storefront in this repository renders (manifests declare what they need). */
-export const STOREFRONT_VARIANTS_VERSION = 1
+export const STOREFRONT_VARIANTS_VERSION = 2
 
 const Variants = z.object({
   header: z.enum(VARIANTS.header), hero: z.enum(VARIANTS.hero), product_card: z.enum(VARIANTS.product_card),
@@ -48,6 +48,8 @@ export const ThemeManifest = z.object({
     font_latin: z.string().max(40),
     font_arabic: z.string().max(40),
     heading_font: z.string().max(40).optional(),
+    /** Arabic heading face (render-only; the merchant's branding has one Arabic font for body text). */
+    heading_font_arabic: z.string().max(40).optional(),
     button_style: z.enum(["rounded", "pill", "square"]).optional(),
     type_scale: z.enum(["compact", "comfortable", "large"]).optional(),
     motion: z.enum(["none", "subtle", "expressive"]).optional(),
@@ -75,6 +77,20 @@ export type LegacyTheme = { id: string; version: number; name: string; descripti
 export function legacyTheme(m: ThemeManifestT): LegacyTheme {
   const d = m.defaults
   return { id: m.id, version: m.version, name: m.name.en, description: m.description.en, layout: m.layout, modules: [...m.modules], sections: [...m.sections], defaults: { colors: { ...d.colors }, radius: d.radius, font_latin: d.font_latin, font_arabic: d.font_arabic } }
+}
+
+/**
+ * The render subset the store route sends with the site (`site.theme.manifest`): what the storefront needs to map
+ * variants to CSS and apply limits. No starter sections, tags or copy.
+ */
+export function manifestRender(m: ThemeManifestT) {
+  return {
+    version: m.version,
+    variants: { ...m.variants },
+    limits: { banner_max_height_mobile_px: m.limits.banner_max_height_mobile_px, announcement_max_chars: m.limits.announcement_max_chars, featured_max_products: m.limits.featured_max_products },
+    ...(m.defaults.heading_font_arabic ? { fonts: { heading_arabic: m.defaults.heading_font_arabic } } : {}),
+    min_storefront_variants: m.min_storefront_variants,
+  }
 }
 
 /** Parses every manifest; throws (fails boot and CI) on any invalid, duplicate or mis-filed manifest. */
