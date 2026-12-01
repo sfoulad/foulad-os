@@ -61,9 +61,10 @@
   "starter_sections": [],
   "tags": {
     "industries": [
-      "retail",
+      "general_retail",
       "electronics",
-      "fashion"
+      "fashion",
+      "home_garden"
     ],
     "collections": [
       "classic"

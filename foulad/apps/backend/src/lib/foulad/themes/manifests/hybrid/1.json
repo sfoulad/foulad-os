@@ -64,8 +64,9 @@
   "starter_sections": [],
   "tags": {
     "industries": [
-      "retail",
-      "services"
+      "general_retail",
+      "beauty_salon",
+      "fitness"
     ],
     "collections": [
       "classic"

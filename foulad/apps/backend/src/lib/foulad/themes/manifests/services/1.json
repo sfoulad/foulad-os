@@ -62,9 +62,10 @@
   "starter_sections": [],
   "tags": {
     "industries": [
-      "services",
+      "consulting",
       "clinic",
-      "consulting"
+      "education",
+      "services_other"
     ],
     "collections": [
       "classic"
