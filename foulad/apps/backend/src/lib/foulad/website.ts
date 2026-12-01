@@ -422,6 +422,22 @@ function compatIssues(theme: Theme, cfg: SiteConfigT, active: Set<string>): Draf
   return out
 }
 
+/** Pointers of patch sections identical (same id and content) to a section of the current draft. */
+export function unchangedSectionPointers(draft: any, patch: any): string[] {
+  const out: string[] = []
+  const same = (list: unknown, prev: unknown, base: string) => {
+    if (!Array.isArray(list) || !Array.isArray(prev)) return
+    const byId = new Map(prev.filter((s: any) => s?.id).map((s: any) => [s.id, JSON.stringify(s)]))
+    list.forEach((s: any, i) => { if (s?.id && byId.get(s.id) === JSON.stringify(s)) out.push(`${base}/${i}`) })
+  }
+  same(patch?.home?.sections, draft?.home?.sections, "/home/sections")
+  if (Array.isArray(patch?.pages)) patch.pages.forEach((pg: any, i: number) => {
+    const prev = Array.isArray(draft?.pages) ? draft.pages.find((p: any) => p?.slug === pg?.slug) : null
+    same(pg?.sections, prev?.sections, `/pages/${i}/sections`)
+  })
+  return out
+}
+
 /**
  * Validates an AI (or any) draft change WITHOUT writing anything: not the draft, not a website row, not a version.
  * Runs every check the update_draft dry run skips: content safety (no HTML, CSS, scripts or templates), media ids
@@ -513,7 +529,11 @@ export async function validateDraft(c: C, tenantId: string, input: ValidateDraft
     else normalized = parsed.data
     limitList.push(...limitIssues(limits, normalized, [], "copy"))
   }
-  ;(ai ? issues : warnings).push(...limitList)
+  // Limits apply to what the AI writes. Sections it sends back unchanged (same id and content as the current draft)
+  // are a person's or a template's choice: their limit findings stay warnings so they never block the AI's edit.
+  const kept = target === "site" ? unchangedSectionPointers(draft, normalized) : []
+  const isKept = (p: string) => kept.some((k) => p === k || p.startsWith(`${k}/`))
+  for (const x of limitList) (ai && !isKept(x.pointer) ? issues : warnings).push(x)
   if (!issues.length) {
     issues.push(...(await imageUrlIssues(c, tenantId, normalized, existing)))
     if (ai) issues.push(...(await aiLinkIssues(c, tenantId, normalized)))

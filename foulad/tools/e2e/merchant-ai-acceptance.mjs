@@ -122,7 +122,7 @@ await check("website: schema, revision check, provenance, diff, discard", async 
   assert(stale.json.error?.details?.reason === "revision_conflict", JSON.stringify(stale.json).slice(0, 200))
   const bad = await ai("website.update_draft", { patch: { home: { sections: [{ type: "hero", title: { en: 5 } }] } }, if_revision: rev }, true)
   assert(bad.json.error?.details?.issues?.[0]?.pointer?.startsWith("/home/sections/0"), JSON.stringify(bad.json.error?.details).slice(0, 200))
-  const sections = [...(g.json.data.draft.home.sections ?? []), { type: "features", items: [{ icon: "delivery", title: { en: "QA feature", ar: "ميزة" } }], style: { animation: "stagger" } }]
+  const sections = [...(g.json.data.draft.home.sections ?? []), { type: "features", items: [{ icon: "delivery", title: { en: "QA feature", ar: "ميزة" } }], style: { animation: "rise" } }]
   const ok = await ai("website.update_draft", { patch: { home: { sections } }, if_revision: rev }, true)
   assert(ok.json.ok && ok.json.data.draft_revision !== rev, JSON.stringify(ok.json).slice(0, 200))
   const w = (await http("GET", `/sedra/app/businesses/${T}/website`, { token: owner })).json.website
