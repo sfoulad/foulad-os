@@ -45,7 +45,8 @@ export function offeredScopes(scopes: readonly Scope[], env: NodeJS.ProcessEnv =
 }
 
 export type Actor = {
-  type: "api_client" | "user" | "device"
+  /** "system": Core's own Living Workforce specialist actors (lib/foulad/workforce/actor.ts), server-side only. */
+  type: "api_client" | "user" | "device" | "system"
   id: string
   name?: string
   scopes: Scope[] | "*"
