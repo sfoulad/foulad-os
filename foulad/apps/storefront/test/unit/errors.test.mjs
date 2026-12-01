@@ -98,3 +98,12 @@ test("promo error appears next to the promo field; a declined payment reopens th
   const open = /<section class="co-sec open"[^>]*aria-labelledby="co-3">([\s\S]*?)<\/section>/.exec(co.html)?.[1] ?? ""
   assert.match(open, /<div class="alert" role="alert">The payment was declined/)
 })
+
+test("browser-requested files (favicon.ico) get a tiny 404 without any Store API call", async () => {
+  const sf = await storefront()
+  const before = sf.backend.calls.length
+  const r = await sf.get("/favicon.ico")
+  assert.equal(r.status, 404)
+  assert.equal(r.html, "")
+  assert.equal(sf.backend.calls.length, before, "no Core call")
+})

@@ -1006,6 +1006,9 @@ app.get("/sitemap.xml", async (c) => {
 app.get("/health", (c) => c.json({ service: "sedra-storefront", ok: true }))
 
 app.notFound(async (c) => {
+  // Files a browser asks for on its own (favicon.ico, apple-touch-icon.png, source maps): a tiny 404 with no Core
+  // calls, so every page view does not render a second, full store page in the background.
+  if (/\.(ico|png|jpe?g|gif|svg|webp|css|js|map|txt|json|woff2?)$/i.test(new URL(c.req.url).pathname)) return c.body(null, 404, { "cache-control": "public, max-age=3600" })
   const { ctx } = await context(c)
   return errorPage(c, ctx, ctx.t.not_found, 404)
 })
