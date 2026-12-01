@@ -164,6 +164,8 @@ export async function schedulePublish(c: C, tenantId: string, by: string, i: { r
   const site = await getSite(c, tenantId)
   const revision = draftRevision(site.draft)
   if (i.if_revision !== revision) throw new FouladError("conflict", "The website draft changed since you read it. Review it again before scheduling.", { reason: "revision_conflict", current_revision: revision })
+  // An offline website comes back only by a person's decision (website.republish or publish), never on a timer.
+  if (site.published && site.unpublished_at) throw new FouladError("conflict", "The website is offline. Bring it back online or publish now instead of scheduling.", { reason: "website_unpublished" })
   const cfg = await publishable(c, tenantId, site)
   const svc = c.resolve(WEBSITE_MODULE)
   const [existing] = await svc.listWebsiteSchedules({ tenant_id: tenantId, state: "scheduled" }, { take: 1 })
@@ -234,6 +236,18 @@ export async function voidStaleSchedule(c: C, site: any) {
   }
 }
 
+/**
+ * website.unpublish: the pending scheduled publish (if any) is voided with reason website_unpublished and audited, so
+ * it cannot bring the website back online by itself. The unpublish notification tells the team. Returns its id.
+ */
+export async function voidScheduleForUnpublish(c: C, tenantId: string): Promise<string | null> {
+  const [s] = await c.resolve(WEBSITE_MODULE).listWebsiteSchedules({ tenant_id: tenantId, state: "scheduled" }, { take: 1 })
+  if (!s || !(await claim(c, s.id, "scheduled", "void"))) return null
+  await c.resolve(WEBSITE_MODULE).updateWebsiteSchedules({ id: s.id, outcome: { reason: "website_unpublished", at: new Date().toISOString() } })
+  await auditSchedule(c, tenantId, "website.schedule.void", { schedule_id: s.id }, { reason: "website_unpublished" })
+  return s.id
+}
+
 export const STUCK_AFTER_MS = 10 * 60e3
 
 /**
@@ -264,6 +278,15 @@ export async function runDueSchedules(c: C, now = new Date()) {
       const reason = e?.details?.reason ?? e?.code ?? "publish_failed"
       if (reason === "snapshot_changed") {
         if (await voidSchedule(c, s, "publishing")) out.void++
+        continue
+      }
+      if (reason === "website_unpublished") {
+        // Taken offline after it was scheduled (a race with website.unpublish): nothing was published.
+        if (await claim(c, s.id, "publishing", "void")) {
+          await svc.updateWebsiteSchedules({ id: s.id, outcome: { reason, at: new Date().toISOString() } })
+          await auditSchedule(c, s.tenant_id, "website.schedule.void", { schedule_id: s.id }, { reason })
+          out.void++
+        }
         continue
       }
       await svc.updateWebsiteSchedules({ id: s.id, state: "failed", outcome: { reason, at: new Date().toISOString() } })
