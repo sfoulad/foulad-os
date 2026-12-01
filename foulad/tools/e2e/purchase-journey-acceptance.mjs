@@ -447,7 +447,9 @@ async function confirmation(label, rec, b, offline) {
   const rate = Number(so.tax_total) / net
   ev[`vat_${label}`] = { item_tax: so.item_tax_total, shipping_tax: so.shipping_tax_total, tax_total: so.tax_total, net: net.toFixed(3), rate: rate.toFixed(4) }
   assert(near(net + Number(so.tax_total), so.total, 0.0015), `API: net ${net} + tax ${so.tax_total} != total ${so.total}`)
-  assert(near(t.Total, so.total) && near(t.VAT, so.tax_total), `page total/VAT ${t.Total}/${t.VAT} vs API ${so.total}/${so.tax_total}`)
+  // The page shows a VAT line only when VAT is charged (#104/#110: VAT follows the business's registration).
+  const vatOk = Number(so.tax_total) > 0 ? near(t.VAT, so.tax_total) : t.VAT === undefined || near(t.VAT, 0)
+  assert(near(t.Total, so.total) && vatOk, `page total/VAT ${t.Total}/${t.VAT ?? "none"} vs API ${so.total}/${so.tax_total}`)
   assert(near(sum, t.Total, 0.0015), `${facts} (item_total ${so.item_total} includes VAT)`)
   return `#${o.display_id}: API net ${net.toFixed(3)} + VAT ${so.tax_total} (items ${so.item_tax_total}, shipping ${so.shipping_tax_total}; rate ${(rate * 100).toFixed(2)}%) = ${so.total}; ${facts}`
 }
