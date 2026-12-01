@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 236 merchant capabilities; 212 available to AI (28 only as approvals or proposals); 24 people only.
+Totals: 238 merchant capabilities; 214 available to AI (30 only as approvals or proposals); 24 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -236,6 +236,7 @@ Totals: 236 merchant capabilities; 212 available to AI (28 only as approvals or 
 | website | `website.get` | yes (`GET website`) | yes | yes | viewer | - | - | compat-check, merchant-ai |
 | website | `website.preview_link` | yes (`POST website/preview-token`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, purchase-journey |
 | website | `website.publish` | yes (`POST website/publish`) | yes | approval | manager | AI: approval | - | mcp-merchant-only-checks, merchant-ai |
+| website | `website.republish` | yes (`POST website/republish`) | yes | approval | manager | AI: approval | - | - |
 | website | `website.rollback` | yes (`POST website/rollback`) | yes | approval | manager | AI: approval | - | merchant-ai |
 | website | `website.schedule_publish` | yes (`POST website/schedule`) | yes | approval | manager | AI: approval | - | - |
 | website | `website.schedule.cancel` | yes (`POST website/schedule/cancel`) | yes | yes | manager | dry_run + idempotency | - | - |
@@ -245,6 +246,7 @@ Totals: 236 merchant capabilities; 212 available to AI (28 only as approvals or 
 | website | `website.themes.favourite` | yes (`PUT website/themes/[id]/favourite`, `DELETE website/themes/[id]/favourite`) | yes | no (exempt) | viewer | dry_run + idempotency | Favourite themes are a person's own shortlist in the Sedra app; AI assistants browse themes with website.themes.list and website.themes.get. | - |
 | website | `website.themes.get` | yes (`GET website/themes/[id]`) | yes | yes | viewer | - | - | - |
 | website | `website.themes.list` | yes (`GET website/themes`) | yes | yes | viewer | - | - | - |
+| website | `website.unpublish` | yes (`POST website/unpublish`) | yes | approval | manager | AI: approval | - | app |
 | website | `website.update_draft` | yes (`POST website/draft`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai |
 | website | `website.validate_draft` | yes (`POST website/validate`) | yes | yes | manager | - | - | - |
 | website | `website.versions.list` | yes (`GET website/versions`) | yes | yes | viewer | - | - | merchant-ai |

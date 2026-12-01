@@ -113,6 +113,20 @@ All under `/sedra/app/businesses/{t}/` (`/foulad` aliases too). Writes take `ide
 
 `GET /sedra/app/website/schema` keeps every field Builds 12-15 decode. Additive per theme: `manifest_version`, `name_ar`, `description_ar`, `tags`, `limits`, `variants`; fonts add Instrument Sans, Fraunces and Readex Pro (Latin). `GET /store/sedra/site` adds `site.theme.manifest` (variants, limits, fonts); the live site uses the theme of its published version.
 
+## Website unpublish and republish (D8, additive 2026-12-01)
+
+Contract: `docs/contracts/website-unpublish.md`. Under `/sedra/app/businesses/{t}/website` (`/foulad` aliases too).
+
+| Endpoint | Capability (role) | Notes |
+| --- | --- | --- |
+| `POST website/unpublish { note?, dry_run? }` | `website.unpublish` (sensitive; owner in the app, approval for AI) | Takes the published website offline: the storefront shows a bilingual "temporarily closed" page (503 + Retry-After) and the online store takes no new orders or bookings (403 `website_unpublished`). The published version, the draft and the history are kept. Voids a scheduled publish. Idempotent (`changed: false`). 409 `never_published`. |
+| `POST website/republish { dry_run? }` | `website.republish` (sensitive; owner in the app, approval for AI) | Brings the website back exactly as the last published version (no new version; the draft is not published). Plan checks as for publishing. Idempotent. |
+
+Reads add `published_state` (`live`, `unpublished`, `never_published`), `unpublished_at` and `unpublished_by` to
+`GET website`, `website.get` and `website.status`; `website.status.published` is false while offline. A person's
+publish or rollback while offline also brings the website back online (`website.publish` preview:
+`brings_website_online`). Scheduling while offline: 409 `website_unpublished`. Notification type `website_status`.
+
 ## Merchant experience (Sedra app build 5, 2026-11-29)
 
 All additive. Send `X-Sedra-Context: merchant` for Merchant View (see api.md).
