@@ -3,8 +3,9 @@ import { raw } from "hono/html"
 import { money, loc, fmt, type Dict, type Locale } from "./i18n"
 import { FooterSite, Pic, localizedName, tx } from "./site"
 import { totalsLines } from "./totals"
+import { resolveRender, variantClasses, type RenderModel } from "./theme"
 
-export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean }
+export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean; render?: RenderModel }
 
 const FONTS: Record<string, string> = {
   Inter: "Inter:wght@400;600;700",
@@ -133,9 +134,10 @@ const I = {
 
 export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?: object; children?: Child; canonical?: string }> = ({ ctx, title, description, jsonLd, children, canonical }) => {
   const tn = ctx.tenant
-  // Design tokens come from the website configuration being shown (published, or the draft in a preview).
-  const b = ctx.site?.branding
-  const theme = b ? { ...(tn.theme ?? {}), colors: b.colors, radius: b.radius, font_latin: b.font_latin, font_arabic: b.font_arabic, heading_font: b.heading_font, gradient: b.gradient, button_style: b.button_style, type_scale: b.type_scale, motion: b.motion, header: b.header } : tn.theme ?? {}
+  // Design tokens and variants come from the site resolver (theme manifest, then the website configuration being
+  // shown: published, or the draft in a preview).
+  const r = ctx.render ?? resolveRender(tn, ctx.site ? { mode: "published", config: ctx.site } : null)
+  const theme = r.theme
   const fonts = [...new Set([theme.font_latin ?? "Inter", theme.font_arabic ?? "IBM Plex Sans Arabic", theme.heading_font].filter(Boolean))].map((f) => FONTS[f as string]).filter(Boolean)
   const other: Locale = ctx.locale === "ar" ? "en" : "ar"
   const site = ctx.site
@@ -168,7 +170,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         <style>{raw(themeCss(theme) + BASE_CSS)}</style>
         {jsonLd ? <script type="application/ld+json">{raw(JSON.stringify(jsonLd).replace(/</g, "\\u003c"))}</script> : null}
       </head>
-      <body class={`layout-${theme.layout ?? "grid"} motion-${theme.motion ?? "subtle"}`}>
+      <body class={`layout-${theme.layout ?? "grid"} motion-${theme.motion ?? "subtle"}${variantClasses(r.variants)}`}>
         <a class="sr" href="#main">Skip to content</a>
         {ctx.preview ? <div class="bar preview">{ctx.locale === "ar" ? "معاينة: هذه التغييرات لم تُنشر بعد." : "Preview: these changes are not published yet."}</div> : null}
         {announce ? <div class="bar">{announce}</div> : null}
