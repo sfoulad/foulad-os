@@ -41,6 +41,7 @@ const CAP_SUMMARY: Record<string, { en: string; ar: string }> = {
   "campaigns.schedule": { en: "Schedule a storefront campaign", ar: "جدولة حملة على المتجر" },
   "campaigns.cancel": { en: "Cancel a storefront campaign", ar: "إلغاء حملة على المتجر" },
   "campaigns.retry": { en: "Retry a storefront campaign", ar: "إعادة محاولة حملة على المتجر" },
+  "payments.offline_methods.set": { en: "Change how customers can pay (cash on delivery and other offline methods): review and approve", ar: "تغيير طرق الدفع للعملاء (الدفع عند التوصيل وغيرها): راجع ووافق" },
   "finance.expenses.create": { en: "Proposed expense: review and record it yourself", ar: "مصروف مقترح: راجعه وسجّله بنفسك" },
   "finance.expenses.update": { en: "Proposed expense correction: review and approve", ar: "تصحيح مصروف مقترح: راجعه ووافق عليه" },
   "finance.expenses.delete": { en: "Proposed expense deletion: review and approve", ar: "حذف مصروف مقترح: راجعه ووافق عليه" },

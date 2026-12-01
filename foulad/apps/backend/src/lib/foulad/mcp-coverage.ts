@@ -102,7 +102,6 @@ export const CAPABILITY_EXEMPT: Record<string, string> = {
   "team.members.remove": EX.team, "team.members.set_role": EX.team, "team.permissions.list": EX.team, "team.permissions.set": EX.team,
   "participation.apply": "Joining a marketplace is a commercial commitment made by the owner in the Sedra app.",
   "participation.leave": "Leaving a marketplace ends a commercial relationship; done by the owner in the Sedra app.",
-  "payments.offline_methods.set": "Payment method settings and bank details are changed by the owner in the Sedra app.",
   "payments.records.attach": EX.receipt,
   "bookings.cancel": "AI assistants use bookings.cancel_request, which needs a person's approval.",
   "bookings.payment.record": "AI assistants propose payments with payments.record, which a person approves.",
