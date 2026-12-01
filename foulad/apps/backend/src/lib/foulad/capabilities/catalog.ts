@@ -5,6 +5,7 @@ import {
   createInventoryLevelsWorkflow,
   createProductCategoriesWorkflow,
   createProductsWorkflow,
+  updateProductCategoriesWorkflow,
   deleteProductsWorkflow,
   updateProductsWorkflow,
   updateProductVariantsWorkflow,
@@ -396,5 +397,39 @@ defineCapability({
     })
     await linkToTenant(c, t.id, Modules.PRODUCT, "product_category_id", [result[0].id])
     return { id: result[0].id, name: result[0].name, handle: result[0].handle }
+  },
+})
+
+defineCapability({
+  name: "catalog.categories.update",
+  title: "Update a category",
+  description: "Renames a product category of the selected business, sets its Arabic name, or shows or hides it. The handle and parent stay as they are. Other keys in the category's metadata are kept.",
+  action: "write",
+  scope: "catalog:write",
+  minRole: "operator",
+  tenantScoped: true,
+  input: z.object({
+    id: z.string(),
+    name: z.string().min(1).max(120).optional(),
+    name_ar: z.string().max(120).nullable().optional(),
+    is_active: z.boolean().optional(),
+  }).strict().refine((i) => i.name !== undefined || i.name_ar !== undefined || i.is_active !== undefined, { message: "Nothing to update" }),
+  handler: async (ctx, input) => {
+    const c = ctx.container
+    if (!(await tenantCategoryIds(c, ctx.tenantId!)).includes(input.id)) throw new FouladError("not_found", "Category not found in this business")
+    const [cur] = await c.resolve(Modules.PRODUCT).listProductCategories({ id: [input.id] }, { take: 1 })
+    if (!cur) throw new FouladError("not_found", "Category not found in this business")
+    const update: Record<string, any> = {}
+    if (input.name !== undefined) update.name = input.name
+    if (input.is_active !== undefined) update.is_active = input.is_active
+    if (input.name_ar !== undefined) {
+      const metadata = { ...((cur as any).metadata ?? {}) }
+      if (input.name_ar === null || input.name_ar === "") delete metadata.name_ar
+      else metadata.name_ar = input.name_ar
+      update.metadata = metadata
+    }
+    const { result } = await updateProductCategoriesWorkflow(c).run({ input: { selector: { id: input.id }, update } as any })
+    const r: any = Array.isArray(result) ? result[0] : result
+    return { id: input.id, name: r?.name ?? update.name ?? (cur as any).name, name_ar: r?.metadata?.name_ar ?? update.metadata?.name_ar ?? (cur as any).metadata?.name_ar ?? null, is_active: r?.is_active ?? update.is_active ?? (cur as any).is_active }
   },
 })
