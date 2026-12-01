@@ -46,7 +46,9 @@ medusaIntegrationTestRunner({
           items: [{ title, quantity: 1, unit_price: 2 }], metadata,
         })
         // Order 2 carries a return request stored before tracking existed (legacy shape, no staff entry).
-        const [o1, o2] = await c.resolve(Modules.ORDER).createOrders([mk("Creq item", { keep_me: "yes" }), mk("Legacy item", { customer_requests: [{ id: "creq_legacyret01", kind: "return", reason: "Too small", status: "requested", at: "2026-11-20T10:00:00.000Z" }] })] as any)
+        // Created one at a time: a batch create does not guarantee the order of the returned rows.
+        const [o1] = await c.resolve(Modules.ORDER).createOrders([mk("Creq item", { keep_me: "yes" })] as any)
+        const [o2] = await c.resolve(Modules.ORDER).createOrders([mk("Legacy item", { customer_requests: [{ id: "creq_legacyret01", kind: "return", reason: "Too small", status: "requested", at: "2026-11-20T10:00:00.000Z" }] })] as any)
         orderId = o1.id
         order2Id = o2.id
       })
