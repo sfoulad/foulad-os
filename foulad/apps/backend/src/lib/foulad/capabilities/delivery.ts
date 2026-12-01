@@ -47,8 +47,10 @@ async function zonesOf(ctx: any) {
  * web shopper only ends in "no longer available". Merchant lists keep it, so the machine stays manageable.
  */
 export async function listOptions(ctx: any, tenant?: any, opts: { shopper?: boolean } = {}) {
-  const zones = (await zonesOf(ctx)).filter((z) => !(opts.shopper && z.vending))
-  const ids = zones.flatMap((z) => z.option_ids)
+  const all = await zonesOf(ctx)
+  // An option counts as the machine's if ANY location carrying it is a vending machine (same rule as the guard).
+  const vend = new Set(all.filter((z) => z.vending).flatMap((z) => z.option_ids))
+  const ids = [...new Set(all.flatMap((z) => z.option_ids))].filter((id) => !(opts.shopper && vend.has(id)))
   if (!ids.length) return []
   const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "shipping_option", fields: OPTION_FIELDS, filters: { id: ids } })
   const t = tenant && tenant.id === ctx.tenantId ? tenant : await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId)
@@ -87,11 +89,11 @@ async function optionOfTenant(ctx: any, id: string) {
  * customers pay, so for API clients it needs approval. Hiding the cheapest option, or a free one, does not.
  */
 async function hidingLeavesCheaper(ctx: any, id: string) {
-  const all = await listOptions(ctx)
-  const me = all.find((o) => o.id === id)
+  const me = (await listOptions(ctx)).find((o) => o.id === id)
   if (!me) throw new FouladError("not_found", "Delivery option not found in this business")
   if (!me.enabled || !(Number(me.amount) > 0)) return false
-  return all.some((o) => o.id !== id && o.enabled && Number(o.amount ?? 0) < Number(me.amount))
+  // Compared with what shoppers can pick: a vending machine's own free option is not a cheaper web choice.
+  return (await listOptions(ctx, undefined, { shopper: true })).some((o) => o.id !== id && o.enabled && Number(o.amount ?? 0) < Number(me.amount))
 }
 
 const rulesFor = (enabled: boolean) => [
@@ -141,7 +143,8 @@ defineCapability({
   handler: async (ctx, i) => {
     if (i.kind === "pickup" && !i.pickup) throw new FouladError("invalid_input", "A pickup point needs its address (pickup.name and pickup.address)")
     if (i.kind === "delivery" && i.pickup) throw new FouladError("invalid_input", "Only pickup points take an address")
-    const [zone] = await zonesOf(ctx)
+    // Never a vending machine's own zone: an option there would be hidden from shoppers.
+    const zone = (await zonesOf(ctx)).find((z) => !z.vending)
     if (!zone) throw new FouladError("conflict", "This business has no delivery zone")
     if (zone.option_ids.length >= 30) throw new FouladError("invalid_input", "A business can have at most 30 delivery options")
     const { shippingProfile } = await ensurePlatformBase(ctx.container)
@@ -236,7 +239,8 @@ defineCapability({
   preview: async (ctx, i) => ({ will_remove: (await optionOfTenant(ctx, i.id)).name }),
   handler: async (ctx, i) => {
     const o = await optionOfTenant(ctx, i.id)
-    const remaining = (await listOptions(ctx)).filter((x) => x.id !== o.id && x.enabled)
+    // Options shoppers can use: a vending machine's own option does not keep the website able to take orders.
+    const remaining = (await listOptions(ctx, undefined, { shopper: true })).filter((x) => x.id !== o.id && x.enabled)
     if (!remaining.length) throw new FouladError("conflict", "Keep at least one enabled delivery option, or the website cannot take orders")
     await deleteShippingOptionsWorkflow(ctx.container).run({ input: { ids: [o.id] } })
     return { removed: o.id }

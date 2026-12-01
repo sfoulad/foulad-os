@@ -17,7 +17,7 @@ const opt = (id: string, name: string, code: string) => ({
 const OPTIONS: Record<string, any> = { so_std: opt("so_std", "Standard delivery", "standard"), so_vend: opt("so_vend", "Vend at QATM-001", "vend-qatm-001") }
 
 function container() {
-  const graph = jest.fn(async ({ entity, filters }: any) => {
+  const graph: jest.Mock = jest.fn(async ({ entity, filters }: any) => {
     if (entity === "stock_location") return { data: [
       { id: "sloc_shop", metadata: { foulad_tenant_id: "ten_1" }, fulfillment_sets: [{ id: "fs_1", service_zones: [{ id: "sz_1", shipping_options: [{ id: "so_std" }] }] }] },
       { id: "sloc_vend", metadata: { foulad_tenant_id: "ten_1", kind: "vending_machine" }, fulfillment_sets: [{ id: "fs_2", service_zones: [{ id: "sz_2", shipping_options: [{ id: "so_vend" }] }] }] },
@@ -39,6 +39,17 @@ describe("listOptions", () => {
 
   it("the shopper list leaves out a vending machine's own option", async () => {
     const out = await listOptions({ container: container(), tenantId: "ten_1" }, undefined, { shopper: true })
+    expect(out.map((o: any) => o.id)).toEqual(["so_std"])
+  })
+
+  it("an option shared by a shop location and a vending machine still counts as the machine's", async () => {
+    const c: any = container()
+    const graph = c.resolve(ContainerRegistrationKeys.QUERY).graph
+    graph.mockImplementationOnce(async () => ({ data: [
+      { id: "sloc_shop", metadata: {}, fulfillment_sets: [{ id: "fs_1", service_zones: [{ id: "sz_1", shipping_options: [{ id: "so_std" }, { id: "so_vend" }] }] }] },
+      { id: "sloc_vend", metadata: { kind: "vending_machine" }, fulfillment_sets: [{ id: "fs_1", service_zones: [{ id: "sz_1", shipping_options: [{ id: "so_vend" }] }] }] },
+    ] }))
+    const out = await listOptions({ container: c, tenantId: "ten_1" }, undefined, { shopper: true })
     expect(out.map((o: any) => o.id)).toEqual(["so_std"])
   })
 

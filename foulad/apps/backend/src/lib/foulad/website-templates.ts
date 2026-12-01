@@ -29,7 +29,7 @@ export async function professionalDraft(c: C, tenantId: string, o: { theme_id?: 
   const catIds = await tenantCategoryIds(c, tenantId)
   const cats = catIds.length ? await c.resolve(Modules.PRODUCT).listProductCategories({ id: catIds, is_active: true }, { take: 50 }) : []
   const productIds = await scopedProductIds(ctx as any)
-  const options = await listOptions(ctx).catch(() => [] as any[])
+  const options = await listOptions(ctx, undefined, { shopper: true }).catch(() => [] as any[])
   const delivery = options.filter((x: any) => x.enabled && x.kind === "delivery")
   const pickup = options.filter((x: any) => x.enabled && x.kind === "pickup")
   const pay = offlineConfig(t)
