@@ -2321,6 +2321,28 @@
      }
     }
    },
+   "orders_accept": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key",
+     "order_id"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "order_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
    "orders_cancel": {
     "read_only": false,
     "destructive": true,
@@ -2523,6 +2545,16 @@
        "requires_action"
       ]
      },
+     "preparation_status": {
+      "type": "string",
+      "enum": [
+       "accepted",
+       "canceled",
+       "placed",
+       "preparing",
+       "ready"
+      ]
+     },
      "q": {
       "type": "string"
      },
@@ -2568,6 +2600,57 @@
      },
      "order_id": {
       "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "orders_prepare": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key",
+     "order_id"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "order_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "orders_ready": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key",
+     "order_id"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "order_id": {
+      "type": "string"
+     },
+     "ready_for": {
+      "type": "string",
+      "enum": [
+       "dispatch",
+       "pickup"
+      ]
      },
      "tenant": {
       "type": "string"
@@ -4040,6 +4123,16 @@
        "partially_refunded",
        "refunded",
        "requires_action"
+      ]
+     },
+     "preparation_status": {
+      "type": "string",
+      "enum": [
+       "accepted",
+       "canceled",
+       "placed",
+       "preparing",
+       "ready"
       ]
      },
      "q": {

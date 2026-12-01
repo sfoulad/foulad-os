@@ -8,15 +8,11 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 209 merchant capabilities; 186 available to AI (26 only as approvals or proposals); 23 people only.
+Totals: 206 merchant capabilities; 187 available to AI (26 only as approvals or proposals); 19 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | address | `address.resolve` | yes (invoke) | yes | yes | viewer | - | - | address |
-| ai | `ai.device_tools.list` | yes (`GET ai/device-tools`) | yes | no (exempt) | viewer | - | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
-| ai | `ai.device_usage.record` | yes (`POST ai/device-usage`) | yes | no (exempt) | operator | dry_run + idempotency | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
-| ai | `ai.device_usage.summary` | yes (`GET ai/device-usage`) | yes | no (exempt) | viewer | - | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
-| ai | `ai.routing_policy` | yes (`GET ai/routing`) | yes | no (exempt) | viewer | - | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
 | approvals | `approvals.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | billing | `billing.get` | yes (`GET billing`, `GET billing/invoices/[id]`) | yes | yes | manager | - | - | payments |
 | bookings | `bookings.approve` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | - |
@@ -156,6 +152,7 @@ Totals: 209 merchant capabilities; 186 available to AI (26 only as approvals or 
 | office | `office.personalisation.set` | yes (`POST office/personalisation`) | yes | no (exempt) | manager | dry_run + idempotency | Specialists' names and looks are the merchant's own choice, made in the Sedra app. | - |
 | operations | `operations.audit_log` | yes (`GET ai/activity`) | yes | yes | manager | - | - | acceptance, core |
 | operations | `operations.failed` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
+| orders | `orders.accept` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey |
 | orders | `orders.cancel` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | core, merchant-ai, purchase-journey |
 | orders | `orders.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | core, merchant-ai, offline-payments, onboarding, onboarding-checklist-production, onboarding-qa-production |
 | orders | `orders.delivery_location.get` | yes (`GET orders/[id]/delivery-location`) | yes | yes | operator | - | - | address |
@@ -164,6 +161,8 @@ Totals: 209 merchant capabilities; 186 available to AI (26 only as approvals or 
 | orders | `orders.get` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, core, gateways, merchant-ai, offline-payments, purchase-journey |
 | orders | `orders.list` | yes (invoke) | yes | yes | viewer | - | - | compat-check, core, merchant-ai, onboarding, onboarding-checklist-production, onboarding-qa-production, purchase-journey |
 | orders | `orders.note.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | merchant-ai |
+| orders | `orders.prepare` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey |
+| orders | `orders.ready` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey |
 | orders | `orders.refund` | yes (invoke) | yes | approval | manager | AI: approval | - | acceptance, gateways, gateways-sandbox, purchase-journey |
 | orders | `orders.shipment.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | merchant-ai |
 | participation | `participation.apply` | yes (`POST marketplace/participations`) | yes | no (exempt) | owner | dry_run + idempotency | Joining a marketplace is a commercial commitment made by the owner in the Sedra app. | - |
@@ -211,7 +210,6 @@ Totals: 209 merchant capabilities; 186 available to AI (26 only as approvals or 
 | website | `website.apply_template` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | merchant-ai |
 | website | `website.diff` | yes (`GET website/diff`) | yes | yes | viewer | - | - | merchant-ai |
 | website | `website.discard_draft` | yes (`POST website/draft/discard`) | yes | yes | manager | dry_run + idempotency | - | - |
-| website | `website.generation_schema` | yes (invoke) | yes | yes | viewer | - | - | - |
 | website | `website.get` | yes (`GET website`) | yes | yes | viewer | - | - | compat-check, merchant-ai |
 | website | `website.preview_link` | yes (`POST website/preview-token`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, purchase-journey |
 | website | `website.publish` | yes (`POST website/publish`) | yes | approval | manager | AI: approval | - | mcp-merchant-only-checks, merchant-ai |
@@ -219,7 +217,6 @@ Totals: 209 merchant capabilities; 186 available to AI (26 only as approvals or 
 | website | `website.schema` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | website | `website.status` | yes (`GET website/address`) | yes | yes | viewer | - | - | merchant-ai |
 | website | `website.update_draft` | yes (`POST website/draft`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai |
-| website | `website.validate_draft` | yes (`POST website/validate`) | yes | yes | manager | - | - | - |
 | website | `website.versions.list` | yes (`GET website/versions`) | yes | yes | viewer | - | - | merchant-ai |
 
 ## App routes without MCP equivalent (documented exemptions)

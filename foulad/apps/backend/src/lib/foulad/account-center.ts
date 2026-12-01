@@ -8,6 +8,7 @@ import { listSignInMethods } from "./customer-auth"
 import { OFFLINE_METHODS, OFFLINE_PROVIDER_ID, checkoutOfflineMethods } from "./offline-payments"
 import { audit } from "./admin-audit"
 import { addressSignature, sedraAddressOf, validateAddress } from "./address/core"
+import { customerPreparation } from "./order-preparation"
 
 /**
  * The customer's own account across every Sedra store ("My Account" on a store, and sedra.one/account).
@@ -143,9 +144,13 @@ const delivery = (o: any) => {
   if (f.length) return "preparing"
   return "received"
 }
+const prepView = (o: any) => {
+  const { implied_by_fulfillment: _i, ...p } = customerPreparation(o)
+  return { preparation_status: p.status, preparation: p }
+}
 const ORDER_FIELDS = ["id", "display_id", "status", "email", "currency_code", "created_at", "sales_channel_id", "customer_id", "total", "subtotal", "shipping_total", "tax_total", "discount_total", "summary.*", "metadata",
   "items.id", "items.title", "items.product_title", "items.variant_title", "items.thumbnail", "items.quantity", "items.unit_price", "items.total", "items.variant_id", "items.product_id",
-  "fulfillments.id", "fulfillments.shipped_at", "fulfillments.delivered_at", "fulfillments.canceled_at", "fulfillments.labels.tracking_number", "fulfillments.labels.tracking_url",
+  "fulfillments.id", "fulfillments.created_at", "fulfillments.shipped_at", "fulfillments.delivered_at", "fulfillments.canceled_at", "fulfillments.labels.tracking_number", "fulfillments.labels.tracking_url",
   "shipping_methods.name", "shipping_methods.amount", "shipping_address.*", "payment_collections.payments.provider_id", "payment_collections.payments.data"]
 
 export async function listOrders(c: C, customerId: string, o: { tenantId?: string | null; limit?: number; offset?: number } = {}) {
@@ -165,6 +170,8 @@ function summary(o: any, merchant: any) {
     id: o.id, display_id: o.display_id, created_at: o.created_at, currency_code: o.currency_code, status: o.status, merchant: merchant ?? null,
     items_count: (o.items ?? []).reduce((s: number, i: any) => s + Number(i.quantity), 0), first_item: o.items?.[0] ? { title: o.items[0].product_title ?? o.items[0].title, thumbnail: o.items[0].thumbnail } : null,
     ...money(o), delivery_status: delivery(o), payment_status: o.payment_status, fulfillment_status: o.fulfillment_status,
+    // Additive (D8b): the business's preparation step (placed, accepted, preparing, ready, canceled) with its times.
+    ...prepView(o),
   }
 }
 
