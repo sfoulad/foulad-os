@@ -12,6 +12,8 @@ const KIND: Record<string, string> = {
   "orders.refund": "refund", "orders.cancel": "destructive",
   "payments.record": "payment_proposal", "payments.refund_record": "payment_proposal", "payments.confirm": "payment_proposal", "payments.reverse": "payment_proposal",
   "inventory.levels.set": "inventory_adjustment", "inventory.levels.bulk_set": "inventory_adjustment", "bookings.cancel_request": "destructive",
+  // Campaigns (D5): scheduling reuses the website publishing review (no new kind reaches the apps).
+  "campaigns.schedule": "website_publish", "campaigns.cancel": "config_change", "campaigns.retry": "config_change",
 }
 const SUMMARY: Record<string, { en: string; ar: string }> = {
   website_publish: { en: "Publish website changes", ar: "نشر تغييرات الموقع" },
@@ -32,6 +34,9 @@ const CAP_SUMMARY: Record<string, { en: string; ar: string }> = {
   "memory.recommendations.respond": { en: "Recommendation from an assistant: accept or reject", ar: "توصية من المساعد: اقبلها أو ارفضها" },
   "memory.reviews.complete": { en: "Review notes proposed by an assistant", ar: "ملاحظات مراجعة مقترحة من المساعد" },
   "memory.settings.set": { en: "Change Business Workspace settings", ar: "تغيير إعدادات مساحة العمل" },
+  "campaigns.schedule": { en: "Schedule a storefront campaign", ar: "جدولة حملة على المتجر" },
+  "campaigns.cancel": { en: "Cancel a storefront campaign", ar: "إلغاء حملة على المتجر" },
+  "campaigns.retry": { en: "Retry a storefront campaign", ar: "إعادة محاولة حملة على المتجر" },
   "finance.expenses.create": { en: "Proposed expense: review and record it yourself", ar: "مصروف مقترح: راجعه وسجّله بنفسك" },
   "finance.expenses.update": { en: "Proposed expense correction: review and approve", ar: "تصحيح مصروف مقترح: راجعه ووافق عليه" },
   "finance.expenses.delete": { en: "Proposed expense deletion: review and approve", ar: "حذف مصروف مقترح: راجعه ووافق عليه" },
@@ -40,6 +45,7 @@ export function approvalPresentation(r: { capability: string; tenant_id: string;
   const kind = KIND[r.capability] ?? "config_change"
   const i = r.input ?? {}
   const target = r.capability.startsWith("website.") ? { type: "website", id: r.tenant_id }
+    : r.capability.startsWith("campaigns.") && i.id ? { type: "campaign", id: i.id }
     : i.order_id ? { type: "order", id: i.order_id } : i.booking_id ? { type: "booking", id: i.booking_id }
     : i.record_id ? { type: "payment_record", id: i.record_id }
     : r.capability.startsWith("finance.expenses.") ? (i.id ? { type: "expense", id: i.id } : { type: "business", id: r.tenant_id }) : r.capability.startsWith("memory.") ? { type: "business", id: r.tenant_id } : i.id ? { type: r.capability.split(".")[0], id: i.id } : { type: "business", id: r.tenant_id }

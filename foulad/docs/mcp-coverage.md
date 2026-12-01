@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 215 merchant capabilities; 192 available to AI (26 only as approvals or proposals); 23 people only.
+Totals: 230 merchant capabilities; 207 available to AI (27 only as approvals or proposals); 23 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -55,6 +55,21 @@ Totals: 215 merchant capabilities; 192 available to AI (26 only as approvals or 
 | business | `business.setup.status` | yes (`GET setup`) | yes | yes | viewer | - | - | - |
 | business | `business.usage` | yes (`GET entitlements`) | yes | yes | viewer | - | - | merchant-ai |
 | business | `business.verification.status` | yes (`GET verification`) | yes | yes | viewer | - | - | onboarding, onboarding-prod |
+| calendar | `calendar.events.create` | yes (`POST calendar/events`) | yes | yes | manager | dry_run + idempotency | - | - |
+| calendar | `calendar.events.delete` | yes (`DELETE calendar/events/[id]`) | yes | yes | manager | dry_run + idempotency | - | - |
+| calendar | `calendar.preferences.get` | yes (`GET calendar/preferences`) | yes | yes | viewer | - | - | - |
+| calendar | `calendar.preferences.set` | yes (`PUT calendar/preferences`) | yes | yes | manager | AI: approval for The maximum discount limits every future offer proposal; a person sets it; dry_run + idempotency | - | - |
+| calendar | `calendar.upcoming` | yes (`GET calendar/upcoming`) | yes | yes | viewer | - | - | - |
+| campaigns | `campaigns.cancel` | yes (`POST campaigns/[id]/cancel`) | yes | yes | manager | AI: approval for Cancelling or retrying a campaign is a person's decision; dry_run + idempotency | - | - |
+| campaigns | `campaigns.create` | yes (`POST campaigns`) | yes | yes | manager | dry_run + idempotency | - | - |
+| campaigns | `campaigns.get` | yes (`GET campaigns/[id]`) | yes | yes | viewer | - | - | - |
+| campaigns | `campaigns.history` | yes (`GET campaigns/[id]/history`) | yes | yes | viewer | - | - | - |
+| campaigns | `campaigns.list` | yes (`GET campaigns`) | yes | yes | viewer | - | - | - |
+| campaigns | `campaigns.packs.list` | yes (`GET campaigns/packs`) | yes | yes | viewer | - | - | - |
+| campaigns | `campaigns.preview_link` | yes (`POST campaigns/[id]/preview-token`) | yes | yes | manager | dry_run + idempotency | - | - |
+| campaigns | `campaigns.retry` | yes (`POST campaigns/[id]/retry`) | yes | yes | manager | AI: approval for Cancelling or retrying a campaign is a person's decision; dry_run + idempotency | - | - |
+| campaigns | `campaigns.schedule` | yes (`POST campaigns/[id]/schedule`) | yes | approval | manager | AI: approval | - | - |
+| campaigns | `campaigns.update` | yes (`PATCH campaigns/[id]`) | yes | yes | manager | dry_run + idempotency | - | - |
 | catalog | `catalog.categories.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | qa-fixtures |
 | catalog | `catalog.categories.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | - |
 | catalog | `catalog.categories.list` | yes (invoke) | yes | yes | viewer | - | - | qa-fixtures |

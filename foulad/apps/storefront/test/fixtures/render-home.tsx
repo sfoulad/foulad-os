@@ -62,3 +62,16 @@ export function renderHome(theme: ThemeFixture, locale: "en" | "ar", siteRespons
   sections.forEach((s: any, i: number) => { if (s.type === "product_collection") products[i] = s.category_id ? PRODUCTS.slice(0, 4) : PRODUCTS })
   return String(<Layout ctx={ctx} title="QA Shop"><Sections ctx={ctx} sections={sections} products={products} categories={CATEGORIES} /></Layout>)
 }
+
+/** D5: the home page with a campaign in the resolver's slot (the bar, the accent and the after_hero slot). */
+export { SectionsWithCampaign, CampaignSlot, liveCampaign, textOn, featuredQuery, inStock, campaignPreviewCookieStale } from "../../src/campaign"
+import { CampaignSlot as Slot, SectionsWithCampaign as WithSlot } from "../../src/campaign"
+export function renderCampaignHome(theme: ThemeFixture, locale: "en" | "ar", campaign: any, opts: { preview?: boolean; products?: any[] } = {}) {
+  const site = { mode: "published", version: 3, theme: { id: theme.id, version: 1, layout: theme.layout }, config: siteFor(theme), campaign }
+  const tenant = { id: "ten_qa", name: "QA Shop", name_ar: "متجر الاختبار", region_id: "reg_1", currency_code: "bhd", default_locale: "en", demo_data: false, theme: { colors: theme.defaults.colors, radius: theme.defaults.radius, font_latin: theme.defaults.font_latin, font_arabic: theme.defaults.font_arabic, layout: theme.layout, logo_text: { en: "QA Shop" } }, content: {} }
+  const ctx: Ctx = { tenant, locale, t: t(locale), path: "/", cartCount: 2, loggedIn: false, origin: "https://sedra.one/qa-shop", site: site.config, preview: false, render: resolveRender(tenant, site as any), ...(opts.preview ? { campaignPreview: true } : {}) }
+  const sections = site.config.home.sections
+  const products: Record<number, any[]> = {}
+  sections.forEach((s: any, i: number) => { if (s.type === "product_collection") products[i] = s.category_id ? PRODUCTS.slice(0, 4) : PRODUCTS })
+  return String(<Layout ctx={ctx} title="QA Shop"><WithSlot ctx={ctx} sections={sections} products={products} categories={CATEGORIES} slot={<Slot ctx={ctx} c={campaign} products={opts.products ?? PRODUCTS.slice(0, 4)} />} /></Layout>)
+}

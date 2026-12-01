@@ -10,7 +10,7 @@ import { scanUnsafe, type DraftIssue } from "./apple-fm/safety"
 import { limitIssues, limitsFor, siteLimitIssues, translationWarnings } from "./apple-fm/limits"
 import { AI_SITE_KEYS, CampaignOverlayDraft, CopyDraft, accentReadable, isAiAssisted, type AssistedBy, type GenerationTarget } from "./apple-fm/shapes"
 import { aiLinkIssues, imageUrlIssues, referenceIssues, resolveMediaIds } from "./apple-fm/resolve"
-import { LATEST, MANIFESTS, legacyTheme, manifestOf, resolveSite, validateStarterSections, type LegacyTheme, type PublicSite } from "./themes"
+import { LATEST, MANIFESTS, legacyTheme, manifestOf, resolveSite, validateStarterSections, type LegacyTheme, type PublicSite, type SiteOverlay } from "./themes"
 
 /**
  * Merchant websites: configuration-driven (validated sections, no custom code), rendered by the shared storefront.
@@ -245,7 +245,7 @@ export async function rollback(c: C, tenantId: string, version: number, actor: s
 }
 
 /** Public, customer-safe configuration (published, or draft with a valid preview token), through the site resolver. */
-export async function publicSite(c: C, tenantId: string, previewToken?: string) {
+export async function publicSite(c: C, tenantId: string, previewToken?: string, overlay: SiteOverlay | null = null) {
   const site = await getSite(c, tenantId)
   const theme = themeOf(site.theme_id)!
   let base: PublicSite
@@ -255,8 +255,8 @@ export async function publicSite(c: C, tenantId: string, previewToken?: string) 
     base = { mode: "preview", theme: { id: theme.id, version: theme.version, layout: theme.layout }, config: site.draft }
   } else if (!site.published) base = { mode: "unpublished", theme: { id: theme.id, version: theme.version, layout: theme.layout }, config: null }
   else base = { mode: "published", version: site.published_version, published_at: site.published_at, theme: { id: theme.id, version: theme.version, layout: theme.layout }, config: site.published }
-  // Overlay slot (layer 3): the Commerce Calendar deliverable passes the business's campaign record here.
-  return resolveSite(base, null)
+  // Overlay slot (layer 3): the business's live campaign record (campaigns.ts liveCampaignRecord), or null.
+  return resolveSite(base, overlay)
 }
 
 /* ------------------------------------------------------------------ domains */

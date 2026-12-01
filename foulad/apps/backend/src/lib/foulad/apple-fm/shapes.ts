@@ -36,7 +36,7 @@ const storeHref = z.string().max(300).regex(/^\/(products|categories|collections
 export const CampaignOverlayDraft = z.object({
   announcement: L(90).optional(),
   banner: z.object({ title: L(60), subtitle: L(140).optional(), image_url: httpsUrl.optional(), image_alt: L(120).optional(), cta: z.object({ label: L(24), href: storeHref }).strict().optional() }).strict().optional(),
-  featured: z.object({ title: L(60).optional(), source: z.enum(["merchant_pick", "top_sellers_in_stock", "category"]), product_ids: z.array(id).max(8).optional(), category_id: id.optional() }).strict().optional(),
+  featured: z.object({ title: L(60).optional(), source: z.enum(["merchant_pick", "newest_in_stock", "category"]), product_ids: z.array(id).max(8).optional(), category_id: id.optional() }).strict().optional(),
   accent: hex.optional(),
 }).strict()
 export type CampaignOverlayDraftT = z.infer<typeof CampaignOverlayDraft>

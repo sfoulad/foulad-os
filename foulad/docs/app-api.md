@@ -138,6 +138,61 @@ Contract with request and response shapes and en/ar errors: [contracts/inventory
 
 Recording a manual or pay-at-location payment ("mark paid") is not available: it needs an owner decision because it records money without a gateway confirmation.
 
+## Commerce Calendar and campaigns (D5, additive 2026-12-01, behind `SEDRA_CAMPAIGNS`)
+
+Release flag `SEDRA_CAMPAIGNS` (unset = off). While it is off every route below answers 403 `feature_disabled`,
+the capabilities are not listed and `GET /store/sedra/site` has no `campaign` field. Paths are under
+`/sedra/app/businesses/{tenant}/` (the `/foulad` aliases behave identically). Writes take `idempotency_key` (one
+UUID per user action) and `dry_run`; errors use the standard envelope with `details.reason`.
+
+| Route | Capability | Role |
+| --- | --- | --- |
+| `GET calendar/upcoming?from&to&country` | `calendar.upcoming` | viewer |
+| `GET calendar/preferences` · `PUT calendar/preferences` | `calendar.preferences.get` / `.set` | viewer / manager |
+| `POST calendar/events` · `DELETE calendar/events/{id}` | `calendar.events.create` / `.delete` | manager |
+| `GET campaigns/packs` | `campaigns.packs.list` | viewer |
+| `GET campaigns?state&limit` · `GET campaigns/{id}` · `GET campaigns/{id}/history` | `campaigns.list` / `.get` / `.history` | viewer |
+| `POST campaigns` (draft) · `PATCH campaigns/{id}` (`if_revision`) | `campaigns.create` / `.update` | manager |
+| `POST campaigns/{id}/preview-token` | `campaigns.preview_link` | manager |
+| `POST campaigns/{id}/schedule { if_revision }` | `campaigns.schedule` (sensitive) | **owner** in the app, like `website/publish` |
+| `POST campaigns/{id}/cancel { reason }` · `POST campaigns/{id}/retry` | `campaigns.cancel` / `.retry` | manager |
+
+- **Calendar.** Dataset v1 (`lib/foulad/calendar/events.v1.json`) is GCC-first; occurrences are kept 18 months
+  ahead per country and timezone. Hijri dates are computed locally (ICU Umm al-Qura) and returned with
+  `status: "tentative"` until a platform administrator confirms them. Each item carries `starts_on`/`ends_on`
+  (local days), `starts_at`/`ends_at` (the campaign window: first day 00:00 to the day after the last day 00:00),
+  `status`, `confidence`, `tier`, `days_until`, `in_lead_window` and `suggested_packs`. The business's own events
+  (`source: "merchant"`) and its anniversary on Sedra are included. Preferences default to the business country,
+  then the rest of the GCC.
+- **Campaign states:** `draft → pending_approval → scheduled → active → expired`; `scheduled|active → cancelled`;
+  `scheduled → failed → scheduled` (a person retries). Any edit returns the campaign to `draft` and voids the
+  approval (`approved: null`); a running campaign cannot be edited (409 `invalid_state`).
+- **Reasons:** 409 `revision_conflict` (stale `if_revision` on PATCH), 409 `snapshot_changed` (schedule of a
+  revision that is no longer current, or an assistant's request that went stale), 409 `campaign_overlap` (another
+  scheduled or active campaign in the period; details name it), 409 `website_unpublished`, 409 `window_passed`,
+  400 `invalid_overlay` (with JSON-pointer `issues`), 400 `accent_contrast`, 400 `window_required`,
+  400 `window_too_long` (45 days), 409 `occurrence_cancelled`. Campaign views carry `occurrence_status` (confirmed,
+  tentative or cancelled) when the campaign comes from the calendar.
+- **Overlay** (outside `SiteConfig`; the draft, published website and versions are never written):
+  `announcement {en,ar}` ≤ 90 characters, optional `accent` (only if white or near-black text reaches 4.5:1;
+  `on_accent` gives that colour), optional `banner {title, subtitle?, image_url? (media.sedra.one only), cta?
+  {label, href: /products… or /categories…}}` (shown below the hero, at most 140 px tall at 375 px wide),
+  optional `featured {title?, source: merchant_pick|newest_in_stock|category, product_ids ≤ 8, category_id?}`.
+- **Scheduling is the approval.** The owner's schedule call approves exactly `if_revision`. For assistants
+  (MCP/API) `campaigns.schedule` creates an approval request (kind `website_publish`, target
+  `{type: "campaign", id}`); the campaign shows `pending_approval`; a manager or owner approves it under
+  `approvals/{id}/decide`. Cancel and retry by an assistant also only create approval requests.
+- **Running.** The `sedra-campaigns` job (every 5 minutes) activates due campaigns after re-validating them
+  (3 attempts 5 minutes apart, then `failed` with a critical `campaign` notification) and expires ended ones.
+  The storefront check is at read time, so the overlay starts and ends on time even if the job is late or stopped.
+- **Store route.** `GET /store/sedra/site` adds `site.campaign`: `null` or
+  `{ id, overlay, on_accent, starts_at, ends_at, limits: { banner_max_height_mobile_px } }`, only while the campaign
+  is scheduled or active, now is inside its window and the content is the approved snapshot (edge cache ≤ 60 s).
+  `?campaign_preview=<token>` (from `preview-token`) returns one campaign's overlay whatever its dates (`no-store`);
+  an invalid or expired token returns `campaign: null`, never an error. The overlay is hidden while its activation
+  checks fail. The storefront edge never serves the site stale, so a cancel shows within about 60 s.
+- Hijri confirmation is a private platform-admin route (documented in sedra-internal-contracts).
+
 ## On-device AI (Apple Foundation Models), additive (2026-12-01)
 
 Full contract: [contracts/apple-fm.md](contracts/apple-fm.md). `GET /website/generation-schema`, `POST /businesses/{t}/website/validate`

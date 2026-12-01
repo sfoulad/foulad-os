@@ -41,6 +41,9 @@ export const TARGETS: Record<string, { kind: string; id: string | null }> = {
   account_security: { kind: "account_security", id: null },
   platform_alert: { kind: "platform_alert", id: "alert" },
   qa_monitoring: { kind: "qa_monitoring", id: null },
+  // Commerce Calendar and campaigns (D5; campaign_opportunity is sent from D6).
+  campaign: { kind: "campaign", id: "campaign_id" },
+  campaign_opportunity: { kind: "campaign_opportunity", id: "opportunity_id" },
   general: { kind: "inbox", id: null },
 }
 
@@ -57,6 +60,8 @@ export function actionRefOf(data: Record<string, any> | null | undefined): strin
   if (type === "verification_review") return data?.tenant_id ? `verification_review:${data.tenant_id}` : null
   if (type === "business_verification" && data?.status === "info_required") return data?.tenant_id ? `business_verification:${data.tenant_id}` : null
   if (type === "application" && data?.event === "created") return data?.application_id ? `application:${data.application_id}` : null
+  // A failed campaign asks for a decision (retry or cancel); it clears when a person retries, edits or cancels it.
+  if (type === "campaign" && data?.status === "failed") return data?.campaign_id ? `campaign:${data.campaign_id}` : null
   return null
 }
 
@@ -73,6 +78,8 @@ export function prominenceOf(data: Record<string, any> | null | undefined): { se
   else if (type === "business_verification" && (status === "suspended" || status === "revoked")) severity = "critical"
   else if (type === "business_verification" && ["expiring_soon", "expired", "rejected", "info_required"].includes(status)) severity = "warning"
   else if (type === "qa_monitoring") severity = "warning"
+  else if (type === "campaign" && status === "failed") severity = "critical"
+  else if (type === "campaign" && status === "reverted_to_draft") severity = "warning"
   return { severity, requires_action: actionRefOf(data) !== null }
 }
 

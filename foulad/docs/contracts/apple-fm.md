@@ -54,7 +54,7 @@ characters per token; tested for every theme, target and section type):
   The app then writes each section with `section` and validates the assembled home page with `website/validate`
   target `site`.
 - `section`: ONE section type (`section_type`), for example `hero`, `features`, `product_collection`.
-- `campaign_overlay`: `{ announcement?, banner? {title, subtitle?, image_media_id?, image_alt?, cta? {label, href: /products|/categories|/collections|/search…}}, featured? {title?, source: merchant_pick|top_sellers_in_stock|category, product_ids? (≤ 8), category_id?}, accent? }`. D5 owns the stored campaign and re-validates when the draft campaign is created. No prices or claims.
+- `campaign_overlay`: `{ announcement?, banner? {title, subtitle?, image_media_id?, image_alt?, cta? {label, href: /products|/categories|/collections|/search…}}, featured? {title?, source: merchant_pick|newest_in_stock|category, product_ids? (≤ 8), category_id?}, accent? }`. D5 owns the stored campaign and re-validates when the draft campaign is created. No prices or claims.
 - `copy`: `{ announcement?, hero? {eyebrow?, title?, subtitle?, cta_label?} }`.
 
 Derived from the live `SiteConfig` / `Section` schema with `z.toJSONSchema` (as `website.schema` is), then narrowed:
