@@ -10,6 +10,7 @@ import {
   linkSalesChannelsToApiKeyWorkflow,
   linkSalesChannelsToStockLocationWorkflow,
   updateStoresWorkflow,
+  updateTaxRegionsWorkflow,
 } from "@medusajs/medusa/core-flows"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { BUSINESS_MODULE } from "../../modules/business"
@@ -23,6 +24,22 @@ export const SANDBOX_PROVIDER_ID = "pp_sedra_sandbox"
 /** Earlier id of the same sandbox provider; still registered for existing data. */
 export const LEGACY_SANDBOX_PROVIDER_ID = "pp_foulad-sandbox_foulad-sandbox"
 export const BAHRAIN_VAT_RATE = 10 // Bahrain standard VAT rate (%) since 1 Jan 2022.
+/** Sedra tax provider: applies the rate only to VAT-registered businesses (src/modules/tax-sedra, lib/foulad/vat.ts). */
+export const SEDRA_TAX_PROVIDER_ID = "tp_sedra_vat"
+
+/**
+ * Points the Bahrain tax region at the Sedra VAT provider (idempotent). Rates are unchanged; the provider charges them
+ * only for VAT-registered businesses. Tax lines already on orders are not touched.
+ */
+export async function useSedraTaxProvider(container: Container) {
+  const taxSvc = container.resolve(Modules.TAX)
+  const regions = await taxSvc.listTaxRegions({ country_code: "bh", parent_id: null } as any)
+  const stale = (regions as any[]).filter((r) => r.provider_id !== SEDRA_TAX_PROVIDER_ID)
+  if (stale.length) {
+    await updateTaxRegionsWorkflow(container).run({ input: stale.map((r) => ({ id: r.id, provider_id: SEDRA_TAX_PROVIDER_ID })) as any })
+  }
+  return stale.map((r) => ({ id: r.id, from: r.provider_id ?? null }))
+}
 
 /** Idempotently prepares platform-wide defaults: BHD store currency, Bahrain region, VAT, shipping profile. */
 export async function ensurePlatformBase(container: Container) {
@@ -50,8 +67,10 @@ export async function ensurePlatformBase(container: Container) {
   const taxRegions = await taxSvc.listTaxRegions({ country_code: "bh" })
   if (!taxRegions.length) {
     await createTaxRegionsWorkflow(container).run({
-      input: [{ country_code: "bh", provider_id: "tp_system", default_tax_rate: { name: "Bahrain VAT", rate: BAHRAIN_VAT_RATE, code: "VAT" } }] as any,
+      input: [{ country_code: "bh", provider_id: SEDRA_TAX_PROVIDER_ID, default_tax_rate: { name: "Bahrain VAT", rate: BAHRAIN_VAT_RATE, code: "VAT" } }] as any,
     })
+  } else {
+    await useSedraTaxProvider(container)
   }
   let [profile] = await fulfillment.listShippingProfiles({ type: "default" })
   if (!profile) {

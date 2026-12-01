@@ -18,6 +18,7 @@ import { periodRange } from "./intelligence"
 import { decimalsOf } from "../offline-payments"
 import { mediaUsage } from "../media-library"
 import { checkoutPolicy, setGuestCheckout } from "../checkout-policy"
+import { vatRegistrationOf } from "../vat"
 
 /**
  * Merchant operations shared by the Sedra app and AI assistants: customers (data-minimised for AI), orders
@@ -311,10 +312,13 @@ defineCapability({
 defineCapability({
   name: "checkout.settings.get",
   title: "Checkout settings",
-  description: "Whether customers must sign in to complete checkout or may check out as guests (guest checkout is the default), where the setting comes from (the business or the platform default), and which customer sign-in methods are live. A required sign-in also needs a verified contact (email code, Google, Apple or a production phone code); an account with only a password does not count. When sign-in is required but no eligible method is available to shoppers, new or unverified shoppers can't check out (checkout_blocked_reason sign_in_unavailable) and the persistent warning (warning, warning_user_message) says so. Browsing and carts never need an account.",
+  description: "Whether customers must sign in to complete checkout or may check out as guests (guest checkout is the default), where the setting comes from (the business or the platform default), and which customer sign-in methods are live. A required sign-in also needs a verified contact (email code, Google, Apple or a production phone code); an account with only a password does not count. When sign-in is required but no eligible method is available to shoppers, new or unverified shoppers can't check out (checkout_blocked_reason sign_in_unavailable) and the persistent warning (warning, warning_user_message) says so. Browsing and carts never need an account. vat {registered, number} is the business's VAT registration: VAT is added at checkout only when registered is true (the default is not registered; the owner records it in the Sedra app).",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true,
   input: z.object({}).strict(),
-  handler: async (ctx) => checkoutPolicy(await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)),
+  handler: async (ctx) => {
+    const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
+    return { ...checkoutPolicy(t), vat: vatRegistrationOf(t) }
+  },
 })
 
 defineCapability({

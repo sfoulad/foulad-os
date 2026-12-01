@@ -149,6 +149,9 @@ module.exports = defineConfig({
         ],
       },
     },
+    // VAT only for VAT-registered businesses: tp_sedra_vat (src/modules/tax-sedra), used by the Bahrain tax region.
+    // tp_system stays registered (built in) for tax lines created before.
+    { resolve: "@medusajs/medusa/tax", options: { providers: [{ resolve: "./src/modules/tax-sedra", id: "vat" }] } },
     { resolve: "@medusajs/medusa/auth", options: { providers: authProviders } },
     ...redisModules,
     ...(fileModule ? [fileModule] : []),

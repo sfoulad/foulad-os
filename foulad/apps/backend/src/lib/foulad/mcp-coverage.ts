@@ -17,6 +17,7 @@ const EX = {
   modules: "Switching business features on or off is an owner decision in the Sedra app.",
   receipt: "Payment receipts are private documents downloaded by authorized staff in the Sedra app.",
   uiOnly: "Sedra app screen configuration; not a business operation.",
+  vat: "Recording a VAT registration is a tax declaration made by the business owner in the Sedra app; AI can read it with checkout.settings.get.",
   verification: "Business verification (licence details, authority, legal declaration, private documents, submission) is completed by the business owner in the Sedra app; AI can read the status with business.verification.status.",
 } as const
 
@@ -53,6 +54,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET payments/summary": { capability: "payments.summary" }, "GET payments/transactions": { capability: "finance.transactions" },
   "POST profile": { capability: "business.profile.update" },
   "GET checkout-settings": { capability: "checkout.settings.get" }, "POST checkout-settings": { capability: "checkout.settings.set" },
+  "GET vat": { capability: "checkout.settings.get" }, "POST vat": { exempt: EX.vat },
   "GET reports/marketplace": { capability: "finance.marketplace" }, "GET reports/sales": { capability: "finance.sales_report" }, "GET reports/transactions": { capability: "finance.transactions" },
   "GET sales-channels": { capability: "business.sales_channels" },
   "GET website": { capability: "website.get" }, "GET website/address": { capability: "website.status" }, "POST website/address": { exempt: EX.address },

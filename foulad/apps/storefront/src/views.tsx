@@ -2,6 +2,7 @@ import type { Child, FC } from "hono/jsx"
 import { raw } from "hono/html"
 import { money, loc, fmt, type Dict, type Locale } from "./i18n"
 import { FooterSite, Pic, localizedName, tx } from "./site"
+import { showsVat } from "./totals"
 
 export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean }
 
@@ -237,7 +238,7 @@ export const Totals: FC<{ o: any; ctx: Ctx }> = ({ o, ctx }) => (
     <div><span>{ctx.t.subtotal}</span><span class="price">{money(Number(o.item_total ?? o.subtotal ?? 0), o.currency_code, ctx.locale)}</span></div>
     {Number(o.discount_total) > 0 ? <div><span>{ctx.t.discount}</span><span class="price">-{money(Number(o.discount_total), o.currency_code, ctx.locale)}</span></div> : null}
     <div><span>{ctx.t.shipping}</span><span class="price">{money(Number(o.shipping_total ?? 0), o.currency_code, ctx.locale)}</span></div>
-    <div><span>{ctx.t.tax}</span><span class="price">{money(Number(o.tax_total ?? 0), o.currency_code, ctx.locale)}</span></div>
+    {showsVat(o) ? <div><span>{ctx.t.tax}</span><span class="price">{money(Number(o.tax_total), o.currency_code, ctx.locale)}</span></div> : null}
     <div class="grand"><span>{ctx.t.total}</span><span class="price">{money(Number(o.total ?? 0), o.currency_code, ctx.locale)}</span></div>
   </div>
 )

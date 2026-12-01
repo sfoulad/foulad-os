@@ -14,6 +14,7 @@ import { setCatalogImageSizes } from "./image-sizes"
 import { storeAccountRoutes, addressLine } from "./account"
 import { safeLocalPath } from "./safe-path"
 import { checkoutNotice } from "./checkout-notice"
+import { cartTotalsNote } from "./totals"
 
 type C = Context<{ Bindings: Env }>
 const app = new Hono<{ Bindings: Env }>()
@@ -384,7 +385,7 @@ app.get("/cart", async (c) => {
         </div>
         <div class="panel">
           <Totals o={cart} ctx={ctx} />
-          <p class="small muted">{ctx.locale === "ar" ? "تُحسب رسوم التوصيل والضريبة عند إتمام الطلب." : "Delivery and tax are calculated at checkout."}</p>
+          <p class="small muted">{cartTotalsNote(ctx.locale, ctx.tenant?.vat_registered === true)}</p>
           <a class="btn" style="width:100%;margin-top:8px" href="/checkout">{ctx.t.checkout}</a>
         </div>
       </div>

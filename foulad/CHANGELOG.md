@@ -1,5 +1,13 @@
 # Sedra changelog
 
+## Unreleased (VAT by registration status)
+
+- Owner directive 2026-12-01: VAT follows the business's actual VAT registration and is never turned on automatically.
+- Each business has `settings.vat = { registered, number }`; the default is not registered. Owners record it with `GET/POST /sedra/app/businesses/{t}/vat` (owner only, audited, 15-digit NBR number validated); `checkout.settings.get` returns it as `vat`; `GET /store/sedra/tenant` adds `vat_registered`.
+- The Bahrain tax region now uses the Sedra VAT provider `tp_sedra_vat` (migration script `use-sedra-vat-tax-provider`). Same rate and arithmetic as before (10 %, prices exclusive, VAT on top) but only for lines of registered businesses: each item follows the business that owns the product (marketplace carts per line), shipping follows the storefront's business. If the business can't be read, no VAT is added.
+- Effect: from this release every business's new carts carry no VAT until its owner records a VAT registration. Orders already placed keep their tax lines.
+- Storefront: the VAT line shows only when the cart or order carries VAT (`tax_total > 0`); the cart note mentions VAT only for registered businesses.
+
 ## Unreleased (shopper phone OTP, lane PH1)
 
 - Shopper phone sign-in through Core (ADR 0018): `GET/POST /sedra/customer/auth/phone/{config,start,verify}` and the web page `sedra.one/account/signin/phone` (the only page with scripts, nonce CSP).
