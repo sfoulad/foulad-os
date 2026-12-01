@@ -4,6 +4,7 @@ import { money, loc, fmt, type Dict, type Locale } from "./i18n"
 import { FooterSite, Pic, localizedName, tx } from "./site"
 import { totalsLines } from "./totals"
 import { resolveRender, variantClasses, type RenderModel } from "./theme"
+import { VARIANT_CSS } from "./theme-css"
 import { CampaignBar, campaignCss, liveCampaign } from "./campaign"
 import { contrast, onColor, parseColor, readableOn, toHex } from "./contrast"
 
@@ -24,8 +25,11 @@ const FONTS: Record<string, string> = {
   Montserrat: "Montserrat:wght@400;600;700",
   "Readex Pro": "Readex+Pro:wght@400;600;700",
   "Noto Naskh Arabic": "Noto+Naskh+Arabic:wght@400;600;700",
+  // Theme Store v1 (Essential, Editorial).
+  "Instrument Sans": "Instrument+Sans:wght@400;500;600;700",
+  Fraunces: "Fraunces:wght@500;600",
 }
-const SERIF = /Lora|Amiri|Playfair|Cormorant|Naskh/
+const SERIF = /Lora|Amiri|Playfair|Cormorant|Naskh|Fraunces/
 
 /**
  * Theme tokens come from the tenant record; dark mode is derived, not stored. Merchant colours are parsed (never
@@ -39,7 +43,9 @@ export function themeTokens(theme: any) {
   const c = Object.fromEntries(Object.entries(d).map(([k, v]) => [k, toHex(parseColor((raw as any)[k]) ?? parseColor(v)!)])) as typeof d
   const primary = onColor(c.primary, d.primary)
   const accent = onColor(c.accent, d.accent)
-  const text = readableOn(c.text, c.background, d.text)
+  // Body text sits on the page and on panels, cards and chips (--surface): meet both when they are on the same side.
+  const t1 = readableOn(c.text, c.background, d.text), t2 = readableOn(t1, c.surface, d.text)
+  const text = contrast(parseColor(t2)!, parseColor(c.background)!) >= 4.5 ? t2 : t1
   // Muted text sits on the page and on panels: meet both when they are on the same side, else the page wins.
   const m1 = readableOn(c.muted, c.background, d.muted), m2 = readableOn(m1, c.surface, d.muted)
   const muted = contrast(parseColor(m2)!, parseColor(c.background)!) >= 4.5 ? m2 : m1
@@ -58,7 +64,7 @@ export function themeTokens(theme: any) {
   }
 }
 
-function themeCss(theme: any) {
+function themeCss(theme: any, headingArabic: string | null = null) {
   const k = themeTokens(theme)
   const latin = theme?.font_latin ?? "Inter"
   const arabic = theme?.font_arabic ?? "IBM Plex Sans Arabic"
@@ -68,7 +74,7 @@ function themeCss(theme: any) {
   const scale = theme?.type_scale === "large" ? 1.12 : theme?.type_scale === "compact" ? 0.94 : 1
   const font = (f: string) => String(f).replace(/["\\<>;{}]/g, "")
   const radius = /^\d{1,2}px$/.test(String(theme?.radius ?? "")) ? theme.radius : "8px"
-  return `:root{--primary:${k.primary};--accent:${k.accent};--bg:${k.background};--surface:${k.surface};--text:${k.text};--muted:${k.muted};--line:color-mix(in srgb,var(--text) 12%,transparent);--radius:${radius};--font:"${font(latin)}","${font(arabic)}",${serif ? "Georgia,serif" : "system-ui,sans-serif"};--head:"${font(head)}","${font(arabic)}",${SERIF.test(head) ? "Georgia,serif" : "system-ui,sans-serif"};--grad:linear-gradient(${k.gradAngle}deg,${k.gradFrom},${k.gradTo});--on-grad:${k.onGrad};--btn-radius:${btn};--scale:${scale};--on-primary:${k.onPrimary};--on-accent:${k.onAccent};--accent-ink:${k.accentInk};--primary-ink:${k.primaryInk}}
+  return `:root{--primary:${k.primary};--accent:${k.accent};--bg:${k.background};--surface:${k.surface};--text:${k.text};--muted:${k.muted};--line:color-mix(in srgb,var(--text) 12%,transparent);--radius:${radius};--font:"${font(latin)}","${font(arabic)}",${serif ? "Georgia,serif" : "system-ui,sans-serif"};--head:"${font(head)}","${font(headingArabic ?? arabic)}",${SERIF.test(head) ? "Georgia,serif" : "system-ui,sans-serif"};--grad:linear-gradient(${k.gradAngle}deg,${k.gradFrom},${k.gradTo});--on-grad:${k.onGrad};--btn-radius:${btn};--scale:${scale};--on-primary:${k.onPrimary};--on-accent:${k.onAccent};--accent-ink:${k.accentInk};--primary-ink:${k.primaryInk}}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:color-mix(in srgb,${k.primary} 22%,#0a0a0a);--surface:color-mix(in srgb,${k.primary} 30%,#141414);--text:#ece8e1;--muted:#a8a29a;--accent-ink:#ece8e1;--primary-ink:#ece8e1}}
 :root[data-theme=dark]{--bg:color-mix(in srgb,${k.primary} 22%,#0a0a0a);--surface:color-mix(in srgb,${k.primary} 30%,#141414);--text:#ece8e1;--muted:#a8a29a;--accent-ink:#ece8e1;--primary-ink:#ece8e1}`
 }
@@ -175,7 +181,9 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
   // shown: published, or the draft in a preview).
   const r = ctx.render ?? resolveRender(tn, ctx.site ? { mode: "published", config: ctx.site } : null)
   const theme = r.theme
-  const fonts = [...new Set([theme.font_latin ?? "Inter", theme.font_arabic ?? "IBM Plex Sans Arabic", theme.heading_font].filter(Boolean))].map((f) => FONTS[f as string]).filter(Boolean)
+  const fonts = [...new Set([theme.font_latin ?? "Inter", theme.font_arabic ?? "IBM Plex Sans Arabic", theme.heading_font, r.headingArabic].filter(Boolean))].map((f) => FONTS[f as string]).filter(Boolean)
+  // Theme Store variants (none for legacy themes, which render exactly as before).
+  const hasVariants = Object.keys(r.variants).length > 0
   const other: Locale = ctx.locale === "ar" ? "en" : "ar"
   const site = ctx.site
   const logo = site ? localizedName(ctx) : theme.logo_text?.[ctx.locale] ?? tn.name
@@ -206,7 +214,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />
         {fonts.length ? <link rel="stylesheet" href={`https://fonts.googleapis.com/css2?${fonts.map((f) => `family=${f}`).join("&")}&display=swap`} /> : null}
-        <style>{raw(themeCss(theme) + BASE_CSS)}</style>
+        <style>{raw(themeCss(theme, r.headingArabic) + BASE_CSS + (hasVariants ? "\n" + VARIANT_CSS : ""))}</style>
         {cmp ? <style>{raw(campaignCss(cmp, theme.colors?.accent))}</style> : null}
         {jsonLd ? <script type="application/ld+json">{raw(JSON.stringify(jsonLd).replace(/</g, "\\u003c"))}</script> : null}
       </head>

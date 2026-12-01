@@ -20,7 +20,7 @@ test("no website: the tenant record alone", () => {
 test("manifest variants become body classes; classic and unsafe values are ignored", () => {
   const r = resolveRender(tenant, { mode: "published", theme: { id: "market", version: 1, manifest: { variants: { header: "search", hero: "classic", product_card: "dense", features: "x y\"", nope: "z" } } }, config })
   assert.deepEqual(r.variants, { header: "search", product_card: "dense" })
-  assert.equal(variantClasses(r.variants), " v-header-search v-product-card-dense")
+  assert.equal(variantClasses(r.variants), " tsv v-header-search v-product-card-dense")
 })
 test("the campaign overlay slot passes through", () => {
   const campaign = { id: "cmp_1", overlay: { announcement: { en: "Hi" } }, starts_at: "2026-12-10T00:00:00.000Z", ends_at: "2026-12-12T00:00:00.000Z" }

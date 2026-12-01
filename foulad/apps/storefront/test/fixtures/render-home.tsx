@@ -54,7 +54,9 @@ export function siteFor(theme: ThemeFixture, extra: Record<string, unknown> = {}
 
 /** Renders the home page HTML for a theme (site response shape: { mode, theme, config }). */
 export function renderHome(theme: ThemeFixture, locale: "en" | "ar", siteResponse?: any) {
-  const site = siteResponse ?? { mode: "published", version: 3, theme: { id: theme.id, version: 1, layout: theme.layout }, config: siteFor(theme) }
+  // Legacy manifests are all "classic" (what the backend sends since Theme Store v1).
+  const classic = { version: 1, variants: { header: "classic", hero: "classic", product_card: "classic", product_collection: "classic", category_grid: "classic", features: "classic", announcement: "classic" }, limits: { banner_max_height_mobile_px: 140, announcement_max_chars: 90, featured_max_products: 8 }, min_storefront_variants: 1 }
+  const site = siteResponse ?? { mode: "published", version: 3, theme: { id: theme.id, version: 1, layout: theme.layout, manifest: classic }, config: siteFor(theme) }
   const tenant = { id: "ten_qa", name: "QA Shop", name_ar: "متجر الاختبار", region_id: "reg_1", currency_code: "bhd", default_locale: "en", demo_data: false, theme: { colors: theme.defaults.colors, radius: theme.defaults.radius, font_latin: theme.defaults.font_latin, font_arabic: theme.defaults.font_arabic, layout: theme.layout, logo_text: { en: "QA Shop" } }, content: {} }
   const ctx: Ctx = { tenant, locale, t: t(locale), path: "/", cartCount: 2, loggedIn: false, origin: "https://sedra.one/qa-shop", site: site.config, preview: site.mode === "preview", render: resolveRender(tenant, site) }
   const sections = site.config.home.sections
@@ -62,6 +64,8 @@ export function renderHome(theme: ThemeFixture, locale: "en" | "ar", siteRespons
   sections.forEach((s: any, i: number) => { if (s.type === "product_collection") products[i] = s.category_id ? PRODUCTS.slice(0, 4) : PRODUCTS })
   return String(<Layout ctx={ctx} title="QA Shop"><Sections ctx={ctx} sections={sections} products={products} categories={CATEGORIES} /></Layout>)
 }
+export { themeTokens } from "../../src/views"
+export { VARIANT_CSS } from "../../src/theme-css"
 
 /** D5: the home page with a campaign in the resolver's slot (the bar, the accent and the after_hero slot). */
 export { SectionsWithCampaign, CampaignSlot, liveCampaign, textOn, featuredQuery, inStock, campaignPreviewCookieStale } from "../../src/campaign"
