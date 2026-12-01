@@ -1,5 +1,14 @@
 # Sedra changelog
 
+## Unreleased (D5 Commerce Calendar and campaign packs, part 1: Core)
+
+- New modules `foulad_commerce_calendar` (events, 18-month occurrences, preferences) and `foulad_campaign` (campaigns and their append-only audit). Migrations `Migration20261201114627` and `Migration20261201114628`; migration script `seed-commerce-calendar-v1` writes Sedra's dataset v1 (global reference rows only).
+- GCC-first dataset v1: BH, QA, AE, OM, KW and SA national days, New Year, Valentine's, Mother's Day, 11.11, White Friday and Cyber Monday (rule), back to school (tentative), Ramadan, Gergaoon, Eid al-Fitr, Eid al-Adha and Hijri New Year (Hijri dates computed locally with ICU Umm al-Qura and tentative until a platform administrator confirms them), plus each business's own events and its anniversary.
+- Campaign packs `bh-national-day@1` (Arabic-first, Bahrain red #CE1126) and `new-year@1`: announcement, accent options pre-checked for contrast, compact banner, featured-products rule. No prices or claims.
+- Campaign lifecycle with snapshot approval (owner in the app, approval request for assistants), overlap refusal (409 `campaign_overlap`), stale snapshot refusal (409 `snapshot_changed`), emergency cancel, retry, failed activation after 3 attempts with a critical notification, and Hijri corrections that return linked campaigns to draft.
+- `sedra-campaigns` job (every 5 minutes) and read-time `site.campaign` in `GET /store/sedra/site`. Everything is behind the new `SEDRA_CAMPAIGNS` release flag (unset = off). Contract: docs/app-api.md "Commerce Calendar and campaigns".
+- Notifications: new types `campaign` (sender `marketing`) and the `campaign_opportunity` target (used from D6).
+
 ## Unreleased (VAT by registration status, release 2 of 2: tax provider switch)
 
 - Migration script `switch-bahrain-tax-region-to-sedra-vat` switches the Bahrain tax region from `tp_system` to `tp_sedra_vat` (registered by release 1). From then on every business's carts carry no VAT until its owner records a VAT registration; registered businesses keep 10 % on top. Idempotent; a failed switch throws so the script is retried. Tax lines on placed orders are not touched.

@@ -71,6 +71,13 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "POST office/assignments/[id]/cancel": { capability: "office.assignments.cancel" }, "POST office/assignments/[id]/report": { capability: "office.assignment.report" },
   "POST office/assignments/[id]/retry": { capability: "office.assignments.retry" },
   "GET office/ai-usage": { capability: "office.ai_usage" }, "GET office/personalisation": { capability: "office.personalisation.get" }, "POST office/personalisation": { capability: "office.personalisation.set" },
+  // Commerce Calendar and campaigns (D5, SEDRA_CAMPAIGNS). Scheduling is an approval for assistants; cancel and retry are proposals.
+  "GET calendar/upcoming": { capability: "calendar.upcoming" }, "GET calendar/preferences": { capability: "calendar.preferences.get" }, "PUT calendar/preferences": { capability: "calendar.preferences.set" },
+  "POST calendar/events": { capability: "calendar.events.create" }, "DELETE calendar/events/[id]": { capability: "calendar.events.delete" },
+  "GET campaigns": { capability: "campaigns.list" }, "POST campaigns": { capability: "campaigns.create" }, "GET campaigns/packs": { capability: "campaigns.packs.list" },
+  "GET campaigns/[id]": { capability: "campaigns.get" }, "PATCH campaigns/[id]": { capability: "campaigns.update" }, "GET campaigns/[id]/history": { capability: "campaigns.history" },
+  "POST campaigns/[id]/preview-token": { capability: "campaigns.preview_link" }, "POST campaigns/[id]/schedule": { capability: "campaigns.schedule" },
+  "POST campaigns/[id]/cancel": { capability: "campaigns.cancel" }, "POST campaigns/[id]/retry": { capability: "campaigns.retry" },
   "GET verification": { capability: "business.verification.status" }, "POST verification": { exempt: EX.verification },
   "POST verification/documents": { exempt: EX.verification }, "POST verification/documents/[id]/link": { exempt: EX.verification }, "POST verification/submit": { exempt: EX.verification },
 }
