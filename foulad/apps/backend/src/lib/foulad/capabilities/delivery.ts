@@ -32,17 +32,22 @@ async function zonesOf(ctx: any) {
   if (!locIds.length) return []
   const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({
     entity: "stock_location",
-    fields: ["id", "name", "fulfillment_sets.id", "fulfillment_sets.type", "fulfillment_sets.service_zones.id", "fulfillment_sets.service_zones.shipping_options.id"],
+    fields: ["id", "name", "metadata", "fulfillment_sets.id", "fulfillment_sets.type", "fulfillment_sets.service_zones.id", "fulfillment_sets.service_zones.shipping_options.id"],
     filters: { id: locIds },
   })
-  const out: { location_id: string; service_zone_id: string; option_ids: string[] }[] = []
-  for (const l of data as any[]) for (const fs of l.fulfillment_sets ?? []) for (const z of fs.service_zones ?? []) out.push({ location_id: l.id, service_zone_id: z.id, option_ids: (z.shipping_options ?? []).map((o: any) => o.id) })
+  const out: { location_id: string; service_zone_id: string; option_ids: string[]; vending: boolean }[] = []
+  for (const l of data as any[]) for (const fs of l.fulfillment_sets ?? []) for (const z of fs.service_zones ?? []) out.push({ location_id: l.id, service_zone_id: z.id, option_ids: (z.shipping_options ?? []).map((o: any) => o.id), vending: l.metadata?.kind === "vending_machine" })
   return out
 }
 
-/** `tenant`: the tenant row when the caller already loaded it in this request (avoids reading it again). */
-export async function listOptions(ctx: any, tenant?: any) {
-  const zones = await zonesOf(ctx)
+/**
+ * `tenant`: the tenant row when the caller already loaded it in this request (avoids reading it again).
+ * `opts.shopper`: the list shoppers see (storefront product pages and checkout). It leaves out each vending machine's
+ * own option ("Vend at …"): only that machine's sales channel may use it (delivery-option-guard), so offering it to a
+ * web shopper only ends in "no longer available". Merchant lists keep it, so the machine stays manageable.
+ */
+export async function listOptions(ctx: any, tenant?: any, opts: { shopper?: boolean } = {}) {
+  const zones = (await zonesOf(ctx)).filter((z) => !(opts.shopper && z.vending))
   const ids = zones.flatMap((z) => z.option_ids)
   if (!ids.length) return []
   const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "shipping_option", fields: OPTION_FIELDS, filters: { id: ids } })
