@@ -8,7 +8,7 @@ import { Obs, isPrivatePage, routeOf } from "./edge"
 import { readEdgeHealth, runEdgeProbe, sameSecret } from "./edge-probe"
 import { handleAddress } from "./address"
 import { t, loc, money, fmt, type Locale } from "./i18n"
-import { Layout, ProductCard, Totals, inStockFirst, variantPrice, variantStock, type Ctx } from "./views"
+import { Layout, ProductCard, Totals, inStockFirst, isSoldOut, variantPrice, variantStock, type Ctx } from "./views"
 import { collectionsOf, ComingSoon, ContactActions, localizedName, OrderingSoon, Pic, Sections, tx } from "./site"
 import { resolveRender } from "./theme"
 import { setCatalogImageSizes } from "./image-sizes"
@@ -180,12 +180,19 @@ app.get("/lang/:l", (c) => {
   return c.redirect(next.replace(/([?&])lang=(en|ar)&?/, "$1"))
 })
 
-/** Fetches the products each product_collection section shows. */
+/**
+ * Fetches the products each product_collection section shows. `filter: "in_stock"` keeps only products with stock
+ * available now: availability comes from store.products()'s live read (never cached; a failed read counts as sold
+ * out, #92), so the section shows nothing it cannot sell, and is hidden when nothing is in stock.
+ */
 async function sectionProducts(store: Store, ctx: Ctx, sections: any[]) {
   const out: Record<number, any[]> = {}
   await Promise.all(collectionsOf(sections).map(async (s) => {
-    const r = await store.products(ctx.tenant.region_id, { category_id: s.category_id, ids: s.product_ids, limit: s.limit, order: s.product_ids?.length ? undefined : "-created_at" })
-    out[s.i] = s.product_ids?.length ? r.products ?? [] : inStockFirst(r.products ?? [])
+    // In stock only: read a wider page (the catalog maximum) so sold-out products do not leave the section short.
+    const limit = s.inStockOnly && !s.product_ids?.length ? 48 : s.limit
+    const r = await store.products(ctx.tenant.region_id, { category_id: s.category_id, ids: s.product_ids, limit, order: s.product_ids?.length ? undefined : "-created_at" })
+    const list: any[] = r.products ?? []
+    out[s.i] = s.inStockOnly ? list.filter((p) => !isSoldOut(p)).slice(0, s.limit) : s.product_ids?.length ? list : inStockFirst(list)
   }))
   return out
 }

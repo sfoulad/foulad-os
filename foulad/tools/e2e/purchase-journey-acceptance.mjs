@@ -211,9 +211,12 @@ await step("1", "browse: home, product list, product page, variant, stock shown"
   if (multi) {
     const v = multi.variants.find((x) => Number(x.calculated_price?.calculated_amount) !== Number(multi.variants[0].calculated_price?.calculated_amount)) ?? multi.variants[1]
     const vp = await shopper.get(`/products/${multi.handle}?variant=${v.id}`)
-    const checked = (/<input type="radio" name="variant_id" value="([^"]+)" checked/.exec(vp.html) ?? [])[1]
+    // Variant choices are links (?variant=, #116 SFX-13): the chosen variant is the only one in the cart form (hidden
+    // field) and its chip is marked aria-current; the server renders that variant's price.
+    const checked = (/<input type="hidden" name="variant_id" value="([^"]+)"/.exec(vp.html) ?? [])[1]
+    const current = [...vp.html.matchAll(/<a [^>]*href="[^"]*[?&]variant=([^"&]+)"[^>]*aria-current="true"/g)].map((m) => m[1])
     const price = text((/<div class="price big">([^<]*)<\/div>/.exec(vp.html) ?? [])[1] ?? "")
-    assert(vp.status === 200 && checked === v.id && near(num(price), v.calculated_price.calculated_amount), `variant page: checked ${checked} price ${price}`)
+    assert(vp.status === 200 && checked === v.id && current.includes(v.id) && current.every((x) => x === v.id) && near(num(price), v.calculated_price.calculated_amount), `variant page: form ${checked} current ${current} price ${price}`)
     variantNote = `variant ${v.id.slice(-6)} selected, ${price}`
   }
   const shows = text((/<details class="ship"[\s\S]*?<\/details>/.exec(pdp.html) ?? [""])[0])
@@ -228,23 +231,37 @@ await step("2a", "inventory: an in-stock item is added to the cart (storefront f
   ev.cart = shopper.jar.get("fos_cart")
   return `POST /cart/add -> ${r.hops.join(" > ")}, cart ${ev.cart}`
 })
-await step("2b", "inventory: a sold-out item cannot be added (page disables it; server refuses)", async () => {
+/** Units of a variant in the journey cart, read through the Store API (the truth, whatever the page says). */
+const unitsInCart = async (variantId) => {
+  const c = (await api("GET", `/store/carts/${ev.cart}?fields=items.variant_id,items.quantity`, { pk: PK[SHOP] })).json?.cart
+  assert(c, "cart not readable through the Store API")
+  return (c.items ?? []).filter((i) => i.variant_id === variantId).reduce((n, i) => n + Number(i.quantity), 0)
+}
+/** A refused storefront add: an error status, or (since #116 SFX-15) a 303 back to the cart with ?error=stock. */
+const refused = (r) => r.status >= 400 || r.hops.some((h) => /^303 \S*\/cart\?error=stock$/.test(h))
+await step("2b", "inventory: a sold-out item cannot be added (page offers no buy form; server refuses)", async () => {
   const p = await soldOutProduct()
   const pdp = await shopper.get(`/products/${p.handle}`)
-  assert(/Out of stock/.test(text(pdp.html)) && /<button class="btn" type="submit" disabled/.test(pdp.html), "page does not show it as sold out")
+  // #116 SFX-05: a sold-out page says "Sold out" once and offers no quantity, no buy form and no disabled buttons.
+  assert(pdp.status === 200 && /<div class="sold-out">/.test(pdp.html) && /Sold out/.test(text(pdp.html)) && !/action="[^"]*\/cart\/add"/.test(pdp.html) && /schema\.org\/OutOfStock/.test(pdp.html), "page does not show it as sold out")
+  const before = await unitsInCart(p.variants[0].id)
   const forced = await shopper.post("/cart/add", { variant_id: p.variants[0].id, quantity: "1" })
   const viaApi = await api("POST", `/store/carts/${ev.cart}/line-items`, { pk: PK[SHOP], body: { variant_id: p.variants[0].id, quantity: 1 } })
-  assert(forced.status >= 400 && viaApi.status >= 400, `sold out accepted: page ${forced.status}, API ${brief(viaApi)}`)
-  return `page "Out of stock" + button disabled; forced form ${forced.status} "${alertOf(forced.html).slice(0, 80)}"; API ${brief(viaApi)}`
+  const after = await unitsInCart(p.variants[0].id)
+  assert(refused(forced) && viaApi.status >= 400 && after === before, `sold out accepted: page ${forced.status} ${forced.hops.join(" > ")}, API ${brief(viaApi)}, units in cart ${before} -> ${after}`)
+  return `page "Sold out", no buy form; forced form ${forced.hops.join(" > ") || forced.status} "${alertOf(forced.html).slice(0, 80)}"; API ${brief(viaApi)}; units in cart ${after}`
 })
 await step("2c", "inventory: more than the available stock is refused (no oversell)", async () => {
   const fresh = (await storeProducts(SHOP)).find((x) => x.id === EARBUDS.id).variants[0]
   const n = Number(fresh.inventory_quantity) + 1
+  const before = await unitsInCart(fresh.id)
   const forced = await shopper.post("/cart/add", { variant_id: fresh.id, quantity: String(Math.min(n, 20)) })
+  const afterForm = await unitsInCart(fresh.id)
   const viaApi = await api("POST", `/store/carts/${ev.cart}/line-items`, { pk: PK[SHOP], body: { variant_id: fresh.id, quantity: n } })
-  assert(n <= 20 ? forced.status >= 400 : true, `form accepted ${n} of ${n - 1}`)
-  assert(viaApi.status >= 400, `API accepted ${n} of ${n - 1}: ${brief(viaApi)}`)
-  return `available ${n - 1}; asked ${n}: form ${forced.status}, API ${brief(viaApi)}`
+  const afterApi = await unitsInCart(fresh.id)
+  assert(n <= 20 ? refused(forced) && afterForm === before : true, `form accepted ${n} of ${n - 1}: ${forced.status} ${forced.hops.join(" > ")}, units in cart ${before} -> ${afterForm}`)
+  assert(viaApi.status >= 400 && afterApi === before, `API accepted ${n} of ${n - 1}: ${brief(viaApi)}, units in cart ${before} -> ${afterApi}`)
+  return `available ${n - 1}; asked ${n}: form ${forced.hops.join(" > ") || forced.status} "${alertOf(forced.html).slice(0, 60)}", API ${brief(viaApi)}; units in cart stay ${afterApi}`
 })
 
 // =============== 3. Cart ===============

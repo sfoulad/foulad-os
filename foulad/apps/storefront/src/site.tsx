@@ -18,7 +18,7 @@ const SOCIAL: Record<string, { en: string; ar: string }> = {
 
 /** Product ids/categories each product_collection section needs, so the route can fetch them up front. */
 export function collectionsOf(sections: any[]) {
-  return sections.map((s, i) => (s.type === "product_collection" ? { i, category_id: s.category_id, product_ids: s.product_ids, limit: s.limit ?? 12 } : null)).filter(Boolean) as { i: number; category_id?: string; product_ids?: string[]; limit: number }[]
+  return sections.map((s, i) => (s.type === "product_collection" ? { i, category_id: s.category_id, product_ids: s.product_ids, limit: s.limit ?? 12, inStockOnly: s.filter === "in_stock" } : null)).filter(Boolean) as { i: number; category_id?: string; product_ids?: string[]; limit: number; inStockOnly: boolean }[]
 }
 
 const Paras: FC<{ text: string }> = ({ text }) => <>{text.split(/\n{2,}/).map((p) => <p>{p.split("\n").map((line, j) => (j ? <><br />{line}</> : line))}</p>)}</>

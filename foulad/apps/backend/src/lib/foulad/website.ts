@@ -47,7 +47,7 @@ export const FEATURE_ICONS = ["delivery", "pickup", "payment", "quality", "gift"
 export const Section = z.discriminatedUnion("type", [
   sec("hero", { title: L(120), subtitle: L(300).optional(), eyebrow: L(60).optional(), image_url: httpsUrl.optional(), image_alt: L(200).optional(), layout: z.enum(["center", "split", "overlay"]).optional(), cta: Cta.optional(), cta_secondary: Cta.optional() }),
   sec("announcement", { text: L(200) }),
-  sec("product_collection", { title: L(80).optional(), subtitle: L(200).optional(), category_id: id.optional(), product_ids: z.array(id).max(48).optional(), limit: z.number().int().min(1).max(48).default(12), layout: z.enum(["grid", "carousel"]).optional(), cta: Cta.optional() }),
+  sec("product_collection", { title: L(80).optional(), subtitle: L(200).optional(), category_id: id.optional(), product_ids: z.array(id).max(48).optional(), limit: z.number().int().min(1).max(48).default(12), layout: z.enum(["grid", "carousel"]).optional(), cta: Cta.optional(), filter: z.enum(["in_stock"]).optional().describe("in_stock: show only products with stock available now (read live; the section is hidden when none are)") }),
   sec("service_list", { title: L(80).optional(), service_ids: z.array(id).max(48).optional(), limit: z.number().int().min(1).max(48).default(12) }),
   sec("booking_cta", { title: L(80), text: L(300).optional(), service_id: id.optional() }),
   sec("text", { title: L(120).optional(), body: L(5000) }),

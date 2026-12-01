@@ -18,11 +18,11 @@ ENV NODE_ENV=production MEDUSA_DISABLE_TELEMETRY=true PORT=9000
 WORKDIR /app
 # pg_dump matching the Railway Postgres major version (18) from the official PGDG repository,
 # used by the nightly encrypted backup job.
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && \
+RUN apt-get -o Acquire::Retries=5 update && apt-get install -y --no-install-recommends ca-certificates curl && \
     install -d /usr/share/postgresql-common/pgdg && \
-    curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc && \
+    curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors --connect-timeout 15 -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc && \
     echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list && \
-    apt-get update && apt-get install -y --no-install-recommends postgresql-client-18 && \
+    apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends postgresql-client-18 && \
     apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
 # Run as the unprivileged "node" user; the image contains no secrets.
 COPY --from=build --chown=node:node /app/.medusa/server ./
