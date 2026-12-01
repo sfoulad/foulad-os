@@ -38,11 +38,12 @@ describe("merchant legal page templates", () => {
     expect(page.slug).toBe(slug)
     const parsed = SiteConfig.safeParse(minimal([page]))
     if (!parsed.success) throw new Error(JSON.stringify(parsed.error.issues.slice(0, 5)))
-    for (const s of parsed.data.pages[0].sections) {
-      if (s.type === "text") {
-        expect(s.body.en?.length).toBeGreaterThan(0)
-        expect(s.body.ar?.length).toBeGreaterThan(0)
-      }
+    // sec() types each literal as string, so the union does not narrow on type: read the text body explicitly.
+    const texts = parsed.data.pages[0].sections.filter((s) => s.type === "text") as unknown as { body: { en?: string; ar?: string } }[]
+    expect(texts.length).toBeGreaterThan(0)
+    for (const s of texts) {
+      expect(s.body.en?.length).toBeGreaterThan(0)
+      expect(s.body.ar?.length).toBeGreaterThan(0)
     }
   })
 
