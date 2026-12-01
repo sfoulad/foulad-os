@@ -1,5 +1,12 @@
 # Sedra changelog
 
+## Unreleased (Build 15 order subtotals, list payment summary and reconciliation paging, lane D8 P)
+
+- Additive. Contract: docs/contracts/order-totals-and-reconciliation-paging.md.
+- `orders.get`: `item_subtotal`, `shipping_subtotal` and `discount_subtotal` from Medusa's computed order totals (vendor seats: their share, 0 for shipping and discounts).
+- `orders.list`: each row adds `payment_summary` (same as `orders.get`), computed for the page in one batch (`orderPaymentSummaries`: one orders query, one ledger query). Not for vendor seats.
+- Reconciliation (`GET payments/reconciliation`, `finance.reconciliation`): `cursor` paging with `count` and `next_cursor`; ties ordered by payment id. Default response unchanged apart from the two new fields.
+
 ## Unreleased (MCP gateway: tool list follows permission changes)
 
 - The MCP gateway advertises `tools.listChanged` and sends `notifications/tools/list_changed` when a connection's usable tools change (an owner switches its access between View and Edit, or changes its permissions in the Sedra app), so the assistant gets the new tools without reconnecting. Nothing else changes: the list is still exactly what Core allows the credential.

@@ -114,7 +114,7 @@ No provider has been contacted, and live collection and vendor payouts stay off 
 - Refund targets come only from server-side references.
 - **BENEFIT** refunds are refused until a server-confirmed transaction id exists.
 
-**Reconciliation** (`GET /sedra/app/businesses/{t}/payments/reconciliation` and MCP `finance.reconciliation`) is read-only:
+**Reconciliation** (`GET /sedra/app/businesses/{t}/payments/reconciliation` and MCP `finance.reconciliation`, paged with `limit`, `cursor`, `count` and `next_cursor`) is read-only:
 - It compares captured and refunded amounts with the provider's records.
 - Tap's charge object does not document a refund total, so each refund Sedra sent is looked up (`GET /v2/refunds/{id}`). CrediMax uses the order totals.
 - `refunds_source` says which method was used.
