@@ -42,7 +42,7 @@ test("offline payment: pending, with the method's instructions", async () => {
 
 test("signed-in shopper: 'Save to my account' posts to the claim route, which calls the existing claim endpoint", async () => {
   const sf = await withOrder()
-  const r = await sf.get("/order/order_1", { cookie: "fos_ct=tok_test" })
+  const r = await sf.get("/order/order_1", { cookie: "fos_ct=tok_test; fos_last_order=order_1" })
   assert.equal(tags(r.html, /<form method="post" action="\/account\/claim"/).length, 1)
   const post = await sf.post("/account/claim", {}, { cookie: "fos_ct=tok_test" })
   assert.equal(post.location, "/account/orders?claimed=2")

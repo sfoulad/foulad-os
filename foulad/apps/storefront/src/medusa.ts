@@ -277,6 +277,10 @@ export class Store {
     const s = (r.payment_collection?.payment_sessions ?? []).find((x: any) => x.provider_id === providerId)
     return s?.data?.redirect_url as string | undefined
   }
+  /** Whether Core completed the cart (an order exists for it). Private, never cached. */
+  cartStatus(cartId: string) {
+    return this.call("GET", `/store/carts/${cartId}?fields=id,completed_at`, undefined, { auth: true }).then((r) => r.cart as { id: string; completed_at?: string | null })
+  }
   completeCart(cartId: string) {
     return this.call("POST", `/store/carts/${cartId}/complete`, undefined, { auth: true })
   }

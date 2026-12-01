@@ -81,7 +81,8 @@ const json = (b, status = 200) => new Response(JSON.stringify(b), { status, head
 function respond(b, method, u, body) {
   const p = u.pathname
   for (const [prefix, f] of Object.entries(b.fail)) {
-    if (p.startsWith(prefix)) {
+    // An entry may be a getter (a failure that answers differently on a later call); undefined means no failure.
+    if (f && p.startsWith(prefix)) {
       if (f === "network") throw new TypeError("fetch failed")
       if (f === "timeout") return new Promise(() => {})
       return json(f.body ?? { message: "fixture failure" }, f.status ?? 500)

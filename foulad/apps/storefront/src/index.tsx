@@ -21,9 +21,9 @@ type C = Context<{ Bindings: Env }>
 /**
  * Hosts a checkout form post may be redirected to. Chrome applies form-action to the redirect that follows a form post,
  * so without these the 303 to a gateway's hosted page is blocked. The API host serves the CrediMax pay page; BENEFIT's
- * hosts are from its merchant kit. The Tap host (*.tap.company) is not confirmed against a live Tap payment yet.
+ * hosts are from its merchant kit. Tap's host is added only once a live Tap payment confirms it (live payments are off).
  */
-const GATEWAY_FORM_HOSTS = ["https://www.test.benefit-gateway.bh", "https://www.benefit-gateway.bh", "https://*.tap.company"]
+const GATEWAY_FORM_HOSTS = ["https://www.test.benefit-gateway.bh", "https://www.benefit-gateway.bh"]
 const app = new Hono<{ Bindings: Env }>()
 
 const COOKIE = { httpOnly: true, secure: true, sameSite: "Lax" as const, path: "/" }
@@ -163,9 +163,9 @@ const errorPage = (c: C, ctx: Ctx, msg: string, status = 500) => {
 }
 
 /** Error codes travel in the query string (`?error=stock`); the text shown always comes from the dictionary. */
-const ERRORS = { generic: "error_generic", payment: "error_payment", closed: "checkout_closed", mismatch: "error_offline_mismatch", address: "enter_address", promo: "error_promo", stock: "error_stock", details: "error_details", unavailable: "error_unavailable" } as const
+const ERRORS = { generic: "error_generic", payment: "error_payment", closed: "checkout_closed", mismatch: "error_offline_mismatch", address: "enter_address", promo: "error_promo", pending: "error_pending", stock: "error_stock", details: "error_details", unavailable: "error_unavailable" } as const
 type ErrorCode = keyof typeof ERRORS
-const errorText = (ctx: Ctx, code?: string | null) => (code ? ctx.t[ERRORS[(code in ERRORS ? code : "generic") as ErrorCode]] : null)
+const errorText = (ctx: Ctx, code?: string | null) => (code ? ctx.t[ERRORS[(Object.hasOwn(ERRORS, code) ? code : "generic") as ErrorCode]] : null)
 /** Maps a Store API failure to a code; Core's own message is never shown to shoppers. */
 const codeOf = (e: unknown, fallback: ErrorCode = "generic"): ErrorCode => {
   if (!(e instanceof StoreApiError)) return fallback
@@ -735,13 +735,11 @@ app.post("/checkout/complete", async (c) => {
     try {
       const r = await store.placeOfflineOrder(id, optionId, method)
       if (r.type !== "order") return c.redirect("/checkout?edit=3&error=generic", 303)
-      deleteCookie(c, "fos_cart", { path: "/" })
-      setCookie(c, "fos_last_order", r.order.id, { ...COOKIE, maxAge: 3600 })
-      setCookie(c, "fos_last_method", method, { ...COOKIE, maxAge: 3600 })
-      return c.redirect(`/order/${r.order.id}`, 303)
+      return orderPlaced(c, r.order.id, method)
     } catch (e: any) {
       const mismatch = /needs a (pickup|delivery) option|method_needs/i.test(String(e?.message ?? ""))
-      return c.redirect(`/checkout?edit=3&error=${mismatch ? "mismatch" : codeOf(e)}`, 303)
+      if (mismatch) return c.redirect("/checkout?edit=3&error=mismatch", 303)
+      return afterPaymentFailure(c, store, id, e, codeOf(e), method)
     }
   }
   if (!choice.startsWith("sandbox:")) {
@@ -753,8 +751,8 @@ app.post("/checkout/complete", async (c) => {
       const to = await store.startGatewayPayment(id, optionId, g.id, `${url.origin}${c.env.BASE_PATH ?? ""}/checkout/return`)
       if (!to || !/^https:\/\//.test(to)) throw new Error("no payment page")
       return c.redirect(to, 303)
-    } catch {
-      return c.redirect("/checkout?edit=3&error=payment", 303)
+    } catch (e) {
+      return afterPaymentFailure(c, store, id, e, "payment")
     }
   }
   const scenario = choice === "sandbox:decline" ? "decline" : "success"
@@ -762,13 +760,36 @@ app.post("/checkout/complete", async (c) => {
   try {
     const r = await store.placeOrder(id, optionId, scenario)
     if (r.type !== "order") return c.redirect("/checkout?edit=3&error=payment", 303)
-    deleteCookie(c, "fos_cart", { path: "/" })
-    setCookie(c, "fos_last_order", r.order.id, { ...COOKIE, maxAge: 3600 })
-    return c.redirect(`/order/${r.order.id}`, 303)
+    return orderPlaced(c, r.order.id)
   } catch (e) {
-    return c.redirect("/checkout?edit=3&error=payment", 303)
+    return afterPaymentFailure(c, store, id, e, "payment")
   }
 })
+
+/** How long the buyer's browser may reopen its confirmation page without signing in. */
+const LAST_ORDER_S = 15 * 60
+/** The order exists: forget the cart and show the confirmation. */
+function orderPlaced(c: C, orderId: string, method?: string) {
+  deleteCookie(c, "fos_cart", { path: "/" })
+  setCookie(c, "fos_last_order", orderId, { ...COOKIE, maxAge: LAST_ORDER_S })
+  if (method) setCookie(c, "fos_last_method", method, { ...COOKIE, maxAge: LAST_ORDER_S })
+  return c.redirect(`/order/${orderId}`, 303)
+}
+/**
+ * A failed payment step. A timeout or 5xx from Core does not mean nothing happened: Core may have completed the cart
+ * after the Worker gave up. The cart is re-read; when Core completed it, the complete call (idempotent: it returns the
+ * order already made from that cart) gives the order and the shopper sees the confirmation, never "payment failed".
+ * When Core still cannot say, the shopper is told the order may already be placed.
+ */
+async function afterPaymentFailure(c: C, store: Store, cartId: string, e: unknown, fallback: ErrorCode, method?: string) {
+  const slow = !(e instanceof StoreApiError) ? false : e.status >= 500
+  if (!slow) return c.redirect(`/checkout?edit=3&error=${fallback}`, 303)
+  const cart = await store.cartStatus(cartId).catch(() => null)
+  if (cart && !cart.completed_at) return c.redirect("/checkout?edit=3&error=unavailable", 303)
+  const r = cart ? await store.completeCart(cartId).catch(() => null) : null
+  if (r?.type === "order" && r.order?.id) return orderPlaced(c, r.order.id, method)
+  return c.redirect("/checkout?edit=3&error=pending", 303)
+}
 
 /** Back from a payment gateway: Sedra completes the cart only if the provider confirms the payment. */
 app.get("/checkout/return", async (c) => {
@@ -778,11 +799,9 @@ app.get("/checkout/return", async (c) => {
   try {
     const r = await store.completeCart(id)
     if (r.type !== "order") return c.redirect("/checkout?edit=3&error=payment", 303)
-    deleteCookie(c, "fos_cart", { path: "/" })
-    setCookie(c, "fos_last_order", r.order.id, { ...COOKIE, maxAge: 3600 })
-    return c.redirect(`/order/${r.order.id}`, 303)
-  } catch {
-    return c.redirect("/checkout?edit=3&error=payment", 303)
+    return orderPlaced(c, r.order.id)
+  } catch (e) {
+    return afterPaymentFailure(c, store, id, e, "payment")
   }
 })
 
@@ -836,8 +855,13 @@ const lineTitle = (ctx: Ctx, i: any, ar: Record<string, string>) => loc(ctx.loca
 app.get("/order/:id", async (c) => {
   const { store, ctx } = await context(c)
   const oid = c.req.param("id")
-  // Only the buyer's browser (cookie) or a logged-in customer can view the confirmation page.
-  if (getCookie(c, "fos_last_order") !== oid && !ctx.loggedIn) return errorPage(c, ctx, ctx.t.not_found, 404)
+  // Only the buyer's browser (the short-lived fos_last_order cookie) sees this confirmation. A signed-in shopper without
+  // that cookie goes to the account's order page, which Core answers only for the customer's own orders; anyone else
+  // gets a 404. The order is never read here without the cookie.
+  if (getCookie(c, "fos_last_order") !== oid) {
+    if (ctx.loggedIn && /^[A-Za-z0-9_]{1,64}$/.test(oid)) return c.redirect(`/account/orders/${oid}`, 303)
+    return errorPage(c, ctx, ctx.t.not_found, 404)
+  }
   const o = await store.order(oid).catch(() => null)
   if (!o) return errorPage(c, ctx, ctx.t.not_found, 404)
   const lastMethod = getCookie(c, "fos_last_method")
