@@ -1,5 +1,14 @@
 # Sedra changelog
 
+## Unreleased (merchant expenses, lane D8c)
+
+- Merchants record business expenses: `finance.expenses.create`, `.update`, `.delete` (soft), `.list`, `.get` and `.summary`, and app routes under `/sedra/app/businesses/{t}/finance/expenses`. The fields are date, amount in the business currency (BHD 3 decimals, exact sums), a fixed category, payment method, supplier, description and a receipt (reuses the private payment attachments).
+- Every change is kept in the expense history with from/to values. `if_revision` refuses stale edits (409 `revision_conflict`).
+- New business permission `expenses.record` (default managers and owners). AI and integration writes are proposals that run as the approving person, like `payments.record`. Reads need manager role.
+- The sales report (`finance.sales_report`, `GET …/reports/sales`) and `reports.business_overview` add `expenses_total` and `net_before_tax` per currency (same currency only) and an `expenses` block for managers and owners. Existing fields are unchanged.
+- New tables `foulad_expense` and `foulad_expense_event` (merchant payments module; generated migration).
+- Contract: `docs/contracts/merchant-expenses.md`.
+
 ## Unreleased (VAT by registration status, release 2 of 2: tax provider switch)
 
 - Migration script `switch-bahrain-tax-region-to-sedra-vat` switches the Bahrain tax region from `tp_system` to `tp_sedra_vat` (registered by release 1). From then on every business's carts carry no VAT until its owner records a VAT registration; registered businesses keep 10 % on top. Idempotent; a failed switch throws so the script is retried. Tax lines on placed orders are not touched.
