@@ -3,6 +3,7 @@ import { Modules } from "@medusajs/framework/utils"
 import { provisionTenant } from "../../src/lib/foulad/provision"
 import { invoke } from "../../src/lib/foulad/pipeline"
 import "../../src/lib/foulad/capabilities"
+import { MARKETPLACE_MODULE } from "../../src/modules/marketplace"
 
 jest.setTimeout(180 * 1000)
 
@@ -70,6 +71,46 @@ medusaIntegrationTestRunner({
         const [stored] = await c.resolve(Modules.ORDER).listOrders({ id: orderId }, { select: ["id", "metadata", "status"] })
         expect((stored as any).metadata).toMatchObject({ keep_me: "yes", note: "ring twice", sedra_preparation: { status: "ready", ready_for: "pickup" } })
         expect((stored as any).status).toBe("pending") // the Medusa order status is not changed
+      })
+
+      it("B1: note writes racing preparation steps never wipe each other (or other metadata keys)", async () => {
+        const c = getContainer()
+        const calls: Promise<any>[] = []
+        for (let i = 0; i < 4; i++) calls.push(run(operator(), "orders.note.update", { order_id: orderId, note: `note ${i}` }))
+        calls.push(run(operator(), "orders.accept", { order_id: orderId }))
+        const res = await Promise.all(calls)
+        expect(res.every((r: any) => r.ok)).toBe(true)
+        const [stored] = await c.resolve(Modules.ORDER).listOrders({ id: orderId }, { select: ["id", "metadata"] })
+        const m = (stored as any).metadata
+        expect(m.keep_me).toBe("yes")
+        expect(m.note).toMatch(/^note [0-3]$/)
+        expect(m.sedra_preparation).toMatchObject({ status: "accepted" })
+      })
+
+      it("B2: shopper-visible metadata has no user, api_client or vendor ids; staff history still names who acted", async () => {
+        const c = getContainer()
+        await (c.resolve(MARKETPLACE_MODULE) as any).createVendorOrders({ tenant_id: tenantId, vendor_id: "ven_it_alpha", order_id: orderId, item_ids: [], currency_code: "bhd", subtotal: 0, commission: 0, payout: 0, status: "open" })
+        const vendorSeat = { ...user("user_it_vendor", "operator", () => tenantId), vendorScopes: { [tenantId]: "ven_it_alpha" } }
+        const v: any = await run(vendorSeat, "orders.accept", { order_id: orderId })
+        expect(v.data).toMatchObject({ preparation_status: "accepted", vendor_id: "ven_it_alpha" })
+        for (const cap of ["orders.accept", "orders.prepare"]) expect((await run(operator(), cap, { order_id: orderId })).ok).toBe(true)
+        const api = { type: "api_client" as const, id: "apic_it_robot", scopes: "*" as const, platformAdmin: false, memberships: { [tenantId]: "operator" as const } }
+        expect((await run(api, "orders.ready", { order_id: orderId, ready_for: "dispatch" })).ok).toBe(true)
+
+        // What GET /store/orders returns as metadata is the order's metadata column.
+        const [stored] = await c.resolve(Modules.ORDER).listOrders({ id: orderId }, { select: ["id", "metadata"] })
+        const json = JSON.stringify((stored as any).metadata)
+        for (const id of ["user_it_operator", "user_it_vendor", "apic_it_robot", "ven_it_alpha", "user:", "api_client", "_by"]) expect(json).not.toContain(id)
+        expect(Object.keys((stored as any).metadata.sedra_preparation.vendors)[0]).toMatch(/^vord_/)
+
+        const got: any = (await run(operator(), "orders.get", { id: orderId })).data
+        expect(got.preparation.vendors).toEqual([expect.objectContaining({ vendor_id: "ven_it_alpha", status: "accepted" })])
+        expect(got.history.filter((e: any) => ["accepted", "preparing", "ready"].includes(e.type)).map((e: any) => [e.type, e.actor])).toEqual([
+          ["accepted", "user:user_it_operator"], ["preparing", "user:user_it_operator"], ["ready", "api_client:apic_it_robot"],
+        ])
+        const mine: any = (await run(vendorSeat, "orders.get", { id: orderId })).data
+        expect(mine).toMatchObject({ preparation_status: "accepted" })
+        expect(mine.preparation.vendors).toBeUndefined()
       })
 
       it("8 concurrent accepts: exactly one moves the order, the others report already=true", async () => {

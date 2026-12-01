@@ -284,7 +284,12 @@ describe("building cache (A3, A5, A8)", () => {
     env = container({ orders: [fulfilled("order_1")], options: [{ id: "so_1", data: {}, type: { code: "delivery" } }] })
     expect(await contributeFromFulfilledOrder(env.c, "order_1")).toMatchObject({ contributed: true })
     expect(env.address.createGeoBuildings).toHaveBeenCalledTimes(1)
-    expect(env.order.updateOrders).toHaveBeenCalledWith("order_1", { metadata: expect.objectContaining({ sedra_building_contribution: expect.objectContaining({ key: "322|2832|9", applied: true }) }) })
+    // Only metadata.sedra_building_contribution is written (one jsonb_set UPDATE), never the whole metadata.
+    expect(env.order.updateOrders).not.toHaveBeenCalled()
+    const write = env.pg.raw.mock.calls.find((x: any[]) => /update "order" set metadata = jsonb_set/.test(x[0])) as any[]
+    expect(write[1][0]).toBe("sedra_building_contribution")
+    expect(JSON.parse(write[1][1])).toMatchObject({ key: "322|2832|9", applied: true })
+    expect(write[1][2]).toBe("order_1")
 
     env = container({ orders: [fulfilled("order_1", { metadata: { sedra_building_contribution: { key: "322|2832|9", applied: true } } })] })
     expect(await contributeFromFulfilledOrder(env.c, "order_1")).toMatchObject({ contributed: false, reason: "already_done" })

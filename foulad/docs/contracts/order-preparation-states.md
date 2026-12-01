@@ -10,6 +10,8 @@ any step -> canceled                                   (orders.cancel, reason re
 ```
 
 - The steps are Sedra data on the order (`metadata.sedra_preparation`). The Medusa order status does not change: an order stays `pending` until it is completed or canceled.
+- Shoppers can read order metadata, so it holds no identities: only the step, `ready_for` and the timestamps. Who did each step comes from the Sedra audit log and is shown to staff in `orders.get` `history[]`.
+- Marketplace vendor entries in that metadata are keyed by the opaque id of the vendor's share of the order (`vord_...`), never by the vendor id. Core maps them back to `vendor_id` for the business.
 - **Fulfilment implies ready.** An order with an active fulfilment (not canceled) reads as `ready`, whatever step was recorded. `orders.fulfillment.create`, `orders.shipment.create` and `orders.delivery.mark_delivered` work from any step. Apps and businesses that skip the preparation steps keep working as before.
 - **Reject at accept** is `orders.cancel` with a reason. It is a manager action, and for AI assistants it is a proposal that a person approves. Marketplace vendor seats cannot cancel.
 - Nothing here moves money or stock.
@@ -38,6 +40,8 @@ The rules are the same as for other writes:
 **Repeating the step the order is already at** succeeds with `already: true` and changes nothing. This includes a new idempotency key, a second staff member, or `orders.ready` on an order that is already fulfilled.
 
 **Marketplace vendor seats** move only their own share of the order. The order-level step belongs to the business (the marketplace operator). A vendor's share reads as `ready` once that vendor's share is fulfilled.
+
+**Marketplace semantics at order level:** the order-level step (what the business and the customer see) reads as `ready` as soon as the order has any active fulfilment, including one vendor's fulfilment while other vendors are still preparing. Each vendor's own step stays in `preparation.vendors[]` for the business. This is intended for now; a per-vendor customer view is listed under Next.
 
 ### Success response (`data`)
 
@@ -100,7 +104,7 @@ Vendor seats see their own step.
 `orders.get` `history[]` adds the event types `accepted`, `preparing` and `ready`:
 
 - `at` is the time of the step.
-- `actor` is who did it, for example `user:...` or `api_client:...`.
+- `actor` is who did it, for example `user:...` or `api_client:...`, taken from the audit log (a repeated step that changed nothing, and a vendor seat's step on its own share, are not attributed to the order-level event).
 - On `ready`, `note` is the `ready_for` value.
 
 `orders.list` adds the filter `preparation_status`:
@@ -146,3 +150,4 @@ Staff labels for the app (suggested):
 - A merchant push to the marketplace operator when a vendor marks its share ready.
 - Showing the steps in the Living Office feed.
 - An "undo" step (for example back from ready to preparing).
+- A per-vendor preparation view for customers of marketplace orders.

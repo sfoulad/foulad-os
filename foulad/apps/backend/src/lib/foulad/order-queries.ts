@@ -135,13 +135,16 @@ export async function orderHistory(ctx: Ctx, o: any) {
     if (f.canceled_at) ev.push({ type: "fulfillment_canceled", at: at(f.canceled_at)!, actor: null, id: f.id })
   }
   if (o.canceled_at) ev.push({ type: "canceled", at: at(o.canceled_at)!, actor: null })
-  // Preparation steps recorded by the business (accepted, preparing, ready; note = ready_for), with who did it.
-  ev.push(...preparationEvents(storedPreparation(o.metadata?.sedra_preparation, ctx.vendorId)))
+  // Preparation steps recorded by the business (accepted, preparing, ready; note = ready_for). Who did each step
+  // comes from the audit log below (metadata holds no identities: shoppers can read it).
+  ev.push(...preparationEvents(storedPreparation(o.metadata?.sedra_preparation)))
   // Attribute actions taken through Sedra (app, AI, integrations) to their actor.
   try {
-    const logs = await ctx.container.resolve(AGENT_GOVERNANCE_MODULE).listAuditLogs({ tenant_id: ctx.tenantId, status: "success", capability: ["orders.fulfillment.create", "orders.refund", "orders.cancel", "orders.create"] }, { take: 200, order: { created_at: "DESC" } })
+    const logs = await ctx.container.resolve(AGENT_GOVERNANCE_MODULE).listAuditLogs({ tenant_id: ctx.tenantId, status: "success", capability: ["orders.fulfillment.create", "orders.refund", "orders.cancel", "orders.create", "orders.accept", "orders.prepare", "orders.ready"] }, { take: 200, order: { created_at: "DESC" } })
     const mine = logs.filter((l: any) => (l.input_redacted as any)?.order_id === o.id || (l.result_summary as any)?.order_id === o.id)
-    const map: Record<string, string> = { "orders.fulfillment.create": "fulfilled", "orders.refund": "refunded", "orders.cancel": "canceled", "orders.create": "placed" }
+      // A repeated preparation step (already=true) changed nothing; a vendor seat's step is its own share, not the order's.
+      .filter((l: any) => !(l.result_summary as any)?.already && !(l.result_summary as any)?.vendor_id)
+    const map: Record<string, string> = { "orders.fulfillment.create": "fulfilled", "orders.refund": "refunded", "orders.cancel": "canceled", "orders.create": "placed", "orders.accept": "accepted", "orders.prepare": "preparing", "orders.ready": "ready" }
     for (const l of mine) {
       const type = map[l.capability]
       const target = ev.filter((e) => e.type === type && !e.actor).sort((a, b) => Math.abs(+new Date(a.at) - +new Date(l.created_at)) - Math.abs(+new Date(b.at) - +new Date(l.created_at)))[0]

@@ -8,9 +8,12 @@ import { assertScopedOrder } from "./scope"
  * orders.cancel (a "reject at accept" is orders.cancel with a reason).
  *
  * Stored as Sedra metadata on the Medusa order (`metadata.sedra_preparation`), never as a Medusa order status:
- *   { status, ready_for, accepted_at, accepted_by, preparing_at, preparing_by, ready_at, ready_by,
- *     vendors: { [vendor_id]: { same fields } } }
+ *   { status, ready_for, accepted_at, preparing_at, ready_at, vendors: { [vendor_share_id]: { same fields } } }
  * Marketplace vendor seats move only their own entry under `vendors`; the business moves the order-level state.
+ *
+ * Shoppers can read order metadata (Store API), so it holds no identities: no staff, API client or vendor ids.
+ * Who did each step comes from the Sedra audit log (orderHistory). Vendor entries are keyed by the opaque id of
+ * the vendor's share of this order (foulad_vendor_order.id, "vord_..."), never by the vendor id; Core maps it back.
  *
  * Fulfilment implies ready: an order with an active (not canceled) fulfilment reads as ready, whatever was stored,
  * so apps and merchants that skip the preparation steps keep working exactly as before. A missing value reads as placed.
@@ -33,16 +36,16 @@ export type PreparationView = {
   implied_by_fulfillment: boolean
 }
 
-type Stored = Partial<Record<"status" | "ready_for" | "accepted_at" | "accepted_by" | "preparing_at" | "preparing_by" | "ready_at" | "ready_by", any>>
+type Stored = Partial<Record<"status" | "ready_for" | "accepted_at" | "preparing_at" | "ready_at", any>>
 
 const iso = (d: any) => (d ? new Date(d).toISOString() : null)
 const isObj = (v: any) => !!v && typeof v === "object" && !Array.isArray(v)
 
-/** The stored entry: the order-level one, or the vendor's own entry for a marketplace vendor seat. */
-export function storedPreparation(prep: any, vendorId?: string | null): Stored {
+/** The stored entry: the order-level one, or a vendor share's own entry (keyed by the share id). */
+export function storedPreparation(prep: any, shareKey?: string | null): Stored {
   if (!isObj(prep)) return {}
-  if (!vendorId) return prep
-  const v = isObj(prep.vendors) ? prep.vendors[vendorId] : null
+  if (!shareKey) return prep
+  const v = isObj(prep.vendors) ? prep.vendors[shareKey] : null
   return isObj(v) ? v : {}
 }
 
@@ -75,12 +78,12 @@ export function nextStep(s: PreparationStatus): PreparationStep | null {
   return PREPARATION_STEPS[PREPARATION_STEPS.indexOf(s) + 1]
 }
 
-/** Timeline events for orders.get history[] (additive event types: accepted, preparing, ready). */
+/** Timeline events for orders.get history[] (additive event types: accepted, preparing, ready). The actor is filled from the audit log by orderHistory. */
 export function preparationEvents(stored: Stored) {
   const ev: { type: string; at: string; actor: string | null; note?: string | null }[] = []
   for (const s of ["accepted", "preparing", "ready"] as const) {
     const at = iso(stored[`${s}_at`])
-    if (at) ev.push({ type: s, at, actor: stored[`${s}_by`] ?? null, ...(s === "ready" && stored.ready_for ? { note: stored.ready_for } : {}) })
+    if (at) ev.push({ type: s, at, actor: null, ...(s === "ready" && stored.ready_for ? { note: stored.ready_for } : {}) })
   }
   return ev
 }
@@ -99,9 +102,12 @@ export function fulfilledSql(vendorId?: string | null): { sql: string; bindings:
   }
 }
 
+/** SQL: the id of the vendor's share of order o (the key of its entry under sedra_preparation.vendors). */
+const SHARE_KEY = `(select vs.id from foulad_vendor_order vs where vs.order_id = o.id and vs.vendor_id = ? and vs.deleted_at is null limit 1)`
+
 /** SQL: the stored step for the caller (order-level, or the vendor's own entry), "placed" when missing. */
 export function storedStepSql(vendorId?: string | null): { sql: string; bindings: any[] } {
-  if (vendorId) return { sql: `coalesce(o.metadata->'sedra_preparation'->'vendors'->?->>'status', 'placed')`, bindings: [vendorId] }
+  if (vendorId) return { sql: `coalesce(o.metadata->'sedra_preparation'->'vendors'->${SHARE_KEY}->>'status', 'placed')`, bindings: [vendorId] }
   return { sql: `coalesce(o.metadata->'sedra_preparation'->>'status', 'placed')`, bindings: [] }
 }
 
@@ -119,16 +125,23 @@ export async function preparationOf(ctx: { container: any; vendorId?: string | n
   const out = new Map<string, PreparationView & { vendors?: any[] }>()
   if (!ids.length) return out
   const ful = fulfilledSql(ctx.vendorId)
+  // Vendor seat: its own share's entry. Business: the order-level entry plus each share's entry keyed by vendor id
+  // (mapped back from the share id here, server-side; shoppers never see vendor ids).
+  const own = ctx.vendorId
+    ? { sql: `o.metadata->'sedra_preparation'->'vendors'->${SHARE_KEY}`, bindings: [ctx.vendorId] }
+    : { sql: `o.metadata->'sedra_preparation'`, bindings: [] }
   const { rows } = await pg(ctx.container).raw(
-    `select o.id, o.status, o.metadata->'sedra_preparation' as prep, ${ful.sql} as fulfilled,
+    `select o.id, o.status, ${own.sql} as prep, ${ful.sql} as fulfilled,
+            (select jsonb_object_agg(vo2.vendor_id, o.metadata->'sedra_preparation'->'vendors'->vo2.id) from foulad_vendor_order vo2
+              where vo2.order_id = o.id and vo2.deleted_at is null and (o.metadata->'sedra_preparation'->'vendors'->vo2.id) is not null) as by_vendor,
             (select min(f.created_at) from order_fulfillment ofl join fulfillment f on f.id = ofl.fulfillment_id
               where ofl.order_id = o.id and ofl.deleted_at is null and f.deleted_at is null and f.canceled_at is null) as fulfilled_at
-       from "order" o where o.id = any(?)`, [...ful.bindings, ids])
+       from "order" o where o.id = any(?)`, [...own.bindings, ...ful.bindings, ids])
   for (const r of rows) {
-    const view: PreparationView & { vendors?: any[] } = effectivePreparation(storedPreparation(r.prep, ctx.vendorId), { canceled: r.status === "canceled", fulfilled: !!r.fulfilled, fulfilled_at: r.fulfilled_at })
+    const view: PreparationView & { vendors?: any[] } = effectivePreparation(storedPreparation(r.prep), { canceled: r.status === "canceled", fulfilled: !!r.fulfilled, fulfilled_at: r.fulfilled_at })
     // The business sees each marketplace vendor's own recorded step (vendors never see each other's).
-    if (!ctx.vendorId && isObj(r.prep?.vendors)) {
-      view.vendors = Object.entries(r.prep.vendors).filter(([, v]) => isObj(v)).map(([vendor_id, v]: [string, any]) => ({ vendor_id, status: stepOf(v.status), ready_for: v.ready_for ?? null, accepted_at: iso(v.accepted_at), preparing_at: iso(v.preparing_at), ready_at: iso(v.ready_at) }))
+    if (!ctx.vendorId && isObj(r.by_vendor)) {
+      view.vendors = Object.entries(r.by_vendor).filter(([, v]) => isObj(v)).map(([vendor_id, v]: [string, any]) => ({ vendor_id, status: stepOf(v.status), ready_for: v.ready_for ?? null, accepted_at: iso(v.accepted_at), preparing_at: iso(v.preparing_at), ready_at: iso(v.ready_at) }))
     }
     out.set(r.id, view)
   }
@@ -166,14 +179,21 @@ export async function transitionPreparation(ctx: TransitionCtx, orderId: string,
   const { current, already } = await checkTransition(ctx, orderId, target)
   if (already) return { order_id: orderId, preparation_status: current.status, preparation: strip(current), already: true, ...(ctx.vendorId ? { vendor_id: ctx.vendorId } : {}) }
   const now = new Date().toISOString()
-  const patch: Record<string, any> = { status: target, [`${target}_at`]: now, [`${target}_by`]: `${ctx.actor.type}:${ctx.actor.id}` }
+  // No actor in metadata (shoppers can read it); the audit row of this call records who did it.
+  const patch: Record<string, any> = { status: target, [`${target}_at`]: now }
   if (target === "ready") patch.ready_for = readyFor ?? null
   const M = `(case when jsonb_typeof(o.metadata) = 'object' then o.metadata else '{}'::jsonb end)`
   const P = `(case when jsonb_typeof(${M}->'sedra_preparation') = 'object' then ${M}->'sedra_preparation' else '{}'::jsonb end)`
   const V = `(case when jsonb_typeof(${P}->'vendors') = 'object' then ${P}->'vendors' else '{}'::jsonb end)`
   const st = storedStepSql(ctx.vendorId)
-  const value = ctx.vendorId
-    ? { sql: `${P} || jsonb_build_object('vendors', ${V} || jsonb_build_object(?::text, (case when jsonb_typeof(${V}->?) = 'object' then ${V}->? else '{}'::jsonb end) || ?::jsonb))`, bindings: [ctx.vendorId, ctx.vendorId, ctx.vendorId, JSON.stringify(patch)] }
+  let shareKey: string | null = null
+  if (ctx.vendorId) {
+    const { rows: sh } = await pg(ctx.container).raw(`select id from foulad_vendor_order where order_id = ? and vendor_id = ? and deleted_at is null limit 1`, [orderId, ctx.vendorId])
+    shareKey = sh[0]?.id ?? null
+    if (!shareKey) throw new FouladError("not_found", `Order ${orderId} not found in this business`)
+  }
+  const value = shareKey
+    ? { sql: `${P} || jsonb_build_object('vendors', ${V} || jsonb_build_object(?::text, (case when jsonb_typeof(${V}->?) = 'object' then ${V}->? else '{}'::jsonb end) || ?::jsonb))`, bindings: [shareKey, shareKey, shareKey, JSON.stringify(patch)] }
     : { sql: `${P} || ?::jsonb`, bindings: [JSON.stringify(patch)] }
   const { rows } = await pg(ctx.container).raw(
     `update "order" o set metadata = jsonb_set(${M}, '{sedra_preparation}', ${value.sql}, true), updated_at = now()
