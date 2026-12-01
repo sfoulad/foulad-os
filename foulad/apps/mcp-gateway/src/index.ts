@@ -12,7 +12,10 @@ import { promptMessages, promptsFor } from "./prompts"
 import { WORKSPACE_RESOURCE, hasWorkspace, serverInstructions } from "./workspace"
 import { OAuthAuthorizationServer, OAuthError, OAuthResourceServer } from "@cloudflare/workers-oauth-provider"
 import { FouladApi, isFouladToken, type Catalog } from "./foulad-api"
-import { UNTRUSTED_NOTICE, mcpCapabilities, toInvokeBody, toMcpTool, toolName, toToolResult } from "./tools"
+import { UNTRUSTED_NOTICE, mcpCapabilities, toInvokeBody, toMcpTool, toolName, toolSetSignature, toToolResult } from "./tools"
+
+/** Durable Object storage key: the signature of the tools this session last listed (see noticeToolSetChange). */
+const LISTED_TOOLS_KEY = "sedra:listed_tools"
 import { authorizeHandler } from "./authorize"
 import { resourcesFor, route } from "./routing"
 import { BINDING_KEY, LEGACY_PROPS_KEY, SESSION_AUTH_HEADER, START_AUTH_PROP, bindSessions, credentialHash, decodeAuth, refreshDecision, sameHash, type AuthProps } from "./session-binding"
@@ -82,7 +85,7 @@ const GATEWAY_TOOLS = [
 function newServer(workspace: boolean) {
   return new Server(
     { name: "sedra", title: "Sedra", version: "0.3.0" },
-    { capabilities: { tools: {}, resources: {}, prompts: {} }, instructions: serverInstructions(workspace) }
+    { capabilities: { tools: { listChanged: true }, resources: {}, prompts: {} }, instructions: serverInstructions(workspace) }
   )
 }
 
@@ -161,7 +164,24 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
     if (this.catalog_ && this.catalog_.hash === a.hash && Date.now() - this.catalog_.at < 60_000) return this.catalog_.value
     const value = await a.api.catalog()
     this.catalog_ = { at: Date.now(), hash: a.hash, value }
+    await this.noticeToolSetChange(value)
     return value
+  }
+
+  /**
+   * Permissions changed in the Sedra app (the assistant's access level or scopes): tell the client to list its tools
+   * again (notifications/tools/list_changed). Only after the session listed tools once; never fails the request.
+   */
+  private async noticeToolSetChange(cat: Catalog) {
+    try {
+      const listed = await this.ctx.storage.get<string>(LISTED_TOOLS_KEY)
+      if (listed !== undefined && listed !== toolSetSignature(cat.capabilities)) {
+        await this.ctx.storage.put(LISTED_TOOLS_KEY, toolSetSignature(cat.capabilities))
+        await this.server.sendToolListChanged()
+      }
+    } catch {
+      /* best effort: the next tools/list is always current */
+    }
   }
 
   async init() {
@@ -177,6 +197,7 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
     this.server = newServer(offered)
     this.server.setRequestHandler(ListToolsRequestSchema, async (_req, extra) => {
       const cat = await this.catalog(await this.auth(extra))
+      await this.ctx.storage.put(LISTED_TOOLS_KEY, toolSetSignature(cat.capabilities))
       // Only tools this credential can actually use: in scope, role, not human-only, never platform-only (ADR 0015).
       return { tools: [...GATEWAY_TOOLS, ...mcpCapabilities(cat.capabilities).map(toMcpTool)] as any }
     })
