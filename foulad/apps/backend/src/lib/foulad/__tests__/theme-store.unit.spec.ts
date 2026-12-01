@@ -140,6 +140,8 @@ describe("catalogue", () => {
     expect(isNew(manifestOf("market")!, new Date("2026-12-10T00:00:00Z"))).toBe(true)
     expect(isNew(manifestOf("market")!, new Date("2027-03-01T00:00:00Z"))).toBe(false)
     expect(isNew(manifestOf("retail")!, new Date("2027-03-01T00:00:00Z"))).toBe(false)
+    expect(isNew(manifestOf("retail")!, new Date("2026-12-01T00:00:00Z"))).toBe(false)
+    expect((await listThemes(c, "ten_a", "usr_1", { collection: "new_releases" })).themes.map((x) => x.id).sort()).toEqual(["editorial", "essential", "market"])
     expect(recommendationOf(manifestOf("market")!, null, new Set(["commerce.physical"])).recommended).toBe(false)
     expect(compatibilityOf(manifestOf("essential")!, { home: { sections: [{ type: "booking_cta" }] } }, new Set()).unsupported_sections).toEqual(["booking_cta"])
   })

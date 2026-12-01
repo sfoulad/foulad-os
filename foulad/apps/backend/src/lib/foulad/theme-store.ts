@@ -24,7 +24,8 @@ export function compatibilityOf(m: ThemeManifestT, draft: any, active: Set<strin
 }
 
 const DAY = 864e5
-export const isNew = (m: ThemeManifestT, now = new Date()) => now.getTime() - new Date(`${m.released_at}T00:00:00Z`).getTime() < CATALOGUE.new_days * DAY && new Date(`${m.released_at}T00:00:00Z`).getTime() <= now.getTime() + 30 * DAY
+/** New release: tagged new_releases and released within the catalogue window (the legacy themes are "classic"). */
+export const isNew = (m: ThemeManifestT, now = new Date()) => m.tags.collections.includes("new_releases") && now.getTime() - new Date(`${m.released_at}T00:00:00Z`).getTime() < CATALOGUE.new_days * DAY && new Date(`${m.released_at}T00:00:00Z`).getTime() <= now.getTime() + 30 * DAY
 
 /**
  * Deterministic recommendation: every module the theme needs is active and the business's industry is one the theme is
@@ -58,7 +59,7 @@ export async function listThemes(c: C, tenantId: string, userId: string, q: Cata
   if (q.collection && !CATALOGUE.collections.some((x) => x.id === q.collection)) throw new FouladError("invalid_input", "Unknown collection", { reason: "unknown_collection", collections: CATALOGUE.collections.map((x) => x.id) })
   const ctx = await context(c, tenantId, userId)
   let list = LATEST
-  if (q.collection) list = list.filter((m) => m.tags.collections.includes(q.collection!) || (q.collection === "new_releases" && isNew(m, ctx.now)))
+  if (q.collection) list = list.filter((m) => m.tags.collections.includes(q.collection!))
   if (q.industry) list = list.filter((m) => m.tags.industries.includes(q.industry!))
   if (q.modules === "all") list = list.filter((m) => m.modules.every((x) => ctx.active.has(x)))
   else if (q.modules === "any") list = list.filter((m) => !m.modules.length || m.modules.some((x) => ctx.active.has(x)))
