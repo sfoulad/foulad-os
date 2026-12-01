@@ -4,7 +4,6 @@ import { z } from "zod"
 import { WEBSITE_MODULE } from "../../modules/website"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
-import { applyProfile, publicProfile } from "./business-profile"
 import { deprovision, edgeConfigured, provisionCustomHostname, provisionSubdomain } from "./edge"
 import { activeModules, entitlementsOf } from "./business-modules"
 import { scanUnsafe, type DraftIssue } from "./apple-fm/safety"
@@ -294,6 +293,7 @@ export async function publicSite(c: C, tenantId: string, previewToken?: string, 
   // takes the profile's contact, opening hours, logo, favicon and social links (the website's own values are the
   // fallback) with {{profile tokens}} in texts resolved. Never written back; a profile problem never breaks the store.
   try {
+    const { applyProfile, publicProfile } = require("./business-profile")
     const business = await publicProfile(c, tenantId, base.config ?? null)
     base = { ...base, config: base.config ? applyProfile(base.config, business) : base.config, business }
   } catch (e) {

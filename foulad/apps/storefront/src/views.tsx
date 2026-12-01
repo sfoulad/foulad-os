@@ -1,14 +1,14 @@
 import type { Child, FC } from "hono/jsx"
 import { raw } from "hono/html"
 import { money, loc, fmt, type Dict, type Locale } from "./i18n"
-import { FooterSite, Pic, localizedName, tx } from "./site"
+import { FooterSite, Pic, SellerIdentity, localizedName, tx } from "./site"
 import { totalsLines } from "./totals"
 import { resolveRender, variantClasses, type RenderModel } from "./theme"
 import { VARIANT_CSS } from "./theme-css"
 import { CampaignBar, campaignCss, liveCampaign } from "./campaign"
 import { contrast, onColor, parseColor, readableOn, toHex } from "./contrast"
 
-export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean; verification?: any; render?: RenderModel; campaignPreview?: boolean }
+export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean; verification?: any; business?: any; render?: RenderModel; campaignPreview?: boolean }
 
 const FONTS: Record<string, string> = {
   Inter: "Inter:wght@400;600;700",
@@ -244,6 +244,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         <footer class="site">
           <div class="wrap">
             <FooterSite ctx={ctx} />
+            <SellerIdentity ctx={ctx} />
             <VerifiedBadge ctx={ctx} />
             <div>© {new Date().getFullYear()} {(ctx.locale === "ar" && tn.name_ar) || tn.name}{tn.demo_data !== false ? ` · ${ctx.t.demo}` : ""}</div>
             <div class="small">{ctx.t.powered}</div>

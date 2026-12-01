@@ -11,7 +11,6 @@ import { entitlementsOf } from "./business-modules"
 import { defaultMediaAllowanceMb } from "./entitlement-catalog"
 import { TenantScope } from "./scope"
 import { writeSiteJson } from "./website"
-import { profileRow } from "./business-profile"
 
 /**
  * Media library for storefront images (logos, banners, product photos, AI-generated art).
@@ -186,7 +185,7 @@ export async function referencedUrls(c: C, tenantId: string) {
   }
   const t = await c.resolve(TENANT_MODULE).retrieveTenant(tenantId)
   // The business profile's logo and favicon are in use too (never offered for cleanup).
-  const profile = await profileRow(c, tenantId).catch(() => null)
+  const profile = await require("./business-profile").profileRow(c, tenantId).catch(() => null)
   return `${text}${products}${JSON.stringify(t.theme ?? {})}${JSON.stringify([profile?.logo_url ?? null, profile?.favicon_url ?? null])}`
 }
 

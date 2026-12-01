@@ -21,10 +21,29 @@ export function collectionsOf(sections: any[]) {
   return sections.map((s, i) => (s.type === "product_collection" ? { i, category_id: s.category_id, product_ids: s.product_ids, limit: s.limit ?? 12, inStockOnly: s.filter === "in_stock" } : null)).filter(Boolean) as { i: number; category_id?: string; product_ids?: string[]; limit: number; inStockOnly: boolean }[]
 }
 
+/**
+ * The store's public contact: the rendered site configuration (Core already merged the central business profile into
+ * it), else the business profile alone (an unpublished store's coming-soon page).
+ */
+export const contactOf = (ctx: Ctx): any => ctx.site?.contact ?? ctx.business?.contact ?? {}
+
+/**
+ * The seller's legal identity from the central business profile (footer and printed receipt): legal name and
+ * commercial registration. Nothing when the business has not entered them.
+ */
+export const SellerIdentity: FC<{ ctx: Ctx; receipt?: boolean }> = ({ ctx, receipt }) => {
+  const b = ctx.business
+  const name = tx(ctx.locale, b?.legal_name)
+  if (!name && !b?.cr_number) return null
+  const cr = b?.cr_number ? `${ctx.t.cr_short} ${b.cr_number}${b.cr_branch ? `-${b.cr_branch}` : ""}` : null
+  const addr = receipt ? tx(ctx.locale, b?.registered_address) : ""
+  return <p class="small seller-identity">{receipt ? <>{ctx.t.seller}: </> : null}<bdi>{[name, cr, addr].filter(Boolean).join(" · ")}</bdi></p>
+}
+
 const Paras: FC<{ text: string }> = ({ text }) => <>{text.split(/\n{2,}/).map((p) => <p>{p.split("\n").map((line, j) => (j ? <><br />{line}</> : line))}</p>)}</>
 
 export const Contact: FC<{ ctx: Ctx; title?: string }> = ({ ctx, title }) => {
-  const c = ctx.site?.contact ?? {}
+  const c = contactOf(ctx)
   if (!c.email && !c.phone && !c.whatsapp && !c.address && !c.opening_hours) return null
   return (
     <section class="block contact">
@@ -42,7 +61,7 @@ export const Contact: FC<{ ctx: Ctx; title?: string }> = ({ ctx, title }) => {
 
 /** The store's contact actions (WhatsApp, call, email) and hours; null when the store published no contact details. */
 export const ContactActions: FC<{ ctx: Ctx; about?: string }> = ({ ctx, about }) => {
-  const c = ctx.site?.contact ?? {}
+  const c = contactOf(ctx)
   if (!c.whatsapp && !c.phone && !c.email) return c.opening_hours ? <p class="small muted">{ctx.t.hours}: <bdi>{tx(ctx.locale, c.opening_hours)}</bdi></p> : null
   const wa = c.whatsapp ? `https://wa.me/${c.whatsapp.replace(/\D/g, "")}${about ? `?text=${encodeURIComponent(fmt(ctx.t.whatsapp_order, about))}` : ""}` : null
   return (
@@ -59,8 +78,8 @@ export const ContactActions: FC<{ ctx: Ctx; about?: string }> = ({ ctx, about })
 
 /** A store with nothing to sell yet (SFX-04): its brand, a short promise and how to reach it. Never indexed. */
 export const ComingSoon: FC<{ ctx: Ctx }> = ({ ctx }) => {
-  const c = ctx.site?.contact ?? {}
-  const logo = ctx.site?.branding?.logo_url
+  const c = contactOf(ctx)
+  const logo = ctx.site?.branding?.logo_url ?? ctx.business?.logo_url
   return (
     <section class="coming-soon" aria-labelledby="coming-soon">
       {logo ? <img src={logo} alt="" class="cs-logo" /> : null}
@@ -75,7 +94,7 @@ export const ComingSoon: FC<{ ctx: Ctx }> = ({ ctx }) => {
 
 /** Shown instead of buy, cart and checkout controls while the store cannot take payment (SFX-01). */
 export const OrderingSoon: FC<{ ctx: Ctx; about?: string }> = ({ ctx, about }) => {
-  const c = ctx.site?.contact ?? {}
+  const c = contactOf(ctx)
   const reachable = !!(c.whatsapp || c.phone || c.email)
   return (
     <section class="panel ordering-soon" aria-labelledby="ordering-soon">
@@ -109,7 +128,7 @@ const Btn: FC<{ cta: any; l: Locale; ghost?: boolean }> = ({ cta, l, ghost }) =>
 
 /** How to book while the web has no booking flow (SFX-20): WhatsApp (prefilled), else a call; nothing when neither exists. */
 export const BookingAction: FC<{ ctx: Ctx; about?: string }> = ({ ctx, about }) => {
-  const c = ctx.site?.contact ?? {}
+  const c = contactOf(ctx)
   if (c.whatsapp) return <a class="btn" href={`https://wa.me/${c.whatsapp.replace(/\D/g, "")}?text=${encodeURIComponent(fmt(ctx.t.whatsapp_book, about ?? localizedName(ctx)))}`} rel="noopener">{ctx.t.book_whatsapp}</a>
   if (c.phone) return <a class="btn" href={`tel:${c.phone.replace(/[^\d+]/g, "")}`}>{ctx.t.book_call} <bdi dir="ltr">{c.phone}</bdi></a>
   return null

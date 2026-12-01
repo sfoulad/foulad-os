@@ -12,7 +12,6 @@ import { isTestRegistration, lookupRegistration, officialRegistryUrl, type Looku
 import { activePhone } from "./phone"
 import { resolveNotificationActions } from "../notification-meta"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
-import { recordVerifiedIdentity } from "../business-profile"
 
 /**
  * Business verification: proves that a business is a real, active, licensed business and that the person asking
@@ -67,7 +66,7 @@ async function transition(c: C, v: any, to: string | null, kind: string, who: { 
   // fields become "verified"). Best effort: the profile never blocks verification.
   if (updated?.status === "verified") {
     try {
-      await recordVerifiedIdentity(c, updated)
+      await require("../business-profile").recordVerifiedIdentity(c, updated)
     } catch (e) {
       c.resolve("logger")?.error?.(`[foulad] business profile verified identity not recorded: ${(e as Error).message}`)
     }
