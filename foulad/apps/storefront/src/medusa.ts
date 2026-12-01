@@ -46,7 +46,7 @@ export class StoreApiError extends Error {
 }
 
 /** Product fields that may be cached: no stock or availability. */
-export const CATALOG_FIELDS = "id,title,handle,subtitle,description,thumbnail,metadata,*categories,images.url,*options,*options.values,*variants.options,*variants.calculated_price,variants.sku,variants.title"
+export const CATALOG_FIELDS = "id,title,handle,subtitle,description,thumbnail,metadata,*categories,images.url,*options,*options.values,*variants.options,*variants.calculated_price,variants.sku,variants.title,variants.thumbnail,variants.images.url"
 /** Availability fields, always read live (never cached, never stale). */
 export const STOCK_FIELDS = "id,variants.id,variants.inventory_quantity,variants.manage_inventory"
 
@@ -69,11 +69,26 @@ export type KeyHints = { host: string; base: string; locale: string; currency: s
 
 const api = (env: Env) => env.MEDUSA_URL.replace(/\/$/, "")
 
+/**
+ * Time limits for Store API calls (SFX-15): a stalled backend (about 15 s at a Railway boot) must not hang every page.
+ * Reads give up after 3 s, writes after 10 s; placing an order gets 20 s so a slow payment is not cut off mid-way.
+ * A timeout or network failure becomes a 503 StoreApiError (after the edge layer's stale-if-error fallback for
+ * public reads), which the Worker renders as a branded "try again" page. This is the only timeout mechanism.
+ */
+export const timeoutFor = (method: string, path: string) => (method === "GET" ? 3_000 : /\/complete$/.test(path.split("?")[0]) ? 20_000 : 10_000)
+async function send(url: string, init: RequestInit, ms: number) {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(ms) })
+  } catch {
+    throw new StoreApiError(503, "Store API unavailable", { reason: "unavailable" })
+  }
+}
+
 /** One Core call through the edge layer: timing, and (public reads only) the edge cache with stale fallback. */
 async function core(env: Env, hints: KeyHints | undefined, path: string, init: RequestInit & { method: string }, hasAuth: boolean) {
   return coreCall({
     url: api(env) + path, path, init, method: init.method, hasAuth,
-    send: (url, i) => fetch(url, i),
+    send: (url, i) => send(url, i, timeoutFor(init.method, path)),
     key: { api: api(env), pk: (init.headers as any)?.["x-publishable-api-key"] ?? "", host: hints?.host ?? "-", base: hints?.base ?? env.BASE_PATH ?? "", locale: hints?.locale ?? "default", currency: hints?.currency ?? "default" },
     obs: env.OBS, edge: env.EDGE_CACHE !== "0",
   })
@@ -181,6 +196,11 @@ export class Store {
     ])
     return withLiveStock(catalog, stock)
   }
+  /** How many products the store publishes (SFX-04). Catalog only, no stock fields, so it may be cached. */
+  productCount(regionId: string) {
+    const p = new URLSearchParams({ region_id: regionId, limit: "1", offset: "0", fields: "id" })
+    return this.call("GET", `/store/products?${p}`, undefined, { publicCache: true }).then((r) => Number(r.count ?? r.products?.length ?? 0))
+  }
   // ---- private, never cached ----
   cart(id: string) {
     return this.call("GET", `/store/carts/${id}?fields=*items,*items.variant,+items.thumbnail,*promotions,*shipping_methods,+shipping_address.*,total,subtotal,tax_total,shipping_total,discount_total,item_total,item_subtotal,shipping_subtotal,discount_subtotal,currency_code,email,metadata`, undefined, { auth: true }).then((r) => r.cart)
@@ -217,7 +237,7 @@ export class Store {
   }
   /** Payment methods this business offers (Sedra sandbox plus its enabled gateway accounts). */
   paymentProviders() {
-    return this.call("GET", "/store/sedra/payment-providers", undefined, { publicCache: true }).then((r) => r.payment_providers as { id: string; provider: string; name: string; mode: string }[]).catch(() => [])
+    return this.call("GET", "/store/sedra/payment-providers", undefined, { publicCache: true }).then((r) => (r.payment_providers ?? []) as { id: string; provider: string; name: string; mode: string }[]).catch(() => [])
   }
   /** Enabled delivery options and pickup points (public, cached briefly): for display only. */
   deliveryOptions() {
@@ -229,6 +249,14 @@ export class Store {
    */
   deliveryOptionsLive() {
     return this.call("GET", "/store/sedra/delivery-options").then((r) => (r.options ?? []) as any[])
+  }
+  /** The Sedra Verified Business badge, computed live by Core (public, cached briefly). Null when unavailable. */
+  verification() {
+    return this.call("GET", "/store/sedra/verification", undefined, { publicCache: true }).then((r) => r.verification ?? null).catch(() => null)
+  }
+  /** Services customers can book online (empty when the store takes no bookings). */
+  bookingServices() {
+    return this.call("GET", "/store/sedra/booking/services").then((r) => (r.services ?? []) as any[]).catch(() => [] as any[])
   }
   /** Offline methods the business enabled (cash on delivery, cash at pickup, bank transfer, card on delivery). */
   offlineMethods() {
@@ -249,11 +277,15 @@ export class Store {
     const s = (r.payment_collection?.payment_sessions ?? []).find((x: any) => x.provider_id === providerId)
     return s?.data?.redirect_url as string | undefined
   }
+  /** Whether Core completed the cart (an order exists for it). Private, never cached. */
+  cartStatus(cartId: string) {
+    return this.call("GET", `/store/carts/${cartId}?fields=id,completed_at`, undefined, { auth: true }).then((r) => r.cart as { id: string; completed_at?: string | null })
+  }
   completeCart(cartId: string) {
     return this.call("POST", `/store/carts/${cartId}/complete`, undefined, { auth: true })
   }
   order(id: string) {
-    return this.call("GET", `/store/orders/${id}?fields=id,display_id,status,currency_code,total,subtotal,tax_total,shipping_total,discount_total,item_subtotal,shipping_subtotal,discount_subtotal,email,created_at,*items`, undefined, { auth: true }).then((r) => r.order)
+    return this.call("GET", `/store/orders/${id}?fields=id,display_id,status,currency_code,total,subtotal,tax_total,shipping_total,discount_total,item_subtotal,shipping_subtotal,discount_subtotal,email,created_at,payment_status,*items,*shipping_methods,shipping_address.*`, undefined, { auth: true }).then((r) => r.order)
   }
   myOrders() {
     return this.call("GET", "/store/sedra/orders", undefined, { auth: true }).then((r) => r.orders)
