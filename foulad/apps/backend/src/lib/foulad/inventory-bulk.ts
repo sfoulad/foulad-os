@@ -262,7 +262,8 @@ async function withInventoryItemLocks<T>(c: any, itemIds: string[], job: () => P
   try { locking = c.resolve(Modules.LOCKING) } catch {}
   const keys = [...new Set(itemIds.filter(Boolean))].sort()
   if (!locking?.execute || !keys.length) return job()
-  return locking.execute(keys, job, { timeout: 30 })
+  // Short wait: checkout reservations on the same items take these locks too and must never stall for long.
+  return locking.execute(keys, job, { timeout: 8 })
 }
 
 async function kvStrict<T>(fn: () => Promise<T>): Promise<T> {
@@ -300,6 +301,7 @@ export async function applyBulkSet(ctx: Ctx, input: { rows: BulkRowInput[]; defa
       }
       await kvStrict(() => kvSet(c, claimKey, { h: requestHash, state: "applying" }, APPLYING_TTL_S, true))
     }
+    let written = false
     try {
       const first = await planBulkSet(ctx, input)
       if (!first.valid) throw bulkInvalid(first)
@@ -315,6 +317,7 @@ export async function applyBulkSet(ctx: Ctx, input: { rows: BulkRowInput[]; defa
         const create = changes.filter((r) => !r._exists).map((r) => ({ inventory_item_id: r._item!, location_id: r.location_id!, stocked_quantity: r.after! }))
         const update = changes.filter((r) => r._exists).map((r) => ({ inventory_item_id: r._item!, location_id: r.location_id!, stocked_quantity: r.after! }))
         if (create.length || update.length) await batchInventoryItemLevelsWorkflow(c).run({ input: { create, update, delete: [] } as any })
+        written = true
         const p = publicPlan(plan)
         return {
           applied: true,
@@ -326,7 +329,9 @@ export async function applyBulkSet(ctx: Ctx, input: { rows: BulkRowInput[]; defa
       if (claimKey) await kvSet(c, claimKey, { h: requestHash, state: "done", result }, APPLIED_TTL_S).catch(() => {})
       return result
     } catch (e) {
-      if (claimKey) await kvDel(c, claimKey)
+      // Release the claim only when nothing was written (e.g. the lock lease was lost after the workflow wrote):
+      // otherwise a retry within APPLYING_TTL_S could apply adjust_by rows a second time.
+      if (claimKey && !written) await kvDel(c, claimKey)
       throw e
     }
   }, 30)
