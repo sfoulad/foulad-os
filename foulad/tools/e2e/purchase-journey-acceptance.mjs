@@ -119,7 +119,8 @@ class Browser {
   get(p) { this.last = null; return this.req("GET", p) }
   post(p, form) { this.last = null; return this.req("POST", p, form) }
 }
-const text = (h) => h.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim()
+// Decode &amp; last, so "&amp;quot;" stays the literal text "&quot;" (no double unescaping).
+const text = (h) => h.replace(/<[^>]+>/g, " ").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim()
 const title = (h) => text((/<title>([\s\S]*?)<\/title>/.exec(h) ?? [])[1] ?? "")
 const alertOf = (h) => text((/<div class="alert[^"]*"[^>]*>([\s\S]*?)<\/div>/.exec(h) ?? [])[1] ?? "")
 const radios = (h, name) => [...h.matchAll(new RegExp(`<label class="opt"><input type="radio" name="${name}" value="([^"]*)"[^>]*>([\\s\\S]*?)</label>`, "g"))].map((m) => ({ value: m[1], label: text(m[2]) }))
