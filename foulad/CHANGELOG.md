@@ -1,5 +1,12 @@
 # Sedra changelog
 
+## Unreleased (VAT by registration status, release 2 of 2: tax provider switch)
+
+- Migration script `use-sedra-vat-tax-provider` switches the Bahrain tax region from `tp_system` to `tp_sedra_vat` (registered by release 1). From then on every business's carts carry no VAT until its owner records a VAT registration; registered businesses keep 10 % on top. Idempotent; a failed switch throws so the script is retried. Tax lines on placed orders are not touched.
+- Open Bahrain carts (not completed, with a shipping address) are recalculated right after the switch, and a business's open carts when its registration changes, at most 200 per change, logging counts only (`[sedra] vat_open_carts_recalculated`), so no cart completes under the old status.
+- `ensurePlatformBase` creates a missing Bahrain region on `tp_sedra_vat` and never changes an existing region's provider, so a manual revert sticks.
+- Rollback runbook (docs/deployment.md, docs/runbook.md): before rolling code back past this release, set the region back to `tp_system`.
+
 ## Unreleased (VAT by registration status, release 1 of 2)
 
 - Owner directive 2026-12-01: VAT follows the business's actual VAT registration and is never turned on automatically. Shipped in two releases so no serving build ever meets a tax provider it does not know.

@@ -78,19 +78,40 @@ export async function setVatRegistration(c: any, tenantId: string, input: { regi
     [JSON.stringify(vat), t.id]
   )
   if (!rows?.length) throw new FouladError("not_found", "Business not found")
-  return { previous: vatRegistrationOf(t), vat: vatRegistrationOf({ settings: { vat } }) }
+  const previous = vatRegistrationOf(t)
+  const next = vatRegistrationOf({ settings: { vat } })
+  // N1: open carts priced under the old status are recalculated (only when VAT now follows the registration).
+  if (previous.registered !== next.registered && (await vatFollowsRegistration(c).catch(() => false))) {
+    try {
+      await recalcOpenCarts(c, { tenantId: t.id })
+    } catch (e: any) {
+      c.resolve(ContainerRegistrationKeys.LOGGER)?.error?.(`[sedra] vat_open_carts_recalc_failed scope=business: ${String(e?.code ?? e?.name ?? "Error")}`)
+    }
+  }
+  return { previous, vat: next }
+}
+
+/** The Bahrain tax region's provider (null when there is none). */
+async function bahrainTaxProvider(c: any): Promise<string | null> {
+  const [r] = await c.resolve(Modules.TAX).listTaxRegions({ country_code: "bh", parent_id: null }, { take: 1, select: ["id", "provider_id"] })
+  return r ? r.provider_id ?? null : null
+}
+
+/** Whether VAT follows the registration now: the Bahrain tax region uses the Sedra VAT provider. */
+export async function vatFollowsRegistration(c: any, providerId = "tp_sedra_vat"): Promise<boolean> {
+  return (await bahrainTaxProvider(c)) === providerId
 }
 
 /**
  * Whether a business's own lines are charged VAT now: by its registration when the Bahrain tax region uses the Sedra
- * VAT provider, and always (as before) while the region is still on tp_system. Errors fall back to the registration.
+ * VAT provider, and always (as before) while the region is on another provider. Errors fall back to the registration.
  */
 export async function chargesVat(c: any, t: any, providerId = "tp_sedra_vat"): Promise<boolean> {
   const registered = vatRegistrationOf(t).registered
   try {
-    const [r] = await c.resolve(Modules.TAX).listTaxRegions({ country_code: "bh", parent_id: null }, { take: 1, select: ["id", "provider_id"] })
-    if (!r) return false
-    return r.provider_id === providerId ? registered : true
+    const p = await bahrainTaxProvider(c)
+    if (!p) return false
+    return p === providerId ? registered : true
   } catch {
     return registered
   }
@@ -170,4 +191,53 @@ export async function registeredLines(pg: any, productIds: string[], shippingIds
     for (const r of rows as any[]) if (vatRegistrationOf(r).registered) shipping.add(r.id)
   }
   return { products, shipping }
+}
+
+/* ---------------- Open carts after a VAT change (N1) ---------------- */
+
+/** At most this many open carts are recalculated per change (most recently updated first); the rest on their next change. */
+export const OPEN_CART_BATCH = 200
+
+/**
+ * Open Bahrain carts (not completed, with a shipping address) that a VAT change affects: every one ("all", after the
+ * tax region switch), or a business's ("tenant": carts on its storefronts or holding its products). Ids only.
+ */
+export async function openCartsFor(pg: any, scope: "all" | { tenantId: string }, limit = OPEN_CART_BATCH): Promise<{ ids: string[]; capped: boolean }> {
+  const tenantFilter =
+    scope === "all"
+      ? ""
+      : `and (ca.sales_channel_id in (select l.sales_channel_id from foulad_tenant_foulad_tenant_sales_channel_sales_channel l where l.foulad_tenant_id = ? and l.deleted_at is null)
+           or exists (select 1 from cart_line_item li where li.cart_id = ca.id and li.deleted_at is null
+                        and li.product_id in (select p.product_id from foulad_tenant_foulad_tenant_product_product p where p.foulad_tenant_id = ? and p.deleted_at is null)))`
+  const { rows } = await pg.raw(
+    `select ca.id from cart ca join cart_address a on a.id = ca.shipping_address_id
+      where ca.completed_at is null and ca.deleted_at is null and lower(a.country_code) = 'bh' ${tenantFilter}
+      order by ca.updated_at desc limit ?`,
+    scope === "all" ? [limit + 1] : [scope.tenantId, scope.tenantId, limit + 1]
+  )
+  const ids = (rows as any[]).map((r) => r.id)
+  return { ids: ids.slice(0, limit), capped: ids.length > limit }
+}
+
+/**
+ * Recalculates the tax lines of open carts after a VAT change, so a cart priced under the old rule can't complete
+ * with VAT for an unregistered business (or without it for a registered one). Capped; logs counts only; a cart that
+ * fails is left for its next change and never stops the others.
+ */
+export async function recalcOpenCarts(c: any, scope: "all" | { tenantId: string }, limit = OPEN_CART_BATCH) {
+  const logger = c.resolve(ContainerRegistrationKeys.LOGGER)
+  const { updateTaxLinesWorkflow } = require("@medusajs/medusa/core-flows")
+  const { ids, capped } = await openCartsFor(c.resolve(ContainerRegistrationKeys.PG_CONNECTION), scope, limit)
+  let recalculated = 0
+  let failed = 0
+  for (const id of ids) {
+    try {
+      await updateTaxLinesWorkflow(c).run({ input: { cart_id: id } })
+      recalculated++
+    } catch {
+      failed++
+    }
+  }
+  logger?.info?.(`[sedra] vat_open_carts_recalculated scope=${scope === "all" ? "all" : "business"} found=${ids.length} recalculated=${recalculated} failed=${failed} capped=${capped}`)
+  return { found: ids.length, recalculated, failed, capped }
 }

@@ -65,6 +65,11 @@ bound (applications created before 2026-11-30T15:00:00Z, at most 38, otherwise n
 ## Incidents
 
 - **API down:** check Railway deployment logs; restart the deployment; roll back if a recent deploy.
+- **Rolling back past the VAT provider switch:** first run
+  `update tax_region set provider_id='tp_system' where country_code='bh' and parent_id is null`, then roll back
+  ([deployment.md](deployment.md#rollback)). Otherwise every Bahrain cart fails on the older build.
+- **`[sedra] vat_lookup_failed` in the logs:** a business's VAT registration couldn't be read, so those lines got no
+  VAT (never invented). Check database health; the cart is recalculated on its next change.
 - **High memory:** the service is capped at 0.75 GB; Node heap at 384 MB. Look for traffic
   spikes in HTTP logs; scale by splitting worker mode (below) before raising limits.
 - **Suspicious AI behaviour:** revoke the credential (immediate), review
