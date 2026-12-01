@@ -32,13 +32,17 @@ const CAP_SUMMARY: Record<string, { en: string; ar: string }> = {
   "memory.recommendations.respond": { en: "Recommendation from an assistant: accept or reject", ar: "توصية من المساعد: اقبلها أو ارفضها" },
   "memory.reviews.complete": { en: "Review notes proposed by an assistant", ar: "ملاحظات مراجعة مقترحة من المساعد" },
   "memory.settings.set": { en: "Change Business Workspace settings", ar: "تغيير إعدادات مساحة العمل" },
+  "finance.expenses.create": { en: "Proposed expense: review and record it yourself", ar: "مصروف مقترح: راجعه وسجّله بنفسك" },
+  "finance.expenses.update": { en: "Proposed expense correction: review and approve", ar: "تصحيح مصروف مقترح: راجعه ووافق عليه" },
+  "finance.expenses.delete": { en: "Proposed expense deletion: review and approve", ar: "حذف مصروف مقترح: راجعه ووافق عليه" },
 }
 export function approvalPresentation(r: { capability: string; tenant_id: string; input?: any; preview?: any }) {
   const kind = KIND[r.capability] ?? "config_change"
   const i = r.input ?? {}
   const target = r.capability.startsWith("website.") ? { type: "website", id: r.tenant_id }
     : i.order_id ? { type: "order", id: i.order_id } : i.booking_id ? { type: "booking", id: i.booking_id }
-    : i.record_id ? { type: "payment_record", id: i.record_id } : r.capability.startsWith("memory.") ? { type: "business", id: r.tenant_id } : i.id ? { type: r.capability.split(".")[0], id: i.id } : { type: "business", id: r.tenant_id }
+    : i.record_id ? { type: "payment_record", id: i.record_id }
+    : r.capability.startsWith("finance.expenses.") ? (i.id ? { type: "expense", id: i.id } : { type: "business", id: r.tenant_id }) : r.capability.startsWith("memory.") ? { type: "business", id: r.tenant_id } : i.id ? { type: r.capability.split(".")[0], id: i.id } : { type: "business", id: r.tenant_id }
   const s = CAP_SUMMARY[r.capability] ?? SUMMARY[kind]
   const amount = i.amount !== undefined ? ` (${i.amount}${i.method ? `, ${i.method}` : ""})` : ""
   return { kind, target, summary: { en: s.en + amount, ar: s.ar + amount } }
