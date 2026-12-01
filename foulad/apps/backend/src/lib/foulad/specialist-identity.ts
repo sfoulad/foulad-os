@@ -23,12 +23,12 @@ export type SpecialistDefault = { key: SpecialistKey; default_name: Localized; r
  * localised and never merchant-editable.
  */
 export const SPECIALIST_DEFAULTS: SpecialistDefault[] = [
-  { key: "manager", default_name: { en: "Khalid", ar: "خالد" }, role: { en: "Business Manager", ar: "المدير" }, default_appearance: "look:v1:2,0,ghutra,7,none" },
-  { key: "sales", default_name: { en: "Sara", ar: "سارة" }, role: { en: "Sales & Orders", ar: "المبيعات" }, default_appearance: "look:v1:0,1,hijab,2,none" },
-  { key: "finance", default_name: { en: "Zain", ar: "زين" }, role: { en: "Finance & Payments", ar: "المالية" }, default_appearance: "look:v1:2,0,short,4,glasses" },
-  { key: "inventory", default_name: { en: "Ali", ar: "علي" }, role: { en: "Inventory & Operations", ar: "المخزون" }, default_appearance: "look:v1:4,3,short,3,none" },
-  { key: "marketing", default_name: { en: "Maryam", ar: "مريم" }, role: { en: "Marketing", ar: "التسويق" }, default_appearance: "look:v1:3,2,hijab,5,none" },
-  { key: "support", default_name: { en: "Noor", ar: "نور" }, role: { en: "Customer Support", ar: "الدعم" }, default_appearance: "look:v1:1,4,long,6,headset" },
+  { key: "manager", default_name: { en: "Khalid", ar: "خالد" }, role: { en: "Business Operations", ar: "العمليات" }, default_appearance: "look:v1:2,0,ghutra,7,none" },
+  { key: "sales", default_name: { en: "Sara", ar: "سارة" }, role: { en: "Sales", ar: "المبيعات" }, default_appearance: "look:v1:0,1,hijab,2,none" },
+  { key: "finance", default_name: { en: "Zain", ar: "زين" }, role: { en: "Finance", ar: "المالية" }, default_appearance: "look:v1:2,0,short,4,glasses" },
+  { key: "inventory", default_name: { en: "Ali", ar: "علي" }, role: { en: "Inventory", ar: "المخزون" }, default_appearance: "look:v1:4,3,short,3,none" },
+  { key: "marketing", default_name: { en: "Noor", ar: "نور" }, role: { en: "Marketing", ar: "التسويق" }, default_appearance: "look:v1:3,2,hijab,5,none" },
+  { key: "support", default_name: { en: "Maryam", ar: "مريم" }, role: { en: "Customer Support", ar: "دعم العملاء" }, default_appearance: "look:v1:1,4,long,6,headset" },
 ]
 export const SPECIALIST_KEYS = SPECIALIST_DEFAULTS.map((s) => s.key) as [SpecialistKey, ...SpecialistKey[]]
 

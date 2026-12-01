@@ -62,7 +62,7 @@ medusaIntegrationTestRunner({
         expect(r.notifications).toHaveLength(4)
         const apr = r.notifications.find((n: any) => n.type === "approval")
         expect(apr).toMatchObject({ tenant_id: ctx.t.id, specialist: "finance", severity: "info", requires_action: true, action_resolved_at: null, target: { kind: "approval", id: ctx.apr.id } })
-        expect(apr.data.sender).toMatchObject({ key: "finance", display_name: "Zain", role: { en: "Finance & Payments", ar: "المالية" }, avatar_ref: expect.stringMatching(/^look:v1:/) })
+        expect(apr.data.sender).toMatchObject({ key: "finance", display_name: "Zain", role: { en: "Finance", ar: "المالية" }, avatar_ref: expect.stringMatching(/^look:v1:/) })
         expect(apr.data).not.toHaveProperty("display_name")
         expect(apr.data.target).toEqual({ kind: "approval", id: ctx.apr.id })
         const sec = r.notifications.find((n: any) => n.type === "account_security")
