@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (MCP: offline payment methods as owner-approved proposals)
+
+- `payments.offline_methods.set` (cash on delivery, cash at pickup, bank transfer, card terminal, cash in store) is offered to AI assistants with Assistant access as a **proposal**: the call creates an approval request, nothing changes until an owner approves it in the Sedra app, and it then runs as that owner. Bank transfer details are never accepted from AI (`bank_details_human_only`). People: owners only, unchanged (managers still get 403 `tenant_forbidden`). Online payment providers are not part of this capability. Approval summary: "Change how customers can pay".
+
 ## Unreleased (Theme Store v1, part 2: Essential, Editorial and Market)
 
 - Three new themes as manifests: Essential (small catalogue, fastest path to buy), Editorial (the product is the story) and Market (many categories, repeat buying). They are listed after the seven existing themes in `website.schema` and `GET /sedra/app/themes`, so the current Apple ThemeChooser lists and applies them unchanged. `website.apply_template` builds their starter sections from real data only.
