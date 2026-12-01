@@ -11,6 +11,7 @@ import { reconcile } from "../reconciliation"
 import { getSite, publicSite } from "../website"
 import { websiteUrl } from "../website-address"
 import { decimalsOf } from "../offline-payments"
+import { withExpenses } from "../expenses"
 
 /**
  * Business intelligence and finance for merchants and their AI assistants. Every number comes from the same
@@ -114,7 +115,7 @@ defineCapability({
     const dash = await buildDashboard(ctx.container, ctx.actor, t, { from: r.from.toISOString(), to: r.to.toISOString(), timezone: tz })
     if (ctx.vendorId) return { period: { ...r, timezone: tz }, attention: dash.attention, counts: dash.counts, note: "Marketplace vendor seats see their own items only." }
     const f = await parseFilters(ctx.container, { from: r.from.toISOString(), to: r.to.toISOString(), timezone: tz }, t.id)
-    const cur = await salesReport(ctx.container, f)
+    const cur = await withExpenses(ctx.container, ctx.actor, t, f, await salesReport(ctx.container, f))
     let previous: any = null
     if (i.compare) {
       const len = r.to.getTime() - r.from.getTime()
@@ -126,6 +127,7 @@ defineCapability({
       period: { label: r.label, from: r.from, to: r.to },
       sales: withAov(cur.summary.by_currency), previous_period: previous,
       by_channel: cur.breakdowns?.by_channel ?? [], by_payment_method: cur.breakdowns?.by_payment_method ?? [], by_category: cur.breakdowns?.by_category ?? [],
+      expenses: cur.expenses,
       top_products: (await productPerformance(ctx, r.from, r.to, 5, "revenue")).products,
       today: dash.today, counts: dash.counts, attention: dash.attention,
       website: await websiteStatus(ctx.container, t.id),
@@ -167,7 +169,11 @@ defineCapability({
   description: "Merchant sales for a period: gross, discounts, refunds, net, shipping, taxes, total, paid and outstanding per currency, a time series (interval), and breakdowns by category, channel, payment method (cash_on_delivery, bank_transfer, tap, …) and payment status. Filters: currency, channel, payment_method, payment_status, category, environment. Same definitions as the Sedra app; merchant money, not Sedra revenue.",
   action: "read", scope: "reports:read", minRole: "viewer", tenantScoped: true,
   input: z.object(FinanceFilters).strict(),
-  handler: async (ctx, i) => salesReport(ctx.container, await filtersOf(ctx, i)),
+  handler: async (ctx, i) => {
+    const f = await filtersOf(ctx, i)
+    // Additive: expenses_total and net_before_tax (managers and above; see expenses.ts withExpenses).
+    return withExpenses(ctx.container, ctx.actor, await tenantOf(ctx), f, await salesReport(ctx.container, f))
+  },
 })
 
 defineCapability({
