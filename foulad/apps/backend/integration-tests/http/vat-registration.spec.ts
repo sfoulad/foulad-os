@@ -37,14 +37,14 @@ medusaIntegrationTestRunner({
       const product = async (tenant: string, title: string, price: number) => {
         const r: any = await invokeCapability(getContainer(), owner(), { capability: "catalog.products.create", tenant, input: { title, status: "published", variants: [{ price, initial_stock: 50 }] }, idempotency_key: `it-vat-${tenant}-${title}` }, { channel: "app" })
         expect(r.ok).toBe(true)
-        const { data: [p] } = await getContainer().resolve("query").graph({ entity: "product", fields: ["id", "variants.id"], filters: { id: r.data.id } })
+        const { data: [p] }: any = await getContainer().resolve("query").graph({ entity: "product", fields: ["id", "variants.id"], filters: { id: r.data.id } })
         return { id: p.id as string, variant: p.variants[0].id as string }
       }
-      const cart = async (items: { variant_id: string; quantity: number }[], optionId = standard) => {
+      const cart = async (items: { variant_id: string; quantity: number }[], optionId = standard): Promise<any> => {
         const c = getContainer()
         const { result } = await createCartWorkflow(c).run({ input: { region_id: shop.region_id, sales_channel_id: shop.sales_channel_id, currency_code: "bhd", email: "shopper@sedra-it.invalid", shipping_address: address, items } as any })
         await addShippingMethodToCartWorkflow(c).run({ input: { cart_id: result.id, options: [{ id: optionId }] } })
-        const { data: [x] } = await c.resolve("query").graph({
+        const { data: [x] }: any = await c.resolve("query").graph({
           entity: "cart",
           fields: ["id", "tax_total", "item_tax_total", "shipping_tax_total", "item_subtotal", "shipping_subtotal", "items.id", "items.product_id", "items.tax_lines.*", "shipping_methods.tax_lines.*"],
           filters: { id: result.id },
@@ -113,7 +113,7 @@ medusaIntegrationTestRunner({
         expect(done.data.type).toBe("order")
         expect(Number(done.data.order.tax_total)).toBe(0)
         await setVatRegistration(getContainer(), shop.tenant.id, { registered: true }, "user:it")
-        const { data: [o] } = await getContainer().resolve("query").graph({ entity: "order", fields: ["id", "tax_total", "items.tax_lines.*"], filters: { id: done.data.order.id } })
+        const { data: [o] }: any = await getContainer().resolve("query").graph({ entity: "order", fields: ["id", "tax_total", "items.tax_lines.*"], filters: { id: done.data.order.id } })
         expect(Number(o.tax_total)).toBe(0)
         expect(o.items[0].tax_lines ?? []).toEqual([])
       })
