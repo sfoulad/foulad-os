@@ -9,7 +9,7 @@ import { provisionTenant, ensurePlatformBase } from "../lib/foulad/provision"
 import { registerDevice, reconcileStock } from "../lib/foulad/devices"
 import { actorFromUser } from "../lib/foulad/actor"
 import { generateSecret } from "../lib/foulad/keys"
-import { ALL_SCOPES, READ_ONLY_SCOPES } from "../lib/foulad/authz"
+import { GRANTABLE_SCOPES, READ_ONLY_SCOPES } from "../lib/foulad/authz"
 import { TENANT_MODULE } from "../modules/tenant"
 import { DEVICE_MODULE } from "../modules/device"
 import { DEMO_TENANTS, DEMO_MARKETPLACE, QA_MARKETPLACE, TEST_BUSINESS_HANDLES } from "./demo-data"
@@ -129,7 +129,7 @@ export default async function seedDemo({ container }: ExecArgs) {
   // QA credentials are seated on the permanent QA businesses only (qa-shop, qa-market, qa-sedra-app-1): Core refuses
   // any other seat for a QA credential (qa-scope.ts). The QA marketplace is created below, so the operator's viewer
   // seat there is added after it exists.
-  await ensureClient("operator", "QA operator (QA Shop + QA Marketplace viewer)", ALL_SCOPES.filter((s) => s !== "payments:sensitive"), [["qa-shop", "manager"]])
+  await ensureClient("operator", "QA operator (QA Shop + QA Marketplace viewer)", GRANTABLE_SCOPES.filter((s) => s !== "payments:sensitive"), [["qa-shop", "manager"]])
   // Read-only key for the isolation partner (qa-sedra-app-1, a permanent QA business) used by the acceptance suite.
   await ensureClient("isolation_readonly", "QA read-only assistant (isolation partner)", READ_ONLY_SCOPES, [["qa-sedra-app-1", "viewer"]])
   await ensureClient("finance", "Finance assistant (refund proposals)", [...READ_ONLY_SCOPES, "payments:sensitive"], [["qa-shop", "manager"], ["qa-sedra-app-1", "manager"]])

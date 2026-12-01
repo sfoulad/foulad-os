@@ -153,3 +153,10 @@ All additive. Send `X-Sedra-Context: merchant` for Merchant View (see api.md).
 Contract with request and response shapes and en/ar errors: [contracts/inventory-bulk-update.md](contracts/inventory-bulk-update.md).
 
 Recording a manual or pay-at-location payment ("mark paid") is not available: it needs an owner decision because it records money without a gateway confirmation.
+
+## On-device AI (Apple Foundation Models), additive (2026-12-01)
+
+Full contract: [contracts/apple-fm.md](contracts/apple-fm.md). `GET /website/generation-schema`, `POST /businesses/{t}/website/validate`
+(writes nothing), `GET /businesses/{t}/ai/device-tools`, `GET /businesses/{t}/ai/routing`, `GET/POST /businesses/{t}/ai/device-usage`.
+`POST /businesses/{t}/website/draft` and `website.update_draft` accept an optional `assisted_by`; AI-assisted writes are validated in full
+first (400 `draft_validation_failed`). Nothing else changes.

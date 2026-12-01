@@ -2,7 +2,7 @@ import { z } from "zod"
 import { assertNotPermanentQa } from "./onboarding/qa-permanent"
 import { qaSessionMayRevoke, qaSessionTag } from "./onboarding/qa-suite-identity"
 import { FouladError } from "./errors"
-import { ALL_SCOPES, READ_ONLY_SCOPES, hasRole, offeredScopes, type Actor } from "./authz"
+import { GRANTABLE_SCOPES, READ_ONLY_SCOPES, hasRole, offeredScopes, type Actor, type Scope } from "./authz"
 import { generateSecret } from "./keys"
 import { resolveTenant } from "./pipeline"
 import { TENANT_MODULE } from "../../modules/tenant"
@@ -17,12 +17,12 @@ export const IssueApiClientBody = z.object({
   name: z.string().min(1).max(100),
   kind: z.enum(["ai_assistant", "integration"]).default("ai_assistant"),
   preset: z.enum(["read_only", "operator", "custom"]).default("read_only"),
-  scopes: z.array(z.enum(ALL_SCOPES)).optional(),
+  scopes: z.array(z.enum(GRANTABLE_SCOPES as [Scope, ...Scope[]])).optional(),
   tenants: z.array(z.object({ tenant: z.string(), role: z.enum(["viewer", "operator", "manager", "owner"]) })).min(1).max(50),
   expires_in_days: z.number().int().min(1).max(365).default(90),
 }).strict()
 
-const OPERATOR_SCOPES = ALL_SCOPES.filter((s) => s !== "payments:sensitive")
+const OPERATOR_SCOPES = GRANTABLE_SCOPES.filter((s) => s !== "payments:sensitive")
 
 const PAGE = 500
 

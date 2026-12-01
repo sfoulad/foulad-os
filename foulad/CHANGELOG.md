@@ -15,6 +15,16 @@
 - The live site now uses the theme of its published version, so a theme chosen in the draft is not live before it is published. The store payload adds `site.theme.manifest`.
 - Migration (`foulad_website`): tables `foulad_theme_favourite` and `foulad_website_schedule` (one scheduled row per business, unique partial index), and the column `foulad_website.preview_params`.
 
+## Unreleased (Apple Foundation Models contract, Core side: D7)
+
+- Additive. Contract: docs/contracts/apple-fm.md.
+- `website.generation_schema` (`GET /sedra/app/website/generation-schema`): guided-generation JSON Schemas (site, section, campaign overlay, copy) derived from the website schema and narrowed for mobile-first output; images only by media id.
+- `website.validate_draft` (`POST …/website/validate`, manager, read only): content safety, media library, full schema, theme and module compatibility, own products, categories and services, mobile-first limits; JSON-pointer issues and `normalized_patch`. Never writes or publishes.
+- `website.update_draft` and `POST …/website/draft` accept `assisted_by`; AI-assisted writes are validated first and recorded in `draft_changed_by.assisted_by`.
+- `ai.device_tools.list`, `ai.routing_policy`, `ai.device_usage.record` / `.summary` (people only). On-device usage is counted in the new table `foulad_ai_device_usage` (migration), apart from the cloud ledger, with no text stored.
+- Security review round 1: bounded, linear content scan (patch at most 64 KB, strings at most 5,000 characters, then linear rules; bidi overrides and invisible characters refused); API clients always validated as AI (`assisted_by: "cloud"`); AI site patches limited to announcement, seo, home and pages, AI links to store paths and the business's own domains; image URLs looked up in the media library by value; telemetry needs an idempotency key, has its own rate-limit bucket, one multi-row upsert, and the new people-only scope `platform:write` (never granted to credentials).
+- On-device fit (Sedra-Apple, iOS 27.2: 4,096-token context): generation targets are small per-task schemas (`site` layout plan, one `section_type`, `campaign_overlay`, `copy` = hero and announcement) with `approx_tokens` (each at most about 1,500), English only; device tools return `max_tool_calls_per_session: 5`; telemetry adds `input_tokens`, `output_tokens` and `unavailable_reason`.
+
 ## Unreleased (order preparation states, lane D8b)
 
 - New capabilities `orders.accept`, `orders.prepare` and `orders.ready` (app invoke, Agent API, MCP `orders_accept`, `orders_prepare`, `orders_ready`): placed -> accepted -> preparing -> ready (`ready_for` pickup or dispatch). Operator role like fulfilment, vendor-aware (vendor seats move only their own share), idempotency key, dry_run, audit; one timestamp per step; who did it is in the audit log and in `history[]` (metadata, which shoppers can read, holds no user, API client or vendor ids; vendor entries are keyed by the opaque share id). Stored as `metadata.sedra_preparation` on the order with one conditional UPDATE (no skipped or repeated steps under concurrency; other metadata keys kept); the Medusa order status is unchanged.

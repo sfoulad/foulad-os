@@ -93,7 +93,7 @@ describe("grouping keys: tenant_id, sender, thread-id", () => {
     const p: any = apnsPayload(e)
     expect(p.aps).toEqual({ alert: { title: "Approval needed", body: "Refund" }, sound: "default", "thread-id": "ten_1.finance" })
     expect(p).toMatchObject({ type: "approval", tenant_id: "ten_1", specialist: "finance", severity: "info", requires_action: true, target: { kind: "approval", id: "apr_1" } })
-    expect(p.sender).toMatchObject({ key: "finance", display_name: "Huda", role: { en: "Finance & Payments", ar: "المالية" }, avatar_ref: expect.stringMatching(/^look:v1:/) })
+    expect(p.sender).toMatchObject({ key: "finance", display_name: "Huda", role: { en: "Finance", ar: "المالية" }, avatar_ref: expect.stringMatching(/^look:v1:/) })
     expect(p.sender.specialist_id).toMatch(/^spc_/)
     expect("display_name" in p).toBe(false)
     expect("display_name" in e.data).toBe(false)
@@ -109,7 +109,7 @@ describe("grouping keys: tenant_id, sender, thread-id", () => {
   })
 
   it("sender from the registry uses defaults without a business", () => {
-    expect(senderFrom("sales", null)).toMatchObject({ key: "sales", display_name: "Sara", role: { en: "Sales & Orders" }, specialist_id: null })
+    expect(senderFrom("sales", null)).toMatchObject({ key: "sales", display_name: "Sara", role: { en: "Sales" }, specialist_id: null })
     expect(senderFrom("nope", "t1").key).toBe("general")
   })
 
@@ -233,7 +233,7 @@ describe("APNs 4 KB guard", () => {
     expect(Buffer.byteLength(JSON.stringify(p), "utf8")).toBeLessThanOrEqual(APNS_BUDGET)
     expect(Array.from(p.aps.alert.title).every((ch: any) => ch === "😀" || ch === "…")).toBe(true)
     const small: any = apnsPayload(await enrich(container(fakeAccess()), { title: "t", body: "b", data: { type: "order", order_id: "o", tenant_id: "t1" } }))
-    expect(small.sender.role).toEqual({ en: "Sales & Orders", ar: "المبيعات" })
+    expect(small.sender.role).toEqual({ en: "Sales", ar: "المبيعات" })
     expect(small.aps.alert).toEqual({ title: "t", body: "b" })
   })
 })

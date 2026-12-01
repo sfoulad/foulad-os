@@ -178,7 +178,9 @@ describe("ADR 0015: platform-only capabilities and platform-wide data are never 
   it("no capability offered to credentials lists businesses, customers or revenue outside the caller's memberships", () => {
     // Every non-business capability a credential may use is on this reviewed list. A new one must be reviewed for
     // platform-wide data (ADR 0015) before it is added here.
-    const reviewed = ["platform.capabilities", "platform.whoami", "tenants.list", "reports.compare_businesses", "participation.marketplaces.list", "website.schema"]
+    const reviewed = ["platform.capabilities", "platform.whoami", "tenants.list", "reports.compare_businesses", "participation.marketplaces.list", "website.schema",
+      // Reviewed 2026-12-01 (D7, docs/contracts/apple-fm.md): static JSON Schemas derived from website.schema; no business data.
+      "website.generation_schema"]
     const offered = listCapabilities().filter((x) => !x.tenantScoped && !x.platformOnly && !x.humanOnly).map((x) => x.name).sort()
     expect(offered).toEqual([...reviewed].sort())
   })
