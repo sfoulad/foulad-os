@@ -5,7 +5,14 @@ jest.mock("../business-modules", () => {
   return new Proxy({}, { get: (_t, k: string) => (k in over ? over[k] : jest.requireActual("../business-modules")[k]), has: () => true })
 })
 const site: any = { id: "site_1", tenant_id: "ten_a", theme_id: "retail", theme_version: 1, draft: null, published: null, published_version: 2 }
-const publishMock = jest.fn(async () => ({ version: 3, site }))
+/** Emulates publish()'s compare-and-swap (the real one is tested below): a changed draft is never published. */
+const published: any[] = []
+const publishMock = jest.fn(async (_c: any, _t: string, _a: string, _n?: string, _e?: boolean, expected?: { revision: string; theme_id: string }) => {
+  const { draftRevision: rev } = jest.requireActual("../website")
+  if (expected && (rev(site.draft) !== expected.revision || site.theme_id !== expected.theme_id)) throw Object.assign(new Error("changed"), { code: "conflict", details: { reason: "snapshot_changed" } })
+  published.push(JSON.parse(JSON.stringify(site.draft)))
+  return { version: 3, site }
+})
 jest.mock("../website", () => ({ ...jest.requireActual("../website"), getSite: jest.fn(async () => site), publish: (...a: any[]) => (publishMock as any)(...a) }))
 jest.mock("../push", () => ({ notifyUsers: jest.fn(async () => ({ sent: 1 })) }))
 
@@ -32,14 +39,23 @@ function fakeContainer() {
     createWebsiteSchedules: async (d: any) => { const r = { id: `wsch_${++n}`, created_at: Date.now() + n, ...d }; schedules.push(r); return r },
     updateWebsiteSchedules: async (d: any) => Object.assign(schedules.find((r) => r.id === d.id), d),
   }
-  const pg = { raw: async (_sql: string, [to, id, from]: any[]) => { const r = schedules.find((x) => x.id === id && x.state === from); if (r) r.state = to; return { rows: r ? [{ id }] : [] } } }
+  const pg = { raw: async (sql: string, args: any[]) => {
+    if (/state = 'failed'/.test(sql)) {
+      const [outcome, before] = args
+      const rows = schedules.filter((x) => x.state === "publishing" && new Date(x.updated_at ?? 0) < before)
+      for (const r of rows) Object.assign(r, { state: "failed", outcome: JSON.parse(outcome) })
+      return { rows: rows.map((r) => ({ id: r.id, tenant_id: r.tenant_id })) }
+    }
+    const [to, id, from] = args
+    const r = schedules.find((x) => x.id === id && x.state === from); if (r) Object.assign(r, { state: to, updated_at: new Date() }); return { rows: r ? [{ id }] : [] }
+  } }
   const tenants = { retrieveTenant: async () => ({ id: "ten_a", industry: "grocery" }), listTenantMembers: async () => [{ actor_id: "usr_owner" }] }
   const c = { resolve: (k: string) => (k === WEBSITE_MODULE ? web : k === TENANT_MODULE ? tenants : k === ContainerRegistrationKeys.PG_CONNECTION ? pg : k === "logger" ? console : null) }
   return { c, favs, schedules, filters }
 }
 const draft = () => SiteConfig.parse({ branding: { store_name: { en: "Shop" }, colors: { primary: "#111111", accent: "#C9A227", background: "#FFFFFF", surface: "#F5F5F7", text: "#1D1D1F", muted: "#6E6E73" } }, home: { sections: [{ type: "hero", title: { en: "Hi" } }, { type: "product_collection", limit: 8 }] } })
 
-beforeEach(() => { site.draft = draft(); site.theme_id = "retail"; publishMock.mockClear() })
+beforeEach(() => { site.draft = draft(); site.theme_id = "retail"; publishMock.mockClear(); published.length = 0; require("../push").notifyUsers.mockClear() })
 
 describe("Theme Store manifests: Essential, Editorial and Market", () => {
   it("are in THEMES (and website.schema) after the seven legacy themes, which keep their order", () => {
@@ -202,19 +218,19 @@ describe("scheduled publish (theme switch at a set time)", () => {
     const { c, schedules } = fakeContainer()
     const r = await schedulePublish(c, "ten_a", "user:u", { run_at: at, if_revision: draftRevision(site.draft), note: "Market for the weekend" }, now)
     expect(r.schedule).toMatchObject({ state: "scheduled", theme_id: "retail", snapshot_matches_draft: true })
-    expect(await runDueSchedules(c, new Date("2026-12-09T05:59:00Z"))).toEqual({ published: 0, void: 0, failed: 0 })
-    expect(await runDueSchedules(c, new Date("2026-12-09T06:00:30Z"))).toEqual({ published: 1, void: 0, failed: 0 })
-    expect(publishMock).toHaveBeenCalledWith(c, "ten_a", `schedule:${schedules[0].id}`, "Market for the weekend")
+    expect(await runDueSchedules(c, new Date("2026-12-09T05:59:00Z"))).toEqual({ published: 0, void: 0, failed: 0, stuck: 0 })
+    expect(await runDueSchedules(c, new Date("2026-12-09T06:00:30Z"))).toEqual({ published: 1, void: 0, failed: 0, stuck: 0 })
+    expect(publishMock).toHaveBeenCalledWith(c, "ten_a", `schedule:${schedules[0].id}`, "Market for the weekend", true, { revision: schedules[0].draft_revision, theme_id: "retail" })
     expect(schedules[0]).toMatchObject({ state: "published", published_version: 3 })
-    expect(await runDueSchedules(c, new Date("2026-12-09T06:05:00Z"))).toEqual({ published: 0, void: 0, failed: 0 })
+    expect(await runDueSchedules(c, new Date("2026-12-09T06:05:00Z"))).toEqual({ published: 0, void: 0, failed: 0, stuck: 0 })
   })
   it("any edit after scheduling voids it: nothing is published and the team is told", async () => {
     const { c, schedules } = fakeContainer()
     await schedulePublish(c, "ten_a", "user:u", { run_at: at, if_revision: draftRevision(site.draft) }, now)
     site.draft = SiteConfig.parse({ ...draft(), announcement: { en: "edited" } })
     expect((await getSchedule(c, "ten_a")).schedule).toMatchObject({ snapshot_matches_draft: false })
-    expect(await runDueSchedules(c, new Date("2026-12-09T06:01:00Z"))).toEqual({ published: 0, void: 1, failed: 0 })
-    expect(publishMock).not.toHaveBeenCalled()
+    expect(await runDueSchedules(c, new Date("2026-12-09T06:01:00Z"))).toEqual({ published: 0, void: 1, failed: 0, stuck: 0 })
+    expect(published).toEqual([])
     expect(schedules[0]).toMatchObject({ state: "void", outcome: { reason: "snapshot_changed" } })
     const { notifyUsers } = require("../push")
     expect(notifyUsers).toHaveBeenCalledWith(c, ["usr_owner"], expect.objectContaining({ data: expect.objectContaining({ type: "website_schedule", reason: "snapshot_changed" }) }))
@@ -234,7 +250,44 @@ describe("scheduled publish (theme switch at a set time)", () => {
     await schedulePublish(c, "ten_a", "user:u", { run_at: at, if_revision: draftRevision(site.draft) }, now)
     expect((await cancelSchedule(c, "ten_a", "user:u")).schedule).toMatchObject({ state: "cancelled" })
     await expect(cancelSchedule(c, "ten_a", "user:u")).rejects.toMatchObject({ details: { reason: "no_schedule" } })
-    expect(await runDueSchedules(c, new Date("2026-12-09T06:05:00Z"))).toEqual({ published: 0, void: 0, failed: 0 })
+    expect(await runDueSchedules(c, new Date("2026-12-09T06:05:00Z"))).toEqual({ published: 0, void: 0, failed: 0, stuck: 0 })
+  })
+  it("B1: an edit that lands between the claim and the publish voids the schedule; nothing is published", async () => {
+    const { c, schedules } = fakeContainer()
+    await schedulePublish(c, "ten_a", "user:u", { run_at: at, if_revision: draftRevision(site.draft) }, now)
+    // The edit lands after the job claimed the row and before publish() reads the draft.
+    const real = publishMock.getMockImplementation()!
+    publishMock.mockImplementationOnce(async (...a: any[]) => { site.draft = SiteConfig.parse({ ...draft(), announcement: { en: "late edit" } }); return (real as any)(...a) })
+    expect(await runDueSchedules(c, new Date("2026-12-09T06:01:00Z"))).toEqual({ published: 0, void: 1, failed: 0, stuck: 0 })
+    expect(published).toEqual([])
+    expect(schedules[0]).toMatchObject({ state: "void", outcome: { reason: "snapshot_changed" } })
+  })
+  it("the real publish() refuses a draft that is not the approved snapshot, before writing anything", async () => {
+    const { publish: realPublish } = jest.requireActual("../website")
+    const writes: string[] = []
+    const web = { listWebsites: async () => [{ ...site, draft: SiteConfig.parse({ ...draft(), announcement: { en: "edited" } }) }], createWebsiteVersions: async () => writes.push("version"), updateWebsites: async () => writes.push("site") }
+    const c = { resolve: (k: string) => (k === WEBSITE_MODULE ? web : k === ContainerRegistrationKeys.PG_CONNECTION ? { raw: async () => writes.push("raw") } : null) }
+    await expect(realPublish(c, "ten_a", "schedule:x", "n", false, { revision: draftRevision(site.draft), theme_id: "retail" })).rejects.toMatchObject({ code: "conflict", details: { reason: "snapshot_changed" } })
+    await expect(realPublish(c, "ten_a", "schedule:x", "n", false, { revision: "whatever", theme_id: "market" })).rejects.toMatchObject({ details: { reason: "snapshot_changed" } })
+    expect(writes).toEqual([])
+  })
+  it("N6: editing the draft voids the schedule at once and tells the team", async () => {
+    const { c, schedules } = fakeContainer()
+    const { voidStaleSchedule } = require("../theme-store")
+    await schedulePublish(c, "ten_a", "user:u", { run_at: at, if_revision: draftRevision(site.draft) }, now)
+    await voidStaleSchedule(c, { ...site })
+    expect(schedules[0].state).toBe("scheduled")
+    await voidStaleSchedule(c, { ...site, draft: SiteConfig.parse({ ...draft(), announcement: { en: "edited" } }) })
+    expect(schedules[0]).toMatchObject({ state: "void", outcome: { reason: "snapshot_changed" } })
+    expect(require("../push").notifyUsers).toHaveBeenCalledWith(c, ["usr_owner"], expect.objectContaining({ data: expect.objectContaining({ type: "website_schedule", reason: "snapshot_changed" }) }))
+  })
+  it("a run interrupted in publishing is failed after 10 minutes and reported", async () => {
+    const { c, schedules } = fakeContainer()
+    await schedulePublish(c, "ten_a", "user:u", { run_at: at, if_revision: draftRevision(site.draft) }, now)
+    Object.assign(schedules[0], { state: "publishing", updated_at: new Date("2026-12-09T06:00:00Z") })
+    expect((await runDueSchedules(c, new Date("2026-12-09T06:05:00Z"))).stuck).toBe(0)
+    expect((await runDueSchedules(c, new Date("2026-12-09T06:11:00Z"))).stuck).toBe(1)
+    expect(schedules[0]).toMatchObject({ state: "failed", outcome: { reason: "publish_interrupted" } })
   })
   it("schedules of another business are never read or cancelled", async () => {
     const { c, filters } = fakeContainer()

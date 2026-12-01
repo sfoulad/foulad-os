@@ -58,3 +58,15 @@ test("the default palettes reach AA as designed: text, muted text and text on pr
     assert.ok(Math.max(c("#ffffff", k.accent), c("#111111", k.accent)) >= 4.5, `${id} on accent`)
   }
 })
+test("text is readable on the page and on --surface (cards, chips, panels), whatever the merchant picked", () => {
+  // #6B6B6B passes on white (5.3:1) but not on a mid-grey surface; the rendered text colour must pass on both.
+  const k = r.themeTokens({ colors: { background: "#FFFFFF", surface: "#D0D0D0", text: "#6B6B6B", muted: "#6B6B6B", primary: "#0F4C3A", accent: "#F2B705" } })
+  for (const bg of ["#FFFFFF", "#D0D0D0"]) {
+    assert.ok(contrast(parseColor(k.text), parseColor(bg)) >= 4.5, `text on ${bg}`)
+    assert.ok(contrast(parseColor(k.muted), parseColor(bg)) >= 4.5, `muted on ${bg}`)
+  }
+})
+test("the compact hero never clips its title or button (no max-height or overflow on the hero itself)", () => {
+  const rules = r.VARIANT_CSS.match(/\.v-hero-compact[^{]*\{[^}]*\}/g).join("")
+  assert.doesNotMatch(rules.replace(/\.lead\{[^}]*\}/g, ""), /max-height|overflow:hidden/)
+})

@@ -20,7 +20,7 @@ const HEADER = `@media (max-width:760px){.v-header-minimal header.site .wrap.hdr
 
 const HERO = `.v-hero-none .hero,.v-hero-compact .hero{padding:14px 0 2px;text-align:start}.v-hero-none .hero h1,.v-hero-compact .hero h1{font-size:clamp(20px,5vw,28px);margin:0 0 4px}.v-hero-none .hero .lead,.v-hero-compact .hero .lead{font-size:15px}
 .v-hero-none .hero.with-image,.v-hero-none .hero.bg-gradient,.v-hero-compact .hero.bg-gradient{background:none;color:inherit;padding:14px 0 2px}.v-hero-none .hero.with-image p{color:var(--muted)}.v-hero-none .hero-split img{display:none}.v-hero-none .hero-split{grid-template-columns:1fr}
-.v-hero-compact .hero.with-image{padding:28px 16px;max-height:140px;overflow:hidden}
+.v-hero-compact .hero.with-image{padding:20px 16px;min-height:0}.v-hero-compact .hero .lead{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .v-hero-image-4x5 .hero:not(.hero-split){padding:28px 0 6px}.v-hero-image-4x5 .hero:not(.hero-split) h1{font-size:clamp(26px,7vw,44px);font-weight:500;line-height:1.15}
 .v-hero-image-4x5 .hero-split{grid-template-columns:1fr;gap:0;padding:0;position:relative;margin:0 -16px 6px}
 .v-hero-image-4x5 .hero-split img{width:100%;aspect-ratio:4/5;max-height:52vh;object-fit:cover;border-radius:0}

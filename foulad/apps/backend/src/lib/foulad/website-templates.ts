@@ -50,7 +50,7 @@ export async function professionalDraft(c: C, tenantId: string, o: { theme_id?: 
   const manifest = manifestOf(theme.id)
   if (manifest?.starter_sections.length) {
     // Theme Store themes: the manifest's starter sections, filled with the business's real data.
-    const images = productIds.length ? (await c.resolve(Modules.PRODUCT).listProducts({ id: productIds.slice(0, 24) }, { select: ["id", "title", "thumbnail", "metadata"], take: 24 })).filter((p: any) => typeof p.thumbnail === "string" && p.thumbnail.startsWith("https://")).map((p: any) => ({ url: p.thumbnail, alt: { en: p.title, ...(p.metadata?.title_ar ? { ar: p.metadata.title_ar } : {}) } })) : []
+    const images = productIds.length ? (await c.resolve(Modules.PRODUCT).listProducts({ id: productIds.slice(0, 48), status: "published" }, { select: ["id", "title", "thumbnail", "metadata", "status"], take: 24 })).filter((p: any) => p.status === "published" && typeof p.thumbnail === "string" && p.thumbnail.startsWith("https://")).map((p: any) => ({ url: p.thumbnail, alt: { en: p.title, ...(p.metadata?.title_ar ? { ar: p.metadata.title_ar } : {}) } })) : []
     if (cats.length >= 2) facts.push(`categories (${cats.length})`)
     if (productIds.length) facts.push(`products (${productIds.length})`)
     const subtitle = prev.home?.sections?.find((x: any) => x.type === "hero")?.subtitle ?? prev.seo?.description

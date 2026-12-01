@@ -604,6 +604,9 @@ await check("theme store: catalogue, favourites, preview with real products, sch
   const pv = (await http("GET", `/store/sedra/site?preview=${pt.preview_token}`, { pk })).json.site
   assert(pv.mode === "preview" && pv.theme.id === "essential" && pv.theme.manifest.variants.hero === "none" && pv.config.home.sections.some((s) => s.type === "product_collection"), JSON.stringify(pv).slice(0, 240))
   assert((await http("GET", base, { token: tok })).json.website.draft_revision === before, "preview with theme_id leaves the draft unchanged")
+  // A preview token opens only its own business's draft: another storefront's key gets 401, never the draft.
+  const other = await http("GET", `/store/sedra/site?preview=${pt.preview_token}`, { pk: S.tenants[MKT].publishable_key })
+  assert(other.status === 401 && !JSON.stringify(other.json).includes(pv.config.branding?.store_name?.en ?? "\u0000"), `cross-tenant preview -> ${other.status}`)
   const live = (await http("GET", "/store/sedra/site", { pk })).json.site
   assert(live.mode !== "published" || live.theme.manifest, "store payload carries the manifest render subset")
   // Old Apple builds: required schema fields keep their names and types; the three themes are listed.
@@ -626,8 +629,9 @@ await check("theme store: catalogue, favourites, preview with real products, sch
   } else assert(sc.status === 409 && ["draft_incompatible", "draft_invalid"].includes(sc.json.error.details.reason), `schedule -> ${sc.status} ${JSON.stringify(sc.json).slice(0, 160)}`)
   assert((await http("GET", `${base}/schedule`, { token: tok })).json.schedule === null, "nothing left scheduled")
   // Isolation: a person without a seat in this business is refused, whatever the endpoint.
-  for (const [m, path] of [["GET", `${base}/themes`], ["PUT", `${base}/themes/market/favourite`], ["GET", `${base}/schedule`], ["POST", `${base}/schedule/cancel`]]) {
-    const r = await http(m, path, { token: ctx.applicant.access_token, body: m === "GET" ? undefined : {} })
+  for (const [m, path] of [["GET", `${base}/themes`], ["PUT", `${base}/themes/market/favourite`], ["POST", `${base}/preview-token`], ["GET", `${base}/schedule`], ["POST", `${base}/schedule`], ["POST", `${base}/schedule/cancel`]]) {
+    const body = m === "GET" ? undefined : path.endsWith("/schedule") ? { run_at: new Date(Date.now() + 3600e3).toISOString(), if_revision: before } : {}
+    const r = await http(m, path, { token: ctx.applicant.access_token, body })
     assert(r.status === 403, `${m} ${path} as an outsider -> ${r.status}`)
   }
 })

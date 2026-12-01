@@ -132,6 +132,8 @@ export async function writeSiteJson(c: C, siteId: string, cols: { draft?: unknow
   for (const [k, v] of Object.entries(json)) if (v !== undefined && JSON_COLS.has(k)) await pg.raw(`update foulad_website set "${k}" = ?::jsonb, updated_at = now() where id = ?`, [v === null ? null : JSON.stringify(v), siteId])
   if (Object.keys(rest).length) await c.resolve(WEBSITE_MODULE).updateWebsites({ id: siteId, ...rest })
   const [site] = await c.resolve(WEBSITE_MODULE).listWebsites({ id: siteId }, { take: 1 })
+  // A scheduled publish approved one frozen draft: editing the draft (or its theme) voids it now, not at run time.
+  if (cols.draft !== undefined || "theme_id" in rest) await require("./theme-store").voidStaleSchedule(c, site)
   return site
 }
 
@@ -217,8 +219,16 @@ function syncLegacy(cfg: SiteConfigT, theme: Theme) {
 }
 
 /** Publishes the current draft as a new immutable version. Refuses incompatible sections. */
-export async function publish(c: C, tenantId: string, actor: string, note?: string, entCheck = true) {
+/**
+ * `expected` (scheduled publishing): compare-and-swap. The draft is published only if it is exactly the approved
+ * snapshot (same revision and theme) in the very read that is published; otherwise 409 snapshot_changed and nothing is
+ * published. Later edits stay in the draft.
+ */
+export async function publish(c: C, tenantId: string, actor: string, note?: string, entCheck = true, expected?: { revision: string; theme_id: string }) {
   const site = await getSite(c, tenantId)
+  if (expected && (draftRevision(site.draft) !== expected.revision || site.theme_id !== expected.theme_id)) {
+    throw new FouladError("conflict", "The website draft changed after the publish was scheduled; nothing was published", { reason: "snapshot_changed" })
+  }
   const theme = themeOf(site.theme_id)!
   if (entCheck) {
     const ent = await entitlementsOf(c, tenantId)

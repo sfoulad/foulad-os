@@ -42,7 +42,9 @@ export function themeTokens(theme: any) {
   const c = Object.fromEntries(Object.entries(d).map(([k, v]) => [k, toHex(parseColor((raw as any)[k]) ?? parseColor(v)!)])) as typeof d
   const primary = onColor(c.primary, d.primary)
   const accent = onColor(c.accent, d.accent)
-  const text = readableOn(c.text, c.background, d.text)
+  // Body text sits on the page and on panels, cards and chips (--surface): meet both when they are on the same side.
+  const t1 = readableOn(c.text, c.background, d.text), t2 = readableOn(t1, c.surface, d.text)
+  const text = contrast(parseColor(t2)!, parseColor(c.background)!) >= 4.5 ? t2 : t1
   // Muted text sits on the page and on panels: meet both when they are on the same side, else the page wins.
   const m1 = readableOn(c.muted, c.background, d.muted), m2 = readableOn(m1, c.surface, d.muted)
   const muted = contrast(parseColor(m2)!, parseColor(c.background)!) >= 4.5 ? m2 : m1

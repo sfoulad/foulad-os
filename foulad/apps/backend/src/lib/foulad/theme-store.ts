@@ -185,6 +185,7 @@ export async function cancelSchedule(c: C, tenantId: string, by: string) {
   if (!claimed) throw new FouladError("conflict", "The scheduled publish has already started", { reason: "schedule_running" })
   const [row] = await svc.listWebsiteSchedules({ id: cur.id }, { take: 1 })
   await svc.updateWebsiteSchedules({ id: cur.id, cancelled_by: by, outcome: { reason: "cancelled", at: new Date().toISOString() } })
+  await auditSchedule(c, tenantId, "website.schedule.cancel", { schedule_id: cur.id }, { state: "cancelled" }, { type: by.split(":")[0], id: by.split(":").slice(1).join(":") })
   return { schedule: view({ ...row, cancelled_by: by }) }
 }
 
@@ -201,29 +202,73 @@ async function notifyOwners(c: C, tenantId: string, input: { title: string; body
   await notifyUsers(c, owners.map((m: any) => m.actor_id), input).catch(() => undefined)
 }
 
-/** Runs due schedules (job). Publishes only the approved snapshot; anything else voids it and tells the team. */
+const SYSTEM = { type: "system", id: "website-schedule" } as any
+/** Audit row for a schedule outcome (best-effort, like every admin audit). */
+async function auditSchedule(c: C, tenantId: string, action: string, input: unknown, result: unknown, actor: any = SYSTEM) {
+  const { audit } = require("./admin-audit")
+  await audit(c, actor, tenantId, action, "sensitive", input, result)
+}
+
+const VOID_NOTICE = { title: "Scheduled website change cancelled", body: "The website draft was edited after the change was scheduled, so the scheduled publish was cancelled and nothing was published. Review the draft and schedule or publish it again." }
+
+/** Marks a schedule void (snapshot_changed) once, tells the team and audits it. */
+async function voidSchedule(c: C, s: any, from: string) {
+  if (!(await claim(c, s.id, from, "void"))) return false
+  await c.resolve(WEBSITE_MODULE).updateWebsiteSchedules({ id: s.id, outcome: { reason: "snapshot_changed", at: new Date().toISOString() } })
+  await notifyOwners(c, s.tenant_id, { ...VOID_NOTICE, data: { type: "website_schedule", tenant_id: s.tenant_id, schedule_id: s.id, reason: "snapshot_changed" }, severity: "warning" })
+  await auditSchedule(c, s.tenant_id, "website.schedule.void", { schedule_id: s.id }, { reason: "snapshot_changed" })
+  return true
+}
+
+/**
+ * Called after every draft write (website.ts writeSiteJson): when the draft or its theme no longer matches the scheduled
+ * snapshot, the schedule is voided straight away. Best-effort: a failure here never fails the edit (the job's
+ * compare-and-swap publish still refuses the changed draft).
+ */
+export async function voidStaleSchedule(c: C, site: any) {
+  try {
+    const [s] = await c.resolve(WEBSITE_MODULE).listWebsiteSchedules({ tenant_id: site.tenant_id, state: "scheduled" }, { take: 1 })
+    if (s && (draftRevision(site.draft) !== s.draft_revision || site.theme_id !== s.theme_id)) await voidSchedule(c, s, "scheduled")
+  } catch (e: any) {
+    c.resolve("logger")?.warn?.(`[sedra] schedule void check failed: ${e?.message ?? e}`)
+  }
+}
+
+export const STUCK_AFTER_MS = 10 * 60e3
+
+/**
+ * Runs due schedules (job). Publishes only the approved snapshot: publish() compares the draft's revision and theme in
+ * the same read it publishes (compare-and-swap), so an edit made at any moment before that read voids the schedule and
+ * nothing is published. Rows left in "publishing" (a crashed run) are failed after 10 minutes and reported.
+ */
 export async function runDueSchedules(c: C, now = new Date()) {
   const svc = c.resolve(WEBSITE_MODULE)
+  const out = { published: 0, void: 0, failed: 0, stuck: 0 }
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const stuck = await pg.raw(`update foulad_website_schedule set state = 'failed', outcome = ?::jsonb, updated_at = now() where state = 'publishing' and updated_at < ? and deleted_at is null returning id, tenant_id`, [JSON.stringify({ reason: "publish_interrupted", at: now.toISOString() }), new Date(now.getTime() - STUCK_AFTER_MS)])
+  for (const r of stuck.rows ?? stuck) {
+    await notifyOwners(c, r.tenant_id, { title: "Scheduled website change failed", body: "Sedra could not finish the scheduled website change. Open the website editor to check what is live and publish again if needed.", data: { type: "website_schedule", tenant_id: r.tenant_id, schedule_id: r.id, reason: "publish_interrupted" }, severity: "critical" })
+    await auditSchedule(c, r.tenant_id, "website.schedule.failed", { schedule_id: r.id }, { reason: "publish_interrupted" })
+    out.stuck++
+  }
   const due = await svc.listWebsiteSchedules({ state: "scheduled", run_at: { $lte: now } }, { take: 50, order: { run_at: "ASC" } })
-  const out = { published: 0, void: 0, failed: 0 }
   for (const s of due) {
     if (!(await claim(c, s.id, "scheduled", "publishing"))) continue
-    const site = await getSite(c, s.tenant_id)
-    if (draftRevision(site.draft) !== s.draft_revision || site.theme_id !== s.theme_id) {
-      await svc.updateWebsiteSchedules({ id: s.id, state: "void", outcome: { reason: "snapshot_changed", at: new Date().toISOString() } })
-      await notifyOwners(c, s.tenant_id, { title: "Scheduled website change not published", body: "The website draft was edited after the change was scheduled, so nothing was published. Review the draft and schedule or publish it again.", data: { type: "website_schedule", tenant_id: s.tenant_id, schedule_id: s.id, reason: "snapshot_changed" }, severity: "warning" })
-      out.void++
-      continue
-    }
     try {
-      const r = await publish(c, s.tenant_id, `schedule:${s.id}`, s.note ?? `scheduled publish ${s.id}`)
+      const r = await publish(c, s.tenant_id, `schedule:${s.id}`, s.note ?? `scheduled publish ${s.id}`, true, { revision: s.draft_revision, theme_id: s.theme_id })
       await svc.updateWebsiteSchedules({ id: s.id, state: "published", published_version: r.version, outcome: { reason: "published", at: new Date().toISOString() } })
       await notifyOwners(c, s.tenant_id, { title: "Scheduled website change published", body: `Your website is now live as version ${r.version}. You can roll back from the website history.`, data: { type: "website_schedule", tenant_id: s.tenant_id, schedule_id: s.id, version: r.version } })
+      await auditSchedule(c, s.tenant_id, "website.schedule.published", { schedule_id: s.id }, { version: r.version })
       out.published++
     } catch (e: any) {
       const reason = e?.details?.reason ?? e?.code ?? "publish_failed"
+      if (reason === "snapshot_changed") {
+        if (await voidSchedule(c, s, "publishing")) out.void++
+        continue
+      }
       await svc.updateWebsiteSchedules({ id: s.id, state: "failed", outcome: { reason, at: new Date().toISOString() } })
       await notifyOwners(c, s.tenant_id, { title: "Scheduled website change failed", body: "Sedra could not publish the scheduled website change. Nothing changed on your website. Open the website editor to review it.", data: { type: "website_schedule", tenant_id: s.tenant_id, schedule_id: s.id, reason }, severity: "critical" })
+      await auditSchedule(c, s.tenant_id, "website.schedule.failed", { schedule_id: s.id }, { reason })
       out.failed++
     }
   }
