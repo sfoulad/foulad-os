@@ -7,6 +7,7 @@
 - The Bahrain tax region now uses the Sedra VAT provider `tp_sedra_vat` (migration script `use-sedra-vat-tax-provider`). Same rate and arithmetic as before (10 %, prices exclusive, VAT on top) but only for lines of registered businesses: each item follows the business that owns the product (marketplace carts per line), shipping follows the storefront's business. If the business can't be read, no VAT is added.
 - Effect: from this release every business's new carts carry no VAT until its owner records a VAT registration. Orders already placed keep their tax lines.
 - Storefront: the VAT line shows only when the cart or order carries VAT (`tax_total > 0`); the cart note mentions VAT only for registered businesses.
+- Fix (launch-blocking, QA journey): storefront totals did not add up. Cart and checkout showed the tax-inclusive `item_total` as Subtotal and then added VAT again; the confirmation page showed `subtotal` (which includes shipping) and then added shipping and VAT again. The totals now show `item_subtotal`, `discount_subtotal`, `shipping_subtotal` and `tax_total` (pre-tax lines plus VAT), which always add up to `total`.
 
 ## Unreleased (shopper phone OTP, lane PH1)
 
