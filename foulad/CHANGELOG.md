@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (MCP gateway: tool list follows permission changes)
+
+- The MCP gateway advertises `tools.listChanged` and sends `notifications/tools/list_changed` when a connection's usable tools change (an owner switches its access between View and Edit, or changes its permissions in the Sedra app), so the assistant gets the new tools without reconnecting. Nothing else changes: the list is still exactly what Core allows the credential.
+
 ## Unreleased (Theme Store v1, part 2: Essential, Editorial and Market)
 
 - Three new themes as manifests: Essential (small catalogue, fastest path to buy), Editorial (the product is the story) and Market (many categories, repeat buying). They are listed after the seven existing themes in `website.schema` and `GET /sedra/app/themes`, so the current Apple ThemeChooser lists and applies them unchanged. `website.apply_template` builds their starter sections from real data only.
