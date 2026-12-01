@@ -155,8 +155,9 @@ export class Store {
     return this.call("GET", "/store/sedra/tenant", undefined, { publicCache: true }).then((r) => r.tenant)
   }
   /** Published website (or the draft, with a preview token). Never cached when previewing. */
-  site(preview?: string) {
-    return this.call("GET", `/store/sedra/site${preview ? `?preview=${encodeURIComponent(preview)}` : ""}`, undefined, { publicCache: !preview }).then((r) => r.site).catch(() => null)
+  site(preview?: string, campaignPreview?: string) {
+    const q = new URLSearchParams({ ...(preview ? { preview } : {}), ...(campaignPreview ? { campaign_preview: campaignPreview } : {}) }).toString()
+    return this.call("GET", `/store/sedra/site${q ? `?${q}` : ""}`, undefined, { publicCache: !preview && !campaignPreview }).then((r) => r.site).catch(() => null)
   }
   categories() {
     return this.call("GET", "/store/sedra/categories", undefined, { publicCache: true }).then((r) => r.product_categories)

@@ -10,6 +10,8 @@ import { handleAddress } from "./address"
 import { t, loc, money, fmt, type Locale } from "./i18n"
 import { Layout, ProductCard, Totals, variantPrice, type Ctx } from "./views"
 import { Pic, Sections, collectionsOf, localizedName, tx } from "./site"
+import { resolveRender } from "./theme"
+import { CampaignSlot, SectionsWithCampaign, featuredQuery, inStock, liveCampaign, type Campaign } from "./campaign"
 import { setCatalogImageSizes } from "./image-sizes"
 import { storeAccountRoutes, addressLine } from "./account"
 import { safeLocalPath } from "./safe-path"
@@ -81,17 +83,21 @@ async function context(c: C) {
   const qPreview = c.req.query("preview")
   if (qPreview && /^[A-Za-z0-9_-]{10,200}$/.test(qPreview)) setCookie(c, "fos_preview", qPreview, { ...COOKIE, maxAge: 60 * 60 })
   const previewToken = qPreview ?? getCookie(c, "fos_preview")
+  // Campaign preview links (?campaign_preview=<token>) show one campaign's overlay, whatever its dates, for an hour.
+  const qCampaign = c.req.query("campaign_preview")
+  if (qCampaign && /^cp_[A-Za-z0-9_-]{10,200}$/.test(qCampaign)) setCookie(c, "fos_cpreview", qCampaign, { ...COOKIE, maxAge: 60 * 60 })
+  const campaignToken = (qCampaign && /^cp_[A-Za-z0-9_-]{10,200}$/.test(qCampaign) ? qCampaign : undefined) ?? getCookie(c, "fos_cpreview")
   // Tenant, site and the shopper's cart are independent: one round trip instead of two.
   const cartId = getCookie(c, "fos_cart")
   const CART_FAILED = Symbol("cart")
-  const [tenant, site, cart] = await Promise.all([store.tenant(), store.site(previewToken), cartId ? store.cart(cartId).catch(() => CART_FAILED) : null])
+  const [tenant, site, cart] = await Promise.all([store.tenant(), store.site(previewToken, campaignToken), cartId ? store.cart(cartId).catch(() => CART_FAILED) : null])
   const qLang = c.req.query("lang")
   const locale: Locale = (qLang === "ar" || qLang === "en" ? qLang : (getCookie(c, "fos_lang") as Locale)) || tenant.default_locale || "en"
   let cartCount = 0
   if (cart === CART_FAILED) deleteCookie(c, "fos_cart", { path: "/" })
   else if (cart) cartCount = ((cart as any).items ?? []).reduce((s: number, i: any) => s + Number(i.quantity), 0)
   const url = new URL(c.req.url)
-  const ctx: Ctx = { tenant, locale, t: t(locale), path: url.pathname + url.search, cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview" }
+  const ctx: Ctx = { tenant, locale, t: t(locale), path: url.pathname + url.search, cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview", render: resolveRender(tenant, site), ...(campaignToken && site?.campaign ? { campaignPreview: true } : {}) }
   return { store, ctx }
 }
 
@@ -138,8 +144,17 @@ async function sectionProducts(store: Store, ctx: Ctx, sections: any[]) {
   return out
 }
 
+/** The live campaign (home page only) and its featured products; never fails the page. */
+async function campaignOf(store: Store, ctx: Ctx): Promise<{ c: Campaign; products: any[] } | null> {
+  const cmp = liveCampaign(ctx.render?.campaign as Campaign | null, Date.now(), ctx.campaignPreview)
+  if (!cmp) return null
+  const q = featuredQuery(cmp)
+  const products = q ? await store.products(ctx.tenant.region_id, q).then((r: any) => inStock(r.products ?? []), () => []) : []
+  return { c: cmp, products }
+}
+
 const sitePage = async (c: C, store: Store, ctx: Ctx, page: { title?: any; sections: any[]; seo?: any }, isHome: boolean) => {
-  const [products, categories] = await Promise.all([sectionProducts(store, ctx, page.sections), page.sections.some((x: any) => x.type === "category_grid") ? store.categories().catch(() => []) : Promise.resolve([])])
+  const [products, categories, cmp] = await Promise.all([sectionProducts(store, ctx, page.sections), page.sections.some((x: any) => x.type === "category_grid") ? store.categories().catch(() => []) : Promise.resolve([]), isHome ? campaignOf(store, ctx) : Promise.resolve(null)])
   const s = ctx.site
   const seoTitle = tx(ctx.locale, page.seo?.title) || (isHome ? tx(ctx.locale, s.seo?.title) : "") || (isHome ? localizedName(ctx) : `${tx(ctx.locale, page.title)} · ${localizedName(ctx)}`)
   const desc = tx(ctx.locale, page.seo?.description) || tx(ctx.locale, s.seo?.description) || undefined
@@ -147,7 +162,7 @@ const sitePage = async (c: C, store: Store, ctx: Ctx, page: { title?: any; secti
   return c.html(
     <Layout ctx={ctx} title={seoTitle} description={desc} jsonLd={jsonLd}>
       {!isHome ? <h1>{tx(ctx.locale, page.title)}</h1> : null}
-      <Sections ctx={ctx} sections={page.sections} products={products} categories={categories} />
+      {cmp ? <SectionsWithCampaign ctx={ctx} sections={page.sections} products={products} categories={categories} slot={<CampaignSlot ctx={ctx} c={cmp.c} products={cmp.products} />} /> : <Sections ctx={ctx} sections={page.sections} products={products} categories={categories} />}
     </Layout>
   )
 }
@@ -162,7 +177,7 @@ app.get("/pages/:slug", async (c) => {
 app.get("/", async (c) => {
   const { store, ctx } = await context(c)
   if (ctx.site?.home?.sections?.length) return sitePage(c, store, ctx, ctx.site.home, true)
-  const [cats, prods] = await Promise.all([store.categories(), store.products(ctx.tenant.region_id, { limit: 8, order: "-created_at" })])
+  const [cats, prods, cmp] = await Promise.all([store.categories(), store.products(ctx.tenant.region_id, { limit: 8, order: "-created_at" }), campaignOf(store, ctx)])
   const tn = ctx.tenant
   return c.html(
     <Layout ctx={ctx} title={tn.name} description={tn.content?.seo_description?.[ctx.locale]} jsonLd={{ "@context": "https://schema.org", "@type": "Store", name: tn.name, url: ctx.origin, currenciesAccepted: "BHD", areaServed: "BH" }}>
@@ -170,6 +185,7 @@ app.get("/", async (c) => {
         <h1>{tn.content?.hero_title?.[ctx.locale] ?? tn.name}</h1>
         {tn.content?.hero_subtitle?.[ctx.locale] ? <p>{tn.content.hero_subtitle[ctx.locale]}</p> : null}
       </section>
+      {cmp ? <CampaignSlot ctx={ctx} c={cmp.c} products={cmp.products} /> : null}
       <nav class="chips" aria-label={ctx.t.categories}>
         {cats.map((k: any) => <a class="chip" href={`/products?category=${k.id}`}>{loc(ctx.locale, k.name, k.name_ar)}</a>)}
       </nav>

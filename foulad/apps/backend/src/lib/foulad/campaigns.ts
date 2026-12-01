@@ -13,6 +13,8 @@ import { occurrenceFor, windowOf } from "./calendar"
 import { TenantScope, tenantCategoryIds } from "./scope"
 import { notifyUsers, recipientsFor } from "./push"
 import { resolveNotificationActions } from "./notification-meta"
+import { contrast, textOn, usableAsBackground } from "./themes/contrast"
+import { safeOverlay, type SiteOverlay } from "./themes/resolver"
 
 /**
  * Campaigns (D5): a light storefront overlay (announcement, accent, compact banner after the hero, up to 8 featured
@@ -30,18 +32,13 @@ const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex")
 
 /* ------------------------------------------------------------------ contrast (WCAG 2.2) */
 
-const lum = (hex: string) => {
-  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
-  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
-}
-export const contrastRatio = (a: string, b: string) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
+export const contrastRatio = contrast
 export const LIGHT_TEXT = "#FFFFFF"
 export const DARK_TEXT = "#111111"
-/** Text colour for an accent background (≥ 4.5:1), or null when neither white nor near-black text passes. */
+/** Text colour for an accent background (≥ 4.5:1, the resolver's rule), or null when neither white nor near-black text passes. */
 export function onAccent(accent: string): string | null {
-  const w = contrastRatio(accent, LIGHT_TEXT), d = contrastRatio(accent, DARK_TEXT)
-  if (Math.max(w, d) < 4.5) return null
-  return w >= d ? LIGHT_TEXT : DARK_TEXT
+  if (!usableAsBackground(accent)) return null
+  return textOn(accent, LIGHT_TEXT, DARK_TEXT).color
 }
 
 /* ------------------------------------------------------------------ overlay */
@@ -302,7 +299,14 @@ export async function markPendingApproval(c: C, approvalId: string) {
   if (!apr || apr.capability !== "campaigns.schedule" || apr.status !== "pending") return null
   const [cp] = await svcOf(c).listCampaigns({ id: apr.input?.id, tenant_id: apr.tenant_id }, { take: 1 })
   if (!cp || cp.revision !== apr.input?.if_revision || (cp.state !== "draft" && cp.state !== "pending_approval")) return null
-  return transition(c, cp, "pending_approval", { approval_id: apr.id }, { type: apr.requested_by_type, id: apr.requested_by_id, channel: "approval" }, "approval_requested", { approval_id: apr.id })
+  if (cp.state === "pending_approval" && cp.approval_id === apr.id) return cp // already marked (idempotent)
+  try {
+    return await transition(c, cp, "pending_approval", { approval_id: apr.id }, { type: apr.requested_by_type, id: apr.requested_by_id, channel: "approval" }, "approval_requested", { approval_id: apr.id })
+  } catch (e: any) {
+    // Marked concurrently (the subscriber and a retry), or changed by a person meanwhile: their state wins.
+    if ((e?.details as any)?.reason === "state_changed") return null
+    throw e
+  }
 }
 
 export const CancelInput = z.object({ id: z.string().max(60), reason: z.string().trim().min(1).max(300) }).strict()
@@ -339,13 +343,18 @@ export function isLive(cp: any, now = new Date()) {
   if (!(+new Date(cp.starts_at) <= +now && +now < +new Date(cp.ends_at))) return false
   try { return !!cp.snapshot_hash && snapshotHash(cp) === cp.snapshot_hash } catch { return false }
 }
-const renderOf = (cp: any) => ({ id: cp.id, overlay: Overlay.parse(cp.overlay), on_accent: cp.overlay?.accent ? onAccent(cp.overlay.accent) : null, starts_at: iso(cp.starts_at), ends_at: iso(cp.ends_at), limits: { banner_max_height_mobile_px: LIMITS.banner_max_height_mobile_px } })
+/** Render extras the storefront needs beside the resolver's { id, overlay, starts_at, ends_at } (additive). */
+export const renderExtras = (overlay: any) => ({ on_accent: overlay?.accent ? onAccent(overlay.accent) : null, limits: { banner_max_height_mobile_px: LIMITS.banner_max_height_mobile_px, featured_max_products: LIMITS.featured_max_products } })
+const renderOf = (cp: any) => { const overlay = safeOverlay(Overlay.parse(cp.overlay)); return { id: cp.id, overlay, ...renderExtras(overlay), starts_at: iso(cp.starts_at), ends_at: iso(cp.ends_at) } }
 
-/** The overlay the storefront shows now (null when none). Checked at read time, so it starts and ends on time. */
-export async function publicCampaign(c: C, tenantId: string, now = new Date()) {
+/**
+ * The campaign record for the site resolver's overlay slot (themes/resolver.ts resolveSite): the business's campaign
+ * that is live now and still the approved snapshot, or null. The resolver checks the window again at read time.
+ */
+export async function liveCampaignRecord(c: C, tenantId: string, now = new Date()): Promise<SiteOverlay | null> {
   const rows = await svcOf(c).listCampaigns({ tenant_id: tenantId, state: ["scheduled", "active"], starts_at: { $lte: now }, ends_at: { $gt: now } }, { take: 5, order: { starts_at: "ASC" } })
   const live = rows.find((r: any) => isLive(r, now))
-  return live ? renderOf(live) : null
+  return live ? { id: live.id, state: live.state, starts_at: live.starts_at, ends_at: live.ends_at, overlay: Overlay.parse(live.overlay) as any } : null
 }
 
 /** A campaign preview (token from campaigns.preview_link): its overlay regardless of state and window. */

@@ -3,13 +3,14 @@ import { storeTenant } from "../_tenant"
 import { sendError } from "../../../../lib/foulad/http"
 import { publicSite } from "../../../../lib/foulad/website"
 import { featureEnabled } from "../../../../lib/foulad/feature-flags"
-import { previewCampaign, publicCampaign } from "../../../../lib/foulad/campaigns"
+import { liveCampaignRecord, previewCampaign, renderExtras } from "../../../../lib/foulad/campaigns"
 
 /**
  * GET /store/sedra/site?preview=<token> — the published website configuration (or the draft with a preview token).
- * Additive (D5, SEDRA_CAMPAIGNS on): `site.campaign` is the campaign overlay live now ({ id, overlay, on_accent,
- * starts_at, ends_at, limits } or null), checked at read time so it starts and ends on time even if the job is late;
- * `?campaign_preview=<token>` shows one campaign's overlay whatever its dates (no-store). Flag off: no field.
+ * Additive (D5, SEDRA_CAMPAIGNS on): `site.campaign` is the campaign overlay live now, through the site resolver's
+ * overlay slot ({ id, overlay, starts_at, ends_at } plus on_accent and limits, or null). The window is checked at read
+ * time so it starts and ends on time even if the job is late. `?campaign_preview=<token>` shows one campaign's overlay
+ * whatever its dates (no-store). Flag off: no field (the response is unchanged).
  */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
@@ -22,8 +23,12 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     // Targeted at the Sedra storefront edge cache, whose keys carry the publishable key (Vary); generic shared caches stay excluded by `private`.
     res.setHeader("Sedra-Edge-Cache-Control", noStore ? "no-store" : "max-age=60")
     res.setHeader("Vary", "x-publishable-api-key")
-    const site: any = await publicSite(req.scope, tenant.id, preview)
-    if (campaigns) site.campaign = campaignPreview ? await previewCampaign(req.scope, tenant.id, campaignPreview) : await publicCampaign(req.scope, tenant.id)
+    const record = campaigns && !campaignPreview ? await liveCampaignRecord(req.scope, tenant.id) : null
+    const site: any = await publicSite(req.scope, tenant.id, preview, record)
+    if (campaigns) {
+      if (campaignPreview) site.campaign = await previewCampaign(req.scope, tenant.id, campaignPreview)
+      else site.campaign = site.campaign ? { ...site.campaign, ...renderExtras(site.campaign.overlay) } : null
+    }
     res.json({ site })
   } catch (e) {
     sendError(res, e)

@@ -6,6 +6,7 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { deprovision, edgeConfigured, provisionCustomHostname, provisionSubdomain } from "./edge"
 import { activeModules, entitlementsOf } from "./business-modules"
+import { LATEST, MANIFESTS, legacyTheme, resolveSite, validateStarterSections, type LegacyTheme, type PublicSite, type SiteOverlay } from "./themes"
 
 /**
  * Merchant websites: configuration-driven (validated sections, no custom code), rendered by the shared storefront.
@@ -87,24 +88,16 @@ export type SiteConfigT = z.infer<typeof SiteConfig>
 
 /* ------------------------------------------------------------------ themes */
 
-export type Theme = { id: string; version: number; name: string; description: string; layout: "grid" | "editorial"; modules: string[]; sections: string[]; defaults: { colors: Record<string, string>; radius: string; font_latin: string; font_arabic: string } }
+export type Theme = LegacyTheme
 const ALL = ["hero", "announcement", "product_collection", "service_list", "booking_cta", "text", "image_banner", "locations", "contact", "faq", "gallery", "features", "split", "category_grid", "testimonials", "cta_band"]
-export const THEMES: Theme[] = [
-  { id: "retail", version: 1, name: "Retail", description: "Product-first store with collections and banners.", layout: "grid", modules: ["commerce.physical"], sections: ALL.filter((s) => !["service_list", "booking_cta"].includes(s)),
-    defaults: { colors: { primary: "#111111", accent: "#C9A227", background: "#FFFFFF", surface: "#F5F5F7", text: "#1D1D1F", muted: "#6E6E73" }, radius: "8px", font_latin: "Figtree", font_arabic: "Tajawal" } },
-  { id: "services", version: 1, name: "Services", description: "Appointment-first site: services, team and booking calls to action.", layout: "editorial", modules: ["reservations"], sections: ALL.filter((s) => s !== "product_collection"),
-    defaults: { colors: { primary: "#1E3A5F", accent: "#2E86AB", background: "#FFFFFF", surface: "#F4F7FA", text: "#14213D", muted: "#5C6B7A" }, radius: "12px", font_latin: "Figtree", font_arabic: "Tajawal" } },
-  { id: "salon", version: 1, name: "Salon and wellness", description: "Soft editorial look for salons, spas and wellness studios.", layout: "editorial", modules: ["reservations"], sections: ALL,
-    defaults: { colors: { primary: "#6B4E3D", accent: "#C8A27A", background: "#FBF7F3", surface: "#FFFFFF", text: "#2E2420", muted: "#8A7A70" }, radius: "16px", font_latin: "Figtree", font_arabic: "Tajawal" } },
-  { id: "boutique", version: 1, name: "Boutique", description: "Elegant serif headings, generous spacing and soft motion for premium products.", layout: "editorial", modules: ["commerce.physical"], sections: ALL.filter((s) => !["service_list", "booking_cta"].includes(s)),
-    defaults: { colors: { primary: "#1C1917", accent: "#B08D57", background: "#FAF8F5", surface: "#FFFFFF", text: "#1C1917", muted: "#78716C" }, radius: "4px", font_latin: "Playfair Display", font_arabic: "Amiri" } },
-  { id: "cafe", version: 1, name: "Cafe and food", description: "Warm, appetising layout for tea, coffee, sweets and food brands.", layout: "grid", modules: ["commerce.physical"], sections: ALL,
-    defaults: { colors: { primary: "#3F2A1D", accent: "#E0A458", background: "#FFFBF5", surface: "#F7EFE5", text: "#2B1D14", muted: "#7A6A5D" }, radius: "14px", font_latin: "DM Sans", font_arabic: "Tajawal" } },
-  { id: "noir", version: 1, name: "Noir", description: "Dark premium look with gold accents and bold imagery.", layout: "editorial", modules: ["commerce.physical"], sections: ALL,
-    defaults: { colors: { primary: "#0B0B0C", accent: "#D4AF37", background: "#111113", surface: "#1A1A1D", text: "#F4F1EA", muted: "#A9A39A" }, radius: "2px", font_latin: "Figtree", font_arabic: "Noto Kufi Arabic" } },
-  { id: "hybrid", version: 1, name: "Hybrid", description: "Products and bookable services together.", layout: "grid", modules: ["commerce.physical", "reservations"], sections: ALL,
-    defaults: { colors: { primary: "#000000", accent: "#5E5CE6", background: "#FFFFFF", surface: "#F5F5F7", text: "#1D1D1F", muted: "#6E6E73" }, radius: "10px", font_latin: "Figtree", font_arabic: "Tajawal" } },
-]
+/**
+ * Themes come from the theme manifests (themes/manifests/<id>/<version>.json), projected onto the legacy theme object
+ * that Sedra-Apple decodes. The seven original themes are version 1 manifests with identical values.
+ */
+export const THEMES: Theme[] = LATEST.map(legacyTheme)
+// Every starter section must be a valid section, and every theme may only list known section types (boot check).
+validateStarterSections(MANIFESTS, Section)
+for (const t of THEMES) for (const s of t.sections) if (!ALL.includes(s)) throw new Error(`Theme ${t.id} lists an unknown section type "${s}"`)
 export const themeOf = (id: string) => THEMES.find((t) => t.id === id)
 const SECTION_MODULE: Record<string, string> = { product_collection: "commerce.physical", service_list: "reservations", booking_cta: "reservations" }
 
@@ -246,17 +239,19 @@ export async function rollback(c: C, tenantId: string, version: number, actor: s
   return publish(c, tenantId, actor, `rollback to version ${version}`)
 }
 
-/** Public, customer-safe configuration (published, or draft with a valid preview token). */
-export async function publicSite(c: C, tenantId: string, previewToken?: string) {
+/** Public, customer-safe configuration (published, or draft with a valid preview token), through the site resolver. */
+export async function publicSite(c: C, tenantId: string, previewToken?: string, overlay: SiteOverlay | null = null) {
   const site = await getSite(c, tenantId)
   const theme = themeOf(site.theme_id)!
+  let base: PublicSite
   if (previewToken) {
     const ok = site.preview_token_hash && site.preview_expires_at && new Date(site.preview_expires_at) > new Date() && crypto.timingSafeEqual(Buffer.from(sha(previewToken)), Buffer.from(site.preview_token_hash))
     if (!ok) throw new FouladError("unauthenticated", "Invalid or expired preview token")
-    return { mode: "preview", theme: { id: theme.id, version: theme.version, layout: theme.layout }, config: site.draft }
-  }
-  if (!site.published) return { mode: "unpublished", theme: { id: theme.id, version: theme.version, layout: theme.layout }, config: null }
-  return { mode: "published", version: site.published_version, published_at: site.published_at, theme: { id: theme.id, version: theme.version, layout: theme.layout }, config: site.published }
+    base = { mode: "preview", theme: { id: theme.id, version: theme.version, layout: theme.layout }, config: site.draft }
+  } else if (!site.published) base = { mode: "unpublished", theme: { id: theme.id, version: theme.version, layout: theme.layout }, config: null }
+  else base = { mode: "published", version: site.published_version, published_at: site.published_at, theme: { id: theme.id, version: theme.version, layout: theme.layout }, config: site.published }
+  // Overlay slot (layer 3): the business's live campaign record (campaigns.ts liveCampaignRecord), or null.
+  return resolveSite(base, overlay)
 }
 
 /* ------------------------------------------------------------------ domains */

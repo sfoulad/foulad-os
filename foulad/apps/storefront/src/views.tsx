@@ -3,8 +3,10 @@ import { raw } from "hono/html"
 import { money, loc, fmt, type Dict, type Locale } from "./i18n"
 import { FooterSite, Pic, localizedName, tx } from "./site"
 import { totalsLines } from "./totals"
+import { resolveRender, variantClasses, type RenderModel } from "./theme"
+import { CampaignBar, campaignCss, liveCampaign } from "./campaign"
 
-export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean }
+export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean; render?: RenderModel; campaignPreview?: boolean }
 
 const FONTS: Record<string, string> = {
   Inter: "Inter:wght@400;600;700",
@@ -133,9 +135,10 @@ const I = {
 
 export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?: object; children?: Child; canonical?: string }> = ({ ctx, title, description, jsonLd, children, canonical }) => {
   const tn = ctx.tenant
-  // Design tokens come from the website configuration being shown (published, or the draft in a preview).
-  const b = ctx.site?.branding
-  const theme = b ? { ...(tn.theme ?? {}), colors: b.colors, radius: b.radius, font_latin: b.font_latin, font_arabic: b.font_arabic, heading_font: b.heading_font, gradient: b.gradient, button_style: b.button_style, type_scale: b.type_scale, motion: b.motion, header: b.header } : tn.theme ?? {}
+  // Design tokens and variants come from the site resolver (theme manifest, then the website configuration being
+  // shown: published, or the draft in a preview).
+  const r = ctx.render ?? resolveRender(tn, ctx.site ? { mode: "published", config: ctx.site } : null)
+  const theme = r.theme
   const fonts = [...new Set([theme.font_latin ?? "Inter", theme.font_arabic ?? "IBM Plex Sans Arabic", theme.heading_font].filter(Boolean))].map((f) => FONTS[f as string]).filter(Boolean)
   const other: Locale = ctx.locale === "ar" ? "en" : "ar"
   const site = ctx.site
@@ -143,6 +146,8 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
   const logoUrl = site?.branding?.logo_url ?? null
   const announce = site ? tx(ctx.locale, site.announcement) : tn.content?.announcement?.[ctx.locale]
   const ogImage = site?.seo?.image_url ?? null
+  // The campaign overlay slot (D5): rendered only while a campaign is live; otherwise nothing changes.
+  const cmp = liveCampaign(r.campaign, Date.now(), ctx.campaignPreview)
   return (
     <>
     {raw("<!doctype html>")}
@@ -166,12 +171,13 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />
         {fonts.length ? <link rel="stylesheet" href={`https://fonts.googleapis.com/css2?${fonts.map((f) => `family=${f}`).join("&")}&display=swap`} /> : null}
         <style>{raw(themeCss(theme) + BASE_CSS)}</style>
+        {cmp ? <style>{raw(campaignCss(cmp, theme.colors?.accent))}</style> : null}
         {jsonLd ? <script type="application/ld+json">{raw(JSON.stringify(jsonLd).replace(/</g, "\\u003c"))}</script> : null}
       </head>
-      <body class={`layout-${theme.layout ?? "grid"} motion-${theme.motion ?? "subtle"}`}>
+      <body class={`layout-${theme.layout ?? "grid"} motion-${theme.motion ?? "subtle"}${variantClasses(r.variants)}`}>
         <a class="sr" href="#main">Skip to content</a>
         {ctx.preview ? <div class="bar preview">{ctx.locale === "ar" ? "معاينة: هذه التغييرات لم تُنشر بعد." : "Preview: these changes are not published yet."}</div> : null}
-        {announce ? <div class="bar">{announce}</div> : null}
+        {cmp ? <CampaignBar c={cmp} l={ctx.locale} /> : announce ? <div class="bar">{announce}</div> : null}
         <header class={`site${theme.header?.style && theme.header.style !== "solid" ? ` hdr-${theme.header.style}` : ""}${theme.header?.sticky !== false ? " sticky" : ""}`}>
           <div class="wrap hdr">
             <a class="logo" href="/">{logoUrl ? <img src={logoUrl} alt={logo} height="36" /> : logo}</a>

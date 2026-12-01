@@ -226,8 +226,11 @@ medusaIntegrationTestRunner({
         const id = d.data.data.id
         const req = await inv("campaigns.schedule", { id, if_revision: 1 })
         expect(req.data.status).toBe("pending_approval")
-        await markPendingApproval(c, req.data.approval_id) // the subscriber does this asynchronously; idempotent
+        // The subscriber marks it asynchronously; a concurrent second mark is harmless (idempotent).
+        await Promise.all([markPendingApproval(c, req.data.approval_id), markPendingApproval(c, req.data.approval_id)])
         expect((await api.get(`${P("campco")}/campaigns/${id}`, H(ctx.tok_viewer))).data.state).toBe("pending_approval")
+        const hist = (await api.get(`${P("campco")}/campaigns/${id}/history`, H(ctx.tok_viewer))).data.events
+        expect(hist.filter((e: any) => e.to === "pending_approval")).toHaveLength(1)
         const apr = (await (c.resolve(AGENT_GOVERNANCE_MODULE) as any).listApprovalRequests({ id: req.data.approval_id }, { take: 1 }))[0]
         expect(apr).toMatchObject({ capability: "campaigns.schedule", status: "pending" })
 
