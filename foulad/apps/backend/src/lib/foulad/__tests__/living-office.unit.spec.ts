@@ -281,7 +281,7 @@ describe("living office: feed contract", () => {
     const on = setup()
     await on.c.resolve("foulad_business_memory").createWorkspaceSettings({ tenant_id: "ten_a", office: { specialists: { finance: { display_name: "Omar", palette: { shirt: 3 } } }, seasonal_decorations: true, revision: 1 } })
     const f = await run("office.feed", manager(on.c), {})
-    expect(f.specialists.find((x: any) => x.key === "finance")).toMatchObject({ name: "Omar", palette: { shirt: 3 }, default_name: { en: "Zain", ar: "زين" }, role: { en: "Finance & Payments", ar: "المالية" } })
+    expect(f.specialists.find((x: any) => x.key === "finance")).toMatchObject({ name: "Omar", palette: { shirt: 3 }, default_name: { en: "Zain", ar: "زين" }, role: { en: "Finance", ar: "المالية" } })
     expect(f.seasonal_decorations).toBe(true)
   })
 
