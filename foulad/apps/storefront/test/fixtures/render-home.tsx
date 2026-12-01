@@ -6,6 +6,7 @@
 import { Layout, type Ctx } from "../../src/views"
 import { Sections } from "../../src/site"
 import { t } from "../../src/i18n"
+import { resolveRender } from "../../src/theme"
 
 const img = (n: number) => `https://media.sedra.one/media/qa-shop/uploads/${String(n).padStart(16, "0")}-o.jpg`
 export const PRODUCTS = Array.from({ length: 8 }, (_, i) => ({
@@ -55,7 +56,7 @@ export function siteFor(theme: ThemeFixture, extra: Record<string, unknown> = {}
 export function renderHome(theme: ThemeFixture, locale: "en" | "ar", siteResponse?: any) {
   const site = siteResponse ?? { mode: "published", version: 3, theme: { id: theme.id, version: 1, layout: theme.layout }, config: siteFor(theme) }
   const tenant = { id: "ten_qa", name: "QA Shop", name_ar: "متجر الاختبار", region_id: "reg_1", currency_code: "bhd", default_locale: "en", demo_data: false, theme: { colors: theme.defaults.colors, radius: theme.defaults.radius, font_latin: theme.defaults.font_latin, font_arabic: theme.defaults.font_arabic, layout: theme.layout, logo_text: { en: "QA Shop" } }, content: {} }
-  const ctx: Ctx = { tenant, locale, t: t(locale), path: "/", cartCount: 2, loggedIn: false, origin: "https://sedra.one/qa-shop", site: site.config, preview: site.mode === "preview" } as any
+  const ctx: Ctx = { tenant, locale, t: t(locale), path: "/", cartCount: 2, loggedIn: false, origin: "https://sedra.one/qa-shop", site: site.config, preview: site.mode === "preview", render: resolveRender(tenant, site) }
   const sections = site.config.home.sections
   const products: Record<number, any[]> = {}
   sections.forEach((s: any, i: number) => { if (s.type === "product_collection") products[i] = s.category_id ? PRODUCTS.slice(0, 4) : PRODUCTS })
