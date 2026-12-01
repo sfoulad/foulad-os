@@ -1,5 +1,15 @@
 # Sedra changelog
 
+## Unreleased (D1: customer requests reach the business)
+
+- Fix: shoppers' cancellation and return requests (`POST /sedra/customer/account/orders/{id}/request`) were stored on the order but reached no one. Each request is now notified once (type `customer_request`, sender `sales` for cancellations and `support` for returns, requires action until a person acts, en/ar text) to the business's managers and owners (and the vendor's team on marketplace orders).
+- Lifecycle `requested -> in_review -> accepted | declined -> resolved` with an append-only history (who, when, why), internal notes and an audit row per change.
+- New capabilities (Sedra app, Agent API and MCP through the registry): `orders.customer_requests.list`, `.get`, `.update` (in_review, internal note; open to AI assistants) and `.decide` (accept, decline, resolve; a person's decision, a proposal for AI assistants). Accepting a cancellation runs `orders.cancel`; `orders.cancel` also resolves an open cancellation request. No new money path and no customer messaging.
+- Additive: `orders.get` / `orders.list` rows add `customer_requests[]` and `open_customer_requests` (one query per page); the shopper's `requests[]` adds `updated_at`, `open`, `status_label` and `kind_label`; `can_request_*` stay false while a request is in review or accepted.
+- Storage: order metadata (`customer_requests` unchanged plus `updated_at`; staff-only `sedra_customer_requests`), compare-and-swap writes, no migration. Requests stored before this change appear as `requested` (`legacy_record: true`). Store order routes strip the staff key.
+- Storefront: My Account order page shows the request status in English and Arabic with the last update.
+- Contract: `docs/contracts/customer-requests.md`.
+
 ## Unreleased (Theme Store v1, part 2: Essential, Editorial and Market)
 
 - Three new themes as manifests: Essential (small catalogue, fastest path to buy), Editorial (the product is the story) and Market (many categories, repeat buying). They are listed after the seven existing themes in `website.schema` and `GET /sedra/app/themes`, so the current Apple ThemeChooser lists and applies them unchanged. `website.apply_template` builds their starter sections from real data only.

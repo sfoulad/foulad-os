@@ -1,3 +1,4 @@
+jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
 import {
   OPEN_STATUSES, ROLE_FOR_KIND, STAFF_KEY, TRANSITIONS, customerView, fullRequests, matches, merchantView, requestSummary,
 } from "../customer-requests"
@@ -5,6 +6,8 @@ import { redactStoreOrderBody } from "../store-order-redaction"
 import { actionRefOf, prominenceOf, targetOf } from "../notification-meta"
 import { specialistForNotification } from "../office"
 import { withholdContact } from "../ai-disclosure"
+import { describeCapability, getCapability } from "../capabilities"
+import { approvalPresentation } from "../approval-kinds"
 
 /** Customer request lifecycle: pure rules (storage, views, redaction, notification routing). */
 describe("customer requests", () => {
@@ -89,5 +92,19 @@ describe("customer requests", () => {
     expect(prominenceOf(d)).toEqual({ severity: "info", requires_action: true })
     expect(specialistForNotification(d)).toBe("sales")
     expect(specialistForNotification({ ...d, kind: "return" })).toBe("support")
+  })
+
+  it("capabilities: reads for everyone incl. vendor seats; update open to AI; decide is a person's decision (AI: proposal)", () => {
+    const d = (n: string) => describeCapability(getCapability(n)!)
+    expect(d("orders.customer_requests.list")).toMatchObject({ action: "read", min_role: "viewer", vendor_aware: true, requires_approval: false, returns_untrusted_content: true })
+    expect(d("orders.customer_requests.get")).toMatchObject({ action: "read", vendor_aware: true })
+    expect(d("orders.customer_requests.update")).toMatchObject({ action: "write", min_role: "operator", vendor_aware: false, requires_approval: false, human_only: false })
+    expect(d("orders.customer_requests.decide")).toMatchObject({ action: "write", min_role: "manager", vendor_aware: false, requires_approval: true, approval_executes_as: "approver" })
+    // MCP tools need strict object schemas (tools/list check S1), also for the refined update input.
+    for (const n of ["list", "get", "update", "decide"]) {
+      const sc = d(`orders.customer_requests.${n}`).input_schema
+      expect([n, sc.type, sc.additionalProperties]).toEqual([n, "object", false])
+    }
+    expect(approvalPresentation({ capability: "orders.customer_requests.decide", tenant_id: "ten_1", input: { order_id: "order_1", request_id: "creq_x1" } })).toMatchObject({ kind: "config_change", target: { type: "order", id: "order_1" }, summary: { en: "Customer request: review the proposed decision" } })
   })
 })
