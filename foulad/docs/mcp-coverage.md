@@ -62,7 +62,7 @@ Totals: 197 merchant capabilities; 178 available to AI (23 only as approvals or 
 | catalog | `catalog.variants.create` | yes (invoke) | yes | yes | operator | AI: approval for new variants of a published product; dry_run + idempotency | - | core, merchant-ai |
 | catalog | `catalog.variants.delete` | yes (invoke) | yes | approval | manager | AI: approval | - | core, merchant-ai |
 | catalog | `catalog.variants.update` | yes (invoke) | yes | yes | operator | AI: approval for price changes; dry_run + idempotency | - | core, merchant-ai |
-| checkout | `checkout.settings.get` | yes (`GET checkout-settings`) | yes | yes | viewer | - | - | - |
+| checkout | `checkout.settings.get` | yes (`GET checkout-settings`, `GET vat`) | yes | yes | viewer | - | - | - |
 | checkout | `checkout.settings.set` | yes (`POST checkout-settings`) | yes | proposal | manager | AI: approval, runs as the approving person | - | - |
 | customers | `customers.get` | yes (`GET customers/[id]`) | yes | yes | viewer | - | - | merchant-ai |
 | customers | `customers.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check |
@@ -239,6 +239,7 @@ Totals: 197 merchant capabilities; 178 available to AI (23 only as approvals or 
 | `POST payments/accounts/[id]/remove` | Payment gateway credentials and activation are owner actions in the Sedra app; secrets never reach AI. |
 | `POST payments/accounts/[id]/verify` | Payment gateway credentials and activation are owner actions in the Sedra app; secrets never reach AI. |
 | `GET payments/records/[id]/attachment` | Payment receipts are private documents downloaded by authorized staff in the Sedra app. |
+| `POST vat` | Recording a VAT registration is a tax declaration made by the business owner in the Sedra app; AI can read it with checkout.settings.get. |
 | `POST website/address` | Changing the free sedra.one address changes the public URL; owner action in the Sedra app. |
 | `GET orders/[id]/location-shares` | Shared location links reveal a customer's address; they are created and managed by people in the Sedra app. |
 | `POST orders/[id]/location-shares` | Shared location links reveal a customer's address; they are created and managed by people in the Sedra app. |

@@ -149,6 +149,10 @@ module.exports = defineConfig({
         ],
       },
     },
+    // VAT only for VAT-registered businesses: tp_sedra_vat (src/modules/tax-sedra). Registered before the Bahrain tax
+    // region points at it (next release), so no serving build meets a provider it does not know.
+    // tp_system stays registered (built in): the region uses it until the switch, and for a rollback.
+    { resolve: "@medusajs/medusa/tax", options: { providers: [{ resolve: "./src/modules/tax-sedra", id: "vat" }] } },
     { resolve: "@medusajs/medusa/auth", options: { providers: authProviders } },
     ...redisModules,
     ...(fileModule ? [fileModule] : []),

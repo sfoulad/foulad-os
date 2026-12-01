@@ -23,6 +23,12 @@ export const SANDBOX_PROVIDER_ID = "pp_sedra_sandbox"
 /** Earlier id of the same sandbox provider; still registered for existing data. */
 export const LEGACY_SANDBOX_PROVIDER_ID = "pp_foulad-sandbox_foulad-sandbox"
 export const BAHRAIN_VAT_RATE = 10 // Bahrain standard VAT rate (%) since 1 Jan 2022.
+/**
+ * Sedra tax provider: applies the rate only to VAT-registered businesses (src/modules/tax-sedra, lib/foulad/vat.ts).
+ * Registered from this release; the Bahrain tax region is switched to it in the next release, once every running
+ * build knows the provider (a region pointing at a provider the serving build lacks fails every tax calculation).
+ */
+export const SEDRA_TAX_PROVIDER_ID = "tp_sedra_vat"
 
 /** Idempotently prepares platform-wide defaults: BHD store currency, Bahrain region, VAT, shipping profile. */
 export async function ensurePlatformBase(container: Container) {
