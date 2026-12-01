@@ -150,8 +150,10 @@ binding, belongs to `…/mcp`, where those clients started. A Sedra API credenti
      means `add`; pending only with `activate_on_exchange`), and a gateway with these fields needs a Core that
      accepts them.
 6. The connection appears in the Sedra app, where permissions can be changed and it can be disconnected at any time.
-   Permission changes apply on the assistant's next call (Core checks every call; the tool list refreshes within a
-   minute).
+   Permission changes apply on the assistant's next call (Core checks every call). The gateway advertises
+   `tools.listChanged`: once the session's usable tools differ from what it last listed (for example View changed
+   to Edit), it sends `notifications/tools/list_changed` with its next answer (the catalogue is re-read at most every
+   minute), so the assistant lists its tools again without reconnecting.
 
 The **one-time connect code** from the Sedra app stays as an alternative, under "Have a connect code from the Sedra
 app?". Developers can still use a Sedra API credential.

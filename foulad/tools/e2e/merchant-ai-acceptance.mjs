@@ -65,8 +65,25 @@ await check("catalog: new merchant tools are offered; money tools are proposals;
   const by = Object.fromEntries(r.json.capabilities.map((c) => [c.name, c]))
   for (const n of ["reports.business_overview", "reports.product_performance", "finance.sales_report", "finance.offline_summary", "website.schema", "website.apply_template", "website.diff", "media.import_url", "media.upload_url.create", "customers.search", "orders.shipment.create", "delivery.options.update"]) assert(by[n]?.usable, `${n} not usable`)
   assert(by["payments.record"].usable && by["payments.record"].requires_approval && by["payments.record"].approval_executes_as === "approver", "payments.record must be a proposal")
-  for (const n of ["team.members.set_role", "team.permissions.set", "payments.offline_methods.set"]) assert(!by[n].usable, `${n} offered to AI`)
+  for (const n of ["team.members.set_role", "team.permissions.set"]) assert(!by[n].usable, `${n} offered to AI`)
+  // Offline payment methods (cash on delivery, ...): AI may only PROPOSE; an owner approves and it runs as the owner.
+  const om = by["payments.offline_methods.set"]
+  assert(om.usable && om.requires_approval && om.approval_executes_as === "approver", "payments.offline_methods.set must be an owner-approved proposal")
   assert(by["reports.business_overview"].domain === "reports", "domain")
+})
+
+await check("offline payment methods: AI proposes, nothing changes until an owner approves; bank details never from AI", async () => {
+  const before = (await ai("payments.offline_methods.get")).json.data.methods
+  const p = await ai("payments.offline_methods.set", { methods: { cash_on_delivery: { enabled: !before.find((m) => m.method === "cash_on_delivery").enabled } } }, true)
+  assert(p.status === 202 && p.json.status === "pending_approval", `proposal ${p.status} ${JSON.stringify(p.json).slice(0, 200)}`)
+  const after = (await ai("payments.offline_methods.get")).json.data.methods
+  assert(JSON.stringify(after) === JSON.stringify(before), "methods changed before approval")
+  const ap = (await http("GET", "/sedra/app/approvals", { token: owner })).json.approvals.find((a) => a.id === p.json.approval_id)
+  assert(ap && ap.capability === "payments.offline_methods.set", JSON.stringify(ap).slice(0, 200))
+  const rej = await http("POST", `/sedra/app/approvals/${p.json.approval_id}/decide`, { token: owner, body: { decision: "reject" } })
+  assert(rej.json.status === "rejected", JSON.stringify(rej.json).slice(0, 200))
+  const bank = await ai("payments.offline_methods.set", { methods: { bank_transfer: { enabled: true, bank: { bank_name: "QA Bank", account_name: "QA", iban: "BH67BMAG00001299123456" } } } }, true)
+  assert(!bank.json.ok && bank.json.error?.details?.reason === "bank_details_human_only", `bank from AI ${bank.status}`)
 })
 
 await check("business overview: per-currency sales with comparison, attention, top products, website status", async () => {
