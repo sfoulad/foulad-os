@@ -11,7 +11,7 @@ const KIND: Record<string, string> = {
   "catalog.products.delete": "destructive", "catalog.variants.delete": "destructive",
   "orders.refund": "refund", "orders.cancel": "destructive",
   "payments.record": "payment_proposal", "payments.refund_record": "payment_proposal", "payments.confirm": "payment_proposal", "payments.reverse": "payment_proposal",
-  "inventory.levels.set": "inventory_adjustment", "bookings.cancel_request": "destructive",
+  "inventory.levels.set": "inventory_adjustment", "inventory.levels.bulk_set": "inventory_adjustment", "bookings.cancel_request": "destructive",
   // Campaigns (D5): scheduling reuses the website publishing review (no new kind reaches the apps).
   "campaigns.schedule": "website_publish", "campaigns.cancel": "config_change", "campaigns.retry": "config_change",
 }

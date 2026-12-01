@@ -18,7 +18,7 @@ const GATEWAY_FIELDS = {
  * `destructive` / `open_world` on a capability explicitly; otherwise the capability name decides. Additive creates and
  * draft edits are not destructive. Enforced by test/tool-annotations.test.mjs for every current and future tool.
  */
-const DESTRUCTIVE = /(^|[._])(delete|remove|cancel|refund|reverse|void|unpublish|revoke|rollback|discard|deactivate|disable|archive|withdraw|leave|suspend|levels[._]set|bulk[._]update|set[._]status|reschedule|no[._]show|publish|moderate)([._]|$)/
+const DESTRUCTIVE = /(^|[._])(delete|remove|cancel|refund|reverse|void|unpublish|revoke|rollback|discard|deactivate|disable|archive|withdraw|leave|suspend|levels[._]set|bulk[._]set|bulk[._]update|set[._]status|reschedule|no[._]show|publish|moderate)([._]|$)/
 const OPEN_WORLD = /(^|[._])(import_url|fetch_url|web_)/
 export const isDestructive = (c: Pick<CapabilityDescriptor, "name" | "action"> & { destructive?: boolean }) =>
   c.action === "read" ? false : typeof c.destructive === "boolean" ? c.destructive : c.action === "sensitive" || DESTRUCTIVE.test(c.name)
