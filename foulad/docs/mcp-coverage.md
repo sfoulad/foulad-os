@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 229 merchant capabilities; 206 available to AI (27 only as approvals or proposals); 23 people only.
+Totals: 230 merchant capabilities; 207 available to AI (27 only as approvals or proposals); 23 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -71,6 +71,7 @@ Totals: 229 merchant capabilities; 206 available to AI (27 only as approvals or 
 | campaigns | `campaigns.schedule` | yes (`POST campaigns/[id]/schedule`) | yes | approval | manager | AI: approval | - | - |
 | campaigns | `campaigns.update` | yes (`PATCH campaigns/[id]`) | yes | yes | manager | dry_run + idempotency | - | - |
 | catalog | `catalog.categories.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | qa-fixtures |
+| catalog | `catalog.categories.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | - |
 | catalog | `catalog.categories.list` | yes (invoke) | yes | yes | viewer | - | - | qa-fixtures |
 | catalog | `catalog.prices.bulk_update` | yes (invoke) | yes | approval | manager | AI: approval | - | acceptance |
 | catalog | `catalog.products.create` | yes (invoke) | yes | yes | operator | AI: approval for creating a product as published; dry_run + idempotency | - | acceptance, app, purchase-journey, qa-fixtures |
