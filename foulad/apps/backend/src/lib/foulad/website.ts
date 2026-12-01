@@ -6,7 +6,11 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { deprovision, edgeConfigured, provisionCustomHostname, provisionSubdomain } from "./edge"
 import { activeModules, entitlementsOf } from "./business-modules"
-import { LATEST, MANIFESTS, legacyTheme, resolveSite, validateStarterSections, type LegacyTheme, type PublicSite, type SiteOverlay } from "./themes"
+import { scanUnsafe, type DraftIssue } from "./apple-fm/safety"
+import { limitIssues, limitsFor, siteLimitIssues, translationWarnings } from "./apple-fm/limits"
+import { AI_SITE_KEYS, CampaignOverlayDraft, CopyDraft, accentReadable, isAiAssisted, type AssistedBy, type GenerationTarget } from "./apple-fm/shapes"
+import { aiLinkIssues, imageUrlIssues, referenceIssues, resolveMediaIds } from "./apple-fm/resolve"
+import { LATEST, MANIFESTS, legacyTheme, manifestOf, resolveSite, validateStarterSections, type LegacyTheme, type PublicSite, type SiteOverlay } from "./themes"
 
 /**
  * Merchant websites: configuration-driven (validated sections, no custom code), rendered by the shared storefront.
@@ -174,7 +178,8 @@ export function withIds(cfg: SiteConfigT): SiteConfigT {
 /** Validation issues with JSON-pointer paths (for example /home/sections/2/title/en). */
 export const issuesOf = (err: z.ZodError) => err.issues.slice(0, 50).map((x) => ({ pointer: "/" + x.path.map(String).join("/"), message: x.message, code: x.code }))
 
-export type ChangedBy = { type: string; id: string; name?: string | null; channel?: string | null }
+/** `assisted_by` (additive, 2026-12-01): "on_device" | "cloud" | "template" | "manual" when AI or a template helped. */
+export type ChangedBy = { type: string; id: string; name?: string | null; channel?: string | null; assisted_by?: AssistedBy | null }
 
 export async function updateDraft(c: C, tenantId: string, patch: Record<string, unknown>, themeId?: string, ifRevision?: string | null, changedBy?: ChangedBy) {
   const site = await getSite(c, tenantId)
@@ -396,4 +401,124 @@ export async function discardDraft(c: C, tenantId: string, changedBy?: ChangedBy
   const [v] = await c.resolve(WEBSITE_MODULE).listWebsiteVersions({ tenant_id: tenantId, version: site.published_version }, { take: 1 })
   const updated = await writeSiteJson(c, site.id, { draft: site.published }, { ...(v ? { theme_id: v.theme_id, theme_version: v.theme_version } : {}), draft_changed_by: changedBy ? { ...changedBy, at: new Date().toISOString(), action: "discarded" } : null })
   return { draft_revision: draftRevision(updated.draft), published_version: site.published_version }
+}
+
+/* ------------------------------------------------------------------ validate (D7; docs/contracts/apple-fm.md) */
+
+export type ValidateDraftInput = { target?: GenerationTarget; patch: unknown; theme_id?: string | null; if_revision?: string | null; assisted_by?: AssistedBy | null }
+
+/** Compatibility problems with JSON pointers (same rules as checkCompat, which publish enforces). */
+function compatIssues(theme: Theme, cfg: SiteConfigT, active: Set<string>): DraftIssue[] {
+  const out: DraftIssue[] = []
+  const check = (s: SectionT, path: string) => {
+    if (!theme.sections.includes(s.type)) out.push({ pointer: `${path}/type`, code: "unsupported_section", message: `The ${theme.name} theme does not support "${s.type}" sections` })
+    const m = SECTION_MODULE[s.type]
+    if (m && !active.has(m)) out.push({ pointer: `${path}/type`, code: "module_inactive", message: `"${s.type}" needs the ${m} module to be active` })
+  }
+  cfg.home.sections.forEach((s, i) => check(s, `/home/sections/${i}`))
+  cfg.pages.forEach((p, i) => p.sections.forEach((s, j) => check(s, `/pages/${i}/sections/${j}`)))
+  const seen = new Set<string>()
+  cfg.pages.forEach((p, i) => { if (seen.has(p.slug)) out.push({ pointer: `/pages/${i}/slug`, code: "duplicate_slug", message: "Page slugs must be unique" }); seen.add(p.slug) })
+  return out
+}
+
+/**
+ * Validates an AI (or any) draft change WITHOUT writing anything: not the draft, not a website row, not a version.
+ * Runs every check the update_draft dry run skips: content safety (no HTML, CSS, scripts or templates), media ids
+ * resolved from the business's library and image URLs limited to it, the full website schema, theme and module
+ * compatibility (what publish enforces), references to the business's own products, categories and services, and
+ * the mobile-first generation limits (errors for AI-assisted changes, warnings for people). A valid result carries
+ * `normalized_patch`, which the app sends unchanged to update_draft (with assisted_by); publishing stays an approval.
+ */
+export async function validateDraft(c: C, tenantId: string, input: ValidateDraftInput, scope: { vendorId?: string | null } = {}) {
+  const target: GenerationTarget = input.target ?? "site"
+  const [row] = await c.resolve(WEBSITE_MODULE).listWebsites({ tenant_id: tenantId }, { take: 1 })
+  let draft: any = row?.draft ?? null
+  let themeId: string | undefined = row?.theme_id
+  if (!row) {
+    // No website yet: validate against the default draft getSite would create, without creating it.
+    const t = await c.resolve(TENANT_MODULE).retrieveTenant(tenantId)
+    const mods = await activeModules(c, tenantId)
+    const th = themeOf(mods.has("commerce.physical") && mods.has("reservations") ? "hybrid" : mods.has("reservations") ? "services" : "retail")!
+    draft = defaultConfig(t, th)
+    themeId = th.id
+  }
+  const theme = themeOf(input.theme_id ?? themeId ?? "")
+  // Generation limits from the theme manifest (the site's own manifest version when the theme is unchanged).
+  const limits = limitsFor(theme ? (manifestOf(theme.id, theme.id === themeId ? row?.theme_version ?? null : null) ?? manifestOf(theme.id) ?? null) : null)
+  const ai = isAiAssisted(input.assisted_by)
+  const revision = draftRevision(row?.draft ?? null)
+  const revisionMatches = !input.if_revision || input.if_revision === revision
+  const issues: DraftIssue[] = []
+  const warnings: DraftIssue[] = []
+  const done = (normalized: unknown) => {
+    const valid = issues.length === 0
+    return { valid, target, theme_id: theme?.id ?? null, assisted_by: input.assisted_by ?? null, issues: issues.slice(0, 50), warnings: warnings.slice(0, 50), limits, normalized_patch: valid ? normalized : null, draft_revision: revision, revision_matches: revisionMatches }
+  }
+  if (!revisionMatches) warnings.push({ pointer: "", code: "revision_conflict", message: "The draft changed since it was read; update_draft will refuse this if_revision" })
+  if (!theme) { issues.push({ pointer: "/theme_id", code: "unknown_theme", message: "Unknown theme" }); return done(null) }
+  const patch = input.patch
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) { issues.push({ pointer: "", code: "invalid_type", message: "The patch must be an object" }); return done(null) }
+  issues.push(...scanUnsafe(patch))
+  if (issues.length) return done(null)
+  const media = await resolveMediaIds(c, tenantId, patch)
+  issues.push(...media.issues)
+  if (issues.length) return done(null)
+  let normalized: any = media.value
+  const existing = [draft, row?.published ?? null]
+  const limitList: DraftIssue[] = []
+
+  if (target === "site" && ai) {
+    // AI may change content only: branding, contact, social, navigation and footer stay the merchant's.
+    for (const k of Object.keys(normalized)) if (!(AI_SITE_KEYS as readonly string[]).includes(k)) issues.push({ pointer: `/${k}`, code: "key_not_allowed", message: `AI-assisted changes may only change ${AI_SITE_KEYS.join(", ")}` })
+    if (issues.length) return done(null)
+  }
+  if (target === "site") {
+    // AI patches suggest SEO texts only: keep the rest of the SEO settings (for example its image).
+    if (ai && normalized.seo && typeof normalized.seo === "object") normalized.seo = { ...(draft?.seo ?? {}), ...normalized.seo }
+    const merged = SiteConfig.safeParse({ ...(draft ?? {}), ...normalized })
+    if (!merged.success) issues.push(...issuesOf(merged.error))
+    else {
+      const touched = new Set(Object.keys(normalized))
+      for (const x of compatIssues(theme, merged.data, await activeModules(c, tenantId))) (touched.has(x.pointer.split("/")[1]) ? issues : warnings).push(x)
+      const ids = merged.data.home.sections.map((s) => s.id).filter(Boolean)
+      if (new Set(ids).size !== ids.length) warnings.push({ pointer: "/home/sections", code: "duplicate_id", message: "Section ids repeat; the server assigns new ids to the duplicates" })
+      if (merged.data.home.sections.filter((s) => s.type === "hero").length > 1) warnings.push({ pointer: "/home/sections", code: "multiple_heroes", message: "More than one hero pushes products below the first screen on mobile" })
+      normalized = Object.fromEntries(Object.keys(normalized).map((k) => [k, (merged.data as any)[k]]))
+    }
+    limitList.push(...siteLimitIssues(limits, normalized))
+  } else if (target === "section") {
+    const parsed = Section.safeParse(normalized)
+    if (!parsed.success) issues.push(...issuesOf(parsed.error))
+    else {
+      normalized = parsed.data
+      const active = await activeModules(c, tenantId)
+      if (!theme.sections.includes(parsed.data.type)) issues.push({ pointer: "/type", code: "unsupported_section", message: `The ${theme.name} theme does not support "${parsed.data.type}" sections` })
+      const m = SECTION_MODULE[parsed.data.type]
+      if (m && !active.has(m)) issues.push({ pointer: "/type", code: "module_inactive", message: `"${parsed.data.type}" needs the ${m} module to be active` })
+    }
+    limitList.push(...limitIssues(limits, normalized, [], "section"))
+  } else if (target === "campaign_overlay") {
+    const parsed = CampaignOverlayDraft.safeParse(normalized)
+    if (!parsed.success) issues.push(...issuesOf(parsed.error))
+    else {
+      normalized = parsed.data
+      if (parsed.data.accent && !accentReadable(parsed.data.accent)) issues.push({ pointer: "/accent", code: "contrast_insufficient", message: "Text on this accent colour would not reach 4.5:1 contrast" })
+      if (parsed.data.featured?.source === "category" && !parsed.data.featured.category_id) issues.push({ pointer: "/featured/category_id", code: "required", message: "Choose the category to feature" })
+    }
+    limitList.push(...limitIssues(limits, normalized, [], "overlay"))
+  } else {
+    const parsed = CopyDraft.safeParse(normalized)
+    if (!parsed.success) issues.push(...issuesOf(parsed.error))
+    else normalized = parsed.data
+    limitList.push(...limitIssues(limits, normalized, [], "copy"))
+  }
+  ;(ai ? issues : warnings).push(...limitList)
+  if (!issues.length) {
+    issues.push(...(await imageUrlIssues(c, tenantId, normalized, existing)))
+    if (ai) issues.push(...(await aiLinkIssues(c, tenantId, normalized)))
+    issues.push(...(await referenceIssues({ container: c, tenantId, vendorId: scope.vendorId ?? null }, normalized)))
+  }
+  warnings.push(...translationWarnings(normalized))
+  return done(normalized)
 }

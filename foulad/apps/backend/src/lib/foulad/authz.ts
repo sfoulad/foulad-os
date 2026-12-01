@@ -5,6 +5,9 @@ export const ROLE_RANK: Record<Role, number> = { viewer: 1, operator: 2, manager
 /** Every scope an API client can be granted. Capabilities each require one. */
 export const ALL_SCOPES = [
   "platform:read",
+  // People-only (2026-12-01, D7): app telemetry and similar records written by the signed-in person. Never offered to
+  // or granted to API clients or AI connections (PEOPLE_ONLY_SCOPES).
+  "platform:write",
   "catalog:read",
   "catalog:write",
   "inventory:read",
@@ -31,9 +34,14 @@ export const READ_ONLY_SCOPES: Scope[] = ALL_SCOPES.filter((s) => s.endsWith(":r
 
 /** Scopes of functionality behind a release flag (feature-flags.ts): not offered or granted while it is off. */
 export const WORKSPACE_SCOPES: readonly Scope[] = ["memory:read", "memory:write"]
-/** The given scopes minus those whose feature is off (SEDRA_BUSINESS_WORKSPACE unset = memory scopes are not offered). */
+/** Scopes only people hold (app sessions carry every scope); never offered or granted to credentials. */
+export const PEOPLE_ONLY_SCOPES: readonly Scope[] = ["platform:write"]
+/** Scopes a credential may be granted: every scope except the people-only ones. */
+export const GRANTABLE_SCOPES: Scope[] = ALL_SCOPES.filter((s) => !PEOPLE_ONLY_SCOPES.includes(s))
+/** The given scopes minus people-only ones and those whose feature is off (SEDRA_BUSINESS_WORKSPACE unset = memory scopes are not offered). */
 export function offeredScopes(scopes: readonly Scope[], env: NodeJS.ProcessEnv = process.env): Scope[] {
-  return featureEnabled("business_workspace", env) ? [...scopes] : scopes.filter((s) => !WORKSPACE_SCOPES.includes(s))
+  const s = scopes.filter((x) => !PEOPLE_ONLY_SCOPES.includes(x))
+  return featureEnabled("business_workspace", env) ? s : s.filter((x) => !WORKSPACE_SCOPES.includes(x))
 }
 
 export type Actor = {

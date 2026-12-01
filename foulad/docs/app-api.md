@@ -189,3 +189,10 @@ UUID per user action) and `dry_run`; errors use the standard envelope with `deta
   is scheduled or active, now is inside its window and the content is the approved snapshot (edge cache ≤ 60 s).
   `?campaign_preview=<token>` (from `preview-token`) returns one campaign's overlay whatever its dates (`no-store`).
 - Hijri confirmation is a private platform-admin route (documented in sedra-internal-contracts).
+
+## On-device AI (Apple Foundation Models), additive (2026-12-01)
+
+Full contract: [contracts/apple-fm.md](contracts/apple-fm.md). `GET /website/generation-schema`, `POST /businesses/{t}/website/validate`
+(writes nothing), `GET /businesses/{t}/ai/device-tools`, `GET /businesses/{t}/ai/routing`, `GET/POST /businesses/{t}/ai/device-usage`.
+`POST /businesses/{t}/website/draft` and `website.update_draft` accept an optional `assisted_by`; AI-assisted writes are validated in full
+first (400 `draft_validation_failed`). Nothing else changes.

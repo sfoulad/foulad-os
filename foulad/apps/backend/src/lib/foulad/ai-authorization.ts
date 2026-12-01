@@ -2,7 +2,7 @@ import { z } from "zod"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { FouladError } from "./errors"
-import { ALL_SCOPES, READ_ONLY_SCOPES, hasRole, offeredScopes, type Actor, type Scope } from "./authz"
+import { ALL_SCOPES, GRANTABLE_SCOPES, READ_ONLY_SCOPES, hasRole, offeredScopes, type Actor, type Scope } from "./authz"
 import { apiClientsOfTenants, issueApiClient } from "./api-clients"
 import { generateSecret, hashSecret, parseToken, safeEqualHex } from "./keys"
 import { ACCESS, type Access } from "./ai-connections"
@@ -26,11 +26,12 @@ const merchantContext = (a: Actor): Actor => ({ ...merchantOnlyActor(a), context
  */
 type C = any
 
-const OPERATOR_SCOPES = ALL_SCOPES.filter((s) => s !== "payments:sensitive")
+const OPERATOR_SCOPES = GRANTABLE_SCOPES.filter((s) => s !== "payments:sensitive")
 const presetScopes = (a: Access): readonly Scope[] => offeredScopes(a === "read_only" ? READ_ONLY_SCOPES : OPERATOR_SCOPES)
 
 export const SCOPE_INFO: Record<Scope, { en: string; ar: string; group: string }> = {
   "platform:read": { en: "See which businesses and features you can use", ar: "عرض الأنشطة والميزات المتاحة", group: "business" },
+  "platform:write": { en: "Record app usage (people only; never granted to AI connections)", ar: "تسجيل استخدام التطبيق (للأشخاص فقط، لا يُمنح لاتصالات الذكاء الاصطناعي)", group: "business" },
   "catalog:read": { en: "Read products, categories and prices", ar: "قراءة المنتجات والفئات والأسعار", group: "catalog" },
   "catalog:write": { en: "Create and edit products (price changes need your approval)", ar: "إنشاء المنتجات وتعديلها (تغيير الأسعار يحتاج موافقتك)", group: "catalog" },
   "inventory:read": { en: "Read stock levels and locations", ar: "قراءة المخزون والمواقع", group: "inventory" },
@@ -200,7 +201,7 @@ export async function authorizationOptions(c: C, actorIn: Actor, ci: z.infer<typ
 export const AuthorizeBody = z.object({
   tenant: z.string().min(2).max(80),
   access: z.enum(["read_only", "assistant"]),
-  scopes: z.array(z.enum(ALL_SCOPES)).max(ALL_SCOPES.length).optional().describe("Subset of the access level's scopes. Omitted: all of them, except with intersect_scopes (consent pages), where it is required. An empty list is refused (no_scopes)"),
+  scopes: z.array(z.enum(GRANTABLE_SCOPES as [Scope, ...Scope[]])).max(GRANTABLE_SCOPES.length).optional().describe("Subset of the access level's scopes. Omitted: all of them, except with intersect_scopes (consent pages), where it is required. An empty list is refused (no_scopes)"),
   expires_in_days: z.number().int().min(1).max(365).default(90),
   client: ClientInfo,
   intersect_scopes: z.boolean().optional().describe("Keep only the listed permissions that belong to the access level (consent pages); otherwise extra permissions are an error"),

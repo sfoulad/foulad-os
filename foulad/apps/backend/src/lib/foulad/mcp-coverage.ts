@@ -65,6 +65,10 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET website/diff": { capability: "website.diff" }, "POST website/draft": { capability: "website.update_draft" }, "POST website/draft/discard": { capability: "website.discard_draft" },
   "POST website/preview-token": { capability: "website.preview_link" }, "POST website/publish": { capability: "website.publish" }, "POST website/rollback": { capability: "website.rollback" },
   "GET website/versions": { capability: "website.versions.list" },
+  // Apple Foundation Models contract (D7, docs/contracts/apple-fm.md). The ai.* device capabilities are people-only (mcpExempt).
+  "POST website/validate": { capability: "website.validate_draft" },
+  "GET ai/device-tools": { capability: "ai.device_tools.list" }, "GET ai/routing": { capability: "ai.routing_policy" },
+  "GET ai/device-usage": { capability: "ai.device_usage.summary" }, "POST ai/device-usage": { capability: "ai.device_usage.record" },
   "GET setup": { capability: "business.setup.status" },
   "GET orders/[id]/delivery-location": { capability: "orders.delivery_location.get" },
   "GET orders/[id]/location-shares": { exempt: "Shared location links reveal a customer's address; they are created and managed by people in the Sedra app." },
