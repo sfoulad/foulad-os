@@ -7,6 +7,12 @@
 - Notifications `campaign_opportunity` (sender `marketing`): one at creation and a day-before reminder at 10:00 business time if still open or its campaign is unscheduled; exactly once across workers (insert on conflict, conditional `update ... where notified_d1_at is null`). `requires_action` clears on convert, dismiss, expiry, and when the campaign is scheduled or cancelled.
 - Capabilities and app routes: `campaigns.opportunities.list` / `.get` (viewer), `.convert` (manager; assistants may convert to a DRAFT campaign), `.dismiss` (manager, people only). Contract: docs/app-api.md "Campaign opportunities".
 - `productPerformance` and `websiteStatus` are exported from `capabilities/intelligence.ts` (unchanged behaviour for every report).
+## Unreleased (catalog image sizes rollout)
+
+- Media Worker: a catalog photo size (`media/<business>/products/<name>-w480|960|1600.webp`) that was not made yet is answered with the original on GET (cached 5 minutes, `x-sedra-size-fallback: original`); HEAD stays 404 so the size script still finds it. Originals are never changed.
+- Storefronts: `CATALOG_IMAGE_SIZES=1` in the foulad, market, midad and sites environments, so phones download the 480 or 960 px WebP instead of the full-size original. The original stays the `src`.
+- `foulad-storefront-deploy.yml` deploys the media Worker before the storefronts and stops if it fails.
+
 ## Unreleased (Theme Store v1, part 2: Essential, Editorial and Market)
 
 - Three new themes as manifests: Essential (small catalogue, fastest path to buy), Editorial (the product is the story) and Market (many categories, repeat buying). They are listed after the seven existing themes in `website.schema` and `GET /sedra/app/themes`, so the current Apple ThemeChooser lists and applies them unchanged. `website.apply_template` builds their starter sections from real data only.
