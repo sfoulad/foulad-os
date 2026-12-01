@@ -343,7 +343,10 @@ function tokenValues(pub: PublicProfile, lang: "en" | "ar"): Record<string, stri
   }
 }
 
-/** Replaces known {{tokens}} in localized texts (en/ar strings); unknown tokens stay visible; URLs are never touched. */
+/**
+ * Replaces {{tokens}} in localized texts (en/ar strings) with profile values. Unknown tokens and tokens whose value is
+ * still empty stay visible (the business sees what to complete in the preview); URLs are never touched.
+ */
 export function resolveTokens<T>(node: T, pub: PublicProfile): T {
   const vals = { en: tokenValues(pub, "en"), ar: tokenValues(pub, "ar") }
   const walk = (x: any, key?: string): any => {
@@ -352,7 +355,7 @@ export function resolveTokens<T>(node: T, pub: PublicProfile): T {
     const out: any = {}
     for (const [k, v] of Object.entries(x)) {
       if (URL_KEYS.has(k)) out[k] = v
-      else if ((k === "en" || k === "ar") && typeof v === "string" && v.includes("{{")) out[k] = v.replace(TOKEN, (m, name) => (name in vals[k] ? vals[k][name] : m))
+      else if ((k === "en" || k === "ar") && typeof v === "string" && v.includes("{{")) out[k] = v.replace(TOKEN, (m, name) => vals[k][name] || m)
       else out[k] = walk(v, k)
     }
     return out

@@ -129,7 +129,7 @@ medusaIntegrationTestRunner({
         const cr = (await run(owner(), "business.profile.get", {})).data.cr_number
         expect(cr).toMatchObject({ value: "77777", status: "unverified", source: "assistant_proposal" })
         const row = await getContainer().resolve("foulad_business").listBusinessProfiles({ tenant_id: shop.tenant.id })
-        expect(row[0].provenance.cr_number).toMatchObject({ approval_id: legal2.data.approval_id, approved_by: ids.owner, updated_by: { type: "api_client" } })
+        expect((row[0].provenance as any).cr_number).toMatchObject({ approval_id: legal2.data.approval_id, approved_by: ids.owner, updated_by: { type: "api_client" } })
       })
 
       it("verified only through business verification; the verified identity survives later unreviewed edits and lapses on suspension", async () => {

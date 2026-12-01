@@ -143,13 +143,13 @@ describe("business profile: storefront, legal pages and receipts", () => {
     expect(pub).toMatchObject({ legal_identity_verified: true, cr_number: "12345", logo_url: "https://media.sedra.one/l.png", social: [], contact: { phone: "+97322222222", email: "hello@qa.example", opening_hours: { en: "9-5" } } })
     expect(JSON.stringify(pub)).not.toMatch(/provenance|updated_by|approval/)
   })
-  it("tokens resolve per language at render; unknown tokens stay visible; URLs are never rewritten", () => {
+  it("tokens resolve per language at render; unknown or empty tokens stay visible; URLs are never rewritten", () => {
     const page = { title: { en: "Terms" }, sections: [{ type: "text", body: { en: "{{legal_name}} (CR {{cr_number}}) {{nope}} {{ cr_branch }}.", ar: "{{legal_name}} س.ت {{cr_number}}" } }, { type: "image_banner", image_url: "https://x.example/{{cr_number}}", href: "/{{legal_name}}" }] }
     const out: any = resolveTokens(page, pub)
-    expect(out.sections[0].body.en).toBe("Qa Shop W.L.L. (CR 12345) {{nope}} .")
+    expect(out.sections[0].body.en).toBe("Qa Shop W.L.L. (CR 12345) {{nope}} {{ cr_branch }}.")
     expect(out.sections[0].body.ar).toBe("متجر ذ.م.م س.ت 12345")
     expect(out.sections[1]).toEqual(page.sections[1])
-    expect(page.sections[0].body.en).toContain("{{legal_name}}") // input never modified
+    expect((page.sections[0] as any).body.en).toContain("{{legal_name}}") // input never modified
   })
   it("the rendered site takes the profile's contact and logo over the website's; the stored config is untouched", () => {
     const cfg = { branding: { store_name: { en: "S" }, logo_url: "https://old.example/l.png" }, contact: { phone: "+97311111111", address: { en: "Old" } }, social: [], footer: { text: { en: "© {{trading_name}}" } }, home: { sections: [] }, pages: [] }

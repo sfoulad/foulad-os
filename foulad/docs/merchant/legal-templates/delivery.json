@@ -10,8 +10,8 @@
       "ar": "سياسة التوصيل"
     },
     "description": {
-      "en": "Delivery areas, times and fees, and store pickup at [STORE NAME].",
-      "ar": "مناطق التوصيل ومواعيده ورسومه، والاستلام من المتجر لدى [STORE NAME]."
+      "en": "Delivery areas, times and fees, and store pickup at {{trading_name}}.",
+      "ar": "مناطق التوصيل ومواعيده ورسومه، والاستلام من المتجر لدى {{trading_name}}."
     }
   },
   "sections": [
@@ -22,8 +22,8 @@
         "ar": "نظرة عامة"
       },
       "body": {
-        "en": "This policy explains how [STORE NAME], operated by [BUSINESS LEGAL NAME], delivers orders and how store pickup works.\n\nLast updated: [EFFECTIVE DATE].",
-        "ar": "توضّح هذه السياسة كيفية توصيل طلبات [STORE NAME]، التابع لـ [BUSINESS LEGAL NAME]، وكيفية الاستلام من المتجر.\n\nآخر تحديث: [EFFECTIVE DATE]."
+        "en": "This policy explains how {{trading_name}}, operated by {{legal_name}}, delivers orders and how store pickup works.\n\nLast updated: [EFFECTIVE DATE].",
+        "ar": "توضّح هذه السياسة كيفية توصيل طلبات {{trading_name}}، التابع لـ {{legal_name}}، وكيفية الاستلام من المتجر.\n\nآخر تحديث: [EFFECTIVE DATE]."
       }
     },
     {
@@ -110,8 +110,8 @@
         "ar": "تواصل معنا"
       },
       "body": {
-        "en": "[BUSINESS LEGAL NAME]\n[ADDRESS]\nPhone: [PHONE]\nEmail: [CONTACT EMAIL]",
-        "ar": "[BUSINESS LEGAL NAME]\n[ADDRESS]\nالهاتف: [PHONE]\nالبريد الإلكتروني: [CONTACT EMAIL]"
+        "en": "{{legal_name}}\n{{registered_address}}\nPhone: {{contact_phone}}\nEmail: {{contact_email}}",
+        "ar": "{{legal_name}}\n{{registered_address}}\nالهاتف: {{contact_phone}}\nالبريد الإلكتروني: {{contact_email}}"
       }
     }
   ]

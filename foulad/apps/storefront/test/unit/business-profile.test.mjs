@@ -1,4 +1,4 @@
-/** Central business profile (Core `site.business`): seller identity in the footer and on the receipt; contact on an unpublished store. */
+/** Central business profile (Core `site.business`): seller identity in the footer. */
 import test from "node:test"
 import assert from "node:assert/strict"
 import { storefront } from "../helpers/harness.mjs"

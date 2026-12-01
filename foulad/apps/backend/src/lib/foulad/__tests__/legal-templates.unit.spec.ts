@@ -1,6 +1,7 @@
 import fs from "fs"
 import path from "path"
 import { SiteConfig, THEMES } from "../website"
+import { PROFILE_TOKENS } from "../business-profile"
 
 /**
  * The merchant legal page templates (docs/merchant/legal-templates) must stay valid website pages: each file is a
@@ -71,6 +72,20 @@ describe("merchant legal page templates", () => {
     const readme = fs.readFileSync(path.join(DIR, "README.md"), "utf8")
     const used = placeholders(pages.flatMap((p) => [...strings(p.page, "en"), ...strings(p.page, "ar")]))
     for (const p of used) expect(readme).toContain("`" + p + "`")
+  })
+
+  it("uses only business profile tokens that exist, the same in English and Arabic, and documented in the README", () => {
+    const readme = fs.readFileSync(path.join(DIR, "README.md"), "utf8")
+    for (const { file, page } of pages) {
+      const tokens = (lang: "en" | "ar") => [...new Set(strings(page, lang).flatMap((t) => t.match(/\{\{\s*[a-z_]+\s*\}\}/g) ?? []))].sort()
+      expect(tokens("en").length).toBeGreaterThan(0)
+      expect(tokens("ar")).toEqual(tokens("en"))
+      for (const t of tokens("en")) {
+        expect(PROFILE_TOKENS).toContain(t.replace(/[{}\s]/g, "") as any)
+        expect(readme).toContain("`" + t + "`")
+      }
+      expect(file).toBeTruthy()
+    }
   })
 
   it("names only Sedra and carries no review note", () => {

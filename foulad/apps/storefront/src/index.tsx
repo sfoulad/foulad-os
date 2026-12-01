@@ -9,7 +9,7 @@ import { readEdgeHealth, runEdgeProbe, sameSecret } from "./edge-probe"
 import { handleAddress } from "./address"
 import { t, loc, money, fmt, type Locale } from "./i18n"
 import { Layout, ProductCard, Totals, inStockFirst, isSoldOut, variantPrice, variantStock, type Ctx } from "./views"
-import { collectionsOf, ComingSoon, ContactActions, contactOf, localizedName, OrderingSoon, Pic, SellerIdentity, Sections, tx } from "./site"
+import { collectionsOf, ComingSoon, ContactActions, contactOf, localizedName, OrderingSoon, Pic, Sections, tx } from "./site"
 import { resolveRender } from "./theme"
 import { CampaignSlot, SectionsWithCampaign, campaignPreviewCookieStale, featuredQuery, inStock, liveCampaign, type Campaign } from "./campaign"
 import { setCatalogImageSizes } from "./image-sizes"
@@ -950,7 +950,6 @@ app.get("/order/:id", async (c) => {
             <h2 id="rc-h">{ctx.t.order} #{o.display_id}</h2>
             <table class="lines">{(o.items ?? []).map((i: any) => <tr><td><bdi>{lineTitle(ctx, i, titles)}</bdi></td><td>× {i.quantity}</td><td class="price">{money(Number(i.unit_price) * Number(i.quantity), o.currency_code, ctx.locale)}</td></tr>)}</table>
             <Totals o={o} ctx={ctx} />
-            <SellerIdentity ctx={ctx} receipt />
             <p class="small muted no-print">{ctx.t.print_hint}</p>
           </section>
           <section class="panel no-print" aria-labelledby="save-h">

@@ -27,17 +27,13 @@ export function collectionsOf(sections: any[]) {
  */
 export const contactOf = (ctx: Ctx): any => ctx.site?.contact ?? ctx.business?.contact ?? {}
 
-/**
- * The seller's legal identity from the central business profile (footer and printed receipt): legal name and
- * commercial registration. Nothing when the business has not entered them.
- */
-export const SellerIdentity: FC<{ ctx: Ctx; receipt?: boolean }> = ({ ctx, receipt }) => {
+/** The seller's legal identity from the central business profile (footer): legal name and commercial registration. Nothing when not entered. */
+export const SellerIdentity: FC<{ ctx: Ctx }> = ({ ctx }) => {
   const b = ctx.business
   const name = tx(ctx.locale, b?.legal_name)
   if (!name && !b?.cr_number) return null
   const cr = b?.cr_number ? `${ctx.t.cr_short} ${b.cr_number}${b.cr_branch ? `-${b.cr_branch}` : ""}` : null
-  const addr = receipt ? tx(ctx.locale, b?.registered_address) : ""
-  return <p class="small seller-identity">{receipt ? <>{ctx.t.seller}: </> : null}<bdi>{[name, cr, addr].filter(Boolean).join(" · ")}</bdi></p>
+  return <p class="small seller-identity"><bdi>{[name, cr].filter(Boolean).join(" · ")}</bdi></p>
 }
 
 const Paras: FC<{ text: string }> = ({ text }) => <>{text.split(/\n{2,}/).map((p) => <p>{p.split("\n").map((line, j) => (j ? <><br />{line}</> : line))}</p>)}</>
