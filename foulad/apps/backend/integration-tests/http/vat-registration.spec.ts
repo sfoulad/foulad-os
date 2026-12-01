@@ -9,7 +9,7 @@ import {
 import { Modules } from "@medusajs/framework/utils"
 import { provisionTenant, SANDBOX_PROVIDER_ID, SEDRA_TAX_PROVIDER_ID } from "../../src/lib/foulad/provision"
 import { listOptions } from "../../src/lib/foulad/capabilities/delivery"
-import { setVatRegistration } from "../../src/lib/foulad/vat"
+import { recalcAfterVatChange, setVatRegistration } from "../../src/lib/foulad/vat"
 import { invoke as invokeCapability } from "../../src/lib/foulad/pipeline"
 
 jest.setTimeout(240 * 1000)
@@ -89,9 +89,11 @@ medusaIntegrationTestRunner({
         const x = await cart([{ variant_id: shopVariant, quantity: 2 }])
         expect(Number(x.tax_total)).toBe(0)
         await setVatRegistration(getContainer(), shop.tenant.id, { registered: true, number: "200000000000003" }, "user:it")
+        await recalcAfterVatChange(getContainer(), shop.tenant.id)
         const { data: [y] }: any = await getContainer().resolve("query").graph({ entity: "cart", fields: ["id", "tax_total"], filters: { id: x.id } })
         expect(Number(y.tax_total)).toBeCloseTo(1.15, 3)
         await setVatRegistration(getContainer(), shop.tenant.id, { registered: false }, "user:it")
+        await recalcAfterVatChange(getContainer(), shop.tenant.id)
         const { data: [z] }: any = await getContainer().resolve("query").graph({ entity: "cart", fields: ["id", "tax_total"], filters: { id: x.id } })
         expect(Number(z.tax_total)).toBe(0)
       })

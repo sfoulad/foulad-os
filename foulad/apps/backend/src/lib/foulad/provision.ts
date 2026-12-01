@@ -28,7 +28,7 @@ export const BAHRAIN_VAT_RATE = 10 // Bahrain standard VAT rate (%) since 1 Jan 
  * Sedra tax provider: applies the rate only to VAT-registered businesses (src/modules/tax-sedra, lib/foulad/vat.ts).
  * Registered one release before the Bahrain tax region was switched to it, so no serving build meets a region whose
  * provider it does not know. New regions are created on it; an existing region is only ever switched by the migration
- * script use-sedra-vat-tax-provider, never here, so a manual revert to tp_system (rollback runbook) sticks.
+ * script switch-bahrain-tax-region-to-sedra-vat, never here, so a manual revert to tp_system (rollback runbook) sticks.
  */
 export const SEDRA_TAX_PROVIDER_ID = "tp_sedra_vat"
 

@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { writeTenantSettingKeys } from "../tenant-settings"
 import { Modules } from "@medusajs/framework/utils"
 import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
@@ -170,8 +171,7 @@ defineCapability({
     const [m] = await tenants.listTenantMembers({ id: i.member_id, tenant_id: t.id, actor_type: "user" }, { take: 1 })
     if (!m || m.vendor_id) throw new FouladError("not_found", "Team member not found in this business")
     if (m.role === "owner") throw new FouladError("conflict", "Owners always hold every permission", { reason: "owner_permissions_fixed" })
-    const settings = { ...(t.settings ?? {}), permission_overrides: withOverride(t, i.permission as any, m.actor_id, i.allowed) }
-    await tenants.updateTenants({ id: t.id, settings })
+    const settings = await writeTenantSettingKeys(ctx.container, t.id, { permission_overrides: withOverride(t, i.permission as any, m.actor_id, i.allowed) })
     return { member_id: m.id, user_id: m.actor_id, role: m.role, permissions: memberPermissions({ ...t, settings }, m.actor_id, m.role) }
   },
 })

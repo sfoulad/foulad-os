@@ -1,4 +1,5 @@
 import crypto from "crypto"
+import { writeTenantSettingKeys } from "./tenant-settings"
 import { ContainerRegistrationKeys, MathBN, Modules } from "@medusajs/framework/utils"
 import { capturePaymentWorkflow, createOrderPaymentCollectionWorkflow, refundPaymentWorkflow } from "@medusajs/medusa/core-flows"
 import { MERCHANT_PAYMENTS_MODULE } from "../../modules/merchant-payments"
@@ -93,8 +94,7 @@ export async function setOfflineMethods(c: C, tenantId: string, patch: Partial<R
     if (m === "cash_in_store" && merged.offer_at_checkout) throw new FouladError("invalid_input", "Cash in store is recorded at the shop, not offered at website checkout")
     next[m] = merged
   }
-  const settings = { ...settingsOf(t), offline_payments: next }
-  await tenants.updateTenants({ id: tenantId, settings })
+  const settings = await writeTenantSettingKeys(c, t.id, { offline_payments: next })
   return offlineMethodsView({ ...t, settings })
 }
 

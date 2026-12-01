@@ -80,15 +80,8 @@ export async function setVatRegistration(c: any, tenantId: string, input: { regi
   if (!rows?.length) throw new FouladError("not_found", "Business not found")
   const previous = vatRegistrationOf(t)
   const next = vatRegistrationOf({ settings: { vat } })
-  // N1: open carts priced under the old status are recalculated (only when VAT now follows the registration).
-  if (previous.registered !== next.registered && (await vatFollowsRegistration(c).catch(() => false))) {
-    try {
-      await recalcOpenCarts(c, { tenantId: t.id })
-    } catch (e: any) {
-      c.resolve(ContainerRegistrationKeys.LOGGER)?.error?.(`[sedra] vat_open_carts_recalc_failed scope=business: ${String(e?.code ?? e?.name ?? "Error")}`)
-    }
-  }
-  return { previous, vat: next }
+  // changed: the caller starts recalcAfterVatChange once the change is recorded (route: after the audit).
+  return { previous, vat: next, changed: previous.registered !== next.registered }
 }
 
 /** The Bahrain tax region's provider (null when there is none). */
@@ -104,7 +97,7 @@ export async function vatFollowsRegistration(c: any, providerId = "tp_sedra_vat"
 
 /**
  * Whether a business's own lines are charged VAT now: by its registration when the Bahrain tax region uses the Sedra
- * VAT provider, and always (as before) while the region is on another provider. Errors fall back to the registration.
+ * VAT provider, and always (as before) while the region is on another provider. Errors answer true.
  */
 export async function chargesVat(c: any, t: any, providerId = "tp_sedra_vat"): Promise<boolean> {
   const registered = vatRegistrationOf(t).registered
@@ -113,7 +106,8 @@ export async function chargesVat(c: any, t: any, providerId = "tp_sedra_vat"): P
     if (!p) return false
     return p === providerId ? registered : true
   } catch {
-    return registered
+    // Unknown: say VAT may be charged rather than promise there is none.
+    return true
   }
 }
 
@@ -195,12 +189,28 @@ export async function registeredLines(pg: any, productIds: string[], shippingIds
 
 /* ---------------- Open carts after a VAT change (N1) ---------------- */
 
+/** Starts the recalculation of a business's open carts without waiting for it; errors are logged (counts and codes only). */
+export function recalcAfterVatChange(c: any, tenantId: string): Promise<void> {
+  const log = (e: any) => {
+    try {
+      c.resolve(ContainerRegistrationKeys.LOGGER)?.error?.(`[sedra] vat_open_carts_recalc_failed scope=business: ${String(e?.code ?? e?.name ?? "Error")}`)
+    } catch {}
+  }
+  const p = (async () => {
+    if (!(await vatFollowsRegistration(c))) return
+    await recalcOpenCarts(c, { tenantId })
+  })().catch(log)
+  return p
+}
+
 /** At most this many open carts are recalculated per change (most recently updated first); the rest on their next change. */
 export const OPEN_CART_BATCH = 200
 
 /**
  * Open Bahrain carts (not completed, with a shipping address) that a VAT change affects: every one ("all", after the
  * tax region switch), or a business's ("tenant": carts on its storefronts or holding its products). Ids only.
+ * Carts with a live (non-canceled) payment session are left alone: the shopper is paying the amount that session
+ * holds, and completion charges that amount, so its tax must not change under it.
  */
 export async function openCartsFor(pg: any, scope: "all" | { tenantId: string }, limit = OPEN_CART_BATCH): Promise<{ ids: string[]; capped: boolean }> {
   const tenantFilter =
@@ -212,6 +222,9 @@ export async function openCartsFor(pg: any, scope: "all" | { tenantId: string },
   const { rows } = await pg.raw(
     `select ca.id from cart ca join cart_address a on a.id = ca.shipping_address_id
       where ca.completed_at is null and ca.deleted_at is null and lower(a.country_code) = 'bh' ${tenantFilter}
+        and not exists (select 1 from cart_payment_collection cpc
+                          join payment_session ps on ps.payment_collection_id = cpc.payment_collection_id and ps.deleted_at is null
+                         where cpc.cart_id = ca.id and cpc.deleted_at is null and ps.status <> 'canceled')
       order by ca.updated_at desc limit ?`,
     scope === "all" ? [limit + 1] : [scope.tenantId, scope.tenantId, limit + 1]
   )
@@ -232,7 +245,8 @@ export async function recalcOpenCarts(c: any, scope: "all" | { tenantId: string 
   let failed = 0
   for (const id of ids) {
     try {
-      await updateTaxLinesWorkflow(c).run({ input: { cart_id: id } })
+      // The payment collection follows the new total (completion charges the collection's amount).
+      await updateTaxLinesWorkflow(c).run({ input: { cart_id: id, force_refresh_payment_collection: true } })
       recalculated++
     } catch {
       failed++

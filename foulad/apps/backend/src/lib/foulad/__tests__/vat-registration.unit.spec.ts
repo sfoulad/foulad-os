@@ -48,8 +48,9 @@ describe("VAT registration setting", () => {
     const pg = { raw: jest.fn(async (sql: string, b: any[]) => (raws.push({ sql, b }), { rows: [{ id: "ten_1" }] })) }
     const c = { resolve: (k: string) => (k === TENANT_MODULE ? svc : k === "__pg_connection__" ? pg : null) }
     const r = await setVatRegistration(c, "ten_1", { registered: true, number: "200-000-000-000-003" }, "user:u1")
-    expect(r).toEqual({ previous: { registered: false, number: null }, vat: { registered: true, number: "200000000000003" } })
-    // One statement that touches only the vat key: concurrent writers of other keys can't revert it (no read-modify-write).
+    expect(r).toEqual({ previous: { registered: false, number: null }, vat: { registered: true, number: "200000000000003" }, changed: true })
+    // One statement that touches only the vat key, so it can't revert another key. The other settings writers write only
+    // their own keys too (writeTenantSettingKeys, tenant-settings.unit.spec.ts), so none of them can revert vat.
     expect(svc.updateTenants).not.toHaveBeenCalled()
     expect(raws).toHaveLength(1)
     expect(raws[0].sql).toMatch(/jsonb_set\(.*'\{vat\}'/s)
@@ -74,7 +75,9 @@ describe("VAT registration setting", () => {
     expect(await chargesVat(c("tp_sedra_vat"), {})).toBe(false)
     expect(await chargesVat(c("tp_sedra_vat"), reg)).toBe(true)
     expect(await chargesVat(c(null), reg)).toBe(false)
+    // Unknown provider (lookup error): VAT may be charged, so say so, registered or not.
     expect(await chargesVat({ resolve: () => { throw new Error("x") } }, reg)).toBe(true)
+    expect(await chargesVat({ resolve: () => { throw new Error("x") } }, {})).toBe(true)
   })
 
   it("the app route is mapped: GET readable through checkout.settings.get, POST owner-only (not an AI tool)", () => {
@@ -178,8 +181,8 @@ jest.mock("@medusajs/medusa/core-flows", () => {
 })
 const mockRuns: any[] = []
 import { ensurePlatformBase, switchBahrainToSedraVat } from "../provision"
-import { openCartsFor, recalcOpenCarts, OPEN_CART_BATCH } from "../vat"
-import useSedraVatTaxProvider from "../../../migration-scripts/use-sedra-vat-tax-provider"
+import { openCartsFor, recalcAfterVatChange, recalcOpenCarts, OPEN_CART_BATCH } from "../vat"
+import switchBahrainTaxRegionToSedraVat from "../../../migration-scripts/switch-bahrain-tax-region-to-sedra-vat"
 import { Modules } from "@medusajs/framework/utils"
 
 describe("ensurePlatformBase", () => {
@@ -229,8 +232,8 @@ describe("tax region switch (migration script)", () => {
   })
 
   it("then recalculates open carts and logs counts only", async () => {
-    await useSedraVatTaxProvider({ container: container([{ id: "txreg_bh", provider_id: "tp_system" }], [{ id: "cart_1" }, { id: "cart_2" }]) } as any)
-    expect(mockRuns.filter((r) => r.name === "updateTaxLines").map((r) => r.input)).toEqual([{ cart_id: "cart_1" }, { cart_id: "cart_2" }])
+    await switchBahrainTaxRegionToSedraVat({ container: container([{ id: "txreg_bh", provider_id: "tp_system" }], [{ id: "cart_1" }, { id: "cart_2" }]) } as any)
+    expect(mockRuns.filter((r) => r.name === "updateTaxLines").map((r) => r.input)).toEqual([{ cart_id: "cart_1", force_refresh_payment_collection: true }, { cart_id: "cart_2", force_refresh_payment_collection: true }])
     expect(logs).toEqual([
       "[sedra] vat_tax_region_switched regions=1 provider=tp_sedra_vat",
       "[sedra] vat_open_carts_recalculated scope=all found=2 recalculated=2 failed=0 capped=false",
@@ -239,7 +242,7 @@ describe("tax region switch (migration script)", () => {
 
   it("throws when the switch fails, so the script is retried (N4)", async () => {
     const broken = { resolve: (k: string) => (k === Modules.TAX ? { listTaxRegions: async () => { throw new Error("db down") } } : logger) }
-    await expect(useSedraVatTaxProvider({ container: broken } as any)).rejects.toThrow("db down")
+    await expect(switchBahrainTaxRegionToSedraVat({ container: broken } as any)).rejects.toThrow("db down")
   })
 })
 
@@ -252,6 +255,10 @@ describe("open carts after a VAT change (N1)", () => {
     expect(calls[0].sql).toMatch(/shipping_address_id/)
     expect(calls[0].sql).toMatch(/'bh'/)
     expect(calls[0].b).toEqual([3])
+    // Carts with a live payment session are excluded: completion charges the session's amount, so its tax stays.
+    expect(calls[0].sql).toMatch(/not exists \(select 1 from cart_payment_collection cpc\s+join payment_session ps/)
+    expect(calls[0].sql).toMatch(/ps\.status <> 'canceled'/)
+    expect(calls[0].sql).toMatch(/ps\.deleted_at is null/)
     expect(await openCartsFor(pg, { tenantId: "ten_1" }, 5)).toEqual({ ids: ["c1", "c2", "c3"], capped: false })
     expect(calls[1].sql).toMatch(/foulad_tenant_foulad_tenant_sales_channel_sales_channel/)
     expect(calls[1].sql).toMatch(/foulad_tenant_foulad_tenant_product_product/)
@@ -269,18 +276,37 @@ describe("open carts after a VAT change (N1)", () => {
     expect(logs).toEqual(["[sedra] vat_open_carts_recalculated scope=business found=2 recalculated=1 failed=1 capped=false"])
   })
 
-  it("setVatRegistration recalculates the business's open carts only when its status changes and VAT follows registration", async () => {
+  it("setVatRegistration reports a status change; recalcAfterVatChange runs only when VAT follows registration", async () => {
     const run = async (provider: string, before: any, input: any) => {
       mockRuns.splice(0)
       const pg = { raw: jest.fn(async (sql: string) => ({ rows: sql.startsWith("update") ? [{ id: "ten_1" }] : [{ id: "c1" }] })) }
       const c = { resolve: (k: string) => ({ [TENANT_MODULE]: { retrieveTenant: async () => ({ id: "ten_1", settings: before }) }, __pg_connection__: pg, logger: { info: () => {}, error: () => {} }, [Modules.TAX]: { listTaxRegions: async () => [{ id: "r", provider_id: provider }] } } as any)[k] }
-      await setVatRegistration(c, "ten_1", input, "user:u1")
-      return mockRuns.filter((r) => r.name === "updateTaxLines").length
+      const r = await setVatRegistration(c, "ten_1", input, "user:u1")
+      // setVatRegistration itself never recalculates (the route starts it after the audit, in the background).
+      expect(mockRuns.filter((x) => x.name === "updateTaxLines")).toHaveLength(0)
+      if (r.changed) await recalcAfterVatChange(c, "ten_1")
+      return mockRuns.filter((x) => x.name === "updateTaxLines").map((x) => x.input)
     }
     const on = { registered: true, number: "200000000000003" }
-    expect(await run("tp_sedra_vat", {}, on)).toBe(1)
-    expect(await run("tp_sedra_vat", { vat: { registered: true } }, { registered: false })).toBe(1)
-    expect(await run("tp_sedra_vat", { vat: { registered: true } }, on)).toBe(0) // number only: nothing to recalculate
-    expect(await run("tp_system", {}, on)).toBe(0) // VAT does not follow registration yet
+    expect(await run("tp_sedra_vat", {}, on)).toEqual([{ cart_id: "c1", force_refresh_payment_collection: true }])
+    expect(await run("tp_sedra_vat", { vat: { registered: true } }, { registered: false })).toHaveLength(1)
+    expect(await run("tp_sedra_vat", { vat: { registered: true } }, on)).toHaveLength(0) // number only: unchanged status
+    expect(await run("tp_system", {}, on)).toHaveLength(0) // VAT does not follow registration yet
+  })
+
+  it("recalcAfterVatChange never throws; failures are logged with a stable tag and no data", async () => {
+    const errors: string[] = []
+    const c = { resolve: (k: string) => (k === "logger" ? { error: (m: string) => errors.push(m) } : { listTaxRegions: async () => { throw Object.assign(new Error("ten_1 secret"), { code: "ECONNREFUSED" }) } }) }
+    await expect(recalcAfterVatChange(c, "ten_1")).resolves.toBeUndefined()
+    expect(errors).toEqual(["[sedra] vat_open_carts_recalc_failed scope=business: ECONNREFUSED"])
+  })
+
+  it("the owner's POST /vat records and audits first, then starts the recalculation without awaiting it", () => {
+    const src = require("fs").readFileSync(require("path").join(__dirname, "../../../api/foulad/app/businesses/[tenant]/vat/route.ts"), "utf8")
+    const write = src.indexOf("await setVatRegistration("), auditAt = src.indexOf("await audit("), recalc = src.indexOf("void recalcAfterVatChange(")
+    expect(write).toBeGreaterThan(0)
+    expect(auditAt).toBeGreaterThan(write)
+    expect(recalc).toBeGreaterThan(auditAt)
+    expect(src).not.toMatch(/await recalcAfterVatChange/)
   })
 })
