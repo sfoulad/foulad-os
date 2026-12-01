@@ -1,5 +1,13 @@
 # Sedra changelog
 
+## Unreleased (order preparation states, lane D8b)
+
+- New capabilities `orders.accept`, `orders.prepare` and `orders.ready` (app invoke, Agent API, MCP `orders_accept`, `orders_prepare`, `orders_ready`): placed -> accepted -> preparing -> ready (`ready_for` pickup or dispatch). Operator role like fulfilment, vendor-aware (vendor seats move only their own share), idempotency key, dry_run, audit; one timestamp and actor per step. Stored as `metadata.sedra_preparation` on the order with one conditional UPDATE (no skipped or repeated steps under concurrency; other metadata keys kept); the Medusa order status is unchanged.
+- Fulfilment implies ready: fulfilment, shipment and delivered stay valid from any step. Cancel and "reject at accept" stay `orders.cancel` with a reason.
+- Additive: `orders.get` and `orders.list` return `preparation_status` and `preparation`; `history[]` adds accepted, preparing and ready; `orders.list` filters by `preparation_status`. My Account orders add `preparation_status` and `preparation` (no actor). The storefront order page shows the store's step in EN and AR.
+- Event `foulad.order.preparation_changed` for later notification hooks; no push is sent (Core has no fulfilment push today).
+- MCP tools baseline records the three new tools and the new `orders_list.preparation_status` argument (additions only). Contract: `docs/contracts/order-preparation-states.md`.
+
 ## Unreleased (VAT by registration status, release 2 of 2: tax provider switch)
 
 - Migration script `switch-bahrain-tax-region-to-sedra-vat` switches the Bahrain tax region from `tp_system` to `tp_sedra_vat` (registered by release 1). From then on every business's carts carry no VAT until its owner records a VAT registration; registered businesses keep 10 % on top. Idempotent; a failed switch throws so the script is retried. Tax lines on placed orders are not touched.

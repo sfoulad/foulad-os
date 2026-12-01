@@ -478,6 +478,20 @@ await step("8b", "AI cannot record money: payments.record by the operator is onl
   assert(o.payment_summary.paid === 0, "money recorded by AI")
   return `${r.status} pending_approval; nothing recorded`
 })
+await step("8b2", "preparation steps: accept, prepare, ready for dispatch (operator AI); a skipped or repeated step is safe", async () => {
+  const skip = await invoke("ai", "orders.ready", { order_id: ev.cod.id, ready_for: "dispatch" }, { write: true })
+  assert(skip.status === 409 && skip.json?.error?.details?.reason === "invalid_transition" && skip.json.error.details.current_status === "placed", `ready from placed ${brief(skip)}`)
+  for (const [cap, input] of [["orders.accept", {}], ["orders.prepare", {}], ["orders.ready", { ready_for: "dispatch" }]]) {
+    const r = await invoke("ai", cap, { order_id: ev.cod.id, ...input }, { write: true })
+    assert(r.json?.ok && r.json.data.already === false, `${cap} ${brief(r)}`)
+  }
+  const again = await invoke("ai", "orders.ready", { order_id: ev.cod.id, ready_for: "dispatch" }, { write: true })
+  assert(again.json?.ok && again.json.data.already === true, `repeat ready ${brief(again)}`)
+  const o = await order(ev.cod.id)
+  assert(o.preparation_status === "ready" && o.preparation.ready_for === "dispatch" && o.preparation.accepted_at && o.preparation.preparing_at && o.preparation.ready_at, JSON.stringify(o.preparation))
+  assert(["accepted", "preparing", "ready"].every((t) => o.history.some((e) => e.type === t)), "history misses preparation steps")
+  return `placed -> accepted -> preparing -> ready (dispatch); ready from placed 409 invalid_transition; repeat already=true`
+})
 await step("8c", "fulfil, then mark delivered (operator AI)", async () => {
   const f = await invoke("ai", "orders.fulfillment.create", { order_id: ev.cod.id }, { write: true })
   assert(f.json?.ok, `fulfillment ${brief(f)}`)
