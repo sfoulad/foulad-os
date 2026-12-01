@@ -72,7 +72,8 @@ medusaIntegrationTestRunner({
         for (const k of ["owner", "manager", "viewer", "other"]) ctx[`tok_${k}`] = (await issueSession(c, ctx[k], "email")).access_token
         await getSite(c, a.tenant.id)
         await publish(c, a.tenant.id, "test", "first", false)
-        await syncCalendar(c, new Date("2026-12-01T08:00:00Z"))
+        // Two syncs at once (the job on two workers, or the job and the seed script) must both succeed.
+        await Promise.all([syncCalendar(c, new Date("2026-12-01T08:00:00Z")), syncCalendar(c, new Date("2026-12-01T08:00:00Z"))])
         ctx.before = await websiteHash(a.tenant.id)
       })
 

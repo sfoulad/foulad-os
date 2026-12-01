@@ -11,6 +11,15 @@
 - Overlay through the site resolver: `publicSite(c, tenant, preview, overlay)` passes the live campaign record to `resolveSite`; the store route adds `on_accent` and `limits`.
 - Storefront (`src/campaign.tsx`): while a campaign is live, its announcement replaces the announcement bar (slot `top`), its accent overrides `--accent` only with ≥ 4.5:1 text, and a compact banner (≤ 140 px at 375 px) and up to 8 in-stock featured products follow the hero (slot `after_hero`). No script, no animation, no CSS without a campaign: the 7 legacy themes stay byte-identical. `?campaign_preview=<token>` previews one campaign for an hour.
 
+## Unreleased (order preparation states, lane D8b)
+
+- New capabilities `orders.accept`, `orders.prepare` and `orders.ready` (app invoke, Agent API, MCP `orders_accept`, `orders_prepare`, `orders_ready`): placed -> accepted -> preparing -> ready (`ready_for` pickup or dispatch). Operator role like fulfilment, vendor-aware (vendor seats move only their own share), idempotency key, dry_run, audit; one timestamp per step; who did it is in the audit log and in `history[]` (metadata, which shoppers can read, holds no user, API client or vendor ids; vendor entries are keyed by the opaque share id). Stored as `metadata.sedra_preparation` on the order with one conditional UPDATE (no skipped or repeated steps under concurrency; other metadata keys kept); the Medusa order status is unchanged.
+- Order metadata writers set only their own key (`setOrderMetadataKey`, one `jsonb_set` UPDATE): `orders.note.update` (note), `orders.cancel` (cancel_reason), the order.placed delivery snapshot (sedra_delivery, once only) and the building contribution marker. Before, each wrote the whole metadata back and could wipe a concurrent change.
+- Fulfilment implies ready: fulfilment, shipment and delivered stay valid from any step. Cancel and "reject at accept" stay `orders.cancel` with a reason.
+- Additive: `orders.get` and `orders.list` return `preparation_status` and `preparation`; `history[]` adds accepted, preparing and ready; `orders.list` filters by `preparation_status`. My Account orders add `preparation_status` and `preparation` (no actor). The storefront order page shows the store's step in EN and AR.
+- Event `foulad.order.preparation_changed` for later notification hooks; no push is sent (Core has no fulfilment push today).
+- MCP tools baseline records the three new tools and the new `orders_list.preparation_status` argument (additions only). Contract: `docs/contracts/order-preparation-states.md`.
+
 ## Unreleased (merchant expenses, lane D8c)
 
 - Merchants record business expenses: `finance.expenses.create`, `.update`, `.delete` (soft), `.list`, `.get` and `.summary`, and app routes under `/sedra/app/businesses/{t}/finance/expenses`. The fields are date, amount in the business currency (BHD 3 decimals, exact sums), a fixed category, payment method, supplier, description and a receipt (reuses the private payment attachments).

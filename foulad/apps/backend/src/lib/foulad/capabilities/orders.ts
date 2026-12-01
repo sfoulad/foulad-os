@@ -9,6 +9,7 @@ import { maskEmail, maskPhone } from "../redact"
 import { findOrderIds, orderHistory, orderMeta } from "../order-queries"
 import { hasRole } from "../authz"
 import { CUSTOMER_LOOKUP, ORDER_LOOKUP, assertAssistantLookup, assistantShipTo, isPerson, withholdContact } from "../ai-disclosure"
+import { PREPARATION_STATUSES } from "../order-preparation"
 
 const ORDER_FIELDS = [
   "id", "display_id", "status", "payment_status", "fulfillment_status", "created_at", "currency_code", "email",
@@ -60,7 +61,7 @@ defineCapability({
   name: "orders.list",
   vendorAware: true,
   title: "Review orders",
-  description: "Lists the selected business's orders, newest first, with payment and fulfillment status. Customer emails are masked; for AI assistants they are withheld (has_customer_email).",
+  description: "Lists the selected business's orders, newest first, with payment, fulfillment and preparation status (preparation_status: placed, accepted, preparing, ready or canceled; an order with a fulfilment reads as ready). Customer emails are masked; for AI assistants they are withheld (has_customer_email).",
   action: "read",
   scope: "orders:read",
   minRole: "viewer",
@@ -73,6 +74,7 @@ defineCapability({
     payment_status: z.enum(["not_paid", "awaiting", "authorized", "partially_authorized", "captured", "partially_captured", "partially_refunded", "refunded", "canceled", "requires_action"]).optional(),
     fulfillment_status: z.enum(["not_fulfilled", "partially_fulfilled", "fulfilled", "partially_shipped", "shipped", "partially_delivered", "delivered", "canceled"]).optional(),
     channel: z.enum(["website", "marketplace", "vending", "manual"]).optional(),
+    preparation_status: z.enum(PREPARATION_STATUSES).optional().describe("placed, accepted, preparing, ready (includes orders with a fulfilment) or canceled. Vendor seats filter on their own step"),
     from: z.iso.datetime().optional(),
     to: z.iso.datetime().optional(),
     environment: z.enum(["production", "sandbox"]).optional().describe("Omit for all orders"),
@@ -105,7 +107,7 @@ defineCapability({
   name: "orders.get",
   vendorAware: true,
   title: "Get an order",
-  description: "Returns one order of the selected business including items, totals, payments and fulfillments. For AI assistants names and contact details are withheld (has_* booleans) and ship_to keeps city, province and country only.",
+  description: "Returns one order of the selected business including items, totals, payments, fulfillments and the preparation status with its timestamps. For AI assistants names and contact details are withheld (has_* booleans) and ship_to keeps city, province and country only.",
   action: "read",
   scope: "orders:read",
   minRole: "viewer",

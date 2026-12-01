@@ -103,6 +103,11 @@ export function countryOfTenant(t: any): Country {
 /* ------------------------------------------------------------------ sync */
 
 const svcOf = (c: C) => c.resolve(COMMERCE_CALENDAR_MODULE)
+/** Another sync (the job on another worker, the seed script) inserted the same row first: that row is kept. */
+const isDuplicate = (e: any) => e?.type === "duplicate_error" || e?.code === "23505" || /already exists/i.test(String(e?.message ?? ""))
+async function createOnce(fn: () => Promise<unknown>) {
+  try { await fn(); return 1 } catch (e) { if (isDuplicate(e)) return 0; throw e }
+}
 const confidenceOf = (r: RecurrenceT, tentative: boolean) => (r.type === "hijri" ? "computed" : tentative ? "approximate" : r.type === "nth_weekday" ? "rule" : "fixed")
 
 /**
@@ -118,7 +123,7 @@ export async function syncCalendar(c: C, now = new Date()) {
   for (const e of DATASET.events) {
     const row = { key: e.key, source: "dataset", dataset_version: DATASET.dataset_version, kind: e.kind, name: e.name, countries: e.countries, industries: e.industries, recurrence: e.recurrence, tier: e.tier, lead_days: e.lead_days, suggested_packs: e.suggested_packs, tentative: e.tentative }
     const cur: any = byKey.get(e.key)
-    if (!cur) { await svc.createCalendarEvents({ ...row, tenant_id: null }); events++ }
+    if (!cur) events += await createOnce(() => svc.createCalendarEvents({ ...row, tenant_id: null }))
     else if (cur.dataset_version !== DATASET.dataset_version) { await svc.updateCalendarEvents({ id: cur.id, ...row }); events++ }
   }
   const occurrences = await syncOccurrences(c, DATASET.events.map((e) => ({ ...e, tenant_id: null })), now)
@@ -144,7 +149,7 @@ export async function syncOccurrences(c: C, events: Array<{ key: string; countri
         if (!d || d.starts_on > last) continue
         const status = r.type === "hijri" || e.tentative ? "tentative" : "confirmed"
         const cur: any = have.get(`${country}:${year}`)
-        if (!cur) { await svc.createCalendarOccurrences({ tenant_id: e.tenant_id, event_key: e.key, country, year, ...d, timezone, status, confidence: e.tenant_id ? "merchant" : confidenceOf(r, e.tentative) }); created++ }
+        if (!cur) created += await createOnce(() => svc.createCalendarOccurrences({ tenant_id: e.tenant_id, event_key: e.key, country, year, ...d, timezone, status, confidence: e.tenant_id ? "merchant" : confidenceOf(r, e.tentative) }))
         else if (cur.status === "tentative" && !cur.confirmed_at && (cur.starts_on !== d.starts_on || cur.ends_on !== d.ends_on)) { await svc.updateCalendarOccurrences({ id: cur.id, ...d }); updated++ }
       }
     }
