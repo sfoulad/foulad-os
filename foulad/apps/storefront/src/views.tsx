@@ -150,8 +150,12 @@ body{font-size:calc(16px*var(--scale))}h1,h2,h3{font-family:var(--head);letter-s
 header.site.hdr-light{background:var(--bg);color:var(--text);border-bottom:1px solid var(--line)}header.site.hdr-transparent{background:transparent;color:var(--text)}header.site.sticky{position:sticky;top:0;z-index:10;backdrop-filter:saturate(1.6) blur(12px);background:color-mix(in srgb,var(--primary) 92%,transparent)}header.site.hdr-light.sticky{background:color-mix(in srgb,var(--bg) 88%,transparent)}
 .card{transition:border-color .2s ease}.card:hover{border-color:color-mix(in srgb,var(--text) 30%,transparent)}.card:hover h3{text-decoration:underline}
 @media (max-width:760px){.hero-split,.split{grid-template-columns:1fr}.split.img-start img{order:0}.sec.bg-surface,.sec.bg-primary,.sec.bg-accent,.sec.bg-gradient,.sec.bg-dark{padding:28px 16px}}
-@keyframes sd-fade{from{opacity:0}to{opacity:1}}
-@media (prefers-reduced-motion:no-preference){body:not(.motion-none) .hero.anim{animation:sd-fade .6s ease both}}`
+@keyframes sd-fade{from{opacity:0}to{opacity:1}}@keyframes sd-rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}@keyframes sd-zoom{from{opacity:0;transform:scale(.98)}to{opacity:1;transform:none}}@keyframes sd-slide{from{opacity:0;transform:translateX(-16px)}to{opacity:1;transform:none}}@keyframes sd-slide-rtl{from{opacity:0;transform:translateX(16px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:no-preference){body:not(.motion-none) .anim-fade{animation:sd-fade .5s ease-out both}body:not(.motion-none) .anim-rise{animation:sd-rise .5s cubic-bezier(.2,.7,.2,1) both}body:not(.motion-none) .anim-zoom{animation:sd-zoom .5s ease-out both}body:not(.motion-none) .anim-slide{animation:sd-slide .5s ease-out both}[dir=rtl] body:not(.motion-none) .anim-slide{animation-name:sd-slide-rtl}
+body:not(.motion-none) .anim-stagger>*>*{animation:sd-rise .45s cubic-bezier(.2,.7,.2,1) both}body:not(.motion-none) .anim-stagger>*>*:nth-child(2){animation-delay:.05s}body:not(.motion-none) .anim-stagger>*>*:nth-child(3){animation-delay:.1s}body:not(.motion-none) .anim-stagger>*>*:nth-child(n+4){animation-delay:.15s}
+body.motion-expressive .anim,body.motion-expressive .anim-stagger>*>*{animation-duration:.8s!important}
+@supports (animation-timeline:view()){body:not(.motion-none) .anim:not(.hero){animation-timeline:view();animation-range:entry 0% entry 60%}body:not(.motion-none) .anim-stagger>*>*{animation-timeline:view();animation-range:entry 0% entry 60%}}}
+@media print{.anim,.anim-stagger>*>*{animation:none!important}}`
 
 
 const I = {
