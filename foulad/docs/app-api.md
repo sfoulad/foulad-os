@@ -64,7 +64,7 @@ waiting list below keeps working.
 | `POST /approvals/:id/decide` `{ decision: approve\|reject }` | Human decision |
 
 Useful capabilities for app screens: `reports.daily_briefing` (home screen),
-`catalog.products.search/get/create/update`, `inventory.levels.list/set`, `orders.list/get`,
+`catalog.products.search/get/create/update`, `inventory.levels.list/set/bulk_set/export`, `orders.list/get`,
 `orders.fulfillment.create`, `marketplace.vendor_orders.list`, `marketplace.payouts.summary`,
 `team.members.list`, `team.invitations.create/list/revoke`, `team.members.remove`,
 `promotions.*`, `storefront.content.*`, `marketplace.vendors.*` (operators).
@@ -123,5 +123,15 @@ All additive. Send `X-Sedra-Context: merchant` for Merchant View (see api.md).
 | `team.permissions.list` / `set` | Business permissions (`payments.record`, `payments.confirm`, `payments.refund_record`, `payments.reverse`) with default roles. Owners grant or withdraw per member (`allowed: true\|false\|null`). `team.members.list` adds `permissions`. |
 | `orders.get` (additive) | `payment_summary` (same as balance), `payment_records[]`; each payment has `source` (gateway, offline or sandbox), `verification` (provider_verified, manually_recorded or test), `method` and `captured_amount`. Offline payments have status awaiting_payment, partially_recorded or recorded. History adds offline_payment_selected, payment_recorded, refund_recorded and payment_record_reversed with the actor. `paid_total` and `refunded_total` now come from the order summary (they read 0 before). |
 | Dashboard (additive) | `attention` adds `awaiting_offline_payment` {count, target: {type: "orders", ids}}. |
+
+## Bulk stock update (additive, 2026-12-01)
+
+| Endpoint / capability | Notes |
+| --- | --- |
+| `inventory.levels.bulk_set` | Up to 500 rows `{ variant_id \| sku, location_id? \| location_code?, stocked_quantity \| adjust_by }`; default stock location when none is given. `dry_run` returns before/after/errors per row. All or nothing; never below zero or reserved stock (`below_reserved`). One audit row per batch. Operators and up; vendor seats only their own products. |
+| `POST /businesses/{t}/inventory/import` | CSV import in two calls: `{ csv \| csv_base64 }` returns the preview and a `preview_token` (30 min, same person and business); `{ preview_token }` applies it (replays return `status: "replayed"`). UTF-8, Arabic headers and digits, at most 500 rows and 512 KB. |
+| `GET /businesses/{t}/inventory/export` (`inventory.levels.export`) | Current stock as a CSV file (or `format=json`) for round-trip editing. Viewers and up. |
+
+Contract with request and response shapes and en/ar errors: [contracts/inventory-bulk-update.md](contracts/inventory-bulk-update.md).
 
 Recording a manual or pay-at-location payment ("mark paid") is not available: it needs an owner decision because it records money without a gateway confirmation.

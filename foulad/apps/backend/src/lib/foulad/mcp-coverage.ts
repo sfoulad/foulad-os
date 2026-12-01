@@ -71,6 +71,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "POST office/assignments/[id]/cancel": { capability: "office.assignments.cancel" }, "POST office/assignments/[id]/report": { capability: "office.assignment.report" },
   "POST office/assignments/[id]/retry": { capability: "office.assignments.retry" },
   "GET office/ai-usage": { capability: "office.ai_usage" }, "GET office/personalisation": { capability: "office.personalisation.get" }, "POST office/personalisation": { capability: "office.personalisation.set" },
+  "POST inventory/import": { capability: "inventory.levels.bulk_set" }, "GET inventory/export": { capability: "inventory.levels.export" },
   "GET verification": { capability: "business.verification.status" }, "POST verification": { exempt: EX.verification },
   "POST verification/documents": { exempt: EX.verification }, "POST verification/documents/[id]/link": { exempt: EX.verification }, "POST verification/submit": { exempt: EX.verification },
 }

@@ -1,5 +1,11 @@
 # Sedra changelog
 
+## Unreleased (bulk stock update, lane D8a)
+
+- New capability `inventory.levels.bulk_set` (operator, `inventory:write`, vendor-aware, MCP `inventory_levels_bulk_set`): up to 500 rows by `variant_id` or `sku`, absolute `stocked_quantity` or relative `adjust_by`, at a given location or the business's default stock location. `dry_run` previews before/after/errors per row. All or nothing: one invalid row (`variant_not_found`, `below_reserved`, `negative_stock`, `duplicate_row`, ...) means nothing is written (`bulk_rows_invalid`); valid batches are written in one workflow run under a per-business lock. One audit row per batch with counts.
+- New capability `inventory.levels.export` (viewer, MCP `inventory_levels_export`): stock levels as CSV.
+- Sedra app: `POST /sedra/app/businesses/{t}/inventory/import` (CSV preview, then apply with the `preview_token`; idempotent) and `GET /sedra/app/businesses/{t}/inventory/export` (CSV file, UTF-8 with BOM, formula-guarded cells). Contract: `docs/contracts/inventory-bulk-update.md`.
+
 ## Unreleased (VAT by registration status, release 2 of 2: tax provider switch)
 
 - Migration script `switch-bahrain-tax-region-to-sedra-vat` switches the Bahrain tax region from `tp_system` to `tp_sedra_vat` (registered by release 1). From then on every business's carts carry no VAT until its owner records a VAT registration; registered businesses keep 10 % on top. Idempotent; a failed switch throws so the script is retried. Tax lines on placed orders are not touched.

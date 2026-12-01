@@ -276,6 +276,9 @@ export default defineMiddlewares({
     { matcher: "/sedra/app/invoke/:capability", methods: ["POST"], bodyParser: { sizeLimit: "4mb" } },
     { matcher: "/foulad/app/invoke/:capability", methods: ["POST"], bodyParser: { sizeLimit: "4mb" } },
     { matcher: "/foulad/app/businesses/:tenant/media", methods: ["POST"], bodyParser: { sizeLimit: "7mb" } },
+    // Inventory CSV import: at most 512 KB of CSV text (or its base64) per preview.
+    { matcher: "/sedra/app/businesses/:tenant/inventory/import", methods: ["POST"], bodyParser: { sizeLimit: "1mb" } },
+    { matcher: "/foulad/app/businesses/:tenant/inventory/import", methods: ["POST"], bodyParser: { sizeLimit: "1mb" } },
     { matcher: "/foulad/*", middlewares: [legacyPath] },
     { matcher: "/store/foulad/*", middlewares: [legacyPath] },
     { matcher: "/foulad/agent*", middlewares: [agentCors] },
