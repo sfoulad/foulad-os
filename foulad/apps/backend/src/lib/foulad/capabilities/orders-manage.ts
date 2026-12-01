@@ -8,6 +8,7 @@ import { TENANT_MODULE } from "../../../modules/tenant"
 import { DEVICE_MODULE } from "../../../modules/device"
 import { assertCanTransact } from "../onboarding/verification"
 import { setOrderMetadataKey } from "../order-metadata"
+import { settleCancelRequests } from "../customer-requests"
 
 /**
  * Manual orders and cancellation for merchants (Sedra app Orders tab). A manual order is created pending and
@@ -121,6 +122,11 @@ defineCapability({
       throw new FouladError("conflict", /fulfillment/i.test(e?.message ?? "") ? "Cancel the order's fulfilments first" : e?.message ?? "This order cannot be canceled", { reason: "not_cancelable" })
     }
     await setOrderMetadataKey(c, i.order_id, "cancel_reason", i.reason)
-    return { order_id: i.order_id, status: "canceled", reason: i.reason }
+    // A customer's open cancellation request is now settled: accepted and resolved by whoever canceled the order.
+    const resolvedRequests = await settleCancelRequests(c, ctx.tenantId!, ctx.actor, i.order_id, i.reason).catch((e: any) => {
+      c.resolve("logger")?.warn?.(`[sedra] settling customer requests failed for ${i.order_id}: ${e?.message ?? e}`)
+      return [] as string[]
+    })
+    return { order_id: i.order_id, status: "canceled", reason: i.reason, ...(resolvedRequests.length ? { resolved_customer_requests: resolvedRequests } : {}) }
   },
 })
