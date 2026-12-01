@@ -32,6 +32,14 @@ export const isOpenWorld = (c: { name: string; open_world?: boolean }) => (typeo
 export const mcpCapabilities = <T extends Pick<CapabilityDescriptor, "usable" | "platform_only" | "human_only">>(caps: T[]) =>
   caps.filter((c) => c.usable === true && !c.platform_only && !c.human_only)
 
+/**
+ * The set of tools a credential may use, as a stable signature (sorted tool names). The gateway compares it with what
+ * the session last listed and sends notifications/tools/list_changed when it differs, so a permission change in the
+ * Sedra app (View to Edit, or back) reaches the assistant without reconnecting.
+ */
+export const toolSetSignature = (caps: Array<Pick<CapabilityDescriptor, "name" | "usable" | "platform_only" | "human_only">>) =>
+  mcpCapabilities(caps).map((c) => c.name).sort().join(",")
+
 /** Builds an MCP tool definition from a protocol-neutral Foulad capability descriptor. */
 export function toMcpTool(c: CapabilityDescriptor) {
   const base = c.input_schema && c.input_schema.type === "object" ? c.input_schema : { type: "object", properties: {} }
