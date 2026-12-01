@@ -10,7 +10,7 @@ import { scanUnsafe, type DraftIssue } from "./apple-fm/safety"
 import { limitIssues, limitsFor, siteLimitIssues, translationWarnings } from "./apple-fm/limits"
 import { AI_SITE_KEYS, CampaignOverlayDraft, CopyDraft, accentReadable, isAiAssisted, type AssistedBy, type GenerationTarget } from "./apple-fm/shapes"
 import { aiLinkIssues, imageUrlIssues, referenceIssues, resolveMediaIds } from "./apple-fm/resolve"
-import { LATEST, MANIFESTS, legacyTheme, manifestOf, resolveSite, validateStarterSections, type LegacyTheme, type PublicSite, type SiteOverlay } from "./themes"
+import { LATEST, MANIFESTS, legacyTheme, manifestOf, manifestRender, resolveSite, validateStarterSections, type LegacyTheme, type PublicSite, type SiteOverlay } from "./themes"
 
 /**
  * Merchant websites: configuration-driven (validated sections, no custom code), rendered by the shared storefront.
@@ -132,6 +132,8 @@ export async function writeSiteJson(c: C, siteId: string, cols: { draft?: unknow
   for (const [k, v] of Object.entries(json)) if (v !== undefined && JSON_COLS.has(k)) await pg.raw(`update foulad_website set "${k}" = ?::jsonb, updated_at = now() where id = ?`, [v === null ? null : JSON.stringify(v), siteId])
   if (Object.keys(rest).length) await c.resolve(WEBSITE_MODULE).updateWebsites({ id: siteId, ...rest })
   const [site] = await c.resolve(WEBSITE_MODULE).listWebsites({ id: siteId }, { take: 1 })
+  // A scheduled publish approved one frozen draft: editing the draft (or its theme) voids it now, not at run time.
+  if (cols.draft !== undefined || "theme_id" in rest) await require("./theme-store").voidStaleSchedule(c, site)
   return site
 }
 
@@ -147,7 +149,7 @@ export async function getSite(c: C, tenantId: string) {
   return svc.createWebsites({ tenant_id: tenantId, theme_id: theme.id, theme_version: theme.version, draft: defaultConfig(t, theme) })
 }
 
-function checkCompat(theme: Theme, cfg: SiteConfigT, active: Set<string>) {
+export function checkCompat(theme: Theme, cfg: SiteConfigT, active: Set<string>) {
   const problems: string[] = []
   const all = [...cfg.home.sections, ...cfg.pages.flatMap((p) => p.sections)]
   for (const s of all) {
@@ -194,12 +196,18 @@ export async function updateDraft(c: C, tenantId: string, patch: Record<string, 
   return { site: updated, warnings: problems, revision: draftRevision(updated.draft) }
 }
 
-export async function createPreviewToken(c: C, tenantId: string) {
+/** Optional preview of another theme: the draft rendered as that theme's starter with the business's real data. */
+export type PreviewParams = { theme_id?: string; theme_version?: number }
+
+export async function createPreviewToken(c: C, tenantId: string, params: PreviewParams = {}) {
   const site = await getSite(c, tenantId)
+  if (params.theme_id && !manifestOf(params.theme_id, params.theme_version ?? null)) throw new FouladError("not_found", "Theme not found", { reason: "theme_not_found" })
   const token = crypto.randomBytes(24).toString("base64url")
   const expires = new Date(Date.now() + 24 * 3600 * 1000)
-  await c.resolve(WEBSITE_MODULE).updateWebsites({ id: site.id, preview_token_hash: sha(token), preview_expires_at: expires })
-  return { preview_token: token, expires_at: expires.toISOString(), how_to_use: "GET /store/sedra/site?preview=<token> (with the storefront's publishable key) returns the draft" }
+  const preview_params = params.theme_id ? { theme_id: params.theme_id, ...(params.theme_version ? { theme_version: params.theme_version } : {}) } : null
+  // Writes only the token columns: the draft, its revision and the published site are never touched by a preview.
+  await c.resolve(WEBSITE_MODULE).updateWebsites({ id: site.id, preview_token_hash: sha(token), preview_expires_at: expires, preview_params })
+  return { preview_token: token, expires_at: expires.toISOString(), how_to_use: "GET /store/sedra/site?preview=<token> (with the storefront's publishable key) returns the draft", ...(preview_params ? { theme_id: preview_params.theme_id } : {}) }
 }
 
 function syncLegacy(cfg: SiteConfigT, theme: Theme) {
@@ -211,8 +219,16 @@ function syncLegacy(cfg: SiteConfigT, theme: Theme) {
 }
 
 /** Publishes the current draft as a new immutable version. Refuses incompatible sections. */
-export async function publish(c: C, tenantId: string, actor: string, note?: string, entCheck = true) {
+/**
+ * `expected` (scheduled publishing): compare-and-swap. The draft is published only if it is exactly the approved
+ * snapshot (same revision and theme) in the very read that is published; otherwise 409 snapshot_changed and nothing is
+ * published. Later edits stay in the draft.
+ */
+export async function publish(c: C, tenantId: string, actor: string, note?: string, entCheck = true, expected?: { revision: string; theme_id: string }) {
   const site = await getSite(c, tenantId)
+  if (expected && (draftRevision(site.draft) !== expected.revision || site.theme_id !== expected.theme_id)) {
+    throw new FouladError("conflict", "The website draft changed after the publish was scheduled; nothing was published", { reason: "snapshot_changed" })
+  }
   const theme = themeOf(site.theme_id)!
   if (entCheck) {
     const ent = await entitlementsOf(c, tenantId)
@@ -244,6 +260,12 @@ export async function rollback(c: C, tenantId: string, version: number, actor: s
   return publish(c, tenantId, actor, `rollback to version ${version}`)
 }
 
+/** The theme part of the store payload: legacy fields, plus the manifest's render subset (additive). */
+function themePayload(theme: Theme, version?: number | null) {
+  const m = manifestOf(theme.id, version ?? theme.version) ?? manifestOf(theme.id)
+  return { id: theme.id, version: theme.version, layout: theme.layout, ...(m ? { manifest: manifestRender(m) } : {}) }
+}
+
 /** Public, customer-safe configuration (published, or draft with a valid preview token), through the site resolver. */
 export async function publicSite(c: C, tenantId: string, previewToken?: string, overlay: SiteOverlay | null = null) {
   const site = await getSite(c, tenantId)
@@ -252,9 +274,21 @@ export async function publicSite(c: C, tenantId: string, previewToken?: string, 
   if (previewToken) {
     const ok = site.preview_token_hash && site.preview_expires_at && new Date(site.preview_expires_at) > new Date() && crypto.timingSafeEqual(Buffer.from(sha(previewToken)), Buffer.from(site.preview_token_hash))
     if (!ok) throw new FouladError("unauthenticated", "Invalid or expired preview token")
-    base = { mode: "preview", theme: { id: theme.id, version: theme.version, layout: theme.layout }, config: site.draft }
-  } else if (!site.published) base = { mode: "unpublished", theme: { id: theme.id, version: theme.version, layout: theme.layout }, config: null }
-  else base = { mode: "published", version: site.published_version, published_at: site.published_at, theme: { id: theme.id, version: theme.version, layout: theme.layout }, config: site.published }
+    const pp = site.preview_params as PreviewParams | null
+    const other = pp?.theme_id ? themeOf(pp.theme_id) : null
+    if (other) {
+      // Preview of another theme: its starter built from the business's real data, rendered without writing anything.
+      const { professionalDraft } = require("./website-templates")
+      const p = await professionalDraft(c, tenantId, { theme_id: other.id })
+      base = { mode: "preview", theme: themePayload(other, pp!.theme_version), config: p.draft, preview_theme_id: other.id }
+    } else base = { mode: "preview", theme: themePayload(theme, site.theme_version), config: site.draft }
+  } else if (!site.published) base = { mode: "unpublished", theme: themePayload(theme, site.theme_version), config: null }
+  else {
+    // The live site shows the theme it was published with (a theme chosen in the draft is not live until published).
+    const [v] = await c.resolve(WEBSITE_MODULE).listWebsiteVersions({ tenant_id: tenantId, version: site.published_version }, { take: 1, select: ["theme_id", "theme_version"] })
+    const live = (v && themeOf(v.theme_id)) || theme
+    base = { mode: "published", version: site.published_version, published_at: site.published_at, theme: themePayload(live, v && live.id === v.theme_id ? v.theme_version : site.theme_version), config: site.published }
+  }
   // Overlay slot (layer 3): the business's live campaign record (campaigns.ts liveCampaignRecord), or null.
   return resolveSite(base, overlay)
 }

@@ -6,6 +6,7 @@ import { listOptions } from "./capabilities/delivery"
 import { offlineConfig } from "./offline-payments"
 import { FouladError } from "./errors"
 import { deliveryFeature, pickupFeature } from "./website-claims"
+import { manifestOf, starterSections } from "./themes"
 
 /**
  * Professional starting websites built from the business's REAL data: its name, logo, categories, products,
@@ -46,6 +47,25 @@ export async function professionalDraft(c: C, tenantId: string, o: { theme_id?: 
   if (pay.cash_on_delivery?.enabled) { features.push({ icon: "payment", title: { en: "Cash on delivery", ar: "الدفع عند التوصيل" } }); facts.push("cash on delivery enabled") }
   else if (pay.bank_transfer?.enabled) { features.push({ icon: "payment", title: { en: "Bank transfer", ar: "تحويل بنكي" } }); facts.push("bank transfer enabled") }
 
+  const manifest = manifestOf(theme.id)
+  if (manifest?.starter_sections.length) {
+    // Theme Store themes: the manifest's starter sections, filled with the business's real data.
+    const images = productIds.length ? (await c.resolve(Modules.PRODUCT).listProducts({ id: productIds.slice(0, 48), status: "published" }, { select: ["id", "title", "thumbnail", "metadata", "status"], take: 24 })).filter((p: any) => p.status === "published" && typeof p.thumbnail === "string" && p.thumbnail.startsWith("https://")).map((p: any) => ({ url: p.thumbnail, alt: { en: p.title, ...(p.metadata?.title_ar ? { ar: p.metadata.title_ar } : {}) } })) : []
+    if (cats.length >= 2) facts.push(`categories (${cats.length})`)
+    if (productIds.length) facts.push(`products (${productIds.length})`)
+    const subtitle = prev.home?.sections?.find((x: any) => x.type === "hero")?.subtitle ?? prev.seo?.description
+    const home = starterSections(manifest, { name, subtitle, story: prev.seo?.description, productCount: productIds.length, categories: cats.map((k: any) => ({ id: k.id, name: { en: k.name, ...(k.metadata?.name_ar ? { ar: k.metadata.name_ar } : {}) } })), images, features, reservations: false })
+    const d = manifest.defaults
+    const colors = o.keep_colors && prev.branding?.colors ? prev.branding.colors : d.colors
+    const draft = SiteConfig.parse({
+      ...prev,
+      branding: { ...(prev.branding ?? {}), store_name: name, colors, radius: d.radius, font_latin: d.font_latin, font_arabic: d.font_arabic, heading_font: d.heading_font, gradient: undefined, button_style: d.button_style, motion: o.motion ?? d.motion ?? "none", type_scale: d.type_scale, header: { style: "light", sticky: true } },
+      home: { sections: home },
+      navigation: prev.navigation?.header?.length ? prev.navigation : { header: [{ label: { en: "Contact", ar: "تواصل" }, href: "/#contact" }], footer: prev.navigation?.footer ?? [] },
+    })
+    return { theme_id: theme.id, draft, facts_used: facts }
+  }
+
   const sections: any[] = [{
     type: "hero",
     title: name,
@@ -78,3 +98,4 @@ export async function professionalDraft(c: C, tenantId: string, o: { theme_id?: 
   })
   return { theme_id: theme.id, draft, facts_used: facts }
 }
+

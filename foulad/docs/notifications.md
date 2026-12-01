@@ -171,6 +171,7 @@ override either value by passing `severity` or `requires_action` to `notifyUsers
 | `account_security` | **critical** | false |
 | `platform_alert` | **critical** | false |
 | `qa_monitoring` | warning | false |
+| `website_schedule` (scheduled website publish) | info when published; warning when void (`reason: "snapshot_changed"`); **critical** when failed | false |
 | `campaign` with `status: "failed"` | **critical** | **true** until a person retries, edits or cancels the campaign |
 | `campaign` with `status: "reverted_to_draft"` | warning | false |
 | every other type | info | false |
@@ -212,6 +213,7 @@ Clearing is best-effort. It never fails the decision itself.
 | `account_security` | `account_security` | null | none |
 | `platform_alert` | `platform_alert` | alert name | none |
 | `qa_monitoring` | `qa_monitoring` | null | none |
+| `website_schedule` | `website` | tenant id | none (`data.schedule_id`, `data.reason`) |
 | `campaign` (sender `marketing`) | `campaign` | campaign id | none |
 | `campaign_opportunity` (sender `marketing`; sent from D6) | `campaign_opportunity` | opportunity id | none |
 | `general` and unknown types | `inbox` | null | none |

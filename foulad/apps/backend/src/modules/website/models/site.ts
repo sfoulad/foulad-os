@@ -18,4 +18,6 @@ export const Website = model.define("foulad_website", {
   address_aliases: model.json().nullable(),
   /** Who last changed the draft ({ type, id, name, at, channel }), so the team can review AI-made drafts. */
   draft_changed_by: model.json().nullable(),
+  /** What the current preview token shows ({ theme_id?, theme_version? }); null shows the draft as it is. */
+  preview_params: model.json().nullable(),
 })
