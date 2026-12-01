@@ -6,6 +6,7 @@ import { TenantScope, scopedProductIds, assertScopedProduct } from "../scope"
 import { FouladError } from "../errors"
 import { locationReadiness } from "../address/core"
 import { schemaFor } from "../address/schema"
+import { BULK_MAX_ROWS, EXPORT_COLUMNS, MAX_STOCK, applyBulkSet, planBulkSet, publicPlan, tenantLocations, toInventoryCsv } from "../inventory-bulk"
 
 export async function tenantInventory(ctx: any, opts: { product_id?: string; low_stock_threshold?: number } = {}) {
   const c = ctx.container
@@ -109,5 +110,65 @@ defineCapability({
     if (lvl) await updateInventoryLevelsWorkflow(c).run({ input: { updates: [{ inventory_item_id: itemId, location_id: input.location_id, stocked_quantity: target }] } })
     else await createInventoryLevelsWorkflow(c).run({ input: { inventory_levels: [{ inventory_item_id: itemId, location_id: input.location_id, stocked_quantity: target }] } })
     return { variant_id: input.variant_id, location_id: input.location_id, previous: current, stocked_quantity: target }
+  },
+})
+
+const bulkRow = z.object({
+  variant_id: z.string().min(1).max(100).optional(),
+  sku: z.string().min(1).max(64).optional(),
+  location_id: z.string().min(1).max(100).optional(),
+  location_code: z.string().min(1).max(200).optional(),
+  stocked_quantity: z.number().int().min(0).max(MAX_STOCK).optional(),
+  adjust_by: z.number().int().min(-MAX_STOCK).max(MAX_STOCK).optional(),
+}).strict()
+  .refine((r) => !!(r.variant_id || r.sku), "Provide variant_id or sku")
+  .refine((r) => (r.stocked_quantity === undefined) !== (r.adjust_by === undefined), "Provide exactly one of stocked_quantity or adjust_by")
+
+defineCapability({
+  name: "inventory.levels.bulk_set",
+  vendorAware: true,
+  title: "Set stock for many variants",
+  description: `Sets stock for up to ${BULK_MAX_ROWS} variants in one batch. Each row names a variant by variant_id or sku and gives an absolute stocked_quantity or a relative adjust_by, at location_id (or location_code: a location's code or exact name) or else the business's default stock location (or default_location_id). Stock never goes below zero or below the quantity reserved for orders. All or nothing: if any row is invalid nothing changes and every row's problem is reported. dry_run returns a per-row preview (before, after, errors).`,
+  action: "write",
+  scope: "inventory:write",
+  minRole: "operator",
+  tenantScoped: true,
+  input: z.object({
+    rows: z.array(bulkRow).min(1).max(BULK_MAX_ROWS),
+    default_location_id: z.string().min(1).max(100).optional(),
+    note: z.string().max(500).optional(),
+  }).strict(),
+  preview: async (ctx, input) => ({ dry_run: true, ...publicPlan(await planBulkSet(ctx, input)) }),
+  handler: async (ctx, input) => applyBulkSet(ctx, input),
+})
+
+defineCapability({
+  name: "inventory.levels.export",
+  vendorAware: true,
+  title: "Export stock levels as CSV",
+  description: "Returns the business's stock levels as CSV text (sku, variant_id, product, variant, location, location_name, quantity, reserved, available) for editing in a spreadsheet and importing again (edit quantity, or add an adjust column). Optionally filter by product or stock location.",
+  action: "read",
+  scope: "inventory:read",
+  minRole: "viewer",
+  tenantScoped: true,
+  returnsUntrustedContent: true,
+  input: z.object({ product_id: z.string().max(100).optional(), location_id: z.string().max(100).optional() }).strict(),
+  handler: async (ctx, input) => {
+    const locs = await tenantLocations(ctx.container, ctx.tenantId!)
+    if (input.location_id && !locs.some((l) => l.id === input.location_id)) throw new FouladError("not_found", `Stock location ${input.location_id} not found in this business`)
+    const names = new Map(locs.map((l) => [l.id, l.name]))
+    const rows = (await tenantInventory(ctx, { product_id: input.product_id }))
+      .filter((r) => !input.location_id || r.location_id === input.location_id)
+      .sort((a, b) => String(a.product ?? "").localeCompare(String(b.product ?? "")) || String(a.sku ?? "").localeCompare(String(b.sku ?? "")) || a.location_id.localeCompare(b.location_id))
+    const csv = toInventoryCsv(rows.map((r) => ({ ...r, location_name: names.get(r.location_id) ?? null })))
+    return {
+      filename: `sedra-inventory-${new Date().toISOString().slice(0, 10)}.csv`,
+      content_type: "text/csv; charset=utf-8",
+      columns: [...EXPORT_COLUMNS],
+      row_count: rows.length,
+      max_import_rows: BULK_MAX_ROWS,
+      default_location_id: locs.find((l) => l.is_default)?.id ?? null,
+      csv,
+    }
   },
 })
