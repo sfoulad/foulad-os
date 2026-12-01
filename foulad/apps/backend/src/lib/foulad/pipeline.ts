@@ -115,7 +115,7 @@ export async function invoke(
     if (!hasScope(actor, cap.scope)) {
       return await fail(new FouladError("forbidden", `Missing scope ${cap.scope}`), "denied")
     }
-    const rl = rateLimit(`${actor.type}:${actor.id}:${cap.action}`, LIMITS[cap.action])
+    const rl = cap.rateBucket ? rateLimit(`${actor.type}:${actor.id}:bucket:${cap.rateBucket.name}`, cap.rateBucket.perMinute) : rateLimit(`${actor.type}:${actor.id}:${cap.action}`, LIMITS[cap.action])
     if (!rl.allowed) {
       return await fail(new FouladError("rate_limited", "Rate limit exceeded", { retry_after_ms: rl.retryAfterMs }), "denied")
     }

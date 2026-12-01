@@ -5,19 +5,30 @@
  */
 export type DraftIssue = { pointer: string; message: string; code: string }
 
-/** Upper bounds on the raw patch (a guided-generation result is small; anything bigger is refused). */
-export const MAX_PATCH_BYTES = 200_000
+/**
+ * Upper bounds on the raw patch (a guided-generation result is small; anything bigger is refused). Checked BEFORE any
+ * regular expression runs, so the scan's cost is bounded (security review B1: no CPU denial of service).
+ */
+export const MAX_PATCH_BYTES = 64_000
+/** No website text field accepts more than 5000 characters (website.ts), so longer strings are refused unscanned. */
+export const MAX_STRING_CHARS = 5000
 const MAX_DEPTH = 12
 
+/**
+ * Every rule is linear in the string length: no nested or adjacent unbounded quantifiers that can backtrack.
+ * Bidi controls and invisible characters (U+202A-U+202E, U+2066-U+2069, U+200B-U+200D, U+2060, U+FEFF) are refused;
+ * the Arabic and directional marks U+200E, U+200F and U+061C stay allowed.
+ */
 const RULES: Array<{ re: RegExp; code: string; message: string }> = [
-  { re: /<\s*\/?\s*[a-z!?][^>]*>|<!--/i, code: "unsafe_markup", message: "HTML markup is not allowed; write plain text" },
-  { re: /\b(?:javascript|vbscript|livescript)\s*:/i, code: "unsafe_url", message: "Script URLs are not allowed" },
-  { re: /\bdata\s*:\s*[a-z]+\/[a-z0-9.+-]+/i, code: "unsafe_url", message: "data: URLs are not allowed; use the media library" },
-  { re: /\bon[a-z]{3,20}\s*=/i, code: "unsafe_markup", message: "Event handler attributes are not allowed" },
-  { re: /\bexpression\s*\(|\burl\s*\(|@import\b|\bbehavior\s*:|-moz-binding/i, code: "unsafe_css", message: "CSS is not allowed; use the section style options" },
+  { re: /<[\/!?]?[a-z]|<!--/i, code: "unsafe_markup", message: "HTML markup is not allowed; write plain text" },
+  { re: /\b(?:javascript|vbscript|livescript)\s{0,10}:/i, code: "unsafe_url", message: "Script URLs are not allowed" },
+  { re: /\bdata\s{0,10}:\s{0,10}[a-z]{1,40}\/[a-z0-9.+-]/i, code: "unsafe_url", message: "data: URLs are not allowed; use the media library" },
+  { re: /\bon[a-z]{3,20}\s{0,10}=/i, code: "unsafe_markup", message: "Event handler attributes are not allowed" },
+  { re: /\bexpression\s{0,10}\(|\burl\s{0,10}\(|@import\b|\bbehavior\s{0,10}:|-moz-binding/i, code: "unsafe_css", message: "CSS is not allowed; use the section style options" },
   { re: /\{\{|\{%|\$\{|<%/, code: "unsafe_template", message: "Template syntax is not allowed" },
   // C0 control characters other than tab and newline (invisible content, terminal and parser tricks).
   { re: /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/, code: "unsafe_character", message: "Control characters are not allowed" },
+  { re: /[\u202A-\u202E\u2066-\u2069\u200B-\u200D\u2060\uFEFF]/, code: "unsafe_character", message: "Bidirectional overrides and invisible characters are not allowed" },
 ]
 
 /** Keys that never belong in a website configuration (code injection or prototype pollution). */
@@ -35,6 +46,7 @@ export function scanUnsafe(value: unknown): DraftIssue[] {
     if (out.length >= 50) return
     if (path.length > MAX_DEPTH) { out.push({ pointer: ptr(path), code: "too_deep", message: "The patch is nested too deeply" }); return }
     if (typeof v === "string") {
+      if (v.length > MAX_STRING_CHARS) { out.push({ pointer: ptr(path), code: "too_long", message: `Texts are at most ${MAX_STRING_CHARS} characters` }); return }
       const r = RULES.find((x) => x.re.test(v))
       if (r) out.push({ pointer: ptr(path), code: r.code, message: r.message })
       return

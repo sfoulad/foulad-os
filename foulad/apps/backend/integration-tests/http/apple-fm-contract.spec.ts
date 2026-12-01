@@ -48,10 +48,13 @@ medusaIntegrationTestRunner({
       })
 
       it("generation schema: JSON Schemas for each target, images by media id only", async () => {
-        const r = await api.get(`/sedra/app/website/generation-schema?target=site&theme_id=retail`, H(ctx.tok))
+        const r = await api.get(`/sedra/app/website/generation-schema?target=section&section_type=image_banner&theme_id=retail`, H(ctx.tok))
         expect(r.status).toBe(200)
-        expect(r.data).toMatchObject({ generation_version: 1, target: "site", theme: { id: "retail" }, on_device_locales: ["en"] })
+        expect(r.data).toMatchObject({ generation_version: 1, target: "section", section_type: "image_banner", theme: { id: "retail", manifest_version: 1 }, on_device_locales: ["en"] })
+        expect(r.data.approx_tokens).toBeLessThanOrEqual(1500)
         expect(JSON.stringify(r.data.schema)).not.toContain("image_url")
+        const noType = await api.get(`/sedra/app/website/generation-schema?target=section`, H(ctx.tok))
+        expect([noType.status, noType.data.error.details.reason]).toEqual([400, "section_type_required"])
         const legacy = await api.get(`/foulad/app/website/generation-schema?target=campaign_overlay`, H(ctx.tok))
         expect(legacy.status).toBe(200)
         expect((await api.get(`/sedra/app/website/generation-schema?theme_id=nope`, H(ctx.tok))).status).toBe(400)
@@ -96,6 +99,13 @@ medusaIntegrationTestRunner({
         const ai = { type: "api_client" as const, id: "cl_fm_ai", scopes: "*" as const, platformAdmin: false, memberships: { [ctx.t.id]: "manager" as const } }
         const pub: any = await invoke(getContainer(), ai, { capability: "website.publish", tenant: ctx.t.id, input: {}, idempotency_key: "fm-publish-0001" }, { channel: "mcp" })
         expect(pub.status).toBe("pending_approval")
+        // An API client cannot skip validation by declaring "manual": it is validated as AI and recorded as cloud.
+        const skip: any = await invoke(getContainer(), ai, { capability: "website.update_draft", tenant: ctx.t.id, input: { patch: { branding: row.draft.branding }, assisted_by: "manual" }, idempotency_key: "fm-skip-000001" }, { channel: "mcp" })
+        expect(skip.ok).toBe(false)
+        expect(skip.error.details).toMatchObject({ reason: "draft_validation_failed", issues: [expect.objectContaining({ code: "key_not_allowed" })] })
+        const okAi: any = await invoke(getContainer(), ai, { capability: "website.update_draft", tenant: ctx.t.id, input: { patch: { announcement: { en: "New arrivals" } }, assisted_by: "manual" }, idempotency_key: "fm-skip-000002" }, { channel: "mcp" })
+        expect(okAi.ok).toBe(true)
+        expect((await siteRow(ctx.t.id)).draft_changed_by).toMatchObject({ assisted_by: "cloud", type: "ai_assistant" })
         expect((await siteRow(ctx.t.id)).published_version || 0).toBe(0)
       })
 
@@ -103,6 +113,7 @@ medusaIntegrationTestRunner({
         const tools = await api.get(`${base(ctx.t)}/ai/device-tools`, H(ctx.tok))
         expect(tools.status).toBe(200)
         const names = tools.data.tools.map((t: any) => t.capability)
+        expect(tools.data.max_tool_calls_per_session).toBe(5)
         expect(names).toEqual(expect.arrayContaining(["catalog.products.search", "inventory.levels.list", "delivery.options.list", "tenant.config.get"]))
         for (const n of names) expect(n).not.toMatch(/^(customers|orders|finance|payments)\./)
         expect((await api.get(`${base(ctx.t2)}/ai/device-tools`, H(ctx.tok))).status).toBe(403)
@@ -122,11 +133,16 @@ medusaIntegrationTestRunner({
         const replay = await api.post(`${base(ctx.t)}/ai/device-usage`, { events, idempotency_key: "fm-usage-000001" }, H(ctx.opTok))
         expect(replay.status).toBe(200)
         await api.post(`${base(ctx.t)}/ai/device-usage`, { events: [events[0]], idempotency_key: "fm-usage-000002" }, H(ctx.tok))
-        const text = await api.post(`${base(ctx.t)}/ai/device-usage`, { events: [{ ...events[0], prompt: "Write my homepage" }] }, H(ctx.tok))
+        const text = await api.post(`${base(ctx.t)}/ai/device-usage`, { events: [{ ...events[0], prompt: "Write my homepage" }], idempotency_key: "fm-usage-000003" }, H(ctx.tok))
         expect(text.status).toBe(400)
+        const noKey = await api.post(`${base(ctx.t)}/ai/device-usage`, { events: [events[0]] }, H(ctx.tok))
+        expect([noKey.status, noKey.data.error.details.reason]).toEqual([400, "idempotency_key_required"])
+        // The Idempotency-Key header works too.
+        const hdr = await api.post(`${base(ctx.t)}/ai/device-usage`, { events: [{ ...events[0], input_tokens: 800, output_tokens: 200 }] }, { headers: { authorization: `Bearer ${ctx.tok}`, "idempotency-key": "fm-usage-hdr-0001" }, validateStatus: () => true })
+        expect(hdr.status).toBe(200)
 
         const s = await api.get(`${base(ctx.t)}/ai/device-usage`, H(ctx.tok))
-        expect(s.data).toMatchObject({ provider: "apple_on_device", total: 5, by_task: { copy: 4, site_draft: 1 }, by_locale: { en: 4, ar: 1 } })
+        expect(s.data).toMatchObject({ provider: "apple_on_device", total: 6, input_tokens: 800, output_tokens: 200, by_task: { copy: 5, site_draft: 1 }, by_locale: { en: 5, ar: 1 } })
         const pg = getContainer().resolve(ContainerRegistrationKeys.PG_CONNECTION)
         const { rows } = await pg.raw(`select * from foulad_ai_device_usage where tenant_id = ?`, [ctx.t.id])
         expect(rows).toHaveLength(2)

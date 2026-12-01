@@ -36,7 +36,8 @@ function narrow(s: J, ctx: string, l: GenerationLimits): J {
   const required = new Set<string>(s.required ?? [])
   for (const [k, v0] of Object.entries<J>(s.properties)) {
     let v = v0
-    if (k === "anchor") { required.delete(k); continue }
+    // Layout details and ids are not generated (the app keeps section ids; style stays the merchant's or the theme's).
+    if (k === "anchor" || k === "id" || k === "style") { required.delete(k); continue }
     if (k === "image_url" || (k === "url" && ctx.endsWith(".images"))) {
       const nk = k === "url" ? "media_id" : "image_media_id"
       props[nk] = { ...MEDIA_ID }
@@ -44,9 +45,10 @@ function narrow(s: J, ctx: string, l: GenerationLimits): J {
       continue
     }
     if (isLocalizedSchema(v)) {
+      // The device writes English only (ON_DEVICE_LOCALES): `ar` is left out to keep the schema small.
       const max = textMax(l, ctx, k)
-      for (const lang of Object.keys(v.properties)) { delete v.properties[lang].default; if (max != null) v.properties[lang].maxLength = Math.min(v.properties[lang].maxLength ?? max, max) }
-      props[k] = v
+      const en = { type: "string", ...(max != null ? { maxLength: Math.min(v.properties.en.maxLength ?? max, max) } : {}) }
+      props[k] = { type: "object", properties: { en }, required: ["en"], additionalProperties: false }
       continue
     }
     if (k === "href") { props[k] = { type: "string", maxLength: Math.min(v.maxLength ?? 300, 300), pattern: v.pattern ?? LINK_PATTERN }; continue }
@@ -86,53 +88,65 @@ function sectionSchemas(theme: Theme, l: GenerationLimits): J[] {
     .map((x) => narrow(js(x.o), x.type, l))
 }
 
-/** The guided-generation contract for a target and theme. Deterministic and side-effect free. */
-export function generationSchema(target: GenerationTarget, themeId?: string | null) {
+/** Rough token estimate (about 4 characters per token), for the 4,096-token on-device context. */
+export const approxTokens = (x: unknown) => Math.ceil(JSON.stringify(x).length / 4)
+/** Budget for schema plus instructions per target (owner and Sedra-Apple, iOS 27.2: 4,096 tokens in total). */
+export const TOKEN_BUDGET = 1500
+
+const INSTRUCTIONS: Record<GenerationTarget, string> = {
+  site: "Plan a short mobile-first home page: choose and order section types only. Products first; no filler.",
+  section: "Write one section for a mobile-first store. Short and specific. Use ids from the tools; never invent prices, stock, reviews or contact details.",
+  campaign_overlay: "Write a short campaign overlay. No prices, discounts or claims. Products only by tool ids; links to /products, /categories, /collections or /search.",
+  copy: "Write short hero and announcement texts. Specific, no filler, no invented facts.",
+}
+const COMMON = "Plain English text only: no HTML, links outside the store, or markdown. Images only by media id."
+
+/**
+ * The guided-generation contract for one small task, sized for the on-device context window:
+ * - `site`: a layout plan (ordered section types and an optional announcement). The app then generates each section
+ *   with `section` and validates the assembled home page with website/validate target "site".
+ * - `section`: ONE section type (`section_type`, required).
+ * - `campaign_overlay`, `copy` (hero texts and announcement).
+ * Returns null for an unknown theme; { error } for a missing or unsupported section type.
+ */
+export function generationSchema(target: GenerationTarget, themeId?: string | null, sectionType?: string | null): any {
   const theme = (themeId ? themeOf(themeId) : THEMES[0]) ?? null
   if (!theme) return null
   // Limits come from the theme manifest (D4, themes/manifests): it can tighten the mobile-first defaults, never loosen them.
   const manifest = manifestOf(theme.id) ?? null
   const l = limitsFor(manifest)
-  const sections = sectionSchemas(theme, l)
-  const L = (max: number) => ({ type: "object", properties: { en: { type: "string", maxLength: max }, ar: { type: "string", maxLength: max } }, additionalProperties: false })
+  const allowed = generatableSections(theme)
   let schema: J
   if (target === "site") {
     schema = {
       type: "object",
       properties: {
-        announcement: L(l.announcement_max_chars),
-        seo: { type: "object", properties: { title: L(textMax(l, "seo", "title")!), description: L(textMax(l, "seo", "description")!) }, additionalProperties: false },
-        home: { type: "object", properties: { sections: { type: "array", minItems: 1, maxItems: l.home_sections_max, items: { anyOf: sections } } }, required: ["sections"], additionalProperties: false },
+        announcement: { type: "object", properties: { en: { type: "string", maxLength: l.announcement_max_chars } }, required: ["en"], additionalProperties: false },
+        sections: { type: "array", minItems: 1, maxItems: l.home_sections_max, items: { type: "string", enum: allowed } },
       },
-      required: ["home"],
+      required: ["sections"],
       additionalProperties: false,
     }
-  } else if (target === "section") schema = { anyOf: sections }
-  else if (target === "campaign_overlay") schema = narrow(js(CampaignOverlayDraft), "overlay", l)
+  } else if (target === "section") {
+    if (!sectionType) return { error: "section_type_required", allowed_sections: allowed }
+    if (!allowed.includes(sectionType)) return { error: "section_type_not_generatable", allowed_sections: allowed }
+    schema = sectionSchemas(theme, l).find((x) => x.properties.type.const === sectionType)!
+  } else if (target === "campaign_overlay") schema = narrow(js(CampaignOverlayDraft), "overlay", l)
   else schema = narrow(js(CopyDraft), "copy", l)
+  const instructions = { en: `${INSTRUCTIONS[target]} ${COMMON}` }
   return {
     generation_version: GENERATION_SCHEMA_VERSION,
     format_version: 2,
     target,
+    ...(target === "section" ? { section_type: sectionType } : {}),
     theme: { id: theme.id, version: theme.version, manifest_version: manifest?.version ?? null },
     on_device_locales: [...ON_DEVICE_LOCALES],
-    allowed_sections: target === "site" || target === "section" ? generatableSections(theme) : [],
+    allowed_sections: allowed,
     limits: l,
     schema,
-    instructions: {
-      en: [
-        "Write for a mobile-first store: short, specific, commercially useful. No filler, no invented facts.",
-        "Never invent prices, discounts, stock, delivery promises, reviews, testimonials, statistics or contact details; read them with the tools.",
-        "Products, categories and services only by the ids the tools return. Images only by media library id.",
-        "Plain text only: no HTML, CSS, scripts, templates or markdown. Links: store paths such as /products or https.",
-        "Write English. Leave Arabic empty: it comes from the curated templates or the merchant.",
-      ].join(" "),
-    },
-    validate: { method: "POST", path: "/sedra/app/businesses/{tenant}/website/validate", body: { target, patch: "<the generated object>", theme_id: theme.id, if_revision: "<draft_revision>", assisted_by: "on_device" } },
-    notes: [
-      "maxLength is not enforced by the device model; validate enforces every limit and returns JSON-pointer issues.",
-      "A valid validate result carries normalized_patch (media ids resolved to library URLs); send it to POST website/draft with assisted_by. Nothing is published: publishing stays an approval.",
-      "Site patches replace whole top-level keys: send the full home.sections array, keeping sections the merchant already has.",
-    ],
+    instructions,
+    approx_tokens: approxTokens(schema) + approxTokens(instructions.en),
+    token_budget: TOKEN_BUDGET,
+    validate: { method: "POST", path: "/sedra/app/businesses/{tenant}/website/validate", target: target === "site" ? "site (the assembled home page)" : target, assisted_by: "on_device" },
   }
 }

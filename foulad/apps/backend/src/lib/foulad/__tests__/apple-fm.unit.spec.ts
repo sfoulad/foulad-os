@@ -14,7 +14,7 @@ import { routeTask, ROUTING_TASKS, type RoutingInput } from "../apple-fm/routing
 import { DeviceUsageEvent, MemoryDeviceUsageStore, aggregate, latencyBucket, summarize } from "../apple-fm/device-usage"
 import { DEVICE_TOOL_CAPABILITIES, DEVICE_TOOL_FORBIDDEN, deviceTools } from "../apple-fm/device-tools"
 import { contrastRatio } from "../apple-fm/shapes"
-import { assistedPatch } from "../capabilities/website"
+import { assistedPatch, effectiveAssistedBy } from "../capabilities/website"
 import { getCapability } from "../capabilities"
 
 /**
@@ -22,7 +22,7 @@ import { getCapability } from "../capabilities"
  * validate_draft (writes nothing), the read-only device tools, routing and on-device usage telemetry.
  */
 
-const MEDIA = { id: "med_01JABCDEFGHJKMNPQRSTVWXYZ0", url: "https://media.sedra.one/media/qa-shop/uploads/abc.jpg" }
+const MEDIA = { id: "med_01JABCDEFGHJKMNPQRSTVWXYZ0", url: "https://media.sedra.one/media/qa-shop/uploads/abc-o.jpg" }
 const EXISTING_IMG = "https://images.example.com/legacy-banner.jpg"
 const baseDraft = () => ({
   branding: { store_name: { en: "QA Shop", ar: "متجر" }, colors: { primary: "#111111", accent: "#C9A227", background: "#FFFFFF", surface: "#F5F5F7", text: "#1D1D1F", muted: "#6E6E73" }, radius: "8px", font_latin: "Figtree", font_arabic: "Tajawal" },
@@ -36,7 +36,8 @@ function container(o: { site?: any; noSite?: boolean } = {}) {
   const site = o.noSite ? null : (o.site ?? { id: "site_1", tenant_id: "ten_qa", theme_id: "retail", draft: baseDraft(), published: null })
   const website = {
     listWebsites: jest.fn(async () => (site ? [site] : [])),
-    listMediaAssets: jest.fn(async (f: any) => (f.id ? [MEDIA].filter((m) => f.id.includes(m.id)) : [MEDIA])),
+    listMediaAssets: jest.fn(async (f: any) => (f.id ? [MEDIA].filter((m) => f.id.includes(m.id)) : f.url ? [MEDIA].filter((m) => f.url.includes(m.url)) : [MEDIA])),
+    listDomains: jest.fn(async (f: any) => (f.is_primary ? [] : [{ hostname: "shop.qa.example" }])),
     createWebsites: jest.fn(async () => { writes.push("createWebsites") }),
     updateWebsites: jest.fn(async () => { writes.push("updateWebsites") }),
     createWebsiteVersions: jest.fn(async () => { writes.push("createWebsiteVersions") }),
@@ -61,11 +62,17 @@ describe("guided-generation schema", () => {
     for (const [k, v] of Object.entries(s)) if (v && typeof v === "object") walk(v, fn, k)
   }
   const ALLOWED_KEYWORDS = new Set(["type", "properties", "required", "additionalProperties", "enum", "const", "items", "minItems", "maxItems", "minimum", "maximum", "maxLength", "minLength", "pattern", "anyOf", "description", "exclusiveMinimum", "exclusiveMaximum"])
+  const every = (id: string) => [
+    generationSchema("site", id), generationSchema("copy", id), generationSchema("campaign_overlay", id),
+    ...generatableSections(THEMES.find((t) => t.id === id)!).map((st) => generationSchema("section", id, st)),
+  ]
 
-  it.each(THEMES.map((t) => t.id))("theme %s: every target builds with the DynamicGenerationSchema keyword subset", (id) => {
-    for (const target of ["site", "section", "campaign_overlay", "copy"] as const) {
-      const g = generationSchema(target, id)!
+  it.each(THEMES.map((t) => t.id))("theme %s: every target fits the 4,096-token context (<= 1,500 tokens) and the DynamicGenerationSchema subset", (id) => {
+    for (const g of every(id)) {
+      expect(g.error).toBeUndefined()
       expect(g.theme.id).toBe(id)
+      expect([g.target, g.section_type, g.approx_tokens <= 1500]).toEqual([g.target, g.section_type, true])
+      expect(g.approx_tokens).toBe(Math.ceil(JSON.stringify(g.schema).length / 4) + Math.ceil(JSON.stringify(g.instructions.en).length / 4))
       walk(g.schema, (node, parent) => {
         if (parent === "properties") return // property names, not keywords
         for (const k of Object.keys(node)) if (!/^\d+$/.test(k)) expect([k, ALLOWED_KEYWORDS.has(k)]).toEqual([k, true])
@@ -76,44 +83,44 @@ describe("guided-generation schema", () => {
     }
   })
 
-  it("schemas reject URLs: images only by media id; links inside the store or https", () => {
-    const s = JSON.stringify(generationSchema("site", "retail")!.schema)
-    expect(s).not.toContain("image_url")
-    expect(s).toContain("image_media_id")
-    const g = generationSchema("section", "retail")!.schema
-    const gallery = g.anyOf.find((x: any) => x.properties.type.const === "gallery")
+  it("schemas reject URLs: images only by media id; links inside the store or https; English only", () => {
+    const banner = generationSchema("section", "retail", "image_banner")
+    expect(JSON.stringify(banner.schema)).not.toContain("image_url")
+    expect(banner.schema.properties.image_media_id.pattern).toBeDefined()
+    const gallery = generationSchema("section", "retail", "gallery").schema
     expect(Object.keys(gallery.properties.images.items.properties)).toEqual(expect.arrayContaining(["media_id"]))
     expect(gallery.properties.images.items.properties.url).toBeUndefined()
-    const hero = g.anyOf.find((x: any) => x.properties.type.const === "hero")
+    const hero = generationSchema("section", "retail", "hero").schema
     expect(new RegExp(hero.properties.cta.properties.href.pattern).test("javascript:alert(1)")).toBe(false)
     expect(new RegExp(hero.properties.cta.properties.href.pattern).test("/products")).toBe(true)
+    expect(Object.keys(hero.properties.title.properties)).toEqual(["en"])
+    expect(hero.properties.id).toBeUndefined()
+    expect(hero.properties.style).toBeUndefined()
   })
 
   it("schemas reject unknown sections and never offer testimonials or unsupported ones", () => {
-    const g = generationSchema("site", "retail")!
-    const types = g.schema.properties.home.properties.sections.items.anyOf.map((x: any) => x.properties.type.const)
-    expect([...types].sort()).toEqual([...g.allowed_sections].sort())
+    const g = generationSchema("site", "retail")
+    const types = g.schema.properties.sections.items.enum
+    expect(types).toEqual(g.allowed_sections)
     expect(types).not.toContain("testimonials")
     expect(types).not.toContain("service_list") // the retail theme does not support it
-    for (const x of g.schema.properties.home.properties.sections.items.anyOf) expect(x.additionalProperties).toBe(false)
     expect(g.schema.additionalProperties).toBe(false)
+    expect(generationSchema("section", "retail", "testimonials").error).toBe("section_type_not_generatable")
+    expect(generationSchema("section", "retail").error).toBe("section_type_required")
+    expect(generationSchema("section", "retail", "hero").schema.additionalProperties).toBe(false)
   })
 
-  it("mobile-first limits: few sections, short texts, few items, light animations", () => {
-    const g = generationSchema("site", "retail")!
+  it("mobile-first limits: few sections, short texts, few items (from the theme manifest)", () => {
+    const g = generationSchema("site", "retail")
     // The retail manifest's default_sections_max (6) tightens the default of 8.
-    expect(g.schema.properties.home.properties.sections.maxItems).toBe(6)
+    expect(g.schema.properties.sections.maxItems).toBe(6)
     expect(g.theme.manifest_version).toBe(1)
     expect(g.limits).toMatchObject({ home_sections_max: 6, banner_max_height_mobile_px: 140 })
-    const secs = g.schema.properties.home.properties.sections.items.anyOf
-    const hero = secs.find((x: any) => x.properties.type.const === "hero")
-    expect(hero.properties.title.properties.en.maxLength).toBe(60)
-    expect(hero.properties.style.properties.animation.enum).toEqual(["none", "fade", "rise"])
-    const feats = secs.find((x: any) => x.properties.type.const === "features")
-    expect(feats.properties.items.maxItems).toBe(4)
-    const pc = secs.find((x: any) => x.properties.type.const === "product_collection")
-    expect(pc.properties.product_ids.maxItems).toBe(8)
     expect(g.schema.properties.announcement.properties.en.maxLength).toBe(90)
+    expect(generationSchema("section", "retail", "hero").schema.properties.title.properties.en.maxLength).toBe(60)
+    expect(generationSchema("section", "retail", "features").schema.properties.items.maxItems).toBe(4)
+    expect(generationSchema("section", "retail", "product_collection").schema.properties.product_ids.maxItems).toBe(8)
+    expect(Object.keys(generationSchema("copy", "retail").schema.properties).sort()).toEqual(["announcement", "hero"])
   })
 
   it("theme manifests (D4) can tighten the limits, never loosen them", () => {
@@ -138,6 +145,23 @@ describe("content safety", () => {
   })
   it("ordinary text in both languages passes", () => {
     expect(scanUnsafe({ title: { en: "Coffee < 2 BHD? Data: fresh, 100% Arabica. Visit /products", ar: "قهوة طازجة" } })).toEqual([])
+  })
+  it("B1: the worst case is linear and bounded (200 KB of '<' and spaces in under 50 ms)", () => {
+    const evil = "< ".repeat(100_000)
+    let t = Date.now()
+    expect(scanUnsafe({ announcement: { en: evil } }).map((x) => x.code)).toEqual(["too_large"])
+    expect(Date.now() - t).toBeLessThan(50)
+    // Inside the patch limit, a string over 5000 characters is refused before any regex runs.
+    t = Date.now()
+    expect(scanUnsafe({ a: { en: "< ".repeat(10_000) } }).map((x) => x.code)).toEqual(["too_long"])
+    // Many maximal strings that are scanned: still fast.
+    const many = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`k${i}`, "< ".repeat(2500)]))
+    expect(scanUnsafe(many)).toEqual([])
+    expect(Date.now() - t).toBeLessThan(50)
+  })
+  it("bidi overrides and invisible characters are refused; Arabic marks are allowed", () => {
+    for (const ch of ["\u202E", "\u2066", "\u200B", "\u200D", "\u2060", "\uFEFF"]) expect(scanUnsafe({ t: `a${ch}b` }).map((x) => x.code)).toEqual(["unsafe_character"])
+    expect(scanUnsafe({ t: "مرحبا\u200F 2026 \u200E\u061C" })).toEqual([])
   })
   it("code and prototype keys are refused", () => {
     expect(scanUnsafe(JSON.parse('{"html":"x","__proto__":{"a":1}}')).map((x) => x.code)).toEqual(["forbidden_key", "forbidden_key"])
@@ -250,8 +274,9 @@ describe("validate_draft", () => {
     expect(bad.issues.map((i) => i.pointer)).toEqual(expect.arrayContaining(["/banner/cta/href"]))
     const low = await validateDraft(c, "ten_qa", { target: "campaign_overlay", patch: { accent: "#777777" }, assisted_by: "on_device" })
     expect(low.issues.map((i) => i.code)).toEqual(["contrast_insufficient"])
-    const copy = await validateDraft(c, "ten_qa", { target: "copy", patch: { title: { en: "New arrivals" }, seo_description: { en: "x".repeat(200) } }, assisted_by: "on_device" })
-    expect(copy.issues.map((i) => i.code)).toEqual(expect.arrayContaining(["too_big"]))
+    const copy = await validateDraft(c, "ten_qa", { target: "copy", patch: { hero: { title: { en: "New arrivals" } }, announcement: { en: "x".repeat(120) } }, assisted_by: "on_device" })
+    expect(copy.issues.map((i) => i.code)).toEqual(expect.arrayContaining(["too_big", "text_too_long"]))
+    expect((await validateDraft(c, "ten_qa", { target: "copy", patch: { seo_title: { en: "x" } } })).issues[0].code).toBe("unrecognized_keys")
   })
 
   it("update_draft with assisted_by validates first and saves the normalized patch; invalid AI drafts are refused", async () => {
@@ -263,6 +288,40 @@ describe("validate_draft", () => {
     const raw = { announcement: { en: "<b>x</b>" } }
     expect(await assistedPatch(c, "ten_qa", { patch: raw, assisted_by: "manual" })).toBe(raw)
     expect(await assistedPatch(c, "ten_qa", { patch: raw })).toBe(raw)
+  })
+})
+
+describe("validate_draft: AI boundaries (security review round 1)", () => {
+  it("AI-assisted site patches may change only announcement, seo, home and pages", async () => {
+    const { c } = container()
+    const r = await validateDraft(c, "ten_qa", { patch: { branding: baseDraft().branding, announcement: { en: "Hi" } }, assisted_by: "on_device" })
+    expect(r.issues).toEqual([{ pointer: "/branding", code: "key_not_allowed", message: expect.any(String) }])
+    expect((await validateDraft(c, "ten_qa", { patch: { branding: baseDraft().branding }, assisted_by: "manual" })).valid).toBe(true)
+  })
+  it("AI links: store paths and the business's own domains only", async () => {
+    const { c } = container()
+    const cta = (href: string) => ({ home: { sections: [{ type: "cta_band", title: { en: "Shop" }, cta: { label: { en: "Go" }, href } }] } })
+    expect((await validateDraft(c, "ten_qa", { patch: cta("/products/abaya"), assisted_by: "on_device" })).valid).toBe(true)
+    expect((await validateDraft(c, "ten_qa", { patch: cta("https://shop.qa.example/sale"), assisted_by: "on_device" })).valid).toBe(true)
+    for (const bad of ["https://evil.example/x", "//evil.example/x", "mailto:a@b.c", "tel:+97300000000", "https://shop.qa.example:8443/x"]) {
+      const r = await validateDraft(c, "ten_qa", { patch: cta(bad), assisted_by: "on_device" })
+      expect([bad, r.valid]).toEqual([bad, false])
+    }
+    // People keep today's link rules (https and mailto allowed).
+    expect((await validateDraft(c, "ten_qa", { patch: cta("mailto:a@b.c"), assisted_by: "manual" })).valid).toBe(true)
+  })
+  it("image sizes of a library image are accepted; text mentioning a URL does not whitelist it", async () => {
+    const { c } = container({ site: { id: "site_1", tenant_id: "ten_qa", theme_id: "retail", draft: { ...baseDraft(), announcement: { en: "see https://evil.example/x.jpg" } }, published: null } })
+    const sized = MEDIA.url.replace(/-o\.jpg$/, "-w480.webp") // a responsive size of a library image
+    expect((await validateDraft(c, "ten_qa", { patch: { home: { sections: [{ type: "image_banner", image_url: sized }] } } })).valid).toBe(true)
+    const r = await validateDraft(c, "ten_qa", { patch: { home: { sections: [{ type: "image_banner", image_url: "https://evil.example/x.jpg" }] } } })
+    expect(r.issues.map((i) => i.code)).toEqual(["url_not_in_media_library"])
+  })
+  it("API clients are always validated as AI and recorded as cloud, whatever they declare", async () => {
+    expect(effectiveAssistedBy({ type: "api_client" }, "manual")).toBe("cloud")
+    expect(effectiveAssistedBy({ type: "api_client" }, undefined)).toBe("cloud")
+    expect(effectiveAssistedBy({ type: "user" }, "manual")).toBe("manual")
+    expect(effectiveAssistedBy({ type: "user" }, undefined)).toBeUndefined()
   })
 })
 
@@ -317,6 +376,14 @@ describe("on-device usage telemetry", () => {
     expect(s).toMatchObject({ provider: "apple_on_device", total: 12, by_outcome: { validated: 10, failed: 2 }, by_latency: { "500ms_1s": 10, gte_10s: 2 } })
     expect(await store.rows("2026-12", "ten_other")).toEqual([])
   })
+  it("token counts and Apple's unavailable reasons are numbers and enums only", async () => {
+    const rows = aggregate("ten_qa", [ev({ input_tokens: 900, output_tokens: 300 }), ev({ input_tokens: 100 }), ev({ outcome: "unavailable", model: "apple_intelligence_not_enabled", unavailable_reason: "appleIntelligenceNotEnabled", latency_ms: 0 })], new Date("2026-12-05T10:00:00Z"))
+    expect(rows[0]).toMatchObject({ input_tokens_total: 1000, output_tokens_total: 300, unavailable_reason: "none" })
+    expect(rows[1]).toMatchObject({ unavailable_reason: "appleIntelligenceNotEnabled" })
+    expect(summarize("2026-12", rows)).toMatchObject({ input_tokens: 1000, output_tokens: 300, by_unavailable_reason: { appleIntelligenceNotEnabled: 1 } })
+    expect(DeviceUsageEvent.safeParse({ task: "copy", locale: "en", outcome: "failed", latency_ms: 1, model: "unknown", unavailable_reason: "because" }).success).toBe(false)
+    expect(DeviceUsageEvent.safeParse({ task: "copy", locale: "en", outcome: "failed", latency_ms: 1, model: "unknown", input_tokens: 999_999 }).success).toBe(false)
+  })
   it("latency buckets", () => {
     expect([0, 499, 500, 1999, 4999, 9999, 10_000].map(latencyBucket)).toEqual(["lt_500ms", "lt_500ms", "500ms_1s", "1s_2s", "2s_5s", "5s_10s", "gte_10s"])
   })
@@ -352,7 +419,7 @@ describe("device tools", () => {
   it("capability registration: validate is a manager read; device capabilities are people-only", () => {
     expect(getCapability("website.validate_draft")).toMatchObject({ action: "read", minRole: "manager", tenantScoped: true })
     expect(getCapability("website.generation_schema")).toMatchObject({ action: "read", tenantScoped: false })
-    expect(getCapability("ai.device_usage.record")).toMatchObject({ action: "write", minRole: "operator", humanOnly: true })
+    expect(getCapability("ai.device_usage.record")).toMatchObject({ action: "write", minRole: "operator", humanOnly: true, scope: "platform:write", rateBucket: { name: "device_usage", perMinute: 20 } })
     for (const n of ["ai.device_tools.list", "ai.routing_policy", "ai.device_usage.summary"]) expect(getCapability(n)).toMatchObject({ action: "read", humanOnly: true })
   })
 })

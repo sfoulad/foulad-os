@@ -8,8 +8,8 @@ import { deprovision, edgeConfigured, provisionCustomHostname, provisionSubdomai
 import { activeModules, entitlementsOf } from "./business-modules"
 import { scanUnsafe, type DraftIssue } from "./apple-fm/safety"
 import { limitIssues, limitsFor, siteLimitIssues, translationWarnings } from "./apple-fm/limits"
-import { CampaignOverlayDraft, CopyDraft, accentReadable, isAiAssisted, type AssistedBy, type GenerationTarget } from "./apple-fm/shapes"
-import { imageUrlIssues, referenceIssues, resolveMediaIds } from "./apple-fm/resolve"
+import { AI_SITE_KEYS, CampaignOverlayDraft, CopyDraft, accentReadable, isAiAssisted, type AssistedBy, type GenerationTarget } from "./apple-fm/shapes"
+import { aiLinkIssues, imageUrlIssues, referenceIssues, resolveMediaIds } from "./apple-fm/resolve"
 import { LATEST, MANIFESTS, legacyTheme, manifestOf, resolveSite, validateStarterSections, type LegacyTheme, type PublicSite } from "./themes"
 
 /**
@@ -465,9 +465,14 @@ export async function validateDraft(c: C, tenantId: string, input: ValidateDraft
   issues.push(...media.issues)
   if (issues.length) return done(null)
   let normalized: any = media.value
-  const known = JSON.stringify([draft, row?.published ?? null])
+  const existing = [draft, row?.published ?? null]
   const limitList: DraftIssue[] = []
 
+  if (target === "site" && ai) {
+    // AI may change content only: branding, contact, social, navigation and footer stay the merchant's.
+    for (const k of Object.keys(normalized)) if (!(AI_SITE_KEYS as readonly string[]).includes(k)) issues.push({ pointer: `/${k}`, code: "key_not_allowed", message: `AI-assisted changes may only change ${AI_SITE_KEYS.join(", ")}` })
+    if (issues.length) return done(null)
+  }
   if (target === "site") {
     // AI patches suggest SEO texts only: keep the rest of the SEO settings (for example its image).
     if (ai && normalized.seo && typeof normalized.seo === "object") normalized.seo = { ...(draft?.seo ?? {}), ...normalized.seo }
@@ -510,7 +515,8 @@ export async function validateDraft(c: C, tenantId: string, input: ValidateDraft
   }
   ;(ai ? issues : warnings).push(...limitList)
   if (!issues.length) {
-    issues.push(...(await imageUrlIssues(c, tenantId, normalized, known)))
+    issues.push(...(await imageUrlIssues(c, tenantId, normalized, existing)))
+    if (ai) issues.push(...(await aiLinkIssues(c, tenantId, normalized)))
     issues.push(...(await referenceIssues({ container: c, tenantId, vendorId: scope.vendorId ?? null }, normalized)))
   }
   warnings.push(...translationWarnings(normalized))

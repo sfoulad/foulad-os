@@ -7,6 +7,8 @@
 - `website.validate_draft` (`POST …/website/validate`, manager, read only): content safety, media library, full schema, theme and module compatibility, own products, categories and services, mobile-first limits; JSON-pointer issues and `normalized_patch`. Never writes or publishes.
 - `website.update_draft` and `POST …/website/draft` accept `assisted_by`; AI-assisted writes are validated first and recorded in `draft_changed_by.assisted_by`.
 - `ai.device_tools.list`, `ai.routing_policy`, `ai.device_usage.record` / `.summary` (people only). On-device usage is counted in the new table `foulad_ai_device_usage` (migration), apart from the cloud ledger, with no text stored.
+- Security review round 1: bounded, linear content scan (patch at most 64 KB, strings at most 5,000 characters, then linear rules; bidi overrides and invisible characters refused); API clients always validated as AI (`assisted_by: "cloud"`); AI site patches limited to announcement, seo, home and pages, AI links to store paths and the business's own domains; image URLs looked up in the media library by value; telemetry needs an idempotency key, has its own rate-limit bucket, one multi-row upsert, and the new people-only scope `platform:write` (never granted to credentials).
+- On-device fit (Sedra-Apple, iOS 27.2: 4,096-token context): generation targets are small per-task schemas (`site` layout plan, one `section_type`, `campaign_overlay`, `copy` = hero and announcement) with `approx_tokens` (each at most about 1,500), English only; device tools return `max_tool_calls_per_session: 5`; telemetry adds `input_tokens`, `output_tokens` and `unavailable_reason`.
 
 ## Unreleased (order preparation states, lane D8b)
 

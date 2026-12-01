@@ -45,23 +45,56 @@ export async function resolveMediaIds(c: C, tenantId: string, value: unknown, ba
 }
 
 const IMAGE_KEYS = new Set(["image_url", "logo_url", "favicon_url"])
-/**
- * Image URLs must be the business's media library assets (or their sizes), or already be part of its current
- * website (draft or published), so existing content keeps working. Anything else is refused.
- */
-export async function imageUrlIssues(c: C, tenantId: string, value: unknown, knownJson: string, base: Array<string | number> = []) {
+/** Image URLs in a value (image fields, and `url` of gallery images), with their paths. */
+function imageUrls(value: unknown) {
   const found: Array<{ url: string; path: Array<string | number> }> = []
-  walk(value, (v, path, parentKey) => {
+  walk(value, (v, path) => {
     const key = path[path.length - 1]
     if (typeof v !== "string") return
-    if (IMAGE_KEYS.has(String(key)) || (key === "url" && parentKey !== "social" && typeof path[path.length - 2] === "number" && path.includes("images"))) found.push({ url: v, path })
+    if (IMAGE_KEYS.has(String(key)) || (key === "url" && typeof path[path.length - 2] === "number" && path[path.length - 3] === "images")) found.push({ url: v, path })
   })
-  const unknown = found.filter((f) => !knownJson.includes(JSON.stringify(f.url)))
+  return found
+}
+
+/** The original's URL candidates for a media URL (a size <base>-w<width>.webp belongs to <base>-o.<ext>). */
+const mediaCandidates = (u: string) => { const m = /^(.*)-w\d{2,4}\.webp$/.exec(u); return m ? [u, `${m[1]}-o.jpg`, `${m[1]}-o.png`, `${m[1]}-o.webp`] : [u] }
+
+/**
+ * Image URLs must be the business's media library assets (or their sizes), or already be an image of its current
+ * website (draft or published image fields), so existing content keeps working. Anything else is refused. Each URL
+ * is looked up in the library by value (no listing).
+ */
+export async function imageUrlIssues(c: C, tenantId: string, value: unknown, existing: unknown[], base: Array<string | number> = []) {
+  const known = new Set(existing.flatMap((x) => imageUrls(x).map((f) => f.url)))
+  const unknown = imageUrls(value).filter((f) => !known.has(f.url))
   if (!unknown.length) return []
-  const assets: any[] = await c.resolve(WEBSITE_MODULE).listMediaAssets({ tenant_id: tenantId }, { take: 2000, select: ["url", "variants"] })
-  const lib = new Set<string>()
-  for (const a of assets) { lib.add(a.url); for (const v of a.variants ?? []) if (v?.url) lib.add(v.url) }
-  return unknown.filter((f) => !lib.has(f.url)).map((f) => ({ pointer: toPointer([...base, ...f.path]), code: "url_not_in_media_library", message: "Images must come from the business's media library (use a media id)" }))
+  const candidates = [...new Set(unknown.flatMap((f) => mediaCandidates(f.url)))]
+  const assets: any[] = await c.resolve(WEBSITE_MODULE).listMediaAssets({ tenant_id: tenantId, url: candidates }, { take: candidates.length, select: ["url"] })
+  const lib = new Set(assets.map((a) => a.url as string))
+  return unknown.filter((f) => !mediaCandidates(f.url).some((u) => lib.has(u))).map((f) => ({ pointer: toPointer([...base, ...f.path]), code: "url_not_in_media_library", message: "Images must come from the business's media library (use a media id)" }))
+}
+
+/**
+ * Links written by AI may point only to store paths ("/products", never "//host") or to the business's own website
+ * (its verified domains and its sedra.one address). No mailto:, tel:, http: or other sites.
+ */
+export async function aiLinkIssues(c: C, tenantId: string, value: unknown, base: Array<string | number> = []) {
+  const links: Array<{ href: string; path: Array<string | number> }> = []
+  walk(value, (v, path) => { if (typeof v === "string" && path[path.length - 1] === "href") links.push({ href: v, path }) })
+  const external = links.filter((l) => !(/^\/(?![\/\\])/.test(l.href) && !l.href.includes("\\")))
+  if (!external.length) return []
+  const domains: any[] = await c.resolve(WEBSITE_MODULE).listDomains({ tenant_id: tenantId, status: ["verified", "active"] }, { take: 50, select: ["hostname"] })
+  const hosts = new Set(domains.map((d) => String(d.hostname).toLowerCase()))
+  let own: string | null = null
+  try { own = await (require("../website-address") as typeof import("../website-address")).websiteUrl(c, tenantId) } catch { /* no address */ }
+  const ok = (h: string) => {
+    let u: URL
+    try { u = new URL(h) } catch { return false }
+    if (u.protocol !== "https:" || u.username || u.password || u.port) return false
+    if (hosts.has(u.hostname.toLowerCase())) return true
+    return !!own && (h === own || h.startsWith(`${own.replace(/\/$/, "")}/`) || h.startsWith(`${own.replace(/\/$/, "")}?`))
+  }
+  return external.filter((l) => !ok(l.href)).map((l) => ({ pointer: toPointer([...base, ...l.path]), code: "link_not_allowed", message: "AI links may point only to store pages (for example /products) or the business's own website" }))
 }
 
 /** Product, category and service references that are not the business's (or not the vendor seat's). */

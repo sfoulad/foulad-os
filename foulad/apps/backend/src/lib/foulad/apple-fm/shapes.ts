@@ -41,11 +41,17 @@ export const CampaignOverlayDraft = z.object({
 }).strict()
 export type CampaignOverlayDraftT = z.infer<typeof CampaignOverlayDraft>
 
-/** Copy suggestions for one place in the website (the app applies them to the field the merchant chose). */
+/**
+ * Copy suggestions, kept small for the 4,096-token on-device context: the hero texts and the announcement only.
+ * The app applies them to the merchant's hero section and announcement (website/validate target "copy").
+ */
 export const CopyDraft = z.object({
-  title: L(120).optional(), subtitle: L(300).optional(), body: L(5000).optional(), cta_label: L(40).optional(),
-  announcement: L(200).optional(), seo_title: L(70).optional(), seo_description: L(160).optional(),
+  announcement: L(90).optional(),
+  hero: z.object({ eyebrow: L(60).optional(), title: L(120).optional(), subtitle: L(300).optional(), cta_label: L(40).optional() }).strict().optional(),
 }).strict().refine((x) => Object.keys(x).length > 0, "Give at least one text")
+
+/** Top-level website keys an AI-assisted site patch may change (branding, contact, social, navigation and footer stay the merchant's). */
+export const AI_SITE_KEYS = ["announcement", "seo", "home", "pages"] as const
 
 /** WCAG relative luminance contrast between two #RRGGBB colours. */
 export function contrastRatio(a: string, b: string): number {

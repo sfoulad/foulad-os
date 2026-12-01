@@ -57,7 +57,7 @@ export const DEFAULT_LIMITS: GenerationLimits = {
     title: 60, subtitle: 140, eyebrow: 30, body: 1200, text: 300, label: 24, alt: 120, image_alt: 120, q: 120, a: 400, author: 60,
     "features.items.title": 40, "features.items.text": 120, "split.text": 600, "seo.title": 60, "seo.description": 155,
     // Copy target (apple-fm/shapes.ts CopyDraft).
-    cta_label: 24, seo_title: 60, seo_description: 155,
+    cta_label: 24,
   },
 }
 

@@ -6,11 +6,12 @@ import { activeModules } from "../business-modules"
 import { isTestBusiness } from "../test-business"
 import { nativeAvailability } from "../native-ai/execute"
 import { validateDraft } from "../website"
+import { effectiveAssistedBy } from "./website"
 import { generationSchema } from "../apple-fm/generation-schema"
 import { ASSISTED_BY, GENERATION_TARGETS } from "../apple-fm/shapes"
-import { deviceTools } from "../apple-fm/device-tools"
+import { MAX_TOOL_CALLS_PER_SESSION, deviceTools } from "../apple-fm/device-tools"
 import { MODEL_AVAILABILITY, ROUTING_TASKS, routeTask } from "../apple-fm/routing"
-import { DeviceUsageEvent, MAX_EVENTS_PER_CALL, aggregate, deviceUsageStoreOf, summarize } from "../apple-fm/device-usage"
+import { DeviceUsageEvent, MAX_EVENTS_PER_CALL, TELEMETRY_RATE_PER_MINUTE, aggregate, deviceUsageStoreOf, summarize } from "../apple-fm/device-usage"
 
 /**
  * Apple Foundation Models contract, Core side (spec D7; docs/contracts/apple-fm.md). The app's on-device model drafts
@@ -22,12 +23,13 @@ const DEVICE_ONLY = "Sedra app on-device AI contract (Apple Foundation Models); 
 defineCapability({
   name: "website.generation_schema",
   title: "Guided-generation schema for on-device AI",
-  description: "JSON Schemas for generating website content with a constrained model (site, section, campaign_overlay or copy), derived from the website schema and narrowed for mobile-first output: the theme's sections a model may generate, short texts, few items, light animations, store links and images only by media library id. Validate the result with website.validate_draft.",
+  description: "A small JSON Schema for one on-device generation task, sized for a 4,096-token context: site (a layout plan of section types), section (one section_type), campaign_overlay, or copy (hero texts and announcement). Derived from the website schema and narrowed for mobile-first output (short English texts, few items, store links, images only by media library id). Includes approx_tokens. Validate the result with website.validate_draft.",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: false,
-  input: z.object({ target: z.enum(GENERATION_TARGETS).default("site"), theme_id: z.string().max(40).optional() }).strict(),
+  input: z.object({ target: z.enum(GENERATION_TARGETS).default("copy"), theme_id: z.string().max(40).optional(), section_type: z.string().max(40).optional() }).strict(),
   handler: async (_ctx, i) => {
-    const out = generationSchema(i.target, i.theme_id)
+    const out = generationSchema(i.target, i.theme_id, i.section_type)
     if (!out) throw new FouladError("invalid_input", "Unknown theme", { reason: "unknown_theme" })
+    if (out.error) throw new FouladError("invalid_input", out.error === "section_type_required" ? "Give section_type for target=section" : "This section type is not generated for this theme", { reason: out.error, allowed_sections: out.allowed_sections })
     return out
   },
 })
@@ -44,7 +46,8 @@ defineCapability({
     if_revision: z.string().max(32).optional(),
     assisted_by: z.enum(ASSISTED_BY).optional(),
   }).strict(),
-  handler: async (ctx, i) => validateDraft(ctx.container, ctx.tenantId!, i, { vendorId: ctx.vendorId }),
+  // API clients are always validated as AI (assisted_by "cloud"), whatever they declare.
+  handler: async (ctx, i) => validateDraft(ctx.container, ctx.tenantId!, { ...i, assisted_by: effectiveAssistedBy(ctx.actor, i.assisted_by) }, { vendorId: ctx.vendorId }),
 })
 
 defineCapability({
@@ -55,7 +58,7 @@ defineCapability({
   input: z.object({}).strict(),
   handler: async (ctx) => {
     const tenant = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
-    return { ...deviceTools({ actor: ctx.actor, tenant, activeModules: await activeModules(ctx.container, ctx.tenantId!) }), policy: { read_only: true, writes: "validate with website.validate_draft, then the person saves with website.update_draft" } }
+    return { ...deviceTools({ actor: ctx.actor, tenant, activeModules: await activeModules(ctx.container, ctx.tenantId!) }), max_tool_calls_per_session: MAX_TOOL_CALLS_PER_SESSION, policy: { read_only: true, writes: "validate with website.validate_draft, then the person saves with website.update_draft" } }
   },
 })
 
@@ -83,13 +86,15 @@ defineCapability({
   name: "ai.device_usage.record",
   title: "Record on-device AI usage",
   description: "Counts on-device AI usage events (task, language, outcome, latency, model availability) for this business, apart from cloud AI usage and at no cost. No prompt, output or other text is accepted or stored.",
-  action: "write", scope: "platform:read", minRole: "operator", tenantScoped: true, humanOnly: true, mcpExempt: DEVICE_ONLY,
+  action: "write", scope: "platform:write", minRole: "operator", tenantScoped: true, humanOnly: true, mcpExempt: DEVICE_ONLY,
+  // Own bucket: telemetry never uses up the person's ordinary write budget (30 per minute).
+  rateBucket: { name: "device_usage", perMinute: TELEMETRY_RATE_PER_MINUTE },
   input: z.object({ events: z.array(DeviceUsageEvent).min(1).max(MAX_EVENTS_PER_CALL) }).strict(),
   preview: async (ctx, i) => ({ rows: aggregate(ctx.tenantId!, i.events, new Date()).length, events: i.events.reduce((n, e) => n + (e.count ?? 1), 0) }),
   handler: async (ctx, i) => {
     const rows = aggregate(ctx.tenantId!, i.events, new Date())
     await deviceUsageStoreOf(ctx.container).add(rows)
-    return { recorded: rows.reduce((n, r) => n + r.count, 0), provider: "apple_on_device" }
+    return { recorded: rows.reduce((n, r) => n + r.count, 0), rows: rows.length, provider: "apple_on_device" }
   },
 })
 

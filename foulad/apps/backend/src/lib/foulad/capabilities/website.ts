@@ -13,6 +13,12 @@ import { WEBSITE_MODULE } from "../../../modules/website"
  * (website.validate_draft) and saved as the normalized patch (media ids resolved). Invalid ones are refused with
  * 400 invalid_input, reason draft_validation_failed, and the JSON-pointer issues. Other writes are unchanged.
  */
+/**
+ * API clients (AI assistants, integrations) are always treated as AI: full validation, recorded as assisted_by
+ * "cloud", whatever they declare, so `manual` or `template` cannot skip the checks. People declare it themselves.
+ */
+export const effectiveAssistedBy = (actor: { type: string }, declared?: AssistedBy | null): AssistedBy | undefined => (actor.type === "api_client" ? "cloud" : declared ?? undefined)
+
 export async function assistedPatch(c: any, tenantId: string, i: { patch: Record<string, unknown>; theme_id?: string; if_revision?: string | null; assisted_by?: AssistedBy | null }, vendorId: string | null = null) {
   if (!isAiAssisted(i.assisted_by)) return i.patch
   const v = await validateDraft(c, tenantId, { patch: i.patch, theme_id: i.theme_id, if_revision: i.if_revision, assisted_by: i.assisted_by }, { vendorId })
@@ -39,12 +45,14 @@ defineCapability({
     const merged = SiteConfig.safeParse({ ...s.draft, ...i.patch })
     const out: any = { valid: merged.success, errors: merged.success ? null : merged.error.issues.slice(0, 20).map((x) => ({ path: x.path.join("."), message: x.message })), changes_keys: Object.keys(i.patch), revision_matches: !i.if_revision || i.if_revision === draftRevision(s.draft) }
     // Additive (2026-12-01): AI-assisted changes also get the full validation (website.validate_draft).
-    if (isAiAssisted(i.assisted_by)) out.validation = await validateDraft(ctx.container, ctx.tenantId!, { patch: i.patch, theme_id: i.theme_id, if_revision: i.if_revision, assisted_by: i.assisted_by }, { vendorId: ctx.vendorId })
+    const assisted = effectiveAssistedBy(ctx.actor, i.assisted_by)
+    if (isAiAssisted(assisted)) out.validation = await validateDraft(ctx.container, ctx.tenantId!, { patch: i.patch, theme_id: i.theme_id, if_revision: i.if_revision, assisted_by: assisted }, { vendorId: ctx.vendorId })
     return out
   },
   handler: async (ctx, i) => {
-    const patch = await assistedPatch(ctx.container, ctx.tenantId!, i, ctx.vendorId)
-    const r = await updateDraft(ctx.container, ctx.tenantId!, patch, i.theme_id, i.if_revision, { ...changedBy(ctx), ...(i.assisted_by ? { assisted_by: i.assisted_by } : {}) })
+    const assisted = effectiveAssistedBy(ctx.actor, i.assisted_by)
+    const patch = await assistedPatch(ctx.container, ctx.tenantId!, { ...i, assisted_by: assisted }, ctx.vendorId)
+    const r = await updateDraft(ctx.container, ctx.tenantId!, patch, i.theme_id, i.if_revision, { ...changedBy(ctx), ...(assisted ? { assisted_by: assisted } : {}) })
     return { theme_id: r.site.theme_id, warnings: r.warnings, draft_revision: r.revision }
   },
 })

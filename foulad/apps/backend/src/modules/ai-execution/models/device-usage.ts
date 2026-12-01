@@ -20,9 +20,14 @@ export const AiDeviceUsage = model
     outcome: model.text(),
     latency_bucket: model.text(),
     model_availability: model.text(),
+    /** Apple's unavailable reason when the model could not run (deviceNotEligible, ...), else "none". */
+    unavailable_reason: model.text().default("none"),
     count: model.number().default(0),
+    /** Token counts the app reported (sums; numbers only). */
+    input_tokens_total: model.number().default(0),
+    output_tokens_total: model.number().default(0),
   })
   .indexes([
-    { name: "IDX_foulad_ai_device_usage_key", on: ["tenant_id", "day", "provider", "task", "locale", "outcome", "latency_bucket", "model_availability"], unique: true, where: "deleted_at IS NULL" },
+    { name: "IDX_foulad_ai_device_usage_key", on: ["tenant_id", "day", "provider", "task", "locale", "outcome", "latency_bucket", "model_availability", "unavailable_reason"], unique: true, where: "deleted_at IS NULL" },
     { on: ["period", "tenant_id"] },
   ])

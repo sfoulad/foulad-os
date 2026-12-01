@@ -166,8 +166,56 @@
           "enumItems": [],
           "mappedType": "text"
         },
+        "unavailable_reason": {
+          "name": "unavailable_reason",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": "'none'",
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "text"
+        },
         "count": {
           "name": "count",
+          "type": "integer",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": "0",
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "integer"
+        },
+        "input_tokens_total": {
+          "name": "input_tokens_total",
+          "type": "integer",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": "0",
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "integer"
+        },
+        "output_tokens_total": {
+          "name": "output_tokens_total",
           "type": "integer",
           "unsigned": false,
           "autoincrement": false,
@@ -259,7 +307,7 @@
           "constraint": false,
           "primary": false,
           "unique": false,
-          "expression": "CREATE UNIQUE INDEX IF NOT EXISTS \"IDX_foulad_ai_device_usage_key\" ON \"foulad_ai_device_usage\" (\"tenant_id\", \"day\", \"provider\", \"task\", \"locale\", \"outcome\", \"latency_bucket\", \"model_availability\") WHERE deleted_at IS NULL"
+          "expression": "CREATE UNIQUE INDEX IF NOT EXISTS \"IDX_foulad_ai_device_usage_key\" ON \"foulad_ai_device_usage\" (\"tenant_id\", \"day\", \"provider\", \"task\", \"locale\", \"outcome\", \"latency_bucket\", \"model_availability\", \"unavailable_reason\") WHERE deleted_at IS NULL"
         },
         {
           "keyName": "IDX_foulad_ai_device_usage_period_tenant_id",

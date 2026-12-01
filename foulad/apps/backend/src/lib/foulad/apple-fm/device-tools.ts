@@ -28,6 +28,12 @@ export const DEVICE_TOOL_CAPABILITIES = [
   "campaigns.get", // D5
 ] as const
 
+/**
+ * Recommended ceiling of tool calls per on-device session. Apple's tool calling is not self-limiting (Sedra-Apple
+ * measured 122 calls in one session on iOS 27.2); the app stops calling tools after this many.
+ */
+export const MAX_TOOL_CALLS_PER_SESSION = 5
+
 /** Domains a device tool may never come from, whatever the list above says (defence in depth, tested). */
 export const DEVICE_TOOL_FORBIDDEN = /^(customers|orders|finance|payments|team|billing|bookings|marketplace|participation|memory|office|operations|approvals|devices|api)\./
 

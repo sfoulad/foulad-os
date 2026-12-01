@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { FouladError } from "./errors"
-import { ALL_SCOPES, READ_ONLY_SCOPES, ROLE_RANK, hasRole, type Actor, type Role, type Scope } from "./authz"
+import { GRANTABLE_SCOPES, READ_ONLY_SCOPES, ROLE_RANK, hasRole, type Actor, type Role, type Scope } from "./authz"
 import { generateSecret } from "./keys"
 import { resolveTenant } from "./pipeline"
 import { merchantOnlyActor } from "./merchant-only"
@@ -30,7 +30,7 @@ import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
  */
 type C = any
 export const PENDING_TTL_DAYS = 7
-const OPERATOR_SCOPES = ALL_SCOPES.filter((s) => s !== "payments:sensitive")
+const OPERATOR_SCOPES = GRANTABLE_SCOPES.filter((s) => s !== "payments:sensitive")
 
 export type PendingRequest = {
   kind: "activation" | "expansion"
@@ -77,19 +77,19 @@ export const ConsoleIssueBody = z.object({
   kind: z.enum(["ai_assistant", "integration"]).default("integration"),
   purpose: z.string().trim().min(3).max(500),
   preset: z.enum(["read_only", "operator", "custom"]).default("read_only"),
-  scopes: z.array(z.enum(ALL_SCOPES)).optional(),
+  scopes: z.array(z.enum(GRANTABLE_SCOPES as [Scope, ...Scope[]])).optional(),
   tenants: z.array(z.object({ tenant: z.string(), role: z.enum(["viewer", "operator", "manager", "owner"]) })).min(1).max(50),
   expires_in_days: z.number().int().min(1).max(365).default(90),
 }).strict()
 
 export const ChangeRequestBody = z.object({
   purpose: z.string().trim().min(3).max(500),
-  scopes: z.array(z.enum(ALL_SCOPES)).min(1).optional(),
+  scopes: z.array(z.enum(GRANTABLE_SCOPES as [Scope, ...Scope[]])).min(1).optional(),
   tenants: z.array(z.object({ tenant: z.string(), role: z.enum(["viewer", "operator", "manager", "owner"]) })).min(1).max(50).optional(),
 }).strict()
 
 export const DecisionBody = z.object({
-  scopes: z.array(z.enum(ALL_SCOPES)).min(1).optional().describe("Approve with these permissions only (a subset of the request)"),
+  scopes: z.array(z.enum(GRANTABLE_SCOPES as [Scope, ...Scope[]])).min(1).optional().describe("Approve with these permissions only (a subset of the request)"),
   role: z.enum(["viewer", "operator", "manager", "owner"]).optional().describe("Approve with this role or a lower one"),
 }).strict()
 
