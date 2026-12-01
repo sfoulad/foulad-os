@@ -1,5 +1,13 @@
 # Sedra changelog
 
+## Unreleased (Apple Foundation Models contract, Core side: D7)
+
+- Additive. Contract: docs/contracts/apple-fm.md.
+- `website.generation_schema` (`GET /sedra/app/website/generation-schema`): guided-generation JSON Schemas (site, section, campaign overlay, copy) derived from the website schema and narrowed for mobile-first output; images only by media id.
+- `website.validate_draft` (`POST …/website/validate`, manager, read only): content safety, media library, full schema, theme and module compatibility, own products, categories and services, mobile-first limits; JSON-pointer issues and `normalized_patch`. Never writes or publishes.
+- `website.update_draft` and `POST …/website/draft` accept `assisted_by`; AI-assisted writes are validated first and recorded in `draft_changed_by.assisted_by`.
+- `ai.device_tools.list`, `ai.routing_policy`, `ai.device_usage.record` / `.summary` (people only). On-device usage is counted in the new table `foulad_ai_device_usage` (migration), apart from the cloud ledger, with no text stored.
+
 ## Unreleased (VAT by registration status, release 2 of 2: tax provider switch)
 
 - Migration script `switch-bahrain-tax-region-to-sedra-vat` switches the Bahrain tax region from `tp_system` to `tp_sedra_vat` (registered by release 1). From then on every business's carts carry no VAT until its owner records a VAT registration; registered businesses keep 10 % on top. Idempotent; a failed switch throws so the script is retried. Tax lines on placed orders are not touched.
