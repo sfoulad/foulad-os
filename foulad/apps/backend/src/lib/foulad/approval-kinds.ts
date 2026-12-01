@@ -37,6 +37,9 @@ const CAP_SUMMARY: Record<string, { en: string; ar: string }> = {
   "campaigns.schedule": { en: "Schedule a storefront campaign", ar: "جدولة حملة على المتجر" },
   "campaigns.cancel": { en: "Cancel a storefront campaign", ar: "إلغاء حملة على المتجر" },
   "campaigns.retry": { en: "Retry a storefront campaign", ar: "إعادة محاولة حملة على المتجر" },
+  "finance.expenses.create": { en: "Proposed expense: review and record it yourself", ar: "مصروف مقترح: راجعه وسجّله بنفسك" },
+  "finance.expenses.update": { en: "Proposed expense correction: review and approve", ar: "تصحيح مصروف مقترح: راجعه ووافق عليه" },
+  "finance.expenses.delete": { en: "Proposed expense deletion: review and approve", ar: "حذف مصروف مقترح: راجعه ووافق عليه" },
 }
 export function approvalPresentation(r: { capability: string; tenant_id: string; input?: any; preview?: any }) {
   const kind = KIND[r.capability] ?? "config_change"
@@ -44,7 +47,8 @@ export function approvalPresentation(r: { capability: string; tenant_id: string;
   const target = r.capability.startsWith("website.") ? { type: "website", id: r.tenant_id }
     : r.capability.startsWith("campaigns.") && i.id ? { type: "campaign", id: i.id }
     : i.order_id ? { type: "order", id: i.order_id } : i.booking_id ? { type: "booking", id: i.booking_id }
-    : i.record_id ? { type: "payment_record", id: i.record_id } : r.capability.startsWith("memory.") ? { type: "business", id: r.tenant_id } : i.id ? { type: r.capability.split(".")[0], id: i.id } : { type: "business", id: r.tenant_id }
+    : i.record_id ? { type: "payment_record", id: i.record_id }
+    : r.capability.startsWith("finance.expenses.") ? (i.id ? { type: "expense", id: i.id } : { type: "business", id: r.tenant_id }) : r.capability.startsWith("memory.") ? { type: "business", id: r.tenant_id } : i.id ? { type: r.capability.split(".")[0], id: i.id } : { type: "business", id: r.tenant_id }
   const s = CAP_SUMMARY[r.capability] ?? SUMMARY[kind]
   const amount = i.amount !== undefined ? ` (${i.amount}${i.method ? `, ${i.method}` : ""})` : ""
   return { kind, target, summary: { en: s.en + amount, ar: s.ar + amount } }

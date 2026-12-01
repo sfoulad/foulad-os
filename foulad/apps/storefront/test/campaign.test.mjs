@@ -29,7 +29,7 @@ test("a live campaign: announcement bar replaces the site bar, accent overridden
   const html = r.renderCampaignHome(retail, "ar", bh)
   assert.match(html, /<div class="bar cmp-bar" role="note">نحتفل معكم بالعيد الوطني البحريني<\/div>/)
   assert.doesNotMatch(html, /اطلب قبل الثانية/) // the site announcement is not shown while the campaign runs
-  assert.match(html, /--accent:#CE1126;--cmp-on:#ffffff/)
+  assert.match(html, /--accent:#CE1126;--on-accent:#ffffff;--accent-ink:var\(--text\);--cmp-on:#ffffff/)
   assert.match(html, /<html lang="ar" dir="rtl">/)
   assert.doesNotMatch(html, /<script(?! type="application\/ld\+json")/)
 })

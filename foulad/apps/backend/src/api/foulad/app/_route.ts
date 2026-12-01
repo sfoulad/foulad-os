@@ -13,7 +13,7 @@ export type AppCtx = { actor: Actor; sessionId: string }
 /** Wraps an app endpoint: per-IP rate limit, optional session auth, Zod body validation, uniform errors. */
 export function appRoute<T extends z.ZodTypeAny>(
   opts: { auth?: boolean; body?: T; superAdmin?: boolean; limit?: number },
-  fn: (req: MedusaRequest, body: z.infer<T>, ctx: AppCtx | null) => Promise<any>
+  fn: (req: MedusaRequest, body: z.infer<T>, ctx: AppCtx | null, res: MedusaResponse) => Promise<any>
 ) {
   return async (req: MedusaRequest, res: MedusaResponse) => {
     try {
@@ -39,7 +39,9 @@ export function appRoute<T extends z.ZodTypeAny>(
         body = p.data
       }
       res.setHeader("Cache-Control", "no-store")
-      res.json(await fn(req, body, ctx))
+      const out = await fn(req, body, ctx, res)
+      // A handler that sends its own response (for example a file download) has already responded.
+      if (!res.headersSent) res.json(out)
     } catch (e) {
       sendError(res, e)
     }

@@ -40,7 +40,9 @@ export function liveCampaign(c: Campaign | null | undefined, now = Date.now(), p
 export function campaignCss(c: Campaign, themeAccent: string | undefined) {
   const accent = c.overlay?.accent && textOn(c.overlay.accent) ? c.overlay.accent : null
   const on = textOn(accent ?? themeAccent ?? "#2563eb") ?? "#111111"
-  return `:root{${accent ? `--accent:${accent};` : ""}--cmp-on:${on}}
+  // With an override, the theme's derived accent tokens follow it: text on the accent, and accent-as-text falls back
+  // to the body text colour (always readable).
+  return `:root{${accent ? `--accent:${accent};--on-accent:${on};--accent-ink:var(--text);` : ""}--cmp-on:${on}}
 .bar.cmp-bar{background:var(--accent);color:var(--cmp-on);font-weight:600;font-size:14px;line-height:1.4;padding:8px 16px}
 .badge,.btn.accent,.sec.bg-accent{color:var(--cmp-on)}
 .cmp-slot{margin:12px 0 8px}
@@ -106,15 +108,15 @@ export const inStock = (ps: any[]) => ps.filter((p) => { const v = p.variants?.[
  * Home sections with the after_hero slot: right after the first section when it is the hero, otherwise first.
  * `products` is keyed by the index in `sections` (as Sections expects).
  */
-export const SectionsWithCampaign: FC<{ ctx: Ctx; sections: any[]; products: Record<number, any[]>; categories?: any[]; slot: Child }> = ({ ctx, sections, products, categories, slot }) => {
+export const SectionsWithCampaign: FC<{ ctx: Ctx; sections: any[]; products: Record<number, any[]>; categories?: any[]; services?: any[]; slot: Child }> = ({ ctx, sections, products, categories, services, slot }) => {
   const at = sections[0]?.type === "hero" ? 1 : 0
   const rest: Record<number, any[]> = {}
   for (const [k, v] of Object.entries(products)) if (Number(k) >= at) rest[Number(k) - at] = v
   return (
     <>
-      {at ? <Sections ctx={ctx} sections={sections.slice(0, at)} products={products} categories={categories} /> : null}
+      {at ? <Sections ctx={ctx} sections={sections.slice(0, at)} products={products} categories={categories} services={services} /> : null}
       {slot}
-      <Sections ctx={ctx} sections={sections.slice(at)} products={rest} categories={categories} />
+      <Sections ctx={ctx} sections={sections.slice(at)} products={rest} categories={categories} services={services} />
     </>
   )
 }

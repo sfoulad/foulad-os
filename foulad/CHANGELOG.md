@@ -11,6 +11,15 @@
 - Overlay through the site resolver: `publicSite(c, tenant, preview, overlay)` passes the live campaign record to `resolveSite`; the store route adds `on_accent` and `limits`.
 - Storefront (`src/campaign.tsx`): while a campaign is live, its announcement replaces the announcement bar (slot `top`), its accent overrides `--accent` only with ≥ 4.5:1 text, and a compact banner (≤ 140 px at 375 px) and up to 8 in-stock featured products follow the hero (slot `after_hero`). No script, no animation, no CSS without a campaign: the 7 legacy themes stay byte-identical. `?campaign_preview=<token>` previews one campaign for an hour.
 
+## Unreleased (merchant expenses, lane D8c)
+
+- Merchants record business expenses: `finance.expenses.create`, `.update`, `.delete` (soft), `.list`, `.get` and `.summary`, and app routes under `/sedra/app/businesses/{t}/finance/expenses`. The fields are date, amount in the business currency (BHD 3 decimals, exact sums), a fixed category, payment method, supplier, description and a receipt (reuses the private payment attachments).
+- Every change is kept in the expense history with from/to values. `if_revision` refuses stale edits (409 `revision_conflict`).
+- New business permission `expenses.record` (default managers and owners). AI and integration writes are proposals that run as the approving person, like `payments.record`. Reads need manager role.
+- The sales report (`finance.sales_report`, `GET …/reports/sales`) and `reports.business_overview` add `expenses_total` and `net_before_tax` per currency (same currency only) and an `expenses` block for managers and owners. Existing fields are unchanged.
+- New tables `foulad_expense` and `foulad_expense_event` (merchant payments module; generated migration).
+- Contract: `docs/contracts/merchant-expenses.md`.
+
 ## Unreleased (Theme Store v1, part 1: theme manifests and the layered site resolver)
 
 - Themes are now repo data: `apps/backend/src/lib/foulad/themes/manifests/<id>/<version>.json`, Zod-validated at boot and in CI (`themes/manifest.ts`). The seven existing themes (retail, services, salon, boutique, cafe, noir, hybrid) are version 1 manifests with identical values; `THEMES`, `GET /sedra/app/themes` and `website.schema` return byte-identical theme objects (golden test against the pre-manifest output).

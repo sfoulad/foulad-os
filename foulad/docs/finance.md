@@ -106,3 +106,21 @@ to the previous implementation (kept in `integration-tests/http/fixtures/reporti
 ## Precision
 
 All money is computed with exact decimals (Medusa `MathBN`) and returned as strings with the currency's precision; BHD has 3 decimals.
+
+## Merchant expenses and profit before tax
+
+Merchants record their own expenses (`finance.expenses.*`, `/businesses/{t}/finance/expenses`; contract in
+`docs/contracts/merchant-expenses.md`). They are the merchant's money, never Sedra revenue, and they are not a tax figure.
+
+- Expenses are recorded in the business currency with its decimals. Sums are exact (Postgres `numeric`, then `MathBN`),
+  per currency.
+- An expense has a calendar date in the business timezone. It counts in a period when the start of its date falls in
+  `[from, to)`.
+- `expenses_total`: the business's own expenses in the period (deleted ones excluded; vendor seats' expenses are
+  separate).
+- `net_before_tax = net_sales - expenses_total`, in the same currency only. The sales report and the business overview
+  add these for managers and owners (never for marketplace vendor seats), without changing existing fields.
+- `net_before_tax` is `null` when the sales are filtered by channel, payment method, payment status or category.
+- Test businesses' expenses count only in the sandbox environment.
+- `reporting.ts` is unchanged, so the finance equality suite is unaffected. The fields are added by `withExpenses`
+  (`lib/foulad/expenses.ts`) in the merchant-facing handlers.
