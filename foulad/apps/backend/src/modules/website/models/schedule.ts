@@ -18,6 +18,8 @@ export const WebsiteSchedule = model.define("foulad_website_schedule", {
   config: model.json(),
   note: model.text().nullable(),
   scheduled_by: model.text(),
+  /** The app's idempotency key for the scheduling request (a retry returns the same schedule). */
+  idempotency_key: model.text().nullable(),
   cancelled_by: model.text().nullable(),
   published_version: model.number().nullable(),
   /** { reason, at } when void or failed. */

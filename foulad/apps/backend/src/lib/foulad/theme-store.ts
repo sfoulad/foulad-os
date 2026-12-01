@@ -148,8 +148,16 @@ async function publishable(c: C, tenantId: string, site: any) {
  * owner approves this frozen snapshot. Any later edit to the draft voids it at run time (state "void", reason
  * snapshot_changed); nothing else is published.
  */
-export async function schedulePublish(c: C, tenantId: string, by: string, i: { run_at: string; if_revision: string; note?: string }, now = new Date()) {
+export async function schedulePublish(c: C, tenantId: string, by: string, i: { run_at: string; if_revision: string; note?: string; idempotency_key?: string }, now = new Date()) {
   const at = new Date(i.run_at)
+  if (i.idempotency_key) {
+    // A retry of the same request returns the schedule it created; the same key for a different request is refused.
+    const [prev] = await c.resolve(WEBSITE_MODULE).listWebsiteSchedules({ tenant_id: tenantId, idempotency_key: i.idempotency_key }, { take: 1 })
+    if (prev) {
+      if (new Date(prev.run_at).getTime() !== at.getTime() || prev.draft_revision !== i.if_revision) throw new FouladError("idempotency_conflict", "This idempotency key was used for a different schedule", { reason: "idempotency_conflict" })
+      return { schedule: view(prev), replayed: true }
+    }
+  }
   if (isNaN(at.getTime())) throw new FouladError("invalid_input", "run_at must be an ISO 8601 date-time", { reason: "invalid_run_at" })
   if (at.getTime() < now.getTime() + SCHEDULE_MIN_LEAD_MS) throw new FouladError("invalid_input", "Schedule at least 5 minutes ahead; publish now instead", { reason: "run_at_too_soon" })
   if (at.getTime() > now.getTime() + SCHEDULE_MAX_LEAD_MS) throw new FouladError("invalid_input", "Schedule at most 90 days ahead", { reason: "run_at_too_far" })
@@ -162,7 +170,7 @@ export async function schedulePublish(c: C, tenantId: string, by: string, i: { r
   if (existing) throw new FouladError("conflict", "A website publish is already scheduled. Cancel it first.", { reason: "schedule_exists", schedule_id: existing.id })
   let row: any
   try {
-    row = await svc.createWebsiteSchedules({ tenant_id: tenantId, run_at: at, state: "scheduled", draft_revision: revision, theme_id: site.theme_id, theme_version: site.theme_version ?? 1, config: cfg, note: i.note ?? null, scheduled_by: by })
+    row = await svc.createWebsiteSchedules({ tenant_id: tenantId, run_at: at, state: "scheduled", draft_revision: revision, theme_id: site.theme_id, theme_version: site.theme_version ?? 1, config: cfg, note: i.note ?? null, scheduled_by: by, idempotency_key: i.idempotency_key ?? null })
   } catch {
     throw new FouladError("conflict", "A website publish is already scheduled. Cancel it first.", { reason: "schedule_exists" })
   }

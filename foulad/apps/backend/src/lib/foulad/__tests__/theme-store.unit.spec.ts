@@ -184,6 +184,15 @@ describe("scheduled publish (theme switch at a set time)", () => {
     await schedulePublish(c, "ten_a", "user:u", { run_at: at, if_revision: rev }, now)
     await expect(schedulePublish(c, "ten_a", "user:u", { run_at: at, if_revision: rev }, now)).rejects.toMatchObject({ details: { reason: "schedule_exists" } })
   })
+  it("a retry with the same idempotency key returns the same schedule; a different request with it is refused", async () => {
+    const { c, schedules } = fakeContainer()
+    const rev = draftRevision(site.draft)
+    const a = await schedulePublish(c, "ten_a", "user:u", { run_at: at, if_revision: rev, idempotency_key: "k1" }, now)
+    const b: any = await schedulePublish(c, "ten_a", "user:u", { run_at: at, if_revision: rev, idempotency_key: "k1" }, now)
+    expect(b).toMatchObject({ replayed: true, schedule: { id: a.schedule!.id } })
+    expect(schedules).toHaveLength(1)
+    await expect(schedulePublish(c, "ten_a", "user:u", { run_at: "2026-12-10T06:00:00Z", if_revision: rev, idempotency_key: "k1" }, now)).rejects.toMatchObject({ code: "idempotency_conflict" })
+  })
   it("refuses a draft that could not be published", async () => {
     const { c } = fakeContainer()
     site.draft = SiteConfig.parse({ ...draft(), home: { sections: [{ type: "service_list" }] } })

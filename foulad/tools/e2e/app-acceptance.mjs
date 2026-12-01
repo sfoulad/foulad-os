@@ -614,9 +614,12 @@ await check("theme store: catalogue, favourites, preview with real products, sch
   assert(soon.status === 400 && soon.json.error.details.reason === "run_at_too_soon", `too soon -> ${soon.status}`)
   const stale = await http("POST", `${base}/schedule`, { token: tok, body: { run_at: new Date(Date.now() + 3600e3).toISOString(), if_revision: "0000000000000000" } })
   assert(stale.status === 409 && stale.json.error.details.reason === "revision_conflict", `stale -> ${stale.status}`)
-  const sc = await http("POST", `${base}/schedule`, { token: tok, body: { run_at: new Date(Date.now() + 3600e3).toISOString(), if_revision: before, idempotency_key: `sch-${rid()}` } })
+  const schBody = { run_at: new Date(Date.now() + 3600e3).toISOString(), if_revision: before, idempotency_key: `sch-${rid()}` }
+  const sc = await http("POST", `${base}/schedule`, { token: tok, body: schBody })
   if (sc.status === 200) {
     assert(sc.json.schedule.state === "scheduled" && sc.json.schedule.snapshot_matches_draft === true, JSON.stringify(sc.json).slice(0, 200))
+    const again = await http("POST", `${base}/schedule`, { token: tok, body: schBody })
+    assert(again.status === 200 && again.json.replayed === true && again.json.schedule.id === sc.json.schedule.id, `retry -> ${again.status}`)
     const dup = await http("POST", `${base}/schedule`, { token: tok, body: { run_at: new Date(Date.now() + 7200e3).toISOString(), if_revision: before } })
     assert(dup.status === 409 && dup.json.error.details.reason === "schedule_exists", `second schedule -> ${dup.status}`)
     assert((await http("POST", `${base}/schedule/cancel`, { token: tok, body: {} })).json.schedule.state === "cancelled", "cancel")
