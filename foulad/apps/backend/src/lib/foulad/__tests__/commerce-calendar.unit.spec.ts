@@ -143,7 +143,9 @@ describe("Campaign packs and overlay (D5)", () => {
 })
 
 describe("Campaign governance (D5)", () => {
-  const names = ["calendar.upcoming", "calendar.preferences.get", "calendar.preferences.set", "calendar.events.create", "calendar.events.delete", "campaigns.packs.list", "campaigns.list", "campaigns.get", "campaigns.history", "campaigns.create", "campaigns.update", "campaigns.preview_link", "campaigns.schedule", "campaigns.cancel", "campaigns.retry"]
+  const names = ["calendar.upcoming", "calendar.preferences.get", "calendar.preferences.set", "calendar.events.create", "calendar.events.delete", "campaigns.packs.list", "campaigns.list", "campaigns.get", "campaigns.history", "campaigns.create", "campaigns.update", "campaigns.preview_link", "campaigns.schedule", "campaigns.cancel", "campaigns.retry",
+    // D6 campaign opportunities.
+    "campaigns.opportunities.list", "campaigns.opportunities.get", "campaigns.opportunities.convert", "campaigns.opportunities.dismiss"]
 
   it("every calendar and campaign capability is behind SEDRA_CAMPAIGNS (unset = off)", () => {
     for (const n of names) expect(getCapability(n)?.feature).toBe("campaigns")

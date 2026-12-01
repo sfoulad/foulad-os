@@ -173,6 +173,8 @@ override either value by passing `severity` or `requires_action` to `notifyUsers
 | `qa_monitoring` | warning | false |
 | `campaign` with `status: "failed"` | **critical** | **true** until a person retries, edits or cancels the campaign |
 | `campaign` with `status: "reverted_to_draft"` | warning | false |
+| `campaign_opportunity` with `status: "open"` | info | **true** until the opportunity is converted, dismissed or expires |
+| `campaign_opportunity` with `status: "reminder"` | warning | **true** until the opportunity is converted or dismissed; for a converted one (`campaign_id` set), until the campaign is scheduled or cancelled |
 | every other type | info | false |
 
 ### Clearing requires_action
@@ -190,6 +192,9 @@ resolved in these places:
   - `submitVerification` clears the information request for the owners.
 - Seller applications: the application decide route.
 - Campaigns (D5): `retryCampaign`, `updateCampaign` and `cancelCampaign` clear a failed campaign's notification (`campaign:<id>`).
+- Campaign opportunities (D6): `convertOpportunity`, `dismissOpportunity` and expiry clear `campaign_opportunity:<id>`;
+  `scheduleCampaign` and `cancelCampaign` (and expiry after the event) clear a converted opportunity's reminder
+  (`campaign_schedule:<campaign id>`).
 
 Clearing is best-effort. It never fails the decision itself.
 
@@ -213,7 +218,7 @@ Clearing is best-effort. It never fails the decision itself.
 | `platform_alert` | `platform_alert` | alert name | none |
 | `qa_monitoring` | `qa_monitoring` | null | none |
 | `campaign` (sender `marketing`) | `campaign` | campaign id | none |
-| `campaign_opportunity` (sender `marketing`; sent from D6) | `campaign_opportunity` | opportunity id | none |
+| `campaign_opportunity` (sender `marketing`; D6: at creation and a day-before reminder at 10:00 business time) | `campaign_opportunity` | opportunity id | none |
 | `general` and unknown types | `inbox` | null | none |
 
 The app should treat an unknown `target.kind` as `inbox`.

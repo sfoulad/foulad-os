@@ -86,6 +86,9 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET campaigns/[id]": { capability: "campaigns.get" }, "PATCH campaigns/[id]": { capability: "campaigns.update" }, "GET campaigns/[id]/history": { capability: "campaigns.history" },
   "POST campaigns/[id]/preview-token": { capability: "campaigns.preview_link" }, "POST campaigns/[id]/schedule": { capability: "campaigns.schedule" },
   "POST campaigns/[id]/cancel": { capability: "campaigns.cancel" }, "POST campaigns/[id]/retry": { capability: "campaigns.retry" },
+  // Campaign opportunities (D6): assistants read and convert to a draft; dismissing is the merchant's (mcpExempt).
+  "GET campaigns/opportunities": { capability: "campaigns.opportunities.list" }, "GET campaigns/opportunities/[id]": { capability: "campaigns.opportunities.get" },
+  "POST campaigns/opportunities/[id]/convert": { capability: "campaigns.opportunities.convert" }, "POST campaigns/opportunities/[id]/dismiss": { capability: "campaigns.opportunities.dismiss" },
   "POST inventory/import": { capability: "inventory.levels.bulk_set" }, "GET inventory/export": { capability: "inventory.levels.export" },
   "GET verification": { capability: "business.verification.status" }, "POST verification": { exempt: EX.verification },
   "POST verification/documents": { exempt: EX.verification }, "POST verification/documents/[id]/link": { exempt: EX.verification }, "POST verification/submit": { exempt: EX.verification },

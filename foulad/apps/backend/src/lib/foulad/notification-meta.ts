@@ -62,6 +62,9 @@ export function actionRefOf(data: Record<string, any> | null | undefined): strin
   if (type === "application" && data?.event === "created") return data?.application_id ? `application:${data.application_id}` : null
   // A failed campaign asks for a decision (retry or cancel); it clears when a person retries, edits or cancels it.
   if (type === "campaign" && data?.status === "failed") return data?.campaign_id ? `campaign:${data.campaign_id}` : null
+  // A campaign opportunity (D6) asks the merchant to convert or dismiss it; its day-before reminder for a converted
+  // but unscheduled campaign asks to schedule (or cancel) that campaign.
+  if (type === "campaign_opportunity") return data?.campaign_id ? `campaign_schedule:${data.campaign_id}` : data?.opportunity_id ? `campaign_opportunity:${data.opportunity_id}` : null
   return null
 }
 
@@ -80,6 +83,7 @@ export function prominenceOf(data: Record<string, any> | null | undefined): { se
   else if (type === "qa_monitoring") severity = "warning"
   else if (type === "campaign" && status === "failed") severity = "critical"
   else if (type === "campaign" && status === "reverted_to_draft") severity = "warning"
+  else if (type === "campaign_opportunity" && status === "reminder") severity = "warning"
   return { severity, requires_action: actionRefOf(data) !== null }
 }
 
