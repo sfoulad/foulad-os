@@ -20,7 +20,11 @@ never Sedra revenue. Not a tax figure.
   - Record, correct or delete: business permission `expenses.record`. Defaults to managers and owners; owners grant
     or withdraw it per person with `team.permissions.set`.
   - Read (list, get, summary, receipt): managers and owners, because expenses include salaries.
-  - The sales report shows the expense fields only to managers and owners.
+  - A person who holds `expenses.record` but is below manager (for example an operator it was granted to) gets only
+    `{ "expense": { "id", "revision" } }` and the flags (`replayed`, `unchanged`, `deleted`, `already_deleted`)
+    back from create, update and delete.
+  - The sales report shows the expense fields only to managers and owners, and never to marketplace vendor seats,
+    whatever their role.
 - **AI and integrations:** writes are proposals only (`202 pending_approval`, nothing recorded). A manager or owner
   approves in the app (`POST /sedra/app/approvals/{id}/decide`), and it is then recorded under the approver's
   name. The approval kind is `config_change`, the target is `{ type: "expense", id }` (create: `{ type: "business" }`),
@@ -82,7 +86,7 @@ Summary response:
 
 ## Profit before tax in the sales report (additive)
 
-These calls gain new fields for managers and owners:
+These calls gain new fields for managers and owners (not for marketplace vendor seats):
 
 - `GET /reports/sales` and `finance.sales_report`;
 - `reports.business_overview` (also `sales[]` and a top-level `expenses`).

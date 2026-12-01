@@ -1,4 +1,7 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
+import { createUsersWorkflow } from "@medusajs/medusa/core-flows"
+import { issueSession } from "../../src/lib/foulad/app-auth"
+import { writeTenantSettingKeys } from "../../src/lib/foulad/tenant-settings"
 import { provisionTenant } from "../../src/lib/foulad/provision"
 import { generateSecret } from "../../src/lib/foulad/keys"
 import { ALL_SCOPES } from "../../src/lib/foulad/authz"
@@ -146,6 +149,69 @@ medusaIntegrationTestRunner({
         expect((await run(otherOwner(), "finance.expenses.list", {}, { tenant: "exp-other" })).data.count).toBe(0)
         const z = await run(otherOwner(), "finance.expenses.list", {}, { tenant: "exp-shop" })
         expect(z.error.code).toBe("tenant_forbidden")
+      })
+      it("app API: vendor seats never see the business's expenses; permission-only writers get { id, revision }; receipts", async () => {
+        const c = getContainer()
+        const tenants: any = c.resolve(TENANT_MODULE)
+        const H = (token: string, extra: any = {}) => ({ headers: { authorization: `Bearer ${token}`, ...extra }, validateStatus: () => true })
+        const user = async (email: string) => {
+          const { result } = await createUsersWorkflow(c).run({ input: { users: [{ email }] } as any })
+          return (result as any)[0].id as string
+        }
+        const mgr = await user("exp-manager@example.test")
+        const vnd = await user("exp-vendor@example.test")
+        const op = await user("exp-operator@example.test")
+        await tenants.createTenantMembers([
+          { tenant_id: shop.tenant.id, actor_type: "user", actor_id: mgr, role: "manager" },
+          { tenant_id: shop.tenant.id, actor_type: "user", actor_id: vnd, role: "manager", vendor_id: "vnd_it_exp_1" },
+          { tenant_id: shop.tenant.id, actor_type: "user", actor_id: op, role: "operator" },
+        ])
+        await writeTenantSettingKeys(c, shop.tenant.id, { permission_overrides: { "expenses.record": { [op]: true } } })
+        const tok = { mgr: (await issueSession(c, mgr, "email")).access_token, vnd: (await issueSession(c, vnd, "email")).access_token, op: (await issueSession(c, op, "email")).access_token }
+        const base = "/sedra/app/businesses/exp-shop"
+        const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 1)]).toString("base64")
+
+        // The business's expense, recorded by a manager through the app (full view back).
+        const made = await api.post(`${base}/finance/expenses`, { date: today(), amount: 250.5, category: "salaries", payment_method: "bank_transfer", attachment: { data_base64: png, filename: "slip.png" } }, H(tok.mgr, { "idempotency-key": "it-exp-app-mgr-1" }))
+        expect(made.status).toBe(200)
+        expect(made.data.expense).toMatchObject({ amount: "250.500", category: "salaries", has_attachment: true })
+
+        // Manager: the sales report carries the expense figures.
+        const mgrSales = await api.get(`${base}/reports/sales`, H(tok.mgr))
+        expect(mgrSales.status).toBe(200)
+        expect(mgrSales.data.expenses.by_currency[0]).toMatchObject({ currency_code: "bhd", expenses_total: "250.500" })
+
+        // Manager vendor seat: no expenses block, no expenses_total, no net_before_tax.
+        const vSales = await api.get(`${base}/reports/sales`, H(tok.vnd))
+        expect(vSales.status).toBe(200)
+        expect(vSales.data.expenses).toBeUndefined()
+        expect(JSON.stringify(vSales.data)).not.toMatch(/expenses_total|net_before_tax/)
+        // ...and its own expense list does not include the business's expenses.
+        const vList = await api.get(`${base}/finance/expenses`, H(tok.vnd))
+        expect(vList.status).toBe(200)
+        expect(vList.data.count).toBe(0)
+
+        // Operator holding only the permission: writes work, responses carry { id, revision } only; reads are refused.
+        const opMade = await api.post(`${base}/finance/expenses`, { date: today(), amount: 1.25, category: "utilities", payment_method: "cash" }, H(tok.op, { "idempotency-key": "it-exp-app-op-1" }))
+        expect(opMade.status).toBe(200)
+        expect(Object.keys(opMade.data.expense).sort()).toEqual(["id", "revision"])
+        const opUpd = await api.patch(`${base}/finance/expenses/${opMade.data.expense.id}`, { amount: 1.5, if_revision: 1 }, H(tok.op, { "idempotency-key": "it-exp-app-op-2" }))
+        expect(opUpd.status).toBe(200)
+        expect(opUpd.data.expense).toEqual({ id: opMade.data.expense.id, revision: 2 })
+        const opDel = await api.delete(`${base}/finance/expenses/${opMade.data.expense.id}`, H(tok.op, { "idempotency-key": "it-exp-app-op-3" }))
+        expect(opDel.status).toBe(200)
+        expect(opDel.data.expense).toEqual({ id: opMade.data.expense.id, revision: 2 })
+        expect(opDel.data.deleted).toBe(true)
+        expect((await api.get(`${base}/finance/expenses`, H(tok.op))).status).toBe(403)
+
+        // Receipt: managers download it through the app route; the operator and the vendor seat cannot.
+        const rec = await api.get(`${base}/finance/expenses/${made.data.expense.id}/attachment`, { ...H(tok.mgr), responseType: "arraybuffer" })
+        expect(rec.status).toBe(200)
+        expect(rec.headers["content-type"]).toMatch(/image\/png/)
+        expect(rec.headers["cache-control"]).toBe("private, no-store")
+        expect(Buffer.from(rec.data).toString("base64")).toBe(png)
+        expect((await api.get(`${base}/finance/expenses/${made.data.expense.id}/attachment`, H(tok.op))).status).toBe(403)
+        expect((await api.get(`${base}/finance/expenses/${made.data.expense.id}/attachment`, H(tok.vnd))).status).toBe(404)
       })
     })
   },

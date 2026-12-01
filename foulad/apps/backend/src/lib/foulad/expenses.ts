@@ -1,12 +1,11 @@
-import { ContainerRegistrationKeys, MathBN, Modules } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, MathBN, Modules, generateEntityId } from "@medusajs/framework/utils"
 import { MERCHANT_PAYMENTS_MODULE } from "../../modules/merchant-payments"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { decimalsOf, storeAttachment } from "./offline-payments"
-import { fmtMoney } from "./booking/engine"
 import { bucketOf, type Interval } from "./reporting"
 import { isTestBusiness } from "./test-business"
-import { hasRole, type Actor } from "./authz"
+import { hasRole, vendorScopeIn, type Actor } from "./authz"
 
 /**
  * Merchant expenses: what a business spends (inventory purchases, rent, salaries, utilities, ...), so finance reports
@@ -88,7 +87,8 @@ export function assertExpenseAmount(amount: number, cur: string) {
   }
   return amount.toFixed(d)
 }
-const money = (v: any, cur: string) => fmtMoney(v, cur)
+/** Decimal string with the currency's decimals: the same table (decimalsOf) validates input and formats output. */
+export const money = (v: any, cur: string) => MathBN.convert(v ?? 0).toFixed(decimalsOf(cur))
 
 /* ---------------------------------------------------------------- business context */
 
@@ -143,6 +143,24 @@ async function scoped(ctx: any, id: string, opts: { withDeleted?: boolean } = {}
   const [r] = await svc(ctx.container).listExpenses({ id, tenant_id: ctx.tenantId, vendor_id: ctx.vendorId ?? null }, { take: 1, ...(opts.withDeleted ? { withDeleted: true } : {}) })
   if (!r) throw new FouladError("not_found", "Expense not found in this business")
   return r
+}
+
+/** History row written inside the caller's transaction (same columns as the ExpenseEvent model). */
+async function eventSql(trx: any, ctx: any, expenseId: string, kind: string, extra: { changes?: any; reason?: string | null; revision: number; name?: string | null }) {
+  await trx.raw(
+    `insert into foulad_expense_event (id, tenant_id, expense_id, kind, actor, actor_name, channel, approval_id, revision, changes, reason) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?)`,
+    [generateEntityId(undefined, "expev"), ctx.tenantId, expenseId, kind, `${ctx.actor.type}:${ctx.actor.id}`, extra.name ?? null, ctx.channel ?? null,
+      ctx.approvedExecution?.approvalId ?? null, extra.revision, extra.changes ? JSON.stringify(extra.changes) : null, extra.reason ?? null])
+}
+
+/**
+ * Write responses: people who may read expenses (manager and above) get the full expense; a person who holds only the
+ * expenses.record permission (for example an operator it was granted to) gets { id, revision } and the flags, so
+ * recording does not become a way to read expense data.
+ */
+export function writeResult(ctx: any, out: { expense: any } & Record<string, any>) {
+  if (hasRole(ctx.actor, ctx.tenantId, "manager")) return out
+  return { ...out, expense: { id: out.expense.id, revision: out.expense.revision } }
 }
 
 async function event(ctx: any, r: any, kind: string, extra: { changes?: any; reason?: string | null; revision: number; name?: string | null }) {
@@ -217,18 +235,28 @@ export async function updateExpense(ctx: any, id: string, patch: Partial<Expense
     changes.attachment = { from: !!cur0.attachment_id, to: true }
   }
   if (!Object.keys(data).length) return { expense: expenseView(cur0), unchanged: true }
-  // Atomic revision bump: a concurrent or stale edit is refused instead of silently overwriting.
+  const name = await actorName(c, ctx.actor)
+  // One transaction: revision check and bump, field update and history row. A concurrent or stale edit is refused
+  // (revision_conflict) instead of silently overwriting, and no edit exists without its history row.
   const expected = patch.if_revision ?? cur0.revision
-  const { rows } = await pg(c).raw(
-    `update foulad_expense set revision = revision + 1, updated_by = ?, updated_at = now() where id = ? and tenant_id = ? and revision = ? and deleted_at is null returning revision`,
-    [ctx.actor.id, cur0.id, ctx.tenantId, expected])
-  if (!rows.length) {
-    throw new FouladError("conflict", "The expense was changed by someone else. Reload it and try again", { reason: "revision_conflict", current_revision: cur0.revision },
-      { en: "This expense was changed by someone else. Reload it and try again", ar: "عدّل شخص آخر هذا المصروف. أعد تحميله وحاول مرة أخرى" })
+  const cols: string[] = [], args: any[] = []
+  for (const [k, v] of Object.entries(data)) {
+    if (k === "amount") { cols.push(`amount = ?::numeric`, `raw_amount = ?::jsonb`); args.push(v, JSON.stringify({ value: v, precision: 20 })) }
+    else { cols.push(`${k} = ?`); args.push(v) }
   }
-  const revision = Number(rows[0].revision)
-  const row = await svc(c).updateExpenses({ id: cur0.id, ...data })
-  await event(ctx, row, "updated", { revision, changes, reason: patch.reason?.trim() || null, name: await actorName(c, ctx.actor) })
+  const revision = await pg(c).transaction(async (trx: any) => {
+    const { rows } = await trx.raw(
+      `update foulad_expense set ${cols.join(", ")}, revision = revision + 1, updated_by = ?, updated_at = now() where id = ? and tenant_id = ? and revision = ? and deleted_at is null returning revision`,
+      [...args, ctx.actor.id, cur0.id, ctx.tenantId, expected])
+    if (!rows.length) {
+      throw new FouladError("conflict", "The expense was changed by someone else. Reload it and try again", { reason: "revision_conflict", current_revision: cur0.revision },
+        { en: "This expense was changed by someone else. Reload it and try again", ar: "عدّل شخص آخر هذا المصروف. أعد تحميله وحاول مرة أخرى" })
+    }
+    const rev = Number(rows[0].revision)
+    await eventSql(trx, ctx, cur0.id, "updated", { revision: rev, changes, reason: patch.reason?.trim() || null, name })
+    return rev
+  })
+  const [row] = await svc(c).listExpenses({ id: cur0.id }, { take: 1 })
   return { expense: expenseView({ ...row, revision }) }
 }
 
@@ -236,11 +264,18 @@ export async function deleteExpense(ctx: any, id: string, reason?: string | null
   const c = ctx.container
   const r = await scoped(ctx, id, { withDeleted: true })
   if (r.deleted_at) return { expense: expenseView(r), already_deleted: true }
-  await svc(c).updateExpenses({ id: r.id, deleted_by: ctx.actor.id, delete_reason: reason?.trim() || null })
-  await svc(c).softDeleteExpenses([r.id])
-  await event(ctx, r, "deleted", { revision: r.revision, reason: reason?.trim() || null, name: await actorName(c, ctx.actor) })
+  const name = await actorName(c, ctx.actor)
+  // One transaction: soft delete and its history row.
+  const done = await pg(c).transaction(async (trx: any) => {
+    const { rows } = await trx.raw(
+      `update foulad_expense set deleted_at = now(), updated_at = now(), deleted_by = ?, delete_reason = ? where id = ? and tenant_id = ? and deleted_at is null returning id`,
+      [ctx.actor.id, reason?.trim() || null, r.id, ctx.tenantId])
+    if (!rows.length) return false
+    await eventSql(trx, ctx, r.id, "deleted", { revision: r.revision, reason: reason?.trim() || null, name })
+    return true
+  })
   const [after] = await svc(c).listExpenses({ id: r.id }, { take: 1, withDeleted: true })
-  return { expense: expenseView(after ?? r), deleted: true }
+  return done ? { expense: expenseView(after ?? r), deleted: true } : { expense: expenseView(after ?? r), already_deleted: true }
 }
 
 /* ---------------------------------------------------------------- reads */
@@ -351,11 +386,12 @@ const PARTIAL_SALES_FILTERS = ["channel", "payment_provider", "payment_status", 
 /**
  * Adds, without changing any existing field, the period's expenses to a single business's sales report:
  * `summary.by_currency[].expenses_total` and `.net_before_tax`, and an `expenses` block per currency (also for a
- * currency with expenses but no sales). Only for people who may see expenses (manager and above); otherwise the
- * report is returned unchanged. Test businesses' expenses count in the sandbox environment only (like their sales).
+ * currency with expenses but no sales). Only for people who may see the business's expenses (manager and above, not
+ * a marketplace vendor seat); otherwise the report is returned unchanged. Test businesses' expenses count in the sandbox environment only (like their sales).
  */
 export async function withExpenses(c: C, actor: Actor, tenant: any, f: { from: Date; to: Date; timezone: string; environment: string; currency?: string } & Record<string, any>, report: any) {
-  if (!hasRole(actor, tenant.id, "manager")) return report
+  // Vendor seats never see the business's expenses (salaries included), whatever their role.
+  if (!hasRole(actor, tenant.id, "manager") || vendorScopeIn(actor, tenant.id)) return report
   const env = isTestBusiness({ handle: tenant.handle, settings: settingsOf(tenant) } as any) ? "sandbox" : "production"
   const rows = env === f.environment ? await expenseTotals(c, tenant.id, f, { currency: f.currency }) : []
   const partial = PARTIAL_SALES_FILTERS.find((k) => f[k] !== undefined && f[k] !== null)

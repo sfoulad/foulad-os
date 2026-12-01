@@ -119,7 +119,7 @@ Merchants record their own expenses (`finance.expenses.*`, `/businesses/{t}/fina
 - `expenses_total`: the business's own expenses in the period (deleted ones excluded; vendor seats' expenses are
   separate).
 - `net_before_tax = net_sales - expenses_total`, in the same currency only. The sales report and the business overview
-  add these for managers and owners, without changing existing fields.
+  add these for managers and owners (never for marketplace vendor seats), without changing existing fields.
 - `net_before_tax` is `null` when the sales are filtered by channel, payment method, payment status or category.
 - Test businesses' expenses count only in the sandbox environment.
 - `reporting.ts` is unchanged, so the finance equality suite is unaffected. The fields are added by `withExpenses`

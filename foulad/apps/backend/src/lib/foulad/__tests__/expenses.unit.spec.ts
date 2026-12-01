@@ -1,6 +1,7 @@
 jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
 import { getCapability, describeCapability } from "../capabilities"
-import { assertExpenseAmount, bucketOfDate, datesInPeriod, isValidDate, withExpenses, expenseView, EXPENSE_CATEGORY_IDS } from "../expenses"
+import { assertExpenseAmount, bucketOfDate, datesInPeriod, isValidDate, withExpenses, expenseView, money, writeResult, EXPENSE_CATEGORY_IDS } from "../expenses"
+import { decimalsOf } from "../offline-payments"
 import { PERMISSIONS, hasPermission } from "../permissions"
 import { approvalPresentation } from "../approval-kinds"
 import { ROUTE_COVERAGE } from "../mcp-coverage"
@@ -102,12 +103,41 @@ describe("profit before tax in the sales report", () => {
     expect(qa.length).toBe(1)
   })
 
+  it("a manager vendor seat gets the report unchanged: no expenses, expenses_total or net_before_tax", async () => {
+    const vendorManager = { ...manager, id: "usr_vnd", vendorScopes: { ten_a: "vnd_1" } }
+    const r: any = report([{ currency_code: "bhd", net_sales: "10.000" }])
+    const calls: any[] = []
+    await withExpenses(containerWith([{ currency_code: "bhd", total: "1", count: 1 }], calls) as any, vendorManager as any, tenant, period(), r)
+    expect(r).toEqual(report([{ currency_code: "bhd", net_sales: "10.000" }]))
+    expect(JSON.stringify(r)).not.toMatch(/expenses_total|net_before_tax/)
+    expect(calls).toEqual([])
+  })
+
   it("viewers get the report unchanged (expenses include salaries)", async () => {
     const r: any = report([{ currency_code: "bhd", net_sales: "10.000" }])
     const calls: any[] = []
     await withExpenses(containerWith([{ currency_code: "bhd", total: "1", count: 1 }], calls) as any, viewer as any, tenant, period(), r)
     expect(r).toEqual(report([{ currency_code: "bhd", net_sales: "10.000" }]))
     expect(calls).toEqual([])
+  })
+})
+
+describe("write responses and formatting", () => {
+  const full = { expense: { id: "exp_1", revision: 3, amount: "250.500", category: "salaries", supplier: "Payroll" }, deleted: true }
+
+  it("managers get the full expense; a permission-only writer gets { id, revision } and the flags", () => {
+    expect(writeResult({ actor: manager, tenantId: "ten_a" }, full)).toEqual(full)
+    const operator = { ...viewer, memberships: { ten_a: "operator" as const } }
+    expect(writeResult({ actor: operator, tenantId: "ten_a" }, full)).toEqual({ expense: { id: "exp_1", revision: 3 }, deleted: true })
+  })
+
+  it("formats with the same decimals table that validates input", () => {
+    for (const cur of ["bhd", "kwd", "omr", "jod", "usd", "eur", "jpy", "sar"]) {
+      expect(money("1", cur).split(".")[1].length).toBe(decimalsOf(cur))
+      const max = Number((1.1).toFixed(decimalsOf(cur)))
+      expect(money(assertExpenseAmount(max, cur), cur)).toBe(max.toFixed(decimalsOf(cur)))
+    }
+    expect(money("0.0005", "bhd")).toBe("0.001")
   })
 })
 

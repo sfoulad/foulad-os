@@ -4,7 +4,7 @@ import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import {
   EXPENSE_CATEGORY_IDS, EXPENSE_PAYMENT_METHOD_IDS, createExpense, deleteExpense, expenseSummary, getExpense, listExpenses,
-  previewExpense, updateExpense,
+  previewExpense, updateExpense, writeResult,
 } from "../expenses"
 import { periodRange } from "./intelligence"
 
@@ -12,7 +12,8 @@ import { periodRange } from "./intelligence"
  * Merchant expenses (finance.expenses.*). Writes are money records: people with the "expenses.record" permission
  * (default managers and owners) record them directly; AI assistants and integrations can only PROPOSE them (an
  * approval request that runs as the approving person, exactly like payments.record). Reads need manager role
- * (expenses include salaries); AI with that role reads them freely. Vendor seats see and record only their own.
+ * (expenses include salaries); AI with that role reads them freely. A person with the permission but below manager
+ * gets only { id, revision } back from writes. Vendor seats see and record only their own.
  */
 const Category = z.enum(EXPENSE_CATEGORY_IDS as [string, ...string[]])
 const Method = z.enum(EXPENSE_PAYMENT_METHOD_IDS as [string, ...string[]])
@@ -38,7 +39,7 @@ defineCapability({
     attachment: Attachment.optional(),
   }).strict(),
   preview: async (ctx, i) => previewExpense(ctx, i as any),
-  handler: async (ctx, i) => createExpense(ctx, i as any),
+  handler: async (ctx, i) => writeResult(ctx, await createExpense(ctx, i as any)),
 })
 
 defineCapability({
@@ -62,7 +63,7 @@ defineCapability({
   preview: async (ctx, i) => ({ expense_id: i.id, ...(await previewExpense(ctx, i as any)) }),
   handler: async (ctx, i) => {
     const { id, ...patch } = i
-    return updateExpense(ctx, id, patch as any)
+    return writeResult(ctx, await updateExpense(ctx, id, patch as any))
   },
 })
 
@@ -73,7 +74,7 @@ defineCapability({
   action: "write", scope: "orders:write", minRole: "viewer", permission: "expenses.record", tenantScoped: true, vendorAware: true, humanApproval: true,
   input: z.object({ id: Id, reason: z.string().trim().max(500).optional() }).strict(),
   preview: async (_ctx, i) => ({ will_delete: i.id, reason: i.reason ?? null }),
-  handler: async (ctx, i) => deleteExpense(ctx, i.id, i.reason),
+  handler: async (ctx, i) => writeResult(ctx, await deleteExpense(ctx, i.id, i.reason)),
 })
 
 defineCapability({
