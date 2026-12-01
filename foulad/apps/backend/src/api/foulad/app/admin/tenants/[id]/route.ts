@@ -13,6 +13,7 @@ import { businessRoles, isSedraMarketplace } from "../../../../../../lib/foulad/
 import { isTestBusiness } from "../../../../../../lib/foulad/test-business"
 import { assertNoRealParticipations } from "../../../../../../lib/foulad/participation"
 import { checkoutPolicySummary } from "../../../../../../lib/foulad/checkout-policy"
+import { writeTenantSettingKeys } from "../../../../../../lib/foulad/tenant-settings"
 
 /** GET /sedra/app/admin/tenants/:id — store directory detail: configuration, team, channels, domains, devices, credentials, counts. */
 export const GET = appRoute({ superAdmin: true }, async (req) => {
@@ -67,13 +68,15 @@ export const POST = appRoute(
     if (b.test_business && !isTestBusiness(t)) await assertNoRealParticipations(req.scope, t.id)
     if (b.test_business === false && /^qa-/.test(t.handle)) throw new FouladError("invalid_input", "Businesses with a qa- handle are always test businesses")
     if (b.sedra_marketplace && (b.mode ?? t.mode) !== "marketplace") throw new FouladError("invalid_input", "Only a marketplace can be the Sedra Marketplace")
-    const settings = { ...(t.settings ?? {}), ...(b.accepting_vendors !== undefined ? { accepting_vendors: b.accepting_vendors } : {}), ...(b.sedra_marketplace !== undefined ? { sedra_marketplace: b.sedra_marketplace } : {}), ...(b.name_ar !== undefined ? { name_ar: b.name_ar } : {}), ...(b.demo_data !== undefined ? { demo_data: b.demo_data } : {}), ...(b.test_business !== undefined ? { test_business: b.test_business } : {}) }
+    // Only the keys this request changes are written (never a stale copy of other keys such as vat).
+    const settingKeys = { ...(b.accepting_vendors !== undefined ? { accepting_vendors: b.accepting_vendors } : {}), ...(b.sedra_marketplace !== undefined ? { sedra_marketplace: b.sedra_marketplace } : {}), ...(b.name_ar !== undefined ? { name_ar: b.name_ar } : {}), ...(b.demo_data !== undefined ? { demo_data: b.demo_data } : {}), ...(b.test_business !== undefined ? { test_business: b.test_business } : {}) }
     const settingsChanged = b.accepting_vendors !== undefined || b.sedra_marketplace !== undefined || b.name_ar !== undefined || b.demo_data !== undefined || b.test_business !== undefined
     const hosts: string[] = t.domains?.hosts ?? []
     const removed = b.remove_development_hosts ? hosts.filter((h) => isDevelopmentHost(String(h).toLowerCase())) : []
+    if (settingsChanged) await writeTenantSettingKeys(req.scope, t.id, settingKeys)
     const u = await svc.updateTenants({
       id: t.id, ...(removed.length ? { domains: { ...(t.domains ?? {}), hosts: hosts.filter((h) => !removed.includes(h)) } } : {}), ...(b.mode ? { mode: b.mode } : {}), ...(b.status ? { status: b.status } : {}),
-      ...(settingsChanged ? { settings } : {}), ...(b.name ? { name: b.name } : {}),
+      ...(b.name ? { name: b.name } : {}),
       ...(b.logo_text ? { theme: { ...(t.theme ?? {}), logo_text: b.logo_text } } : {}),
     })
     if (b.mode) await syncMarketplaceModule(req.scope, u.id, b.mode)

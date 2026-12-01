@@ -48,8 +48,9 @@ describe("VAT registration setting", () => {
     const pg = { raw: jest.fn(async (sql: string, b: any[]) => (raws.push({ sql, b }), { rows: [{ id: "ten_1" }] })) }
     const c = { resolve: (k: string) => (k === TENANT_MODULE ? svc : k === "__pg_connection__" ? pg : null) }
     const r = await setVatRegistration(c, "ten_1", { registered: true, number: "200-000-000-000-003" }, "user:u1")
-    expect(r).toEqual({ previous: { registered: false, number: null }, vat: { registered: true, number: "200000000000003" } })
-    // One statement that touches only the vat key: concurrent writers of other keys can't revert it (no read-modify-write).
+    expect(r).toEqual({ previous: { registered: false, number: null }, vat: { registered: true, number: "200000000000003" }, changed: true })
+    // One statement that touches only the vat key, so it can't revert another key. The other settings writers write only
+    // their own keys too (writeTenantSettingKeys, tenant-settings.unit.spec.ts), so none of them can revert vat.
     expect(svc.updateTenants).not.toHaveBeenCalled()
     expect(raws).toHaveLength(1)
     expect(raws[0].sql).toMatch(/jsonb_set\(.*'\{vat\}'/s)
@@ -74,7 +75,9 @@ describe("VAT registration setting", () => {
     expect(await chargesVat(c("tp_sedra_vat"), {})).toBe(false)
     expect(await chargesVat(c("tp_sedra_vat"), reg)).toBe(true)
     expect(await chargesVat(c(null), reg)).toBe(false)
+    // Unknown provider (lookup error): VAT may be charged, so say so, registered or not.
     expect(await chargesVat({ resolve: () => { throw new Error("x") } }, reg)).toBe(true)
+    expect(await chargesVat({ resolve: () => { throw new Error("x") } }, {})).toBe(true)
   })
 
   it("the app route is mapped: GET readable through checkout.settings.get, POST owner-only (not an AI tool)", () => {
@@ -165,7 +168,7 @@ describe("Sedra VAT tax provider", () => {
   })
 })
 
-/* ---------------- This release keeps the Bahrain region on tp_system (B1) ---------------- */
+/* ---------------- Release 2: the tax region switch, open carts, ensurePlatformBase ---------------- */
 jest.mock("@medusajs/medusa/core-flows", () => {
   const wf = (name: string) => jest.fn(() => ({ run: jest.fn(async (a: any) => (mockRuns.push({ name, input: a?.input }), { result: [{ id: `${name}_1` }] })) }))
   return {
@@ -173,14 +176,16 @@ jest.mock("@medusajs/medusa/core-flows", () => {
     createShippingOptionsWorkflow: wf("createShippingOptions"), createShippingProfilesWorkflow: wf("createShippingProfiles"),
     createStockLocationsWorkflow: wf("createStockLocations"), createTaxRegionsWorkflow: wf("createTaxRegions"),
     linkSalesChannelsToApiKeyWorkflow: wf("linkSalesChannelsToApiKey"), linkSalesChannelsToStockLocationWorkflow: wf("linkSalesChannelsToStockLocation"),
-    updateStoresWorkflow: wf("updateStores"), updateTaxRegionsWorkflow: wf("updateTaxRegions"),
+    updateStoresWorkflow: wf("updateStores"), updateTaxRegionsWorkflow: wf("updateTaxRegions"), updateTaxLinesWorkflow: wf("updateTaxLines"),
   }
 })
 const mockRuns: any[] = []
-import { ensurePlatformBase } from "../provision"
+import { ensurePlatformBase, switchBahrainToSedraVat } from "../provision"
+import { openCartsFor, recalcAfterVatChange, recalcOpenCarts, OPEN_CART_BATCH } from "../vat"
+import switchBahrainTaxRegionToSedraVat from "../../../migration-scripts/switch-bahrain-tax-region-to-sedra-vat"
 import { Modules } from "@medusajs/framework/utils"
 
-describe("ensurePlatformBase (this release)", () => {
+describe("ensurePlatformBase", () => {
   const container = (taxRegions: any[]) => ({
     resolve: (k: string) =>
       ({
@@ -192,16 +197,116 @@ describe("ensurePlatformBase (this release)", () => {
   })
   beforeEach(() => mockRuns.splice(0))
 
-  it("creates a missing Bahrain tax region on tp_system (the switch ships in the next release)", async () => {
+  it("creates a missing Bahrain tax region on the Sedra VAT provider", async () => {
     await ensurePlatformBase(container([]))
     const created = mockRuns.find((r) => r.name === "createTaxRegions")
-    expect(created.input[0]).toMatchObject({ country_code: "bh", provider_id: "tp_system" })
+    expect(created.input[0]).toMatchObject({ country_code: "bh", provider_id: "tp_sedra_vat", default_tax_rate: { rate: 10, code: "VAT" } })
   })
 
-  it("never changes an existing region's provider", async () => {
+  it("never changes an existing region's provider, so a manual revert to tp_system sticks (B1.3)", async () => {
     for (const provider_id of ["tp_system", "tp_sedra_vat"]) {
       await ensurePlatformBase(container([{ id: "txreg_bh", country_code: "bh", provider_id }]))
       expect(mockRuns.some((r) => r.name === "updateTaxRegions" || r.name === "createTaxRegions")).toBe(false)
     }
+  })
+})
+
+describe("tax region switch (migration script)", () => {
+  const logs: string[] = []
+  const logger = { info: (m: string) => logs.push(m), error: (m: string) => logs.push(m) }
+  const container = (regions: any[], pgRows: any[] = []) => ({
+    resolve: (k: string) =>
+      ({ [Modules.TAX]: { listTaxRegions: async () => regions }, logger, __pg_connection__: { raw: async () => ({ rows: pgRows }) } } as any)[k],
+  })
+  beforeEach(() => {
+    mockRuns.splice(0)
+    logs.splice(0)
+  })
+
+  it("switches the Bahrain region from tp_system, idempotently", async () => {
+    expect(await switchBahrainToSedraVat(container([{ id: "txreg_bh", provider_id: "tp_system" }]))).toEqual([{ id: "txreg_bh", from: "tp_system" }])
+    expect(mockRuns.filter((r) => r.name === "updateTaxRegions").map((r) => r.input)).toEqual([[{ id: "txreg_bh", provider_id: "tp_sedra_vat" }]])
+    mockRuns.splice(0)
+    expect(await switchBahrainToSedraVat(container([{ id: "txreg_bh", provider_id: "tp_sedra_vat" }]))).toEqual([])
+    expect(mockRuns.some((r) => r.name === "updateTaxRegions")).toBe(false)
+  })
+
+  it("then recalculates open carts and logs counts only", async () => {
+    await switchBahrainTaxRegionToSedraVat({ container: container([{ id: "txreg_bh", provider_id: "tp_system" }], [{ id: "cart_1" }, { id: "cart_2" }]) } as any)
+    expect(mockRuns.filter((r) => r.name === "updateTaxLines").map((r) => r.input)).toEqual([{ cart_id: "cart_1", force_refresh_payment_collection: true }, { cart_id: "cart_2", force_refresh_payment_collection: true }])
+    expect(logs).toEqual([
+      "[sedra] vat_tax_region_switched regions=1 provider=tp_sedra_vat",
+      "[sedra] vat_open_carts_recalculated scope=all found=2 recalculated=2 failed=0 capped=false",
+    ])
+  })
+
+  it("throws when the switch fails, so the script is retried (N4)", async () => {
+    const broken = { resolve: (k: string) => (k === Modules.TAX ? { listTaxRegions: async () => { throw new Error("db down") } } : logger) }
+    await expect(switchBahrainTaxRegionToSedraVat({ container: broken } as any)).rejects.toThrow("db down")
+  })
+})
+
+describe("open carts after a VAT change (N1)", () => {
+  it("selects open Bahrain carts with a shipping address, all or a business's, capped", async () => {
+    const calls: any[] = []
+    const pg = { raw: jest.fn(async (sql: string, b: any[]) => (calls.push({ sql, b }), { rows: [{ id: "c1" }, { id: "c2" }, { id: "c3" }] })) }
+    expect(await openCartsFor(pg, "all", 2)).toEqual({ ids: ["c1", "c2"], capped: true })
+    expect(calls[0].sql).toMatch(/completed_at is null/)
+    expect(calls[0].sql).toMatch(/shipping_address_id/)
+    expect(calls[0].sql).toMatch(/'bh'/)
+    expect(calls[0].b).toEqual([3])
+    // Carts with a live payment session are excluded: completion charges the session's amount, so its tax stays.
+    expect(calls[0].sql).toMatch(/not exists \(select 1 from cart_payment_collection cpc\s+join payment_session ps/)
+    expect(calls[0].sql).toMatch(/ps\.status <> 'canceled'/)
+    expect(calls[0].sql).toMatch(/ps\.deleted_at is null/)
+    expect(await openCartsFor(pg, { tenantId: "ten_1" }, 5)).toEqual({ ids: ["c1", "c2", "c3"], capped: false })
+    expect(calls[1].sql).toMatch(/foulad_tenant_foulad_tenant_sales_channel_sales_channel/)
+    expect(calls[1].sql).toMatch(/foulad_tenant_foulad_tenant_product_product/)
+    expect(calls[1].b).toEqual(["ten_1", "ten_1", 6])
+    expect(OPEN_CART_BATCH).toBeLessThanOrEqual(500)
+  })
+
+  it("a failing cart is counted and never stops the others", async () => {
+    mockRuns.splice(0)
+    const { updateTaxLinesWorkflow } = require("@medusajs/medusa/core-flows")
+    updateTaxLinesWorkflow.mockImplementationOnce(() => ({ run: async () => { throw new Error("locked") } }))
+    const logs: string[] = []
+    const c = { resolve: (k: string) => ({ logger: { info: (m: string) => logs.push(m) }, __pg_connection__: { raw: async () => ({ rows: [{ id: "c1" }, { id: "c2" }] }) } } as any)[k] }
+    expect(await recalcOpenCarts(c, { tenantId: "ten_1" })).toEqual({ found: 2, recalculated: 1, failed: 1, capped: false })
+    expect(logs).toEqual(["[sedra] vat_open_carts_recalculated scope=business found=2 recalculated=1 failed=1 capped=false"])
+  })
+
+  it("setVatRegistration reports a status change; recalcAfterVatChange runs only when VAT follows registration", async () => {
+    const run = async (provider: string, before: any, input: any) => {
+      mockRuns.splice(0)
+      const pg = { raw: jest.fn(async (sql: string) => ({ rows: sql.startsWith("update") ? [{ id: "ten_1" }] : [{ id: "c1" }] })) }
+      const c = { resolve: (k: string) => ({ [TENANT_MODULE]: { retrieveTenant: async () => ({ id: "ten_1", settings: before }) }, __pg_connection__: pg, logger: { info: () => {}, error: () => {} }, [Modules.TAX]: { listTaxRegions: async () => [{ id: "r", provider_id: provider }] } } as any)[k] }
+      const r = await setVatRegistration(c, "ten_1", input, "user:u1")
+      // setVatRegistration itself never recalculates (the route starts it after the audit, in the background).
+      expect(mockRuns.filter((x) => x.name === "updateTaxLines")).toHaveLength(0)
+      if (r.changed) await recalcAfterVatChange(c, "ten_1")
+      return mockRuns.filter((x) => x.name === "updateTaxLines").map((x) => x.input)
+    }
+    const on = { registered: true, number: "200000000000003" }
+    expect(await run("tp_sedra_vat", {}, on)).toEqual([{ cart_id: "c1", force_refresh_payment_collection: true }])
+    expect(await run("tp_sedra_vat", { vat: { registered: true } }, { registered: false })).toHaveLength(1)
+    expect(await run("tp_sedra_vat", { vat: { registered: true } }, on)).toHaveLength(0) // number only: unchanged status
+    expect(await run("tp_system", {}, on)).toHaveLength(0) // VAT does not follow registration yet
+  })
+
+  it("recalcAfterVatChange never throws; failures are logged with a stable tag and no data", async () => {
+    const errors: string[] = []
+    const c = { resolve: (k: string) => (k === "logger" ? { error: (m: string) => errors.push(m) } : { listTaxRegions: async () => { throw Object.assign(new Error("ten_1 secret"), { code: "ECONNREFUSED" }) } }) }
+    await expect(recalcAfterVatChange(c, "ten_1")).resolves.toBeUndefined()
+    expect(errors).toEqual(["[sedra] vat_open_carts_recalc_failed scope=business: ECONNREFUSED"])
+  })
+
+  it("the owner's POST /vat records and audits first, then starts the recalculation without awaiting it", () => {
+    const src = require("fs").readFileSync(require("path").join(__dirname, "../../../api/foulad/app/businesses/[tenant]/vat/route.ts"), "utf8")
+    const write = src.indexOf("await setVatRegistration("), auditAt = src.indexOf("await audit("), recalc = src.indexOf("void recalcAfterVatChange(")
+    expect(write).toBeGreaterThan(0)
+    expect(auditAt).toBeGreaterThan(write)
+    expect(recalc).toBeGreaterThan(auditAt)
+    expect(src).not.toMatch(/await recalcAfterVatChange/)
   })
 })

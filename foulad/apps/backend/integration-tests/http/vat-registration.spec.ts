@@ -9,14 +9,14 @@ import {
 import { Modules } from "@medusajs/framework/utils"
 import { provisionTenant, SANDBOX_PROVIDER_ID, SEDRA_TAX_PROVIDER_ID } from "../../src/lib/foulad/provision"
 import { listOptions } from "../../src/lib/foulad/capabilities/delivery"
-import { setVatRegistration } from "../../src/lib/foulad/vat"
+import { recalcAfterVatChange, setVatRegistration } from "../../src/lib/foulad/vat"
 import { invoke as invokeCapability } from "../../src/lib/foulad/pipeline"
 
 jest.setTimeout(240 * 1000)
 
 /**
- * VAT by registration status (owner directive 2026-12-01), on real Postgres: with the Bahrain tax region on the Sedra
- * VAT provider, a business that has not recorded a VAT registration (the default) is charged no VAT; a registered one
+ * VAT by registration status (owner directive 2026-12-01), on real Postgres: the Bahrain tax region uses the Sedra
+ * VAT provider; a business that has not recorded a VAT registration (the default) is charged no VAT; a registered one
  * keeps 10 % on top of exclusive prices, shipping included; a marketplace cart is decided per line; orders already
  * placed keep their tax.
  */
@@ -66,24 +66,39 @@ medusaIntegrationTestRunner({
         pickup = opts.find((o: any) => o.name === "Pickup")!.id
       })
 
-      // This release registers tp_sedra_vat but leaves the region on tp_system (the switch ships in the next release,
-      // once no serving build lacks the provider). The provider tests below point the region at it themselves.
-      const useSedraProvider = async () => {
-        const tax: any = getContainer().resolve(Modules.TAX)
-        const [r] = await tax.listTaxRegions({ country_code: "bh", parent_id: null })
-        await updateTaxRegionsWorkflow(getContainer()).run({ input: [{ id: r.id, provider_id: SEDRA_TAX_PROVIDER_ID }] as any })
-      }
-
-      it("this release: the Bahrain region stays on tp_system, so VAT is as before (registration has no effect yet)", async () => {
+      it("the Bahrain tax region uses the Sedra VAT provider; the rate is unchanged", async () => {
         const regions: any[] = await getContainer().resolve(Modules.TAX).listTaxRegions({ country_code: "bh" }, { relations: ["tax_rates"] })
-        expect(regions.map((r: any) => r.provider_id)).toEqual(["tp_system"])
+        expect(regions.map((r: any) => r.provider_id)).toEqual([SEDRA_TAX_PROVIDER_ID])
         expect(regions[0].tax_rates.find((r: any) => r.is_default)).toMatchObject({ rate: 10, code: "VAT" })
+      })
+
+      it("a manual revert to tp_system (rollback runbook) is never undone by provisioning", async () => {
+        const c = getContainer()
+        const [r]: any[] = await c.resolve(Modules.TAX).listTaxRegions({ country_code: "bh", parent_id: null } as any)
+        await updateTaxRegionsWorkflow(c).run({ input: [{ id: r.id, provider_id: "tp_system" }] as any })
+        try {
+          await provisionTenant(c, { handle: "vatthree", name: "VAT Three", settings: { test_business: true } })
+          const after: any[] = await c.resolve(Modules.TAX).listTaxRegions({ country_code: "bh", parent_id: null } as any)
+          expect(after.map((x: any) => x.provider_id)).toEqual(["tp_system"])
+        } finally {
+          await updateTaxRegionsWorkflow(c).run({ input: [{ id: r.id, provider_id: SEDRA_TAX_PROVIDER_ID }] as any })
+        }
+      })
+
+      it("registering recalculates the business's open carts (no cart completes under the old status)", async () => {
         const x = await cart([{ variant_id: shopVariant, quantity: 2 }])
-        expect(Number(x.tax_total)).toBeCloseTo(1.15, 3)
+        expect(Number(x.tax_total)).toBe(0)
+        await setVatRegistration(getContainer(), shop.tenant.id, { registered: true, number: "200000000000003" }, "user:it")
+        await recalcAfterVatChange(getContainer(), shop.tenant.id)
+        const { data: [y] }: any = await getContainer().resolve("query").graph({ entity: "cart", fields: ["id", "tax_total"], filters: { id: x.id } })
+        expect(Number(y.tax_total)).toBeCloseTo(1.15, 3)
+        await setVatRegistration(getContainer(), shop.tenant.id, { registered: false }, "user:it")
+        await recalcAfterVatChange(getContainer(), shop.tenant.id)
+        const { data: [z] }: any = await getContainer().resolve("query").graph({ entity: "cart", fields: ["id", "tax_total"], filters: { id: x.id } })
+        expect(Number(z.tax_total)).toBe(0)
       })
 
       it("default (not registered): no VAT on items or shipping", async () => {
-        await useSedraProvider()
         const x = await cart([{ variant_id: shopVariant, quantity: 2 }])
         expect(Number(x.tax_total)).toBe(0)
         expect(x.items[0].tax_lines ?? []).toEqual([])
@@ -91,7 +106,6 @@ medusaIntegrationTestRunner({
       })
 
       it("registered: 10 % added on top of items and shipping", async () => {
-        await useSedraProvider()
         await setVatRegistration(getContainer(), shop.tenant.id, { registered: true, number: "200000000000003" }, "user:it")
         const x = await cart([{ variant_id: shopVariant, quantity: 2 }])
         expect(x.items[0].tax_lines.map((l: any) => [l.code, Number(l.rate)])).toEqual([["VAT", 10]])
@@ -103,7 +117,6 @@ medusaIntegrationTestRunner({
 
       it("marketplace cart: VAT per line from the business that owns the item; shipping follows the storefront", async () => {
         const c = getContainer()
-        await useSedraProvider()
         // The merchant's product is sold on the shop's storefront (as a published marketplace listing would be).
         await linkProductsToSalesChannelWorkflow(c).run({ input: { id: shop.sales_channel_id, add: [merchantProduct] } })
         await linkSalesChannelsToStockLocationWorkflow(c).run({ input: { id: merchant.stock_location_id, add: [shop.sales_channel_id] } })
@@ -116,7 +129,6 @@ medusaIntegrationTestRunner({
       })
 
       it("orders already placed keep their tax when the registration changes", async () => {
-        await useSedraProvider()
         const store = { headers: { "x-publishable-api-key": shop.publishable_key }, validateStatus: () => true }
         const r = await api.post("/store/carts", { region_id: shop.region_id, email: "shopper@sedra-it.invalid", shipping_address: address, items: [{ variant_id: shopVariant, quantity: 1 }], metadata: { sedra_test_checkout: true } }, store)
         expect(r.status).toBe(200)

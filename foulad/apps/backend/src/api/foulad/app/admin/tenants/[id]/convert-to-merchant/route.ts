@@ -5,6 +5,7 @@ import { resolveTenant } from "../../../../../../../lib/foulad/pipeline"
 import { audit } from "../../../../../../../lib/foulad/admin-audit"
 import { purgeDemoData } from "../../../../../../../lib/foulad/demo-purge"
 import { TENANT_MODULE } from "../../../../../../../modules/tenant"
+import { writeTenantSettingKeys } from "../../../../../../../lib/foulad/tenant-settings"
 
 const Body = z.object({
   confirm_handle: z.string(),
@@ -33,11 +34,12 @@ export const POST = appRoute({ superAdmin: true, limit: 5, body: Body }, async (
   const r = await purgeDemoData(req.scope, t.id, { dryRun: b.dry_run })
   if (!b.dry_run) {
     const p = b.profile
-    const { accepting_vendors: _a, demo: _d, ...settings } = (t.settings ?? {}) as any
+    // Only the keys this conversion changes are written (never a stale copy of other keys such as vat).
+    await writeTenantSettingKeys(req.scope, t.id, { demo_data: false, converted_to_merchant_at: new Date().toISOString() }, ["accepting_vendors", "demo"])
     await (req.scope as any).resolve(TENANT_MODULE).updateTenants({
       id: t.id, name: p.name, default_locale: p.default_locale, supported_locales: { locales: p.supported_locales },
       default_currency_code: p.currency_code, timezone: p.timezone, industry: p.industry ?? null,
-      domains: { hosts: [] }, content: null, settings: { ...settings, demo_data: false, converted_to_merchant_at: new Date().toISOString() },
+      domains: { hosts: [] }, content: null,
     })
   }
   await audit(req.scope, ctx!.actor, t.id, "admin.tenants.convert_to_merchant", "sensitive", { dry_run: b.dry_run, profile: b.profile }, r)

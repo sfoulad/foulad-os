@@ -7,6 +7,7 @@ import { entitlementsOf, invalidateModuleGate } from "../../../../../../../lib/f
 import { BUSINESS_MODULE } from "../../../../../../../modules/business"
 import { TENANT_MODULE } from "../../../../../../../modules/tenant"
 import { catalogKeys, explainEntitlements } from "../../../../../../../lib/foulad/entitlement-catalog"
+import { writeTenantSettingKeys } from "../../../../../../../lib/foulad/tenant-settings"
 
 const Body = z.object({
   plan_code: z.string().regex(/^[a-z0-9-]{2,40}$/).optional(),
@@ -30,7 +31,7 @@ export const POST = appRoute({ superAdmin: true, limit: 30, body: Body }, async 
   if (b.plan_code) {
     const [p] = await svc.listPlans({ code: b.plan_code, status: "active" }, { take: 1 })
     if (!p) throw new FouladError("not_found", "Plan not found")
-    await (req.scope as any).resolve(TENANT_MODULE).updateTenants({ id: t.id, settings: { ...(t.settings ?? {}), plan_code: b.plan_code } })
+    await writeTenantSettingKeys(req.scope, t.id, { plan_code: b.plan_code })
   }
   if (b.override) {
     const existing = await svc.listEntitlementOverrides({ tenant_id: t.id, key: b.override.key }, { take: 10 })

@@ -54,6 +54,18 @@ notes in `foulad/CHANGELOG.md`. Railway keeps each deployment's image.
 4. **Data:** restore from the latest encrypted backup ([runbook.md](runbook.md#restore)).
    Migrations are forward-only, so roll back data together with code if a migration ran.
 
+**Before any code rollback past the VAT provider switch** (release 2 of VAT by registration status, migration
+script `switch-bahrain-tax-region-to-sedra-vat`): point the Bahrain tax region back at the built-in provider first, then roll
+back. A build that predates `tp_sedra_vat` cannot calculate tax for a region that names it, so every Bahrain cart
+would fail. Sedra never switches an existing region back on its own, so this revert sticks:
+
+```sql
+update tax_region set provider_id = 'tp_system' where country_code = 'bh' and parent_id is null;
+```
+
+VAT is then charged to every business again, as before release 2. Rolling back to release 1 alone (which knows
+`tp_sedra_vat`) needs no revert. To roll forward again, set the provider back to `tp_sedra_vat` the same way.
+
 ## Custom domains (needs your approval)
 
 No production DNS was changed. To go live on e.g. `os.foulad.com` / `store.foulad.bh`:

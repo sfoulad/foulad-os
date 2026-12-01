@@ -1,4 +1,5 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { writeTenantSettingKeys } from "./tenant-settings"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { DEVICE_MODULE } from "../../modules/device"
 import { tenantsOfCart } from "./onboarding/commercial-gate"
@@ -166,8 +167,8 @@ export async function setGuestCheckout(c: any, tenantId: string, guest: boolean 
   const checkout = { ...(s.checkout ?? {}) }
   if (guest === null) delete checkout.guest_checkout
   else checkout.guest_checkout = guest
-  const settings = { ...s, checkout }
-  await tenants.updateTenants({ id: tenantId, settings })
+  // Only the checkout key is written (never a stale copy of other keys such as vat).
+  const settings = await writeTenantSettingKeys(c, t.id, { checkout })
   return checkoutPolicy({ ...t, settings }, methods)
 }
 

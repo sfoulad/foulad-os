@@ -1,4 +1,5 @@
 import { testBusinessSql } from "./test-business"
+import { writeTenantSettingKeys } from "./tenant-settings"
 import { ContainerRegistrationKeys, MathBN } from "@medusajs/framework/utils"
 import { BILLING_MODULE } from "../../modules/billing"
 import { BUSINESS_MODULE } from "../../modules/business"
@@ -76,8 +77,7 @@ export async function updateAccount(c: C, tenantId: string, b: { plan_code?: str
   if (b.plan_code) {
     const [p] = await c.resolve(BUSINESS_MODULE).listPlans({ code: b.plan_code, status: "active" }, { take: 1 })
     if (!p) throw new FouladError("not_found", "Plan not found")
-    const t = await c.resolve(TENANT_MODULE).retrieveTenant(tenantId)
-    await c.resolve(TENANT_MODULE).updateTenants({ id: tenantId, settings: { ...(t.settings ?? {}), plan_code: b.plan_code } })
+    await writeTenantSettingKeys(c, tenantId, { plan_code: b.plan_code })
     invalidateModuleGate(tenantId)
   }
   const { trial_ends_at, ...rest } = b
