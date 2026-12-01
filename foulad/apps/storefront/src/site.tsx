@@ -3,7 +3,7 @@
  * pages, navigation, contact, social links. All merchant text is escaped by JSX; no raw HTML, no scripts.
  */
 import type { FC } from "hono/jsx"
-import { loc, type Locale } from "./i18n"
+import { fmt, loc, money, type Locale } from "./i18n"
 import { ProductCard, type Ctx } from "./views"
 import { responsiveSrcset } from "./image-sizes"
 
@@ -31,11 +31,57 @@ export const Contact: FC<{ ctx: Ctx; title?: string }> = ({ ctx, title }) => {
       {title ? <h2>{title}</h2> : null}
       <ul class="plain">
         {c.address ? <li>{tx(ctx.locale, c.address)}</li> : null}
-        {c.phone ? <li><a href={`tel:${c.phone.replace(/[^\d+]/g, "")}`}>{c.phone}</a></li> : null}
-        {c.whatsapp ? <li><a href={`https://wa.me/${c.whatsapp.replace(/\D/g, "")}`} rel="noopener">WhatsApp {c.whatsapp}</a></li> : null}
+        {c.phone ? <li><a href={`tel:${c.phone.replace(/[^\d+]/g, "")}`}><bdi dir="ltr">{c.phone}</bdi></a></li> : null}
+        {c.whatsapp ? <li><a href={`https://wa.me/${c.whatsapp.replace(/\D/g, "")}`} rel="noopener">{ctx.t.whatsapp} <bdi dir="ltr">{c.whatsapp}</bdi></a></li> : null}
         {c.email ? <li><a href={`mailto:${c.email}`}>{c.email}</a></li> : null}
         {c.opening_hours ? <li class="hours">{tx(ctx.locale, c.opening_hours)}</li> : null}
       </ul>
+    </section>
+  )
+}
+
+/** The store's contact actions (WhatsApp, call, email) and hours; null when the store published no contact details. */
+export const ContactActions: FC<{ ctx: Ctx; about?: string }> = ({ ctx, about }) => {
+  const c = ctx.site?.contact ?? {}
+  if (!c.whatsapp && !c.phone && !c.email) return c.opening_hours ? <p class="small muted">{ctx.t.hours}: <bdi>{tx(ctx.locale, c.opening_hours)}</bdi></p> : null
+  const wa = c.whatsapp ? `https://wa.me/${c.whatsapp.replace(/\D/g, "")}${about ? `?text=${encodeURIComponent(fmt(ctx.t.whatsapp_order, about))}` : ""}` : null
+  return (
+    <div class="stack contact-actions">
+      {wa ? <a class="btn" href={wa} rel="noopener">{ctx.t.message_whatsapp}</a> : null}
+      <div class="row">
+        {c.phone ? <a class="btn ghost" href={`tel:${c.phone.replace(/[^\d+]/g, "")}`}>{ctx.t.call} <bdi dir="ltr">{c.phone}</bdi></a> : null}
+        {c.email ? <a class="btn ghost" href={`mailto:${c.email}`}>{ctx.t.email_us}</a> : null}
+      </div>
+      {c.opening_hours ? <p class="small muted">{ctx.t.hours}: <bdi>{tx(ctx.locale, c.opening_hours)}</bdi></p> : null}
+    </div>
+  )
+}
+
+/** A store with nothing to sell yet (SFX-04): its brand, a short promise and how to reach it. Never indexed. */
+export const ComingSoon: FC<{ ctx: Ctx }> = ({ ctx }) => {
+  const c = ctx.site?.contact ?? {}
+  const logo = ctx.site?.branding?.logo_url
+  return (
+    <section class="coming-soon" aria-labelledby="coming-soon">
+      {logo ? <img src={logo} alt="" class="cs-logo" /> : null}
+      <p class="cs-name"><bdi>{localizedName(ctx)}</bdi></p>
+      <h1 id="coming-soon">{ctx.t.coming_soon}</h1>
+      <p class="lead">{ctx.t.coming_soon_text}</p>
+      {c.whatsapp || c.phone || c.email ? <p>{ctx.t.coming_soon_contact}</p> : null}
+      <ContactActions ctx={ctx} />
+    </section>
+  )
+}
+
+/** Shown instead of buy, cart and checkout controls while the store cannot take payment (SFX-01). */
+export const OrderingSoon: FC<{ ctx: Ctx; about?: string }> = ({ ctx, about }) => {
+  const c = ctx.site?.contact ?? {}
+  const reachable = !!(c.whatsapp || c.phone || c.email)
+  return (
+    <section class="panel ordering-soon" aria-labelledby="ordering-soon">
+      <h2 id="ordering-soon">{ctx.t.ordering_soon}</h2>
+      <p>{reachable ? ctx.t.ordering_soon_contact : ctx.t.ordering_soon_later}</p>
+      <ContactActions ctx={ctx} about={about} />
     </section>
   )
 }
@@ -61,7 +107,15 @@ const cls = (s: any, base: string) => {
 }
 const Btn: FC<{ cta: any; l: Locale; ghost?: boolean }> = ({ cta, l, ghost }) => (cta ? <a class={`btn${ghost ? " ghost" : ""}`} href={cta.href}>{tx(l, cta.label)}</a> : null)
 
-export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, any[]>; categories?: any[] }> = ({ ctx, sections, products, categories }) => (
+/** How to book while the web has no booking flow (SFX-20): WhatsApp (prefilled), else a call; nothing when neither exists. */
+export const BookingAction: FC<{ ctx: Ctx; about?: string }> = ({ ctx, about }) => {
+  const c = ctx.site?.contact ?? {}
+  if (c.whatsapp) return <a class="btn" href={`https://wa.me/${c.whatsapp.replace(/\D/g, "")}?text=${encodeURIComponent(fmt(ctx.t.whatsapp_book, about ?? localizedName(ctx)))}`} rel="noopener">{ctx.t.book_whatsapp}</a>
+  if (c.phone) return <a class="btn" href={`tel:${c.phone.replace(/[^\d+]/g, "")}`}>{ctx.t.book_call} <bdi dir="ltr">{c.phone}</bdi></a>
+  return null
+}
+
+export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, any[]>; categories?: any[]; services?: any[] }> = ({ ctx, sections, products, categories, services }) => (
   <>
     {sections.map((s, i) => {
       const l = ctx.locale
@@ -103,7 +157,7 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
           return (
             <section {...id} class={cls(s, "block")}>
               {s.title ? <h2>{tx(l, s.title)}</h2> : null}
-              <div class="cats">{cats.map((c: any) => <a class="cat" href={`/products?category=${c.id}`}><span>{loc(l, c.name, c.name_ar)}</span></a>)}</div>
+              <div class="cats">{cats.map((c: any) => <a class="cat" href={`/products?category=${c.id}`}><bdi>{loc(l, c.name, c.name_ar)}</bdi></a>)}</div>
             </section>
           )
         }
@@ -151,15 +205,36 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
         case "faq":
           return (
             <section {...id} class={cls(s, "block faq")}>
-              <h2>{tx(l, s.title) || (l === "ar" ? "الأسئلة الشائعة" : "Frequently asked questions")}</h2>
+              <h2>{tx(l, s.title) || ctx.t.faq}</h2>
               {(s.items ?? []).map((it: any) => <details><summary>{tx(l, it.q)}</summary><Paras text={tx(l, it.a)} /></details>)}
             </section>
           )
         case "contact":
         case "locations":
-          return <div {...id} class={cls(s, "")}><Contact ctx={ctx} title={tx(l, s.title) || (l === "ar" ? "تواصل معنا" : "Contact us")} /></div>
-        case "booking_cta":
-          return <section {...id} class={cls(s, "block cta")}><h2>{tx(l, s.title)}</h2>{s.text ? <p>{tx(l, s.text)}</p> : null}</section>
+          return <div {...id} class={cls(s, "")}><Contact ctx={ctx} title={tx(l, s.title) || ctx.t.contact_us} /></div>
+        case "service_list": {
+          const list = (services ?? []).filter((x: any) => !s.service_ids?.length || s.service_ids.includes(x.id)).slice(0, s.limit ?? 12)
+          if (!list.length) return null
+          return (
+            <section {...id} class={cls(s, "block")}>
+              <h2>{tx(l, s.title) || ctx.t.services}</h2>
+              <ul class="services plain">
+                {list.map((x: any) => (
+                  <li class="service">
+                    <span class="grow"><strong><bdi>{loc(l, x.name, x.name_ar)}</bdi></strong>{x.description || x.description_ar ? <span class="small muted" style="display:block"><bdi>{loc(l, x.description, x.description_ar)}</bdi></span> : null}</span>
+                    {x.duration_min ? <span class="small muted">{fmt(ctx.t.minutes, x.duration_min)}</span> : null}
+                    {x.price != null ? <span class="price">{money(Number(x.price), x.currency_code ?? ctx.tenant.currency_code ?? "bhd", l)}</span> : null}
+                  </li>
+                ))}
+              </ul>
+              <BookingAction ctx={ctx} />
+            </section>
+          )
+        }
+        case "booking_cta": {
+          const svc = (services ?? []).find((x: any) => x.id === s.service_id)
+          return <section {...id} class={cls(s, "block cta")}><h2>{tx(l, s.title)}</h2>{s.text ? <p>{tx(l, s.text)}</p> : null}<BookingAction ctx={ctx} about={svc ? loc(l, svc.name, svc.name_ar) : undefined} /></section>
+        }
         default:
           return null
       }
@@ -173,9 +248,9 @@ export const FooterSite: FC<{ ctx: Ctx }> = ({ ctx }) => {
   const l = ctx.locale
   return (
     <div class="footer-site">
-      {s.navigation?.footer?.length ? <nav class="chips" aria-label="Footer">{s.navigation.footer.map((n: any) => <a href={n.href}>{tx(l, n.label)}</a>)}</nav> : null}
+      {s.navigation?.footer?.length ? <nav class="chips" aria-label={ctx.t.footer_nav}>{s.navigation.footer.map((n: any) => <a href={n.href}>{tx(l, n.label)}</a>)}</nav> : null}
       {s.footer?.text ? <p class="small">{tx(l, s.footer.text)}</p> : null}
-      {s.social?.length ? <nav class="chips" aria-label={l === "ar" ? "التواصل الاجتماعي" : "Social"}>{s.social.map((x: any) => <a href={x.url} rel="noopener me">{SOCIAL[x.network]?.[l] ?? x.network}</a>)}</nav> : null}
+      {s.social?.length ? <nav class="chips" aria-label={ctx.t.social}>{s.social.map((x: any) => <a href={x.url} rel="noopener me">{SOCIAL[x.network]?.[l] ?? x.network}</a>)}</nav> : null}
       {s.footer?.show_locations !== false ? <Contact ctx={ctx} /> : null}
     </div>
   )

@@ -1,9 +1,0 @@
-{
- "retail": "/*aa*/:root{--on-accent:#111;--accent-text:#8D7324}@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--accent-text:#C9A227}}:root[data-theme=dark]{--accent-text:#C9A227}.hero .eyebrow{color:var(--accent-text)}",
- "services": "/*aa*/:root{--on-accent:#111;--accent-text:#2B7CA0}@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--accent-text:#388BAE}}:root[data-theme=dark]{--accent-text:#388BAE}.hero .eyebrow{color:var(--accent-text)}",
- "salon": "/*aa*/:root{--on-accent:#111;--accent-text:#836952;--muted:#7C6D64}@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--accent-text:#C8A27A}}:root[data-theme=dark]{--accent-text:#C8A27A}.hero .eyebrow{color:var(--accent-text)}",
- "boutique": "/*aa*/:root{--on-accent:#111;--accent-text:#846A44}@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--accent-text:#B08D57}}:root[data-theme=dark]{--accent-text:#B08D57}.hero .eyebrow{color:var(--accent-text)}",
- "cafe": "/*aa*/:root{--on-accent:#111;--accent-text:#8F6739}@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--accent-text:#E0A458}}:root[data-theme=dark]{--accent-text:#E0A458}.hero .eyebrow{color:var(--accent-text)}",
- "noir": "",
- "hybrid": "/*aa*/:root{--on-accent:#ffffff;--accent-text:#5E5CE6}@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--accent-text:#6C6AE6}}:root[data-theme=dark]{--accent-text:#6C6AE6}.bar,.btn.accent,.badge,.sec.bg-accent{color:var(--on-accent)}"
-}

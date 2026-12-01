@@ -124,7 +124,4 @@ The storefront renders the website the business publishes from the app (`/store/
   - Essential: minimal header with the search row, no hero, compact 2-column grid, category chips, inline facts.
   - Editorial: centred serif header, a 4:5 image hero at most 52vh on phones, a peeking product rail, a category rail, a facts list.
   - Market: sticky search header, category chips, a dense grid (2/3/5 columns).
-- Contrast is enforced at render (`src/contrast.ts`):
-  - `--on-primary`, `--on-accent`, `--accent-text`, and `--text`/`--muted` where needed, all reach WCAG AA for any merchant colours.
-  - A palette that already passes renders byte for byte as before. Corrections are appended as a `/*aa*/` block.
-  - `test/theme-golden.test.mjs` pins the seven legacy themes and their contrast blocks.
+- Colours come from the render-time contrast tokens (`themeTokens` in `views.tsx`); the variant CSS uses those tokens only. `test/theme-golden.test.mjs` pins the seven legacy themes byte for byte; `test/theme-store.test.mjs` covers the new themes.

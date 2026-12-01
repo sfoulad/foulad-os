@@ -4,9 +4,10 @@ import { money, loc, fmt, type Dict, type Locale } from "./i18n"
 import { FooterSite, Pic, localizedName, tx } from "./site"
 import { totalsLines } from "./totals"
 import { resolveRender, variantClasses, type RenderModel } from "./theme"
-import { VARIANT_CSS, contrastCss } from "./theme-css"
+import { VARIANT_CSS } from "./theme-css"
+import { contrast, onColor, parseColor, readableOn, toHex } from "./contrast"
 
-export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean; render?: RenderModel }
+export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean; verification?: any; render?: RenderModel }
 
 const FONTS: Record<string, string> = {
   Inter: "Inter:wght@400;600;700",
@@ -29,24 +30,55 @@ const FONTS: Record<string, string> = {
 }
 const SERIF = /Lora|Amiri|Playfair|Cormorant|Naskh|Fraunces/
 
-/** Theme tokens come from the tenant record; dark mode is derived, not stored. */
-function themeCss(theme: any, onPrimary = "#fff", headingArabic: string | null = null) {
-  const c = { primary: "#111827", accent: "#2563eb", background: "#ffffff", surface: "#f9fafb", text: "#111827", muted: "#6b7280", ...(theme?.colors ?? {}) }
+/**
+ * Theme tokens come from the tenant record; dark mode is derived, not stored. Merchant colours are parsed (never
+ * copied into CSS as raw text) and made legible at render time (SFX-06): text on the primary, accent and gradient
+ * fills is computed for at least 4.5:1, adjusting the fill when neither white nor near-black text passes; accent and
+ * primary used as text, and muted text, are adjusted against the page background. The stored palette is unchanged.
+ */
+export function themeTokens(theme: any) {
+  const d = { primary: "#111827", accent: "#2563eb", background: "#ffffff", surface: "#f9fafb", text: "#111827", muted: "#6b7280" }
+  const raw = { ...d, ...(theme?.colors ?? {}) }
+  const c = Object.fromEntries(Object.entries(d).map(([k, v]) => [k, toHex(parseColor((raw as any)[k]) ?? parseColor(v)!)])) as typeof d
+  const primary = onColor(c.primary, d.primary)
+  const accent = onColor(c.accent, d.accent)
+  const text = readableOn(c.text, c.background, d.text)
+  // Muted text sits on the page and on panels: meet both when they are on the same side, else the page wins.
+  const m1 = readableOn(c.muted, c.background, d.muted), m2 = readableOn(m1, c.surface, d.muted)
+  const muted = contrast(parseColor(m2)!, parseColor(c.background)!) >= 4.5 ? m2 : m1
+  const g = theme?.gradient ?? {}
+  const from = toHex(parseColor(g.from) ?? parseColor(primary.fill)!), to = toHex(parseColor(g.to) ?? parseColor(accent.fill)!)
+  // One text colour over the whole gradient: the one that reads better on its weaker stop; both stops then meet it.
+  const ink = [255, 255, 255] as [number, number, number], dark = [17, 17, 17] as [number, number, number]
+  const worst = (t: [number, number, number]) => Math.min(contrast(parseColor(from)!, t), contrast(parseColor(to)!, t))
+  const onGrad = worst(ink) >= worst(dark) ? "#ffffff" : "#111111"
+  const fit = (stop: string) => (contrast(parseColor(stop)!, parseColor(onGrad)!) >= 4.5 ? stop : readableOn(stop, onGrad, stop))
+  return {
+    primary: primary.fill, onPrimary: primary.text, accent: accent.fill, onAccent: accent.text,
+    background: c.background, surface: c.surface, text, muted,
+    accentInk: readableOn(accent.fill, c.background, d.text), primaryInk: readableOn(primary.fill, c.background, d.text),
+    gradFrom: fit(from), gradTo: fit(to), gradAngle: Number.isFinite(Number(g.angle)) ? Number(g.angle) : 135, onGrad,
+  }
+}
+
+function themeCss(theme: any, headingArabic: string | null = null) {
+  const k = themeTokens(theme)
   const latin = theme?.font_latin ?? "Inter"
   const arabic = theme?.font_arabic ?? "IBM Plex Sans Arabic"
   const serif = SERIF.test(latin + arabic)
   const head = theme?.heading_font ?? latin
-  const g = theme?.gradient ?? { from: c.primary, to: c.accent, angle: 135 }
   const btn = theme?.button_style === "pill" ? "999px" : theme?.button_style === "square" ? "0px" : "var(--radius)"
   const scale = theme?.type_scale === "large" ? 1.12 : theme?.type_scale === "compact" ? 0.94 : 1
-  return `:root{--primary:${c.primary};--accent:${c.accent};--bg:${c.background};--surface:${c.surface};--text:${c.text};--muted:${c.muted};--line:color-mix(in srgb,var(--text) 12%,transparent);--radius:${theme?.radius ?? "8px"};--font:"${latin}","${arabic}",${serif ? "Georgia,serif" : "system-ui,sans-serif"};--head:"${head}","${headingArabic ?? arabic}",${SERIF.test(head) ? "Georgia,serif" : "system-ui,sans-serif"};--grad:linear-gradient(${g.angle ?? 135}deg,${g.from},${g.to});--btn-radius:${btn};--scale:${scale};--on-primary:${onPrimary}}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:color-mix(in srgb,${c.primary} 22%,#0a0a0a);--surface:color-mix(in srgb,${c.primary} 30%,#141414);--text:#ece8e1;--muted:#a8a29a}}
-:root[data-theme=dark]{--bg:color-mix(in srgb,${c.primary} 22%,#0a0a0a);--surface:color-mix(in srgb,${c.primary} 30%,#141414);--text:#ece8e1;--muted:#a8a29a}`
+  const font = (f: string) => String(f).replace(/["\\<>;{}]/g, "")
+  const radius = /^\d{1,2}px$/.test(String(theme?.radius ?? "")) ? theme.radius : "8px"
+  return `:root{--primary:${k.primary};--accent:${k.accent};--bg:${k.background};--surface:${k.surface};--text:${k.text};--muted:${k.muted};--line:color-mix(in srgb,var(--text) 12%,transparent);--radius:${radius};--font:"${font(latin)}","${font(arabic)}",${serif ? "Georgia,serif" : "system-ui,sans-serif"};--head:"${font(head)}","${font(headingArabic ?? arabic)}",${SERIF.test(head) ? "Georgia,serif" : "system-ui,sans-serif"};--grad:linear-gradient(${k.gradAngle}deg,${k.gradFrom},${k.gradTo});--on-grad:${k.onGrad};--btn-radius:${btn};--scale:${scale};--on-primary:${k.onPrimary};--on-accent:${k.onAccent};--accent-ink:${k.accentInk};--primary-ink:${k.primaryInk}}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:color-mix(in srgb,${k.primary} 22%,#0a0a0a);--surface:color-mix(in srgb,${k.primary} 30%,#141414);--text:#ece8e1;--muted:#a8a29a;--accent-ink:#ece8e1;--primary-ink:#ece8e1}}
+:root[data-theme=dark]{--bg:color-mix(in srgb,${k.primary} 22%,#0a0a0a);--surface:color-mix(in srgb,${k.primary} 30%,#141414);--text:#ece8e1;--muted:#a8a29a;--accent-ink:#ece8e1;--primary-ink:#ece8e1}`
 }
 
 const BASE_CSS = `*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 var(--font)}
 a{color:inherit}img{max-width:100%;display:block}.wrap{max-width:1120px;margin:0 auto;padding:0 16px}
-.bar{background:var(--accent);color:#111;text-align:center;font-size:13px;padding:6px 16px}
+.bar{background:var(--accent);color:var(--on-accent);text-align:center;font-size:13px;padding:6px 16px}
 header.site{background:var(--primary);color:var(--on-primary)}header.site .wrap{display:flex;align-items:center;gap:16px;min-height:64px;flex-wrap:wrap}
 .logo{font-weight:700;font-size:22px;letter-spacing:.06em;text-decoration:none}.grow{flex:1}
 .nav a{text-decoration:none;margin-inline-start:16px;font-size:15px}.nav a:hover{text-decoration:underline}
@@ -54,7 +86,7 @@ form.search{display:flex;gap:8px;flex:1;min-width:200px;max-width:420px}
 input,select,button,textarea{font:inherit}input,select{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius);background:var(--bg);color:var(--text)}
 header input{border-color:transparent}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:10px 18px;border:0;border-radius:var(--radius);background:var(--primary);color:var(--on-primary);font-weight:600;cursor:pointer;text-decoration:none;white-space:nowrap}
-.btn.accent{background:var(--accent);color:#111}.btn.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn.accent{background:var(--accent);color:var(--on-accent)}.btn.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}.btn:disabled{opacity:.5;cursor:not-allowed}
 .hero{padding:48px 0 32px}.hero h1{font-size:clamp(28px,5vw,44px);line-height:1.2;margin:0 0 8px}.hero p{color:var(--muted);font-size:18px;margin:0}
 .chips{display:flex;gap:8px;flex-wrap:wrap;margin:24px 0}.chip{padding:6px 14px;border:1px solid var(--line);border-radius:999px;text-decoration:none;font-size:14px}.chip.on{background:var(--primary);color:var(--on-primary);border-color:var(--primary)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:20px;margin:16px 0 48px}
@@ -67,6 +99,8 @@ header input{border-color:transparent}
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:20px;margin:16px 0}
 table.lines{width:100%;border-collapse:collapse}table.lines td{padding:12px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
 table.lines img{width:56px;height:56px;object-fit:cover;border-radius:6px}.totals div{display:flex;justify-content:space-between;padding:4px 0}.totals .grand{font-weight:700;font-size:18px;border-top:1px solid var(--line);padding-top:10px;margin-top:6px}
+.coming-soon{text-align:center;padding:clamp(40px,10vw,96px) 0;max-width:560px;margin:0 auto}.coming-soon .cs-logo{max-height:72px;width:auto;margin:0 auto 16px}.coming-soon .cs-name{font-weight:600;color:var(--muted);margin:0}.coming-soon h1{font-size:clamp(30px,6vw,48px);margin:4px 0 8px}.coming-soon .lead{font-size:18px}.coming-soon .contact-actions{justify-items:center}.coming-soon .row{justify-content:center}.empty{padding:24px 0 48px}.card .img{position:relative}.card.sold .img img{opacity:.55;filter:grayscale(.6)}.sold-badge{position:absolute;top:10px;inset-inline-start:10px;padding:3px 10px;border-radius:999px;background:var(--text);color:var(--bg);font-size:13px;font-weight:700}.sold-out{border-top:1px solid var(--line);padding-top:12px;margin:12px 0}.sold-out strong{display:block;font-size:17px}.timeline{display:flex;gap:6px;list-style:none;padding:0;margin:20px auto 0;max-width:640px}.timeline li{flex:1;padding:8px 6px;border-radius:999px;background:var(--surface);border:1px solid var(--line);font-size:13px;color:var(--muted)}.timeline li.done{background:var(--text);color:var(--bg);border-color:var(--text);font-weight:600}.confirm-grid{grid-template-columns:1fr 1fr}.confirm-grid h2{font-size:18px;margin:0 0 8px}
+@media print{header.site,footer.site,.tabbar,.bar,.no-print,.btn{display:none!important}body{background:#fff;color:#000}.panel{border:1px solid #999;break-inside:avoid}.confirm-grid{display:block}}.opts .opt-label{width:100%;margin:0;font-size:14px}.opt-chip{min-height:44px;display:inline-flex;align-items:center;padding:0 16px}.opt-chip.on{border-color:var(--text);box-shadow:inset 0 0 0 1px var(--text);font-weight:600}.opt-chip.off{color:var(--muted);text-decoration:line-through}.error-page{max-width:560px;margin:0 auto;padding:clamp(32px,8vw,80px) 0;display:grid;gap:16px}.error-page h1{margin:0;font-size:clamp(28px,5vw,40px)}.error-page .lead{margin:0;font-size:18px}.field-error{color:#b42318;margin:8px 0 0;font-weight:600}.step-max{display:inline-block;width:40px}.services{display:grid;gap:8px;margin:12px 0 16px}.service{display:flex;gap:12px;align-items:center;padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}.verified-badge{margin:0 0 10px;font-size:14px}.verified-badge a{text-decoration:none}.vb-mark{display:inline-flex;width:20px;height:20px;border-radius:999px;background:var(--text);color:var(--bg);align-items:center;justify-content:center;font-size:12px}.chip{min-height:44px;display:inline-flex;align-items:center}.co-head a{display:inline-flex;align-items:center;min-height:44px;min-width:44px;justify-content:center}.crumb{display:inline-flex;align-items:center;min-height:44px}.heart svg{display:block}.heart.on svg{fill:currentColor}.stepper output{min-width:24px;text-align:center;font-weight:600}.ordering-soon h2{margin:0 0 6px;font-size:19px}.ordering-soon p{margin:0 0 12px}.contact-actions .btn{min-height:44px}
 .two{display:grid;grid-template-columns:2fr 1fr;gap:24px;margin:24px 0 48px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.form-grid .full{grid-column:1/-1}
 label{display:block;font-size:14px;font-weight:600;margin-bottom:4px}.opt{display:flex;gap:10px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:var(--radius);margin:8px 0}.opt input{width:auto}
 .alert{padding:12px 16px;border-radius:var(--radius);margin:16px 0;background:color-mix(in srgb,#d92d20 12%,transparent);border:1px solid color-mix(in srgb,#d92d20 40%,transparent)}.ok{background:color-mix(in srgb,#12b76a 12%,transparent);border-color:color-mix(in srgb,#12b76a 40%,transparent)}
@@ -80,9 +114,9 @@ footer.site{border-top:1px solid var(--line);padding:24px 0 40px;color:var(--mut
 .logo img{display:block;max-height:36px;width:auto}.alert.info{background:var(--surface)}
 .variants{display:flex;flex-wrap:wrap;gap:8px;border:0;padding:0;margin:12px 0}.variants label{border:1px solid var(--line);border-radius:var(--radius);padding:8px 12px;cursor:pointer}.variants input{margin-inline-end:6px}
 .thumbs{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}.thumbs img{width:72px;height:72px;object-fit:cover;border-radius:6px}
-:focus-visible{outline:3px solid var(--accent);outline-offset:2px}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+:focus-visible{outline:3px solid #111;outline-offset:2px;box-shadow:0 0 0 2px #fff}.sr,.skip{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.skip:focus{position:fixed;top:8px;inset-inline-start:8px;z-index:100;width:auto;height:auto;clip:auto;overflow:visible;padding:12px 18px;border-radius:8px;background:#fff;color:#111;font-weight:600;text-decoration:none}
 header.site .wrap.hdr{display:flex;align-items:center;gap:6px;min-height:60px;flex-wrap:nowrap}.hdr .logo{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hdr .nav a{margin-inline-start:18px}.hdr .search{max-width:300px}.icon{position:relative;display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;text-decoration:none;color:inherit}.icon .lang{font-weight:700;font-size:14px}
-.badge{position:absolute;top:4px;inset-inline-end:2px;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:var(--accent);color:#111;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.badge{position:absolute;top:4px;inset-inline-end:2px;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center}
 .tabbar{display:none}
 @media (max-width:760px){.desk{display:none!important}.tabbar{display:grid;grid-template-columns:repeat(4,1fr);position:fixed;inset-inline:0;bottom:0;z-index:20;background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:saturate(1.6) blur(14px);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
 .tabbar a{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:56px;font-size:11px;text-decoration:none;color:var(--muted)}.tabbar a.on{color:var(--text);font-weight:600}.tabbar .badge{top:4px;inset-inline-end:calc(50% - 22px)}
@@ -92,40 +126,41 @@ body:has(.tabbar){padding-bottom:calc(64px + env(safe-area-inset-bottom))}header
 .stack{display:grid;gap:10px}.linkish{background:none;border:0;padding:6px 0;color:var(--muted);cursor:pointer;font:inherit;text-decoration:underline}
 .search-page input{font-size:18px;padding:14px 16px;border-radius:999px;margin:16px 0}h2.sub{font-size:15px;color:var(--muted);font-weight:600;margin:20px 0 8px}
 .list-nav{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}.list-nav a{display:flex;justify-content:space-between;align-items:center;min-height:52px;padding:0 16px;text-decoration:none;border-bottom:1px solid var(--line)}.list-nav a:last-child{border-bottom:0}
-.pdp{grid-template-columns:1.1fr 1fr;align-items:start}.pgallery{display:grid;grid-auto-flow:column;grid-auto-columns:100%;overflow-x:auto;scroll-snap-type:x mandatory;border-radius:var(--radius);background:var(--surface)}.pgallery figure{margin:0;position:relative;scroll-snap-align:center;aspect-ratio:1}.pgallery img{width:100%;height:100%;object-fit:cover}.pgallery figcaption{position:absolute;bottom:10px;inset-inline-end:10px;padding:2px 10px;border-radius:999px;background:rgba(0,0,0,.55);color:#fff;font-size:12px}.pgallery .noimg{background:var(--surface)}
+.pdp{grid-template-columns:1.1fr 1fr;align-items:start}.pgallery{display:grid;grid-auto-flow:column;grid-auto-columns:100%;overflow-x:auto;scroll-snap-type:x mandatory;border-radius:var(--radius);background:var(--surface)}.pgallery figure{margin:0;position:relative;scroll-snap-align:center;aspect-ratio:1}.pgallery img{width:100%;height:100%;object-fit:cover}@media (min-width:761px){.pgallery{grid-auto-flow:row;grid-auto-columns:auto;overflow:visible;gap:12px;background:none}.pgallery figure{border-radius:var(--radius);overflow:hidden;background:var(--surface)}.pgallery figcaption,.thumbs{display:none}}.pgallery figcaption{position:absolute;bottom:10px;inset-inline-end:10px;padding:2px 10px;border-radius:999px;background:rgba(0,0,0,.55);color:#fff;font-size:12px}.pgallery .noimg{background:var(--surface)}
 .pinfo h1{font-size:clamp(22px,3.4vw,30px);margin:6px 0}.price.big{font-size:22px;margin:4px 0}.heart{font-size:24px;border:0;background:none;cursor:pointer;color:var(--text)}
-.opts{border:0;padding:0;margin:14px 0;display:flex;flex-wrap:wrap;gap:8px}.opts legend{font-weight:600;font-size:14px;margin-bottom:6px}.opts label{position:relative}.opts input{position:absolute;opacity:0}.opts span{display:inline-flex;min-height:44px;align-items:center;padding:0 16px;border:1px solid var(--line);border-radius:999px;cursor:pointer}.opts input:checked+span{border-color:var(--text);box-shadow:inset 0 0 0 1px var(--text);font-weight:600}.opts input:focus-visible+span{outline:3px solid var(--accent)}.opts .off span{opacity:.45;text-decoration:line-through}
-.buybar{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}.buybar .btn{min-height:48px}.desc{margin:18px 0;color:var(--text)}.ship{border-top:1px solid var(--line);padding:14px 0}.ship summary{cursor:pointer;font-weight:600}
+.opts{border:0;padding:0;margin:14px 0;display:flex;flex-wrap:wrap;gap:8px}.opts legend{font-weight:600;font-size:14px;margin-bottom:6px}.opts label{position:relative}.opts input{position:absolute;opacity:0}.opts span{display:inline-flex;min-height:44px;align-items:center;padding:0 16px;border:1px solid var(--line);border-radius:999px;cursor:pointer}.opts input:checked+span{border-color:var(--text);box-shadow:inset 0 0 0 1px var(--text);font-weight:600}.opts input:focus-visible+span{outline:3px solid #111;outline-offset:2px;box-shadow:0 0 0 2px #fff}.opts .off span{opacity:.45;text-decoration:line-through}
+.buybar{display:grid;grid-template-columns:1fr;gap:10px;margin:14px 0 8px}.buybar .btn{min-height:48px}.buy-now{width:100%;min-height:48px}.thumbs a{display:block;border-radius:6px;min-width:44px;min-height:44px}.desc{margin:18px 0;color:var(--text)}.ship{border-top:1px solid var(--line);padding:14px 0}.ship summary{cursor:pointer;font-weight:600}
 .stepper{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:999px}.stepper button{width:40px;height:40px;border:0;background:none;font-size:18px;cursor:pointer;color:var(--text)}.stepper span{min-width:24px;text-align:center;font-weight:600}
 .co-title{margin:20px 0 8px}.co-sec{border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;margin:12px 0;background:var(--bg)}.co-sec.open{border-color:var(--text)}.co-head{display:flex;justify-content:space-between;align-items:center}.co-head h2{font-size:17px;margin:0;display:flex;align-items:center;gap:10px}.co-n{display:inline-flex;width:26px;height:26px;border-radius:999px;align-items:center;justify-content:center;background:var(--surface);font-size:13px}.co-sec.open .co-n,.co-sec.done .co-n{background:var(--text);color:var(--bg)}.co-sec form{margin-top:12px}
 .seg{border:0;padding:0;margin:4px 0;display:grid;grid-template-columns:1fr 1fr;gap:8px}.seg legend{font-weight:600;font-size:14px;margin-bottom:6px}.seg label{display:flex;gap:8px;align-items:center;min-height:48px;padding:0 14px;border:1px solid var(--line);border-radius:var(--radius);cursor:pointer}.seg input{width:auto}.seg label:has(input:checked){border-color:var(--text);font-weight:600}
 .big-cta{width:100%;min-height:52px;font-size:17px;margin-top:14px}.co-sum{position:sticky;top:76px}
 .confirm{text-align:center;padding:28px 0}.confirm .ok-mark{width:56px;height:56px;border-radius:999px;background:var(--text);color:var(--bg);display:inline-flex;align-items:center;justify-content:center;font-size:28px}
-@media (max-width:760px){.pdp{grid-template-columns:1fr;gap:16px;padding-top:8px}.buybar{position:fixed;inset-inline:0;bottom:calc(56px + env(safe-area-inset-bottom));z-index:15;margin:0;padding:10px 16px;background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:blur(12px);border-top:1px solid var(--line)}.pinfo{padding-bottom:84px}.co-sum{position:static;order:-1}.co{display:flex;flex-direction:column}}
-body{font-size:calc(16px*var(--scale))}h1,h2,h3{font-family:var(--head);letter-spacing:-.01em}.btn{border-radius:var(--btn-radius);transition:transform .2s ease,box-shadow .2s ease,background .2s}.btn:hover{transform:translateY(-1px);box-shadow:0 6px 18px color-mix(in srgb,var(--primary) 25%,transparent)}
+@media (max-width:760px){.pdp{grid-template-columns:1fr;gap:16px;padding-top:8px}.buybar{position:fixed;inset-inline:0;bottom:0;z-index:15;margin:0;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:color-mix(in srgb,var(--bg) 96%,transparent);backdrop-filter:blur(12px);border-top:1px solid var(--line);grid-template-columns:auto 1fr;align-items:center}.buybar .price{font-size:18px}.pinfo{padding-bottom:84px}html:has(.buybar){scroll-padding-bottom:96px}.co-sum{position:static;order:-1}.co{display:flex;flex-direction:column}}
+body{font-size:calc(16px*var(--scale))}h1,h2,h3{font-family:var(--head);letter-spacing:-.01em}.btn{border-radius:var(--btn-radius);transition:background .2s,filter .2s}.btn:hover{filter:brightness(.94)}
 .sec{position:relative}.sec.sp-compact{margin:16px 0}.sec.sp-spacious{margin:64px 0}.sec.al-center{text-align:center}.sec.al-center .row,.sec.al-center .sec-head{justify-content:center}
-.sec.bg-surface,.sec.bg-primary,.sec.bg-accent,.sec.bg-gradient,.sec.bg-dark{padding:40px 24px;border-radius:var(--radius)}.sec.bg-surface{background:var(--surface)}.sec.bg-primary{background:var(--primary);color:var(--on-primary)}.sec.bg-accent{background:var(--accent);color:#111}.sec.bg-gradient{background:var(--grad);color:#fff}.sec.bg-dark{background:#0d0d0f;color:#f4f1ea}
-.sec.bg-primary .muted,.sec.bg-gradient .muted,.sec.bg-dark .muted,.sec.bg-gradient p,.hero.bg-gradient .lead{color:color-mix(in srgb,currentColor 82%,transparent)}.sec.bg-gradient .btn,.sec.bg-primary .btn{background:#fff;color:#111}.sec.bg-gradient .btn.ghost{background:transparent;color:#fff;border-color:rgba(255,255,255,.6)}
+.sec.bg-surface,.sec.bg-primary,.sec.bg-accent,.sec.bg-gradient,.sec.bg-dark{padding:40px 24px;border-radius:var(--radius)}.sec.bg-surface{background:var(--surface)}.sec.bg-primary{background:var(--primary);color:var(--on-primary)}.sec.bg-accent{background:var(--accent);color:var(--on-accent)}.sec.bg-gradient{background:var(--grad);color:var(--on-grad)}.sec.bg-dark{background:#0d0d0f;color:#f4f1ea}
+.sec.bg-primary .muted,.sec.bg-gradient .muted,.sec.bg-dark .muted,.sec.bg-gradient p,.hero.bg-gradient .lead{color:color-mix(in srgb,currentColor 82%,transparent)}.sec.bg-primary .btn{background:var(--on-primary);color:var(--primary)}.sec.bg-gradient .btn{background:var(--on-grad);color:var(--text)}.sec.bg-gradient .btn.ghost{background:transparent;color:var(--on-grad);border-color:currentColor}
 .sec.w-full{margin-inline:calc(50% - 50vw);border-radius:0;padding-inline:max(16px,calc(50vw - 560px))}
-.hero .eyebrow{text-transform:uppercase;letter-spacing:.14em;font-size:13px;font-weight:600;margin:0 0 10px;color:var(--accent)}.hero .lead{font-size:clamp(16px,2.2vw,20px);max-width:60ch}.hero.al-center .lead{margin-inline:auto}.hero .ctas{margin-top:20px}
+.hero .eyebrow{text-transform:uppercase;letter-spacing:.14em;font-size:13px;font-weight:600;margin:0 0 10px;color:var(--accent-ink)}.hero .lead{font-size:clamp(16px,2.2vw,20px);max-width:60ch}.hero.al-center .lead{margin-inline:auto}.hero .ctas{margin-top:20px}
 .hero.bg-gradient{padding:clamp(48px,9vw,112px) 24px}.hero.bg-gradient h1{font-size:clamp(32px,6vw,58px)}
 .hero-split{display:grid;grid-template-columns:1.1fr 1fr;gap:32px;align-items:center}.hero-split img{width:100%;border-radius:var(--radius);aspect-ratio:4/3;object-fit:cover}
-.sec-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px}.sec-head .more{font-weight:600;text-decoration:none;color:var(--primary)}
+.sec-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px}.sec-head .more{font-weight:600;text-decoration:none;color:var(--primary-ink)}
 .rail{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(220px,260px);gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;padding:8px 2px 20px;margin:16px 0 32px}.rail>*{scroll-snap-align:start}
-.cats{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px;margin:16px 0}.cat{display:flex;align-items:flex-end;min-height:110px;padding:16px;border-radius:var(--radius);background:var(--grad);color:#fff;text-decoration:none;font-weight:700;font-size:17px;transition:transform .25s ease}.cat:hover{transform:translateY(-3px)}
+.cats{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px;margin:16px 0}.cat{display:flex;align-items:flex-end;min-height:110px;padding:16px;border-radius:var(--radius);background:var(--grad);color:var(--on-grad);text-decoration:none;font-weight:700;font-size:17px}.cat:hover{text-decoration:underline}
 .features{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:20px;margin:16px 0}.feature{padding:20px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}.feature .ico{font-size:26px;display:block;margin-bottom:8px}.feature h3{margin:0 0 4px;font-size:17px}.feature p{margin:0}
 .split{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:center}.split.img-start img{order:-1}.split img{width:100%;border-radius:var(--radius);aspect-ratio:4/3;object-fit:cover}
 .gallery{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));margin:16px 0}.gallery img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:var(--radius)}.g-masonry{display:block;columns:3 220px;column-gap:12px}.g-masonry img{aspect-ratio:auto;margin-bottom:12px}.g-carousel{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(260px,80%);overflow-x:auto;scroll-snap-type:x mandatory}.g-carousel img{scroll-snap-align:center}
 .quotes{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;margin:16px 0}.quote{margin:0;padding:22px;border-radius:var(--radius);background:var(--surface);border:1px solid var(--line)}.quote blockquote{margin:0 0 10px;font-size:17px}.quote figcaption{color:var(--muted);font-weight:600}
 .band{text-align:center}.band h2{font-size:clamp(24px,4vw,36px);margin:0 0 8px}.banner{position:relative}.banner-text{padding:16px 0}
 header.site.hdr-light{background:var(--bg);color:var(--text);border-bottom:1px solid var(--line)}header.site.hdr-transparent{background:transparent;color:var(--text)}header.site.sticky{position:sticky;top:0;z-index:10;backdrop-filter:saturate(1.6) blur(12px);background:color-mix(in srgb,var(--primary) 92%,transparent)}header.site.hdr-light.sticky{background:color-mix(in srgb,var(--bg) 88%,transparent)}
-.card{transition:transform .25s ease,box-shadow .25s ease}.card:hover{transform:translateY(-3px);box-shadow:0 12px 28px rgba(0,0,0,.08)}.card .img img{transition:transform .5s ease}.card:hover .img img{transform:scale(1.04)}
+.card{transition:border-color .2s ease}.card:hover{border-color:color-mix(in srgb,var(--text) 30%,transparent)}.card:hover h3{text-decoration:underline}
 @media (max-width:760px){.hero-split,.split{grid-template-columns:1fr}.split.img-start img{order:0}.sec.bg-surface,.sec.bg-primary,.sec.bg-accent,.sec.bg-gradient,.sec.bg-dark{padding:28px 16px}}
-@keyframes sd-fade{from{opacity:0}to{opacity:1}}@keyframes sd-rise{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}@keyframes sd-zoom{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}@keyframes sd-slide{from{opacity:0;transform:translateX(-28px)}to{opacity:1;transform:none}}
-@media (prefers-reduced-motion:no-preference){body:not(.motion-none) .anim-fade{animation:sd-fade .8s ease both}body:not(.motion-none) .anim-rise{animation:sd-rise .8s cubic-bezier(.2,.7,.2,1) both}body:not(.motion-none) .anim-zoom{animation:sd-zoom .8s ease both}body:not(.motion-none) .anim-slide{animation:sd-slide .8s ease both}
-body:not(.motion-none) .anim-stagger>*>*{animation:sd-rise .7s cubic-bezier(.2,.7,.2,1) both}body:not(.motion-none) .anim-stagger>*>*:nth-child(2){animation-delay:.08s}body:not(.motion-none) .anim-stagger>*>*:nth-child(3){animation-delay:.16s}body:not(.motion-none) .anim-stagger>*>*:nth-child(4){animation-delay:.24s}body:not(.motion-none) .anim-stagger>*>*:nth-child(n+5){animation-delay:.3s}
-body.motion-expressive .anim{animation-duration:1.1s!important}
-@supports (animation-timeline:view()){body:not(.motion-none) .anim:not(.hero){animation-timeline:view();animation-range:entry 0% cover 28%}body:not(.motion-none) .anim-stagger>*>*{animation-timeline:view();animation-range:entry 0% cover 25%}}}`
+@keyframes sd-fade{from{opacity:0}to{opacity:1}}@keyframes sd-rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}@keyframes sd-zoom{from{opacity:0;transform:scale(.98)}to{opacity:1;transform:none}}@keyframes sd-slide{from{opacity:0;transform:translateX(-16px)}to{opacity:1;transform:none}}@keyframes sd-slide-rtl{from{opacity:0;transform:translateX(16px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:no-preference){body:not(.motion-none) .anim-fade{animation:sd-fade .5s ease-out both}body:not(.motion-none) .anim-rise{animation:sd-rise .5s cubic-bezier(.2,.7,.2,1) both}body:not(.motion-none) .anim-zoom{animation:sd-zoom .5s ease-out both}body:not(.motion-none) .anim-slide{animation:sd-slide .5s ease-out both}[dir=rtl] body:not(.motion-none) .anim-slide{animation-name:sd-slide-rtl}
+body:not(.motion-none) .anim-stagger>*>*{animation:sd-rise .45s cubic-bezier(.2,.7,.2,1) both}body:not(.motion-none) .anim-stagger>*>*:nth-child(2){animation-delay:.05s}body:not(.motion-none) .anim-stagger>*>*:nth-child(3){animation-delay:.1s}body:not(.motion-none) .anim-stagger>*>*:nth-child(n+4){animation-delay:.15s}
+body.motion-expressive .anim,body.motion-expressive .anim-stagger>*>*{animation-duration:.8s!important}
+@supports (animation-timeline:view()){body:not(.motion-none) .anim:not(.hero){animation-timeline:view();animation-range:entry 0% entry 60%}body:not(.motion-none) .anim-stagger>*>*{animation-timeline:view();animation-range:entry 0% entry 60%}}}
+@media print{.anim,.anim-stagger>*>*{animation:none!important}}`
 
 
 const I = {
@@ -136,16 +171,15 @@ const I = {
   grid: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></svg>,
 }
 
-export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?: object; children?: Child; canonical?: string }> = ({ ctx, title, description, jsonLd, children, canonical }) => {
+export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?: object; children?: Child; canonical?: string; noindex?: boolean }> = ({ ctx, title, description, jsonLd, children, canonical, noindex }) => {
   const tn = ctx.tenant
   // Design tokens and variants come from the site resolver (theme manifest, then the website configuration being
   // shown: published, or the draft in a preview).
   const r = ctx.render ?? resolveRender(tn, ctx.site ? { mode: "published", config: ctx.site } : null)
   const theme = r.theme
   const fonts = [...new Set([theme.font_latin ?? "Inter", theme.font_arabic ?? "IBM Plex Sans Arabic", theme.heading_font, r.headingArabic].filter(Boolean))].map((f) => FONTS[f as string]).filter(Boolean)
-  // Theme Store variants and contrast enforced at render (both empty for compliant legacy themes: byte-identical).
+  // Theme Store variants (none for legacy themes, which render exactly as before).
   const hasVariants = Object.keys(r.variants).length > 0
-  const aa = contrastCss(theme.colors, { variants: hasVariants })
   const other: Locale = ctx.locale === "ar" ? "en" : "ar"
   const site = ctx.site
   const logo = site ? localizedName(ctx) : theme.logo_text?.[ctx.locale] ?? tn.name
@@ -169,22 +203,22 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         <link rel="alternate" hreflang="ar" href={`${ctx.origin}${ctx.path}${ctx.path.includes("?") ? "&" : "?"}lang=ar`} />
         {ogImage ? <meta property="og:image" content={ogImage} /> : null}
         {site?.branding?.favicon_url ? <link rel="icon" href={site.branding.favicon_url} /> : null}
-        {ctx.preview ? <meta name="robots" content="noindex" /> : null}
+        {ctx.preview || noindex ? <meta name="robots" content="noindex" /> : null}
         <meta name="theme-color" content={theme.colors?.primary ?? "#111827"} />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />
         {fonts.length ? <link rel="stylesheet" href={`https://fonts.googleapis.com/css2?${fonts.map((f) => `family=${f}`).join("&")}&display=swap`} /> : null}
-        <style>{raw(themeCss(theme, aa.onPrimary, r.headingArabic) + BASE_CSS + (hasVariants ? "\n" + VARIANT_CSS : "") + aa.css)}</style>
+        <style>{raw(themeCss(theme, r.headingArabic) + BASE_CSS + (hasVariants ? "\n" + VARIANT_CSS : ""))}</style>
         {jsonLd ? <script type="application/ld+json">{raw(JSON.stringify(jsonLd).replace(/</g, "\\u003c"))}</script> : null}
       </head>
       <body class={`layout-${theme.layout ?? "grid"} motion-${theme.motion ?? "subtle"}${variantClasses(r.variants)}`}>
-        <a class="sr" href="#main">Skip to content</a>
-        {ctx.preview ? <div class="bar preview">{ctx.locale === "ar" ? "معاينة: هذه التغييرات لم تُنشر بعد." : "Preview: these changes are not published yet."}</div> : null}
+        <a class="skip" href="#main">{ctx.t.skip}</a>
+        {ctx.preview ? <div class="bar preview">{ctx.t.preview}</div> : null}
         {announce ? <div class="bar">{announce}</div> : null}
         <header class={`site${theme.header?.style && theme.header.style !== "solid" ? ` hdr-${theme.header.style}` : ""}${theme.header?.sticky !== false ? " sticky" : ""}`}>
           <div class="wrap hdr">
             <a class="logo" href="/">{logoUrl ? <img src={logoUrl} alt={logo} height="36" /> : logo}</a>
-            <nav class="nav desk" aria-label="Main">
+            <nav class="nav desk" aria-label={ctx.t.main_nav}>
               <a href="/products">{ctx.t.shop}</a>
               {(site?.navigation?.header ?? []).map((n: any) => <a href={n.href}>{tx(ctx.locale, n.label)}</a>)}
             </nav>
@@ -194,22 +228,23 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
               <input id="q" name="q" type="search" placeholder={ctx.t.search} />
             </form>
             <a class="icon mob" href="/search" aria-label={ctx.t.search}>{I.search}</a>
-            <a class="icon" href={`/lang/${other}?next=${encodeURIComponent(ctx.path)}`} lang={other}><span class="lang">{other === "ar" ? "ع" : "EN"}</span></a>
+            <a class="icon" href={`/lang/${other}?next=${encodeURIComponent(ctx.path)}`} lang={other} hreflang={other} aria-label={ctx.t.switch_lang}><span class="lang" aria-hidden="true">{ctx.t.lang_short}</span></a>
             <a class="icon desk" href={ctx.loggedIn ? "/account" : "/account/login"} aria-label={ctx.t.account}>{I.user}</a>
             <a class="icon desk" href="/cart" aria-label={`${ctx.t.cart} (${ctx.cartCount})`}>{I.bag}{ctx.cartCount ? <span class="badge">{ctx.cartCount}</span> : null}</a>
           </div>
         </header>
-        <main id="main" class="wrap">{children}</main>
+        <main id="main" class="wrap" tabindex={-1}>{children}</main>
         <footer class="site">
           <div class="wrap">
             <FooterSite ctx={ctx} />
+            <VerifiedBadge ctx={ctx} />
             <div>© {new Date().getFullYear()} {(ctx.locale === "ar" && tn.name_ar) || tn.name}{tn.demo_data !== false ? ` · ${ctx.t.demo}` : ""}</div>
             <div class="small">{ctx.t.powered}</div>
           </div>
         </footer>
         {!ctx.hideTabs ? (
-          <nav class="tabbar" aria-label={ctx.locale === "ar" ? "التنقل" : "Navigation"}>
-            {[["/", I.home, ctx.locale === "ar" ? "الرئيسية" : "Home"], ["/products", I.grid, ctx.locale === "ar" ? "تصفح" : "Browse"], ["/cart", I.bag, ctx.t.cart], [ctx.loggedIn ? "/account" : "/account/login", I.user, ctx.t.account]].map(([href, icon, label]: any) => {
+          <nav class="tabbar" aria-label={ctx.t.tab_nav}>
+            {[["/", I.home, ctx.t.home], ["/products", I.grid, ctx.t.browse], ["/cart", I.bag, ctx.t.cart], [ctx.loggedIn ? "/account" : "/account/login", I.user, ctx.t.account]].map(([href, icon, label]: any) => {
               const on = href === "/" ? ctx.path === "/" || ctx.path.startsWith("/?") : ctx.path.startsWith(href)
               return <a href={href} class={on ? "on" : ""} aria-current={on ? "page" : undefined}>{icon}<span>{label}</span>{href === "/cart" && ctx.cartCount ? <span class="badge">{ctx.cartCount}</span> : null}</a>
             })}
@@ -221,22 +256,45 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
   )
 }
 
+/**
+ * The Sedra Verified Business badge (SFX-21), shown only when Core reports the business verified right now. The text
+ * and registry link come from Core; themes cannot change it.
+ */
+export const VerifiedBadge: FC<{ ctx: Ctx }> = ({ ctx }) => {
+  const v = ctx.verification
+  if (!v?.verified) return null
+  const label = v.badge?.label?.[ctx.locale] ?? v.badge?.label?.en ?? ctx.t.verified
+  const legal = v.legal_name?.[ctx.locale] || v.legal_name?.en
+  const href = typeof v.official_registry_url === "string" && /^https:\/\//.test(v.official_registry_url) ? v.official_registry_url : null
+  const body = <><span class="vb-mark" aria-hidden="true">✓</span> <strong>{label}</strong>{legal ? <> · <bdi>{legal}</bdi></> : null}{v.licence?.reference ? <> · <bdi dir="ltr">{v.licence.reference}</bdi></> : null}</>
+  return <p class="verified-badge">{href ? <a href={href} rel="noopener">{body}</a> : body}</p>
+}
+
 export function variantPrice(p: any) {
   const v = p.variants?.[0]
   return { amount: v?.calculated_price?.calculated_amount ?? null, currency: v?.calculated_price?.currency_code ?? "bhd", variant: v }
 }
 
+/** Units a variant can sell now; variants without inventory management are always available. */
+export const variantStock = (v: any) => (v?.manage_inventory ? Math.max(0, Number(v.inventory_quantity ?? 0)) : Infinity)
+/** Units the product can sell across its variants (Infinity when any variant is unmanaged). */
+export const productStock = (p: any) => (p.variants ?? []).reduce((s: number, v: any) => s + variantStock(v), 0)
+export const isSoldOut = (p: any) => productStock(p) <= 0
+/** In-stock products first, keeping the given order inside each group (SFX-05). */
+export const inStockFirst = <T,>(list: T[]) => [...list.filter((p) => !isSoldOut(p)), ...list.filter((p) => isSoldOut(p))]
+
 export const ProductCard: FC<{ p: any; ctx: Ctx }> = ({ p, ctx }) => {
-  const { amount, currency, variant } = variantPrice(p)
+  const { amount, currency } = variantPrice(p)
   const title = loc(ctx.locale, p.title, p.metadata?.title_ar)
-  const stock = variant?.manage_inventory ? Number(variant.inventory_quantity ?? 0) : null
+  const stock = productStock(p)
+  const sold = stock <= 0
   return (
-    <a class="card" href={`/products/${p.handle}`}>
-      <div class="img">{p.thumbnail ? <Pic src={p.thumbnail} alt={title} sizes="(max-width: 760px) 50vw, 260px" /> : null}</div>
+    <a class={`card${sold ? " sold" : ""}`} href={`/products/${p.handle}`}>
+      <div class="img">{p.thumbnail ? <Pic src={p.thumbnail} alt={title} sizes="(max-width: 760px) 50vw, 260px" /> : null}{sold ? <span class="sold-badge">{ctx.t.sold_out}</span> : null}</div>
       <div class="body">
-        <h3>{title}</h3>
+        <h3><bdi>{title}</bdi></h3>
         <div class="price">{money(amount, currency, ctx.locale)}</div>
-        {stock !== null && stock <= 0 ? <div class="small muted">{ctx.t.out_of_stock}</div> : stock !== null && stock <= 5 ? <div class="small muted">{fmt(ctx.t.only_left, stock)}</div> : null}
+        {!sold && stock <= 5 ? <div class="small muted">{fmt(ctx.t.only_left, stock)}</div> : null}
       </div>
     </a>
   )

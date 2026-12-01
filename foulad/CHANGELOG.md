@@ -4,10 +4,7 @@
 
 - Three new themes as manifests: Essential (small catalogue, fastest path to buy), Editorial (the product is the story) and Market (many categories, repeat buying). They are listed after the seven existing themes in `website.schema` and `GET /sedra/app/themes`, so the current Apple ThemeChooser lists and applies them unchanged. `website.apply_template` builds their starter sections from real data only.
 - Storefront variant vocabulary (header, hero, product_card, product_collection, category_grid, features, announcement) as CSS classes, mobile first. On every phone viewport a product is on the first screen.
-- Contrast enforced at render (fixes C5): derived `--on-primary`, `--on-accent` and `--accent-text`, plus `--text`/`--muted` corrections, for any merchant colours. Palettes that already pass render byte for byte as before. Six legacy default palettes get an appended `/*aa*/` block:
-  - the hero eyebrow text in five of them;
-  - salon's muted text;
-  - hybrid's text on the accent colour.
+- Colours: the themes use the render-time contrast tokens from #116 (`--on-primary`, `--on-accent`, `--accent-ink`, `--primary-ink`, `--on-grad`); the variant CSS adds no colour of its own except white text over the Editorial hero photo's dark scrim. The seven legacy themes render byte for byte as #116's goldens.
 - Catalogue: `GET website/themes` (paging, collection/industry/modules/favourites filters, recommended, compatibility) and `GET website/themes/{id}`.
 - Favourites: `PUT`/`DELETE website/themes/{id}/favourite` (idempotent).
 - Preview with real products: `POST website/preview-token { theme_id }`. The draft is never written.

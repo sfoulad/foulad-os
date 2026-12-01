@@ -1,14 +1,14 @@
 /**
- * CSS for the Theme Store variant vocabulary and for contrast enforced at render. No per-theme code: each manifest
+ * CSS for the Theme Store variant vocabulary. Colours come from the base theme tokens (contrast enforced at render in
+ * views.tsx themeTokens: --on-primary, --on-accent, --accent-ink, --primary-ink, --on-grad), so nothing here is a raw colour
+ * except the white-on-photo hero text over its dark scrim. No per-theme code: each manifest
  * variant is a body class (`v-<slot>-<value>`) and these rules style it. Mobile first: the base rules are for phones,
  * `min-width` rules adapt to tablet and desktop. Pure strings; nothing here runs in the browser.
  */
-import { contrastTokens } from "./contrast"
-
 /** Shared by every Theme Store theme (body class `tsv`): quiet cards, tighter rhythm, no hover lift. */
 const TSV = `.tsv .block{margin:22px 0}.tsv .card:hover{transform:none;box-shadow:none}.tsv .card:hover .img img{transform:none}
 .tsv .sec-head{margin-bottom:2px}.tsv .sec-head h2{font-size:clamp(18px,4.6vw,24px);margin:0}.tsv .sec-head .more{display:inline-flex;align-items:center;min-height:44px;color:var(--text);font-weight:600;text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
-.tsv .hero .eyebrow{color:var(--accent-text)}.tsv .btn.accent,.tsv .badge,.tsv .bar{color:var(--on-accent)}.tsv .card .img{background:var(--surface)}`
+.tsv .card .img{background:var(--surface)}`
 
 const ANNOUNCEMENT = `.v-announcement-slim .bar{font-size:12.5px;line-height:1.4;padding:6px 16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}`
 
@@ -27,7 +27,7 @@ const HERO = `.v-hero-none .hero,.v-hero-compact .hero{padding:14px 0 2px;text-a
 .v-hero-image-4x5 .hero-split .hero-text{position:absolute;inset-inline:0;bottom:0;padding:40px 16px 16px;background:linear-gradient(rgba(0,0,0,0),rgba(0,0,0,.72) 40px,rgba(0,0,0,.78));color:#fff}
 .v-hero-image-4x5 .hero-split h1{font-size:clamp(26px,7vw,52px);font-weight:500;line-height:1.1;margin:0 0 6px}.v-hero-image-4x5 .hero-split .lead,.v-hero-image-4x5 .hero-split .eyebrow{color:#fff}
 .v-hero-image-4x5 .hero-split .ctas{margin-top:10px}.v-hero-image-4x5 .hero-split .btn{background:#fff;color:#111;min-height:44px}.v-hero-image-4x5 .hero-split .btn.ghost{background:transparent;color:#fff;border-color:rgba(255,255,255,.75)}
-@media (min-width:761px){.v-hero-image-4x5 .hero-split{grid-template-columns:1fr 1fr;gap:40px;align-items:end;margin:24px 0}.v-hero-image-4x5 .hero-split img{order:-1;max-height:76vh}.v-hero-image-4x5 .hero-split .hero-text{position:static;background:none;color:inherit;padding:0 0 24px}.v-hero-image-4x5 .hero-split .lead{color:var(--muted)}.v-hero-image-4x5 .hero-split .eyebrow{color:var(--accent-text)}.v-hero-image-4x5 .hero-split .btn{background:var(--primary);color:var(--on-primary)}.v-hero-image-4x5 .hero-split .btn.ghost{background:transparent;color:var(--text);border-color:var(--line)}}`
+@media (min-width:761px){.v-hero-image-4x5 .hero-split{grid-template-columns:1fr 1fr;gap:40px;align-items:end;margin:24px 0}.v-hero-image-4x5 .hero-split img{order:-1;max-height:76vh}.v-hero-image-4x5 .hero-split .hero-text{position:static;background:none;color:inherit;padding:0 0 24px}.v-hero-image-4x5 .hero-split .lead{color:var(--muted)}.v-hero-image-4x5 .hero-split .eyebrow{color:var(--accent-ink)}.v-hero-image-4x5 .hero-split .btn{background:var(--primary);color:var(--on-primary)}.v-hero-image-4x5 .hero-split .btn.ghost{background:transparent;color:var(--text);border-color:var(--line)}}`
 
 const COLLECTION = `.v-product-collection-grid-2 .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 12px;margin:10px 0 24px}
 .v-product-collection-dense-grid .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0 20px}
@@ -54,23 +54,3 @@ const FEATURES = `.v-features-inline .features{display:flex;flex-wrap:wrap;gap:8
 .v-features-list .feature .ico{grid-row:span 2;margin:0;font-size:20px}.v-features-list .feature h3{font-size:16px}`
 
 export const VARIANT_CSS = [TSV, ANNOUNCEMENT, HEADER, HERO, COLLECTION, CARD, CATEGORIES, FEATURES].join("\n")
-
-/**
- * Contrast enforced at render. Returns:
- * - `onPrimary` for the base tokens (white whenever white passes, so compliant palettes render exactly as before);
- * - `css`: a block appended after the base styles, only with what the palette needs (empty when it passes AA
- *   everywhere and the theme has no variants). It starts with the marker comment `/*aa*\/`.
- */
-export function contrastCss(colors: Record<string, string> | undefined, opts: { variants: boolean }) {
-  const t = contrastTokens(colors ?? {})
-  const fixes = new Set(t.fixes)
-  if (!fixes.size && !opts.variants) return { onPrimary: t.onPrimary, css: "" }
-  const vars = [`--on-accent:${t.onAccent}`, `--accent-text:${t.accentText}`]
-  if (fixes.has("text")) vars.push(`--text:${t.text}`)
-  if (fixes.has("muted")) vars.push(`--muted:${t.muted}`)
-  const dark = t.accentTextDark !== t.accentText ? `@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--accent-text:${t.accentTextDark}}}:root[data-theme=dark]{--accent-text:${t.accentTextDark}}` : ""
-  const rules: string[] = []
-  if (fixes.has("on-accent")) rules.push(".bar,.btn.accent,.badge,.sec.bg-accent{color:var(--on-accent)}")
-  if (fixes.has("accent-text")) rules.push(".hero .eyebrow{color:var(--accent-text)}")
-  return { onPrimary: t.onPrimary, css: `\n/*aa*/:root{${vars.join(";")}}${dark}${rules.join("")}` }
-}

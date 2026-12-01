@@ -8,7 +8,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { renderFixtures } from "./fixtures/bundle.mjs"
-import { contrastTokens, contrast } from "../src/contrast.ts"
+import { contrast, parseColor } from "../src/contrast.ts"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const manifest = (id) => JSON.parse(fs.readFileSync(path.join(here, `../../backend/src/lib/foulad/themes/manifests/${id}/1.json`), "utf8"))
@@ -33,7 +33,7 @@ for (const id of ["essential", "editorial", "market"]) for (const locale of ["en
     assert.match(cls, /(^| )tsv( |$)/)
     for (const [slot, v] of Object.entries(m.variants)) assert.ok(cls.includes(`v-${slot.replace(/_/g, "-")}-${v.replace(/_/g, "-")}`), `${slot}=${v}`)
     assert.match(html, /\.v-product-collection-grid-2 \.grid/)
-    assert.match(html, /\/\*aa\*\/:root\{--on-accent:/)
+    assert.match(html, /--on-accent:#[0-9a-f]{6};--accent-ink:#[0-9a-f]{6}/)
     assert.match(html, new RegExp(`family=${m.defaults.font_latin.replace(/ /g, "\\+")}`))
     if (m.defaults.heading_font_arabic) assert.match(html, new RegExp(`--head:"${m.defaults.heading_font}","${m.defaults.heading_font_arabic}"`))
     assert.equal((html.match(/<script(?![^>]*application\/ld\+json)/g) ?? []).length, 0)
@@ -48,10 +48,13 @@ test("the three themes render visibly different pages (distinct classes and toke
   const primary = pages.map((h) => /--primary:(#[0-9A-Fa-f]{6})/.exec(h)[1])
   assert.equal(new Set(primary).size, 3)
 })
-test("the default palettes reach AA without corrections for text, muted text and text on primary", () => {
+test("the default palettes reach AA as designed: text, muted text and text on primary need no render-time correction", () => {
+  const c = (a, b) => contrast(parseColor(a), parseColor(b))
   for (const id of ["essential", "editorial", "market"]) {
-    const t = contrastTokens(manifest(id).defaults.colors)
-    assert.ok(!t.fixes.includes("text") && !t.fixes.includes("muted") && !t.fixes.includes("on-primary"), `${id} ${t.fixes}`)
-    assert.ok(contrast(t.accentText, manifest(id).defaults.colors.background) >= 4.5)
+    const k = manifest(id).defaults.colors
+    assert.ok(c(k.text, k.background) >= 4.5, `${id} text`)
+    assert.ok(c(k.muted, k.background) >= 4.5, `${id} muted`)
+    assert.ok(Math.max(c("#ffffff", k.primary), c("#111111", k.primary)) >= 4.5, `${id} on primary`)
+    assert.ok(Math.max(c("#ffffff", k.accent), c("#111111", k.accent)) >= 4.5, `${id} on accent`)
   }
 })

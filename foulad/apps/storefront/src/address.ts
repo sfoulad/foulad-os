@@ -46,7 +46,13 @@ export async function handleAddress(app: Fetcher, req: Request, env: Env, ctx: a
   if (first === "account") return hub.fetch(req, env, ctx)
   const address = first.toLowerCase()
   if (!/^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/.test(address)) return new Response("Not found", { status: 404 })
-  let site = await resolve(env, address, url.hostname)
+  let site
+  try {
+    site = await resolve(env, address, url.hostname)
+  } catch {
+    // Backend unreachable or slow: a temporary condition, not a missing website.
+    return new Response("Temporarily unavailable. Please try again. / غير متاح مؤقتًا. يرجى المحاولة مرة أخرى.", { status: 503, headers: { "retry-after": "30", "cache-control": "no-store", "content-type": "text/plain; charset=utf-8" } })
+  }
   if (!site) {
     // Draft previews of internal test businesses: resolved privately with the preview token, never cached.
     const tok = url.searchParams.get("preview") ?? /(?:^|;\s*)fos_preview=([A-Za-z0-9_-]{10,200})/.exec(req.headers.get("cookie") ?? "")?.[1]
