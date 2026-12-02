@@ -9,6 +9,10 @@
 - Not included: the anonymous HTML cache (parked PRs #75 and #94); documents stay `private, no-store`. Docs: `docs/storefront.md` (Images and mobile LCP), `docs/deployment.md`, `docs/environment.md`.
 - Test impact: the seven legacy-theme golden pages change (card `sizes`, one CSS rule); regenerate with `UPDATE_GOLDEN=1 node --test test/theme-golden.test.mjs` after merging other golden changes.
 
+## Unreleased (EG-001: engineering skills in cloud sessions)
+
+- Cloud sessions: the SessionStart hook reports `Sedra skills: N/5 pinned plugins installed (v1.13.0)`. The pinned skills are installed by the environment setup script, before Claude starts (`docs/environment-inventory.md`).
+
 ## Unreleased (D11 Living Workforce engine, wave 1)
 
 - One shared, server-side engine for every specialist (`lib/foulad/workforce`, module `foulad_workforce`, job
