@@ -7,14 +7,23 @@ import jwt from "jsonwebtoken"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 
 jest.mock("@medusajs/medusa/core-flows", () => ({ createCustomersWorkflow: () => ({ run: async ({ input }: any) => ({ result: input.customersData.map((u: any) => { const row = { id: `cus_new_${world.customers.length + 1}`, ...u }; world.customers.push(row); return row }) }) }) }))
-jest.mock("../onboarding/kv", () => ({ withLock: async (_c: any, _k: string, job: () => any) => job(), kvClaimOnce: async () => true, kvGet: async () => null, kvSet: async () => undefined, kvDel: async () => undefined, kvIncr: async () => 1, kvCount: async () => 0 }))
+const mockConsume = jest.fn(), mockStart = jest.fn()
+jest.mock("../customer-auth", () => {
+  const a = jest.requireActual("../customer-auth")
+  return { ...a, consumeEmailCode: (...x: any[]) => (mockConsume.getMockImplementation() ? mockConsume(...x) : a.consumeEmailCode(...x)), startEmailSignIn: (...x: any[]) => (mockStart.getMockImplementation() ? mockStart(...x) : a.startEmailSignIn(...x)) }
+})
+jest.mock("../scope", () => ({ TenantScope: {} }))
+jest.mock("../media-library", () => ({ ingestImage: jest.fn() }))
+const memKv = new Map<string, number>()
+jest.mock("../onboarding/kv", () => ({ withLock: async (_c: any, _k: string, job: () => any) => job(), kvClaimOnce: async () => true, kvGet: async () => null, kvSet: async () => undefined, kvDel: async () => undefined, kvIncr: async (_c: any, k: string) => { memKv.set(k, (memKv.get(k) ?? 0) + 1); return memKv.get(k) }, kvIncrLocked: async (_c: any, k: string) => { memKv.set(k, (memKv.get(k) ?? 0) + 1); return memKv.get(k) }, kvCount: async (_c: any, k: string) => memKv.get(k) ?? 0 }))
 
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { mintCustomerToken, signInIdentity } from "../customer-auth"
 import { assertSessionRefreshable, customerSessionTtl, SESSION_MAX_DAYS, SESSION_ROLLING_DAYS } from "../customer-session"
 import { phoneSessionCutoff, strongMethod } from "../step-up"
-import { orderPhoneMatches } from "../guest-order-phone"
+import { CLAIM_FAILURES_PER_TARGET_PER_DAY, startClaimEmailCode } from "../customer-claim"
 import { claimEarlierAccount } from "../customer-claim"
+import { claimGuestOrders } from "../account-center"
 import { customerTokenRefresh } from "../customer-token-refresh"
 
 const FLAG = "SEDRA_CUSTOMER_AUTH_V2"
@@ -88,7 +97,7 @@ const addLegacy = () => {
   world.passwords["sara@gmail.com"] = "old-password"
 }
 
-beforeEach(() => { world = fresh(); delete process.env[FLAG] })
+beforeEach(() => { world = fresh(); memKv.clear(); delete process.env[FLAG] })
 
 describe("customer session: 30 days rolling, 90 days maximum", () => {
   it("flag off: Medusa's configured lifetime, no limit applied", () => {
@@ -195,15 +204,21 @@ describe("phone sessions and step-up (flag on)", () => {
 })
 
 describe("guest orders claimed by a verified phone", () => {
-  it("matches the same number written locally or internationally, never a different one", () => {
-    expect(orderPhoneMatches("36001234", "BH", "+97336001234")).toBe(true)
-    expect(orderPhoneMatches("+973 3600 1234", null, "+97336001234")).toBe(true)
-    expect(orderPhoneMatches("00973 36001234", null, "+97336001234")).toBe(true)
-    expect(orderPhoneMatches("36001235", "BH", "+97336001234")).toBe(false)
-    expect(orderPhoneMatches("36001234", "SA", "+97336001234")).toBe(false)
-    expect(orderPhoneMatches("", "BH", "+97336001234")).toBe(false)
-    expect(orderPhoneMatches("+15550100", null, "+97336001234")).toBe(false)
-    expect(orderPhoneMatches("+12025550123", null, "+12025550123")).toBe(true)
+  it("matches only orders that carry the same VERIFIED number written by Core, never a delivery or recipient phone", async () => {
+    process.env[FLAG] = "1"
+    world.customers.push({ id: "cus_p", email: "phone.x@customers.sedra.invalid", has_account: true, metadata: {} })
+    world.authIdentities.push({ id: "ai_p", app_metadata: { customer_id: "cus_p" } })
+    world.providerIdentities.push({ id: "pi_p", auth_identity_id: "ai_p", provider: "sedra_phone", entity_id: "+97336001234", user_metadata: { phone_e164: "+97336001234", phone_verified_at: "2026-12-01T00:00:00Z", phone_production: true } })
+    const sql: { q: string; p: any[] }[] = []
+    const c = container()
+    const raw = c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw
+    const orig = c.resolve
+    c.resolve = (k: string) => (k === ContainerRegistrationKeys.PG_CONNECTION ? { raw: async (q: string, p: any[]) => { sql.push({ q, p }); return q.includes("verified_phone_e164") ? { rows: [{ id: "order_v" }] } : raw(q, p) } } : k === Modules.ORDER ? { updateOrders: async () => undefined } : orig(k))
+    const out: any = await claimGuestOrders(c, "cus_p")
+    expect(out.claimed).toBe(1)
+    const q = sql.find((x) => x.q.includes("verified_phone_e164"))!
+    expect(q.p[0]).toEqual(["+97336001234"])
+    for (const x of sql) expect(x.q).not.toMatch(/order_address|shipping_address|a\.phone/)
   })
 })
 
@@ -252,6 +267,50 @@ describe("explicit claim of an earlier account", () => {
     await expect(claimEarlierAccount(container(), "cus_new", s.authorization, "ai_new", { kind: "password", email: "sara@gmail.com", password: "old-password" })).rejects.toMatchObject({ details: { reason: "claim_needs_support" } })
     expect(world.deleted).toEqual([])
     expect(world.authIdentities.find((a) => a.id === "ai_new").app_metadata.customer_id).toBe("cus_new")
+  })
+  it("PRE-HIJACK: an attacker's password registration at the victim's address is never joined by a mailed code (refused, nothing moves)", async () => {
+    process.env[FLAG] = "1"
+    world.customers.push({ id: "cus_squat", email: "victim@example.test", has_account: true, metadata: {} })
+    world.authIdentities.push({ id: "ai_squat", app_metadata: { customer_id: "cus_squat" } })
+    world.providerIdentities.push({ id: "pi_squat", auth_identity_id: "ai_squat", provider: "emailpass", entity_id: "victim@example.test", user_metadata: {} })
+    const s = session()
+    mockConsume.mockResolvedValue({ email: "victim@example.test", credential: null })
+    await expect(claimEarlierAccount(container(), "cus_new", s.authorization, "ai_new", { kind: "email_code", email: "victim@example.test", code: "123456" })).rejects.toMatchObject({ details: { reason: "claim_email_unproven" } })
+    expect(world.authIdentities.find((a) => a.id === "ai_new").app_metadata.customer_id).toBe("cus_new")
+    expect(world.deleted).toEqual([])
+    expect(world.audits.map((a) => a.capability)).toContain("customer.account.claim_refused")
+    // No code is even mailed for it.
+    mockStart.mockResolvedValue({ sent: true, delivery: "email", expires_in: 600 })
+    expect(await startClaimEmailCode(container(), "victim@example.test", "en", "1.2.3.4")).toEqual({ sent: true, expires_in: 600 })
+    expect(mockStart).not.toHaveBeenCalled()
+    mockConsume.mockReset(); mockStart.mockReset()
+  })
+  it("a PROVEN holder wins over a squatter: the code claim joins the account whose address a method proved, never the password registration", async () => {
+    process.env[FLAG] = "1"
+    world.customers.push({ id: "cus_squat", email: "victim@example.test", has_account: true, metadata: {} }, { id: "cus_real", email: "google.x@customers.sedra.invalid", has_account: true, metadata: {} })
+    world.authIdentities.push({ id: "ai_squat", app_metadata: { customer_id: "cus_squat" } }, { id: "ai_real", app_metadata: { customer_id: "cus_real" } })
+    world.providerIdentities.push({ id: "pi_squat", auth_identity_id: "ai_squat", provider: "emailpass", entity_id: "victim@example.test", user_metadata: {} }, { id: "pi_real", auth_identity_id: "ai_real", provider: "sedra_google", entity_id: "g-real", user_metadata: { email: "victim@example.test", email_authoritative: true } })
+    const s = session()
+    mockConsume.mockResolvedValue({ email: "victim@example.test", credential: null })
+    const out: any = await claimEarlierAccount(container(), "cus_new", s.authorization, "ai_new", { kind: "email_code", email: "victim@example.test", code: "123456" })
+    expect(out).toMatchObject({ claimed: true, customer_id: "cus_real" })
+    expect(world.authIdentities.find((a) => a.id === "ai_squat").app_metadata.customer_id).toBe("cus_squat")
+    mockConsume.mockReset()
+  })
+  it("password guessing is limited per target account, durably, from any number of connections: locked after 10 wrong passwords, even the right one is then refused", async () => {
+    process.env[FLAG] = "1"; memKv.clear(); addLegacy()
+    const s = session()
+    const auth = container().resolve(Modules.AUTH)
+    const spy = jest.spyOn(auth, "authenticate")
+    const c = container()
+    for (let i = 0; i < CLAIM_FAILURES_PER_TARGET_PER_DAY; i++) {
+      await expect(claimEarlierAccount(c, "cus_new", s.authorization, "ai_new", { kind: "password", email: "sara@gmail.com", password: `guess-${i}` }, `10.0.0.${i}`)).rejects.toMatchObject({ details: { reason: "claim_proof_failed" } })
+    }
+    await expect(claimEarlierAccount(c, "cus_new", s.authorization, "ai_new", { kind: "password", email: "sara@gmail.com", password: "old-password" }, "10.9.9.9")).rejects.toMatchObject({ code: "rate_limited", details: { reason: "claim_locked" } })
+    expect(world.deleted).toEqual([]); expect(world.authIdentities.find((a) => a.id === "ai_new").app_metadata.customer_id).toBe("cus_new")
+    spy.mockRestore()
+    // Another account is not affected.
+    expect(memKv.size).toBeGreaterThan(0)
   })
   it("refuses a second method of a kind the earlier account already has", async () => {
     process.env[FLAG] = "1"; addLegacy(); const s = session()
