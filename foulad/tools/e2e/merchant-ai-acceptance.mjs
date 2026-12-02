@@ -183,7 +183,7 @@ await check("media: import from a link, optimised and deduplicated; alt text; up
   assert(again.json.data.deduplicated === true && again.json.data.asset.id === ctx.asset.id, "not deduplicated")
   const ssrf = await ai("media.import_url", { url: "https://127.0.0.1/x.png" }, true)
   assert(!ssrf.json.ok && ssrf.json.error.details?.reason === "url_not_allowed", "private address imported")
-  const u = await ai("media.update", { id: ctx.asset.id, alt: { ar: "شعار سدرة" }, tags: ["brand"] }, true)
+  const u = await ai("media.update", { id: ctx.asset.id, alt: { ar: "شعار سيدرا" }, tags: ["brand"] }, true)
   assert(u.json.data.alt.en === "Sedra logo" && u.json.data.alt.ar, "alt")
   const link = await ai("media.upload_url.create", {}, true)
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64")

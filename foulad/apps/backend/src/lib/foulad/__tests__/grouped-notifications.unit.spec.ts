@@ -106,7 +106,7 @@ describe("grouping keys: tenant_id, sender, thread-id", () => {
     const p: any = apnsPayload(e)
     expect(p.tenant_id).toBeNull()
     expect(p.aps["thread-id"]).toBe("account.general")
-    expect(p.sender).toEqual({ key: "general", display_name: "Sedra", role: { en: "Sedra", ar: "سدرة" }, avatar_ref: null, name: { en: "Sedra", ar: "سدرة" }, specialist_id: null })
+    expect(p.sender).toEqual({ key: "general", display_name: "Sedra", role: { en: "Sedra", ar: "سيدرا" }, avatar_ref: null, name: { en: "Sedra", ar: "سيدرا" }, specialist_id: null })
     expect(p.severity).toBe("critical")
   })
 

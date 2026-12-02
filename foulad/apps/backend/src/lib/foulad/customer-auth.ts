@@ -98,10 +98,10 @@ export async function startEmailSignIn(c: C, emailRaw: string, locale: "en" | "a
   const delivery = await sendEmail(c, {
     to: email,
     subject: link
-      ? (ar ? `رمز إضافة هذا البريد إلى حسابك في سدرة: ${code}` : `Code to add this email to your Sedra account: ${code}`)
-      : (ar ? `رمز الدخول إلى سدرة: ${code}` : `Your Sedra sign-in code: ${code}`),
+      ? (ar ? `رمز إضافة هذا البريد إلى حسابك في سيدرا: ${code}` : `Code to add this email to your Sedra account: ${code}`)
+      : (ar ? `رمز الدخول إلى سيدرا: ${code}` : `Your Sedra sign-in code: ${code}`),
     text: link
-      ? (ar ? `رمز إضافة هذا البريد الإلكتروني إلى حساب في سدرة: ${code}\nصالح لمدة 10 دقائق. إذا لم تطلبه فلا تشاركه مع أحد وتجاهل هذه الرسالة.` : `Someone signed in to a Sedra account asked to add this email address to it. The code is ${code}.\nIt is valid for 10 minutes. If this was not you, do not share the code and ignore this email.`)
+      ? (ar ? `رمز إضافة هذا البريد الإلكتروني إلى حساب في سيدرا: ${code}\nصالح لمدة 10 دقائق. إذا لم تطلبه فلا تشاركه مع أحد وتجاهل هذه الرسالة.` : `Someone signed in to a Sedra account asked to add this email address to it. The code is ${code}.\nIt is valid for 10 minutes. If this was not you, do not share the code and ignore this email.`)
       : (ar ? `رمز الدخول: ${code}\nصالح لمدة 10 دقائق. إذا لم تطلبه فتجاهل هذه الرسالة.` : `Your sign-in code is ${code}.\nIt is valid for 10 minutes. If you did not ask for it, ignore this email.`),
     devCode: code,
   })

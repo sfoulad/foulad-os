@@ -22,7 +22,7 @@ export type Sender = {
   specialist_id: string | null
 }
 
-const GENERAL_SENDER: Sender = { key: "general", display_name: "Sedra", role: { en: "Sedra", ar: "سدرة" }, avatar_ref: null, name: { en: "Sedra", ar: "سدرة" }, specialist_id: null }
+const GENERAL_SENDER: Sender = { key: "general", display_name: "Sedra", role: { en: "Sedra", ar: "سيدرا" }, avatar_ref: null, name: { en: "Sedra", ar: "سيدرا" }, specialist_id: null }
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : null)
 
