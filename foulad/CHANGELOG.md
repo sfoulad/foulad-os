@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (EG-001: engineering skills in cloud sessions)
+
+- Cloud sessions: the SessionStart hook reports `Sedra skills: N/5 pinned plugins installed (v1.13.0)`. The pinned skills are installed by the environment setup script, before Claude starts (`docs/environment-inventory.md`).
+
 ## Unreleased (D11 Living Workforce engine, wave 1)
 
 - One shared, server-side engine for every specialist (`lib/foulad/workforce`, module `foulad_workforce`, job
