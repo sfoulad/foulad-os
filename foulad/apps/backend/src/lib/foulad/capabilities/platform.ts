@@ -1,9 +1,11 @@
+import { testActivityHiddenFrom } from "../qa-visibility"
 import { z } from "zod"
 import { moduleStates } from "../business-modules"
 import { defineCapability, describeCapability, listEnabledCapabilities } from "../registry"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { roleIn, vendorScopeIn } from "../authz"
+import { actorPermissions } from "../permissions"
 import { TenantScope } from "../scope"
 import { offeredTo, usableBy } from "../merchant-only"
 
@@ -91,9 +93,10 @@ defineCapability({
     const t = await svc.retrieveTenant(ctx.tenantId!)
     return {
       ...tenantView(t, roleIn(ctx.actor, t.id), ctx.vendorId),
+      your_permissions: actorPermissions(ctx.actor, t),
       theme: t.theme,
       content: t.content,
-      settings: { payment_providers: t.settings?.payment_providers ?? [], shipping: t.settings?.shipping ?? null, tax: t.settings?.tax ?? null },
+      settings: { payment_providers: ctx.vendorId ? [] : t.settings?.payment_providers ?? [], shipping: t.settings?.shipping ?? null, tax: t.settings?.tax ?? null },
       ...(ctx.vendorId ? {} : {
         sales_channel_ids: await TenantScope.salesChannelIds(ctx.container, t.id),
         stock_location_ids: await TenantScope.stockLocationIds(ctx.container, t.id),
@@ -113,6 +116,8 @@ defineCapability({
   tenantScoped: true,
   input: z.object({ status: z.enum(["pending", "approved", "rejected", "executed", "failed", "expired"]).optional(), limit: z.number().int().min(1).max(100).default(20) }).strict(),
   handler: async (ctx, input) => {
+    // A test business's approvals are listed only to QA credentials (qa-visibility.ts); others get an empty list.
+    if (await testActivityHiddenFrom(ctx.container, ctx.actor, ctx.tenantId)) return []
     const gov = ctx.container.resolve(AGENT_GOVERNANCE_MODULE)
     const rows = await gov.listApprovalRequests({ tenant_id: ctx.tenantId!, ...(ctx.vendorId ? { vendor_id: ctx.vendorId } : {}), ...(input.status ? { status: input.status } : {}) }, { take: input.limit, order: { created_at: "DESC" } })
     return rows.map((r: any) => ({ id: r.id, capability: r.capability, status: r.status, preview: r.preview, reason: r.reason, requested_by: `${r.requested_by_type}:${r.requested_by_id}`, created_at: r.created_at, expires_at: r.expires_at, decided_at: r.decided_at }))

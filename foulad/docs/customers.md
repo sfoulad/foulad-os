@@ -12,6 +12,8 @@ A business relationship is the `foulad_tenant` ↔ `customer` link. When a busin
 
 A customer who shops at five businesses is one customer with five relationships.
 
+**Customer authentication v2 (D15, [ADR 0019](adr/0019-customer-authentication-v2.md); release flag `SEDRA_CUSTOMER_AUTH_V2=1`, default off):** every checkout needs a signed-in customer with a verified contact, whatever a business set; the only customer sign-in methods are a mobile number with a code, Apple and Google; email codes, email and password sign-in and registration are closed for customers (API and storefront); with no method live checkout is refused (`sign_in_unavailable`), never opened to guests. Merchant and platform sign-in are unchanged. The rest of this section describes the behaviour while the flag is off.
+
 Customers who are not signed in check out as guests (the default for every business). A business can require customers to sign in before ordering; that requirement is never bypassed, also not while customer sign-in is unavailable (checkout is then refused with reason `sign_in_unavailable`), and a marketplace cart follows the strictest business in it. See [ADR 0016](adr/0016-checkout-authentication-policy.md). Each guest checkout creates a guest record (`has_account = false`). Guest records are never merged into accounts by name or email, because customer emails are not verified yet. They stay separate and are reported as "ambiguous" until a claim flow with email verification exists.
 
 ## Who sees what
@@ -66,7 +68,7 @@ One Sedra account for shoppers on every Sedra store (independent stores, marketp
 | Google | Pending configuration: a web OAuth client (`CUSTOMER_GOOGLE_CLIENT_ID` in `GOOGLE_AUDIENCES`, `CUSTOMER_GOOGLE_CLIENT_SECRET`), redirect `https://api.sedra.one/sedra/customer/auth/google/callback` | Web: `GET google/start?return_to=`. Apps: `POST id-token`. |
 | Phone (Firebase, through Core) | `CUSTOMER_PHONE_SIGNIN=1`, `FIREBASE_PROJECT_ID`, the server key `FIREBASE_AUTH_SERVER_API_KEY` and the reCAPTCHA site key. Test numbers (fictional range) only, and not offered, until `SEDRA_PHONE_PRODUCTION=1` AND the platform admin's SMS activation within limits (ADR 0018, default off). Numbers from BH, SA, AE, KW, QA and OM only. Core sends the SMS (ar/en) after its limits and its own reCAPTCHA assessment; App Check required. A phone session follows the step-up rules below (403 `step_up_required` for older data, changes and links). A real number's Firebase token sent to `id-token` is refused (`phone_flow_required`). | Web: `sedra.one/account/signin/phone`. API: `GET phone/config`, `POST phone/start {phone, country?, locale?, recaptcha:{token, assessment_token, version, client}}` (+ `X-Firebase-AppCheck`), then `POST phone/verify {verification_id, code}` (+ `X-Firebase-AppCheck`); `link: true` adds the number to the signed-in account (a strong, recent sign-in: see Step-up). |
 
-`GET auth/providers` reports which methods are on. The four booleans (`email`, `apple`, `google`, `phone`) mean "offer this method to shoppers": true only in production (configured and switched on by the owner after validation: `SEDRA_EMAIL_PRODUCTION`, `SEDRA_GOOGLE_PRODUCTION`, `SEDRA_APPLE_PRODUCTION`, `SEDRA_PHONE_PRODUCTION`), or for test-only methods in local development. `methods.<method>` gives `available` (Core accepts it), `production`, `status` (`production`, `test_only`, `off`), `proves` and, when not production, `reason`. Checkout counts only offered methods. See `shopper-auth-readiness.md`.
+`GET auth/providers` reports which methods are on, and `customer_auth_v2` (true when the flag is on; `email` is then always false for customers). The four booleans (`email`, `apple`, `google`, `phone`) mean "offer this method to shoppers": true only in production (configured and switched on by the owner after validation: `SEDRA_EMAIL_PRODUCTION`, `SEDRA_GOOGLE_PRODUCTION`, `SEDRA_APPLE_PRODUCTION`, `SEDRA_PHONE_PRODUCTION`), or for test-only methods in local development. `methods.<method>` gives `available` (Core accepts it), `production`, `status` (`production`, `test_only`, `off`), `proves` and, when not production, `reason`. Checkout counts only offered methods. See `shopper-auth-readiness.md`.
 
 Linking rules:
 
@@ -135,7 +137,7 @@ Tokens are ordinary Medusa customer JWTs, so `/store` routes (carts, checkout) w
 | --- | --- |
 | Profile | `profile` (name, phone, preferred language, email read-only, sign-in methods) |
 | Addresses | `addresses` and `addresses/{id}`: label, area, block, road, building, flat, postal code, instructions, map point, default |
-| Orders | `orders`, `orders/{id}`: payment state, outstanding, offline payment instructions, delivery status, tracking. `orders/{id}/request {kind: cancel or return, reason}` goes to the business, which decides. `orders/{id}/reorder` |
+| Orders | `orders`, `orders/{id}`: payment state, outstanding, offline payment instructions, delivery status, tracking. `orders/{id}/request {kind: cancel or return, reason}` goes to the business (notified once, assigned to sales or support), which decides; `requests[]` shows its status (requested, in_review, accepted, declined, resolved) with `status_label {en, ar}` and `updated_at`, never staff ids or internal notes (contract `contracts/customer-requests.md`). `orders/{id}/reorder` |
 | Reservations | `bookings` |
 | Wishlist | `wishlist` (add on a store), `wishlist/{id}` |
 | Marketing consent | `preferences`: consent per business, set only by the customer; transactional messages are separate |
@@ -162,3 +164,13 @@ Tokens are ordinary Medusa customer JWTs, so `/store` routes (carts, checkout) w
 - profile photos for shoppers;
 - notification sending (order and booking emails need the email provider);
 - map pickers (the coordinates fields exist).
+
+## D15 identity rules (flag `SEDRA_CUSTOMER_AUTH_V2`, ADR 0019)
+
+- A sign-in never joins an account by email. An earlier account (email and password, email code, guest orders) is claimed explicitly with `POST /sedra/customer/account/claim/earlier` (signed-in session within 10 minutes plus the earlier account's password or a mailed code); the earlier account keeps its orders and history, and the duplicate the new method created is retired.
+- Phone sessions see their account's own history; sensitive actions need a strong sign-in within 10 minutes.
+- Sessions last 30 days rolling, 90 days at most. Inactive accounts close after 24 months with a 30 day notice (`docs/privacy-retention.md`).
+
+## QA with Firebase test numbers (D15, flag on)
+
+On qa-shop and qa-market (flagged `settings.test_business`) sign in with a number from `FIREBASE_TEST_PHONE_NUMBERS` (fictional +1 NXX 555-01XX): no SMS is sent, no cost. The account is a QA identity and can buy only from test businesses; a real business refuses it. Production SMS stays off until the owner activates it; limits are 25 a day and 500 a month (`docs/adr/0019`).

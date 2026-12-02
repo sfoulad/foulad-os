@@ -1,13 +1,13 @@
 /** Address v2 re-review: address book serializer, people's view of orders.get, payment-session delivery guard. */
 const check = jest.fn()
 jest.mock("../address/delivery", () => ({ deliveryAddressCheck: (...a: any[]) => check(...a) }))
-jest.mock("../onboarding/commercial-gate", () => ({ assertCartCommercial: jest.fn(), isSandboxTestCart: jest.fn(async () => false), cartOfPaymentCollection: jest.fn(async () => "cart_1"), tenantsOfCart: jest.fn(async () => []) }))
+jest.mock("../onboarding/commercial-gate", () => ({ assertCartCommercial: jest.fn(), assertCartSandboxAllowed: jest.fn(async () => undefined), isSandboxTestCart: jest.fn(async () => false), cartOfPaymentCollection: jest.fn(async () => "cart_1"), tenantsOfCart: jest.fn(async () => []) }))
 jest.mock("@medusajs/medusa/core-flows", () => ({
   createOrderFulfillmentWorkflow: jest.fn(), refundPaymentWorkflow: jest.fn(), updateCartWorkflow: jest.fn(),
   getOrdersListWorkflow: () => ({ run: async () => ({ result: [order] }) }),
 }))
 jest.mock("../scope", () => ({ TenantScope: { salesChannelIds: async () => ["sc_1"] }, assertScopedOrder: async () => undefined, vendorOrderShares: async () => null, vendorProductIds: async () => [] }))
-jest.mock("../offline-payments", () => ({ OFFLINE_PROVIDER_ID: "pp_offline", balanceOf: async () => ({ records: [] }), balanceView: () => null, recordsView: () => [], OFFLINE_METHODS: [], checkoutOfflineMethods: async () => [] }))
+jest.mock("../offline-payments", () => ({ OFFLINE_PROVIDER_ID: "pp_offline", balanceOf: async () => ({ records: [] }), balanceView: () => null, orderPaymentSummaries: async () => new Map(), recordsView: () => [], OFFLINE_METHODS: [], checkoutOfflineMethods: async () => [] }))
 jest.mock("../order-queries", () => ({ orderMeta: async () => new Map(), findOrderIds: async () => ({ ids: [], count: 0 }), orderHistory: async () => [] }))
 import { Modules } from "@medusajs/framework/utils"
 

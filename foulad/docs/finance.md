@@ -11,6 +11,8 @@ Sedra reports money in three separate domains. Their amounts are never added tog
 
 `/sedra/app/admin/finance` and `/sedra/app/admin/analytics` keep their original fields, which are unfiltered. In addition, `/finance` returns `reports.{merchant_sales, subscriptions, marketplace_commissions, sedra_platform}` and `/analytics` returns `report`; both are built with the filters below.
 
+**Marketplace vendor seats.** The business-wide sales and finance reports cover every vendor and the business's own sales, so a vendor seat cannot read them: `GET /businesses/{t}/reports/sales`, `/reports/transactions` and `/reports/marketplace` answer 403 `forbidden` ("Not available to marketplace vendor accounts"), exactly as `finance.sales_report`, `finance.transactions`, `finance.marketplace`, `finance.reconciliation`, `finance.offline_summary`, `reports.product_performance` and `reports.sales_by_channel` do (they are not vendor-aware). A vendor seat's own figures come from `reports.sales_summary`, `reports.daily_briefing`, `reports.business_overview` (attention and counts only), `marketplace.payouts.summary`, `marketplace.vendor_orders.list`, `finance.expenses.*` (its own expenses) and `orders.get` (its own items, amounts and tax lines), the dashboard route, all of which are scoped to the vendor's own share.
+
 ## Filters (the same on every report)
 
 | Filter | Meaning |
@@ -106,3 +108,21 @@ to the previous implementation (kept in `integration-tests/http/fixtures/reporti
 ## Precision
 
 All money is computed with exact decimals (Medusa `MathBN`) and returned as strings with the currency's precision; BHD has 3 decimals.
+
+## Merchant expenses and profit before tax
+
+Merchants record their own expenses (`finance.expenses.*`, `/businesses/{t}/finance/expenses`; contract in
+`docs/contracts/merchant-expenses.md`). They are the merchant's money, never Sedra revenue, and they are not a tax figure.
+
+- Expenses are recorded in the business currency with its decimals. Sums are exact (Postgres `numeric`, then `MathBN`),
+  per currency.
+- An expense has a calendar date in the business timezone. It counts in a period when the start of its date falls in
+  `[from, to)`.
+- `expenses_total`: the business's own expenses in the period (deleted ones excluded; vendor seats' expenses are
+  separate).
+- `net_before_tax = net_sales - expenses_total`, in the same currency only. The sales report and the business overview
+  add these for managers and owners (never for marketplace vendor seats), without changing existing fields.
+- `net_before_tax` is `null` when the sales are filtered by channel, payment method, payment status or category.
+- Test businesses' expenses count only in the sandbox environment.
+- `reporting.ts` is unchanged, so the finance equality suite is unaffected. The fields are added by `withExpenses`
+  (`lib/foulad/expenses.ts`) in the merchant-facing handlers.

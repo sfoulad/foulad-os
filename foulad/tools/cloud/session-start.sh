@@ -7,6 +7,10 @@
 # Session-start pointer for every Sedra engineering agent (local and cloud); the policy itself lives in the skill.
 echo "Sedra: before work, load sedra-quality-gates; check PR ownership and existing evidence (its scripts); routine gate decisions come from the scripts."
 [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] || exit 0
+# EG-001: report whether the pinned engineering skills (v1.14.0) are installed in this cloud session. The
+# environment setup script installs them before Claude starts; this line is the evidence a fresh session records.
+SKILLS_N=$(timeout 30 claude plugin list 2>/dev/null | grep -oE 'sedra-(platform|methodology|engineering|commerce|merchant)@sedra' | sort -u | wc -l || true)
+echo "Sedra skills: ${SKILLS_N:-0}/5 pinned plugins installed (v1.14.0)$([ "${SKILLS_N:-0}" = 5 ] || echo '; see /tmp/sedra-skills-setup.log and foulad/docs/environment-inventory.md')"
 
 REPO="${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "$0")/../../.." && pwd)}"
 BACKEND="$REPO/foulad/apps/backend"

@@ -2,7 +2,7 @@
 /**
  * Sedra customer accounts acceptance (test addresses and QA Shop only): passwordless email sign-in, one account across
  * stores, profile, Bahrain-format addresses, signed-in checkout saved to the account, My Account orders (store and
- * central views), payment and delivery status, cancellation requests, isolation between customers, wishlist,
+ * central views), payment and delivery status, cancellation requests (and the business's view of them), isolation between customers, wishlist,
  * marketing consent, cart recovery, sign-in methods (last one protected), guest-order claim with a proved email,
  * store sign-in handoff (PKCE), data export and account deletion.
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... node customer-accounts-acceptance.mjs
@@ -133,6 +133,27 @@ await check("cancellation request goes to the business; nothing is cancelled aut
   assert(twice.status === 409, `second request ${twice.status}`)
   const ro = await me(ctx.A.token, `/account/orders/${ctx.order.id}/reorder`)
   assert(ro.json.items.length === 1, "reorder items")
+})
+
+await check("the business sees the request (assistant API, same capabilities as the app and MCP); notes stay internal; deciding is a proposal", async () => {
+  const OP = S.api_clients.operator.token // manager on qa-shop (QA only)
+  const inv = (cap, input, write = false) => http("POST", `/sedra/agent/invoke/${cap}`, { token: OP, body: { tenant: "qa-shop", input, ...(write ? { idempotency_key: `creq-${rid()}` } : {}) } })
+  const list = await inv("orders.customer_requests.list", { order_id: ctx.order.id })
+  const req = list.json?.data?.requests?.find((r) => r.kind === "cancel")
+  assert(list.status === 200 && req && req.status === "requested" && req.assigned_to?.key === "sales" && req.reason === "Ordered by mistake", JSON.stringify(list.json).slice(0, 300))
+  const og = await inv("orders.get", { id: ctx.order.id })
+  assert(og.json?.data?.open_customer_requests === 1 && og.json.data.customer_requests?.[0]?.id === req.id, `orders.get summary ${JSON.stringify(og.json?.data?.customer_requests)}`)
+  const note = `QA internal note ${rid()}`
+  const up = await inv("orders.customer_requests.update", { order_id: ctx.order.id, request_id: req.id, status: "in_review", note }, true)
+  assert(up.status === 200 && up.json.data.status === "in_review" && up.json.data.notes.some((n) => n.text === note), JSON.stringify(up.json).slice(0, 300))
+  const dec = await inv("orders.customer_requests.decide", { order_id: ctx.order.id, request_id: req.id, decision: "accept", reason: "QA: proposal only" }, true)
+  assert(dec.status === 202 && dec.json.status === "pending_approval", `decide by an assistant ${dec.status} ${JSON.stringify(dec.json).slice(0, 200)}`)
+  const mine = await me(ctx.A.token, `/account/orders/${ctx.order.id}`, { store: true })
+  const r = mine.json.requests.find((x) => x.id === req.id)
+  assert(r && r.status === "in_review" && mine.json.status !== "canceled", JSON.stringify(mine.json.requests))
+  assert(!JSON.stringify(mine.json).includes(note) && !JSON.stringify(mine.json).includes("api_client"), "shopper sees no internal note or staff ids")
+  const store = await http("GET", `/store/orders/${ctx.order.id}`, { token: ctx.A.token, pk: PK })
+  assert(store.status !== 200 || (!JSON.stringify(store.json).includes(note) && !store.json.order?.metadata?.sedra_customer_requests), "store order route leaks staff request data")
 })
 
 await check("cancellation is once-only under concurrency: 8 simultaneous requests on a fresh order -> exactly one accepted, the rest 409", async () => {

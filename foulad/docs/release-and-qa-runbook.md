@@ -260,6 +260,7 @@ identity that production confines to test businesses (not a platform admin).
 | merchant-ai-acceptance | `DEV_AUTH_SECRET`, `SECRETS`, `ALLOW_DEMO_MUTATIONS`, `SUPERADMIN_EMAIL` | `api_clients.operator.token` |
 | offline-payments-acceptance | `DEV_AUTH_SECRET`, `SECRETS`, `ALLOW_DEMO_MUTATIONS`, `SUPERADMIN_EMAIL` | `tenants.qa-shop.publishable_key`, `api_clients.operator.token` |
 | payments-acceptance | `DEV_AUTH_SECRET`, `SECRETS`, `ALLOW_DEMO_MUTATIONS`, `SUPERADMIN_EMAIL`, `PLATFORM_ADMIN_TESTS` | `tenants.qa-shop.publishable_key`; same tenant allow-list as app; removes the members it invited |
+| purchase-journey-acceptance | `DEV_AUTH_SECRET`, `SECRETS`, `ALLOW_DEMO_MUTATIONS`, `SUPERADMIN_EMAIL` | `tenants.{qa-shop,qa-market}.publishable_key`, `api_clients.operator.token`; drives the live QA storefronts (sedra.one/qashop, /qamarket) through a private preview link and posts only to those addresses; keeps one delivered and paid cash-on-delivery order per run, cancels the rest; keeps the sold-out fixture product `qa-shop-journey-sold-out` |
 
 So production acceptance needs exactly **two** credentials: the QA sign-in secret, and the operator API client
 token (`api_clients.operator`; the production suites use it on qa-shop only, and address-acceptance checks that it

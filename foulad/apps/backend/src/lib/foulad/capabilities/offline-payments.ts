@@ -1,7 +1,9 @@
 import { z } from "zod"
+import { writeTenantSettingKeys } from "../tenant-settings"
 import { Modules } from "@medusajs/framework/utils"
 import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
+import { hasRole } from "../authz"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import {
   OFFLINE_METHOD_IDS, attachReceipt, balanceOf, balanceView, confirmPayment, listRecords, offlineMethodsView, recordPayment, recordRefund,
@@ -125,14 +127,36 @@ const MethodPatch = z.object({
   bank: Bank.nullable().optional(),
 }).strict()
 
+/** People: owners only. An AI proposal is decided by an owner and runs as that owner (humanApproval). */
+const assertOwnerFor = (ctx: any) => {
+  if (!hasRole(ctx.actor, ctx.tenantId!, "owner")) {
+    throw new FouladError("tenant_forbidden", `Not authorized for business "${ctx.tenantId}" with role >= owner`)
+  }
+}
+/** Bank account details are never set by AI or integrations (they decide where customers send money). */
+const refuseBankFromProposal = (ctx: any, i: any) => {
+  const viaAi = ctx.actor.type !== "user" || !!ctx.approvedExecution
+  if (viaAi && Object.values(i.methods ?? {}).some((m: any) => m && m.bank !== undefined)) {
+    throw new FouladError("forbidden", "Bank account details are changed by the owner in the Sedra app", { reason: "bank_details_human_only" })
+  }
+}
+
 defineCapability({
   name: "payments.offline_methods.set",
   title: "Change offline payment methods",
-  description: "Turns offline payment methods on or off and sets their labels, customer instructions and bank transfer details. Only enabled methods that fit the chosen delivery option are offered at website checkout. Owners only. Supports dry_run.",
-  action: "write", scope: "orders:write", minRole: "owner", tenantScoped: true, humanOnly: true,
+  description: "Turns offline payment methods (cash on delivery, cash at pickup, bank transfer, card terminal, cash in store) on or off and sets their labels and customer instructions. Only enabled methods that fit the chosen delivery option are offered at website checkout. Owners only. AI assistants and integrations can only PROPOSE a change: the call creates an approval request and nothing changes until an owner approves it in the Sedra app (it then runs as that owner). Bank transfer details are set by the owner in the Sedra app only. Online payment providers are never changed here. Supports dry_run.",
+  action: "write", scope: "orders:write", minRole: "manager", tenantScoped: true, humanApproval: true,
   input: z.object({ methods: z.object(Object.fromEntries(OFFLINE_METHOD_IDS.map((m) => [m, MethodPatch.optional()]))).strict() }).strict(),
-  preview: async (_ctx, i) => ({ will_change: Object.keys(i.methods) }),
-  handler: async (ctx, i) => ({ methods: await setOfflineMethods(ctx.container, ctx.tenantId!, i.methods as any) }),
+  preview: async (ctx, i) => {
+    if (ctx.actor.type === "user") assertOwnerFor(ctx)
+    refuseBankFromProposal(ctx, i)
+    return { will_change: Object.keys(i.methods), changes: i.methods }
+  },
+  handler: async (ctx, i) => {
+    assertOwnerFor(ctx)
+    refuseBankFromProposal(ctx, i)
+    return { methods: await setOfflineMethods(ctx.container, ctx.tenantId!, i.methods as any) }
+  },
 })
 
 /* ---------------------------------------------------------------- team permissions */
@@ -170,8 +194,7 @@ defineCapability({
     const [m] = await tenants.listTenantMembers({ id: i.member_id, tenant_id: t.id, actor_type: "user" }, { take: 1 })
     if (!m || m.vendor_id) throw new FouladError("not_found", "Team member not found in this business")
     if (m.role === "owner") throw new FouladError("conflict", "Owners always hold every permission", { reason: "owner_permissions_fixed" })
-    const settings = { ...(t.settings ?? {}), permission_overrides: withOverride(t, i.permission as any, m.actor_id, i.allowed) }
-    await tenants.updateTenants({ id: t.id, settings })
+    const settings = await writeTenantSettingKeys(ctx.container, t.id, { permission_overrides: withOverride(t, i.permission as any, m.actor_id, i.allowed) })
     return { member_id: m.id, user_id: m.actor_id, role: m.role, permissions: memberPermissions({ ...t, settings }, m.actor_id, m.role) }
   },
 })

@@ -280,9 +280,14 @@ describe("spending controls and abuse limits (nothing is sent once a limit is re
   it("the burst window slides: the previous 10-minute bucket still counts", async () => {
     const c = container({ sms_enabled: true, burst_limit: 2, daily_limit: 100, per_ip_hour: 100, per_ip_day: 100 })
     const store = memoryCounterStore(); setCounterStoreForTests(store)
+    // Pin the clock to 1 minute into a bucket: the previous bucket's weight is 0.9. Unpinned, a run in the last
+    // ~24 s of a bucket weighted it below the limit and the test failed at random.
     const i = Math.floor(Date.now() / 600_000)
-    store.rows.set(`g:burst:${i - 1}`, { n: 50, end: Date.now() + 600_000 }) // a burst just before this bucket
-    await expect(start(c, bh())).rejects.toMatchObject({ details: { reason: "phone_sms_paused" } })
+    const now = jest.spyOn(Date, "now").mockReturnValue(i * 600_000 + 60_000)
+    try {
+      store.rows.set(`g:burst:${i - 1}`, { n: 50, end: Date.now() + 600_000 }) // a burst just before this bucket
+      await expect(start(c, bh())).rejects.toMatchObject({ details: { reason: "phone_sms_paused" } })
+    } finally { now.mockRestore() }
   })
   it("junk reCAPTCHA gives the shared unattributed SMS slot back, but every assessment counts (billed) and is capped per source", async () => {
     const c = container({ sms_enabled: true, burst_limit: 100, unattributed_per_hour: 3, assessments_unattributed_per_hour: 6 })

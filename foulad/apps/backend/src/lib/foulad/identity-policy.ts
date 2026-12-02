@@ -106,8 +106,8 @@ export function linkRequired(provider: string, settings = true) {
     ? `A Sedra account already uses this email. Sign in with your usual method, then add ${name} from My Profile.`
     : `A Sedra account already uses this email. Sign in with the method you used before.`
   const ar = settings
-    ? `يوجد حساب في سدرة بهذا البريد الإلكتروني. سجّل الدخول بطريقتك المعتادة، ثم أضف ${name} من ملفي الشخصي.`
-    : `يوجد حساب في سدرة بهذا البريد الإلكتروني. سجّل الدخول بالطريقة التي استخدمتها من قبل.`
+    ? `يوجد حساب في سيدرا بهذا البريد الإلكتروني. سجّل الدخول بطريقتك المعتادة، ثم أضف ${name} من ملفي الشخصي.`
+    : `يوجد حساب في سيدرا بهذا البريد الإلكتروني. سجّل الدخول بالطريقة التي استخدمتها من قبل.`
   return new FouladError("conflict", en, { reason: "link_required", cause: "email_not_authoritative", provider: p }, { en, ar })
 }
 

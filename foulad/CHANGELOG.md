@@ -1,5 +1,358 @@
 # Sedra changelog
 
+## Unreleased (D16 PR 4: Arabic and RTL consistency, accessibility and Lighthouse evidence; storefront only)
+
+- Storefront, digits (criterion 7): one digit system for every number and date on Arabic pages, set per business by `tenant.numerals` (`arab` or `latin`; Core does not send it yet, so every store uses the default, `arab`, until it does). It is held per request (AsyncLocalStorage, `nodejs_compat`) so concurrent requests never mix. The footer year, account dates and the product quantity field follow it; a quantity typed in Arabic-Indic digits is accepted. Merchant-written text (pickup address, hours) is shown as written.
+- Storefront, visual: feature icons and the verification and confirmation marks are one line-icon set (no emoji or text glyphs); product photo frames are filled on phones (`cover`, 4:3, no more small start-aligned photo); feature item titles are h2 (heading order).
+- Search, sort and filter views are ordinary crawlable pages (Lighthouse scores their SEO, and both a robots meta and a robots.txt rule fail `is-crawlable`); they consolidate on the list's canonical. An empty category stays `noindex`.
+- Evidence (criterion 3): `test/evidence/` runs axe-core 4.10 and Lighthouse 12.8.2 against a local storefront on 8 page types x EN/AR; results in `docs/evidence/d16/`. `@axe-core/playwright` 4.10.2 added as a dev dependency (open source, test only).
+- No contract, API or Core change.
+
+## Unreleased (D16 PR 3: search, discovery, metadata and structured data)
+
+- Core, additive: `GET /store/sedra/search?q=&category_id=` (and `/store/foulad/search`) returns a page of ids (`limit` 1..200, default 100, `offset`; `{ product_ids, count, limit, offset, has_more, truncated }`, 429 `rate_limited` with Retry-After above 120 requests a minute per business and address) for the publishable key's business only (`TenantScope.productIds`, published products): Arabic-aware matching over English and Arabic titles and descriptions, handle and SKU, with Arabic folding (alef forms, ya and alef maqsura, ta marbuta, diacritics, tatweel, Arabic-Indic digits). No new reason codes. Medusa's `/store/products` is unchanged. Not yet deployed: the storefront falls back to Medusa's own `q` filter while the route is absent.
+- Storefront, discovery (criterion 1): `/products` uses it, shows 24 per page with Previous/Next, an in-stock-only filter and a price sort applied to the whole result (in-stock first, each group exactly by price); an unknown category is a 404; search, sort and filter views are `noindex`.
+- Storefront, metadata (criterion 2): the default language lives at the clean URL and the other at `?lang=`; every page declares itself canonical, lists en, ar and x-default (reciprocal), and carries og and Twitter tags with an image (product photo, else site image, else logo). A page without a merchant description gets a generated one; the site-wide description is the home page's only. Preview tokens are no longer echoed into any URL or link. A page without a favicon gets a derived one (no more 404). Product JSON-LD has no null or empty field and carries the cheapest real delivery option; breadcrumbs on products and categories; Store JSON-LD adds the profile address. The sitemap lists categories, content pages and every product (paged reads, `lastmod`, language alternates).
+
+## Unreleased (D16 PR 2: merchandising and price clarity; storefront only)
+
+- Storefront, merchandising (criterion 8): every product page has a related-products rail (same category, in stock first, at most four, the product itself excluded; a product without a category gets the store's newest in-stock products). Sold-out products only follow an in-stock one and a rail with nothing orderable is hidden. Collections, the default home and the product list read the catalog maximum and put in-stock products first before cutting to the limit, so sold-out products no longer lead; curated `product_ids` picks keep the merchant's order. Cost: one more cached catalog read and one live stock read per product view.
+- Storefront, price clarity (criterion 6): the shipping row of the cart and checkout summary reads "Calculated next" until a delivery option is chosen (it showed 0.000). A price-basis statement on the product page, cart and checkout summary comes from Core's `vat_registered` and `charges_vat`: "Prices exclude VAT. VAT is added at checkout." for a business that charges VAT, "No VAT is charged." for one that is not registered, and nothing when Core does not say.
+- No contract, API or Core change.
+
+## Unreleased (D16 PR 1: phone navigation and named states; storefront only)
+
+- Storefront, phones: a no-JavaScript menu (`<details>`) in the header lists the shop and the site's header links, which were hidden below 761 px. Header logo, footer links, chips, quantity steppers, FAQ and delivery summaries, and the Remove button are at least 44 px; the search page has an h1; every page title names the store; empty-listing, cart, checkout and account pages are `noindex` (meta and `X-Robots-Tag`).
+- Storefront, named states (D16 criterion 5): one `EmptyState` (heading, one sentence, one recovery action) for the empty cart, no search results (with category suggestions), empty category, and the account's empty orders, wishlist and addresses; the cart flags a line above the available stock with "Change to N" and a sold-out line with its Remove button. The other states (404, 500, 503, sold out, out-of-stock option, store closed, coming soon, declined payment) are unchanged and now covered by EN/AR goldens (`test/golden/state-*.html`).
+- No contract, API or Core change. No new script, cookie or tracking.
+
+## Unreleased (engineering skills v1.14.0 pin)
+
+- Cloud sessions: the pinned Sedra Agent Skills move from v1.13.0 to v1.14.0 (`.claude/settings.json`, commit `e4d6028`, tag `v1.14.0`). The SessionStart hook reports `Sedra skills: N/5 pinned plugins installed (v1.14.0)`. The same five plugins stay enabled. The environment setup script must archive the same commit (`docs/environment-inventory.md`); that is an environment change the owner applies. No runtime or product change.
+
+## Unreleased (automatic image sizes and mobile LCP, D14)
+
+- Catalog photo sizes are made automatically. A new subscriber on `product.created` / `product.updated` (`subscribers/catalog-image-sizes.ts`) and an hourly repair job `foulad-catalog-image-repair` (`jobs/catalog-image-repair.ts`) write the missing `-w480|960|1600.webp` next to each imported catalog photo, reusing `lib/foulad/catalog-images.ts` (derived keys only, originals never touched; the operator script is unchanged). Hourly the job covers products changed in the last 48 hours, at 03:xx UTC the whole catalog; at most 600 images per run. No migration. Both are no-ops without `MEDIA_INGEST_URL` / `MEDIA_INGEST_TOKEN` and stop with `CATALOG_IMAGES_AUTO=0`. `optimiseCatalogImages` takes an optional `concurrency`; `liveCatalogImageDeps` an optional product/time scope. Check: `tools/e2e/catalog-images-acceptance.mjs` (read-only; qa-shop must report 0 missing).
+- Storefront, first screen: the first product card (home, list, carousel) loads eagerly at high priority and the second eagerly; the first image-bearing section among the first three is the lead. An overlay hero image is now a real `<img>` with 480/960/1600 sources, high priority and a head preload (before: a CSS background without sources). A hero with a section background colour keeps the CSS background. Product-card `sizes` follow the layout: the editorial layout is one page-wide column on phones (was assumed half the screen), carousels use their 220 to 260 px columns, and the Theme Store collection variants use their own column counts (`cardSizes()`).
+- Storefront, fonts: with `INLINE_FONTS=1` (set on all four environments) the Worker inlines the `@font-face` rules (rebuilt from validated fields, `font-display: swap`, edge-cached 6 hours) and preloads the shopper's language's regular face instead of linking Google's blocking stylesheet; it falls back to the link when the rules are not available. The CSP is unchanged and no JavaScript was added (ADR 0006).
+- Storefront, Core reads (server response time): the edge cache of public reads (tenant, site, categories, product lists, delivery options) never stored anything in production-shaped traffic. Core answers each of those with `Vary: x-publishable-api-key, accept-encoding` (its compression layer adds the second field) and the Worker refused every `Vary` except the key and `Origin`, so every call was a miss (only the verification read, which is not compressed, was cached). `accept-encoding` is now accepted (the Worker's fetch decodes the body, so the stored text is the same whatever was negotiated). Rules, TTLs (60 s with stale-while-revalidate, categories 120 s, products 30 s) and keys are unchanged. Local measurement against the real Core: the 4 cacheable reads drop from about 150 to 300 ms each to 0 ms on a repeat view, leaving only the live stock read. The site answer is now stored only when it is `published` (a preview or an offline `unpublished` answer always reads live). The product page starts the payment-method reads (for the can-order check) with its first round instead of after the product. HTML stays `private, no-store`; carts, customers, orders, signed-in reads, `preview`, `campaign_preview`, `cart_id`, `token` and every non-GET still bypass.
+- Not included: the anonymous HTML cache (parked PRs #75 and #94); documents stay `private, no-store`. Docs: `docs/storefront.md` (Images and mobile LCP), `docs/deployment.md`, `docs/environment.md`.
+- Test impact: the seven legacy-theme golden pages change (card `sizes`, one CSS rule); regenerate with `UPDATE_GOLDEN=1 node --test test/theme-golden.test.mjs` after merging other golden changes.
+
+## Unreleased (D6 campaign opportunities: the marketing specialist's deterministic recommendation)
+
+- Fix (QA harness): `campaign-opportunities-acceptance.mjs` read the opportunity list as `data` instead of `data.opportunities`, so `check` and `cleanup` crashed on production (owner-run D6 check, 2026-12-02). Test tooling only.
+- New model `foulad_campaign_opportunity` in the `foulad_campaign` module (generated migration `Migration20261201150359`; unique on business + occurrence).
+- New job `sedra-campaign-opportunities` (every 15 minutes, behind `SEDRA_CAMPAIGNS`, unset = off): once a day, one opportunity per upcoming calendar occurrence inside the business's lead days, built only from its stock, best sellers (last 90 days and last year's event window), maximum discount, promotions and website status; every proposal line cites evidence; out-of-stock and unpublished products are never proposed; an offer only up to `max_discount_pct` (none by default). Works with the Living Office and Business Workspace flags off; no AI.
+- Notifications `campaign_opportunity` (sender `marketing`): one at creation and a day-before reminder at 10:00 business time if still open or its campaign is unscheduled; exactly once across workers (insert on conflict, conditional `update ... where notified_d1_at is null`). `requires_action` clears on convert, dismiss, expiry, and when the campaign is scheduled or cancelled.
+- Capabilities and app routes: `campaigns.opportunities.list` / `.get` (viewer), `.convert` (manager; assistants may convert to a DRAFT campaign), `.dismiss` (manager, people only). Contract: docs/app-api.md "Campaign opportunities".
+- `productPerformance` and `websiteStatus` are exported from `capabilities/intelligence.ts` (unchanged behaviour for every report).
+- New qa-shop production check `tools/e2e/campaign-opportunities-acceptance.mjs` (`seed`, `check`, `cleanup`): Living Office off, one opportunity and one notification per occurrence, no duplicate or premature D-1 reminder, out-of-stock products never proposed. QA Shop only.
+
+## Unreleased (Build 16: self effective-permissions read)
+
+- Additive: `GET /sedra/app/me` `businesses[].permissions`, `GET /sedra/app/businesses/{t}/experience` `permissions` and `tenant.config.get` `your_permissions` return the signed-in identity's own effective business permissions (`payments.record`, `payments.confirm`, `payments.refund_record`, `payments.reverse`, `expenses.record`) as `{ allowed, source }`, so Sedra Apple can hide actions the person cannot use. Read-only, own record only; enforcement is unchanged. MCP parity through `tenant.config.get` (machines report `source: machine`, never allowed).
+
+## Unreleased (Build 16: notification inbox archive)
+
+- Additive: `POST /sedra/app/notifications/archive { ids?, all?, tenant_id?, specialist?, before?, include_action_required? }` (and `/foulad/...`) returns `{ archived }`. It soft-deletes only the caller's own inbox items, which then leave `GET /notifications`, `unread_count` and `/notifications/summary`. Unresolved action-required items (pending approvals) are skipped unless `include_action_required: true`. Idempotent; another person's ids match nothing. Sedra Apple device tests can start from a known inbox.
+
+## Unreleased (D12: product text validation target)
+
+- Additive capability `catalog.products.validate_text` (read-only, operator, vendor-aware, MCP yes): validates a drafted product title or description (English and Arabic) without saving: plain text only, limits, advisory warnings, `changes` against an existing product, `normalized_patch` for `catalog.products.update`. Prerequisite of `marketing.product_description_draft@1` (Sedra Apple Build 16+). Contract: `docs/contracts/product-text-validation.md`. `docs/mcp-coverage.md` regenerated (249 capabilities; only the new row and the totals changed).
+
+## Unreleased (D12: two more Living Workforce skills on existing capabilities)
+
+- Two deterministic skills on the existing engine, behind `SEDRA_LIVING_WORKFORCE` (off in production) and off for every business until a manager or owner enables them: `manager.large_order_review` (Khalid; reads `orders.list`; one alert per large open order, business currency only; resolves when ready, fulfilled or canceled) and `marketing.product_content_check` (Noor; reads `catalog.products.search`; one alert per published product without a photo or description; daily; never edits a product). Read-only, no model call, zero running cost. They appear in `workforce.skills.list` (additive) with en/ar text and parameters (`amount`; `check_images`, `check_description`, `min_description_length`). Covers catalogue ids `manager.large_order_review@1` and `marketing.product_content_check@1`.
+
+## Unreleased (owner-approved test cart clean-up, report first)
+
+- Run-once migration script `foulad-test-carts-cleanup-2026-12-02` for the six abandoned test carts a storefront assessment left on Foulad Store on 2026-12-02. First deploy only reports (empty approved list): per candidate cart it logs the id, created_at, line-item count, product handles and the booleans of the real-data proof (email null or `@example.com`, no customer, phones null or the fake number), plus `foulad-test-carts-cleanup: candidates=N verified=N approved=N applied=N`. It never logs an email, phone or address. A later apply step (new script name, explicit approved ids) soft-deletes only verified, approved carts; more than 10 candidates is refused.
+
+## Unreleased (D15 slices 5 and 6: sign-in UI, reconfirmation UI, default legal templates; flag off by default)
+
+- Storefront, behind `SEDRA_CUSTOMER_AUTH_V2` (Core announces it; flag off = the earlier pages). ADR 0019.
+- Premium mobile-first sign-in in English and Arabic: mobile number first (international, defaulting to the merchant's country), Apple and Google as alternatives; no email, password or guest entry. The code step is a page of its own with `autocomplete="one-time-code"`, WebOTP where supported, a resend countdown and translated errors; its only script is one nonce script with no third-party host. No tracking or analytics added.
+- The cart is kept through sign-in: the store returns the shopper to the page they left (checkout) after the central sign-in, with the guest cart attached to the account.
+- Session cookies (`fos_ct`, `sedra_ct`): 30 days for a v2 token (14 otherwise), renewed when used after a day, dropped after 90 days from the real sign-in.
+- Claim an earlier account at `/account/earlier` (password or mailed code); checkout review shows Core's revalidated total and sends the confirmation; a changed total sends the shopper back with the EN/AR explanation (nothing ordered or charged).
+- Additive: `GET /store/sedra/carts/:id/checkout-policy` also carries `customer_auth_v2`.
+- Default legal templates (terms, privacy, bundle): no guest wording; sign-in, no automatic merging, 30/90 day session, 24 month inactivity closure, 12 month sign-in security records.
+- Deploy: the storefront Worker needs a deploy (protected, owner approval) and the flag stays off until the owner enables it.
+
+## Unreleased (D15 criterion 8 and booking deposits; flag off by default)
+
+- Behind `SEDRA_CUSTOMER_AUTH_V2` (off: unchanged). ADR 0019.
+- Booking deposits need a signed-in customer (no guest payment bypass): booking payment start, payment sessions on a collection without a cart, and deposit capture; the engine refuses a deposit booking without a customer. A guest hold follows the person who signs in (booking token as proof). Bookings with no online payment stay open to guests.
+- Additive: `POST /store/sedra/carts/:id/checkout-confirmation` (and `/foulad`): revalidates prices, discounts, tax, delivery fees and stock and returns a snapshot plus a one-time token. Payment-session creation and `POST /store/carts/:id/complete` require it in `X-Sedra-Checkout-Confirmation`; a change answers 409 `total_changed`, `stock_changed`, `payment_amount_changed` or `confirmation_required` with an EN/AR explanation and a fresh confirmation (nothing ordered or charged). The payment amount always equals the revalidated total (cash on delivery included). Completion is idempotent and concurrency-safe (lock per cart plus a re-check in the completion workflow hook).
+
+## Unreleased (D15 slices 3 and 7: SMS plan, international numbers, QA path; flag off by default)
+
+- Behind `SEDRA_CUSTOMER_AUTH_V2` (off: unchanged). ADR 0019.
+- SMS plan enforced by Core: at most 25 a day and 500 a month (stored limits above are cut, administrators cannot raise them: `sms_cap_exceeded`); existing per-number and abuse limits stay. Additive: the platform-admin overview carries `plan` with the 50/80/100% thresholds, and each threshold is recorded once a month (`platform.shopper_phone.usage_threshold`).
+- International numbers: with the flag on the default allows Bahrain (+973) only (flag off: the six GCC countries, unchanged); new SMS setting `extra_countries` (default none, platform admin) adds any other country; the phone field defaults to the merchant's country (`GET /sedra/customer/auth/phone/config` with a store key).
+- QA path: only `settings.test_business = true` businesses count a test-only phone method as live and accept a Firebase test number as a verified contact; accounts made with a test number are QA identities. Real businesses never do.
+
+## Unreleased (D15 slices 2 and 4: identity, claims, sessions, data lifecycle; flag off by default)
+
+- All behind `SEDRA_CUSTOMER_AUTH_V2` (off: unchanged). ADR 0019, `docs/privacy-retention.md`.
+- No silent join: a sign-in never joins an account by email; a proven-email conflict gets its own account and `claim_available: true`.
+- Phone sessions see their own account's history (dormant numbers still cannot enter an account); a phone verified by SMS is a strong, recent proof; export, deletion, correction and other `phone_strong` routes need a strong sign-in within 10 minutes for every session type.
+- Additive: `POST /sedra/customer/account/claim/earlier` and `claim/email-code` (two proofs, no merge of accounts with orders, audited). A mailed code never claims an account whose address was never proven (`claim_email_unproven`); wrong proofs are limited durably per account (`claim_locked`). `claim-orders` also matches a verified phone, only to orders carrying that verified number (never a delivery phone).
+- Session: 30 days rolling, 90 days maximum; refresh answers 401 `session_expired` after 90 days.
+- New daily job `sedra-customer-lifecycle`: inactive accounts closed after 24 months with a 30 day notice (orders kept), sign-in security records purged after 12 months, legal/security hold supported. The job may write only `customer` markers, customer sign-in audit entries and SMS counters (allowlist enforced and tested): orders, payments, refunds, payment records, invoices, receipts, reservations and the audit entries tied to them are never deleted or anonymised. The notice goes by verified email only (no SMS); an account without a verified email (phone only) is never auto-closed (owner decision); it can still ask for deletion with a strong sign-in.
+
+## Unreleased (D15 slice 1: customer authentication v2, checkout policy; flag off by default)
+
+- New release flag `SEDRA_CUSTOMER_AUTH_V2` (default off; only the exact value `1` turns it on). Off: every behaviour below is unchanged, including guest checkout as the platform default. Nothing in this change activates a method, a paid service or a configuration. ADR 0019.
+- Flag on, checkout: every checkout needs an authenticated customer with a verified contact. `resolveCheckoutPolicy` ignores the business's `guest_checkout` setting (reported as `business_setting`, `source: "platform_policy"`), a cart that belongs to no business follows the same rule, and the three enforcement points (payment session, `POST /store/carts/:id/complete`, the `completeCartWorkflow` validate hook) refuse guests. With no operational method (phone, Apple, Google) checkout is refused with `sign_in_unavailable`, never opened to guests. In-person device vending carts stay exempt.
+- Flag on, merchants: `checkout.settings.set { guest_checkout: true }` is refused (`guest_checkout_not_available`); `false` and `null` store nothing and return the platform policy.
+- Flag on, retired for customers (API): `POST /sedra/customer/auth/email/{start,verify}` (and `/foulad` aliases), the stock customer password routes `/auth/customer/emailpass*` and customer self-registration `POST /store/customers` answer 403 `customer_sign_in_method_retired`. Merchant, vendor and platform sign-in (`/auth/user/emailpass`, the app email-code namespace) are untouched.
+- Additive: `GET /sedra/customer/auth/providers` carries `customer_auth_v2` (and, with the flag on, reports `email: false` with reason `not_offered_to_customers`); `GET /store/sedra/carts/:id/checkout-policy` and `checkout.settings.get` carry `customer_auth_v2`; `source` can be `platform_policy`; `password_registration` is false with the flag on.
+- Storefront: reads `customer_auth_v2` from the providers answer; with it on the sign-in page has no password link, no email form and no "continue as guest", and `/account/register` and the password login go back to the sign-in choices.
+- Not in this slice: linking and auto-join, international numbers, migration and claims, the new sign-in UI, legal templates, the QA path (D15 slices 2 to 7).
+
+## Unreleased (dependency security hygiene, D13)
+
+- Security. Shipped dependency advisories closed (`npm audit` reports 0 for the backend, the MCP gateway and the storefront; before: backend 1 high and 62 moderate, gateway 3 high, storefront 3 high, 0 critical).
+- Backend: `sharp` ^0.34.5 -> ^0.35.5 (locked 0.35.6; libvips and libheif advisories; used for media and catalog image processing only, supersedes Dependabot PR 28). `glob` is pinned to 14.0.6 under `@medusajs/cli`, `@medusajs/framework` and `@medusajs/admin-bundler` through scoped `overrides` (Medusa 2.23.1 pins glob 14.0.2 exactly; glob 14.0.2 to 14.0.5 has the `ignore` brace-expansion advisory GHSA-qxr8-q827-836c). The override is scoped so test-only tools keep their own glob 7. Remove it when Medusa ships glob 14.0.6 or later.
+- MCP gateway and storefront: `ws` pinned to 8.23.1 through `overrides` (wrangler's miniflare pins ws 8.21.0, advisory GHSA-37g9-w4hg-h9qr, memory exhaustion in `ws` 8.0.0 to 8.22.2). Development tooling only: neither Worker bundle contains it.
+- New `docs/security/upstream-alerts-not-shipped.md`: owner decision to keep the upstream Medusa alerts open, with the evidence (Dockerfile and Worker inputs, `npm audit` on the three shipped lockfiles, Worker bundle contents).
+- No runtime behaviour changes. The root `yarn.lock`, `www/` and `packages/` are the upstream Medusa tree: they are not built into any Sedra deployment and the upstream-boundary guard forbids editing them, so their Dependabot alerts and pull requests are not actioned here.
+
+## Unreleased (brand standard in Arabic, and Arabic price separator)
+
+- Brand: the official name is English **Sedra** and Arabic **سيدرا**, everywhere people or AI assistants see it (owner decision 2026-12-02, permanent). The earlier Arabic spelling is replaced in 22 files: MCP gateway strings and consent page, storefront account and engine text, backend error and notification text, AI connection steps, email codes, legal-page templates (privacy, terms, pages bundle), demo data, tests and e2e. The only exception is `docs/naming.md`, which quotes the sidr tree's own word when explaining the name's origin.
+- Guard: `tools/guard/brand-name.test.mjs` (run in `foulad-ci`) fails when the earlier spelling, with or without vowel marks, appears in any tracked file under `foulad/` other than `docs/naming.md`.
+- Fix (launch-blocking, storefront): Arabic prices showed no decimal point, so «١٫٨٠٠ د.ب.» (BHD 1.800) read like «١٨٠٠». `Intl` for `ar-BH` emits U+066B (decimal) and U+066C (thousands), and Tajawal, like other webfonts a merchant can choose, has no glyph for them. Arabic pages now keep Arabic-Indic digits and use an ASCII `.` decimal and `,` group separator, which every font draws and which keeps the digits in reading order: «١.٨٠٠ د.ب.». Fixed once in `money()`; it covers cards, product page, cart, checkout, delivery fees, order and account pages, and service prices.
+- Arabic pages now use one digit system for numbers: stock text («تبقّى ٣ فقط»), result counts, quantities, the cart badge, photo counters, checkout step numbers and service durations go through the new `num()`/`fmt(..., locale)`. Identifiers (order numbers, phone numbers, merchant-entered text) keep their own digits. English pages are unchanged.
+- Tests: formatter unit tests (en and ar, no U+066B/U+066C for any currency), a Tajawal glyph-coverage check, and a Chromium test with iPhone 13 emulation (`npm run test:browser` in `apps/storefront`) that renders real Worker pages with Tajawal and asserts the separator has non-zero width and is drawn by Tajawal. Storefront golden files for Arabic themes were regenerated (digits and separator only).
+- Deploy: the storefront Worker needs a deploy for the price fix to reach shops (protected, owner approval). Backend, MCP gateway and legal-template changes ship with their normal deploys.
+
+## Unreleased (EG-001: engineering skills in cloud sessions)
+
+- Cloud sessions: the SessionStart hook reports `Sedra skills: N/5 pinned plugins installed (v1.13.0)`. The pinned skills are installed by the environment setup script, before Claude starts (`docs/environment-inventory.md`).
+
+## Unreleased (D11 Living Workforce engine, wave 1)
+
+- One shared, server-side engine for every specialist (`lib/foulad/workforce`, module `foulad_workforce`, job
+  `sedra-living-workforce` every 5 minutes, subscriber on order, payment, preparation, approval and inventory events),
+  behind the new release flag `SEDRA_LIVING_WORKFORCE` (unset = off). Every skill is off per business until a manager
+  enables it.
+- Test businesses (qa-shop): workforce notifications go through `notifyUsers`, so the QA isolation of #142 applies (only
+  QA identities are notified); the specialists' system actors read their own test business's approvals to monitor them,
+  and `workforce.specialists.status` hides approvals of a test business from non-QA callers.
+- CI: `test:integration:http` runs with a 6 GB Node heap. The suites share one process (`--runInBand`) and the run had
+  reached the default 4 GB limit (out of memory, exit 134) once two more suites were added.
+- Engine guarantees:
+  - schedule and deadline triggers, and event triggers coalesced per 30-second window with a trailing run;
+  - exactly-once runs (unique per business, skill and trigger) and threshold episodes (one open episode per subject
+    across specialists, which fires once, escalates once per level and re-arms when cleared);
+  - persisted run state with leases, retry with backoff (1, 5 and 15 minutes, 3 attempts) and recovery of runs whose
+    worker died;
+  - least-privilege system actors (`sedra_workforce:<tenant>:<role key>`, channel `workflow`; sensitive
+    capabilities can never be declared);
+  - a daily notification budget per business, token accounting on every run, and dry runs recorded as such.
+- Five deterministic skills:
+  - `inventory.stock_watch`;
+  - `sales.preparation_watch`;
+  - `finance.unpaid_followup`;
+  - `manager.approvals_watch`;
+  - `manager.daily_briefing`, with an optional AI focus line, off by default, through the native-AI controls.
+  - All text is bilingual (en/ar).
+- Capabilities (Sedra app and MCP): `workforce.specialists.status` (what each specialist is doing now, completed,
+  needs attention, outcomes), `workforce.skills.list`, `workforce.runs.list`; people only: `workforce.skills.configure`,
+  `workforce.skills.run` (`dry_run` or `execute`).
+- Notifications: new type `workforce` and preference category `workforce`, with `data.sender_role` and `data.i18n`.
+- Shared files: `Actor.type` adds `system`; `CapabilityContext.channel` adds `workflow`; `featureEnabled` adds
+  `living_workforce`.
+- Migration `Migration20261201154659` (generated) creates `foulad_workforce_skill`, `foulad_workforce_episode` and
+  `foulad_workforce_run`.
+- Readiness report for Business Workspace and Living Office: docs/reports/business-workspace-living-office-readiness-2026-12-01.md.
+
+## Unreleased (vendor-seat isolation and three-decimal amounts, D13)
+
+- Security fix. A marketplace vendor seat saw the whole order's tax lines in `orders.get`: `taxes.items` and `taxes.shipping` (and the shipping discounts in `discounts`) now cover only the vendor's own items (`taxes.shipping` is 0 and `shipping_methods` is empty: shipping belongs to the business). Totals and subtotals were already the vendor's share.
+- Security fix. `GET /businesses/{t}/reports/sales`, `/reports/transactions` and `/reports/marketplace` (and the `/foulad/app` aliases) returned the business-wide report to a vendor seat. They now answer 403 `forbidden` for vendor seats, like the matching capabilities (`finance.sales_report`, `finance.transactions`, `finance.marketplace`), which were never vendor-aware. Owners, managers and viewers of the business are unchanged. The vendor dashboard route and the vendor-aware report capabilities were checked and are vendor-scoped (see docs/finance.md).
+- Fix. Three-decimal (BHD) amount checks accepted or refused by float noise: `delivery.options.create` / `.update` refused valid fees such as 1.005 and 4.03 (`Math.round(n * 1000) === n * 1000`). One shared check (`hasAtMostDecimals`, tolerance-based, `src/lib/foulad/money-precision.ts`) now backs the delivery fee, expense amounts and offline payment amounts. A fourth decimal (1.0005) is still refused.
+- Security fix. `orders.get` returned the whole order's `paid_total` and `refunded_total` to a marketplace vendor seat. Both fields are now omitted for vendor seats (payments, refunds and `payment_summary` were already withheld; a vendor sees only its own items and amounts). The business team is unchanged.
+- Security fix. Audit of every app route under `/businesses/{t}/` (and its `/sedra/app` alias): business-wide reads that a vendor seat could reach at viewer level now answer 403 `forbidden` (`reason: vendor_seat`) through `assertNotVendorSeat`, like the matching non-vendor-aware capabilities: `GET customers`, `GET customers/{id}` (the business's customers, order counts and totals), `GET entitlements`, `GET modules`, `GET sales-channels`, `GET setup`, `GET website`, `GET website/versions`, `GET vat` and `POST domains/{id}/check`. Routes that already refuse vendor seats (every `tenantFor` above viewer), run non-vendor-aware capabilities, or are vendor-scoped (`dashboard`, `experience`, `inventory/export` and `/import`, `finance/expenses/*`) are unchanged.
+
+- Security fix. A marketplace vendor seat no longer sees subscription information. `GET /businesses/{t}/experience` returns `entitlements.plan: null` for vendor seats (features and limits are unchanged, so the app still shows what the plan allows), and `tenant.config.get` returns `settings.payment_providers: []`. No plan price, billing period, invoice, payment method or subscription status was reachable by a vendor seat elsewhere: `billing` routes need manager, and the dashboard's `subscription_issue` attention item is not built for vendor seats. Test in `vendor-seat-isolation.spec.ts`.
+
+## Unreleased (QA isolation for approvals, release blocker for the first real order)
+
+
+- Fix: `GET /sedra/app/approvals` returned every business's approvals to a platform administrator, newest first, capped at 100, so ~150 pending approvals from automated QA runs on the test businesses hid a real business's approval. Approvals of test businesses (`settings.test_business`) are now listed to QA sessions only (`qaSession`, developer sign-in, test credentials); platform administrators and real owners never see them. A real business's approval is never excluded.
+- Additive on `GET /sedra/app/approvals`: `tenant` (id or handle), `limit`, `cursor`, and the response fields `count`, `next_cursor`, `by_business` (pending count per business). Default shape unchanged. `POST approvals/:id/decide` takes an optional `reason`, kept in the rejection's audit row. Contract: `docs/contracts/approvals-qa-isolation.md`.
+- Same rule everywhere a real person sees approvals or QA activity: `/me` `pending_approvals` (equals what the list shows), the Medusa admin approvals API, notifications (recipientsFor no longer adds platform administrators for a test business; push and inbox for approvals and every other test-business item; the inbox, unread count and summary hide stored ones), `reports.daily_briefing`, the Living Office approvals summary, the business brief, and the MCP/agent `approvals.list` (a non-QA credential gets an empty list for a test business).
+- New job `foulad-expire-test-approvals` (every 30 minutes): pending approvals on test businesses older than 2 hours become `expired`, with an audit row each (`approvals.expire_test`). Real businesses are never touched.
+- Test hygiene: the e2e suites (`app`, `core`, `merchant-ai`, `offline-payments`, `purchase-journey`, `payments`, `website-editing`) reject, as the QA owner and with a reason, every approval they created (`tools/e2e/lib/approval-cleanup.mjs`).
+- `notifyUsers` logs one info line per test-business item with counts only: `[sedra] qa-isolation notify tenant=<id> type=<type> kept=<n> dropped=<n> admins_in_input=<n>`.
+- `GET /sedra/app/admin/approvals?include_test=1` is removed (the parameter is ignored): QA approvals are reachable through QA sessions only, never by a platform administrator.
+- `/me` `pending_approvals` for a platform administrator now counts every pending approval of a real business, including one requested by a QA credential.
+
+## Unreleased (AI website editing: presentation in the draft, one validation outcome, no live side door)
+
+- Additive except where noted. Contract: docs/contracts/website-editing.md (and apple-fm.md).
+- AI-assisted edits (MCP API clients and the Sedra app's on-device AI) may change presentation in the website DRAFT directly: `branding` (merged one level deep), `navigation`, `footer`, plus `announcement`, `seo`, `home`, `pages`. No per-change approval; the draft is never live and publishing stays an approval. This replaces the earlier approval design for these keys.
+- Business name, logo, favicon, contact details and social links belong to the central business profile: AI changes to them in the draft are refused with `profile_owned_key` (use `business.profile.update`, whose D10 rules apply). The profile wins when the site is rendered; the draft values stay as a fallback.
+- Validation severity split. Mandatory (errors): content safety, links (store paths or own domains), media library, schema and technical limits, references, text contrast 4.5:1 (new for site colours), data integrity. Advisory (warnings for everyone): section counts, text-length recommendations, heavy animations, carousel and featured counts. `text_too_long`, `too_many_items`, `limit_exceeded`, `animation_not_allowed` are no longer errors for AI; `section_not_generatable` stays one. The on-device generation schema keeps the recommended defaults.
+- `website.update_draft` dry run returns one outcome identical to `website.validate_draft` (`valid`, `issues`, `warnings`, `normalized_patch`); the earlier top-level `valid` that could contradict `validation.valid` is gone (`errors` and `validation` remain as restatements). The write uses the same outcome for every caller of the capability and answers 400 `draft_validation_failed` on `issues`. The Sedra app's `POST website/draft` for people is unchanged.
+- Behaviour change: `storefront.content.update` (deprecated) no longer writes the live tenant content or theme colours; it writes the website draft through the same validation and goes live only with `website.publish`. Input unchanged; response keeps `content` and `theme_colors` and adds `applies_to`, `published`, `draft_revision`, `warnings`.
+- `website.schema` returns `editing_contract` (keys, mandatory rules, advisory recommendations, media fields, every validation code with its severity); `part: "contract"` returns only it.
+
+## Unreleased (website unpublish and republish, D8)
+
+- A merchant can take the published website offline and bring it back exactly as it was: `POST website/unpublish` and `POST website/republish` (owner in the app, like publishing; `dry_run` supported), capabilities `website.unpublish` and `website.republish` (sensitive: AI assistants only create an approval request, shown as the existing `website_publish` review). Contract: `docs/contracts/website-unpublish.md`.
+- Nothing is lost: the published version, the draft and the version history are kept; republish shows the last published version again without creating a version. A person's publish or rollback while offline also brings the website back.
+- Storefront: while offline every public page is a minimal, bilingual (en/ar), mobile-first "temporarily closed" page with the business's name, logo and contact details; HTTP 503 with `Retry-After: 3600`, `no-store`, `noindex` (temporary closure keeps the store's search ranking). Account and order pages stay available. `GET /store/sedra/site` adds `published_state: "unpublished"` and `unavailable` in that state only.
+- Checkout and bookings: payment sessions, cart completion (also by payment webhook) and website bookings of an offline store are refused (403 `website_unpublished`). A cart already paid before the website went offline still completes. Vending machines, staff-made orders and marketplaces are not affected.
+- Scheduled publish: unpublishing voids a pending schedule (`outcome.reason: website_unpublished`, audited); scheduling while offline is refused; the job voids a due schedule that raced an unpublish (publish refuses it with a compare-and-swap).
+- Reads: `published_state` (`live` | `unpublished` | `never_published`), `unpublished_at`, `unpublished_by` on `GET website`, `website.get`, `website.status` (whose `published` is false while offline).
+- Notifications: new type `website_status` (target `website`). Audit rows `website.unpublish` / `website.republish`.
+- Migration `Migration20261201160247` (`foulad_website`): nullable columns `unpublished_at`, `unpublished_by`.
+
+## Unreleased (central merchant business profile, D10)
+
+- One business profile per business, the single source of truth for its public identity: trading name, legal name,
+  legal entity type, CR number and branch, registered address, public contact (phone, WhatsApp, email, address),
+  opening hours, logo and favicon (media library assets) and social links, each with verification status (verified /
+  unverified / lapsed / missing) and source. Contract: `docs/contracts/business-profile.md`.
+- `business.profile.get` (new; viewer, `platform:read`; also an on-device model tool) and `GET /businesses/{t}/profile`.
+- `business.profile.update` extended (minimum role now manager; same capability, `industry` unchanged and still
+  owner-only): public identity by managers and owners, legal identity by owners only. AI assistants' changes to public
+  or legal fields are proposals; legal identity proposals must be approved by the owner.
+- Verified legal identity comes only from business verification: every transition to `verified` records it on the
+  profile; later unreviewed edits are not shown as verified.
+- Storefront: `site.business` (public subset) on `GET /store/sedra/site`; the rendered configuration takes the
+  profile's contact, opening hours, logo, favicon and social links over the website's own (the website's values stay
+  the fallback, nothing is migrated or erased); `{{legal_name}}`, `{{cr_number}}`, `{{contact_email}}` and other
+  profile tokens in website texts are resolved at render. The legal page templates now use these tokens. The footer
+  shows the seller's legal name and CR when entered. The storefront's name (en/ar), logo and favicon also come from
+  the profile, with the website's own values (then the business name) as the fallback.
+- Media cleanup treats the profile's logo and favicon as in use.
+- Migration (`foulad_business`): table `foulad_business_profile` (`Migration20261201155458`), additive.
+## Unreleased (D1: customer requests reach the business)
+
+- Fix: shoppers' cancellation and return requests (`POST /sedra/customer/account/orders/{id}/request`) were stored on the order but reached no one. Each request is now notified once (type `customer_request`, sender `sales` for cancellations and `support` for returns, requires action until a person acts, en/ar text) to the business's managers and owners (and the vendor's team on marketplace orders).
+- Lifecycle `requested -> in_review -> accepted | declined -> resolved` with an append-only history (who, when, why), internal notes and an audit row per change.
+- New capabilities (Sedra app, Agent API and MCP through the registry): `orders.customer_requests.list`, `.get`, `.update` (in_review, internal note; open to AI assistants) and `.decide` (accept, decline, resolve; a person's decision, a proposal for AI assistants). Accepting a cancellation runs `orders.cancel`; `orders.cancel` also resolves an open cancellation request. No new money path and no customer messaging.
+- Additive: `orders.get` / `orders.list` rows add `customer_requests[]` and `open_customer_requests` (one query per page); the shopper's `requests[]` adds `updated_at`, `open`, `status_label` and `kind_label`; `can_request_*` stay false while a request is in review or accepted.
+- Storage: order metadata (`customer_requests` unchanged plus `updated_at`; staff-only `sedra_customer_requests`), compare-and-swap writes, no migration. Requests stored before this change appear as `requested` (`legacy_record: true`). Store order routes strip the staff key.
+- Storefront: My Account order page shows the request status in English and Arabic with the last update.
+- Contract: `docs/contracts/customer-requests.md`.
+
+## Unreleased (Build 15 order subtotals, list payment summary and reconciliation paging, lane D8 P)
+
+- Additive. Contract: docs/contracts/order-totals-and-reconciliation-paging.md.
+- `orders.get`: `item_subtotal`, `shipping_subtotal` and `discount_subtotal` from Medusa's computed order totals (vendor seats: their share, 0 for shipping and discounts).
+- `orders.list`: each row adds `payment_summary` (same as `orders.get`), computed for the page in one batch (`orderPaymentSummaries`: one orders query, one ledger query). Not for vendor seats.
+- Reconciliation (`GET payments/reconciliation`, `finance.reconciliation`): `cursor` paging with `count` and `next_cursor`; ties ordered by payment id. Default response unchanged apart from the two new fields.
+
+## Unreleased (MCP gateway: tool list follows permission changes)
+
+- The MCP gateway advertises `tools.listChanged` and sends `notifications/tools/list_changed` when a connection's usable tools change (an owner switches its access between View and Edit, or changes its permissions in the Sedra app), so the assistant gets the new tools without reconnecting. Nothing else changes: the list is still exactly what Core allows the credential.
+
+## Unreleased (MCP: offline payment methods as owner-approved proposals)
+
+- `payments.offline_methods.set` (cash on delivery, cash at pickup, bank transfer, card terminal, cash in store) is offered to AI assistants with Assistant access as a **proposal**: the call creates an approval request, nothing changes until an owner approves it in the Sedra app, and it then runs as that owner. Bank transfer details are never accepted from AI (`bank_details_human_only`). People: owners only, unchanged (managers still get 403 `tenant_forbidden`). Online payment providers are not part of this capability. Approval summary: "Change how customers can pay".
+
+## Unreleased (catalog image sizes rollout)
+
+- Media Worker: a catalog photo size (`media/<business>/products/<name>-w480|960|1600.webp`) that was not made yet is answered with the original on GET (cached 5 minutes, `x-sedra-size-fallback: original`); HEAD stays 404 so the size script still finds it. Originals are never changed.
+- Storefronts: `CATALOG_IMAGE_SIZES=1` in the foulad, market, midad and sites environments, so phones download the 480 or 960 px WebP instead of the full-size original. The original stays the `src`.
+- `foulad-storefront-deploy.yml` deploys the media Worker before the storefronts and stops if it fails.
+
+## Unreleased (Theme Store v1, part 2: Essential, Editorial and Market)
+
+- Three new themes as manifests: Essential (small catalogue, fastest path to buy), Editorial (the product is the story) and Market (many categories, repeat buying). They are listed after the seven existing themes in `website.schema` and `GET /sedra/app/themes`, so the current Apple ThemeChooser lists and applies them unchanged. `website.apply_template` builds their starter sections from real data only.
+- Storefront variant vocabulary (header, hero, product_card, product_collection, category_grid, features, announcement) as CSS classes, mobile first. On every phone viewport a product is on the first screen.
+- Colours: the themes use the render-time contrast tokens from #116 (`--on-primary`, `--on-accent`, `--accent-ink`, `--primary-ink`, `--on-grad`); the variant CSS adds no colour of its own except white text over the Editorial hero photo's dark scrim. The seven legacy themes render byte for byte as #116's goldens.
+- Catalogue: `GET website/themes` (paging, collection/industry/modules/favourites filters, recommended, compatibility) and `GET website/themes/{id}`.
+- Favourites: `PUT`/`DELETE website/themes/{id}/favourite` (idempotent).
+- Preview with real products: `POST website/preview-token { theme_id }`. The draft is never written.
+- Scheduled publish (theme switch at a set time): `GET/POST website/schedule`, `POST website/schedule/cancel`, and the job `sedra-website-scheduled-publish` (every minute).
+  - Scheduling freezes the draft at `if_revision`; it is the owner's approval.
+  - Any later edit voids it, and the team is notified (`website_schedule`).
+  - Publishing creates an ordinary version, so rollback is unchanged.
+  - The job publishes with a compare-and-swap (`publish(…, expected)`): the draft is published only if, in the same read, it is still the approved revision and theme. Otherwise the schedule is `void` (`snapshot_changed`) and nothing is published.
+  - Editing the draft (or its theme, discarding or rolling back) voids the schedule at once and notifies the team.
+  - A run left in `publishing` for more than 10 minutes is marked `failed` (`publish_interrupted`) and reported.
+  - Every outcome (published, void, failed, cancelled) is written to the audit log.
+- The live site now uses the theme of its published version, so a theme chosen in the draft is not live before it is published. The storefront also takes the page layout (`grid` or `editorial`) from the site payload (`site.theme.layout`, when it carries a manifest) instead of the tenant record, which is synced only at publish time. A preview therefore shows the previewed theme's layout, and the live site shows its published theme's layout. The store payload adds `site.theme.manifest`.
+- Migration (`foulad_website`): tables `foulad_theme_favourite` and `foulad_website_schedule` (one scheduled row per business, unique partial index), and the column `foulad_website.preview_params`.
+
+## Unreleased (D5 Commerce Calendar and campaign packs, part 1: Core)
+
+- New modules `foulad_commerce_calendar` (events, 18-month occurrences, preferences) and `foulad_campaign` (campaigns and their append-only audit). Migrations `Migration20261201114627` and `Migration20261201114628`; migration script `seed-commerce-calendar-v1` writes Sedra's dataset v1 (global reference rows only) when `SEDRA_CAMPAIGNS` is on; otherwise the sedra-campaigns job seeds it on its first tick after the flag is switched on.
+- GCC-first dataset v1: BH, QA, AE, OM, KW and SA national days, New Year, Valentine's, Mother's Day, 11.11, White Friday and Cyber Monday (rule), back to school (tentative), Ramadan, Gergaoon, Eid al-Fitr, Eid al-Adha and Hijri New Year (Hijri dates computed locally with ICU Umm al-Qura and tentative until a platform administrator confirms them), plus each business's own events and its anniversary.
+- Campaign packs `bh-national-day@1` (Arabic-first, Bahrain red #CE1126) and `new-year@1`: announcement, accent options pre-checked for contrast, compact banner, featured-products rule. No prices or claims.
+- Campaign lifecycle with snapshot approval (owner in the app, approval request for assistants), overlap refusal (409 `campaign_overlap`), stale snapshot refusal (409 `snapshot_changed`), emergency cancel, retry, failed activation after 3 attempts with a critical notification, and Hijri corrections that return linked campaigns to draft.
+- `sedra-campaigns` job (every 5 minutes) and read-time `site.campaign` in `GET /store/sedra/site`. Everything is behind the new `SEDRA_CAMPAIGNS` release flag (unset = off). Contract: docs/app-api.md "Commerce Calendar and campaigns".
+- Notifications: new types `campaign` (sender `marketing`) and the `campaign_opportunity` target (used from D6).
+- Overlay through the site resolver: `publicSite(c, tenant, preview, overlay)` passes the live campaign record to `resolveSite`; the store route adds `on_accent` and `limits`.
+- Storefront (`src/campaign.tsx`): while a campaign is live, its announcement replaces the announcement bar (slot `top`), its accent overrides `--accent` only with ≥ 4.5:1 text, and a compact banner (≤ 140 px at 375 px) and up to 8 in-stock featured products follow the hero (slot `after_hero`). No script, no animation, no CSS without a campaign: the 7 legacy themes stay byte-identical. `?campaign_preview=<token>` previews one campaign for an hour.
+- Review round (#123): an invalid or expired `campaign_preview` token gives `campaign: null` (never an error) and the storefront clears its preview cookie; an overlay is hidden while its activation checks fail; each state change and its audit row commit in one transaction; the admin calendar routes and the seed script follow `SEDRA_CAMPAIGNS` (the job seeds the calendar when the flag is on); the site edge rule is never revalidated in the background or served stale (a cancel shows within about 60 s); cancelled occurrences are refused (409 `occurrence_cancelled`) and campaign views show `occurrence_status`; featured source `top_sellers_in_stock` is renamed `newest_in_stock` (what it does).
+
+## Unreleased (Apple Foundation Models contract, Core side: D7)
+
+- Additive. Contract: docs/contracts/apple-fm.md.
+- `website.generation_schema` (`GET /sedra/app/website/generation-schema`): guided-generation JSON Schemas (site, section, campaign overlay, copy) derived from the website schema and narrowed for mobile-first output; images only by media id.
+- `website.validate_draft` (`POST …/website/validate`, manager, read only): content safety, media library, full schema, theme and module compatibility, own products, categories and services, mobile-first limits; JSON-pointer issues and `normalized_patch`. Never writes or publishes.
+- `website.update_draft` and `POST …/website/draft` accept `assisted_by`; AI-assisted writes are validated first and recorded in `draft_changed_by.assisted_by`.
+- `ai.device_tools.list`, `ai.routing_policy`, `ai.device_usage.record` / `.summary` (people only). On-device usage is counted in the new table `foulad_ai_device_usage` (migration), apart from the cloud ledger, with no text stored.
+- Security review round 1: bounded, linear content scan (patch at most 64 KB, strings at most 5,000 characters, then linear rules; bidi overrides and invisible characters refused); API clients always validated as AI (`assisted_by: "cloud"`); AI site patches limited to announcement, seo, home and pages, AI links to store paths and the business's own domains; image URLs looked up in the media library by value; telemetry needs an idempotency key, has its own rate-limit bucket, one multi-row upsert, and the new people-only scope `platform:write` (never granted to credentials).
+- On-device fit (Sedra-Apple, iOS 27.2: 4,096-token context): generation targets are small per-task schemas (`site` layout plan, one `section_type`, `campaign_overlay`, `copy` = hero and announcement) with `approx_tokens` (each at most about 1,500), English only; device tools return `max_tool_calls_per_session: 5`; telemetry adds `input_tokens`, `output_tokens` and `unavailable_reason`.
+
+## Unreleased (order preparation states, lane D8b)
+
+- New capabilities `orders.accept`, `orders.prepare` and `orders.ready` (app invoke, Agent API, MCP `orders_accept`, `orders_prepare`, `orders_ready`): placed -> accepted -> preparing -> ready (`ready_for` pickup or dispatch). Operator role like fulfilment, vendor-aware (vendor seats move only their own share), idempotency key, dry_run, audit; one timestamp per step; who did it is in the audit log and in `history[]` (metadata, which shoppers can read, holds no user, API client or vendor ids; vendor entries are keyed by the opaque share id). Stored as `metadata.sedra_preparation` on the order with one conditional UPDATE (no skipped or repeated steps under concurrency; other metadata keys kept); the Medusa order status is unchanged.
+- Order metadata writers set only their own key (`setOrderMetadataKey`, one `jsonb_set` UPDATE): `orders.note.update` (note), `orders.cancel` (cancel_reason), the order.placed delivery snapshot (sedra_delivery, once only) and the building contribution marker. Before, each wrote the whole metadata back and could wipe a concurrent change.
+- Fulfilment implies ready: fulfilment, shipment and delivered stay valid from any step. Cancel and "reject at accept" stay `orders.cancel` with a reason.
+- Additive: `orders.get` and `orders.list` return `preparation_status` and `preparation`; `history[]` adds accepted, preparing and ready; `orders.list` filters by `preparation_status`. My Account orders add `preparation_status` and `preparation` (no actor). The storefront order page shows the store's step in EN and AR.
+- Event `foulad.order.preparation_changed` for later notification hooks; no push is sent (Core has no fulfilment push today).
+- MCP tools baseline records the three new tools and the new `orders_list.preparation_status` argument (additions only). Contract: `docs/contracts/order-preparation-states.md`.
+## Unreleased (bulk stock update, lane D8a)
+
+- New capability `inventory.levels.bulk_set` (operator, `inventory:write`, vendor-aware, MCP `inventory_levels_bulk_set`): up to 500 rows by `variant_id` or `sku`, absolute `stocked_quantity` or relative `adjust_by`, at a given location or the business's default stock location. `dry_run` previews before/after/errors per row. All or nothing: one invalid row (`variant_not_found`, `below_reserved`, `negative_stock`, `duplicate_row`, ...) means nothing is written (`bulk_rows_invalid`); valid batches are written in one workflow run under a per-business lock. One audit row per batch with counts.
+- New capability `inventory.levels.export` (viewer, MCP `inventory_levels_export`): stock levels as CSV.
+- Sedra app: `POST /sedra/app/businesses/{t}/inventory/import` (CSV preview, then apply with the `preview_token`; idempotent) and `GET /sedra/app/businesses/{t}/inventory/export` (CSV file, UTF-8 with BOM, formula-guarded cells). Contract: `docs/contracts/inventory-bulk-update.md`.
+- Review fixes: an apply claims its idempotency key (and so an import preview token) under the business lock before planning, so concurrent applies write once (`already_applied`); planning and writing hold the engine's inventory-item locks; `below_reserved` refuses only lowering stock below reserved; CSV header capped at 100 columns and not-well-formed text refused; a viewer is refused even when no CSV row parses.
+
+## Unreleased (merchant expenses, lane D8c)
+
+- Merchants record business expenses: `finance.expenses.create`, `.update`, `.delete` (soft), `.list`, `.get` and `.summary`, and app routes under `/sedra/app/businesses/{t}/finance/expenses`. The fields are date, amount in the business currency (BHD 3 decimals, exact sums), a fixed category, payment method, supplier, description and a receipt (reuses the private payment attachments).
+- Every change is kept in the expense history with from/to values. `if_revision` refuses stale edits (409 `revision_conflict`).
+- New business permission `expenses.record` (default managers and owners). AI and integration writes are proposals that run as the approving person, like `payments.record`. Reads need manager role.
+- The sales report (`finance.sales_report`, `GET …/reports/sales`) and `reports.business_overview` add `expenses_total` and `net_before_tax` per currency (same currency only) and an `expenses` block for managers and owners. Existing fields are unchanged.
+- New tables `foulad_expense` and `foulad_expense_event` (merchant payments module; generated migration).
+- Contract: `docs/contracts/merchant-expenses.md`.
+
+## Unreleased (Theme Store v1, part 1: theme manifests and the layered site resolver)
+
+- Themes are now repo data: `apps/backend/src/lib/foulad/themes/manifests/<id>/<version>.json`, Zod-validated at boot and in CI (`themes/manifest.ts`). The seven existing themes (retail, services, salon, boutique, cafe, noir, hybrid) are version 1 manifests with identical values; `THEMES`, `GET /sedra/app/themes` and `website.schema` return byte-identical theme objects (golden test against the pre-manifest output).
+- Layered site resolver `resolveSite(published, overlay | null)` (`themes/resolver.ts`): theme manifest, then the merchant's SiteConfig, then a campaign overlay slot. `publicSite` (`GET /store/sedra/site`) passes `null` for now, so the store response is unchanged. With an overlay record it adds `campaign` (only while scheduled or active and inside its window, checked at read time; an accent that cannot reach AA contrast is dropped). The overlay never writes to the draft, the published config or the versions.
+- Storefront: the same layering on the render side (`src/theme.ts`, `resolveRender`), with manifest variants mapped to body classes (`v-<slot>-<value>`; none for legacy themes). Golden test: the home page of all seven legacy themes renders byte-identically in EN and AR (`test/theme-golden.test.mjs`).
+- Contract test: `website.schema` still decodes under the Sedra-Apple Builds 12-15 rules (required fields, names and integer `version`).
+
+## Unreleased (VAT by registration status, release 2 of 2: tax provider switch)
+
+- Migration script `switch-bahrain-tax-region-to-sedra-vat` switches the Bahrain tax region from `tp_system` to `tp_sedra_vat` (registered by release 1). From then on every business's carts carry no VAT until its owner records a VAT registration; registered businesses keep 10 % on top. Idempotent; a failed switch throws so the script is retried. Tax lines on placed orders are not touched.
+- Open Bahrain carts (not completed, with a shipping address, no live payment session) are recalculated with a payment collection refresh right after the switch, and a business's open carts in the background after its owner changes the registration (after the write and the audit), at most 200 per change, logging counts only (`[sedra] vat_open_carts_recalculated`). Carts with a live payment session keep the amount the shopper is paying.
+- `charges_vat` answers true when the tax region can't be read.
+- Settings writers (checkout policy, offline payment methods, team permissions, plan, platform admin business edits and conversion) write only their own keys (`writeTenantSettingKeys`), so none can revert a recorded VAT registration.
+- `ensurePlatformBase` creates a missing Bahrain region on `tp_sedra_vat` and never changes an existing region's provider, so a manual revert sticks.
+- Rollback runbook (docs/deployment.md, docs/runbook.md): before rolling code back past this release, set the region back to `tp_system`.
+
+## Unreleased (VAT by registration status, release 1 of 2)
+
+- Owner directive 2026-12-01: VAT follows the business's actual VAT registration and is never turned on automatically. Shipped in two releases so no serving build ever meets a tax provider it does not know.
+- This release: each business has `settings.vat = { registered, number }` (default not registered). Owners record it with `GET/POST /sedra/app/businesses/{t}/vat` (owner only; registering needs the 15-digit NBR number; the write touches only `settings.vat`, atomically; the audit keeps `{ registered, number_set }`, never the number). `checkout.settings.get` returns `vat`; `GET /store/sedra/tenant` adds `vat_registered` and `charges_vat`.
+- The Sedra VAT tax provider `tp_sedra_vat` is registered (VAT only for lines of registered businesses: items by the product's business, shipping by the storefront's business; a failed lookup adds no VAT and logs `[sedra] vat_lookup_failed` with line counts). The Bahrain tax region stays on `tp_system`: VAT is charged exactly as before, and a recorded registration has no effect until release 2 switches the region.
+- Storefront: the VAT line shows only when the cart or order carries VAT (`tax_total > 0`); the cart note mentions VAT only when the business is charged VAT (`charges_vat`).
+- Fix (launch-blocking, QA journey): storefront totals did not add up. Cart and checkout showed the tax-inclusive `item_total` as Subtotal and then added VAT again; the confirmation page showed `subtotal` (which includes shipping) and then added shipping and VAT again. The totals now show `item_subtotal`, `discount_subtotal`, `shipping_subtotal` and `tax_total` (pre-tax lines plus VAT), which always add up to `total`.
+
 ## Unreleased (shopper phone OTP, lane PH1)
 
 - Shopper phone sign-in through Core (ADR 0018): `GET/POST /sedra/customer/auth/phone/{config,start,verify}` and the web page `sedra.one/account/signin/phone` (the only page with scripts, nonce CSP).

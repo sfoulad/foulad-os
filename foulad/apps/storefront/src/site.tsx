@@ -3,9 +3,9 @@
  * pages, navigation, contact, social links. All merchant text is escaped by JSX; no raw HTML, no scripts.
  */
 import type { FC } from "hono/jsx"
-import { loc, type Locale } from "./i18n"
-import { ProductCard, type Ctx } from "./views"
-import { responsiveSrcset } from "./image-sizes"
+import { fmt, loc, money, type Locale } from "./i18n"
+import { ProductCard, cardLead, type Ctx } from "./views"
+import { HERO_SIZES, imagePreload, responsiveSrcset, type ImagePreload } from "./image-sizes"
 
 export type L = { en?: string; ar?: string } | null | undefined
 export const tx = (l: Locale, v: L) => (v ? (l === "ar" ? v.ar || v.en : v.en || v.ar) ?? "" : "")
@@ -18,24 +18,85 @@ const SOCIAL: Record<string, { en: string; ar: string }> = {
 
 /** Product ids/categories each product_collection section needs, so the route can fetch them up front. */
 export function collectionsOf(sections: any[]) {
-  return sections.map((s, i) => (s.type === "product_collection" ? { i, category_id: s.category_id, product_ids: s.product_ids, limit: s.limit ?? 12 } : null)).filter(Boolean) as { i: number; category_id?: string; product_ids?: string[]; limit: number }[]
+  return sections.map((s, i) => (s.type === "product_collection" ? { i, category_id: s.category_id, product_ids: s.product_ids, limit: s.limit ?? 12, inStockOnly: s.filter === "in_stock" } : null)).filter(Boolean) as { i: number; category_id?: string; product_ids?: string[]; limit: number; inStockOnly: boolean }[]
+}
+
+/**
+ * The store's public contact: the rendered site configuration (Core already merged the central business profile into
+ * it), else the business profile alone (an unpublished store's coming-soon page).
+ */
+export const contactOf = (ctx: Ctx): any => ctx.site?.contact ?? ctx.business?.contact ?? {}
+
+/** The seller's legal identity from the central business profile (footer): legal name and commercial registration. Nothing when not entered. */
+export const SellerIdentity: FC<{ ctx: Ctx }> = ({ ctx }) => {
+  const b = ctx.business
+  const name = tx(ctx.locale, b?.legal_name)
+  if (!name && !b?.cr_number) return null
+  const cr = b?.cr_number ? `${ctx.t.cr_short} ${b.cr_number}${b.cr_branch ? `-${b.cr_branch}` : ""}` : null
+  return <p class="small seller-identity"><bdi>{[name, cr].filter(Boolean).join(" · ")}</bdi></p>
 }
 
 const Paras: FC<{ text: string }> = ({ text }) => <>{text.split(/\n{2,}/).map((p) => <p>{p.split("\n").map((line, j) => (j ? <><br />{line}</> : line))}</p>)}</>
 
 export const Contact: FC<{ ctx: Ctx; title?: string }> = ({ ctx, title }) => {
-  const c = ctx.site?.contact ?? {}
+  const c = contactOf(ctx)
   if (!c.email && !c.phone && !c.whatsapp && !c.address && !c.opening_hours) return null
   return (
     <section class="block contact">
       {title ? <h2>{title}</h2> : null}
       <ul class="plain">
         {c.address ? <li>{tx(ctx.locale, c.address)}</li> : null}
-        {c.phone ? <li><a href={`tel:${c.phone.replace(/[^\d+]/g, "")}`}>{c.phone}</a></li> : null}
-        {c.whatsapp ? <li><a href={`https://wa.me/${c.whatsapp.replace(/\D/g, "")}`} rel="noopener">WhatsApp {c.whatsapp}</a></li> : null}
+        {c.phone ? <li><a href={`tel:${c.phone.replace(/[^\d+]/g, "")}`}><bdi dir="ltr">{c.phone}</bdi></a></li> : null}
+        {c.whatsapp ? <li><a href={`https://wa.me/${c.whatsapp.replace(/\D/g, "")}`} rel="noopener">{ctx.t.whatsapp} <bdi dir="ltr">{c.whatsapp}</bdi></a></li> : null}
         {c.email ? <li><a href={`mailto:${c.email}`}>{c.email}</a></li> : null}
         {c.opening_hours ? <li class="hours">{tx(ctx.locale, c.opening_hours)}</li> : null}
       </ul>
+    </section>
+  )
+}
+
+/** The store's contact actions (WhatsApp, call, email) and hours; null when the store published no contact details. */
+export const ContactActions: FC<{ ctx: Ctx; about?: string }> = ({ ctx, about }) => {
+  const c = contactOf(ctx)
+  if (!c.whatsapp && !c.phone && !c.email) return c.opening_hours ? <p class="small muted">{ctx.t.hours}: <bdi>{tx(ctx.locale, c.opening_hours)}</bdi></p> : null
+  const wa = c.whatsapp ? `https://wa.me/${c.whatsapp.replace(/\D/g, "")}${about ? `?text=${encodeURIComponent(fmt(ctx.t.whatsapp_order, about))}` : ""}` : null
+  return (
+    <div class="stack contact-actions">
+      {wa ? <a class="btn" href={wa} rel="noopener">{ctx.t.message_whatsapp}</a> : null}
+      <div class="row">
+        {c.phone ? <a class="btn ghost" href={`tel:${c.phone.replace(/[^\d+]/g, "")}`}>{ctx.t.call} <bdi dir="ltr">{c.phone}</bdi></a> : null}
+        {c.email ? <a class="btn ghost" href={`mailto:${c.email}`}>{ctx.t.email_us}</a> : null}
+      </div>
+      {c.opening_hours ? <p class="small muted">{ctx.t.hours}: <bdi>{tx(ctx.locale, c.opening_hours)}</bdi></p> : null}
+    </div>
+  )
+}
+
+/** A store with nothing to sell yet (SFX-04): its brand, a short promise and how to reach it. Never indexed. */
+export const ComingSoon: FC<{ ctx: Ctx }> = ({ ctx }) => {
+  const c = contactOf(ctx)
+  const logo = ctx.site?.branding?.logo_url ?? ctx.business?.logo_url
+  return (
+    <section class="coming-soon" aria-labelledby="coming-soon">
+      {logo ? <img src={logo} alt="" class="cs-logo" /> : null}
+      <p class="cs-name"><bdi>{localizedName(ctx)}</bdi></p>
+      <h1 id="coming-soon">{ctx.t.coming_soon}</h1>
+      <p class="lead">{ctx.t.coming_soon_text}</p>
+      {c.whatsapp || c.phone || c.email ? <p>{ctx.t.coming_soon_contact}</p> : null}
+      <ContactActions ctx={ctx} />
+    </section>
+  )
+}
+
+/** Shown instead of buy, cart and checkout controls while the store cannot take payment (SFX-01). */
+export const OrderingSoon: FC<{ ctx: Ctx; about?: string }> = ({ ctx, about }) => {
+  const c = contactOf(ctx)
+  const reachable = !!(c.whatsapp || c.phone || c.email)
+  return (
+    <section class="panel ordering-soon" aria-labelledby="ordering-soon">
+      <h2 id="ordering-soon">{ctx.t.ordering_soon}</h2>
+      <p>{reachable ? ctx.t.ordering_soon_contact : ctx.t.ordering_soon_later}</p>
+      <ContactActions ctx={ctx} about={about} />
     </section>
   )
 }
@@ -44,15 +105,32 @@ export const Contact: FC<{ ctx: Ctx; title?: string }> = ({ ctx, title }) => {
  * Responsive image: optimised library images (<sha>-o.<ext>) get WebP sizes 480/960/1600 via srcset; imported
  * catalog photos too, once CATALOG_IMAGE_SIZES is on (see image-sizes.ts). The original is always the src.
  */
-export const Pic: FC<{ src: string; alt?: string; sizes?: string; eager?: boolean; cls?: string }> = ({ src, alt, sizes, eager, cls }) => {
+export const Pic: FC<{ src: string; alt?: string; sizes?: string; eager?: boolean; above?: boolean; low?: boolean; cls?: string }> = ({ src, alt, sizes, eager, above, low, cls }) => {
   const srcset = responsiveSrcset(src)
+  // eager: the page's largest image (loaded at once, high priority). above: also on the first screen (loaded at once).
   return (
-    <img src={src} alt={alt ?? ""} class={cls} loading={eager ? "eager" : "lazy"} decoding="async" {...(eager ? { fetchpriority: "high" } : {})}
+    <img src={src} alt={alt ?? ""} class={cls} loading={eager || above ? "eager" : "lazy"} decoding="async" {...(eager ? { fetchpriority: "high" } : low ? { fetchpriority: "low" } : {})}
       {...(srcset ? { srcset, sizes: sizes ?? "(max-width: 760px) 100vw, 1120px" } : {})} />
   )
 }
 
-const ICONS: Record<string, string> = { delivery: "🚚", pickup: "🏬", payment: "💳", quality: "✔︎", gift: "🎁", leaf: "🌿", star: "★", heart: "♥", clock: "⏱", shield: "🛡", chat: "💬", location: "📍", coffee: "☕", sparkle: "✦" }
+/** The feature icons: one line-icon set (24 px grid, 1.8 stroke) so they look the same on every device and match the header icons. */
+const ICONS: Record<string, any> = {
+  delivery: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h11v9H3z" /><path d="M14 10h4l3 3v3h-7" /><circle cx="7" cy="17.5" r="1.7" /><circle cx="17" cy="17.5" r="1.7" /></svg>,
+  pickup: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 9 1.5-5h13L20 9" /><path d="M4 9v11h16V9" /><path d="M4 9a3 3 0 0 0 5.3 1.9A3 3 0 0 0 14.7 10.9 3 3 0 0 0 20 9" /><path d="M10 20v-5h4v5" /></svg>,
+  payment: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2" /><path d="M3 10h18M7 15h4" /></svg>,
+  quality: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12.5 3 3 5-6" /></svg>,
+  gift: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="9" /><rect x="3" y="7" width="18" height="4" /><path d="M12 7v13" /><path d="M12 7c-2-3-5-3-5-1s3 1 5 1Zm0 0c2-3 5-3 5-1s-3 1-5 1Z" /></svg>,
+  leaf: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19c0-9 5-14 15-14 0 10-5 15-14 15" /><path d="M5 19c3-5 6-8 10-10" /></svg>,
+  star: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3.5 2.7 5.5 6 .8-4.4 4.2 1.1 6-5.4-2.9-5.4 2.9 1.1-6-4.4-4.2 6-.8Z" /></svg>,
+  heart: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.35-7-10a4 4 0 0 1 7-2.65A4 4 0 0 1 19 10c0 5.65-7 10-7 10Z" /></svg>,
+  clock: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>,
+  shield: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 20 6v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6Z" /><path d="m9 12 2 2 4-4" /></svg>,
+  chat: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4Z" /></svg>,
+  location: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6-7-11a7 7 0 0 1 14 0c0 5-7 11-7 11Z" /><circle cx="12" cy="10" r="2.5" /></svg>,
+  coffee: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9h11v6a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4Z" /><path d="M16 10h2a2 2 0 0 1 0 4h-2M8 3v2M12 3v2" /></svg>,
+  sparkle: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z" /></svg>,
+}
 
 /** CSS classes for a section's shared style options (background, alignment, spacing, width, animation). */
 const cls = (s: any, base: string) => {
@@ -61,7 +139,40 @@ const cls = (s: any, base: string) => {
 }
 const Btn: FC<{ cta: any; l: Locale; ghost?: boolean }> = ({ cta, l, ghost }) => (cta ? <a class={`btn${ghost ? " ghost" : ""}`} href={cta.href}>{tx(l, cta.label)}</a> : null)
 
-export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, any[]>; categories?: any[] }> = ({ ctx, sections, products, categories }) => (
+/** How to book while the web has no booking flow (SFX-20): WhatsApp (prefilled), else a call; nothing when neither exists. */
+export const BookingAction: FC<{ ctx: Ctx; about?: string }> = ({ ctx, about }) => {
+  const c = contactOf(ctx)
+  if (c.whatsapp) return <a class="btn" href={`https://wa.me/${c.whatsapp.replace(/\D/g, "")}?text=${encodeURIComponent(fmt(ctx.t.whatsapp_book, about ?? localizedName(ctx)))}`} rel="noopener">{ctx.t.book_whatsapp}</a>
+  if (c.phone) return <a class="btn" href={`tel:${c.phone.replace(/[^\d+]/g, "")}`}>{ctx.t.book_call} <bdi dir="ltr">{c.phone}</bdi></a>
+  return null
+}
+
+/** A hero image drawn behind its text (every hero with an image except the split layout) and not hidden by a section background. */
+const overlayHero = (s: any) => !!s.image_url && (s.layout ?? "overlay") !== "split" && (!s.style?.background || s.style.background === "default")
+
+/**
+ * The section whose image is the page's likely largest contentful paint: the first of the first three sections that
+ * shows an image on the first screen (a hero with an image, an image banner, a split, or products). That image loads at
+ * once and at high priority instead of lazily. -1 when none.
+ */
+export function leadSectionIndex(sections: any[], products: Record<number, any[]>): number {
+  for (let i = 0; i < Math.min(3, sections.length); i++) {
+    const s = sections[i]
+    if ((s.type === "hero" || s.type === "image_banner" || s.type === "split") && s.image_url) return i
+    if (s.type === "product_collection" && (products[i] ?? []).some((p) => p.thumbnail)) return i
+  }
+  return -1
+}
+
+/** The head preload for the overlay hero image (the first such hero in the first three sections), or none. */
+export function heroPreload(sections: any[]): ImagePreload[] {
+  const s = sections.slice(0, 3).find((x) => x.type === "hero" && overlayHero(x))
+  return s ? [imagePreload(s.image_url, HERO_SIZES)] : []
+}
+
+export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, any[]>; categories?: any[]; services?: any[]; lead?: number }> = ({ ctx, sections, products, categories, services, lead }) => {
+  const leadAt = lead ?? leadSectionIndex(sections, products)
+  return (
   <>
     {sections.map((s, i) => {
       const l = ctx.locale
@@ -78,8 +189,12 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
             </div>
           )
           if (layout === "split" && s.image_url) return <section {...id} class={cls(s, "hero hero-split")}>{text}<Pic src={s.image_url} alt={tx(l, s.image_alt)} eager sizes="(max-width: 760px) 100vw, 560px" /></section>
+          // An overlay image is a real <img> (responsive sources, high priority, preloaded in the head), not a CSS background.
+          const img = overlayHero(s)
+          const srcset = img ? responsiveSrcset(s.image_url) : null
           return (
-            <section {...id} class={cls(s, `hero${s.image_url ? " with-image" : ""}${layout === "center" ? " al-center" : ""}`)} style={s.image_url ? `--hero:url("${encodeURI(s.image_url)}")` : undefined}>
+            <section {...id} class={cls(s, `hero${s.image_url ? " with-image" : ""}${img ? " has-img" : ""}${layout === "center" ? " al-center" : ""}`)} style={s.image_url && !img ? `--hero:url("${encodeURI(s.image_url)}")` : undefined}>
+              {img ? <img class="hero-bg" src={s.image_url} alt="" loading="eager" decoding="async" fetchpriority="high" {...(srcset ? { srcset, sizes: HERO_SIZES } : {})} /> : null}
               {text}
             </section>
           )
@@ -93,7 +208,7 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
             <section {...id} class={cls(s, "block")}>
               <div class="sec-head"><h2>{tx(l, s.title) || ctx.t.featured}</h2>{s.cta ? <a class="more" href={s.cta.href}>{tx(l, s.cta.label)}</a> : null}</div>
               {s.subtitle ? <p class="muted">{tx(l, s.subtitle)}</p> : null}
-              <div class={s.layout === "carousel" ? "rail" : "grid"}>{list.map((p) => <ProductCard p={p} ctx={ctx} />)}</div>
+              <div class={s.layout === "carousel" ? "rail" : "grid"}>{list.map((p, n) => <ProductCard p={p} ctx={ctx} rail={s.layout === "carousel"} lead={i === leadAt ? cardLead(n) : undefined} />)}</div>
             </section>
           )
         }
@@ -103,14 +218,14 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
           return (
             <section {...id} class={cls(s, "block")}>
               {s.title ? <h2>{tx(l, s.title)}</h2> : null}
-              <div class="cats">{cats.map((c: any) => <a class="cat" href={`/products?category=${c.id}`}><span>{loc(l, c.name, c.name_ar)}</span></a>)}</div>
+              <div class="cats">{cats.map((c: any) => <a class="cat" href={`/products?category=${c.id}`}><bdi>{loc(l, c.name, c.name_ar)}</bdi></a>)}</div>
             </section>
           )
         }
         case "text":
           return <section {...id} class={cls(s, "block text")}>{s.title ? <h2>{tx(l, s.title)}</h2> : null}<Paras text={tx(l, s.body)} /></section>
         case "image_banner": {
-          const img = <Pic src={s.image_url} alt={tx(l, s.alt)} />
+          const img = <Pic src={s.image_url} alt={tx(l, s.alt)} eager={i === leadAt} />
           return (
             <section {...id} class={cls(s, "block banner")}>
               {s.href ? <a href={s.href}>{img}</a> : img}
@@ -129,14 +244,14 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
           return (
             <section {...id} class={cls(s, "block")}>
               {s.title ? <h2>{tx(l, s.title)}</h2> : null}
-              <div class="features">{(s.items ?? []).map((it: any) => <div class="feature">{it.icon ? <span class="ico" aria-hidden="true">{ICONS[it.icon] ?? "•"}</span> : null}<h3>{tx(l, it.title)}</h3>{it.text ? <p class="muted">{tx(l, it.text)}</p> : null}</div>)}</div>
+              <div class="features">{(s.items ?? []).map((it: any) => <div class="feature">{it.icon ? <span class="ico" aria-hidden="true">{ICONS[it.icon] ?? ICONS.sparkle}</span> : null}<h2>{tx(l, it.title)}</h2>{it.text ? <p class="muted">{tx(l, it.text)}</p> : null}</div>)}</div>
             </section>
           )
         case "split":
           return (
             <section {...id} class={cls(s, `block split${s.image_side === "start" ? " img-start" : ""}`)}>
               <div class="split-text"><h2>{tx(l, s.title)}</h2>{s.text ? <Paras text={tx(l, s.text)} /> : null}<Btn cta={s.cta} l={l} /></div>
-              <Pic src={s.image_url} alt={tx(l, s.image_alt)} sizes="(max-width: 760px) 100vw, 560px" />
+              <Pic src={s.image_url} alt={tx(l, s.image_alt)} sizes="(max-width: 760px) 100vw, 560px" eager={i === leadAt} />
             </section>
           )
         case "testimonials":
@@ -151,21 +266,43 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
         case "faq":
           return (
             <section {...id} class={cls(s, "block faq")}>
-              <h2>{tx(l, s.title) || (l === "ar" ? "الأسئلة الشائعة" : "Frequently asked questions")}</h2>
+              <h2>{tx(l, s.title) || ctx.t.faq}</h2>
               {(s.items ?? []).map((it: any) => <details><summary>{tx(l, it.q)}</summary><Paras text={tx(l, it.a)} /></details>)}
             </section>
           )
         case "contact":
         case "locations":
-          return <div {...id} class={cls(s, "")}><Contact ctx={ctx} title={tx(l, s.title) || (l === "ar" ? "تواصل معنا" : "Contact us")} /></div>
-        case "booking_cta":
-          return <section {...id} class={cls(s, "block cta")}><h2>{tx(l, s.title)}</h2>{s.text ? <p>{tx(l, s.text)}</p> : null}</section>
+          return <div {...id} class={cls(s, "")}><Contact ctx={ctx} title={tx(l, s.title) || ctx.t.contact_us} /></div>
+        case "service_list": {
+          const list = (services ?? []).filter((x: any) => !s.service_ids?.length || s.service_ids.includes(x.id)).slice(0, s.limit ?? 12)
+          if (!list.length) return null
+          return (
+            <section {...id} class={cls(s, "block")}>
+              <h2>{tx(l, s.title) || ctx.t.services}</h2>
+              <ul class="services plain">
+                {list.map((x: any) => (
+                  <li class="service">
+                    <span class="grow"><strong><bdi>{loc(l, x.name, x.name_ar)}</bdi></strong>{x.description || x.description_ar ? <span class="small muted" style="display:block"><bdi>{loc(l, x.description, x.description_ar)}</bdi></span> : null}</span>
+                    {x.duration_min ? <span class="small muted">{fmt(ctx.t.minutes, Number(x.duration_min), ctx.locale)}</span> : null}
+                    {x.price != null ? <span class="price">{money(Number(x.price), x.currency_code ?? ctx.tenant.currency_code ?? "bhd", l)}</span> : null}
+                  </li>
+                ))}
+              </ul>
+              <BookingAction ctx={ctx} />
+            </section>
+          )
+        }
+        case "booking_cta": {
+          const svc = (services ?? []).find((x: any) => x.id === s.service_id)
+          return <section {...id} class={cls(s, "block cta")}><h2>{tx(l, s.title)}</h2>{s.text ? <p>{tx(l, s.text)}</p> : null}<BookingAction ctx={ctx} about={svc ? loc(l, svc.name, svc.name_ar) : undefined} /></section>
+        }
         default:
           return null
       }
     })}
   </>
-)
+  )
+}
 
 export const FooterSite: FC<{ ctx: Ctx }> = ({ ctx }) => {
   const s = ctx.site
@@ -173,12 +310,12 @@ export const FooterSite: FC<{ ctx: Ctx }> = ({ ctx }) => {
   const l = ctx.locale
   return (
     <div class="footer-site">
-      {s.navigation?.footer?.length ? <nav class="chips" aria-label="Footer">{s.navigation.footer.map((n: any) => <a href={n.href}>{tx(l, n.label)}</a>)}</nav> : null}
+      {s.navigation?.footer?.length ? <nav class="chips" aria-label={ctx.t.footer_nav}>{s.navigation.footer.map((n: any) => <a href={n.href}>{tx(l, n.label)}</a>)}</nav> : null}
       {s.footer?.text ? <p class="small">{tx(l, s.footer.text)}</p> : null}
-      {s.social?.length ? <nav class="chips" aria-label={l === "ar" ? "التواصل الاجتماعي" : "Social"}>{s.social.map((x: any) => <a href={x.url} rel="noopener me">{SOCIAL[x.network]?.[l] ?? x.network}</a>)}</nav> : null}
+      {s.social?.length ? <nav class="chips" aria-label={ctx.t.social}>{s.social.map((x: any) => <a href={x.url} rel="noopener me">{SOCIAL[x.network]?.[l] ?? x.network}</a>)}</nav> : null}
       {s.footer?.show_locations !== false ? <Contact ctx={ctx} /> : null}
     </div>
   )
 }
 
-export const localizedName = (ctx: Ctx) => tx(ctx.locale, ctx.site?.branding?.store_name) || loc(ctx.locale, ctx.tenant.name, ctx.tenant.name_ar)
+export const localizedName = (ctx: Ctx) => tx(ctx.locale, ctx.site?.branding?.store_name) || tx(ctx.locale, ctx.business?.trading_name) || loc(ctx.locale, ctx.tenant.name, ctx.tenant.name_ar)

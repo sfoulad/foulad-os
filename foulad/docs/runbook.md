@@ -53,16 +53,23 @@ records them as done. If the deploy log shows one caught a failure (a `WARN` lin
 | `qa-business-flags.ts` (QA flags on qa-sedra-app-1, qa-shop, qa-market) | `npx medusa exec ./src/scripts/qa-business-flags-rerun.ts` |
 | `qa-seller-applications-withdraw.ts` (historical QA seller applications) | `npx medusa exec ./src/scripts/qa-seller-applications-withdraw-rerun.ts` |
 | `real-business-qa-exposure-report.ts` (read-only noqat / arab-backup report) | `npx medusa exec ./src/scripts/real-business-qa-exposure-report-rerun.ts` |
-| `noqat-arab-backup-qa-revocation.ts` (PLAN ONLY: planned QA revocation on noqat / arab-backup, marker `[sedra] PLAN noqat/arab-backup`) | `npx medusa exec ./src/scripts/noqat-arab-backup-qa-revocation-rerun.ts` (plan only; applying needs the separate follow-up apply script) |
+| `noqat-arab-backup-qa-revocation.ts` (PLAN ONLY: planned QA revocation on noqat / arab-backup, marker `[sedra] PLAN noqat/arab-backup`) | `npx medusa exec ./src/scripts/noqat-arab-backup-qa-revocation-rerun.ts` (plan only; never writes) |
+| `noqat-arab-backup-qa-apply.ts` (APPLY: QA seats, QA credentials and the owner exception on noqat / arab-backup, marker `[sedra] APPLY noqat/arab-backup`) | `npx medusa exec ./src/scripts/noqat-arab-backup-qa-apply-rerun.ts` (idempotent) |
 
-All four are idempotent. Each change is committed together with its audit row. The withdrawal keeps its scope
-bound (applications created before 2026-11-30T15:00:00Z, at most 38, otherwise nothing changes). The noqat / arab-backup clean-up keeps its bound too (the #82 report's QA counts per business). A
+All five are idempotent. Each change is committed together with its audit row. The withdrawal keeps its scope
+bound (applications created before 2026-11-30T15:00:00Z, at most 38, otherwise nothing changes). The noqat / arab-backup apply changes a business only when its plan equals the approved one exactly
+(`differs_from_plan` otherwise). A
 `more_than_approved` line is not a failure: it needs a new owner decision, not a re-run. See
 `docs/platform-metrics.md` for what each one does.
 
 ## Incidents
 
 - **API down:** check Railway deployment logs; restart the deployment; roll back if a recent deploy.
+- **Rolling back past the VAT provider switch:** first run
+  `update tax_region set provider_id='tp_system' where country_code='bh' and parent_id is null`, then roll back
+  ([deployment.md](deployment.md#rollback)). Otherwise every Bahrain cart fails on the older build.
+- **`[sedra] vat_lookup_failed` in the logs:** a business's VAT registration couldn't be read, so those lines got no
+  VAT (never invented). Check database health; the cart is recalculated on its next change.
 - **High memory:** the service is capped at 0.75 GB; Node heap at 384 MB. Look for traffic
   spikes in HTTP logs; scale by splitting worker mode (below) before raising limits.
 - **Suspicious AI behaviour:** revoke the credential (immediate), review

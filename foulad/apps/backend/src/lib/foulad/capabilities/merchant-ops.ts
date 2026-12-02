@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
-import { createOrderShipmentWorkflow, markOrderFulfillmentAsDeliveredWorkflow, updateOrderWorkflow } from "@medusajs/medusa/core-flows"
+import { createOrderShipmentWorkflow, markOrderFulfillmentAsDeliveredWorkflow } from "@medusajs/medusa/core-flows"
 import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
@@ -10,7 +10,7 @@ import { businessCustomer, businessCustomers, updateRelationship } from "../cust
 import { CUSTOMER_LOOKUP, assertAssistantLookup, isPerson, withholdContact } from "../ai-disclosure"
 import { applyToMarketplace, setParticipationStatus, submitListing, unpublishListing } from "../participation"
 import { isTestBusiness } from "../test-business"
-import { entitlementsOf, INDUSTRIES, moduleStates } from "../business-modules"
+import { entitlementsOf, moduleStates } from "../business-modules"
 import { businessRoles, channelsFor, operatorOf } from "../architecture"
 import { addDomain, checkDomain, instructionsFor } from "../website"
 import { findOrderIds } from "../order-queries"
@@ -18,6 +18,9 @@ import { periodRange } from "./intelligence"
 import { decimalsOf } from "../offline-payments"
 import { mediaUsage } from "../media-library"
 import { checkoutPolicy, setGuestCheckout } from "../checkout-policy"
+import { vatRegistrationOf } from "../vat"
+import { setOrderMetadataKey } from "../order-metadata"
+import { ProfilePatch, assertMayChange, columnsFor, profileView, touched, touchesLegal, touchesPublic, updateProfile } from "../business-profile"
 
 /**
  * Merchant operations shared by the Sedra app and AI assistants: customers (data-minimised for AI), orders
@@ -117,8 +120,8 @@ defineCapability({
   input: z.object({ order_id: z.string(), note: z.string().max(1000).nullable() }).strict(),
   handler: async (ctx, i) => {
     await assertScopedOrder(ctx, i.order_id)
-    const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "order", fields: ["id", "metadata"], filters: { id: i.order_id } })
-    await updateOrderWorkflow(ctx.container).run({ input: { id: i.order_id, user_id: ctx.actor.id, metadata: { ...((data[0] as any)?.metadata ?? {}), note: i.note } } as any })
+    // Sets only metadata.note (one jsonb_set UPDATE), so it can never wipe another key such as sedra_preparation.
+    await setOrderMetadataKey(ctx.container, i.order_id, "note", i.note)
     return { order_id: i.order_id, note: i.note }
   },
 })
@@ -252,14 +255,33 @@ defineCapability({
 })
 
 defineCapability({
+  name: "business.profile.get",
+  title: "Business profile",
+  description: "The business's central profile, the single source of its public identity used by the website, legal pages, receipts and the Sedra app: trading name, legal name, legal entity type, commercial registration (number and branch), registered address, public contact (phone, WhatsApp, email, address), opening hours, logo, favicon and social links. Each field carries value, status (verified: from a completed business verification; unverified: entered by the business; lapsed: the verification is no longer current; missing) and source (business_verification, merchant, assistant_proposal, website: the website's own value used as a fallback, business_name). completeness.missing lists empty fields; an incomplete profile never blocks selling.",
+  action: "read", scope: "platform:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({}).strict(),
+  handler: async (ctx) => profileView(ctx.container, ctx.tenantId!),
+})
+
+defineCapability({
   name: "business.profile.update",
   title: "Update business profile",
-  description: "Sets the business's industry (descriptive; never changes features). Name, logo, contact details and opening hours are part of the website (website.update_draft). Owners only.",
-  action: "write", scope: "storefront:write", minRole: "owner", tenantScoped: true,
-  input: z.object({ industry: z.enum(INDUSTRIES as any).nullable() }).strict(),
+  description: "Changes the business profile (business.profile.get); only the fields given change and null clears one. Public identity (trading_name, contact {phone, whatsapp, email, address}, opening_hours, logo and favicon as media library asset ids, social links): managers and owners. Legal identity (legal_name, legal_entity_type, cr_number, cr_branch, registered_address) and industry: owners only. Values entered here are always unverified; legal identity is verified only by completing business verification in the Sedra app. Profile values appear on the live website at once (they take precedence over the website's own contact details, logo, favicon and social links), so an assistant's change to public or legal fields needs approval: it is only a proposal that a person approves in the Sedra app (legal identity: the owner). Supports dry_run.",
+  action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
+  input: ProfilePatch,
+  apiClientApproval: { reason: "changing the business's public contact details, brand, name or legal identity", when: (_ctx, i) => touchesLegal(i) || touchesPublic(i) },
+  preview: async (ctx, i) => {
+    await assertMayChange(ctx.container, ctx.tenantId!, { actor: ctx.actor, channel: ctx.channel, approvalId: ctx.approvedExecution?.approvalId ?? null }, i).catch((e) => {
+      // A proposal is checked again when it runs; a person's dry run reports the refusal now.
+      if (ctx.actor.type === "user") throw e
+    })
+    await columnsFor(ctx.container, ctx.tenantId!, i)
+    return { will_change: touched(i), legal_identity: touchesLegal(i), requires_owner: touchesLegal(i) || i.industry !== undefined, values_are_verified: false }
+  },
   handler: async (ctx, i) => {
-    const u = await ctx.container.resolve(TENANT_MODULE).updateTenants({ id: ctx.tenantId, industry: i.industry })
-    return { industry: u.industry }
+    const profile = await updateProfile(ctx.container, ctx.tenantId!, { actor: ctx.actor, channel: ctx.channel, approvalId: ctx.approvedExecution?.approvalId ?? null }, i)
+    // `industry` at the top level stays for existing callers.
+    return { industry: profile.industry, changed: touched(i), profile }
   },
 })
 
@@ -311,10 +333,13 @@ defineCapability({
 defineCapability({
   name: "checkout.settings.get",
   title: "Checkout settings",
-  description: "Whether customers must sign in to complete checkout or may check out as guests (guest checkout is the default), where the setting comes from (the business or the platform default), and which customer sign-in methods are live. A required sign-in also needs a verified contact (email code, Google, Apple or a production phone code); an account with only a password does not count. When sign-in is required but no eligible method is available to shoppers, new or unverified shoppers can't check out (checkout_blocked_reason sign_in_unavailable) and the persistent warning (warning, warning_user_message) says so. Browsing and carts never need an account.",
+  description: "Whether customers must sign in to complete checkout or may check out as guests (guest checkout is the default), where the setting comes from (the business or the platform default), and which customer sign-in methods are live. A required sign-in also needs a verified contact (email code, Google, Apple or a production phone code); an account with only a password does not count. When sign-in is required but no eligible method is available to shoppers, new or unverified shoppers can't check out (checkout_blocked_reason sign_in_unavailable) and the persistent warning (warning, warning_user_message) says so. Browsing and carts never need an account. vat {registered, number} is the business's VAT registration: VAT is added at checkout only when registered is true (the default is not registered; the owner records it in the Sedra app).",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true,
   input: z.object({}).strict(),
-  handler: async (ctx) => checkoutPolicy(await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)),
+  handler: async (ctx) => {
+    const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
+    return { ...checkoutPolicy(t), vat: vatRegistrationOf(t) }
+  },
 })
 
 defineCapability({

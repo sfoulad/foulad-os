@@ -1,27 +1,44 @@
 import { appRoute } from "../_route"
 import { AGENT_GOVERNANCE_MODULE } from "../../../../modules/agent-governance"
-import { hasRole, vendorScopeIn } from "../../../../lib/foulad/authz"
+import { hasRole } from "../../../../lib/foulad/authz"
 import { approvalPresentation } from "../../../../lib/foulad/approval-kinds"
+import { resolveTenant } from "../../../../lib/foulad/pipeline"
+import { limitOf, nextOffsetCursor, offsetFrom } from "../../../../lib/foulad/paging"
+import { approvalFeed } from "../../../../lib/foulad/qa-visibility"
 
-/** GET /foulad/app/approvals?status=pending — approvals I can decide (managers/owners; vendors see their own). */
+/**
+ * GET /foulad/app/approvals?status=pending&tenant=<id|handle>&limit=&cursor= — approvals I can decide (managers/owners;
+ * vendors see their own), newest first. Test-business approvals are shown to QA sessions only: a platform
+ * administrator or a real owner never sees them (qa-visibility.ts). Additive fields: count (total matching),
+ * next_cursor, by_business (pending count per business, for a business filter; ignores status and tenant).
+ */
 export const GET = appRoute({}, async (req, _b, ctx) => {
   const a = ctx!.actor
-  const status = (req.query.status as string) || "pending"
-  const filter: any = { status }
-  if (!a.platformAdmin) filter.tenant_id = Object.keys(a.memberships)
-  if (!a.platformAdmin && !filter.tenant_id.length) return { approvals: [] }
-  const rows = await (req.scope as any).resolve(AGENT_GOVERNANCE_MODULE).listApprovalRequests(filter, { take: 100, order: { created_at: "DESC" } })
-  const visible = rows.filter((r: any) => {
-    const v = vendorScopeIn(a, r.tenant_id)
-    return v ? r.vendor_id === v : true
-  })
+  const q = req.query as Record<string, string | undefined>
+  const status = q.status || "pending"
+  const limit = limitOf(q, 100)
+  const offset = offsetFrom(q)
+  let tenantId: string | undefined
+  if (q.tenant) {
+    const t = await resolveTenant(req.scope as any, String(q.tenant).slice(0, 100))
+    // An unknown business reads as an empty list, never a probe of what exists.
+    if (!t) return { approvals: [], count: 0, next_cursor: null, by_business: [] }
+    tenantId = t.id
+  }
+  const feed = await approvalFeed(req.scope, a, { status, tenantId, limit, offset })
+  const found = feed.ids.length ? await (req.scope as any).resolve(AGENT_GOVERNANCE_MODULE).listApprovalRequests({ id: feed.ids }, { take: feed.ids.length }) : []
+  const byId = new Map(found.map((r: any) => [r.id, r]))
+  const rows = feed.ids.map((id) => byId.get(id)).filter(Boolean) as any[]
   return {
-    approvals: visible.map((r: any) => ({
+    approvals: rows.map((r: any) => ({
       id: r.id, tenant_id: r.tenant_id, vendor_id: r.vendor_id, capability: r.capability, status: r.status, preview: r.preview, reason: r.reason,
       requested_by: `${r.requested_by_type}:${r.requested_by_id}`, created_at: r.created_at, expires_at: r.expires_at, result: r.result,
       can_decide: r.status === "pending" && hasRole(a, r.tenant_id, "manager"),
       // Additive: what to show and where to open it. payment_proposal = an AI proposal; approving records it under your name.
       ...approvalPresentation(r), requested_by_type: r.requested_by_type, requested_by_id: r.requested_by_id,
     })),
+    count: feed.count,
+    next_cursor: nextOffsetCursor(offset, rows.length, feed.count),
+    by_business: feed.by_business,
   }
 })

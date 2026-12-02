@@ -31,11 +31,11 @@ export type Specialist = {
  */
 const BEHAVIOUR: Record<SpecialistKey, Pick<Specialist, "kinds" | "attention_kinds" | "notification_types">> = {
   manager: { kinds: ["briefing", "review"], attention_kinds: ["domain_issue", "subscription_issue", "marketplace_application"], notification_types: ["business_review", "application", "onboarding"] },
-  sales: { kinds: ["general", "fulfilment"], attention_kinds: ["unfulfilled_orders", "upcoming_bookings"], notification_types: ["order", "booking"] },
+  sales: { kinds: ["general", "fulfilment"], attention_kinds: ["unfulfilled_orders", "upcoming_bookings"], notification_types: ["order", "booking", "customer_request"] },
   finance: { kinds: ["report"], attention_kinds: ["awaiting_offline_payment", "pending_payments"], notification_types: [] },
   inventory: { kinds: ["general"], attention_kinds: ["out_of_stock", "low_stock"], notification_types: [] },
   marketing: { kinds: ["general", "report"], attention_kinds: [], notification_types: [] },
-  support: { kinds: ["general"], attention_kinds: [], notification_types: [] },
+  support: { kinds: ["general"], attention_kinds: [], notification_types: ["customer_request"] },
 }
 export const SPECIALISTS: Specialist[] = SPECIALIST_DEFAULTS.map((d) => ({ key: d.key, role: d.role, name: d.default_name, ...BEHAVIOUR[d.key] }))
 export const SPECIALIST_KEYS = SHARED_KEYS
@@ -52,7 +52,7 @@ export function specialistForCapability(capability: string | null | undefined): 
   if (c === "office.ai_run.start") return "finance"
   if (/refund|^payments\.|^finance\.|\.payment\./.test(c)) return "finance"
   if (/^catalog\.|^inventory\.|price/.test(c)) return "inventory"
-  if (/^website\.|^promotions\./.test(c)) return "marketing"
+  if (/^website\.|^promotions\.|^campaigns\.|^calendar\./.test(c)) return "marketing"
   if (/^orders\.|^bookings\./.test(c)) return "sales"
   if (/^customers\.|^support\./.test(c)) return "support"
   return "manager"
@@ -62,6 +62,8 @@ export function specialistForCapability(capability: string | null | undefined): 
 export function specialistForNotification(data: Record<string, any> | undefined | null): SpecialistKey | null {
   if (!data?.type) return null
   if (data.type === "approval") return data.capability ? specialistForCapability(data.capability) : "manager"
+  // Customer requests are assigned by kind: cancellation -> sales, return/refund -> support.
+  if (data.type === "customer_request") return data.kind === "cancel" ? "sales" : "support"
   return SPECIALISTS.find((s) => s.notification_types.includes(data.type))?.key ?? null
 }
 

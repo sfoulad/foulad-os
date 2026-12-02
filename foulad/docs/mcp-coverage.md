@@ -8,11 +8,15 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 197 merchant capabilities; 178 available to AI (23 only as approvals or proposals); 19 people only.
+Totals: 253 merchant capabilities; 227 available to AI (32 only as approvals or proposals); 26 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | address | `address.resolve` | yes (invoke) | yes | yes | viewer | - | - | address |
+| ai | `ai.device_tools.list` | yes (`GET ai/device-tools`) | yes | no (exempt) | viewer | - | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
+| ai | `ai.device_usage.record` | yes (`POST ai/device-usage`) | yes | no (exempt) | operator | dry_run + idempotency | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
+| ai | `ai.device_usage.summary` | yes (`GET ai/device-usage`) | yes | no (exempt) | viewer | - | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
+| ai | `ai.routing_policy` | yes (`GET ai/routing`) | yes | no (exempt) | viewer | - | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
 | approvals | `approvals.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | billing | `billing.get` | yes (`GET billing`, `GET billing/invoices/[id]`) | yes | yes | manager | - | - | payments |
 | bookings | `bookings.approve` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | - |
@@ -46,23 +50,45 @@ Totals: 197 merchant capabilities; 178 available to AI (23 only as approvals or 
 | bookings | `bookings.staff.upsert` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | booking |
 | bookings | `bookings.start` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | booking |
 | business | `business.modules.list` | yes (`GET modules`) | yes | yes | viewer | - | - | app |
-| business | `business.profile.update` | yes (`POST profile`) | yes | yes | owner | dry_run + idempotency | - | - |
+| business | `business.profile.get` | yes (`GET profile`) | yes | yes | viewer | - | - | - |
+| business | `business.profile.update` | yes (`POST profile`) | yes | yes | manager | AI: approval for changing the business's public contact details, brand, name or legal identity; dry_run + idempotency | - | - |
 | business | `business.sales_channels` | yes (`GET sales-channels`) | yes | yes | viewer | - | - | merchant-ai |
 | business | `business.setup.status` | yes (`GET setup`) | yes | yes | viewer | - | - | - |
 | business | `business.usage` | yes (`GET entitlements`) | yes | yes | viewer | - | - | merchant-ai |
 | business | `business.verification.status` | yes (`GET verification`) | yes | yes | viewer | - | - | onboarding, onboarding-prod |
+| calendar | `calendar.events.create` | yes (`POST calendar/events`) | yes | yes | manager | dry_run + idempotency | - | campaign-opportunities |
+| calendar | `calendar.events.delete` | yes (`DELETE calendar/events/[id]`) | yes | yes | manager | dry_run + idempotency | - | campaign-opportunities |
+| calendar | `calendar.preferences.get` | yes (`GET calendar/preferences`) | yes | yes | viewer | - | - | campaign-opportunities |
+| calendar | `calendar.preferences.set` | yes (`PUT calendar/preferences`) | yes | yes | manager | AI: approval for The maximum discount limits every future offer proposal; a person sets it; dry_run + idempotency | - | - |
+| calendar | `calendar.upcoming` | yes (`GET calendar/upcoming`) | yes | yes | viewer | - | - | - |
+| campaigns | `campaigns.cancel` | yes (`POST campaigns/[id]/cancel`) | yes | yes | manager | AI: approval for Cancelling or retrying a campaign is a person's decision; dry_run + idempotency | - | - |
+| campaigns | `campaigns.create` | yes (`POST campaigns`) | yes | yes | manager | dry_run + idempotency | - | - |
+| campaigns | `campaigns.get` | yes (`GET campaigns/[id]`) | yes | yes | viewer | - | - | - |
+| campaigns | `campaigns.history` | yes (`GET campaigns/[id]/history`) | yes | yes | viewer | - | - | - |
+| campaigns | `campaigns.list` | yes (`GET campaigns`) | yes | yes | viewer | - | - | - |
+| campaigns | `campaigns.opportunities.convert` | yes (`POST campaigns/opportunities/[id]/convert`) | yes | yes | manager | dry_run + idempotency | - | - |
+| campaigns | `campaigns.opportunities.dismiss` | yes (`POST campaigns/opportunities/[id]/dismiss`) | yes | no (exempt) | manager | dry_run + idempotency | Declining the marketing specialist's proposal is the merchant's decision in the Sedra app; assistants may read opportunities and convert them to draft campaigns. | campaign-opportunities |
+| campaigns | `campaigns.opportunities.get` | yes (`GET campaigns/opportunities/[id]`) | yes | yes | viewer | - | - | - |
+| campaigns | `campaigns.opportunities.list` | yes (`GET campaigns/opportunities`) | yes | yes | viewer | - | - | campaign-opportunities |
+| campaigns | `campaigns.packs.list` | yes (`GET campaigns/packs`) | yes | yes | viewer | - | - | - |
+| campaigns | `campaigns.preview_link` | yes (`POST campaigns/[id]/preview-token`) | yes | yes | manager | dry_run + idempotency | - | - |
+| campaigns | `campaigns.retry` | yes (`POST campaigns/[id]/retry`) | yes | yes | manager | AI: approval for Cancelling or retrying a campaign is a person's decision; dry_run + idempotency | - | - |
+| campaigns | `campaigns.schedule` | yes (`POST campaigns/[id]/schedule`) | yes | approval | manager | AI: approval | - | - |
+| campaigns | `campaigns.update` | yes (`PATCH campaigns/[id]`) | yes | yes | manager | dry_run + idempotency | - | - |
 | catalog | `catalog.categories.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | qa-fixtures |
 | catalog | `catalog.categories.list` | yes (invoke) | yes | yes | viewer | - | - | qa-fixtures |
+| catalog | `catalog.categories.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | - |
 | catalog | `catalog.prices.bulk_update` | yes (invoke) | yes | approval | manager | AI: approval | - | acceptance |
-| catalog | `catalog.products.create` | yes (invoke) | yes | yes | operator | AI: approval for creating a product as published; dry_run + idempotency | - | acceptance, app, qa-fixtures |
+| catalog | `catalog.products.create` | yes (invoke) | yes | yes | operator | AI: approval for creating a product as published; dry_run + idempotency | - | acceptance, app, purchase-journey, qa-fixtures |
 | catalog | `catalog.products.delete` | yes (invoke) | yes | approval | manager | AI: approval | - | app, mcp |
 | catalog | `catalog.products.get` | yes (invoke) | yes | yes | viewer | - | - | acceptance, core, merchant-ai, qa-fixtures |
 | catalog | `catalog.products.search` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check, core, merchant-ai, offline-payments, qa-fixtures |
 | catalog | `catalog.products.update` | yes (invoke) | yes | yes | operator | AI: approval for publishing a product; dry_run + idempotency | - | acceptance, app |
+| catalog | `catalog.products.validate_text` | yes (invoke) | yes | yes | operator | - | - | - |
 | catalog | `catalog.variants.create` | yes (invoke) | yes | yes | operator | AI: approval for new variants of a published product; dry_run + idempotency | - | core, merchant-ai |
 | catalog | `catalog.variants.delete` | yes (invoke) | yes | approval | manager | AI: approval | - | core, merchant-ai |
 | catalog | `catalog.variants.update` | yes (invoke) | yes | yes | operator | AI: approval for price changes; dry_run + idempotency | - | core, merchant-ai |
-| checkout | `checkout.settings.get` | yes (`GET checkout-settings`) | yes | yes | viewer | - | - | - |
+| checkout | `checkout.settings.get` | yes (`GET checkout-settings`, `GET vat`) | yes | yes | viewer | - | - | - |
 | checkout | `checkout.settings.set` | yes (`POST checkout-settings`) | yes | proposal | manager | AI: approval, runs as the approving person | - | - |
 | customers | `customers.get` | yes (`GET customers/[id]`) | yes | yes | viewer | - | - | merchant-ai |
 | customers | `customers.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check |
@@ -78,17 +104,25 @@ Totals: 197 merchant capabilities; 178 available to AI (23 only as approvals or 
 | domains | `domains.add` | yes (`POST domains`) | yes | yes | owner | dry_run + idempotency | - | - |
 | domains | `domains.check` | yes (`POST domains/[id]/check`) | yes | yes | manager | dry_run + idempotency | - | - |
 | domains | `domains.list` | yes (`GET domains`) | yes | yes | viewer | - | - | merchant-ai |
+| finance | `finance.expenses.create` | yes (`POST finance/expenses`) | yes | proposal | viewer + expenses.record (default manager) | AI: approval, runs as the approving person | - | - |
+| finance | `finance.expenses.delete` | yes (`DELETE finance/expenses/[id]`) | yes | proposal | viewer + expenses.record (default manager) | AI: approval, runs as the approving person | - | - |
+| finance | `finance.expenses.get` | yes (`GET finance/expenses/[id]`) | yes | yes | manager | - | - | - |
+| finance | `finance.expenses.list` | yes (`GET finance/expenses`) | yes | yes | manager | - | - | - |
+| finance | `finance.expenses.summary` | yes (`GET finance/expenses/summary`) | yes | yes | manager | - | - | - |
+| finance | `finance.expenses.update` | yes (`PATCH finance/expenses/[id]`, `POST finance/expenses/[id]`) | yes | proposal | viewer + expenses.record (default manager) | AI: approval, runs as the approving person | - | - |
 | finance | `finance.marketplace` | yes (`GET reports/marketplace`) | yes | yes | manager | - | - | merchant-ai |
 | finance | `finance.offline_summary` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | finance | `finance.reconciliation` | yes (`GET payments/reconciliation`) | yes | yes | manager | - | - | merchant-ai |
 | finance | `finance.sales_report` | yes (`GET reports/sales`) | yes | yes | viewer | - | - | merchant-ai |
 | finance | `finance.transactions` | yes (`GET payments/transactions`, `GET reports/transactions`) | yes | yes | viewer | - | - | merchant-ai |
-| inventory | `inventory.levels.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, address, app, customer-accounts, merchant-ai, offline-payments |
-| inventory | `inventory.levels.set` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | acceptance, address, app, customer-accounts, merchant-ai, offline-payments |
-| inventory | `inventory.stock_locations.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, address, app, customer-accounts, merchant-ai, offline-payments |
+| inventory | `inventory.levels.bulk_set` | yes (`POST inventory/import`) | yes | yes | operator | dry_run + idempotency | - | - |
+| inventory | `inventory.levels.export` | yes (`GET inventory/export`) | yes | yes | viewer | - | - | - |
+| inventory | `inventory.levels.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, address, app, campaign-opportunities, customer-accounts, merchant-ai, offline-payments, purchase-journey, workforce-acceptance-production |
+| inventory | `inventory.levels.set` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | acceptance, address, app, customer-accounts, merchant-ai, offline-payments, purchase-journey, workforce-acceptance-production |
+| inventory | `inventory.stock_locations.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, address, app, customer-accounts, merchant-ai, offline-payments, purchase-journey |
 | locations | `locations.address.set` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | address |
 | marketplace | `marketplace.payouts.summary` | yes (invoke) | yes | yes | viewer | - | - | app, compat-check |
-| marketplace | `marketplace.vendor_orders.list` | yes (invoke) | yes | yes | viewer | - | - | app |
+| marketplace | `marketplace.vendor_orders.list` | yes (invoke) | yes | yes | viewer | - | - | app, purchase-journey |
 | marketplace | `marketplace.vendors.list` | yes (`GET marketplace/operator/listings`, `GET marketplace/operator/participants`) | yes | yes | manager | - | - | app, compat-check |
 | marketplace | `marketplace.vendors.set_commission` | yes (invoke) | yes | approval | manager | AI: approval | - | - |
 | marketplace | `marketplace.vendors.set_status` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | - |
@@ -141,20 +175,27 @@ Totals: 197 merchant capabilities; 178 available to AI (23 only as approvals or 
 | office | `office.assignments.cancel` | yes (`POST office/assignments/[id]/cancel`) | yes | no (exempt) | manager | dry_run + idempotency | Cancelling Sedra AI work is a manager's or owner's decision in the Sedra app; assistants update their own tasks with memory.assignments.save. | - |
 | office | `office.assignments.create` | yes (`POST office/assignments`) | yes | no (exempt) | manager | dry_run + idempotency | Starting Sedra's own AI work spends the business's AI credits; a manager or owner starts it in the Sedra app. Assistants plan work with memory.assignments.save. | - |
 | office | `office.assignments.retry` | yes (`POST office/assignments/[id]/retry`) | yes | no (exempt) | manager | dry_run + idempotency | Sedra never retries expensive or non-idempotent work automatically; a manager or owner decides each retry in the Sedra app. | - |
-| office | `office.feed` | yes (`GET office/feed`) | yes | yes | viewer | - | - | - |
+| office | `office.feed` | yes (`GET office/feed`) | yes | yes | viewer | - | - | campaign-opportunities |
 | office | `office.personalisation.get` | yes (`GET office/personalisation`) | yes | yes | viewer | - | - | - |
 | office | `office.personalisation.set` | yes (`POST office/personalisation`) | yes | no (exempt) | manager | dry_run + idempotency | Specialists' names and looks are the merchant's own choice, made in the Sedra app. | - |
 | operations | `operations.audit_log` | yes (`GET ai/activity`) | yes | yes | manager | - | - | acceptance, core |
 | operations | `operations.failed` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
-| orders | `orders.cancel` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | core, merchant-ai |
+| orders | `orders.accept` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey, workforce-acceptance-production |
+| orders | `orders.cancel` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | core, merchant-ai, purchase-journey |
 | orders | `orders.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | core, merchant-ai, offline-payments, onboarding, onboarding-checklist-production, onboarding-qa-production |
+| orders | `orders.customer_requests.decide` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | customer-accounts |
+| orders | `orders.customer_requests.get` | yes (invoke) | yes | yes | viewer | - | - | - |
+| orders | `orders.customer_requests.list` | yes (invoke) | yes | yes | viewer | - | - | customer-accounts |
+| orders | `orders.customer_requests.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | customer-accounts |
 | orders | `orders.delivery_location.get` | yes (`GET orders/[id]/delivery-location`) | yes | yes | operator | - | - | address |
-| orders | `orders.delivery.mark_delivered` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | - |
-| orders | `orders.fulfillment.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | acceptance, app |
-| orders | `orders.get` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, core, gateways, merchant-ai, offline-payments |
-| orders | `orders.list` | yes (invoke) | yes | yes | viewer | - | - | compat-check, core, merchant-ai, onboarding, onboarding-checklist-production, onboarding-qa-production |
+| orders | `orders.delivery.mark_delivered` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey |
+| orders | `orders.fulfillment.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | acceptance, app, purchase-journey |
+| orders | `orders.get` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, core, customer-accounts, gateways, merchant-ai, offline-payments, purchase-journey |
+| orders | `orders.list` | yes (invoke) | yes | yes | viewer | - | - | compat-check, core, merchant-ai, onboarding, onboarding-checklist-production, onboarding-qa-production, purchase-journey |
 | orders | `orders.note.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | merchant-ai |
-| orders | `orders.refund` | yes (invoke) | yes | approval | manager | AI: approval | - | acceptance, gateways, gateways-sandbox |
+| orders | `orders.prepare` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey, workforce-acceptance-production |
+| orders | `orders.ready` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey, workforce-acceptance-production |
+| orders | `orders.refund` | yes (invoke) | yes | approval | manager | AI: approval | - | acceptance, gateways, gateways-sandbox, purchase-journey |
 | orders | `orders.shipment.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | merchant-ai |
 | participation | `participation.apply` | yes (`POST marketplace/participations`) | yes | no (exempt) | owner | dry_run + idempotency | Joining a marketplace is a commercial commitment made by the owner in the Sedra app. | - |
 | participation | `participation.leave` | yes (`POST marketplace/participations/[id]/withdraw`) | yes | no (exempt) | owner | dry_run + idempotency | Leaving a marketplace ends a commercial relationship; done by the owner in the Sedra app. | - |
@@ -166,8 +207,8 @@ Totals: 197 merchant capabilities; 178 available to AI (23 only as approvals or 
 | payments | `payments.accounts.list` | yes (`GET payments/accounts`, `GET payments/accounts/[id]/events`) | yes | yes | manager | - | - | gateways-sandbox, payments |
 | payments | `payments.confirm` | yes (invoke) | yes | proposal | viewer + payments.confirm (default manager) | AI: approval, runs as the approving person | - | offline-payments |
 | payments | `payments.offline_methods.get` | yes (`GET payments/offline-methods`) | yes | yes | viewer | - | - | merchant-ai |
-| payments | `payments.offline_methods.set` | yes (`POST payments/offline-methods`) | yes | no (exempt) | owner | dry_run + idempotency | Payment method settings and bank details are changed by the owner in the Sedra app. | merchant-ai, offline-payments |
-| payments | `payments.record` | yes (invoke) | yes | proposal | viewer + payments.record (default manager) | AI: approval, runs as the approving person | - | merchant-ai, offline-payments |
+| payments | `payments.offline_methods.set` | yes (`POST payments/offline-methods`) | yes | proposal | owner (AI: manager seat) | AI: approval decided by an owner, runs as that owner; bank details never from AI; dry_run + idempotency | - | merchant-ai, offline-payments |
+| payments | `payments.record` | yes (invoke) | yes | proposal | viewer + payments.record (default manager) | AI: approval, runs as the approving person | - | merchant-ai, offline-payments, purchase-journey |
 | payments | `payments.records.attach` | yes (invoke) | yes | no (exempt) | viewer + payments.record (default manager) | dry_run + idempotency | Payment receipts are private documents downloaded by authorized staff in the Sedra app. | offline-payments |
 | payments | `payments.records.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, offline-payments |
 | payments | `payments.refund_record` | yes (invoke) | yes | proposal | viewer + payments.refund_record (default manager) | AI: approval, runs as the approving person | - | offline-payments |
@@ -191,24 +232,39 @@ Totals: 197 merchant capabilities; 178 available to AI (23 only as approvals or 
 | team | `team.invitations.create` | yes (invoke) | yes | no (exempt) | owner | dry_run + idempotency | Team membership and permissions are changed by people only (privilege escalation). | app, booking, core, mcp, mcp-oauth, offline-payments, onboarding, onboarding-checklist-production, onboarding-qa-production, payments, qa-credentials-reissue, qa-fixtures |
 | team | `team.invitations.list` | yes (invoke) | yes | no (exempt) | owner | - | Team membership and permissions are changed by people only (privilege escalation). | - |
 | team | `team.invitations.revoke` | yes (invoke) | yes | no (exempt) | owner | dry_run + idempotency | Team membership and permissions are changed by people only (privilege escalation). | - |
-| team | `team.members.list` | yes (invoke) | yes | no (exempt) | owner | - | Team member contact details stay with people; AI sees the team only through activity history. | compat-check, core, mcp-oauth, offline-payments |
-| team | `team.members.remove` | yes (invoke) | yes | no (exempt) | owner | dry_run + idempotency | Team membership and permissions are changed by people only (privilege escalation). | mcp-oauth |
+| team | `team.members.list` | yes (invoke) | yes | no (exempt) | owner | - | Team member contact details stay with people; AI sees the team only through activity history. | app, compat-check, core, mcp-oauth, offline-payments, payments |
+| team | `team.members.remove` | yes (invoke) | yes | no (exempt) | owner | dry_run + idempotency | Team membership and permissions are changed by people only (privilege escalation). | app, mcp-oauth, payments |
 | team | `team.members.set_role` | yes (invoke) | yes | no (exempt) | owner | dry_run + idempotency | Team membership and permissions are changed by people only (privilege escalation). | core, merchant-ai |
 | team | `team.permissions.list` | yes (invoke) | yes | no (exempt) | manager | - | Team membership and permissions are changed by people only (privilege escalation). | offline-payments |
 | team | `team.permissions.set` | yes (invoke) | yes | no (exempt) | owner | dry_run + idempotency | Team membership and permissions are changed by people only (privilege escalation). | merchant-ai, offline-payments |
 | tenant | `tenant.config.get` | yes (invoke) | yes | yes | viewer | - | - | compat-check, mcp-merchant-only-checks |
 | tenants | `tenants.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, compat-check, mcp-merchant-only-checks |
 | website | `website.apply_template` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | merchant-ai |
-| website | `website.diff` | yes (`GET website/diff`) | yes | yes | viewer | - | - | merchant-ai |
+| website | `website.diff` | yes (`GET website/diff`) | yes | yes | viewer | - | - | merchant-ai, website-editing |
 | website | `website.discard_draft` | yes (`POST website/draft/discard`) | yes | yes | manager | dry_run + idempotency | - | - |
-| website | `website.get` | yes (`GET website`) | yes | yes | viewer | - | - | compat-check, merchant-ai |
-| website | `website.preview_link` | yes (`POST website/preview-token`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai |
-| website | `website.publish` | yes (`POST website/publish`) | yes | approval | manager | AI: approval | - | mcp-merchant-only-checks, merchant-ai |
+| website | `website.generation_schema` | yes (invoke) | yes | yes | viewer | - | - | - |
+| website | `website.get` | yes (`GET website`) | yes | yes | viewer | - | - | compat-check, merchant-ai, website-editing |
+| website | `website.preview_link` | yes (`POST website/preview-token`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, purchase-journey, website-editing |
+| website | `website.publish` | yes (`POST website/publish`) | yes | approval | manager | AI: approval | - | mcp-merchant-only-checks, merchant-ai, website-editing |
+| website | `website.republish` | yes (`POST website/republish`) | yes | approval | manager | AI: approval | - | - |
 | website | `website.rollback` | yes (`POST website/rollback`) | yes | approval | manager | AI: approval | - | merchant-ai |
-| website | `website.schema` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
+| website | `website.schedule_publish` | yes (`POST website/schedule`) | yes | approval | manager | AI: approval | - | - |
+| website | `website.schedule.cancel` | yes (`POST website/schedule/cancel`) | yes | yes | manager | dry_run + idempotency | - | - |
+| website | `website.schedule.get` | yes (`GET website/schedule`) | yes | yes | viewer | - | - | - |
+| website | `website.schema` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, website-editing |
 | website | `website.status` | yes (`GET website/address`) | yes | yes | viewer | - | - | merchant-ai |
-| website | `website.update_draft` | yes (`POST website/draft`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai |
+| website | `website.themes.favourite` | yes (`PUT website/themes/[id]/favourite`, `DELETE website/themes/[id]/favourite`) | yes | no (exempt) | viewer | dry_run + idempotency | Favourite themes are a person's own shortlist in the Sedra app; AI assistants browse themes with website.themes.list and website.themes.get. | - |
+| website | `website.themes.get` | yes (`GET website/themes/[id]`) | yes | yes | viewer | - | - | - |
+| website | `website.themes.list` | yes (`GET website/themes`) | yes | yes | viewer | - | - | - |
+| website | `website.unpublish` | yes (`POST website/unpublish`) | yes | approval | manager | AI: approval | - | app |
+| website | `website.update_draft` | yes (`POST website/draft`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, website-editing |
+| website | `website.validate_draft` | yes (`POST website/validate`) | yes | yes | manager | - | - | website-editing |
 | website | `website.versions.list` | yes (`GET website/versions`) | yes | yes | viewer | - | - | merchant-ai |
+| workforce | `workforce.runs.list` | yes (invoke) | yes | yes | viewer | - | - | workforce-acceptance-production |
+| workforce | `workforce.skills.configure` | yes (invoke) | yes | no (exempt) | manager | dry_run + idempotency | Which specialist skills run, and how, is the merchant's decision in the Sedra app; assistants read them with workforce.skills.list. | workforce-acceptance-production |
+| workforce | `workforce.skills.list` | yes (invoke) | yes | yes | viewer | - | - | workforce-acceptance-production |
+| workforce | `workforce.skills.run` | yes (invoke) | yes | no (exempt) | manager | dry_run + idempotency | Starting a specialist's run is a manager's or owner's act in the Sedra app; assistants read the results with workforce.runs.list. | workforce-acceptance-production |
+| workforce | `workforce.specialists.status` | yes (invoke) | yes | yes | viewer | - | - | workforce-acceptance-production |
 
 ## App routes without MCP equivalent (documented exemptions)
 
@@ -239,6 +295,8 @@ Totals: 197 merchant capabilities; 178 available to AI (23 only as approvals or 
 | `POST payments/accounts/[id]/remove` | Payment gateway credentials and activation are owner actions in the Sedra app; secrets never reach AI. |
 | `POST payments/accounts/[id]/verify` | Payment gateway credentials and activation are owner actions in the Sedra app; secrets never reach AI. |
 | `GET payments/records/[id]/attachment` | Payment receipts are private documents downloaded by authorized staff in the Sedra app. |
+| `POST vat` | Recording a VAT registration is a tax declaration made by the business owner in the Sedra app; AI can read it with checkout.settings.get. |
+| `GET finance/expenses/[id]/attachment` | Payment receipts are private documents downloaded by authorized staff in the Sedra app. |
 | `POST website/address` | Changing the free sedra.one address changes the public URL; owner action in the Sedra app. |
 | `GET orders/[id]/location-shares` | Shared location links reveal a customer's address; they are created and managed by people in the Sedra app. |
 | `POST orders/[id]/location-shares` | Shared location links reveal a customer's address; they are created and managed by people in the Sedra app. |

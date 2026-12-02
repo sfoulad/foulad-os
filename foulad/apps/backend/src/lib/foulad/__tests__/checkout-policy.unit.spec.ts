@@ -75,14 +75,25 @@ describe("checkout sign-in policy", () => {
 
 describe("setGuestCheckout", () => {
   const fake = (settings: any) => {
+    // Settings writes go through writeTenantSettingKeys (one statement, only the written keys): the fake applies the
+    // patch the way Postgres' jsonb || does and records what was sent.
     const updates: any[] = []
-    const tenants = { retrieveTenant: async () => ({ id: "t1", settings }), updateTenants: async (u: any) => updates.push(u) }
-    return { updates, c: { resolve: () => tenants } }
+    const tenants = { retrieveTenant: async () => ({ id: "t1", settings }), updateTenants: jest.fn() }
+    const pg = { raw: async (_sql: string, [patch, remove, id]: any[]) => {
+      const p = JSON.parse(patch)
+      const next: any = { ...settings, ...p }
+      for (const k of remove) delete next[k]
+      updates.push({ id, keys: Object.keys(p), settings: next })
+      return { rows: [{ settings: next }] }
+    } }
+    return { updates, tenants, c: { resolve: (k: string) => (k === "__pg_connection__" ? pg : tenants) } }
   }
   it("stores the choice and keeps other settings", async () => {
     const f = fake({ name_ar: "متجر", checkout: { other: 1 } })
     const p = await setGuestCheckout(f.c, "t1", false, LIVE)
     expect(f.updates[0].settings).toEqual({ name_ar: "متجر", checkout: { other: 1, guest_checkout: false } })
+    expect(f.updates[0].keys).toEqual(["checkout"]) // never a stale copy of other keys (e.g. vat)
+    expect(f.tenants.updateTenants).not.toHaveBeenCalled()
     expect(p.sign_in_required).toBe(true)
   })
   it("null returns to the platform default", async () => {

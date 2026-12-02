@@ -1,10 +1,12 @@
 import { completeCartWorkflow } from "@medusajs/medusa/core-flows"
 import { ContainerRegistrationKeys, MedusaError } from "@medusajs/framework/utils"
 import { assertCartMayComplete } from "../../lib/foulad/address/checkout-guard"
-import { cartSignInCheck, signInRefusalMessage } from "../../lib/foulad/checkout-policy"
+import { cartSignInCheck, isDeviceVendCart, signInRefusalMessage } from "../../lib/foulad/checkout-policy"
 import { assertDeliveryOptionsUsable, isDeliveryOptionRefusal, type DeliveryOptionRefusal } from "../../lib/foulad/delivery-option-guard"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { assertCartEmailAllowed } from "../../lib/foulad/phone-checkout-email"
+import { assertStillConfirmed } from "../../lib/foulad/checkout-confirmation"
+import { customerAuthV2 } from "../../lib/foulad/customer-auth-v2"
 
 /** The cart already became an order (webhook redelivery, retry): completion returns that order, nothing new is placed. */
 async function alreadyCompleted(container: any, id: string) {
@@ -35,6 +37,14 @@ export async function validateCartCompletion({ input, cart }: { input: any; cart
   }
   const r = await cartSignInCheck(container, id)
   if (!r.ok) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, signInRefusalMessage(r.reason))
+  // D15 criterion 8 (flag on): the cart must still match what the shopper confirmed, and the payment amount must equal the total.
+  // A change between the HTTP guard and this point (a concurrent price change) aborts the completion: no order, reconfirmation.
+  try {
+    // In-person device vending carts are created and completed by Core for a device (no shopper to confirm).
+    if (customerAuthV2() && !(await isDeviceVendCart(container, id))) await assertStillConfirmed(container, id)
+  } catch (e: any) {
+    throw new MedusaError(MedusaError.Types.NOT_ALLOWED, String(e?.message ?? e))
+  }
   // Delivery option still usable (exists, enabled, the cart's business, right kind): a merchant may have disabled or
   // deleted it after it was added to the cart. Not re-checked once the order exists (see above).
   // Money safety (ADR 0016): the HTTP guards refuse before a payment session exists, so this refusal is reached only

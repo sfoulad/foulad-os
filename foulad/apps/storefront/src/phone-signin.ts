@@ -10,6 +10,8 @@
  */
 export const FIREBASE_JS_VERSION = "12.0.0"
 export const PHONE_SIGNIN_PATH = "/account/signin/phone"
+/** The code entry page (D15): GET only; it gets a nonce-only script policy for the resend countdown and WebOTP. */
+export const CODE_PAGE_PATH = "/account/signin/phone/code"
 export const FIREBASE_SCRIPTS = [
   `https://www.gstatic.com/firebasejs/${FIREBASE_JS_VERSION}/firebase-app-compat.js`,
   `https://www.gstatic.com/firebasejs/${FIREBASE_JS_VERSION}/firebase-app-check-compat.js`,
@@ -18,6 +20,54 @@ export const recaptchaScript = (siteKey: string) => `https://www.google.com/reca
 
 /** Only the GET of the phone page gets the script policy (its form posts land on script-free pages). */
 export const isPhoneScriptPage = (method: string, path: string) => method === "GET" && path.replace(/\/+$/, "") === PHONE_SIGNIN_PATH
+
+export const isCodePage = (method: string, path: string) => method === "GET" && path.replace(/\/+$/, "") === CODE_PAGE_PATH
+
+/** The Content-Security-Policy of the code page: one inline script with a nonce, nothing else may run, no third-party host. */
+export function codePageCsp(nonce: string) {
+  return [
+    "default-src 'self'", "img-src 'self' https: data:", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", "font-src https://fonts.gstatic.com",
+    `script-src 'nonce-${nonce}'`, "connect-src 'none'", "form-action 'self'", "frame-ancestors 'none'", "base-uri 'self'", "object-src 'none'",
+  ].join("; ")
+}
+
+/**
+ * The code page script (D15, premium sign-in): (1) the resend countdown, enabling the "send a new code" link when it reaches 0;
+ * (2) WebOTP where the browser supports it (Chrome on Android): reads the SMS code from the system sheet, fills the field and submits.
+ * It reads two data attributes only and sends nothing anywhere. Without scripts the page still works: the field carries
+ * autocomplete="one-time-code" (iOS and Android keyboards offer the code), and the resend link is enabled after the cooldown on reload.
+ * Note: WebOTP needs the SMS to end with "@sedra.one #123456" (origin-bound format); Firebase's message format is not controlled by Core,
+ * so WebOTP may simply not trigger. That is harmless.
+ */
+export const CODE_PAGE_SCRIPT = `(() => {
+  const root = document.getElementById("code-root");
+  if (!root) return;
+  const left = parseInt(root.dataset.resend || "0", 10);
+  const link = document.getElementById("resend-link");
+  const text = document.getElementById("resend-text");
+  const ar = root.dataset.lang === "ar";
+  const digits = (n) => ar ? String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[d]) : String(n);
+  let s = left;
+  const tick = () => {
+    if (s > 0) {
+      text.textContent = text.dataset.wait.replace("{n}", digits(s));
+      s -= 1;
+      setTimeout(tick, 1000);
+    } else {
+      text.hidden = true;
+      link.hidden = false;
+    }
+  };
+  tick();
+  const input = document.getElementById("code");
+  if ("OTPCredential" in window && input) {
+    const ac = new AbortController();
+    input.form.addEventListener("submit", () => ac.abort());
+    navigator.credentials.get({ otp: { transport: ["sms"] }, signal: ac.signal }).then((o) => {
+      if (o && o.code) { input.value = o.code; input.form.submit(); }
+    }).catch(() => {});
+  }
+})();`
 
 export function newNonce() {
   const b = new Uint8Array(18)

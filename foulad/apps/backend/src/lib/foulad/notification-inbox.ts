@@ -2,6 +2,7 @@ import { z } from "zod"
 import { FouladError } from "./errors"
 import { SPECIALIST_KEYS } from "./office"
 import { senderFrom, targetOf } from "./notification-meta"
+import { TEST_TENANTS_SQL } from "./qa-visibility"
 import { officeSettingsOf } from "./specialist-identity"
 
 /**
@@ -51,6 +52,41 @@ export function markQuery(knex: any, userId: string, b: z.infer<typeof MarkBody>
   }
   if (b.before) q.where("created_at", "<", new Date(b.before))
   return q.update({ read_at: read ? now : null, updated_at: now })
+}
+
+export const ArchiveBody = z
+  .object({ ids: z.array(z.string().min(1).max(100)).max(200).optional(), all: z.boolean().optional(), include_action_required: z.boolean().optional(), ...FilterFields })
+  .strict()
+  .refine((b) => b.all || b.ids?.length || b.tenant_id !== undefined || b.specialist || b.before, { message: "ids, all or a filter (tenant_id, specialist, before) is required" })
+
+/**
+ * Archives (soft-deletes) the caller's own inbox items: `WHERE user_id = ? AND deleted_at IS NULL AND <ids> AND
+ * <filters>`, the caller's user_id always first. Unresolved action-required items (approvals waiting on a decision)
+ * are skipped unless `include_action_required` is set, so a bulk archive never hides a pending decision. Archived rows
+ * leave the list, the unread count and the summary; nothing else about the notification or its subject changes.
+ */
+export function archiveQuery(knex: any, userId: string, b: z.infer<typeof ArchiveBody>, now = new Date()) {
+  if (!userId) throw new FouladError("unauthenticated", "Sign in required")
+  const q = knex("foulad_app_notification").where("user_id", userId).whereNull("deleted_at")
+  if (b.ids?.length) q.whereIn("id", b.ids)
+  if (b.tenant_id !== undefined) {
+    if (b.tenant_id === null || b.tenant_id === "account") q.whereNull("tenant_id")
+    else q.where("tenant_id", b.tenant_id)
+  }
+  if (b.specialist) {
+    if (b.specialist === "general") q.whereNull("specialist")
+    else q.where("specialist", b.specialist)
+  }
+  if (b.before) q.where("created_at", "<", new Date(b.before))
+  if (!b.include_action_required) q.whereNot((w: any) => w.where("requires_action", true).whereNull("action_resolved_at"))
+  return q.update({ deleted_at: now, updated_at: now })
+}
+
+/** Archives the caller's own notifications by ids and/or filters. Returns the count archived. */
+export async function archiveNotifications(c: C, userId: string, b: z.infer<typeof ArchiveBody>) {
+  const { ContainerRegistrationKeys } = require("@medusajs/framework/utils")
+  const changed = await archiveQuery(c.resolve(ContainerRegistrationKeys.PG_CONNECTION), userId, b)
+  return Number(changed) || 0
 }
 
 /** Marks the caller's notifications read or unread by ids and/or filters (intersection). Returns the count changed. */
@@ -120,7 +156,7 @@ export function compatItem<T extends Record<string, any>>(item: T): T {
  * Unread and requires_action counts per group (specialist or tenant) for the caller only. One grouped query over the
  * caller's unread or action-required rows (index user_id, read_at).
  */
-export async function inboxSummary(c: C, userId: string, groupBy: "specialist" | "tenant") {
+export async function inboxSummary(c: C, userId: string, groupBy: "specialist" | "tenant", o: { hideTest?: boolean } = {}) {
   if (!userId) throw new FouladError("unauthenticated", "Sign in required")
   const { ContainerRegistrationKeys } = require("@medusajs/framework/utils")
   const col = groupBy === "specialist" ? `coalesce(specialist, data->>'specialist')` : `tenant_id`
@@ -129,7 +165,7 @@ export async function inboxSummary(c: C, userId: string, groupBy: "specialist" |
             count(*) filter (where read_at is null)::int as unread,
             count(*) filter (where requires_action and action_resolved_at is null)::int as requires_action
        from foulad_app_notification
-      where deleted_at is null and user_id = ? and (read_at is null or (requires_action and action_resolved_at is null))
+      where deleted_at is null and user_id = ? and (read_at is null or (requires_action and action_resolved_at is null))${o.hideTest ? ` and (tenant_id is null or tenant_id not in (${TEST_TENANTS_SQL}))` : ""}
       group by 1`,
     [userId]
   )

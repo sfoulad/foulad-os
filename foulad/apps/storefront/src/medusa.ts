@@ -15,6 +15,8 @@ export type Env = {
   BASE_PATH?: string
   /** "1" once the backend's optimise-catalog-images script has made every catalog photo size (see image-sizes.ts). */
   CATALOG_IMAGE_SIZES?: string
+  /** "1" inlines the web font rules in the page instead of linking Google's stylesheet, which blocks rendering (font-css.ts). */
+  INLINE_FONTS?: string
   /** Worker secret shared with Core: signs the shopper's IP on Core calls (client-ip.ts). */
   SEDRA_STOREFRONT_IP_SECRET?: string
   /** Set internally per request from cf-connecting-ip (index.tsx); never configured. */
@@ -46,7 +48,10 @@ export class StoreApiError extends Error {
 }
 
 /** Product fields that may be cached: no stock or availability. */
-export const CATALOG_FIELDS = "id,title,handle,subtitle,description,thumbnail,metadata,*categories,images.url,*options,*options.values,*variants.options,*variants.calculated_price,variants.sku,variants.title"
+/** Core's search page size, and how many matches one listing reads (the rest is reported as truncated). */
+const SEARCH_PAGE = 200
+export const SEARCH_READ_MAX = 480
+export const CATALOG_FIELDS = "id,title,handle,subtitle,description,thumbnail,metadata,*categories,images.url,*options,*options.values,*variants.options,*variants.calculated_price,variants.sku,variants.title,variants.thumbnail,variants.images.url"
 /** Availability fields, always read live (never cached, never stale). */
 export const STOCK_FIELDS = "id,variants.id,variants.inventory_quantity,variants.manage_inventory"
 
@@ -69,11 +74,26 @@ export type KeyHints = { host: string; base: string; locale: string; currency: s
 
 const api = (env: Env) => env.MEDUSA_URL.replace(/\/$/, "")
 
+/**
+ * Time limits for Store API calls (SFX-15): a stalled backend (about 15 s at a Railway boot) must not hang every page.
+ * Reads give up after 3 s, writes after 10 s; placing an order gets 20 s so a slow payment is not cut off mid-way.
+ * A timeout or network failure becomes a 503 StoreApiError (after the edge layer's stale-if-error fallback for
+ * public reads), which the Worker renders as a branded "try again" page. This is the only timeout mechanism.
+ */
+export const timeoutFor = (method: string, path: string) => (method === "GET" ? 3_000 : /\/complete$/.test(path.split("?")[0]) ? 20_000 : 10_000)
+async function send(url: string, init: RequestInit, ms: number) {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(ms) })
+  } catch {
+    throw new StoreApiError(503, "Store API unavailable", { reason: "unavailable" })
+  }
+}
+
 /** One Core call through the edge layer: timing, and (public reads only) the edge cache with stale fallback. */
 async function core(env: Env, hints: KeyHints | undefined, path: string, init: RequestInit & { method: string }, hasAuth: boolean) {
   return coreCall({
     url: api(env) + path, path, init, method: init.method, hasAuth,
-    send: (url, i) => fetch(url, i),
+    send: (url, i) => send(url, i, timeoutFor(init.method, path)),
     key: { api: api(env), pk: (init.headers as any)?.["x-publishable-api-key"] ?? "", host: hints?.host ?? "-", base: hints?.base ?? env.BASE_PATH ?? "", locale: hints?.locale ?? "default", currency: hints?.currency ?? "default" },
     obs: env.OBS, edge: env.EDGE_CACHE !== "0",
   })
@@ -99,6 +119,8 @@ export class Store {
   live = false
   /** Per-request memo of GET calls (deduplicates the same read within one page; cleared by any mutation). */
   private memo = new Map<string, Promise<any>>()
+  /** D15 criterion 8: the checkout confirmation token, sent with payment-session creation and cart completion. */
+  confirmation?: string
 
   constructor(private env: Env, private customerToken?: string) {}
 
@@ -139,6 +161,7 @@ export class Store {
         ...(await this.ipHeaders()),
         "x-publishable-api-key": this.env.PUBLISHABLE_KEY,
         ...(hasAuth ? { authorization: `Bearer ${this.customerToken}` } : {}),
+        ...(this.confirmation && method === "POST" && /\/(complete|payment-sessions)$/.test(path) ? { "x-sedra-checkout-confirmation": this.confirmation } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
     }, hasAuth || !opts.publicCache) // only reads marked public can ever be cached
@@ -155,8 +178,9 @@ export class Store {
     return this.call("GET", "/store/sedra/tenant", undefined, { publicCache: true }).then((r) => r.tenant)
   }
   /** Published website (or the draft, with a preview token). Never cached when previewing. */
-  site(preview?: string) {
-    return this.call("GET", `/store/sedra/site${preview ? `?preview=${encodeURIComponent(preview)}` : ""}`, undefined, { publicCache: !preview }).then((r) => r.site).catch(() => null)
+  site(preview?: string, campaignPreview?: string) {
+    const q = new URLSearchParams({ ...(preview ? { preview } : {}), ...(campaignPreview ? { campaign_preview: campaignPreview } : {}) }).toString()
+    return this.call("GET", `/store/sedra/site${q ? `?${q}` : ""}`, undefined, { publicCache: !preview && !campaignPreview }).then((r) => r.site).catch(() => null)
   }
   categories() {
     return this.call("GET", "/store/sedra/categories", undefined, { publicCache: true }).then((r) => r.product_categories)
@@ -181,9 +205,47 @@ export class Store {
     ])
     return withLiveStock(catalog, stock)
   }
+  /**
+   * Ids of the products matching `q` (Arabic and English, Arabic folded by Core), best first, optionally in one
+   * category (D16 criterion 1). Core pages the ids (200 per call); the first SEARCH_READ_MAX are read, in parallel
+   * after the first page. `truncated` is true when more matched than were read (or Core searched only part of a very
+   * large catalog), so the page can say so. null when Core has no search route (older Core) or it fails: callers fall
+   * back to Medusa's own `q` filter. Catalog data, so it may be cached.
+   */
+  async search(q: string, categoryId?: string): Promise<{ ids: string[]; count: number; truncated: boolean } | null> {
+    const page = (offset: number) => {
+      const p = new URLSearchParams({ limit: String(SEARCH_PAGE), offset: String(offset) })
+      if (q) p.set("q", q)
+      if (categoryId) p.set("category_id", categoryId)
+      return this.call("GET", `/store/sedra/search?${p}`, undefined, { publicCache: true }).then((r) => (Array.isArray(r?.product_ids) ? r : null))
+    }
+    try {
+      const first = await page(0)
+      if (!first) return null
+      const count = Number(first.count ?? first.product_ids.length)
+      const offsets: number[] = []
+      for (let o = SEARCH_PAGE; o < Math.min(count, SEARCH_READ_MAX); o += SEARCH_PAGE) offsets.push(o)
+      const rest = await Promise.all(offsets.map(page))
+      if (rest.some((r) => !r)) return null
+      const ids = [...first.product_ids, ...rest.flatMap((r: any) => r.product_ids)].slice(0, SEARCH_READ_MAX) as string[]
+      return { ids, count, truncated: count > ids.length || first.truncated === true }
+    } catch {
+      return null
+    }
+  }
+  /** One page of the published catalog for the sitemap: handle and last change only, no stock, cached. */
+  catalogPage(regionId: string, offset: number, limit: number): Promise<{ products: { handle: string; updated_at?: string }[]; count: number }> {
+    const p = new URLSearchParams({ region_id: regionId, limit: String(limit), offset: String(offset), fields: "id,handle,updated_at", order: "-created_at" })
+    return this.call("GET", `/store/products?${p}`, undefined, { publicCache: true }).then((r) => ({ products: (r.products ?? []).filter((x: any) => x?.handle), count: Number(r.count ?? 0) }))
+  }
+  /** How many products the store publishes (SFX-04). Catalog only, no stock fields, so it may be cached. */
+  productCount(regionId: string) {
+    const p = new URLSearchParams({ region_id: regionId, limit: "1", offset: "0", fields: "id" })
+    return this.call("GET", `/store/products?${p}`, undefined, { publicCache: true }).then((r) => Number(r.count ?? r.products?.length ?? 0))
+  }
   // ---- private, never cached ----
   cart(id: string) {
-    return this.call("GET", `/store/carts/${id}?fields=*items,*items.variant,+items.thumbnail,*promotions,*shipping_methods,+shipping_address.*,total,subtotal,tax_total,shipping_total,discount_total,item_total,currency_code,email,metadata`, undefined, { auth: true }).then((r) => r.cart)
+    return this.call("GET", `/store/carts/${id}?fields=*items,*items.variant,+items.thumbnail,*promotions,*shipping_methods,+shipping_address.*,total,subtotal,tax_total,shipping_total,discount_total,item_total,item_subtotal,shipping_subtotal,discount_subtotal,currency_code,email,metadata`, undefined, { auth: true }).then((r) => r.cart)
   }
   /** Checkout authentication policy governing this cart (strictest business in it), for this shopper. null if unknown. */
   checkoutPolicy(cartId: string) {
@@ -217,7 +279,7 @@ export class Store {
   }
   /** Payment methods this business offers (Sedra sandbox plus its enabled gateway accounts). */
   paymentProviders() {
-    return this.call("GET", "/store/sedra/payment-providers", undefined, { publicCache: true }).then((r) => r.payment_providers as { id: string; provider: string; name: string; mode: string }[]).catch(() => [])
+    return this.call("GET", "/store/sedra/payment-providers", undefined, { publicCache: true }).then((r) => (r.payment_providers ?? []) as { id: string; provider: string; name: string; mode: string }[]).catch(() => [])
   }
   /** Enabled delivery options and pickup points (public, cached briefly): for display only. */
   deliveryOptions() {
@@ -229,6 +291,14 @@ export class Store {
    */
   deliveryOptionsLive() {
     return this.call("GET", "/store/sedra/delivery-options").then((r) => (r.options ?? []) as any[])
+  }
+  /** The Sedra Verified Business badge, computed live by Core (public, cached briefly). Null when unavailable. */
+  verification() {
+    return this.call("GET", "/store/sedra/verification", undefined, { publicCache: true }).then((r) => r.verification ?? null).catch(() => null)
+  }
+  /** Services customers can book online (empty when the store takes no bookings). */
+  bookingServices() {
+    return this.call("GET", "/store/sedra/booking/services").then((r) => (r.services ?? []) as any[]).catch(() => [] as any[])
   }
   /** Offline methods the business enabled (cash on delivery, cash at pickup, bank transfer, card on delivery). */
   offlineMethods() {
@@ -249,11 +319,15 @@ export class Store {
     const s = (r.payment_collection?.payment_sessions ?? []).find((x: any) => x.provider_id === providerId)
     return s?.data?.redirect_url as string | undefined
   }
+  /** Whether Core completed the cart (an order exists for it). Private, never cached. */
+  cartStatus(cartId: string) {
+    return this.call("GET", `/store/carts/${cartId}?fields=id,completed_at`, undefined, { auth: true }).then((r) => r.cart as { id: string; completed_at?: string | null })
+  }
   completeCart(cartId: string) {
     return this.call("POST", `/store/carts/${cartId}/complete`, undefined, { auth: true })
   }
   order(id: string) {
-    return this.call("GET", `/store/orders/${id}?fields=id,display_id,status,currency_code,total,subtotal,tax_total,shipping_total,discount_total,email,created_at,*items`, undefined, { auth: true }).then((r) => r.order)
+    return this.call("GET", `/store/orders/${id}?fields=id,display_id,status,currency_code,total,subtotal,tax_total,shipping_total,discount_total,item_subtotal,shipping_subtotal,discount_subtotal,email,created_at,payment_status,*items,*shipping_methods,shipping_address.*`, undefined, { auth: true }).then((r) => r.order)
   }
   myOrders() {
     return this.call("GET", "/store/sedra/orders", undefined, { auth: true }).then((r) => r.orders)
@@ -281,6 +355,14 @@ export class Store {
     if (!r.ok) throw new StoreApiError(r.status, json?.error?.user_message?.en ?? json?.error?.message ?? `HTTP ${r.status}`, json)
     return json
   }
+  /** D15 criterion 8: Core revalidates the cart (prices, discounts, tax, delivery, stock) and issues the confirmation to show and send back. */
+  checkoutConfirmation(cartId: string) {
+    return this.call("POST", `/store/sedra/carts/${cartId}/checkout-confirmation`, {}, { auth: true }).then((r) => r.confirmation as CheckoutConfirmation)
+  }
+  /** A refreshed session token (Core keeps the real sign-in time; refused 90 days after it). */
+  refreshToken() {
+    return this.call("POST", "/auth/token/refresh", undefined, { auth: true }).then((r) => (r?.token as string | undefined) ?? null)
+  }
   /** Moves a guest cart to the signed-in customer (Medusa store route). */
   attachCart(cartId: string) {
     return this.call("POST", `/store/carts/${cartId}/customer`, {}, { auth: true }).catch(() => null)
@@ -294,6 +376,11 @@ export class Store {
   linkCustomer() {
     return this.call("POST", "/store/sedra/customers/link", undefined, { auth: true })
   }
+}
+
+export type CheckoutConfirmation = {
+  token: string; expires_in: number; total: string; currency_code: string; can_confirm: boolean
+  snapshot?: { total: string; subtotal: string; discount_total: string; tax_total: string; shipping_total: string; currency_code: string; unavailable?: { line_id: string }[] }
 }
 
 export type OfflineMethod = {

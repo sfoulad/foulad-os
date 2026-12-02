@@ -1,5 +1,5 @@
 import { actionRefOf, apnsPayload, APNS_BUDGET, enrich, prominenceOf, resolveNotificationActions, senderFrom, targetOf, TARGETS, threadIdOf } from "../notification-meta"
-import { compatItem, inboxItems, MarkBody, markQuery } from "../notification-inbox"
+import { ArchiveBody, archiveQuery, compatItem, inboxItems, MarkBody, markQuery } from "../notification-inbox"
 import { notifyUsers } from "../push"
 import { APP_ACCESS_MODULE } from "../../../modules/app-access"
 import { BUSINESS_MEMORY_MODULE } from "../../../modules/business-memory"
@@ -31,6 +31,8 @@ function container(access: any, office: any = {}) {
       if (k === APP_ACCESS_MODULE) return access
       if (k === BUSINESS_MEMORY_MODULE) return { listWorkspaceSettings: async () => [{ office }] }
       if (k === "logger") return { info: (m: string) => logs.push(m), warn: (m: string) => logs.push(m), error: (m: string) => logs.push(m) }
+      // No test businesses in these fixtures (qa-visibility.ts looks them up with raw SQL).
+      if (k === "__pg_connection__") return { raw: async () => ({ rows: [] }) }
       if (k === "user") return { retrieveUser: async () => ({ id: "u", metadata: {} }) }
       throw new Error(`unexpected ${k}`)
     },
@@ -70,7 +72,7 @@ describe("notification prominence (CORE-105)", () => {
     expect(targetOf({ type: "business_verification", tenant_id: "t1" })).toEqual({ kind: "business_verification", id: "t1" })
     expect(targetOf({ type: "account_security" })).toEqual({ kind: "account_security", id: null })
     expect(targetOf({ type: "something_new" })).toEqual({ kind: "inbox", id: null })
-    expect(Object.keys(TARGETS).sort()).toEqual(["account_security", "ai_connection", "api_client_consent", "application", "approval", "booking", "business_review", "business_verification", "general", "onboarding", "order", "platform_alert", "qa_monitoring", "verification_review"])
+    expect(Object.keys(TARGETS).sort()).toEqual(["account_security", "ai_connection", "api_client_consent", "application", "approval", "booking", "business_review", "business_verification", "campaign", "campaign_opportunity", "customer_request", "general", "onboarding", "order", "platform_alert", "qa_monitoring", "verification_review", "website_schedule", "website_status"])
   })
 
   it("action refs identify the pending decision", () => {
@@ -93,7 +95,7 @@ describe("grouping keys: tenant_id, sender, thread-id", () => {
     const p: any = apnsPayload(e)
     expect(p.aps).toEqual({ alert: { title: "Approval needed", body: "Refund" }, sound: "default", "thread-id": "ten_1.finance" })
     expect(p).toMatchObject({ type: "approval", tenant_id: "ten_1", specialist: "finance", severity: "info", requires_action: true, target: { kind: "approval", id: "apr_1" } })
-    expect(p.sender).toMatchObject({ key: "finance", display_name: "Huda", role: { en: "Finance & Payments", ar: "المالية" }, avatar_ref: expect.stringMatching(/^look:v1:/) })
+    expect(p.sender).toMatchObject({ key: "finance", display_name: "Huda", role: { en: "Finance", ar: "المالية" }, avatar_ref: expect.stringMatching(/^look:v1:/) })
     expect(p.sender.specialist_id).toMatch(/^spc_/)
     expect("display_name" in p).toBe(false)
     expect("display_name" in e.data).toBe(false)
@@ -104,12 +106,12 @@ describe("grouping keys: tenant_id, sender, thread-id", () => {
     const p: any = apnsPayload(e)
     expect(p.tenant_id).toBeNull()
     expect(p.aps["thread-id"]).toBe("account.general")
-    expect(p.sender).toEqual({ key: "general", display_name: "Sedra", role: { en: "Sedra", ar: "سدرة" }, avatar_ref: null, name: { en: "Sedra", ar: "سدرة" }, specialist_id: null })
+    expect(p.sender).toEqual({ key: "general", display_name: "Sedra", role: { en: "Sedra", ar: "سيدرا" }, avatar_ref: null, name: { en: "Sedra", ar: "سيدرا" }, specialist_id: null })
     expect(p.severity).toBe("critical")
   })
 
   it("sender from the registry uses defaults without a business", () => {
-    expect(senderFrom("sales", null)).toMatchObject({ key: "sales", display_name: "Sara", role: { en: "Sales & Orders" }, specialist_id: null })
+    expect(senderFrom("sales", null)).toMatchObject({ key: "sales", display_name: "Sara", role: { en: "Sales" }, specialist_id: null })
     expect(senderFrom("nope", "t1").key).toBe("general")
   })
 
@@ -233,7 +235,7 @@ describe("APNs 4 KB guard", () => {
     expect(Buffer.byteLength(JSON.stringify(p), "utf8")).toBeLessThanOrEqual(APNS_BUDGET)
     expect(Array.from(p.aps.alert.title).every((ch: any) => ch === "😀" || ch === "…")).toBe(true)
     const small: any = apnsPayload(await enrich(container(fakeAccess()), { title: "t", body: "b", data: { type: "order", order_id: "o", tenant_id: "t1" } }))
-    expect(small.sender.role).toEqual({ en: "Sales & Orders", ar: "المبيعات" })
+    expect(small.sender.role).toEqual({ en: "Sales", ar: "المبيعات" })
     expect(small.aps.alert).toEqual({ title: "t", body: "b" })
   })
 })
@@ -256,5 +258,31 @@ describe("resolution clears requires_action", () => {
     expect(items[0]).toMatchObject({ requires_action: false, specialist: "finance", severity: "info", target: { kind: "approval", id: "a1" } })
     expect(items[0].data.sender.key).toBe("finance")
     expect("display_name" in items[0].data).toBe(false)
+  })
+})
+
+describe("inbox archive: one soft-delete UPDATE, always scoped to the caller", () => {
+  const knex = require("knex")({ client: "pg" })
+  const now = new Date("2026-12-02T12:00:00Z")
+  const sql = (b: any, user = "me") => archiveQuery(knex, user, ArchiveBody.parse(b), now).toSQL()
+
+  it("ids are intersected with the caller's own live rows; unresolved action-required items are skipped", () => {
+    const q = sql({ ids: ["x1", "n1"] })
+    expect(q.method).toBe("update")
+    expect(q.sql).toBe('update "foulad_app_notification" set "deleted_at" = ?, "updated_at" = ? where "user_id" = ? and "deleted_at" is null and "id" in (?, ?) and not ("requires_action" = ? and "action_resolved_at" is null)')
+    expect(q.bindings).toEqual([now, now, "me", "x1", "n1", true])
+  })
+
+  it("include_action_required drops the guard; filters combine; user_id is always the first condition", () => {
+    const q = sql({ tenant_id: "t1", specialist: "sales", all: true, include_action_required: true })
+    expect(q.sql).toBe('update "foulad_app_notification" set "deleted_at" = ?, "updated_at" = ? where "user_id" = ? and "deleted_at" is null and "tenant_id" = ? and "specialist" = ?')
+    expect(sql({ tenant_id: "account" }).sql).toContain('"tenant_id" is null')
+    expect(sql({ specialist: "general" }).sql).toContain('"specialist" is null')
+  })
+
+  it("rejects an empty body, unknown keys and a missing caller", () => {
+    expect(ArchiveBody.safeParse({}).success).toBe(false)
+    expect(ArchiveBody.safeParse({ ids: ["a"], user_id: "other" }).success).toBe(false)
+    expect(() => archiveQuery(knex, "", ArchiveBody.parse({ all: true }))).toThrow()
   })
 })

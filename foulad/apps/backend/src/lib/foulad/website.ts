@@ -6,6 +6,13 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { deprovision, edgeConfigured, provisionCustomHostname, provisionSubdomain } from "./edge"
 import { activeModules, entitlementsOf } from "./business-modules"
+import { scanUnsafe, type DraftIssue } from "./apple-fm/safety"
+import { MANDATORY_LIMIT_CODES, limitIssues, limitsFor, siteLimitIssues, translationWarnings } from "./apple-fm/limits"
+import { brandingContrastIssues } from "./apple-fm/contract"
+import { AI_SITE_KEYS, PROFILE_OWNED_BRANDING_KEYS, PROFILE_OWNED_SITE_KEYS, CampaignOverlayDraft, CopyDraft, accentReadable, isAiAssisted, type AssistedBy, type GenerationTarget } from "./apple-fm/shapes"
+import { aiLinkIssues, imageUrlIssues, referenceIssues, resolveMediaIds } from "./apple-fm/resolve"
+import { availabilityView, publishedStateOf } from "./website-availability"
+import { LATEST, MANIFESTS, legacyTheme, manifestOf, manifestRender, resolveSite, validateStarterSections, type LegacyTheme, type PublicSite, type SiteOverlay } from "./themes"
 
 /**
  * Merchant websites: configuration-driven (validated sections, no custom code), rendered by the shared storefront.
@@ -42,7 +49,7 @@ export const FEATURE_ICONS = ["delivery", "pickup", "payment", "quality", "gift"
 export const Section = z.discriminatedUnion("type", [
   sec("hero", { title: L(120), subtitle: L(300).optional(), eyebrow: L(60).optional(), image_url: httpsUrl.optional(), image_alt: L(200).optional(), layout: z.enum(["center", "split", "overlay"]).optional(), cta: Cta.optional(), cta_secondary: Cta.optional() }),
   sec("announcement", { text: L(200) }),
-  sec("product_collection", { title: L(80).optional(), subtitle: L(200).optional(), category_id: id.optional(), product_ids: z.array(id).max(48).optional(), limit: z.number().int().min(1).max(48).default(12), layout: z.enum(["grid", "carousel"]).optional(), cta: Cta.optional() }),
+  sec("product_collection", { title: L(80).optional(), subtitle: L(200).optional(), category_id: id.optional(), product_ids: z.array(id).max(48).optional(), limit: z.number().int().min(1).max(48).default(12), layout: z.enum(["grid", "carousel"]).optional(), cta: Cta.optional(), filter: z.enum(["in_stock"]).optional().describe("in_stock: show only products with stock available now (read live; the section is hidden when none are)") }),
   sec("service_list", { title: L(80).optional(), service_ids: z.array(id).max(48).optional(), limit: z.number().int().min(1).max(48).default(12) }),
   sec("booking_cta", { title: L(80), text: L(300).optional(), service_id: id.optional() }),
   sec("text", { title: L(120).optional(), body: L(5000) }),
@@ -87,24 +94,16 @@ export type SiteConfigT = z.infer<typeof SiteConfig>
 
 /* ------------------------------------------------------------------ themes */
 
-export type Theme = { id: string; version: number; name: string; description: string; layout: "grid" | "editorial"; modules: string[]; sections: string[]; defaults: { colors: Record<string, string>; radius: string; font_latin: string; font_arabic: string } }
+export type Theme = LegacyTheme
 const ALL = ["hero", "announcement", "product_collection", "service_list", "booking_cta", "text", "image_banner", "locations", "contact", "faq", "gallery", "features", "split", "category_grid", "testimonials", "cta_band"]
-export const THEMES: Theme[] = [
-  { id: "retail", version: 1, name: "Retail", description: "Product-first store with collections and banners.", layout: "grid", modules: ["commerce.physical"], sections: ALL.filter((s) => !["service_list", "booking_cta"].includes(s)),
-    defaults: { colors: { primary: "#111111", accent: "#C9A227", background: "#FFFFFF", surface: "#F5F5F7", text: "#1D1D1F", muted: "#6E6E73" }, radius: "8px", font_latin: "Figtree", font_arabic: "Tajawal" } },
-  { id: "services", version: 1, name: "Services", description: "Appointment-first site: services, team and booking calls to action.", layout: "editorial", modules: ["reservations"], sections: ALL.filter((s) => s !== "product_collection"),
-    defaults: { colors: { primary: "#1E3A5F", accent: "#2E86AB", background: "#FFFFFF", surface: "#F4F7FA", text: "#14213D", muted: "#5C6B7A" }, radius: "12px", font_latin: "Figtree", font_arabic: "Tajawal" } },
-  { id: "salon", version: 1, name: "Salon and wellness", description: "Soft editorial look for salons, spas and wellness studios.", layout: "editorial", modules: ["reservations"], sections: ALL,
-    defaults: { colors: { primary: "#6B4E3D", accent: "#C8A27A", background: "#FBF7F3", surface: "#FFFFFF", text: "#2E2420", muted: "#8A7A70" }, radius: "16px", font_latin: "Figtree", font_arabic: "Tajawal" } },
-  { id: "boutique", version: 1, name: "Boutique", description: "Elegant serif headings, generous spacing and soft motion for premium products.", layout: "editorial", modules: ["commerce.physical"], sections: ALL.filter((s) => !["service_list", "booking_cta"].includes(s)),
-    defaults: { colors: { primary: "#1C1917", accent: "#B08D57", background: "#FAF8F5", surface: "#FFFFFF", text: "#1C1917", muted: "#78716C" }, radius: "4px", font_latin: "Playfair Display", font_arabic: "Amiri" } },
-  { id: "cafe", version: 1, name: "Cafe and food", description: "Warm, appetising layout for tea, coffee, sweets and food brands.", layout: "grid", modules: ["commerce.physical"], sections: ALL,
-    defaults: { colors: { primary: "#3F2A1D", accent: "#E0A458", background: "#FFFBF5", surface: "#F7EFE5", text: "#2B1D14", muted: "#7A6A5D" }, radius: "14px", font_latin: "DM Sans", font_arabic: "Tajawal" } },
-  { id: "noir", version: 1, name: "Noir", description: "Dark premium look with gold accents and bold imagery.", layout: "editorial", modules: ["commerce.physical"], sections: ALL,
-    defaults: { colors: { primary: "#0B0B0C", accent: "#D4AF37", background: "#111113", surface: "#1A1A1D", text: "#F4F1EA", muted: "#A9A39A" }, radius: "2px", font_latin: "Figtree", font_arabic: "Noto Kufi Arabic" } },
-  { id: "hybrid", version: 1, name: "Hybrid", description: "Products and bookable services together.", layout: "grid", modules: ["commerce.physical", "reservations"], sections: ALL,
-    defaults: { colors: { primary: "#000000", accent: "#5E5CE6", background: "#FFFFFF", surface: "#F5F5F7", text: "#1D1D1F", muted: "#6E6E73" }, radius: "10px", font_latin: "Figtree", font_arabic: "Tajawal" } },
-]
+/**
+ * Themes come from the theme manifests (themes/manifests/<id>/<version>.json), projected onto the legacy theme object
+ * that Sedra-Apple decodes. The seven original themes are version 1 manifests with identical values.
+ */
+export const THEMES: Theme[] = LATEST.map(legacyTheme)
+// Every starter section must be a valid section, and every theme may only list known section types (boot check).
+validateStarterSections(MANIFESTS, Section)
+for (const t of THEMES) for (const s of t.sections) if (!ALL.includes(s)) throw new Error(`Theme ${t.id} lists an unknown section type "${s}"`)
 export const themeOf = (id: string) => THEMES.find((t) => t.id === id)
 const SECTION_MODULE: Record<string, string> = { product_collection: "commerce.physical", service_list: "reservations", booking_cta: "reservations" }
 
@@ -135,6 +134,8 @@ export async function writeSiteJson(c: C, siteId: string, cols: { draft?: unknow
   for (const [k, v] of Object.entries(json)) if (v !== undefined && JSON_COLS.has(k)) await pg.raw(`update foulad_website set "${k}" = ?::jsonb, updated_at = now() where id = ?`, [v === null ? null : JSON.stringify(v), siteId])
   if (Object.keys(rest).length) await c.resolve(WEBSITE_MODULE).updateWebsites({ id: siteId, ...rest })
   const [site] = await c.resolve(WEBSITE_MODULE).listWebsites({ id: siteId }, { take: 1 })
+  // A scheduled publish approved one frozen draft: editing the draft (or its theme) voids it now, not at run time.
+  if (cols.draft !== undefined || "theme_id" in rest) await require("./theme-store").voidStaleSchedule(c, site)
   return site
 }
 
@@ -150,7 +151,7 @@ export async function getSite(c: C, tenantId: string) {
   return svc.createWebsites({ tenant_id: tenantId, theme_id: theme.id, theme_version: theme.version, draft: defaultConfig(t, theme) })
 }
 
-function checkCompat(theme: Theme, cfg: SiteConfigT, active: Set<string>) {
+export function checkCompat(theme: Theme, cfg: SiteConfigT, active: Set<string>) {
   const problems: string[] = []
   const all = [...cfg.home.sections, ...cfg.pages.flatMap((p) => p.sections)]
   for (const s of all) {
@@ -181,7 +182,8 @@ export function withIds(cfg: SiteConfigT): SiteConfigT {
 /** Validation issues with JSON-pointer paths (for example /home/sections/2/title/en). */
 export const issuesOf = (err: z.ZodError) => err.issues.slice(0, 50).map((x) => ({ pointer: "/" + x.path.map(String).join("/"), message: x.message, code: x.code }))
 
-export type ChangedBy = { type: string; id: string; name?: string | null; channel?: string | null }
+/** `assisted_by` (additive, 2026-12-01): "on_device" | "cloud" | "template" | "manual" when AI or a template helped. */
+export type ChangedBy = { type: string; id: string; name?: string | null; channel?: string | null; assisted_by?: AssistedBy | null }
 
 export async function updateDraft(c: C, tenantId: string, patch: Record<string, unknown>, themeId?: string, ifRevision?: string | null, changedBy?: ChangedBy) {
   const site = await getSite(c, tenantId)
@@ -196,12 +198,18 @@ export async function updateDraft(c: C, tenantId: string, patch: Record<string, 
   return { site: updated, warnings: problems, revision: draftRevision(updated.draft) }
 }
 
-export async function createPreviewToken(c: C, tenantId: string) {
+/** Optional preview of another theme: the draft rendered as that theme's starter with the business's real data. */
+export type PreviewParams = { theme_id?: string; theme_version?: number }
+
+export async function createPreviewToken(c: C, tenantId: string, params: PreviewParams = {}) {
   const site = await getSite(c, tenantId)
+  if (params.theme_id && !manifestOf(params.theme_id, params.theme_version ?? null)) throw new FouladError("not_found", "Theme not found", { reason: "theme_not_found" })
   const token = crypto.randomBytes(24).toString("base64url")
   const expires = new Date(Date.now() + 24 * 3600 * 1000)
-  await c.resolve(WEBSITE_MODULE).updateWebsites({ id: site.id, preview_token_hash: sha(token), preview_expires_at: expires })
-  return { preview_token: token, expires_at: expires.toISOString(), how_to_use: "GET /store/sedra/site?preview=<token> (with the storefront's publishable key) returns the draft" }
+  const preview_params = params.theme_id ? { theme_id: params.theme_id, ...(params.theme_version ? { theme_version: params.theme_version } : {}) } : null
+  // Writes only the token columns: the draft, its revision and the published site are never touched by a preview.
+  await c.resolve(WEBSITE_MODULE).updateWebsites({ id: site.id, preview_token_hash: sha(token), preview_expires_at: expires, preview_params })
+  return { preview_token: token, expires_at: expires.toISOString(), how_to_use: "GET /store/sedra/site?preview=<token> (with the storefront's publishable key) returns the draft", ...(preview_params ? { theme_id: preview_params.theme_id } : {}) }
 }
 
 function syncLegacy(cfg: SiteConfigT, theme: Theme) {
@@ -213,23 +221,42 @@ function syncLegacy(cfg: SiteConfigT, theme: Theme) {
 }
 
 /** Publishes the current draft as a new immutable version. Refuses incompatible sections. */
-export async function publish(c: C, tenantId: string, actor: string, note?: string, entCheck = true) {
+/**
+ * `expected` (scheduled publishing): compare-and-swap. The draft is published only if it is exactly the approved
+ * snapshot (same revision and theme) in the very read that is published; otherwise 409 snapshot_changed and nothing is
+ * published. Later edits stay in the draft.
+ */
+/** Plan checks for putting the website in front of customers (publish, rollback and republish). */
+async function assertPublishAllowed(c: C, tenantId: string, site: any) {
+  const ent = await entitlementsOf(c, tenantId)
+  if (ent.features.website_publishing !== true) throw new FouladError("forbidden", "Website publishing is not included in this business's plan", { feature: "website_publishing" })
+  // limits.stores: storefronts per business (one website per business today). Unset/null = unlimited.
+  const stores = ent.limits.stores
+  if (typeof stores === "number" && stores < 1) throw new FouladError("forbidden", "Your plan's storefront limit is reached", { reason: "plan_limit_reached", limit_key: "limits.stores", limit: stores, used: site.published_version ? 1 : 0, plan: ent.plan?.code ?? null })
+}
+
+/**
+ * A person's publish (or rollback) while the website is offline (website.unpublish) also brings it back online:
+ * publishing always means "show this to customers". A scheduled publish never does: it is refused (409
+ * website_unpublished) and the job voids the schedule, so an offline website only comes back by a person's decision.
+ */
+export async function publish(c: C, tenantId: string, actor: string, note?: string, entCheck = true, expected?: { revision: string; theme_id: string }) {
   const site = await getSite(c, tenantId)
-  const theme = themeOf(site.theme_id)!
-  if (entCheck) {
-    const ent = await entitlementsOf(c, tenantId)
-    if (ent.features.website_publishing !== true) throw new FouladError("forbidden", "Website publishing is not included in this business's plan", { feature: "website_publishing" })
-    // limits.stores: storefronts per business (one website per business today). Unset/null = unlimited.
-    const stores = ent.limits.stores
-    if (typeof stores === "number" && stores < 1) throw new FouladError("forbidden", "Your plan's storefront limit is reached", { reason: "plan_limit_reached", limit_key: "limits.stores", limit: stores, used: site.published_version ? 1 : 0, plan: ent.plan?.code ?? null })
+  if (expected && (draftRevision(site.draft) !== expected.revision || site.theme_id !== expected.theme_id)) {
+    throw new FouladError("conflict", "The website draft changed after the publish was scheduled; nothing was published", { reason: "snapshot_changed" })
   }
+  if (expected && site.published && site.unpublished_at) {
+    throw new FouladError("conflict", "The website was taken offline after the publish was scheduled; nothing was published", { reason: "website_unpublished" })
+  }
+  const theme = themeOf(site.theme_id)!
+  if (entCheck) await assertPublishAllowed(c, tenantId, site)
   const cfg = SiteConfig.parse(site.draft)
   const problems = checkCompat(theme, cfg, await activeModules(c, tenantId))
   if (problems.length) throw new FouladError("conflict", "The draft cannot be published", { problems })
   const svc = c.resolve(WEBSITE_MODULE)
   const version = (site.published_version ?? 0) + 1
   await svc.createWebsiteVersions({ tenant_id: tenantId, version, theme_id: theme.id, theme_version: theme.version, config: cfg, published_by: actor, note: note ?? null })
-  const updated = await writeSiteJson(c, site.id, { published: cfg }, { published_version: version, published_at: new Date() })
+  const updated = await writeSiteJson(c, site.id, { published: cfg }, { published_version: version, published_at: new Date(), ...(site.unpublished_at ? { unpublished_at: null, unpublished_by: null } : {}) })
   const legacy = syncLegacy(cfg, theme)
   const tenants = c.resolve(TENANT_MODULE)
   const t = await tenants.retrieveTenant(tenantId)
@@ -246,17 +273,143 @@ export async function rollback(c: C, tenantId: string, version: number, actor: s
   return publish(c, tenantId, actor, `rollback to version ${version}`)
 }
 
-/** Public, customer-safe configuration (published, or draft with a valid preview token). */
-export async function publicSite(c: C, tenantId: string, previewToken?: string) {
+/* ------------------------------------------------------------------ availability: unpublish and republish */
+
+export type AvailabilityResult = ReturnType<typeof availabilityView> & { published_version: number; changed: boolean; voided_schedule_id?: string | null }
+
+async function notifyTeam(c: C, tenantId: string, input: { title: string; body: string; data: Record<string, any>; severity?: any }) {
+  try {
+    const { notifyUsers } = require("./push")
+    const team = await c.resolve(TENANT_MODULE).listTenantMembers({ tenant_id: tenantId, actor_type: "user", role: ["owner", "manager"] }, { take: 20 })
+    await notifyUsers(c, team.map((m: any) => m.actor_id), input)
+  } catch (e: any) {
+    c.resolve("logger")?.warn?.(`[sedra] website status notification failed: ${e?.message ?? e}`)
+  }
+}
+
+/** What website.unpublish would do (dry run and approval preview): nothing is written. */
+export async function unpublishPreview(c: C, tenantId: string) {
+  const site = await getSite(c, tenantId)
+  const [sch] = await c.resolve(WEBSITE_MODULE).listWebsiteSchedules({ tenant_id: tenantId, state: "scheduled" }, { take: 1 })
+  return {
+    ...availabilityView(site), published_version: site.published_version ?? 0, can_unpublish: publishedStateOf(site) === "live",
+    will_void_schedule_id: publishedStateOf(site) === "live" ? sch?.id ?? null : null,
+    keeps: ["published_version", "draft", "versions"], checkout: "closed_while_unpublished",
+  }
+}
+
+/**
+ * Takes the published website offline. Kept as they are: the published configuration and its version, the draft and
+ * the version history. A pending scheduled publish is voided (reason website_unpublished) so it cannot bring the
+ * website back by itself. Idempotent: an offline website stays offline (changed: false). Atomic: one conditional
+ * update, so two concurrent requests change it once.
+ */
+export async function unpublish(c: C, tenantId: string, actor: string, note?: string | null): Promise<AvailabilityResult> {
+  const site = await getSite(c, tenantId)
+  if (!site.published) throw new FouladError("conflict", "The website was never published; there is nothing to take offline", { reason: "never_published" })
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const r = await pg.raw(`update foulad_website set unpublished_at = now(), unpublished_by = ?, updated_at = now() where id = ? and unpublished_at is null and published is not null and deleted_at is null returning id`, [actor, site.id])
+  const changed = (r.rows ?? r).length > 0
+  const [now] = await c.resolve(WEBSITE_MODULE).listWebsites({ id: site.id }, { take: 1 })
+  if (!changed) return { ...availabilityView(now), published_version: now.published_version, changed: false, voided_schedule_id: null }
+  const voided = await require("./theme-store").voidScheduleForUnpublish(c, tenantId)
+  await notifyTeam(c, tenantId, {
+    title: "Website taken offline",
+    body: `Your website is offline: customers see a "temporarily closed" page and cannot place orders online. Version ${now.published_version} and your draft are kept; bring the website back from the website editor.${voided ? " The scheduled website change was cancelled." : ""}`,
+    data: { type: "website_status", tenant_id: tenantId, event: "unpublished", version: now.published_version, ...(voided ? { schedule_id: voided } : {}), ...(note ? { note: String(note).slice(0, 200) } : {}) },
+    severity: "warning",
+  })
+  return { ...availabilityView(now), published_version: now.published_version, changed: true, voided_schedule_id: voided ?? null }
+}
+
+/** What website.republish would do (dry run and approval preview): nothing is written. */
+export async function republishPreview(c: C, tenantId: string) {
+  const site = await getSite(c, tenantId)
+  return { ...availabilityView(site), published_version: site.published_version ?? 0, can_republish: publishedStateOf(site) === "unpublished", restores_version: site.published ? site.published_version : null }
+}
+
+/**
+ * Brings an offline website back exactly as it was: the last published version (no new version; the draft is not
+ * published). Same plan checks as publishing. Idempotent: a live website stays live (changed: false).
+ */
+export async function republish(c: C, tenantId: string, actor: string): Promise<AvailabilityResult> {
+  const site = await getSite(c, tenantId)
+  if (!site.published) throw new FouladError("conflict", "The website was never published; publish it instead", { reason: "never_published" })
+  if (site.unpublished_at) await assertPublishAllowed(c, tenantId, site)
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const r = await pg.raw(`update foulad_website set unpublished_at = null, unpublished_by = null, updated_at = now() where id = ? and unpublished_at is not null and deleted_at is null returning id`, [site.id])
+  const changed = (r.rows ?? r).length > 0
+  const [now] = await c.resolve(WEBSITE_MODULE).listWebsites({ id: site.id }, { take: 1 })
+  if (changed) {
+    await notifyTeam(c, tenantId, {
+      title: "Website back online",
+      body: `Your website is live again as version ${now.published_version}. Customers can place orders.`,
+      data: { type: "website_status", tenant_id: tenantId, event: "republished", version: now.published_version, by: actor.split(":")[0] },
+    })
+  }
+  return { ...availabilityView(now), published_version: now.published_version, changed }
+}
+
+/** The theme part of the store payload: legacy fields, plus the manifest's render subset (additive). */
+function themePayload(theme: Theme, version?: number | null) {
+  const m = manifestOf(theme.id, version ?? theme.version) ?? manifestOf(theme.id)
+  return { id: theme.id, version: theme.version, layout: theme.layout, ...(m ? { manifest: manifestRender(m) } : {}) }
+}
+
+/** Public, customer-safe configuration (published, or draft with a valid preview token), through the site resolver. */
+export async function publicSite(c: C, tenantId: string, previewToken?: string, overlay: SiteOverlay | null = null) {
   const site = await getSite(c, tenantId)
   const theme = themeOf(site.theme_id)!
+  let base: PublicSite
   if (previewToken) {
     const ok = site.preview_token_hash && site.preview_expires_at && new Date(site.preview_expires_at) > new Date() && crypto.timingSafeEqual(Buffer.from(sha(previewToken)), Buffer.from(site.preview_token_hash))
     if (!ok) throw new FouladError("unauthenticated", "Invalid or expired preview token")
-    return { mode: "preview", theme: { id: theme.id, version: theme.version, layout: theme.layout }, config: site.draft }
+    const pp = site.preview_params as PreviewParams | null
+    const other = pp?.theme_id ? themeOf(pp.theme_id) : null
+    if (other) {
+      // Preview of another theme: its starter built from the business's real data, rendered without writing anything.
+      const { professionalDraft } = require("./website-templates")
+      const p = await professionalDraft(c, tenantId, { theme_id: other.id })
+      base = { mode: "preview", theme: themePayload(other, pp!.theme_version), config: p.draft, preview_theme_id: other.id }
+    } else base = { mode: "preview", theme: themePayload(theme, site.theme_version), config: site.draft }
+  } else if (!site.published) base = { mode: "unpublished", theme: themePayload(theme, site.theme_version), config: null }
+  else if (site.unpublished_at) {
+    // Taken offline (website.unpublish): no configuration and no campaign. `published_state` tells the storefront to
+    // show its "temporarily closed" page (503); `unavailable` carries only what that page shows (the business's name,
+    // logo and public contact details from the published version). Absent on every other payload.
+    // The business profile (#136) wins where it has a value; the published version's own values are the fallback.
+    const cfg: any = site.published
+    let pub: any = null
+    try { pub = await require("./business-profile").publicProfile(c, tenantId, cfg ?? null) } catch (e) {
+      try { c.resolve("logger")?.warn?.(`[foulad] business profile not applied to the closed page: ${(e as Error).message}`) } catch {}
+    }
+    const pc = pub?.contact ?? {}
+    return {
+      mode: "unpublished", published_state: "unpublished", theme: themePayload(theme, site.theme_version), config: null,
+      unavailable: {
+        since: new Date(site.unpublished_at).toISOString(),
+        branding: { store_name: pub?.trading_name ?? cfg?.branding?.store_name ?? null, logo_url: pub?.logo_url ?? cfg?.branding?.logo_url ?? null },
+        contact: { phone: pc.phone ?? cfg?.contact?.phone ?? null, whatsapp: pc.whatsapp ?? cfg?.contact?.whatsapp ?? null, email: pc.email ?? cfg?.contact?.email ?? null, opening_hours: pc.opening_hours ?? cfg?.contact?.opening_hours ?? null },
+      },
+    } as PublicSite
+  } else {
+    // The live site shows the theme it was published with (a theme chosen in the draft is not live until published).
+    const [v] = await c.resolve(WEBSITE_MODULE).listWebsiteVersions({ tenant_id: tenantId, version: site.published_version }, { take: 1, select: ["theme_id", "theme_version"] })
+    const live = (v && themeOf(v.theme_id)) || theme
+    base = { mode: "published", version: site.published_version, published_at: site.published_at, theme: themePayload(live, v && live.id === v.theme_id ? v.theme_version : site.theme_version), config: site.published }
   }
-  if (!site.published) return { mode: "unpublished", theme: { id: theme.id, version: theme.version, layout: theme.layout }, config: null }
-  return { mode: "published", version: site.published_version, published_at: site.published_at, theme: { id: theme.id, version: theme.version, layout: theme.layout }, config: site.published }
+  // Central business profile (additive): its public subset rides along as `business`, and the configuration shown
+  // takes the profile's contact, opening hours, logo, favicon and social links (the website's own values are the
+  // fallback) with {{profile tokens}} in texts resolved. Never written back; a profile problem never breaks the store.
+  try {
+    const { applyProfile, publicProfile } = require("./business-profile")
+    const business = await publicProfile(c, tenantId, base.config ?? null)
+    base = { ...base, config: base.config ? applyProfile(base.config, business) : base.config, business }
+  } catch (e) {
+    try { c.resolve("logger")?.warn?.(`[foulad] business profile not applied to the site: ${(e as Error).message}`) } catch {}
+  }
+  // Overlay slot (layer 3): the business's live campaign record (campaigns.ts liveCampaignRecord), or null.
+  return resolveSite(base, overlay)
 }
 
 /* ------------------------------------------------------------------ domains */
@@ -401,4 +554,165 @@ export async function discardDraft(c: C, tenantId: string, changedBy?: ChangedBy
   const [v] = await c.resolve(WEBSITE_MODULE).listWebsiteVersions({ tenant_id: tenantId, version: site.published_version }, { take: 1 })
   const updated = await writeSiteJson(c, site.id, { draft: site.published }, { ...(v ? { theme_id: v.theme_id, theme_version: v.theme_version } : {}), draft_changed_by: changedBy ? { ...changedBy, at: new Date().toISOString(), action: "discarded" } : null })
   return { draft_revision: draftRevision(updated.draft), published_version: site.published_version }
+}
+
+/* ------------------------------------------------------------------ validate (D7; docs/contracts/apple-fm.md) */
+
+export type ValidateDraftInput = { target?: GenerationTarget; patch: unknown; theme_id?: string | null; if_revision?: string | null; assisted_by?: AssistedBy | null }
+
+/** Compatibility problems with JSON pointers (same rules as checkCompat, which publish enforces). */
+function compatIssues(theme: Theme, cfg: SiteConfigT, active: Set<string>): DraftIssue[] {
+  const out: DraftIssue[] = []
+  const check = (s: SectionT, path: string) => {
+    if (!theme.sections.includes(s.type)) out.push({ pointer: `${path}/type`, code: "unsupported_section", message: `The ${theme.name} theme does not support "${s.type}" sections` })
+    const m = SECTION_MODULE[s.type]
+    if (m && !active.has(m)) out.push({ pointer: `${path}/type`, code: "module_inactive", message: `"${s.type}" needs the ${m} module to be active` })
+  }
+  cfg.home.sections.forEach((s, i) => check(s, `/home/sections/${i}`))
+  cfg.pages.forEach((p, i) => p.sections.forEach((s, j) => check(s, `/pages/${i}/sections/${j}`)))
+  const seen = new Set<string>()
+  cfg.pages.forEach((p, i) => { if (seen.has(p.slug)) out.push({ pointer: `/pages/${i}/slug`, code: "duplicate_slug", message: "Page slugs must be unique" }); seen.add(p.slug) })
+  return out
+}
+
+/** Pointers of patch sections identical (same id and content) to a section of the current draft. */
+export function unchangedSectionPointers(draft: any, patch: any): string[] {
+  const out: string[] = []
+  const same = (list: unknown, prev: unknown, base: string) => {
+    if (!Array.isArray(list) || !Array.isArray(prev)) return
+    const byId = new Map(prev.filter((s: any) => s?.id).map((s: any) => [s.id, JSON.stringify(s)]))
+    list.forEach((s: any, i) => { if (s?.id && byId.get(s.id) === JSON.stringify(s)) out.push(`${base}/${i}`) })
+  }
+  same(patch?.home?.sections, draft?.home?.sections, "/home/sections")
+  if (Array.isArray(patch?.pages)) patch.pages.forEach((pg: any, i: number) => {
+    const prev = Array.isArray(draft?.pages) ? draft.pages.find((p: any) => p?.slug === pg?.slug) : null
+    same(pg?.sections, prev?.sections, `/pages/${i}/sections`)
+  })
+  return out
+}
+
+/**
+ * Validates an AI (or any) draft change WITHOUT writing anything: not the draft, not a website row, not a version.
+ * Runs every check the update_draft dry run skips: content safety (no HTML, CSS, scripts or templates), media ids
+ * resolved from the business's library and image URLs limited to it, the full website schema, theme and module
+ * compatibility (what publish enforces), references to the business's own products, categories and services, and
+ * contrast, and the mobile-first recommendations (advisory warnings for everyone). A valid result carries
+ * `normalized_patch`, which the app sends unchanged to update_draft (with assisted_by); publishing stays an approval.
+ */
+export async function validateDraft(c: C, tenantId: string, input: ValidateDraftInput, scope: { vendorId?: string | null } = {}) {
+  const target: GenerationTarget = input.target ?? "site"
+  const [row] = await c.resolve(WEBSITE_MODULE).listWebsites({ tenant_id: tenantId }, { take: 1 })
+  let draft: any = row?.draft ?? null
+  let themeId: string | undefined = row?.theme_id
+  if (!row) {
+    // No website yet: validate against the default draft getSite would create, without creating it.
+    const t = await c.resolve(TENANT_MODULE).retrieveTenant(tenantId)
+    const mods = await activeModules(c, tenantId)
+    const th = themeOf(mods.has("commerce.physical") && mods.has("reservations") ? "hybrid" : mods.has("reservations") ? "services" : "retail")!
+    draft = defaultConfig(t, th)
+    themeId = th.id
+  }
+  const theme = themeOf(input.theme_id ?? themeId ?? "")
+  // Generation limits from the theme manifest (the site's own manifest version when the theme is unchanged).
+  const limits = limitsFor(theme ? (manifestOf(theme.id, theme.id === themeId ? row?.theme_version ?? null : null) ?? manifestOf(theme.id) ?? null) : null)
+  const ai = isAiAssisted(input.assisted_by)
+  const revision = draftRevision(row?.draft ?? null)
+  const revisionMatches = !input.if_revision || input.if_revision === revision
+  const issues: DraftIssue[] = []
+  const warnings: DraftIssue[] = []
+  const done = (normalized: unknown) => {
+    const valid = issues.length === 0
+    return { valid, target, theme_id: theme?.id ?? null, assisted_by: input.assisted_by ?? null, issues: issues.slice(0, 50), warnings: warnings.slice(0, 50), limits, normalized_patch: valid ? normalized : null, draft_revision: revision, revision_matches: revisionMatches }
+  }
+  if (!revisionMatches) warnings.push({ pointer: "", code: "revision_conflict", message: "The draft changed since it was read; update_draft will refuse this if_revision" })
+  if (!theme) { issues.push({ pointer: "/theme_id", code: "unknown_theme", message: "Unknown theme" }); return done(null) }
+  const patch = input.patch
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) { issues.push({ pointer: "", code: "invalid_type", message: "The patch must be an object" }); return done(null) }
+  issues.push(...scanUnsafe(patch))
+  if (issues.length) return done(null)
+  const media = await resolveMediaIds(c, tenantId, patch)
+  issues.push(...media.issues)
+  if (issues.length) return done(null)
+  let normalized: any = media.value
+  const existing = [draft, row?.published ?? null]
+  const limitList: DraftIssue[] = []
+
+  const profileHint = "Change it with business.profile.update (the business profile is the source of truth for the public identity)"
+  if (target === "site" && ai) {
+    // AI may change content and presentation in the draft. Contact, social links, name, logo and favicon belong to the
+    // business profile; every other key is refused.
+    for (const k of Object.keys(normalized)) {
+      if ((PROFILE_OWNED_SITE_KEYS as readonly string[]).includes(k)) issues.push({ pointer: `/${k}`, code: "profile_owned_key", message: `${k} belongs to the business profile. ${profileHint}` })
+      else if (!(AI_SITE_KEYS as readonly string[]).includes(k)) issues.push({ pointer: `/${k}`, code: "key_not_allowed", message: `AI-assisted changes may only change ${AI_SITE_KEYS.join(", ")}` })
+    }
+    const b = normalized.branding
+    if (b && typeof b === "object" && !Array.isArray(b)) {
+      const cur = draft?.branding ?? {}
+      for (const k of PROFILE_OWNED_BRANDING_KEYS) if (k in b && JSON.stringify(b[k] ?? null) !== JSON.stringify(cur[k] ?? null)) issues.push({ pointer: `/branding/${k}`, code: "profile_owned_key", message: `branding.${k} belongs to the business profile. ${profileHint}` })
+      // Presentation changes are partial: branding merges onto the draft one level deep, so a colour change sends only the colour.
+      const deep = (a: any, x: any) => (a || x ? { ...(a ?? {}), ...(x ?? {}) } : undefined)
+      const merged = { ...cur, ...b, colors: deep(cur.colors, b.colors) }
+      for (const k of ["header", "gradient"]) { const d = deep(cur[k], b[k]); if (d) (merged as any)[k] = d }
+      normalized = { ...normalized, branding: merged }
+    }
+    if (issues.length) return done(null)
+  }
+  if (target === "site") {
+    // AI patches suggest SEO texts only: keep the rest of the SEO settings (for example its image).
+    if (ai && normalized.seo && typeof normalized.seo === "object") normalized.seo = { ...(draft?.seo ?? {}), ...normalized.seo }
+    const merged = SiteConfig.safeParse({ ...(draft ?? {}), ...normalized })
+    if (!merged.success) issues.push(...issuesOf(merged.error))
+    else {
+      const touched = new Set(Object.keys(normalized))
+      for (const x of compatIssues(theme, merged.data, await activeModules(c, tenantId))) (touched.has(x.pointer.split("/")[1]) ? issues : warnings).push(x)
+      const ids = merged.data.home.sections.map((s) => s.id).filter(Boolean)
+      if (new Set(ids).size !== ids.length) warnings.push({ pointer: "/home/sections", code: "duplicate_id", message: "Section ids repeat; the server assigns new ids to the duplicates" })
+      if (merged.data.home.sections.filter((s) => s.type === "hero").length > 1) warnings.push({ pointer: "/home/sections", code: "multiple_heroes", message: "More than one hero pushes products below the first screen on mobile" })
+      // Accessibility: text must reach 4.5:1. An error when an AI-assisted change sets colours; a warning otherwise.
+      if (normalized.branding) {
+        const colorsChanged = JSON.stringify(normalized.branding.colors ?? null) !== JSON.stringify(draft?.branding?.colors ?? null)
+        for (const x of brandingContrastIssues((merged.data as any).branding)) (ai && colorsChanged ? issues : warnings).push(x)
+      }
+      normalized = Object.fromEntries(Object.keys(normalized).map((k) => [k, (merged.data as any)[k]]))
+    }
+    limitList.push(...siteLimitIssues(limits, normalized))
+  } else if (target === "section") {
+    const parsed = Section.safeParse(normalized)
+    if (!parsed.success) issues.push(...issuesOf(parsed.error))
+    else {
+      normalized = parsed.data
+      const active = await activeModules(c, tenantId)
+      if (!theme.sections.includes(parsed.data.type)) issues.push({ pointer: "/type", code: "unsupported_section", message: `The ${theme.name} theme does not support "${parsed.data.type}" sections` })
+      const m = SECTION_MODULE[parsed.data.type]
+      if (m && !active.has(m)) issues.push({ pointer: "/type", code: "module_inactive", message: `"${parsed.data.type}" needs the ${m} module to be active` })
+    }
+    limitList.push(...limitIssues(limits, normalized, [], "section"))
+  } else if (target === "campaign_overlay") {
+    const parsed = CampaignOverlayDraft.safeParse(normalized)
+    if (!parsed.success) issues.push(...issuesOf(parsed.error))
+    else {
+      normalized = parsed.data
+      if (parsed.data.accent && !accentReadable(parsed.data.accent)) issues.push({ pointer: "/accent", code: "contrast_insufficient", message: "Text on this accent colour would not reach 4.5:1 contrast" })
+      if (parsed.data.featured?.source === "category" && !parsed.data.featured.category_id) issues.push({ pointer: "/featured/category_id", code: "required", message: "Choose the category to feature" })
+    }
+    limitList.push(...limitIssues(limits, normalized, [], "overlay"))
+  } else {
+    const parsed = CopyDraft.safeParse(normalized)
+    if (!parsed.success) issues.push(...issuesOf(parsed.error))
+    else normalized = parsed.data
+    limitList.push(...limitIssues(limits, normalized, [], "copy"))
+  }
+  // Limits apply to what the AI writes. Sections it sends back unchanged (same id and content as the current draft)
+  // are a person's or a template's choice: their limit findings stay warnings so they never block the AI's edit.
+  const kept = target === "site" ? unchangedSectionPointers(draft, normalized) : []
+  const isKept = (p: string) => kept.some((k) => p === k || p.startsWith(`${k}/`))
+  // Mobile-first limits are advisory recommendations (warnings for everyone); only mandatory limit codes are errors for AI.
+  for (const x of limitList) (ai && MANDATORY_LIMIT_CODES.has(x.code) && !isKept(x.pointer) ? issues : warnings).push(x)
+  if (!issues.length) {
+    issues.push(...(await imageUrlIssues(c, tenantId, normalized, existing)))
+    if (ai) issues.push(...(await aiLinkIssues(c, tenantId, normalized)))
+    issues.push(...(await referenceIssues({ container: c, tenantId, vendorId: scope.vendorId ?? null }, normalized)))
+  }
+  warnings.push(...translationWarnings(normalized))
+  return done(normalized)
 }

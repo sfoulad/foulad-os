@@ -7,6 +7,9 @@
 const registered: any[] = []
 jest.mock("@medusajs/medusa/core-flows", () => ({ completeCartWorkflow: { hooks: { validate: (fn: any) => registered.push(fn) } } }))
 jest.mock("../../../lib/foulad/address/checkout-guard", () => ({ assertCartMayComplete: async () => undefined }))
+// The confirmation re-check (checkout-confirmation.ts) has its own tests; here the hook only has to call it.
+const stillConfirmed = jest.fn(async (..._a: any[]) => undefined)
+jest.mock("../../../lib/foulad/checkout-confirmation", () => ({ assertStillConfirmed: (...a: any[]) => stillConfirmed(...a) }))
 const providers = jest.fn()
 const proven = jest.fn(async (..._a: any[]) => true)
 jest.mock("../../../lib/foulad/customer-auth", () => ({ customerHasVerifiedContact: (...a: any[]) => proven(...a) }))
@@ -138,5 +141,47 @@ describe("completeCartWorkflow validate hook (webhook-driven and server-side com
     const cart = { id: "cart_1", customer_id: null }
     await expect(webhookCompletion(container(cart, { order: "order_1" }), cart)).resolves.toBeUndefined()
     expect(deliveryOptions).not.toHaveBeenCalled()
+  })
+})
+
+// Customer authentication v2 (D15, ADR 0019): the same hook with SEDRA_CUSTOMER_AUTH_V2=1 has no guest path.
+describe("completeCartWorkflow validate hook with customer authentication v2", () => {
+  const PHONE = { email: false, apple: false, google: false, phone: true }
+  beforeEach(() => { process.env.SEDRA_CUSTOMER_AUTH_V2 = "1"; providers.mockReturnValue(PHONE) })
+  afterEach(() => { delete process.env.SEDRA_CUSTOMER_AUTH_V2 })
+  it("a guest cart is refused by webhook completion on a default business and on one that stored guest_checkout=true", async () => {
+    for (const t of ["shop", "legacy_guest"]) {
+      tenantsOfCart.mockResolvedValue([t])
+      const cart = { id: "cart_1", customer_id: null }
+      await expect(webhookCompletion(container(cart), cart)).rejects.toMatchObject({ type: "not_allowed", message: expect.stringMatching(/Reason: sign_in_required$/) })
+    }
+  })
+  it("a guest record with the same email (has_account=false) is refused too", async () => {
+    tenantsOfCart.mockResolvedValue(["shop"])
+    const cart = { id: "cart_1", customer_id: "cus_guest", customer: { has_account: false } }
+    await expect(webhookCompletion(container(cart), cart)).rejects.toMatchObject({ type: "not_allowed" })
+  })
+  it("no sign-in method live: refused with sign_in_unavailable (fails closed, no guest fallback)", async () => {
+    providers.mockReturnValue(NONE)
+    tenantsOfCart.mockResolvedValue(["shop"])
+    const cart = { id: "cart_1", customer_id: "cus_1", customer: { has_account: true } }
+    // The owner is a registered customer with a verified contact, so the cart-level rule still holds for them; a guest never completes.
+    await expect(webhookCompletion(container(cart), cart)).resolves.toBeUndefined()
+    const guest = { id: "cart_1", customer_id: null }
+    await expect(webhookCompletion(container(guest), guest)).rejects.toMatchObject({ message: expect.stringMatching(/Reason: sign_in_unavailable$/) })
+  })
+  it("a cart that belongs to no business is not a loophole", async () => {
+    tenantsOfCart.mockResolvedValue([])
+    const cart = { id: "cart_1", customer_id: null }
+    await expect(webhookCompletion(container(cart), cart)).rejects.toMatchObject({ type: "not_allowed" })
+  })
+  it("a registered owner with a verified contact, and a device vending cart, still complete", async () => {
+    tenantsOfCart.mockResolvedValue(["shop"])
+    const owned = { id: "cart_1", customer_id: "cus_1", customer: { has_account: true } }
+    await expect(webhookCompletion(container(owned), owned)).resolves.toBeUndefined()
+    expect(stillConfirmed).toHaveBeenCalledWith(expect.anything(), "cart_1") // revalidated right before the order
+    stillConfirmed.mockClear()
+    const vend = { id: "cart_1", customer_id: null }
+    await expect(webhookCompletion(container(vend, { vends: [{ id: "v1", cart_id: "cart_1" }] }), vend)).resolves.toBeUndefined()
   })
 })

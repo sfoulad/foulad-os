@@ -88,6 +88,7 @@ Legend for the tables:
 | CUSTOMER_PHONE_SIGNIN | `1` enables shopper phone sign-in | opt | unset | Railway | no |
 | SEDRA_PHONE_VERIFICATION | `1` enables Firebase merchant phone verification | opt | unset | not set | no |
 | SEDRA_PHONE_PRODUCTION | `1` confirms live SMS for real numbers | opt | unset | not set | no |
+| SEDRA_CUSTOMER_AUTH_V2 | `1` switches customer authentication v2 on (ADR 0019): sign-in required on every checkout, mobile number / Apple / Google only, customer email codes and passwords closed. Owner sets it after a method is configured | opt | unset (off) | not set | no |
 | SEDRA_ACCOUNT_URL | Shopper account page URL | opt | default | unset (default) | no |
 
 ### Payments
@@ -177,6 +178,7 @@ Do not use `wrangler secret put` with dev values: that writes to the production 
 | DATABASE_URL, PG_CONTAINER, PG_USER | booking-acceptance (local DB edits) | Local database | local compose defaults |
 | BACKUP_ENCRYPTION_KEY, TARGET_DATABASE_URL | tools/backup (decrypt, restore) | Restore a backup | owner only, never in the cloud environment |
 | SEDRA_PORT, SEDRA_DEV_ENV | foulad/tools/cloud/session-start.sh | Test the hook on another port / dev.env path | 9000; `/root/.config/sedra/dev.env` |
+| CLAUDE_CODE_SUBAGENT_MODEL | .claude/settings.json `env` | Model for subagents (EG-001 §6: Sonnet by default). It applies to all subagents, overriding an agent definition's own model; Opus by exception runs in the main session, whose model is unchanged | `sonnet` |
 
 GitHub Actions (`.github/workflows/foulad-ci.yml`) sets test-only values inline for DATABASE_URL, REDIS_URL,
 JWT_SECRET, COOKIE_SECRET, SANDBOX_PAYMENT_WEBHOOK_SECRET, FOULAD_DEV_AUTH_SECRET, FOULAD_SUPERADMIN_EMAILS,
@@ -223,3 +225,16 @@ Everything else missing in production falls back to a documented default or is a
   everywhere it is read.
 - environment.md mentions MEDUSA_URL, PUBLISHABLE_KEY, UPLOAD_TOKEN and INGEST_TOKEN: they belong to the media
   and backup Workers, which are not in this repository.
+
+## Engineering skills in cloud sessions (EG-001)
+
+The pinned Sedra Agent Skills (v1.14.0, commit `e4d6028`, tag `v1.14.0`, declared in `.claude/settings.json`) are installed by the
+cloud **environment setup script**, before Claude starts. That is the only point early enough for them to load in the
+session; the SessionStart hook runs too late. The setup script:
+- reads the attached `sfoulad/sedra-agent-skills` checkout (the environment must list that repository);
+- copies the pinned commit to `/opt/sedra-skills`;
+- adds it as the `sedra` marketplace and installs the five enabled plugins at user scope;
+- never fails the setup, and logs to `/tmp/sedra-skills-setup.log`.
+
+The SessionStart hook prints `Sedra skills: N/5 pinned plugins installed (v1.14.0)` as the evidence a fresh session
+records. `sedra-apple` is not enabled for this repository.

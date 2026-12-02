@@ -22,7 +22,7 @@ export type Sender = {
   specialist_id: string | null
 }
 
-const GENERAL_SENDER: Sender = { key: "general", display_name: "Sedra", role: { en: "Sedra", ar: "سدرة" }, avatar_ref: null, name: { en: "Sedra", ar: "سدرة" }, specialist_id: null }
+const GENERAL_SENDER: Sender = { key: "general", display_name: "Sedra", role: { en: "Sedra", ar: "سيدرا" }, avatar_ref: null, name: { en: "Sedra", ar: "سيدرا" }, specialist_id: null }
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : null)
 
@@ -41,6 +41,14 @@ export const TARGETS: Record<string, { kind: string; id: string | null }> = {
   account_security: { kind: "account_security", id: null },
   platform_alert: { kind: "platform_alert", id: "alert" },
   qa_monitoring: { kind: "qa_monitoring", id: null },
+  website_schedule: { kind: "website", id: "tenant_id" },
+  // Website taken offline or brought back (website.unpublish / website.republish).
+  website_status: { kind: "website", id: "tenant_id" },
+  // Commerce Calendar and campaigns (D5; campaign_opportunity is sent from D6).
+  campaign: { kind: "campaign", id: "campaign_id" },
+  campaign_opportunity: { kind: "campaign_opportunity", id: "opportunity_id" },
+  // A shopper's cancellation or return request (sender: sales for cancel, support for return).
+  customer_request: { kind: "customer_request", id: "request_id" },
   general: { kind: "inbox", id: null },
 }
 
@@ -57,6 +65,13 @@ export function actionRefOf(data: Record<string, any> | null | undefined): strin
   if (type === "verification_review") return data?.tenant_id ? `verification_review:${data.tenant_id}` : null
   if (type === "business_verification" && data?.status === "info_required") return data?.tenant_id ? `business_verification:${data.tenant_id}` : null
   if (type === "application" && data?.event === "created") return data?.application_id ? `application:${data.application_id}` : null
+  // A failed campaign asks for a decision (retry or cancel); it clears when a person retries, edits or cancels it.
+  if (type === "campaign" && data?.status === "failed") return data?.campaign_id ? `campaign:${data.campaign_id}` : null
+  // A campaign opportunity (D6) asks the merchant to convert or dismiss it; its day-before reminder for a converted
+  // but unscheduled campaign asks to schedule (or cancel) that campaign.
+  if (type === "campaign_opportunity") return data?.campaign_id ? `campaign_schedule:${data.campaign_id}` : data?.opportunity_id ? `campaign_opportunity:${data.opportunity_id}` : null
+  // A shopper's request waits for a person: it clears when someone reviews or decides it (customer-requests.ts).
+  if (type === "customer_request") return data?.request_id ? `customer_request:${data.request_id}` : null
   return null
 }
 
@@ -73,6 +88,9 @@ export function prominenceOf(data: Record<string, any> | null | undefined): { se
   else if (type === "business_verification" && (status === "suspended" || status === "revoked")) severity = "critical"
   else if (type === "business_verification" && ["expiring_soon", "expired", "rejected", "info_required"].includes(status)) severity = "warning"
   else if (type === "qa_monitoring") severity = "warning"
+  else if (type === "campaign" && status === "failed") severity = "critical"
+  else if (type === "campaign" && status === "reverted_to_draft") severity = "warning"
+  else if (type === "campaign_opportunity" && status === "reminder") severity = "warning"
   return { severity, requires_action: actionRefOf(data) !== null }
 }
 

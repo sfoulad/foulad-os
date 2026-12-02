@@ -4,6 +4,8 @@ import { BOOKING_MODULE } from "../../../modules/booking"
 import { FouladError } from "../errors"
 import { blockFor, computeSlots } from "./availability"
 import { assertCanTransact } from "../onboarding/verification"
+import { assertSandboxProviderAllowed } from "../sandbox-only"
+import { customerAuthV2 } from "../customer-auth-v2"
 
 /**
  * Booking engine. Invariants:
@@ -188,7 +190,11 @@ async function emitStatus(c: Ctx, bookingId: string, from: string | null, to: st
 export async function startPayment(c: Ctx, booking: any, providerId: string, tenantProviders: string[], data?: Record<string, unknown>) {
   if (!["deposit", "full"].includes(booking.payment_mode)) throw new FouladError("conflict", "This booking does not take online payment")
   if (booking.status !== "hold") throw new FouladError("conflict", "Payment can only be started while the booking is on hold")
+  // D15 (flag on): no guest payment bypass, whoever calls (routes check the requester; this is the last stop for any caller).
+  if (customerAuthV2() && !booking.customer_id) throw new FouladError("unauthenticated", "Sign in to pay for this booking", { reason: "sign_in_required" })
   if (!tenantProviders.includes(providerId)) throw new FouladError("invalid_input", "Payment provider is not enabled for this business")
+  // A real business never takes a sandbox deposit (the booking would be confirmed without payment).
+  await assertSandboxProviderAllowed(c.container, [booking.tenant_id ?? c.tenantId], providerId)
   const pay = c.container.resolve(Modules.PAYMENT)
   const session = await pay.createPaymentSession(booking.payment_collection_id, { provider_id: providerId, currency_code: booking.currency_code, amount: Number(booking.deposit_amount), data: { ...(data ?? {}), booking_id: booking.id } })
   return { payment_collection_id: booking.payment_collection_id, payment_session: { id: session.id, provider_id: session.provider_id, status: session.status, amount: fmtMoney(booking.deposit_amount, booking.currency_code), data: session.data } }
@@ -212,6 +218,7 @@ export async function confirmHold(c: Ctx, bookingId: string, actor: string, o: {
   let paid = MathBN.convert(0)
   let paymentStatus = b.payment_status
   if (["deposit", "full"].includes(b.payment_mode) && !o.skipPayment) {
+    if (customerAuthV2() && !b.customer_id) throw new FouladError("unauthenticated", "Sign in to pay for this booking", { reason: "sign_in_required" })
     const pay = c.container.resolve(Modules.PAYMENT)
     const [pc] = await pay.listPaymentCollections({ id: b.payment_collection_id }, { relations: ["payment_sessions"] })
     const session = pc?.payment_sessions?.[pc.payment_sessions.length - 1]

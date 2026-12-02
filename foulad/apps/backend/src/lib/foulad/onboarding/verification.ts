@@ -62,6 +62,15 @@ async function transition(c: C, v: any, to: string | null, kind: string, who: { 
       status: "success", channel: who.type === "platform_admin" ? "app.admin" : "app", input_redacted: { from: v.status, to: to ?? v.status, reason: reason ?? null } as any, result_summary: null, duration_ms: 0,
     })
   } catch {}
+  // Central business profile: a transition to "verified" records the legal identity it verified (the only way profile
+  // fields become "verified"). Best effort: the profile never blocks verification.
+  if (updated?.status === "verified") {
+    try {
+      await require("../business-profile").recordVerifiedIdentity(c, updated)
+    } catch (e) {
+      c.resolve("logger")?.error?.(`[foulad] business profile verified identity not recorded: ${(e as Error).message}`)
+    }
+  }
   return updated
 }
 
@@ -595,7 +604,7 @@ export async function publicVerification(c: C, tenant: any) {
   return {
     verified: true,
     status: "verified",
-    badge: { label: { en: "Sedra Verified Business", ar: "نشاط تجاري موثق من سدرة" } },
+    badge: { label: { en: "Sedra Verified Business", ar: "نشاط تجاري موثق من سيدرا" } },
     legal_name: { en: v.legal_name_en, ar: v.legal_name_ar },
     licence: { type: lt?.name ?? null, reference: v.registration_number ? `${v.registration_number}${v.branch_number ? `-${v.branch_number}` : ""}` : null },
     country: { code: v.country_code, name: country?.name ?? null },

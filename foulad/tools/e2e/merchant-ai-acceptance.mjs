@@ -10,6 +10,7 @@ import fs from "node:fs"
 import { guardSecrets } from "./qa-allowlist.mjs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
+import { approvalCleanup } from "./lib/approval-cleanup.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = await loadFixtures() // QA_* environment variables in production acceptance, else the SECRETS file (lib/env-fixtures.mjs)
@@ -43,6 +44,8 @@ async function signIn(email) {
   throw new Error("sign-in failed")
 }
 const owner = await signIn(SUPER)
+const approvals_ = approvalCleanup({ base: BASE, token: owner, suite: "merchant-ai-acceptance" })
+await approvals_.snapshot()
 const app = (cap, input = {}, write = false) => http("POST", `/sedra/app/invoke/${cap}`, { token: owner, body: { tenant: T, input, ...(write ? { idempotency_key: `app-${rid()}` } : {}) } })
 const ctx = {}
 
@@ -65,8 +68,32 @@ await check("catalog: new merchant tools are offered; money tools are proposals;
   const by = Object.fromEntries(r.json.capabilities.map((c) => [c.name, c]))
   for (const n of ["reports.business_overview", "reports.product_performance", "finance.sales_report", "finance.offline_summary", "website.schema", "website.apply_template", "website.diff", "media.import_url", "media.upload_url.create", "customers.search", "orders.shipment.create", "delivery.options.update"]) assert(by[n]?.usable, `${n} not usable`)
   assert(by["payments.record"].usable && by["payments.record"].requires_approval && by["payments.record"].approval_executes_as === "approver", "payments.record must be a proposal")
-  for (const n of ["team.members.set_role", "team.permissions.set", "payments.offline_methods.set"]) assert(!by[n].usable, `${n} offered to AI`)
+  for (const n of ["team.members.set_role", "team.permissions.set"]) assert(!by[n].usable, `${n} offered to AI`)
+  // Offline payment methods (cash on delivery, ...): AI may only PROPOSE; an owner approves and it runs as the owner.
+  const om = by["payments.offline_methods.set"]
+  assert(om.usable && om.requires_approval && om.approval_executes_as === "approver", "payments.offline_methods.set must be an owner-approved proposal")
   assert(by["reports.business_overview"].domain === "reports", "domain")
+})
+
+await check("offline payment methods: AI proposes, nothing changes until an owner approves; bank details never from AI", async () => {
+  const before = (await ai("payments.offline_methods.get")).json.data.methods
+  const p = await ai("payments.offline_methods.set", { methods: { cash_on_delivery: { enabled: !before.find((m) => m.method === "cash_on_delivery").enabled } } }, true)
+  assert(p.status === 202 && p.json.status === "pending_approval", `proposal ${p.status} ${JSON.stringify(p.json).slice(0, 200)}`)
+  const after = (await ai("payments.offline_methods.get")).json.data.methods
+  assert(JSON.stringify(after) === JSON.stringify(before), "methods changed before approval")
+  const ap = (await http("GET", "/sedra/app/approvals", { token: owner })).json.approvals.find((a) => a.id === p.json.approval_id)
+  assert(ap && ap.capability === "payments.offline_methods.set", JSON.stringify(ap).slice(0, 200))
+  const rej = await http("POST", `/sedra/app/approvals/${p.json.approval_id}/decide`, { token: owner, body: { decision: "reject" } })
+  assert(rej.json.status === "rejected", JSON.stringify(rej.json).slice(0, 200))
+  const bank = await ai("payments.offline_methods.set", { methods: { bank_transfer: { enabled: true, bank: { bank_name: "QA Bank", account_name: "QA", iban: "BH67BMAG00001299123456" } } } }, true)
+  assert(!bank.json.ok && bank.json.error?.details?.reason === "bank_details_human_only", `bank from AI ${bank.status}`)
+})
+
+await check("website: contact details belong to the business profile (refused to AI in the draft); branding edits the draft directly", async () => {
+  const g = (await ai("website.get")).json.data
+  const c = await ai("website.update_draft", { patch: { contact: { email: "qa-proposal@example.com" } }, if_revision: g.draft_revision }, true)
+  assert(c.status === 400 && c.json.error?.details?.reason === "draft_validation_failed" && c.json.error.details.issues.some((i) => i.code === "profile_owned_key"), `contact ${c.status} ${JSON.stringify(c.json).slice(0, 200)}`)
+  assert((await ai("website.get")).json.data.draft_revision === g.draft_revision, "draft changed by a refused write")
 })
 
 await check("business overview: per-currency sales with comparison, attention, top products, website status", async () => {
@@ -122,7 +149,7 @@ await check("website: schema, revision check, provenance, diff, discard", async 
   assert(stale.json.error?.details?.reason === "revision_conflict", JSON.stringify(stale.json).slice(0, 200))
   const bad = await ai("website.update_draft", { patch: { home: { sections: [{ type: "hero", title: { en: 5 } }] } }, if_revision: rev }, true)
   assert(bad.json.error?.details?.issues?.[0]?.pointer?.startsWith("/home/sections/0"), JSON.stringify(bad.json.error?.details).slice(0, 200))
-  const sections = [...(g.json.data.draft.home.sections ?? []), { type: "features", items: [{ icon: "delivery", title: { en: "QA feature", ar: "ميزة" } }], style: { animation: "stagger" } }]
+  const sections = [...(g.json.data.draft.home.sections ?? []), { type: "features", items: [{ icon: "delivery", title: { en: "QA feature", ar: "ميزة" } }], style: { animation: "rise" } }]
   const ok = await ai("website.update_draft", { patch: { home: { sections } }, if_revision: rev }, true)
   assert(ok.json.ok && ok.json.data.draft_revision !== rev, JSON.stringify(ok.json).slice(0, 200))
   const w = (await http("GET", `/sedra/app/businesses/${T}/website`, { token: owner })).json.website
@@ -156,7 +183,7 @@ await check("media: import from a link, optimised and deduplicated; alt text; up
   assert(again.json.data.deduplicated === true && again.json.data.asset.id === ctx.asset.id, "not deduplicated")
   const ssrf = await ai("media.import_url", { url: "https://127.0.0.1/x.png" }, true)
   assert(!ssrf.json.ok && ssrf.json.error.details?.reason === "url_not_allowed", "private address imported")
-  const u = await ai("media.update", { id: ctx.asset.id, alt: { ar: "شعار سدرة" }, tags: ["brand"] }, true)
+  const u = await ai("media.update", { id: ctx.asset.id, alt: { ar: "شعار سيدرا" }, tags: ["brand"] }, true)
   assert(u.json.data.alt.en === "Sedra logo" && u.json.data.alt.ar, "alt")
   const link = await ai("media.upload_url.create", {}, true)
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64")
@@ -298,5 +325,6 @@ await check("write tools: order note, image replacement in the draft, rollback i
   await http("POST", `/sedra/app/businesses/${T}/website/draft/discard`, { token: owner, body: {} })
 })
 
+await approvals_.cleanup()
 console.log(`${total - failed}/${total} passed`)
 process.exit(failed ? 1 : 0)

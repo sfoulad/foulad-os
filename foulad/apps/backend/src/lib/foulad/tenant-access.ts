@@ -18,6 +18,15 @@ export async function tenantFor(container: any, actor: Actor, ref: string, min: 
 }
 
 /**
+ * Refuses a marketplace vendor seat (same error as the capability pipeline gives for a capability that is not
+ * vendor-aware). For business-wide reads a vendor seat must never see: the business's sales and finance reports
+ * cover every vendor and the business's own sales. Platform admins are not vendor seats.
+ */
+export function assertNotVendorSeat(actor: Actor, tenantId: string) {
+  if (vendorScopeIn(actor, tenantId)) throw new FouladError("forbidden", "Not available to marketplace vendor accounts", { reason: "vendor_seat" })
+}
+
+/**
  * Mandatory verified mobile for merchant staff (owners, managers, employees) once Platform Admin sets the phone
  * requirement to "enforced". People only: AI connections and API clients act under an owner's authorization.
  */

@@ -10,8 +10,11 @@ export type CapabilityContext = {
   tenantId: string | null
   /** Set when the actor holds a marketplace vendor seat in this tenant; handlers must filter to it. */
   vendorId: string | null
-  /** "sedra_ai": Sedra's native AI execution (server-side; never reachable from a client request). */
-  channel: "mcp" | "rest" | "admin" | "device" | "app" | "test" | "sedra_ai"
+  /**
+   * "sedra_ai": Sedra's native AI execution; "workflow": the Living Workforce engine's specialist actors. Both are
+   * server-side only and never reachable from a client request.
+   */
+  channel: "mcp" | "rest" | "admin" | "device" | "app" | "test" | "sedra_ai" | "workflow"
   requestId: string
   /** The caller's idempotency key for writes (also stored by handlers that keep their own ledger). */
   idempotencyKey?: string | null
@@ -54,6 +57,11 @@ export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {
   humanOnly?: boolean
   /** Platform operations data; only platform administrators may call it (never merchant or AI credentials). */
   platformOnly?: boolean
+  /**
+   * Own rate-limit bucket (per actor) instead of the action class's shared one, for high-volume app traffic such as
+   * telemetry that must never use up a person's ordinary write budget. Additive 2026-12-01.
+   */
+  rateBucket?: { name: string; perMinute: number }
   /** Release flag (feature-flags.ts): while it is off the capability is refused and not listed. */
   feature?: import("./feature-flags").FeatureFlag
   /** Marks outputs that contain merchant/customer-authored text (prompt-injection boundary). */

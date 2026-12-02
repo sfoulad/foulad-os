@@ -32,15 +32,20 @@ type Rule = { name: string; test: RegExp; fresh: number; swr: number; staleIfErr
 /** The only Store API reads that may be cached at the edge (seconds). Anything not listed is never cached. */
 export const EDGE_RULES: Rule[] = [
   { name: "tenant", test: /^\/store\/sedra\/tenant$/, fresh: 60, swr: 60, staleIfError: 0 },
-  { name: "site", test: /^\/store\/sedra\/site$/, fresh: 60, swr: 60 },
+  // The site carries the campaign overlay (D5): at most 60 s old, never revalidated in the background or served stale
+  // on error, so a cancelled or ended campaign disappears within about a minute.
+  { name: "site", test: /^\/store\/sedra\/site$/, fresh: 60, swr: 0, staleIfError: 0 },
   { name: "categories", test: /^\/store\/sedra\/categories$/, fresh: 120, swr: 120 },
   { name: "products", test: /^\/store\/products$/, fresh: 30, swr: 30 },
   { name: "delivery", test: /^\/store\/sedra\/delivery-options$/, fresh: 60, swr: 60 },
+  // The verified badge (SFX-21): at most 60 s old, never revalidated in the background or served stale on error, so a
+  // badge Core withdraws disappears within a minute and an outage never shows one. Core's no-store still wins.
+  { name: "verification", test: /^\/store\/sedra\/verification$/, fresh: 60, swr: 0, staleIfError: 0 },
   { name: "resolve", test: /^\/sedra\/sites\/resolve$/, fresh: 60, swr: 60, staleIfError: RESOLVE_STALE_IF_ERROR_S },
 ]
 
 /** Query parameters that make a read personal or unpublished: such reads are never cached. */
-const PRIVATE_PARAMS = ["preview", "cart_id", "customer_id", "token"]
+const PRIVATE_PARAMS = ["preview", "campaign_preview", "cart_id", "customer_id", "token"]
 
 /** A short name for a Core call, used in Server-Timing and logs (never the full path or query). */
 export function callName(path: string): string {
@@ -101,6 +106,20 @@ export async function cacheKeyUrl(k: KeyParts) {
   return `https://${k.host.toLowerCase()}/__sedra-edge/v1/${await sha256Hex(canonicalKey(k))}`
 }
 
+/**
+ * A site answer is stored only for a published website (or no website at all): a preview, an unpublished (offline) state or
+ * anything else the answer does not call "published" always reads live. Other reads are stored as Core allows.
+ */
+export function storableBody(rule: string, body: string): boolean {
+  if (rule !== "site") return true
+  try {
+    const site = JSON.parse(body)?.site
+    return !site || (site.mode === "published" && !site.published_state)
+  } catch {
+    return false
+  }
+}
+
 export type StorePolicy = { fresh: number; shared: boolean } | null
 
 function directives(v: string) {
@@ -122,9 +141,12 @@ function directives(v: string) {
 /**
  * Vary fields a stored copy may carry. The key already holds the publishable key. `Origin` is what Core's CORS layer
  * adds to every /store response; the Worker never sends an Origin header to Core, so every copy answers the same
- * (Origin-less) request. Anything else (or `*`) means the answer depends on a request field the key does not hold.
+ * (Origin-less) request. `Accept-Encoding` is added by Core's compression layer to every body large enough to compress
+ * (the tenant, site, categories, product lists, delivery options); the Worker's fetch decodes the body, so the stored text
+ * is the same whatever was negotiated. Before this was allowed none of those reads was ever stored (D14: every call was a
+ * miss). Anything else (or `*`) means the answer depends on a request field the key does not hold.
  */
-const VARY_OK = new Set(["x-publishable-api-key", "origin"])
+const VARY_OK = new Set(["x-publishable-api-key", "origin", "accept-encoding"])
 export function varyAllowed(vary: string | null) {
   if (!vary) return true
   return vary.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean).every((x) => VARY_OK.has(x))
@@ -320,7 +342,7 @@ export async function coreCall(r: CoreRequest): Promise<CoreResult> {
     }
     let stored = false
     const policy = storePolicy(res.status, res.headers, rule.fresh)
-    if (policy) {
+    if (policy && storableBody(rule.name, body)) {
       const fresh = policy.fresh
       const e: Entry = { storedAt: Date.now(), fresh, swr: rule.swr, body }
       remember(canon, e)

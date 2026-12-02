@@ -105,6 +105,21 @@ Each call is a single `UPDATE … WHERE user_id = <caller> AND deleted_at IS NUL
 The responses are `{ marked_read: n }` and `{ marked_unread: n }`. `n` counts only the notifications that changed
 state. A notification that is already in the requested state is not counted.
 
+### Archive (additive, Build 16)
+
+```
+POST /sedra/app/notifications/archive { ids?, all?, tenant_id?, specialist?, before?, include_action_required?: boolean }  ->  { archived: n }
+```
+
+Archives (soft-deletes) the caller's own inbox items so a device test or a person starts from a known inbox. The body
+and scoping are the same as mark read (`ids`, `all` or a filter is required; 400 `invalid_input` otherwise; unknown keys
+are refused). Each call is one `UPDATE … SET deleted_at WHERE user_id = <caller> AND deleted_at IS NULL AND <ids> AND
+<filters>`: another person's ids match nothing and the count is `0`, never an error. Archived items leave the list, the
+`unread_count` and the summary; the notification's subject (order, approval) is untouched. Unresolved action-required
+items (a pending approval) are skipped unless `include_action_required: true`, so a bulk archive never hides a pending
+decision; approvals stay in `GET /approvals`. Repeating a call archives nothing more (idempotent). There is no unarchive.
+Human-only inbox route (a person's own account data, not a business capability): no MCP tool and no coverage entry.
+
 ### Summary
 
 ```
@@ -171,6 +186,13 @@ override either value by passing `severity` or `requires_action` to `notifyUsers
 | `account_security` | **critical** | false |
 | `platform_alert` | **critical** | false |
 | `qa_monitoring` | warning | false |
+| `website_schedule` (scheduled website publish) | info when published; warning when void (`reason: "snapshot_changed"`); **critical** when failed | false |
+| `website_status` (website taken offline or brought back) | warning when `event: "unpublished"`; info when `"republished"` | false |
+| `campaign` with `status: "failed"` | **critical** | **true** until a person retries, edits or cancels the campaign |
+| `campaign` with `status: "reverted_to_draft"` | warning | false |
+| `campaign_opportunity` with `status: "open"` | info | **true** until the opportunity is converted, dismissed or expires |
+| `campaign_opportunity` with `status: "reminder"` | warning | **true** until the opportunity is converted or dismissed; for a converted one (`campaign_id` set), until the campaign is scheduled or cancelled |
+| `customer_request` | info | **true** until a person reviews, accepts, declines or resolves the request (or cancels the order) |
 | every other type | info | false |
 
 ### Clearing requires_action
@@ -187,6 +209,11 @@ resolved in these places:
   - `adminDecide` clears the review for platform admins.
   - `submitVerification` clears the information request for the owners.
 - Seller applications: the application decide route.
+- Campaigns (D5): `retryCampaign`, `updateCampaign` and `cancelCampaign` clear a failed campaign's notification (`campaign:<id>`).
+- Campaign opportunities (D6): `convertOpportunity`, `dismissOpportunity` and expiry clear `campaign_opportunity:<id>`;
+  `scheduleCampaign` and `cancelCampaign` (and expiry after the event) clear a converted opportunity's reminder
+  (`campaign_schedule:<campaign id>`).
+- Customer requests (D1): any status change made by a person (`orders.customer_requests.update` to in_review, `decide`, or `orders.cancel`) clears `customer_request:<id>`. A change by an AI assistant does not.
 
 Clearing is best-effort. It never fails the decision itself.
 
@@ -209,6 +236,12 @@ Clearing is best-effort. It never fails the decision itself.
 | `account_security` | `account_security` | null | none |
 | `platform_alert` | `platform_alert` | alert name | none |
 | `qa_monitoring` | `qa_monitoring` | null | none |
+| `website_schedule` | `website` | tenant id | none (`data.schedule_id`, `data.reason`) |
+| `website_status` | `website` | tenant id | none (`data.event`, `data.version`, `data.schedule_id` when a schedule was voided) |
+| `campaign` (sender `marketing`) | `campaign` | campaign id | none |
+| `campaign_opportunity` (sender `marketing`; D6: at creation and a day-before reminder at 10:00 business time) | `campaign_opportunity` | opportunity id | none |
+| `workforce` (sender: the skill's specialist; Living Workforce, behind `SEDRA_LIVING_WORKFORCE`) | `inbox` | null | `sedra://business/{t}/workforce/{role key}`, `business.workforce.specialist` |
+| `customer_request` (sender `sales` for cancellations, `support` for returns) | `customer_request` | request id | none (`data.order_id`, `data.kind`, `data.sender_role`, `data.text.{en,ar}`) |
 | `general` and unknown types | `inbox` | null | none |
 
 The app should treat an unknown `target.kind` as `inbox`.
@@ -217,10 +250,15 @@ The app should treat an unknown `target.kind` as `inbox`.
 
 `data.specialist` and `data.sender.key` come from the specialist registry (`office.ts`):
 - `order` and `booking` come from `sales`.
+- `customer_request` comes from the assigned role: `sales` for a cancellation, `support` for a return. It is sent once per request, in the business's default language, with both languages in `data.text`; contract `docs/contracts/customer-requests.md`.
 - `business_review`, `application` and `onboarding` come from `manager`.
 - `approval` is routed by capability (`specialistForCapability`): refunds and payments go to `finance`, catalog and
   price to `inventory`, website and promotions to `marketing`, orders and bookings to `sales`, customers and support
   to `support`, and anything else to `manager`.
+- `workforce` comes from the specialist that owns the skill. It is sent as `data.specialist` and `data.sender_role`
+  (the role key), so the app shows the merchant-set name and look from the identity endpoint. `data.i18n` carries the
+  title and body in English and Arabic; the stored title and body are in the recipient's profile language. Its
+  preference category is `workforce` ("Specialist updates"). See docs/living-workforce-engine.md.
 - Every other type has the sender `general` (Sedra).
 
 ### Storage

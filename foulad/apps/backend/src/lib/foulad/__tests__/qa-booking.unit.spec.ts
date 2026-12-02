@@ -42,6 +42,8 @@ function scope(tenantId: string, booking?: any) {
     resolve: (k: string) => ({
       [BOOKING_MODULE]: bookings,
       [Modules.CUSTOMER]: { retrieveCustomer: async (id: string) => CUSTOMERS[id] ?? null },
+      // Website live (not taken offline): the website availability gate lets bookings through.
+      foulad_website: { listWebsites: async () => [{ id: "site_1", published_version: 1, unpublished_at: null }] },
       [TENANT_MODULE]: { listTenants: async (f: any) => [TENANTS[f.id]].filter(Boolean), retrieveTenant: async (id: string) => TENANTS[id] },
     } as any)[k],
   }

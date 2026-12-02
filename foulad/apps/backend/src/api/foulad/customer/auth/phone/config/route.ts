@@ -1,5 +1,7 @@
 import type { MedusaRequest } from "@medusajs/framework/http"
-import { route } from "../../../_lib"
+import { route, storeTenantOf } from "../../../_lib"
+import { merchantCountryOf } from "../../../../../../lib/foulad/shopper-phone/merchant-country"
+import { loadPhoneSmsSettings } from "../../../../../../lib/foulad/shopper-phone/settings"
 import { defaultPhoneCountry } from "../../../../../../lib/foulad/shopper-phone/countries"
 import { phoneConfig } from "../../../../../../lib/foulad/shopper-phone/flow"
 import { refreshPhoneSmsSnapshot } from "../../../../../../lib/foulad/shopper-phone/settings"
@@ -14,6 +16,9 @@ const q = (req: MedusaRequest, k: string) => { const v = (req.query as any)?.[k]
  */
 export const GET = route({ auth: false, limit: 60 }, async (req) => {
   await refreshPhoneSmsSnapshot(req.scope)
-  const country = defaultPhoneCountry({ country: q(req, "country"), region: q(req, "region"), locale: q(req, "locale"), acceptLanguage: String(req.headers["accept-language"] ?? "").slice(0, 200) })
+  // D15: with a store key, the phone field opens on the MERCHANT's country (server-side); an explicit ?country= still wins.
+  const { settings } = await loadPhoneSmsSettings(req.scope)
+  const merchant = await merchantCountryOf(req.scope, await storeTenantOf(req))
+  const country = defaultPhoneCountry({ country: q(req, "country"), merchant, region: q(req, "region"), locale: q(req, "locale"), acceptLanguage: String(req.headers["accept-language"] ?? "").slice(0, 200) }, settings.extra_countries)
   return phoneConfig(req.scope, { country })
 })

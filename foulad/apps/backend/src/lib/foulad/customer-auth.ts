@@ -10,6 +10,8 @@ import { sendEmail } from "./email"
 import { isTestEmail } from "./test-accounts"
 import { QA_CUSTOMER_FLAG, testCredential } from "./qa-auth"
 import { customerAuthStatus, offeredSignInMethods } from "./customer-auth-status"
+import { customerAuthV2 } from "./customer-auth-v2"
+import { jwtExpiresIn } from "./customer-session"
 import { assertEmailBudget } from "./email-budget"
 import { EMAIL_CODE_LIMITS, emailCodeSendCheck, emailCodeVerifyCheck, lockout, markVerifiedFrom, recordEmailCodeFailure } from "./email-code-limits"
 import { kvClaimOnce, withLock } from "./onboarding/kv"
@@ -58,9 +60,14 @@ const list = (v?: string) => (v ?? "").split(",").map((x) => x.trim()).filter(Bo
  * test numbers only is therefore false in production, although Core still accepts test-number tokens for QA.
  * `methods` carries the detail per method: available, production, status, proves, reason (customer-auth-status.ts).
  */
-export function customerProviders() {
-  const methods = customerAuthStatus()
-  return { ...offeredSignInMethods(), methods }
+export function customerProviders(env: Record<string, string | undefined> = process.env) {
+  const methods = customerAuthStatus(env)
+  // Customer authentication v2 (ADR 0019): email codes are not a customer method. Reported off so clients show nothing
+  // (the merchant email code keeps its own status in customerAuthStatus and its own routes).
+  if (customerAuthV2(env)) {
+    return { ...offeredSignInMethods(env), email: false, methods: { ...methods, email: { available: false, production: false, status: "off" as const, proves: "email" as const, reason: "not_offered_to_customers" as const } }, customer_auth_v2: true }
+  }
+  return { ...offeredSignInMethods(env), methods, customer_auth_v2: false }
 }
 
 /* ---------------------------------------------------------------- passwordless email */
@@ -74,7 +81,7 @@ function testCode(email: string, devSecret?: string | null) {
 }
 
 /** ns separates code stores: "cust" for shoppers, "app" for merchant accounts (same rules, never interchangeable). */
-export async function startEmailSignIn(c: C, emailRaw: string, locale: "en" | "ar" = "en", devSecret?: string | null, ns: "cust" | "app" | "link" = "cust", ip?: string | null) {
+export async function startEmailSignIn(c: C, emailRaw: string, locale: "en" | "ar" = "en", devSecret?: string | null, ns: "cust" | "app" | "link" | "claim" = "cust", ip?: string | null) {
   const email = normEmail(emailRaw)
   if (!EMAIL.test(email)) throw new FouladError("invalid_input", "Enter a valid email address", { reason: "invalid_email" })
   const credential = testCode(email, devSecret)
@@ -95,13 +102,18 @@ export async function startEmailSignIn(c: C, emailRaw: string, locale: "en" | "a
   const ar = locale === "ar"
   // A link code ("link" namespace, never valid for signing in) says it ADDS this address to an existing account.
   const link = ns === "link"
+  const claim = ns === "claim"
   const delivery = await sendEmail(c, {
     to: email,
-    subject: link
-      ? (ar ? `رمز إضافة هذا البريد إلى حسابك في سدرة: ${code}` : `Code to add this email to your Sedra account: ${code}`)
-      : (ar ? `رمز الدخول إلى سدرة: ${code}` : `Your Sedra sign-in code: ${code}`),
-    text: link
-      ? (ar ? `رمز إضافة هذا البريد الإلكتروني إلى حساب في سدرة: ${code}\nصالح لمدة 10 دقائق. إذا لم تطلبه فلا تشاركه مع أحد وتجاهل هذه الرسالة.` : `Someone signed in to a Sedra account asked to add this email address to it. The code is ${code}.\nIt is valid for 10 minutes. If this was not you, do not share the code and ignore this email.`)
+    subject: claim
+      ? (ar ? `رمز استعادة حسابك السابق في سيدرا: ${code}` : `Code to claim your earlier Sedra account: ${code}`)
+      : link
+      ? (ar ? `رمز إضافة هذا البريد إلى حسابك في سيدرا: ${code}` : `Code to add this email to your Sedra account: ${code}`)
+      : (ar ? `رمز الدخول إلى سيدرا: ${code}` : `Your Sedra sign-in code: ${code}`),
+    text: claim
+      ? (ar ? `رمز ربط حسابك السابق في سيدرا بطريقة الدخول الجديدة: ${code}\nصالح لمدة 10 دقائق. إذا لم تطلبه فلا تشاركه مع أحد وتجاهل هذه الرسالة.` : `Someone asked to claim the Sedra account for this email address with a new sign-in method. The code is ${code}.\nIt is valid for 10 minutes. If this was not you, do not share the code and ignore this email.`)
+      : link
+      ? (ar ? `رمز إضافة هذا البريد الإلكتروني إلى حساب في سيدرا: ${code}\nصالح لمدة 10 دقائق. إذا لم تطلبه فلا تشاركه مع أحد وتجاهل هذه الرسالة.` : `Someone signed in to a Sedra account asked to add this email address to it. The code is ${code}.\nIt is valid for 10 minutes. If this was not you, do not share the code and ignore this email.`)
       : (ar ? `رمز الدخول: ${code}\nصالح لمدة 10 دقائق. إذا لم تطلبه فتجاهل هذه الرسالة.` : `Your sign-in code is ${code}.\nIt is valid for 10 minutes. If you did not ask for it, ignore this email.`),
     devCode: code,
   })
@@ -123,7 +135,7 @@ async function markQaCustomer(c: C, customerId: string) {
 }
 
 /** Checks (and consumes) an email code; returns the verified, normalized email. */
-export async function verifyEmailCodeOnly(c: C, emailRaw: string, code: string, ns: "cust" | "app" | "link", ip?: string | null) {
+export async function verifyEmailCodeOnly(c: C, emailRaw: string, code: string, ns: "cust" | "app" | "link" | "claim", ip?: string | null) {
   return (await consumeEmailCode(c, emailRaw, code, ns, ip)).email
 }
 
@@ -133,7 +145,7 @@ export async function verifyEmailCodeOnly(c: C, emailRaw: string, code: string, 
  * parallel guesses cannot exceed the 5 attempts of a code. Wrong mailed codes also count per (address, IP)
  * (email-code-limits.ts). Same rules for shoppers ("cust"), merchant accounts ("app") and link codes ("link").
  */
-export async function consumeEmailCode(c: C, emailRaw: string, code: string, ns: "cust" | "app" | "link", ip?: string | null): Promise<{ email: string; credential: "dev" | "qa" | null }> {
+export async function consumeEmailCode(c: C, emailRaw: string, code: string, ns: "cust" | "app" | "link" | "claim", ip?: string | null): Promise<{ email: string; credential: "dev" | "qa" | null }> {
   const email = normEmail(emailRaw)
   const key = `sedra:${ns}:otp:${sha(email)}`
   return withLock(c, `otp:${ns}:${sha(email)}`, async () => {
@@ -237,7 +249,12 @@ export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
       // The registered account with this email (any case). A relay address only ever matches the account created
       // with that same relay address.
       const [cu] = await customers.listCustomers({ email: { $ilike: ilikeExact(id.email) }, has_account: true }, { take: 1 })
-      if (cu) {
+      if (cu && customerAuthV2()) {
+        // D15 (ADR 0019, flag on): no silent join, ever. The sign-in gets its OWN account (placeholder email, the
+        // proven address stays on this method) and the response says a claim is available; the person joins the two
+        // only through the explicit, two-proof claim (customer-claim.ts: signed-in session plus a proof of the other account).
+        emailConflictWith = cu.id
+      } else if (cu) {
         // Joined only when BOTH emails are proven: this sign-in's, and the account's own (by one of its methods).
         if (!proven) throw linkRequired(id.provider, false)
         if (await customerEmailProven(c, cu)) customerId = cu.id
@@ -257,7 +274,12 @@ export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
     }
     // An email already linked as a proven method of another account (for example its secondary address) is that
     // account's: join it rather than create a duplicate.
-    if (!customerId && !linkTo && proven && !emailConflictWith) customerId = await provenHolderOf(c, id.email!, "")
+    if (!customerId && !linkTo && proven && !emailConflictWith) {
+      const holder = await provenHolderOf(c, id.email!, "")
+      // Flag on: never joined; the address stays with its holder and the new account gets a placeholder (claim available).
+      if (customerAuthV2()) emailConflictWith = holder
+      else customerId = holder
+    }
     if (!customerId) {
       const [first, ...rest] = String(id.name ?? "").trim().split(/\s+/)
       // Only a proven email becomes the account's email; any other stays on the sign-in method only.
@@ -276,7 +298,7 @@ export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
     const created = await auth.createAuthIdentities({ provider_identities: [{ provider: id.provider, entity_id: id.subject, user_metadata: { email: id.email, email_verified: id.emailVerified, email_authoritative: proven, private_relay: id.privateRelay } }], app_metadata: { customer_id: customerId } } as any)
     authIdentityId = (Array.isArray(created) ? created[0] : created).id
   }
-  return { ...mintCustomerToken(c, customerId!, authIdentityId!, id.provider), customer_id: customerId, provider: id.provider.replace(/^sedra_/, ""), ...(emailConflictWith ? { email_conflict: true } : {}) }
+  return { ...mintCustomerToken(c, customerId!, authIdentityId!, id.provider), customer_id: customerId, provider: id.provider.replace(/^sedra_/, ""), ...(emailConflictWith ? { email_conflict: true, ...(customerAuthV2() ? { claim_available: true } : {}) } : {}) }
 }
 
 /** Sign-in method (provider id) -> the `sedra_amr` claim. Stable names, reused by phone OTP (#80); see ADR 0017. */
@@ -296,10 +318,13 @@ export function mintCustomerToken(c: C, customerId: string, authIdentityId: stri
   const { http } = c.resolve(ContainerRegistrationKeys.CONFIG_MODULE).projectConfig
   const authTime = keep.auth_time ?? Math.floor(Date.now() / 1000)
   const amr = AMR_OF[provider]
+  // D15 (flag on): every sign-in and refresh marks the account active (inactive accounts are closed after 24 months;
+  // customer-lifecycle.ts). Best effort and lazy (that module imports this one), never blocks the sign-in.
+  if (customerAuthV2()) { try { void (require("./customer-lifecycle") as typeof import("./customer-lifecycle")).touchLastSignIn(c, customerId).catch(() => undefined) } catch { /* ignore */ } }
   const sfSince = keep.sf_since ?? (amr === "phone" ? authTime : null)
   const token = generateJwtToken(
     { actor_id: customerId, actor_type: "customer", auth_identity_id: authIdentityId, auth_provider: provider, auth_time: authTime, ...(amr ? { sedra_amr: amr } : {}), ...(sfSince ? { sf_since: sfSince } : {}), mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { customer_id: customerId }, user_metadata: {} },
-    { secret: http.jwtSecret!, expiresIn: http.jwtExpiresIn, jwtOptions: http.jwtOptions } as any
+    { secret: http.jwtSecret!, expiresIn: jwtExpiresIn(http.jwtExpiresIn, authTime), jwtOptions: http.jwtOptions } as any
   )
   return { token, token_type: "Bearer" }
 }

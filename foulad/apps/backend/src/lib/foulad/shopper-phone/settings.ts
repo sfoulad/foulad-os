@@ -2,6 +2,8 @@ import { z } from "zod"
 import { ONBOARDING_MODULE } from "../../../modules/onboarding"
 import { FouladError } from "../errors"
 import { rootContainer } from "../root-container"
+import { customerAuthV2 } from "../customer-auth-v2"
+import { capSmsSettings, smsCapViolation } from "./sms-cap"
 
 /**
  * Platform-admin controls for shopper phone sign-in SMS (ADR 0018). Stored as configuration in
@@ -76,6 +78,8 @@ export const PhoneSmsSettingsSchema = z.object({
    * per top-up (2017), so a shorter window errs on the safe side (ADR 0018 section 8).
    */
   recycle_after_days: z.number().int().min(30).max(3_650),
+  /** Countries besides the six GCC ones where SMS may be sent (ISO 3166-1 alpha-2). Platform admin only; empty by default. */
+  extra_countries: z.array(z.string().regex(/^[A-Z]{2}$/)).max(60),
 }).strict()
 export type PhoneSmsSettings = z.infer<typeof PhoneSmsSettingsSchema>
 
@@ -103,6 +107,7 @@ export const PHONE_SMS_DEFAULTS: PhoneSmsSettings = {
   burst_limit: 5,
   breaker_minutes: 60,
   recycle_after_days: 90,
+  extra_countries: [],
 }
 
 export type Breaker = { open_until: string | null; reason: string | null; opened_at: string | null }
@@ -119,7 +124,11 @@ async function readKey(c: C, key: string) {
 export async function loadPhoneSmsSettings(c: C): Promise<{ settings: PhoneSmsSettings; breaker: Breaker }> {
   const [s, b] = await Promise.all([readKey(c, SETTINGS_KEY), readKey(c, BREAKER_KEY)])
   const parsed = PhoneSmsSettingsSchema.partial().safeParse(s?.value?.value ?? {})
-  const settings = { ...PHONE_SMS_DEFAULTS, ...(parsed.success ? parsed.data : {}) }
+  const stored = parsed.success ? parsed.data : {}
+  // D15 (flag on): the owner's plan is enforced here, on every send: at most 25 SMS a day and 500 a month, whatever the stored
+  // values say (sms-cap.ts). Without a stored value the plan limits are the defaults.
+  const merged = { ...PHONE_SMS_DEFAULTS, ...stored }
+  const settings = customerAuthV2() ? capSmsSettings(merged, stored) : merged
   // Settings saved before the unattributed share existed take its default (60), which may exceed half of a lowered
   // daily cap. Enforce the bound here too, so sending and later admin saves always see at most half the day.
   settings.assessments_unattributed_per_day = Math.min(settings.assessments_unattributed_per_day, Math.floor(settings.assessments_per_day / 2))
@@ -144,6 +153,7 @@ export async function updatePhoneSmsSettings(c: C, actorId: string, patch: Parti
   if (!p.success) throw new FouladError("invalid_input", "Invalid phone SMS settings", z.treeifyError(p.error))
   const { settings } = await loadPhoneSmsSettings(c)
   const next = PhoneSmsSettingsSchema.parse({ ...settings, ...p.data })
+  if (customerAuthV2()) { const v = smsCapViolation(next); if (v) throw new FouladError("invalid_input", v.message, { reason: "sms_cap_exceeded", ...v.details }) }
   if (next.daily_limit > next.monthly_limit) throw new FouladError("invalid_input", "The daily limit cannot exceed the monthly limit", { reason: "daily_above_monthly" })
   if (next.assessments_per_day > next.assessments_per_month) throw new FouladError("invalid_input", "The daily assessment cap cannot exceed the monthly one", { reason: "daily_above_monthly" })
   if (next.assessments_unattributed_per_day * 2 > next.assessments_per_day) throw new FouladError("invalid_input", "Requests without a verified IP may use at most half of the daily assessment cap", { reason: "unattributed_share_too_large" })

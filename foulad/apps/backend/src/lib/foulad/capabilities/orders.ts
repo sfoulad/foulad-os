@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { createOrderFulfillmentWorkflow, getOrdersListWorkflow, refundPaymentWorkflow } from "@medusajs/medusa/core-flows"
-import { OFFLINE_PROVIDER_ID, balanceOf, balanceView, recordsView } from "../offline-payments"
+import { OFFLINE_PROVIDER_ID, balanceOf, balanceView, orderPaymentSummaries, recordsView } from "../offline-payments"
 import { defineCapability } from "../registry"
 import { TenantScope, assertScopedOrder, vendorOrderShares } from "../scope"
 import { FouladError } from "../errors"
@@ -9,6 +9,7 @@ import { maskEmail, maskPhone } from "../redact"
 import { findOrderIds, orderHistory, orderMeta } from "../order-queries"
 import { hasRole } from "../authz"
 import { CUSTOMER_LOOKUP, ORDER_LOOKUP, assertAssistantLookup, assistantShipTo, isPerson, withholdContact } from "../ai-disclosure"
+import { PREPARATION_STATUSES } from "../order-preparation"
 
 const ORDER_FIELDS = [
   "id", "display_id", "status", "payment_status", "fulfillment_status", "created_at", "currency_code", "email",
@@ -50,7 +51,10 @@ export async function listTenantOrders(ctx: any, filters: Record<string, any>, t
       const share = shares.get(o.id)
       const ids = new Set<string>((share?.item_ids ?? []) as string[])
       const items = (o.items ?? []).filter((i: any) => ids.has(i.id))
-      return { ...o, items, total: Number(share?.subtotal ?? 0), subtotal: Number(share?.subtotal ?? 0), shipping_total: 0, discount_total: 0, tax_total: 0, vendor_share: { vendor_id: share?.vendor_id, subtotal: Number(share?.subtotal ?? 0), commission: Number(share?.commission ?? 0), payout: Number(share?.payout ?? 0), status: share?.status }, payment_collections: undefined, email: null }
+      // Tax lines are the vendor's own too: the tax on its own items; the order's shipping (and so its shipping tax and
+      // shipping discounts) belongs to the business, not to a vendor share.
+      const ownItemTax = items.reduce((s: number, i: any) => s + Number(i.tax_total ?? 0), 0)
+      return { ...o, items, shipping_methods: [], item_tax_total: ownItemTax, shipping_tax_total: 0, total: Number(share?.subtotal ?? 0), subtotal: Number(share?.subtotal ?? 0), shipping_total: 0, discount_total: 0, tax_total: 0, item_subtotal: Number(share?.subtotal ?? 0), shipping_subtotal: 0, discount_subtotal: 0, vendor_share: { vendor_id: share?.vendor_id, subtotal: Number(share?.subtotal ?? 0), commission: Number(share?.commission ?? 0), payout: Number(share?.payout ?? 0), status: share?.status }, payment_collections: undefined, email: null }
     })
   }
   return { rows, count: r.metadata?.count ?? rows.length }
@@ -60,7 +64,7 @@ defineCapability({
   name: "orders.list",
   vendorAware: true,
   title: "Review orders",
-  description: "Lists the selected business's orders, newest first, with payment and fulfillment status. Customer emails are masked; for AI assistants they are withheld (has_customer_email).",
+  description: "Lists the selected business's orders, newest first, with payment, fulfillment and preparation status (preparation_status: placed, accepted, preparing, ready or canceled; an order with a fulfilment reads as ready). Customer emails are masked; for AI assistants they are withheld (has_customer_email).",
   action: "read",
   scope: "orders:read",
   minRole: "viewer",
@@ -73,6 +77,7 @@ defineCapability({
     payment_status: z.enum(["not_paid", "awaiting", "authorized", "partially_authorized", "captured", "partially_captured", "partially_refunded", "refunded", "canceled", "requires_action"]).optional(),
     fulfillment_status: z.enum(["not_fulfilled", "partially_fulfilled", "fulfilled", "partially_shipped", "shipped", "partially_delivered", "delivered", "canceled"]).optional(),
     channel: z.enum(["website", "marketplace", "vending", "manual"]).optional(),
+    preparation_status: z.enum(PREPARATION_STATUSES).optional().describe("placed, accepted, preparing, ready (includes orders with a fulfilment) or canceled. Vendor seats filter on their own step"),
     from: z.iso.datetime().optional(),
     to: z.iso.datetime().optional(),
     environment: z.enum(["production", "sandbox"]).optional().describe("Omit for all orders"),
@@ -96,7 +101,10 @@ defineCapability({
       rows = rows.slice(input.offset, input.offset + input.limit)
     }
     const meta = await orderMeta(ctx, rows.map((o) => o.id))
-    const orders = rows.map((o) => ({ ...orderView(o), ...meta.get(o.id) }))
+    // payment_summary as orders.get returns it, for the whole page in one batch. Not for vendor seats (orders.get
+    // never shows them the order's payments either).
+    const sums = ctx.vendorId ? null : await orderPaymentSummaries(ctx, rows.map((o) => o.id))
+    const orders = rows.map((o) => ({ ...orderView(o), ...meta.get(o.id), ...(sums ? { payment_summary: sums.get(o.id) ?? null } : {}) }))
     return { orders: isPerson(ctx.actor) ? orders : withholdContact(orders), count: total }
   },
 })
@@ -105,7 +113,7 @@ defineCapability({
   name: "orders.get",
   vendorAware: true,
   title: "Get an order",
-  description: "Returns one order of the selected business including items, totals, payments and fulfillments. For AI assistants names and contact details are withheld (has_* booleans) and ship_to keeps city, province and country only.",
+  description: "Returns one order of the selected business including items, totals, payments, fulfillments and the preparation status with its timestamps. For AI assistants names and contact details are withheld (has_* booleans) and ship_to keeps city, province and country only.",
   action: "read",
   scope: "orders:read",
   minRole: "viewer",
@@ -115,7 +123,7 @@ defineCapability({
   handler: async (ctx, input) => {
     await assertScopedOrder(ctx, input.id)
     const { rows } = await listTenantOrders(ctx, { id: input.id }, 1, 0, [
-      ...ORDER_FIELDS, "canceled_at", "metadata", "item_tax_total", "shipping_tax_total", "refunded_total", "paid_total", "summary.*",
+      ...ORDER_FIELDS, "canceled_at", "metadata", "item_subtotal", "shipping_subtotal", "discount_subtotal", "item_tax_total", "shipping_tax_total", "refunded_total", "paid_total", "summary.*",
       "items.tax_total", "items.subtotal", "items.total", "items.thumbnail", "items.variant_title", "items.adjustments.code", "items.adjustments.amount",
       "items.detail.fulfilled_quantity", "items.detail.shipped_quantity",
       "shipping_methods.name", "shipping_methods.amount", "shipping_methods.adjustments.code", "shipping_methods.adjustments.amount",
@@ -140,11 +148,21 @@ defineCapability({
       ...orderView(o),
       ...meta,
       tax_total: Number(o.tax_total ?? 0),
+      // Additive (Build 15): Medusa's own computed order totals, before tax and before discounts: items
+      // (quantity x unit price), shipping methods, and the discounts' amount before tax. Medusa's identity:
+      // total = item_subtotal + shipping_subtotal + tax_total - discount_subtotal (- credit lines).
+      item_subtotal: Number(o.item_subtotal ?? 0),
+      shipping_subtotal: Number(o.shipping_subtotal ?? 0),
+      discount_subtotal: Number(o.discount_subtotal ?? 0),
       taxes: { items: Number(o.item_tax_total ?? 0), shipping: Number(o.shipping_tax_total ?? 0) },
       discounts: [...discounts].map(([code, amount]) => ({ code, amount })),
       // From Medusa's order summary (the top-level fields are not populated by the query engine).
-      refunded_total: Number(o.summary?.refunded_total ?? o.refunded_total ?? 0),
-      paid_total: Number(o.summary?.paid_total ?? o.paid_total ?? 0),
+      // Whole-order payment figures: omitted for marketplace vendor seats (payments are the business's; a vendor sees
+      // only its share of items and amounts, and the order's payments, refunds and payment_summary are withheld).
+      ...(ctx.vendorId ? {} : {
+        refunded_total: Number(o.summary?.refunded_total ?? o.refunded_total ?? 0),
+        paid_total: Number(o.summary?.paid_total ?? o.paid_total ?? 0),
+      }),
       note: ctx.vendorId ? null : o.metadata?.note ?? null,
       items_detail: (o.items ?? []).map((i: any) => ({ id: i.id, title: i.title, variant_title: i.variant_title ?? null, thumbnail: i.thumbnail ?? null, quantity: Number(i.quantity), unit_price: Number(i.unit_price), subtotal: Number(i.subtotal ?? 0), tax_total: Number(i.tax_total ?? 0), total: Number(i.total ?? 0), fulfilled_quantity: Number(i.detail?.fulfilled_quantity ?? 0), shipped_quantity: Number(i.detail?.shipped_quantity ?? 0) })),
       shipping_methods: ctx.vendorId ? [] : (o.shipping_methods ?? []).map((m: any) => ({ name: m.name, amount: Number(m.amount ?? 0) })),

@@ -35,7 +35,7 @@ predeploy audit below lists any such business so the flag can be set.
 | Overview: errors, operations, approvals, waiting list, recent activity | production only | `include_test=1`; `qa_activity` |
 | Overview: business, credential and device counts | production only (test counted apart) | `test_businesses`, `test_credentials`, `test_devices` |
 | Merchant directory `GET /admin/tenants` | production plus the permanent QA businesses (qa-shop, qa-market, qa-sedra-app-1), labelled `is_test_business`, so the app can find and manage them; a search (`q`) lists every match; `test=exclude` lists production only | `test=all`, `test=only`, `include_test=1` |
-| Approvals `GET /admin/approvals`, waiting list `GET /admin/applications`, `/me` badges, `pending_in_queue` | production only | `include_test=1` (platform admins) |
+| Approvals `GET /admin/approvals`, waiting list `GET /admin/applications`, `/me` badges, `pending_in_queue` | production only | none for approvals (`include_test=1` is ignored; QA sessions only); waiting list and badges: `include_test=1` |
 | Marketplace participations `GET /admin/marketplace/participations` | production only | `include_test=1`; `excluded_test_participations` |
 | Marketplaces a merchant can join (`/marketplaces`, `participation.marketplaces.list`) | test marketplaces never listed | none (by design) |
 | Customer statistics `GET /admin/customers` | QA identities excluded: reserved email, or customers of test businesses only (customer metadata is never trusted: shoppers can write it) | `include_test=1` |
@@ -228,12 +228,16 @@ Owner decision: noqat and arab-backup will not migrate to Sedra. Confirmed QA cr
 and both businesses are prepared for archival; genuine owners, customers and history are kept, and no customer account
 is deleted. Run-once predeploy script `src/migration-scripts/noqat-arab-backup-qa-revocation.ts`; never fails a deploy.
 
-**Two phases.** The run-once script is **plan only**. The first production deploy runs it in a read-only transaction
-that is rolled back. It logs the exact planned changes per business (counts and hashes), the ambiguous items, whether a
-limit is exceeded, and the archival readiness, and it writes nothing. Log marker: `[sedra] PLAN noqat/arab-backup`
-(search the Railway deploy log for it). Applying needs a separate follow-up PR that adds a new run-once script calling
-`runAndLog(container, { apply: true })` (log marker `[sedra] APPLY noqat/arab-backup`). Core merges it only after
-comparing the plan log with the #82 counts. What the apply phase does:
+**Two phases.**
+- **Phase 1, plan** (`noqat-arab-backup-qa-revocation.ts`, #93, already ran in production). A read-only transaction,
+  rolled back, that logs the planned changes, ambiguous items, plan check and archival readiness and writes nothing.
+  Log marker: `[sedra] PLAN noqat/arab-backup`. Production plan: noqat 1 owner seat and 123 team seats (ownerless
+  afterwards); arab-backup 1 owner seat and 1 credential.
+- **Phase 2, apply** (`noqat-arab-backup-qa-apply.ts`, a new run-once script). It calls
+  `runAndLog(container, { apply: true })` under the marker `[sedra] APPLY noqat/arab-backup`. Re-run by hand:
+  `npx medusa exec ./src/scripts/noqat-arab-backup-qa-apply-rerun.ts` (idempotent).
+
+What the apply phase does:
 
 Per business, in one transaction (every change commits together with its audit row, channel `migration.qa`, or nothing
 does):
@@ -242,12 +246,19 @@ does):
   capability `team.members.remove`. A confirmed QA person: the account exists, the email is a reserved test address,
   there is no Apple or Google sign-in, and no seat on a real business other than noqat / arab-backup. A legacy seeded
   address (the arab-backup demo owner, `*.demo`) is ambiguous, never confirmed;
-- **confirmed QA credentials** (issued or authorized by a confirmed QA person, or a test credential with no issuer) are
-  revoked: `active` to `revoked`, pending authorization cleared, never deleted (`api_clients.revoke`). A QA credential
+- **confirmed QA credentials** are revoked. A confirmed QA credential is either issued by a confirmed QA person, or a
+  test credential with no issuer. When both the creator (`created_by`) and the authorizer
+  (`scopes.connected.authorized_by`) are recorded, BOTH must be confirmed QA. Revocation means `active` to `revoked`, pending authorization cleared, never deleted (`api_clients.revoke`). A QA credential
   that also holds a seat on a permanent QA business (qa-shop, qa-market, qa-sedra-app-1) keeps its status, because
   status is global; only its seat on noqat or arab-backup is removed (`team.members.remove`, counted separately). A QA
   credential seated on any other business is left untouched and listed as ambiguous (`seat_on_non_qa_business`).
-  A credential with a seat on foulad-store, midad-store or foulad-market is never touched;
+  A credential with a seat on foulad-store, midad-store or foulad-market is never touched. The revoke UPDATE re-checks
+  that the credential has no live seat outside noqat / arab-backup, so a seat added after the read blocks it;
+- **owner exception** (owner decision 2026-11-30, `OWNER_EXCEPTIONS`): the active noqat credential issued by the
+  legacy seeded identity, which the plan reported as ambiguous (hash `74b08dbabff6`, `issuer_legacy_seed_email`), is
+  revoked as well. It is matched by the same 12-character hash, on noqat only, and only while it is active, ambiguous
+  and seated on noqat alone. Audit reason `owner_decision_2026-11-30_legacy_seed_credential`. Revoke only, never
+  deleted;
 - **confirmed QA invitations** (pending, reserved invitee email, confirmed QA inviter) go `pending` to `revoked`
   (`team.invitations.revoke`).
 
@@ -256,16 +267,24 @@ added. Ambiguous and genuine items are left untouched; ambiguous ones are listed
 changed: customers and their accounts, orders, accepted invitations, user accounts, the business status, domains,
 settings, sales channels, publishable keys, and every other business.
 
-Scope bound: if a business has more confirmed QA items in a category than the #82 report counted, nothing is changed
-for that business (`refused: more_than_approved`). The limits are: noqat 1 owner seat, 123 team seats, 109 invitations,
-1 credential revocation and 1 credential seat-only removal; arab-backup 1 owner seat, 1 credential revocation and 1
-credential seat-only removal. The plan log shows `planned` next to `approved_max`.
+Exact plan: the plan computed at apply time must equal `EXPECTED_PLAN` in every category, or nothing is changed for
+that business. The log then shows `refused: differs_from_plan` and lists the categories in `differs`. The expected
+plan is the production plan log plus the owner exception:
+
+| Business | owner_seats | team_seats | invitations | credentials | credential_seats | exceptions |
+| --- | --- | --- | --- | --- | --- | --- |
+| noqat | 1 | 123 | 0 | 1 (the exception) | 0 | 1 |
+| arab-backup | 1 | 0 | 0 | 1 | 0 | 0 |
+
+If any row stops matching between the read and its UPDATE, the whole business is rolled back
+(`refused: changed_during_apply`). A business with nothing left to do logs `nothing_to_do: true`. The log shows
+`planned` next to `expected`.
 
 After the changes (the current state in the plan phase), a separate read-only transaction logs an **archival readiness** section per business: remaining
 owners and members (genuine / qa / ambiguous), active, expired and revoked credentials, pending invitations, customers,
-total and open orders, website domains (counts and hostname hashes), legacy host hints, sales channels and active
+total and open orders, website domains (counts, and hostname hashes salted with the business id), legacy host hints, sales channels and active
 publishable keys, plus `archive_step_would_change`: what a separate, owner-approved archive step would have to decide
 (status, domains, publishable keys, genuine credentials, open orders, ambiguous items). Nothing is archived here.
 
-Log prefix `[sedra] noqat/arab-backup QA revocation`: counts, reasons and 12-character hashes only (no emails, names,
-raw ids or tokens). Idempotent. The re-run script is plan only as well.
+Log prefixes `[sedra] PLAN noqat/arab-backup QA revocation` and `[sedra] APPLY noqat/arab-backup QA revocation`: counts,
+reasons and 12-character hashes only (no emails, names, raw ids or tokens). Idempotent.

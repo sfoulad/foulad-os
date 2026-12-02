@@ -1,11 +1,13 @@
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { FouladError } from "../errors"
-import { PHONE_COUNTRIES, SMS_FREE_PER_DAY_NOTE, SMS_PRICES_CHECKED_AT, SMS_PRICES_SOURCE } from "./countries"
+import { supportedPhoneCountries, SMS_FREE_PER_DAY_NOTE, SMS_PRICES_CHECKED_AT, SMS_PRICES_SOURCE } from "./countries"
 import { counters, utcDay, utcMonth } from "./counters"
 import { burstEstimate, currentPhoneMode } from "./flow"
 import { serverKeyConfigured } from "./identity-toolkit"
 import { closeBreaker, settingsHistory, updatePhoneSmsSettings, type PhoneSmsSettings } from "./settings"
 import { ensureKeyLockdown } from "./key-probe"
+import { smsPlanUsage } from "./sms-cap"
+import { customerAuthV2 } from "../customer-auth-v2"
 
 /**
  * Platform-admin view of shopper phone SMS (routes under /admin/sedra/shopper-phone, platform administrators only).
@@ -22,9 +24,9 @@ export async function phoneSmsOverview(c: C, env = process.env, recheck = false)
   const day0 = utcDay(), month0 = utcMonth()
   const rc = await counters().read(c, [`rc:d:${day0}`, `rc:m:${month0}`])
   const day = utcDay(), month = utcMonth()
-  const keys = [`g:d:${day}`, `g:m:${month}`, ...PHONE_COUNTRIES.flatMap((x) => [`c:${x.iso2}:d:${day}`, `c:${x.iso2}:m:${month}`])]
+  const keys = [`g:d:${day}`, `g:m:${month}`, ...supportedPhoneCountries(settings.extra_countries).flatMap((x) => [`c:${x.iso2}:d:${day}`, `c:${x.iso2}:m:${month}`])]
   const n = await counters().read(c, keys)
-  const by = (period: "d" | "m", stamp: string) => PHONE_COUNTRIES.map((x) => {
+  const by = (period: "d" | "m", stamp: string) => supportedPhoneCountries(settings.extra_countries).map((x) => {
     const sent = n[`c:${x.iso2}:${period}:${stamp}`] ?? 0
     return { country: x.iso2, sent, price_usd: x.price_usd, estimated_cost_usd: round(sent * x.price_usd) }
   })
@@ -43,6 +45,8 @@ export async function phoneSmsOverview(c: C, env = process.env, recheck = false)
       day: { date: day, sent: n[`g:d:${day}`] ?? 0, limit: settings.daily_limit, by_country: dayRows },
       month: { month, sent: n[`g:m:${month}`] ?? 0, limit: settings.monthly_limit, by_country: monthRows },
     },
+    // D15 (flag on): the owner's plan (500 a month, 25 a day) with the 50/80/100% thresholds; the alerts are recorded once a month.
+    ...(customerAuthV2() ? { plan: smsPlanUsage(n[`g:m:${month}`] ?? 0) } : {}),
     estimated_cost: {
       label: "estimate",
       currency: "USD",
