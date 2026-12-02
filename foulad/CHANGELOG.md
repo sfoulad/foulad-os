@@ -1,5 +1,15 @@
 # Sedra changelog
 
+## Unreleased (D15 slice 1: customer authentication v2, checkout policy; flag off by default)
+
+- New release flag `SEDRA_CUSTOMER_AUTH_V2` (default off; only the exact value `1` turns it on). Off: every behaviour below is unchanged, including guest checkout as the platform default. Nothing in this change activates a method, a paid service or a configuration. ADR 0019.
+- Flag on, checkout: every checkout needs an authenticated customer with a verified contact. `resolveCheckoutPolicy` ignores the business's `guest_checkout` setting (reported as `business_setting`, `source: "platform_policy"`), a cart that belongs to no business follows the same rule, and the three enforcement points (payment session, `POST /store/carts/:id/complete`, the `completeCartWorkflow` validate hook) refuse guests. With no operational method (phone, Apple, Google) checkout is refused with `sign_in_unavailable`, never opened to guests. In-person device vending carts stay exempt.
+- Flag on, merchants: `checkout.settings.set { guest_checkout: true }` is refused (`guest_checkout_not_available`); `false` and `null` store nothing and return the platform policy.
+- Flag on, retired for customers (API): `POST /sedra/customer/auth/email/{start,verify}` (and `/foulad` aliases), the stock customer password routes `/auth/customer/emailpass*` and customer self-registration `POST /store/customers` answer 403 `customer_sign_in_method_retired`. Merchant, vendor and platform sign-in (`/auth/user/emailpass`, the app email-code namespace) are untouched.
+- Additive: `GET /sedra/customer/auth/providers` carries `customer_auth_v2` (and, with the flag on, reports `email: false` with reason `not_offered_to_customers`); `GET /store/sedra/carts/:id/checkout-policy` and `checkout.settings.get` carry `customer_auth_v2`; `source` can be `platform_policy`; `password_registration` is false with the flag on.
+- Storefront: reads `customer_auth_v2` from the providers answer; with it on the sign-in page has no password link, no email form and no "continue as guest", and `/account/register` and the password login go back to the sign-in choices.
+- Not in this slice: linking and auto-join, international numbers, migration and claims, the new sign-in UI, legal templates, the QA path (D15 slices 2 to 7).
+
 ## Unreleased (dependency security hygiene, D13)
 
 - Security. Shipped dependency advisories closed (`npm audit` reports 0 for the backend, the MCP gateway and the storefront; before: backend 1 high and 62 moderate, gateway 3 high, storefront 3 high, 0 critical).

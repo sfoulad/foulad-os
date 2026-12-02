@@ -32,7 +32,7 @@ import { keyLockdown } from "./shopper-phone/key-probe"
  */
 type Env = Record<string, string | undefined>
 export type ShopperMethod = "email" | "apple" | "google" | "phone"
-export type MethodReason = "not_configured" | "awaiting_validation" | "test_numbers_only" | "sms_not_activated" | "development_log_only" | "monthly_limit_reached"
+export type MethodReason = "not_configured" | "awaiting_validation" | "test_numbers_only" | "sms_not_activated" | "development_log_only" | "monthly_limit_reached" | "not_offered_to_customers"
 export type MethodStatus = { available: boolean; production: boolean; status: "production" | "test_only" | "off"; proves: "email" | "phone"; reason?: MethodReason }
 
 const list = (v?: string) => (v ?? "").split(",").map((x) => x.trim()).filter(Boolean)
