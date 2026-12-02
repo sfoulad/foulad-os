@@ -7,10 +7,15 @@
  * isolation and the public badge. The full lifecycle (provisioning, review, expiry, commercial lock) runs locally
  * in onboarding-acceptance.mjs because it needs platform admin and date changes.
  *   BASE_URL=https://api.sedra.one SECRETS=... DEV_AUTH_SECRET=... ALLOW_DEMO_MUTATIONS=1 node onboarding-prod-acceptance.mjs
+ * D15 (SEDRA_CUSTOMER_AUTH_V2=qa|1): when the server reports customer_auth_v2 for qa-shop's carts, guest checkout is refused
+ * (401 sign_in_required) and the commercial-lock check completes the cart as a signed-in QA customer. That needs
+ *   QA_PHONE_NUMBER (a Firebase test number, e.g. +16505550102; fallback +16505550103) and QA_PHONE_CODE (its code from the
+ *   Firebase console; keep it in the Keychain, never in the repository). Not needed when customer_auth_v2 is false (local runs).
  */
 import fs from "node:fs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
+import { qaCheckoutPolicy, signInQaCustomer } from "./lib/qa-customer.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = await loadFixtures() // QA_* environment variables in production acceptance, else the SECRETS file (lib/env-fixtures.mjs)
@@ -153,6 +158,16 @@ await check("existing businesses keep selling: QA business checkout gate open (n
   const cart = (await http("POST", "/store/carts", { pk: QA_PK, body: { region_id: tn.region_id } })).json.cart
   const done = await http("POST", `/store/carts/${cart.id}/complete`, { pk: QA_PK })
   assert(!JSON.stringify(done.json).includes("business_not_verified"), `commercial lock must not block existing businesses ${show(done)}`)
+  // D15: the same question as a signed-in QA customer, and the guest is refused. The commercial lock runs before the
+  // sign-in rule, so the guest answer above still proves the lock is open.
+  if ((await qaCheckoutPolicy({ base: BASE, publishableKey: QA_PK, regionId: tn.region_id })).customer_auth_v2) {
+    assert(done.status === 401 && done.json?.code === "sign_in_required" && done.json?.error?.details?.reason === "sign_in_required", `D15: guest completion must be refused with sign_in_required ${show(done)}`)
+    const who = await signInQaCustomer({ base: BASE, publishableKey: QA_PK })
+    const mine = (await http("POST", "/store/carts", { token: who.token, pk: QA_PK, body: { region_id: tn.region_id } })).json.cart
+    assert(mine.customer_id === who.customer_id, "cart created with the QA customer's token is attached to the customer")
+    const signed = await http("POST", `/store/carts/${mine.id}/complete`, { token: who.token, pk: QA_PK })
+    assert(!JSON.stringify(signed.json).includes("business_not_verified") && signed.json?.code !== "sign_in_required", `signed-in QA customer: commercial lock open and signed in ${show(signed)}`)
+  }
 })
 
 console.log(`registry: ${JSON.stringify(ctx.registry)}`)

@@ -3,10 +3,15 @@
  * Sedra acceptance suite (black-box, HTTP only).
  *   BASE_URL=http://localhost:9000 SECRETS=../../apps/backend/.seed-secrets.json node acceptance.mjs
  * Exits non-zero on any failure. Writes a JSON report when REPORT is set.
+ * D15 (SEDRA_CUSTOMER_AUTH_V2=qa|1): when the server reports customer_auth_v2 for qa-shop, customer email+password is closed and guest
+ * checkout is refused, so the shopper signs in with a Firebase test number and confirms the revalidated cart before paying. That needs
+ *   QA_PHONE_NUMBER (e.g. +16505550102; fallback +16505550103) and QA_PHONE_CODE (its code from the Firebase console;
+ *   keep it in the Keychain, never in the repository). Not needed when customer_auth_v2 is false (local CI): nothing changes there.
  */
 import fs from "node:fs"
 import { guardSecrets, QA_PARTNER } from "./qa-allowlist.mjs"
 import crypto from "node:crypto"
+import { confirmCheckout, qaCheckoutPolicy, signInQaCustomer } from "./lib/qa-customer.mjs"
 import { seededPlatformAdmin } from "./platform-admin-session.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
@@ -234,7 +239,18 @@ await check("storefront categories are tenant-scoped", async () => {
   assert(a.length && b.length && a.every((h) => h.startsWith("qa-shop-")) && b.every((h) => h.startsWith(`${OTHER}-`)), `${a} | ${b}`)
 })
 const email = `acc-${rid()}@example.com`
+// Whether the server applies D15 to qa-shop's carts (no guest checkout, no customer email+password); false keeps the old path.
+const D15 = (await qaCheckoutPolicy({ base: BASE, publishableKey: PK_F, regionId: REGION })).customer_auth_v2
+console.log(`customer_auth_v2 reported by the server: ${D15}`)
 await check("customer registration + login", async () => {
+  if (D15) {
+    const closed = await http("POST", "/auth/customer/emailpass/register", { pk: PK_F, body: { email, password: "Acc-test-pass-1!" } })
+    assert(closed.status === 403 && closed.json?.code === "customer_sign_in_method_retired", `D15: password registration ${closed.status} ${JSON.stringify(closed.json).slice(0, 200)}`)
+    ctx.custToken = (await signInQaCustomer({ base: BASE, publishableKey: PK_F })).token
+    const link = await http("POST", "/store/sedra/customers/link", { token: ctx.custToken, pk: PK_F })
+    assert(link.json.linked, "tenant link failed")
+    return
+  }
   const reg = await http("POST", "/auth/customer/emailpass/register", { body: { email, password: "Acc-test-pass-1!" } })
   assert(reg.status === 200, `register ${reg.status}`)
   const cu = await http("POST", "/store/customers", { token: reg.json.token, pk: PK_F, body: { email, first_name: "Test", last_name: "Buyer" } })
@@ -280,9 +296,17 @@ async function pay(cartId, pk, scenario) {
   assert(sm.status === 200, `shipping ${sm.status} ${JSON.stringify(sm.json)}`)
   const pc = await http("POST", "/store/payment-collections", { token: ctx.custToken, pk, body: { cart_id: cartId } })
   assert(pc.status === 200, `pc ${pc.status}`)
-  const ps = await http("POST", `/store/payment-collections/${pc.json.payment_collection.id}/payment-sessions`, { token: ctx.custToken, pk, body: { provider_id: "pp_sedra_sandbox", data: { scenario } } })
+  // D15: the signed-in customer confirms the revalidated cart; the token goes on the payment session and on completion.
+  const headers = D15 ? (await confirmCheckout({ base: BASE, publishableKey: pk, cartId, token: ctx.custToken })).headers : {}
+  if (D15) {
+    const guest = await http("POST", `/store/payment-collections/${pc.json.payment_collection.id}/payment-sessions`, { pk, body: { provider_id: "pp_sedra_sandbox", data: { scenario } } })
+    assert(guest.status === 401 && guest.json?.code === "sign_in_required", `D15: guest payment session ${guest.status} ${JSON.stringify(guest.json).slice(0, 200)}`)
+    const guestDone = await http("POST", `/store/carts/${cartId}/complete`, { pk })
+    assert(guestDone.status === 401 && guestDone.json?.code === "sign_in_required", `D15: guest completion ${guestDone.status} ${JSON.stringify(guestDone.json).slice(0, 200)}`)
+  }
+  const ps = await http("POST", `/store/payment-collections/${pc.json.payment_collection.id}/payment-sessions`, { token: ctx.custToken, pk, headers, body: { provider_id: "pp_sedra_sandbox", data: { scenario } } })
   assert(ps.status === 200, `session ${ps.status} ${JSON.stringify(ps.json)}`)
-  return http("POST", `/store/carts/${cartId}/complete`, { token: ctx.custToken, pk })
+  return http("POST", `/store/carts/${cartId}/complete`, { token: ctx.custToken, pk, headers })
 }
 await check("sandbox payment success -> order placed (BHD, VAT)", async () => {
   const r = await pay(ctx.cartId, PK_F, "success")

@@ -5,11 +5,16 @@
  * Writes only to the permanent QA businesses (qa-shop, qa-market, qa-sedra-app-1; qa-allowlist.mjs refuses anything else);
  * the local platform-admin checks also read the synthetic Sedra Marketplace. noqat and arab-backup are real businesses: never used.
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... SUPERADMIN_EMAIL=... node core-acceptance.mjs
+ * D15 (SEDRA_CUSTOMER_AUTH_V2=qa|1): when the server reports customer_auth_v2 for qa-shop, customer email+password registration and
+ * sign-in are closed, so the shopper signs in with a Firebase test number instead. That needs
+ *   QA_PHONE_NUMBER (e.g. +16505550102; fallback +16505550103) and QA_PHONE_CODE (its code from the Firebase console;
+ *   keep it in the Keychain, never in the repository). Not needed when customer_auth_v2 is false (local runs).
  */
 import fs from "node:fs"
 import { guardSecrets, QA_PARTNER, REAL_BUSINESSES as SHARED_REAL_BUSINESSES } from "./qa-allowlist.mjs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
+import { qaCheckoutPolicy, signInQaCustomer } from "./lib/qa-customer.mjs"
 import { seededPlatformAdmin } from "./platform-admin-session.mjs"
 import { approvalCleanup } from "./lib/approval-cleanup.mjs"
 
@@ -257,7 +262,17 @@ async function realBusinessKey() {
   }
   throw new Error("no real business resolved through the public site resolver (fouladmarket, midadstore)")
 }
+// Whether the server applies D15 to qa-shop (customer email+password closed, phone sign-in only); false keeps the old path.
+const D15 = (await qaCheckoutPolicy({ base: BASE, publishableKey: PK(QA), regionId: S.tenants[QA].region_id })).customer_auth_v2
+console.log(`customer_auth_v2 reported by the server: ${D15}`)
 async function registerCustomer(email, password = `Qa-${rid()}-pass`) {
+  if (D15) {
+    // D15: registration and password sign-in are closed in the QA context; the shopper is the QA test-number customer.
+    const closedReg = await http("POST", "/auth/customer/emailpass/register", { pk: PK(QA), body: { email, password } })
+    assert(closedReg.status === 403 && closedReg.json?.code === "customer_sign_in_method_retired", `D15: password registration ${closedReg.status} ${JSON.stringify(closedReg.json).slice(0, 200)}`)
+    const who = await signInQaCustomer({ base: BASE, publishableKey: PK(QA) })
+    return { token: who.token, id: who.customer_id, email: null, password: null }
+  }
   const reg = await http("POST", "/auth/customer/emailpass/register", { body: { email, password } })
   assert(reg.status === 200 && reg.json?.token, `register ${reg.status}`)
   const c = await http("POST", "/store/customers", { token: reg.json.token, pk: PK(QA), body: { email, first_name: "Qa", last_name: "Shopper" } })
@@ -328,8 +343,13 @@ await adminCheck("customer data export and erasure (orders kept, sign-in removed
   assert(ex.status === 200 && Array.isArray(ex.json.orders) && Array.isArray(ex.json.consents), `export ${ex.status}`)
   const del = await http("POST", "/store/sedra/account/delete-request", { token: shopper.token, pk: PK(QA), body: { confirm: "DELETE" } })
   assert(del.status === 200 && del.json.deleted === true && del.json.kept.includes("orders"), `erase ${del.status} ${JSON.stringify(del.json).slice(0, 200)}`)
-  const login = await http("POST", "/auth/customer/emailpass", { body: { email: shopper.email, password: shopper.password } })
-  assert(login.status === 401, `sign-in after erase ${login.status}`)
+  if (D15) {
+    const fresh = await signInQaCustomer({ base: BASE, publishableKey: PK(QA) })
+    assert(fresh.customer_id !== shopper.id, "erased account came back")
+  } else {
+    const login = await http("POST", "/auth/customer/emailpass", { body: { email: shopper.email, password: shopper.password } })
+    assert(login.status === 401, `sign-in after erase ${login.status}`)
+  }
   const d = await http("GET", `/sedra/app/admin/customers/${shopper.id}`, { token: admin })
   assert(d.status === 200 && d.json.customer.account_status === "erased" && d.json.customer.email === null, "erased in directory")
 })
