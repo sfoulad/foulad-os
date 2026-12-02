@@ -73,8 +73,12 @@ function compareByCurrency(cur: any[], prev: any[]) {
 }
 const withAov = (rows: any[]) => rows.map((r) => ({ ...r, average_order_value: r.orders_count + r.reservations_count ? (Number(r.total_sales) / (r.orders_count + r.reservations_count)).toFixed(decimalsOf(r.currency_code)) : null }))
 
-async function productPerformance(ctx: any, from: Date, to: Date, limit: number, sort: "revenue" | "units") {
-  const { ids } = await findOrderIds(ctx, { from: from.toISOString(), to: to.toISOString(), environment: "production" }, 2000, 0)
+/**
+ * Best sellers from real orders (reports.product_performance). `environment` is "production" for every report; the
+ * campaign-opportunity job (D6) passes "sandbox" only for test businesses, whose orders are all sandbox orders.
+ */
+export async function productPerformance(ctx: any, from: Date, to: Date, limit: number, sort: "revenue" | "units", environment: "production" | "sandbox" = "production") {
+  const { ids } = await findOrderIds(ctx, { from: from.toISOString(), to: to.toISOString(), environment }, 2000, 0)
   const by = new Map<string, any>()
   const q = ctx.container.resolve(ContainerRegistrationKeys.QUERY)
   for (let i = 0; i < ids.length; i += 200) {
@@ -94,7 +98,8 @@ async function productPerformance(ctx: any, from: Date, to: Date, limit: number,
   return { orders_considered: ids.length, products: rows.slice(0, limit), truncated: ids.length >= 2000 }
 }
 
-async function websiteStatus(c: any, tenantId: string) {
+/** website.status (also read by the campaign-opportunity job for readiness). */
+export async function websiteStatus(c: any, tenantId: string) {
   const site = await getSite(c, tenantId)
   const pub = await publicSite(c, tenantId).catch(() => null)
   const drafted = JSON.stringify(site.draft ?? null) !== JSON.stringify(site.published ?? null)

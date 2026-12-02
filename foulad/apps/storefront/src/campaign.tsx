@@ -85,7 +85,7 @@ export const CampaignSlot: FC<{ ctx: Ctx; c: Campaign; products: any[] }> = ({ c
       {f && products.length ? (
         <section class="block cmp-featured">
           <h2>{tx(l, f.title) || ctx.t.featured}</h2>
-          <div class="rail">{products.slice(0, 8).map((p) => <ProductCard p={p} ctx={ctx} />)}</div>
+          <div class="rail">{products.slice(0, 8).map((p) => <ProductCard p={p} ctx={ctx} rail />)}</div>
         </section>
       ) : null}
     </div>
@@ -117,7 +117,7 @@ export const SectionsWithCampaign: FC<{ ctx: Ctx; sections: any[]; products: Rec
     <>
       {at ? <Sections ctx={ctx} sections={sections.slice(0, at)} products={products} categories={categories} services={services} /> : null}
       {slot}
-      <Sections ctx={ctx} sections={sections.slice(at)} products={rest} categories={categories} services={services} />
+      <Sections ctx={ctx} sections={sections.slice(at)} products={rest} categories={categories} services={services} lead={-1} />
     </>
   )
 }

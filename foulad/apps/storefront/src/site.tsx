@@ -4,8 +4,8 @@
  */
 import type { FC } from "hono/jsx"
 import { fmt, loc, money, type Locale } from "./i18n"
-import { ProductCard, type Ctx } from "./views"
-import { responsiveSrcset } from "./image-sizes"
+import { ProductCard, cardLead, type Ctx } from "./views"
+import { HERO_SIZES, imagePreload, responsiveSrcset, type ImagePreload } from "./image-sizes"
 import { Art, isArt } from "./art"
 
 /**
@@ -114,10 +114,11 @@ export const OrderingSoon: FC<{ ctx: Ctx; about?: string }> = ({ ctx, about }) =
  * Responsive image: optimised library images (<sha>-o.<ext>) get WebP sizes 480/960/1600 via srcset; imported
  * catalog photos too, once CATALOG_IMAGE_SIZES is on (see image-sizes.ts). The original is always the src.
  */
-export const Pic: FC<{ src: string; alt?: string; sizes?: string; eager?: boolean; cls?: string }> = ({ src, alt, sizes, eager, cls }) => {
+export const Pic: FC<{ src: string; alt?: string; sizes?: string; eager?: boolean; above?: boolean; low?: boolean; cls?: string }> = ({ src, alt, sizes, eager, above, low, cls }) => {
   const srcset = responsiveSrcset(src)
+  // eager: the page's largest image (loaded at once, high priority). above: also on the first screen (loaded at once).
   return (
-    <img src={src} alt={alt ?? ""} class={cls} loading={eager ? "eager" : "lazy"} decoding="async" {...(eager ? { fetchpriority: "high" } : {})}
+    <img src={src} alt={alt ?? ""} class={cls} loading={eager || above ? "eager" : "lazy"} decoding="async" {...(eager ? { fetchpriority: "high" } : low ? { fetchpriority: "low" } : {})}
       {...(srcset ? { srcset, sizes: sizes ?? "(max-width: 760px) 100vw, 1120px" } : {})} />
   )
 }
@@ -171,7 +172,32 @@ export const BookingAction: FC<{ ctx: Ctx; about?: string }> = ({ ctx, about }) 
   return null
 }
 
-export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, any[]>; categories?: any[]; services?: any[]; base?: string; offset?: number }> = ({ ctx, sections, products, categories, services, base = "/home/sections", offset = 0 }) => (
+/** A hero image drawn behind its text (every hero with an image except the split layout) and not hidden by a section background. */
+const overlayHero = (s: any) => !!s.image_url && !s.image_mobile_url && (s.layout ?? "overlay") !== "split" && (!s.style?.background || s.style.background === "default")
+
+/**
+ * The section whose image is the page's likely largest contentful paint: the first of the first three sections that
+ * shows an image on the first screen (a hero with an image, an image banner, a split, or products). That image loads at
+ * once and at high priority instead of lazily. -1 when none.
+ */
+export function leadSectionIndex(sections: any[], products: Record<number, any[]>): number {
+  for (let i = 0; i < Math.min(3, sections.length); i++) {
+    const s = sections[i]
+    if ((s.type === "hero" || s.type === "image_banner" || s.type === "split") && s.image_url) return i
+    if (s.type === "product_collection" && (products[i] ?? []).some((p) => p.thumbnail)) return i
+  }
+  return -1
+}
+
+/** The head preload for the overlay hero image (the first such hero in the first three sections), or none. */
+export function heroPreload(sections: any[]): ImagePreload[] {
+  const s = sections.slice(0, 3).find((x) => x.type === "hero" && overlayHero(x))
+  return s ? [imagePreload(s.image_url, HERO_SIZES)] : []
+}
+
+export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, any[]>; categories?: any[]; services?: any[]; lead?: number; base?: string; offset?: number }> = ({ ctx, sections, products, categories, services, lead, base = "/home/sections", offset = 0 }) => {
+  const leadAt = lead ?? leadSectionIndex(sections, products)
+  return (
   <>
     {sections.map((s, i) => {
       const l = ctx.locale
@@ -197,8 +223,12 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
           if (ctx.render?.design === "sedra" && s.image_url && !s.layout) return <section {...id} {...at} class={cls(s, "hero hero-photo")}>{text}<div class="photo-frame" {...studio(ctx, `${sid}:image`, `${sp}/image_url`)}><Photo src={s.image_url} mobile={s.image_mobile_url} alt={tx(l, s.image_alt)} eager /></div></section>
           if (art) return <section {...id} {...at} class={cls(s, "hero hero-art")}>{text}<Art kind={art} /></section>
           if (layout === "split" && s.image_url) return <section {...id} {...at} class={cls(s, "hero hero-split")}>{text}<Pic src={s.image_url} alt={tx(l, s.image_alt)} eager sizes="(max-width: 760px) 100vw, 560px" /></section>
+          // An overlay image is a real <img> (responsive sources, high priority, preloaded in the head), not a CSS background.
+          const img = overlayHero(s)
+          const srcset = img ? responsiveSrcset(s.image_url) : null
           return (
-            <section {...id} {...at} class={cls(s, `hero${s.image_url ? " with-image" : ""}${layout === "center" ? " al-center" : ""}`)} style={s.image_url ? `--hero:url("${encodeURI(s.image_url)}")` : undefined}>
+            <section {...id} {...at} class={cls(s, `hero${s.image_url ? " with-image" : ""}${img ? " has-img" : ""}${layout === "center" ? " al-center" : ""}`)} style={s.image_url && !img ? `--hero:url("${encodeURI(s.image_url)}")` : undefined}>
+              {img ? <img class="hero-bg" src={s.image_url} alt="" loading="eager" decoding="async" fetchpriority="high" {...(srcset ? { srcset, sizes: HERO_SIZES } : {})} /> : null}
               {text}
             </section>
           )
@@ -212,7 +242,7 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
             <section {...id} {...at} class={cls(s, "block")}>
               <div class="sec-head"><h2 {...el("title")}>{tx(l, s.title) || ctx.t.featured}</h2>{s.cta ? <a class="more" href={s.cta.href}>{tx(l, s.cta.label)}</a> : null}</div>
               {s.subtitle ? <p class="muted">{tx(l, s.subtitle)}</p> : null}
-              <div class={s.layout === "carousel" ? "rail" : "grid"}>{list.map((p) => <ProductCard p={p} ctx={ctx} />)}</div>
+              <div class={s.layout === "carousel" ? "rail" : "grid"}>{list.map((p, n) => <ProductCard p={p} ctx={ctx} rail={s.layout === "carousel"} lead={i === leadAt ? cardLead(n) : undefined} />)}</div>
             </section>
           )
         }
@@ -229,7 +259,7 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
         case "text":
           return <section {...id} {...at} class={cls(s, "block text")}>{s.title ? <h2 {...el("title")}>{tx(l, s.title)}</h2> : null}<Paras text={tx(l, s.body)} /></section>
         case "image_banner": {
-          const img = s.image_mobile_url ? <div class="photo-frame" {...studio(ctx, `${sid}:image`, `${sp}/image_url`)}><Photo src={s.image_url} mobile={s.image_mobile_url} alt={tx(l, s.alt)} /></div> : <Pic src={s.image_url} alt={tx(l, s.alt)} />
+          const img = s.image_mobile_url ? <div class="photo-frame" {...studio(ctx, `${sid}:image`, `${sp}/image_url`)}><Photo src={s.image_url} mobile={s.image_mobile_url} alt={tx(l, s.alt)} eager={i === leadAt} /></div> : <Pic src={s.image_url} alt={tx(l, s.alt)} eager={i === leadAt} />
           return (
             <section {...id} {...at} class={cls(s, "block banner")}>
               {s.href ? <a href={s.href}>{img}</a> : img}
@@ -255,7 +285,7 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
           return (
             <section {...id} {...at} class={cls(s, `block split${s.image_side === "start" ? " img-start" : ""}`)}>
               <div class="split-text"><h2>{tx(l, s.title)}</h2>{s.text ? <Paras text={tx(l, s.text)} /> : null}<Btn cta={s.cta} l={l} /></div>
-              <Pic src={s.image_url} alt={tx(l, s.image_alt)} sizes="(max-width: 760px) 100vw, 560px" />
+              <Pic src={s.image_url} alt={tx(l, s.image_alt)} sizes="(max-width: 760px) 100vw, 560px" eager={i === leadAt} />
             </section>
           )
         case "testimonials":
@@ -305,7 +335,8 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
       }
     })}
   </>
-)
+  )
+}
 
 export const FooterSite: FC<{ ctx: Ctx }> = ({ ctx }) => {
   const s = ctx.site

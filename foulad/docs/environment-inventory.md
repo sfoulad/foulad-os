@@ -228,7 +228,7 @@ Everything else missing in production falls back to a documented default or is a
 
 ## Engineering skills in cloud sessions (EG-001)
 
-The pinned Sedra Agent Skills (v1.13.0, commit `0c36776`, declared in `.claude/settings.json`) are installed by the
+The pinned Sedra Agent Skills (v1.14.0, commit `e4d6028`, tag `v1.14.0`, declared in `.claude/settings.json`) are installed by the
 cloud **environment setup script**, before Claude starts. That is the only point early enough for them to load in the
 session; the SessionStart hook runs too late. The setup script:
 - reads the attached `sfoulad/sedra-agent-skills` checkout (the environment must list that repository);
@@ -236,5 +236,5 @@ session; the SessionStart hook runs too late. The setup script:
 - adds it as the `sedra` marketplace and installs the five enabled plugins at user scope;
 - never fails the setup, and logs to `/tmp/sedra-skills-setup.log`.
 
-The SessionStart hook prints `Sedra skills: N/5 pinned plugins installed (v1.13.0)` as the evidence a fresh session
+The SessionStart hook prints `Sedra skills: N/5 pinned plugins installed (v1.14.0)` as the evidence a fresh session
 records. `sedra-apple` is not enabled for this repository.
