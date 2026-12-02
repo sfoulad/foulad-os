@@ -112,3 +112,22 @@ Behind `SEDRA_CUSTOMER_AUTH_V2`; off: unchanged.
    as live; a Firebase test number then verifies the contact of a cart whose businesses are all flagged, and an account created with
    a test number carries `sedra_qa_identity` (it can buy only from test businesses). A real business never accepts either; a mixed
    marketplace cart is held to the stricter rule. No SMS is ever sent for a test number.
+
+## Booking deposits and final-confirmation revalidation (criterion 8; owner decisions 2026-12-02)
+
+Behind `SEDRA_CUSTOMER_AUTH_V2`; off: unchanged. This resolves point 7 of slice 1: booking deposits are in scope.
+
+1. **No guest payment bypass.** Starting a booking payment, creating a payment session on the booking's collection (or any payment
+   collection without a cart) and confirming a deposit or full-payment booking need a signed-in customer who owns the booking
+   (401 `sign_in_required`, 404 for another customer's booking). The engine (`startPayment`, `confirmHold`) refuses a booking without
+   a customer as the last stop. A guest can still HOLD a slot (no money moves); the hold follows the person who signs in, with the
+   guest access token as proof (`attachGuestBookingForPayment`). Bookings that take no online payment stay open to guests.
+2. **Revalidation before the final confirmation.** `POST /store/sedra/carts/:id/checkout-confirmation` recomputes prices, discounts, tax,
+   delivery fees and stock from Core's authoritative data and returns the snapshot, `can_confirm` and a one-time token (15 minutes,
+   bound to the cart, the customer and the snapshot's fingerprint). Payment-session creation and cart completion require it in
+   `X-Sedra-Checkout-Confirmation`. If anything changed: 409 `total_changed` / `stock_changed` / `payment_amount_changed` /
+   `confirmation_required`, an EN/AR explanation (both totals and the causes), a fresh `details.confirmation`; nothing is ordered or
+   charged until the shopper confirms again. The payment amount must equal the revalidated total for cash on delivery and every online
+   method. Completion is idempotent (a cart with its order replays it; concurrent completions of one cart are serialized by a lock) and the
+   completion workflow's validate hook re-checks the fingerprint right before the order is created, so a price change during confirmation
+   forces reconfirmation. In-person device vending carts are exempt (Core completes them).

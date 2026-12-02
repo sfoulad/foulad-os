@@ -1,5 +1,11 @@
 # Sedra changelog
 
+## Unreleased (D15 criterion 8 and booking deposits; flag off by default)
+
+- Behind `SEDRA_CUSTOMER_AUTH_V2` (off: unchanged). ADR 0019.
+- Booking deposits need a signed-in customer (no guest payment bypass): booking payment start, payment sessions on a collection without a cart, and deposit capture; the engine refuses a deposit booking without a customer. A guest hold follows the person who signs in (booking token as proof). Bookings with no online payment stay open to guests.
+- Additive: `POST /store/sedra/carts/:id/checkout-confirmation` (and `/foulad`): revalidates prices, discounts, tax, delivery fees and stock and returns a snapshot plus a one-time token. Payment-session creation and `POST /store/carts/:id/complete` require it in `X-Sedra-Checkout-Confirmation`; a change answers 409 `total_changed`, `stock_changed`, `payment_amount_changed` or `confirmation_required` with an EN/AR explanation and a fresh confirmation (nothing ordered or charged). The payment amount always equals the revalidated total (cash on delivery included). Completion is idempotent and concurrency-safe (lock per cart plus a re-check in the completion workflow hook).
+
 ## Unreleased (D15 slices 3 and 7: SMS plan, international numbers, QA path; flag off by default)
 
 - Behind `SEDRA_CUSTOMER_AUTH_V2` (off: unchanged). ADR 0019.

@@ -259,7 +259,7 @@ const cartOwner = async (c: any, cartId: string) =>
  * In-person vending carts are created and completed by Core for a device (no shopper session); see devices.ts.
  * Only a server-stored vend transaction for this exact cart counts; cart metadata (client-writable) never does.
  */
-async function isDeviceVendCart(c: any, cartId: string) {
+export async function isDeviceVendCart(c: any, cartId: string) {
   const [vend] = await c.resolve(DEVICE_MODULE).listVendTransactions({ cart_id: cartId }, { take: 1, select: ["id", "cart_id"] })
   return !!vend && vend.cart_id === cartId
 }
