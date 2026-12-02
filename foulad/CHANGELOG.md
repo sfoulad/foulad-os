@@ -1,5 +1,11 @@
 # Sedra changelog
 
+## Unreleased (D16 PR 1: phone navigation and named states; storefront only)
+
+- Storefront, phones: a no-JavaScript menu (`<details>`) in the header lists the shop and the site's header links, which were hidden below 761 px. Header logo, footer links, chips, quantity steppers, FAQ and delivery summaries, and the Remove button are at least 44 px; the search page has an h1; every page title names the store; empty-listing, cart, checkout and account pages are `noindex` (meta and `X-Robots-Tag`).
+- Storefront, named states (D16 criterion 5): one `EmptyState` (heading, one sentence, one recovery action) for the empty cart, no search results (with category suggestions), empty category, and the account's empty orders, wishlist and addresses; the cart flags a line above the available stock with "Change to N" and a sold-out line with its Remove button. The other states (404, 500, 503, sold out, out-of-stock option, store closed, coming soon, declined payment) are unchanged and now covered by EN/AR goldens (`test/golden/state-*.html`).
+- No contract, API or Core change. No new script, cookie or tracking.
+
 ## Unreleased (D15 slice 1: customer authentication v2, checkout policy; flag off by default)
 
 - New release flag `SEDRA_CUSTOMER_AUTH_V2` (default off; only the exact value `1` turns it on). Off: every behaviour below is unchanged, including guest checkout as the platform default. Nothing in this change activates a method, a paid service or a configuration. ADR 0019.

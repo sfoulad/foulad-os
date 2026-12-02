@@ -8,7 +8,7 @@ import { Obs, isPrivatePage, routeOf } from "./edge"
 import { readEdgeHealth, runEdgeProbe, sameSecret } from "./edge-probe"
 import { handleAddress } from "./address"
 import { t, loc, money, num, fmt, type Locale } from "./i18n"
-import { Layout, ProductCard, Totals, inStockFirst, isSoldOut, variantPrice, variantStock, type Ctx } from "./views"
+import { EmptyState, Layout, ProductCard, Totals, inStockFirst, isSoldOut, variantPrice, variantStock, type Ctx } from "./views"
 import { collectionsOf, ComingSoon, ContactActions, contactOf, localizedName, OrderingSoon, Pic, Sections, tx } from "./site"
 import { resolveRender } from "./theme"
 import { CampaignSlot, SectionsWithCampaign, campaignPreviewCookieStale, featuredQuery, inStock, liveCampaign, type Campaign } from "./campaign"
@@ -48,6 +48,11 @@ app.use("*", async (c, next) => {
   return next()
 })
 
+/** Private pages stay out of search results (D16, sedra-storefront-seo): X-Robots-Tag here, and the meta tag in the layout. */
+app.use("*", async (c, next) => {
+  await next()
+  if (/^\/(cart|checkout|account|order)(\/|$)/.test(c.req.path)) c.res.headers.set("x-robots-tag", "noindex")
+})
 app.use("*", secureHeaders({ xFrameOptions: "DENY", referrerPolicy: "strict-origin-when-cross-origin", contentSecurityPolicy: { defaultSrc: ["'self'"], imgSrc: ["'self'", "https:", "data:"], styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"], fontSrc: ["https://fonts.gstatic.com"], scriptSrc: ["'none'"], formAction: ["'self'", (c: any) => new URL(c.env.MEDUSA_URL).origin, ...GATEWAY_FORM_HOSTS], frameAncestors: ["'none'"], baseUri: ["'self'"] } }))
 
 // CSRF: state-changing requests must come from our own origin (plus SameSite=Lax cookies).
@@ -306,7 +311,7 @@ app.get("/products", async (c) => {
   products = inStockFirst(products)
   const qs = (extra: Record<string, string>) => "/products?" + new URLSearchParams({ ...(q ? { q } : {}), ...(category ? { category } : {}), ...(sort !== "newest" ? { sort } : {}), ...extra }).toString()
   return c.html(
-    <Layout ctx={ctx} title={`${ctx.t.shop} · ${ctx.tenant.name}`} description={ctx.tenant.content?.seo_description?.[ctx.locale]}>
+    <Layout ctx={ctx} title={`${ctx.t.shop} · ${ctx.tenant.name}`} description={ctx.tenant.content?.seo_description?.[ctx.locale]} noindex={!products.length}>
       <section class="hero"><h1>{q ? `“${q}”` : ctx.t.shop}</h1><p>{fmt(ctx.t.results, Number(res.count ?? products.length), ctx.locale)}</p></section>
       <div class="row" style="justify-content:space-between">
         <nav class="chips" aria-label={ctx.t.categories}>
@@ -326,7 +331,13 @@ app.get("/products", async (c) => {
         </form>
       </div>
       {products.length ? <h2 class="sr">{ctx.t.products}</h2> : null}
-      {products.length ? <div class="grid">{products.map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div> : <div class="empty"><p>{ctx.t.no_results}</p><a class="btn ghost" href="/products">{ctx.t.see_all}</a></div>}
+      {products.length ? <div class="grid">{products.map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div> : q.trim() ? (
+        <EmptyState id="no-results" level={2} heading={ctx.t.no_results_title} text={ctx.t.no_results_text} action={{ href: "/products", label: ctx.t.see_all }} secondary={{ href: "/search", label: ctx.t.search_again }}>
+          {cats.length ? <nav class="chips sug" aria-label={ctx.t.browse_categories_hint}>{cats.map((k: any) => <a class="chip" href={`/products?category=${k.id}`}><bdi>{loc(ctx.locale, k.name, k.name_ar)}</bdi></a>)}</nav> : null}
+        </EmptyState>
+      ) : (
+        <EmptyState id="empty-category" level={2} heading={ctx.t.empty_category_title} text={ctx.t.empty_category_text} action={{ href: "/products", label: ctx.t.see_all }} />
+      )}
     </Layout>
   )
 })
@@ -338,7 +349,8 @@ app.get("/search", async (c) => {
   const recent = (getCookie(c, "fos_recent") ?? "").split("|").filter(Boolean).slice(0, 6)
   const ar = ctx.locale === "ar"
   return c.html(
-    <Layout ctx={ctx} title={ctx.t.search}>
+    <Layout ctx={ctx} title={ctx.t.search} noindex>
+      <section class="hero"><h1>{ctx.t.search}</h1></section>
       <form action="/products" method="get" role="search" class="search-page">
         <label class="sr" for="sq">{ctx.t.search}</label>
         <input id="sq" name="q" type="search" placeholder={ctx.t.search_placeholder} autofocus />
@@ -491,20 +503,30 @@ app.get("/cart", async (c) => {
   const [open, lp] = await Promise.all([canTakeOrders(store, ctx), lineProducts(store, ctx, cart?.items ?? [])])
   const titles = lp.titles
   if (!cart || !cart.items?.length) {
-    return c.html(<Layout ctx={ctx} title={ctx.t.cart}><section class="hero"><h1>{ctx.t.cart}</h1><p>{ctx.t.empty_cart}</p></section><a class="btn" href="/products">{ctx.t.continue_shopping}</a></Layout>)
+    return c.html(<Layout ctx={ctx} title={ctx.t.cart} noindex><EmptyState id="cart-empty" heading={ctx.t.empty_cart_title} text={ctx.t.empty_cart_text} action={{ href: "/products", label: ctx.t.continue_shopping }} /></Layout>)
   }
   return c.html(
-    <Layout ctx={ctx} title={`${ctx.t.cart} · ${ctx.tenant.name}`}>
+    <Layout ctx={ctx} title={`${ctx.t.cart} · ${ctx.tenant.name}`} noindex>
       <section class="hero"><h1>{ctx.t.cart}</h1></section>
       {err && !promoErr ? <div class="alert" role="alert">{err}</div> : null}
       {!open ? <OrderingSoon ctx={ctx} /> : null}
+      {cart.items.some((i: any) => overStock(i, lp.stock) !== null) ? <div class="alert" role="alert">{ctx.t.line_over_stock_title}</div> : null}
       <div class="two">
         <div class="panel">
           <table class="lines">
-            {cart.items.map((i: any) => (
+            {cart.items.map((i: any) => {
+              const have = overStock(i, lp.stock)
+              return (
               <tr>
                 <td style="width:64px">{i.thumbnail ? <img src={i.thumbnail} alt="" /> : null}</td>
-                <td><bdi>{lineTitle(ctx, i, titles)}</bdi><div class="small muted">{money(Number(i.unit_price), cart.currency_code, ctx.locale)}</div></td>
+                <td><bdi>{lineTitle(ctx, i, titles)}</bdi><div class="small muted">{money(Number(i.unit_price), cart.currency_code, ctx.locale)}</div>
+                  {have === null ? null : have <= 0 ? <p class="field-error small">{ctx.t.line_unavailable}</p> : (
+                    <>
+                      <p class="field-error small">{fmt(ctx.t.line_over_stock, have, ctx.locale)}</p>
+                      <form method="post" action="/cart/update" style="margin-top:8px"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value={String(have)} /><button class="btn ghost" type="submit">{fmt(ctx.t.line_set_max, have, ctx.locale)}</button></form>
+                    </>
+                  )}
+                </td>
                 <td>
                   <div class="stepper">
                     <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value={String(Number(i.quantity) - 1)} /><button type="submit" aria-label={fmt(ctx.t.qty_less, lineTitle(ctx, i, titles))}><span aria-hidden="true">−</span></button></form>
@@ -514,7 +536,8 @@ app.get("/cart", async (c) => {
                   <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value="0" /><button class="linkish small" type="submit">{ctx.t.remove}<span class="sr"> <bdi>{lineTitle(ctx, i, titles)}</bdi></span></button></form>
                 </td>
               </tr>
-            ))}
+              )
+            })}
           </table>
           <form method="post" action="/cart/promo" class="row" style="margin-top:16px">
             <label class="sr" for="code">{ctx.t.promo}</label>
@@ -597,7 +620,7 @@ app.get("/checkout", async (c) => {
   )
   const canPay = gateways.length || offline.length || sandboxCheckout(ctx)
   return c.html(
-    <Layout ctx={ctx} title={`${ctx.t.checkout} · ${ctx.tenant.name}`}>
+    <Layout ctx={ctx} title={`${ctx.t.checkout} · ${ctx.tenant.name}`} noindex>
       <h1 class="co-title">{ctx.t.checkout}</h1>
       {err && notice.block ? <div class="alert">{err}</div> : null}
       {notice.message ? <div class="alert info" role="status" id="co-auth">{notice.message}{notice.signIn ? <> <a href="/account/login?next=%2Fcheckout">{ctx.t.sign_in}</a></> : null}{notice.verify ? <> <a href="/account/login?next=%2Fcheckout">{ctx.t.verify_contact}</a></> : null}{notice.register ? <> <a href="/account/register?next=%2Fcheckout">{ctx.t.create_account}</a></> : null}</div> : null}
@@ -881,6 +904,11 @@ async function lineProducts(store: Store, ctx: Ctx, items: any[]): Promise<{ tit
     titles: ctx.locale === "ar" ? Object.fromEntries(list.filter((p) => p.metadata?.title_ar).map((p) => [p.id, p.metadata.title_ar])) : {},
     stock: Object.fromEntries(list.flatMap((p) => (p.variants ?? []).map((v: any) => [v.id, variantStock(v)]))),
   }
+}
+/** Units the line can still get when its quantity is above what the store can supply (D16 criterion 5); null when the line is fine or its stock is unknown. */
+const overStock = (i: any, stock: Record<string, number>): number | null => {
+  const have = stock[i.variant_id]
+  return have !== undefined && Number.isFinite(have) && Number(i.quantity) > have ? have : null
 }
 const arabicTitles = async (store: Store, ctx: Ctx, items: any[]) => (await lineProducts(store, ctx, items)).titles
 const lineTitle = (ctx: Ctx, i: any, ar: Record<string, string>) => loc(ctx.locale, i.product_title ?? i.title, ar[i.product_id ?? i.variant?.product_id] ?? i.variant?.product?.metadata?.title_ar)

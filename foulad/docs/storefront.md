@@ -144,3 +144,9 @@ When the preview link no longer brings back a campaign (expired, cancelled or wr
 and the store renders normally. The site read (`/store/sedra/site`) is cached at the edge for at most 60 s and is
 never revalidated in the background or served stale on error, so a cancelled or ended campaign disappears within
 about a minute; `campaign_preview` reads are never cached.
+
+## Storefront experience (D16)
+
+- **Phone menu:** `<details class="menu mob">` in the header (no script); the desktop `nav.desk` is unchanged. Primary targets are at least 44 px; `test/browser/d16-mobile.test.mjs` measures 10 page types x 2 languages on an iPhone 13 and a Pixel 7 (`CHROME_PATH=/usr/bin/google-chrome npm run test:browser`).
+- **Named states:** `EmptyState` in `views.tsx` is the one markup for a state with a heading, a sentence and a recovery action (`aria-labelledby`, h1 on a page of its own, h2 inside a page that has one). The fourteen states, their statuses and EN/AR goldens are in `test/unit/d16-nav-states.test.mjs` and `test/golden/state-*.html`.
+- **Private pages:** cart, checkout, account and order pages answer `X-Robots-Tag: noindex` and carry the robots meta; robots.txt also disallows them.

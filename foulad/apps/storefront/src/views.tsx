@@ -103,7 +103,7 @@ header input{border-color:transparent}
 table.lines{width:100%;border-collapse:collapse}table.lines td{padding:12px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
 table.lines img{width:56px;height:56px;object-fit:cover;border-radius:6px}.totals div{display:flex;justify-content:space-between;padding:4px 0}.totals .grand{font-weight:700;font-size:18px;border-top:1px solid var(--line);padding-top:10px;margin-top:6px}
 .coming-soon{text-align:center;padding:clamp(40px,10vw,96px) 0;max-width:560px;margin:0 auto}.coming-soon .cs-logo{max-height:72px;width:auto;margin:0 auto 16px}.coming-soon .cs-name{font-weight:600;color:var(--muted);margin:0}.coming-soon h1{font-size:clamp(30px,6vw,48px);margin:4px 0 8px}.coming-soon .lead{font-size:18px}.coming-soon .contact-actions{justify-items:center}.coming-soon .row{justify-content:center}.empty{padding:24px 0 48px}.card .img{position:relative}.card.sold .img img{opacity:.55;filter:grayscale(.6)}.sold-badge{position:absolute;top:10px;inset-inline-start:10px;padding:3px 10px;border-radius:999px;background:var(--text);color:var(--bg);font-size:13px;font-weight:700}.sold-out{border-top:1px solid var(--line);padding-top:12px;margin:12px 0}.sold-out strong{display:block;font-size:17px}.timeline{display:flex;gap:6px;list-style:none;padding:0;margin:20px auto 0;max-width:640px}.timeline li{flex:1;padding:8px 6px;border-radius:999px;background:var(--surface);border:1px solid var(--line);font-size:13px;color:var(--muted)}.timeline li.done{background:var(--text);color:var(--bg);border-color:var(--text);font-weight:600}.confirm-grid{grid-template-columns:1fr 1fr}.confirm-grid h2{font-size:18px;margin:0 0 8px}
-@media print{header.site,footer.site,.tabbar,.bar,.no-print,.btn{display:none!important}body{background:#fff;color:#000}.panel{border:1px solid #999;break-inside:avoid}.confirm-grid{display:block}}.opts .opt-label{width:100%;margin:0;font-size:14px}.opt-chip{min-height:44px;display:inline-flex;align-items:center;padding:0 16px}.opt-chip.on{border-color:var(--text);box-shadow:inset 0 0 0 1px var(--text);font-weight:600}.opt-chip.off{color:var(--muted);text-decoration:line-through}.error-page{max-width:560px;margin:0 auto;padding:clamp(32px,8vw,80px) 0;display:grid;gap:16px}.error-page h1{margin:0;font-size:clamp(28px,5vw,40px)}.error-page .lead{margin:0;font-size:18px}.field-error{color:#b42318;margin:8px 0 0;font-weight:600}.step-max{display:inline-block;width:40px}.services{display:grid;gap:8px;margin:12px 0 16px}.service{display:flex;gap:12px;align-items:center;padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}.verified-badge{margin:0 0 10px;font-size:14px}.verified-badge a{text-decoration:none}.vb-mark{display:inline-flex;width:20px;height:20px;border-radius:999px;background:var(--text);color:var(--bg);align-items:center;justify-content:center;font-size:12px}.chip{min-height:44px;display:inline-flex;align-items:center}.co-head a{display:inline-flex;align-items:center;min-height:44px;min-width:44px;justify-content:center}.crumb{display:inline-flex;align-items:center;min-height:44px}.heart svg{display:block}.heart.on svg{fill:currentColor}.stepper output{min-width:24px;text-align:center;font-weight:600}.ordering-soon h2{margin:0 0 6px;font-size:19px}.ordering-soon p{margin:0 0 12px}.contact-actions .btn{min-height:44px}
+@media print{header.site,footer.site,.tabbar,.bar,.no-print,.btn{display:none!important}body{background:#fff;color:#000}.panel{border:1px solid #999;break-inside:avoid}.confirm-grid{display:block}}.opts .opt-label{width:100%;margin:0;font-size:14px}.opt-chip{min-height:44px;display:inline-flex;align-items:center;padding:0 16px}.opt-chip.on{border-color:var(--text);box-shadow:inset 0 0 0 1px var(--text);font-weight:600}.opt-chip.off{color:var(--muted);text-decoration:line-through}.error-page{max-width:560px;margin:0 auto;padding:clamp(32px,8vw,80px) 0;display:grid;gap:16px}.error-page h1{margin:0;font-size:clamp(28px,5vw,40px)}.error-page .lead{margin:0;font-size:18px}.field-error{color:#b42318;margin:8px 0 0;font-weight:600}.step-max{display:inline-block;width:44px}.services{display:grid;gap:8px;margin:12px 0 16px}.service{display:flex;gap:12px;align-items:center;padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}.verified-badge{margin:0 0 10px;font-size:14px}.verified-badge a{text-decoration:none}.vb-mark{display:inline-flex;width:20px;height:20px;border-radius:999px;background:var(--text);color:var(--bg);align-items:center;justify-content:center;font-size:12px}.chip{min-height:44px;display:inline-flex;align-items:center}.co-head a{display:inline-flex;align-items:center;min-height:44px;min-width:44px;justify-content:center}.crumb{display:inline-flex;align-items:center;min-height:44px}.heart svg{display:block}.heart.on svg{fill:currentColor}.stepper output{min-width:24px;text-align:center;font-weight:600}.ordering-soon h2{margin:0 0 6px;font-size:19px}.ordering-soon p{margin:0 0 12px}.contact-actions .btn{min-height:44px}
 .two{display:grid;grid-template-columns:2fr 1fr;gap:24px;margin:24px 0 48px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.form-grid .full{grid-column:1/-1}
 label{display:block;font-size:14px;font-weight:600;margin-bottom:4px}.opt{display:flex;gap:10px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:var(--radius);margin:8px 0}.opt input{width:auto}
 .alert{padding:12px 16px;border-radius:var(--radius);margin:16px 0;background:color-mix(in srgb,#d92d20 12%,transparent);border:1px solid color-mix(in srgb,#d92d20 40%,transparent)}.ok{background:color-mix(in srgb,#12b76a 12%,transparent);border-color:color-mix(in srgb,#12b76a 40%,transparent)}
@@ -124,7 +124,7 @@ header.site .wrap.hdr{display:flex;align-items:center;gap:6px;min-height:60px;fl
 @media (max-width:760px){.desk{display:none!important}.tabbar{display:grid;grid-template-columns:repeat(4,1fr);position:fixed;inset-inline:0;bottom:0;z-index:20;background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:saturate(1.6) blur(14px);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
 .tabbar a{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:56px;font-size:11px;text-decoration:none;color:var(--muted)}.tabbar a.on{color:var(--text);font-weight:600}.tabbar .badge{top:4px;inset-inline-end:calc(50% - 22px)}
 body:has(.tabbar){padding-bottom:calc(64px + env(safe-area-inset-bottom))}header.site .logo{font-size:18px}
-.chips{flex-wrap:nowrap;overflow-x:auto;margin:14px -16px;padding:0 16px;scrollbar-width:none}.chips .chip{white-space:nowrap;min-height:40px;display:inline-flex;align-items:center}.hero{padding:20px 0 8px}.hero h1{font-size:26px}}
+.chips{flex-wrap:nowrap;overflow-x:auto;margin:14px -16px;padding:0 16px;scrollbar-width:none}.chips .chip{white-space:nowrap;min-height:44px;display:inline-flex;align-items:center}.hero{padding:20px 0 8px}.hero h1{font-size:26px}}
 @media (min-width:761px){.mob{display:none!important}}
 .stack{display:grid;gap:10px}.linkish{background:none;border:0;padding:6px 0;color:var(--muted);cursor:pointer;font:inherit;text-decoration:underline}
 .search-page input{font-size:18px;padding:14px 16px;border-radius:999px;margin:16px 0}h2.sub{font-size:15px;color:var(--muted);font-weight:600;margin:20px 0 8px}
@@ -134,7 +134,7 @@ body:has(.tabbar){padding-bottom:calc(64px + env(safe-area-inset-bottom))}header
 .pinfo h1{font-size:clamp(22px,3.4vw,30px);margin:6px 0}.price.big{font-size:22px;margin:4px 0}.heart{font-size:24px;border:0;background:none;cursor:pointer;color:var(--text)}
 .opts{border:0;padding:0;margin:14px 0;display:flex;flex-wrap:wrap;gap:8px}.opts legend{font-weight:600;font-size:14px;margin-bottom:6px}.opts label{position:relative}.opts input{position:absolute;opacity:0}.opts span{display:inline-flex;min-height:44px;align-items:center;padding:0 16px;border:1px solid var(--line);border-radius:999px;cursor:pointer}.opts input:checked+span{border-color:var(--text);box-shadow:inset 0 0 0 1px var(--text);font-weight:600}.opts input:focus-visible+span{outline:3px solid #111;outline-offset:2px;box-shadow:0 0 0 2px #fff}.opts .off span{opacity:.45;text-decoration:line-through}
 .buybar{display:grid;grid-template-columns:1fr;gap:10px;margin:14px 0 8px}.buybar .btn{min-height:48px}.buy-now{width:100%;min-height:48px}.thumbs a{display:block;border-radius:6px;min-width:44px;min-height:44px}.desc{margin:18px 0;color:var(--text)}.ship{border-top:1px solid var(--line);padding:14px 0}.ship summary{cursor:pointer;font-weight:600}
-.stepper{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:999px}.stepper button{width:40px;height:40px;border:0;background:none;font-size:18px;cursor:pointer;color:var(--text)}.stepper span{min-width:24px;text-align:center;font-weight:600}
+.stepper{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:999px}.stepper button{width:44px;height:44px;border:0;background:none;font-size:18px;cursor:pointer;color:var(--text)}.stepper span{min-width:24px;text-align:center;font-weight:600}
 .co-title{margin:20px 0 8px}.co-sec{border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;margin:12px 0;background:var(--bg)}.co-sec.open{border-color:var(--text)}.co-head{display:flex;justify-content:space-between;align-items:center}.co-head h2{font-size:17px;margin:0;display:flex;align-items:center;gap:10px}.co-n{display:inline-flex;width:26px;height:26px;border-radius:999px;align-items:center;justify-content:center;background:var(--surface);font-size:13px}.co-sec.open .co-n,.co-sec.done .co-n{background:var(--text);color:var(--bg)}.co-sec form{margin-top:12px}
 .seg{border:0;padding:0;margin:4px 0;display:grid;grid-template-columns:1fr 1fr;gap:8px}.seg legend{font-weight:600;font-size:14px;margin-bottom:6px}.seg label{display:flex;gap:8px;align-items:center;min-height:48px;padding:0 14px;border:1px solid var(--line);border-radius:var(--radius);cursor:pointer}.seg input{width:auto}.seg label:has(input:checked){border-color:var(--text);font-weight:600}
 .big-cta{width:100%;min-height:52px;font-size:17px;margin-top:14px}.co-sum{position:sticky;top:76px}
@@ -164,10 +164,16 @@ header.site.hdr-light{background:var(--bg);color:var(--text);border-bottom:1px s
 body:not(.motion-none) .anim-stagger>*>*{animation:sd-rise .45s cubic-bezier(.2,.7,.2,1) both}body:not(.motion-none) .anim-stagger>*>*:nth-child(2){animation-delay:.05s}body:not(.motion-none) .anim-stagger>*>*:nth-child(3){animation-delay:.1s}body:not(.motion-none) .anim-stagger>*>*:nth-child(n+4){animation-delay:.15s}
 body.motion-expressive .anim,body.motion-expressive .anim-stagger>*>*{animation-duration:.8s!important}
 @supports (animation-timeline:view()){body:not(.motion-none) .anim:not(.hero){animation-timeline:view();animation-range:entry 0% entry 60%}body:not(.motion-none) .anim-stagger>*>*{animation-timeline:view();animation-range:entry 0% entry 60%}}}
-@media print{.anim,.anim-stagger>*>*{animation:none!important}}`
+@media print{.anim,.anim-stagger>*>*{animation:none!important}}
+/* D16: no-JS phone menu, 44 px targets, named states */
+header.site:not(.sticky){position:relative}.menu>summary{list-style:none;cursor:pointer}.menu>summary::-webkit-details-marker{display:none}.menu-panel{position:absolute;inset-inline:0;top:100%;z-index:30;display:flex;flex-direction:column;padding:4px 16px 12px;background:var(--bg);color:var(--text);border-bottom:1px solid var(--line);box-shadow:0 12px 24px rgba(0,0,0,.12)}.menu-panel a{display:flex;align-items:center;min-height:48px;text-decoration:none;border-bottom:1px solid var(--line);font-size:16px}.menu-panel a:last-child{border-bottom:0}
+header.site .logo{display:inline-flex;align-items:center;min-height:44px}footer.site a{display:inline-flex;align-items:center;min-height:44px}.faq summary,.ship summary{padding-block:10px;line-height:24px;box-sizing:border-box}.linkish{min-height:44px;min-width:44px;padding-block:10px}
+.state{max-width:560px;margin:0 auto;padding:clamp(28px,7vw,72px) 0;display:grid;gap:14px;justify-items:start}.state h1,.state h2{margin:0;font-size:clamp(24px,4.5vw,34px);line-height:1.25}.state p{margin:0;color:var(--muted);font-size:17px}.state .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.state .sug{margin:6px 0 0}.state-note{padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
+`
 
 
 const I = {
+  menu: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>,
   search: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>,
   user: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" /></svg>,
   bag: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 8h14l-1 12H6L5 8Z" /><path d="M9 8V6a3 3 0 0 1 6 0v2" /></svg>,
@@ -190,6 +196,9 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
   const logoUrl = site?.branding?.logo_url ?? ctx.business?.logo_url ?? null
   const announce = site ? tx(ctx.locale, site.announcement) : tn.content?.announcement?.[ctx.locale]
   const ogImage = site?.seo?.image_url ?? null
+  // Every title names the store (once): pages that already carry the store name are left as they are.
+  const storeNames = [tn.name, tn.name_ar, localizedName(ctx)].filter(Boolean) as string[]
+  const fullTitle = storeNames.some((n) => title.includes(n)) ? title : `${title} · ${localizedName(ctx)}`
   // The campaign overlay slot (D5): rendered only while a campaign is live; otherwise nothing changes.
   const cmp = liveCampaign(r.campaign, Date.now(), ctx.campaignPreview)
   return (
@@ -199,9 +208,9 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>{title}</title>
+        <title>{fullTitle}</title>
         {description ? <meta name="description" content={description} /> : null}
-        <meta property="og:title" content={title} />
+        <meta property="og:title" content={fullTitle} />
         <meta property="og:site_name" content={tn.name} />
         {description ? <meta property="og:description" content={description} /> : null}
         <link rel="canonical" href={canonical ?? ctx.origin + ctx.path} />
@@ -224,6 +233,13 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         {cmp ? <CampaignBar c={cmp} l={ctx.locale} /> : announce ? <div class="bar">{announce}</div> : null}
         <header class={`site${theme.header?.style && theme.header.style !== "solid" ? ` hdr-${theme.header.style}` : ""}${theme.header?.sticky !== false ? " sticky" : ""}`}>
           <div class="wrap hdr">
+            <details class="menu mob">
+              <summary class="icon" aria-label={ctx.t.menu}>{I.menu}</summary>
+              <nav class="menu-panel" aria-label={ctx.t.main_nav}>
+                <a href="/products">{ctx.t.shop}</a>
+                {(site?.navigation?.header ?? []).map((n: any) => <a href={n.href}>{tx(ctx.locale, n.label)}</a>)}
+              </nav>
+            </details>
             <a class="logo" href="/">{logoUrl ? <img src={logoUrl} alt={logo} height="36" /> : logo}</a>
             <nav class="nav desk" aria-label={ctx.t.main_nav}>
               <a href="/products">{ctx.t.shop}</a>
@@ -261,6 +277,22 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
       </body>
     </html>
     </>
+  )
+}
+
+/**
+ * A named state (D16 criterion 5): one heading, one sentence on what happened, one primary recovery action and an
+ * optional second. `level` is 1 on a page of its own and 2 inside a page that already has its h1 (account lists).
+ */
+export const EmptyState: FC<{ id: string; heading: string; text?: string; action?: { href: string; label: string }; secondary?: { href: string; label: string }; level?: 1 | 2; children?: Child }> = ({ id, heading, text, action, secondary, level = 1, children }) => {
+  const H = level === 2 ? "h2" : "h1"
+  return (
+    <section class="state" aria-labelledby={id}>
+      <H id={id}>{heading}</H>
+      {text ? <p>{text}</p> : null}
+      {children}
+      {action ? <div class="row"><a class="btn" href={action.href}>{action.label}</a>{secondary ? <a class="btn ghost" href={secondary.href}>{secondary.label}</a> : null}</div> : null}
+    </section>
   )
 }
 

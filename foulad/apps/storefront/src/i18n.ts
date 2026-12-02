@@ -55,6 +55,12 @@ const en = {
   ordering_soon_later: "This store is not taking online orders yet. Please check back soon.", message_whatsapp: "Message on WhatsApp", call: "Call", email_us: "Email",
   hours: "Opening hours", whatsapp_order: "Hello, I would like to order: {n}",
   delivery_tax_at_checkout: "Delivery and tax are calculated at checkout.", lang_short: "ع", whatsapp: "WhatsApp", building: "Building", block: "Block", flat: "Flat", area: "Area",
+  // D16 named states and phone menu.
+  menu: "Menu", empty_cart_title: "Your cart is empty", empty_cart_text: "Add something you like and it will wait for you here.",
+  no_results_title: "No products found", no_results_text: "Check the spelling, try fewer words, or browse a category.", browse_categories_hint: "Browse a category", search_again: "Search again",
+  empty_category_title: "Nothing in this category yet", empty_category_text: "Products added to this category will appear here.",
+  line_over_stock: "Only {n} available. Your cart has more than we can supply.", line_unavailable: "This item is sold out and cannot be ordered.", line_set_max: "Change to {n}",
+  line_over_stock_title: "Some items need your attention",
 }
 const ar: typeof en = {
   shop: "المتجر", search: "ابحث عن المنتجات", search_btn: "بحث", all: "الكل", cart: "السلة", account: "حسابي",
@@ -111,6 +117,12 @@ const ar: typeof en = {
   ordering_soon_later: "لا يستقبل هذا المتجر الطلبات عبر الإنترنت بعد. يرجى العودة قريبًا.", message_whatsapp: "راسلنا على واتساب", call: "اتصل", email_us: "البريد الإلكتروني",
   hours: "ساعات العمل", whatsapp_order: "مرحبًا، أود طلب: {n}",
   delivery_tax_at_checkout: "تُحسب رسوم التوصيل والضريبة عند إتمام الطلب.", lang_short: "EN", whatsapp: "واتساب", building: "مبنى", block: "مجمع", flat: "شقة", area: "منطقة",
+  // D16 named states and phone menu.
+  menu: "القائمة", empty_cart_title: "سلتك فارغة", empty_cart_text: "أضف ما يعجبك وسيبقى هنا بانتظارك.",
+  no_results_title: "لم نجد منتجات", no_results_text: "تحقق من الإملاء، أو جرّب كلمات أقل، أو تصفّح إحدى الفئات.", browse_categories_hint: "تصفّح فئة", search_again: "ابحث مرة أخرى",
+  empty_category_title: "لا شيء في هذه الفئة بعد", empty_category_text: "ستظهر هنا المنتجات التي تُضاف إلى هذه الفئة.",
+  line_over_stock: "المتوفر {n} فقط. سلتك تحتوي كمية أكبر من المتوفر.", line_unavailable: "نفدت كمية هذا المنتج ولا يمكن طلبه.", line_set_max: "غيّر إلى {n}",
+  line_over_stock_title: "بعض المنتجات تحتاج إلى انتباهك",
 }
 export const dict = { en, ar }
 export type Dict = typeof en

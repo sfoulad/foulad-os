@@ -24,7 +24,7 @@ const EN = {
   continue_sedra: "Continue with your Sedra account", email: "Email", code: "Code", send_code: "Send code", verify: "Continue", code_sent: "We sent a 6-digit code to", wrong_email: "Use another email",
   one_account: "One Sedra account works on every Sedra store.", or: "or", password_login: "Sign in with a password", signed_out: "Sign out", orders: "Orders", bookings: "Reservations",
   addresses: "Addresses", wishlist: "Wishlist", profile: "Profile", security: "Sign-in and security", privacy: "Privacy", preferences: "Messages", overview: "Overview",
-  no_orders: "No orders yet.", no_bookings: "No reservations yet.", no_items: "Nothing here yet.", order: "Order", placed: "Placed", total: "Total", paid: "Paid", outstanding: "To pay",
+  no_orders: "No orders yet.", orders_empty_title: "No orders yet", orders_empty_text: "When you place an order it will show here, with its status.", wishlist_empty_title: "Your wishlist is empty", wishlist_empty_text: "Tap the heart on a product to save it for later.", addresses_empty_title: "No saved addresses", addresses_empty_text: "Save an address once and use it at checkout.", start_shopping: "Start shopping", add_address_action: "Add an address", no_bookings: "No reservations yet.", no_items: "Nothing here yet.", order: "Order", placed: "Placed", total: "Total", paid: "Paid", outstanding: "To pay",
   delivery: "Delivery", payment: "Payment", items: "Items", request_cancel: "Request cancellation", request_return: "Request a return", reason: "Reason", send: "Send", reorder: "Buy again",
   tracking: "Tracking", requests: "Requests", req_status: { requested: "Received", in_review: "In review", accepted: "Accepted", declined: "Declined", resolved: "Resolved" } as Record<string, string>, req_hint: "The store reviews your request. Updates appear here.", how_to_pay: "How to pay", add_address: "Add an address", label: "Label", home: "Home", work: "Work", other: "Other", area: "Area", block: "Block",
   road: "Road", building: "Building", flat: "Flat", city: "City", country: "Country", phone: "Phone", postal: "Postal code", instructions: "Delivery instructions", default_addr: "Default address",
@@ -48,7 +48,7 @@ const AR: typeof EN = {
   continue_sedra: "المتابعة بحسابك في سيدرا", email: "البريد الإلكتروني", code: "الرمز", send_code: "أرسل الرمز", verify: "متابعة", code_sent: "أرسلنا رمزًا من 6 أرقام إلى", wrong_email: "استخدم بريدًا آخر",
   one_account: "حساب سيدرا واحد لكل متاجر سيدرا.", or: "أو", password_login: "الدخول بكلمة المرور", signed_out: "تسجيل الخروج", orders: "الطلبات", bookings: "الحجوزات",
   addresses: "العناوين", wishlist: "المفضلة", profile: "الملف الشخصي", security: "الدخول والأمان", privacy: "الخصوصية", preferences: "الرسائل", overview: "نظرة عامة",
-  no_orders: "لا توجد طلبات بعد.", no_bookings: "لا توجد حجوزات بعد.", no_items: "لا شيء هنا بعد.", order: "الطلب", placed: "تاريخ الطلب", total: "الإجمالي", paid: "المدفوع", outstanding: "المتبقي",
+  no_orders: "لا توجد طلبات بعد.", orders_empty_title: "لا توجد طلبات بعد", orders_empty_text: "عند تقديم طلب سيظهر هنا مع حالته.", wishlist_empty_title: "قائمة المفضلة فارغة", wishlist_empty_text: "اضغط على القلب في أي منتج لحفظه لوقت لاحق.", addresses_empty_title: "لا توجد عناوين محفوظة", addresses_empty_text: "احفظ عنوانك مرة واحدة واستخدمه عند إتمام الشراء.", start_shopping: "ابدأ التسوق", add_address_action: "أضف عنوانًا", no_bookings: "لا توجد حجوزات بعد.", no_items: "لا شيء هنا بعد.", order: "الطلب", placed: "تاريخ الطلب", total: "الإجمالي", paid: "المدفوع", outstanding: "المتبقي",
   delivery: "التوصيل", payment: "الدفع", items: "المنتجات", request_cancel: "طلب إلغاء", request_return: "طلب إرجاع", reason: "السبب", send: "إرسال", reorder: "اشترِ مرة أخرى",
   tracking: "التتبع", requests: "الطلبات المرسلة", req_status: { requested: "تم الاستلام", in_review: "قيد المراجعة", accepted: "مقبول", declined: "مرفوض", resolved: "تمت المعالجة" } as Record<string, string>, req_hint: "يراجع المتجر طلبك. تظهر التحديثات هنا.", how_to_pay: "طريقة الدفع", add_address: "إضافة عنوان", label: "التسمية", home: "المنزل", work: "العمل", other: "أخرى", area: "المنطقة", block: "المجمع",
   road: "الطريق", building: "المبنى", flat: "الشقة", city: "المدينة", country: "الدولة", phone: "الهاتف", postal: "الرمز البريدي", instructions: "تعليمات التوصيل", default_addr: "العنوان الافتراضي",
@@ -136,7 +136,12 @@ export const AccountNav: FC<{ t: T; base: string; active: string; central?: bool
   </nav>
 )
 
-export const OrderRows: FC<{ t: T; l: Locale; orders: any[]; base: string; showMerchant?: boolean }> = ({ t, l, orders, base, showMerchant }) =>
+/** A named empty state (D16): a heading, one sentence and one recovery action; the styles come from the storefront layout. */
+const AcctEmpty: FC<{ id: string; heading: string; text: string; href: string; label: string }> = ({ id, heading, text, href, label }) => (
+  <section class="state" aria-labelledby={id}><h2 id={id}>{heading}</h2><p>{text}</p><div class="row"><a class="btn" href={href}>{label}</a></div></section>
+)
+
+export const OrderRows: FC<{ t: T; l: Locale; orders: any[]; base: string; showMerchant?: boolean; shopHref?: string }> = ({ t, l, orders, base, showMerchant, shopHref }) =>
   orders.length ? (
     <div class="order-list">
       {orders.map((o) => (
@@ -150,7 +155,7 @@ export const OrderRows: FC<{ t: T; l: Locale; orders: any[]; base: string; showM
         </a>
       ))}
     </div>
-  ) : <p class="muted">{t.no_orders}</p>
+  ) : shopHref ? <AcctEmpty id="orders-empty" heading={t.orders_empty_title} text={t.orders_empty_text} href={shopHref} label={t.start_shopping} /> : <p class="muted">{t.no_orders}</p>
 
 export const OrderDetail: FC<{ t: T; l: Locale; o: any; base: string; storeLink?: string | null }> = ({ t, l, o, base, storeLink }) => (
   <>
@@ -281,7 +286,7 @@ export type StoreDeps = {
 
 export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
   const page = (ctx: any, title: string, active: string, body: Child) => (
-    <d.Layout ctx={ctx} title={title}>
+    <d.Layout ctx={ctx} title={title} noindex>
       <style>{raw(ACCOUNT_CSS)}</style>
       <div class="acct"><AccountNav t={accountText(ctx.locale)} base="/account" active={active} /><div>{body}</div></div>
     </d.Layout>
@@ -362,7 +367,7 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
     return c.html(page(r.ctx, t.orders, "/orders", <>
       <h1>{t.orders}</h1>
       {claimed !== undefined ? <div class={`alert${Number(claimed) > 0 ? " ok" : " info"}`}>{Number(claimed) > 0 ? `${Number(claimed)} ${t.claimed}` : t.claim_none}</div> : null}
-      <OrderRows t={t} l={r.ctx.locale} orders={o.orders} base="/account" />
+      <OrderRows t={t} l={r.ctx.locale} orders={o.orders} base="/account" shopHref="/products" />
       <form method="post" action="/account/claim" class="claim"><button class={`btn${c.req.query("claim") ? "" : " ghost"}`} type="submit">{t.claim}</button></form>
     </>))
   })
@@ -403,7 +408,8 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
     return c.html(page(r.ctx, t.addresses, "/addresses", <>
       <h1>{t.addresses}</h1>
       {a.addresses.map((x: any) => <div class="panel row" style="justify-content:space-between"><span><bdi>{addressLine(x, r.ctx.locale)}</bdi>{x.is_default ? ` · ${t.default_addr}` : ""}</span><span class="row"><a href={`/account/addresses/${x.id}`}>{t.edit}</a><form method="post" action={`/account/addresses/${x.id}/delete`}><button class="linkish" type="submit">{t.remove}</button></form></span></div>)}
-      <h2>{t.add_address}</h2><AddressForm t={t} action="/account/addresses" />
+      {a.addresses.length ? null : <AcctEmpty id="addresses-empty" heading={t.addresses_empty_title} text={t.addresses_empty_text} href="#add-address" label={t.add_address_action} />}
+      <h2 id="add-address">{t.add_address}</h2><AddressForm t={t} action="/account/addresses" />
     </>))
   })
   app.post("/account/addresses", async (c) => {
@@ -430,7 +436,7 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
   app.get("/account/wishlist", async (c) => {
     const r = await authed(c); if (!r) return c.redirect("/account/login", 303)
     const t = accountText(r.ctx.locale), w = await r.store.customer("GET", "/account/wishlist").catch(() => ({ items: [] }))
-    return c.html(page(r.ctx, t.wishlist, "/wishlist", <><h1>{t.wishlist}</h1>{w.items.length ? <div class="cards">{w.items.map((x: any) => <div class="panel">{x.product?.thumbnail ? <img src={x.product.thumbnail} alt="" loading="lazy" style="border-radius:8px;aspect-ratio:1;object-fit:cover;width:100%" /> : null}<p><a href={`/products/${x.product?.handle}`}>{x.product?.title ?? t.unavailable}</a>{!x.available ? <span class="small muted"> · {t.unavailable}</span> : null}</p><form method="post" action={`/account/wishlist/${x.id}/delete`}><button class="linkish" type="submit">{t.remove}</button></form></div>)}</div> : <p class="muted">{t.no_items}</p>}</>))
+    return c.html(page(r.ctx, t.wishlist, "/wishlist", <><h1>{t.wishlist}</h1>{w.items.length ? <div class="cards">{w.items.map((x: any) => <div class="panel">{x.product?.thumbnail ? <img src={x.product.thumbnail} alt="" loading="lazy" style="border-radius:8px;aspect-ratio:1;object-fit:cover;width:100%" /> : null}<p><a href={`/products/${x.product?.handle}`}>{x.product?.title ?? t.unavailable}</a>{!x.available ? <span class="small muted"> · {t.unavailable}</span> : null}</p><form method="post" action={`/account/wishlist/${x.id}/delete`}><button class="linkish" type="submit">{t.remove}</button></form></div>)}</div> : <AcctEmpty id="wishlist-empty" heading={t.wishlist_empty_title} text={t.wishlist_empty_text} href="/products" label={t.start_shopping} />}</>))
   })
   app.post("/account/wishlist", async (c) => {
     const r = await authed(c)
