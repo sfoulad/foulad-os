@@ -8,6 +8,10 @@
 - New `docs/security/upstream-alerts-not-shipped.md`: owner decision to keep the upstream Medusa alerts open, with the evidence (Dockerfile and Worker inputs, `npm audit` on the three shipped lockfiles, Worker bundle contents).
 - No runtime behaviour changes. The root `yarn.lock`, `www/` and `packages/` are the upstream Medusa tree: they are not built into any Sedra deployment and the upstream-boundary guard forbids editing them, so their Dependabot alerts and pull requests are not actioned here.
 
+## Unreleased (EG-001: engineering skills in cloud sessions)
+
+- Cloud sessions: the SessionStart hook reports `Sedra skills: N/5 pinned plugins installed (v1.13.0)`. The pinned skills are installed by the environment setup script, before Claude starts (`docs/environment-inventory.md`).
+
 ## Unreleased (D11 Living Workforce engine, wave 1)
 
 - One shared, server-side engine for every specialist (`lib/foulad/workforce`, module `foulad_workforce`, job
