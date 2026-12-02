@@ -5,6 +5,7 @@ import { defineCapability, describeCapability, listEnabledCapabilities } from ".
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { roleIn, vendorScopeIn } from "../authz"
+import { actorPermissions } from "../permissions"
 import { TenantScope } from "../scope"
 import { offeredTo, usableBy } from "../merchant-only"
 
@@ -92,6 +93,7 @@ defineCapability({
     const t = await svc.retrieveTenant(ctx.tenantId!)
     return {
       ...tenantView(t, roleIn(ctx.actor, t.id), ctx.vendorId),
+      your_permissions: actorPermissions(ctx.actor, t),
       theme: t.theme,
       content: t.content,
       settings: { payment_providers: ctx.vendorId ? [] : t.settings?.payment_providers ?? [], shipping: t.settings?.shipping ?? null, tax: t.settings?.tax ?? null },

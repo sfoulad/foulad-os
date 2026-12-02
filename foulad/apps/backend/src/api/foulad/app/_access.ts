@@ -4,6 +4,7 @@ import { TENANT_MODULE } from "../../../modules/tenant"
 import { MARKETPLACE_MODULE } from "../../../modules/marketplace"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import type { Actor } from "../../../lib/foulad/authz"
+import { actorPermissions } from "../../../lib/foulad/permissions"
 import { isTestBusiness } from "../../../lib/foulad/test-business"
 import { userEmailProven } from "../../../lib/foulad/app-auth"
 import { ONBOARDING_MODULE } from "../../../modules/onboarding"
@@ -34,6 +35,8 @@ export async function describeAccess(container: any, actor: Actor) {
       role: actor.platformAdmin ? "owner" : actor.memberships[t.id],
       vendor: v ? { id: v.id, name: v.name, name_ar: v.name_ar, status: v.status } : null,
       primary_color: t.theme?.colors?.primary ?? null,
+      // Additive (2026-12-02): my effective business permissions (payments.record, payments.confirm, ...), so the app can hide actions I cannot use.
+      permissions: actorPermissions(actor, t),
     }
   })
   const [app] = await access.listVendorApplications({ applicant_user_id: actor.id }, { take: 1, order: { created_at: "DESC" } })
