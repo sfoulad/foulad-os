@@ -46,7 +46,7 @@ export async function strongMethodKinds(c: C, customerId: string) {
 const stepUpRequired = (methods: string[]) =>
   new FouladError("forbidden", "Confirm it's you with another sign-in method to continue", { reason: "step_up_required", methods }, {
     en: methods.length ? "For your security, sign in again with your email, Google or Apple to continue." : "For your security, this needs a sign-in with your email, Google or Apple. Contact Sedra support.",
-    ar: methods.length ? "لحمايتك، سجّل الدخول مرة أخرى بالبريد الإلكتروني أو Google أو Apple للمتابعة." : "لحمايتك، يتطلب ذلك تسجيل الدخول بالبريد الإلكتروني أو Google أو Apple. تواصل مع دعم سدرة.",
+    ar: methods.length ? "لحمايتك، سجّل الدخول مرة أخرى بالبريد الإلكتروني أو Google أو Apple للمتابعة." : "لحمايتك، يتطلب ذلك تسجيل الدخول بالبريد الإلكتروني أو Google أو Apple. تواصل مع دعم سيدرا.",
   })
 
 /** The sign-in method of this session, verified against the token's auth identity (null when unknown). */

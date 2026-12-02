@@ -604,7 +604,7 @@ export async function publicVerification(c: C, tenant: any) {
   return {
     verified: true,
     status: "verified",
-    badge: { label: { en: "Sedra Verified Business", ar: "نشاط تجاري موثق من سدرة" } },
+    badge: { label: { en: "Sedra Verified Business", ar: "نشاط تجاري موثق من سيدرا" } },
     legal_name: { en: v.legal_name_en, ar: v.legal_name_ar },
     licence: { type: lt?.name ?? null, reference: v.registration_number ? `${v.registration_number}${v.branch_number ? `-${v.branch_number}` : ""}` : null },
     country: { code: v.country_code, name: country?.name ?? null },

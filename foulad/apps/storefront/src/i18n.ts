@@ -95,7 +95,7 @@ const ar: typeof en = {
   err_404: "الصفحة غير موجودة", err_500: "حدث خطأ", err_503: "سنعود خلال لحظات", error_unavailable: "المتجر مشغول للحظات. يرجى المحاولة مرة أخرى.", error_pending: "ربما تم تسجيل طلبك بالفعل. تحقق من بريدك الإلكتروني أو حسابك قبل المحاولة مرة أخرى.",
   error_promo: "لا يمكن استخدام هذا الرمز في سلتك. تحقق من الرمز وشروطه.", error_stock: "الكمية المتوفرة لا تكفي لهذا الطلب.",
   error_details: "أدخل اسمك وبريدًا إلكترونيًا صحيحًا.", error_register: "تعذّر إنشاء الحساب. إن كان لديك حساب فسجّل الدخول.",
-  products: "المنتجات", qty_less: "إنقاص كمية {n}", qty_more: "زيادة كمية {n}", qty_of: "كمية {n}", verified: "نشاط تجاري موثق من سدرة", services: "الخدمات", minutes: "{n} دقيقة", book_whatsapp: "احجز عبر واتساب", book_call: "اتصل للحجز", whatsapp_book: "مرحبًا، أود حجز: {n}",
+  products: "المنتجات", qty_less: "إنقاص كمية {n}", qty_more: "زيادة كمية {n}", qty_of: "كمية {n}", verified: "نشاط تجاري موثق من سيدرا", services: "الخدمات", minutes: "{n} دقيقة", book_whatsapp: "احجز عبر واتساب", book_call: "اتصل للحجز", whatsapp_book: "مرحبًا، أود حجز: {n}",
   photo_n: "الصورة {n}", list_sep: "، ", st_received: "تم الاستلام", st_preparing: "قيد التجهيز", st_on_the_way: "في الطريق", st_ready: "جاهز للاستلام", st_delivered: "تم التسليم", st_collected: "تم الاستلام من المتجر",
   next_steps: "مراحل الطلب", pay_paid: "مدفوع", pay_authorized: "تمت الموافقة على الدفع", pay_not_yet: "لم يُدفع بعد", pay_test: "دفع تجريبي دون مبلغ حقيقي",
   pickup_details: "الاستلام", next_delivery: "يجهّز المتجر طلبك ويوصله إلى هذا العنوان.", next_pickup: "يجهّز المتجر طلبك. استلمه من هذه النقطة.",
@@ -115,14 +115,41 @@ const ar: typeof en = {
 export const dict = { en, ar }
 export type Dict = typeof en
 export const t = (l: Locale) => dict[l]
-export const fmt = (s: string, n: number | string) => s.replace("{n}", String(n))
+/**
+ * Numbers in Arabic pages: Arabic-Indic digits with an ASCII "." decimal and "," group separator.
+ * Intl "ar-BH" emits U+066B (Arabic decimal separator) and U+066C (Arabic thousands separator). Tajawal, and several
+ * other webfonts a merchant can pick, have no glyph for either, so a price like 1.800 renders as "١٨٠٠" (a 1000x
+ * misreading). "." and "," exist in every font and are neutral to the Arabic-Indic digit run in bidi, so the digits
+ * keep their order. Every number shown to a person (prices, counts, stock, quantities) goes through `num` or `money`.
+ */
+const SEP: Record<string, string> = { decimal: ".", group: "," }
+const cache = new Map<string, Intl.NumberFormat>()
+function formatter(locale: Locale, opts: Intl.NumberFormatOptions) {
+  const key = locale + JSON.stringify(opts)
+  let f = cache.get(key)
+  if (!f) cache.set(key, (f = new Intl.NumberFormat(locale === "ar" ? "ar-BH-u-nu-arab" : "en-BH", opts)))
+  return f
+}
+function render(f: Intl.NumberFormat, amount: number, locale: Locale) {
+  if (locale !== "ar") return f.format(amount)
+  return f.formatToParts(amount).map((p) => (SEP[p.type] ?? p.value)).join("")
+}
 
-/** BHD (and other GCC currencies) with the correct minor units, localized digits. */
+/** A plain number (count, quantity, stock) in the page language. */
+export function num(n: number | null | undefined, locale: Locale, maxFractionDigits = 3) {
+  if (n === null || n === undefined || !Number.isFinite(Number(n))) return ""
+  return render(formatter(locale, { maximumFractionDigits: maxFractionDigits }), Number(n), locale)
+}
+
+/** Replaces {n}. Numbers are localized (pass the locale); strings, such as product names, are inserted unchanged. */
+export const fmt = (s: string, n: number | string, locale: Locale = "en") => s.replace("{n}", () => (typeof n === "number" ? num(n, locale) : n))
+
+/** BHD (and other GCC currencies) with the correct minor units, localized digits, and a separator every font renders. */
 export function money(amount: number | null | undefined, currency: string, locale: Locale) {
   if (amount === null || amount === undefined) return ""
   const code = currency.toUpperCase()
   const digits = ["BHD", "KWD", "OMR", "JOD"].includes(code) ? 3 : 2
-  return new Intl.NumberFormat(locale === "ar" ? "ar-BH" : "en-BH", { style: "currency", currency: code, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(amount)
+  return render(formatter(locale, { style: "currency", currency: code, minimumFractionDigits: digits, maximumFractionDigits: digits }), amount, locale)
 }
 
 /** Localized product fields stored by Sedra in Medusa metadata. */

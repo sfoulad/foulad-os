@@ -53,7 +53,7 @@ export const SCOPE_INFO: Record<Scope, { en: string; ar: string; group: string }
 }
 
 const HUMAN_ONLY = [
-  { en: "Recording, confirming, refunding or reversing payments: AI can only propose; you approve in the Sedra app.", ar: "تسجيل المدفوعات أو تأكيدها أو ردها: المساعد يقترح فقط وأنت توافق في تطبيق سدرة." },
+  { en: "Recording, confirming, refunding or reversing payments: AI can only propose; you approve in the Sedra app.", ar: "تسجيل المدفوعات أو تأكيدها أو ردها: المساعد يقترح فقط وأنت توافق في تطبيق سيدرا." },
   { en: "Publishing the website, price changes, deletions and cancellations need your approval.", ar: "نشر الموقع وتغيير الأسعار والحذف والإلغاء تحتاج موافقتك." },
   { en: "Team, credentials, payment gateway settings and business verification are never available to AI.", ar: "الفريق وبيانات الدخول وإعدادات بوابات الدفع وتوثيق النشاط لا تتاح للمساعد." },
 ]

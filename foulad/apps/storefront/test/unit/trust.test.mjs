@@ -3,7 +3,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { storefront } from "../helpers/harness.mjs"
 
-const VERIFIED = { verified: true, status: "verified", badge: { label: { en: "Sedra Verified Business", ar: "نشاط تجاري موثق من سدرة" } }, legal_name: { en: "QA Trading W.L.L.", ar: "كيو إيه للتجارة" }, licence: { reference: "12345-1" }, official_registry_url: "https://www.sijilat.bh/" }
+const VERIFIED = { verified: true, status: "verified", badge: { label: { en: "Sedra Verified Business", ar: "نشاط تجاري موثق من سيدرا" } }, legal_name: { en: "QA Trading W.L.L.", ar: "كيو إيه للتجارة" }, licence: { reference: "12345-1" }, official_registry_url: "https://www.sijilat.bh/" }
 
 test("a verified business shows the badge with legal name, licence reference and registry link on every page", async () => {
   const sf = await storefront()
@@ -11,7 +11,7 @@ test("a verified business shows the badge with legal name, licence reference and
   for (const path of ["/", "/products", "/products/in-stock-a", "/cart"]) {
     const { html, text } = await sf.get(path, { lang: "ar" })
     assert.match(html, /<p class="verified-badge"><a href="https:\/\/www\.sijilat\.bh\/" rel="noopener">/, path)
-    assert.ok(text.includes("نشاط تجاري موثق من سدرة") && text.includes("كيو إيه للتجارة") && text.includes("12345-1"), path)
+    assert.ok(text.includes("نشاط تجاري موثق من سيدرا") && text.includes("كيو إيه للتجارة") && text.includes("12345-1"), path)
   }
 })
 
