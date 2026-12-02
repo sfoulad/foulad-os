@@ -20,6 +20,7 @@ import { phoneSessionCartRedaction, phoneSessionGuard, type PhoneGate } from "..
 import { storeCustomerMetadataGuard, storeCustomerTokenGuard } from "../lib/foulad/store-customer-metadata-guard"
 import { storeOrderMetadataRedaction } from "../lib/foulad/store-order-redaction"
 import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../lib/foulad/checkout-sign-in-guards"
+import { checkoutRevalidationGuard, checkoutRevalidationSessionGuard } from "../lib/foulad/checkout-confirmation"
 import { customerPasswordRoutesClosed } from "../lib/foulad/customer-auth-v2"
 import { assertDeliveryOptionsUsable, deliveryOptionRefusalBody, isDeliveryOptionRefusal } from "../lib/foulad/delivery-option-guard"
 
@@ -312,8 +313,8 @@ export default defineMiddlewares({
     { matcher: "/store/foulad/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/carts/:id/promotions", methods: ["POST"], middlewares: [tenantPromotionGuard] },
-    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInGuard, deliveryOptionGuard, phoneCheckoutEmailGuard("cart")] },
-    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInSessionGuard, deliveryOptionGuard, phoneCheckoutEmailGuard("payment_collection")] },
+    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInGuard, deliveryOptionGuard, phoneCheckoutEmailGuard("cart"), checkoutRevalidationGuard] },
+    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInSessionGuard, deliveryOptionGuard, phoneCheckoutEmailGuard("payment_collection"), checkoutRevalidationSessionGuard] },
     // A phone session's own email for a cart (the account's older email never reaches orders or payments).
     { matcher: "/store/carts", methods: ["POST"], middlewares: [phoneCustomerAuth, markSessionEmail()] },
     { matcher: "/store/carts/:id", methods: ["POST"], middlewares: [phoneCustomerAuth, markSessionEmail()] },

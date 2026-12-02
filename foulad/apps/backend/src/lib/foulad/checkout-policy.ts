@@ -3,8 +3,8 @@ import { writeTenantSettingKeys } from "./tenant-settings"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { DEVICE_MODULE } from "../../modules/device"
 import { tenantsOfCart } from "./onboarding/commercial-gate"
-import { customerHasVerifiedContact } from "./customer-auth"
-import { offeredSignInMethods } from "./customer-auth-status"
+import { customerHasVerifiedContact, identitiesOf } from "./customer-auth"
+import { customerAuthStatus, offeredSignInMethods } from "./customer-auth-status"
 import { FouladError, REASON_USER_MESSAGE } from "./errors"
 import { customerAuthV2 } from "./customer-auth-v2"
 
@@ -167,8 +167,20 @@ export function resolveCheckoutPolicy(settings: any, methods: SignInMethods, req
 
 export type CheckoutPolicy = ReturnType<typeof resolveCheckoutPolicy>
 
+/**
+ * QA path (D15 slice 7, decided 2026-12-02): only a business flagged `settings.test_business === true` (the flag source of
+ * qa-visibility.ts and production-metrics; never a handle prefix) may count a `test_only` phone method (Firebase test numbers, no
+ * SMS cost) as live. A real business never does. Flag on only.
+ */
+export function isFlaggedTestBusiness(t: any) { return settingsOf(t).test_business === true }
+export function methodsForTenant(t: any, methods: SignInMethods, env: Record<string, string | undefined> = process.env): SignInMethods {
+  if (!customerAuthV2(env) || methods.phone || !isFlaggedTestBusiness(t)) return methods
+  const phone = customerAuthStatus(env).phone
+  return phone.status === "test_only" ? { ...methods, phone: true } : methods
+}
+
 export function checkoutPolicy(t: any, methods: SignInMethods = liveSignInMethods(), env: Record<string, string | undefined> = process.env): CheckoutPolicy {
-  return resolveCheckoutPolicy(settingsOf(t), methods, platformDefaultRequiresSignIn(env), customerAuthV2(env))
+  return resolveCheckoutPolicy(settingsOf(t), methodsForTenant(t, methods, env), platformDefaultRequiresSignIn(env), customerAuthV2(env))
 }
 
 /**
@@ -234,7 +246,8 @@ export async function checkoutPolicyOfCart(c: any, cartId: string, methods: Sign
     const t = await tenants.retrieveTenant(id)
     const p = checkoutPolicy(t, methods)
     if (p.sign_in_required) requiring.push({ id: t.id ?? id, handle: t.handle, name: t.name })
-    if (!chosen || (p.sign_in_required && !chosen.sign_in_required)) chosen = p
+    // Strictest wins: a requirement beats none; then a business whose sign-in cannot be satisfied (a real business next to a test one).
+    if (!chosen || (p.sign_in_required && !chosen.sign_in_required) || (p.sign_in_required && chosen.sign_in_required && chosen.sign_in_available && !p.sign_in_available)) chosen = p
   }
   return { ...(chosen as CheckoutPolicy), tenant_ids: ids, requiring }
 }
@@ -246,7 +259,7 @@ const cartOwner = async (c: any, cartId: string) =>
  * In-person vending carts are created and completed by Core for a device (no shopper session); see devices.ts.
  * Only a server-stored vend transaction for this exact cart counts; cart metadata (client-writable) never does.
  */
-async function isDeviceVendCart(c: any, cartId: string) {
+export async function isDeviceVendCart(c: any, cartId: string) {
   const [vend] = await c.resolve(DEVICE_MODULE).listVendTransactions({ cart_id: cartId }, { take: 1, select: ["id", "cart_id"] })
   return !!vend && vend.cart_id === cartId
 }
@@ -257,7 +270,19 @@ const refusal = <R extends string>(policy: CheckoutPolicy, reason: R) => (policy
 export type SignInRefusalReason = "sign_in_required" | "cart_not_signed_in" | "sign_in_unavailable" | "contact_unverified"
 
 /** The account cart's owner has a verified contact (owner decisions 2-3, 2026-11-30; customer-auth.ts customerHasVerifiedContact). */
-const ownerContactVerified = (c: any, cart: any) => customerHasVerifiedContact(c, String(cart.customer_id))
+const ownerContactVerified = async (c: any, cart: any, tenantIds: string[] = []) =>
+  (await customerHasVerifiedContact(c, String(cart.customer_id))) || (await qaPhoneContactVerified(c, String(cart.customer_id), tenantIds))
+
+/**
+ * QA path: a Firebase TEST number (no SMS was ever sent) verifies the contact only for carts whose businesses are ALL flagged
+ * `settings.test_business` (flag on). A real business is never satisfied by a test number.
+ */
+async function qaPhoneContactVerified(c: any, customerId: string, tenantIds: string[]) {
+  if (!customerAuthV2() || !tenantIds.length) return false
+  const tenants = c.resolve(TENANT_MODULE)
+  for (const id of tenantIds) if (!isFlaggedTestBusiness(await tenants.retrieveTenant(id))) return false
+  return (await identitiesOf(c, customerId)).some((r) => r.provider === "sedra_phone" && r.user_metadata?.phone_test_number === true && !!r.user_metadata?.phone_verified_at)
+}
 
 /**
  * Whether this request may complete the cart: guests are allowed, or the cart belongs to the signed-in customer
@@ -270,7 +295,7 @@ export async function mayCompleteCart(c: any, cartId: string, policy: CheckoutPo
   if (!customerId) return { ok: false, reason: refusal(policy, "sign_in_required") }
   const cart = await cartOwner(c, cartId)
   if (!cart || cart.customer_id !== customerId || !cart.customer?.has_account) return { ok: false, reason: refusal(policy, "cart_not_signed_in") }
-  if (!(await ownerContactVerified(c, cart))) return { ok: false, reason: "contact_unverified" }
+  if (!(await ownerContactVerified(c, cart, (policy as any).tenant_ids ?? []))) return { ok: false, reason: "contact_unverified" }
   return { ok: true }
 }
 
@@ -284,7 +309,7 @@ export async function cartSignInCheck(c: any, cartId: string): Promise<{ ok: tru
   const policy = await checkoutPolicyOfCart(c, cartId)
   if (!policy || !policy.sign_in_required) return { ok: true, policy }
   const cart = await cartOwner(c, cartId)
-  if (cart?.customer_id && cart.customer?.has_account && (await ownerContactVerified(c, cart))) return { ok: true, policy }
+  if (cart?.customer_id && cart.customer?.has_account && (await ownerContactVerified(c, cart, policy.tenant_ids ?? []))) return { ok: true, policy }
   if (await isDeviceVendCart(c, cartId)) return { ok: true, policy }
   if (cart?.customer_id && cart.customer?.has_account) return { ok: false, reason: "contact_unverified", policy }
   return { ok: false, reason: refusal(policy, "sign_in_required"), policy }

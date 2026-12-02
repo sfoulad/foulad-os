@@ -4,6 +4,7 @@ import { createCustomersWorkflow } from "@medusajs/medusa/core-flows"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { FouladError } from "../errors"
 import { mintCustomerToken } from "../customer-auth"
+import { QA_CUSTOMER_FLAG } from "../qa-auth"
 import { withLock } from "../onboarding/kv"
 import { maskPhone } from "../redact"
 
@@ -86,7 +87,8 @@ async function retire(c: C, found: NonNullable<Awaited<ReturnType<typeof findPho
 }
 
 async function newCustomer(c: C, proof: PhoneProof) {
-  const { result } = await createCustomersWorkflow(c).run({ input: { customersData: [{ email: `phone.${sha(proof.e164).slice(0, 16)}.${crypto.randomBytes(3).toString("hex")}@customers.sedra.invalid`, first_name: null, last_name: null, has_account: true, metadata: { sedra_account: true, created_via: PHONE_PROVIDER } }] } as any })
+  // A Firebase TEST number makes a QA identity for good (D15 slice 7): it can buy only from test businesses (qaCustomerGuard).
+  const { result } = await createCustomersWorkflow(c).run({ input: { customersData: [{ email: `phone.${sha(proof.e164).slice(0, 16)}.${crypto.randomBytes(3).toString("hex")}@customers.sedra.invalid`, first_name: null, last_name: null, has_account: true, metadata: { sedra_account: true, created_via: PHONE_PROVIDER, ...(proof.test_number ? { [QA_CUSTOMER_FLAG]: true } : {}) } }] } as any })
   return result[0].id as string
 }
 

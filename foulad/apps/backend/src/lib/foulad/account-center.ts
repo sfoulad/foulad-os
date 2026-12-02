@@ -4,7 +4,8 @@ import { getOrdersListWorkflow } from "@medusajs/medusa/core-flows"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { websiteUrl } from "./website-address"
-import { listSignInMethods } from "./customer-auth"
+import { listSignInMethods, methodPhoneVerified, identitiesOf } from "./customer-auth"
+import { customerAuthV2 } from "./customer-auth-v2"
 import { OFFLINE_METHODS, OFFLINE_PROVIDER_ID, checkoutOfflineMethods } from "./offline-payments"
 import { audit } from "./admin-audit"
 import { addressSignature, sedraAddressOf, validateAddress } from "./address/core"
@@ -328,15 +329,39 @@ export async function savedCart(c: C, customerId: string, tenantId: string) {
   return { cart_id: cart && !cart.completed_at && cart.customer_id === customerId ? id : null }
 }
 
-/** Attaches past guest orders placed with an email the customer has PROVED (email code, or an authoritative provider). */
+/**
+ * Attaches past guest orders the customer can PROVE are theirs. Never silent: this runs only when the customer asks
+ * (POST claim-orders, behind a strong recent sign-in). Proofs:
+ * - an email PROVEN to Sedra (email code, or a provider authoritative for it): orders placed with that email;
+ * - D15 (flag on): a phone number VERIFIED by SMS in this account's phone method, matched only to orders that carry the same VERIFIED number
+ *   (`metadata.verified_phone_e164`); never a delivery or recipient phone.
+ */
 export async function claimGuestOrders(c: C, customerId: string) {
   const methods = await listSignInMethods(c, customerId)
   // Only an email PROVEN to Sedra (email code, or a provider authoritative for it) claims orders; see identity-policy.ts.
   const verified = [...new Set(methods.filter((m) => m.email && m.email_authoritative).map((m) => String(m.email).toLowerCase()))]
-  if (!verified.length) return { claimed: 0, note: "Sign in with an email code (or a provider with a verified email) to claim past guest orders." }
-  const { rows } = await pg(c).raw(
-    `select o.id from "order" o left join customer cu on cu.id = o.customer_id
-      where o.deleted_at is null and lower(o.email) = any(?) and (o.customer_id is null or (cu.has_account = false and o.customer_id <> ?)) limit 200`, [verified, customerId])
-  for (const r of rows) await c.resolve(Modules.ORDER).updateOrders(r.id, { customer_id: customerId })
-  return { claimed: rows.length, emails: verified }
+  const ids = new Set<string>()
+  if (verified.length) {
+    const { rows } = await pg(c).raw(
+      `select o.id from "order" o left join customer cu on cu.id = o.customer_id
+        where o.deleted_at is null and lower(o.email) = any(?) and (o.customer_id is null or (cu.has_account = false and o.customer_id <> ?)) limit 200`, [verified, customerId])
+    for (const r of rows) ids.add(r.id)
+  }
+  let phones: string[] = []
+  if (customerAuthV2()) {
+    // D15: a phone claims guest orders only when it is a number Core VERIFIED by SMS for this account AND the order carries that same number as
+    // a verified one (`order.metadata.verified_phone_e164`, written by Core, never by the shopper). A delivery or recipient phone typed at
+    // checkout is not a proof (anyone can type any number), so it never matches. Until Core stamps the verified number on orders at checkout,
+    // this path matches nothing: that is the safe default.
+    phones = [...new Set((await identitiesOf(c, customerId)).filter((r) => (methodPhoneVerified(r) || (r.provider === "sedra_phone" && r.user_metadata?.phone_test_number === true)) && r.user_metadata?.phone_e164).map((r) => String(r.user_metadata.phone_e164)))]
+    if (phones.length) {
+      const { rows } = await pg(c).raw(
+        `select o.id from "order" o left join customer cu on cu.id = o.customer_id
+          where o.deleted_at is null and o.metadata->>'verified_phone_e164' = any(?) and (o.customer_id is null or (cu.has_account = false and o.customer_id <> ?)) limit 200`, [phones, customerId])
+      for (const r of rows) ids.add(r.id)
+    }
+  }
+  if (!verified.length && !phones.length) return { claimed: 0, note: customerAuthV2() ? "Sign in with your mobile number, Apple or Google to claim past guest orders." : "Sign in with an email code (or a provider with a verified email) to claim past guest orders." }
+  for (const id of ids) await c.resolve(Modules.ORDER).updateOrders(id, { customer_id: customerId })
+  return { claimed: ids.size, ...(verified.length ? { emails: verified } : {}), ...(phones.length ? { phones: phones.map((p) => p.replace(/\d(?=\d{3})/g, "*")) } : {}) }
 }

@@ -69,6 +69,39 @@
 
 - Run-once migration script `foulad-test-carts-cleanup-2026-12-02` for the six abandoned test carts a storefront assessment left on Foulad Store on 2026-12-02. First deploy only reports (empty approved list): per candidate cart it logs the id, created_at, line-item count, product handles and the booleans of the real-data proof (email null or `@example.com`, no customer, phones null or the fake number), plus `foulad-test-carts-cleanup: candidates=N verified=N approved=N applied=N`. It never logs an email, phone or address. A later apply step (new script name, explicit approved ids) soft-deletes only verified, approved carts; more than 10 candidates is refused.
 
+## Unreleased (D15 slices 5 and 6: sign-in UI, reconfirmation UI, default legal templates; flag off by default)
+
+- Storefront, behind `SEDRA_CUSTOMER_AUTH_V2` (Core announces it; flag off = the earlier pages). ADR 0019.
+- Premium mobile-first sign-in in English and Arabic: mobile number first (international, defaulting to the merchant's country), Apple and Google as alternatives; no email, password or guest entry. The code step is a page of its own with `autocomplete="one-time-code"`, WebOTP where supported, a resend countdown and translated errors; its only script is one nonce script with no third-party host. No tracking or analytics added.
+- The cart is kept through sign-in: the store returns the shopper to the page they left (checkout) after the central sign-in, with the guest cart attached to the account.
+- Session cookies (`fos_ct`, `sedra_ct`): 30 days for a v2 token (14 otherwise), renewed when used after a day, dropped after 90 days from the real sign-in.
+- Claim an earlier account at `/account/earlier` (password or mailed code); checkout review shows Core's revalidated total and sends the confirmation; a changed total sends the shopper back with the EN/AR explanation (nothing ordered or charged).
+- Additive: `GET /store/sedra/carts/:id/checkout-policy` also carries `customer_auth_v2`.
+- Default legal templates (terms, privacy, bundle): no guest wording; sign-in, no automatic merging, 30/90 day session, 24 month inactivity closure, 12 month sign-in security records.
+- Deploy: the storefront Worker needs a deploy (protected, owner approval) and the flag stays off until the owner enables it.
+
+## Unreleased (D15 criterion 8 and booking deposits; flag off by default)
+
+- Behind `SEDRA_CUSTOMER_AUTH_V2` (off: unchanged). ADR 0019.
+- Booking deposits need a signed-in customer (no guest payment bypass): booking payment start, payment sessions on a collection without a cart, and deposit capture; the engine refuses a deposit booking without a customer. A guest hold follows the person who signs in (booking token as proof). Bookings with no online payment stay open to guests.
+- Additive: `POST /store/sedra/carts/:id/checkout-confirmation` (and `/foulad`): revalidates prices, discounts, tax, delivery fees and stock and returns a snapshot plus a one-time token. Payment-session creation and `POST /store/carts/:id/complete` require it in `X-Sedra-Checkout-Confirmation`; a change answers 409 `total_changed`, `stock_changed`, `payment_amount_changed` or `confirmation_required` with an EN/AR explanation and a fresh confirmation (nothing ordered or charged). The payment amount always equals the revalidated total (cash on delivery included). Completion is idempotent and concurrency-safe (lock per cart plus a re-check in the completion workflow hook).
+
+## Unreleased (D15 slices 3 and 7: SMS plan, international numbers, QA path; flag off by default)
+
+- Behind `SEDRA_CUSTOMER_AUTH_V2` (off: unchanged). ADR 0019.
+- SMS plan enforced by Core: at most 25 a day and 500 a month (stored limits above are cut, administrators cannot raise them: `sms_cap_exceeded`); existing per-number and abuse limits stay. Additive: the platform-admin overview carries `plan` with the 50/80/100% thresholds, and each threshold is recorded once a month (`platform.shopper_phone.usage_threshold`).
+- International numbers: with the flag on the default allows Bahrain (+973) only (flag off: the six GCC countries, unchanged); new SMS setting `extra_countries` (default none, platform admin) adds any other country; the phone field defaults to the merchant's country (`GET /sedra/customer/auth/phone/config` with a store key).
+- QA path: only `settings.test_business = true` businesses count a test-only phone method as live and accept a Firebase test number as a verified contact; accounts made with a test number are QA identities. Real businesses never do.
+
+## Unreleased (D15 slices 2 and 4: identity, claims, sessions, data lifecycle; flag off by default)
+
+- All behind `SEDRA_CUSTOMER_AUTH_V2` (off: unchanged). ADR 0019, `docs/privacy-retention.md`.
+- No silent join: a sign-in never joins an account by email; a proven-email conflict gets its own account and `claim_available: true`.
+- Phone sessions see their own account's history (dormant numbers still cannot enter an account); a phone verified by SMS is a strong, recent proof; export, deletion, correction and other `phone_strong` routes need a strong sign-in within 10 minutes for every session type.
+- Additive: `POST /sedra/customer/account/claim/earlier` and `claim/email-code` (two proofs, no merge of accounts with orders, audited). A mailed code never claims an account whose address was never proven (`claim_email_unproven`); wrong proofs are limited durably per account (`claim_locked`). `claim-orders` also matches a verified phone, only to orders carrying that verified number (never a delivery phone).
+- Session: 30 days rolling, 90 days maximum; refresh answers 401 `session_expired` after 90 days.
+- New daily job `sedra-customer-lifecycle`: inactive accounts closed after 24 months with a 30 day notice (orders kept), sign-in security records purged after 12 months, legal/security hold supported. The job may write only `customer` markers, customer sign-in audit entries and SMS counters (allowlist enforced and tested): orders, payments, refunds, payment records, invoices, receipts, reservations and the audit entries tied to them are never deleted or anonymised. The notice goes by verified email only (no SMS); an account without a verified email (phone only) is never auto-closed (owner decision); it can still ask for deletion with a strong sign-in.
+
 ## Unreleased (D15 slice 1: customer authentication v2, checkout policy; flag off by default)
 
 - New release flag `SEDRA_CUSTOMER_AUTH_V2` (default off; only the exact value `1` turns it on). Off: every behaviour below is unchanged, including guest checkout as the platform default. Nothing in this change activates a method, a paid service or a configuration. ADR 0019.

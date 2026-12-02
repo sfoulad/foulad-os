@@ -4,7 +4,9 @@ import { kvDel, kvGet, kvSet } from "../onboarding/kv"
 import { verifyFirebasePhone } from "../customer-auth"
 import { clientIpDetails } from "../client-ip"
 import { appCheckRequired, checkAppCheck } from "./app-check"
-import { FICTIONAL_TEST_NUMBER, PHONE_COUNTRIES, parseShopperPhone, phoneCountry, smsLocale } from "./countries"
+import { FICTIONAL_TEST_NUMBER, parseShopperPhone, phoneCountry, smsLocale, supportedPhoneCountries } from "./countries"
+import { reportSmsThresholds } from "./sms-cap"
+import { customerAuthV2 } from "../customer-auth-v2"
 import { counters, endOfUtcDay, endOfUtcMonth, hashKey, inSeconds, utcDay, utcMonth, type Reservation } from "./counters"
 import { CORE_RECAPTCHA_ACTION, DEFINITELY_NOT_SENT, ProviderRefusal, assessRecaptcha, sendVerificationCode, serverKeyConfigured, signInWithPhoneNumber, type Captcha } from "./identity-toolkit"
 import { phoneSignIn, type Choice } from "./identity"
@@ -113,7 +115,7 @@ export async function startPhoneSignIn(c: C, input: StartInput, ctx: StartContex
   const { mode, settings, breaker } = await currentPhoneMode(c, env)
   if (mode === "off") throw unavailable("phone_unavailable", "Phone sign-in is not available")
   // Only the fictional range is a test number (never an SMS); a real number listed anywhere is a real number.
-  const phone = parseShopperPhone(input.phone, input.country, env)
+  const phone = parseShopperPhone(input.phone, input.country, env, settings.extra_countries)
   if (mode === "test_only" && !phone.test_number) {
     // Real numbers only once production SMS is activated; until then nothing is ever sent to a real number.
     if (breakerOpen(breaker)) throw unavailable("phone_sms_paused")
@@ -228,6 +230,11 @@ export async function startPhoneSignIn(c: C, input: StartInput, ctx: StartContex
       { key: `c:${phone.country}:d:${utcDay(now)}`, limit: null, windowEnd: inSeconds(40 * 86_400) },
       { key: `c:${phone.country}:m:${utcMonth(now)}`, limit: null, windowEnd: inSeconds(400 * 86_400) },
     ]).catch(() => undefined)
+    // D15: usage against the monthly plan (50%, 80%, 100%) is recorded once per threshold and month.
+    if (customerAuthV2()) {
+      const used = (await counters().read(c, [`g:m:${utcMonth(now)}`]).catch(() => ({} as Record<string, number>)))[`g:m:${utcMonth(now)}`] ?? 0
+      await reportSmsThresholds(c, used, now)
+    }
   }
   const id = `pv_${crypto.randomBytes(18).toString("base64url")}`
   await kvSet(c, pvKey(id), { e164: phone.e164, country: phone.country, test_number: phone.test_number, sessionInfo, created_at: Date.now(), verified: null }, TTL_S)
@@ -314,8 +321,8 @@ export async function phoneConfig(c: C, hints: { country: string }, env: Env = p
   const { mode, settings } = await currentPhoneMode(c, env)
   return {
     status: mode,
-    countries: PHONE_COUNTRIES.map(({ iso2, dial_code, name }) => ({ iso2, dial_code, name })),
-    default_country: phoneCountry(hints.country)?.iso2 ?? "BH",
+    countries: supportedPhoneCountries(settings.extra_countries).map(({ iso2, dial_code, name }) => ({ iso2, dial_code, name })),
+    default_country: phoneCountry(hints.country, settings.extra_countries)?.iso2 ?? "BH",
     code_length: 6,
     resend_after_s: settings.resend_cooldown_s,
     // Two tokens from the same site key: `assessment_token` with action sedra_phone_start (Core assesses it) and
