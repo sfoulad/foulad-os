@@ -1,10 +1,11 @@
 import type { Child, FC } from "hono/jsx"
 import { raw } from "hono/html"
 import { money, num, loc, fmt, yearText, type Dict, type Locale } from "./i18n"
-import { FooterSite, Pic, SellerIdentity, localizedName, tx } from "./site"
+import { FooterSite, Pic, SellerIdentity, localizedName, studio, tx } from "./site"
 import { totalsLines } from "./totals"
 import { resolveRender, variantClasses, type RenderModel } from "./theme"
 import { VARIANT_CSS } from "./theme-css"
+import { SEDRA_BODY_CLASS, SEDRA_CSS } from "./theme-sedra"
 import { CampaignBar, campaignCss, liveCampaign } from "./campaign"
 import { contrast, onColor, parseColor, readableOn, toHex } from "./contrast"
 import { alternates, canonicalPath, clip, defaultLocaleOf, variantUrl } from "./seo"
@@ -12,8 +13,8 @@ import { alternates, canonicalPath, clip, defaultLocaleOf, variantUrl } from "./
 export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean; verification?: any; business?: any; render?: RenderModel; campaignPreview?: boolean }
 
 const FONTS: Record<string, string> = {
-  Inter: "Inter:wght@400;600;700",
-  "IBM Plex Sans Arabic": "IBM+Plex+Sans+Arabic:wght@400;600;700",
+  Inter: "Inter:wght@400;500;600;700",
+  "IBM Plex Sans Arabic": "IBM+Plex+Sans+Arabic:wght@400;500;600;700",
   Lora: "Lora:wght@400;600;700",
   Amiri: "Amiri:wght@400;700",
   Figtree: "Figtree:wght@400;600;700",
@@ -244,15 +245,15 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />
         {fonts.length ? <link rel="stylesheet" href={`https://fonts.googleapis.com/css2?${fonts.map((f) => `family=${f}`).join("&")}&display=swap`} /> : null}
-        <style>{raw(themeCss(theme, r.headingArabic) + BASE_CSS + (hasVariants ? "\n" + VARIANT_CSS : ""))}</style>
+        <style>{raw(themeCss(theme, r.headingArabic) + BASE_CSS + (hasVariants ? "\n" + VARIANT_CSS : "") + (r.design === "sedra" ? "\n" + SEDRA_CSS : ""))}</style>
         {cmp ? <style>{raw(campaignCss(cmp, theme.colors?.accent))}</style> : null}
         {(Array.isArray(jsonLd) ? jsonLd : jsonLd ? [jsonLd] : []).map((j) => <script type="application/ld+json">{raw(JSON.stringify(j).replace(/</g, "\\u003c"))}</script>)}
       </head>
-      <body class={`layout-${theme.layout ?? "grid"} motion-${theme.motion ?? "subtle"}${variantClasses(r.variants)}`}>
+      <body class={`layout-${theme.layout ?? "grid"} motion-${theme.motion ?? "subtle"}${variantClasses(r.variants)}${r.design === "sedra" ? SEDRA_BODY_CLASS(theme.spacing, theme.art) : ""}`}>
         <a class="skip" href="#main">{ctx.t.skip}</a>
         {ctx.preview ? <div class="bar preview">{ctx.t.preview}</div> : null}
-        {cmp ? <CampaignBar c={cmp} l={ctx.locale} /> : announce ? <div class="bar">{announce}</div> : null}
-        <header class={`site${theme.header?.style && theme.header.style !== "solid" ? ` hdr-${theme.header.style}` : ""}${theme.header?.sticky !== false ? " sticky" : ""}`}>
+        {cmp ? <CampaignBar c={cmp} l={ctx.locale} /> : announce ? <div class="bar" {...studio(ctx, "announcement", "/announcement")}>{announce}</div> : null}
+        <header {...studio(ctx, "header", "/navigation/header")} class={`site${theme.header?.style && theme.header.style !== "solid" ? ` hdr-${theme.header.style}` : ""}${theme.header?.sticky !== false ? " sticky" : ""}`}>
           <div class="wrap hdr">
             <details class="menu mob">
               <summary class="icon" aria-label={ctx.t.menu}>{I.menu}</summary>
@@ -261,7 +262,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
                 {(site?.navigation?.header ?? []).map((n: any) => <a href={n.href}>{tx(ctx.locale, n.label)}</a>)}
               </nav>
             </details>
-            <a class="logo" href="/">{logoUrl ? <img src={logoUrl} alt={logo} height="36" /> : logo}</a>
+            <a class="logo" href="/" {...studio(ctx, "header.logo", "/branding/logo_url")}>{logoUrl ? <img src={logoUrl} alt={logo} height="36" /> : logo}</a>
             <nav class="nav desk" aria-label={ctx.t.main_nav}>
               <a href="/products">{ctx.t.shop}</a>
               {(site?.navigation?.header ?? []).map((n: any) => <a href={n.href}>{tx(ctx.locale, n.label)}</a>)}
@@ -278,7 +279,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
           </div>
         </header>
         <main id="main" class="wrap" tabindex={-1}>{children}</main>
-        <footer class="site">
+        <footer class="site" {...studio(ctx, "footer", "/footer")}>
           <div class="wrap">
             <FooterSite ctx={ctx} />
             <SellerIdentity ctx={ctx} />

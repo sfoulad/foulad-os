@@ -4,7 +4,7 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { activeModules, entitlementsOf } from "./business-modules"
 import { CATALOGUE, LATEST, MANIFESTS, manifestOf, type ThemeManifestT } from "./themes"
-import { checkCompat, draftRevision, getSite, publish, SiteConfig, themeOf } from "./website"
+import { checkCompat, DEFAULT_THEME_ID, draftRevision, getSite, publish, SiteConfig, themeOf } from "./website"
 
 /**
  * Theme Store v1 (D4): the catalogue (list, get), favourites and scheduled publishing. Themes are repo data
@@ -41,7 +41,7 @@ function summary(m: ThemeManifestT, ctx: { favourites: Set<string>; industry: st
   return {
     id: m.id, version: m.version, name: m.name, description: m.description, layout: m.layout, modules: m.modules,
     tags: m.tags, colors: m.defaults.colors, fonts: { latin: m.defaults.font_latin, arabic: m.defaults.font_arabic, ...(m.defaults.heading_font ? { heading: m.defaults.heading_font } : {}) },
-    variants: m.variants, is_current: m.id === ctx.currentId, is_favourite: ctx.favourites.has(m.id), is_new: isNew(m, ctx.now),
+    variants: m.variants, is_current: m.id === ctx.currentId, is_default: m.id === DEFAULT_THEME_ID, is_favourite: ctx.favourites.has(m.id), is_new: isNew(m, ctx.now),
     ...recommendationOf(m, ctx.industry, ctx.active), compatibility: compatibilityOf(m, ctx.draft, ctx.active), released_at: m.released_at,
   }
 }
@@ -58,7 +58,8 @@ async function context(c: C, tenantId: string, userId: string) {
 export async function listThemes(c: C, tenantId: string, userId: string, q: CatalogueQuery) {
   if (q.collection && !CATALOGUE.collections.some((x) => x.id === q.collection)) throw new FouladError("invalid_input", "Unknown collection", { reason: "unknown_collection", collections: CATALOGUE.collections.map((x) => x.id) })
   const ctx = await context(c, tenantId, userId)
-  let list = LATEST
+  // The platform default first, then the catalogue order.
+  let list = [...LATEST.filter((m) => m.id === DEFAULT_THEME_ID), ...LATEST.filter((m) => m.id !== DEFAULT_THEME_ID)]
   if (q.collection) list = list.filter((m) => m.tags.collections.includes(q.collection!))
   if (q.industry) list = list.filter((m) => m.tags.industries.includes(q.industry!))
   if (q.modules === "all") list = list.filter((m) => m.modules.every((x) => ctx.active.has(x)))

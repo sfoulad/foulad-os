@@ -6,6 +6,15 @@ import type { FC } from "hono/jsx"
 import { fmt, loc, money, type Locale } from "./i18n"
 import { ProductCard, type Ctx } from "./views"
 import { responsiveSrcset } from "./image-sizes"
+import { Art, isArt } from "./art"
+
+/**
+ * Website Studio hooks (docs/contracts/website-studio.md, proposed for Apple Build 17): on the Sedra theme every
+ * editable region carries `data-sedra-id` (stable, survives reordering and theme switches) and `data-sedra-path` (the
+ * JSON pointer of its value in the website configuration; a segment `@<id>` selects the array item with that id).
+ * Other themes render without them, byte for byte as before.
+ */
+export const studio = (ctx: Ctx, id: string, path: string): Record<string, string> => (ctx.render?.design === "sedra" ? { "data-sedra-id": id, "data-sedra-path": path } : {})
 
 export type L = { en?: string; ar?: string } | null | undefined
 export const tx = (l: Locale, v: L) => (v ? (l === "ar" ? v.ar || v.en : v.en || v.ar) ?? "" : "")
@@ -146,37 +155,45 @@ export const BookingAction: FC<{ ctx: Ctx; about?: string }> = ({ ctx, about }) 
   return null
 }
 
-export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, any[]>; categories?: any[]; services?: any[] }> = ({ ctx, sections, products, categories, services }) => (
+export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, any[]>; categories?: any[]; services?: any[]; base?: string; offset?: number }> = ({ ctx, sections, products, categories, services, base = "/home/sections", offset = 0 }) => (
   <>
     {sections.map((s, i) => {
       const l = ctx.locale
+      // A section the merchant hid in the Studio stays in the draft and the published configuration but is not rendered.
+      if (s.hidden === true) return null
       const id = s.anchor ? { id: s.anchor } : {}
+      const sid = s.id ? String(s.id) : `${base.startsWith("/pages") ? "page" : "home"}-${i + offset}`
+      const sp = `${base}/${s.id ? `@${s.id}` : i + offset}`
+      const at = studio(ctx, sid, sp)
+      const el = (name: string) => studio(ctx, `${sid}:${name}`, `${sp}/${name}`)
       switch (s.type) {
         case "hero": {
+          const art = ctx.render?.design === "sedra" && !s.image_url && s.layout !== "center" && isArt(ctx.site?.branding?.art) ? (ctx.site.branding.art as any) : null
           const layout = s.layout ?? (s.image_url ? "overlay" : "center")
           const text = (
             <div class="hero-text">
-              {s.eyebrow ? <p class="eyebrow">{tx(l, s.eyebrow)}</p> : null}
-              <h1>{tx(l, s.title) || ctx.tenant.name}</h1>
-              {s.subtitle ? <p class="lead">{tx(l, s.subtitle)}</p> : null}
-              {s.cta || s.cta_secondary ? <div class="row ctas"><Btn cta={s.cta} l={l} /><Btn cta={s.cta_secondary} l={l} ghost /></div> : null}
+              {s.eyebrow ? <p class="eyebrow" {...el("eyebrow")}>{tx(l, s.eyebrow)}</p> : null}
+              <h1 {...el("title")}>{tx(l, s.title) || ctx.tenant.name}</h1>
+              {s.subtitle ? <p class="lead" {...el("subtitle")}>{tx(l, s.subtitle)}</p> : null}
+              {s.cta || s.cta_secondary ? <div class="row ctas" {...el("cta")}><Btn cta={s.cta} l={l} /><Btn cta={s.cta_secondary} l={l} ghost /></div> : null}
             </div>
           )
-          if (layout === "split" && s.image_url) return <section {...id} class={cls(s, "hero hero-split")}>{text}<Pic src={s.image_url} alt={tx(l, s.image_alt)} eager sizes="(max-width: 760px) 100vw, 560px" /></section>
+          if (art) return <section {...id} {...at} class={cls(s, "hero hero-art")}>{text}<Art kind={art} /></section>
+          if (layout === "split" && s.image_url) return <section {...id} {...at} class={cls(s, "hero hero-split")}>{text}<Pic src={s.image_url} alt={tx(l, s.image_alt)} eager sizes="(max-width: 760px) 100vw, 560px" /></section>
           return (
-            <section {...id} class={cls(s, `hero${s.image_url ? " with-image" : ""}${layout === "center" ? " al-center" : ""}`)} style={s.image_url ? `--hero:url("${encodeURI(s.image_url)}")` : undefined}>
+            <section {...id} {...at} class={cls(s, `hero${s.image_url ? " with-image" : ""}${layout === "center" ? " al-center" : ""}`)} style={s.image_url ? `--hero:url("${encodeURI(s.image_url)}")` : undefined}>
               {text}
             </section>
           )
         }
         case "announcement":
-          return <div {...id} class={cls(s, "alert info")}>{tx(l, s.text)}</div>
+          return <div {...id} {...at} class={cls(s, "alert info")}>{tx(l, s.text)}</div>
         case "product_collection": {
           const list = products[i] ?? []
           if (!list.length) return null
           return (
-            <section {...id} class={cls(s, "block")}>
-              <div class="sec-head"><h2>{tx(l, s.title) || ctx.t.featured}</h2>{s.cta ? <a class="more" href={s.cta.href}>{tx(l, s.cta.label)}</a> : null}</div>
+            <section {...id} {...at} class={cls(s, "block")}>
+              <div class="sec-head"><h2 {...el("title")}>{tx(l, s.title) || ctx.t.featured}</h2>{s.cta ? <a class="more" href={s.cta.href}>{tx(l, s.cta.label)}</a> : null}</div>
               {s.subtitle ? <p class="muted">{tx(l, s.subtitle)}</p> : null}
               <div class={s.layout === "carousel" ? "rail" : "grid"}>{list.map((p) => <ProductCard p={p} ctx={ctx} />)}</div>
             </section>
@@ -186,18 +203,18 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
           const cats = (categories ?? []).filter((c: any) => !s.category_ids?.length || s.category_ids.includes(c.id)).slice(0, s.limit ?? 8)
           if (!cats.length) return null
           return (
-            <section {...id} class={cls(s, "block")}>
-              {s.title ? <h2>{tx(l, s.title)}</h2> : null}
+            <section {...id} {...at} class={cls(s, "block")}>
+              {s.title ? <h2 {...el("title")}>{tx(l, s.title)}</h2> : null}
               <div class="cats">{cats.map((c: any) => <a class="cat" href={`/products?category=${c.id}`}><bdi>{loc(l, c.name, c.name_ar)}</bdi></a>)}</div>
             </section>
           )
         }
         case "text":
-          return <section {...id} class={cls(s, "block text")}>{s.title ? <h2>{tx(l, s.title)}</h2> : null}<Paras text={tx(l, s.body)} /></section>
+          return <section {...id} {...at} class={cls(s, "block text")}>{s.title ? <h2 {...el("title")}>{tx(l, s.title)}</h2> : null}<Paras text={tx(l, s.body)} /></section>
         case "image_banner": {
           const img = <Pic src={s.image_url} alt={tx(l, s.alt)} />
           return (
-            <section {...id} class={cls(s, "block banner")}>
+            <section {...id} {...at} class={cls(s, "block banner")}>
               {s.href ? <a href={s.href}>{img}</a> : img}
               {s.title ? <div class="banner-text"><h2>{tx(l, s.title)}</h2>{s.subtitle ? <p>{tx(l, s.subtitle)}</p> : null}</div> : null}
             </section>
@@ -205,49 +222,49 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
         }
         case "gallery":
           return (
-            <section {...id} class={cls(s, "block")}>
-              {s.title ? <h2>{tx(l, s.title)}</h2> : null}
+            <section {...id} {...at} class={cls(s, "block")}>
+              {s.title ? <h2 {...el("title")}>{tx(l, s.title)}</h2> : null}
               <div class={`gallery g-${s.layout ?? "grid"}`}>{(s.images ?? []).map((im: any) => <Pic src={im.url} alt={tx(l, im.alt)} sizes="(max-width: 760px) 50vw, 360px" />)}</div>
             </section>
           )
         case "features":
           return (
-            <section {...id} class={cls(s, "block")}>
-              {s.title ? <h2>{tx(l, s.title)}</h2> : null}
-              <div class="features">{(s.items ?? []).map((it: any) => <div class="feature">{it.icon ? <span class="ico" aria-hidden="true">{ICONS[it.icon] ?? ICONS.sparkle}</span> : null}<h2>{tx(l, it.title)}</h2>{it.text ? <p class="muted">{tx(l, it.text)}</p> : null}</div>)}</div>
+            <section {...id} {...at} class={cls(s, "block")}>
+              {s.title ? <h2 {...el("title")}>{tx(l, s.title)}</h2> : null}
+              <div class="features">{(s.items ?? []).map((it: any, j: number) => <div class="feature" {...studio(ctx, `${sid}:item-${j}`, `${sp}/items/${j}`)}>{it.icon ? <span class="ico" aria-hidden="true">{ICONS[it.icon] ?? ICONS.sparkle}</span> : null}<h2>{tx(l, it.title)}</h2>{it.text ? <p class="muted">{tx(l, it.text)}</p> : null}</div>)}</div>
             </section>
           )
         case "split":
           return (
-            <section {...id} class={cls(s, `block split${s.image_side === "start" ? " img-start" : ""}`)}>
+            <section {...id} {...at} class={cls(s, `block split${s.image_side === "start" ? " img-start" : ""}`)}>
               <div class="split-text"><h2>{tx(l, s.title)}</h2>{s.text ? <Paras text={tx(l, s.text)} /> : null}<Btn cta={s.cta} l={l} /></div>
               <Pic src={s.image_url} alt={tx(l, s.image_alt)} sizes="(max-width: 760px) 100vw, 560px" />
             </section>
           )
         case "testimonials":
           return (
-            <section {...id} class={cls(s, "block")}>
-              {s.title ? <h2>{tx(l, s.title)}</h2> : null}
+            <section {...id} {...at} class={cls(s, "block")}>
+              {s.title ? <h2 {...el("title")}>{tx(l, s.title)}</h2> : null}
               <div class="quotes">{(s.items ?? []).map((q: any) => <figure class="quote"><blockquote>{tx(l, q.quote)}</blockquote><figcaption>{tx(l, q.author)}</figcaption></figure>)}</div>
             </section>
           )
         case "cta_band":
-          return <section {...id} class={cls({ ...s, style: { background: "gradient", align: "center", ...(s.style ?? {}) } }, "block band")}><h2>{tx(l, s.title)}</h2>{s.text ? <p>{tx(l, s.text)}</p> : null}<Btn cta={s.cta} l={l} /></section>
+          return <section {...id} {...at} class={cls({ ...s, style: { background: "gradient", align: "center", ...(s.style ?? {}) } }, "block band")}><h2>{tx(l, s.title)}</h2>{s.text ? <p>{tx(l, s.text)}</p> : null}<Btn cta={s.cta} l={l} /></section>
         case "faq":
           return (
-            <section {...id} class={cls(s, "block faq")}>
+            <section {...id} {...at} class={cls(s, "block faq")}>
               <h2>{tx(l, s.title) || ctx.t.faq}</h2>
               {(s.items ?? []).map((it: any) => <details><summary>{tx(l, it.q)}</summary><Paras text={tx(l, it.a)} /></details>)}
             </section>
           )
         case "contact":
         case "locations":
-          return <div {...id} class={cls(s, "")}><Contact ctx={ctx} title={tx(l, s.title) || ctx.t.contact_us} /></div>
+          return <div {...id} {...at} class={cls(s, "")}><Contact ctx={ctx} title={tx(l, s.title) || ctx.t.contact_us} /></div>
         case "service_list": {
           const list = (services ?? []).filter((x: any) => !s.service_ids?.length || s.service_ids.includes(x.id)).slice(0, s.limit ?? 12)
           if (!list.length) return null
           return (
-            <section {...id} class={cls(s, "block")}>
+            <section {...id} {...at} class={cls(s, "block")}>
               <h2>{tx(l, s.title) || ctx.t.services}</h2>
               <ul class="services plain">
                 {list.map((x: any) => (
@@ -264,7 +281,7 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
         }
         case "booking_cta": {
           const svc = (services ?? []).find((x: any) => x.id === s.service_id)
-          return <section {...id} class={cls(s, "block cta")}><h2>{tx(l, s.title)}</h2>{s.text ? <p>{tx(l, s.text)}</p> : null}<BookingAction ctx={ctx} about={svc ? loc(l, svc.name, svc.name_ar) : undefined} /></section>
+          return <section {...id} {...at} class={cls(s, "block cta")}><h2>{tx(l, s.title)}</h2>{s.text ? <p>{tx(l, s.text)}</p> : null}<BookingAction ctx={ctx} about={svc ? loc(l, svc.name, svc.name_ar) : undefined} /></section>
         }
         default:
           return null
