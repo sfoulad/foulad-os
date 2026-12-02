@@ -56,14 +56,14 @@ describe("delivery options amount (BHD, 3 decimals)", () => {
     expect(create.input.safeParse({ ...base, amount }).success).toBe(true)
   })
 
-  it.each([1.0005, 0.0005, 4.0301, -1, -0.001, 1000.001, 1001])("create rejects a fee of %p", (amount) => {
+  it.each([1.00005, 0.00005, -1, -0.001, 1000.001, 1001])("create rejects a fee of %p", (amount) => {
     expect(create.input.safeParse({ ...base, amount }).success).toBe(false)
   })
 
   it("update uses the same rule", () => {
     expect(update.input.safeParse({ id: "so_1", amount: 1.005 }).success).toBe(true)
     expect(update.input.safeParse({ id: "so_1", amount: 4.03 }).success).toBe(true)
-    expect(update.input.safeParse({ id: "so_1", amount: 1.0005 }).success).toBe(false)
+    expect(update.input.safeParse({ id: "so_1", amount: 1.00005 }).success).toBe(false)
   })
 
   it("defaults to a free option", () => {

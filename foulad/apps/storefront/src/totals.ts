@@ -3,6 +3,8 @@
  * the storefront shows a VAT line only when the cart or order actually carries VAT (tax_total > 0), and mentions VAT
  * before checkout only for a business that charges it (tenant.charges_vat). No VAT: no VAT line, no VAT wording.
  */
+import { currencyDecimals } from "./currency-precision"
+
 export function showsVat(o: { tax_total?: unknown } | null | undefined): boolean {
   const n = Number(o?.tax_total ?? 0)
   return Number.isFinite(n) && n > 0
@@ -36,7 +38,7 @@ export function priceBasis(locale: string, tenant: { vat_registered?: unknown; c
 
 export type TotalsLine = { key: "subtotal" | "discount" | "shipping" | "tax" | "total"; amount: number }
 
-const digitsOf = (currency: string | undefined) => (["BHD", "KWD", "OMR", "JOD"].includes(String(currency ?? "").toUpperCase()) ? 3 : 2)
+const digitsOf = (currency: string | undefined) => currencyDecimals(String(currency ?? ""))
 const num = (v: unknown) => {
   const n = Number(v ?? 0)
   return Number.isFinite(n) ? n : 0

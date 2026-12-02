@@ -40,6 +40,9 @@ export function currencyDecimals(currency: string): number {
 /** True when the amount has at most the currency's decimals (see hasAtMostDecimals). */
 export const hasAtMostCurrencyDecimals = (n: number, currency: string): boolean => hasAtMostDecimals(n, currencyDecimals(currency))
 
+/** The widest precision in the table: the schema-level bound before the business currency is known. */
+export const MAX_CURRENCY_DECIMALS = Math.max(DEFAULT_CURRENCY_DECIMALS, ...Object.values(CURRENCY_DECIMALS))
+
 /**
  * Throws invalid_input (details.reason "too_many_decimals", the reason delivery, offline payments and expenses
  * already return) when the amount has more decimals than the currency allows. Check only values being WRITTEN:
@@ -51,4 +54,14 @@ export function assertCurrencyPrecision(amount: number | undefined | null, curre
   if (!hasAtMostDecimals(amount, d)) {
     throw new FouladError("invalid_input", `At most ${d} decimals`, { reason: "too_many_decimals", decimals: d, currency_code: String(currency).toLowerCase(), field })
   }
+}
+
+/**
+ * Update-time variant of assertCurrencyPrecision: a value equal to the one already stored is not being written, so a
+ * legacy over-precise amount never blocks an unrelated edit. Only a changed (or new) value is validated.
+ */
+export function assertChangedCurrencyPrecision(next: number | undefined | null, stored: number | string | undefined | null, currency: string, field = "amount"): void {
+  if (next === undefined || next === null) return
+  if (stored !== undefined && stored !== null && Number(stored) === Number(next)) return
+  assertCurrencyPrecision(next, currency, field)
 }

@@ -15,7 +15,7 @@ import { TenantScope, tenantCategoryIds, scopedProductIds, assertScopedProduct }
 import { MARKETPLACE_MODULE } from "../../../modules/marketplace"
 import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
-import { assertCurrencyPrecision } from "../money-precision"
+import { assertChangedCurrencyPrecision, assertCurrencyPrecision } from "../money-precision"
 import { listingStatus, stockState, variantStock } from "../catalog-extras"
 
 const money = z.number().nonnegative().max(1_000_000).describe("Amount in major units, e.g. 12.5 = 12.500 BHD")
@@ -324,14 +324,14 @@ const priceChanges = z.object({
 async function priceDiff(ctx: any, input: z.infer<typeof priceChanges>) {
   const query = ctx.container.resolve(ContainerRegistrationKeys.QUERY)
   const currency = await tenantCurrency(ctx.container, ctx.tenantId)
-  // Only the new amounts are checked; stored prices that exceed the precision are shown as they are, never rewritten.
-  for (const ch of input.changes) assertCurrencyPrecision(ch.amount, currency, "amount")
   const productIds = await scopedProductIds(ctx)
   const { data } = await query.graph({ entity: "variant", fields: ["id", "title", "product_id", "product.title", "prices.amount", "prices.currency_code"], filters: { id: input.changes.map((c) => c.variant_id) } })
   return input.changes.map((ch) => {
     const v = data.find((d: any) => d.id === ch.variant_id)
     if (!v || !productIds.includes(v.product_id)) throw new FouladError("not_found", `Variant ${ch.variant_id} not found in this business`)
     const old = v.prices?.find((p: any) => p.currency_code === currency)
+    // Only a changed amount is checked; a stored price that exceeds the precision is shown as it is, never rewritten.
+    assertChangedCurrencyPrecision(ch.amount, old ? Number(old.amount) : null, currency, "amount")
     return { variant_id: v.id, product: v.product?.title, variant: v.title, currency_code: currency, old_amount: old ? Number(old.amount) : null, new_amount: ch.amount, prices: v.prices }
   })
 }

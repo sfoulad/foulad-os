@@ -66,3 +66,29 @@ export function auditColumn(col: AuditColumn, rows: AmountRow[], maxExamples = 5
 /** The one statement per column: distinct amounts per currency with their row counts (read only). Identifiers come from AUDIT_COLUMNS, never from input. */
 export const auditSql = (c: AuditColumn): string =>
   `select lower(${c.currencyColumn}) as currency, ${c.column}::text as amount, count(*)::int as n from ${c.table} where deleted_at is null${c.where ? ` and ${c.where}` : ""} group by 1, 2`
+
+/** Money tables that are deliberately not audited here (Medusa core order, cart and payment data; Sedra never rewrites them). */
+export const AUDIT_NOT_COVERED = ["order_line_item", "order_shipping_method", "order_transaction", "order_summary", "cart", "cart_line_item", "cart_shipping_method", "payment", "capture", "refund", "payment_collection", "price_list"]
+
+/**
+ * Runs the audit through a knex-like connection: one transaction per column, `set transaction read only` BEFORE the
+ * select, so even a bug in a query cannot write. A column whose table is missing is reported as skipped.
+ */
+export async function runAmountAudit(pg: any, columns: AuditColumn[], onColumn?: (r: ColumnAudit) => void) {
+  const results: ColumnAudit[] = []
+  const skipped: { table: string; column: string; reason: string }[] = []
+  for (const col of columns) {
+    try {
+      const rows = await pg.transaction(async (trx: any) => {
+        await trx.raw("set transaction read only")
+        return (await trx.raw(auditSql(col))).rows
+      })
+      const r = auditColumn(col, rows)
+      results.push(r)
+      onColumn?.(r)
+    } catch (e: any) {
+      skipped.push({ table: col.table, column: col.column, reason: String(e?.message ?? e).slice(0, 160) })
+    }
+  }
+  return { results, skipped }
+}

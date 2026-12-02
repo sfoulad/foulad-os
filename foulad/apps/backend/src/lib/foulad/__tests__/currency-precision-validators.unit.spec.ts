@@ -1,6 +1,6 @@
 jest.mock("../scope", () => ({
   TenantScope: { salesChannelIds: jest.fn(async () => ["sc_1"]), assertOrder: jest.fn(async () => undefined), stockLocationIds: jest.fn(async () => []) },
-  tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(async () => []), assertScopedProduct: jest.fn(async () => undefined), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(async () => null), vendorProductIds: jest.fn(),
+  tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(async () => ["prod_1"]), assertScopedProduct: jest.fn(async () => undefined), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(async () => null), vendorProductIds: jest.fn(),
 }))
 const mockOrder = { id: "ord_1", display_id: 7, total: 10, currency_code: "bhd", payment_collections: [] }
 jest.mock("@medusajs/medusa/core-flows", () => ({
@@ -9,17 +9,18 @@ jest.mock("@medusajs/medusa/core-flows", () => ({
 }))
 import { getCapability } from "../capabilities"
 import { assertServiceMoney } from "../capabilities/bookings"
-import { CURRENCY_DECIMALS, assertCurrencyPrecision, currencyDecimals } from "../money-precision"
+import { CURRENCY_DECIMALS, assertChangedCurrencyPrecision, assertCurrencyPrecision, currencyDecimals } from "../money-precision"
 
 /** Owner rule: every money input respects the currency's ISO 4217 precision; only values being written are checked. */
 
-const ctxFor = (currency: string, variantPrices: any[] = []) => ({
+const ctxFor = (currency: string, variantPrices: any[] = [], storedService: any = null) => ({
   tenantId: "ten_1",
   actor: { type: "user", id: "u1", memberships: { ten_1: "owner" } },
   container: {
     resolve: () => ({
       retrieveTenant: async () => ({ id: "ten_1", handle: "shop", default_currency_code: currency }),
       graph: async () => ({ data: [{ id: "var_1", product_id: "prod_1", title: "Default", manage_inventory: true, prices: variantPrices }] }),
+      listBookingServices: async () => (storedService ? [storedService] : []),
     }),
   },
 }) as any
@@ -67,22 +68,37 @@ describe("catalog prices", () => {
     expect(await reason(run("catalog.variants.create", ctxFor("sar"), { product_id: "prod_1", title: "L", price: 3.005 }))).toEqual({ code: "invalid_input", reason: "too_many_decimals" })
     expect(await reason(run("catalog.variants.create", ctxFor("bhd"), { product_id: "prod_1", title: "L", price: 3.005 }))).toBeNull()
   })
-  it("catalog.variants.update checks only a price that is in the input, so a legacy over-precise price never blocks other edits", async () => {
+  it("catalog.variants.update: an unchanged legacy price passes, a changed over-precise price fails", async () => {
     const legacy = [{ amount: 1.2345, currency_code: "sar" }]
     expect(await reason(run("catalog.variants.update", ctxFor("sar", legacy), { id: "var_1", title: "New title" }))).toBeNull()
-    expect(await reason(run("catalog.variants.update", ctxFor("sar", legacy), { id: "var_1", price: 1.2345 }))).toEqual({ code: "invalid_input", reason: "too_many_decimals" })
+    expect(await reason(run("catalog.variants.update", ctxFor("sar", legacy), { id: "var_1", price: 1.2345 }))).toBeNull() // same as stored
+    expect(await reason(run("catalog.variants.update", ctxFor("sar", legacy), { id: "var_1", price: 1.2346 }))).toEqual({ code: "invalid_input", reason: "too_many_decimals" })
     expect(await reason(run("catalog.variants.update", ctxFor("sar", legacy), { id: "var_1", price: 1.25 }))).toBeNull()
   })
-  it("catalog.prices.bulk_update checks every new amount", async () => {
+  it("catalog.prices.bulk_update: unchanged legacy amounts pass, changed over-precise ones fail", async () => {
+    const legacy = [{ amount: 2.0045, currency_code: "qar" }]
     const changes = (amount: number) => ({ changes: [{ variant_id: "var_1", amount }] })
-    expect(await reason(run("catalog.prices.bulk_update", ctxFor("qar"), changes(2.005)))).toEqual({ code: "invalid_input", reason: "too_many_decimals" })
-    expect(await reason(run("catalog.prices.bulk_update", ctxFor("bhd"), changes(2.0005)))).toEqual({ code: "invalid_input", reason: "too_many_decimals" })
+    expect(await reason(run("catalog.prices.bulk_update", ctxFor("qar", legacy), changes(2.0045)))).toBeNull()
+    expect(await reason(run("catalog.prices.bulk_update", ctxFor("qar", legacy), changes(2.005)))).toEqual({ code: "invalid_input", reason: "too_many_decimals" })
+    expect(await reason(run("catalog.prices.bulk_update", ctxFor("qar", legacy), changes(2.5)))).toBeNull()
+    expect(await reason(run("catalog.prices.bulk_update", ctxFor("bhd", []), changes(2.0005)))).toEqual({ code: "invalid_input", reason: "too_many_decimals" })
+  })
+})
+
+describe("assertChangedCurrencyPrecision (delivery update and every update path)", () => {
+  it("an unchanged stored value passes; a changed over-precise value fails; a new value is checked", () => {
+    expect(() => assertChangedCurrencyPrecision(1.0045, 1.0045, "sar")).not.toThrow()
+    expect(() => assertChangedCurrencyPrecision(1.0045, "1.0045", "sar")).not.toThrow()
+    expect(() => assertChangedCurrencyPrecision(1.0046, 1.0045, "sar")).toThrow(/At most 2 decimals/)
+    expect(() => assertChangedCurrencyPrecision(1.005, null, "sar")).toThrow(/At most 2 decimals/)
+    expect(() => assertChangedCurrencyPrecision(1.005, null, "bhd")).not.toThrow()
+    expect(() => assertChangedCurrencyPrecision(undefined, 1.0045, "sar")).not.toThrow()
   })
 })
 
 describe("booking service money", () => {
   const base = { price: 10, currency_code: "sar" }
-  it("price, fixed deposit and fixed cancellation fee follow the service currency; percentages are not money", () => {
+  it("create: price, fixed deposit and fixed cancellation fee follow the service currency; percentages are not money", () => {
     expect(() => assertServiceMoney({ ...base })).not.toThrow()
     expect(() => assertServiceMoney({ ...base, price: "10.005" })).toThrow(/At most 2 decimals/)
     expect(() => assertServiceMoney({ ...base, currency_code: "bhd", price: "10.005" })).not.toThrow()
@@ -91,6 +107,27 @@ describe("booking service money", () => {
     expect(() => assertServiceMoney({ ...base, cancellation_policy: { fee_type: "fixed", fee_value: 1.005 } })).toThrow(/At most 2/)
     expect(() => assertServiceMoney({ ...base, cancellation_policy: { fee_type: "percent", fee_value: 12.5 } })).not.toThrow()
     expect(() => assertServiceMoney({ ...base, currency_code: "bhd", deposit: { type: "fixed", value: 2.505 }, cancellation_policy: { fee_type: "fixed", fee_value: 1.005 } })).not.toThrow()
+  })
+  const stored = { id: "bsvc_X", currency_code: "sar", price: "12.505", deposit: { type: "fixed", value: 3.005 }, cancellation_policy: { fee_type: "fixed", fee_value: 1.005 } }
+  it("update: values equal to the stored ones pass, changed over-precise values fail", () => {
+    expect(() => assertServiceMoney({ price: 12.505, currency_code: "sar", deposit: { type: "fixed", value: 3.005 }, cancellation_policy: { fee_type: "fixed", fee_value: 1.005 } }, stored)).not.toThrow()
+    expect(() => assertServiceMoney({ price: 12.505 }, stored)).not.toThrow() // no currency sent: the stored one (SAR) applies
+    expect(() => assertServiceMoney({ price: 12.506 }, stored)).toThrow(/At most 2/)
+    expect(() => assertServiceMoney({ price: 12.5, deposit: { type: "fixed", value: 3.006 } }, stored)).toThrow(/At most 2/)
+    expect(() => assertServiceMoney({ price: 12.5, cancellation_policy: { fee_type: "fixed", fee_value: 1.006 } }, stored)).toThrow(/At most 2/)
+  })
+  it("update: changing the currency re-validates every amount", () => {
+    expect(() => assertServiceMoney({ price: 12.505, currency_code: "usd" }, stored)).toThrow(/At most 2/)
+    expect(() => assertServiceMoney({ price: 12.505, currency_code: "bhd" }, { ...stored, currency_code: "bhd" })).not.toThrow()
+  })
+  const sarInput = { id: "bsvc_" + "0".repeat(26), name: "Cut", duration_min: 30, location_ids: ["bloc_" + "0".repeat(26)] }
+  it("bookings.services.upsert on a SAR service without currency_code is validated as SAR and the schema leaves currency unset", async () => {
+    const cap = getCapability("bookings.services.upsert") as any
+    expect(cap.input.parse({ ...sarInput, price: 10 }).currency_code).toBeUndefined()
+    const svc = { id: sarInput.id, currency_code: "sar", price: "12.505", status: "active" }
+    expect(await reason(cap.preview(ctxFor("sar", [], svc), cap.input.parse({ ...sarInput, price: 12.505 })))).toBeNull() // unchanged legacy
+    expect(await reason(cap.preview(ctxFor("sar", [], svc), cap.input.parse({ ...sarInput, price: 12.506 })))).toEqual({ code: "invalid_input", reason: "too_many_decimals" }) // SAR, not bhd
+    expect(await reason(cap.preview(ctxFor("sar", [], svc), cap.input.parse({ ...sarInput, price: 12.5 })))).toBeNull()
   })
 })
 

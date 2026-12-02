@@ -13,7 +13,7 @@ import { hasRole, hasScope, vendorScopeIn } from "../authz"
 import { draftRevision, getSite, updateDraft } from "../website"
 import { changedBy, draftOutcome, effectiveAssistedBy } from "./website"
 import { contentView, storefrontContentPatch } from "../storefront-content"
-import { assertCurrencyPrecision, currencyDecimals } from "../money-precision"
+import { assertCurrencyPrecision } from "../money-precision"
 
 /* ---------------- Promotions ---------------- */
 
@@ -130,8 +130,7 @@ async function salesSummary(ctx: any, from: Date, to: Date) {
       products[i.title].revenue += Number(i.quantity) * Number(i.unit_price)
     }
   }
-  const dp = 10 ** currencyDecimals(valid[0]?.currency_code ?? "bhd")
-  const r3 = (n: number) => Math.round(n * dp) / dp
+  const r3 = (n: number) => Math.round(n * 1000) / 1000
   return {
     period: { from: from.toISOString(), to: to.toISOString() },
     currency_code: valid[0]?.currency_code ?? null,

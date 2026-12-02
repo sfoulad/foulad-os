@@ -5,7 +5,7 @@ import { defineCapability } from "../registry"
 import { TenantScope, assertScopedProduct } from "../scope"
 import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
-import { assertCurrencyPrecision } from "../money-precision"
+import { assertChangedCurrencyPrecision, assertCurrencyPrecision } from "../money-precision"
 import { assertPriceUnchangedSinceRequest } from "../price-approval"
 
 /**
@@ -133,21 +133,22 @@ defineCapability({
     if (i.price === undefined) return { will_update: i }
     // A price change is shown to the approver with the current price (same shape as catalog.prices.bulk_update).
     const currency = (await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)).default_currency_code
-    assertCurrencyPrecision(i.price, currency, "price")
     const old = await currentPrice(ctx, i.id, currency)
+    assertChangedCurrencyPrecision(i.price, old, currency, "price") // an unchanged legacy price passes
     return { will_update: i, changes: [{ variant_id: v.id, variant: v.title, currency_code: currency, old_amount: old, new_amount: i.price }], price_check: { currency_code: currency, amount: old } }
   },
   handler: async (ctx, i) => {
     const c = ctx.container
     await variantOfTenant(ctx, i.id)
     const currency = (await c.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)).default_currency_code
-    assertCurrencyPrecision(i.price, currency, "price") // only a price in this input is checked; an unchanged legacy price never fails
+    const stored = i.price !== undefined ? await currentPrice(ctx, i.id, currency) : null
+    assertChangedCurrencyPrecision(i.price, stored, currency, "price") // only a changed price is checked; an unchanged legacy price never fails
     const update: any = {}
     if (i.title !== undefined) update.title = i.title
     if (i.sku !== undefined) update.sku = i.sku
     if (i.manage_inventory !== undefined) update.manage_inventory = i.manage_inventory
     if (i.price !== undefined) {
-      await assertPriceUnchangedSinceRequest(ctx, "catalog.variants.update", { currency_code: currency, amount: await currentPrice(ctx, i.id, currency) })
+      await assertPriceUnchangedSinceRequest(ctx, "catalog.variants.update", { currency_code: currency, amount: stored })
       update.prices = [{ amount: i.price, currency_code: currency }]
     }
     try {

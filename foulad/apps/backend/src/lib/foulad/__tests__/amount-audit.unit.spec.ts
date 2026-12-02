@@ -1,4 +1,4 @@
-import { AUDIT_COLUMNS, auditColumn, auditSql, exceedsPrecision, significantDecimals } from "../amount-audit"
+import { AUDIT_COLUMNS, AUDIT_NOT_COVERED, auditColumn, runAmountAudit, auditSql, exceedsPrecision, significantDecimals } from "../amount-audit"
 
 describe("significantDecimals", () => {
   it.each([["12.500", 1], ["12.250", 2], ["1.0005", 4], ["3", 0], ["3.0", 0], ["0.001", 3], ["-1.25", 2], ["1e-7", 7], ["1.5e1", 0], ["", 0], ["abc", 0]])("%p -> %p", (t, n) => expect(significantDecimals(t)).toBe(n))
@@ -53,5 +53,32 @@ describe("auditSql", () => {
   })
   it("includes the filter of fixed promotions only", () => {
     expect(auditSql(AUDIT_COLUMNS.find((c) => c.table === "promotion_application_method")!)).toContain("type = 'fixed'")
+  })
+})
+
+describe("runAmountAudit (fake pg)", () => {
+  const fakePg = (fail: (sql: string) => boolean = () => false) => {
+    const log: string[] = []
+    return { log, transaction: async (fn: any) => { const trx = { raw: async (sql: string) => { log.push(sql); if (fail(sql)) throw new Error('relation does not exist'); return { rows: sql.startsWith("select") ? [{ currency: "sar", amount: "1.005", n: 2 }] : [] } } }; log.push("BEGIN"); return fn(trx) } }
+  }
+  it("sets the transaction read only before every select and only ever selects", async () => {
+    const pg = fakePg()
+    const { results, skipped } = await runAmountAudit(pg, AUDIT_COLUMNS)
+    expect(skipped).toEqual([])
+    expect(results).toHaveLength(AUDIT_COLUMNS.length)
+    expect(results[0].over_precision).toBe(2)
+    const stmts = pg.log.filter((l) => l !== "BEGIN")
+    expect(stmts).toHaveLength(AUDIT_COLUMNS.length * 2)
+    stmts.forEach((s, i) => expect(i % 2 === 0 ? s : s.slice(0, 6)).toBe(i % 2 === 0 ? "set transaction read only" : "select"))
+    expect(stmts.some((s) => /\b(insert|update|delete|drop|alter|truncate)\b/i.test(s))).toBe(false)
+  })
+  it("reports a missing table as skipped and carries on", async () => {
+    const pg = fakePg((sql) => sql.includes("from foulad_expense "))
+    const { results, skipped } = await runAmountAudit(pg, AUDIT_COLUMNS)
+    expect(skipped.map((x) => x.table)).toEqual(["foulad_expense"])
+    expect(results).toHaveLength(AUDIT_COLUMNS.length - 1)
+  })
+  it("lists the order, cart and payment tables as not audited", () => {
+    for (const t of ["order_line_item", "cart", "payment", "refund"]) expect(AUDIT_NOT_COVERED).toContain(t)
   })
 })

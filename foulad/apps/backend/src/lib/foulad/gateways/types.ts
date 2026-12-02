@@ -5,7 +5,6 @@
  */
 import crypto from "crypto"
 import { isLocalDevelopment } from "../runtime-env"
-import { currencyDecimals } from "../money-precision"
 
 export type Mode = "sandbox" | "live"
 export type Creds = Record<string, string>
@@ -51,7 +50,8 @@ export type WebhookResult = {
   refund_ref?: string
 }
 
-export const DECIMALS = currencyDecimals
+/** Provider amount precision. Deliberately NOT the platform precision table: signed provider strings and charge amounts must not change with it. */
+export const DECIMALS = (cur: string) => (["bhd", "kwd", "omr", "jod", "tnd", "lyd", "iqd"].includes(cur.toLowerCase()) ? 3 : 2)
 export const fixed = (amount: number, cur: string) => Number(amount).toFixed(DECIMALS(cur))
 
 /** Largest provider response Sedra reads (bytes); larger answers are refused while streaming. */

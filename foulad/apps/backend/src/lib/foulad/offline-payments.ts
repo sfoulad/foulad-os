@@ -285,7 +285,7 @@ async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
   try { return await run } finally { if (locks.get(key) === run) locks.delete(key) }
 }
 
-function assertAmount(amount: number, cur: string) {
+export function assertAmount(amount: number, cur: string) {
   const d = decimalsOf(cur)
   if (!(amount > 0)) throw new FouladError("invalid_input", "The amount must be more than zero")
   if (!hasAtMostDecimals(amount, d)) throw new FouladError("invalid_input", `At most ${d} decimals for ${cur.toUpperCase()}`, { reason: "too_many_decimals" })
