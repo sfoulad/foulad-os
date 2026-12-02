@@ -41,7 +41,7 @@ const STATUS_ORDER: Record<string, number> = { blocked: 0, in_progress: 1, todo:
 const page = <T>(rows: T[], limit: number, capability: string) => ({ items: rows.slice(0, limit), ...(rows.length > limit ? { more: { count: rows.length - limit, capability } } : {}) })
 const textHit = (q: string | undefined, ...parts: any[]) => !q || parts.filter(Boolean).join(" ").toLowerCase().includes(q.toLowerCase())
 
-export async function buildBrief(c: any, tenantId: string, o: { sections?: Section[]; cursor?: string | null; focus?: Focus; limit?: number; now?: Date } = {}) {
+export async function buildBrief(c: any, tenantId: string, o: { sections?: Section[]; cursor?: string | null; focus?: Focus; limit?: number; now?: Date; hideApprovals?: boolean } = {}) {
   const s = svc({ container: c })
   const since = decodeCursor(o.cursor)
   const db = await dbNow(c)
@@ -158,7 +158,7 @@ export async function buildBrief(c: any, tenantId: string, o: { sections?: Secti
 
   if (want.has("approvals")) {
     try {
-      const pend = await c.resolve(AGENT_GOVERNANCE_MODULE).listApprovalRequests({ tenant_id: tenantId, status: "pending" }, { take: 50, order: { created_at: "DESC" } })
+      const pend = o.hideApprovals ? [] : await c.resolve(AGENT_GOVERNANCE_MODULE).listApprovalRequests({ tenant_id: tenantId, status: "pending" }, { take: 50, order: { created_at: "DESC" } })
       out.approvals = page(pend.map((a: any) => ({ id: a.id, capability: a.capability, ...approvalPresentation({ capability: a.capability, tenant_id: tenantId, input: a.input }), requested_by: { type: a.requested_by_type, id: a.requested_by_id }, created_at: a.created_at, expires_at: a.expires_at })), limit, "approvals.list")
     } catch {
       out.approvals = { items: [], unavailable: true }

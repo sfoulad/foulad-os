@@ -135,7 +135,7 @@ Tokens are ordinary Medusa customer JWTs, so `/store` routes (carts, checkout) w
 | --- | --- |
 | Profile | `profile` (name, phone, preferred language, email read-only, sign-in methods) |
 | Addresses | `addresses` and `addresses/{id}`: label, area, block, road, building, flat, postal code, instructions, map point, default |
-| Orders | `orders`, `orders/{id}`: payment state, outstanding, offline payment instructions, delivery status, tracking. `orders/{id}/request {kind: cancel or return, reason}` goes to the business, which decides. `orders/{id}/reorder` |
+| Orders | `orders`, `orders/{id}`: payment state, outstanding, offline payment instructions, delivery status, tracking. `orders/{id}/request {kind: cancel or return, reason}` goes to the business (notified once, assigned to sales or support), which decides; `requests[]` shows its status (requested, in_review, accepted, declined, resolved) with `status_label {en, ar}` and `updated_at`, never staff ids or internal notes (contract `contracts/customer-requests.md`). `orders/{id}/reorder` |
 | Reservations | `bookings` |
 | Wishlist | `wishlist` (add on a store), `wishlist/{id}` |
 | Marketing consent | `preferences`: consent per business, set only by the customer; transactional messages are separate |

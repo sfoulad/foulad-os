@@ -2,10 +2,12 @@ import type { DraftIssue } from "./safety"
 import { toPointer } from "./safety"
 
 /**
- * Mobile-first limits for AI-generated website content (docs/contracts/apple-fm.md, owner principle 2026-12-01:
- * premium, minimal, straight to the point; no filler). They are tighter than the website schema's own limits
- * (website.ts), which stay unchanged for people editing by hand. The same table narrows the guided-generation
- * JSON Schemas and drives validate_draft, so what the device model is asked for and what Core accepts never drift.
+ * Mobile-first RECOMMENDATIONS for website content (docs/contracts/apple-fm.md, owner principle 2026-12-01: premium,
+ * minimal, straight to the point; no filler). They are tighter than the website schema's own limits (website.ts),
+ * which are the mandatory technical maxima. Since 2026-12-02 they are ADVISORY: validate_draft reports them as
+ * warnings for everyone (an authorised merchant's explicit request may exceed them within the schema maxima). The
+ * same table still narrows the guided-generation JSON Schemas for the on-device model, so what the device is asked
+ * for stays the recommended default. The only limit finding that is an error is `section_not_generatable`.
  *
  * Theme manifests (D4) may tighten them further through `theme.limits`; they can never loosen them.
  */
@@ -16,11 +18,14 @@ export const GENERATABLE_SECTIONS = [
   "cta_band", "gallery", "contact", "locations", "service_list", "booking_cta",
 ] as const
 
-/** Light animations only (no zoom, slide or stagger in generated content); `none` is always allowed. */
+/** Light animations (recommended; zoom, slide and stagger are supported but advisory); `none` is always fine. */
 export const GENERATION_ANIMATIONS = ["none", "fade", "rise"] as const
 
 /** Manifest limits (D4 theme manifest `limits`); every field optional so today's code-defined themes work unchanged. */
 export type ManifestLimits = Partial<{ default_sections_max: number; home_sections_max: number; announcement_max_chars: number; featured_max_products: number; banner_max_height_mobile_px: number }>
+
+/** Limit finding codes that are errors for AI-assisted changes. Every other limit code is advisory (a warning for everyone). */
+export const MANDATORY_LIMIT_CODES: ReadonlySet<string> = new Set(["section_not_generatable"])
 
 export type GenerationLimits = {
   home_sections_max: number
@@ -121,24 +126,24 @@ export function limitIssues(l: GenerationLimits, value: unknown, path: Array<str
         const max = textMax(l, ctx, k)
         if (max != null) for (const lang of ["en", "ar"] as const) {
           const s = x[lang]
-          if (typeof s === "string" && [...s].length > max) out.push({ pointer: toPointer([...here, lang]), code: "text_too_long", message: `At most ${max} characters for a mobile-first ${k}` })
+          if (typeof s === "string" && [...s].length > max) out.push({ pointer: toPointer([...here, lang]), code: "text_too_long", message: `Recommended at most ${max} characters for a mobile-first ${k}` })
         }
         continue
       }
       if (Array.isArray(x)) {
         const max = itemsMax(l, ctx, k)
-        if (max != null && x.length > max) out.push({ pointer: toPointer(here), code: "too_many_items", message: `At most ${max} items` })
+        if (max != null && x.length > max) out.push({ pointer: toPointer(here), code: "too_many_items", message: `Recommended at most ${max} items` })
         x.forEach((item, i) => visit(item, [...here, i], k === "sections" ? ctx : `${ctx}.${k}`))
         continue
       }
       if (typeof x === "number") {
         const max = numberMax(l, ctx, k)
-        if (max != null && x > max) out.push({ pointer: toPointer(here), code: "limit_exceeded", message: `At most ${max}` })
+        if (max != null && x > max) out.push({ pointer: toPointer(here), code: "limit_exceeded", message: `Recommended at most ${max}` })
         continue
       }
       if (k === "style" && x && typeof x === "object") {
         const a = (x as any).animation
-        if (a != null && !l.animations.includes(a)) out.push({ pointer: toPointer([...here, "animation"]), code: "animation_not_allowed", message: `Use one of: ${l.animations.join(", ")}` })
+        if (a != null && !l.animations.includes(a)) out.push({ pointer: toPointer([...here, "animation"]), code: "animation_not_allowed", message: `Recommended light animations: ${l.animations.join(", ")}` })
         continue
       }
       if (x && typeof x === "object") visit(x, here, k === "cta" || k === "cta_secondary" ? `${ctx}.cta` : ctx === "site" ? k : `${ctx}.${k}`)
@@ -146,7 +151,7 @@ export function limitIssues(l: GenerationLimits, value: unknown, path: Array<str
   }
   if (Array.isArray(value)) {
     const max = itemsMax(l, context, String(path[path.length - 1]))
-    if (max != null && value.length > max) out.push({ pointer: toPointer(path), code: "too_many_items", message: `At most ${max} items` })
+    if (max != null && value.length > max) out.push({ pointer: toPointer(path), code: "too_many_items", message: `Recommended at most ${max} items` })
     value.forEach((item, i) => visit(item, [...path, i], context))
   } else visit(value, path, context)
   return out
@@ -157,12 +162,15 @@ export function siteLimitIssues(l: GenerationLimits, patch: Record<string, unkno
   const out: DraftIssue[] = []
   for (const [k, v] of Object.entries(patch)) {
     if (k === "announcement" && isLocalized(v)) {
-      for (const lang of ["en", "ar"] as const) if ((v[lang]?.length ?? 0) > l.announcement_max_chars) out.push({ pointer: toPointer([k, lang]), code: "text_too_long", message: `At most ${l.announcement_max_chars} characters` })
+      for (const lang of ["en", "ar"] as const) if ((v[lang]?.length ?? 0) > l.announcement_max_chars) out.push({ pointer: toPointer([k, lang]), code: "text_too_long", message: `Recommended at most ${l.announcement_max_chars} characters` })
     } else if (k === "home" && v && typeof v === "object") {
       const secs = (v as any).sections
       if (Array.isArray(secs)) out.push(...limitIssues(l, secs, ["home", "sections"], "home"))
     } else if (k === "pages" && Array.isArray(v)) {
-      v.forEach((pg: any, i) => { if (Array.isArray(pg?.sections)) pg.sections.forEach((s: unknown, j: number) => out.push(...limitIssues(l, s, ["pages", i, "sections", j], "page"))) })
+      v.forEach((pg: any, i) => {
+        if (Array.isArray(pg?.sections) && pg.sections.length > l.home_sections_max) out.push({ pointer: toPointer(["pages", i, "sections"]), code: "too_many_items", message: `Recommended at most ${l.home_sections_max} items` })
+        if (Array.isArray(pg?.sections)) pg.sections.forEach((s: unknown, j: number) => out.push(...limitIssues(l, s, ["pages", i, "sections", j], "page")))
+      })
     } else if (k === "seo") out.push(...limitIssues(l, v, ["seo"], "seo"))
   }
   return out

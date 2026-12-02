@@ -9,6 +9,7 @@ import { guardSecrets } from "./qa-allowlist.mjs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
 import { seededPlatformAdmin } from "./platform-admin-session.mjs"
+import { approvalCleanup } from "./lib/approval-cleanup.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = await loadFixtures() // QA_* environment variables in production acceptance, else the SECRETS file (lib/env-fixtures.mjs)
@@ -115,6 +116,8 @@ await check("setup: marketplace business has commerce and marketplace modules en
 })
 // Locally SUPER is a platform admin; on production it is the owner of the test businesses (incl. qa-market).
 ctx.super = await signIn(SUPER)
+const approvals_ = approvalCleanup({ base: BASE, token: ctx.super.access_token, suite: "app-acceptance" })
+await approvals_.snapshot()
 await adminCheck("super admin: experience, queue, non-admins blocked from admin API", async () => {
   const me = (await http("GET", "/sedra/app/me", { token: ctx.super.access_token })).json
   assert(me.is_super_admin && me.experience === "super_admin" && me.businesses.length >= 5, JSON.stringify(me).slice(0, 300))
@@ -577,6 +580,52 @@ await check("website: publish updates the live storefront; preview token; rollba
   const vendorTry = await http("POST", `/sedra/app/businesses/${MKT}/website/publish`, { token: ctx.applicant.access_token, body: {} })
   assert(vendorTry.status === 403, `vendor seat publish -> ${vendorTry.status}`)
 })
+await check("website unpublish: dry runs write nothing; offline closes the store and checkout; AI gets an approval; republish restores the version (qa-shop only)", async () => {
+  const W = "qa-shop", pk = S.tenants[W].publishable_key, tok = ctx.super.access_token, base = `/sedra/app/businesses/${W}/website`
+  assert(W === "qa-shop", "this check only ever takes qa-shop offline")
+  const evidence = []
+  const before = (await http("GET", base, { token: tok })).json.website
+  assert(before.published_state === "live" && before.published_version >= 1, `qa-shop must be live first: ${JSON.stringify(before).slice(0, 160)}`)
+  const liveBefore = (await http("GET", "/store/sedra/site", { pk })).json.site
+  try {
+    // DRY RUNS (nothing persisted): the app route and the assistant's governed capability.
+    const dry = await http("POST", `${base}/unpublish`, { token: tok, body: { dry_run: true } })
+    assert(dry.status === 200 && dry.json.dry_run === true && dry.json.preview.can_unpublish === true, `app dry run -> ${dry.status} ${JSON.stringify(dry.json).slice(0, 160)}`)
+    const aiDry = await http("POST", "/sedra/agent/invoke/website.unpublish", { token: S.api_clients.operator.token, body: { tenant: W, input: {}, dry_run: true, idempotency_key: `ai-${rid()}` } })
+    assert(aiDry.json?.status === "dry_run", `AI dry run -> ${aiDry.status} ${JSON.stringify(aiDry.json).slice(0, 160)}`)
+    assert((await http("GET", base, { token: tok })).json.website.published_state === "live", "dry runs left qa-shop live")
+    evidence.push("dry_run(app, AI): no change")
+    // AI assistant: an approval request only (rejected again below); nothing changes.
+    const aiReq = await http("POST", "/sedra/agent/invoke/website.unpublish", { token: S.api_clients.operator.token, body: { tenant: W, input: { note: "acceptance" }, idempotency_key: `ai-${rid()}` } })
+    assert(aiReq.json?.status === "pending_approval" && aiReq.json.approval_id, `AI -> ${aiReq.status} ${JSON.stringify(aiReq.json).slice(0, 160)}`)
+    assert((await http("GET", base, { token: tok })).json.website.published_state === "live", "an AI request does not take the website offline")
+    await http("POST", `/sedra/app/approvals/${aiReq.json.approval_id}/decide`, { token: tok, body: { decision: "reject" } })
+    evidence.push("AI: pending_approval (rejected), no change")
+    // PERSISTED: take qa-shop offline.
+    const off = await http("POST", `${base}/unpublish`, { token: tok, body: { note: "acceptance" } })
+    assert(off.status === 200 && off.json.published_state === "unpublished" && off.json.published_version === before.published_version && off.json.changed === true, `unpublish -> ${off.status} ${JSON.stringify(off.json).slice(0, 200)}`)
+    evidence.push(`persisted: unpublished (version ${off.json.published_version} kept)`)
+    const st = (await http("GET", "/store/sedra/site", { pk })).json.site
+    assert(st.published_state === "unpublished" && st.config === null && st.unavailable, `store payload ${JSON.stringify(st).slice(0, 160)}`)
+    const region = (await http("GET", "/store/sedra/tenant", { pk })).json.tenant.region_id
+    const cart = await http("POST", "/store/carts", { pk, body: { region_id: region } })
+    if (cart.status === 200) {
+      const done = await http("POST", `/store/carts/${cart.json.cart.id}/complete`, { pk, body: {} })
+      assert(done.status === 403 && done.json?.error?.details?.reason === "website_unpublished", `checkout while offline -> ${done.status} ${JSON.stringify(done.json).slice(0, 160)}`)
+      evidence.push("checkout: 403 website_unpublished")
+    }
+    const vers = (await http("GET", `${base}/versions`, { token: tok })).json.versions
+    assert(vers[0].version === before.published_version, "no version created or removed")
+  } finally {
+    // Always restore qa-shop to published (exactly the last version).
+    const on = await http("POST", `${base}/republish`, { token: tok, body: {} })
+    assert(on.status === 200 && on.json.published_state === "live" && on.json.published_version === before.published_version, `republish -> ${on.status} ${JSON.stringify(on.json).slice(0, 200)}`)
+  }
+  const live = (await http("GET", "/store/sedra/site", { pk })).json.site
+  assert(live.mode === "published" && live.version === before.published_version && JSON.stringify(live.config) === JSON.stringify(liveBefore.config), "republished: the same version and configuration")
+  evidence.push(`persisted: republished (version ${live.version})`)
+  return evidence.join("; ")
+})
 await check("theme store: catalogue, favourites, preview with real products, schedule, Apple schema, isolation", async () => {
   const W = "qa-shop", pk = S.tenants[W].publishable_key, tok = ctx.super.access_token, base = `/sedra/app/businesses/${W}/website`
   // Catalogue: all ten themes, paged, filtered by collection and modules.
@@ -669,6 +718,7 @@ await check("cleanup: the suite's seller application is not left pending", async
   return `already ${a?.status ?? "resolved"}`
 })
 
+await approvals_.cleanup()
 console.log(`\n${results.length - failed}/${results.length} passed${skipped ? `, ${skipped} skipped (platform admin, local only)` : ""}`)
 if (process.env.REPORT) fs.writeFileSync(process.env.REPORT, JSON.stringify({ base_url: BASE, at: new Date().toISOString(), passed: results.length - failed, failed, results }, null, 2))
 process.exit(failed ? 1 : 0)

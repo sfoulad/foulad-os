@@ -4,6 +4,8 @@
  */
 const KIND: Record<string, string> = {
   "website.publish": "website_publish", "website.rollback": "website_publish",
+  // Taking the website offline and bringing it back reuse the website publishing review (no new kind).
+  "website.unpublish": "website_publish", "website.republish": "website_publish",
   "catalog.prices.bulk_update": "price_change", "catalog.variants.update": "price_change", "delivery.options.update": "price_change", "bookings.services.upsert": "price_change",
   // Partly gated for API clients (MCP-S-02 review): publishing, visible creates, activation and hiding paid options.
   "catalog.products.create": "price_change", "catalog.products.update": "price_change", "catalog.variants.create": "price_change",
@@ -34,12 +36,16 @@ const CAP_SUMMARY: Record<string, { en: string; ar: string }> = {
   "memory.recommendations.respond": { en: "Recommendation from an assistant: accept or reject", ar: "توصية من المساعد: اقبلها أو ارفضها" },
   "memory.reviews.complete": { en: "Review notes proposed by an assistant", ar: "ملاحظات مراجعة مقترحة من المساعد" },
   "memory.settings.set": { en: "Change Business Workspace settings", ar: "تغيير إعدادات مساحة العمل" },
+  "website.unpublish": { en: "Take the website offline (no online orders until it is back)", ar: "إيقاف الموقع مؤقتًا (لا طلبات عبر الإنترنت حتى إعادته)" },
+  "website.republish": { en: "Bring the website back online", ar: "إعادة تشغيل الموقع" },
   "campaigns.schedule": { en: "Schedule a storefront campaign", ar: "جدولة حملة على المتجر" },
   "campaigns.cancel": { en: "Cancel a storefront campaign", ar: "إلغاء حملة على المتجر" },
   "campaigns.retry": { en: "Retry a storefront campaign", ar: "إعادة محاولة حملة على المتجر" },
+  "orders.customer_requests.decide": { en: "Customer request: review the proposed decision", ar: "طلب عميل: راجع القرار المقترح" },
   "payments.offline_methods.set": { en: "Change how customers can pay (cash on delivery and other offline methods): review and approve", ar: "تغيير طرق الدفع للعملاء (الدفع عند التوصيل وغيرها): راجع ووافق" },
   "finance.expenses.create": { en: "Proposed expense: review and record it yourself", ar: "مصروف مقترح: راجعه وسجّله بنفسك" },
   "finance.expenses.update": { en: "Proposed expense correction: review and approve", ar: "تصحيح مصروف مقترح: راجعه ووافق عليه" },
+  "business.profile.update": { en: "Business profile change proposed by an assistant: review and approve (legal identity: owner)", ar: "تغيير مقترح في ملف النشاط التجاري: راجعه ووافق عليه (الهوية القانونية: المالك)" },
   "finance.expenses.delete": { en: "Proposed expense deletion: review and approve", ar: "حذف مصروف مقترح: راجعه ووافق عليه" },
 }
 export function approvalPresentation(r: { capability: string; tenant_id: string; input?: any; preview?: any }) {

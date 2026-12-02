@@ -1,3 +1,4 @@
+import { testActivityHiddenFrom } from "../qa-visibility"
 import { z } from "zod"
 import { Modules } from "@medusajs/framework/utils"
 import { memberPermissions } from "../permissions"
@@ -337,7 +338,7 @@ defineCapability({
     const toFulfill = open.filter((o: any) => o.status !== "canceled" && ["not_fulfilled", "partially_fulfilled"].includes(o.fulfillment_status))
     const inv = await tenantInventory(ctx, { low_stock_threshold: input.low_stock_threshold })
     const gov = ctx.container.resolve("foulad_agent_governance")
-    const [, pending] = await gov.listAndCountApprovalRequests({ tenant_id: ctx.tenantId!, status: "pending", ...(ctx.vendorId ? { vendor_id: ctx.vendorId } : {}) }, { take: 1 })
+    const pending = (await testActivityHiddenFrom(ctx.container, ctx.actor, ctx.tenantId)) ? 0 : (await gov.listAndCountApprovalRequests({ tenant_id: ctx.tenantId!, status: "pending", ...(ctx.vendorId ? { vendor_id: ctx.vendorId } : {}) }, { take: 1 }))[1]
     const top: Record<string, number> = {}
     for (const o of yesterday.rows) for (const i of o.items ?? []) top[i.title] = (top[i.title] ?? 0) + Number(i.quantity)
     const pct = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 100) : null)

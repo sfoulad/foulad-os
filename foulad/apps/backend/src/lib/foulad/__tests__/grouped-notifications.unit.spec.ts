@@ -31,6 +31,8 @@ function container(access: any, office: any = {}) {
       if (k === APP_ACCESS_MODULE) return access
       if (k === BUSINESS_MEMORY_MODULE) return { listWorkspaceSettings: async () => [{ office }] }
       if (k === "logger") return { info: (m: string) => logs.push(m), warn: (m: string) => logs.push(m), error: (m: string) => logs.push(m) }
+      // No test businesses in these fixtures (qa-visibility.ts looks them up with raw SQL).
+      if (k === "__pg_connection__") return { raw: async () => ({ rows: [] }) }
       if (k === "user") return { retrieveUser: async () => ({ id: "u", metadata: {} }) }
       throw new Error(`unexpected ${k}`)
     },
@@ -70,7 +72,7 @@ describe("notification prominence (CORE-105)", () => {
     expect(targetOf({ type: "business_verification", tenant_id: "t1" })).toEqual({ kind: "business_verification", id: "t1" })
     expect(targetOf({ type: "account_security" })).toEqual({ kind: "account_security", id: null })
     expect(targetOf({ type: "something_new" })).toEqual({ kind: "inbox", id: null })
-    expect(Object.keys(TARGETS).sort()).toEqual(["account_security", "ai_connection", "api_client_consent", "application", "approval", "booking", "business_review", "business_verification", "campaign", "campaign_opportunity", "general", "onboarding", "order", "platform_alert", "qa_monitoring", "verification_review", "website_schedule"])
+    expect(Object.keys(TARGETS).sort()).toEqual(["account_security", "ai_connection", "api_client_consent", "application", "approval", "booking", "business_review", "business_verification", "campaign", "campaign_opportunity", "customer_request", "general", "onboarding", "order", "platform_alert", "qa_monitoring", "verification_review", "website_schedule", "website_status"])
   })
 
   it("action refs identify the pending decision", () => {

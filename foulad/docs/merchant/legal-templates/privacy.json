@@ -10,8 +10,8 @@
       "ar": "سياسة الخصوصية"
     },
     "description": {
-      "en": "How [STORE NAME] collects, uses and protects your personal data, and your rights.",
-      "ar": "كيف يجمع [STORE NAME] بياناتك الشخصية ويستخدمها ويحميها، وما حقوقك بشأنها."
+      "en": "How {{trading_name}} collects, uses and protects your personal data, and your rights.",
+      "ar": "كيف يجمع {{trading_name}} بياناتك الشخصية ويستخدمها ويحميها، وما حقوقك بشأنها."
     }
   },
   "sections": [
@@ -22,8 +22,8 @@
         "ar": "المسؤول عن بياناتك"
       },
       "body": {
-        "en": "[BUSINESS LEGAL NAME] (commercial registration [CR NUMBER], [ADDRESS]) operates [STORE NAME] and is responsible, as data controller, for the personal data you give us when you shop with us, including your orders. We process personal data in line with the Personal Data Protection Law of the Kingdom of Bahrain (Law No. 30 of 2018).\n\nOur store runs on Sedra, a commerce platform. Sedra processes order data on our behalf, as our service provider, to run the website, checkout and order management. If you create a customer account, signing in to it is provided through Sedra.\n\nLast updated: [EFFECTIVE DATE].",
-        "ar": "يدير [BUSINESS LEGAL NAME] (السجل التجاري رقم [CR NUMBER]، العنوان: [ADDRESS]) متجر [STORE NAME]، وهو المسؤول عن البيانات الشخصية التي تقدّمها لنا عند التسوق، بما فيها بيانات طلباتك. ونعالج البيانات الشخصية وفقًا لقانون حماية البيانات الشخصية في مملكة البحرين (القانون رقم 30 لسنة 2018).\n\nيعمل متجرنا على منصة سدرة للتجارة، التي تعالج بيانات الطلبات نيابةً عنا بصفتها مزوّد خدمة، لتشغيل الموقع وإتمام الطلبات وإدارتها. وإذا أنشأت حساب عميل، فإن تسجيل الدخول إليه يتم عبر سدرة.\n\nآخر تحديث: [EFFECTIVE DATE]."
+        "en": "{{legal_name}} (commercial registration {{cr_number}}, {{registered_address}}) operates {{trading_name}} and is responsible, as data controller, for the personal data you give us when you shop with us, including your orders. We process personal data in line with the Personal Data Protection Law of the Kingdom of Bahrain (Law No. 30 of 2018).\n\nOur store runs on Sedra, a commerce platform. Sedra processes order data on our behalf, as our service provider, to run the website, checkout and order management. If you create a customer account, signing in to it is provided through Sedra.\n\nLast updated: [EFFECTIVE DATE].",
+        "ar": "يدير {{legal_name}} (السجل التجاري رقم {{cr_number}}، العنوان: {{registered_address}}) متجر {{trading_name}}، وهو المسؤول عن البيانات الشخصية التي تقدّمها لنا عند التسوق، بما فيها بيانات طلباتك. ونعالج البيانات الشخصية وفقًا لقانون حماية البيانات الشخصية في مملكة البحرين (القانون رقم 30 لسنة 2018).\n\nيعمل متجرنا على منصة سدرة للتجارة، التي تعالج بيانات الطلبات نيابةً عنا بصفتها مزوّد خدمة، لتشغيل الموقع وإتمام الطلبات وإدارتها. وإذا أنشأت حساب عميل، فإن تسجيل الدخول إليه يتم عبر سدرة.\n\nآخر تحديث: [EFFECTIVE DATE]."
       }
     },
     {
@@ -77,8 +77,8 @@
         "ar": "حقوقك"
       },
       "body": {
-        "en": "Under the Personal Data Protection Law, you can:\n• ask for access to the personal data we hold about you;\n• ask us to correct data that is inaccurate or incomplete;\n• ask us to delete your data, unless the law requires us to keep it;\n• object to the use of your data for direct marketing, and withdraw any consent you have given at any time.\n\nTo make a request, contact us at [CONTACT EMAIL] or [PHONE]. We may ask you to confirm your identity first. If you are not satisfied with our response, you can complain to the competent personal data protection authority in the Kingdom of Bahrain.",
-        "ar": "وفقًا لقانون حماية البيانات الشخصية، يحق لك:\n• طلب الاطلاع على بياناتك الشخصية التي نحتفظ بها؛\n• طلب تصحيح بياناتك غير الدقيقة أو غير المكتملة؛\n• طلب حذف بياناتك، ما لم يُلزمنا القانون بالاحتفاظ بها؛\n• الاعتراض على استخدام بياناتك لأغراض التسويق المباشر، وسحب أي موافقة سبق أن منحتها في أي وقت.\n\nلتقديم طلب، تواصل معنا على [CONTACT EMAIL] أو [PHONE]، وقد نطلب منك التحقق من هويتك أولًا. وإذا لم تكن راضيًا عن ردّنا، يمكنك تقديم شكوى إلى الجهة المختصة بحماية البيانات الشخصية في مملكة البحرين."
+        "en": "Under the Personal Data Protection Law, you can:\n• ask for access to the personal data we hold about you;\n• ask us to correct data that is inaccurate or incomplete;\n• ask us to delete your data, unless the law requires us to keep it;\n• object to the use of your data for direct marketing, and withdraw any consent you have given at any time.\n\nTo make a request, contact us at {{contact_email}} or {{contact_phone}}. We may ask you to confirm your identity first. If you are not satisfied with our response, you can complain to the competent personal data protection authority in the Kingdom of Bahrain.",
+        "ar": "وفقًا لقانون حماية البيانات الشخصية، يحق لك:\n• طلب الاطلاع على بياناتك الشخصية التي نحتفظ بها؛\n• طلب تصحيح بياناتك غير الدقيقة أو غير المكتملة؛\n• طلب حذف بياناتك، ما لم يُلزمنا القانون بالاحتفاظ بها؛\n• الاعتراض على استخدام بياناتك لأغراض التسويق المباشر، وسحب أي موافقة سبق أن منحتها في أي وقت.\n\nلتقديم طلب، تواصل معنا على {{contact_email}} أو {{contact_phone}}، وقد نطلب منك التحقق من هويتك أولًا. وإذا لم تكن راضيًا عن ردّنا، يمكنك تقديم شكوى إلى الجهة المختصة بحماية البيانات الشخصية في مملكة البحرين."
       }
     },
     {
@@ -121,8 +121,8 @@
         "ar": "تواصل معنا"
       },
       "body": {
-        "en": "For any question about this policy or your data:\n[BUSINESS LEGAL NAME]\n[ADDRESS]\nPhone: [PHONE]\nEmail: [CONTACT EMAIL]",
-        "ar": "لأي استفسار بشأن هذه السياسة أو بياناتك:\n[BUSINESS LEGAL NAME]\n[ADDRESS]\nالهاتف: [PHONE]\nالبريد الإلكتروني: [CONTACT EMAIL]"
+        "en": "For any question about this policy or your data:\n{{legal_name}}\n{{registered_address}}\nPhone: {{contact_phone}}\nEmail: {{contact_email}}",
+        "ar": "لأي استفسار بشأن هذه السياسة أو بياناتك:\n{{legal_name}}\n{{registered_address}}\nالهاتف: {{contact_phone}}\nالبريد الإلكتروني: {{contact_email}}"
       }
     }
   ]

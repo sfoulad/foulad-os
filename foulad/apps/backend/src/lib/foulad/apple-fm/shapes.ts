@@ -50,8 +50,20 @@ export const CopyDraft = z.object({
   hero: z.object({ eyebrow: L(60).optional(), title: L(120).optional(), subtitle: L(300).optional(), cta_label: L(40).optional() }).strict().optional(),
 }).strict().refine((x) => Object.keys(x).length > 0, "Give at least one text")
 
-/** Top-level website keys an AI-assisted site patch may change (branding, contact, social, navigation and footer stay the merchant's). */
-export const AI_SITE_KEYS = ["announcement", "seo", "home", "pages"] as const
+/**
+ * Top-level website keys an AI-assisted site patch may change directly in the DRAFT (owner decision 2026-12-02): the
+ * content keys and the presentation keys. The draft is never live; publishing stays an approval.
+ */
+export const AI_SITE_KEYS = ["announcement", "seo", "home", "pages", "branding", "navigation", "footer"] as const
+
+/**
+ * Public identity that belongs to the central business profile (docs/contracts/business-profile.md), not to the website
+ * draft: contact details and social links (top-level keys) and the brand name, logo and favicon (inside `branding`).
+ * The profile is the source of truth and wins when the site is rendered; the draft values stay only as a fallback for
+ * compatibility. AI-assisted changes to them go through `business.profile.update` (its access rules and approvals apply).
+ */
+export const PROFILE_OWNED_SITE_KEYS = ["contact", "social"] as const
+export const PROFILE_OWNED_BRANDING_KEYS = ["store_name", "logo_url", "favicon_url"] as const
 
 /** WCAG relative luminance contrast between two #RRGGBB colours. */
 export function contrastRatio(a: string, b: string): number {

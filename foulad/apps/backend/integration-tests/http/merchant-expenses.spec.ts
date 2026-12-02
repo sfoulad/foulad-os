@@ -181,11 +181,11 @@ medusaIntegrationTestRunner({
         expect(mgrSales.status).toBe(200)
         expect(mgrSales.data.expenses.by_currency[0]).toMatchObject({ currency_code: "bhd", expenses_total: "250.500" })
 
-        // Manager vendor seat: no expenses block, no expenses_total, no net_before_tax.
+        // Manager vendor seat: the business-wide sales report is not available to it at all (D13), so no expenses block,
+        // no expenses_total and no net_before_tax can reach it.
         const vSales = await api.get(`${base}/reports/sales`, H(tok.vnd))
-        expect(vSales.status).toBe(200)
-        expect(vSales.data.expenses).toBeUndefined()
-        expect(JSON.stringify(vSales.data)).not.toMatch(/expenses_total|net_before_tax/)
+        expect(vSales.status).toBe(403)
+        expect(JSON.stringify(vSales.data)).not.toMatch(/expenses|expenses_total|net_before_tax/)
         // ...and its own expense list does not include the business's expenses.
         const vList = await api.get(`${base}/finance/expenses`, H(tok.vnd))
         expect(vList.status).toBe(200)

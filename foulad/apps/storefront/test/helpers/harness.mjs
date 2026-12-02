@@ -67,6 +67,8 @@ export function fixtures() {
     services: null,
     carts: {},
     orders: {},
+    /** My Account order detail responses (GET /sedra/customer/account/orders/:id), by id. */
+    accountOrders: {},
     wishlist: [],
     claim: { claimed: 2 },
     /** Every request the Worker made, for assertions: { method, path, body }. */
@@ -101,6 +103,7 @@ function respond(b, method, u, body) {
   if (p === "/sedra/customer/account/claim-orders") return json(b.claim)
   if (p === "/sedra/customer/account/profile") return json({ first_name: "Sara", last_name: "A", email: "sara@example.test" })
   if (p === "/sedra/customer/account/orders" || p.startsWith("/sedra/customer/account/orders?")) return json({ orders: [] })
+  if (p.startsWith("/sedra/customer/account/orders/") && b.accountOrders[decodeURIComponent(p.split("/")[5] ?? "")]) return json(b.accountOrders[decodeURIComponent(p.split("/")[5])])
   if (p === "/sedra/customer/account/bookings") return json({ bookings: [] })
   if (p === "/sedra/customer/account/wishlist") return json({ items: b.wishlist })
   if (p === "/sedra/customer/account/addresses") return json({ addresses: [] })

@@ -26,7 +26,7 @@ const EN = {
   addresses: "Addresses", wishlist: "Wishlist", profile: "Profile", security: "Sign-in and security", privacy: "Privacy", preferences: "Messages", overview: "Overview",
   no_orders: "No orders yet.", no_bookings: "No reservations yet.", no_items: "Nothing here yet.", order: "Order", placed: "Placed", total: "Total", paid: "Paid", outstanding: "To pay",
   delivery: "Delivery", payment: "Payment", items: "Items", request_cancel: "Request cancellation", request_return: "Request a return", reason: "Reason", send: "Send", reorder: "Buy again",
-  tracking: "Tracking", requests: "Requests", how_to_pay: "How to pay", add_address: "Add an address", label: "Label", home: "Home", work: "Work", other: "Other", area: "Area", block: "Block",
+  tracking: "Tracking", requests: "Requests", req_status: { requested: "Received", in_review: "In review", accepted: "Accepted", declined: "Declined", resolved: "Resolved" } as Record<string, string>, req_hint: "The store reviews your request. Updates appear here.", how_to_pay: "How to pay", add_address: "Add an address", label: "Label", home: "Home", work: "Work", other: "Other", area: "Area", block: "Block",
   road: "Road", building: "Building", flat: "Flat", city: "City", country: "Country", phone: "Phone", postal: "Postal code", instructions: "Delivery instructions", default_addr: "Default address",
   save: "Save", remove: "Remove", edit: "Edit", first_name: "First name", last_name: "Last name", language: "Preferred language", methods: "Sign-in methods", remove_method: "Remove",
   last_method: "You cannot remove your only sign-in method.", export: "Download my data", delete_account: "Delete my account", delete_note: "Orders and receipts stay with the stores (legal records); your name, contact details and sign-in are removed.",
@@ -50,7 +50,7 @@ const AR: typeof EN = {
   addresses: "العناوين", wishlist: "المفضلة", profile: "الملف الشخصي", security: "الدخول والأمان", privacy: "الخصوصية", preferences: "الرسائل", overview: "نظرة عامة",
   no_orders: "لا توجد طلبات بعد.", no_bookings: "لا توجد حجوزات بعد.", no_items: "لا شيء هنا بعد.", order: "الطلب", placed: "تاريخ الطلب", total: "الإجمالي", paid: "المدفوع", outstanding: "المتبقي",
   delivery: "التوصيل", payment: "الدفع", items: "المنتجات", request_cancel: "طلب إلغاء", request_return: "طلب إرجاع", reason: "السبب", send: "إرسال", reorder: "اشترِ مرة أخرى",
-  tracking: "التتبع", requests: "الطلبات المرسلة", how_to_pay: "طريقة الدفع", add_address: "إضافة عنوان", label: "التسمية", home: "المنزل", work: "العمل", other: "أخرى", area: "المنطقة", block: "المجمع",
+  tracking: "التتبع", requests: "الطلبات المرسلة", req_status: { requested: "تم الاستلام", in_review: "قيد المراجعة", accepted: "مقبول", declined: "مرفوض", resolved: "تمت المعالجة" } as Record<string, string>, req_hint: "يراجع المتجر طلبك. تظهر التحديثات هنا.", how_to_pay: "طريقة الدفع", add_address: "إضافة عنوان", label: "التسمية", home: "المنزل", work: "العمل", other: "أخرى", area: "المنطقة", block: "المجمع",
   road: "الطريق", building: "المبنى", flat: "الشقة", city: "المدينة", country: "الدولة", phone: "الهاتف", postal: "الرمز البريدي", instructions: "تعليمات التوصيل", default_addr: "العنوان الافتراضي",
   save: "حفظ", remove: "حذف", edit: "تعديل", first_name: "الاسم الأول", last_name: "اسم العائلة", language: "اللغة المفضلة", methods: "طرق الدخول", remove_method: "إزالة",
   last_method: "لا يمكنك إزالة طريقة الدخول الوحيدة.", export: "تنزيل بياناتي", delete_account: "حذف حسابي", delete_note: "تبقى الطلبات والإيصالات لدى المتاجر (سجلات نظامية)، وتُحذف بياناتك وطرق الدخول.",
@@ -189,7 +189,13 @@ export const OrderDetail: FC<{ t: T; l: Locale; o: any; base: string; storeLink?
           {o.shipping_address ? <p class="small muted">{[o.shipping_address.address_1, o.shipping_address.address_2, o.shipping_address.city].filter(Boolean).join(", ")}</p> : null}
           {o.tracking.map((x: any) => <p class="small">{t.tracking}: {x.url ? <a href={x.url} rel="noopener">{x.number || x.url}</a> : x.number}</p>)}
         </div>
-        {o.requests.length ? <div class="panel"><h2>{t.requests}</h2>{o.requests.map((r: any) => <p class="small">{r.kind === "cancel" ? t.request_cancel : t.request_return} · {r.status} · {date(r.at, l)}</p>)}</div> : null}
+        {o.requests.length ? (
+          <div class="panel">
+            <h2>{t.requests}</h2>
+            {o.requests.map((r: any) => <p class="small">{r.kind === "cancel" ? t.request_cancel : t.request_return} · <strong>{t.req_status[r.status] ?? r.status_label?.[l] ?? r.status}</strong> · <time datetime={r.updated_at ?? r.at}>{date(r.updated_at ?? r.at, l)}</time></p>)}
+            {o.requests.some((r: any) => r.open ?? r.status === "requested") ? <p class="small muted">{t.req_hint}</p> : null}
+          </div>
+        ) : null}
         <div class="panel stack">
           <form method="post" action={`${base}/orders/${o.id}/reorder`}><button class="btn" type="submit">{t.reorder}</button></form>
           {o.can_request_cancel || o.can_request_return ? (

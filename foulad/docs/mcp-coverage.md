@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 240 merchant capabilities; 216 available to AI (29 only as approvals or proposals); 24 people only.
+Totals: 247 merchant capabilities; 223 available to AI (32 only as approvals or proposals); 24 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -50,7 +50,8 @@ Totals: 240 merchant capabilities; 216 available to AI (29 only as approvals or 
 | bookings | `bookings.staff.upsert` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | booking |
 | bookings | `bookings.start` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | booking |
 | business | `business.modules.list` | yes (`GET modules`) | yes | yes | viewer | - | - | app |
-| business | `business.profile.update` | yes (`POST profile`) | yes | yes | owner | dry_run + idempotency | - | - |
+| business | `business.profile.get` | yes (`GET profile`) | yes | yes | viewer | - | - | - |
+| business | `business.profile.update` | yes (`POST profile`) | yes | yes | manager | AI: approval for changing the business's public contact details, brand, name or legal identity; dry_run + idempotency | - | - |
 | business | `business.sales_channels` | yes (`GET sales-channels`) | yes | yes | viewer | - | - | merchant-ai |
 | business | `business.setup.status` | yes (`GET setup`) | yes | yes | viewer | - | - | - |
 | business | `business.usage` | yes (`GET entitlements`) | yes | yes | viewer | - | - | merchant-ai |
@@ -181,10 +182,14 @@ Totals: 240 merchant capabilities; 216 available to AI (29 only as approvals or 
 | orders | `orders.accept` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey |
 | orders | `orders.cancel` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | core, merchant-ai, purchase-journey |
 | orders | `orders.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | core, merchant-ai, offline-payments, onboarding, onboarding-checklist-production, onboarding-qa-production |
+| orders | `orders.customer_requests.decide` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | customer-accounts |
+| orders | `orders.customer_requests.get` | yes (invoke) | yes | yes | viewer | - | - | - |
+| orders | `orders.customer_requests.list` | yes (invoke) | yes | yes | viewer | - | - | customer-accounts |
+| orders | `orders.customer_requests.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | customer-accounts |
 | orders | `orders.delivery_location.get` | yes (`GET orders/[id]/delivery-location`) | yes | yes | operator | - | - | address |
 | orders | `orders.delivery.mark_delivered` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey |
 | orders | `orders.fulfillment.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | acceptance, app, purchase-journey |
-| orders | `orders.get` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, core, gateways, merchant-ai, offline-payments, purchase-journey |
+| orders | `orders.get` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, core, customer-accounts, gateways, merchant-ai, offline-payments, purchase-journey |
 | orders | `orders.list` | yes (invoke) | yes | yes | viewer | - | - | compat-check, core, merchant-ai, onboarding, onboarding-checklist-production, onboarding-qa-production, purchase-journey |
 | orders | `orders.note.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | merchant-ai |
 | orders | `orders.prepare` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey |
@@ -240,6 +245,7 @@ Totals: 240 merchant capabilities; 216 available to AI (29 only as approvals or 
 | website | `website.get` | yes (`GET website`) | yes | yes | viewer | - | - | compat-check, merchant-ai |
 | website | `website.preview_link` | yes (`POST website/preview-token`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, purchase-journey |
 | website | `website.publish` | yes (`POST website/publish`) | yes | approval | manager | AI: approval | - | mcp-merchant-only-checks, merchant-ai |
+| website | `website.republish` | yes (`POST website/republish`) | yes | approval | manager | AI: approval | - | - |
 | website | `website.rollback` | yes (`POST website/rollback`) | yes | approval | manager | AI: approval | - | merchant-ai |
 | website | `website.schedule_publish` | yes (`POST website/schedule`) | yes | approval | manager | AI: approval | - | - |
 | website | `website.schedule.cancel` | yes (`POST website/schedule/cancel`) | yes | yes | manager | dry_run + idempotency | - | - |
@@ -249,6 +255,7 @@ Totals: 240 merchant capabilities; 216 available to AI (29 only as approvals or 
 | website | `website.themes.favourite` | yes (`PUT website/themes/[id]/favourite`, `DELETE website/themes/[id]/favourite`) | yes | no (exempt) | viewer | dry_run + idempotency | Favourite themes are a person's own shortlist in the Sedra app; AI assistants browse themes with website.themes.list and website.themes.get. | - |
 | website | `website.themes.get` | yes (`GET website/themes/[id]`) | yes | yes | viewer | - | - | - |
 | website | `website.themes.list` | yes (`GET website/themes`) | yes | yes | viewer | - | - | - |
+| website | `website.unpublish` | yes (`POST website/unpublish`) | yes | approval | manager | AI: approval | - | app |
 | website | `website.update_draft` | yes (`POST website/draft`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai |
 | website | `website.validate_draft` | yes (`POST website/validate`) | yes | yes | manager | - | - | - |
 | website | `website.versions.list` | yes (`GET website/versions`) | yes | yes | viewer | - | - | merchant-ai |

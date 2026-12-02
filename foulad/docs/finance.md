@@ -11,6 +11,8 @@ Sedra reports money in three separate domains. Their amounts are never added tog
 
 `/sedra/app/admin/finance` and `/sedra/app/admin/analytics` keep their original fields, which are unfiltered. In addition, `/finance` returns `reports.{merchant_sales, subscriptions, marketplace_commissions, sedra_platform}` and `/analytics` returns `report`; both are built with the filters below.
 
+**Marketplace vendor seats.** The business-wide sales and finance reports cover every vendor and the business's own sales, so a vendor seat cannot read them: `GET /businesses/{t}/reports/sales`, `/reports/transactions` and `/reports/marketplace` answer 403 `forbidden` ("Not available to marketplace vendor accounts"), exactly as `finance.sales_report`, `finance.transactions`, `finance.marketplace`, `finance.reconciliation`, `finance.offline_summary`, `reports.product_performance` and `reports.sales_by_channel` do (they are not vendor-aware). A vendor seat's own figures come from `reports.sales_summary`, `reports.daily_briefing`, `reports.business_overview` (attention and counts only), `marketplace.payouts.summary`, `marketplace.vendor_orders.list`, `finance.expenses.*` (its own expenses) and `orders.get` (its own items, amounts and tax lines), the dashboard route, all of which are scoped to the vendor's own share.
+
 ## Filters (the same on every report)
 
 | Filter | Meaning |

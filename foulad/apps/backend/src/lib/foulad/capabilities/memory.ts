@@ -1,3 +1,4 @@
+import { testActivityHiddenFrom } from "../qa-visibility"
 import { z } from "zod"
 import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
@@ -48,7 +49,7 @@ defineCapability({
     focus: z.object({ objective_id: Id.optional(), plan_id: Id.optional(), q: z.string().max(80).optional() }).strict().optional(),
     limit: z.number().int().min(1).max(30).default(8),
   }).strict(),
-  handler: async (ctx, i) => buildBrief(ctx.container, ctx.tenantId!, { sections: i.sections, cursor: i.cursor, focus: i.focus, limit: i.limit }),
+  handler: async (ctx, i) => buildBrief(ctx.container, ctx.tenantId!, { sections: i.sections, cursor: i.cursor, focus: i.focus, limit: i.limit, hideApprovals: await testActivityHiddenFrom(ctx.container, ctx.actor, ctx.tenantId) }),
 })
 
 /* ------------------------------------------------------------------ memory entries */
