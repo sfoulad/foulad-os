@@ -85,20 +85,31 @@ security boundary. API clients are always validated as AI (`assisted_by: "cloud"
    `unsafe_template`, `unsafe_character` (control characters, bidi overrides U+202A-U+202E and U+2066-U+2069,
    invisible U+200B-U+200D, U+2060, U+FEFF; the marks U+200E, U+200F and U+061C stay allowed) and `forbidden_key`
    (`html`, `css`, `script`, `__proto__`, ...). Worst case tested under 50 ms.
-3. AI-assisted site patches may change only `announcement`, `seo`, `home` and `pages` (`key_not_allowed`).
+3. AI-assisted site patches may change `announcement`, `seo`, `home`, `pages`, `branding` (merged one level deep: send only
+   what changes), `navigation` and `footer` in the draft. `contact`, `social` and, inside `branding`, `store_name`,
+   `logo_url` and `favicon_url` belong to the business profile (`profile_owned_key`; change them with
+   `business.profile.update`); any other key is `key_not_allowed`. See [website-editing.md](website-editing.md).
 4. Media ids resolved from this business's library (`unknown_media`; another business's ids look the same).
 5. Full schema (`SiteConfig` merged onto the current draft exactly as `update_draft` merges; `Section`, overlay or
    copy shapes otherwise): Zod codes such as `invalid_union`, `too_big`, `unrecognized_keys`, with JSON pointers.
 6. Theme and module compatibility, which publish enforces (`unsupported_section`, `module_inactive`,
    `duplicate_slug`): issues for keys in the patch, warnings for keys it does not touch.
-7. Mobile-first limits (`text_too_long`, `too_many_items`, `limit_exceeded`, `animation_not_allowed`,
-   `section_not_generatable`): issues for AI, warnings for people.
+7. Mobile-first recommendations (`text_too_long`, `too_many_items`, `limit_exceeded`, `animation_not_allowed`) are
+   ADVISORY warnings for everyone (since 2026-12-02); an authorised merchant's explicit request may exceed them within the
+   schema maxima. `section_not_generatable` (no testimonials) stays an error for AI. The on-device generation schema keeps
+   the recommended defaults.
 8. Image URLs: each is looked up in the business's media library (an original or one of its sizes), or must already
    be an image field of the current website (`url_not_in_media_library`). Products, categories and services only the
    business's, narrowed to a vendor seat (`unknown_reference`).
 9. AI-written links: store paths (`/products…`, never `//host`) or the business's own website (verified or active
    domains, its sedra.one address); no `mailto:`, `tel:`, `http:` or other sites (`link_not_allowed`).
-10. Campaign overlay accent: text on it must reach 4.5:1 with white or near-black (`contrast_insufficient`).
+10. Accessibility (`contrast_insufficient`): a campaign overlay accent, and the site colours (text and muted text on
+    background and surface, button text on primary and accent) must reach 4.5:1: an error when an AI-assisted change sets
+    colours, a warning otherwise.
+
+`website.update_draft` with `dry_run` returns this same outcome (`valid`, `issues`, `warnings`, `normalized_patch`, ...), and
+the write is refused (400 `draft_validation_failed`) on the same `issues`; the old `errors` and `validation` fields remain
+as restatements.
 
 Warnings also include `missing_translation`, `duplicate_id` and `multiple_heroes`.
 AI-assisted SEO patches keep the merchant's other SEO settings (its image). Site patches replace whole top-level keys,

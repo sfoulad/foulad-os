@@ -10,6 +10,9 @@ import { DEVICE_MODULE } from "../../../modules/device"
 import { listTenantOrders } from "./orders"
 import { tenantInventory } from "./inventory"
 import { hasRole, hasScope, vendorScopeIn } from "../authz"
+import { draftRevision, getSite, updateDraft } from "../website"
+import { changedBy, draftOutcome, effectiveAssistedBy } from "./website"
+import { contentView, storefrontContentPatch } from "../storefront-content"
 
 /* ---------------- Promotions ---------------- */
 
@@ -214,7 +217,7 @@ const localized = z.object({ en: z.string().max(500).optional(), ar: z.string().
 defineCapability({
   name: "storefront.content.get",
   title: "Get storefront content",
-  description: "Returns the selected business's editable storefront content (announcement bar, hero texts, SEO description) and theme tokens.",
+  description: "Returns the selected business's LIVE (published) storefront content (announcement bar, hero texts, SEO description) and theme tokens. The unpublished draft is website.get.",
   action: "read",
   scope: "storefront:read",
   minRole: "viewer",
@@ -229,12 +232,13 @@ defineCapability({
 
 defineCapability({
   name: "storefront.content.update",
-  title: "Update storefront content",
-  description: "Updates bilingual storefront content (announcement, hero title/subtitle, SEO description) for the selected business. Theme colors are changed with theme_tokens (hex colors only). Supports dry_run.",
+  title: "Update storefront content (deprecated: use website.update_draft)",
+  description: "DEPRECATED: use website.update_draft. Kept for compatibility, with the same input and response plus draft fields. It no longer writes the live storefront: the announcement, hero title/subtitle, SEO description and theme colours (hex only) go into the website DRAFT through the same validation as website.update_draft (schema, content safety, colour contrast 4.5:1), and go live only when the draft is published (website.publish, a person approves). Supports dry_run.",
   action: "write",
   scope: "storefront:write",
   minRole: "manager",
   tenantScoped: true,
+  returnsUntrustedContent: true,
   input: z.object({
     announcement: localized.optional(),
     hero_title: localized.optional(),
@@ -243,19 +247,20 @@ defineCapability({
     theme_tokens: ThemeTokens.optional(),
   }).strict(),
   preview: async (ctx, input) => {
-    const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
-    return { before: { content: t.content, theme_colors: t.theme?.colors }, change: input }
+    const site = await getSite(ctx.container, ctx.tenantId!)
+    const patch = storefrontContentPatch(site.draft, input)
+    const v = await draftOutcome(ctx, { patch })
+    return { before: { content: contentView(site.draft), theme_colors: site.draft?.branding?.colors }, change: input, ...v, draft_patch_keys: Object.keys(patch), applies_to: "draft" }
   },
   handler: async (ctx, input) => {
-    const svc = ctx.container.resolve(TENANT_MODULE)
-    const t = await svc.retrieveTenant(ctx.tenantId!)
-    const { theme_tokens, ...content } = input
-    const updated = await svc.updateTenants({
-      id: t.id,
-      content: { ...(t.content ?? {}), ...content, updated_at: new Date().toISOString() },
-      ...(theme_tokens ? { theme: { ...(t.theme ?? {}), colors: { ...(t.theme?.colors ?? {}), ...theme_tokens } } } : {}),
-    })
-    return { content: updated.content, theme_colors: updated.theme?.colors }
+    const site = await getSite(ctx.container, ctx.tenantId!)
+    const patch = storefrontContentPatch(site.draft, input)
+    const v = await draftOutcome(ctx, { patch, if_revision: draftRevision(site.draft) })
+    if (!v.valid) throw new FouladError("invalid_input", "The website change did not pass validation", { reason: "draft_validation_failed", issues: v.issues, warnings: v.warnings })
+    const assisted = effectiveAssistedBy(ctx.actor)
+    const r = await updateDraft(ctx.container, ctx.tenantId!, v.normalized_patch as Record<string, unknown>, undefined, draftRevision(site.draft), { ...changedBy(ctx), ...(assisted ? { assisted_by: assisted } : {}) })
+    const d: any = r.site.draft
+    return { content: contentView(d), theme_colors: d?.branding?.colors, applies_to: "draft", published: false, draft_revision: r.revision, warnings: v.warnings, note: "Saved to the website draft. It goes live when the draft is published (website.publish)." }
   },
 })
 

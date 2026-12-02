@@ -7,8 +7,9 @@ import { FouladError } from "./errors"
 import { deprovision, edgeConfigured, provisionCustomHostname, provisionSubdomain } from "./edge"
 import { activeModules, entitlementsOf } from "./business-modules"
 import { scanUnsafe, type DraftIssue } from "./apple-fm/safety"
-import { limitIssues, limitsFor, siteLimitIssues, translationWarnings } from "./apple-fm/limits"
-import { AI_SITE_KEYS, CampaignOverlayDraft, CopyDraft, accentReadable, isAiAssisted, type AssistedBy, type GenerationTarget } from "./apple-fm/shapes"
+import { MANDATORY_LIMIT_CODES, limitIssues, limitsFor, siteLimitIssues, translationWarnings } from "./apple-fm/limits"
+import { brandingContrastIssues } from "./apple-fm/contract"
+import { AI_SITE_KEYS, PROFILE_OWNED_BRANDING_KEYS, PROFILE_OWNED_SITE_KEYS, CampaignOverlayDraft, CopyDraft, accentReadable, isAiAssisted, type AssistedBy, type GenerationTarget } from "./apple-fm/shapes"
 import { aiLinkIssues, imageUrlIssues, referenceIssues, resolveMediaIds } from "./apple-fm/resolve"
 import { LATEST, MANIFESTS, legacyTheme, manifestOf, manifestRender, resolveSite, validateStarterSections, type LegacyTheme, type PublicSite, type SiteOverlay } from "./themes"
 
@@ -477,7 +478,7 @@ export function unchangedSectionPointers(draft: any, patch: any): string[] {
  * Runs every check the update_draft dry run skips: content safety (no HTML, CSS, scripts or templates), media ids
  * resolved from the business's library and image URLs limited to it, the full website schema, theme and module
  * compatibility (what publish enforces), references to the business's own products, categories and services, and
- * the mobile-first generation limits (errors for AI-assisted changes, warnings for people). A valid result carries
+ * contrast, and the mobile-first recommendations (advisory warnings for everyone). A valid result carries
  * `normalized_patch`, which the app sends unchanged to update_draft (with assisted_by); publishing stays an approval.
  */
 export async function validateDraft(c: C, tenantId: string, input: ValidateDraftInput, scope: { vendorId?: string | null } = {}) {
@@ -518,9 +519,24 @@ export async function validateDraft(c: C, tenantId: string, input: ValidateDraft
   const existing = [draft, row?.published ?? null]
   const limitList: DraftIssue[] = []
 
+  const profileHint = "Change it with business.profile.update (the business profile is the source of truth for the public identity)"
   if (target === "site" && ai) {
-    // AI may change content only: branding, contact, social, navigation and footer stay the merchant's.
-    for (const k of Object.keys(normalized)) if (!(AI_SITE_KEYS as readonly string[]).includes(k)) issues.push({ pointer: `/${k}`, code: "key_not_allowed", message: `AI-assisted changes may only change ${AI_SITE_KEYS.join(", ")}` })
+    // AI may change content and presentation in the draft. Contact, social links, name, logo and favicon belong to the
+    // business profile; every other key is refused.
+    for (const k of Object.keys(normalized)) {
+      if ((PROFILE_OWNED_SITE_KEYS as readonly string[]).includes(k)) issues.push({ pointer: `/${k}`, code: "profile_owned_key", message: `${k} belongs to the business profile. ${profileHint}` })
+      else if (!(AI_SITE_KEYS as readonly string[]).includes(k)) issues.push({ pointer: `/${k}`, code: "key_not_allowed", message: `AI-assisted changes may only change ${AI_SITE_KEYS.join(", ")}` })
+    }
+    const b = normalized.branding
+    if (b && typeof b === "object" && !Array.isArray(b)) {
+      const cur = draft?.branding ?? {}
+      for (const k of PROFILE_OWNED_BRANDING_KEYS) if (k in b && JSON.stringify(b[k] ?? null) !== JSON.stringify(cur[k] ?? null)) issues.push({ pointer: `/branding/${k}`, code: "profile_owned_key", message: `branding.${k} belongs to the business profile. ${profileHint}` })
+      // Presentation changes are partial: branding merges onto the draft one level deep, so a colour change sends only the colour.
+      const deep = (a: any, x: any) => (a || x ? { ...(a ?? {}), ...(x ?? {}) } : undefined)
+      const merged = { ...cur, ...b, colors: deep(cur.colors, b.colors) }
+      for (const k of ["header", "gradient"]) { const d = deep(cur[k], b[k]); if (d) (merged as any)[k] = d }
+      normalized = { ...normalized, branding: merged }
+    }
     if (issues.length) return done(null)
   }
   if (target === "site") {
@@ -534,6 +550,11 @@ export async function validateDraft(c: C, tenantId: string, input: ValidateDraft
       const ids = merged.data.home.sections.map((s) => s.id).filter(Boolean)
       if (new Set(ids).size !== ids.length) warnings.push({ pointer: "/home/sections", code: "duplicate_id", message: "Section ids repeat; the server assigns new ids to the duplicates" })
       if (merged.data.home.sections.filter((s) => s.type === "hero").length > 1) warnings.push({ pointer: "/home/sections", code: "multiple_heroes", message: "More than one hero pushes products below the first screen on mobile" })
+      // Accessibility: text must reach 4.5:1. An error when an AI-assisted change sets colours; a warning otherwise.
+      if (normalized.branding) {
+        const colorsChanged = JSON.stringify(normalized.branding.colors ?? null) !== JSON.stringify(draft?.branding?.colors ?? null)
+        for (const x of brandingContrastIssues((merged.data as any).branding)) (ai && colorsChanged ? issues : warnings).push(x)
+      }
       normalized = Object.fromEntries(Object.keys(normalized).map((k) => [k, (merged.data as any)[k]]))
     }
     limitList.push(...siteLimitIssues(limits, normalized))
@@ -567,7 +588,8 @@ export async function validateDraft(c: C, tenantId: string, input: ValidateDraft
   // are a person's or a template's choice: their limit findings stay warnings so they never block the AI's edit.
   const kept = target === "site" ? unchangedSectionPointers(draft, normalized) : []
   const isKept = (p: string) => kept.some((k) => p === k || p.startsWith(`${k}/`))
-  for (const x of limitList) (ai && !isKept(x.pointer) ? issues : warnings).push(x)
+  // Mobile-first limits are advisory recommendations (warnings for everyone); only mandatory limit codes are errors for AI.
+  for (const x of limitList) (ai && MANDATORY_LIMIT_CODES.has(x.code) && !isKept(x.pointer) ? issues : warnings).push(x)
   if (!issues.length) {
     issues.push(...(await imageUrlIssues(c, tenantId, normalized, existing)))
     if (ai) issues.push(...(await aiLinkIssues(c, tenantId, normalized)))

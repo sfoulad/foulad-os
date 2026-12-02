@@ -100,13 +100,74 @@ medusaIntegrationTestRunner({
         const pub: any = await invoke(getContainer(), ai, { capability: "website.publish", tenant: ctx.t.id, input: {}, idempotency_key: "fm-publish-0001" }, { channel: "mcp" })
         expect(pub.status).toBe("pending_approval")
         // An API client cannot skip validation by declaring "manual": it is validated as AI and recorded as cloud.
-        const skip: any = await invoke(getContainer(), ai, { capability: "website.update_draft", tenant: ctx.t.id, input: { patch: { branding: row.draft.branding }, assisted_by: "manual" }, idempotency_key: "fm-skip-000001" }, { channel: "mcp" })
+        const skip: any = await invoke(getContainer(), ai, { capability: "website.update_draft", tenant: ctx.t.id, input: { patch: { contact: { phone: "+97300000000" } }, assisted_by: "manual" }, idempotency_key: "fm-skip-000001" }, { channel: "mcp" })
         expect(skip.ok).toBe(false)
-        expect(skip.error.details).toMatchObject({ reason: "draft_validation_failed", issues: [expect.objectContaining({ code: "key_not_allowed" })] })
+        expect(skip.error.details).toMatchObject({ reason: "draft_validation_failed", issues: [expect.objectContaining({ code: "profile_owned_key" })] })
         const okAi: any = await invoke(getContainer(), ai, { capability: "website.update_draft", tenant: ctx.t.id, input: { patch: { announcement: { en: "New arrivals" } }, assisted_by: "manual" }, idempotency_key: "fm-skip-000002" }, { channel: "mcp" })
         expect(okAi.ok).toBe(true)
         expect((await siteRow(ctx.t.id)).draft_changed_by).toMatchObject({ assisted_by: "cloud", type: "ai_assistant" })
         expect((await siteRow(ctx.t.id)).published_version || 0).toBe(0)
+      })
+
+      it("website editing contract: AI edits presentation in the draft, one validation outcome, content.update goes through the draft", async () => {
+        const ai = { type: "api_client" as const, id: "cl_edit_ai", scopes: "*" as const, platformAdmin: false, memberships: { [ctx.t.id]: "manager" as const } }
+        const call = async (capability: string, input: any, key: string, extra: any = {}): Promise<any> => invoke(getContainer(), ai, { capability, tenant: ctx.t.id, input, idempotency_key: key, ...extra }, { channel: "mcp" })
+        const draft0 = (await siteRow(ctx.t.id)).draft
+        const patch = {
+          branding: { colors: { primary: "#0B3D2E" }, radius: "14px", motion: "subtle" },
+          navigation: { header: [{ label: { en: "Shop" }, href: "/products" }], footer: [] },
+          announcement: { en: "Free delivery this week" },
+          home: { sections: Array.from({ length: 10 }, (_, i) => ({ type: "text", body: { en: `Block ${i}` } })) },
+        }
+        // Dry run and validate agree, and an advisory overrun is a warning.
+        const dry: any = await call("website.update_draft", { patch }, "edit-dry-000001", { dry_run: true })
+        const val: any = await call("website.validate_draft", { patch }, "edit-val-000001")
+        const pv = dry.preview ?? dry.data?.preview ?? dry
+        const vv = val.data ?? val
+        expect(pv.valid).toBe(true)
+        expect(vv.valid).toBe(true)
+        expect(pv.issues).toEqual(vv.issues)
+        expect(pv.warnings).toEqual(vv.warnings)
+        expect(pv.warnings.map((w: any) => w.code)).toContain("too_many_items")
+        expect(pv.validation.valid).toBe(pv.valid)
+        // Applied directly in one call, persisted in the draft, nothing live.
+        const saved: any = await call("website.update_draft", { patch }, "edit-save-00001")
+        expect(saved.ok).toBe(true)
+        const row = await siteRow(ctx.t.id)
+        expect(row.draft.branding.colors.primary).toBe("#0B3D2E")
+        expect(row.draft.branding.store_name).toEqual(draft0.branding.store_name)
+        expect(row.draft.navigation.header[0].href).toBe("/products")
+        expect(row.published_version || 0).toBe(0)
+        // Mandatory violations are errors, in dry run and in the write: bad contrast, external link, profile-owned contact.
+        for (const [i, bad] of [{ branding: { colors: { text: "#CCCCCC" } } }, { navigation: { header: [{ label: { en: "X" }, href: "https://evil.example" }], footer: [] } }, { contact: { phone: "+97300000000" } }].entries()) {
+          const d: any = await call("website.update_draft", { patch: bad }, `edit-bad-dry-0${i}`, { dry_run: true })
+          const p = d.preview ?? d.data?.preview ?? d
+          expect(p.valid).toBe(false)
+          expect(p.issues.length).toBeGreaterThan(0)
+          const w: any = await call("website.update_draft", { patch: bad }, `edit-bad-wr-00${i}`)
+          expect(w.ok).toBe(false)
+          expect(w.error.details.reason).toBe("draft_validation_failed")
+        }
+        // storefront.content.update (deprecated) writes the draft, never the live tenant content.
+        const tenants: any = getContainer().resolve(TENANT_MODULE)
+        const before = await tenants.retrieveTenant(ctx.t.id)
+        const cu: any = await call("storefront.content.update", { announcement: { en: "From the old tool" }, theme_tokens: { accent: "#8A5A00" } }, "edit-cu-000001")
+        expect(cu.ok).toBe(true)
+        const after = await tenants.retrieveTenant(ctx.t.id)
+        expect(after.content).toEqual(before.content)
+        expect(after.theme).toEqual(before.theme)
+        expect((await siteRow(ctx.t.id)).draft.announcement).toEqual({ en: "From the old tool" })
+        expect((await siteRow(ctx.t.id)).draft.branding.colors.accent).toBe("#8A5A00")
+        const lowContrast: any = await call("storefront.content.update", { theme_tokens: { text: "#DDDDDD" } }, "edit-cu-000002")
+        expect(lowContrast.ok).toBe(false)
+        expect((await tenants.retrieveTenant(ctx.t.id)).theme).toEqual(before.theme)
+        // Publishing is still an approval; website.schema carries the contract.
+        const pub: any = await call("website.publish", {}, "edit-pub-000001")
+        expect(pub.status).toBe("pending_approval")
+        const sch: any = await call("website.schema", { part: "contract" }, "edit-sch-000001")
+        const ec = (sch.data ?? sch).editing_contract
+        expect(ec.codes.contrast_insufficient.severity).toBe("error")
+        expect(ec.codes.too_many_items.severity).toBe("warning")
       })
 
       it("device tools are read-only and scoped to the person; routing sends Arabic on real businesses to templates", async () => {

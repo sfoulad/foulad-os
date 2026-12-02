@@ -1,8 +1,14 @@
 # Sedra changelog
 
-## Unreleased (MCP: merchant website settings as approvals)
+## Unreleased (AI website editing: presentation in the draft, one validation outcome, no live side door)
 
-- `website.update_draft` from an AI assistant or integration: changes to the merchant's own settings (`branding`, `contact`, `social`, `navigation`, `footer`) are now an approval request (a manager or owner approves in the Sedra app) instead of being refused with `key_not_allowed`. Once approved, the change gets the checks a person's edit gets (content safety, media library, schema, references). Content keys (`announcement`, `seo`, `home`, `pages`) keep the strict AI rules and apply directly. People are unchanged.
+- Additive except where noted. Contract: docs/contracts/website-editing.md (and apple-fm.md).
+- AI-assisted edits (MCP API clients and the Sedra app's on-device AI) may change presentation in the website DRAFT directly: `branding` (merged one level deep), `navigation`, `footer`, plus `announcement`, `seo`, `home`, `pages`. No per-change approval; the draft is never live and publishing stays an approval. This replaces the earlier approval design for these keys.
+- Business name, logo, favicon, contact details and social links belong to the central business profile: AI changes to them in the draft are refused with `profile_owned_key` (use `business.profile.update`, whose D10 rules apply). The profile wins when the site is rendered; the draft values stay as a fallback.
+- Validation severity split. Mandatory (errors): content safety, links (store paths or own domains), media library, schema and technical limits, references, text contrast 4.5:1 (new for site colours), data integrity. Advisory (warnings for everyone): section counts, text-length recommendations, heavy animations, carousel and featured counts. `text_too_long`, `too_many_items`, `limit_exceeded`, `animation_not_allowed` are no longer errors for AI; `section_not_generatable` stays one. The on-device generation schema keeps the recommended defaults.
+- `website.update_draft` dry run returns one outcome identical to `website.validate_draft` (`valid`, `issues`, `warnings`, `normalized_patch`); the earlier top-level `valid` that could contradict `validation.valid` is gone (`errors` and `validation` remain as restatements). The write uses the same outcome for every caller of the capability and answers 400 `draft_validation_failed` on `issues`. The Sedra app's `POST website/draft` for people is unchanged.
+- Behaviour change: `storefront.content.update` (deprecated) no longer writes the live tenant content or theme colours; it writes the website draft through the same validation and goes live only with `website.publish`. Input unchanged; response keeps `content` and `theme_colors` and adds `applies_to`, `published`, `draft_revision`, `warnings`.
+- `website.schema` returns `editing_contract` (keys, mandatory rules, advisory recommendations, media fields, every validation code with its severity); `part: "contract"` returns only it.
 
 ## Unreleased (Build 15 order subtotals, list payment summary and reconciliation paging, lane D8 P)
 

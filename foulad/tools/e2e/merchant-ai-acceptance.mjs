@@ -86,14 +86,11 @@ await check("offline payment methods: AI proposes, nothing changes until an owne
   assert(!bank.json.ok && bank.json.error?.details?.reason === "bank_details_human_only", `bank from AI ${bank.status}`)
 })
 
-await check("website merchant settings (brand, contact, navigation): AI proposes, nothing changes until approved", async () => {
+await check("website: contact details belong to the business profile (refused to AI in the draft); branding edits the draft directly", async () => {
   const g = (await ai("website.get")).json.data
-  const p = await ai("website.update_draft", { patch: { contact: { email: "qa-proposal@example.com" } }, if_revision: g.draft_revision }, true)
-  assert(p.status === 202 && p.json.status === "pending_approval", `contact proposal ${p.status} ${JSON.stringify(p.json).slice(0, 200)}`)
-  const after = (await ai("website.get")).json.data
-  assert(after.draft_revision === g.draft_revision, "draft changed before approval")
-  const rej = await http("POST", `/sedra/app/approvals/${p.json.approval_id}/decide`, { token: owner, body: { decision: "reject" } })
-  assert(rej.json.status === "rejected", JSON.stringify(rej.json).slice(0, 200))
+  const c = await ai("website.update_draft", { patch: { contact: { email: "qa-proposal@example.com" } }, if_revision: g.draft_revision }, true)
+  assert(c.status === 400 && c.json.error?.details?.reason === "draft_validation_failed" && c.json.error.details.issues.some((i) => i.code === "profile_owned_key"), `contact ${c.status} ${JSON.stringify(c.json).slice(0, 200)}`)
+  assert((await ai("website.get")).json.data.draft_revision === g.draft_revision, "draft changed by a refused write")
 })
 
 await check("business overview: per-currency sales with comparison, attention, top products, website status", async () => {
