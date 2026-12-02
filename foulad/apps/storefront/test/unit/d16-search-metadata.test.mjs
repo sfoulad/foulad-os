@@ -105,8 +105,10 @@ test("ten fixed Arabic queries return the same products as their English equival
     assert.ok(e.size >= 3, en)
     assert.deepEqual([...a].sort(), [...e].sort(), `${en} / ${ar}`)
   }
-  // Search is not indexed.
-  assert.match((await sf.get("/products?q=tea")).html, /<meta name="robots" content="noindex"\/>/)
+  // Search, sort and filter views stay crawlable pages (criterion 3 scores them for SEO) and consolidate on the list's canonical.
+  const html = (await sf.get("/products?q=tea&sort=price_low")).html
+  assert.doesNotMatch(html, /name="robots"/)
+  assert.match(html, /<link rel="canonical" href="https:\/\/store.test\/products"\/>/)
 })
 
 test("an older Core without the search route falls back to Medusa's own filter", async () => {

@@ -1,6 +1,6 @@
 import type { Child, FC } from "hono/jsx"
 import { raw } from "hono/html"
-import { money, num, loc, fmt, type Dict, type Locale } from "./i18n"
+import { money, num, loc, fmt, yearText, type Dict, type Locale } from "./i18n"
 import { FooterSite, Pic, SellerIdentity, localizedName, tx } from "./site"
 import { totalsLines } from "./totals"
 import { resolveRender, variantClasses, type RenderModel } from "./theme"
@@ -131,7 +131,7 @@ body:has(.tabbar){padding-bottom:calc(64px + env(safe-area-inset-bottom))}header
 .search-page input{font-size:18px;padding:14px 16px;border-radius:999px;margin:16px 0}h2.sub{font-size:15px;color:var(--muted);font-weight:600;margin:20px 0 8px}
 .list-nav{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}.list-nav a{display:flex;justify-content:space-between;align-items:center;min-height:52px;padding:0 16px;text-decoration:none;border-bottom:1px solid var(--line)}.list-nav a:last-child{border-bottom:0}
 .pdp{grid-template-columns:1.1fr 1fr;align-items:start}.pgallery{display:grid;grid-auto-flow:column;grid-auto-columns:100%;overflow-x:auto;scroll-snap-type:x mandatory;border-radius:var(--radius);background:var(--surface)}.pgallery figure{margin:0;position:relative;scroll-snap-align:center;aspect-ratio:1}.pgallery img{width:100%;height:100%;object-fit:cover}@media (min-width:761px){.pgallery{grid-auto-flow:row;grid-auto-columns:auto;overflow:visible;gap:12px;background:none}.pgallery figure{border-radius:var(--radius);overflow:hidden;background:var(--surface)}.pgallery figcaption,.thumbs{display:none}}.pgallery figcaption{position:absolute;bottom:10px;inset-inline-end:10px;padding:2px 10px;border-radius:999px;background:rgba(0,0,0,.55);color:#fff;font-size:12px}.pgallery .noimg{background:var(--surface)}
-@media (max-width:760px){.pgallery figure{max-height:45vh;max-height:45svh}.pgallery img{object-fit:contain}}
+@media (max-width:760px){.pgallery figure{aspect-ratio:4/3}.pgallery img{object-fit:cover}}
 .pinfo h1{font-size:clamp(22px,3.4vw,30px);margin:6px 0}.price.big{font-size:22px;margin:4px 0}.heart{font-size:24px;border:0;background:none;cursor:pointer;color:var(--text)}
 .opts{border:0;padding:0;margin:14px 0;display:flex;flex-wrap:wrap;gap:8px}.opts legend{font-weight:600;font-size:14px;margin-bottom:6px}.opts label{position:relative}.opts input{position:absolute;opacity:0}.opts span{display:inline-flex;min-height:44px;align-items:center;padding:0 16px;border:1px solid var(--line);border-radius:999px;cursor:pointer}.opts input:checked+span{border-color:var(--text);box-shadow:inset 0 0 0 1px var(--text);font-weight:600}.opts input:focus-visible+span{outline:3px solid #111;outline-offset:2px;box-shadow:0 0 0 2px #fff}.opts .off span{opacity:.45;text-decoration:line-through}
 .buybar{display:grid;grid-template-columns:1fr;gap:10px;margin:14px 0 8px}.buybar .btn{min-height:48px}.buy-now{width:100%;min-height:48px}.thumbs a{display:block;border-radius:6px;min-width:44px;min-height:44px}.desc{margin:18px 0;color:var(--text)}.ship{border-top:1px solid var(--line);padding:14px 0}.ship summary{cursor:pointer;font-weight:600}
@@ -152,7 +152,7 @@ body{font-size:calc(16px*var(--scale))}h1,h2,h3{font-family:var(--head);letter-s
 .sec-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px}.sec-head .more{font-weight:600;text-decoration:none;color:var(--primary-ink)}
 .rail{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(220px,260px);gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;padding:8px 2px 20px;margin:16px 0 32px}.rail>*{scroll-snap-align:start}
 .cats{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px;margin:16px 0}.cat{display:flex;align-items:flex-end;min-height:110px;padding:16px;border-radius:var(--radius);background:var(--grad);color:var(--on-grad);text-decoration:none;font-weight:700;font-size:17px}.cat:hover{text-decoration:underline}
-.features{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:20px;margin:16px 0}.feature{padding:20px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}.feature .ico{font-size:26px;display:block;margin-bottom:8px}.feature h3{margin:0 0 4px;font-size:17px}.feature p{margin:0}
+.features{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:20px;margin:16px 0}.feature{padding:20px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}.feature .ico{display:block;margin-bottom:8px;color:var(--text)}.feature .ico svg{display:block;width:28px;height:28px}.feature h2{margin:0 0 4px;font-size:17px}.feature p{margin:0}
 .split{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:center}.split.img-start img{order:-1}.split img{width:100%;border-radius:var(--radius);aspect-ratio:4/3;object-fit:cover}
 .gallery{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));margin:16px 0}.gallery img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:var(--radius)}.g-masonry{display:block;columns:3 220px;column-gap:12px}.g-masonry img{aspect-ratio:auto;margin-bottom:12px}.g-carousel{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(260px,80%);overflow-x:auto;scroll-snap-type:x mandatory}.g-carousel img{scroll-snap-align:center}
 .quotes{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;margin:16px 0}.quote{margin:0;padding:22px;border-radius:var(--radius);background:var(--surface);border:1px solid var(--line)}.quote blockquote{margin:0 0 10px;font-size:17px}.quote figcaption{color:var(--muted);font-weight:600}
@@ -283,7 +283,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
             <FooterSite ctx={ctx} />
             <SellerIdentity ctx={ctx} />
             <VerifiedBadge ctx={ctx} />
-            <div>© {new Date().getFullYear()} {tx(ctx.locale, ctx.business?.trading_name) || (ctx.locale === "ar" && tn.name_ar) || tn.name}{tn.demo_data !== false ? ` · ${ctx.t.demo}` : ""}</div>
+            <div>© {yearText(new Date().getFullYear(), ctx.locale)} {tx(ctx.locale, ctx.business?.trading_name) || (ctx.locale === "ar" && tn.name_ar) || tn.name}{tn.demo_data !== false ? ` · ${ctx.t.demo}` : ""}</div>
             <div class="small">{ctx.t.powered}</div>
           </div>
         </footer>
@@ -327,7 +327,7 @@ export const VerifiedBadge: FC<{ ctx: Ctx }> = ({ ctx }) => {
   const label = v.badge?.label?.[ctx.locale] ?? v.badge?.label?.en ?? ctx.t.verified
   const legal = v.legal_name?.[ctx.locale] || v.legal_name?.en
   const href = typeof v.official_registry_url === "string" && /^https:\/\//.test(v.official_registry_url) ? v.official_registry_url : null
-  const body = <><span class="vb-mark" aria-hidden="true">✓</span> <strong>{label}</strong>{legal ? <> · <bdi>{legal}</bdi></> : null}{v.licence?.reference ? <> · <bdi dir="ltr">{v.licence.reference}</bdi></> : null}</>
+  const body = <><span class="vb-mark" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg></span> <strong>{label}</strong>{legal ? <> · <bdi>{legal}</bdi></> : null}{v.licence?.reference ? <> · <bdi dir="ltr">{v.licence.reference}</bdi></> : null}</>
   return <p class="verified-badge">{href ? <a href={href} rel="noopener">{body}</a> : body}</p>
 }
 

@@ -62,7 +62,7 @@ const STATES = [
   { id: "server-error", status: 500, go: (sf) => { sf.backend.fail["/store/products"] = { status: 500, body: { message: "boom" } }; return sf.get("/products", {}) }, h: { en: "Something went wrong", ar: "حدث خطأ" }, action: "/" },
   { id: "unavailable", status: 503, go: (sf) => { sf.backend.fail["/store/sedra/tenant"] = "network"; return sf.get("/", {}) }, h: { en: "This store is temporarily unavailable", ar: "المتجر غير متاح مؤقتًا" }, action: "./", standalone: true },
   { id: "empty-cart", status: 200, go: (sf) => sf.get("/cart", {}), h: { en: "Your cart is empty", ar: "سلتك فارغة" }, action: "/products" },
-  { id: "no-results", status: 200, go: (sf) => sf.get("/products?q=zzz", {}), h: { en: "No products found", ar: "لم نجد منتجات" }, action: "/products", suggests: true },
+  { id: "no-results", status: 200, go: (sf) => sf.get("/products?q=zzz", {}), h: { en: "No products found", ar: "لم نجد منتجات" }, action: "/products", suggests: true, main: true },
   { id: "empty-category", status: 200, go: (sf) => { sf.backend.products = []; return sf.get("/products?category=pcat_1", {}) }, h: { en: "Nothing in this category yet", ar: "لا شيء في هذه الفئة بعد" }, action: "/products" },
   { id: "sold-out", status: 200, go: (sf) => sf.get("/products/sold-out-b", {}), h: { en: "Sold out", ar: "نفدت الكمية" }, action: "/products", main: true },
   { id: "option-sold-out", status: 200, go: (sf) => { sf.backend.products = [optionProduct()]; return sf.get("/products/shirt?variant=var_s", {}) }, h: { en: "This option is sold out. Choose another option above.", ar: "نفدت كمية هذا الخيار. اختر خيارًا آخر أعلاه." }, action: "/products/shirt?variant=var_m", main: true },

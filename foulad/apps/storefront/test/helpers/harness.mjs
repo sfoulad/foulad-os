@@ -23,7 +23,7 @@ export async function bundle() {
   const out = join(dir, "worker.mjs")
   await build({
     entryPoints: [fileURLToPath(new URL("../../src/index.tsx", import.meta.url))],
-    bundle: true, format: "esm", platform: "neutral", target: "es2022", outfile: out, logLevel: "silent",
+    bundle: true, format: "esm", platform: "neutral", target: "es2022", outfile: out, logLevel: "silent", external: ["node:*"],
     jsx: "automatic", jsxImportSource: "hono/jsx", mainFields: ["module", "main"], conditions: ["workerd", "worker", "import"],
   })
   const worker = (await import(pathToFileURL(out).href)).default
@@ -38,7 +38,7 @@ export async function load(file) {
   const out = join(dir, "mod.mjs")
   await build({
     entryPoints: [fileURLToPath(new URL(`../../src/${file}`, import.meta.url))],
-    bundle: true, format: "esm", platform: "neutral", target: "es2022", outfile: out, logLevel: "silent",
+    bundle: true, format: "esm", platform: "neutral", target: "es2022", outfile: out, logLevel: "silent", external: ["node:*"],
     jsx: "automatic", jsxImportSource: "hono/jsx", mainFields: ["module", "main"], conditions: ["workerd", "worker", "import"],
   })
   process.on("exit", () => rmSync(dir, { recursive: true, force: true }))

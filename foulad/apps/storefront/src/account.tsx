@@ -12,7 +12,7 @@ import { getCookie, setCookie, deleteCookie } from "hono/cookie"
 import { secureHeaders } from "hono/secure-headers"
 import { FIREBASE_SCRIPTS, PHONE_PAGE_SCRIPT, PHONE_SIGNIN_PATH, isPhoneScriptPage, newNonce, phonePageConfig, phonePageCsp, recaptchaScript } from "./phone-signin"
 import { Store, StoreApiError, type Env } from "./medusa"
-import { money, num, type Locale } from "./i18n"
+import { dateText, money, num, type Locale } from "./i18n"
 import { safeLocalPath } from "./safe-path"
 import { customerAuthV2, offeredMethods } from "./sign-in-methods"
 import { prepLabel } from "./order-prep"
@@ -69,7 +69,7 @@ const AR: typeof EN = {
 }
 export const accountText = (l: Locale) => (l === "ar" ? AR : EN)
 type T = typeof EN
-const date = (d: any, l: Locale) => new Date(d).toLocaleDateString(l === "ar" ? "ar-BH" : "en-BH", { timeZone: "Asia/Bahrain", year: "numeric", month: "short", day: "numeric" })
+const date = (d: any, l: Locale) => dateText(d, l)
 const COOKIE = { httpOnly: true, secure: true, sameSite: "Lax" as const }
 
 /* ------------------------------------------------------------------ shared components */

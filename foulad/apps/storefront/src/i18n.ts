@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks"
+
 export type Locale = "en" | "ar"
 
 const en = {
@@ -141,12 +143,40 @@ export const t = (l: Locale) => dict[l]
  * keep their order. Every number shown to a person (prices, counts, stock, quantities) goes through `num` or `money`.
  */
 const SEP: Record<string, string> = { decimal: ".", group: "," }
+
+/**
+ * One digit system per merchant (D16 criterion 7): Arabic-Indic ("arab") or Western ("latin") digits on Arabic pages,
+ * for every number and date a shopper reads. The merchant's choice (`tenant.numerals`, when Core provides it) is held
+ * per request in AsyncLocalStorage, set by context(); outside a request, and for a store that has not chosen, the
+ * default applies. English pages always use Western digits.
+ */
+export type Numerals = "arab" | "latin"
+export const DEFAULT_NUMERALS: Numerals = "arab"
+export const numeralsOf = (tenant: { numerals?: unknown } | null | undefined): Numerals => (tenant?.numerals === "latin" ? "latin" : tenant?.numerals === "arab" ? "arab" : DEFAULT_NUMERALS)
+export const numeralsStore = new AsyncLocalStorage<{ mode: Numerals }>()
+const numeralsNow = (): Numerals => numeralsStore.getStore()?.mode ?? DEFAULT_NUMERALS
+
 const cache = new Map<string, Intl.NumberFormat>()
 function formatter(locale: Locale, opts: Intl.NumberFormatOptions) {
-  const key = locale + JSON.stringify(opts)
+  const nu = numeralsNow() === "latin" ? "latn" : "arab"
+  const key = locale + nu + JSON.stringify(opts)
   let f = cache.get(key)
-  if (!f) cache.set(key, (f = new Intl.NumberFormat(locale === "ar" ? "ar-BH-u-nu-arab" : "en-BH", opts)))
+  if (!f) cache.set(key, (f = new Intl.NumberFormat(locale === "ar" ? `ar-BH-u-nu-${nu}` : "en-BH", opts)))
   return f
+}
+
+/** A calendar date in the page language and the merchant's digit system, Bahrain time. */
+export function dateText(d: string | number | Date, locale: Locale) {
+  const nu = numeralsNow() === "latin" ? "latn" : "arab"
+  return new Date(d).toLocaleDateString(locale === "ar" ? `ar-BH-u-nu-${nu}` : "en-BH", { timeZone: "Asia/Bahrain", year: "numeric", month: "short", day: "numeric" })
+}
+
+/** Arabic-Indic and Persian digits typed by a shopper to ASCII, so "٣" in a quantity field reads as 3. */
+export const asciiDigits = (s: string) => s.replace(/[٠-٩۰-۹]/g, (d) => String((d.charCodeAt(0) - (d.charCodeAt(0) >= 0x6f0 ? 0x6f0 : 0x660))))
+
+/** A year (no grouping separator) in the page language and digit system. */
+export function yearText(year: number, locale: Locale) {
+  return render(formatter(locale, { useGrouping: false, maximumFractionDigits: 0 }), year, locale)
 }
 function render(f: Intl.NumberFormat, amount: number, locale: Locale) {
   if (locale !== "ar") return f.format(amount)

@@ -20,7 +20,7 @@ const bundle = async (entry, name) => {
   const out = join(dir, `${name}.mjs`)
   await build({
     entryPoints: [fileURLToPath(new URL(`../../src/${entry}`, import.meta.url))],
-    bundle: true, format: "esm", platform: "neutral", target: "es2022", outfile: out, logLevel: "silent",
+    bundle: true, format: "esm", platform: "neutral", target: "es2022", external: ["node:*"], outfile: out, logLevel: "silent",
     jsx: "automatic", jsxImportSource: "hono/jsx", mainFields: ["module", "main"], conditions: ["workerd", "worker", "import"],
   })
   return out

@@ -7,7 +7,7 @@ import { Store, StoreApiError, resolveSite, type Env, type KeyHints } from "./me
 import { Obs, isPrivatePage, routeOf } from "./edge"
 import { readEdgeHealth, runEdgeProbe, sameSecret } from "./edge-probe"
 import { handleAddress } from "./address"
-import { t, loc, money, num, fmt, type Locale } from "./i18n"
+import { t, loc, money, num, fmt, asciiDigits, numeralsOf, numeralsStore, type Locale } from "./i18n"
 import { EmptyState, Layout, ProductCard, Totals, inStockFirst, isSoldOut, variantPrice, variantStock, type Ctx } from "./views"
 import { collectionsOf, ComingSoon, ContactActions, contactOf, localizedName, OrderingSoon, Pic, Sections, tx } from "./site"
 import { resolveRender } from "./theme"
@@ -107,6 +107,9 @@ async function context(c: C) {
   const cartId = getCookie(c, "fos_cart")
   const CART_FAILED = Symbol("cart")
   const [tenant, site, cart, verification] = await Promise.all([store.tenant(), store.site(previewToken, campaignToken), cartId ? store.cart(cartId).catch(() => CART_FAILED) : null, store.verification()])
+  // The merchant's digit system for every number and date of this request (i18n.ts).
+  const numerals = numeralsStore.getStore()
+  if (numerals) numerals.mode = numeralsOf(tenant)
   const qLang = c.req.query("lang")
   const locale: Locale = (qLang === "ar" || qLang === "en" ? qLang : (getCookie(c, "fos_lang") as Locale)) || tenant.default_locale || "en"
   // A preview link that no longer shows a campaign (expired, cancelled, wrong) is forgotten at once.
@@ -354,7 +357,7 @@ app.get("/products", async (c) => {
   const pageTitle = `${q ? ctx.t.search : heading}${pg.page > 1 ? ` · ${fmt(ctx.t.page_of, pg.page, ctx.locale).replace("{t}", num(pg.pages, ctx.locale))}` : ""} · ${ctx.tenant.name}`
   const crumbs = breadcrumbJsonLd([{ name: ctx.t.crumb_home, url: `${ctx.origin}/` }, { name: ctx.t.shop, url: `${ctx.origin}/products` }, ...(catRow ? [{ name: heading, url: `${ctx.origin}/products?category=${catRow.id}` }] : [])])
   return c.html(
-    <Layout ctx={ctx} title={pageTitle} jsonLd={crumbs} noindex={!products.length || !!q.trim() || inStockOnly || sort !== "newest"}>
+    <Layout ctx={ctx} title={pageTitle} jsonLd={crumbs} noindex={!products.length && !q.trim() && !inStockOnly && sort === "newest"}>
       <section class="hero"><h1>{heading}</h1><p>{fmt(ctx.t.results, pg.total, ctx.locale)}</p></section>
       <div class="row" style="justify-content:space-between">
         <nav class="chips" aria-label={ctx.t.categories}>
@@ -400,7 +403,7 @@ app.get("/search", async (c) => {
   const recent = (getCookie(c, "fos_recent") ?? "").split("|").filter(Boolean).slice(0, 6)
   const ar = ctx.locale === "ar"
   return c.html(
-    <Layout ctx={ctx} title={ctx.t.search} noindex>
+    <Layout ctx={ctx} title={ctx.t.search}>
       <section class="hero"><h1>{ctx.t.search}</h1></section>
       <form action="/products" method="get" role="search" class="search-page">
         <label class="sr" for="sq">{ctx.t.search}</label>
@@ -486,7 +489,7 @@ app.get("/products/:handle", async (c) => {
             <input type="hidden" name="variant_id" value={chosen?.id} />
             <div class="row">
               <label class="sr" for="qty">{ctx.t.quantity}</label>
-              <input id="qty" class="qty" type="number" name="quantity" min="1" max={String(Math.max(1, Math.min(stock, 20)))} value="1" inputmode="numeric" />
+              <input id="qty" class="qty" type="text" name="quantity" value={num(1, ctx.locale)} inputmode="numeric" pattern="[0-9٠-٩۰-۹]*" autocomplete="off" />
             </div>
             <div class="buybar">
               <span class="price mob" aria-hidden="true">{money(amount, currency, ctx.locale)}</span>
@@ -519,7 +522,7 @@ app.post("/cart/add", async (c) => {
   const f = await c.req.parseBody()
   const cart = await ensureCart(c, store, ctx.tenant.region_id)
   try {
-    await store.addItem(cart.id, String(f.variant_id), Math.max(1, Math.min(20, Number(f.quantity) || 1)))
+    await store.addItem(cart.id, String(f.variant_id), Math.max(1, Math.min(20, Number(asciiDigits(String(f.quantity ?? ""))) || 1)))
   } catch (e) {
     return c.redirect(`/cart?error=${codeOf(e)}`, 303)
   }
@@ -1004,7 +1007,7 @@ app.get("/order/:id", async (c) => {
   return c.html(
     <Layout ctx={ctx} title={`${ctx.t.order} #${o.display_id}`} noindex>
       <div class="confirm">
-        <span class="ok-mark" aria-hidden="true">✓</span>
+        <span class="ok-mark" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg></span>
         <h1>{ctx.t.order_received}</h1>
         <p>{ctx.t.order} #{o.display_id}</p>
         <ol class="timeline" aria-label={ctx.t.next_steps}>{steps.map((x, i) => <li class={i === 0 ? "done" : ""} aria-current={i === 0 ? "step" : undefined}>{x}</li>)}</ol>
@@ -1231,7 +1234,8 @@ export default {
     const e: Env = { ...env, CLIENT_IP: req.headers.get("cf-connecting-ip") ?? undefined, OBS: obs }
     let res: Response
     try {
-      res = (await handleAddress(app, req, e, ctx)) ?? (await app.fetch(req, e, ctx))
+      // One digit-system slot per request: context() fills it from the business once the tenant is read.
+      res = await numeralsStore.run({ mode: numeralsOf(null) }, async () => (await handleAddress(app, req, e, ctx)) ?? (await app.fetch(req, e, ctx)))
     } catch (err) {
       // Outside the app (address resolution): same answer as the app's unavailable page, never an internal message.
       console.error(JSON.stringify({ msg: "storefront.error", kind: err instanceof StoreApiError ? `core_${err.status}` : "error" }))

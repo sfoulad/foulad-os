@@ -1,5 +1,13 @@
 # Sedra changelog
 
+## Unreleased (D16 PR 4: Arabic and RTL consistency, accessibility and Lighthouse evidence; storefront only)
+
+- Storefront, digits (criterion 7): one digit system for every number and date on Arabic pages, set per business by `tenant.numerals` (`arab` or `latin`; Core does not send it yet, so every store uses the default, `arab`, until it does). It is held per request (AsyncLocalStorage, `nodejs_compat`) so concurrent requests never mix. The footer year, account dates and the product quantity field follow it; a quantity typed in Arabic-Indic digits is accepted. Merchant-written text (pickup address, hours) is shown as written.
+- Storefront, visual: feature icons and the verification and confirmation marks are one line-icon set (no emoji or text glyphs); product photo frames are filled on phones (`cover`, 4:3, no more small start-aligned photo); feature item titles are h2 (heading order).
+- Search, sort and filter views are ordinary crawlable pages (Lighthouse scores their SEO, and both a robots meta and a robots.txt rule fail `is-crawlable`); they consolidate on the list's canonical. An empty category stays `noindex`.
+- Evidence (criterion 3): `test/evidence/` runs axe-core 4.10 and Lighthouse 12.8.2 against a local storefront on 8 page types x EN/AR; results in `docs/evidence/d16/`. `@axe-core/playwright` 4.10.2 added as a dev dependency (open source, test only).
+- No contract, API or Core change.
+
 ## Unreleased (D16 PR 3: search, discovery, metadata and structured data)
 
 - Core, additive: `GET /store/sedra/search?q=&category_id=` (and `/store/foulad/search`) returns `{ product_ids, count, truncated }` for the publishable key's business only (`TenantScope.productIds`, published products): Arabic-aware matching over English and Arabic titles and descriptions, handle and SKU, with Arabic folding (alef forms, ya and alef maqsura, ta marbuta, diacritics, tatweel, Arabic-Indic digits). No new reason codes. Medusa's `/store/products` is unchanged. Not yet deployed: the storefront falls back to Medusa's own `q` filter while the route is absent.
