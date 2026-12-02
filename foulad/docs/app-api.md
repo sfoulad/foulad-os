@@ -118,6 +118,28 @@ All under `/sedra/app/businesses/{t}/` (`/foulad` aliases too). Writes take `ide
 
 `GET /sedra/app/website/schema` keeps every field Builds 12-15 decode. Additive per theme: `manifest_version`, `name_ar`, `description_ar`, `tags`, `limits`, `variants`; fonts add Instrument Sans, Fraunces and Readex Pro (Latin). `GET /store/sedra/site` adds `site.theme.manifest` (variants, limits, fonts); the live site uses the theme of its published version.
 
+## Website settings: appearance, logo_dark, unavailable_products (additive 2026-12-02)
+
+Three optional keys of the website configuration (`GET website`, `website.get`, `website.update_draft`, `GET website/schema`).
+They travel the existing draft, preview and publish path and need no new endpoint. **Absent = the previous behaviour**: a
+configuration without them parses, saves, publishes and renders exactly as before, and Core never writes a default into an
+existing merchant's draft or published version. The one exception is `appearance`, whose absent value is now light
+(owner decision 2026-12-02; see below).
+
+| Key (JSON pointer) | Type | Default when absent | Meaning |
+| --- | --- | --- | --- |
+| `branding.appearance` (`/branding/appearance`) | `"light"` \| `"dark"` \| `"system"` | `light` | Colour appearance of the storefront. `light`: always light. `dark`: always dark. `system`: follows the shopper's device (the earlier automatic behaviour). Set on the page root as `data-theme`. There is no shopper-facing toggle. |
+| `branding.logo_dark` (`/branding/logo_dark`) | https URL or `null` (a media-library URL, the same shape as `branding.logo_url`) | none | Logo for dark surfaces. Used when the storefront is dark (`dark`, or `system` on a dark device) and set. Without it the regular logo is shown on a light plate where the header follows the page background, so it stays visible. Not owned by the business profile (the profile still owns `logo_url`); AI-assisted changes may set it in the draft like any media field (`image_media_id` is not needed: it takes the library URL). |
+| `catalog.unavailable_products` (`/catalog/unavailable_products`) | `"hide"` \| `"end"` \| `"show"` | `show` | What the storefront does with products that cannot be bought now. `show`: the earlier behaviour (available first in listings; hand-picked collections keep the merchant's order). `end`: sold-out products come after available ones on every surface. `hide`: sold-out products are left out of listings, search, collection rails, related products and the featured grid; a rail left empty is omitted. |
+
+Rules:
+
+- **Appearance default.** Stores with no `branding.appearance` render light. A phone in dark mode no longer turns such a store dark. A store that wants the earlier behaviour sets `system`. Apple: show the three values in the website editor's appearance control, with "Light" selected when the value is absent, and write the value only when the merchant changes it.
+- **Direct product URLs** (`/products/<handle>`) keep working for sold-out products and show the sold-out state, whatever `unavailable_products` says. Checkout still refuses unavailable stock. Real stock is never changed by this setting. The setting hides products from storefront browsing only; the app, the API and the MCP tools still show every product.
+- **Draft, preview, publish.** The keys are part of `draft`, `published`, `website.diff` (`catalog` is listed under `settings`; `branding` already was) and rollback snapshots. `website.update_draft` merges `branding` one level deep, so send only `{"branding": {"appearance": "dark"}}`; `catalog` is a whole top-level key (`{"catalog": {"unavailable_products": "hide"}}`). Both are accepted from AI-assisted callers (`AI_SITE_KEYS` gains `catalog`). Clear an optional key by sending `null` for `logo_dark` or by removing the key from the draft.
+- **Validation.** Unknown values are refused with the usual `validation` issues (pointer `/branding/appearance`, `/catalog/unavailable_products`); `logo_dark` must be an https URL from the business's media library (`url_not_in_media_library` otherwise, as for `logo_url`).
+- **Older clients** (Apple builds that predate these keys) keep working: they ignore unknown keys when reading and, when they send a whole `branding` or draft back, should preserve keys they do not know (the `website.update_draft` contract already says to send the whole top-level key).
+
 ## Website unpublish and republish (D8, additive 2026-12-01)
 
 Contract: `docs/contracts/website-unpublish.md`. Under `/sedra/app/businesses/{t}/website` (`/foulad` aliases too).

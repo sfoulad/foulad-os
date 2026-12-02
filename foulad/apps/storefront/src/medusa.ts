@@ -193,11 +193,11 @@ export class Store {
    * Products: the catalog read (no stock fields) may be cached; availability (inventory_quantity, manage_inventory)
    * is always read live and uncached, in parallel, with the same filters, and merged in (withLiveStock).
    */
-  async products(regionId: string, q: { q?: string; category_id?: string; order?: string; limit?: number; offset?: number; handle?: string; ids?: string[] } = {}) {
+  async products(regionId: string, q: { q?: string; category_id?: string | string[]; order?: string; limit?: number; offset?: number; handle?: string; ids?: string[] } = {}) {
     const query = (fields: string) => {
       const p = new URLSearchParams({ region_id: regionId, limit: String(q.limit ?? 24), offset: String(q.offset ?? 0), fields })
       if (q.q) p.set("q", q.q)
-      if (q.category_id) p.append("category_id[]", q.category_id)
+      for (const cid of [q.category_id ?? []].flat()) p.append("category_id[]", cid)
       if (q.order) p.set("order", q.order)
       if (q.handle) p.set("handle", q.handle)
       for (const id of q.ids ?? []) p.append("id[]", id)

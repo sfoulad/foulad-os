@@ -91,6 +91,11 @@ Products show the merchant's own photos; a product without one shows the theme's
 Profile-owned keys (business name, logo, favicon, contact, social) keep their existing rule: edited through
 `business.profile.update`, refused for AI in the draft (`profile_owned_key`).
 
+Added 2026-12-02 (additive, optional): `branding.appearance` (`light` | `dark` | `system`; absent = light),
+`branding.logo_dark` (https media URL; the regular logo is used on a light plate when absent) and
+`catalog.unavailable_products` (`hide` | `end` | `show`; absent = show). Contract, defaults and the "absent = previous
+behaviour" rule: `docs/app-api.md`, "Website settings: appearance, logo_dark, unavailable_products".
+
 ## 3. Theme switching preserves content
 
 `website.apply_template` gains two optional inputs: `mode` (`replace`, the default and the first-setup behaviour, or

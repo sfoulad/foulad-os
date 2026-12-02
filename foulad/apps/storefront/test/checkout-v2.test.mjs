@@ -32,14 +32,23 @@ const header = (c) => c.headers["x-sedra-checkout-confirmation"]
 test("store sign-in (v2): mobile number first, Apple and Google, no email, no password, no guest; the cart is said to be kept", async () => {
   const sf = await storefront()
   sf.backend.providers = V2
+  // One screen: with the mobile number offered the store goes straight to it (the central page keeps the cart note and the return path).
+  const go = await sf.get("/account/login?next=%2Fcheckout", { cookie: "fos_cart=cart_1" })
+  assert.equal(go.status, 303); assert.equal(go.location, "/account/via/phone?next=%2Fcheckout")
+  // Apple and Google alone (no mobile number): the store shows them, with the cart note, and no dead terms link.
+  sf.backend.providers = { ...V2, phone: false }
   const r = await sf.get("/account/login?next=%2Fcheckout", { cookie: "fos_cart=cart_1" })
   assert.equal(r.status, 200)
-  assert.match(r.html, /href="\/account\/via\/phone\?next=%2Fcheckout"/)
+  assert.doesNotMatch(r.html, /\/account\/via\/phone/)
   assert.match(r.html, /href="\/account\/via\/apple\?next=%2Fcheckout"/); assert.match(r.html, /href="\/account\/via\/google\?next=%2Fcheckout"/)
-  assert.doesNotMatch(r.html, /password=1|\/account\/register|name="email"|continue as guest/i)
+  assert.doesNotMatch(r.html, /password=1|\/account\/register|name="email"|continue as guest|href="\/pages\/(terms|privacy)"/i)
   assert.match(r.text, /Your cart is saved/)
   const ar = await sf.get("/account/login", { lang: "ar" })
   assert.match(ar.text, /سجّل الدخول للمتابعة/); assert.doesNotMatch(ar.text, /كضيف|كلمة المرور/)
+  // A failed return from the central sign-in shows the choices with a plain sentence instead of bouncing again.
+  sf.backend.providers = V2
+  const failed = await sf.get("/account/login?error=1")
+  assert.equal(failed.status, 200); assert.match(failed.text, /We could not sign you in/)
 })
 
 test("store sign-in via phone goes to the central page with the merchant's country and a cart hint, and remembers where to come back to", async () => {
