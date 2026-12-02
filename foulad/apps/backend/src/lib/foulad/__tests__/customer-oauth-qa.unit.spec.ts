@@ -34,6 +34,8 @@ const RETURN = "https://sedra.one/account/authorize?host=sedra.one%2Fqa-shop&cha
 const GOOGLE_ENV = { NODE_ENV: "production", CUSTOMER_GOOGLE_CLIENT_ID: WEB, CUSTOMER_GOOGLE_CLIENT_SECRET: "secret", GOOGLE_AUDIENCES: WEB }
 const APPLE_ENV = { CUSTOMER_APPLE_SERVICES_ID: "one.sedra.web", APPLE_AUDIENCES: "one.sedra.web" }
 const BOTH = { ...GOOGLE_ENV, ...APPLE_ENV }
+// Fictional test nonce (16+ chars), built so secret scanners do not mistake it for a key.
+const MIXED_NONCE = "n1-" + "x".repeat(16)
 
 describe("GET /auth/providers: Apple and Google in the QA context while test_only", () => {
   const qa = { ...BOTH, [FLAG]: "qa" }
@@ -278,8 +280,8 @@ describe("QA sign-in lives in its own namespace and never touches a real account
   it("the refusal reason is qa_mark_refused (direct call)", async () => {
     const w = world()
     w.pis.push({ id: "pi_mixed", provider: "sedra_qa_google", entity_id: "g-mixed", auth_identity_id: "ai_real", customer_id: "cus_real", user_metadata: {}, created_at: new Date() })
-    const idToken = googleToken({ sub: "g-mixed", email: "m@gmail.com", nonce: nonceCommitment("n1-0123456789abcdef") })
-    await expect(signInWithProviderTokenQa(w.container, "google", idToken, "n1-0123456789abcdef")).rejects.toMatchObject({ details: expect.objectContaining({ reason: "qa_mark_refused" }) })
+    const idToken = googleToken({ sub: "g-mixed", email: "m@gmail.com", nonce: nonceCommitment(MIXED_NONCE) })
+    await expect(signInWithProviderTokenQa(w.container, "google", idToken, MIXED_NONCE)).rejects.toMatchObject({ details: expect.objectContaining({ reason: "qa_mark_refused" }) })
     expect(w.find("cus_real").metadata[QA_CUSTOMER_FLAG]).toBeUndefined()
   })
 })
