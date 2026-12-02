@@ -200,7 +200,11 @@ export function isSameOriginPost(request: Request, origin: string) {
 
 export type PageScripts = "none" | "google" | "apple" | "google_apple" | "phone"
 export const FIREBASE_VERSION = "10.14.1"
-export const FIREBASE_SCRIPTS = [`https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-app-compat.js`, `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-auth-compat.js`]
+/**
+ * Phone page (ADR 0018): Core sends the SMS, so no Firebase Auth. Only the Firebase app and App Check builds (for the
+ * App Check token) and Google's reCAPTCHA Enterprise loader.
+ */
+export const FIREBASE_SCRIPTS = [`https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-app-compat.js`, `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-app-check-compat.js`]
 export const GOOGLE_GSI = "https://accounts.google.com/gsi/client"
 
 /** Page languages of the authorization pages. */
@@ -220,10 +224,11 @@ export function csp(scripts: PageScripts, origin: string, locale: Locale = "en")
   const src = [
     ...(google ? [GOOGLE_GSI] : []),
     ...(apple ? [appleJsUrl(locale)] : []),
-    ...(phone ? [...FIREBASE_SCRIPTS, `${origin}/authorize/phone.js`, "https://www.google.com/recaptcha/", "https://www.gstatic.com/recaptcha/", "https://apis.google.com/js/api.js"] : []),
+    ...(phone ? [...FIREBASE_SCRIPTS, `${origin}/authorize/phone.js`, "https://www.google.com/recaptcha/", "https://www.gstatic.com/recaptcha/"] : []),
   ]
-  const frames = [...(google ? ["https://accounts.google.com/gsi/"] : []), ...(phone ? ["https://www.google.com/recaptcha/", "https://recaptcha.google.com/recaptcha/", "https://*.firebaseapp.com/__/auth/"] : [])]
-  const connect = [...(google ? ["https://accounts.google.com/gsi/"] : []), ...(phone ? ["https://identitytoolkit.googleapis.com", "https://securetoken.googleapis.com", "https://www.googleapis.com"] : [])]
+  const frames = [...(google ? ["https://accounts.google.com/gsi/"] : []), ...(phone ? ["https://www.google.com/recaptcha/", "https://recaptcha.google.com/recaptcha/"] : [])]
+  // App Check web SDK (@firebase/app-check 0.8.8, firebase 10.14.1) exchanges tokens at content-firebaseappcheck.
+  const connect = [...(google ? ["https://accounts.google.com/gsi/"] : []), ...(phone ? ["https://content-firebaseappcheck.googleapis.com", "https://www.google.com/recaptcha/"] : [])]
   return [
     "default-src 'none'",
     "img-src https://media.sedra.one https://*.gstatic.com https://*.googleusercontent.com data:",

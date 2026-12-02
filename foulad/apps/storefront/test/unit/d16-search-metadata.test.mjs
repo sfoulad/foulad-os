@@ -48,7 +48,7 @@ test("pagination: 60 products reach the shopper in 3 pages of 24, 24 and 12, eac
   // A page past the end is the last page; junk is the first.
   assert.equal(handles((await sf.get("/products?page=99")).html).length, 12)
   assert.equal(handles((await sf.get("/products?page=abc")).html).length, 24)
-  assert.ok((await sf.get("/products?page=2", { lang: "ar" })).text.includes("صفحة ٢ من ٣"))
+  assert.ok((await sf.get("/products?page=2", { lang: "ar" })).text.includes("صفحة 2 من 3"))
 })
 
 test("in-stock filter returns exactly the in-stock products and keeps its state across pages", async () => {

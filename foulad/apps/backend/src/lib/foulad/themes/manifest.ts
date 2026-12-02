@@ -53,6 +53,10 @@ export const ThemeManifest = z.object({
     button_style: z.enum(["rounded", "pill", "square"]).optional(),
     type_scale: z.enum(["compact", "comfortable", "large"]).optional(),
     motion: z.enum(["none", "subtle", "expressive"]).optional(),
+    /** Section rhythm token (Website Studio): the gap between sections. Added with the Sedra theme; optional. */
+    spacing: z.enum(["compact", "comfortable", "spacious"]).optional(),
+    /** Artwork set of the Sedra theme (storefront art.tsx). Optional; other themes leave it out. */
+    art: z.enum(["retail", "cafe", "beauty", "services", "fashion"]).optional(),
   }).strict(),
   variants: Variants,
   limits: z.object({

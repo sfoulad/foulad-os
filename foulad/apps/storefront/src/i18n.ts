@@ -35,7 +35,7 @@ const en = {
   test: "test", review_order: "Review order", not_paid_until: "Your order is not marked paid until the store receives the payment.",
   summary: "Summary", enter_address: "Enter the address", order_received: "Order received", payment_pending: "Payment pending",
   follow_instructions: "Follow the payment instructions below. Your order is not marked paid until the store receives it.",
-  view_order: "View order", not_found: "We could not find this page.", skip: "Skip to content",
+  view_order: "View order", not_found: "We could not find this page.", skip: "Skip to content", announcement: "Announcement",
   preview: "Preview: these changes are not published yet.", main_nav: "Main", tab_nav: "Navigation", home: "Home", browse: "Browse",
   switch_lang: "التبديل إلى العربية", footer_nav: "Footer", social: "Social", faq: "Frequently asked questions", contact_us: "Contact us",
   err_404: "Page not found", err_500: "Something went wrong", err_503: "We will be right back", error_unavailable: "The store is busy for a moment. Please try again.", error_pending: "Your order may already be placed. Check your email or your account before you try again.",
@@ -101,7 +101,7 @@ const ar: typeof en = {
   test: "تجريبي", review_order: "مراجعة الطلب", not_paid_until: "لن يُسجَّل الطلب كمدفوع حتى يستلم المتجر المبلغ.",
   summary: "الملخص", enter_address: "أدخل العنوان", order_received: "تم استلام طلبك", payment_pending: "الدفع معلّق",
   follow_instructions: "اتبع تعليمات الدفع أدناه. لن يُسجَّل الطلب كمدفوع حتى يستلم المتجر المبلغ.",
-  view_order: "عرض الطلب", not_found: "لم نعثر على هذه الصفحة.", skip: "انتقل إلى المحتوى",
+  view_order: "عرض الطلب", not_found: "لم نعثر على هذه الصفحة.", skip: "انتقل إلى المحتوى", announcement: "إعلان",
   preview: "معاينة: هذه التغييرات لم تُنشر بعد.", main_nav: "القائمة الرئيسية", tab_nav: "التنقل", home: "الرئيسية", browse: "تصفح",
   switch_lang: "Switch to English", footer_nav: "تذييل الصفحة", social: "التواصل الاجتماعي", faq: "الأسئلة الشائعة", contact_us: "تواصل معنا",
   err_404: "الصفحة غير موجودة", err_500: "حدث خطأ", err_503: "سنعود خلال لحظات", error_unavailable: "المتجر مشغول للحظات. يرجى المحاولة مرة أخرى.", error_pending: "ربما تم تسجيل طلبك بالفعل. تحقق من بريدك الإلكتروني أو حسابك قبل المحاولة مرة أخرى.",
@@ -147,13 +147,15 @@ export const t = (l: Locale) => dict[l]
 const SEP: Record<string, string> = { decimal: ".", group: "," }
 
 /**
- * One digit system per merchant (D16 criterion 7): Arabic-Indic ("arab") or Western ("latin") digits on Arabic pages,
- * for every number and date a shopper reads. The merchant's choice (`tenant.numerals`, when Core provides it) is held
- * per request in AsyncLocalStorage, set by context(); outside a request, and for a store that has not chosen, the
- * default applies. English pages always use Western digits.
+ * One digit system per merchant (D16 criterion 7): Western ("latin", 0-9) or Arabic-Indic ("arab") digits on Arabic
+ * pages, for every number and date a shopper reads. Owner decision 2026-12-02: the default is Western in English AND
+ * Arabic; Arabic-Indic is an optional per-business preference. The merchant's choice (`tenant.numerals`, sent by Core
+ * from the tenant settings) is held per request in AsyncLocalStorage, set by context(); outside a request, and for a
+ * store that has not chosen, the default applies. English pages always use Western digits. The decimal point stays ASCII
+ * "." and BHD keeps three decimals in both modes.
  */
 export type Numerals = "arab" | "latin"
-export const DEFAULT_NUMERALS: Numerals = "arab"
+export const DEFAULT_NUMERALS: Numerals = "latin"
 export const numeralsOf = (tenant: { numerals?: unknown } | null | undefined): Numerals => (tenant?.numerals === "latin" ? "latin" : tenant?.numerals === "arab" ? "arab" : DEFAULT_NUMERALS)
 export const numeralsStore = new AsyncLocalStorage<{ mode: Numerals }>()
 const numeralsNow = (): Numerals => numeralsStore.getStore()?.mode ?? DEFAULT_NUMERALS

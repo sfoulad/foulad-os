@@ -74,7 +74,8 @@ const en = {
   // email code
   codeTitle: "Enter your code", checkEmail: "Check your email", sentCode: (e: string) => `We sent a 6-digit code to <strong dir="ltr">${e}</strong>. It is valid for 10 minutes.`, code: "Code", signIn: "Sign in",
   // phone
-  mobile: "Mobile number", sendCodeBtn: "Send code", sendFirst: "Send the code first",
+  mobile: "Mobile number", sendCodeBtn: "Send code", sendFirst: "Send the code first", phoneSendFailed: "The code could not be sent.",
+  sentSms: (p: string) => `We sent a 6-digit code to <strong dir="ltr">${p}</strong>. It is valid for 10 minutes.`,
   // client
   appWants: "An app wants to connect to your Sedra business.", verified: "Verified", verifiedSub: "Checked against the app's published client metadata and return address",
   unverifiedAt: "Unverified app published at", cimd: "Client ID Metadata Document", unverifiedSelf: (h: string) => `Unverified app: name provided by the app itself. It returns to <strong>${h}</strong>`,
@@ -133,7 +134,8 @@ const ar: Strings = {
   appleCancelled: "تم إلغاء تسجيل الدخول عبر Apple. اختر طريقة لتسجيل الدخول للمتابعة.", appleIncomplete: "لم يكتمل تسجيل الدخول عبر Apple. حاول مرة أخرى.", appleFailed: "تعذّر تسجيل الدخول عبر Apple.",
   phoneFailed: "تعذّر تسجيل الدخول بالجوال.", codeInvalid: "هذا الرمز غير صالح أو منتهي الصلاحية أو استُخدم من قبل.",
   codeTitle: "أدخل الرمز", checkEmail: "تحقّق من بريدك الإلكتروني", sentCode: (e: string) => `أرسلنا رمزًا من 6 أرقام إلى <strong dir="ltr">${e}</strong>. الرمز صالح لمدة 10 دقائق.`, code: "الرمز", signIn: "تسجيل الدخول",
-  mobile: "رقم الجوال", sendCodeBtn: "أرسل الرمز", sendFirst: "أرسل الرمز أولًا",
+  mobile: "رقم الجوال", sendCodeBtn: "أرسل الرمز", sendFirst: "أرسل الرمز أولًا", phoneSendFailed: "تعذّر إرسال الرمز.",
+  sentSms: (p: string) => `أرسلنا رمزًا من 6 أرقام إلى <strong dir="ltr">${p}</strong>. الرمز صالح لمدة 10 دقائق.`,
   appWants: "يطلب تطبيق الربط بنشاطك التجاري في سيدرا.", verified: "موثّق", verifiedSub: "تم التحقق منه عبر بيانات التطبيق المنشورة وعنوان العودة",
   unverifiedAt: "تطبيق غير موثّق منشور على", cimd: "Client ID Metadata Document", unverifiedSelf: (h: string) => `تطبيق غير موثّق: الاسم مقدَّم من التطبيق نفسه. يعود إلى <strong>${h}</strong>`,
   nameByApp: "الاسم كما قدّمه التطبيق:", returnsTo: "يعود إلى:", loopback: "يعود هذا إلى تطبيق على هذا الجهاز. تابع فقط إذا بدأت الربط بنفسك.",

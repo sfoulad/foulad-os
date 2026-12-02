@@ -1,5 +1,6 @@
 import { WEBSITE_MODULE } from "../../../modules/website"
 import { BOOKING_MODULE } from "../../../modules/booking"
+import { PLATFORM_MEDIA_BASE } from "../themes/presets"
 import type { DraftIssue } from "./safety"
 import { toPointer } from "./safety"
 
@@ -44,7 +45,7 @@ export async function resolveMediaIds(c: C, tenantId: string, value: unknown, ba
   return { value: copy, issues }
 }
 
-const IMAGE_KEYS = new Set(["image_url", "logo_url", "favicon_url"])
+const IMAGE_KEYS = new Set(["image_url", "image_mobile_url", "logo_url", "favicon_url"])
 /** Image URLs in a value (image fields, and `url` of gallery images), with their paths. */
 function imageUrls(value: unknown) {
   const found: Array<{ url: string; path: Array<string | number> }> = []
@@ -66,7 +67,8 @@ const mediaCandidates = (u: string) => { const m = /^(.*)-w\d{2,4}\.webp$/.exec(
  */
 export async function imageUrlIssues(c: C, tenantId: string, value: unknown, existing: unknown[], base: Array<string | number> = []) {
   const known = new Set(existing.flatMap((x) => imageUrls(x).map((f) => f.url)))
-  const unknown = imageUrls(value).filter((f) => !known.has(f.url))
+  // The Sedra theme's own default photographs (platform-owned) are always allowed, so a Studio can restore a default.
+  const unknown = imageUrls(value).filter((f) => !known.has(f.url) && !f.url.startsWith(PLATFORM_MEDIA_BASE))
   if (!unknown.length) return []
   const candidates = [...new Set(unknown.flatMap((f) => mediaCandidates(f.url)))]
   const assets: any[] = await c.resolve(WEBSITE_MODULE).listMediaAssets({ tenant_id: tenantId, url: candidates }, { take: candidates.length, select: ["url"] })

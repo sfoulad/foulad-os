@@ -312,6 +312,28 @@ describe("spending controls and abuse limits (nothing is sent once a limit is re
     for (let i = 0; i < 2; i++) await expect(start(c2, bh())).rejects.toMatchObject({ details: { reason: "provider_error" } })
     await expect(start(c2, bh())).rejects.toMatchObject({ details: { reason: "sms_daily_limit_reached" } })
   })
+  it("junk without a verified IP uses only its own share of the daily assessment cap; verified shoppers keep the rest", async () => {
+    const c = container({ sms_enabled: true, burst_limit: 100, daily_limit: 100, monthly_limit: 300, per_ip_hour: 100, per_ip_day: 100, unattributed_per_hour: 200, assessments_per_day: 10, assessments_unattributed_per_hour: 1000, assessments_unattributed_per_day: 4 })
+    firebase({ assess: () => ({ status: 200, json: { tokenProperties: { valid: false } } }) })
+    for (let i = 0; i < 4; i++) await expect(start(c, bh(), LIVE, { ip: null })).rejects.toMatchObject({ details: { reason: "captcha_failed" } })
+    const fb = firebase()
+    await expect(start(c, bh(), LIVE, { ip: null })).rejects.toMatchObject({ details: { reason: "ip_rate_limited" } }) // its share is used up
+    for (let i = 0; i < 6; i++) await expect(start(c, bh())).resolves.toBeTruthy() // the other 6 of the 10 stay available
+    expect(fb.assessments()).toHaveLength(6)
+    await expect(updatePhoneSmsSettings(c, "admin", { assessments_unattributed_per_day: 6 }, "too large")).rejects.toMatchObject({ details: { reason: "unattributed_share_too_large" } })
+  })
+  it("settings saved before the unattributed share existed still get at most half of a lowered daily cap", async () => {
+    // A stored value without assessments_unattributed_per_day (saved before 81da8e8d) and a lowered daily cap.
+    const rows = [{ id: "oset_1", key: "shopper_phone_sms", value: { value: { sms_enabled: true, assessments_per_day: 100 } } }]
+    const legacy = { resolve: (k: string) => { if (k === ONBOARDING_MODULE) return { listOnboardingSettings: async (f: any) => rows.filter((r) => !f?.key || r.key === f.key), listOnboardingSettingRevisions: async () => [] }; if (k === "logger") return { info() {}, warn() {}, error() {} }; throw new Error(`no ${k}`) } }
+    const { settings } = await loadPhoneSmsSettings(legacy)
+    expect(settings.assessments_per_day).toBe(100)
+    expect(settings.assessments_unattributed_per_day).toBe(50)
+    rows[0].value.value = { sms_enabled: true, assessments_per_day: 40 } as any
+    expect((await loadPhoneSmsSettings(legacy)).settings.assessments_unattributed_per_day).toBe(20)
+    rows[0].value.value = { sms_enabled: true } as any                        // defaults: 60 of 300, unchanged
+    expect((await loadPhoneSmsSettings(legacy)).settings.assessments_unattributed_per_day).toBe(60)
+  })
   it("assessments per verified IP are durable counters (per hour), separate from the SMS slots", async () => {
     const c = container({ sms_enabled: true, burst_limit: 100, per_ip_hour: 100, per_ip_day: 100, assessments_per_ip_hour: 3 })
     firebase({ assess: () => ({ status: 200, json: { tokenProperties: { valid: false } } }) })
@@ -337,7 +359,8 @@ describe("spending controls and abuse limits (nothing is sent once a limit is re
     await expect(start(c, bh(), LIVE, { ip: null })).rejects.toMatchObject({ details: { reason: "ip_rate_limited" } }) // web, unattributed: full
     setAppCheckVerifierForTests(async () => ({ sub: IOS_APP }))
     const ios = { ...CAPTCHA, client: "ios" as const }
-    const env = LIVE
+    // iOS tokens are assessed with the iOS site key (merchant-phone-core-sms).
+    const env = { ...LIVE, SEDRA_PHONE_RECAPTCHA_IOS_SITE_KEY: "ios-site-key" }
     await expect(start(c, bh(), env, { ip: null, recaptcha: ios })).resolves.toBeTruthy()
     await expect(start(c, bh(), env, { ip: null, recaptcha: ios })).resolves.toBeTruthy()
     await expect(start(c, bh(), env, { ip: null, recaptcha: ios })).rejects.toMatchObject({ details: { reason: "ip_rate_limited" } })
@@ -394,12 +417,13 @@ describe("spending controls and abuse limits (nothing is sent once a limit is re
 
 describe("public-key lockdown: production only once no client key can send SMS around Core", () => {
   const on = { sms_enabled: true, daily_limit: 10, monthly_limit: 300 }, closed = { open_until: null }
-  it("classifies the probe: API restriction or a deleted key is a proof; a forgeable referrer or app restriction is not", async () => {
+  it("classifies the probe: only an API restriction is a proof; an invalid key, or a forgeable referrer or app restriction, is not", async () => {
     const answer = (status: number, json: any) => { setIdentityToolkitTransportForTests(async () => ({ status, json: async () => json })) }
     answer(KEY_BLOCKED.status, KEY_BLOCKED.json)
     expect((await probePublicKey("k")).result).toBe("blocked")
+    // An invalid key proves nothing: Core's copy may be mistyped or stale while the real key is open.
     answer(400, { error: { code: 400, message: "API key not valid. Please pass a valid API key.", details: [{ reason: "API_KEY_INVALID" }] } })
-    expect((await probePublicKey("k")).result).toBe("blocked")
+    expect(await probePublicKey("k")).toEqual({ result: "not_proven", detail: "API_KEY_INVALID" })
     answer(403, { error: { code: 403, message: "Requests from referer <empty> are blocked.", details: [{ reason: "API_KEY_HTTP_REFERRER_BLOCKED" }] } })
     expect((await probePublicKey("k")).result).toBe("not_proven")
     answer(403, { error: { code: 403, message: "Requests from this iOS client application <empty> are blocked.", details: [{ reason: "API_KEY_IOS_APP_BLOCKED" }] } })
@@ -442,10 +466,11 @@ describe("public-key lockdown: production only once no client key can send SMS a
     const { warnings } = await adminUpdatePhoneSms(c, "admin", { sms_enabled: true }, "try", LIVE)
     expect(warnings).toContain("public_key_open")
   })
-  it("merchant phone flows that still send from the client block production (until they move to Core, #81)", async () => {
+  it("merchant phone verification sends through Core (#81), so it no longer blocks production; the key proof still does", async () => {
     setKeyLockdownForTests("locked", LIVE)
-    expect(phoneMode({ ...LIVE, SEDRA_PHONE_VERIFICATION: "1" }, on, closed).reasons).toEqual(["merchant_phone_uses_client_sdk"])
-    expect(customerAuthStatus({ ...LIVE, SEDRA_PHONE_VERIFICATION: "1" }, { loaded_at: Date.now(), sms_enabled: true, daily_limit: 10, monthly_limit: 300, breaker_open_until: null }).phone.production).toBe(false)
+    expect(phoneMode({ ...LIVE, SEDRA_PHONE_VERIFICATION: "1" }, on, closed).reasons).toEqual([])
+    setKeyLockdownForTests("open", LIVE)
+    expect(phoneMode({ ...LIVE, SEDRA_PHONE_VERIFICATION: "1" }, on, closed, undefined, "merchant").reasons).toEqual(["public_key_open"])
   })
 })
 

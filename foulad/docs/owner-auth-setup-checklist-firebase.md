@@ -176,18 +176,22 @@ settings shows each app's API key; Google Cloud > Credentials lists them.
   Firebase App Check API (the web App Check token exchange) and anything else in use.
 - **iOS key** (if one exists): remove the Identity Toolkit API as well while no app uses Firebase phone auth.
 
-**Only after** the merchant phone flows have moved to Core (follow-up PR `feat/merchant-phone-core-sms`). Before
-doing this, confirm with Core:
-- the merchant phone flows have moved to the Core-proxied path. `/me/phone` and the MCP gateway phone page use the
-  Firebase JS SDK with the web key when `SEDRA_PHONE_VERIFICATION=1`. They are off in production today, but would
-  break and would bypass Core's limits;
-- `curl -s https://api.sedra.one/sedra/app/auth/providers` shows `phone.available: false`.
+**Only after** PR `feat/merchant-phone-core-sms` is deployed: merchant `/me/phone`, merchant phone sign-in and the MCP
+phone page then use Core-sent SMS, and no Sedra client calls Identity Toolkit. Before doing this, confirm with Core:
+- the deployed Core has `POST /sedra/app/auth/phone/start` and `/verify`, and `GET /sedra/app/auth/providers` returns
+  `phone.start` and no `phone.web` (no Firebase web configuration at all);
+- `GET https://mcp.sedra.one/authorize/phone?...` loads no `firebase-auth` script and its CSP names no
+  `identitytoolkit.googleapis.com` or `securetoken.googleapis.com`;
+- the Sedra iOS app build in use sends no Identity Toolkit requests (it ships FirebaseAppCheck only, no FirebaseAuth).
 
 Core checks this step itself: phone stays `test_only` until every public key Core knows (`FIREBASE_WEB_API_KEY`,
 `FIREBASE_IOS_API_KEY`, `FIREBASE_PUBLIC_API_KEYS` on Railway) answers a probe with `API_KEY_SERVICE_BLOCKED`. The
 probe sends an empty request (no number, never an SMS). A key restricted only by HTTP referrer or iOS bundle id does
-NOT pass: those are headers anyone can forge. See `public_key_lockdown` in `GET /admin/sedra/shopper-phone`
-(`?recheck=1` to probe now). List every client key of the project, or Core cannot check it.
+NOT pass: those are headers anyone can forge. Neither does `API_KEY_INVALID`: a mistyped or stale copy of a key on
+Railway would otherwise "prove" a lockdown while the real key is open. When you **delete** a client key, remove it
+from `FIREBASE_WEB_API_KEY` / `FIREBASE_IOS_API_KEY` / `FIREBASE_PUBLIC_API_KEYS` too. See `public_key_lockdown` in
+`GET /admin/sedra/shopper-phone` (`?recheck=1` to probe now). List every client key of the project, or Core cannot
+check it.
 
 Optional, not a spending control: Google Cloud > APIs and services > Identity Toolkit API > **Quotas**. Lowering
 "Queries per minute" caps all Identity Toolkit traffic, sign-ins included, with enforcement latency. Use it only as an
@@ -203,7 +207,10 @@ Service `sedra-backend` unless noted. Secrets are marked; never paste values int
 | `FIREBASE_PROJECT_NUMBER` | Railway | project number (step 1) | no |
 | `FIREBASE_AUTH_SERVER_API_KEY` | Railway | server key (step 5) | **yes** |
 | `SEDRA_PHONE_RECAPTCHA_SITE_KEY` | Railway | reCAPTCHA Enterprise site key for phone (step 6) | no |
-| `SEDRA_PHONE_RECAPTCHA_HOSTNAMES` | Railway | optional, default `sedra.one,www.sedra.one` | no |
+| `SEDRA_PHONE_RECAPTCHA_HOSTNAMES` | Railway | `sedra.one,www.sedra.one,mcp.sedra.one` once the MCP phone page is used (default `sedra.one,www.sedra.one`) | no |
+| `SEDRA_PHONE_RECAPTCHA_IOS_SITE_KEY` | Railway | reCAPTCHA Enterprise iOS key that Identity Platform provisions for phone (`getRecaptchaConfig` with `clientType=CLIENT_TYPE_IOS`) | no |
+| `FIREBASE_WEB_APP_ID`, `FIREBASE_APP_CHECK_SITE_KEY` | Railway | web App ID and App Check site key, for the MCP phone page (`/sedra/app/auth/phone/config` `app_check.web`) | no |
+| `SEDRA_PHONE_VERIFICATION` | Railway | `1` turns on merchant phone verification (Core-sent SMS, same budget). Leave unset until validated | no |
 | `FIREBASE_APP_CHECK_APP_IDS` | Railway | web and iOS App IDs, comma-separated (step 7). **Required** | no |
 | `SEDRA_PHONE_APP_CHECK` | Railway | leave unset (required in production). `optional` only for a short diagnosis | no |
 | `SEDRA_STOREFRONT_IP_SECRET` | Railway AND storefront Worker | already part of #78: signs the shopper's IP (32+ characters). **Required for production phone sign-in**: without it phone stays `test_only` | **yes** |

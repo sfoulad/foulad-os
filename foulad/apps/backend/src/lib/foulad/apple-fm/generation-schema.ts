@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { Section, THEMES, themeOf, type Theme } from "../website"
-import { manifestOf } from "../themes"
+import { manifestOf, presetOf, SEDRA_THEME_ID } from "../themes"
+import { STUDIO_VERSION } from "../website-studio"
 import { GENERATABLE_SECTIONS, itemsMax, limitsFor, numberMax, textMax, type GenerationLimits } from "./limits"
 import { CampaignOverlayDraft, CopyDraft, MEDIA_ID_PATTERN, ON_DEVICE_LOCALES, type GenerationTarget } from "./shapes"
 
@@ -37,7 +38,7 @@ function narrow(s: J, ctx: string, l: GenerationLimits): J {
   for (const [k, v0] of Object.entries<J>(s.properties)) {
     let v = v0
     // Layout details and ids are not generated (the app keeps section ids; style stays the merchant's or the theme's).
-    if (k === "anchor" || k === "id" || k === "style") { required.delete(k); continue }
+    if (k === "anchor" || k === "id" || k === "style" || k === "image_mobile_url") { required.delete(k); continue }
     if (k === "image_url" || (k === "url" && ctx.endsWith(".images"))) {
       const nk = k === "url" ? "media_id" : "image_media_id"
       props[nk] = { ...MEDIA_ID }
@@ -109,7 +110,7 @@ const COMMON = "Plain English text only: no HTML, links outside the store, or ma
  * - `campaign_overlay`, `copy` (hero texts and announcement).
  * Returns null for an unknown theme; { error } for a missing or unsupported section type.
  */
-export function generationSchema(target: GenerationTarget, themeId?: string | null, sectionType?: string | null): any {
+export function generationSchema(target: GenerationTarget, themeId?: string | null, sectionType?: string | null, industry?: string | null): any {
   const theme = (themeId ? themeOf(themeId) : THEMES[0]) ?? null
   if (!theme) return null
   // Limits come from the theme manifest (D4, themes/manifests): it can tighten the mobile-first defaults, never loosen them.
@@ -142,6 +143,9 @@ export function generationSchema(target: GenerationTarget, themeId?: string | nu
     theme: { id: theme.id, version: theme.version, manifest_version: manifest?.version ?? null },
     on_device_locales: [...ON_DEVICE_LOCALES],
     allowed_sections: allowed,
+    // Additive (2026-12-02, Website Studio): the Sedra theme's industry preset (artwork, accent, section order) and the
+    // addressing attributes the storefront renders, so a generated plan can target stable ids (website-studio.md).
+    ...(theme.id === SEDRA_THEME_ID ? { preset: ((p) => ({ id: p.id, art: p.art, accent: p.accent, home_order: p.order, hero_subtitle: p.hero.subtitle }))(presetOf(industry)), studio: { version: STUDIO_VERSION, id_attribute: "data-sedra-id", path_attribute: "data-sedra-path" } } : {}),
     limits: l,
     schema,
     instructions,

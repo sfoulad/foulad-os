@@ -23,6 +23,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
         name: t.name,
         name_ar: t.settings?.name_ar ?? null,
         demo_data: t.settings?.demo_data !== false,
+        // Additive (2026-12-02): the digits Arabic pages use. Western (latin, 0-9) is the default; "arab" is the business's option.
+        numerals: t.settings?.numerals === "arab" ? "arab" : "latin",
         is_sedra_marketplace: isSedraMarketplace(t),
         is_test_business: isTestBusiness(t),
         default_locale: t.default_locale,

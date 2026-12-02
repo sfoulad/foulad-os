@@ -6,7 +6,9 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { load, storefront, product, cartFixture } from "../helpers/harness.mjs"
 
-const { money, num, fmt } = await load("i18n.ts")
+const { money, num, fmt, numeralsStore } = await load("i18n.ts")
+/** Owner decision 2026-12-02: Western digits are the default in Arabic; Arabic-Indic is the per-business option (tenant.numerals = arab). */
+const arab = (f) => numeralsStore.run({ mode: "arab" }, f)
 const RLM = "‏"
 const ARABIC_SEPARATORS = /[٫٬]/
 
@@ -19,13 +21,22 @@ test("English: BHD has three decimals, USD two, grouping with a comma", () => {
   assert.equal(num(2, "en"), "2")
 })
 
-test("Arabic: Arabic-Indic digits, ASCII decimal point and group comma, currency after the amount", () => {
+test("Arabic default: Western digits, ASCII decimal point and group comma, currency after the amount", () => {
+  const western = (t) => t.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660))
+  for (const v of [0, 1.8, 12.5, 1234.5]) assert.equal(money(v, "bhd", "ar"), arab(() => western(money(v, "bhd", "ar"))))
+  assert.match(money(1.8, "bhd", "ar"), /^\u200f1\.800\s/)
+  assert.match(money(1234.5, "bhd", "ar"), /1,234\.500/)
+  assert.equal(num(1234, "ar"), "1,234")
+  assert.equal(fmt("تبقّى {n}", 2, "ar"), "تبقّى 2")
+})
+
+test("Arabic (tenant.numerals = arab): Arabic-Indic digits, ASCII decimal point and group comma, currency after the amount", () => arab(() => {
   assert.equal(money(1.8, "bhd", "ar"), `${RLM}١.٨٠٠ د.ب.${RLM}`)
   assert.equal(money(12.5, "bhd", "ar"), `${RLM}١٢.٥٠٠ د.ب.${RLM}`)
   assert.equal(money(1234.5, "bhd", "ar"), `${RLM}١,٢٣٤.٥٠٠ د.ب.${RLM}`)
   assert.equal(money(0, "bhd", "ar"), `${RLM}٠.٠٠٠ د.ب.${RLM}`)
   assert.match(money(12, "usd", "ar"), /١٢\.٠٠/)
-})
+}))
 
 test("Arabic: no output contains U+066B or U+066C, for any amount or currency", () => {
   for (const cur of ["bhd", "kwd", "omr", "sar", "aed", "usd"]) {
@@ -36,31 +47,32 @@ test("Arabic: no output contains U+066B or U+066C, for any amount or currency", 
   }
 })
 
-test("Arabic: the decimal point keeps the digits in reading order (no reordering of 1.800)", () => {
+test("Arabic: the decimal point keeps the digits in reading order (no reordering of 1.800)", () => arab(() => {
   // Digits are bidi class AN and "." is CS: between two AN characters it joins the number run, so the visual order
   // is 1 . 8 0 0 as in logical order. A neutral that does not join would flip the groups.
   assert.match(money(1.8, "bhd", "ar"), /١\.٨٠٠/)
-})
+}))
 
-test("Arabic numbers: counts, stock and quantities use Arabic-Indic digits; English keeps Western digits", () => {
+test("Arabic numbers (tenant.numerals = arab): counts, stock and quantities use Arabic-Indic digits; English keeps Western digits", () => arab(() => {
   assert.equal(num(2, "ar"), "٢")
   assert.equal(num(0, "ar"), "٠")
   assert.equal(num(1234, "ar"), "١,٢٣٤")
   assert.equal(num(2.5, "ar"), "٢.٥")
   assert.equal(num(null, "ar"), "")
   assert.equal(num(NaN, "ar"), "")
-})
+}))
 
-test("fmt localizes numeric values only; names and preformatted text pass through unchanged", () => {
+test("fmt localizes numeric values only; names and preformatted text pass through unchanged", () => arab(() => {
   assert.equal(fmt("تبقّى {n}", 2, "ar"), "تبقّى ٢")
   assert.equal(fmt("Only {n} left", 2, "en"), "Only 2 left")
   assert.equal(fmt("Only {n} left", 2), "Only 2 left")
   assert.equal(fmt("طلب: {n}", "Lamp 2000", "ar"), "طلب: Lamp 2000", "a product name keeps its own digits")
   assert.equal(fmt("{n}", "$&", "ar"), "$&", "replacement patterns in names are not interpreted")
-})
+}))
 
 test("Arabic pages: prices, stock text, quantities and the cart badge use one digit system and no Arabic separators", async () => {
   const sf = await storefront()
+  sf.backend.tenant.numerals = "arab"
   sf.backend.tenant.default_locale = "ar"
   for (const p of sf.backend.products) p.metadata = { title_ar: "منتج", description_ar: "وصف" }
   sf.backend.carts.cart_1 = cartFixture()

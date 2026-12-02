@@ -107,7 +107,7 @@ test("review step (v2): Core's revalidated total and token are in the page; the 
   assert.match(r.text, /prices, discounts, tax, delivery and stock/)
   assert.ok(sf.backend.calls.some((c) => c.method === "POST" && /checkout-confirmation$/.test(c.path)))
   const ar = await sf.get("/checkout", { cookie: "fos_cart=cart_1; fos_ct=tok", lang: "ar" })
-  assert.match(ar.text, /المبلغ المطلوب دفعه/); assert.match(ar.text, /١٣\.٢٠٠/)
+  assert.match(ar.text, /المبلغ المطلوب دفعه/); assert.match(ar.text, /13\.200/)
 })
 
 test("review step: stock short means the button is disabled with the reason; Core unreachable means no order button works", async () => {

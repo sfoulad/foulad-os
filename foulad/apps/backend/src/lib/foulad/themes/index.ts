@@ -1,4 +1,5 @@
 import { loadManifests, latestOf, type ThemeManifestT } from "./manifest"
+import sedra1 from "./manifests/sedra/1.json"
 import retail1 from "./manifests/retail/1.json"
 import services1 from "./manifests/services/1.json"
 import salon1 from "./manifests/salon/1.json"
@@ -27,6 +28,9 @@ export const MANIFESTS: ThemeManifestT[] = loadManifests([
   { file: "essential/1.json", data: essential1 },
   { file: "editorial/1.json", data: editorial1 },
   { file: "market/1.json", data: market1 },
+  // The platform default (2026-12-02), the theme every new business starts from. Listed after the earlier themes so their
+  // order in website.schema never changes (Sedra Apple decodes it); the Theme Store lists the default first.
+  { file: "sedra/1.json", data: sedra1 },
 ])
 
 /** Theme Store collections (display data) and how long a release counts as new. */
@@ -44,3 +48,4 @@ export function manifestOf(id: string, version?: number | null): ThemeManifestT 
 export * from "./manifest"
 export * from "./resolver"
 export * from "./starter"
+export * from "./presets"

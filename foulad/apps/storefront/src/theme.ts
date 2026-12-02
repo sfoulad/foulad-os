@@ -27,6 +27,8 @@ export type RenderModel = {
   variants: Variants
   /** Arabic heading face from the manifest (Theme Store themes), else null. */
   headingArabic: string | null
+  /** The design system being rendered: "sedra" for the Sedra default theme (theme-sedra.ts), else null (every other theme). */
+  design: "sedra" | null
   /** The live campaign overlay, or null (rendered by the Commerce Calendar deliverable). */
   campaign: NonNullable<NonNullable<SiteResponse>["campaign"]> | null
 }
@@ -34,7 +36,7 @@ export type RenderModel = {
 /** Design tokens: the website configuration being shown (published, or the draft in a preview) over the tenant record. */
 export function themeTokens(tenant: any, config: any) {
   const b = config?.branding
-  return b ? { ...(tenant.theme ?? {}), colors: b.colors, radius: b.radius, font_latin: b.font_latin, font_arabic: b.font_arabic, heading_font: b.heading_font, gradient: b.gradient, button_style: b.button_style, type_scale: b.type_scale, motion: b.motion, header: b.header } : tenant.theme ?? {}
+  return b ? { ...(tenant.theme ?? {}), colors: b.colors, radius: b.radius, font_latin: b.font_latin, font_arabic: b.font_arabic, heading_font: b.heading_font, gradient: b.gradient, button_style: b.button_style, type_scale: b.type_scale, motion: b.motion, header: b.header, spacing: b.spacing, art: b.art } : tenant.theme ?? {}
 }
 
 export function resolveRender(tenant: any, site: SiteResponse): RenderModel {
@@ -47,7 +49,7 @@ export function resolveRender(tenant: any, site: SiteResponse): RenderModel {
   // wins over the tenant record, which is only synced at publish time.
   const layout = site?.theme?.manifest ? site.theme.layout : undefined
   if ((layout === "grid" || layout === "editorial") && layout !== theme.layout) theme = { ...theme, layout }
-  return { theme, variants, headingArabic: typeof ha === "string" && /^[A-Za-z0-9 ]{1,40}$/.test(ha) ? ha : null, campaign: site?.campaign ?? null }
+  return { theme, variants, design: site?.theme?.id === "sedra" ? "sedra" : null, headingArabic: typeof ha === "string" && /^[A-Za-z0-9 ]{1,40}$/.test(ha) ? ha : null, campaign: site?.campaign ?? null }
 }
 
 /** Body classes for the variants (` tsv v-<slot>-<value>`; tsv marks a Theme Store theme); empty for legacy themes. */

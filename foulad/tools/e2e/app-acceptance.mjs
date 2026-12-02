@@ -640,7 +640,7 @@ await check("theme store: catalogue, favourites, preview with real products, sch
   const p2 = (await http("GET", `${base}/themes?limit=4&cursor=${p1.next_cursor}`, { token: tok })).json
   assert(p1.themes.length === 4 && p2.themes.length === 4 && !p2.themes.some((t) => p1.themes.some((x) => x.id === t.id)), "paging")
   const nr = (await http("GET", `${base}/themes?collection=new_releases`, { token: tok })).json.themes.map((t) => t.id).sort()
-  assert(JSON.stringify(nr) === JSON.stringify(["editorial", "essential", "market"]), `collection filter ${nr}`)
+  assert(JSON.stringify(nr) === JSON.stringify(["editorial", "essential", "market", "sedra"]), `collection filter ${nr}`)
   const fit = (await http("GET", `${base}/themes?modules=all&limit=50`, { token: tok })).json.themes
   assert(fit.every((t) => t.compatibility.missing_modules.length === 0), "modules=all")
   assert((await http("GET", `${base}/themes?collection=nope`, { token: tok })).status === 400, "unknown collection")
