@@ -1,5 +1,12 @@
 # Sedra changelog
 
+## Unreleased (Sedra default theme: storefront theme and Theme Store; Core starter draft and Website Studio schema; contract)
+
+- Storefront and Theme Store, additive: the `sedra` theme (version 1, "Sedra" / «سيدرا») is the platform default and a released manifest, listed first in the Theme Store (`is_default: true`); the earlier themes keep their order in `website.schema` and keep working. Design language adopted from shadcn/ui as plain CSS (no framework, no client script): neutral tokens, a radius scale from one `radius`, hairline borders, restrained shadows, Inter and IBM Plex Sans Arabic, focus rings, button, input, card and sheet patterns, 44 px targets, one hero entrance (off under reduced motion). Original in-house SVG artwork per industry (`retail`, `cafe`, `beauty`, `services`, `fashion`), no photographs or third-party assets.
+- Core, additive: website configuration gains `branding.spacing`, `branding.art` and `hidden` on every section; `website.apply_template` gains `mode` (`replace` | `switch`, a content-preserving theme switch) and `industry`; `website.schema` gains `part: "studio"` (the Website Studio contract); `website.generation_schema` gains `industry` and returns the Sedra `preset`. A new website starts on the Sedra theme.
+- Core: a newly created business gets a professional website DRAFT from the Sedra theme and its industry preset (real data only, marked `assisted_by: template`). Never published.
+- Contract: `docs/contracts/website-studio.md` (proposed for Apple Build 17, D17). Evidence: `docs/evidence/sedra-theme/`.
+
 ## Unreleased (D16 PR 4: Arabic and RTL consistency, accessibility and Lighthouse evidence; storefront only)
 
 - Storefront, digits (criterion 7): one digit system for every number and date on Arabic pages, set per business by `tenant.numerals` (`arab` or `latin`; Core does not send it yet, so every store uses the default, `arab`, until it does). It is held per request (AsyncLocalStorage, `nodejs_compat`) so concurrent requests never mix. The footer year, account dates and the product quantity field follow it; a quantity typed in Arabic-Indic digits is accepted. Merchant-written text (pickup address, hours) is shown as written.
