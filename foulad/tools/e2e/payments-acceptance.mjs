@@ -11,6 +11,7 @@ import { guardSecrets } from "./qa-allowlist.mjs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
 import { seededPlatformAdmin } from "./platform-admin-session.mjs"
+import { approvalCleanup } from "./lib/approval-cleanup.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = await loadFixtures() // QA_* environment variables in production acceptance, else the SECRETS file (lib/env-fixtures.mjs)
@@ -68,6 +69,8 @@ const SECRET2 = `sk_test_${rid()}${rid()}`
 
 console.log(`Sedra payments acceptance against ${BASE}`)
 ctx.sa = await signIn(SUPER)
+const approvals_ = approvalCleanup({ base: BASE, token: ctx.sa, suite: "payments-acceptance" })
+await approvals_.snapshot()
 async function member(role) {
   const tok = await signIn(`pay-${role}-${rid()}@example.com`)
   const uid = (await http("GET", "/sedra/app/me", { token: tok })).json.user.id
@@ -277,4 +280,5 @@ await check("agent tools: billing.get and payments.summary", async () => {
 }
 
 console.log(`\n${total - failed}/${total} passed${skipped ? `, ${skipped} skipped (platform admin, local only)` : ""}`)
+await approvals_.cleanup()
 process.exit(failed ? 1 : 0)

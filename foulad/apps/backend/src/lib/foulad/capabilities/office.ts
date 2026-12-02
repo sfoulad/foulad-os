@@ -1,3 +1,4 @@
+import { testActivityHiddenFrom } from "../qa-visibility"
 import { z } from "zod"
 import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
@@ -179,7 +180,7 @@ defineCapability({
     const [all, settings, approvals, ai] = await Promise.all([
       s.listBusinessAssignments({ tenant_id: ctx.tenantId }, { take: 2000, order: { updated_at: "DESC" } }),
       s.listWorkspaceSettings({ tenant_id: ctx.tenantId }, { take: 1 }).then((x: any[]) => x[0] ?? null),
-      ctx.container.resolve(AGENT_GOVERNANCE_MODULE).listApprovalRequests({ tenant_id: ctx.tenantId, status: "pending" }, { take: 100 }).catch(() => []),
+      testActivityHiddenFrom(ctx.container, ctx.actor, ctx.tenantId).then((hide) => (hide ? [] : ctx.container.resolve(AGENT_GOVERNANCE_MODULE).listApprovalRequests({ tenant_id: ctx.tenantId, status: "pending" }, { take: 100 }))).catch(() => []),
       aiStatus(ctx, nowMs),
     ])
     const pendingApprovalIds = new Set<string>(approvals.map((a: any) => a.id))

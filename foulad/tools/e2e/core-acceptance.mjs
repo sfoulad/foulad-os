@@ -11,6 +11,7 @@ import { guardSecrets, QA_PARTNER, REAL_BUSINESSES as SHARED_REAL_BUSINESSES } f
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
 import { seededPlatformAdmin } from "./platform-admin-session.mjs"
+import { approvalCleanup } from "./lib/approval-cleanup.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = await loadFixtures() // QA_* environment variables in production acceptance, else the SECRETS file (lib/env-fixtures.mjs)
@@ -56,6 +57,8 @@ export const signIn = async (email, device = "core-acceptance") => {
 }
 
 const admin = (await signIn(SUPER)).access_token
+const approvals_ = approvalCleanup({ base: BASE, token: admin, suite: "core-acceptance" })
+await approvals_.snapshot()
 
 /* ---------------------------------------------------------------- business roles and channels */
 await check("sales channels: own website active, Sedra Marketplace is participation (not operator mode)", async () => {
@@ -678,6 +681,7 @@ await check("business profile: read with status, dry run writes nothing, persist
   }
 })
 
+await approvals_.cleanup()
 export const results = { failed, total }
 if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`${total - failed}/${total} passed${skipped ? `, ${skipped} skipped (platform admin, local only)` : ""}`)

@@ -10,6 +10,7 @@
 import { guardSecrets } from "./qa-allowlist.mjs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
+import { approvalCleanup } from "./lib/approval-cleanup.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = await loadFixtures()
@@ -42,6 +43,8 @@ async function signIn(email) {
   throw new Error("sign-in failed")
 }
 const owner = await signIn(process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test")
+const approvals_ = approvalCleanup({ base: BASE, token: owner, suite: "website-editing-acceptance" })
+await approvals_.snapshot()
 const discard = () => http("POST", `/sedra/app/businesses/${T}/website/draft/discard`, { token: owner, body: {} })
 const get = async () => (await ai("website.get")).json.data
 const codes = (xs) => (xs ?? []).map((x) => x.code)
@@ -122,4 +125,5 @@ try {
   else { failed++; console.log(`  FAIL cleanup: discard ${d.status}; has_changes=${back?.has_changes}${d.status === 409 ? " (qa-shop was never published: publish it once, then re-run)" : ""}`) }
 }
 console.log(failed ? `${failed} failed` : "all passed")
+await approvals_.cleanup()
 process.exit(failed ? 1 : 0)

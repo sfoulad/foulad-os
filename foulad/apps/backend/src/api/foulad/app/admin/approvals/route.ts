@@ -3,25 +3,24 @@ import { FouladError } from "../../../../../lib/foulad/errors"
 import { resolveTenant } from "../../../../../lib/foulad/pipeline"
 import { beforeFrom, limitOf, nextTimeCursor } from "../../../../../lib/foulad/paging"
 import { AGENT_GOVERNANCE_MODULE } from "../../../../../modules/agent-governance"
-import { approvalPage, includeTestParam } from "../../../../../lib/foulad/production-metrics"
+import { approvalPage } from "../../../../../lib/foulad/production-metrics"
 
 /**
- * GET /sedra/app/admin/approvals?status=pending|approved|rejected|expired|failed|executed&tenant=&limit=&cursor=[&include_test=1]
+ * GET /sedra/app/admin/approvals?status=pending|approved|rejected|expired|failed|executed&tenant=&limit=&cursor=
  * — platform-wide, newest first. QA requests (test business, QA/confined requester, flagged requester; see
- * production-metrics.ts) are left out unless include_test=1; rows carry is_test, and excluded_test_approvals says how
- * many were left out.
+ * production-metrics.ts) are never listed here, not even with include_test=1 (ignored): QA approvals are reachable
+ * through QA sessions only (qa-visibility.ts). excluded_test_approvals says how many were left out.
  */
 export const GET = appRoute({ superAdmin: true }, async (req) => {
   const q = req.query as Record<string, string | undefined>
   const limit = limitOf(q)
-  const includeTest = includeTestParam(q.include_test)
   let tenantId: string | undefined
   if (q.tenant) {
     const t = await resolveTenant(req.scope, q.tenant)
     if (!t) throw new FouladError("not_found", "Business not found")
     tenantId = t.id
   }
-  const page = await approvalPage(req.scope, { status: q.status ? String(q.status).slice(0, 20) : undefined, tenantId, before: beforeFrom(q), limit: limit + 1, includeTest })
+  const page = await approvalPage(req.scope, { status: q.status ? String(q.status).slice(0, 20) : undefined, tenantId, before: beforeFrom(q), limit: limit + 1, includeTest: false })
   const gov = (req.scope as any).resolve(AGENT_GOVERNANCE_MODULE)
   const found = page.ids.length ? await gov.listApprovalRequests({ id: page.ids }, { take: page.ids.length }) : []
   const byId = new Map(found.map((r: any) => [r.id, r]))

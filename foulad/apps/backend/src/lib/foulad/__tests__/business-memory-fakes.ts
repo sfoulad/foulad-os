@@ -72,6 +72,8 @@ export function fakeContainer(o: { members?: Row[]; approvals?: Row[]; salesSumm
   const pg = {
     raw: async (sql: string, params: any[] = []) => {
       if (sql.includes("clock_timestamp()")) return { rows: [{ ms: String(clock.now()) }] }
+      // qa-visibility.ts: no test businesses in these fixtures.
+      if (sql.includes("foulad_tenant t where")) return { rows: [] }
       const table = sql.match(/"(foulad_[a-z_]+)"/)?.[1]
       if (!table) return { rows: [...new Set(db.foulad_business_objective.concat(db.foulad_business_assignment).map((r) => r.tenant_id))].map((tenant_id) => ({ tenant_id })) }
       if (sql.startsWith("select")) { const r = db[table].find((x) => x.id === params[0] && x.tenant_id === params[1]); return { rows: r ? [r] : [] } }
