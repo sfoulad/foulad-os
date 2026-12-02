@@ -38,4 +38,6 @@ regexes = [
   # sent to every browser) and the Firebase web app id. Exact values only.
   '''^6LcBkT0uAAAAAP02-QAVdDqu9XVg9jimN6iTOcSH$''',
   '''^1:497806327671:web:7f98a21c3d5ebb412d2b72$''',
+  # The Firebase WEB API key (public by design: shipped to every browser; restricted to Identity Toolkit by referrer).
+  '''^AIzaSyCAqbkaeWAV3LhNzBGda6lFAChueMpx-qQ$''',
 ]
