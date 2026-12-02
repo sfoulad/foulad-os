@@ -83,6 +83,10 @@ medusaIntegrationTestRunner({
         const list = await run(ai(), "orders.list", {}, "mcp")
         expect(list.data.orders.find((o: any) => o.id === orderId)).toMatchObject({ open_customer_requests: 1 })
         expect(list.data.orders.find((o: any) => o.id === orderId).customer_requests[0].assigned_to.display_name).toBe("Sara")
+        // Both per-page batches on one row: payment_summary (#130) and the customer requests summary.
+        const ownerRow = (await run(owner(), "orders.list", {})).data.orders.find((o: any) => o.id === orderId)
+        expect(ownerRow).toMatchObject({ open_customer_requests: 1, customer_requests: [{ id: req.id }] })
+        expect(ownerRow).toHaveProperty("payment_summary")
 
         // AI reviews and adds an internal note; that does not clear the person's notification.
         const review = await run(ai(), "orders.customer_requests.update", { order_id: orderId, request_id: req.id, status: "in_review", note: "Customer asked twice; stock is still reserved" }, "mcp")
