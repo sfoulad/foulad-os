@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (calendar.upcoming event_id; Core, additive contract)
+
+- Core, additive: each `calendar.upcoming` item (`GET calendar/upcoming`) gains `event_id`: the business's own event row id (what `calendar.events.create` returns and `calendar.events.delete` accepts as `{ id }`) when `source` is `merchant`, otherwise `null` (Sedra events and the business anniversary). No existing field changes.
+
 ## Unreleased (QA test numbers without App Check; Core, no contract change)
 
 - Core: `POST /sedra/customer/auth/phone/start` and `/verify` no longer require an App Check token when the number is in the fictional test range (`FICTIONAL_TEST_NUMBER`), the request is in a QA context (qa mode: a test business's publishable key or a signed QA link) and the purpose is the shopper flow. A token that is sent is still verified. Real numbers (including real numbers listed in `FIREBASE_TEST_PHONE_NUMBERS`), the `on` mode, non-QA contexts, merchant phone sign-in and every rate limit are unchanged; the `SEDRA_PHONE_APP_CHECK` default is unchanged. `/sedra/customer/auth/id-token` does not check App Check and is untouched.
