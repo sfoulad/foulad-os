@@ -10,6 +10,9 @@ describe("qa-visibility", () => {
     expect(await seesTestBusinesses({}, actor({ platformAdmin: true }))).toBe(false)
     expect(await seesTestBusinesses({}, actor({ memberships: { t1: "owner" } }))).toBe(false)
     expect(await seesTestBusinesses({}, null)).toBe(false)
+    // Living Workforce specialists (system actors of one business) monitor a test business; other system actors do not.
+    expect(await seesTestBusinesses({}, actor({ type: "system", id: "sedra_workforce:tenant_1:manager" }))).toBe(true)
+    expect(await seesTestBusinesses({}, actor({ type: "system", id: "sedra" }))).toBe(false)
     expect(await seesTestBusinesses({}, actor({ type: "api_client", qaCredential: true }))).toBe(true)
     expect(await seesTestBusinesses({}, actor({ type: "api_client", qaCredential: false }))).toBe(false)
   })
