@@ -10,8 +10,8 @@
       "ar": "الشروط والأحكام"
     },
     "description": {
-      "en": "The terms that apply when you shop at [STORE NAME].",
-      "ar": "الشروط التي تنطبق عند التسوق من [STORE NAME]."
+      "en": "The terms that apply when you shop at {{trading_name}}.",
+      "ar": "الشروط التي تنطبق عند التسوق من {{trading_name}}."
     }
   },
   "sections": [
@@ -22,8 +22,8 @@
         "ar": "حول هذه الشروط"
       },
       "body": {
-        "en": "These terms apply when you browse this website or place an order with [STORE NAME]. Please read them before you order. By placing an order, you agree to these terms.\n\nLast updated: [EFFECTIVE DATE].",
-        "ar": "تنطبق هذه الشروط عند تصفحك هذا الموقع أو تقديمك طلبًا لدى [STORE NAME]. يُرجى قراءتها قبل الطلب، إذ يُعدّ تقديم الطلب موافقةً منك عليها.\n\nآخر تحديث: [EFFECTIVE DATE]."
+        "en": "These terms apply when you browse this website or place an order with {{trading_name}}. Please read them before you order. By placing an order, you agree to these terms.\n\nLast updated: [EFFECTIVE DATE].",
+        "ar": "تنطبق هذه الشروط عند تصفحك هذا الموقع أو تقديمك طلبًا لدى {{trading_name}}. يُرجى قراءتها قبل الطلب، إذ يُعدّ تقديم الطلب موافقةً منك عليها.\n\nآخر تحديث: [EFFECTIVE DATE]."
       }
     },
     {
@@ -33,8 +33,8 @@
         "ar": "من نحن"
       },
       "body": {
-        "en": "This online store is operated by [BUSINESS LEGAL NAME], registered in the Kingdom of Bahrain under commercial registration number [CR NUMBER], with its address at [ADDRESS]. VAT registration number: [VAT NUMBER, if registered].\n\n[BUSINESS LEGAL NAME] is the seller of every product on this website. In these terms, \"we\", \"us\" and \"our\" mean [BUSINESS LEGAL NAME], and \"you\" means the customer.\n\nThis website runs on Sedra, a commerce platform that provides the technology for the store, checkout and order management. Sedra is not the seller and is not a party to your purchase.",
-        "ar": "يدير هذا المتجر الإلكتروني [BUSINESS LEGAL NAME]، المسجَّل في مملكة البحرين بموجب السجل التجاري رقم [CR NUMBER]، وعنوانه [ADDRESS]. رقم التسجيل في ضريبة القيمة المضافة: [VAT NUMBER, if registered].\n\n[BUSINESS LEGAL NAME] هو البائع لجميع المنتجات المعروضة على هذا الموقع. ويُقصد بعبارات «نحن» و«لنا» و«لدينا» في هذه الشروط [BUSINESS LEGAL NAME]، ويُقصد بـ«أنت» العميل.\n\nيعمل هذا الموقع على منصة سدرة للتجارة، التي توفّر التقنية اللازمة للمتجر وإتمام الطلبات وإدارتها. وسدرة ليست البائع، وليست طرفًا في عملية الشراء."
+        "en": "This online store is operated by {{legal_name}}, registered in the Kingdom of Bahrain under commercial registration number {{cr_number}}, with its address at {{registered_address}}. VAT registration number: [VAT NUMBER, if registered].\n\n{{legal_name}} is the seller of every product on this website. In these terms, \"we\", \"us\" and \"our\" mean {{legal_name}}, and \"you\" means the customer.\n\nThis website runs on Sedra, a commerce platform that provides the technology for the store, checkout and order management. Sedra is not the seller and is not a party to your purchase.",
+        "ar": "يدير هذا المتجر الإلكتروني {{legal_name}}، المسجَّل في مملكة البحرين بموجب السجل التجاري رقم {{cr_number}}، وعنوانه {{registered_address}}. رقم التسجيل في ضريبة القيمة المضافة: [VAT NUMBER, if registered].\n\n{{legal_name}} هو البائع لجميع المنتجات المعروضة على هذا الموقع. ويُقصد بعبارات «نحن» و«لنا» و«لدينا» في هذه الشروط {{legal_name}}، ويُقصد بـ«أنت» العميل.\n\nيعمل هذا الموقع على منصة سدرة للتجارة، التي توفّر التقنية اللازمة للمتجر وإتمام الطلبات وإدارتها. وسدرة ليست البائع، وليست طرفًا في عملية الشراء."
       }
     },
     {
@@ -55,8 +55,8 @@
         "ar": "الطلبات"
       },
       "body": {
-        "en": "When you place an order, you see an order confirmation with your order number. The confirmation means we have received your order; it does not yet guarantee that we can supply it.\n\nWe may decline or cancel an order, in whole or in part, for example if a product is out of stock, if a price or description was clearly wrong, if we cannot deliver to your address, or if we cannot reach you to confirm the order. If we cancel an order you have already paid for, we refund the amount you paid for the cancelled items.\n\nIf you want to change or cancel your order, contact us as soon as possible at [PHONE] or [CONTACT EMAIL]. We can usually change an order only before it has been prepared for delivery or pickup.",
-        "ar": "عند تقديم طلبك، تظهر لك صفحة تأكيد الطلب مع رقمه. ويعني هذا التأكيد أننا استلمنا طلبك، ولا يعني بعدُ ضمان قدرتنا على تنفيذه.\n\nيحق لنا رفض الطلب أو إلغاؤه كليًا أو جزئيًا، ومن ذلك مثلًا نفاد المنتج من المخزون، أو وجود خطأ واضح في السعر أو الوصف، أو تعذّر التوصيل إلى عنوانك، أو تعذّر التواصل معك لتأكيد الطلب. وإذا ألغينا طلبًا سبق أن دفعت قيمته، رددنا إليك المبلغ المدفوع عن المنتجات الملغاة.\n\nإذا رغبت في تعديل طلبك أو إلغائه، فتواصل معنا في أقرب وقت على [PHONE] أو [CONTACT EMAIL]. ولا يمكن عادةً تعديل الطلب إلا قبل تجهيزه للتوصيل أو الاستلام."
+        "en": "When you place an order, you see an order confirmation with your order number. The confirmation means we have received your order; it does not yet guarantee that we can supply it.\n\nWe may decline or cancel an order, in whole or in part, for example if a product is out of stock, if a price or description was clearly wrong, if we cannot deliver to your address, or if we cannot reach you to confirm the order. If we cancel an order you have already paid for, we refund the amount you paid for the cancelled items.\n\nIf you want to change or cancel your order, contact us as soon as possible at {{contact_phone}} or {{contact_email}}. We can usually change an order only before it has been prepared for delivery or pickup.",
+        "ar": "عند تقديم طلبك، تظهر لك صفحة تأكيد الطلب مع رقمه. ويعني هذا التأكيد أننا استلمنا طلبك، ولا يعني بعدُ ضمان قدرتنا على تنفيذه.\n\nيحق لنا رفض الطلب أو إلغاؤه كليًا أو جزئيًا، ومن ذلك مثلًا نفاد المنتج من المخزون، أو وجود خطأ واضح في السعر أو الوصف، أو تعذّر التوصيل إلى عنوانك، أو تعذّر التواصل معك لتأكيد الطلب. وإذا ألغينا طلبًا سبق أن دفعت قيمته، رددنا إليك المبلغ المدفوع عن المنتجات الملغاة.\n\nإذا رغبت في تعديل طلبك أو إلغائه، فتواصل معنا في أقرب وقت على {{contact_phone}} أو {{contact_email}}. ولا يمكن عادةً تعديل الطلب إلا قبل تجهيزه للتوصيل أو الاستلام."
       }
     },
     {
@@ -66,8 +66,8 @@
         "ar": "الأسعار وضريبة القيمة المضافة وبيانات المنتجات"
       },
       "body": {
-        "en": "Prices are shown in Bahraini dinars (BHD). Delivery fees depend on the delivery option you choose and are shown at checkout before you place your order.\n\nIf [BUSINESS LEGAL NAME] is registered for VAT in the Kingdom of Bahrain, VAT is charged at the applicable rate and shown at checkout. If we are not registered for VAT, no VAT is charged.\n\nWe work to keep prices and product details accurate. If we find an error in the price of a product you have ordered, we will contact you before we process the order, and you may cancel it. Colours may look slightly different on your screen, and handmade or natural products may vary slightly.",
-        "ar": "تُعرض الأسعار بالدينار البحريني. وتختلف رسوم التوصيل بحسب خيار التوصيل الذي تختاره، وتظهر لك عند إتمام الطلب وقبل تأكيده.\n\nإذا كان [BUSINESS LEGAL NAME] مسجَّلًا في ضريبة القيمة المضافة في مملكة البحرين، تُحتسب الضريبة بالنسبة المعمول بها وتظهر عند إتمام الطلب. أما إذا لم نكن مسجَّلين، فلا تُحتسب أي ضريبة.\n\nنحرص على دقة الأسعار وبيانات المنتجات. وإذا تبيّن لنا خطأ في سعر منتج طلبته، تواصلنا معك قبل تنفيذ الطلب، ولك أن تلغيه. وقد تختلف الألوان قليلًا عمّا يظهر على شاشتك، وقد تتفاوت المنتجات اليدوية أو الطبيعية تفاوتًا بسيطًا."
+        "en": "Prices are shown in Bahraini dinars (BHD). Delivery fees depend on the delivery option you choose and are shown at checkout before you place your order.\n\nIf {{legal_name}} is registered for VAT in the Kingdom of Bahrain, VAT is charged at the applicable rate and shown at checkout. If we are not registered for VAT, no VAT is charged.\n\nWe work to keep prices and product details accurate. If we find an error in the price of a product you have ordered, we will contact you before we process the order, and you may cancel it. Colours may look slightly different on your screen, and handmade or natural products may vary slightly.",
+        "ar": "تُعرض الأسعار بالدينار البحريني. وتختلف رسوم التوصيل بحسب خيار التوصيل الذي تختاره، وتظهر لك عند إتمام الطلب وقبل تأكيده.\n\nإذا كان {{legal_name}} مسجَّلًا في ضريبة القيمة المضافة في مملكة البحرين، تُحتسب الضريبة بالنسبة المعمول بها وتظهر عند إتمام الطلب. أما إذا لم نكن مسجَّلين، فلا تُحتسب أي ضريبة.\n\nنحرص على دقة الأسعار وبيانات المنتجات. وإذا تبيّن لنا خطأ في سعر منتج طلبته، تواصلنا معك قبل تنفيذ الطلب، ولك أن تلغيه. وقد تختلف الألوان قليلًا عمّا يظهر على شاشتك، وقد تتفاوت المنتجات اليدوية أو الطبيعية تفاوتًا بسيطًا."
       }
     },
     {
@@ -142,8 +142,8 @@
         "ar": "استخدام الموقع"
       },
       "body": {
-        "en": "Please do not misuse this website, for example by placing false orders, interfering with how it works or copying its content without our permission. Product images, texts and the store name belong to [BUSINESS LEGAL NAME] or its licensors.",
-        "ar": "يُرجى عدم إساءة استخدام هذا الموقع، كتقديم طلبات وهمية أو التدخل في عمله أو نسخ محتواه دون إذن منا. وتعود ملكية صور المنتجات ونصوصها واسم المتجر إلى [BUSINESS LEGAL NAME] أو إلى الجهات المرخِّصة له."
+        "en": "Please do not misuse this website, for example by placing false orders, interfering with how it works or copying its content without our permission. Product images, texts and the store name belong to {{legal_name}} or its licensors.",
+        "ar": "يُرجى عدم إساءة استخدام هذا الموقع، كتقديم طلبات وهمية أو التدخل في عمله أو نسخ محتواه دون إذن منا. وتعود ملكية صور المنتجات ونصوصها واسم المتجر إلى {{legal_name}} أو إلى الجهات المرخِّصة له."
       }
     },
     {
@@ -186,8 +186,8 @@
         "ar": "تواصل معنا"
       },
       "body": {
-        "en": "[BUSINESS LEGAL NAME]\n[ADDRESS]\nPhone: [PHONE]\nEmail: [CONTACT EMAIL]",
-        "ar": "[BUSINESS LEGAL NAME]\n[ADDRESS]\nالهاتف: [PHONE]\nالبريد الإلكتروني: [CONTACT EMAIL]"
+        "en": "{{legal_name}}\n{{registered_address}}\nPhone: {{contact_phone}}\nEmail: {{contact_email}}",
+        "ar": "{{legal_name}}\n{{registered_address}}\nالهاتف: {{contact_phone}}\nالبريد الإلكتروني: {{contact_email}}"
       }
     }
   ]

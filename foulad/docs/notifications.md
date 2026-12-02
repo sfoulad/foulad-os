@@ -175,6 +175,7 @@ override either value by passing `severity` or `requires_action` to `notifyUsers
 | `website_status` (website taken offline or brought back) | warning when `event: "unpublished"`; info when `"republished"` | false |
 | `campaign` with `status: "failed"` | **critical** | **true** until a person retries, edits or cancels the campaign |
 | `campaign` with `status: "reverted_to_draft"` | warning | false |
+| `customer_request` | info | **true** until a person reviews, accepts, declines or resolves the request (or cancels the order) |
 | every other type | info | false |
 
 ### Clearing requires_action
@@ -192,6 +193,7 @@ resolved in these places:
   - `submitVerification` clears the information request for the owners.
 - Seller applications: the application decide route.
 - Campaigns (D5): `retryCampaign`, `updateCampaign` and `cancelCampaign` clear a failed campaign's notification (`campaign:<id>`).
+- Customer requests (D1): any status change made by a person (`orders.customer_requests.update` to in_review, `decide`, or `orders.cancel`) clears `customer_request:<id>`. A change by an AI assistant does not.
 
 Clearing is best-effort. It never fails the decision itself.
 
@@ -218,6 +220,7 @@ Clearing is best-effort. It never fails the decision itself.
 | `website_status` | `website` | tenant id | none (`data.event`, `data.version`, `data.schedule_id` when a schedule was voided) |
 | `campaign` (sender `marketing`) | `campaign` | campaign id | none |
 | `campaign_opportunity` (sender `marketing`; sent from D6) | `campaign_opportunity` | opportunity id | none |
+| `customer_request` (sender `sales` for cancellations, `support` for returns) | `customer_request` | request id | none (`data.order_id`, `data.kind`, `data.sender_role`, `data.text.{en,ar}`) |
 | `general` and unknown types | `inbox` | null | none |
 
 The app should treat an unknown `target.kind` as `inbox`.
@@ -226,6 +229,7 @@ The app should treat an unknown `target.kind` as `inbox`.
 
 `data.specialist` and `data.sender.key` come from the specialist registry (`office.ts`):
 - `order` and `booking` come from `sales`.
+- `customer_request` comes from the assigned role: `sales` for a cancellation, `support` for a return. It is sent once per request, in the business's default language, with both languages in `data.text`; contract `docs/contracts/customer-requests.md`.
 - `business_review`, `application` and `onboarding` come from `manager`.
 - `approval` is routed by capability (`specialistForCapability`): refunds and payments go to `finance`, catalog and
   price to `inventory`, website and promotions to `marketing`, orders and bookings to `sales`, customers and support

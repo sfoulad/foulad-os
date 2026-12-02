@@ -47,6 +47,8 @@ export const TARGETS: Record<string, { kind: string; id: string | null }> = {
   // Commerce Calendar and campaigns (D5; campaign_opportunity is sent from D6).
   campaign: { kind: "campaign", id: "campaign_id" },
   campaign_opportunity: { kind: "campaign_opportunity", id: "opportunity_id" },
+  // A shopper's cancellation or return request (sender: sales for cancel, support for return).
+  customer_request: { kind: "customer_request", id: "request_id" },
   general: { kind: "inbox", id: null },
 }
 
@@ -65,6 +67,8 @@ export function actionRefOf(data: Record<string, any> | null | undefined): strin
   if (type === "application" && data?.event === "created") return data?.application_id ? `application:${data.application_id}` : null
   // A failed campaign asks for a decision (retry or cancel); it clears when a person retries, edits or cancels it.
   if (type === "campaign" && data?.status === "failed") return data?.campaign_id ? `campaign:${data.campaign_id}` : null
+  // A shopper's request waits for a person: it clears when someone reviews or decides it (customer-requests.ts).
+  if (type === "customer_request") return data?.request_id ? `customer_request:${data.request_id}` : null
   return null
 }
 

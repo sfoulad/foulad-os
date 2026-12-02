@@ -52,7 +52,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET payments/offline-methods": { capability: "payments.offline_methods.get" }, "POST payments/offline-methods": { capability: "payments.offline_methods.set" },
   "GET payments/reconciliation": { capability: "finance.reconciliation" }, "GET payments/records/[id]/attachment": { exempt: EX.receipt },
   "GET payments/summary": { capability: "payments.summary" }, "GET payments/transactions": { capability: "finance.transactions" },
-  "POST profile": { capability: "business.profile.update" },
+  "GET profile": { capability: "business.profile.get" }, "POST profile": { capability: "business.profile.update" },
   "GET checkout-settings": { capability: "checkout.settings.get" }, "POST checkout-settings": { capability: "checkout.settings.set" },
   "GET vat": { capability: "checkout.settings.get" }, "POST vat": { exempt: EX.vat },
   "GET finance/expenses": { capability: "finance.expenses.list" }, "POST finance/expenses": { capability: "finance.expenses.create" },

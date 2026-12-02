@@ -45,6 +45,11 @@ supports custom headers. Clients without MCP can call the REST Agent API directl
 3. Read freely; for writes pass an `idempotency_key` and try `dry_run: true` first.
 4. Sensitive tools (refunds, deletions, bulk price changes) return
    `pending_approval`; a human approves in Medusa Admin → Sedra → Approvals.
+5. Business identity: `business_profile_get` returns the central business profile (trading and legal name, CR,
+   registered address, public contact, opening hours, logo, social links) with each field's verification status and
+   source. `business_profile_update` with contact, brand, name or legal fields is only a proposal a person approves
+   (legal identity: the owner); nothing an assistant proposes is ever marked verified. See
+   [contracts/business-profile.md](contracts/business-profile.md).
 
 ## Guarantees
 

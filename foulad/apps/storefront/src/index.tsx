@@ -9,7 +9,7 @@ import { readEdgeHealth, runEdgeProbe, sameSecret } from "./edge-probe"
 import { handleAddress } from "./address"
 import { t, loc, money, fmt, type Locale } from "./i18n"
 import { Layout, ProductCard, Totals, inStockFirst, isSoldOut, variantPrice, variantStock, type Ctx } from "./views"
-import { collectionsOf, ComingSoon, ContactActions, localizedName, OrderingSoon, Pic, Sections, tx } from "./site"
+import { collectionsOf, ComingSoon, ContactActions, contactOf, localizedName, OrderingSoon, Pic, Sections, tx } from "./site"
 import { resolveRender } from "./theme"
 import { CampaignSlot, SectionsWithCampaign, campaignPreviewCookieStale, featuredQuery, inStock, liveCampaign, type Campaign } from "./campaign"
 import { setCatalogImageSizes } from "./image-sizes"
@@ -106,7 +106,7 @@ async function context(c: C) {
   if (cart === CART_FAILED) deleteCookie(c, "fos_cart", { path: "/" })
   else if (cart) cartCount = ((cart as any).items ?? []).reduce((s: number, i: any) => s + Number(i.quantity), 0)
   const url = new URL(c.req.url)
-  const ctx: Ctx = { tenant, locale, t: t(locale), path: url.pathname + url.search, cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview", verification, render: resolveRender(tenant, site), ...(campaignToken && site?.campaign ? { campaignPreview: true } : {}) }
+  const ctx: Ctx = { tenant, locale, t: t(locale), path: url.pathname + url.search, cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview", verification, business: site?.business ?? null, render: resolveRender(tenant, site), ...(campaignToken && site?.campaign ? { campaignPreview: true } : {}) }
   // Website taken offline by the business (website.unpublish): every public page is the closed page (offline.tsx).
   if (site?.published_state === "unpublished" && !offlineExempt(c.req.path)) throw new StoreOffline(locale, tenant, (site as any).unavailable ?? {})
   return { store, ctx }
@@ -415,7 +415,7 @@ app.get("/products/:handle", async (c) => {
             <div class="sold-out">
               <strong>{ctx.t.sold_out}</strong>
               <p class="muted">{ctx.t.sold_out_text}</p>
-              {ctx.site?.contact?.whatsapp ? <a class="btn" href={`https://wa.me/${String(ctx.site.contact.whatsapp).replace(/\D/g, "")}?text=${encodeURIComponent(fmt(ctx.t.whatsapp_ask, title))}`} rel="noopener">{ctx.t.ask_whatsapp}</a> : <a class="btn" href={cat ? `/products?category=${cat.id}` : "/products"}>{ctx.t.see_available}</a>}
+              {contactOf(ctx).whatsapp ? <a class="btn" href={`https://wa.me/${String(contactOf(ctx).whatsapp).replace(/\D/g, "")}?text=${encodeURIComponent(fmt(ctx.t.whatsapp_ask, title))}`} rel="noopener">{ctx.t.ask_whatsapp}</a> : <a class="btn" href={cat ? `/products?category=${cat.id}` : "/products"}>{ctx.t.see_available}</a>}
             </div>
           ) : <form method="post" action="/cart/add" id="buy">
             <input type="hidden" name="variant_id" value={chosen?.id} />
@@ -953,7 +953,7 @@ app.get("/order/:id", async (c) => {
           <section class="panel no-print" aria-labelledby="help-h">
             <h2 id="help-h">{ctx.t.questions}</h2>
             <ContactActions ctx={ctx} about={`${ctx.t.order} #${o.display_id}`} />
-            {!ctx.site?.contact?.whatsapp && !ctx.site?.contact?.phone && !ctx.site?.contact?.email ? <p class="small muted">{ctx.t.keep_number}</p> : null}
+            {!contactOf(ctx).whatsapp && !contactOf(ctx).phone && !contactOf(ctx).email ? <p class="small muted">{ctx.t.keep_number}</p> : null}
           </section>
         </div>
         <div>

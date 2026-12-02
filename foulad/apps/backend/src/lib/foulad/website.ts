@@ -376,13 +376,19 @@ export async function publicSite(c: C, tenantId: string, previewToken?: string, 
     // Taken offline (website.unpublish): no configuration and no campaign. `published_state` tells the storefront to
     // show its "temporarily closed" page (503); `unavailable` carries only what that page shows (the business's name,
     // logo and public contact details from the published version). Absent on every other payload.
+    // The business profile (#136) wins where it has a value; the published version's own values are the fallback.
     const cfg: any = site.published
+    let pub: any = null
+    try { pub = await require("./business-profile").publicProfile(c, tenantId, cfg ?? null) } catch (e) {
+      try { c.resolve("logger")?.warn?.(`[foulad] business profile not applied to the closed page: ${(e as Error).message}`) } catch {}
+    }
+    const pc = pub?.contact ?? {}
     return {
       mode: "unpublished", published_state: "unpublished", theme: themePayload(theme, site.theme_version), config: null,
       unavailable: {
         since: new Date(site.unpublished_at).toISOString(),
-        branding: { store_name: cfg?.branding?.store_name ?? null, logo_url: cfg?.branding?.logo_url ?? null },
-        contact: { phone: cfg?.contact?.phone ?? null, whatsapp: cfg?.contact?.whatsapp ?? null, email: cfg?.contact?.email ?? null, opening_hours: cfg?.contact?.opening_hours ?? null },
+        branding: { store_name: pub?.trading_name ?? cfg?.branding?.store_name ?? null, logo_url: pub?.logo_url ?? cfg?.branding?.logo_url ?? null },
+        contact: { phone: pc.phone ?? cfg?.contact?.phone ?? null, whatsapp: pc.whatsapp ?? cfg?.contact?.whatsapp ?? null, email: pc.email ?? cfg?.contact?.email ?? null, opening_hours: pc.opening_hours ?? cfg?.contact?.opening_hours ?? null },
       },
     } as PublicSite
   } else {
@@ -390,6 +396,16 @@ export async function publicSite(c: C, tenantId: string, previewToken?: string, 
     const [v] = await c.resolve(WEBSITE_MODULE).listWebsiteVersions({ tenant_id: tenantId, version: site.published_version }, { take: 1, select: ["theme_id", "theme_version"] })
     const live = (v && themeOf(v.theme_id)) || theme
     base = { mode: "published", version: site.published_version, published_at: site.published_at, theme: themePayload(live, v && live.id === v.theme_id ? v.theme_version : site.theme_version), config: site.published }
+  }
+  // Central business profile (additive): its public subset rides along as `business`, and the configuration shown
+  // takes the profile's contact, opening hours, logo, favicon and social links (the website's own values are the
+  // fallback) with {{profile tokens}} in texts resolved. Never written back; a profile problem never breaks the store.
+  try {
+    const { applyProfile, publicProfile } = require("./business-profile")
+    const business = await publicProfile(c, tenantId, base.config ?? null)
+    base = { ...base, config: base.config ? applyProfile(base.config, business) : base.config, business }
+  } catch (e) {
+    try { c.resolve("logger")?.warn?.(`[foulad] business profile not applied to the site: ${(e as Error).message}`) } catch {}
   }
   // Overlay slot (layer 3): the business's live campaign record (campaigns.ts liveCampaignRecord), or null.
   return resolveSite(base, overlay)
