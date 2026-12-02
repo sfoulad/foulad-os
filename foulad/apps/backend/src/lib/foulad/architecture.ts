@@ -47,7 +47,7 @@ export async function channelsFor(c: C, tenant: any, modules: Array<{ id: string
   const sedra = await sedraMarketplace(c)
   const mine = sedra && sedra.id !== tenant.id ? parts.find((x: any) => x.m.id === sedra.id) : null
   const mktChannel = (x: any, id: string): Channel => ({
-    id, name: x?.m ? (isSedraMarketplace(x.m) ? "Sedra Marketplace" : x.m.name) : "Sedra Marketplace", name_ar: x?.m && !isSedraMarketplace(x.m) ? (x.m.name_ar ?? x.m.name) : "سوق سدرة",
+    id, name: x?.m ? (isSedraMarketplace(x.m) ? "Sedra Marketplace" : x.m.name) : "Sedra Marketplace", name_ar: x?.m && !isSedraMarketplace(x.m) ? (x.m.name_ar ?? x.m.name) : "سوق سيدرا",
     kind: "marketplace_participation", status: "available", active: x?.p?.status === "approved", approval_status: (x?.p?.status ?? "none") as ApprovalStatus,
     description: "List selected products and services in a marketplace while keeping your own website, catalog, stock and customers.",
     marketplace: x?.m ? { tenant_id: x.m.id, handle: x.m.handle, name: x.m.name, is_sedra_marketplace: isSedraMarketplace(x.m) } : sedra ? { tenant_id: sedra.id, handle: sedra.handle, name: sedra.name, is_sedra_marketplace: true } : null,
@@ -62,7 +62,7 @@ export async function channelsFor(c: C, tenant: any, modules: Array<{ id: string
   // An operator's "marketplace" channel is its own marketplace storefront (the hosted vendors sell there).
   const operator = tenant.mode === "marketplace" && active.has("marketplace")
   const ownMarketplace: Channel = {
-    id: "marketplace", name: isSedraMarketplace(tenant) ? "Sedra Marketplace" : `${tenant.name} marketplace`, name_ar: isSedraMarketplace(tenant) ? "سوق سدرة" : "السوق",
+    id: "marketplace", name: isSedraMarketplace(tenant) ? "Sedra Marketplace" : `${tenant.name} marketplace`, name_ar: isSedraMarketplace(tenant) ? "سوق سيدرا" : "السوق",
     kind: "marketplace_operator", status: "available", active: operator, approval_status: null,
     description: "The marketplace this business operates, where hosted vendors and participating businesses sell.",
     marketplace: { tenant_id: tenant.id, handle: tenant.handle, name: tenant.name, is_sedra_marketplace: isSedraMarketplace(tenant) }, participation_id: null, commission_rate: null,

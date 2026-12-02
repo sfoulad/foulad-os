@@ -47,8 +47,8 @@ export async function createConnection(c: C, actor: Actor, tenantId: string, b: 
     connect_code: code, code_expires_at: new Date(Date.now() + CODE_TTL_MS).toISOString(), mcp_url: MCP_URL,
     steps: [
       { en: "In Claude, open Settings > Connectors > Add custom connector.", ar: "في Claude افتح الإعدادات > الموصلات > إضافة موصل مخصص." },
-      { en: `Name it Sedra and paste ${MCP_URL}`, ar: `سمّه سدرة والصق ${MCP_URL}` },
-      { en: "Choose Connect. On the Sedra page, enter this code.", ar: "اختر اتصال، وفي صفحة سدرة أدخل هذا الرمز." },
+      { en: `Name it Sedra and paste ${MCP_URL}`, ar: `سمّه سيدرا والصق ${MCP_URL}` },
+      { en: "Choose Connect. On the Sedra page, enter this code.", ar: "اختر اتصال، وفي صفحة سيدرا أدخل هذا الرمز." },
     ],
   }
 }

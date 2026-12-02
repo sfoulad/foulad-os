@@ -23,7 +23,7 @@
       },
       "body": {
         "en": "{{legal_name}} (commercial registration {{cr_number}}, {{registered_address}}) operates {{trading_name}} and is responsible, as data controller, for the personal data you give us when you shop with us, including your orders. We process personal data in line with the Personal Data Protection Law of the Kingdom of Bahrain (Law No. 30 of 2018).\n\nOur store runs on Sedra, a commerce platform. Sedra processes order data on our behalf, as our service provider, to run the website, checkout and order management. If you create a customer account, signing in to it is provided through Sedra.\n\nLast updated: [EFFECTIVE DATE].",
-        "ar": "يدير {{legal_name}} (السجل التجاري رقم {{cr_number}}، العنوان: {{registered_address}}) متجر {{trading_name}}، وهو المسؤول عن البيانات الشخصية التي تقدّمها لنا عند التسوق، بما فيها بيانات طلباتك. ونعالج البيانات الشخصية وفقًا لقانون حماية البيانات الشخصية في مملكة البحرين (القانون رقم 30 لسنة 2018).\n\nيعمل متجرنا على منصة سدرة للتجارة، التي تعالج بيانات الطلبات نيابةً عنا بصفتها مزوّد خدمة، لتشغيل الموقع وإتمام الطلبات وإدارتها. وإذا أنشأت حساب عميل، فإن تسجيل الدخول إليه يتم عبر سدرة.\n\nآخر تحديث: [EFFECTIVE DATE]."
+        "ar": "يدير {{legal_name}} (السجل التجاري رقم {{cr_number}}، العنوان: {{registered_address}}) متجر {{trading_name}}، وهو المسؤول عن البيانات الشخصية التي تقدّمها لنا عند التسوق، بما فيها بيانات طلباتك. ونعالج البيانات الشخصية وفقًا لقانون حماية البيانات الشخصية في مملكة البحرين (القانون رقم 30 لسنة 2018).\n\nيعمل متجرنا على منصة سيدرا للتجارة، التي تعالج بيانات الطلبات نيابةً عنا بصفتها مزوّد خدمة، لتشغيل الموقع وإتمام الطلبات وإدارتها. وإذا أنشأت حساب عميل، فإن تسجيل الدخول إليه يتم عبر سيدرا.\n\nآخر تحديث: [EFFECTIVE DATE]."
       }
     },
     {
@@ -56,7 +56,7 @@
       },
       "body": {
         "en": "• Sedra, our platform provider, which hosts the store and processes order data on our behalf. Sedra may keep the map location of a building, without your name or order details, to make deliveries to addresses more accurate.\n• Our delivery staff or delivery companies, who receive your name, phone number and delivery address (and your map location, if you shared it) to deliver your order.\n• Payment providers, when online payment is available and you choose it.\n• Public authorities, where the law requires it.\n\nWe do not sell your personal data.",
-        "ar": "• سدرة، مزوّد المنصة، التي تستضيف المتجر وتعالج بيانات الطلبات نيابةً عنا. وقد تحتفظ سدرة بموقع المبنى على الخريطة، دون اسمك أو تفاصيل طلبك، لتحسين دقة التوصيل إلى العناوين.\n• موظفو التوصيل لدينا أو شركات التوصيل، الذين يحصلون على اسمك ورقم هاتفك وعنوان التوصيل (وموقعك على الخريطة إن شاركته) لتوصيل طلبك.\n• مزوّدو خدمات الدفع، عند إتاحة الدفع الإلكتروني واختيارك له.\n• الجهات الرسمية، حين يُلزمنا القانون بذلك.\n\nلا نبيع بياناتك الشخصية."
+        "ar": "• سيدرا، مزوّد المنصة، التي تستضيف المتجر وتعالج بيانات الطلبات نيابةً عنا. وقد تحتفظ سيدرا بموقع المبنى على الخريطة، دون اسمك أو تفاصيل طلبك، لتحسين دقة التوصيل إلى العناوين.\n• موظفو التوصيل لدينا أو شركات التوصيل، الذين يحصلون على اسمك ورقم هاتفك وعنوان التوصيل (وموقعك على الخريطة إن شاركته) لتوصيل طلبك.\n• مزوّدو خدمات الدفع، عند إتاحة الدفع الإلكتروني واختيارك له.\n• الجهات الرسمية، حين يُلزمنا القانون بذلك.\n\nلا نبيع بياناتك الشخصية."
       }
     },
     {
@@ -89,7 +89,7 @@
       },
       "body": {
         "en": "We and Sedra use technical and organisational measures to protect your data, including encrypted connections and access limited to authorised staff. No system is completely secure; if a breach affects you, we will take the steps the law requires.",
-        "ar": "نتّخذ نحن وسدرة تدابير تقنية وتنظيمية لحماية بياناتك، منها الاتصالات المشفّرة وقصر الوصول على الموظفين المصرَّح لهم. ولا يوجد نظام آمن تمامًا، وفي حال وقوع اختراق يمسّك، سنتّخذ الإجراءات التي يفرضها القانون."
+        "ar": "نتّخذ نحن وسيدرا تدابير تقنية وتنظيمية لحماية بياناتك، منها الاتصالات المشفّرة وقصر الوصول على الموظفين المصرَّح لهم. ولا يوجد نظام آمن تمامًا، وفي حال وقوع اختراق يمسّك، سنتّخذ الإجراءات التي يفرضها القانون."
       }
     },
     {
