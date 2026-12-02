@@ -8,8 +8,9 @@ import { Obs, isPrivatePage, routeOf } from "./edge"
 import { readEdgeHealth, runEdgeProbe, sameSecret } from "./edge-probe"
 import { handleAddress } from "./address"
 import { t, loc, money, num, fmt, asciiDigits, numeralsOf, numeralsStore, type Locale } from "./i18n"
-import { EmptyState, Layout, ProductCard, Totals, inStockFirst, isSoldOut, variantPrice, variantStock, type Ctx } from "./views"
-import { collectionsOf, ComingSoon, ContactActions, contactOf, localizedName, OrderingSoon, Pic, Sections, tx } from "./site"
+import { EmptyState, Layout, ProductCard, cardLead, Totals, fontPlan, inStockFirst, isSoldOut, variantPrice, variantStock, type Ctx } from "./views"
+import { loadFontFaces, preloadFonts, renderFontFaces } from "./font-css"
+import { collectionsOf, ComingSoon, ContactActions, contactOf, heroPreload, localizedName, OrderingSoon, Pic, Sections, tx } from "./site"
 import { resolveRender } from "./theme"
 import { CampaignSlot, SectionsWithCampaign, campaignPreviewCookieStale, featuredQuery, inStock, liveCampaign, type Campaign } from "./campaign"
 import { setCatalogImageSizes } from "./image-sizes"
@@ -93,6 +94,20 @@ function storeOf(c: C) {
   return s
 }
 
+/**
+ * Web font rules inlined in the page (font-css.ts), so no render-blocking stylesheet request: undefined (the page then
+ * links Google's stylesheet as before) when the rules are not available in time.
+ */
+async function inlineFonts(c: C, ctx: Ctx): Promise<Ctx["fontFaces"]> {
+  const plan = fontPlan(ctx.render?.theme, ctx.render?.headingArabic)
+  if (!plan.url) return undefined
+  let waitUntil: ((p: Promise<unknown>) => void) | undefined
+  try { const ex = c.executionCtx; waitUntil = ex?.waitUntil?.bind(ex) } catch { /* no execution context (tests) */ }
+  const faces = await loadFontFaces(plan.url, new Set(plan.names), { cache: (globalThis as any).caches?.default, waitUntil })
+  if (!faces?.length) return undefined
+  return { css: renderFontFaces(faces), preload: preloadFonts(faces, { locale: ctx.locale, latin: plan.latin, arabic: plan.arabic }) }
+}
+
 async function context(c: C) {
   const store = storeOf(c)
   // Preview links (?preview=<token>) from the Sedra app show the unpublished draft for this browser session.
@@ -121,6 +136,7 @@ async function context(c: C) {
   const ctx: Ctx = { tenant, locale, t: t(locale), path: publicPath(url), cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview", verification, business: site?.business ?? null, render: resolveRender(tenant, site), ...(campaignToken && site?.campaign ? { campaignPreview: true } : {}) }
   // Website taken offline by the business (website.unpublish): every public page is the closed page (offline.tsx).
   if (site?.published_state === "unpublished" && !offlineExempt(c.req.path)) throw new StoreOffline(locale, tenant, (site as any).unavailable ?? {})
+  if (c.env.INLINE_FONTS === "1") ctx.fontFaces = await inlineFonts(c, ctx)
   return { store, ctx }
 }
 
@@ -150,8 +166,8 @@ const sandboxCheckout = (ctx: Ctx) => ctx.tenant.is_test_business === true
  * business never gets sandbox methods, so a sandbox-only real business cannot take orders). When it cannot, no buy, cart
  * or checkout control is offered and no personal data is collected. Fails closed: an unreadable list means no ordering.
  */
-async function canTakeOrders(store: Store, ctx: Ctx) {
-  const [gateways, offline] = await Promise.all([store.paymentProviders(), store.offlineMethods()])
+async function canTakeOrders(store: Store, ctx: Ctx, started?: Promise<[any[], any[]]>) {
+  const [gateways, offline] = await (started ?? Promise.all([store.paymentProviders(), store.offlineMethods()]))
   if (offline.length > 0) return true
   if (gateways.some((p) => p.provider !== "sedra_sandbox" && p.mode === "live")) return true
   return sandboxCheckout(ctx)
@@ -266,7 +282,7 @@ const sitePage = async (c: C, store: Store, ctx: Ctx, page: { title?: any; secti
   const desc = tx(ctx.locale, page.seo?.description) || (isHome ? tx(ctx.locale, s.seo?.description) : "") || undefined
   const jsonLd = isHome ? { "@context": "https://schema.org", "@type": "Store", name: localizedName(ctx), url: ctx.origin, ...(s.branding?.logo_url ? { logo: s.branding.logo_url } : {}), ...(s.contact?.phone ? { telephone: s.contact.phone } : {}), ...(s.contact?.email ? { email: s.contact.email } : {}), ...(s.contact?.address ? { address: { "@type": "PostalAddress", streetAddress: tx(ctx.locale, s.contact.address), addressCountry: "BH" } } : {}), currenciesAccepted: String(ctx.tenant.currency_code ?? "bhd").toUpperCase(), sameAs: (s.social ?? []).map((x: any) => x.url) } : undefined
   return c.html(
-    <Layout ctx={ctx} title={seoTitle} description={desc} jsonLd={jsonLd}>
+    <Layout ctx={{ ...ctx, preload: heroPreload(page.sections) }} title={seoTitle} description={desc} jsonLd={jsonLd}>
       {!isHome ? <h1>{tx(ctx.locale, page.title)}</h1> : null}
       {cmp ? <SectionsWithCampaign ctx={ctx} sections={page.sections} products={products} categories={categories} services={services} slot={<CampaignSlot ctx={ctx} c={cmp.c} products={cmp.products} />} /> : <Sections ctx={ctx} sections={page.sections} products={products} categories={categories} services={services} base={isHome ? "/home/sections" : `/pages/@${(page as any).slug}/sections`} />}
     </Layout>
@@ -312,7 +328,7 @@ app.get("/", async (c) => {
           {cats.map((k: any) => <a class="chip" href={`/products?category=${k.id}`}><bdi>{loc(ctx.locale, k.name, k.name_ar)}</bdi></a>)}
         </nav>
       ) : null}
-      {prods.products.length ? <><h2>{ctx.t.featured}</h2><div class="grid">{inStockFirst(prods.products).slice(0, 8).map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div></> : null}
+      {prods.products.length ? <><h2>{ctx.t.featured}</h2><div class="grid">{inStockFirst(prods.products).slice(0, 8).map((p: any, n: number) => <ProductCard p={p} ctx={ctx} lead={cardLead(n)} />)}</div></> : null}
     </Layout>
   )
 })
@@ -379,7 +395,7 @@ app.get("/products", async (c) => {
         </form>
       </div>
       {products.length ? <h2 class="sr">{ctx.t.products}</h2> : null}
-      {products.length ? <div class="grid">{products.map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div> : q.trim() || inStockOnly ? (
+      {products.length ? <div class="grid">{products.map((p: any, n: number) => <ProductCard p={p} ctx={ctx} lead={cardLead(n)} />)}</div> : q.trim() || inStockOnly ? (
         <EmptyState id="no-results" level={2} heading={ctx.t.no_results_title} text={ctx.t.no_results_text} action={{ href: "/products", label: ctx.t.see_all }} secondary={{ href: "/search", label: ctx.t.search_again }}>
           {cats.length ? <nav class="chips sug" aria-label={ctx.t.browse_categories_hint}>{cats.map((k: any) => <a class="chip" href={`/products?category=${k.id}`}><bdi>{loc(ctx.locale, k.name, k.name_ar)}</bdi></a>)}</nav> : null}
         </EmptyState>
@@ -419,6 +435,9 @@ app.get("/search", async (c) => {
 
 app.get("/products/:handle", async (c) => {
   const deliveryP = storeOf(c).deliveryOptions() // independent of the tenant and the product (never rejects)
+  // The payment reads do not depend on the tenant or the product either: start them with the first round, not after the product.
+  const ordersP = Promise.all([storeOf(c).paymentProviders(), storeOf(c).offlineMethods()])
+  ordersP.catch(() => undefined) // handled where it is awaited; this only keeps an early return (404) from leaving a rejection unhandled
   const { store, ctx } = await context(c)
   const res = await store.products(ctx.tenant.region_id, { handle: c.req.param("handle"), limit: 1 })
   const p = res.products?.[0]
@@ -439,7 +458,7 @@ app.get("/products/:handle", async (c) => {
   const cat = p.categories?.[0]
   const catName = cat ? loc(ctx.locale, cat.name, cat.name_ar) : ""
   // Wishlist state for the heart (a real toggle with aria-pressed, SFX-25), read in the same round (private, never cached).
-  const [delivery, canOrder, wish, related] = await Promise.all([deliveryP, canTakeOrders(store, ctx), ctx.loggedIn ? store.customer("GET", "/account/wishlist").catch(() => null) : null, relatedProducts(store, ctx, p)])
+  const [delivery, canOrder, wish, related] = await Promise.all([deliveryP, canTakeOrders(store, ctx, ordersP as Promise<[any[], any[]]>), ctx.loggedIn ? store.customer("GET", "/account/wishlist").catch(() => null) : null, relatedProducts(store, ctx, p)])
   const cheapest = (delivery as any[]).filter((o) => o.kind === "delivery" && Number.isFinite(Number(o.amount))).sort((x, y) => Number(x.amount) - Number(y.amount))[0]
   const jsonLd = [
     productJsonLd({
@@ -458,7 +477,7 @@ app.get("/products/:handle", async (c) => {
     <Layout ctx={ctx} title={`${title} · ${ctx.tenant.name}`} description={clip(desc)} jsonLd={jsonLd} ogImage={images[0]} ogType="product">
       <div class="pdp">
         <div class="gallery-wrap">
-          <div class="pgallery" role="region" aria-label={ctx.t.photos} tabindex={images.length > 1 ? 0 : undefined}>{images.length ? images.map((u, i) => <figure id={`m-${i + 1}`}><Pic src={u} alt={i === 0 ? title : fmt(ctx.t.photo_n, `${num(i + 1, ctx.locale)} / ${num(images.length, ctx.locale)}`)} eager={i === 0} sizes="(max-width: 760px) 100vw, 560px" />{images.length > 1 ? <figcaption aria-hidden="true"><bdi dir="ltr">{num(i + 1, ctx.locale)} / {num(images.length, ctx.locale)}</bdi></figcaption> : null}</figure>) : <figure class="noimg" />}</div>
+          <div class="pgallery" role="region" aria-label={ctx.t.photos} tabindex={images.length > 1 ? 0 : undefined}>{images.length ? images.map((u, i) => <figure id={`m-${i + 1}`}><Pic src={u} alt={i === 0 ? title : fmt(ctx.t.photo_n, `${num(i + 1, ctx.locale)} / ${num(images.length, ctx.locale)}`)} eager={i === 0} low={i > 0} sizes="(max-width: 760px) 100vw, 560px" />{images.length > 1 ? <figcaption aria-hidden="true"><bdi dir="ltr">{num(i + 1, ctx.locale)} / {num(images.length, ctx.locale)}</bdi></figcaption> : null}</figure>) : <figure class="noimg" />}</div>
           {images.length > 1 ? <nav class="thumbs" aria-label={ctx.t.photos}>{images.map((u, i) => <a href={`#m-${i + 1}`} aria-label={fmt(ctx.t.photo_n, `${num(i + 1, ctx.locale)} / ${num(images.length, ctx.locale)}`)}><Pic src={u} sizes="72px" /></a>)}</nav> : null}
         </div>
         <div class="pinfo">

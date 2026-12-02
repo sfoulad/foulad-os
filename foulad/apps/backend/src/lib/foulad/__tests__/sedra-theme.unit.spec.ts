@@ -48,7 +48,10 @@ describe("the Sedra default theme in Core", () => {
       expect(JSON.stringify(sections)).not.toMatch(/sample|lorem|best.?seller|reviews?\b/i)
     }
     const bare = sedraSections(SEDRA_PRESETS.retail, { name: { en: "Shop" }, productCount: 0, categories: [], features: [], reservations: false })
-    expect(bare.map((s) => s.type)).toEqual(["hero", "contact"])
+    expect(bare.map((s) => s.type)).toEqual(["hero", "image_banner", "image_banner", "contact"])
+    // Mood photographs need no data; without products they carry no link.
+    for (const b of bare.filter((x) => x.type === "image_banner")) { expect(b.href).toBeUndefined(); expect(b.image_url).toMatch(/^https:\/\/media\.sedra\.one\/media\/platform\/sedra-theme\/retail-banner-[12]-d-w1600\.webp$/); expect(b.image_mobile_url).toMatch(/-m-w960\.webp$/) }
+    expect(bare[0].image_url).toBe("https://media.sedra.one/media/platform/sedra-theme/retail-hero-d-w1600.webp")
     expect(bare[0].cta.href).toBe("/#contact")
   })
   it("a new website row starts on the Sedra theme with the industry's tokens", async () => {

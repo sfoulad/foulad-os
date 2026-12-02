@@ -44,6 +44,12 @@ selected storefronts; if the media Worker fails, no storefront is deployed. The 
 (`CATALOG_IMAGE_SIZES=1`); a size not made yet is answered by the media Worker with the original (GET only, cached
 5 minutes; HEAD stays 404 so `scripts/optimise-catalog-images.ts` still finds it).
 
+Catalog photo sizes are made automatically once the backend with `subscribers/catalog-image-sizes.ts` and
+`jobs/catalog-image-repair.ts` is live. The media Worker must already accept the `products/<name>-w<width>.webp` ingest keys (it does in `foulad/main`; the storefront deploy workflow deploys it first).
+Verify on qa-shop with `tools/e2e/catalog-images-acceptance.mjs` (read-only), and for any business with a dry run of
+`optimise-catalog-images.ts` (`missing_sizes` must be 0). The storefront's `INLINE_FONTS=1` is a Worker variable in
+`wrangler.jsonc`; roll it back by removing it and redeploying the storefront (see docs/storefront.md, Images and mobile LCP).
+
 ## Releases
 
 Tag `foulad-vX.Y.Z` on `foulad/main` (no clash with upstream `vX.Y.Z` tags), with

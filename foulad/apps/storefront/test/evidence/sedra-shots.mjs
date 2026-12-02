@@ -63,6 +63,9 @@ for (const preset of presets) {
         else await ctx.clearCookies({ name: "fos_cart" })
         await page.goto(store.base + p, { waitUntil: "networkidle" })
         await page.evaluate(() => document.fonts.ready)
+        // Lazy images below the fold load as the shopper scrolls: do the same before capturing.
+        await page.evaluate(async () => { for (let y = 0; y < document.body.scrollHeight; y += 500) { window.scrollTo(0, y); await new Promise((r) => setTimeout(r, 60)) } window.scrollTo(0, 0) })
+        await page.waitForLoadState("networkidle")
         if (preset !== "retail" && vname === "desktop" && lang === "ar") continue
         await page.screenshot({ path: path.join(out, `${preset}-${name}-${vname}-${lang}.jpg`), fullPage: true, type: "jpeg", quality: 84 })
         // The first screen as a shopper sees it (the sticky bars sit where they really are).

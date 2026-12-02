@@ -81,24 +81,60 @@ test("a hidden section stays in the configuration and is not rendered; ids survi
   assert.ok(reordered.out.includes(`data-sedra-path="/home/sections/@${feat.id}"`), "the path follows the id, not the position")
 })
 
-test("each industry preset shows its own artwork and accent, and starts from real sections only", async () => {
+test("each industry preset starts with its own photograph (separate mobile and desktop crops) and real sections only", async () => {
   const seen = new Set()
   for (const preset of PRESETS) {
     const { s, out } = await html(preset, "en")
-    assert.match(out, new RegExp(`<svg class="art-svg art-${preset}"`), `${preset}: hero artwork`)
+    const hero = s.site.config.home.sections[0]
     seen.add(s.preset.accent)
+    // Art direction: portrait crop for phones, wide crop for desktop, WebP at the D14 widths, preloaded (LCP).
+    assert.match(hero.image_url, new RegExp(`/media/platform/sedra-theme/${preset}-hero-d-w1600\\.webp$`))
+    assert.match(hero.image_mobile_url, new RegExp(`/media/platform/sedra-theme/${preset}-hero-m-w960\\.webp$`))
+    assert.match(out, /<section[^>]*class="[^"]*hero hero-photo/)
+    assert.match(out, new RegExp(`<picture class="photo"><source media="\\(max-width: 760px\\)" srcset="[^"]*${preset}-hero-m-w480\\.webp 480w, [^"]*${preset}-hero-m-w960\\.webp 960w" sizes="100vw"/><img src="[^"]*${preset}-hero-d-w1600\\.webp"[^>]*srcset="[^"]*-d-w480\\.webp 480w, [^"]*-d-w960\\.webp 960w, [^"]*-d-w1600\\.webp 1600w"`))
+    assert.match(out, /<link rel="preload" as="image" href="[^"]*hero-d-w1600\.webp" imagesrcset="[^"]+" imagesizes="[^"]+" media="\(min-width: 761px\)" fetchpriority="high"\/>/)
+    assert.match(out, /<link rel="preload" as="image" href="[^"]*hero-m-w960\.webp"[^>]*media="\(max-width: 760px\)"/)
+    assert.match(out, /<img src="[^"]*" alt="" loading="eager"/, "the hero photo is decorative and eager")
+    const banners = s.site.config.home.sections.filter((x) => x.type === "image_banner")
+    assert.equal(banners.length, 2, `${preset}: two banners`)
+    for (const b of banners) { assert.ok(b.image_mobile_url && b.title.en && b.title.ar, "banner crops and editable text"); assert.ok(out.includes(`data-sedra-id="${b.id}"`)) }
     const types = s.site.config.home.sections.map((x) => x.type)
     assert.equal(types[0], "hero")
     assert.ok(types.includes("contact"))
-    // No invented content: no testimonials, no gallery, no fabricated reviews or counters.
     for (const t of ["testimonials", "gallery", "faq"]) assert.ok(!types.includes(t), `${preset}: no ${t}`)
+    // Every default image is a platform-owned file (no third-party host) and a replaceable media reference.
+    const urls = JSON.stringify(s.site.config.home.sections).match(/https:\/\/[^"]+/g) ?? []
+    for (const u of urls) if (/\.(webp|jpe?g|png)$/.test(u)) assert.match(u, /^https:\/\/media\.sedra\.one\/media\/platform\/sedra-theme\/[a-z0-9-]+-(m|d)-w\d+\.webp$/, u)
   }
   assert.equal(seen.size, PRESETS.length, "five distinct accents")
-  const nonSedra = (await html("cafe", "en", (site) => { site.config.home.sections[0].layout = "center" })).out
-  assert.doesNotMatch(nonSedra.split("</header>")[1].split("</section>")[0], /art-svg/, "layout center opts out of the artwork")
+  // The merchant replaces the photo: then the merchant's image wins, and without any image the in-house artwork shows.
+  const own = (await html("cafe", "en", (site) => { const h = site.config.home.sections[0]; h.image_url = "https://media.sedra.one/media/own/uploads/0123456789abcdef-o.jpg"; delete h.image_mobile_url })).out
+  assert.match(own, /uploads\/0123456789abcdef-w480\.webp 480w/)
+  const none = (await html("cafe", "en", (site) => { const h = site.config.home.sections[0]; delete h.image_url; delete h.image_mobile_url })).out
+  assert.match(none, /<svg class="art-svg art-cafe"/)
+  const optedOut = (await html("cafe", "en", (site) => { site.config.home.sections[0].layout = "center"; delete site.config.home.sections[0].image_url; delete site.config.home.sections[0].image_mobile_url })).out
+  assert.doesNotMatch(optedOut.split("</header>")[1].split("</section>")[0], /art-svg/, "layout center opts out of the artwork")
 })
 
-test("accessibility: preset accents read on the page and surface colours, and the artwork is decorative", async () => {
+test("the default photographs ship with the platform: every referenced file exists, as WebP, small", async () => {
+  const dir = path.join(here, "../../media/platform/sedra-theme")
+  const core = (await sedraSite("retail")).core
+  for (const id of PRESETS) {
+    const p = core.SEDRA_PRESETS[id]
+    for (const name of [p.images.hero, ...p.images.banners.map((b) => b.name)]) {
+      for (const [crop, widths] of [["d", [480, 960, 1600]], ["m", [480, 960]]]) for (const w of widths) {
+        const f = path.join(dir, `${name}-${crop}-w${w}.webp`)
+        assert.ok(fs.existsSync(f), `${path.basename(f)} exists`)
+        const buf = fs.readFileSync(f)
+        assert.equal(buf.subarray(0, 4).toString(), "RIFF"); assert.equal(buf.subarray(8, 12).toString(), "WEBP")
+        assert.ok(buf.length < 200 * 1024, `${path.basename(f)} is ${buf.length} bytes`)
+      }
+    }
+  }
+  assert.ok(fs.existsSync(path.join(here, "../../../docs/evidence/sedra-theme/LICENSES.md")), "licences are recorded")
+})
+
+test("accessibility: preset accents read on the page and surface colours; default photographs are decorative", async () => {
   for (const preset of PRESETS) {
     const { s, out } = await html(preset, "en")
     const c = s.site.config.branding.colors
@@ -107,8 +143,7 @@ test("accessibility: preset accents read on the page and surface colours, and th
       assert.ok(ratio >= 4.5, `${preset}: accent on ${name} is ${ratio.toFixed(2)}`)
     }
     assert.ok(contrast.contrast(contrast.parseColor(c.muted), contrast.parseColor(c.surface)) >= 4.5, `${preset}: muted on surface`)
-    assert.match(out, /<div class="art" aria-hidden="true">/)
-    assert.match(out, /<svg class="art-svg[^>]*aria-hidden="true"/)
+    assert.doesNotMatch(out.match(/<picture[\s\S]*?<\/picture>/)[0], /<img[^>]* alt="[^"]+"/, "default photographs are decorative (empty alt) until the merchant describes them")
   }
 })
 

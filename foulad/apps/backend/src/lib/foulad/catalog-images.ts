@@ -8,9 +8,15 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
  * offers them through srcset only when its CATALOG_IMAGE_SIZES switch is on, which is turned on after this run
  * reports no errors and no missing sizes.
  *
- * Runs only from the operator script src/scripts/optimise-catalog-images.ts (never at startup or as a migration).
- * Dry run by default: it reads and reports (counts plus a savings report made in memory), and writes nothing unless
- * apply is true. Writes go only to the derived -w<width>.webp keys; the media Worker refuses any other products/ key.
+ * Three callers share optimiseCatalogImages:
+ * - the operator script src/scripts/optimise-catalog-images.ts (dry run by default; writes only with apply);
+ * - the product.created / product.updated subscriber (subscribers/catalog-image-sizes.ts), which makes the sizes of
+ *   the product that just changed (D14);
+ * - the repair sweep job (jobs/catalog-image-repair.ts), which finds and makes any size still missing (products
+ *   imported straight into the database, a failed subscriber run, a size deleted by hand).
+ * Never at startup or as a migration. Writes go only to the derived -w<width>.webp keys; the media Worker refuses
+ * any other products/ key. The automatic callers need MEDIA_INGEST_URL and MEDIA_INGEST_TOKEN (without them they do
+ * nothing) and stop when CATALOG_IMAGES_AUTO=0.
  */
 /** Same widths as media-library VARIANT_WIDTHS and the media Worker key pattern (kept local so this file stays light). */
 export const CATALOG_WIDTHS = [480, 960, 1600] as const
@@ -50,7 +56,11 @@ export type CatalogImageDeps = {
  * measure: in a dry run, download each original that has missing sizes and make the sizes in memory (nothing is
  * written) to report the savings and the storage the sizes would add. Default true; false makes a count-only dry run.
  */
-export type CatalogImageOptions = { apply?: boolean; measure?: boolean; tenantHandles?: string[]; base?: string; maxImages?: number }
+export type CatalogImageOptions = {
+  apply?: boolean; measure?: boolean; tenantHandles?: string[]; base?: string; maxImages?: number
+  /** Images checked at the same time (default 1). The repair sweep uses a few, the HEAD checks dominate its time. */
+  concurrency?: number
+}
 
 type Width = (typeof CATALOG_WIDTHS)[number]
 const zeroByWidth = () => Object.fromEntries(CATALOG_WIDTHS.map((w) => [w, 0])) as Record<Width, number>
@@ -70,17 +80,22 @@ export async function optimiseCatalogImages(deps: CatalogImageDeps, o: CatalogIm
     saved_per_view_bytes: zeroByWidth(),
     errors: [] as string[],
   }
+  // Which images to look at (cheap, no I/O): catalog photos of the wanted businesses, at most maxImages.
+  const targets: Array<{ url: string; k: NonNullable<ReturnType<typeof catalogVariantKeys>> }> = []
   for (const url of [...new Set(await deps.listImageUrls())]) {
     const k = catalogVariantKeys(url, base)
     if (!k) { out.skipped_not_catalog++; continue }
     if (o.tenantHandles && !o.tenantHandles.includes(k.handle)) { out.skipped_other_tenant++; continue }
-    if (o.maxImages !== undefined && out.images >= o.maxImages) break
-    out.images++
+    if (o.maxImages !== undefined && targets.length >= o.maxImages) break
+    targets.push({ url, k })
+  }
+  out.images = targets.length
+  const one = async ({ url, k }: (typeof targets)[number]) => {
     const missing: typeof k.variants = []
     for (const v of k.variants) if (!(await deps.exists(`${base}/${v.key}`))) missing.push(v)
-    if (!missing.length) { out.complete++; continue }
+    if (!missing.length) { out.complete++; return }
     out.missing_sizes += missing.length
-    if (!o.apply && !measure) continue
+    if (!o.apply && !measure) return
     try {
       const original = await deps.download(url)
       const made: Array<{ width: Width; key: string; body: Buffer }> = []
@@ -97,6 +112,11 @@ export async function optimiseCatalogImages(deps: CatalogImageDeps, o: CatalogIm
       out.errors.push(`${k.key}: ${String(e?.message ?? e).slice(0, 200)}`)
     }
   }
+  const queue = [...targets]
+  const workers = Array.from({ length: Math.max(1, Math.min(o.concurrency ?? 1, 16, queue.length || 1)) }, async () => {
+    for (let t = queue.shift(); t; t = queue.shift()) await one(t)
+  })
+  await Promise.all(workers)
   return out
 }
 
@@ -112,7 +132,10 @@ export function savingsSummary(r: Awaited<ReturnType<typeof optimiseCatalogImage
 export const MAX_ORIGINAL_BYTES = 25 * 1024 * 1024
 
 /** Real dependencies: Postgres for image URLs, the public media host for reads, sharp and the media ingest for writes. */
-export async function liveCatalogImageDeps(c: any, env: Record<string, string | undefined> = process.env): Promise<CatalogImageDeps> {
+/** Which products' images to list: all live products (default), only these ids, and/or only those changed since a time. */
+export type CatalogImageScope = { productIds?: string[]; changedSince?: Date }
+
+export async function liveCatalogImageDeps(c: any, env: Record<string, string | undefined> = process.env, scope: CatalogImageScope = {}): Promise<CatalogImageDeps> {
   const base = mediaPublicBase(env)
   const ingest = env.MEDIA_INGEST_URL?.replace(/\/$/, "")
   const token = env.MEDIA_INGEST_TOKEN
@@ -121,12 +144,17 @@ export async function liveCatalogImageDeps(c: any, env: Record<string, string | 
   return {
     listImageUrls: async () => {
       // Product images and product thumbnails (the storefront renders both through Pic), live products only.
+      const ids = scope.productIds ?? []
+      if (scope.productIds && !ids.length) return []
+      const where = (ph: string[]) => [ids.length ? `and p.id in (${ids.map(() => "?").join(",")})` : "", scope.changedSince ? `and (${ph.join(" or ")})` : ""].join(" ")
+      const since = scope.changedSince?.toISOString()
+      const scoped = (n: number) => [...ids, ...(since ? Array(n).fill(since) : [])]
       const { rows } = await pg.raw(
         `select distinct u.url from (
-           select i.url from image i join product p on p.id = i.product_id where i.deleted_at is null and p.deleted_at is null
-           union select p.thumbnail as url from product p where p.deleted_at is null and p.thumbnail is not null
+           select i.url from image i join product p on p.id = i.product_id where i.deleted_at is null and p.deleted_at is null ${where(["i.updated_at >= ?", "p.updated_at >= ?"])}
+           union select p.thumbnail as url from product p where p.deleted_at is null and p.thumbnail is not null ${where(["p.updated_at >= ?"])}
          ) u where u.url like ? order by u.url`,
-        [`${base}/media/%/products/%`]
+        [...scoped(2), ...scoped(1), `${base}/media/%/products/%`]
       )
       return rows.map((r: any) => String(r.url))
     },
@@ -148,4 +176,53 @@ export async function liveCatalogImageDeps(c: any, env: Record<string, string | 
       if (!r.ok) throw new Error(`upload HTTP ${r.status}`)
     },
   }
+}
+
+/** The automatic callers (subscriber, repair sweep) run only when the media ingest is configured and CATALOG_IMAGES_AUTO is not 0. */
+export const catalogImagesAutoEnabled = (env: Record<string, string | undefined> = process.env) =>
+  env.CATALOG_IMAGES_AUTO !== "0" && !!env.MEDIA_INGEST_URL && (env.MEDIA_INGEST_TOKEN ?? "").length >= 32
+
+type Logger = { info: (m: string) => void; warn: (m: string) => void }
+const summary = (r: Awaited<ReturnType<typeof optimiseCatalogImages>>) => JSON.stringify({ images: r.images, complete: r.complete, missing_sizes: r.missing_sizes, created: r.created, error_count: r.errors.length, errors: r.errors.slice(0, 5) })
+
+/**
+ * Subscriber path: makes every missing size of the given products' catalog photos. Never throws (an event handler must
+ * not fail the product write); returns null when automatic sizing is off.
+ */
+export async function optimiseProductImages(container: any, productIds: string[], o: { env?: Record<string, string | undefined>; deps?: CatalogImageDeps; logger?: Logger } = {}) {
+  const env = o.env ?? process.env
+  const logger: Logger = o.logger ?? container.resolve("logger")
+  if (!catalogImagesAutoEnabled(env) || !productIds.length) return null
+  try {
+    const deps = o.deps ?? (await liveCatalogImageDeps(container, env, { productIds }))
+    const r = await optimiseCatalogImages(deps, { apply: true, measure: false, base: mediaPublicBase(env), concurrency: 3 })
+    if (r.created || r.errors.length) logger[r.errors.length ? "warn" : "info"](`[sedra] catalog image sizes for ${productIds.length} product(s): ${summary(r)}`)
+    return r
+  } catch (e: any) {
+    logger.warn(`[sedra] catalog image sizes failed (the repair sweep will retry): ${String(e?.message ?? e).slice(0, 200)}`)
+    return null
+  }
+}
+
+/** Hours of changes the hourly sweep looks back over; the daily full sweep (hour 3 UTC) looks at every product. */
+export const REPAIR_RECENT_HOURS = 48
+export const REPAIR_FULL_HOUR_UTC = 3
+export const REPAIR_MAX_IMAGES = 600
+
+/**
+ * Repair sweep: finds sizes still missing and makes them. Hourly it covers products changed in the last 48 hours; once a
+ * day (03:xx UTC) it covers the whole catalog (products written straight into the database never fire an event).
+ */
+export async function repairCatalogImages(container: any, o: { env?: Record<string, string | undefined>; now?: Date; deps?: CatalogImageDeps; logger?: Logger } = {}) {
+  const env = o.env ?? process.env
+  const now = o.now ?? new Date()
+  const logger: Logger = o.logger ?? container.resolve("logger")
+  if (!catalogImagesAutoEnabled(env)) return { skipped: "catalog image sizes are off (CATALOG_IMAGES_AUTO=0 or the media ingest is not configured)" }
+  const full = now.getUTCHours() === REPAIR_FULL_HOUR_UTC
+  const changedSince = full ? undefined : new Date(now.getTime() - REPAIR_RECENT_HOURS * 3600_000)
+  const deps = o.deps ?? (await liveCatalogImageDeps(container, env, { changedSince }))
+  const r = await optimiseCatalogImages(deps, { apply: true, measure: false, base: mediaPublicBase(env), maxImages: REPAIR_MAX_IMAGES, concurrency: 6 })
+  logger[r.errors.length ? "warn" : "info"](`[sedra] catalog image repair (${full ? "full" : `changed in the last ${REPAIR_RECENT_HOURS} h`}): ${summary(r)}`)
+  // A truncated sweep (more images than the cap) is picked up by the next run; the full one rotates nothing, so say so.
+  return { mode: full ? "full" : "recent", images: r.images, complete: r.complete, missing_sizes: r.missing_sizes, created: r.created, error_count: r.errors.length, capped: r.images >= REPAIR_MAX_IMAGES }
 }

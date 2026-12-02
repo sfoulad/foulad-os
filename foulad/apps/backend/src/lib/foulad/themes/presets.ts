@@ -9,6 +9,14 @@
  */
 type Loc = { en: string; ar: string }
 export const SEDRA_THEME_ID = "sedra"
+/**
+ * The Sedra theme's default photographs: platform-owned files on the media Worker (R2), one hero and two banners per
+ * preset, each as a wide desktop crop (-d-w480|960|1600) and a portrait mobile crop (-m-w480|960), WebP. Sources and
+ * licences: docs/evidence/sedra-theme/LICENSES.md; the manifest next to the files lists each photo. A default is an
+ * ordinary media reference in the draft (image_url, image_mobile_url): the merchant or the Studio replaces it.
+ */
+export const PLATFORM_MEDIA_BASE = "https://media.sedra.one/media/platform/sedra-theme/"
+export const platformImage = (name: string, crop: "d" | "m", width: number) => `${PLATFORM_MEDIA_BASE}${name}-${crop}-w${width}.webp`
 export const PRESET_IDS = ["retail", "cafe", "beauty", "services", "fashion"] as const
 export type PresetId = (typeof PRESET_IDS)[number]
 
@@ -20,6 +28,8 @@ export type SedraPreset = {
   /** The one accent colour of the preset (contrast 4.5:1 or better on white and on the surface colour). */
   accent: string
   hero: { subtitle: Loc; cta: Loc }
+  /** Default photographs (names of files under PLATFORM_MEDIA_BASE) and the minimal, editable banner text. */
+  images: { hero: string; banners: { name: string; title: Loc; subtitle?: Loc }[] }
   featured: { title: Loc; layout: "grid" | "carousel" }
   categories: { title: Loc }
   /** Section order for the home page (types the draft builder fills from real data; missing data drops the section). */
@@ -33,37 +43,42 @@ export const SEDRA_PRESETS: Record<PresetId, SedraPreset> = {
   retail: {
     id: "retail", name: { en: "Retail", ar: "تجزئة" }, art: "retail", accent: "#0F766E",
     hero: { subtitle: { en: "Browse the collection and order in a few taps.", ar: "تصفّح المجموعة واطلب بنقرات قليلة." }, cta: { en: "Shop now", ar: "تسوّق الآن" } },
+    images: { hero: "retail-hero", banners: [{ name: "retail-banner-1", title: { en: "Browse the collection", ar: "تصفّح المجموعة" }, subtitle: { en: "Pieces for every room", ar: "قطع لكل غرفة" } }, { name: "retail-banner-2", title: { en: "Find a gift", ar: "ابحث عن هدية" } }] },
     featured: { title: { en: "Featured", ar: "مختارات" }, layout: "grid" },
     categories: { title: { en: "Shop by category", ar: "تسوّق حسب الفئة" } },
-    order: ["hero", "features", "category_grid", "featured", "category_rail", "cta_band", "contact"],
+    order: ["hero", "features", "category_grid", "featured", "banner_1", "category_rail", "banner_2", "cta_band", "contact"],
   },
   cafe: {
     id: "cafe", name: { en: "Cafe and food", ar: "مقهى وأطعمة" }, art: "cafe", accent: "#8A4B2A",
     hero: { subtitle: { en: "Browse the menu and order your favourites.", ar: "تصفّح القائمة واطلب مشروباتك ووجباتك المفضلة." }, cta: { en: "Order now", ar: "اطلب الآن" } },
+    images: { hero: "cafe-hero", banners: [{ name: "cafe-banner-1", title: { en: "Coffee and more", ar: "قهوة وأكثر" } }, { name: "cafe-banner-2", title: { en: "Something sweet", ar: "شيء حلو" } }] },
     featured: { title: { en: "Our menu", ar: "قائمتنا" }, layout: "grid" },
     categories: { title: { en: "Browse the menu", ar: "تصفّح القائمة" } },
-    order: ["hero", "featured", "category_grid", "features", "contact"],
+    order: ["hero", "featured", "banner_1", "category_grid", "banner_2", "features", "contact"],
   },
   beauty: {
     id: "beauty", name: { en: "Beauty and salon", ar: "جمال وصالونات" }, art: "beauty", accent: "#A1405F",
     hero: { subtitle: { en: "Care and beauty, made simple.", ar: "العناية والجمال بكل بساطة." }, cta: { en: "Shop care", ar: "تسوّق العناية" } },
+    images: { hero: "beauty-hero", banners: [{ name: "beauty-banner-1", title: { en: "Take a moment", ar: "خذ لحظة" } }, { name: "beauty-banner-2", title: { en: "Made by hand", ar: "صُنع يدويًا" } }] },
     featured: { title: { en: "Featured care", ar: "مختارات العناية" }, layout: "grid" },
     categories: { title: { en: "Shop by category", ar: "تسوّق حسب الفئة" } },
-    order: ["hero", "service_list", "booking_cta", "category_grid", "featured", "features", "contact"],
+    order: ["hero", "service_list", "booking_cta", "banner_1", "category_grid", "featured", "banner_2", "features", "contact"],
   },
   services: {
     id: "services", name: { en: "Services", ar: "خدمات" }, art: "services", accent: "#1E4E8C",
     hero: { subtitle: { en: "Choose a service and book your time.", ar: "اختر خدمتك واحجز موعدك." }, cta: { en: "Book now", ar: "احجز الآن" } },
+    images: { hero: "services-hero", banners: [{ name: "services-banner-1", title: { en: "A calm place to start", ar: "مكان هادئ للبدء" } }, { name: "services-banner-2", title: { en: "Bright and welcoming", ar: "مكان مشرق ومرحّب" } }] },
     featured: { title: { en: "Products", ar: "منتجات" }, layout: "grid" },
     categories: { title: { en: "Browse", ar: "تصفّح" } },
-    order: ["hero", "service_list", "booking_cta", "featured", "features", "contact"],
+    order: ["hero", "service_list", "booking_cta", "banner_1", "featured", "banner_2", "features", "contact"],
   },
   fashion: {
     id: "fashion", name: { en: "Fashion", ar: "أزياء" }, art: "fashion", accent: "#44403C",
     hero: { subtitle: { en: "The latest pieces, ready to order.", ar: "أحدث القطع جاهزة للطلب." }, cta: { en: "Shop the collection", ar: "تسوّق المجموعة" } },
+    images: { hero: "fashion-hero", banners: [{ name: "fashion-banner-1", title: { en: "Soft layers", ar: "طبقات ناعمة" } }, { name: "fashion-banner-2", title: { en: "Finishing touches", ar: "لمسات أخيرة" } }] },
     featured: { title: { en: "New in", ar: "وصل حديثًا" }, layout: "grid" },
     categories: { title: { en: "Shop by category", ar: "تسوّق حسب الفئة" } },
-    order: ["hero", "category_grid", "featured", "category_rail", "features", "contact"],
+    order: ["hero", "banner_1", "category_grid", "featured", "category_rail", "banner_2", "features", "contact"],
   },
 }
 
@@ -109,8 +124,13 @@ export function sedraSections(p: SedraPreset, f: SedraFacts): any[] {
     if (kind === "hero") {
       out.push({
         type: "hero", title: f.name, subtitle: f.subtitle && (f.subtitle.en || f.subtitle.ar) ? f.subtitle : p.hero.subtitle,
+        // The preset's own photograph (replaceable media references): wide crop for desktop, portrait crop for phones.
+        image_url: platformImage(p.images.hero, "d", 1600), image_mobile_url: platformImage(p.images.hero, "m", 960),
         cta: p.id === "services" && f.reservations ? { label: p.hero.cta, href: "/#book" } : f.productCount ? { label: p.hero.cta, ...shop } : { label: { en: "Contact us", ar: "تواصل معنا" }, href: "/#contact" },
       })
+    } else if (kind === "banner_1" || kind === "banner_2") {
+      const b = p.images.banners[kind === "banner_1" ? 0 : 1]
+      if (b) out.push({ type: "image_banner", image_url: platformImage(b.name, "d", 1600), image_mobile_url: platformImage(b.name, "m", 960), ...(f.productCount ? { href: "/products" } : {}), title: b.title, ...(b.subtitle ? { subtitle: b.subtitle } : {}) })
     } else if (kind === "features") {
       if (f.features.length) out.push({ type: "features", items: f.features.slice(0, 4) })
     } else if (kind === "category_grid") {

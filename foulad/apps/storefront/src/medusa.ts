@@ -15,6 +15,8 @@ export type Env = {
   BASE_PATH?: string
   /** "1" once the backend's optimise-catalog-images script has made every catalog photo size (see image-sizes.ts). */
   CATALOG_IMAGE_SIZES?: string
+  /** "1" inlines the web font rules in the page instead of linking Google's stylesheet, which blocks rendering (font-css.ts). */
+  INLINE_FONTS?: string
   /** Worker secret shared with Core: signs the shopper's IP on Core calls (client-ip.ts). */
   SEDRA_STOREFRONT_IP_SECRET?: string
   /** Set internally per request from cf-connecting-ip (index.tsx); never configured. */
