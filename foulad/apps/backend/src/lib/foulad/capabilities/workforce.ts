@@ -211,7 +211,7 @@ defineCapability({
         const openTasks = myTasks.filter((x: any) => ["todo", "in_progress", "blocked"].includes(x.status)).length
         const state = working.length ? "working" : run.length ? "queued" : eps.length || pendingApprovals || openTasks ? "attention" : "idle"
         return {
-          key: d.key, sender_role: d.key, specialist_id: id.specialist_id, name: id.name, role: d.role,
+          key: d.key, sender_role: d.key, specialist_id: id.specialist_id, name: id.name, role: d.role, availability: id.availability,
           responsibilities: mine.map((s) => ({ skill_key: s.key, title: s.title, enabled: !!settings.find((x: any) => x.skill_key === s.key && x.enabled) })),
           activity: {
             state, since: working.length ? at(working[0].started_at) : null,

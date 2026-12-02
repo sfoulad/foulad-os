@@ -1,5 +1,10 @@
 # Sedra changelog
 
+## Unreleased (specialist identity alignment, owner decision 2026-12-02; additive)
+
+- Core: permanent default AI Workforce identities (keys unchanged): manager Khalid "Business Operations Manager" / «مدير العمليات», sales Sara, finance Zain, inventory Ali "Operations & Inventory" / «العمليات والمخزون», support Maryam, marketing Noor. Only those two role titles changed; names, keys, looks and stored per-business personalisation are untouched (no migration).
+- Core, additive: `availability` on each specialist identity (`office.personalisation.get`, `office.feed`, `workforce.specialists.status`): `{ reachable: "24/7", visual_presence: "business_hours" | "always" }`; only `manager` follows business hours for visual presence. Docs: stale Noor/Maryam statement in the Intelligent Commerce Engine spec corrected.
+
 ## Unreleased (storefront refinement: appearance and logo, navigation, inventory visibility, footer, passwordless sign-in UI; additive Core settings)
 
 - Core, additive and optional (absent = previous behaviour): `branding.appearance` (`light` | `dark` | `system`), `branding.logo_dark` (https media URL) and top-level `catalog.unavailable_products` (`hide` | `end` | `show`). They flow through the existing draft, preview, publish, diff and rollback path; no existing merchant configuration is rewritten. Contract: `docs/app-api.md`, "Website settings: appearance, logo_dark, unavailable_products".
