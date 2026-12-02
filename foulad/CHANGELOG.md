@@ -1,5 +1,12 @@
 # Sedra changelog
 
+## Unreleased (dependency security hygiene, D13)
+
+- Security. Shipped dependency advisories closed (`npm audit` reports 0 for the backend, the MCP gateway and the storefront; before: backend 1 high and 62 moderate, gateway 3 high, storefront 3 high, 0 critical).
+- Backend: `sharp` ^0.34.5 -> ^0.35.5 (locked 0.35.6; libvips and libheif advisories; used for media and catalog image processing only, supersedes Dependabot PR 28). `glob` is pinned to 14.0.6 under `@medusajs/cli`, `@medusajs/framework` and `@medusajs/admin-bundler` through scoped `overrides` (Medusa 2.23.1 pins glob 14.0.2 exactly; glob 14.0.2 to 14.0.5 has the `ignore` brace-expansion advisory GHSA-qxr8-q827-836c). The override is scoped so test-only tools keep their own glob 7. Remove it when Medusa ships glob 14.0.6 or later.
+- MCP gateway and storefront: `ws` pinned to 8.23.1 through `overrides` (wrangler's miniflare pins ws 8.21.0, advisory GHSA-37g9-w4hg-h9qr, memory exhaustion in `ws` 8.0.0 to 8.22.2). Development tooling only: neither Worker bundle contains it.
+- No runtime behaviour changes. The root `yarn.lock`, `www/` and `packages/` are the upstream Medusa tree: they are not built into any Sedra deployment and the upstream-boundary guard forbids editing them, so their Dependabot alerts and pull requests are not actioned here.
+
 ## Unreleased (vendor-seat isolation and three-decimal amounts, D13)
 
 - Security fix. A marketplace vendor seat saw the whole order's tax lines in `orders.get`: `taxes.items` and `taxes.shipping` (and the shipping discounts in `discounts`) now cover only the vendor's own items (`taxes.shipping` is 0 and `shipping_methods` is empty: shipping belongs to the business). Totals and subtotals were already the vendor's share.
