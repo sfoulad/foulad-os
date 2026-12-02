@@ -106,6 +106,20 @@ export async function cacheKeyUrl(k: KeyParts) {
   return `https://${k.host.toLowerCase()}/__sedra-edge/v1/${await sha256Hex(canonicalKey(k))}`
 }
 
+/**
+ * A site answer is stored only for a published website (or no website at all): a preview, an unpublished (offline) state or
+ * anything else the answer does not call "published" always reads live. Other reads are stored as Core allows.
+ */
+export function storableBody(rule: string, body: string): boolean {
+  if (rule !== "site") return true
+  try {
+    const site = JSON.parse(body)?.site
+    return !site || (site.mode === "published" && !site.published_state)
+  } catch {
+    return false
+  }
+}
+
 export type StorePolicy = { fresh: number; shared: boolean } | null
 
 function directives(v: string) {
@@ -127,9 +141,12 @@ function directives(v: string) {
 /**
  * Vary fields a stored copy may carry. The key already holds the publishable key. `Origin` is what Core's CORS layer
  * adds to every /store response; the Worker never sends an Origin header to Core, so every copy answers the same
- * (Origin-less) request. Anything else (or `*`) means the answer depends on a request field the key does not hold.
+ * (Origin-less) request. `Accept-Encoding` is added by Core's compression layer to every body large enough to compress
+ * (the tenant, site, categories, product lists, delivery options); the Worker's fetch decodes the body, so the stored text
+ * is the same whatever was negotiated. Before this was allowed none of those reads was ever stored (D14: every call was a
+ * miss). Anything else (or `*`) means the answer depends on a request field the key does not hold.
  */
-const VARY_OK = new Set(["x-publishable-api-key", "origin"])
+const VARY_OK = new Set(["x-publishable-api-key", "origin", "accept-encoding"])
 export function varyAllowed(vary: string | null) {
   if (!vary) return true
   return vary.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean).every((x) => VARY_OK.has(x))
@@ -325,7 +342,7 @@ export async function coreCall(r: CoreRequest): Promise<CoreResult> {
     }
     let stored = false
     const policy = storePolicy(res.status, res.headers, rule.fresh)
-    if (policy) {
+    if (policy && storableBody(rule.name, body)) {
       const fresh = policy.fresh
       const e: Entry = { storedAt: Date.now(), fresh, swr: rule.swr, body }
       remember(canon, e)

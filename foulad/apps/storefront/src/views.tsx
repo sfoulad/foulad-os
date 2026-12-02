@@ -3,12 +3,17 @@ import { raw } from "hono/html"
 import { money, loc, fmt, type Dict, type Locale } from "./i18n"
 import { FooterSite, Pic, SellerIdentity, localizedName, tx } from "./site"
 import { totalsLines } from "./totals"
+import { cardSizes, type ImagePreload } from "./image-sizes"
 import { resolveRender, variantClasses, type RenderModel } from "./theme"
 import { VARIANT_CSS } from "./theme-css"
 import { CampaignBar, campaignCss, liveCampaign } from "./campaign"
 import { contrast, onColor, parseColor, readableOn, toHex } from "./contrast"
 
-export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean; verification?: any; business?: any; render?: RenderModel; campaignPreview?: boolean }
+export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean; verification?: any; business?: any; render?: RenderModel; campaignPreview?: boolean
+  /** Google Fonts rules inlined by the Worker (font-css.ts); absent means the page links the stylesheet as before. */
+  fontFaces?: { css: string; preload: string[] }
+  /** Images the page's first screen needs, preloaded in the head (the overlay hero, the first product photo). */
+  preload?: ImagePreload[] }
 
 const FONTS: Record<string, string> = {
   Inter: "Inter:wght@400;600;700",
@@ -30,6 +35,13 @@ const FONTS: Record<string, string> = {
   Fraunces: "Fraunces:wght@500;600",
 }
 const SERIF = /Lora|Amiri|Playfair|Cormorant|Naskh|Fraunces/
+
+/** The font families a page uses (Latin, Arabic, heading, Arabic heading) that we know, and the Google Fonts stylesheet URL for them. */
+export function fontPlan(theme: any, headingArabic: string | null = null) {
+  const latin: string = theme?.font_latin ?? "Inter", arabic: string = theme?.font_arabic ?? "IBM Plex Sans Arabic"
+  const names = [...new Set([latin, arabic, theme?.heading_font, headingArabic].filter(Boolean) as string[])].filter((f) => FONTS[f])
+  return { latin, arabic, names, url: names.length ? `https://fonts.googleapis.com/css2?${names.map((f) => `family=${FONTS[f]}`).join("&")}&display=swap` : null }
+}
 
 /**
  * Theme tokens come from the tenant record; dark mode is derived, not stored. Merchant colours are parsed (never
@@ -111,6 +123,7 @@ footer.site{border-top:1px solid var(--line);padding:24px 0 40px;color:var(--mut
 .layout-editorial .hero{text-align:center;padding:64px 0 40px}.layout-editorial .grid{grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:28px}.layout-editorial .card{border:0;background:transparent}.layout-editorial .card .img{border-radius:var(--radius)}.layout-editorial .card .body{padding:12px 4px;text-align:center}.layout-editorial .chips{justify-content:center}
 @media (max-width:760px){.pdp,.two{grid-template-columns:1fr}.form-grid{grid-template-columns:1fr}.nav a{margin-inline-start:10px}.grid{grid-template-columns:repeat(2,1fr);gap:12px}.hero{padding:28px 0 16px}}
 .hero.with-image{background:linear-gradient(rgba(0,0,0,.45),rgba(0,0,0,.45)),var(--hero) center/cover;color:#fff;border-radius:var(--radius);padding:72px 24px}.hero.with-image p{color:#f1f1f1}
+.hero.with-image.has-img{position:relative;overflow:hidden;isolation:isolate;background:#111}.hero.has-img::before{content:"";position:absolute;inset:0;z-index:-1;background:rgba(0,0,0,.45)}.hero-bg{position:absolute;inset:0;z-index:-2;width:100%;height:100%;max-width:none;object-fit:cover}
 .block{margin:32px 0}.block.text p{max-width:72ch}.banner img{width:100%;height:auto;border-radius:var(--radius);display:block}
 .faq details{border-bottom:1px solid var(--line);padding:12px 0}.faq summary{cursor:pointer;font-weight:600}
 .plain{list-style:none;padding:0;margin:0}.plain li{padding:2px 0}.footer-site{display:grid;gap:10px;margin-bottom:16px}.bar.preview{background:#7a5b00;color:#fff}
@@ -181,7 +194,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
   // shown: published, or the draft in a preview).
   const r = ctx.render ?? resolveRender(tn, ctx.site ? { mode: "published", config: ctx.site } : null)
   const theme = r.theme
-  const fonts = [...new Set([theme.font_latin ?? "Inter", theme.font_arabic ?? "IBM Plex Sans Arabic", theme.heading_font, r.headingArabic].filter(Boolean))].map((f) => FONTS[f as string]).filter(Boolean)
+  const fonts = fontPlan(theme, r.headingArabic)
   // Theme Store variants (none for legacy themes, which render exactly as before).
   const hasVariants = Object.keys(r.variants).length > 0
   const other: Locale = ctx.locale === "ar" ? "en" : "ar"
@@ -211,9 +224,20 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         {site?.branding?.favicon_url || ctx.business?.favicon_url ? <link rel="icon" href={site?.branding?.favicon_url || ctx.business.favicon_url} /> : null}
         {ctx.preview || noindex ? <meta name="robots" content="noindex" /> : null}
         <meta name="theme-color" content={theme.colors?.primary ?? "#111827"} />
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />
-        {fonts.length ? <link rel="stylesheet" href={`https://fonts.googleapis.com/css2?${fonts.map((f) => `family=${f}`).join("&")}&display=swap`} /> : null}
+        {ctx.fontFaces ? (
+          <>
+            <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />
+            {ctx.fontFaces.preload.map((href) => <link rel="preload" as="font" type="font/woff2" href={href} crossorigin="" />)}
+          </>
+        ) : (
+          <>
+            <link rel="preconnect" href="https://fonts.googleapis.com" />
+            <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />
+            {fonts.url ? <link rel="stylesheet" href={fonts.url} /> : null}
+          </>
+        )}
+        {(ctx.preload ?? []).map((p, i) => <link rel="preload" as="image" href={p.href} imagesrcset={p.srcset} imagesizes={p.sizes} fetchpriority={i === 0 ? "high" : undefined} />)}
+        {ctx.fontFaces?.css ? <style>{raw(ctx.fontFaces.css)}</style> : null}
         <style>{raw(themeCss(theme, r.headingArabic) + BASE_CSS + (hasVariants ? "\n" + VARIANT_CSS : ""))}</style>
         {cmp ? <style>{raw(campaignCss(cmp, theme.colors?.accent))}</style> : null}
         {jsonLd ? <script type="application/ld+json">{raw(JSON.stringify(jsonLd).replace(/</g, "\\u003c"))}</script> : null}
@@ -291,14 +315,24 @@ export const isSoldOut = (p: any) => productStock(p) <= 0
 /** In-stock products first, keeping the given order inside each group (SFX-05). */
 export const inStockFirst = <T,>(list: T[]) => [...list.filter((p) => !isSoldOut(p)), ...list.filter((p) => isSoldOut(p))]
 
-export const ProductCard: FC<{ p: any; ctx: Ctx }> = ({ p, ctx }) => {
+/**
+ * lead: 1 = the page's likely largest image (eager, high fetch priority), 2 = also on the first screen, two phone rows (eager); the
+ * rest stay lazy. rail: the card sits in a carousel (different width than a grid cell, see cardSizes).
+ */
+/** `sizes` of a product card in this page's layout (theme layout and Theme Store collection variant). */
+export const productCardSizes = (ctx: Ctx, rail?: boolean) => cardSizes({ layout: ctx.render?.theme?.layout ?? ctx.tenant?.theme?.layout, collection: ctx.render?.variants?.product_collection?.replace(/_/g, "-"), rail })
+
+/** Lead level of the n-th card of a product list: the first is the likely LCP image, the next three fill the first two phone rows. */
+export const cardLead = (n: number): 1 | 2 | undefined => (n === 0 ? 1 : n < 4 ? 2 : undefined)
+
+export const ProductCard: FC<{ p: any; ctx: Ctx; lead?: 1 | 2; rail?: boolean }> = ({ p, ctx, lead, rail }) => {
   const { amount, currency } = variantPrice(p)
   const title = loc(ctx.locale, p.title, p.metadata?.title_ar)
   const stock = productStock(p)
   const sold = stock <= 0
   return (
     <a class={`card${sold ? " sold" : ""}`} href={`/products/${p.handle}`}>
-      <div class="img">{p.thumbnail ? <Pic src={p.thumbnail} alt={title} sizes="(max-width: 760px) 50vw, 260px" /> : null}{sold ? <span class="sold-badge">{ctx.t.sold_out}</span> : null}</div>
+      <div class="img">{p.thumbnail ? <Pic src={p.thumbnail} alt={title} sizes={productCardSizes(ctx, rail)} eager={lead === 1} above={lead === 2} /> : null}{sold ? <span class="sold-badge">{ctx.t.sold_out}</span> : null}</div>
       <div class="body">
         <h3><bdi>{title}</bdi></h3>
         <div class="price">{money(amount, currency, ctx.locale)}</div>
