@@ -38,16 +38,21 @@ export default defineSkill({
     const currency = String(ctx.tenant.currency).toLowerCase()
     const since = new Date(ctx.now.getTime() - LOOKBACK_DAYS * 864e5).toISOString()
     const orders: any[] = []
+    let total = 0
     for (let p = 0; p < MAX_PAGES; p++) {
       const r: any = await ctx.call("orders.list", { fulfillment_status: "not_fulfilled", since, limit: PAGE, offset: p * PAGE })
       orders.push(...(r.orders ?? []))
+      total = Number(r.count ?? orders.length)
       if ((r.orders ?? []).length < PAGE) break
     }
     const breaches: Breach[] = []
     let skippedCurrency = 0
+    let skippedSandbox = 0
     for (const o of orders) {
       if (o.status === "canceled" || !OPEN_STEPS.includes(o.preparation_status)) continue
-      if (o.is_sandbox === true && !ctx.tenant.is_test) continue // sandbox payments on a real business are not real orders
+      // orders.list returns is_sandbox per order (order-queries.ts orderMeta: a sandbox payment, or any order of a test business).
+      // Fail closed: only an explicit false counts on a real business, so a missing field never lets a sandbox order through.
+      if (o.is_sandbox !== false && !ctx.tenant.is_test) { skippedSandbox++; continue }
       if (String(o.currency_code ?? "").toLowerCase() !== currency) { skippedCurrency++; continue }
       if (!(Number(o.total) >= threshold)) continue
       breaches.push({
@@ -55,7 +60,7 @@ export default defineSkill({
         data: { label: `#${o.display_id}`, display_id: o.display_id, amount: Number(o.total), currency_code: o.currency_code, placed_at: o.created_at, step: o.preparation_status, payment_status: o.payment_status },
       })
     }
-    return { breaches, next_check_at: null, decision: { orders_checked: orders.length, threshold, currency, large_open: breaches.length, other_currency_skipped: skippedCurrency } }
+    return { breaches, next_check_at: null, decision: { orders_checked: orders.length, threshold, currency, large_open: breaches.length, other_currency_skipped: skippedCurrency, sandbox_skipped: skippedSandbox, orders_total: total, truncated: total > orders.length } }
   },
   notice(ctx, kind, eps) {
     if (kind !== "opened") return null

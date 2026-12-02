@@ -19,7 +19,7 @@ const fakeCtx = (skillKey: string, answers: Record<string, any>, params: Record<
 }
 
 describe("D12 workforce skills: manager.large_order_review", () => {
-  const order = (o: any) => ({ id: `order_${o.n}`, display_id: o.n, status: "pending", preparation_status: "placed", currency_code: "bhd", payment_status: "not_paid", created_at: "2026-12-02T08:00:00Z", total: 100, ...o })
+  const order = (o: any) => ({ is_sandbox: false, id: `order_${o.n}`, display_id: o.n, status: "pending", preparation_status: "placed", currency_code: "bhd", payment_status: "not_paid", created_at: "2026-12-02T08:00:00Z", total: 100, ...o })
 
   it("registers, is read-only and covers the catalogue id", () => {
     const s = getSkill("manager.large_order_review")!
@@ -47,6 +47,21 @@ describe("D12 workforce skills: manager.large_order_review", () => {
     expect((await test.skill.evaluate!(test.ctx)).breaches).toHaveLength(1)
     const real = fakeCtx("manager.large_order_review", answers, { amount: 50 })
     expect((await real.skill.evaluate!(real.ctx)).breaches).toHaveLength(0)
+  })
+
+  it("a sandbox order on a real business is skipped, also when the field is missing (fail closed)", async () => {
+    const { ctx, skill } = fakeCtx("manager.large_order_review", { "orders.list": { orders: [order({ n: 1, total: 900, is_sandbox: true }), order({ n: 2, total: 900, is_sandbox: undefined }), order({ n: 3, total: 900 })] } })
+    const ev = await skill.evaluate!(ctx)
+    expect(ev.breaches.map((b) => b.subject_id)).toEqual(["order_3"])
+    expect(ev.decision).toMatchObject({ sandbox_skipped: 2, large_open: 1 })
+  })
+
+  it("reports truncation when the 300-order cap is hit", async () => {
+    const page = (i: any) => ({ count: 450, orders: Array.from({ length: 100 }, (_, k) => order({ n: i.offset + k, total: 1 })) })
+    const { ctx, skill, calls } = fakeCtx("manager.large_order_review", { "orders.list": page })
+    const ev = await skill.evaluate!(ctx)
+    expect(calls).toHaveLength(3)
+    expect(ev.decision).toMatchObject({ orders_checked: 300, orders_total: 450, truncated: true })
   })
 
   it("tells people once, in both languages, and says nothing on resolve or escalation", () => {

@@ -203,6 +203,10 @@ medusaIntegrationTestRunner({
       it("D12 skills: large order review opens once and resolves when ready; product content check flags and resolves, read-only", async () => {
         const [big] = await getContainer().resolve(Modules.ORDER).createOrders([{ email: "wf-customer@example.com", currency_code: "bhd", sales_channel_id: ctx.sc, region_id: ctx.region, status: "pending", items: [{ title: "Pallet", quantity: 1, unit_price: 800 }] } as any])
         await order(1)
+        // The skill's sandbox guard relies on orders.list returning is_sandbox per order (always true on a test business).
+        const listed: any = await call(person(ctx.ownerId, "owner"), "orders.list", { limit: 10 })
+        expect(listed.data.orders.length).toBeGreaterThan(0)
+        for (const o of listed.data.orders) expect(o.is_sandbox).toBe(true)
         await configure("manager.large_order_review", { params: { amount: 500 } })
         await configure("marketing.product_content_check", {})
         // Dry run first: nothing is written or sent.
