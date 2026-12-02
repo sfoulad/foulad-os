@@ -130,6 +130,7 @@ module.exports = defineConfig({
     { resolve: "./src/modules/ai-execution" },
     { resolve: "./src/modules/commerce-calendar" },
     { resolve: "./src/modules/campaign" },
+    { resolve: "./src/modules/workforce" },
     {
       resolve: "@medusajs/medusa/payment",
       options: {
