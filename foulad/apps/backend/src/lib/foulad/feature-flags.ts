@@ -8,10 +8,12 @@
  *   activation (native-ai/control.ts officeActivated).
  * - SEDRA_CAMPAIGNS: the Commerce Calendar and campaign capabilities (calendar.*, campaigns.*), their app routes, the
  *   campaign overlay in /store/sedra/site and the sedra-campaigns job. No AI cost.
+ * - SEDRA_LIVING_WORKFORCE: the Living Workforce engine (workforce.* capabilities, its job and event subscriber). Even
+ *   when set, a skill runs for a business only after a manager enables it (workforce.skills.configure).
  */
-export type FeatureFlag = "business_workspace" | "living_office" | "campaigns"
+export type FeatureFlag = "business_workspace" | "living_office" | "campaigns" | "living_workforce"
 
-const ENV: Record<FeatureFlag, string> = { business_workspace: "SEDRA_BUSINESS_WORKSPACE", living_office: "SEDRA_LIVING_OFFICE", campaigns: "SEDRA_CAMPAIGNS" }
+const ENV: Record<FeatureFlag, string> = { business_workspace: "SEDRA_BUSINESS_WORKSPACE", living_office: "SEDRA_LIVING_OFFICE", campaigns: "SEDRA_CAMPAIGNS", living_workforce: "SEDRA_LIVING_WORKFORCE" }
 
 export function featureEnabled(f: FeatureFlag, env: NodeJS.ProcessEnv = process.env): boolean {
   return /^(1|true|on|yes)$/i.test(String(env[ENV[f]] ?? "").trim())

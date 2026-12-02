@@ -9,6 +9,43 @@
 - Tests: formatter unit tests (en and ar, no U+066B/U+066C for any currency), a Tajawal glyph-coverage check, and a Chromium test with iPhone 13 emulation (`npm run test:browser` in `apps/storefront`) that renders real Worker pages with Tajawal and asserts the separator has non-zero width and is drawn by Tajawal. Storefront golden files for Arabic themes were regenerated (digits and separator only).
 - Deploy: the storefront Worker needs a deploy for the price fix to reach shops (protected, owner approval). Backend, MCP gateway and legal-template changes ship with their normal deploys.
 
+## Unreleased (D11 Living Workforce engine, wave 1)
+
+- One shared, server-side engine for every specialist (`lib/foulad/workforce`, module `foulad_workforce`, job
+  `sedra-living-workforce` every 5 minutes, subscriber on order, payment, preparation, approval and inventory events),
+  behind the new release flag `SEDRA_LIVING_WORKFORCE` (unset = off). Every skill is off per business until a manager
+  enables it.
+- Test businesses (qa-shop): workforce notifications go through `notifyUsers`, so the QA isolation of #142 applies (only
+  QA identities are notified); the specialists' system actors read their own test business's approvals to monitor them,
+  and `workforce.specialists.status` hides approvals of a test business from non-QA callers.
+- CI: `test:integration:http` runs with a 6 GB Node heap. The suites share one process (`--runInBand`) and the run had
+  reached the default 4 GB limit (out of memory, exit 134) once two more suites were added.
+- Engine guarantees:
+  - schedule and deadline triggers, and event triggers coalesced per 30-second window with a trailing run;
+  - exactly-once runs (unique per business, skill and trigger) and threshold episodes (one open episode per subject
+    across specialists, which fires once, escalates once per level and re-arms when cleared);
+  - persisted run state with leases, retry with backoff (1, 5 and 15 minutes, 3 attempts) and recovery of runs whose
+    worker died;
+  - least-privilege system actors (`sedra_workforce:<tenant>:<role key>`, channel `workflow`; sensitive
+    capabilities can never be declared);
+  - a daily notification budget per business, token accounting on every run, and dry runs recorded as such.
+- Five deterministic skills:
+  - `inventory.stock_watch`;
+  - `sales.preparation_watch`;
+  - `finance.unpaid_followup`;
+  - `manager.approvals_watch`;
+  - `manager.daily_briefing`, with an optional AI focus line, off by default, through the native-AI controls.
+  - All text is bilingual (en/ar).
+- Capabilities (Sedra app and MCP): `workforce.specialists.status` (what each specialist is doing now, completed,
+  needs attention, outcomes), `workforce.skills.list`, `workforce.runs.list`; people only: `workforce.skills.configure`,
+  `workforce.skills.run` (`dry_run` or `execute`).
+- Notifications: new type `workforce` and preference category `workforce`, with `data.sender_role` and `data.i18n`.
+- Shared files: `Actor.type` adds `system`; `CapabilityContext.channel` adds `workflow`; `featureEnabled` adds
+  `living_workforce`.
+- Migration `Migration20261201154659` (generated) creates `foulad_workforce_skill`, `foulad_workforce_episode` and
+  `foulad_workforce_run`.
+- Readiness report for Business Workspace and Living Office: docs/reports/business-workspace-living-office-readiness-2026-12-01.md.
+
 ## Unreleased (vendor-seat isolation and three-decimal amounts, D13)
 
 - Security fix. A marketplace vendor seat saw the whole order's tax lines in `orders.get`: `taxes.items` and `taxes.shipping` (and the shipping discounts in `discounts`) now cover only the vendor's own items (`taxes.shipping` is 0 and `shipping_methods` is empty: shipping belongs to the business). Totals and subtotals were already the vendor's share.
@@ -16,6 +53,7 @@
 - Fix. Three-decimal (BHD) amount checks accepted or refused by float noise: `delivery.options.create` / `.update` refused valid fees such as 1.005 and 4.03 (`Math.round(n * 1000) === n * 1000`). One shared check (`hasAtMostDecimals`, tolerance-based, `src/lib/foulad/money-precision.ts`) now backs the delivery fee, expense amounts and offline payment amounts. A fourth decimal (1.0005) is still refused.
 
 ## Unreleased (QA isolation for approvals, release blocker for the first real order)
+
 
 - Fix: `GET /sedra/app/approvals` returned every business's approvals to a platform administrator, newest first, capped at 100, so ~150 pending approvals from automated QA runs on the test businesses hid a real business's approval. Approvals of test businesses (`settings.test_business`) are now listed to QA sessions only (`qaSession`, developer sign-in, test credentials); platform administrators and real owners never see them. A real business's approval is never excluded.
 - Additive on `GET /sedra/app/approvals`: `tenant` (id or handle), `limit`, `cursor`, and the response fields `count`, `next_cursor`, `by_business` (pending count per business). Default shape unchanged. `POST approvals/:id/decide` takes an optional `reason`, kept in the rejection's audit row. Contract: `docs/contracts/approvals-qa-isolation.md`.
