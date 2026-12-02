@@ -26,12 +26,15 @@ export function qaCookieMaxAge(token: string, nowMs = Date.now()): number {
   return 8 * 3600
 }
 
-/** Private, never indexed, never cached; the QA link is not leaked through the referrer. */
+/**
+ * Private, never indexed, never cached. Referrer-Policy same-origin: the QA link never leaves sedra.one in a Referer, and
+ * same-origin form POSTs keep a real Origin (no-referrer makes browsers send `Origin: null`, which the CSRF check refuses).
+ */
 export function qaPrivate(res: Response): Response {
   const h = new Headers(res.headers)
   h.set("x-robots-tag", QA_NO_INDEX)
   h.set("cache-control", "private, no-store")
-  h.set("referrer-policy", "no-referrer")
+  h.set("referrer-policy", "same-origin")
   h.delete("cdn-cache-control")
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h })
 }

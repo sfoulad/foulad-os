@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (storefront: account and QA form posts no longer refused as cross-site)
+
+- Storefront: account hub pages and QA-link responses now send `Referrer-Policy: same-origin` instead of `no-referrer`. With `no-referrer`, spec-following browsers (Safari on iPhone) send `Origin: null` on same-origin form POSTs, and the CSRF check refused them ("Cross-site request blocked"): sending a phone sign-in code, verifying it, and other account forms. The CSRF check is unchanged and still refuses `Origin: null`; the QA link still never leaves sedra.one in a Referer.
+
 ## Unreleased (storefront refinement: appearance and logo, navigation, inventory visibility, footer, passwordless sign-in UI; additive Core settings)
 
 - Core, additive and optional (absent = previous behaviour): `branding.appearance` (`light` | `dark` | `system`), `branding.logo_dark` (https media URL) and top-level `catalog.unavailable_products` (`hide` | `end` | `show`). They flow through the existing draft, preview, publish, diff and rollback path; no existing merchant configuration is rewritten. Contract: `docs/app-api.md`, "Website settings: appearance, logo_dark, unavailable_products".
