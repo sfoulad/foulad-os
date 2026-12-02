@@ -214,7 +214,7 @@ export function buildProposal(i: ProposalInput) {
     {
       key: "finance", specialist: "finance", evidence: max ? ["preferences", "promotions"] : ["preferences"],
       text: max
-        ? { en: `An offer of up to ${max}% (your maximum) is possible. Sedra has no cost prices, so the margin is unknown. No discount is created.`, ar: `يمكن تقديم عرض حتى ${max}٪ (الحد الأقصى الذي حددته). لا تتوفر أسعار التكلفة في سدرة، لذا الهامش غير معروف. لن يُنشأ أي خصم.` }
+        ? { en: `An offer of up to ${max}% (your maximum) is possible. Sedra has no cost prices, so the margin is unknown. No discount is created.`, ar: `يمكن تقديم عرض حتى ${max}٪ (الحد الأقصى الذي حددته). لا تتوفر أسعار التكلفة في سيدرا، لذا الهامش غير معروف. لن يُنشأ أي خصم.` }
         : { en: "No offer proposed: your maximum discount is not set.", ar: "لا نقترح عرضاً: لم تحدد حداً أقصى للخصم." },
     },
     {
