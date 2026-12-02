@@ -1,5 +1,12 @@
 # Sedra changelog
 
+## Unreleased (D15 slices 3 and 7: SMS plan, international numbers, QA path; flag off by default)
+
+- Behind `SEDRA_CUSTOMER_AUTH_V2` (off: unchanged). ADR 0019.
+- SMS plan enforced by Core: at most 25 a day and 500 a month (stored limits above are cut, administrators cannot raise them: `sms_cap_exceeded`); existing per-number and abuse limits stay. Additive: the platform-admin overview carries `plan` with the 50/80/100% thresholds, and each threshold is recorded once a month (`platform.shopper_phone.usage_threshold`).
+- International numbers: new SMS setting `extra_countries` (default none, platform admin); the phone field defaults to the merchant's country (`GET /sedra/customer/auth/phone/config` with a store key).
+- QA path: only `settings.test_business = true` businesses count a test-only phone method as live and accept a Firebase test number as a verified contact; accounts made with a test number are QA identities. Real businesses never do.
+
 ## Unreleased (D15 slices 2 and 4: identity, claims, sessions, data lifecycle; flag off by default)
 
 - All behind `SEDRA_CUSTOMER_AUTH_V2` (off: unchanged). ADR 0019, `docs/privacy-retention.md`.

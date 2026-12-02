@@ -92,3 +92,23 @@ All behind `SEDRA_CUSTOMER_AUTH_V2` (off by default; with the flag off nothing b
    (customer sign-in audit entries with masked numbers, SMS counters) are purged after 12 months. A legal or security hold
    (`SEDRA_RETENTION_HOLD=1`, or `metadata.sedra_retention_hold` on a customer) pauses both. See `docs/privacy-retention.md`.
    Marketing consent defaults to false everywhere and is not touched by sign-in.
+
+## Slices 3 and 7: SMS plan, international numbers, QA path (owner decisions 2026-12-02)
+
+Behind `SEDRA_CUSTOMER_AUTH_V2`; off: unchanged.
+
+1. **SMS plan, enforced by Core.** Firebase Phone Authentication, 500 SMS a month at most 25 a day. With the flag on, `loadPhoneSmsSettings`
+   cuts the stored daily and monthly limits to 25 and 500 on every send (unset = the plan), and the platform admin cannot raise
+   them (`sms_cap_exceeded`). The per-number, per-IP, per-source, reCAPTCHA, cooldown and circuit-breaker limits are unchanged.
+   Usage against the plan is reported: the platform-admin overview carries `plan` (sent, percent, thresholds 50/80/100% = 250/400/500), and
+   each threshold is recorded once a month as the audit entry `platform.shopper_phone.usage_threshold`. Google Cloud budget alerts
+   (owner console) are separate and do not stop spending; this does. Production SMS stays off until the owner activates it.
+2. **International numbers.** The six GCC countries are always supported. Any other country needs a platform admin to list it in
+   `extra_countries` (SMS settings; the Firebase SMS region policy must list it too), because each country adds price (estimated
+   at the top of Google's range, 0.46 USD) and toll-fraud exposure. The phone field defaults to the shopper's explicit choice, then
+   the merchant's country (server-side: `settings.country`, the verified identity's country, the time zone, the currency), then the
+   storefront region, the locale and Bahrain. Open question for the owner: which extra countries to enable at launch.
+3. **QA path.** Only a business flagged `settings.test_business = true` (never a `qa-` handle alone) counts a `test_only` phone method
+   as live; a Firebase test number then verifies the contact of a cart whose businesses are all flagged, and an account created with
+   a test number carries `sedra_qa_identity` (it can buy only from test businesses). A real business never accepts either; a mixed
+   marketplace cart is held to the stricter rule. No SMS is ever sent for a test number.

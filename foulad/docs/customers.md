@@ -170,3 +170,7 @@ Tokens are ordinary Medusa customer JWTs, so `/store` routes (carts, checkout) w
 - A sign-in never joins an account by email. An earlier account (email and password, email code, guest orders) is claimed explicitly with `POST /sedra/customer/account/claim/earlier` (signed-in session within 10 minutes plus the earlier account's password or a mailed code); the earlier account keeps its orders and history, and the duplicate the new method created is retired.
 - Phone sessions see their account's own history; sensitive actions need a strong sign-in within 10 minutes.
 - Sessions last 30 days rolling, 90 days at most. Inactive accounts close after 24 months with a 30 day notice (`docs/privacy-retention.md`).
+
+## QA with Firebase test numbers (D15, flag on)
+
+On qa-shop and qa-market (flagged `settings.test_business`) sign in with a number from `FIREBASE_TEST_PHONE_NUMBERS` (fictional +1 NXX 555-01XX): no SMS is sent, no cost. The account is a QA identity and can buy only from test businesses; a real business refuses it. Production SMS stays off until the owner activates it; limits are 25 a day and 500 a month (`docs/adr/0019`).

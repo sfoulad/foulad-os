@@ -16,6 +16,7 @@ import { phoneSessionCutoff, strongMethod } from "../step-up"
 import { orderPhoneMatches } from "../guest-order-phone"
 import { claimEarlierAccount } from "../customer-claim"
 import { customerTokenRefresh } from "../customer-token-refresh"
+import { phoneSignIn } from "../shopper-phone/identity"
 
 const FLAG = "SEDRA_CUSTOMER_AUTH_V2"
 const saved = process.env[FLAG]
@@ -257,5 +258,15 @@ describe("explicit claim of an earlier account", () => {
     process.env[FLAG] = "1"; addLegacy(); const s = session()
     world.providerIdentities.push({ id: "pi_oldphone", auth_identity_id: "ai_old", provider: "sedra_phone", entity_id: "+97339999999", user_metadata: {} })
     await expect(claimEarlierAccount(container(), "cus_new", s.authorization, "ai_new", { kind: "password", email: "sara@gmail.com", password: "old-password" })).rejects.toMatchObject({ details: { reason: "claim_method_conflict" } })
+  })
+})
+
+describe("QA identities on Firebase test numbers (slice 7)", () => {
+  it("a new account made with a TEST number is a QA identity (buys only from test businesses); a real number is not", async () => {
+    process.env[FLAG] = "1"
+    const t: any = await phoneSignIn(container(), { e164: "+12025550123", country: "US", firebase_uid: "fb1", test_number: true, production: false }, { recycleAfterDays: 90 })
+    expect(world.customers.find((c) => c.id === t.customer_id).metadata).toMatchObject({ sedra_qa_identity: true, created_via: "sedra_phone" })
+    const r: any = await phoneSignIn(container(), { e164: "+97336000001", country: "BH", firebase_uid: "fb2", test_number: false, production: true }, { recycleAfterDays: 90 })
+    expect(world.customers.find((c) => c.id === r.customer_id).metadata.sedra_qa_identity).toBeUndefined()
   })
 })
