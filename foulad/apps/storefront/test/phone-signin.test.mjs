@@ -70,3 +70,10 @@ test("pure helpers", () => {
   assert.match(phonePageCsp("abc"), /frame-ancestors 'none'/)
   assert.equal(phonePageConfig({ FIREBASE_WEB_API_KEY: "k" }, "s"), null) // incomplete configuration: no page
 })
+
+test("connect-src allows the App Check token exchange host the Firebase SDK uses", () => {
+  // firebase 12.0.0 (@firebase/app-check 0.11.0) exchanges tokens at content-firebaseappcheck.googleapis.com.
+  const connect = phonePageCsp("abc").split("; ").find((d) => d.startsWith("connect-src "))
+  assert.ok(connect.split(" ").includes("https://content-firebaseappcheck.googleapis.com"), connect)
+  assert.equal(FIREBASE_JS_VERSION, "12.0.0", "re-check the App Check host when the Firebase version changes")
+})

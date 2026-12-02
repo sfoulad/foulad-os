@@ -63,8 +63,16 @@ const call = (path: string, body: unknown, headers: Record<string, string>, env:
  * calendar month per organization; Core caps its own use (`assessments_per_day`).
  */
 export const CORE_RECAPTCHA_ACTION = "sedra_phone_start"
-export async function assessRecaptcha(token: string, env: Env = process.env): Promise<{ valid: boolean; action: string | null; hostname: string | null; score: number | null; reason: string | null }> {
-  const project = env.FIREBASE_PROJECT_ID, siteKey = env.SEDRA_PHONE_RECAPTCHA_SITE_KEY
+/**
+ * The site key a token was made with: reCAPTCHA Enterprise keys are per platform (Identity Platform provisions WEB, IOS
+ * and ANDROID keys, getRecaptchaConfig `clientType`). Web: SEDRA_PHONE_RECAPTCHA_SITE_KEY; iOS:
+ * SEDRA_PHONE_RECAPTCHA_IOS_SITE_KEY; Android: SEDRA_PHONE_RECAPTCHA_ANDROID_SITE_KEY.
+ */
+export const recaptchaSiteKey = (client: "web" | "ios" | "android", env: Env = process.env) =>
+  client === "ios" ? env.SEDRA_PHONE_RECAPTCHA_IOS_SITE_KEY : client === "android" ? env.SEDRA_PHONE_RECAPTCHA_ANDROID_SITE_KEY : env.SEDRA_PHONE_RECAPTCHA_SITE_KEY
+
+export async function assessRecaptcha(token: string, env: Env = process.env, client: "web" | "ios" | "android" = "web"): Promise<{ valid: boolean; action: string | null; hostname: string | null; score: number | null; reason: string | null }> {
+  const project = env.FIREBASE_PROJECT_ID, siteKey = recaptchaSiteKey(client, env)
   if (!project || !siteKey) throw new FouladError("unavailable", "Phone sign-in is not configured", { reason: "phone_unavailable" })
   const r = await post(`https://recaptchaenterprise.googleapis.com/v1/projects/${encodeURIComponent(project)}/assessments`, { event: { token, siteKey, expectedAction: CORE_RECAPTCHA_ACTION } }, {}, env)
   const json = await r.json()
@@ -106,10 +114,12 @@ export async function signInWithPhoneNumber(sessionInfo: string, code: string, a
  * an SMS around Core. The probe calls accounts:sendVerificationCode with that key and an EMPTY body: no phone number,
  * so nothing can ever be sent (an open key answers 400 MISSING_PHONE_NUMBER).
  * - "blocked": the key cannot call the Identity Toolkit API at all: 403 API_KEY_SERVICE_BLOCKED (API restrictions
- *   without the Identity Toolkit API, owner checklist step 10) or 400 API_KEY_INVALID (the key was deleted);
+ *   without the Identity Toolkit API, owner checklist step 10). Nothing else is a proof;
  * - "open": the request reached Identity Toolkit (any Identity Toolkit error, or a success);
  * - "not_proven": refused only by an APPLICATION restriction (HTTP referrer, iOS bundle id, Android app). Those are
- *   request headers anyone can forge from a script, so they are not a spending control;
+ *   request headers anyone can forge from a script, so they are not a spending control. Also 400 API_KEY_INVALID:
+ *   Core's copy of the key may be mistyped or stale while the real key is open, so an invalid key proves nothing
+ *   (the owner removes a deleted key from the probe list instead; checklist step 10);
  * - "unknown": a network failure or an unrecognised answer.
  * Errors: https://cloud.google.com/apis/design/errors (google.rpc.ErrorInfo `reason`).
  */
@@ -126,7 +136,7 @@ export async function probePublicKey(publicKey: string): Promise<{ result: KeyPr
   const reasons: string[] = (json?.error?.details ?? []).map((d: any) => String(d?.reason ?? "")).filter(Boolean)
   const message = String(json?.error?.message ?? "")
   if (reasons.includes("API_KEY_SERVICE_BLOCKED") || (status === 403 && /are blocked\.?$/.test(message) && !/referer|referrer|ios|android/i.test(message))) return { result: "blocked", detail: "API_KEY_SERVICE_BLOCKED" }
-  if (reasons.includes("API_KEY_INVALID") || /API key not valid/i.test(message)) return { result: "blocked", detail: "API_KEY_INVALID" }
+  if (reasons.includes("API_KEY_INVALID") || /API key not valid/i.test(message)) return { result: "not_proven", detail: "API_KEY_INVALID" }
   const app = reasons.find((x) => /^API_KEY_(HTTP_REFERRER|IOS_APP|ANDROID_APP|IP_ADDRESS)_BLOCKED$/.test(x))
   if (app) return { result: "not_proven", detail: app }
   // Identity Toolkit itself answered (MISSING_PHONE_NUMBER, a captcha error, or a success): the key can send SMS.

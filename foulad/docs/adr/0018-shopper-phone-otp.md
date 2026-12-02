@@ -58,7 +58,9 @@ Facts checked on 2026-11-30 against official documentation:
       action, score of at least 0.5, and for web a hostname on the allowlist. Every assessment Core requests is
       billed, so each one is counted before it is made and **never given back**, whatever the verdict: 300 a UTC day
       and 9,000 a month for the platform (the Essentials tier is free to 10,000 a month; the setting cannot exceed
-      that), 10 an hour and 30 a day per verified IP, 20 an hour for the unattributed bucket. All in Postgres, so they
+      that), 10 an hour and 30 a day per verified IP, and for the unattributed bucket 20 an hour and 60 a day: its own share of
+      the platform's 300, at most half of it, so junk requests without a verified IP cannot use up the day and switch
+      phone sign-in off for verified shoppers (the rest stays reserved for verified-IP and App Attest traffic). All in Postgres, so they
       hold across instances (the in-memory route limiter is only a first filter).
    3. Only after the assessment passed, **per destination number**: resend cooldown of 60 s, 3 an hour, 5 a day.
       Junk requests therefore cannot lock a victim's number out (security review finding 2).
@@ -85,15 +87,17 @@ Facts checked on 2026-11-30 against official documentation:
      may call Identity Toolkit lets anyone send SMS outside them. Core probes each key it is told about
      (`FIREBASE_WEB_API_KEY`, `FIREBASE_IOS_API_KEY`, `FIREBASE_PUBLIC_API_KEYS`) at most hourly per process with
      `accounts:sendVerificationCode` and an **empty body** (no number, so nothing can be sent). Only
-     `API_KEY_SERVICE_BLOCKED` (API restrictions without Identity Toolkit, owner checklist step 10) or
-     `API_KEY_INVALID` (key deleted) counts as proof. An answer from Identity Toolkit (`public_key_open`), a refusal
-     by a referrer or app restriction, which are forgeable headers (`public_key_not_proven`), a network error or a
+     `API_KEY_SERVICE_BLOCKED` (API restrictions without Identity Toolkit, owner checklist step 10) counts as proof.
+     An answer from Identity Toolkit (`public_key_open`), a refusal by a referrer or app restriction, which are
+     forgeable headers, or `API_KEY_INVALID` (Core's copy of the key may be mistyped or stale while the real key is
+     open; a deleted key is removed from the probe list instead) (`public_key_not_proven`), a network error or a
      result older than two hours (`public_key_unknown`), and no key configured (`public_key_not_configured`) all keep
      phone `test_only`. The admin view shows the result per masked key (`public_key_lockdown`, `?recheck=1` probes
      now) and activation warns. Core cannot discover keys it is not told about: list every client key;
-   - **no merchant phone flow that still sends from the client** (`merchant_phone_uses_client_sdk` while
-     `SEDRA_PHONE_VERIFICATION=1` on this branch). The key restriction itself would break those flows, so production
-     waits for #81 (merchant phone through Core) **and** the owner's key restriction (checklist step 10).
+   - merchant phone verification (sign-in, `/me/phone`, the MCP gateway page) sends through Core since #81, so no
+     Sedra client needs the public key for SMS; production then waits only for the owner's key restriction (checklist
+     step 10), which Core proves with the probe above. Merchant production readiness (`phoneProviderStatus`) needs
+     the same proof.
 
    Otherwise phone is `test_only` (fictional numbers only, never a real SMS) or `off`. Core reports exactly this:
    - `GET /sedra/customer/auth/providers`: the `phone` boolean and `methods.phone`, with reason `sms_not_activated`.
@@ -178,6 +182,20 @@ Facts checked on 2026-11-30 against official documentation:
     assessment cap, which pauses phone sign-in for everyone until the next window. Verified-IP shoppers and the iOS
     bucket are unaffected by the unattributed bucket, but share the daily budget and the assessment cap. Mitigations:
     reCAPTCHA SMS defense (checklist step 9), the admin limits, and other sign-in methods staying available.
+
+11. **Every SMS path, one budget** (PR `feat/merchant-phone-core-sms`):
+    - Merchant phone verification (`POST /sedra/app/me/phone`) and merchant phone sign-in (`POST /sedra/app/auth/phone/verify`,
+      or `POST /sedra/app/auth/phone` with provider `sedra`) use Core-sent codes: `GET /sedra/app/auth/phone/config`
+      and `POST /sedra/app/auth/phone/start` mirror the shopper routes, through the same flow (namespaced by purpose), limits and
+      global budget. Shoppers need `CUSTOMER_PHONE_SIGNIN`; merchants need `SEDRA_PHONE_VERIFICATION`.
+    - A verification started for one purpose is never accepted for the other.
+    - Provider `firebase` (a client-obtained token) accepts fictional test numbers only; anything else gets 409
+      `phone_flow_required`. Merchant production readiness follows the same SMS activation.
+    - The MCP gateway page drops Firebase Auth: it collects the reCAPTCHA token pair and an App Check token, and calls
+      Core. `GET /sedra/app/auth/providers` no longer returns `phone.web`; the page reads App Check values from the
+      merchant phone config.
+    - iOS clients send `client: "ios"`; Core assesses with the iOS site key (`SEDRA_PHONE_RECAPTCHA_IOS_SITE_KEY`).
+    - Client contract: `phone-otp-client-contract.md`.
 
 **Which layer enforces what.**
 
