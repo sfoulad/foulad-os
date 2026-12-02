@@ -95,7 +95,7 @@ describe("GET /store/sedra/search", () => {
     const headers: Record<string, string> = {}
     let body: any
     const res: any = { setHeader: (k: string, v: string) => (headers[k] = v), json: (b: any) => (body = b), status: () => res }
-    await GET({ scope: { resolve: () => ({ graph }) }, query } as any, res)
+    await GET({ scope: { resolve: () => ({ graph }) }, query, headers: {} } as any, res)
     return { body, headers, seen, graph }
   }
 
@@ -137,7 +137,7 @@ describe("GET /store/sedra/search", () => {
       const headers: Record<string, string> = {}
       let body: any, status = 200
       const res: any = { setHeader: (k: string, v: string) => (headers[k] = v), json: (b: any) => (body = b), status: (s: number) => { status = s; return res } }
-      await GET({ scope: { resolve: () => ({ graph: jest.fn() }) }, query: {}, ip } as any, res)
+      await GET({ scope: { resolve: () => ({ graph: jest.fn() }) }, query: {}, ip: "10.0.0.1", headers: { "x-forwarded-for": ip } } as any, res)
       return { status, headers, body }
     }
     for (let i = 0; i < 120; i++) expect((await send("203.0.113.9")).status).toBe(200)
@@ -146,5 +146,13 @@ describe("GET /store/sedra/search", () => {
     expect(refused.body.error.code).toBe("rate_limited")
     expect(Number(refused.headers["Retry-After"])).toBeGreaterThanOrEqual(1)
     expect((await send("203.0.113.10")).status).toBe(200)
+  })
+})
+
+describe("store search route rate limit", () => {
+  it("keys on the signed client address (clientIp), never the proxy's req.ip", () => {
+    const src = require("fs").readFileSync(require("path").join(__dirname, "../../../api/store/foulad/search/route.ts"), "utf8")
+    expect(src).toMatch(/rateLimit\(`store-search:\$\{tenant\.id\}:\$\{clientIp\(req as any\)\}`/)
+    expect(src).not.toMatch(/req\.ip\b/)
   })
 })

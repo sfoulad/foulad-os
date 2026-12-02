@@ -2,6 +2,7 @@ import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { FouladError } from "../../../../lib/foulad/errors"
 import { sendError } from "../../../../lib/foulad/http"
+import { clientIp } from "../../../../lib/foulad/client-ip"
 import { rateLimit } from "../../../../lib/foulad/rate-limit"
 import { TenantScope } from "../../../../lib/foulad/scope"
 import { searchProducts } from "../../../../lib/foulad/search"
@@ -34,7 +35,7 @@ const intParam = (v: unknown, fallback: number, min: number, max: number) => {
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
     const { tenant } = await storeTenant(req)
-    const rl = rateLimit(`store-search:${tenant.id}:${req.ip ?? "?"}`, SEARCH_RATE_LIMIT)
+    const rl = rateLimit(`store-search:${tenant.id}:${clientIp(req as any)}`, SEARCH_RATE_LIMIT)
     if (!rl.allowed) {
       res.setHeader("Retry-After", String(Math.max(1, Math.ceil((rl.retryAfterMs ?? 60_000) / 1000))))
       throw new FouladError("rate_limited", "Too many requests")
