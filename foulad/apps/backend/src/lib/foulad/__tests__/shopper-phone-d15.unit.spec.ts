@@ -121,6 +121,19 @@ afterAll(() => { if (savedFlag === undefined) delete process.env[FLAG]; else pro
 const ON = () => { process.env[FLAG] = "1" }
 const OPEN = { sms_enabled: true, burst_limit: 100, per_phone_hour: 20 } as const
 
+describe("the SMS plan cap applies whenever the switch is not off (#81 review)", () => {
+  it('qa mode: the 25 a day and 500 a month plan is enforced on load and on update, exactly as with "1"', async () => {
+    process.env[FLAG] = "qa"
+    expect((await loadPhoneSmsSettings(container({ sms_enabled: true }))).settings).toMatchObject({ daily_limit: 25, monthly_limit: 500 })
+    expect((await loadPhoneSmsSettings(container({ sms_enabled: true, daily_limit: 9000, monthly_limit: 250000 }))).settings).toMatchObject({ daily_limit: 25, monthly_limit: 500 })
+    await expect(updatePhoneSmsSettings(container({ sms_enabled: true }), "admin", { daily_limit: 500 }, "x")).rejects.toMatchObject({ details: expect.objectContaining({ reason: "sms_cap_exceeded" }) })
+  })
+  it('"1", "qa" cap; unset, "0" and anything else do not', async () => {
+    for (const v of ["1", "qa"]) { process.env[FLAG] = v; expect((await loadPhoneSmsSettings(container({ sms_enabled: true, daily_limit: 9000, monthly_limit: 250000 }))).settings.daily_limit).toBe(25) }
+    for (const v of [undefined, "0", "true", "QA"]) { if (v === undefined) delete process.env[FLAG]; else process.env[FLAG] = v; expect((await loadPhoneSmsSettings(container({ sms_enabled: true, daily_limit: 9000, monthly_limit: 250000 }))).settings.daily_limit).toBe(9000) }
+  })
+})
+
 describe("the owner's SMS plan: 25 a day, 500 a month, enforced by Core", () => {
   it("flag off: nothing changes (stored limits above the plan stay, defaults stay 10 and 300)", async () => {
     const c = container({ ...OPEN, daily_limit: 100, monthly_limit: 5000 })

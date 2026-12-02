@@ -8,6 +8,7 @@ import { WEBSITE_MODULE } from "../../../../modules/website"
 import { TENANT_MODULE } from "../../../../modules/tenant"
 import { isTestBusiness } from "../../../../lib/foulad/test-business"
 import { publicSite } from "../../../../lib/foulad/website"
+import { qaLinkBusiness } from "../../../../lib/foulad/qa-context"
 import { ROOT_HOST, addressUrl, resolveAddress, websiteUrl } from "../../../../lib/foulad/website-address"
 
 /**
@@ -36,10 +37,18 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     }
     const t = await (req.scope as any).resolve(TENANT_MODULE).retrieveTenant(tenantId!)
     // Internal test businesses are never served to the public; a valid draft preview token (a private,
-    // authorized view issued by the team) may open them.
+    // authorized view issued by the team) or a signed QA storefront link (qa-link.ts, issued only to platform admins and
+    // QA identities, naming exactly this business and checked against its test_business flag) may open them. A real
+    // business is never opened by either: the QA link is honoured only when this business is the flagged test business
+    // the link names.
     let privatePreview = false
     if (isTestBusiness(t) && q.preview) {
       await publicSite(req.scope, t.id, String(q.preview)).catch(() => { throw new FouladError("not_found", "Unknown hostname") })
+      privatePreview = true
+    }
+    if (isTestBusiness(t) && !privatePreview && q.qa) {
+      const qaT = await qaLinkBusiness(req.scope, String(q.qa))
+      if (!qaT || qaT.id !== t.id) throw new FouladError("not_found", "Unknown hostname")
       privatePreview = true
     }
     if (t.status !== "active" || (isTestBusiness(t) && !privatePreview)) throw new FouladError("not_found", "Unknown hostname")
@@ -48,6 +57,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     if (!keys.length) throw new FouladError("not_found", "Unknown hostname")
     const [primary] = await (req.scope as any).resolve(WEBSITE_MODULE).listDomains({ tenant_id: t.id, is_primary: true, status: { $ne: "removed" } }, { take: 1 })
     res.setHeader("Cache-Control", privatePreview ? "private, no-store" : "public, max-age=60")
+    if (privatePreview) res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive")
     res.json({
       host: address ? ROOT_HOST : String(q.host).trim().toLowerCase().replace(/\.$/, ""), business: t.handle, publishable_key: keys[0].token, primary_host: primary?.hostname ?? null,
       // Additive: address routing (base path) and the canonical public URL.

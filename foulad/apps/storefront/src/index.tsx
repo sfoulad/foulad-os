@@ -123,7 +123,8 @@ async function context(c: C) {
   // Preview links (?preview=<token>) from the Sedra app show the unpublished draft for this browser session.
   const qPreview = c.req.query("preview")
   if (qPreview && /^[A-Za-z0-9_-]{10,200}$/.test(qPreview)) setCookie(c, "fos_preview", qPreview, { ...COOKIE, maxAge: 60 * 60 })
-  const previewToken = qPreview ?? getCookie(c, "fos_preview")
+  // A private QA link (address.ts sets QA_LINK for the one test business it opened) rides as the preview: Core shows the published site, else the draft.
+  const previewToken = qPreview ?? getCookie(c, "fos_preview") ?? c.env.QA_LINK
   // Campaign preview links (?campaign_preview=<token>) show one campaign's overlay, whatever its dates, for an hour.
   const qCampaign = c.req.query("campaign_preview")
   if (qCampaign && /^cp_[A-Za-z0-9_-]{10,200}$/.test(qCampaign)) setCookie(c, "fos_cpreview", qCampaign, { ...COOKIE, maxAge: 60 * 60 })

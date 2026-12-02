@@ -19,6 +19,8 @@ export type Env = {
   INLINE_FONTS?: string
   /** Worker secret shared with Core: signs the shopper's IP on Core calls (client-ip.ts). */
   SEDRA_STOREFRONT_IP_SECRET?: string
+  /** Set internally per request (address.ts) when a valid-looking private QA link cookie came with it; sent to Core, which verifies it. Never configured. */
+  QA_LINK?: string
   /** Set internally per request from cf-connecting-ip (index.tsx); never configured. */
   CLIENT_IP?: string
   /** Public Firebase web configuration for the phone sign-in page only (phone-signin.ts; never secrets). */
@@ -91,6 +93,8 @@ async function send(url: string, init: RequestInit, ms: number) {
 
 /** One Core call through the edge layer: timing, and (public reads only) the edge cache with stale fallback. */
 async function core(env: Env, hints: KeyHints | undefined, path: string, init: RequestInit & { method: string }, hasAuth: boolean) {
+  // Private QA link (D15 qa mode): Core verifies it (signature, expiry, test business) and otherwise ignores it.
+  if (env.QA_LINK) init = { ...init, headers: { ...(init.headers as Record<string, string> | undefined), "x-sedra-qa-link": env.QA_LINK } }
   return coreCall({
     url: api(env) + path, path, init, method: init.method, hasAuth,
     send: (url, i) => send(url, i, timeoutFor(init.method, path)),

@@ -6,7 +6,7 @@ import { clientIpDetails } from "../client-ip"
 import { appCheckRequired, checkAppCheck } from "./app-check"
 import { FICTIONAL_TEST_NUMBER, parseShopperPhone, phoneCountry, smsLocale, supportedPhoneCountries } from "./countries"
 import { reportSmsThresholds } from "./sms-cap"
-import { customerAuthV2 } from "../customer-auth-v2"
+import { customerAuthV2, customerAuthV2Mode, inQaContext } from "../customer-auth-v2"
 import { counters, endOfUtcDay, endOfUtcMonth, hashKey, inSeconds, utcDay, utcMonth, type Reservation } from "./counters"
 import { CORE_RECAPTCHA_ACTION, DEFINITELY_NOT_SENT, ProviderRefusal, assessRecaptcha, sendVerificationCode, serverKeyConfigured, signInWithPhoneNumber, type Captcha } from "./identity-toolkit"
 import { phoneSignIn, type Choice } from "./identity"
@@ -73,7 +73,11 @@ export function phoneMode(env: Env, s: Pick<PhoneSmsSettings, "sms_enabled" | "d
 export async function currentPhoneMode(c: C, env: Env = process.env) {
   const { settings, breaker } = await loadPhoneSmsSettings(c)
   const lockdown = await ensureKeyLockdown(env).catch((): KeyLockdown => ({ status: "unknown", checked_at: null, keys: [] }))
-  return { ...phoneMode(env, settings, breaker, lockdown), settings, breaker, lockdown }
+  const m = phoneMode(env, settings, breaker, lockdown)
+  // qa mode, QA context (a test business's storefront, or a signed QA link): never a real SMS, whatever production says. Only Firebase
+  // test numbers (no SMS) work there; real numbers get the usual phone_test_only refusal.
+  const qaConfined = customerAuthV2Mode(env) === "qa" && inQaContext() && m.mode !== "off"
+  return { mode: qaConfined ? ("test_only" as PhoneMode) : m.mode, reasons: qaConfined && m.mode === "production" ? ["qa_storefront_test_numbers_only"] : m.reasons, qa_test_numbers_only: qaConfined, settings, breaker, lockdown }
 }
 
 const unavailable = (reason: string, message = "Phone sign-in is temporarily unavailable. Use another sign-in method.") => new FouladError("unavailable", message, { reason })
@@ -318,9 +322,11 @@ export async function verifyPhoneSignIn(c: C, input: VerifyInput, ctx: VerifyCon
 
 /** Public configuration for the phone field (no internal reasons, no limits). */
 export async function phoneConfig(c: C, hints: { country: string }, env: Env = process.env) {
-  const { mode, settings } = await currentPhoneMode(c, env)
+  const { mode, settings, qa_test_numbers_only } = await currentPhoneMode(c, env)
   return {
     status: mode,
+    // Additive: true on a QA storefront (qa mode): the phone field is shown, and only Firebase test numbers (no SMS) are accepted.
+    ...(qa_test_numbers_only ? { qa_test_numbers_only: true } : {}),
     countries: supportedPhoneCountries(settings.extra_countries).map(({ iso2, dial_code, name }) => ({ iso2, dial_code, name })),
     default_country: phoneCountry(hints.country, settings.extra_countries)?.iso2 ?? "BH",
     code_length: 6,

@@ -1,6 +1,6 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { FouladError } from "../errors"
-import { customerAuthV2 } from "../customer-auth-v2"
+import { customerAuthV2ForTenantId } from "../customer-auth-v2"
 import { signInRefusal } from "../checkout-policy"
 import { liveSignInMethods } from "../checkout-policy"
 import { isGuestTokenValid } from "./engine"
@@ -18,16 +18,17 @@ export const needsPayment = (b: any) => ["deposit", "full"].includes(b?.payment_
 
 /** 401 sign_in_required in the checkout error shape (same envelope and wording as the cart checkout). */
 export function bookingSignInRefusal() {
-  const x = signInRefusal("sign_in_required", liveSignInMethods())
+  const x = signInRefusal("sign_in_required", { ...liveSignInMethods(), email: false }, undefined, true)
   return new FouladError("unauthenticated", x.body.message, { reason: "sign_in_required", sign_in_methods: liveSignInMethods() }, x.body.error.user_message as any)
 }
 
 /**
- * Whether `customerId` may pay for `booking` (flag on). Throws 401 for no customer, and not_found for another customer's booking
- * (never confirms its existence). Flag off or a booking without online payment: nothing is required.
+ * Whether `customerId` may pay for `booking` (flag on, for the booking's business: with the "qa" flag only a flagged test business).
+ * Throws 401 for no customer, and not_found for another customer's booking (never confirms its existence). Flag off, a real business
+ * under "qa", or a booking without online payment: nothing is required.
  */
-export function assertBookingPayer(booking: any, customerId: string | null, env: Record<string, string | undefined> = process.env) {
-  if (!customerAuthV2(env) || !needsPayment(booking)) return
+export async function assertBookingPayer(container: any, booking: any, customerId: string | null, env: Record<string, string | undefined> = process.env) {
+  if (!needsPayment(booking) || !(await customerAuthV2ForTenantId(container, booking?.tenant_id, env))) return
   if (!customerId) throw bookingSignInRefusal()
   if (booking.customer_id !== customerId) throw new FouladError("not_found", "Booking not found")
 }
@@ -37,7 +38,7 @@ export function assertBookingPayer(booking: any, customerId: string | null, env:
  * customer. Returns the booking as it now stands. A booking that already belongs to the customer is returned unchanged.
  */
 export async function attachGuestBookingForPayment(container: any, booking: any, customerId: string | null, token: string | null) {
-  if (!customerAuthV2() || !needsPayment(booking)) return booking
+  if (!needsPayment(booking) || !(await customerAuthV2ForTenantId(container, booking?.tenant_id))) return booking
   if (!customerId) throw bookingSignInRefusal()
   if (booking.customer_id === customerId) return booking
   if (booking.customer_id || !isGuestTokenValid(booking, token)) throw new FouladError("not_found", "Booking not found")

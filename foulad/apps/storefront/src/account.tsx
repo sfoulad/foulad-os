@@ -616,7 +616,7 @@ export function hubApp() {
     const cfg = phonePageConfig(c.env as any, core?.recaptcha?.site_key ?? null)
     const alt = altLinks(next, off)
     const e = c.req.query("e")
-    if (!core || core.status !== "production" || !cfg) return si(c, <MethodsOnly t={t} {...alt} cartKept={cartKeptOf(next)} terms={TERMS} privacy={PRIVACY} />)
+    if (!core || (core.status !== "production" && core.qa_test_numbers_only !== true) || !cfg) return si(c, <MethodsOnly t={t} {...alt} cartKept={cartKeptOf(next)} terms={TERMS} privacy={PRIVACY} />)
     if (c.req.query("clear") === "1") deleteCookie(c, "sedra_pf", { path: "/account/signin" })
     const pf = c.req.query("clear") === "1" ? null : unb64<{ p: string; c: string }>(getCookie(c, "sedra_pf"))
     const nonce = c.get("phoneNonce" as never) as unknown as string
@@ -636,7 +636,7 @@ export function hubApp() {
     const t = accountText(L(c)) as any
     const core: any = await phoneConfig(c)
     const cfg = phonePageConfig(c.env as any, core?.recaptcha?.site_key ?? null)
-    if (!core || core.status !== "production" || !cfg) return signinPage(c, { error: t.no_methods })
+    if (!core || (core.status !== "production" && core.qa_test_numbers_only !== true) || !cfg) return signinPage(c, { error: t.no_methods })
     const nonce = c.get("phoneNonce" as never) as unknown as string
     const next = c.req.query("next") ?? ""
     return c.html(<HubLayout l={L(c)} title={t.sign_in}><div class="auth-card"><h1>{t.sign_in}</h1>
