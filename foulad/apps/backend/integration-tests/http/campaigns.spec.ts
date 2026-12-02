@@ -266,7 +266,11 @@ medusaIntegrationTestRunner({
         // A request that went stale before the decision is refused and schedules nothing.
         const d2 = (await inv("campaigns.create", { pack_id: "bh-national-day", starts_at: iso(9000_000), ends_at: iso(12000_000) })).data.data
         const req2 = await inv("campaigns.schedule", { id: d2.id, if_revision: 1 })
-        await inv("campaigns.update", { id: d2.id, if_revision: 1, title: "Edited by the assistant" })
+        // Let the asynchronous pending_approval mark land first (idempotent), so the edit below cannot race it on the
+        // campaign's compare-and-swap; then the edit must apply, moving the campaign past the approved revision.
+        await markPendingApproval(c, req2.data.approval_id)
+        const ed2 = await inv("campaigns.update", { id: d2.id, if_revision: 1, title: "Edited by the assistant" })
+        expect(ed2.data.data).toMatchObject({ revision: 2, state: "draft" })
         const dec2 = await api.post(`/sedra/app/approvals/${req2.data.approval_id}/decide`, { decision: "approve" }, H(ctx.tok_owner))
         expect(dec2.data.status).toBe("failed")
         expect(dec2.data.result.error.details.reason).toBe("snapshot_changed")

@@ -12,7 +12,7 @@ import { getCookie, setCookie, deleteCookie } from "hono/cookie"
 import { secureHeaders } from "hono/secure-headers"
 import { FIREBASE_SCRIPTS, PHONE_PAGE_SCRIPT, PHONE_SIGNIN_PATH, isPhoneScriptPage, newNonce, phonePageConfig, phonePageCsp, recaptchaScript } from "./phone-signin"
 import { Store, StoreApiError, type Env } from "./medusa"
-import { money, type Locale } from "./i18n"
+import { money, num, type Locale } from "./i18n"
 import { safeLocalPath } from "./safe-path"
 import { offeredMethods } from "./sign-in-methods"
 import { prepLabel } from "./order-prep"
@@ -45,8 +45,8 @@ const EN = {
 }
 const AR: typeof EN = {
   account: "حسابي", sign_in: "تسجيل الدخول", continue_apple: "المتابعة باستخدام Apple", continue_google: "المتابعة باستخدام Google", continue_email: "المتابعة بالبريد الإلكتروني", continue_phone: "المتابعة برقم الهاتف", phone_label: "رقم الهاتف المحمول", country_label: "الدولة", phone_code_sent: "أرسلنا رمزًا من 6 أرقام إلى", phone_new_account: "إنشاء حساب جديد بهذا الرقم", phone_script_error: "تعذّر تجهيز التحقق. أعد تحميل الصفحة وحاول مرة أخرى.", no_methods: "تسجيل الدخول غير متاح حاليًا. يرجى المحاولة لاحقًا.",
-  continue_sedra: "المتابعة بحسابك في سدرة", email: "البريد الإلكتروني", code: "الرمز", send_code: "أرسل الرمز", verify: "متابعة", code_sent: "أرسلنا رمزًا من 6 أرقام إلى", wrong_email: "استخدم بريدًا آخر",
-  one_account: "حساب سدرة واحد لكل متاجر سدرة.", or: "أو", password_login: "الدخول بكلمة المرور", signed_out: "تسجيل الخروج", orders: "الطلبات", bookings: "الحجوزات",
+  continue_sedra: "المتابعة بحسابك في سيدرا", email: "البريد الإلكتروني", code: "الرمز", send_code: "أرسل الرمز", verify: "متابعة", code_sent: "أرسلنا رمزًا من 6 أرقام إلى", wrong_email: "استخدم بريدًا آخر",
+  one_account: "حساب سيدرا واحد لكل متاجر سيدرا.", or: "أو", password_login: "الدخول بكلمة المرور", signed_out: "تسجيل الخروج", orders: "الطلبات", bookings: "الحجوزات",
   addresses: "العناوين", wishlist: "المفضلة", profile: "الملف الشخصي", security: "الدخول والأمان", privacy: "الخصوصية", preferences: "الرسائل", overview: "نظرة عامة",
   no_orders: "لا توجد طلبات بعد.", no_bookings: "لا توجد حجوزات بعد.", no_items: "لا شيء هنا بعد.", order: "الطلب", placed: "تاريخ الطلب", total: "الإجمالي", paid: "المدفوع", outstanding: "المتبقي",
   delivery: "التوصيل", payment: "الدفع", items: "المنتجات", request_cancel: "طلب إلغاء", request_return: "طلب إرجاع", reason: "السبب", send: "إرسال", reorder: "اشترِ مرة أخرى",
@@ -55,14 +55,14 @@ const AR: typeof EN = {
   save: "حفظ", remove: "حذف", edit: "تعديل", first_name: "الاسم الأول", last_name: "اسم العائلة", language: "اللغة المفضلة", methods: "طرق الدخول", remove_method: "إزالة",
   last_method: "لا يمكنك إزالة طريقة الدخول الوحيدة.", export: "تنزيل بياناتي", delete_account: "حذف حسابي", delete_note: "تبقى الطلبات والإيصالات لدى المتاجر (سجلات نظامية)، وتُحذف بياناتك وطرق الدخول.",
   type_delete: "اكتب DELETE للتأكيد", marketing: "العروض والأخبار من هذا المتجر", transactional: "رسائل الطلبات والدفع والتوصيل والحجوزات تُرسل دائمًا.",
-  all_stores: "كل متاجرك في سدرة", view_all: "عرض كل طلباتك في سدرة", saved: "تم الحفظ.", save_item: "حفظ", saved_item: "محفوظ", claim: "العثور على طلباتي السابقة كضيف", claimed: "طلبات أضيفت", claim_none: "لم نعثر على طلبات كضيف لبريد إلكتروني موثّق. سجّل الدخول برمز البريد الإلكتروني للعثور على الطلبات المسجلة ببريدك.",
+  all_stores: "كل متاجرك في سيدرا", view_all: "عرض كل طلباتك في سيدرا", saved: "تم الحفظ.", save_item: "حفظ", saved_item: "محفوظ", claim: "العثور على طلباتي السابقة كضيف", claimed: "طلبات أضيفت", claim_none: "لم نعثر على طلبات كضيف لبريد إلكتروني موثّق. سجّل الدخول برمز البريد الإلكتروني للعثور على الطلبات المسجلة ببريدك.",
   status: { received: "تم الاستلام", preparing: "قيد التجهيز", shipped: "في الطريق", delivered: "تم التسليم", canceled: "ملغى" },
   prep: { accepted: "قبل المتجر طلبك", preparing: "يجهّز المتجر طلبك", ready: "جاهز", ready_pickup: "جاهز للاستلام", ready_dispatch: "جاهز، وسيُرسل قريبًا" },
   pay: { not_paid: "غير مدفوع", partially_paid: "مدفوع جزئيًا", paid: "مدفوع", partially_refunded: "مسترد جزئيًا", refunded: "مسترد" },
   back_to_store: "العودة إلى المتجر", upcoming: "القادمة", past: "السابقة", unavailable: "لم يعد متاحًا",
-  link_required: "يوجد حساب في سدرة بهذا البريد الإلكتروني. سجّل الدخول بالطريقة التي استخدمتها من قبل.",
+  link_required: "يوجد حساب في سيدرا بهذا البريد الإلكتروني. سجّل الدخول بالطريقة التي استخدمتها من قبل.",
   add_method: "إضافة طريقة دخول", add_google: "إضافة Google", add_apple: "إضافة Apple", add_email: "إضافة بريد إلكتروني", linked: "تمت إضافة طريقة الدخول.",
-  link_in_use: "طريقة الدخول هذه مرتبطة بحساب آخر في سدرة. لم يتغير شيء.", link_reauth: "لحمايتك، سجّل الدخول مرة أخرى، ثم أضف الطريقة خلال 10 دقائق.",
+  link_in_use: "طريقة الدخول هذه مرتبطة بحساب آخر في سيدرا. لم يتغير شيء.", link_reauth: "لحمايتك، سجّل الدخول مرة أخرى، ثم أضف الطريقة خلال 10 دقائق.",
   link_failed: "تعذّرت إضافة طريقة الدخول. ابدأ من جديد.", link_not_bound: "لم يبدأ هذا الطلب من هذا المتصفح وهذا الحساب. ابدأ من جديد.",
   error_wait: "يرجى الانتظار بضع ثوانٍ قبل طلب رمز جديد.",
   error_code: "لم ينجح هذا الرمز. تحقق منه أو اطلب رمزًا جديدًا.", error_signin: "تعذّر تسجيل دخولك. يرجى المحاولة مرة أخرى.", guest: "المتابعة كضيف", terms_note: "بالمتابعة فإنك توافق على", terms: "الشروط", notifications: "الإشعارات", help: "المساعدة والدعم", welcome: "أهلًا بك",
@@ -647,7 +647,7 @@ export function hubApp() {
       {o.orders.length ? [...groups].map(([name, list]) => <div class="merchant-group"><h3>{name}{list[0].merchant?.website_url ? <> · <a class="small" href={list[0].merchant.website_url}>{t.back_to_store}</a></> : null}</h3><OrderRows t={t} l={l} orders={list} base="/account" /></div>) : <p class="muted">{t.no_orders}</p>}
       <h2>{t.bookings}</h2>
       {b.bookings.length ? b.bookings.slice(0, 10).map((x: any) => <div class="panel"><strong>{x.merchant.name} · {x.service ?? x.reference}</strong><p class="small muted">{date(x.starts_at, l)} · {x.status}</p></div>) : <p class="muted">{t.no_bookings}</p>}
-      <p class="muted">{t.wishlist}: {w.items.length}</p>
+      <p class="muted">{t.wishlist}: {num(w.items.length, l)}</p>
     </>)
   }))
   hub.get("/account/orders", guard(async (c, s, t, l) => page(c, t.orders, "/orders", <><h1>{t.orders}</h1><OrderRows t={t} l={l} orders={(await s.customer("GET", "/account/orders?limit=50", undefined, { central: true })).orders} base="/account" showMerchant /><form method="post" action="/account/claim"><button class="btn ghost" type="submit">{t.claim}</button></form></>)))

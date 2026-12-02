@@ -93,7 +93,7 @@ export const DEMO_MARKETPLACE = {
   name: "Sedra Marketplace",
   default_locale: "en" as const,
   domains: [],
-  theme: { colors: { primary: "#7A1F3D", accent: "#E8B04B", background: "#FFFDF9", surface: "#FFFFFF", text: "#24111A", muted: "#7B6670" }, layout: "grid", logo_text: { en: "Sedra Marketplace", ar: "سوق سدرة" } },
+  theme: { colors: { primary: "#7A1F3D", accent: "#E8B04B", background: "#FFFDF9", surface: "#FFFFFF", text: "#24111A", muted: "#7B6670" }, layout: "grid", logo_text: { en: "Sedra Marketplace", ar: "سوق سيدرا" } },
   content: { hero_title: { en: "Local makers, one basket", ar: "صنّاع محليون في سلة واحدة" } },
   vendors: [
     {

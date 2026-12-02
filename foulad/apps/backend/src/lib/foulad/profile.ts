@@ -29,7 +29,7 @@ export const NOTIFICATION_CATEGORIES = [
   { id: "applications", name: { en: "Seller applications", ar: "طلبات البائعين" }, types: ["application"] },
   { id: "devices", name: { en: "Devices", ar: "الأجهزة" }, types: ["device"] },
   { id: "workforce", name: { en: "Specialist updates", ar: "تحديثات المختصين" }, types: ["workforce"] },
-  { id: "platform", name: { en: "Sedra announcements", ar: "إعلانات سدرة" }, types: ["general"] },
+  { id: "platform", name: { en: "Sedra announcements", ar: "إعلانات سيدرا" }, types: ["general"] },
 ] as const
 const CATEGORY_OF_TYPE = new Map<string, string>(NOTIFICATION_CATEGORIES.flatMap((c) => c.types.map((t) => [t, c.id] as [string, string])))
 
