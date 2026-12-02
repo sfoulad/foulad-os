@@ -175,6 +175,8 @@ override either value by passing `severity` or `requires_action` to `notifyUsers
 | `website_status` (website taken offline or brought back) | warning when `event: "unpublished"`; info when `"republished"` | false |
 | `campaign` with `status: "failed"` | **critical** | **true** until a person retries, edits or cancels the campaign |
 | `campaign` with `status: "reverted_to_draft"` | warning | false |
+| `campaign_opportunity` with `status: "open"` | info | **true** until the opportunity is converted, dismissed or expires |
+| `campaign_opportunity` with `status: "reminder"` | warning | **true** until the opportunity is converted or dismissed; for a converted one (`campaign_id` set), until the campaign is scheduled or cancelled |
 | `customer_request` | info | **true** until a person reviews, accepts, declines or resolves the request (or cancels the order) |
 | every other type | info | false |
 
@@ -193,6 +195,9 @@ resolved in these places:
   - `submitVerification` clears the information request for the owners.
 - Seller applications: the application decide route.
 - Campaigns (D5): `retryCampaign`, `updateCampaign` and `cancelCampaign` clear a failed campaign's notification (`campaign:<id>`).
+- Campaign opportunities (D6): `convertOpportunity`, `dismissOpportunity` and expiry clear `campaign_opportunity:<id>`;
+  `scheduleCampaign` and `cancelCampaign` (and expiry after the event) clear a converted opportunity's reminder
+  (`campaign_schedule:<campaign id>`).
 - Customer requests (D1): any status change made by a person (`orders.customer_requests.update` to in_review, `decide`, or `orders.cancel`) clears `customer_request:<id>`. A change by an AI assistant does not.
 
 Clearing is best-effort. It never fails the decision itself.
@@ -219,7 +224,7 @@ Clearing is best-effort. It never fails the decision itself.
 | `website_schedule` | `website` | tenant id | none (`data.schedule_id`, `data.reason`) |
 | `website_status` | `website` | tenant id | none (`data.event`, `data.version`, `data.schedule_id` when a schedule was voided) |
 | `campaign` (sender `marketing`) | `campaign` | campaign id | none |
-| `campaign_opportunity` (sender `marketing`; sent from D6) | `campaign_opportunity` | opportunity id | none |
+| `campaign_opportunity` (sender `marketing`; D6: at creation and a day-before reminder at 10:00 business time) | `campaign_opportunity` | opportunity id | none |
 | `workforce` (sender: the skill's specialist; Living Workforce, behind `SEDRA_LIVING_WORKFORCE`) | `inbox` | null | `sedra://business/{t}/workforce/{role key}`, `business.workforce.specialist` |
 | `customer_request` (sender `sales` for cancellations, `support` for returns) | `customer_request` | request id | none (`data.order_id`, `data.kind`, `data.sender_role`, `data.text.{en,ar}`) |
 | `general` and unknown types | `inbox` | null | none |

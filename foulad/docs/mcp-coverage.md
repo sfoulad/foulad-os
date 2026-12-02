@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 248 merchant capabilities; 223 available to AI (32 only as approvals or proposals); 25 people only.
+Totals: 252 merchant capabilities; 226 available to AI (32 only as approvals or proposals); 26 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -66,6 +66,10 @@ Totals: 248 merchant capabilities; 223 available to AI (32 only as approvals or 
 | campaigns | `campaigns.get` | yes (`GET campaigns/[id]`) | yes | yes | viewer | - | - | - |
 | campaigns | `campaigns.history` | yes (`GET campaigns/[id]/history`) | yes | yes | viewer | - | - | - |
 | campaigns | `campaigns.list` | yes (`GET campaigns`) | yes | yes | viewer | - | - | - |
+| campaigns | `campaigns.opportunities.convert` | yes (`POST campaigns/opportunities/[id]/convert`) | yes | yes | manager | dry_run + idempotency | - | - |
+| campaigns | `campaigns.opportunities.dismiss` | yes (`POST campaigns/opportunities/[id]/dismiss`) | yes | no (exempt) | manager | dry_run + idempotency | Declining the marketing specialist's proposal is the merchant's decision in the Sedra app; assistants may read opportunities and convert them to draft campaigns. | - |
+| campaigns | `campaigns.opportunities.get` | yes (`GET campaigns/opportunities/[id]`) | yes | yes | viewer | - | - | - |
+| campaigns | `campaigns.opportunities.list` | yes (`GET campaigns/opportunities`) | yes | yes | viewer | - | - | - |
 | campaigns | `campaigns.packs.list` | yes (`GET campaigns/packs`) | yes | yes | viewer | - | - | - |
 | campaigns | `campaigns.preview_link` | yes (`POST campaigns/[id]/preview-token`) | yes | yes | manager | dry_run + idempotency | - | - |
 | campaigns | `campaigns.retry` | yes (`POST campaigns/[id]/retry`) | yes | yes | manager | AI: approval for Cancelling or retrying a campaign is a person's decision; dry_run + idempotency | - | - |

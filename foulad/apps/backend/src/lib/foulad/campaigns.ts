@@ -317,6 +317,8 @@ export async function scheduleCampaign(c: C, tenantId: string, input: z.infer<ty
   }
   const row = await scheduleLocked(c, cp, { snapshot_hash: snapshotHash(cp), approval_id: opts.approvalId ?? null, approved_by: approvedBy, approved_at: new Date(), failure: null },
     { actor, reason: "approved", details: (r) => ({ approval_id: opts.approvalId ?? null, approved_by: approvedBy, snapshot_hash: r.snapshot_hash }) })
+  // A day-before reminder from a campaign opportunity (D6) asked to schedule this campaign: that is now done.
+  await resolveNotificationActions(c, [`campaign_schedule:${cp.id}`])
   return row
 }
 
@@ -344,7 +346,7 @@ export async function cancelCampaign(c: C, tenantId: string, input: z.infer<type
   const cp = await campaignOf(c, tenantId, input.id)
   if (!CANCELLABLE.includes(cp.state)) throw new FouladError("conflict", `A ${cp.state} campaign cannot be cancelled`, { reason: "invalid_state", state: cp.state })
   const row = await transition(c, cp, "cancelled", { ended_at: new Date() }, actor, input.reason)
-  await resolveNotificationActions(c, [`campaign:${cp.id}`])
+  await resolveNotificationActions(c, [`campaign:${cp.id}`, `campaign_schedule:${cp.id}`])
   return row
 }
 

@@ -6,6 +6,7 @@ import {
   campaignViewOf, createCampaign, historyOf, occurrenceStatuses, listCampaigns, packSummary, retryCampaign, scheduleCampaign, snapshotHash, updateCampaign, type CampaignActor,
 } from "../campaigns"
 import { websiteUrl } from "../website-address"
+import { ConvertInput, DismissInput, ListInput as OppListInput, convertOpportunity, dismissOpportunity, listOpportunities, opportunityViewOf } from "../campaign-opportunities"
 
 /**
  * Commerce Calendar and campaigns (D5), behind SEDRA_CAMPAIGNS. Calendar and campaign reads are for every member;
@@ -146,4 +147,42 @@ defineCapability({
   action: "write", minRole: "manager", ...writes, input: RetryInput, apiClientApproval: peopleDecide,
   preview: async (ctx, i) => { const cp = await campaignOf(ctx.container, ctx.tenantId!, i.id); return { id: cp.id, state: cp.state, failure: cp.failure } },
   handler: async (ctx, i) => campaignViewOf(ctx.container, await retryCampaign(ctx.container, ctx.tenantId!, i, actorOf(ctx))),
+})
+
+/* ------------------------------------------------------------------ campaign opportunities (D6) */
+
+defineCapability({
+  name: "campaigns.opportunities.list", title: "Campaign opportunities",
+  description: "The marketing specialist's proposals for upcoming events (default: open ones), built deterministically from the business's own stock, sales of the last 90 days and last year's event, preferences and website status. Each has a priority, the window, up to 8 available products (never out of stock; untracked stock is labelled), an offer only up to the business's maximum discount, bilingual copy from a pack, and lines that each cite evidence ids. Nothing is published, discounted or sent to customers.",
+  action: "read", minRole: "viewer", ...common, returnsUntrustedContent: true, input: OppListInput,
+  handler: async (ctx, i) => ({ opportunities: await listOpportunities(ctx.container, ctx.tenantId!, i) }),
+})
+
+defineCapability({
+  name: "campaigns.opportunities.get", title: "Get a campaign opportunity",
+  description: "One campaign opportunity with its proposal lines, products, offer, pack, theme suggestion, draft overlay and the evidence each line cites.",
+  action: "read", minRole: "viewer", ...common, returnsUntrustedContent: true,
+  input: z.object({ id: z.string().max(60) }).strict(),
+  handler: async (ctx, i) => opportunityViewOf(ctx.container, ctx.tenantId!, i.id),
+})
+
+defineCapability({
+  name: "campaigns.opportunities.convert", title: "Turn an opportunity into a draft campaign",
+  description: "Creates a DRAFT campaign from an open opportunity (its pack, window, copy and the products still available; a product that sold out since is left out). Nothing is scheduled or published: a person schedules the campaign. Repeating it returns the same campaign. Supports dry_run.",
+  action: "write", minRole: "manager", ...writes, returnsUntrustedContent: true, input: ConvertInput,
+  preview: async (ctx, i) => { const o = await opportunityViewOf(ctx.container, ctx.tenantId!, i.id); return { id: o.id, status: o.status, would_create: o.status === "open" ? { state: "draft", pack: o.pack, starts_at: o.starts_at, ends_at: o.ends_at, product_ids: o.products.map((p: any) => p.product_id) } : null } },
+  handler: async (ctx, i) => {
+    const r = await convertOpportunity(ctx.container, ctx.tenantId!, i, actorOf(ctx))
+    return { ...r, campaign: await campaignViewOf(ctx.container, await campaignOf(ctx.container, ctx.tenantId!, r.campaign_id)) }
+  },
+})
+
+defineCapability({
+  name: "campaigns.opportunities.dismiss", title: "Dismiss a campaign opportunity",
+  description: "The merchant does not want this proposal; it stays in the history as dismissed. Supports dry_run.",
+  action: "write", minRole: "manager", ...writes, humanOnly: true,
+  mcpExempt: "Declining the marketing specialist's proposal is the merchant's decision in the Sedra app; assistants may read opportunities and convert them to draft campaigns.",
+  input: DismissInput,
+  preview: async (ctx, i) => { const o = await opportunityViewOf(ctx.container, ctx.tenantId!, i.id); return { id: o.id, status: o.status, would_become: o.status === "open" ? "dismissed" : o.status } },
+  handler: async (ctx, i) => dismissOpportunity(ctx.container, ctx.tenantId!, i, `${ctx.actor.type}:${ctx.actor.id}`),
 })
