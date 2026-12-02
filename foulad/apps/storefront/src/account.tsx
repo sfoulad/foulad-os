@@ -305,7 +305,11 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
       // No email, no password, no guest entry. The return path and the cart are kept (via/* remembers `next`; the cart cookie stays here).
       const off = offeredMethods(raw_), x = v2Text(ctx.locale), next = safeLocalPath(c.req.query("next"), new URL(c.req.url).origin, "", "")
       const q = next ? `?next=${encodeURIComponent(next)}` : ""
-      return c.html(<d.Layout ctx={ctx} title={x.title}><style>{raw(SIGNIN_CSS)}</style><MethodsOnly t={x} phoneHref={off.phone ? `/account/via/phone${q}` : undefined} apple={off.apple ? `/account/via/apple${q}` : undefined} google={off.google ? `/account/via/google${q}` : undefined} cartKept={!!getCookie(c, "fos_cart")} error={extra.error ? x.e_generic : null} terms="/pages/terms" privacy="/pages/privacy" /></d.Layout>, extra.error ? 400 : 200)
+      const failed = !!(extra.error || c.req.query("error"))
+      // One sign-in screen: with the mobile number offered, go straight to it (the central page opens on the merchant's country, +973 for
+      // Bahrain, and keeps the cart and the return path). A failed return shows the choices below with a plain sentence instead, never a loop.
+      if (off.phone && !failed) return c.redirect(`/account/via/phone${q}`, 303)
+      return c.html(<d.Layout ctx={ctx} title={x.title}><style>{raw(SIGNIN_CSS)}</style><MethodsOnly t={x} phoneHref={off.phone ? `/account/via/phone${q}` : undefined} apple={off.apple ? `/account/via/apple${q}` : undefined} google={off.google ? `/account/via/google${q}` : undefined} cartKept={!!getCookie(c, "fos_cart")} error={failed ? x.e_generic : null} terms="https://sedra.one/terms" privacy="https://sedra.one/privacy" /></d.Layout>, extra.error ? 400 : 200)
     }
     return c.html(<d.Layout ctx={ctx} title={t.sign_in}><style>{raw(ACCOUNT_CSS)}</style><SignInChoices t={t} providers={offeredMethods(raw_)} base="/account" next={c.req.query("next")} sedraHref="/account/via/sedra" passwordHref={v2 ? undefined : "/account/login?password=1"} guestHref={v2 ? undefined : c.req.query("next") === "/checkout" ? "/checkout" : "/"} {...extra} /></d.Layout>, extra.error ? 400 : 200)
   }
@@ -361,7 +365,7 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
       const back = safeLocalPath(getCookie(c, "fos_next"), new URL(c.req.url).origin, "", "/account")
       deleteCookie(c, "fos_next", { path: "/" })
       return c.redirect(back, 303)
-    } catch { return c.redirect("/account/login", 303) }
+    } catch { return c.redirect("/account/login?error=1", 303) }
   })
   const authed = async (c: C) => {
     const r = await d.context(c)

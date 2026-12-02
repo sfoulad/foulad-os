@@ -45,7 +45,7 @@ export async function resolveMediaIds(c: C, tenantId: string, value: unknown, ba
   return { value: copy, issues }
 }
 
-const IMAGE_KEYS = new Set(["image_url", "image_mobile_url", "logo_url", "favicon_url"])
+const IMAGE_KEYS = new Set(["image_url", "image_mobile_url", "logo_url", "logo_dark", "favicon_url"])
 /** Image URLs in a value (image fields, and `url` of gallery images), with their paths. */
 function imageUrls(value: unknown) {
   const found: Array<{ url: string; path: Array<string | number> }> = []

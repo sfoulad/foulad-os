@@ -11,8 +11,14 @@ import { responsiveSrcset } from "./image-sizes"
 import { CampaignBar, campaignCss, liveCampaign } from "./campaign"
 import { contrast, onColor, parseColor, readableOn, toHex } from "./contrast"
 import { alternates, canonicalPath, clip, defaultLocaleOf, variantUrl } from "./seo"
+import { appearanceOf, logoPlan } from "./appearance"
+import { LogoImg } from "./logo"
+import { headerNav, visibleCount, type NavNode } from "./nav"
 
-export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean; verification?: any; business?: any; render?: RenderModel; campaignPreview?: boolean
+export type Ctx = {
+  /** The store's active categories (Core's /store/sedra/categories), for the automatic header menu and the footer's Shop group. */
+  navCategories?: any[]
+ tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean; verification?: any; business?: any; render?: RenderModel; campaignPreview?: boolean
   /** Google Fonts rules inlined by the Worker (font-css.ts); absent means the page links the stylesheet as before. */
   fontFaces?: { css: string; preload: string[] }
   /** Images the page's first screen needs, preloaded in the head (the overlay hero, the first product photo). */
@@ -122,7 +128,7 @@ table.lines img{width:56px;height:56px;object-fit:cover;border-radius:6px}.total
 .two{display:grid;grid-template-columns:2fr 1fr;gap:24px;margin:24px 0 48px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.form-grid .full{grid-column:1/-1}
 label{display:block;font-size:14px;font-weight:600;margin-bottom:4px}.opt{display:flex;gap:10px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:var(--radius);margin:8px 0}.opt input{width:auto}
 .alert{padding:12px 16px;border-radius:var(--radius);margin:16px 0;background:color-mix(in srgb,#d92d20 12%,transparent);border:1px solid color-mix(in srgb,#d92d20 40%,transparent)}.ok{background:color-mix(in srgb,#12b76a 12%,transparent);border-color:color-mix(in srgb,#12b76a 40%,transparent)}
-footer.site{border-top:1px solid var(--line);padding:24px 0 40px;color:var(--muted);font-size:14px}
+footer.site{border-top:1px solid var(--line);padding:18px 0 24px;color:var(--muted);font-size:14px}
 .layout-editorial .hero{text-align:center;padding:64px 0 40px}.layout-editorial .grid{grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:28px}.layout-editorial .card{border:0;background:transparent}.layout-editorial .card .img{border-radius:var(--radius)}.layout-editorial .card .body{padding:12px 4px;text-align:center}.layout-editorial .chips{justify-content:center}
 @media (max-width:760px){.pdp,.two{grid-template-columns:1fr}.form-grid{grid-template-columns:1fr}.nav a{margin-inline-start:10px}.grid{grid-template-columns:repeat(2,1fr);gap:12px}.hero{padding:28px 0 16px}}
 .hero.with-image{background:linear-gradient(rgba(0,0,0,.45),rgba(0,0,0,.45)),var(--hero) center/cover;color:#fff;border-radius:var(--radius);padding:72px 24px}.hero.with-image p{color:#f1f1f1}
@@ -188,6 +194,24 @@ input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select{min-heigh
 .pager{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:28px 0}.check{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin:0;font-weight:400}.check input{width:auto;min-height:0}
 .related{margin:36px 0 104px}.related h2{margin:0 0 14px;font-size:clamp(20px,3.5vw,26px)}
 .state{max-width:560px;margin:0 auto;padding:clamp(28px,7vw,72px) 0;display:grid;gap:14px;justify-items:start}.state h1,.state h2{margin:0;font-size:clamp(24px,4.5vw,34px);line-height:1.25}.state p{margin:0;color:var(--muted);font-size:17px}.state .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.state .sug{margin:6px 0 0}.state-note{padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
+/* Appearance (branding.appearance): the mode is set on the root; a regular logo on a dark surface gets a light plate */
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}:root[data-theme=system]{color-scheme:light dark}
+:root[data-theme=dark] .logo-plate{background:#f4f1ea;padding:4px 10px;border-radius:8px;box-sizing:content-box}
+@media (prefers-color-scheme:dark){:root[data-theme=system] .logo-plate{background:#f4f1ea;padding:4px 10px;border-radius:8px;box-sizing:content-box}}
+/* Header navigation: inline menu (with dropdowns for nested categories) from 1180 px; below it the menu button opens the panel. No horizontal overflow: items shrink with an ellipsis. */
+@media (max-width:1179px){.wide{display:none!important}}@media (min-width:1180px){.narrow{display:none!important}}
+.hdr .nav{display:flex;align-items:center;min-width:0;flex:0 1 auto}.hdr .nav>a,.hdr .nav>details{flex:none}.hdr form.search{min-width:140px}.nm{display:block;max-width:12ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hdr .nav>a{display:inline-flex;align-items:center;min-height:44px}.hdr .nav>a:hover .nm{text-decoration:underline}
+details.dd{position:relative}details.dd>summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:6px;min-height:44px;margin-inline-start:18px;font-size:15px}details.dd>summary::-webkit-details-marker{display:none}
+details.dd>summary::after{content:"";flex:none;width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin-top:-3px}
+.dd-panel{position:absolute;inset-inline-start:0;top:100%;z-index:30;min-width:200px;max-width:280px;display:flex;flex-direction:column;padding:6px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:var(--radius);box-shadow:0 12px 24px rgba(0,0,0,.12)}
+.hdr .dd-panel a{display:flex;align-items:center;min-height:40px;padding:0 12px;margin:0;text-decoration:none;color:var(--text);font-size:15px;overflow-wrap:anywhere}.hdr .dd-panel a:hover{background:var(--surface)}.hdr .dd-panel a.d1{padding-inline-start:28px;font-size:14px;color:var(--muted)}
+.menu-panel{max-height:calc(100vh - 72px);max-height:calc(100dvh - 72px);overflow-y:auto}.menu-panel a.d1{padding-inline-start:20px;font-size:15px;color:var(--muted)}.menu-panel a.d2{padding-inline-start:36px;font-size:15px;color:var(--muted)}.menu-panel a.acct-link{gap:10px;font-weight:600}
+.acct-entry{gap:6px;padding-inline:10px}.acct-entry .lbl{font-size:14px;font-weight:500;white-space:nowrap}
+/* Footer: compact, link groups under headings */
+.foot-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px 24px;margin:0 0 10px}.foot-col h2{margin:0 0 2px;font-size:13px;font-weight:600;color:var(--text);font-family:var(--font);letter-spacing:0}.foot-col ul{list-style:none;margin:0;padding:0}.foot-col li{padding:0;overflow-wrap:anywhere}
+footer.site .foot-col a{min-height:40px;min-width:44px}.foot-col .hours{padding:4px 0}.foot-text{margin:0 0 10px}.foot-base{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;border-top:1px solid var(--line);padding-top:10px;font-size:13px}.foot-base>*{margin:0}
+@media (max-width:760px){.foot-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 16px}.foot-col.biz{grid-column:1/-1}footer.site .foot-col a{min-height:44px;min-width:44px}}
 `
 
 
@@ -198,6 +222,30 @@ const I = {
   bag: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 8h14l-1 12H6L5 8Z" /><path d="M9 8V6a3 3 0 0 1 6 0v2" /></svg>,
   home: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m3 11 9-7 9 7" /><path d="M5 10v10h14V10" /></svg>,
   grid: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></svg>,
+}
+
+/** A menu item and its sub-categories as one flat list with their depth (the phone menu indents by depth). */
+const flatNav = (n: NavNode, d = 0): [NavNode, number][] => [[n, d], ...n.children.flatMap((c) => flatNav(c, Math.min(d + 1, 2)))]
+
+/**
+ * The inline header menu (from 1180 px): Shop, then the first items, then "More". An item with sub-categories opens a
+ * dropdown (a native <details>, no script): "All <name>" first, then its sub-categories.
+ */
+const DeskNav: FC<{ ctx: Ctx; items: NavNode[] }> = ({ ctx, items }) => {
+  const n = visibleCount(items.map((i) => i.label), ctx.t.shop, ctx.t.nav_more)
+  const vis = items.slice(0, n), rest = items.slice(n)
+  const link = (n: NavNode, cls?: string) => <a href={n.href} class={cls}>{cls ? n.label : <span class="nm">{n.label}</span>}</a>
+  return (
+    <nav class="nav wide" aria-label={ctx.t.main_nav}>
+      <a href="/products"><span class="nm">{ctx.t.shop}</span></a>
+      {vis.map((n) => n.children.length ? (
+        <details class="dd"><summary><span class="nm">{n.label}</span></summary>
+          <div class="dd-panel">{link({ label: fmt(ctx.t.all_in, n.label), href: n.href, children: [] }, "d0")}{n.children.flatMap((c) => flatNav(c, 1)).map(([c, d]) => link(c, `d${d}`))}</div>
+        </details>
+      ) : link(n))}
+      {rest.length ? <details class="dd"><summary><span class="nm">{ctx.t.nav_more}</span></summary><div class="dd-panel">{rest.flatMap((n) => flatNav(n)).map(([c, d]) => link(c, `d${d}`))}</div></details> : null}
+    </nav>
+  )
 }
 
 export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?: object | object[]; children?: Child; canonical?: string; noindex?: boolean; ogImage?: string | null; ogType?: string }> = ({ ctx, title, description, jsonLd, children, canonical, noindex, ogImage: pageImage, ogType }) => {
@@ -213,6 +261,13 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
   const site = ctx.site
   const logo = site ? localizedName(ctx) : tx(ctx.locale, ctx.business?.trading_name) || (theme.logo_text?.[ctx.locale] ?? tn.name)
   const logoUrl = site?.branding?.logo_url ?? ctx.business?.logo_url ?? null
+  const logoDarkUrl: string | null = site?.branding?.logo_dark ?? null
+  // Light unless the merchant chose otherwise (branding.appearance). The header takes the page background in the Sedra theme and
+  // in the light and transparent header styles; a solid header keeps the primary colour in every appearance.
+  const appearance = appearanceOf(site)
+  const headerFollowsBg = r.design === "sedra" || theme.header?.style === "light" || theme.header?.style === "transparent"
+  const nav = headerNav(site, ctx.navCategories, ctx.locale)
+  const accountHref = ctx.loggedIn ? "/account" : "/account/login"
   const announce = site ? tx(ctx.locale, site.announcement) : tn.content?.announcement?.[ctx.locale]
   // Sharing image: the page's own (a product photo), else the site's sharing image, else the logo.
   const absolute = (u: string | null | undefined) => (u ? (/^https?:\/\//.test(u) ? u : u.startsWith("//") ? `https:${u}` : ctx.origin + (u.startsWith("/") ? u : `/${u}`)) : null)
@@ -239,7 +294,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
   return (
     <>
     {raw("<!doctype html>")}
-    <html lang={ctx.locale} dir={ctx.locale === "ar" ? "rtl" : "ltr"}>
+    <html lang={ctx.locale} dir={ctx.locale === "ar" ? "rtl" : "ltr"} data-theme={appearance}>
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -286,18 +341,16 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         {cmp ? <CampaignBar c={cmp} l={ctx.locale} /> : announce ? <div class="bar" {...(r.design === "sedra" ? { role: "region", "aria-label": ctx.t.announcement } : {})} {...studio(ctx, "announcement", "/announcement")}>{announce}</div> : null}
         <header {...studio(ctx, "header", "/navigation/header")} class={`site${theme.header?.style && theme.header.style !== "solid" ? ` hdr-${theme.header.style}` : ""}${theme.header?.sticky !== false ? " sticky" : ""}`}>
           <div class="wrap hdr">
-            <details class="menu mob">
+            <details class="menu narrow">
               <summary class="icon" aria-label={ctx.t.menu}>{I.menu}</summary>
               <nav class="menu-panel" aria-label={ctx.t.main_nav}>
                 <a href="/products">{ctx.t.shop}</a>
-                {(site?.navigation?.header ?? []).map((n: any) => <a href={n.href}>{tx(ctx.locale, n.label)}</a>)}
+                {nav.items.flatMap((n) => flatNav(n)).map(([n, d]) => <a href={n.href} class={d ? `d${d}` : undefined}>{n.label}</a>)}
+                <a class="acct-link" href={accountHref}>{I.user}<span>{ctx.t.account}</span></a>
               </nav>
             </details>
-            <a class="logo" href="/" {...studio(ctx, "header.logo", "/branding/logo_url")}>{logoUrl ? <img src={logoUrl} alt={logo} height="36" /> : logo}</a>
-            <nav class="nav desk" aria-label={ctx.t.main_nav}>
-              <a href="/products">{ctx.t.shop}</a>
-              {(site?.navigation?.header ?? []).map((n: any) => <a href={n.href}>{tx(ctx.locale, n.label)}</a>)}
-            </nav>
+            <a class="logo" href="/" {...studio(ctx, "header.logo", "/branding/logo_url")}>{logoPlan({ appearance, logo: logoUrl, logoDark: logoDarkUrl, followsBg: headerFollowsBg }).kind !== "none" ? <LogoImg appearance={appearance} logo={logoUrl} logoDark={logoDarkUrl} followsBg={headerFollowsBg} alt={logo} height="36" /> : logo}</a>
+            <DeskNav ctx={ctx} items={nav.items} />
             <span class="grow" />
             <form class="search desk" action="/products" method="get" role="search">
               <label class="sr" for="q">{ctx.t.search}</label>
@@ -305,7 +358,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
             </form>
             <a class="icon mob" href="/search" aria-label={ctx.t.search}>{I.search}</a>
             <a class="icon" href={`/lang/${other}?next=${encodeURIComponent(ctx.path)}`} lang={other} hreflang={other} aria-label={ctx.t.switch_lang}><span class="lang" aria-hidden="true">{ctx.t.lang_short}</span></a>
-            <a class="icon desk" href={ctx.loggedIn ? "/account" : "/account/login"} aria-label={ctx.t.account}>{I.user}</a>
+            <a class="icon desk acct-entry" href={accountHref}>{I.user}<span class="lbl">{ctx.t.account}</span></a>
             <a class="icon desk" href="/cart" aria-label={`${ctx.t.cart} (${num(ctx.cartCount, ctx.locale)})`}>{I.bag}{ctx.cartCount ? <span class="badge">{num(ctx.cartCount, ctx.locale)}</span> : null}</a>
           </div>
         </header>
@@ -313,10 +366,10 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         <footer class="site" {...studio(ctx, "footer", "/footer")}>
           <div class="wrap">
             <FooterSite ctx={ctx} />
-            <SellerIdentity ctx={ctx} />
-            <VerifiedBadge ctx={ctx} />
-            <div>© {yearText(new Date().getFullYear(), ctx.locale)} {tx(ctx.locale, ctx.business?.trading_name) || (ctx.locale === "ar" && tn.name_ar) || tn.name}{tn.demo_data !== false ? ` · ${ctx.t.demo}` : ""}</div>
-            <div class="small">{ctx.t.powered}</div>
+            <div class="foot-base">
+              <div>© {yearText(new Date().getFullYear(), ctx.locale)} {tx(ctx.locale, ctx.business?.trading_name) || (ctx.locale === "ar" && tn.name_ar) || tn.name}{tn.demo_data !== false ? ` · ${ctx.t.demo}` : ""}</div>
+              <div class="small">{ctx.t.powered}</div>
+            </div>
           </div>
         </footer>
         {!ctx.hideTabs ? (

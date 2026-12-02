@@ -41,6 +41,8 @@ export function studioContract() {
       buttons: { path: "/branding/button_style", values: ["rounded", "pill", "square"] },
       header: { path: "/branding/header", keys: { style: ["solid", "light", "transparent"], sticky: "boolean" } },
       numerals: { source: "tenant settings (business.profile.update, owner)", key: "numerals", values: ["latin", "arab"], default: "latin", note: "Digits on Arabic pages: Western 0-9 (default, also in English) or Arabic-Indic. BHD keeps three decimals and the decimal point stays ASCII in both. Sent to storefronts as tenant.numerals; not part of the website configuration, so a theme switch never changes it." },
+      appearance: { path: "/branding/appearance", values: ["light", "dark", "system"], default: "light", note: "Colour appearance of the storefront. Absent means light. system follows the shopper's device setting; dark is always dark. The storefront has no shopper-facing toggle." },
+      logo_dark: { path: "/branding/logo_dark", format: "media library URL, same shape as /branding/logo_url (https)", note: "Optional logo for dark surfaces. When the storefront is dark (appearance dark, or system on a dark device) it is used when set; otherwise the regular logo is shown on a light plate so it stays visible." },
       artwork: { path: "/branding/art", values: [...PRESET_IDS], note: "In-house artwork set (hero illustration, product placeholders, empty states). Sedra theme." },
     },
     sections: {
@@ -59,8 +61,9 @@ export function studioContract() {
         save: "website.update_draft with the whole top-level key (home, pages, branding, navigation) and if_revision; 409 revision_conflict when the draft changed.",
       },
     },
+    catalog: { path: "/catalog", unavailable_products: { path: "/catalog/unavailable_products", values: ["hide", "end", "show"], default: "show", note: "Products that cannot be bought now. hide: left out of listings, search, rails and recommendations. end: listed after available ones everywhere. show (absent): the earlier behaviour. A direct product URL always works and shows the sold-out state; checkout always refuses unavailable stock; real stock is never changed." } },
     pages: { path: "/pages", item: { slug: "a-z, 0-9, hyphen, unique", title: "localized", sections: "same section types as home", seo: "optional" }, limits: { pages: 30, sections_per_page: 30 } },
-    media: { fields: ["branding.logo_url", "branding.favicon_url", "seo.image_url", "hero.image_url", "hero.image_mobile_url", "image_banner.image_url", "image_banner.image_mobile_url", "split.image_url", "gallery.images[].url"], rule: "https URLs from the media library (media.search, media.import_url, media.upload_url_create); use media.replace_in_draft to swap an image everywhere it is used.", default_images: {
+    media: { fields: ["branding.logo_url", "branding.logo_dark", "branding.favicon_url", "seo.image_url", "hero.image_url", "hero.image_mobile_url", "image_banner.image_url", "image_banner.image_mobile_url", "split.image_url", "gallery.images[].url"], rule: "https URLs from the media library (media.search, media.import_url, media.upload_url_create); use media.replace_in_draft to swap an image everywhere it is used.", default_images: {
       note: "The Sedra theme's default photographs are ordinary media references: replace the value at the path with a media library URL (or restore a default). Each is a wide desktop crop (image_url) and a portrait mobile crop (image_mobile_url).",
       base: PLATFORM_MEDIA_BASE,
       fields: { hero: ["/home/sections/@<id>/image_url", "/home/sections/@<id>/image_mobile_url"], image_banner: ["/home/sections/@<id>/image_url", "/home/sections/@<id>/image_mobile_url"] },
