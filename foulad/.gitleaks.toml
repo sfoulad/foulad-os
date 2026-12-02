@@ -34,4 +34,8 @@ regexes = [
   # SEDRA_CUSTOMER_AUTH_V2 is off) and an ascending preview-token fixture. Exact values only.
   '''^sdr_cc_fictional_test_token_0001$''',
   '''^abcdefghij_KLMNOP12345$''',
+  # Public Firebase web config in apps/storefront/wrangler.jsonc: the reCAPTCHA Enterprise SITE key (public by design,
+  # sent to every browser) and the Firebase web app id. Exact values only.
+  '''^6LcBkT0uAAAAAP02-QAVdDqu9XVg9jimN6iTOcSH$''',
+  '''^1:497806327671:web:7f98a21c3d5ebb412d2b72$''',
 ]
