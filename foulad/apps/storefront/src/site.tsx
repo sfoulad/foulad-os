@@ -262,7 +262,7 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
           const img = s.image_mobile_url ? <div class="photo-frame" {...studio(ctx, `${sid}:image`, `${sp}/image_url`)}><Photo src={s.image_url} mobile={s.image_mobile_url} alt={tx(l, s.alt)} eager={i === leadAt} /></div> : <Pic src={s.image_url} alt={tx(l, s.alt)} eager={i === leadAt} />
           return (
             <section {...id} {...at} class={cls(s, "block banner")}>
-              {s.href ? <a href={s.href}>{img}</a> : img}
+              {s.href ? <a href={s.href} {...(s.image_mobile_url ? { "aria-label": tx(l, s.title) || tx(l, s.alt) || ctx.t.shop } : {})}>{img}</a> : img}
               {s.title ? <div class="banner-text"><h2>{tx(l, s.title)}</h2>{s.subtitle ? <p>{tx(l, s.subtitle)}</p> : null}</div> : null}
             </section>
           )
