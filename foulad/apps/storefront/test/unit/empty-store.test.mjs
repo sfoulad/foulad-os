@@ -42,7 +42,7 @@ test("a store with products: no noindex; a search with no result says so instead
   const home = await sf.get("/")
   assert.doesNotMatch(home.html, /name="robots"|id="coming-soon"/)
   const r = await sf.get("/products?q=zzz")
-  assert.ok(r.text.includes("No products match your search."))
+  assert.ok(r.text.includes("No products found"))
   assert.doesNotMatch(r.html, /<div class="grid"><\/div>/)
 })
 

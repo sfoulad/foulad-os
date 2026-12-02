@@ -1,5 +1,31 @@
 # Sedra changelog
 
+## Unreleased (D16 PR 4: Arabic and RTL consistency, accessibility and Lighthouse evidence; storefront only)
+
+- Storefront, digits (criterion 7): one digit system for every number and date on Arabic pages, set per business by `tenant.numerals` (`arab` or `latin`; Core does not send it yet, so every store uses the default, `arab`, until it does). It is held per request (AsyncLocalStorage, `nodejs_compat`) so concurrent requests never mix. The footer year, account dates and the product quantity field follow it; a quantity typed in Arabic-Indic digits is accepted. Merchant-written text (pickup address, hours) is shown as written.
+- Storefront, visual: feature icons and the verification and confirmation marks are one line-icon set (no emoji or text glyphs); product photo frames are filled on phones (`cover`, 4:3, no more small start-aligned photo); feature item titles are h2 (heading order).
+- Search, sort and filter views are ordinary crawlable pages (Lighthouse scores their SEO, and both a robots meta and a robots.txt rule fail `is-crawlable`); they consolidate on the list's canonical. An empty category stays `noindex`.
+- Evidence (criterion 3): `test/evidence/` runs axe-core 4.10 and Lighthouse 12.8.2 against a local storefront on 8 page types x EN/AR; results in `docs/evidence/d16/`. `@axe-core/playwright` 4.10.2 added as a dev dependency (open source, test only).
+- No contract, API or Core change.
+
+## Unreleased (D16 PR 3: search, discovery, metadata and structured data)
+
+- Core, additive: `GET /store/sedra/search?q=&category_id=` (and `/store/foulad/search`) returns a page of ids (`limit` 1..200, default 100, `offset`; `{ product_ids, count, limit, offset, has_more, truncated }`, 429 `rate_limited` with Retry-After above 120 requests a minute per business and address) for the publishable key's business only (`TenantScope.productIds`, published products): Arabic-aware matching over English and Arabic titles and descriptions, handle and SKU, with Arabic folding (alef forms, ya and alef maqsura, ta marbuta, diacritics, tatweel, Arabic-Indic digits). No new reason codes. Medusa's `/store/products` is unchanged. Not yet deployed: the storefront falls back to Medusa's own `q` filter while the route is absent.
+- Storefront, discovery (criterion 1): `/products` uses it, shows 24 per page with Previous/Next, an in-stock-only filter and a price sort applied to the whole result (in-stock first, each group exactly by price); an unknown category is a 404; search, sort and filter views are `noindex`.
+- Storefront, metadata (criterion 2): the default language lives at the clean URL and the other at `?lang=`; every page declares itself canonical, lists en, ar and x-default (reciprocal), and carries og and Twitter tags with an image (product photo, else site image, else logo). A page without a merchant description gets a generated one; the site-wide description is the home page's only. Preview tokens are no longer echoed into any URL or link. A page without a favicon gets a derived one (no more 404). Product JSON-LD has no null or empty field and carries the cheapest real delivery option; breadcrumbs on products and categories; Store JSON-LD adds the profile address. The sitemap lists categories, content pages and every product (paged reads, `lastmod`, language alternates).
+
+## Unreleased (D16 PR 2: merchandising and price clarity; storefront only)
+
+- Storefront, merchandising (criterion 8): every product page has a related-products rail (same category, in stock first, at most four, the product itself excluded; a product without a category gets the store's newest in-stock products). Sold-out products only follow an in-stock one and a rail with nothing orderable is hidden. Collections, the default home and the product list read the catalog maximum and put in-stock products first before cutting to the limit, so sold-out products no longer lead; curated `product_ids` picks keep the merchant's order. Cost: one more cached catalog read and one live stock read per product view.
+- Storefront, price clarity (criterion 6): the shipping row of the cart and checkout summary reads "Calculated next" until a delivery option is chosen (it showed 0.000). A price-basis statement on the product page, cart and checkout summary comes from Core's `vat_registered` and `charges_vat`: "Prices exclude VAT. VAT is added at checkout." for a business that charges VAT, "No VAT is charged." for one that is not registered, and nothing when Core does not say.
+- No contract, API or Core change.
+
+## Unreleased (D16 PR 1: phone navigation and named states; storefront only)
+
+- Storefront, phones: a no-JavaScript menu (`<details>`) in the header lists the shop and the site's header links, which were hidden below 761 px. Header logo, footer links, chips, quantity steppers, FAQ and delivery summaries, and the Remove button are at least 44 px; the search page has an h1; every page title names the store; empty-listing, cart, checkout and account pages are `noindex` (meta and `X-Robots-Tag`).
+- Storefront, named states (D16 criterion 5): one `EmptyState` (heading, one sentence, one recovery action) for the empty cart, no search results (with category suggestions), empty category, and the account's empty orders, wishlist and addresses; the cart flags a line above the available stock with "Change to N" and a sold-out line with its Remove button. The other states (404, 500, 503, sold out, out-of-stock option, store closed, coming soon, declined payment) are unchanged and now covered by EN/AR goldens (`test/golden/state-*.html`).
+- No contract, API or Core change. No new script, cookie or tracking.
+
 ## Unreleased (engineering skills v1.14.0 pin)
 
 - Cloud sessions: the pinned Sedra Agent Skills move from v1.13.0 to v1.14.0 (`.claude/settings.json`, commit `e4d6028`, tag `v1.14.0`). The SessionStart hook reports `Sedra skills: N/5 pinned plugins installed (v1.14.0)`. The same five plugins stay enabled. The environment setup script must archive the same commit (`docs/environment-inventory.md`); that is an environment change the owner applies. No runtime or product change.

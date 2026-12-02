@@ -14,7 +14,7 @@ import { phonePageCsp, isPhoneScriptPage, phonePageConfig, FIREBASE_JS_VERSION }
 
 const dir = mkdtempSync(join(tmpdir(), "sf-csp-"))
 const out = join(dir, "worker.mjs")
-await build({ entryPoints: [new URL("../src/index.tsx", import.meta.url).pathname], bundle: true, format: "esm", platform: "neutral", outfile: out, jsx: "automatic", jsxImportSource: "hono/jsx", mainFields: ["module", "main"], conditions: ["workerd", "worker", "import"], logLevel: "silent" })
+await build({ entryPoints: [new URL("../src/index.tsx", import.meta.url).pathname], bundle: true, format: "esm", platform: "neutral", external: ["node:*"], outfile: out, jsx: "automatic", jsxImportSource: "hono/jsx", mainFields: ["module", "main"], conditions: ["workerd", "worker", "import"], logLevel: "silent" })
 writeFileSync(join(dir, "package.json"), JSON.stringify({ type: "module" }))
 const worker = (await import(pathToFileURL(out).href)).default
 

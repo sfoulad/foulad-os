@@ -1,6 +1,6 @@
 import type { Child, FC } from "hono/jsx"
 import { raw } from "hono/html"
-import { money, num, loc, fmt, type Dict, type Locale } from "./i18n"
+import { money, num, loc, fmt, yearText, type Dict, type Locale } from "./i18n"
 import { FooterSite, Pic, SellerIdentity, localizedName, tx } from "./site"
 import { totalsLines } from "./totals"
 import { cardSizes, type ImagePreload } from "./image-sizes"
@@ -8,6 +8,7 @@ import { resolveRender, variantClasses, type RenderModel } from "./theme"
 import { VARIANT_CSS } from "./theme-css"
 import { CampaignBar, campaignCss, liveCampaign } from "./campaign"
 import { contrast, onColor, parseColor, readableOn, toHex } from "./contrast"
+import { alternates, canonicalPath, clip, defaultLocaleOf, variantUrl } from "./seo"
 
 export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean; verification?: any; business?: any; render?: RenderModel; campaignPreview?: boolean
   /** Google Fonts rules inlined by the Worker (font-css.ts); absent means the page links the stylesheet as before. */
@@ -115,7 +116,7 @@ header input{border-color:transparent}
 table.lines{width:100%;border-collapse:collapse}table.lines td{padding:12px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
 table.lines img{width:56px;height:56px;object-fit:cover;border-radius:6px}.totals div{display:flex;justify-content:space-between;padding:4px 0}.totals .grand{font-weight:700;font-size:18px;border-top:1px solid var(--line);padding-top:10px;margin-top:6px}
 .coming-soon{text-align:center;padding:clamp(40px,10vw,96px) 0;max-width:560px;margin:0 auto}.coming-soon .cs-logo{max-height:72px;width:auto;margin:0 auto 16px}.coming-soon .cs-name{font-weight:600;color:var(--muted);margin:0}.coming-soon h1{font-size:clamp(30px,6vw,48px);margin:4px 0 8px}.coming-soon .lead{font-size:18px}.coming-soon .contact-actions{justify-items:center}.coming-soon .row{justify-content:center}.empty{padding:24px 0 48px}.card .img{position:relative}.card.sold .img img{opacity:.55;filter:grayscale(.6)}.sold-badge{position:absolute;top:10px;inset-inline-start:10px;padding:3px 10px;border-radius:999px;background:var(--text);color:var(--bg);font-size:13px;font-weight:700}.sold-out{border-top:1px solid var(--line);padding-top:12px;margin:12px 0}.sold-out strong{display:block;font-size:17px}.timeline{display:flex;gap:6px;list-style:none;padding:0;margin:20px auto 0;max-width:640px}.timeline li{flex:1;padding:8px 6px;border-radius:999px;background:var(--surface);border:1px solid var(--line);font-size:13px;color:var(--muted)}.timeline li.done{background:var(--text);color:var(--bg);border-color:var(--text);font-weight:600}.confirm-grid{grid-template-columns:1fr 1fr}.confirm-grid h2{font-size:18px;margin:0 0 8px}
-@media print{header.site,footer.site,.tabbar,.bar,.no-print,.btn{display:none!important}body{background:#fff;color:#000}.panel{border:1px solid #999;break-inside:avoid}.confirm-grid{display:block}}.opts .opt-label{width:100%;margin:0;font-size:14px}.opt-chip{min-height:44px;display:inline-flex;align-items:center;padding:0 16px}.opt-chip.on{border-color:var(--text);box-shadow:inset 0 0 0 1px var(--text);font-weight:600}.opt-chip.off{color:var(--muted);text-decoration:line-through}.error-page{max-width:560px;margin:0 auto;padding:clamp(32px,8vw,80px) 0;display:grid;gap:16px}.error-page h1{margin:0;font-size:clamp(28px,5vw,40px)}.error-page .lead{margin:0;font-size:18px}.field-error{color:#b42318;margin:8px 0 0;font-weight:600}.step-max{display:inline-block;width:40px}.services{display:grid;gap:8px;margin:12px 0 16px}.service{display:flex;gap:12px;align-items:center;padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}.verified-badge{margin:0 0 10px;font-size:14px}.verified-badge a{text-decoration:none}.vb-mark{display:inline-flex;width:20px;height:20px;border-radius:999px;background:var(--text);color:var(--bg);align-items:center;justify-content:center;font-size:12px}.chip{min-height:44px;display:inline-flex;align-items:center}.co-head a{display:inline-flex;align-items:center;min-height:44px;min-width:44px;justify-content:center}.crumb{display:inline-flex;align-items:center;min-height:44px}.heart svg{display:block}.heart.on svg{fill:currentColor}.stepper output{min-width:24px;text-align:center;font-weight:600}.ordering-soon h2{margin:0 0 6px;font-size:19px}.ordering-soon p{margin:0 0 12px}.contact-actions .btn{min-height:44px}
+@media print{header.site,footer.site,.tabbar,.bar,.no-print,.btn{display:none!important}body{background:#fff;color:#000}.panel{border:1px solid #999;break-inside:avoid}.confirm-grid{display:block}}.opts .opt-label{width:100%;margin:0;font-size:14px}.opt-chip{min-height:44px;display:inline-flex;align-items:center;padding:0 16px}.opt-chip.on{border-color:var(--text);box-shadow:inset 0 0 0 1px var(--text);font-weight:600}.opt-chip.off{color:var(--muted);text-decoration:line-through}.error-page{max-width:560px;margin:0 auto;padding:clamp(32px,8vw,80px) 0;display:grid;gap:16px}.error-page h1{margin:0;font-size:clamp(28px,5vw,40px)}.error-page .lead{margin:0;font-size:18px}.field-error{color:#b42318;margin:8px 0 0;font-weight:600}.step-max{display:inline-block;width:44px}.services{display:grid;gap:8px;margin:12px 0 16px}.service{display:flex;gap:12px;align-items:center;padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}.verified-badge{margin:0 0 10px;font-size:14px}.verified-badge a{text-decoration:none}.vb-mark{display:inline-flex;width:20px;height:20px;border-radius:999px;background:var(--text);color:var(--bg);align-items:center;justify-content:center;font-size:12px}.chip{min-height:44px;display:inline-flex;align-items:center}.co-head a{display:inline-flex;align-items:center;min-height:44px;min-width:44px;justify-content:center}.crumb{display:inline-flex;align-items:center;min-height:44px}.heart svg{display:block}.heart.on svg{fill:currentColor}.stepper output{min-width:24px;text-align:center;font-weight:600}.ordering-soon h2{margin:0 0 6px;font-size:19px}.ordering-soon p{margin:0 0 12px}.contact-actions .btn{min-height:44px}
 .two{display:grid;grid-template-columns:2fr 1fr;gap:24px;margin:24px 0 48px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.form-grid .full{grid-column:1/-1}
 label{display:block;font-size:14px;font-weight:600;margin-bottom:4px}.opt{display:flex;gap:10px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:var(--radius);margin:8px 0}.opt input{width:auto}
 .alert{padding:12px 16px;border-radius:var(--radius);margin:16px 0;background:color-mix(in srgb,#d92d20 12%,transparent);border:1px solid color-mix(in srgb,#d92d20 40%,transparent)}.ok{background:color-mix(in srgb,#12b76a 12%,transparent);border-color:color-mix(in srgb,#12b76a 40%,transparent)}
@@ -137,17 +138,17 @@ header.site .wrap.hdr{display:flex;align-items:center;gap:6px;min-height:60px;fl
 @media (max-width:760px){.desk{display:none!important}.tabbar{display:grid;grid-template-columns:repeat(4,1fr);position:fixed;inset-inline:0;bottom:0;z-index:20;background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:saturate(1.6) blur(14px);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
 .tabbar a{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:56px;font-size:11px;text-decoration:none;color:var(--muted)}.tabbar a.on{color:var(--text);font-weight:600}.tabbar .badge{top:4px;inset-inline-end:calc(50% - 22px)}
 body:has(.tabbar){padding-bottom:calc(64px + env(safe-area-inset-bottom))}header.site .logo{font-size:18px}
-.chips{flex-wrap:nowrap;overflow-x:auto;margin:14px -16px;padding:0 16px;scrollbar-width:none}.chips .chip{white-space:nowrap;min-height:40px;display:inline-flex;align-items:center}.hero{padding:20px 0 8px}.hero h1{font-size:26px}}
+.chips{flex-wrap:nowrap;overflow-x:auto;margin:14px -16px;padding:0 16px;scrollbar-width:none}.chips .chip{white-space:nowrap;min-height:44px;display:inline-flex;align-items:center}.hero{padding:20px 0 8px}.hero h1{font-size:26px}}
 @media (min-width:761px){.mob{display:none!important}}
 .stack{display:grid;gap:10px}.linkish{background:none;border:0;padding:6px 0;color:var(--muted);cursor:pointer;font:inherit;text-decoration:underline}
 .search-page input{font-size:18px;padding:14px 16px;border-radius:999px;margin:16px 0}h2.sub{font-size:15px;color:var(--muted);font-weight:600;margin:20px 0 8px}
 .list-nav{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}.list-nav a{display:flex;justify-content:space-between;align-items:center;min-height:52px;padding:0 16px;text-decoration:none;border-bottom:1px solid var(--line)}.list-nav a:last-child{border-bottom:0}
 .pdp{grid-template-columns:1.1fr 1fr;align-items:start}.pgallery{display:grid;grid-auto-flow:column;grid-auto-columns:100%;overflow-x:auto;scroll-snap-type:x mandatory;border-radius:var(--radius);background:var(--surface)}.pgallery figure{margin:0;position:relative;scroll-snap-align:center;aspect-ratio:1}.pgallery img{width:100%;height:100%;object-fit:cover}@media (min-width:761px){.pgallery{grid-auto-flow:row;grid-auto-columns:auto;overflow:visible;gap:12px;background:none}.pgallery figure{border-radius:var(--radius);overflow:hidden;background:var(--surface)}.pgallery figcaption,.thumbs{display:none}}.pgallery figcaption{position:absolute;bottom:10px;inset-inline-end:10px;padding:2px 10px;border-radius:999px;background:rgba(0,0,0,.55);color:#fff;font-size:12px}.pgallery .noimg{background:var(--surface)}
-@media (max-width:760px){.pgallery figure{max-height:45vh;max-height:45svh}.pgallery img{object-fit:contain}}
+@media (max-width:760px){.pgallery figure{aspect-ratio:4/3}.pgallery img{object-fit:cover}}
 .pinfo h1{font-size:clamp(22px,3.4vw,30px);margin:6px 0}.price.big{font-size:22px;margin:4px 0}.heart{font-size:24px;border:0;background:none;cursor:pointer;color:var(--text)}
 .opts{border:0;padding:0;margin:14px 0;display:flex;flex-wrap:wrap;gap:8px}.opts legend{font-weight:600;font-size:14px;margin-bottom:6px}.opts label{position:relative}.opts input{position:absolute;opacity:0}.opts span{display:inline-flex;min-height:44px;align-items:center;padding:0 16px;border:1px solid var(--line);border-radius:999px;cursor:pointer}.opts input:checked+span{border-color:var(--text);box-shadow:inset 0 0 0 1px var(--text);font-weight:600}.opts input:focus-visible+span{outline:3px solid #111;outline-offset:2px;box-shadow:0 0 0 2px #fff}.opts .off span{opacity:.45;text-decoration:line-through}
 .buybar{display:grid;grid-template-columns:1fr;gap:10px;margin:14px 0 8px}.buybar .btn{min-height:48px}.buy-now{width:100%;min-height:48px}.thumbs a{display:block;border-radius:6px;min-width:44px;min-height:44px}.desc{margin:18px 0;color:var(--text)}.ship{border-top:1px solid var(--line);padding:14px 0}.ship summary{cursor:pointer;font-weight:600}
-.stepper{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:999px}.stepper button{width:40px;height:40px;border:0;background:none;font-size:18px;cursor:pointer;color:var(--text)}.stepper span{min-width:24px;text-align:center;font-weight:600}
+.stepper{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:999px}.stepper button{width:44px;height:44px;border:0;background:none;font-size:18px;cursor:pointer;color:var(--text)}.stepper span{min-width:24px;text-align:center;font-weight:600}
 .co-title{margin:20px 0 8px}.co-sec{border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;margin:12px 0;background:var(--bg)}.co-sec.open{border-color:var(--text)}.co-head{display:flex;justify-content:space-between;align-items:center}.co-head h2{font-size:17px;margin:0;display:flex;align-items:center;gap:10px}.co-n{display:inline-flex;width:26px;height:26px;border-radius:999px;align-items:center;justify-content:center;background:var(--surface);font-size:13px}.co-sec.open .co-n,.co-sec.done .co-n{background:var(--text);color:var(--bg)}.co-sec form{margin-top:12px}
 .seg{border:0;padding:0;margin:4px 0;display:grid;grid-template-columns:1fr 1fr;gap:8px}.seg legend{font-weight:600;font-size:14px;margin-bottom:6px}.seg label{display:flex;gap:8px;align-items:center;min-height:48px;padding:0 14px;border:1px solid var(--line);border-radius:var(--radius);cursor:pointer}.seg input{width:auto}.seg label:has(input:checked){border-color:var(--text);font-weight:600}
 .big-cta{width:100%;min-height:52px;font-size:17px;margin-top:14px}.co-sum{position:sticky;top:76px}
@@ -164,7 +165,7 @@ body{font-size:calc(16px*var(--scale))}h1,h2,h3{font-family:var(--head);letter-s
 .sec-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px}.sec-head .more{font-weight:600;text-decoration:none;color:var(--primary-ink)}
 .rail{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(220px,260px);gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;padding:8px 2px 20px;margin:16px 0 32px}.rail>*{scroll-snap-align:start}
 .cats{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px;margin:16px 0}.cat{display:flex;align-items:flex-end;min-height:110px;padding:16px;border-radius:var(--radius);background:var(--grad);color:var(--on-grad);text-decoration:none;font-weight:700;font-size:17px}.cat:hover{text-decoration:underline}
-.features{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:20px;margin:16px 0}.feature{padding:20px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}.feature .ico{font-size:26px;display:block;margin-bottom:8px}.feature h3{margin:0 0 4px;font-size:17px}.feature p{margin:0}
+.features{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:20px;margin:16px 0}.feature{padding:20px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}.feature .ico{display:block;margin-bottom:8px;color:var(--text)}.feature .ico svg{display:block;width:28px;height:28px}.feature h2{margin:0 0 4px;font-size:17px}.feature p{margin:0}
 .split{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:center}.split.img-start img{order:-1}.split img{width:100%;border-radius:var(--radius);aspect-ratio:4/3;object-fit:cover}
 .gallery{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));margin:16px 0}.gallery img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:var(--radius)}.g-masonry{display:block;columns:3 220px;column-gap:12px}.g-masonry img{aspect-ratio:auto;margin-bottom:12px}.g-carousel{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(260px,80%);overflow-x:auto;scroll-snap-type:x mandatory}.g-carousel img{scroll-snap-align:center}
 .quotes{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;margin:16px 0}.quote{margin:0;padding:22px;border-radius:var(--radius);background:var(--surface);border:1px solid var(--line)}.quote blockquote{margin:0 0 10px;font-size:17px}.quote figcaption{color:var(--muted);font-weight:600}
@@ -177,10 +178,19 @@ header.site.hdr-light{background:var(--bg);color:var(--text);border-bottom:1px s
 body:not(.motion-none) .anim-stagger>*>*{animation:sd-rise .45s cubic-bezier(.2,.7,.2,1) both}body:not(.motion-none) .anim-stagger>*>*:nth-child(2){animation-delay:.05s}body:not(.motion-none) .anim-stagger>*>*:nth-child(3){animation-delay:.1s}body:not(.motion-none) .anim-stagger>*>*:nth-child(n+4){animation-delay:.15s}
 body.motion-expressive .anim,body.motion-expressive .anim-stagger>*>*{animation-duration:.8s!important}
 @supports (animation-timeline:view()){body:not(.motion-none) .anim:not(.hero){animation-timeline:view();animation-range:entry 0% entry 60%}body:not(.motion-none) .anim-stagger>*>*{animation-timeline:view();animation-range:entry 0% entry 60%}}}
-@media print{.anim,.anim-stagger>*>*{animation:none!important}}`
+@media print{.anim,.anim-stagger>*>*{animation:none!important}}
+/* D16: no-JS phone menu, 44 px targets, named states */
+header.site:not(.sticky){position:relative}.menu>summary{list-style:none;cursor:pointer}.menu>summary::-webkit-details-marker{display:none}.menu-panel{position:absolute;inset-inline:0;top:100%;z-index:30;display:flex;flex-direction:column;padding:4px 16px 12px;background:var(--bg);color:var(--text);border-bottom:1px solid var(--line);box-shadow:0 12px 24px rgba(0,0,0,.12)}.menu-panel a{display:flex;align-items:center;min-height:48px;text-decoration:none;border-bottom:1px solid var(--line);font-size:16px}.menu-panel a:last-child{border-bottom:0}
+header.site .logo{display:inline-flex;align-items:center;min-height:44px}footer.site a{display:inline-flex;align-items:center;min-height:44px}.faq summary,.ship summary{padding-block:10px;line-height:24px;box-sizing:border-box}.linkish{min-height:44px;min-width:44px;padding-block:10px}
+input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select{min-height:44px;box-sizing:border-box}
+.pager{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:28px 0}.check{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin:0;font-weight:400}.check input{width:auto;min-height:0}
+.related{margin:36px 0 104px}.related h2{margin:0 0 14px;font-size:clamp(20px,3.5vw,26px)}
+.state{max-width:560px;margin:0 auto;padding:clamp(28px,7vw,72px) 0;display:grid;gap:14px;justify-items:start}.state h1,.state h2{margin:0;font-size:clamp(24px,4.5vw,34px);line-height:1.25}.state p{margin:0;color:var(--muted);font-size:17px}.state .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.state .sug{margin:6px 0 0}.state-note{padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
+`
 
 
 const I = {
+  menu: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>,
   search: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>,
   user: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" /></svg>,
   bag: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 8h14l-1 12H6L5 8Z" /><path d="M9 8V6a3 3 0 0 1 6 0v2" /></svg>,
@@ -188,7 +198,7 @@ const I = {
   grid: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></svg>,
 }
 
-export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?: object; children?: Child; canonical?: string; noindex?: boolean }> = ({ ctx, title, description, jsonLd, children, canonical, noindex }) => {
+export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?: object | object[]; children?: Child; canonical?: string; noindex?: boolean; ogImage?: string | null; ogType?: string }> = ({ ctx, title, description, jsonLd, children, canonical, noindex, ogImage: pageImage, ogType }) => {
   const tn = ctx.tenant
   // Design tokens and variants come from the site resolver (theme manifest, then the website configuration being
   // shown: published, or the draft in a preview).
@@ -202,7 +212,21 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
   const logo = site ? localizedName(ctx) : tx(ctx.locale, ctx.business?.trading_name) || (theme.logo_text?.[ctx.locale] ?? tn.name)
   const logoUrl = site?.branding?.logo_url ?? ctx.business?.logo_url ?? null
   const announce = site ? tx(ctx.locale, site.announcement) : tn.content?.announcement?.[ctx.locale]
-  const ogImage = site?.seo?.image_url ?? null
+  // Sharing image: the page's own (a product photo), else the site's sharing image, else the logo.
+  const absolute = (u: string | null | undefined) => (u ? (/^https?:\/\//.test(u) ? u : u.startsWith("//") ? `https:${u}` : ctx.origin + (u.startsWith("/") ? u : `/${u}`)) : null)
+  const ogImage = absolute(pageImage) ?? absolute(site?.seo?.image_url) ?? absolute(logoUrl)
+  // Language variants: the default language at the clean address, the other at ?lang=; each declares itself canonical.
+  const defLocale = defaultLocaleOf(tn)
+  const canon = canonicalPath(ctx.path)
+  const canonicalHref = canonical ?? variantUrl(ctx.origin, canon, ctx.locale, defLocale)
+  // Every title names the store (once): pages that already carry the store name are left as they are.
+  const storeNames = [tn.name, tn.name_ar, localizedName(ctx)].filter(Boolean) as string[]
+  const fullTitle = storeNames.some((n) => title.includes(n)) ? title : `${title} · ${localizedName(ctx)}`
+  // A page without a merchant-written description gets a generated one from its own title and the store name.
+  const generated = ctx.t.seo_fallback.replace("{t}", title.split(" · ")[0]).replace("{s}", localizedName(ctx))
+  const given = clip(description)
+  const metaDescription = given.length >= 25 ? given : clip(given ? `${given.replace(/[.\s]+$/, "")}. ${generated}` : generated)
+  const iconHref = site?.branding?.favicon_url || ctx.business?.favicon_url || `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="${theme.colors?.primary ?? "#111827"}"/><text x="16" y="22.5" font-size="19" font-family="sans-serif" font-weight="700" text-anchor="middle" fill="#fff">${[...localizedName(ctx).trim()][0]?.toUpperCase().replace(/[<>&"']/g, "") || "S"}</text></svg>`)}`
   // The campaign overlay slot (D5): rendered only while a campaign is live; otherwise nothing changes.
   const cmp = liveCampaign(r.campaign, Date.now(), ctx.campaignPreview)
   return (
@@ -212,16 +236,22 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>{title}</title>
-        {description ? <meta name="description" content={description} /> : null}
-        <meta property="og:title" content={title} />
+        <title>{fullTitle}</title>
+        <meta name="description" content={metaDescription} />
+        <meta property="og:title" content={fullTitle} />
         <meta property="og:site_name" content={tn.name} />
-        {description ? <meta property="og:description" content={description} /> : null}
-        <link rel="canonical" href={canonical ?? ctx.origin + ctx.path} />
-        <link rel="alternate" hreflang="en" href={`${ctx.origin}${ctx.path}${ctx.path.includes("?") ? "&" : "?"}lang=en`} />
-        <link rel="alternate" hreflang="ar" href={`${ctx.origin}${ctx.path}${ctx.path.includes("?") ? "&" : "?"}lang=ar`} />
+        <meta property="og:description" content={metaDescription} />
+        <meta property="og:type" content={ogType ?? "website"} />
+        <meta property="og:url" content={canonicalHref} />
+        <meta property="og:locale" content={ctx.locale === "ar" ? "ar_BH" : "en_BH"} />
         {ogImage ? <meta property="og:image" content={ogImage} /> : null}
-        {site?.branding?.favicon_url || ctx.business?.favicon_url ? <link rel="icon" href={site?.branding?.favicon_url || ctx.business.favicon_url} /> : null}
+        <meta name="twitter:card" content={ogImage ? "summary_large_image" : "summary"} />
+        <meta name="twitter:title" content={fullTitle} />
+        <meta name="twitter:description" content={metaDescription} />
+        {ogImage ? <meta name="twitter:image" content={ogImage} /> : null}
+        <link rel="canonical" href={canonicalHref} />
+        {alternates(ctx.origin, canon, defLocale).map((a) => <link rel="alternate" hreflang={a.hreflang} href={a.href} />)}
+        <link rel="icon" href={iconHref} />
         {ctx.preview || noindex ? <meta name="robots" content="noindex" /> : null}
         <meta name="theme-color" content={theme.colors?.primary ?? "#111827"} />
         {ctx.fontFaces ? (
@@ -240,7 +270,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         {ctx.fontFaces?.css ? <style>{raw(ctx.fontFaces.css)}</style> : null}
         <style>{raw(themeCss(theme, r.headingArabic) + BASE_CSS + (hasVariants ? "\n" + VARIANT_CSS : ""))}</style>
         {cmp ? <style>{raw(campaignCss(cmp, theme.colors?.accent))}</style> : null}
-        {jsonLd ? <script type="application/ld+json">{raw(JSON.stringify(jsonLd).replace(/</g, "\\u003c"))}</script> : null}
+        {(Array.isArray(jsonLd) ? jsonLd : jsonLd ? [jsonLd] : []).map((j) => <script type="application/ld+json">{raw(JSON.stringify(j).replace(/</g, "\\u003c"))}</script>)}
       </head>
       <body class={`layout-${theme.layout ?? "grid"} motion-${theme.motion ?? "subtle"}${variantClasses(r.variants)}`}>
         <a class="skip" href="#main">{ctx.t.skip}</a>
@@ -248,6 +278,13 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         {cmp ? <CampaignBar c={cmp} l={ctx.locale} /> : announce ? <div class="bar">{announce}</div> : null}
         <header class={`site${theme.header?.style && theme.header.style !== "solid" ? ` hdr-${theme.header.style}` : ""}${theme.header?.sticky !== false ? " sticky" : ""}`}>
           <div class="wrap hdr">
+            <details class="menu mob">
+              <summary class="icon" aria-label={ctx.t.menu}>{I.menu}</summary>
+              <nav class="menu-panel" aria-label={ctx.t.main_nav}>
+                <a href="/products">{ctx.t.shop}</a>
+                {(site?.navigation?.header ?? []).map((n: any) => <a href={n.href}>{tx(ctx.locale, n.label)}</a>)}
+              </nav>
+            </details>
             <a class="logo" href="/">{logoUrl ? <img src={logoUrl} alt={logo} height="36" /> : logo}</a>
             <nav class="nav desk" aria-label={ctx.t.main_nav}>
               <a href="/products">{ctx.t.shop}</a>
@@ -270,7 +307,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
             <FooterSite ctx={ctx} />
             <SellerIdentity ctx={ctx} />
             <VerifiedBadge ctx={ctx} />
-            <div>© {new Date().getFullYear()} {tx(ctx.locale, ctx.business?.trading_name) || (ctx.locale === "ar" && tn.name_ar) || tn.name}{tn.demo_data !== false ? ` · ${ctx.t.demo}` : ""}</div>
+            <div>© {yearText(new Date().getFullYear(), ctx.locale)} {tx(ctx.locale, ctx.business?.trading_name) || (ctx.locale === "ar" && tn.name_ar) || tn.name}{tn.demo_data !== false ? ` · ${ctx.t.demo}` : ""}</div>
             <div class="small">{ctx.t.powered}</div>
           </div>
         </footer>
@@ -289,6 +326,22 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
 }
 
 /**
+ * A named state (D16 criterion 5): one heading, one sentence on what happened, one primary recovery action and an
+ * optional second. `level` is 1 on a page of its own and 2 inside a page that already has its h1 (account lists).
+ */
+export const EmptyState: FC<{ id: string; heading: string; text?: string; action?: { href: string; label: string }; secondary?: { href: string; label: string }; level?: 1 | 2; children?: Child }> = ({ id, heading, text, action, secondary, level = 1, children }) => {
+  const H = level === 2 ? "h2" : "h1"
+  return (
+    <section class="state" aria-labelledby={id}>
+      <H id={id}>{heading}</H>
+      {text ? <p>{text}</p> : null}
+      {children}
+      {action ? <div class="row"><a class="btn" href={action.href}>{action.label}</a>{secondary ? <a class="btn ghost" href={secondary.href}>{secondary.label}</a> : null}</div> : null}
+    </section>
+  )
+}
+
+/**
  * The Sedra Verified Business badge (SFX-21), shown only when Core reports the business verified right now. The text
  * and registry link come from Core; themes cannot change it.
  */
@@ -298,7 +351,7 @@ export const VerifiedBadge: FC<{ ctx: Ctx }> = ({ ctx }) => {
   const label = v.badge?.label?.[ctx.locale] ?? v.badge?.label?.en ?? ctx.t.verified
   const legal = v.legal_name?.[ctx.locale] || v.legal_name?.en
   const href = typeof v.official_registry_url === "string" && /^https:\/\//.test(v.official_registry_url) ? v.official_registry_url : null
-  const body = <><span class="vb-mark" aria-hidden="true">✓</span> <strong>{label}</strong>{legal ? <> · <bdi>{legal}</bdi></> : null}{v.licence?.reference ? <> · <bdi dir="ltr">{v.licence.reference}</bdi></> : null}</>
+  const body = <><span class="vb-mark" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg></span> <strong>{label}</strong>{legal ? <> · <bdi>{legal}</bdi></> : null}{v.licence?.reference ? <> · <bdi dir="ltr">{v.licence.reference}</bdi></> : null}</>
   return <p class="verified-badge">{href ? <a href={href} rel="noopener">{body}</a> : body}</p>
 }
 
@@ -342,12 +395,13 @@ export const ProductCard: FC<{ p: any; ctx: Ctx; lead?: 1 | 2; rail?: boolean }>
   )
 }
 
-export const Totals: FC<{ o: any; ctx: Ctx }> = ({ o, ctx }) => (
+/** `shippingPending`: no delivery option is chosen yet, so the shipping row says so instead of showing a price (D16). */
+export const Totals: FC<{ o: any; ctx: Ctx; shippingPending?: boolean }> = ({ o, ctx, shippingPending }) => (
   <div class="totals">
     {totalsLines(o).map((l) => (
       <div class={l.key === "total" ? "grand" : undefined}>
         <span>{ctx.t[l.key]}</span>
-        <span class="price">{l.amount < 0 ? "-" : ""}{money(Math.abs(l.amount), o.currency_code, ctx.locale)}</span>
+        {l.key === "shipping" && shippingPending ? <span class="muted">{ctx.t.shipping_next}</span> : <span class="price">{l.amount < 0 ? "-" : ""}{money(Math.abs(l.amount), o.currency_code, ctx.locale)}</span>}
       </div>
     ))}
   </div>

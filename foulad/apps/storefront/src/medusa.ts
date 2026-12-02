@@ -48,6 +48,9 @@ export class StoreApiError extends Error {
 }
 
 /** Product fields that may be cached: no stock or availability. */
+/** Core's search page size, and how many matches one listing reads (the rest is reported as truncated). */
+const SEARCH_PAGE = 200
+export const SEARCH_READ_MAX = 480
 export const CATALOG_FIELDS = "id,title,handle,subtitle,description,thumbnail,metadata,*categories,images.url,*options,*options.values,*variants.options,*variants.calculated_price,variants.sku,variants.title,variants.thumbnail,variants.images.url"
 /** Availability fields, always read live (never cached, never stale). */
 export const STOCK_FIELDS = "id,variants.id,variants.inventory_quantity,variants.manage_inventory"
@@ -198,6 +201,39 @@ export class Store {
       this.call("GET", query(STOCK_FIELDS)).catch(() => null),
     ])
     return withLiveStock(catalog, stock)
+  }
+  /**
+   * Ids of the products matching `q` (Arabic and English, Arabic folded by Core), best first, optionally in one
+   * category (D16 criterion 1). Core pages the ids (200 per call); the first SEARCH_READ_MAX are read, in parallel
+   * after the first page. `truncated` is true when more matched than were read (or Core searched only part of a very
+   * large catalog), so the page can say so. null when Core has no search route (older Core) or it fails: callers fall
+   * back to Medusa's own `q` filter. Catalog data, so it may be cached.
+   */
+  async search(q: string, categoryId?: string): Promise<{ ids: string[]; count: number; truncated: boolean } | null> {
+    const page = (offset: number) => {
+      const p = new URLSearchParams({ limit: String(SEARCH_PAGE), offset: String(offset) })
+      if (q) p.set("q", q)
+      if (categoryId) p.set("category_id", categoryId)
+      return this.call("GET", `/store/sedra/search?${p}`, undefined, { publicCache: true }).then((r) => (Array.isArray(r?.product_ids) ? r : null))
+    }
+    try {
+      const first = await page(0)
+      if (!first) return null
+      const count = Number(first.count ?? first.product_ids.length)
+      const offsets: number[] = []
+      for (let o = SEARCH_PAGE; o < Math.min(count, SEARCH_READ_MAX); o += SEARCH_PAGE) offsets.push(o)
+      const rest = await Promise.all(offsets.map(page))
+      if (rest.some((r) => !r)) return null
+      const ids = [...first.product_ids, ...rest.flatMap((r: any) => r.product_ids)].slice(0, SEARCH_READ_MAX) as string[]
+      return { ids, count, truncated: count > ids.length || first.truncated === true }
+    } catch {
+      return null
+    }
+  }
+  /** One page of the published catalog for the sitemap: handle and last change only, no stock, cached. */
+  catalogPage(regionId: string, offset: number, limit: number): Promise<{ products: { handle: string; updated_at?: string }[]; count: number }> {
+    const p = new URLSearchParams({ region_id: regionId, limit: String(limit), offset: String(offset), fields: "id,handle,updated_at", order: "-created_at" })
+    return this.call("GET", `/store/products?${p}`, undefined, { publicCache: true }).then((r) => ({ products: (r.products ?? []).filter((x: any) => x?.handle), count: Number(r.count ?? 0) }))
   }
   /** How many products the store publishes (SFX-04). Catalog only, no stock fields, so it may be cached. */
   productCount(regionId: string) {
