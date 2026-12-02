@@ -88,10 +88,12 @@ function world() {
   const pis: any[] = [
     { id: "pi_real", provider: "sedra_google", entity_id: "g-real", auth_identity_id: "ai_real", customer_id: "cus_real", user_metadata: { email: "real@gmail.com", email_authoritative: true }, created_at: new Date() },
     { id: "pi_holder", provider: "sedra_email", entity_id: "owner@gmail.com", auth_identity_id: "ai_holder", customer_id: "cus_emailholder", user_metadata: {}, created_at: new Date() },
-    { id: "pi_qa", provider: "sedra_google", entity_id: "g-qa", auth_identity_id: "ai_qa", customer_id: "cus_qa", user_metadata: { email: "qa@gmail.com", email_authoritative: true }, created_at: new Date() },
+    { id: "pi_qa", provider: "sedra_qa_google", entity_id: "g-qa", auth_identity_id: "ai_qa", customer_id: "cus_qa", user_metadata: { email: "qa@gmail.com", email_authoritative: true }, created_at: new Date() },
   ]
   const cache = new Map<string, any>()
   const updates: any[] = []
+  const audits: any[] = []
+  const sqls: string[] = []
   const auth = {
     listProviderIdentities: async (f: any) => pis.filter((p) => p.provider === f.provider && p.entity_id === f.entity_id),
     retrieveAuthIdentity: async (id: string) => ({ id, app_metadata: { customer_id: pis.find((p) => p.auth_identity_id === id)?.customer_id } }),
@@ -109,20 +111,22 @@ function world() {
       },
       [Modules.CACHE]: { set: async (key: string, v: any) => { cache.set(key, JSON.parse(JSON.stringify(v))) }, get: async (key: string) => cache.get(key), invalidate: async (key: string) => { cache.delete(key) } },
       [ContainerRegistrationKeys.PG_CONNECTION]: { raw: async (sql: string, a: any[]) => {
+        sqls.push(sql)
         if (/sedra_proven_holder/.test(sql)) {
           const [except, e] = a
-          const hit = pis.find((p) => p.customer_id !== except && ((p.provider === "sedra_email" && String(p.entity_id).toLowerCase() === e) || (String(p.user_metadata?.email ?? "").toLowerCase() === e && p.user_metadata?.email_authoritative === true)))
+          // The real SQL skips the QA namespace (asserted below); the in-memory copy does the same.
+          const hit = pis.find((p) => !String(p.provider).startsWith("sedra_qa_") && p.customer_id !== except && ((p.provider === "sedra_email" && String(p.entity_id).toLowerCase() === e) || (String(p.user_metadata?.email ?? "").toLowerCase() === e && p.user_metadata?.email_authoritative === true)))
           return { rows: hit ? [{ customer_id: hit.customer_id }] : [] }
         }
         return { rows: pis.filter((p) => p.customer_id === a[0]) }
       } },
       [ContainerRegistrationKeys.CONFIG_MODULE]: { projectConfig: { http: { jwtSecret: "s".repeat(32), jwtExpiresIn: "1d" } } },
-      [AGENT_GOVERNANCE_MODULE]: { createAuditLogs: async (r: any) => r },
+      [AGENT_GOVERNANCE_MODULE]: { createAuditLogs: async (r: any) => { audits.push(r); return r } },
       logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn() },
     } as any)[k],
   }
   const stateOf = (url: string) => cache.get(`sedra:cust:oauth:${new URL(url).searchParams.get("state")}`)
-  return { container, pis, customers, updates, cache, find, stateOf }
+  return { container, pis, customers, updates, audits, sqls, cache, find, stateOf }
 }
 type W = ReturnType<typeof world>
 
@@ -152,7 +156,13 @@ describe("QA marker in the OAuth state", () => {
     const mine = created.customers[0]
     expect(done.customer_id).toBe(mine.id)
     expect(w.find(mine.id).metadata[QA_CUSTOMER_FLAG]).toBe(true)
-    expect(w.pis.find((p) => p.entity_id === "g-owner")).toMatchObject({ provider: "sedra_google", customer_id: mine.id, user_metadata: { email: "owner.person@gmail.com", email_authoritative: true } })
+    // The identity is in the QA namespace: the real subject is never bound under sedra_google. Born flagged, no later marking step.
+    expect(w.pis.filter((p) => p.entity_id === "g-owner")).toEqual([expect.objectContaining({ provider: "sedra_qa_google", customer_id: mine.id, user_metadata: expect.objectContaining({ email: "owner.person@gmail.com", email_authoritative: true }) })])
+    expect(mine.metadata).toMatchObject({ [QA_CUSTOMER_FLAG]: true, created_via: "sedra_qa_google" })
+    expect(w.updates).toHaveLength(0)
+    // One audit row per QA sign-in: provider and qa only (no token, no email).
+    expect(w.audits).toEqual([expect.objectContaining({ capability: "customer.sign_in.qa_oauth", actor_id: mine.id, status: "success", input_redacted: { provider: "google", qa: true } })])
+    expect(JSON.stringify(w.audits)).not.toMatch(/owner\.person|@gmail|eyJ/)
     expect(w.stateOf(url)).toBeUndefined()
     // Unchanged semantics (checkout-policy ownerContactVerified): a Google email that is authoritative for its address is a verified contact,
     // exactly as for a production sign-in. The QA flag, not the contact rule, confines this account to test businesses.
@@ -210,37 +220,58 @@ describe("QA marker in the OAuth state", () => {
   })
 })
 
-describe("QA sign-in never touches a real account", () => {
-  it("a Google identity that already belongs to a real (unmarked) account is refused and not marked", async () => {
+describe("QA sign-in lives in its own namespace and never touches a real account", () => {
+  it("real then QA: the real account and its Google identity stay untouched and unmarked; the QA sign-in gets its own account", async () => {
     const w = world()
     const url = await runInQaContext(true, () => startOAuth(w.container, "google", RETURN))
-    expect(await callback(w, url, "g-real", "real@gmail.com")).toMatch(/signin\?error=qa_real_account$/)
+    const done = await takeCompletionCode(w.container, new URL(await callback(w, url, "g-real", "real@gmail.com")).searchParams.get("code")!)
+    expect(done.customer_id).not.toBe("cus_real")
     expect(w.find("cus_real").metadata[QA_CUSTOMER_FLAG]).toBeUndefined()
+    expect(w.pis.filter((p) => p.customer_id === "cus_real")).toEqual([expect.objectContaining({ id: "pi_real", provider: "sedra_google" })])
+    expect(w.pis.filter((p) => p.customer_id === done.customer_id).map((p) => p.provider)).toEqual(["sedra_qa_google"])
+    expect(w.find(done.customer_id).metadata[QA_CUSTOMER_FLAG]).toBe(true)
     expect(w.updates).toHaveLength(0)
-    expect(created.customers).toHaveLength(0)
   })
-  it("an identity of an existing QA account signs in to that account again", async () => {
+  it("QA then real (production later): the same Google account signs in for real and gets a separate, unmarked account; the QA account is not joined", async () => {
+    const w = world()
+    const qaUrl = await runInQaContext(true, () => startOAuth(w.container, "google", RETURN))
+    const qa = await takeCompletionCode(w.container, new URL(await callback(w, qaUrl, "g-me", "me@gmail.com")).searchParams.get("code")!)
+    const realUrl = await startOAuth(w.container, "google", RETURN)
+    const real = await takeCompletionCode(w.container, new URL(await callback(w, realUrl, "g-me", "me@gmail.com")).searchParams.get("code")!)
+    expect(real.customer_id).not.toBe(qa.customer_id)
+    expect(w.find(real.customer_id).metadata[QA_CUSTOMER_FLAG]).toBeUndefined()
+    expect(w.find(qa.customer_id).metadata[QA_CUSTOMER_FLAG]).toBe(true)
+    expect(w.pis.filter((p) => p.entity_id === "g-me").map((p) => [p.provider, p.customer_id]).sort()).toEqual([["sedra_google", real.customer_id], ["sedra_qa_google", qa.customer_id]].sort())
+    // The real sign-in's own email lookups never treat a QA identity as a proven holder (the SQL excludes the namespace).
+    const holderSql = w.sqls.filter((q) => /sedra_proven_holder/.test(q))
+    expect(holderSql.length).toBeGreaterThan(0)
+    expect(holderSql.every((q) => q.includes("pi.provider not like 'sedra\\_qa\\_%'"))).toBe(true)
+  })
+  it("the same QA identity signs in to the same QA account again (no second account)", async () => {
     const w = world()
     const url = await runInQaContext(true, () => startOAuth(w.container, "google", RETURN))
     const back = await callback(w, url, "g-qa", "qa@gmail.com")
     expect((await takeCompletionCode(w.container, new URL(back).searchParams.get("code")!)).customer_id).toBe("cus_qa")
     expect(created.customers).toHaveLength(0)
+    expect(w.audits).toHaveLength(1)
   })
-  it("a verified email that matches a real account's email is not joined (D15: own account), the real account stays unmarked", async () => {
+  it("a verified email that matches a real account (or an address another account holds as a proven method) is never joined", async () => {
     const w = world()
+    for (const [sub, email, other] of [["g-n1", "real@gmail.com", "cus_real"], ["g-n2", "owner@gmail.com", "cus_emailholder"]]) {
+      const url = await runInQaContext(true, () => startOAuth(w.container, "google", RETURN))
+      const done = await takeCompletionCode(w.container, new URL(await callback(w, url, sub, email)).searchParams.get("code")!)
+      expect(done.customer_id).not.toBe(other)
+      expect(w.find(other).metadata[QA_CUSTOMER_FLAG]).toBeUndefined()
+    }
+    expect(w.pis.filter((p) => p.customer_id === "cus_real" || p.customer_id === "cus_emailholder")).toHaveLength(2)
+  })
+  it("only a QA-only customer can ever be marked: a QA identity bound to an account that has a real method is refused and nothing is marked or signed in", async () => {
+    const w = world()
+    w.pis.push({ id: "pi_mixed", provider: "sedra_qa_google", entity_id: "g-mixed", auth_identity_id: "ai_real", customer_id: "cus_real", user_metadata: {}, created_at: new Date() })
     const url = await runInQaContext(true, () => startOAuth(w.container, "google", RETURN))
-    const back = await callback(w, url, "g-new", "real@gmail.com")
-    const done = await takeCompletionCode(w.container, new URL(back).searchParams.get("code")!)
-    expect(done.customer_id).not.toBe("cus_real")
-    expect(w.find(done.customer_id).metadata[QA_CUSTOMER_FLAG]).toBe(true)
+    expect(await callback(w, url, "g-mixed", "m@gmail.com")).toMatch(/signin\?error=verification_failed$/)
     expect(w.find("cus_real").metadata[QA_CUSTOMER_FLAG]).toBeUndefined()
-    expect(w.pis.filter((p) => p.customer_id === "cus_real")).toHaveLength(1)
-  })
-  it("an address another account holds as a proven method is not joined either", async () => {
-    const w = world()
-    const url = await runInQaContext(true, () => startOAuth(w.container, "google", RETURN))
-    const done = await takeCompletionCode(w.container, new URL(await callback(w, url, "g-new2", "owner@gmail.com")).searchParams.get("code")!)
-    expect(done.customer_id).not.toBe("cus_emailholder")
-    expect(w.find("cus_emailholder").metadata[QA_CUSTOMER_FLAG]).toBeUndefined()
+    expect(w.updates).toHaveLength(0)
+    expect(w.audits).toHaveLength(0)
   })
 })

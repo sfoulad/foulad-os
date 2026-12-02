@@ -2,7 +2,7 @@
 
 ## Unreleased (QA offer of Apple and Google sign-in; Core and storefront, additive, inert outside qa mode)
 
-- Core: with `SEDRA_CUSTOMER_AUTH_V2=qa`, `GET /sedra/customer/auth/providers` offers `apple` and `google` (and adds `qa_test_only_providers: true`) in a QA context while the provider is `test_only`; the web redirect marks its server-side OAuth state as QA, so the callback signs in a QA identity (test businesses only, like a test number) and refuses an identity that belongs to a real account; the central account's `/signin/via/:p` starts the flow with the QA link. Real stores, production switches and every other mode are unchanged.
+- Core: with `SEDRA_CUSTOMER_AUTH_V2=qa`, `GET /sedra/customer/auth/providers` offers `apple` and `google` (and adds `qa_test_only_providers: true`) in a QA context while the provider is `test_only`; the web redirect marks its server-side OAuth state as QA, so the callback signs in a QA identity (test businesses only, like a test number) held in its own provider namespace (`sedra_qa_google` / `sedra_qa_apple`), so the real Google/Apple identity is never bound or marked and a later real sign-in gets a separate account; one audit row per QA sign-in; the central account's `/signin/via/:p` starts the flow with the QA link. Real stores, production switches and every other mode are unchanged.
 
 ## Unreleased (storefront refinement: appearance and logo, navigation, inventory visibility, footer, passwordless sign-in UI; additive Core settings)
 

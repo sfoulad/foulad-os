@@ -102,7 +102,7 @@ export async function finishOAuth(c: C, provider: "apple" | "google", p: { code?
   } catch (e: any) {
     if (st.link) return `${ACCOUNT()}/security?error=link_failed`
     // An existing account at a non-authoritative email: the account page explains how to add the method.
-    return fail(e?.details?.reason === "link_required" ? "link_required" : e?.details?.reason === "qa_oauth_real_account" ? "qa_real_account" : "verification_failed")
+    return fail(e?.details?.reason === "link_required" ? "link_required" : "verification_failed")
   }
 }
 
