@@ -107,7 +107,7 @@ export const CHECKOUT_AUTH_COPY = {
   /** v2 (ADR 0019): the same warning for the platform-wide rule, naming the methods customers actually have. */
   merchant_unavailable_v2: {
     en: "Customers must sign in to order, but no customer sign-in method (mobile number, Apple or Google) is available to shoppers right now, so checkout is closed until one is. Sedra never lets guests through instead.",
-    ar: "يجب على العملاء تسجيل الدخول لإتمام الطلب، لكن لا توجد حاليًا طريقة دخول متاحة للعملاء (رقم الهاتف المحمول أو Apple أو Google)، لذا يتوقف الدفع حتى تتوفر طريقة. لا تسمح سدرة بالشراء كضيف بدلًا من ذلك.",
+    ar: "يجب على العملاء تسجيل الدخول لإتمام الطلب، لكن لا توجد حاليًا طريقة دخول متاحة للعملاء (رقم الهاتف المحمول أو Apple أو Google)، لذا يتوقف الدفع حتى تتوفر طريقة. لا تسمح سيدرا بالشراء كضيف بدلًا من ذلك.",
   } as Bi,
   /** Refusal when a merchant tries to require sign-in while no eligible method is operational (decision 4). */
   activation_refused: REASON_USER_MESSAGE.no_eligible_sign_in_method as Bi,
