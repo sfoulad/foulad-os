@@ -7,7 +7,7 @@
 import { writeFileSync, mkdirSync } from "node:fs"
 import { chromium, devices } from "playwright"
 import { AxeBuilder } from "@axe-core/playwright"
-import { startLocalStore, PAGE_TYPES, withLang } from "./local-store.mjs"
+import { startLocalStore, PAGE_TYPES, EXTRA_PAGES, withLang } from "./local-store.mjs"
 
 const out = process.argv[2] ?? "evidence"
 mkdirSync(out, { recursive: true })
@@ -15,7 +15,7 @@ const store = await startLocalStore(4311)
 const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH, args: ["--no-sandbox"] } : {})
 const results = []
 for (const lang of ["en", "ar"]) {
-  for (const [name, path] of PAGE_TYPES) {
+  for (const [name, path] of [...PAGE_TYPES, ...EXTRA_PAGES]) {
     const ctx = await browser.newContext({ ...devices["iPhone 13"] })
     const page = await ctx.newPage()
     const consoleErrors = []

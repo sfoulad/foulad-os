@@ -343,6 +343,7 @@ app.get("/products", async (c) => {
   // Core matches Arabic and English (Arabic folded) and returns the ids; an older Core answers nothing and Medusa's own filter is used.
   const found = await store.search(q.trim(), category || undefined)
   let all: any[]
+  const truncated = !!found?.truncated
   if (found) all = await productsByIds(store, ctx, found.ids)
   else all = ((await store.products(ctx.tenant.region_id, { q: q || undefined, category_id: category || undefined, limit: 48, order: "-created_at" })).products ?? []) as any[]
   if (!q.trim() && !category && !all.length && (await isEmptyStore(store, ctx))) return comingSoonPage(c, ctx)
@@ -358,7 +359,7 @@ app.get("/products", async (c) => {
   const crumbs = breadcrumbJsonLd([{ name: ctx.t.crumb_home, url: `${ctx.origin}/` }, { name: ctx.t.shop, url: `${ctx.origin}/products` }, ...(catRow ? [{ name: heading, url: `${ctx.origin}/products?category=${catRow.id}` }] : [])])
   return c.html(
     <Layout ctx={ctx} title={pageTitle} jsonLd={crumbs} noindex={!products.length && !q.trim() && !inStockOnly && sort === "newest"}>
-      <section class="hero"><h1>{heading}</h1><p>{fmt(ctx.t.results, pg.total, ctx.locale)}</p></section>
+      <section class="hero"><h1>{heading}</h1><p>{fmt(ctx.t.results, truncated ? found!.count : pg.total, ctx.locale)}</p>{truncated ? <p class="small muted">{fmt(ctx.t.results_truncated, all.length, ctx.locale)}</p> : null}</section>
       <div class="row" style="justify-content:space-between">
         <nav class="chips" aria-label={ctx.t.categories}>
           <a class={`chip ${category ? "" : "on"}`} href={qs({ category: "" }).replace(/category=&?/, "")}>{ctx.t.all}</a>
@@ -403,7 +404,7 @@ app.get("/search", async (c) => {
   const recent = (getCookie(c, "fos_recent") ?? "").split("|").filter(Boolean).slice(0, 6)
   const ar = ctx.locale === "ar"
   return c.html(
-    <Layout ctx={ctx} title={ctx.t.search}>
+    <Layout ctx={ctx} title={ctx.t.search} noindex>
       <section class="hero"><h1>{ctx.t.search}</h1></section>
       <form action="/products" method="get" role="search" class="search-page">
         <label class="sr" for="sq">{ctx.t.search}</label>
