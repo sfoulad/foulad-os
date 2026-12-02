@@ -51,7 +51,10 @@ export async function listTenantOrders(ctx: any, filters: Record<string, any>, t
       const share = shares.get(o.id)
       const ids = new Set<string>((share?.item_ids ?? []) as string[])
       const items = (o.items ?? []).filter((i: any) => ids.has(i.id))
-      return { ...o, items, total: Number(share?.subtotal ?? 0), subtotal: Number(share?.subtotal ?? 0), shipping_total: 0, discount_total: 0, tax_total: 0, item_subtotal: Number(share?.subtotal ?? 0), shipping_subtotal: 0, discount_subtotal: 0, vendor_share: { vendor_id: share?.vendor_id, subtotal: Number(share?.subtotal ?? 0), commission: Number(share?.commission ?? 0), payout: Number(share?.payout ?? 0), status: share?.status }, payment_collections: undefined, email: null }
+      // Tax lines are the vendor's own too: the tax on its own items; the order's shipping (and so its shipping tax and
+      // shipping discounts) belongs to the business, not to a vendor share.
+      const ownItemTax = items.reduce((s: number, i: any) => s + Number(i.tax_total ?? 0), 0)
+      return { ...o, items, shipping_methods: [], item_tax_total: ownItemTax, shipping_tax_total: 0, total: Number(share?.subtotal ?? 0), subtotal: Number(share?.subtotal ?? 0), shipping_total: 0, discount_total: 0, tax_total: 0, item_subtotal: Number(share?.subtotal ?? 0), shipping_subtotal: 0, discount_subtotal: 0, vendor_share: { vendor_id: share?.vendor_id, subtotal: Number(share?.subtotal ?? 0), commission: Number(share?.commission ?? 0), payout: Number(share?.payout ?? 0), status: share?.status }, payment_collections: undefined, email: null }
     })
   }
   return { rows, count: r.metadata?.count ?? rows.length }

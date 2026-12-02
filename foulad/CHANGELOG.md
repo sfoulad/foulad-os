@@ -9,6 +9,12 @@
 - Tests: formatter unit tests (en and ar, no U+066B/U+066C for any currency), a Tajawal glyph-coverage check, and a Chromium test with iPhone 13 emulation (`npm run test:browser` in `apps/storefront`) that renders real Worker pages with Tajawal and asserts the separator has non-zero width and is drawn by Tajawal. Storefront golden files for Arabic themes were regenerated (digits and separator only).
 - Deploy: the storefront Worker needs a deploy for the price fix to reach shops (protected, owner approval). Backend, MCP gateway and legal-template changes ship with their normal deploys.
 
+## Unreleased (vendor-seat isolation and three-decimal amounts, D13)
+
+- Security fix. A marketplace vendor seat saw the whole order's tax lines in `orders.get`: `taxes.items` and `taxes.shipping` (and the shipping discounts in `discounts`) now cover only the vendor's own items (`taxes.shipping` is 0 and `shipping_methods` is empty: shipping belongs to the business). Totals and subtotals were already the vendor's share.
+- Security fix. `GET /businesses/{t}/reports/sales`, `/reports/transactions` and `/reports/marketplace` (and the `/foulad/app` aliases) returned the business-wide report to a vendor seat. They now answer 403 `forbidden` for vendor seats, like the matching capabilities (`finance.sales_report`, `finance.transactions`, `finance.marketplace`), which were never vendor-aware. Owners, managers and viewers of the business are unchanged. The vendor dashboard route and the vendor-aware report capabilities were checked and are vendor-scoped (see docs/finance.md).
+- Fix. Three-decimal (BHD) amount checks accepted or refused by float noise: `delivery.options.create` / `.update` refused valid fees such as 1.005 and 4.03 (`Math.round(n * 1000) === n * 1000`). One shared check (`hasAtMostDecimals`, tolerance-based, `src/lib/foulad/money-precision.ts`) now backs the delivery fee, expense amounts and offline payment amounts. A fourth decimal (1.0005) is still refused.
+
 ## Unreleased (QA isolation for approvals, release blocker for the first real order)
 
 - Fix: `GET /sedra/app/approvals` returned every business's approvals to a platform administrator, newest first, capped at 100, so ~150 pending approvals from automated QA runs on the test businesses hid a real business's approval. Approvals of test businesses (`settings.test_business`) are now listed to QA sessions only (`qaSession`, developer sign-in, test credentials); platform administrators and real owners never see them. A real business's approval is never excluded.
