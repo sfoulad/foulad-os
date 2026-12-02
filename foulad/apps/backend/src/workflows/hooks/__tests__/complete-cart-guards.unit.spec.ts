@@ -7,6 +7,9 @@
 const registered: any[] = []
 jest.mock("@medusajs/medusa/core-flows", () => ({ completeCartWorkflow: { hooks: { validate: (fn: any) => registered.push(fn) } } }))
 jest.mock("../../../lib/foulad/address/checkout-guard", () => ({ assertCartMayComplete: async () => undefined }))
+// The confirmation re-check (checkout-confirmation.ts) has its own tests; here the hook only has to call it.
+const stillConfirmed = jest.fn(async (..._a: any[]) => undefined)
+jest.mock("../../../lib/foulad/checkout-confirmation", () => ({ assertStillConfirmed: (...a: any[]) => stillConfirmed(...a) }))
 const providers = jest.fn()
 const proven = jest.fn(async (..._a: any[]) => true)
 jest.mock("../../../lib/foulad/customer-auth", () => ({ customerHasVerifiedContact: (...a: any[]) => proven(...a) }))
@@ -176,6 +179,8 @@ describe("completeCartWorkflow validate hook with customer authentication v2", (
     tenantsOfCart.mockResolvedValue(["shop"])
     const owned = { id: "cart_1", customer_id: "cus_1", customer: { has_account: true } }
     await expect(webhookCompletion(container(owned), owned)).resolves.toBeUndefined()
+    expect(stillConfirmed).toHaveBeenCalledWith(expect.anything(), "cart_1") // revalidated right before the order
+    stillConfirmed.mockClear()
     const vend = { id: "cart_1", customer_id: null }
     await expect(webhookCompletion(container(vend, { vends: [{ id: "v1", cart_id: "cart_1" }] }), vend)).resolves.toBeUndefined()
   })
