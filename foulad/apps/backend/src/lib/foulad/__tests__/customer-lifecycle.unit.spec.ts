@@ -8,7 +8,7 @@ const GOOGLE_ROW = { provider: "sedra_google", entity_id: "g1", auth_identity_id
 const erase = jest.fn(async (..._a: any[]) => ({ deleted: true }))
 jest.mock("../customers", () => ({ eraseCustomer: (...a: any[]) => erase(...a) }))
 jest.mock("../email", () => ({ sendEmail: jest.fn() }))
-import { LIFECYCLE_WRITE_ALLOWLIST, PROTECTED_TRANSACTION_TABLES, assertLifecycleSql, CLOSURE_NOTICE_KEY, HOLD_KEY, INACTIVE_CLOSE_MONTHS, INACTIVE_NOTICE_DAYS, LAST_SIGN_IN_KEY, SIGN_IN_RECORD_RETENTION_MONTHS, runCustomerLifecycle, touchLastSignIn } from "../customer-lifecycle"
+import { LIFECYCLE_STATEMENTS, LIFECYCLE_WRITE_ALLOWLIST, PROTECTED_TRANSACTION_TABLES, CLOSURE_NOTICE_KEY, HOLD_KEY, INACTIVE_CLOSE_MONTHS, INACTIVE_NOTICE_DAYS, LAST_SIGN_IN_KEY, SIGN_IN_RECORD_RETENTION_MONTHS, runCustomerLifecycle, touchLastSignIn } from "../customer-lifecycle"
 
 const FLAG = "SEDRA_CUSTOMER_AUTH_V2"
 const ON = { [FLAG]: "1" }
@@ -77,7 +77,8 @@ describe("runCustomerLifecycle", () => {
     expect(w.updates).toEqual([])
   })
   it("closes only accounts noticed at least 30 days ago and inactive for 24 months, through the customer's own erasure (orders stay)", async () => {
-    const w = world({ due: [{ id: "cus_9" }] })
+    const w = world({ due: [{ id: "cus_9" }], idents: { cus_9: [GOOGLE] } })
+    w.customers.cus_9 = { id: "cus_9", created_at: "2023-01-01T00:00:00Z", metadata: { [CLOSURE_NOTICE_KEY]: "2026-10-01T00:00:00Z" } }
     const r = await runCustomerLifecycle(w.c, { now: NOW, env: ON, notify: async () => undefined })
     expect(erase).toHaveBeenCalledWith(w.c, "cus_9", "DELETE")
     expect(r.closed).toBe(1)
@@ -88,6 +89,22 @@ describe("runCustomerLifecycle", () => {
     expect(q.q).toContain("sedra_erased_at") // idempotent: a closed account is skipped
     expect(erase.mock.calls.every((a) => a[2] === "DELETE")).toBe(true)
     expect(w.sql.some((s) => /delete from "?order/i.test(s.q))).toBe(false)
+  })
+  it("a phone-only account (no verified email) is NEVER auto-closed, even with a notice marker and 24 months of inactivity; the purge still runs", async () => {
+    const w = world({ due: [{ id: "cus_phone" }, { id: "cus_mail" }], idents: { cus_mail: [GOOGLE] } })
+    for (const id of ["cus_phone", "cus_mail"]) w.customers[id] = { id, created_at: "2023-01-01T00:00:00Z", metadata: { [CLOSURE_NOTICE_KEY]: "2026-10-01T00:00:00Z" } }
+    const r = await runCustomerLifecycle(w.c, { now: NOW, env: ON, notify: async () => undefined })
+    expect(erase).toHaveBeenCalledTimes(1)
+    expect(erase).toHaveBeenCalledWith(w.c, "cus_mail", "DELETE")
+    expect(erase).not.toHaveBeenCalledWith(w.c, "cus_phone", "DELETE")
+    expect(r).toMatchObject({ closed: 1, exempt_no_verified_email: 1, audit_purged: 2 }) // the 12 month purge still applies
+    expect(w.updates.some((u) => u.id === "cus_phone")).toBe(false)
+  })
+  it("a sign-in after the query (a fresh activity marker) cancels the closure at closure time", async () => {
+    const w = world({ due: [{ id: "cus_back" }], idents: { cus_back: [GOOGLE] } })
+    w.customers.cus_back = { id: "cus_back", created_at: "2023-01-01T00:00:00Z", metadata: { [CLOSURE_NOTICE_KEY]: "2026-10-01T00:00:00Z", [LAST_SIGN_IN_KEY]: "2026-11-30T00:00:00Z" } }
+    const r = await runCustomerLifecycle(w.c, { now: NOW, env: ON, notify: async () => undefined })
+    expect(erase).not.toHaveBeenCalled(); expect(r).toMatchObject({ closed: 0, skipped_active: 1 })
   })
   it("purges sign-in security records older than 12 months, except customers on hold, and not other audit entries", async () => {
     const w = world()
@@ -130,16 +147,18 @@ describe("touchLastSignIn", () => {
 })
 
 describe("transaction records are protected (owner 2026-12-02)", () => {
-  it("the guard refuses any write outside the allowlist, and every transaction table is refused", () => {
-    for (const t of PROTECTED_TRANSACTION_TABLES) {
-      for (const sql of [`delete from "${t}" where id = ?`, `update ${t} set deleted_at = now()`, `insert into ${t} (id) values (1)`, `truncate table ${t}`]) expect(() => assertLifecycleSql(sql)).toThrow(/may not write/)
+  it("the lifecycle runs only fixed named statements: the writes are the two allowlisted deletes, no statement names a transaction table", () => {
+    expect(Object.keys(LIFECYCLE_STATEMENTS).sort()).toEqual(["closureDue", "noticeCandidates", "signInAuditPurge", "smsCounterPurge"])
+    for (const st of Object.values(LIFECYCLE_STATEMENTS) as { writes: string | null; sql: string }[]) {
+      if (st.writes) expect(LIFECYCLE_WRITE_ALLOWLIST as readonly string[]).toContain(st.writes)
+      else expect(st.sql.trim()).toMatch(/^select /i)
+      for (const t of PROTECTED_TRANSACTION_TABLES) expect(new RegExp(`(from|join|update|into)\\s+"?${t}"?(\\s|$)`, "i").test(st.sql)).toBe(false)
     }
-    for (const t of LIFECYCLE_WRITE_ALLOWLIST) expect(() => assertLifecycleSql(`delete from ${t} where id = ?`)).not.toThrow()
-    expect(() => assertLifecycleSql(`select * from "order"`)).not.toThrow() // reads are not writes
     expect(LIFECYCLE_WRITE_ALLOWLIST.filter((t) => (PROTECTED_TRANSACTION_TABLES as readonly string[]).includes(t))).toEqual([])
   })
   it("a full run (notice, closure, purge) writes only allowlisted tables and never resolves the order, payment or cart module", async () => {
-    const w = world({ notice: [{ id: "cus_1", email: "a@b.com", metadata: {} }], due: [{ id: "cus_9" }], idents: { cus_1: [GOOGLE_ROW] } })
+    const w = world({ notice: [{ id: "cus_1", email: "a@b.com", metadata: {} }], due: [{ id: "cus_9" }], idents: { cus_1: [GOOGLE_ROW], cus_9: [GOOGLE_ROW] } })
+    w.customers.cus_9 = { id: "cus_9", created_at: "2023-01-01T00:00:00Z", metadata: { [CLOSURE_NOTICE_KEY]: "2026-10-01T00:00:00Z" } }
     await runCustomerLifecycle(w.c, { now: NOW, env: ON, notify: async () => undefined })
     const writes = w.sql.map((s) => WRITE.exec(s.q)?.[2]?.toLowerCase()).filter(Boolean) as string[]
     expect(writes.length).toBeGreaterThan(0)

@@ -184,26 +184,41 @@ describe("the owner's SMS plan: 25 a day, 500 a month, enforced by Core", () => 
 })
 
 describe("international numbers", () => {
-  it("the six GCC countries are always supported; any other country only when a platform admin lists it", async () => {
+  it("flag off: the six GCC countries, unchanged; an extra country only when a platform admin lists it", () => {
+    expect(supportedPhoneCountries().map((x) => x.iso2)).toEqual(["BH", "SA", "AE", "KW", "QA", "OM"])
     expect(() => parseShopperPhone("+44 7400 123456")).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "phone_country_not_supported" }) }))
     expect(parseShopperPhone("+44 7400 123456", null, {}, ["GB"])).toMatchObject({ e164: "+447400123456", country: "GB" })
+  })
+  it("flag on: the platform default allows Bahrain (+973) only; every other country, other GCC included, only through the admin setting (none by default)", () => {
+    ON()
+    expect(supportedPhoneCountries().map((x) => x.iso2)).toEqual(["BH"])
+    expect(parseShopperPhone("+973 3600 0001")).toMatchObject({ country: "BH", e164: "+97336000001" })
+    for (const raw of ["+966 50 123 4567", "+971 50 123 4567", "+965 5012 3456", "+974 3312 3456", "+968 9212 3456", "+44 7400 123456"]) {
+      expect(() => parseShopperPhone(raw)).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "phone_country_not_supported", supported: ["BH"] }) }))
+    }
+    // Added by the administrator: another GCC country keeps its own price, an international one gets the top-of-range estimate.
+    expect(supportedPhoneCountries(["SA", "GB", "BH"]).map((x) => x.iso2)).toEqual(["BH", "SA", "GB"])
+    expect(supportedPhoneCountries(["SA"]).find((x) => x.iso2 === "SA")).toMatchObject({ dial_code: "+966", price_usd: 0.18 })
+    expect(parseShopperPhone("+966 50 123 4567", null, {}, ["SA"])).toMatchObject({ country: "SA" })
     expect(parseShopperPhone("07400 123456", "GB", {}, ["GB"]).e164).toBe("+447400123456")
-    expect(() => parseShopperPhone("+33 6 12 34 56 78", null, {}, ["GB"])).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "phone_country_not_supported", supported: expect.arrayContaining(["BH", "GB"]) }) }))
-    const list = supportedPhoneCountries(["GB", "XX", "BH"])
-    expect(list.map((x) => x.iso2)).toEqual(["BH", "SA", "AE", "KW", "QA", "OM", "GB"])
-    expect(list.find((x) => x.iso2 === "GB")).toMatchObject({ dial_code: "+44", name: { en: "United Kingdom" } })
   })
   it("a start for an enabled extra country sends (and counts against the same plan); a disabled one is refused before anything is sent", async () => {
     ON()
     const fb = firebase()
+    await expect(start(container({ ...OPEN }), "+966501234567")).rejects.toMatchObject({ details: { reason: "phone_country_not_supported" } })
+    await expect(start(container({ ...OPEN, extra_countries: ["SA"] }), "+966501234567")).resolves.toBeTruthy()
     await expect(start(container({ ...OPEN }), "+447400123456")).rejects.toMatchObject({ details: { reason: "phone_country_not_supported" } })
-    expect(fb.calls).toHaveLength(0)
+    expect(fb.calls.filter((x) => x.path === "accounts:sendVerificationCode")).toHaveLength(1) // only the enabled Saudi number
     await expect(start(container({ ...OPEN, extra_countries: ["GB"] }), "+447400123456")).resolves.toBeTruthy()
-    expect(fb.sends()).toHaveLength(1)
+    expect(fb.sends()).toHaveLength(2)
   })
   it("the default country: the shopper's choice, then the MERCHANT's country, then region, locale, Bahrain", () => {
     expect(defaultPhoneCountry({ merchant: "SA", region: "AE", locale: "ar-KW" })).toBe("SA")
     expect(defaultPhoneCountry({ country: "KW", merchant: "SA" })).toBe("KW")
+    ON()
+    expect(defaultPhoneCountry({ merchant: "SA", region: "AE", locale: "ar-KW" })).toBe("BH") // not enabled: Bahrain
+    expect(defaultPhoneCountry({ merchant: "SA" }, ["SA"])).toBe("SA")
+    delete process.env[FLAG]
     expect(defaultPhoneCountry({ merchant: "GB" })).toBe("BH") // not enabled: falls through
     expect(defaultPhoneCountry({ merchant: "GB" }, ["GB"])).toBe("GB")
     expect(defaultPhoneCountry({})).toBe("BH")

@@ -21,7 +21,7 @@
 
 - Behind `SEDRA_CUSTOMER_AUTH_V2` (off: unchanged). ADR 0019.
 - SMS plan enforced by Core: at most 25 a day and 500 a month (stored limits above are cut, administrators cannot raise them: `sms_cap_exceeded`); existing per-number and abuse limits stay. Additive: the platform-admin overview carries `plan` with the 50/80/100% thresholds, and each threshold is recorded once a month (`platform.shopper_phone.usage_threshold`).
-- International numbers: new SMS setting `extra_countries` (default none, platform admin); the phone field defaults to the merchant's country (`GET /sedra/customer/auth/phone/config` with a store key).
+- International numbers: with the flag on the default allows Bahrain (+973) only (flag off: the six GCC countries, unchanged); new SMS setting `extra_countries` (default none, platform admin) adds any other country; the phone field defaults to the merchant's country (`GET /sedra/customer/auth/phone/config` with a store key).
 - QA path: only `settings.test_business = true` businesses count a test-only phone method as live and accept a Firebase test number as a verified contact; accounts made with a test number are QA identities. Real businesses never do.
 
 ## Unreleased (D15 slices 2 and 4: identity, claims, sessions, data lifecycle; flag off by default)
@@ -29,9 +29,9 @@
 - All behind `SEDRA_CUSTOMER_AUTH_V2` (off: unchanged). ADR 0019, `docs/privacy-retention.md`.
 - No silent join: a sign-in never joins an account by email; a proven-email conflict gets its own account and `claim_available: true`.
 - Phone sessions see their own account's history (dormant numbers still cannot enter an account); a phone verified by SMS is a strong, recent proof; export, deletion, correction and other `phone_strong` routes need a strong sign-in within 10 minutes for every session type.
-- Additive: `POST /sedra/customer/account/claim/earlier` and `claim/email-code` (two proofs, no merge of accounts with orders, audited); `claim-orders` also matches a verified phone to the order's phone.
+- Additive: `POST /sedra/customer/account/claim/earlier` and `claim/email-code` (two proofs, no merge of accounts with orders, audited). A mailed code never claims an account whose address was never proven (`claim_email_unproven`); wrong proofs are limited durably per account (`claim_locked`). `claim-orders` also matches a verified phone, only to orders carrying that verified number (never a delivery phone).
 - Session: 30 days rolling, 90 days maximum; refresh answers 401 `session_expired` after 90 days.
-- New daily job `sedra-customer-lifecycle`: inactive accounts closed after 24 months with a 30 day notice (orders kept), sign-in security records purged after 12 months, legal/security hold supported. The job may write only `customer` markers, customer sign-in audit entries and SMS counters (allowlist enforced and tested): orders, payments, refunds, payment records, invoices, receipts, reservations and the audit entries tied to them are never deleted or anonymised. The notice goes by verified email only (no SMS); an account without a verified email is not closed.
+- New daily job `sedra-customer-lifecycle`: inactive accounts closed after 24 months with a 30 day notice (orders kept), sign-in security records purged after 12 months, legal/security hold supported. The job may write only `customer` markers, customer sign-in audit entries and SMS counters (allowlist enforced and tested): orders, payments, refunds, payment records, invoices, receipts, reservations and the audit entries tied to them are never deleted or anonymised. The notice goes by verified email only (no SMS); an account without a verified email (phone only) is never auto-closed (owner decision); it can still ask for deletion with a strong sign-in.
 
 ## Unreleased (D15 slice 1: customer authentication v2, checkout policy; flag off by default)
 

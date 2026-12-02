@@ -1,6 +1,7 @@
 import crypto from "crypto"
 import type { MedusaNextFunction, MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys, getVariantAvailability } from "@medusajs/framework/utils"
+import { refreshCartItemsWorkflow } from "@medusajs/medusa/core-flows"
 import { FouladError } from "./errors"
 import { sendError } from "./http"
 import { customerAuthV2 } from "./customer-auth-v2"
@@ -74,8 +75,15 @@ export function snapshotOfCart(cart: any, availability: Record<string, { availab
 /** The fingerprint covers everything the shopper confirms (not the payment amount, which is compared with the total on its own). */
 export const fingerprintOf = (s: Snapshot) => sha(JSON.stringify({ ...s, payment_amount: undefined }))
 
-/** Reads the cart and its stock from Core, fresh each time. */
+/**
+ * Recomputes the cart from authoritative data and reads it, fresh each time. The stored cart (line unit prices, promotion adjustments, tax
+ * lines, shipping amounts) is only as current as the last time it was touched, so it is refreshed first through Medusa's own path
+ * (refreshCartItemsWorkflow with force_refresh: line prices from the current price lists and the cart's pricing context, promotions
+ * re-evaluated, shipping method amounts, tax lines). A price raise, an ended promotion or a tax change after add-to-cart therefore
+ * shows up here, in the guard and in the completion hook, before anything is fingerprinted. Stock is read live as well.
+ */
 export async function revalidateCart(c: any, cartId: string): Promise<Snapshot> {
+  await refreshCartItemsWorkflow(c).run({ input: { cart_id: cartId, force_refresh: true } })
   const query = c.resolve(ContainerRegistrationKeys.QUERY)
   const { data } = await query.graph({ entity: "cart", fields: CART_FIELDS, filters: { id: cartId } })
   const cart = (data as any[])[0]

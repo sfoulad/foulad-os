@@ -4,6 +4,11 @@
  */
 const availability = jest.fn(async (..._a: any[]) => ({} as any))
 jest.mock("@medusajs/framework/utils", () => ({ ...jest.requireActual("@medusajs/framework/utils"), getVariantAvailability: (...a: any[]) => availability(...a) }))
+// Medusa's refresh path: recomputes the stored cart from the catalog (price lists), promotions and tax rates. The fake applies what "changed
+// in the catalog" onto the stored cart when it runs, so a stale cart is only corrected by it.
+let catalogChange: ((cart: any) => void) | null = null
+const refresh = jest.fn(async (input: any) => { if (catalogChange) { catalogChange(cart); catalogChange = null } return input })
+jest.mock("@medusajs/medusa/core-flows", () => ({ refreshCartItemsWorkflow: () => ({ run: async ({ input }: any) => refresh(input) }) }))
 jest.mock("../onboarding/commercial-gate", () => ({ cartOfPaymentCollection: async (_c: any, id: string) => (id === "pc_1" ? "cart_1" : null) }))
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { CONFIRMATION_HEADER, assertStillConfirmed, changesBetween, checkoutRevalidationGuard, checkoutRevalidationSessionGuard, fingerprintOf, issueConfirmation, moneyAr, snapshotOfCart, verifyConfirmation } from "../checkout-confirmation"
@@ -25,7 +30,7 @@ const container = () => ({ resolve: (k: string) => {
 } }) as any
 const hdr = (token?: string) => ({ [CONFIRMATION_HEADER]: token })
 
-beforeEach(() => { process.env[FLAG] = "1"; cart = baseCart(); orders = {}; availability.mockReset(); availability.mockResolvedValue({ var_1: { availability: 10 } }) })
+beforeEach(() => { process.env[FLAG] = "1"; catalogChange = null; refresh.mockClear(); cart = baseCart(); orders = {}; availability.mockReset(); availability.mockResolvedValue({ var_1: { availability: 10 } }) })
 
 describe("snapshot", () => {
   it("is exact to the currency's decimals and stable", () => {
@@ -211,5 +216,57 @@ describe("the completion workflow hook (concurrent price change)", () => {
     await expect(assertStillConfirmed(container(), "cart_1")).resolves.toBeUndefined()
     cart.payment_collection.amount = 5
     await expect(assertStillConfirmed(container(), "cart_1")).rejects.toThrow(/payment_amount_changed/)
+  })
+})
+
+describe("the stored cart is refreshed from authoritative data before anything is fingerprinted (payments blocker)", () => {
+  const price = (c: any) => { c.items[0].unit_price = 7; c.items[0].total = 14; c.subtotal = 14; c.tax_total = 1.4; c.total = 15.4; c.payment_collection.amount = 15.4 }
+  const promo = (c: any) => { c.promotions = []; c.discount_total = 0; c.total = 14.3; c.tax_total = 1.3; c.payment_collection.amount = 14.3 } // a promotion ended: discount gone
+  const tax = (c: any) => { c.tax_total = 2.4; c.total = 14.4; c.payment_collection.amount = 14.4 } // the tax rate changed
+  const base = () => { cart = baseCart(); cart.promotions = [{ code: "SAVE" }]; cart.discount_total = 1; cart.total = 12.2; cart.tax_total = 1.2; cart.payment_collection.amount = 12.2 }
+  const cases: [string, (c: any) => void, string][] = [["catalog price", price, "price"], ["promotion", promo, "discount"], ["tax rate", tax, "tax"]]
+
+  it("every revalidation runs Medusa's refresh first (forced), for the confirmation, the guard check and the completion hook", async () => {
+    const t = (await issueConfirmation(container(), "cart_1", "cus_1")).token
+    expect(refresh).toHaveBeenLastCalledWith({ cart_id: "cart_1", force_refresh: true })
+    refresh.mockClear()
+    await verifyConfirmation(container(), "cart_1", "cus_1", t)
+    expect(refresh).toHaveBeenCalledWith({ cart_id: "cart_1", force_refresh: true })
+    refresh.mockClear()
+    await assertStillConfirmed(container(), "cart_1")
+    expect(refresh).toHaveBeenCalledWith({ cart_id: "cart_1", force_refresh: true })
+  })
+  for (const [name, change, kind] of cases) {
+    it(`${name} changes while the cart is untouched: reconfirmation is forced, with the EN and AR explanation`, async () => {
+      base()
+      const t = (await issueConfirmation(container(), "cart_1", "cus_1")).token
+      catalogChange = change
+      const e: any = await verifyConfirmation(container(), "cart_1", "cus_1", t).catch((x) => x)
+      expect(e).toMatchObject({ status: 409, details: { reason: "total_changed" } })
+      expect(e.details.changes.map((c: any) => c.kind)).toContain(kind)
+      expect(e.userMessage.en).toMatch(/BHD \d+\.\d{3} to BHD \d+\.\d{3}/); expect(e.userMessage.en).toContain("You have not been charged")
+      expect(e.userMessage.ar).toContain("د.ب."); expect(e.userMessage.ar).toContain("لم يتم خصم")
+      expect(e.details.confirmation.token).toEqual(expect.any(String))
+    })
+    it(`${name}: the HTTP completion guard does not let the stale total through`, async () => {
+      base()
+      const t = (await issueConfirmation(container(), "cart_1", "cus_1")).token
+      catalogChange = change
+      const r: any = { headersSent: false, once: jest.fn(), status: jest.fn(() => r), json: jest.fn() }
+      const next = jest.fn()
+      await checkoutRevalidationGuard({ params: { id: "cart_1" }, headers: { [CONFIRMATION_HEADER]: t }, auth_context: { actor_type: "customer", actor_id: "cus_1" }, scope: container() } as any, r, next)
+      expect(next).not.toHaveBeenCalled(); expect(r.status).toHaveBeenCalledWith(409)
+    })
+    it(`${name}: the completion hook aborts right before the order is created`, async () => {
+      base()
+      await issueConfirmation(container(), "cart_1", "cus_1")
+      catalogChange = change
+      await expect(assertStillConfirmed(container(), "cart_1")).rejects.toThrow(/total_changed/)
+    })
+  }
+  it("without any catalog change the same confirmation still passes (no false reconfirmation)", async () => {
+    base()
+    const t = (await issueConfirmation(container(), "cart_1", "cus_1")).token
+    await expect(verifyConfirmation(container(), "cart_1", "cus_1", t)).resolves.toBeTruthy()
   })
 })

@@ -11,7 +11,7 @@ jest.mock("../checkout-policy", () => ({
 jest.mock("../onboarding/commercial-gate", () => ({ cartOfPaymentCollection: async (_c: any, id: string) => (id === "pc_cart" ? "cart_1" : null) }))
 import crypto from "crypto"
 import { BOOKING_MODULE } from "../../../modules/booking"
-import { Modules } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { assertBookingPayer, attachGuestBookingForPayment, needsPayment } from "../booking/payment-sign-in"
 import { confirmHold, startPayment } from "../booking/engine"
 import { checkoutSignInSessionGuard } from "../checkout-sign-in-guards"
@@ -39,7 +39,8 @@ describe("assertBookingPayer", () => {
 })
 
 describe("a guest hold follows the person who signs in", () => {
-  const container = () => { const updates: any[] = []; return { updates, resolve: (k: string) => { if (k === BOOKING_MODULE) return { updateBookings: async (u: any) => { updates.push(u) } }; throw new Error(k) } } }
+  // pg fake: the update is a compare-and-set on customer_id IS NULL; `taken` simulates another request winning the race.
+  const container = (taken = false) => { const updates: any[] = []; return { updates, resolve: (k: string) => { if (k === ContainerRegistrationKeys.PG_CONNECTION) return { raw: async (sql: string, p: any[]) => { updates.push({ sql, p }); return { rows: taken || !/customer_id is null/.test(sql) ? [] : [{ id: p[2] }] } } }; throw new Error(k) } } }
   it("flag on: the booking token plus a signed-in customer attach the hold; a wrong token, or no customer, do not", async () => {
     process.env[FLAG] = "1"
     const c = container()
@@ -48,11 +49,17 @@ describe("a guest hold follows the person who signs in", () => {
     expect(c.updates).toEqual([])
     const b = await attachGuestBookingForPayment(c, guestBooking(), "cus_1", "tok")
     expect(b.customer_id).toBe("cus_1")
-    expect(c.updates).toEqual([{ id: "bkg_1", customer_id: "cus_1", created_by: "customer:cus_1" }])
+    expect(c.updates).toHaveLength(1)
+    expect(c.updates[0].sql).toMatch(/where id = \? and customer_id is null/)
+    expect(c.updates[0].p).toEqual(["cus_1", "customer:cus_1", "bkg_1"])
   })
   it("another customer's booking is never taken over, even with a token", async () => {
     process.env[FLAG] = "1"
     await expect(attachGuestBookingForPayment(container(), guestBooking({ customer_id: "cus_9" }), "cus_1", "tok")).rejects.toMatchObject({ code: "not_found" })
+  })
+  it("a lost race (the booking was taken between the read and the update) is refused, not overwritten", async () => {
+    process.env[FLAG] = "1"
+    await expect(attachGuestBookingForPayment(container(true), guestBooking(), "cus_1", "tok")).rejects.toMatchObject({ code: "not_found" })
   })
   it("flag off: nothing is attached", async () => {
     const c = container()
@@ -99,6 +106,11 @@ describe("payment sessions on a collection without a cart (the booking deposit b
     expect(next).not.toHaveBeenCalled()
     expect(res.status).toHaveBeenCalledWith(401)
     expect(JSON.stringify(res.json.mock.calls[0][0])).toContain("sign_in_required")
+  })
+  it("flag on: a cartless collection with no matching booking is denied by default (404), even for a signed-in customer", async () => {
+    process.env[FLAG] = "1"
+    const r = await run("cus_1", [])
+    expect(r.res.status).toHaveBeenCalledWith(404); expect(r.next).not.toHaveBeenCalled()
   })
   it("flag on: another customer gets 404; the booking's own customer passes", async () => {
     process.env[FLAG] = "1"

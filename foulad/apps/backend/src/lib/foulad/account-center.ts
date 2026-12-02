@@ -6,7 +6,6 @@ import { FouladError } from "./errors"
 import { websiteUrl } from "./website-address"
 import { listSignInMethods, methodPhoneVerified, identitiesOf } from "./customer-auth"
 import { customerAuthV2 } from "./customer-auth-v2"
-import { orderPhoneMatches } from "./guest-order-phone"
 import { OFFLINE_METHODS, OFFLINE_PROVIDER_ID, checkoutOfflineMethods } from "./offline-payments"
 import { audit } from "./admin-audit"
 import { addressSignature, sedraAddressOf, validateAddress } from "./address/core"
@@ -334,8 +333,8 @@ export async function savedCart(c: C, customerId: string, tenantId: string) {
  * Attaches past guest orders the customer can PROVE are theirs. Never silent: this runs only when the customer asks
  * (POST claim-orders, behind a strong recent sign-in). Proofs:
  * - an email PROVEN to Sedra (email code, or a provider authoritative for it): orders placed with that email;
- * - D15 (flag on): a phone number VERIFIED by SMS in this account's phone method: orders whose delivery or contact
- *   phone normalises to the same E.164 number (guest-order-phone.ts). A different country or a partial match never counts.
+ * - D15 (flag on): a phone number VERIFIED by SMS in this account's phone method, matched only to orders that carry the same VERIFIED number
+ *   (`metadata.verified_phone_e164`); never a delivery or recipient phone.
  */
 export async function claimGuestOrders(c: C, customerId: string) {
   const methods = await listSignInMethods(c, customerId)
@@ -350,14 +349,16 @@ export async function claimGuestOrders(c: C, customerId: string) {
   }
   let phones: string[] = []
   if (customerAuthV2()) {
+    // D15: a phone claims guest orders only when it is a number Core VERIFIED by SMS for this account AND the order carries that same number as
+    // a verified one (`order.metadata.verified_phone_e164`, written by Core, never by the shopper). A delivery or recipient phone typed at
+    // checkout is not a proof (anyone can type any number), so it never matches. Until Core stamps the verified number on orders at checkout,
+    // this path matches nothing: that is the safe default.
     phones = [...new Set((await identitiesOf(c, customerId)).filter((r) => (methodPhoneVerified(r) || (r.provider === "sedra_phone" && r.user_metadata?.phone_test_number === true)) && r.user_metadata?.phone_e164).map((r) => String(r.user_metadata.phone_e164)))]
-    for (const e164 of phones) {
-      const digits = e164.replace(/\D/g, "")
-      // Candidates share the number's last 7 digits; the exact decision is made on the normalised E.164 value.
+    if (phones.length) {
       const { rows } = await pg(c).raw(
-        `select o.id, a.phone, a.country_code from "order" o join order_address a on a.id = o.shipping_address_id left join customer cu on cu.id = o.customer_id
-          where o.deleted_at is null and regexp_replace(coalesce(a.phone, ''), '\\D', '', 'g') like ? and (o.customer_id is null or (cu.has_account = false and o.customer_id <> ?)) limit 200`, [`%${digits.slice(-7)}`, customerId])
-      for (const r of rows) if (orderPhoneMatches(r.phone, r.country_code, e164)) ids.add(r.id)
+        `select o.id from "order" o left join customer cu on cu.id = o.customer_id
+          where o.deleted_at is null and o.metadata->>'verified_phone_e164' = any(?) and (o.customer_id is null or (cu.has_account = false and o.customer_id <> ?)) limit 200`, [phones, customerId])
+      for (const r of rows) ids.add(r.id)
     }
   }
   if (!verified.length && !phones.length) return { claimed: 0, note: customerAuthV2() ? "Sign in with your mobile number, Apple or Google to claim past guest orders." : "Sign in with an email code (or a provider with a verified email) to claim past guest orders." }
