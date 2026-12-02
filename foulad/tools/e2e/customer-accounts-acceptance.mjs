@@ -6,11 +6,19 @@
  * marketing consent, cart recovery, sign-in methods (last one protected), guest-order claim with a proved email,
  * store sign-in handoff (PKCE), data export and account deletion.
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... node customer-accounts-acceptance.mjs
+ * D15 (SEDRA_CUSTOMER_AUTH_V2=qa|1): when the server reports customer_auth_v2 for qa-shop, customer email codes and email+password
+ * sign-in are closed and guest checkout is refused. The suite then asserts that, signs the shopper in with a Firebase test number
+ * and checks out signed in, confirming the revalidated cart before paying. That needs
+ *   QA_PHONE_NUMBER (e.g. +16505550102; fallback +16505550103) and QA_PHONE_CODE (its code from the Firebase console;
+ *   keep it in the Keychain, never in the repository).
+ * Optional second customer for the cross-customer isolation check: QA_PHONE_NUMBER_2 and QA_PHONE_CODE_2 (another test number).
+ * Not needed when customer_auth_v2 is false (local runs): nothing changes there.
  */
 import fs from "node:fs"
 import { allowPermanentQaId, guardSecrets } from "./qa-allowlist.mjs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
+import { QA_TEST_NUMBER_RECAPTCHA_PLACEHOLDER, confirmCheckout, qaCheckoutPolicy, qaPhoneFromEnv, signInQaCustomer } from "./lib/qa-customer.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = await loadFixtures() // QA_* environment variables in production acceptance, else the SECRETS file (lib/env-fixtures.mjs)
@@ -24,9 +32,9 @@ const rid = () => crypto.randomBytes(6).toString("hex")
 let failed = 0, total = 0
 const assert = (c, m) => { if (!c) throw new Error(m) }
 async function check(name, fn) { total++; try { await fn(); console.log(`  ok   ${name}`) } catch (e) { failed++; console.log(`  FAIL ${name}: ${e.message}`) } }
-async function http(method, path, { token, pk, body, dev } = {}) {
+async function http(method, path, { token, pk, body, dev, headers } = {}) {
   for (let i = 0; ; i++) {
-    const r = await fetch(BASE + path, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(pk ? { "x-publishable-api-key": pk } : {}), ...(dev ? { "x-sedra-dev-secret": process.env.DEV_AUTH_SECRET } : {}) }, body: body ? JSON.stringify(body) : undefined })
+    const r = await fetch(BASE + path, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(pk ? { "x-publishable-api-key": pk } : {}), ...(dev ? { "x-sedra-dev-secret": process.env.DEV_AUTH_SECRET } : {}), ...(headers ?? {}) }, body: body ? JSON.stringify(body) : undefined })
     const j = await r.json().catch(() => null)
     if (r.status === 429 && i < 8) { await new Promise((res) => setTimeout(res, Math.min(65_000, (j?.error?.details?.retry_after_ms ?? 10_000) + 500))); continue }
     return { status: r.status, json: j }
@@ -39,6 +47,12 @@ async function emailSignIn(email) {
   if (!v.json?.token) throw new Error(`verify ${v.status} ${JSON.stringify(v.json).slice(0, 200)}`)
   return v.json
 }
+// Whether the server applies D15 to qa-shop (no guest checkout, no customer email sign-in); false keeps every old path.
+const D15 = (await qaCheckoutPolicy({ base: BASE, publishableKey: PK, regionId: S.tenants["qa-shop"].region_id })).customer_auth_v2
+console.log(`customer_auth_v2 reported by the server: ${D15}`)
+const hasSecondQaCustomer = !!(process.env.QA_PHONE_NUMBER_2 && process.env.QA_PHONE_CODE_2)
+/** D15: confirms the revalidated cart (needed before a payment session and completion); headers for those two calls. */
+const confirmHeaders = async (cartId, token) => (D15 ? (await confirmCheckout({ base: BASE, publishableKey: PK, cartId, token })).headers : undefined)
 const me = (tok, path, opts = {}) => http(opts.method ?? "GET", `/sedra/customer${path}`, { token: tok, pk: opts.store ? PK : undefined, body: opts.body })
 const ctx = {}
 // Restock above what earlier runs' unpaid test orders already reserve, so "available" never reaches zero.
@@ -62,6 +76,34 @@ async function anyVariant(tn) {
 console.log(`Customer accounts acceptance against ${BASE}`)
 
 await check("providers and passwordless email: real addresses need an email provider; wrong codes are limited", async () => {
+  if (D15) {
+    // D15: in the QA context customer email codes and passwords are closed; mobile number with a code is the way in.
+    const p = await http("GET", "/sedra/customer/auth/providers", { pk: PK })
+    assert(p.status === 200 && p.json.customer_auth_v2 === true && p.json.email === false && p.json.phone === true, JSON.stringify(p.json).slice(0, 300))
+    const email = `cust-${rid()}@example.com`
+    const closed = await http("POST", "/sedra/customer/auth/email/start", { pk: PK, body: { email }, dev: true })
+    assert(closed.status === 403 && closed.json.error.details.reason === "customer_sign_in_method_retired" && closed.json.test_code === undefined, `email start ${closed.status} ${JSON.stringify(closed.json).slice(0, 200)}`)
+    const verifyClosed = await http("POST", "/sedra/customer/auth/email/verify", { pk: PK, body: { email, code: "123456" } })
+    assert(verifyClosed.status === 403 && verifyClosed.json.error.details.reason === "customer_sign_in_method_retired", `email verify ${verifyClosed.status}`)
+    const reg = await http("POST", "/auth/customer/emailpass/register", { pk: PK, body: { email, password: `Qa-${rid()}-pass` } })
+    assert(reg.status === 403 && reg.json.code === "customer_sign_in_method_retired", `password registration ${reg.status} ${JSON.stringify(reg.json).slice(0, 200)}`)
+    const login = await http("POST", "/auth/customer/emailpass", { pk: PK, body: { email, password: `Qa-${rid()}-pass` } })
+    assert(login.status === 403 && login.json.code === "customer_sign_in_method_retired", `password sign-in ${login.status}`)
+    // A wrong code is refused (the code is never printed); the right one signs in; a second sign-in is the same account.
+    const q = qaPhoneFromEnv()
+    const start = await http("POST", "/sedra/customer/auth/phone/start", { pk: PK, body: { phone: q.phone, recaptcha: { version: "v2", token: QA_TEST_NUMBER_RECAPTCHA_PLACEHOLDER } } })
+    assert(start.status === 200 && start.json.verification_id, `phone start ${start.status} reason ${start.json?.error?.details?.reason}`)
+    const wrong = await http("POST", "/sedra/customer/auth/phone/verify", { pk: PK, body: { verification_id: start.json.verification_id, code: q.code === "000000" ? "111111" : "000000" } })
+    assert(wrong.status === 401 && wrong.json.error.details.reason === "invalid_code", `wrong code ${wrong.status}`)
+    const first = await signInQaCustomer({ base: BASE, publishableKey: PK })
+    const again = await signInQaCustomer({ base: BASE, publishableKey: PK })
+    assert(first.customer_id === again.customer_id, "second sign-in made a duplicate account")
+    ctx.A = { ...again }
+    // Earlier runs leave the QA customer's saved addresses behind; start from none so the address check counts its own.
+    const old = (await me(ctx.A.token, "/account/addresses")).json?.addresses ?? []
+    for (const a of old) await me(ctx.A.token, `/account/addresses/${a.id}`, { method: "DELETE" })
+    return
+  }
   const p = await http("GET", "/sedra/customer/auth/providers")
   assert(p.status === 200 && "email" in p.json && "apple" in p.json && "google" in p.json, JSON.stringify(p.json))
   const email = `cust-${rid()}@example.com`
@@ -108,9 +150,10 @@ await check("signed-in checkout: the order is saved to the account, unpaid (cash
   const opt = (await http("GET", `/store/shipping-options?cart_id=${cart.id}`, { pk: PK })).json.shipping_options.find((o) => !/-pickup/.test(o.type?.code ?? "") && !o.data?.pickup)
   await http("POST", `/store/carts/${cart.id}/shipping-methods`, { token: ctx.A.token, pk: PK, body: { option_id: opt.id } })
   const pc = (await http("POST", "/store/payment-collections", { token: ctx.A.token, pk: PK, body: { cart_id: cart.id } })).json.payment_collection
-  const ses = await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { token: ctx.A.token, pk: PK, body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
+  const ch = await confirmHeaders(cart.id, ctx.A.token)
+  const ses = await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { token: ctx.A.token, pk: PK, headers: ch, body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
   assert(ses.status === 200, `cash on delivery not offered ${ses.status} ${JSON.stringify(ses.json).slice(0, 200)}`)
-  const done = await http("POST", `/store/carts/${cart.id}/complete`, { token: ctx.A.token, pk: PK })
+  const done = await http("POST", `/store/carts/${cart.id}/complete`, { token: ctx.A.token, pk: PK, headers: ch })
   assert(done.json.type === "order", JSON.stringify(done.json).slice(0, 200))
   ctx.order = done.json.order
   const store = await me(ctx.A.token, "/account/orders", { store: true })
@@ -171,8 +214,9 @@ await check("cancellation is once-only under concurrency: 8 simultaneous request
   const opt = (await http("GET", `/store/shipping-options?cart_id=${cart.id}`, { pk: PK })).json.shipping_options?.[0]
   if (opt) await http("POST", `/store/carts/${cart.id}/shipping-methods`, { token: ctx.A.token, pk: PK, body: { option_id: opt.id } })
   const pc = (await http("POST", "/store/payment-collections", { token: ctx.A.token, pk: PK, body: { cart_id: cart.id } })).json.payment_collection
-  await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { token: ctx.A.token, pk: PK, body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
-  const done = await http("POST", `/store/carts/${cart.id}/complete`, { token: ctx.A.token, pk: PK })
+  const ch = await confirmHeaders(cart.id, ctx.A.token)
+  await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { token: ctx.A.token, pk: PK, headers: ch, body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
+  const done = await http("POST", `/store/carts/${cart.id}/complete`, { token: ctx.A.token, pk: PK, headers: ch })
   const orderId = done.json?.order?.id
   assert(orderId, `order ${JSON.stringify(done.json).slice(0, 200)}`)
   const N = 8
@@ -186,8 +230,22 @@ await check("cancellation is once-only under concurrency: 8 simultaneous request
 })
 
 await check("isolation: another customer cannot see or act on this order; no store-wide data", async () => {
-  ctx.B = { email: `cust-b-${rid()}@example.com` }
-  Object.assign(ctx.B, await emailSignIn(ctx.B.email))
+  if (D15) {
+    // D15: a second customer needs a second Firebase test number (QA_PHONE_NUMBER_2 / QA_PHONE_CODE_2). Without it the suite still
+    // asserts what an unauthenticated caller cannot do and says plainly that the cross-customer part did not run.
+    if (hasSecondQaCustomer) ctx.B = await signInQaCustomer({ base: BASE, publishableKey: PK, slot: 2 })
+    else {
+      console.log("  NOTE isolation: QA_PHONE_NUMBER_2 / QA_PHONE_CODE_2 not set, so another SIGNED-IN customer was not exercised (anonymous only)")
+      const g0 = await http("GET", `/sedra/customer/account/orders/${ctx.order.id}`)
+      assert(g0.status === 401, `anonymous read of an order ${g0.status}`)
+      const r0 = await http("POST", `/sedra/customer/account/orders/${ctx.order.id}/request`, { body: { kind: "cancel", reason: "x x x" } })
+      assert(r0.status === 401, `anonymous cancel request ${r0.status}`)
+      return
+    }
+  } else {
+    ctx.B = { email: `cust-b-${rid()}@example.com` }
+    Object.assign(ctx.B, await emailSignIn(ctx.B.email))
+  }
   const g = await me(ctx.B.token, `/account/orders/${ctx.order.id}`)
   assert(g.status === 404, `other customer read the order ${g.status}`)
   const req = await me(ctx.B.token, `/account/orders/${ctx.order.id}/request`, { method: "POST", body: { kind: "cancel", reason: "x x x" } })
@@ -229,6 +287,15 @@ await check("guest orders are claimed only after the email is proved", async () 
   const opt = (await http("GET", `/store/shipping-options?cart_id=${cart.id}`, { pk: PK })).json.shipping_options.find((o) => !/-pickup/.test(o.type?.code ?? ""))
   await http("POST", `/store/carts/${cart.id}/shipping-methods`, { pk: PK, body: { option_id: opt.id } })
   const pc = (await http("POST", "/store/payment-collections", { pk: PK, body: { cart_id: cart.id } })).json.payment_collection
+  if (D15) {
+    // D15: no guest orders exist on a test business, so there is nothing to claim: a guest can neither start a payment session nor
+    // complete the cart. (Claiming by a proved email has no equivalent here: email cannot be proved for customers.)
+    const gs = await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { pk: PK, body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
+    assert(gs.status === 401 && gs.json?.code === "sign_in_required" && gs.json?.error?.details?.reason === "sign_in_required", `D15: guest payment session ${gs.status} ${JSON.stringify(gs.json).slice(0, 200)}`)
+    const gc = await http("POST", `/store/carts/${cart.id}/complete`, { pk: PK })
+    assert(gc.status === 401 && gc.json?.code === "sign_in_required", `D15: guest completion ${gc.status} ${JSON.stringify(gc.json).slice(0, 200)}`)
+    return
+  }
   await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { pk: PK, body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
   const done = await http("POST", `/store/carts/${cart.id}/complete`, { pk: PK })
   assert(done.json.type === "order", JSON.stringify(done.json).slice(0, 200))
@@ -259,14 +326,16 @@ await check("store sign-in handoff: one-time PKCE code bound to the store, from 
 })
 
 await check("data export and account deletion (orders stay with the store; signing in again starts a new account)", async () => {
-  const exp = await me(ctx.B.token, "/account/export")
+  // D15 without a second QA customer: the (only) QA customer is exported and deleted last; signing in again starts a new account.
+  const target = ctx.B ?? ctx.A
+  const exp = await me(target.token, "/account/export")
   assert(exp.status === 200 && exp.json.format_version === 1, "export")
-  const no = await me(ctx.B.token, "/account/delete", { method: "POST", body: { confirm: "no" } })
+  const no = await me(target.token, "/account/delete", { method: "POST", body: { confirm: "no" } })
   assert(no.status === 400, "delete without confirmation")
-  const del = await me(ctx.B.token, "/account/delete", { method: "POST", body: { confirm: "DELETE" } })
+  const del = await me(target.token, "/account/delete", { method: "POST", body: { confirm: "DELETE" } })
   assert(del.status === 200, `delete ${del.status} ${JSON.stringify(del.json).slice(0, 200)}`)
-  const fresh = await emailSignIn(ctx.B.email)
-  assert(fresh.customer_id !== ctx.B.customer_id, "deleted account came back")
+  const fresh = D15 ? await signInQaCustomer({ base: BASE, publishableKey: PK, slot: ctx.B ? 2 : 1 }) : await emailSignIn(ctx.B.email)
+  assert(fresh.customer_id !== target.customer_id, "deleted account came back")
 })
 
 console.log(`${total - failed}/${total} passed`)
