@@ -7,7 +7,7 @@ import { Store, StoreApiError, resolveSite, type Env, type KeyHints } from "./me
 import { Obs, isPrivatePage, routeOf } from "./edge"
 import { readEdgeHealth, runEdgeProbe, sameSecret } from "./edge-probe"
 import { handleAddress } from "./address"
-import { t, loc, money, fmt, type Locale } from "./i18n"
+import { t, loc, money, num, fmt, type Locale } from "./i18n"
 import { Layout, ProductCard, Totals, inStockFirst, isSoldOut, variantPrice, variantStock, type Ctx } from "./views"
 import { collectionsOf, ComingSoon, ContactActions, contactOf, localizedName, OrderingSoon, Pic, Sections, tx } from "./site"
 import { resolveRender } from "./theme"
@@ -306,7 +306,7 @@ app.get("/products", async (c) => {
   const qs = (extra: Record<string, string>) => "/products?" + new URLSearchParams({ ...(q ? { q } : {}), ...(category ? { category } : {}), ...(sort !== "newest" ? { sort } : {}), ...extra }).toString()
   return c.html(
     <Layout ctx={ctx} title={`${ctx.t.shop} · ${ctx.tenant.name}`} description={ctx.tenant.content?.seo_description?.[ctx.locale]}>
-      <section class="hero"><h1>{q ? `“${q}”` : ctx.t.shop}</h1><p>{fmt(ctx.t.results, res.count ?? products.length)}</p></section>
+      <section class="hero"><h1>{q ? `“${q}”` : ctx.t.shop}</h1><p>{fmt(ctx.t.results, Number(res.count ?? products.length), ctx.locale)}</p></section>
       <div class="row" style="justify-content:space-between">
         <nav class="chips" aria-label={ctx.t.categories}>
           <a class={`chip ${category ? "" : "on"}`} href={qs({ category: "" }).replace(/category=&?/, "")}>{ctx.t.all}</a>
@@ -390,8 +390,8 @@ app.get("/products/:handle", async (c) => {
     <Layout ctx={ctx} title={`${title} · ${ctx.tenant.name}`} description={desc} jsonLd={jsonLd} canonical={url}>
       <div class="pdp">
         <div class="gallery-wrap">
-          <div class="pgallery" role="region" aria-label={ctx.t.photos} tabindex={images.length > 1 ? 0 : undefined}>{images.length ? images.map((u, i) => <figure id={`m-${i + 1}`}><Pic src={u} alt={i === 0 ? title : fmt(ctx.t.photo_n, `${i + 1} / ${images.length}`)} eager={i === 0} sizes="(max-width: 760px) 100vw, 560px" />{images.length > 1 ? <figcaption aria-hidden="true"><bdi dir="ltr">{i + 1} / {images.length}</bdi></figcaption> : null}</figure>) : <figure class="noimg" />}</div>
-          {images.length > 1 ? <nav class="thumbs" aria-label={ctx.t.photos}>{images.map((u, i) => <a href={`#m-${i + 1}`} aria-label={fmt(ctx.t.photo_n, `${i + 1} / ${images.length}`)}><Pic src={u} sizes="72px" /></a>)}</nav> : null}
+          <div class="pgallery" role="region" aria-label={ctx.t.photos} tabindex={images.length > 1 ? 0 : undefined}>{images.length ? images.map((u, i) => <figure id={`m-${i + 1}`}><Pic src={u} alt={i === 0 ? title : fmt(ctx.t.photo_n, `${num(i + 1, ctx.locale)} / ${num(images.length, ctx.locale)}`)} eager={i === 0} sizes="(max-width: 760px) 100vw, 560px" />{images.length > 1 ? <figcaption aria-hidden="true"><bdi dir="ltr">{num(i + 1, ctx.locale)} / {num(images.length, ctx.locale)}</bdi></figcaption> : null}</figure>) : <figure class="noimg" />}</div>
+          {images.length > 1 ? <nav class="thumbs" aria-label={ctx.t.photos}>{images.map((u, i) => <a href={`#m-${i + 1}`} aria-label={fmt(ctx.t.photo_n, `${num(i + 1, ctx.locale)} / ${num(images.length, ctx.locale)}`)}><Pic src={u} sizes="72px" /></a>)}</nav> : null}
         </div>
         <div class="pinfo">
           <a class="small muted crumb" href={cat ? `/products?category=${cat.id}` : "/products"}>{cat ? <bdi>{loc(ctx.locale, cat.name, cat.name_ar)}</bdi> : ctx.t.back}</a>
@@ -404,7 +404,7 @@ app.get("/products/:handle", async (c) => {
             )}
           </div>
           <div class="price big">{money(amount, currency, ctx.locale)}</div>
-          {soldOut ? null : <p class="small muted">{stock > 0 ? (stock <= 5 ? fmt(ctx.t.only_left, stock) : ctx.t.in_stock) : ctx.t.out_of_stock}</p>}
+          {soldOut ? null : <p class="small muted">{stock > 0 ? (stock <= 5 ? fmt(ctx.t.only_left, Number(stock), ctx.locale) : ctx.t.in_stock) : ctx.t.out_of_stock}</p>}
           {groups.length && !soldOut ? groups.map((g, gi) => (
             <div class="opts" role="group" aria-labelledby={`opt-${gi}`}>
               <p class="opt-label" id={`opt-${gi}`}>{g.title ? <><bdi>{g.title}</bdi>: </> : ctx.t.choose_option}{g.title ? <strong><bdi>{g.selected}</bdi></strong> : null}</p>
@@ -507,7 +507,7 @@ app.get("/cart", async (c) => {
                 <td>
                   <div class="stepper">
                     <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value={String(Number(i.quantity) - 1)} /><button type="submit" aria-label={fmt(ctx.t.qty_less, lineTitle(ctx, i, titles))}><span aria-hidden="true">−</span></button></form>
-                    <output aria-label={fmt(ctx.t.qty_of, lineTitle(ctx, i, titles))}>{i.quantity}</output>
+                    <output aria-label={fmt(ctx.t.qty_of, lineTitle(ctx, i, titles))}>{num(Number(i.quantity), ctx.locale)}</output>
                     {Number(i.quantity) < Math.min(20, lp.stock[i.variant_id] ?? Infinity) ? <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value={String(Number(i.quantity) + 1)} /><button type="submit" aria-label={fmt(ctx.t.qty_more, lineTitle(ctx, i, titles))}><span aria-hidden="true">+</span></button></form> : <span class="step-max" aria-hidden="true" />}
                   </div>
                   <form method="post" action="/cart/update"><input type="hidden" name="line_id" value={i.id} /><input type="hidden" name="quantity" value="0" /><button class="linkish small" type="submit">{ctx.t.remove}<span class="sr"> <bdi>{lineTitle(ctx, i, titles)}</bdi></span></button></form>
@@ -589,7 +589,7 @@ app.get("/checkout", async (c) => {
   }
   const Sec: FC<{ n: number; title: string; summary?: string; children?: any }> = ({ n, title, summary, children }) => (
     <section class={`co-sec${open === n ? " open" : ""}${n < open && !edit ? " done" : ""}`} aria-labelledby={`co-${n}`}>
-      <div class="co-head"><h2 id={`co-${n}`}><span class="co-n">{n}</span>{title}</h2>{open !== n && summary ? <a class="small" href={`/checkout?edit=${n}`}>{ctx.t.edit}</a> : null}</div>
+      <div class="co-head"><h2 id={`co-${n}`}><span class="co-n">{num(n, ctx.locale)}</span>{title}</h2>{open !== n && summary ? <a class="small" href={`/checkout?edit=${n}`}>{ctx.t.edit}</a> : null}</div>
       {open === n && err ? <div class="alert" role="alert">{err}</div> : null}
       {open === n ? children : summary ? <p class="small muted">{summary}</p> : null}
     </section>
@@ -653,7 +653,7 @@ app.get("/checkout", async (c) => {
           {open === 4 ? (
             <section class="co-sec open">
               <div class="co-head"><h2><span class="co-n">4</span>{ctx.t.review_order}</h2></div>
-              <table class="lines">{cart.items.map((i: any) => <tr><td><bdi>{lineTitle(ctx, i, titles)}</bdi> × {i.quantity}</td><td class="price">{money(Number(i.total ?? Number(i.unit_price) * Number(i.quantity)), cart.currency_code, ctx.locale)}</td></tr>)}</table>
+              <table class="lines">{cart.items.map((i: any) => <tr><td><bdi>{lineTitle(ctx, i, titles)}</bdi> × {num(Number(i.quantity), ctx.locale)}</td><td class="price">{money(Number(i.total ?? Number(i.unit_price) * Number(i.quantity)), cart.currency_code, ctx.locale)}</td></tr>)}</table>
               <form method="post" action="/checkout/complete">
                 <input type="hidden" name="option_id" value={st.option_id} />
                 <input type="hidden" name="provider" value={st.provider} />
@@ -959,7 +959,7 @@ app.get("/order/:id", async (c) => {
         <div>
           <section class="panel receipt" aria-labelledby="rc-h">
             <h2 id="rc-h">{ctx.t.order} #{o.display_id}</h2>
-            <table class="lines">{(o.items ?? []).map((i: any) => <tr><td><bdi>{lineTitle(ctx, i, titles)}</bdi></td><td>× {i.quantity}</td><td class="price">{money(Number(i.unit_price) * Number(i.quantity), o.currency_code, ctx.locale)}</td></tr>)}</table>
+            <table class="lines">{(o.items ?? []).map((i: any) => <tr><td><bdi>{lineTitle(ctx, i, titles)}</bdi></td><td>× {num(Number(i.quantity), ctx.locale)}</td><td class="price">{money(Number(i.unit_price) * Number(i.quantity), o.currency_code, ctx.locale)}</td></tr>)}</table>
             <Totals o={o} ctx={ctx} />
             <p class="small muted no-print">{ctx.t.print_hint}</p>
           </section>

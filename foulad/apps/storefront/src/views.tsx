@@ -1,6 +1,6 @@
 import type { Child, FC } from "hono/jsx"
 import { raw } from "hono/html"
-import { money, loc, fmt, type Dict, type Locale } from "./i18n"
+import { money, num, loc, fmt, type Dict, type Locale } from "./i18n"
 import { FooterSite, Pic, SellerIdentity, localizedName, tx } from "./site"
 import { totalsLines } from "./totals"
 import { resolveRender, variantClasses, type RenderModel } from "./theme"
@@ -237,7 +237,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
             <a class="icon mob" href="/search" aria-label={ctx.t.search}>{I.search}</a>
             <a class="icon" href={`/lang/${other}?next=${encodeURIComponent(ctx.path)}`} lang={other} hreflang={other} aria-label={ctx.t.switch_lang}><span class="lang" aria-hidden="true">{ctx.t.lang_short}</span></a>
             <a class="icon desk" href={ctx.loggedIn ? "/account" : "/account/login"} aria-label={ctx.t.account}>{I.user}</a>
-            <a class="icon desk" href="/cart" aria-label={`${ctx.t.cart} (${ctx.cartCount})`}>{I.bag}{ctx.cartCount ? <span class="badge">{ctx.cartCount}</span> : null}</a>
+            <a class="icon desk" href="/cart" aria-label={`${ctx.t.cart} (${num(ctx.cartCount, ctx.locale)})`}>{I.bag}{ctx.cartCount ? <span class="badge">{num(ctx.cartCount, ctx.locale)}</span> : null}</a>
           </div>
         </header>
         <main id="main" class="wrap" tabindex={-1}>{children}</main>
@@ -254,7 +254,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
           <nav class="tabbar" aria-label={ctx.t.tab_nav}>
             {[["/", I.home, ctx.t.home], ["/products", I.grid, ctx.t.browse], ["/cart", I.bag, ctx.t.cart], [ctx.loggedIn ? "/account" : "/account/login", I.user, ctx.t.account]].map(([href, icon, label]: any) => {
               const on = href === "/" ? ctx.path === "/" || ctx.path.startsWith("/?") : ctx.path.startsWith(href)
-              return <a href={href} class={on ? "on" : ""} aria-current={on ? "page" : undefined}>{icon}<span>{label}</span>{href === "/cart" && ctx.cartCount ? <span class="badge">{ctx.cartCount}</span> : null}</a>
+              return <a href={href} class={on ? "on" : ""} aria-current={on ? "page" : undefined}>{icon}<span>{label}</span>{href === "/cart" && ctx.cartCount ? <span class="badge">{num(ctx.cartCount, ctx.locale)}</span> : null}</a>
             })}
           </nav>
         ) : null}
@@ -302,7 +302,7 @@ export const ProductCard: FC<{ p: any; ctx: Ctx }> = ({ p, ctx }) => {
       <div class="body">
         <h3><bdi>{title}</bdi></h3>
         <div class="price">{money(amount, currency, ctx.locale)}</div>
-        {!sold && stock <= 5 ? <div class="small muted">{fmt(ctx.t.only_left, stock)}</div> : null}
+        {!sold && stock <= 5 ? <div class="small muted">{fmt(ctx.t.only_left, Number(stock), ctx.locale)}</div> : null}
       </div>
     </a>
   )

@@ -34,7 +34,7 @@
       },
       "body": {
         "en": "This online store is operated by {{legal_name}}, registered in the Kingdom of Bahrain under commercial registration number {{cr_number}}, with its address at {{registered_address}}. VAT registration number: [VAT NUMBER, if registered].\n\n{{legal_name}} is the seller of every product on this website. In these terms, \"we\", \"us\" and \"our\" mean {{legal_name}}, and \"you\" means the customer.\n\nThis website runs on Sedra, a commerce platform that provides the technology for the store, checkout and order management. Sedra is not the seller and is not a party to your purchase.",
-        "ar": "يدير هذا المتجر الإلكتروني {{legal_name}}، المسجَّل في مملكة البحرين بموجب السجل التجاري رقم {{cr_number}}، وعنوانه {{registered_address}}. رقم التسجيل في ضريبة القيمة المضافة: [VAT NUMBER, if registered].\n\n{{legal_name}} هو البائع لجميع المنتجات المعروضة على هذا الموقع. ويُقصد بعبارات «نحن» و«لنا» و«لدينا» في هذه الشروط {{legal_name}}، ويُقصد بـ«أنت» العميل.\n\nيعمل هذا الموقع على منصة سدرة للتجارة، التي توفّر التقنية اللازمة للمتجر وإتمام الطلبات وإدارتها. وسدرة ليست البائع، وليست طرفًا في عملية الشراء."
+        "ar": "يدير هذا المتجر الإلكتروني {{legal_name}}، المسجَّل في مملكة البحرين بموجب السجل التجاري رقم {{cr_number}}، وعنوانه {{registered_address}}. رقم التسجيل في ضريبة القيمة المضافة: [VAT NUMBER, if registered].\n\n{{legal_name}} هو البائع لجميع المنتجات المعروضة على هذا الموقع. ويُقصد بعبارات «نحن» و«لنا» و«لدينا» في هذه الشروط {{legal_name}}، ويُقصد بـ«أنت» العميل.\n\nيعمل هذا الموقع على منصة سيدرا للتجارة، التي توفّر التقنية اللازمة للمتجر وإتمام الطلبات وإدارتها. وسيدرا ليست البائع، وليست طرفًا في عملية الشراء."
       }
     },
     {
