@@ -3,6 +3,7 @@ import { MERCHANT_PAYMENTS_MODULE } from "../../modules/merchant-payments"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { decimalsOf, storeAttachment } from "./offline-payments"
+import { hasAtMostDecimals } from "./money-precision"
 import { bucketOf, type Interval } from "./reporting"
 import { isTestBusiness } from "./test-business"
 import { hasRole, vendorScopeIn, type Actor } from "./authz"
@@ -81,7 +82,7 @@ export const bucketOfDate = (date: string, interval: Interval) => bucketOf(new D
 export function assertExpenseAmount(amount: number, cur: string) {
   const d = decimalsOf(cur)
   if (!(amount > 0) || !Number.isFinite(amount)) throw new FouladError("invalid_input", "The amount must be more than zero", { reason: "invalid_amount" })
-  if (Math.abs(Number(amount.toFixed(d)) - amount) > 1e-9) {
+  if (!hasAtMostDecimals(amount, d)) {
     throw new FouladError("invalid_input", `At most ${d} decimals for ${cur.toUpperCase()}`, { reason: "too_many_decimals", decimals: d },
       { en: `Use at most ${d} decimals for ${cur.toUpperCase()}`, ar: `استخدم ${d} منازل عشرية كحد أقصى لعملة ${cur.toUpperCase()}` })
   }

@@ -7,6 +7,7 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { BOOKING_MODULE } from "../../modules/booking"
 import { FouladError } from "./errors"
 import { TenantScope } from "./scope"
+import { hasAtMostDecimals } from "./money-precision"
 
 /**
  * Offline payments: money a business receives outside an online gateway (cash on delivery, cash at pickup,
@@ -288,7 +289,7 @@ async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
 function assertAmount(amount: number, cur: string) {
   const d = decimalsOf(cur)
   if (!(amount > 0)) throw new FouladError("invalid_input", "The amount must be more than zero")
-  if (Math.abs(Number(amount.toFixed(d)) - amount) > 1e-9) throw new FouladError("invalid_input", `At most ${d} decimals for ${cur.toUpperCase()}`, { reason: "too_many_decimals" })
+  if (!hasAtMostDecimals(amount, d)) throw new FouladError("invalid_input", `At most ${d} decimals for ${cur.toUpperCase()}`, { reason: "too_many_decimals" })
 }
 
 async function actorName(c: C, actor: any) {

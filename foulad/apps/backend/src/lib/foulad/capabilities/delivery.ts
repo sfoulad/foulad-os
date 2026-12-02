@@ -7,6 +7,7 @@ import { FouladError } from "../errors"
 import { ensurePlatformBase } from "../provision"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { assertPriceUnchangedSinceRequest } from "../price-approval"
+import { hasAtMostDecimals } from "../money-precision"
 
 /**
  * Delivery options and pickup points a business offers at checkout (Medusa shipping options on the business's
@@ -14,7 +15,7 @@ import { assertPriceUnchangedSinceRequest } from "../price-approval"
  * is a pickup option with an address; stock still ships from the business's stock location, so checkout and
  * inventory are unchanged. Disabled options are kept but hidden from checkout.
  */
-const Amount = z.number().min(0).max(1000).refine((n) => Math.round(n * 1000) === n * 1000, "At most 3 decimals")
+const Amount = z.number().min(0).max(1000).refine((n) => hasAtMostDecimals(n, 3), "At most 3 decimals")
 const Text = (max: number) => z.string().trim().min(1).max(max)
 const Pickup = z.object({
   name: Text(80),
