@@ -294,3 +294,17 @@ test("seo helpers: canonicalPath, variantUrl, clip and compact", async () => {
   assert.equal(seo.clip(null), "")
   assert.deepEqual(ld.compact({ a: null, b: "", c: [null, { d: undefined }], e: { f: 0 }, g: NaN }), { e: { f: 0 } })
 })
+
+test("a very large result is read in pages of 200, only the first 480 are used, and the page says so; price sort stays exact over what was read", async () => {
+  const sf = await storefront()
+  sf.backend.products = Array.from({ length: 600 }, (_, i) => product(`bulk-${String(i).padStart(3, "0")}`, ((i * 7) % 97) + 1, 5, { title: `Bulk ${i}` }))
+  const r = await sf.get("/products?sort=price_low")
+  assert.equal(sf.backend.searchCalls, 3, "three Core pages: 200, 200, 80")
+  assert.ok(r.text.includes("600 products"), "the real total is shown")
+  assert.ok(r.text.includes("Showing the first 480 results"))
+  assert.ok(r.text.includes("Page 1 of 20"), "480 results, 24 per page")
+  const prices = handles(r.html).map((h) => ((Number(h.slice(5)) * 7) % 97) + 1)
+  assert.deepEqual(prices, [...prices].sort((a, b) => a - b))
+  const small = await store()
+  assert.ok(!(await small.get("/products")).text.includes("Showing the first"))
+})
