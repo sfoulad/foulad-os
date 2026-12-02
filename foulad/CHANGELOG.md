@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (D12: two more Living Workforce skills on existing capabilities)
+
+- Two deterministic skills on the existing engine, behind `SEDRA_LIVING_WORKFORCE` (off in production) and off for every business until a manager or owner enables them: `manager.large_order_review` (Khalid; reads `orders.list`; one alert per large open order, business currency only; resolves when ready, fulfilled or canceled) and `marketing.product_content_check` (Noor; reads `catalog.products.search`; one alert per published product without a photo or description; daily; never edits a product). Read-only, no model call, zero running cost. They appear in `workforce.skills.list` (additive) with en/ar text and parameters (`amount`; `check_images`, `check_description`, `min_description_length`). Covers catalogue ids `manager.large_order_review@1` and `marketing.product_content_check@1`.
+
 ## Unreleased (owner-approved test cart clean-up, report first)
 
 - Run-once migration script `foulad-test-carts-cleanup-2026-12-02` for the six abandoned test carts a storefront assessment left on Foulad Store on 2026-12-02. First deploy only reports (empty approved list): per candidate cart it logs the id, created_at, line-item count, product handles and the booleans of the real-data proof (email null or `@example.com`, no customer, phones null or the fake number), plus `foulad-test-carts-cleanup: candidates=N verified=N approved=N applied=N`. It never logs an email, phone or address. A later apply step (new script name, explicit approved ids) soft-deletes only verified, approved carts; more than 10 candidates is refused.

@@ -1,4 +1,4 @@
-# Living Workforce engine (D11, wave 1)
+# Living Workforce engine (D11, wave 1; D12 skills below)
 
 One shared, server-side engine runs every specialist's skills. It depends on no device: the Sedra app does not need
 to be open and the merchant's phone may be offline. It is deterministic. The one optional AI step is off by default
@@ -47,6 +47,15 @@ Catalogue ids are those of `docs/proposals/living-workforce-skill-catalogue.md` 
 | `finance.unpaid_followup` | finance | `finance.unpaid_followup@1`, `finance.cod_collection@1` | Orders, payments, cancellations, hourly | Alerts once when a cash-on-delivery order (or, by setting, any order) is still unpaid after the follow-up time (default 48 hours) and adds a "collect and record the payment" task. Escalates to the owners after a further 72 hours. Never records money itself. |
 | `manager.approvals_watch` | manager | `manager.approval_backlog@1`, `manager.approval_expiry_watch@1` (consolidated into one skill) | New approvals, deadlines, every 15 minutes | Tells the owners once when an approval has waited past the delay (default 4 hours), and once more shortly before it expires (default 2 hours before). Never repeats the existing "approval needed" notification. Resolves when the approval is decided or expires. |
 | `manager.daily_briefing` | manager | `manager.daily_briefing@1`; in part `manager.sales_anomaly_watch@1` (the sales-drop flag), `manager.approval_backlog@1` (the digest line, the alerts stay with `manager.approvals_watch`), `manager.workforce_health@1` (failed checks), `sales.fulfilment_backlog@1` (orders to prepare) | Daily at the chosen time in the business's time zone (default 08:00) | One briefing: yesterday against last week, a flag on a sharp drop (default 40 %), orders to prepare, low stock, approvals waiting, open alerts per specialist, and failed checks. Optional AI focus line (off). |
+
+## D12 skills (existing capabilities, deterministic, zero running cost)
+
+Same engine, same flag (`SEDRA_LIVING_WORKFORCE`, off in production), same rules: off for every business until a manager or owner enables it, least privilege, one episode per subject, notify once, resolve when the condition clears. No model call, no new capability: both skills only read and notify.
+
+| Skill | Specialist | Covers (catalogue) | Trigger | Action |
+| --- | --- | --- | --- | --- |
+| `manager.large_order_review` | manager | `manager.large_order_review@1` | Order and preparation events, every 30 minutes | Reads `orders.list`. Tells the managers and owners once when an order at or above the merchant's amount (`amount`, business currency, default 500) is still being prepared. Resolves when the order is ready, fulfilled or canceled. Orders in another currency are skipped, never converted or added. Sandbox orders of a real business are ignored. Changes nothing. |
+| `marketing.product_content_check` | marketing | `marketing.product_content_check@1` | Daily | Reads `catalog.products.search` (published products, up to 500). Tells the team once about products with no photo (`check_images`) or no or a very short description (`check_description`, `min_description_length`, default 30). Resolves when the product is fixed, unpublished or deleted. Never edits a product and never writes text. |
 
 ## Contract (Sedra app and MCP: one set of capabilities)
 
