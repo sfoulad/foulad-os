@@ -50,6 +50,7 @@ medusaIntegrationTestRunner({
         expect(types[0]).toBe("hero")
         expect(types).toContain("contact")
         // Real facts only: the delivery and pickup options created at provisioning, nothing invented.
+        expect(s.draft.home.sections[0]).toMatchObject({ image_url: expect.stringContaining("/media/platform/sedra-theme/cafe-hero-d-w1600.webp"), image_mobile_url: expect.stringContaining("cafe-hero-m-w960.webp") })
         const features = s.draft.home.sections.find((x: any) => x.type === "features")?.items ?? []
         expect(features.map((f: any) => f.icon)).toEqual(expect.arrayContaining(["delivery", "pickup"]))
         expect(JSON.stringify(s.draft)).not.toMatch(/testimonial|lorem|sample/i)
@@ -94,6 +95,16 @@ medusaIntegrationTestRunner({
         expect(s2.draft.home).toEqual(draft0.home)
         expect(s2.draft.branding).toMatchObject({ art: "cafe", colors: { accent: "#8A4B2A" } })
         expect(s2.published_version).toBe(0)
+      })
+
+      it("numerals: Western by default, Arabic-Indic as the owner's option, sent to the storefront as tenant.numerals", async () => {
+        const tenant = async () => (await api.get("/store/foulad/tenant", S(ctx.pk))).data.tenant
+        expect((await tenant()).numerals).toBe("latin")
+        await invoke("business.profile.update", { numerals: "arab" })
+        expect((await tenant()).numerals).toBe("arab")
+        expect((await invoke("business.profile.get", {})).data.data.numerals).toBe("arab")
+        await invoke("business.profile.update", { numerals: null })
+        expect((await tenant()).numerals).toBe("latin")
       })
 
       it("website.schema serves the studio contract; generation_schema serves the preset; hidden sections validate", async () => {

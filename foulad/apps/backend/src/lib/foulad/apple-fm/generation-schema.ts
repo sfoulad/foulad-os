@@ -38,7 +38,7 @@ function narrow(s: J, ctx: string, l: GenerationLimits): J {
   for (const [k, v0] of Object.entries<J>(s.properties)) {
     let v = v0
     // Layout details and ids are not generated (the app keeps section ids; style stays the merchant's or the theme's).
-    if (k === "anchor" || k === "id" || k === "style") { required.delete(k); continue }
+    if (k === "anchor" || k === "id" || k === "style" || k === "image_mobile_url") { required.delete(k); continue }
     if (k === "image_url" || (k === "url" && ctx.endsWith(".images"))) {
       const nk = k === "url" ? "media_id" : "image_media_id"
       props[nk] = { ...MEDIA_ID }

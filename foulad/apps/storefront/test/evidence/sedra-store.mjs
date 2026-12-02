@@ -4,8 +4,14 @@
  * (fixtures/sedra-preview.mjs). No external requests except optional web fonts.
  */
 import http from "node:http"
+import fs from "node:fs"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { storefront, product, cartFixture } from "../helpers/harness.mjs"
 import { corePresets, SAMPLE, photoSvg } from "../fixtures/sedra-preview.mjs"
+
+/** The optimised default photographs that ship with the platform (uploaded to media.sedra.one/media/platform/sedra-theme/). */
+const PLATFORM_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../../media/platform/sedra-theme")
 
 export async function sedraSite(presetId, { reservations = presetId === "services" || presetId === "beauty", base } = {}) {
   const core = await corePresets()
@@ -28,6 +34,9 @@ export async function sedraSite(presetId, { reservations = presetId === "service
     home: { sections: home },
     pages: [{ slug: "about", title: { en: "About", ar: "من نحن" }, sections: [{ type: "text", id: "sec_about", title: { en: "Our story", ar: "قصتنا" }, body: { en: "Sample page text for the preview.", ar: "نص تجريبي للصفحة في المعاينة." } }] }],
   }
+  // The default photographs are platform files on media.sedra.one; the local store serves the real optimised files.
+  const swap = (v) => JSON.parse(JSON.stringify(v).replaceAll("https://media.sedra.one/media/platform/sedra-theme/", `${base ?? ""}/platform/`))
+  if (base) { config.home.sections = swap(config.home.sections) }
   const manifest = { version: 1, variants: { header: "classic", hero: "classic", product_card: "classic", product_collection: "classic", category_grid: "classic", features: "classic", announcement: "classic" }, limits: { banner_max_height_mobile_px: 220, announcement_max_chars: 90, featured_max_products: 12 }, min_storefront_variants: 2 }
   return { core, preset, sample, categories, site: { mode: "published", version: 1, theme: { id: "sedra", version: 1, layout: "grid", manifest }, config } }
 }
@@ -36,7 +45,7 @@ export async function startSedraStore(port, presetId = "retail", opts = {}) {
   const base = `http://localhost:${port}`
   const sf = await storefront({ origin: base })
   const b = sf.backend
-  const { sample, categories, site } = await sedraSite(presetId, opts)
+  const { sample, categories, site } = await sedraSite(presetId, { ...opts, base })
   b.tenant.name = sample.store[0]; b.tenant.name_ar = sample.store[1]; b.tenant.demo_data = false; b.tenant.default_locale = "en"
   b.tenant.vat_registered = false; b.tenant.charges_vat = false
   b.categories = categories
@@ -51,6 +60,8 @@ export async function startSedraStore(port, presetId = "retail", opts = {}) {
   const answer = (fn) => { const run = chain.then(fn, fn); chain = run.catch(() => {}); return run }
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, base)
+    const pf = /^\/platform\/([a-z0-9-]+\.webp)$/.exec(u.pathname)
+    if (pf && PLATFORM_DIR && fs.existsSync(path.join(PLATFORM_DIR, pf[1]))) { res.writeHead(200, { "content-type": "image/webp", "cache-control": "max-age=3600" }); return res.end(fs.readFileSync(path.join(PLATFORM_DIR, pf[1]))) }
     const m = /^\/img\/(\d+)\.svg$/.exec(u.pathname)
     if (m) { res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "max-age=3600" }); return res.end(photoSvg(presetId, Number(m[1]))) }
     answer(() => sf.get(u.pathname + u.search, { cookie: req.headers.cookie, headers: { accept: req.headers.accept ?? "*/*" } })).then((r) => {

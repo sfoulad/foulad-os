@@ -67,6 +67,15 @@ describe("business profile: who may change what", () => {
     await expect(assertMayChange(c(), "ten_1", a(user("manager")), { industry: null })).rejects.toMatchObject({ details: { reason: "owner_only" } })
     await expect(assertMayChange(c(), "ten_1", a(user("owner")), { legal_name: { en: "X W.L.L." }, cr_number: "1" })).resolves.toBeTruthy()
   })
+  it("numerals (digits on Arabic pages): latin or arab or null; owner-only; not a public or legal field", async () => {
+    expect(ProfilePatch.safeParse({ numerals: "arab" }).success).toBe(true)
+    expect(ProfilePatch.safeParse({ numerals: null }).success).toBe(true)
+    expect(ProfilePatch.safeParse({ numerals: "persian" }).success).toBe(false)
+    expect(touchesPublic({ numerals: "arab" })).toBe(false)
+    expect(touchesLegal({ numerals: "arab" })).toBe(false)
+    await expect(assertMayChange(c(), "ten_1", a(user("manager")), { numerals: "arab" })).rejects.toMatchObject({ details: { reason: "owner_only" } })
+    await expect(assertMayChange(c(), "ten_1", a(user("owner")), { numerals: "arab" })).resolves.toBeTruthy()
+  })
   it("assistants: public and legal fields only through an approved proposal; legal identity approved by the owner", async () => {
     await expect(assertMayChange(c(), "ten_1", a(ai()), { contact: { phone: "+97317000000" } })).rejects.toMatchObject({ details: { reason: "approval_required" } })
     const approval = { id: "apr_1", decided_by: "user_m" }
