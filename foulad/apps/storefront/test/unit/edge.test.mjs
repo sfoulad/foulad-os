@@ -641,6 +641,8 @@ test("storePolicy refuses a Vary on anything but the publishable key (and Core's
   const H = (h) => new Headers(h)
   assert.ok(e.storePolicy(200, H({ vary: "x-publishable-api-key" }), 60))
   assert.ok(e.storePolicy(200, H({ vary: "Origin, X-Publishable-Api-Key" }), 60))
+  assert.ok(e.storePolicy(200, H({ vary: "x-publishable-api-key, accept-encoding" }), 60), "Core's compression layer adds Accept-Encoding to every large body")
+  assert.equal(e.storePolicy(200, H({ vary: "x-publishable-api-key, accept-encoding, accept-language" }), 60), null)
   assert.equal(e.storePolicy(200, H({ vary: "Accept-Language" }), 60), null)
   assert.equal(e.storePolicy(200, H({ vary: "x-publishable-api-key, Authorization" }), 60), null)
   assert.equal(e.storePolicy(200, H({ vary: "*" }), 60), null)
@@ -663,4 +665,184 @@ test("D5: the site (campaign overlay) is never revalidated in the background or 
   assert.deepEqual([site.fresh, site.swr, site.staleIfError], [60, 0, 0])
   assert.equal(e.edgeRule("GET", "/store/sedra/site", false)?.name, "site")
   assert.equal(e.edgeRule("GET", "/store/sedra/site?campaign_preview=cp_x", false), null)
+})
+
+// ---------- D14: the reads Core answers with Vary: accept-encoding are cached, and the bypass rules hold ----------
+
+/** Headers as the real Core sends them (api.sedra.one): a targeted edge field, private browser caching, two Vary lines. */
+const REAL = { "cache-control": "private, max-age=60", "sedra-edge-cache-control": "max-age=60", vary: "x-publishable-api-key, accept-encoding" }
+const realCore = () => core({ delay: 5, headers: Object.fromEntries(["/store/sedra/tenant", "/store/sedra/site", "/store/sedra/categories", "/store/sedra/delivery-options"].map((p) => [p, REAL]).concat([["/store/products", { vary: "Origin, accept-encoding" }]])) })
+const names = () => log.map((x) => x.path + (isStock(x) ? "#stock" : ""))
+
+test("D14: with Core's real headers a second view makes no tenant, site, categories, catalog or delivery call; HTML stays private, no-store", async () => {
+  realCore()
+  const w = (await fresh(workerFile)).default
+  const first = await get(w, "/products/tea")
+  assert.equal(first.res.status, 200)
+  log.length = 0
+  const second = await get(w, "/products/tea")
+  assert.equal(second.res.status, 200)
+  const n = names()
+  for (const p of ["/store/sedra/tenant", "/store/sedra/site", "/store/sedra/delivery-options"]) assert.ok(!n.includes(p), `${p} came from the cache`)
+  assert.ok(!log.some(isCatalog), "the catalog read came from the cache")
+  assert.ok(n.includes("/store/products#stock"), "live availability is still read every view")
+  assert.equal(second.res.headers.get("cache-control"), "private, no-store")
+  assert.match(second.res.headers.get("server-timing"), /core-tenant;dur=\d+;desc="hit"/)
+  await get(w, "/products")
+  log.length = 0
+  await get(w, "/products")
+  assert.ok(!names().includes("/store/sedra/categories"), "categories are cached too")
+})
+
+test("D14: the cache is keyed by business and by language", async () => {
+  realCore()
+  const w = (await fresh(workerFile)).default
+  await get(w, "/products/tea")
+  log.length = 0
+  await get(w, "/products/tea", { env: { ...ENV, PUBLISHABLE_KEY: "pk_other" } })
+  assert.ok(names().includes("/store/sedra/tenant"), "another business never reads this business's copy")
+  log.length = 0
+  await get(w, "/products/tea?lang=ar")
+  assert.ok(names().includes("/store/sedra/tenant"), "another language is its own entry")
+  log.length = 0
+  await get(w, "/products/tea?lang=ar")
+  assert.ok(!names().includes("/store/sedra/tenant"))
+})
+
+test("D14: bypass rules: personal, preview, unpublished and non-GET reads are never stored or served from the cache", async () => {
+  const e = await fresh(edgeFile)
+  const h = (extra = {}) => ({ GET: (p, auth = false) => e.edgeRule("GET", p, auth), ...extra })
+  const r = h()
+  assert.equal(r.GET("/store/sedra/site")?.name, "site")
+  for (const q of ["preview=tok", "campaign_preview=cp_x", "cart_id=cart_1", "customer_id=cus_1", "token=abc"]) assert.equal(r.GET(`/store/sedra/site?${q}`), null, q)
+  assert.equal(r.GET("/store/sedra/site", true), null, "a signed-in read")
+  assert.equal(e.edgeRule("POST", "/store/sedra/site", false), null)
+  for (const p of ["/store/carts/cart_1", "/store/sedra/payment-providers", "/store/orders/o1", "/store/customers/me", "/sedra/customer/account/profile", "/store/shipping-options", "/auth/customer/emailpass"]) assert.equal(r.GET(p), null, p)
+  // The site: only a published website (or none) is stored; a preview or an offline (unpublished) answer reads live.
+  assert.equal(e.storableBody("site", JSON.stringify({ site: null })), true)
+  assert.equal(e.storableBody("site", JSON.stringify({ site: { mode: "published", config: {} } })), true)
+  assert.equal(e.storableBody("site", JSON.stringify({ site: { mode: "preview", config: {} } })), false)
+  assert.equal(e.storableBody("site", JSON.stringify({ site: { mode: "published", published_state: "unpublished" } })), false)
+  assert.equal(e.storableBody("site", "not json"), false)
+  assert.equal(e.storableBody("tenant", "anything"), true)
+})
+
+test("D14: an unpublished site answer is not stored: the next view reads Core again", async () => {
+  core({ delay: 5, headers: { "/store/sedra/site": REAL } })
+  const inner = globalThis.fetch
+  globalThis.fetch = async (input, init) => {
+    const u = new URL(typeof input === "string" ? input : input.url)
+    if (u.pathname === "/store/sedra/site") { log.push({ path: u.pathname, query: u.search, start: realNow(), end: realNow() }); return json({ site: { mode: "published", published_state: "unpublished", config: {}, unavailable: {} } }, { headers: REAL }) }
+    return inner(input, init)
+  }
+  const w = (await fresh(workerFile)).default
+  await get(w, "/")
+  log.length = 0
+  await get(w, "/")
+  assert.ok(names().includes("/store/sedra/site"), "read live again")
+  assert.ok(!cache.puts.some((p) => p.body.includes("unpublished")), "nothing about the offline state reached the shared cache")
+})
+
+// ---------- D14 owner decision: checkout is always authoritative; cache isolation ----------
+
+test("D14: a stale cached product price never reaches the cart or checkout: totals come from Core, live, every view", async () => {
+  let corePrice = 2
+  const cartOf = () => ({ id: "cart_1", currency_code: "bhd", items: [{ id: "li_1", quantity: 2, unit_price: corePrice, title: "Tea", variant_id: "var_1" }], item_subtotal: 2 * corePrice, item_total: 2 * corePrice, subtotal: 2 * corePrice, total: 2 * corePrice, tax_total: 0, discount_total: 0, shipping_total: 0, metadata: {}, completed_at: null })
+  core({ delay: 3 })
+  withCore((u, init) => {
+    // Core's catalog price changes to 3 after the page was cached at 2; the cart and every cart write use Core's current price.
+    if (u.pathname === "/store/products" && !decodeURIComponent(u.search).includes("inventory_quantity")) return json({ products: [{ id: "prod_1", title: "Tea", handle: "tea", variants: [{ id: "var_1", calculated_price: { calculated_amount: catalogPrice, currency_code: "bhd" } }] }], count: 1 })
+    if (u.pathname.startsWith("/store/carts/")) { log.push({ path: u.pathname, query: u.search, method: init.method ?? "GET", start: realNow(), end: realNow() }); return json({ cart: cartOf() }) }
+    return null
+  })
+  let catalogPrice = 2
+  const w = (await fresh(workerFile)).default
+  const cookie = "fos_cart=cart_1"
+  const warm = await get(w, "/products/tea", { cookie })
+  assert.match(warm.body, /BHD\s2\.000/)
+  catalogPrice = 3; corePrice = 3 // Core's price changed; the cached product read (30 s fresh) still says 2
+  log.length = 0
+  const stalePage = await get(w, "/products/tea", { cookie })
+  assert.match(stalePage.body, /BHD\s2\.000/, "the page is served the cached price (within the 30 s window)")
+  assert.ok(!log.some(isCatalog), "and it was served from the cache")
+  // The shopper adds it: the write goes to Core live, never through the cache.
+  const add = await postForm(w, "/cart/add", { variant_id: "var_1", quantity: "2" }, cookie)
+  assert.equal(add.status, 303)
+  const posts = log.filter((x) => x.method === "POST")
+  assert.ok(posts.some((x) => /\/store\/carts\/cart_1\/line-items$/.test(x.path)), "the line item is added at Core (the form posts only a variant and a quantity, never a price)")
+  // Cart and checkout read the cart live: Core's total (6), not 2 x the cached 2 (4).
+  for (const page of ["/cart", "/checkout"]) {
+    log.length = 0
+    const { res, body } = await get(w, page, { cookie })
+    assert.equal(res.status, 200, page)
+    assert.match(body, /BHD\s6\.000/, `${page} shows Core's total`)
+    assert.doesNotMatch(body, /BHD\s4\.000/, `${page} never shows the cached price`)
+    assert.ok(log.some((x) => /^\/store\/carts\/cart_1/.test(x.path) && x.method === "GET"), `${page} read the cart from Core`)
+    assert.equal(res.headers.get("cache-control"), "private, no-store")
+  }
+  // Nothing about a cart ever reaches the shared cache, and no cart call is a cache hit.
+  assert.ok(!cache.puts.some((p) => /cart_1|line-items/.test(p.body) || /cart/.test(p.key)))
+})
+
+test("D14: cart creation, line items, shipping, payment and complete are live Core writes; none is edge-cacheable", async () => {
+  const e = await fresh(edgeFile)
+  for (const [m, p] of [["POST", "/store/carts"], ["POST", "/store/carts/cart_1/line-items"], ["POST", "/store/carts/cart_1/line-items/li_1"], ["DELETE", "/store/carts/cart_1/line-items/li_1"], ["POST", "/store/carts/cart_1/shipping-methods"], ["POST", "/store/payment-collections"], ["POST", "/store/payment-collections/pc_1/payment-sessions"], ["POST", "/store/carts/cart_1/complete"]])
+    assert.equal(e.edgeRule(m, p, true), null, `${m} ${p}`)
+  for (const p of ["/store/carts/cart_1", "/store/carts/cart_1?cart_id=cart_1", "/store/sedra/payment-providers", "/store/shipping-options?cart_id=cart_1"]) assert.equal(e.edgeRule("GET", p, false), null, `GET ${p}`)
+  // The same holds through the Worker: a full checkout sends every write to Core, none from a cache.
+  core({ delay: 2 })
+  const w = (await fresh(workerFile)).default
+  await postForm(w, "/cart/add", { variant_id: "var_1", quantity: "1" })
+  const writes = log.filter((x) => x.method !== "GET")
+  assert.ok(writes.length > 0 && writes.every((x) => /^\/store\/carts/.test(x.path)), "the add-to-cart write went to Core")
+  assert.equal(cache.puts.length, 0, "a write stores nothing")
+})
+
+test("D14: cache isolation: business, host, base path, language and currency never share an entry", async () => {
+  const e = await fresh(edgeFile)
+  const base = { api: "https://api.sedra.one", path: "/store/products?limit=8", pk: "pk_a", host: "store.test", base: "", locale: "en", currency: "bhd" }
+  const variants = { pk: "pk_b", host: "other.test", base: "/shop", locale: "ar", currency: "usd", api: "https://api2.sedra.one", path: "/store/products?limit=9" }
+  const keys = new Set([e.canonicalKey(base)])
+  const urls = new Set([await e.cacheKeyUrl(base)])
+  for (const [k, v] of Object.entries(variants)) {
+    keys.add(e.canonicalKey({ ...base, [k]: v })); urls.add(await e.cacheKeyUrl({ ...base, [k]: v }))
+  }
+  assert.equal(keys.size, 1 + Object.keys(variants).length, "each field alone changes the key")
+  assert.equal(urls.size, keys.size)
+  assert.equal(e.canonicalKey({ ...base, path: "/store/products?b=2&a=1" }), e.canonicalKey({ ...base, path: "/store/products?a=1&b=2" }), "only parameter order is normalised")
+  // Through the cache itself: a send counter shows each variation is fetched once, then hit.
+  let sends = 0
+  const call = (over) => e.coreCall({ url: "http://x/store/sedra/categories", path: "/store/sedra/categories", init: { headers: { "x-publishable-api-key": over.pk ?? base.pk } }, method: "GET", hasAuth: false, edge: true, key: { api: base.api, host: over.host ?? base.host, base: over.base ?? base.base, locale: over.locale ?? base.locale, currency: over.currency ?? base.currency, pk: over.pk ?? base.pk }, send: async () => { sends++; return json({ product_categories: [{ id: "c", name: `${over.pk}|${over.host}|${over.base}|${over.locale}|${over.currency}` }] }) } })
+  const cases = [{}, { pk: "pk_b" }, { host: "other.test" }, { base: "/shop" }, { locale: "ar" }, { currency: "usd" }]
+  const seen = []
+  for (const c of cases) seen.push((await call(c)).json.product_categories[0].name)
+  assert.equal(sends, cases.length, "six different identities, six Core reads")
+  assert.equal(new Set(seen).size, cases.length)
+  for (const c of cases) await call(c)
+  assert.equal(sends, cases.length, "the second pass is all hits")
+})
+
+test("D14: two businesses, the same path, different keys: each page shows its own data; en and ar pages are separate entries", async () => {
+  core()
+  const w = (await fresh(workerFile)).default
+  const a1 = await get(w, "/products/tea", { env: { ...ENV, PUBLISHABLE_KEY: "pk_a" } })
+  const b1 = await get(w, "/products/tea", { env: { ...ENV, PUBLISHABLE_KEY: "pk_b" } })
+  assert.match(a1.body, /Tea pk_a/); assert.match(b1.body, /Tea pk_b/)
+  assert.doesNotMatch(b1.body, /pk_a/)
+  // A second round is served from the cache, still separated.
+  const a2 = await get(w, "/products/tea", { env: { ...ENV, PUBLISHABLE_KEY: "pk_a" } })
+  const b2 = await get(w, "/products/tea", { env: { ...ENV, PUBLISHABLE_KEY: "pk_b" } })
+  assert.match(a2.body, /Tea pk_a/); assert.doesNotMatch(a2.body, /pk_b/)
+  assert.match(b2.body, /Tea pk_b/); assert.doesNotMatch(b2.body, /pk_a/)
+  // en vs ar: two entries for the same business.
+  const before = log.filter(isCatalog).length
+  await get(w, "/products/tea?lang=ar", { env: { ...ENV, PUBLISHABLE_KEY: "pk_a" } })
+  await get(w, "/products/tea?lang=en", { env: { ...ENV, PUBLISHABLE_KEY: "pk_a" } })
+  assert.equal(log.filter(isCatalog).length, before + 2, "ar and an explicit en are each their own entry")
+  // Same business on another host, and on a base path: other entries.
+  const hostBefore = log.filter(isCatalog).length
+  await get(w, "/products/tea", { env: { ...ENV, PUBLISHABLE_KEY: "pk_a" }, host: "other.test" })
+  assert.equal(log.filter(isCatalog).length, hostBefore + 1)
+  const keys = cache.puts.map((p) => p.key)
+  assert.equal(new Set(keys).size, keys.length, "no two stores wrote the same Cache API key")
 })
