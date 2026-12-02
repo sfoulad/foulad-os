@@ -74,7 +74,7 @@ test("Arabic pages: prices, stock text, quantities and the cart badge use one di
   const pdp = await sf.get("/products/in-stock-c", { lang: "ar" })
   assert.ok(pdp.text.includes("٢.٥٠٠"), "PDP price")
   assert.ok(pdp.text.includes("٣"), "stock count in Arabic-Indic digits")
-  assert.doesNotMatch(pdp.text.replace(/<[^>]*>/g, ""), /(?:تبقّى|متبقي|بقي)\s*3/, "no Western digit next to the stock text")
+  assert.doesNotMatch(pdp.text, /(?:تبقّى|متبقي|بقي)\s*3/, "no Western digit next to the stock text")
   const cart = await sf.get("/cart", { lang: "ar", cookie: "fos_cart=cart_1" })
   assert.match(cart.html, /<output[^>]*>٢<\/output>/, "cart line quantity")
 })
