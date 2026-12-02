@@ -377,8 +377,15 @@ export async function publicSite(c: C, tenantId: string, previewToken?: string, 
   const site = await getSite(c, tenantId)
   const theme = themeOf(site.theme_id)!
   let base: PublicSite
-  if (previewToken) {
-    const ok = site.preview_token_hash && site.preview_expires_at && new Date(site.preview_expires_at) > new Date() && crypto.timingSafeEqual(Buffer.from(sha(previewToken)), Buffer.from(site.preview_token_hash))
+  // A signed QA storefront link (qa-link.ts) sent as the preview: valid only for the flagged test business it names. It shows the
+  // published site when there is one, else the draft (like a preview). Never honoured for any other business.
+  const qaLink = typeof previewToken === "string" && previewToken.startsWith("qa_")
+  if (qaLink) {
+    const qaT = await (require("./qa-context") as typeof import("./qa-context")).qaLinkBusiness(c, previewToken)
+    if (!qaT || qaT.id !== tenantId) throw new FouladError("unauthenticated", "Invalid or expired preview token")
+  }
+  if (previewToken && !(qaLink && site.published && !site.unpublished_at)) {
+    const ok = qaLink || (site.preview_token_hash && site.preview_expires_at && new Date(site.preview_expires_at) > new Date() && crypto.timingSafeEqual(Buffer.from(sha(previewToken!)), Buffer.from(site.preview_token_hash)))
     if (!ok) throw new FouladError("unauthenticated", "Invalid or expired preview token")
     const pp = site.preview_params as PreviewParams | null
     const other = pp?.theme_id ? themeOf(pp.theme_id) : null

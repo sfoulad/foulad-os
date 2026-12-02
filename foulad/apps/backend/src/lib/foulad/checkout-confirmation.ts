@@ -4,7 +4,7 @@ import { ContainerRegistrationKeys, getVariantAvailability } from "@medusajs/fra
 import { refreshCartItemsWorkflow } from "@medusajs/medusa/core-flows"
 import { FouladError } from "./errors"
 import { sendError } from "./http"
-import { customerAuthV2 } from "./customer-auth-v2"
+import { customerAuthV2ForCart, customerAuthV2Mode } from "./customer-auth-v2"
 import { cartOfPaymentCollection } from "./onboarding/commercial-gate"
 import { kvDel, kvGet, kvSet, withLock } from "./onboarding/kv"
 
@@ -199,7 +199,7 @@ export async function cartHasOrder(c: any, cartId: string) {
  * payment amount to equal the total. Flag off: no-op.
  */
 export async function assertStillConfirmed(c: any, cartId: string) {
-  if (!customerAuthV2()) return
+  if (!(await customerAuthV2ForCart(c, cartId))) return
   const now = await revalidateCart(c, cartId)
   const confirmed = (await kvGet(c, confirmedKey(cartId))) as { fingerprint: string } | null
   if (confirmed && confirmed.fingerprint !== fingerprintOf(now)) {
@@ -222,9 +222,9 @@ const tokenOf = (req: MedusaRequest) => { const h = req.headers[CONFIRMATION_HEA
  * until the response is sent, so concurrent completions never race; a cart that already has its order replays it (no token needed).
  */
 export async function checkoutRevalidationGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
-  if (!customerAuthV2()) return next()
   const cartId = req.params.id
   try {
+    if (!(await customerAuthV2ForCart(req.scope, cartId))) return next()
     await withLock(req.scope, `checkout-complete:${cartId}`, async () => {
       if (await cartHasOrder(req.scope, cartId)) return next()
       await verifyConfirmation(req.scope, cartId, customerOf(req), tokenOf(req))
@@ -238,10 +238,11 @@ export async function checkoutRevalidationGuard(req: MedusaRequest, res: MedusaR
 
 /** POST /store/payment-collections/:id/payment-sessions: the confirmed snapshot must hold before any session (so before any gateway takes money). */
 export async function checkoutRevalidationSessionGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
-  if (!customerAuthV2()) return next()
+  if (customerAuthV2Mode() === "off") return next()
   try {
     const cartId = await cartOfPaymentCollection(req.scope, req.params.id)
     if (!cartId) return next() // a booking deposit: not a cart checkout
+    if (!(await customerAuthV2ForCart(req.scope, cartId))) return next()
     await verifyConfirmation(req.scope, cartId, customerOf(req), tokenOf(req))
     next()
   } catch (e) {

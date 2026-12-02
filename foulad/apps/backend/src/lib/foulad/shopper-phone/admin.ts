@@ -7,7 +7,7 @@ import { serverKeyConfigured } from "./identity-toolkit"
 import { closeBreaker, settingsHistory, updatePhoneSmsSettings, type PhoneSmsSettings } from "./settings"
 import { ensureKeyLockdown } from "./key-probe"
 import { smsPlanUsage } from "./sms-cap"
-import { customerAuthV2 } from "../customer-auth-v2"
+import { customerAuthV2Mode } from "../customer-auth-v2"
 
 /**
  * Platform-admin view of shopper phone SMS (routes under /admin/sedra/shopper-phone, platform administrators only).
@@ -46,7 +46,7 @@ export async function phoneSmsOverview(c: C, env = process.env, recheck = false)
       month: { month, sent: n[`g:m:${month}`] ?? 0, limit: settings.monthly_limit, by_country: monthRows },
     },
     // D15 (flag on): the owner's plan (500 a month, 25 a day) with the 50/80/100% thresholds; the alerts are recorded once a month.
-    ...(customerAuthV2() ? { plan: smsPlanUsage(n[`g:m:${month}`] ?? 0) } : {}),
+    ...(customerAuthV2Mode() !== "off" ? { plan: smsPlanUsage(n[`g:m:${month}`] ?? 0) } : {}),
     estimated_cost: {
       label: "estimate",
       currency: "USD",

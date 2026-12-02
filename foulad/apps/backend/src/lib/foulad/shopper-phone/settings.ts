@@ -2,7 +2,7 @@ import { z } from "zod"
 import { ONBOARDING_MODULE } from "../../../modules/onboarding"
 import { FouladError } from "../errors"
 import { rootContainer } from "../root-container"
-import { customerAuthV2 } from "../customer-auth-v2"
+import { customerAuthV2Mode } from "../customer-auth-v2"
 import { capSmsSettings, smsCapViolation } from "./sms-cap"
 
 /**
@@ -128,7 +128,8 @@ export async function loadPhoneSmsSettings(c: C): Promise<{ settings: PhoneSmsSe
   // D15 (flag on): the owner's plan is enforced here, on every send: at most 25 SMS a day and 500 a month, whatever the stored
   // values say (sms-cap.ts). Without a stored value the plan limits are the defaults.
   const merged = { ...PHONE_SMS_DEFAULTS, ...stored }
-  const settings = customerAuthV2() ? capSmsSettings(merged, stored) : merged
+  // The cap applies whenever the switch is not off ("1" or "qa"): SMS spending is platform-wide, so qa mode never loosens it.
+  const settings = customerAuthV2Mode() !== "off" ? capSmsSettings(merged, stored) : merged
   // Settings saved before the unattributed share existed take its default (60), which may exceed half of a lowered
   // daily cap. Enforce the bound here too, so sending and later admin saves always see at most half the day.
   settings.assessments_unattributed_per_day = Math.min(settings.assessments_unattributed_per_day, Math.floor(settings.assessments_per_day / 2))
@@ -153,7 +154,7 @@ export async function updatePhoneSmsSettings(c: C, actorId: string, patch: Parti
   if (!p.success) throw new FouladError("invalid_input", "Invalid phone SMS settings", z.treeifyError(p.error))
   const { settings } = await loadPhoneSmsSettings(c)
   const next = PhoneSmsSettingsSchema.parse({ ...settings, ...p.data })
-  if (customerAuthV2()) { const v = smsCapViolation(next); if (v) throw new FouladError("invalid_input", v.message, { reason: "sms_cap_exceeded", ...v.details }) }
+  if (customerAuthV2Mode() !== "off") { const v = smsCapViolation(next); if (v) throw new FouladError("invalid_input", v.message, { reason: "sms_cap_exceeded", ...v.details }) }
   if (next.daily_limit > next.monthly_limit) throw new FouladError("invalid_input", "The daily limit cannot exceed the monthly limit", { reason: "daily_above_monthly" })
   if (next.assessments_per_day > next.assessments_per_month) throw new FouladError("invalid_input", "The daily assessment cap cannot exceed the monthly one", { reason: "daily_above_monthly" })
   if (next.assessments_unattributed_per_day * 2 > next.assessments_per_day) throw new FouladError("invalid_input", "Requests without a verified IP may use at most half of the daily assessment cap", { reason: "unattributed_share_too_large" })

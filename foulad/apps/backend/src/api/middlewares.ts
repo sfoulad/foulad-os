@@ -15,6 +15,7 @@ import { deliveryAddressCheck } from "../lib/foulad/address/delivery"
 import { assertQaBookingPaymentAllowed, assertQaCheckoutAllowed } from "../lib/foulad/qa-customer"
 import { adminInviteEmailGuard } from "../lib/foulad/admin-invite-guard"
 import { customerTokenRefresh } from "../lib/foulad/customer-token-refresh"
+import { qaContextMiddleware } from "../lib/foulad/qa-context"
 import { markSessionEmail, phoneCartTransfer, phoneCheckoutEmailGuard } from "../lib/foulad/phone-checkout-email"
 import { phoneSessionCartRedaction, phoneSessionGuard, type PhoneGate } from "../lib/foulad/step-up"
 import { storeCustomerMetadataGuard, storeCustomerTokenGuard } from "../lib/foulad/store-customer-metadata-guard"
@@ -250,6 +251,9 @@ export default defineMiddlewares({
   routes: [
     // Payment providers (inside the payment module) need the application container; see lib/foulad/root-container.
     { matcher: "*", middlewares: [(req: any, _res: any, next: any) => { setRootContainer(req.scope); next() }] },
+    // D15 qa mode (SEDRA_CUSTOMER_AUTH_V2=qa): puts store requests of a flagged test business, and central requests with a valid QA link,
+    // in the QA context (lib/foulad/qa-context.ts). A no-op in every other mode.
+    { matcher: "*", middlewares: [qaContextMiddleware] },
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
     // Customer token refresh keeps auth_time and a phone session's window (sf_since); other tokens use Medusa's route.
     { matcher: "/auth/token/refresh", methods: ["POST"], middlewares: [customerTokenRefresh] },

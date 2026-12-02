@@ -6,7 +6,8 @@ import { assertDeliveryOptionsUsable, isDeliveryOptionRefusal, type DeliveryOpti
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { assertCartEmailAllowed } from "../../lib/foulad/phone-checkout-email"
 import { assertStillConfirmed } from "../../lib/foulad/checkout-confirmation"
-import { customerAuthV2 } from "../../lib/foulad/customer-auth-v2"
+import { assertQaCheckoutAllowed } from "../../lib/foulad/qa-customer"
+import { customerAuthV2ForCart } from "../../lib/foulad/customer-auth-v2"
 
 /** The cart already became an order (webhook redelivery, retry): completion returns that order, nothing new is placed. */
 async function alreadyCompleted(container: any, id: string) {
@@ -35,13 +36,15 @@ export async function validateCartCompletion({ input, cart }: { input: any; cart
     if (/checkout_email_required/.test(String(e?.message))) await recordEmailRefusal(container, id)
     throw e
   }
+  // A QA identity (a Firebase test number, a QA sign-in) completes carts of test businesses only, also by webhook (every flag mode).
+  await assertQaCheckoutAllowed(container, id).catch((e: any) => { throw new MedusaError(MedusaError.Types.NOT_ALLOWED, `${e?.message ?? e} Reason: qa_identity_test_businesses_only`) })
   const r = await cartSignInCheck(container, id)
   if (!r.ok) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, signInRefusalMessage(r.reason))
   // D15 criterion 8 (flag on): the cart must still match what the shopper confirmed, and the payment amount must equal the total.
   // A change between the HTTP guard and this point (a concurrent price change) aborts the completion: no order, reconfirmation.
   try {
     // In-person device vending carts are created and completed by Core for a device (no shopper to confirm).
-    if (customerAuthV2() && !(await isDeviceVendCart(container, id))) await assertStillConfirmed(container, id)
+    if ((await customerAuthV2ForCart(container, id)) && !(await isDeviceVendCart(container, id))) await assertStillConfirmed(container, id)
   } catch (e: any) {
     throw new MedusaError(MedusaError.Types.NOT_ALLOWED, String(e?.message ?? e))
   }

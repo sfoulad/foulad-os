@@ -24,16 +24,16 @@ const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex")
 const guestBooking = (over: any = {}) => ({ id: "bkg_1", tenant_id: "ten_1", status: "hold", payment_mode: "deposit", customer_id: null, guest: { name: "Sam", token_hash: sha("tok") }, payment_collection_id: "pc_book", deposit_amount: "5", currency_code: "bhd", ...over })
 
 describe("assertBookingPayer", () => {
-  it("flag off: nobody is required", () => {
-    expect(() => assertBookingPayer(guestBooking(), null)).not.toThrow()
+  it("flag off: nobody is required", async () => {
+    await expect(assertBookingPayer({}, guestBooking(), null)).resolves.toBeUndefined()
   })
-  it("flag on: a deposit or full payment needs the signed-in owner; free bookings stay open to guests", () => {
+  it("flag on: a deposit or full payment needs the signed-in owner; free bookings stay open to guests", async () => {
     process.env[FLAG] = "1"
-    expect(() => assertBookingPayer(guestBooking(), null)).toThrow(expect.objectContaining({ code: "unauthenticated", details: expect.objectContaining({ reason: "sign_in_required" }) }))
-    expect(() => assertBookingPayer(guestBooking({ payment_mode: "full" }), null)).toThrow()
-    expect(() => assertBookingPayer(guestBooking({ customer_id: "cus_1" }), "cus_1")).not.toThrow()
-    expect(() => assertBookingPayer(guestBooking({ customer_id: "cus_1" }), "cus_2")).toThrow(expect.objectContaining({ code: "not_found" }))
-    expect(() => assertBookingPayer(guestBooking({ payment_mode: "none" }), null)).not.toThrow()
+    await expect(assertBookingPayer({}, guestBooking(), null)).rejects.toMatchObject({ code: "unauthenticated", details: expect.objectContaining({ reason: "sign_in_required" }) })
+    await expect(assertBookingPayer({}, guestBooking({ payment_mode: "full" }), null)).rejects.toBeDefined()
+    await expect(assertBookingPayer({}, guestBooking({ customer_id: "cus_1" }), "cus_1")).resolves.toBeUndefined()
+    await expect(assertBookingPayer({}, guestBooking({ customer_id: "cus_1" }), "cus_2")).rejects.toMatchObject({ code: "not_found" })
+    await expect(assertBookingPayer({}, guestBooking({ payment_mode: "none" }), null)).resolves.toBeUndefined()
     expect(needsPayment({ payment_mode: "none" })).toBe(false)
   })
 })

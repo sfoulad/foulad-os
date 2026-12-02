@@ -1,6 +1,6 @@
 import { getCountryCallingCode, parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js/max"
 import { FouladError } from "../errors"
-import { customerAuthV2 } from "../customer-auth-v2"
+import { customerAuthV2Platform } from "../customer-auth-v2"
 
 /**
  * Countries where Sedra sends shopper sign-in SMS (owner decision 2026-11-30). Every other country is refused by
@@ -32,7 +32,7 @@ const BY_ISO = new Map(PHONE_COUNTRIES.map((c) => [c.iso2, c]))
  * Bahrain (+973) only. Every other country, the other GCC ones included, is added only by the platform-admin setting `extra_countries`
  * (none by default). Flag off: the six GCC countries, unchanged.
  */
-const baseCountries = (): PhoneCountry[] => (customerAuthV2() ? PHONE_COUNTRIES.filter((c) => c.iso2 === DEFAULT_PHONE_COUNTRY) : PHONE_COUNTRIES)
+const baseCountries = (): PhoneCountry[] => (customerAuthV2Platform() ? PHONE_COUNTRIES.filter((c) => c.iso2 === DEFAULT_PHONE_COUNTRY) : PHONE_COUNTRIES)
 /**
  * International numbers (D15, ADR 0019 slice 3). The six GCC countries above are always supported. Any other country is
  * supported only when a platform administrator lists it in the SMS settings (`extra_countries`), because every country

@@ -2,11 +2,13 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { writeTenantSettingKeys } from "./tenant-settings"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { DEVICE_MODULE } from "../../modules/device"
-import { tenantsOfCart } from "./onboarding/commercial-gate"
 import { customerHasVerifiedContact, identitiesOf } from "./customer-auth"
 import { customerAuthStatus, offeredSignInMethods } from "./customer-auth-status"
 import { FouladError, REASON_USER_MESSAGE } from "./errors"
-import { customerAuthV2 } from "./customer-auth-v2"
+import { cartTenantIds, customerAuthV2ForTenant, customerAuthV2ForTenants, customerAuthV2ForTenantId, customerAuthV2Mode } from "./customer-auth-v2"
+import { isFlaggedTestBusiness } from "./production-metrics"
+
+export { isFlaggedTestBusiness }
 
 /**
  * Checkout authentication policy (ADR 0016): a Core rule, enforced for every channel on payment-session creation,
@@ -27,7 +29,8 @@ import { customerAuthV2 } from "./customer-auth-v2"
  *    account is refused with "contact_unverified" until the shopper verifies one. Only methods operational for
  *    production shoppers count (liveSignInMethods = offeredSignInMethods; test-number-only phone does not). Requiring sign-in while
  *    none is operational is refused (no_eligible_sign_in_method); existing settings are never rewritten.
- * 5. Customer authentication v2 (D15, ADR 0019; release flag SEDRA_CUSTOMER_AUTH_V2=1, default off, customer-auth-v2.ts)
+ * 5. Customer authentication v2 (D15, ADR 0019; release flag SEDRA_CUSTOMER_AUTH_V2=1, default off, customer-auth-v2.ts; "qa" applies it
+ *    only to businesses flagged settings.test_business and to carts made up only of them, a real business is unchanged)
  *    supersedes points 1 and 4's guest allowance: every cart needs an authenticated customer with a verified contact,
  *    whatever the business's guest_checkout setting says (it cannot be turned on again), a cart that belongs to no
  *    business is held to the same rule, and email codes and passwords are no longer sign-in methods for customers
@@ -42,7 +45,7 @@ const settingsOf = (t: any) => (typeof t?.settings === "string" ? JSON.parse(t.s
  * Whether a new shopper can satisfy a requirement: an operational sign-in method that verifies a contact (email code,
  * Google, Apple, or production phone codes). `m` is always the operational set (liveSignInMethods).
  */
-const anyMethod = (m: SignInMethods, v2 = customerAuthV2()) => (v2 ? m.apple || m.google || m.phone : m.email || m.apple || m.google || (PHONE_SIGN_IN_ON_WEB && m.phone))
+const anyMethod = (m: SignInMethods, v2 = false) => (v2 ? m.apple || m.google || m.phone : m.email || m.apple || m.google || (PHONE_SIGN_IN_ON_WEB && m.phone))
 
 /**
  * Whether phone counts towards a requirement being satisfiable (`sign_in_available`). The Sedra web storefront has
@@ -65,8 +68,9 @@ export function platformDefaultRequiresSignIn(env: Record<string, string | undef
  */
 export function liveSignInMethods(env: Record<string, string | undefined> = process.env): SignInMethods {
   const m = offeredSignInMethods(env)
-  // v2: email is not a customer sign-in method (the merchant email code keeps its own status and routes).
-  return customerAuthV2(env) ? { ...m, email: false } : m
+  // v2 ("1" only here): email is not a customer sign-in method (the merchant email code keeps its own status and routes).
+  // In qa mode the same is applied per business (methodsForTenant), never to the platform-wide answer.
+  return customerAuthV2Mode(env) === "on" ? { ...m, email: false } : m
 }
 
 /**
@@ -79,7 +83,7 @@ export function liveSignInMethods(env: Record<string, string | undefined> = proc
  */
 export const PASSWORD_REGISTRATION_OPEN = true
 /** Whether password registration is open right now: never with customer authentication v2. */
-const passwordRegistrationOpen = () => PASSWORD_REGISTRATION_OPEN && !customerAuthV2()
+const passwordRegistrationOpen = (v2: boolean) => PASSWORD_REGISTRATION_OPEN && !v2
 
 type Bi = { en: string; ar: string }
 
@@ -170,17 +174,20 @@ export type CheckoutPolicy = ReturnType<typeof resolveCheckoutPolicy>
 /**
  * QA path (D15 slice 7, decided 2026-12-02): only a business flagged `settings.test_business === true` (the flag source of
  * qa-visibility.ts and production-metrics; never a handle prefix) may count a `test_only` phone method (Firebase test numbers, no
- * SMS cost) as live. A real business never does. Flag on only.
+ * SMS cost) as live. A real business never does. Applies only where D15 applies to that business (customerAuthV2ForTenant):
+ * email is not a customer method there, and the test-number phone method counts for a flagged test business.
  */
-export function isFlaggedTestBusiness(t: any) { return settingsOf(t).test_business === true }
-export function methodsForTenant(t: any, methods: SignInMethods, env: Record<string, string | undefined> = process.env): SignInMethods {
-  if (!customerAuthV2(env) || methods.phone || !isFlaggedTestBusiness(t)) return methods
+export function methodsForTenant(t: any, methods: SignInMethods, env: Record<string, string | undefined> = process.env, v2: boolean = customerAuthV2ForTenant(t, env)): SignInMethods {
+  if (!v2) return methods
+  const base = { ...methods, email: false }
+  if (base.phone || !isFlaggedTestBusiness(t)) return base
   const phone = customerAuthStatus(env).phone
-  return phone.status === "test_only" ? { ...methods, phone: true } : methods
+  return phone.status === "test_only" ? { ...base, phone: true } : base
 }
 
-export function checkoutPolicy(t: any, methods: SignInMethods = liveSignInMethods(), env: Record<string, string | undefined> = process.env): CheckoutPolicy {
-  return resolveCheckoutPolicy(settingsOf(t), methodsForTenant(t, methods, env), platformDefaultRequiresSignIn(env), customerAuthV2(env))
+/** `v2`: whether D15 applies to this business; defaults to the business itself, a cart passes its own answer (every business in it must be a test business). */
+export function checkoutPolicy(t: any, methods: SignInMethods = liveSignInMethods(), env: Record<string, string | undefined> = process.env, v2: boolean = customerAuthV2ForTenant(t, env)): CheckoutPolicy {
+  return resolveCheckoutPolicy(settingsOf(t), methodsForTenant(t, methods, env, v2), platformDefaultRequiresSignIn(env), v2)
 }
 
 /**
@@ -191,13 +198,13 @@ export function checkoutPolicy(t: any, methods: SignInMethods = liveSignInMethod
  * carries a persistent warning.
  */
 export async function setGuestCheckout(c: any, tenantId: string, guest: boolean | null, methods: SignInMethods = liveSignInMethods()) {
-  // v2: guest checkout cannot be turned on, and requiring sign-in is the platform rule, so nothing is stored.
-  if (customerAuthV2()) {
+  // v2 (for this business): guest checkout cannot be turned on, and requiring sign-in is the platform rule, so nothing is stored.
+  if (await customerAuthV2ForTenantId(c, tenantId)) {
     if (guest === true) throw new FouladError("conflict", "Guest checkout is not available: every order needs a signed-in customer.", { reason: "guest_checkout_not_available" })
     return checkoutPolicy(await c.resolve(TENANT_MODULE).retrieveTenant(tenantId), methods)
   }
   // Decision 4: requiring sign-in is refused while no eligible method is operational (turning it off always works).
-  if (guest === false && !anyMethod(methods)) {
+  if (guest === false && !anyMethod(methods, false)) {
     throw new FouladError("conflict", CHECKOUT_AUTH_COPY.activation_refused.en, { reason: "no_eligible_sign_in_method", sign_in_methods: methods }, { ...CHECKOUT_AUTH_COPY.activation_refused })
   }
   const tenants = c.resolve(TENANT_MODULE)
@@ -225,31 +232,25 @@ export type CartCheckoutPolicy = CheckoutPolicy & {
  * dropping a vendor. This applies to every marketplace cart, also one where every business allows guests.
  * null when the cart belongs to no business (no-op).
  */
-/** Strict business list of a cart, with one retry of a failed (503 unavailable) marketplace listings read. */
-async function cartTenantsWithRetry(c: any, cartId: string): Promise<string[]> {
-  try {
-    return await tenantsOfCart(c, cartId, { strict: true })
-  } catch (e: any) {
-    if (e?.code !== "unavailable") throw e
-    return await tenantsOfCart(c, cartId, { strict: true })
-  }
-}
-
 export async function checkoutPolicyOfCart(c: any, cartId: string, methods: SignInMethods = liveSignInMethods()): Promise<CartCheckoutPolicy | null> {
-  const ids = await cartTenantsWithRetry(c, cartId)
-  // v2: a cart that belongs to no business is held to the platform rule too (otherwise it would complete as a guest).
-  if (!ids.length) return customerAuthV2() ? { ...resolveCheckoutPolicy({}, methods, true, true), tenant_ids: [], requiring: [] } : null
+  const ids = await cartTenantIds(c, cartId)
+  // v2 ("1" only): a cart that belongs to no business is held to the platform rule too (otherwise it would complete as a guest).
+  // In qa mode such a cart is not "made up of test businesses", so it stays as it was.
+  if (!ids.length) return customerAuthV2Mode() === "on" ? { ...resolveCheckoutPolicy({}, methods, true, true), tenant_ids: [], requiring: [] } : null
   const tenants = c.resolve(TENANT_MODULE)
+  const rows: any[] = []
+  for (const id of ids) rows.push(await tenants.retrieveTenant(id))
+  // One answer for the whole cart: with "qa", D15 applies only when EVERY business in it is a flagged test business.
+  const v2 = customerAuthV2ForTenants(rows)
   let chosen: CheckoutPolicy | null = null
   const requiring: CartCheckoutPolicy["requiring"] = []
-  for (const id of ids) {
-    const t = await tenants.retrieveTenant(id)
-    const p = checkoutPolicy(t, methods)
-    if (p.sign_in_required) requiring.push({ id: t.id ?? id, handle: t.handle, name: t.name })
+  rows.forEach((t, i) => {
+    const p = checkoutPolicy(t, methods, process.env, v2)
+    if (p.sign_in_required) requiring.push({ id: t.id ?? ids[i], handle: t.handle, name: t.name })
     // Strictest wins: a requirement beats none; then a business whose sign-in cannot be satisfied (a real business next to a test one).
     if (!chosen || (p.sign_in_required && !chosen.sign_in_required) || (p.sign_in_required && chosen.sign_in_required && chosen.sign_in_available && !p.sign_in_available)) chosen = p
-  }
-  return { ...(chosen as CheckoutPolicy), tenant_ids: ids, requiring }
+  })
+  return { ...(chosen as unknown as CheckoutPolicy), tenant_ids: ids, requiring }
 }
 
 const cartOwner = async (c: any, cartId: string) =>
@@ -270,15 +271,15 @@ const refusal = <R extends string>(policy: CheckoutPolicy, reason: R) => (policy
 export type SignInRefusalReason = "sign_in_required" | "cart_not_signed_in" | "sign_in_unavailable" | "contact_unverified"
 
 /** The account cart's owner has a verified contact (owner decisions 2-3, 2026-11-30; customer-auth.ts customerHasVerifiedContact). */
-const ownerContactVerified = async (c: any, cart: any, tenantIds: string[] = []) =>
-  (await customerHasVerifiedContact(c, String(cart.customer_id))) || (await qaPhoneContactVerified(c, String(cart.customer_id), tenantIds))
+const ownerContactVerified = async (c: any, cart: any, tenantIds: string[] = [], v2 = false) =>
+  (await customerHasVerifiedContact(c, String(cart.customer_id))) || (await qaPhoneContactVerified(c, String(cart.customer_id), tenantIds, v2))
 
 /**
  * QA path: a Firebase TEST number (no SMS was ever sent) verifies the contact only for carts whose businesses are ALL flagged
  * `settings.test_business` (flag on). A real business is never satisfied by a test number.
  */
-async function qaPhoneContactVerified(c: any, customerId: string, tenantIds: string[]) {
-  if (!customerAuthV2() || !tenantIds.length) return false
+async function qaPhoneContactVerified(c: any, customerId: string, tenantIds: string[], v2: boolean) {
+  if (!v2 || !tenantIds.length) return false
   const tenants = c.resolve(TENANT_MODULE)
   for (const id of tenantIds) if (!isFlaggedTestBusiness(await tenants.retrieveTenant(id))) return false
   return (await identitiesOf(c, customerId)).some((r) => r.provider === "sedra_phone" && r.user_metadata?.phone_test_number === true && !!r.user_metadata?.phone_verified_at)
@@ -295,7 +296,7 @@ export async function mayCompleteCart(c: any, cartId: string, policy: CheckoutPo
   if (!customerId) return { ok: false, reason: refusal(policy, "sign_in_required") }
   const cart = await cartOwner(c, cartId)
   if (!cart || cart.customer_id !== customerId || !cart.customer?.has_account) return { ok: false, reason: refusal(policy, "cart_not_signed_in") }
-  if (!(await ownerContactVerified(c, cart, (policy as any).tenant_ids ?? []))) return { ok: false, reason: "contact_unverified" }
+  if (!(await ownerContactVerified(c, cart, (policy as any).tenant_ids ?? [], policy.customer_auth_v2))) return { ok: false, reason: "contact_unverified" }
   return { ok: true }
 }
 
@@ -309,7 +310,7 @@ export async function cartSignInCheck(c: any, cartId: string): Promise<{ ok: tru
   const policy = await checkoutPolicyOfCart(c, cartId)
   if (!policy || !policy.sign_in_required) return { ok: true, policy }
   const cart = await cartOwner(c, cartId)
-  if (cart?.customer_id && cart.customer?.has_account && (await ownerContactVerified(c, cart, policy.tenant_ids ?? []))) return { ok: true, policy }
+  if (cart?.customer_id && cart.customer?.has_account && (await ownerContactVerified(c, cart, policy.tenant_ids ?? [], policy.customer_auth_v2))) return { ok: true, policy }
   if (await isDeviceVendCart(c, cartId)) return { ok: true, policy }
   if (cart?.customer_id && cart.customer?.has_account) return { ok: false, reason: "contact_unverified", policy }
   return { ok: false, reason: refusal(policy, "sign_in_required"), policy }
@@ -317,15 +318,16 @@ export async function cartSignInCheck(c: any, cartId: string): Promise<{ ok: tru
 
 /** Shown with a sign-in request while password registration is open and sign-in works (a password account must still verify). */
 function registrationNote(policy: CheckoutPolicy, reason: SignInRefusalReason | null): Bi | null {
-  return passwordRegistrationOpen() && policy.sign_in_available && reason === "sign_in_required" ? { ...CHECKOUT_AUTH_COPY.registration_note } : null
+  return passwordRegistrationOpen(policy.customer_auth_v2) && policy.sign_in_available && reason === "sign_in_required" ? { ...CHECKOUT_AUTH_COPY.registration_note } : null
 }
 
 /** Public, storefront-safe summary of a cart's checkout policy, for the requester (GET /store/sedra/carts/:id/checkout-policy). */
 export async function cartCheckoutNotice(c: any, cartId: string, customerId: string | null) {
   const policy = await checkoutPolicyOfCart(c, cartId)
   const sign_in_methods = policy?.sign_in_methods ?? liveSignInMethods()
+  const v2 = policy?.customer_auth_v2 ?? false
   if (!policy || !policy.sign_in_required) {
-    return { sign_in_required: false, sign_in_available: anyMethod(sign_in_methods), verified_contact_required: false, reason: null, businesses: [], sign_in_methods, password_registration: passwordRegistrationOpen(), customer_auth_v2: customerAuthV2(), may_checkout: true, refusal_reason: null, user_message: null, registration_note: null }
+    return { sign_in_required: false, sign_in_available: anyMethod(sign_in_methods, v2), verified_contact_required: false, reason: null, businesses: [], sign_in_methods, password_registration: passwordRegistrationOpen(v2), customer_auth_v2: v2, may_checkout: true, refusal_reason: null, user_message: null, registration_note: null }
   }
   const r = await mayCompleteCart(c, cartId, policy, customerId)
   const reason = !policy.sign_in_available ? "sign_in_unavailable" : policy.tenant_ids.length > 1 ? "marketplace_strictest" : "business_policy"
@@ -336,8 +338,8 @@ export async function cartCheckoutNotice(c: any, cartId: string, customerId: str
     reason: reason as "business_policy" | "marketplace_strictest" | "sign_in_unavailable",
     businesses: policy.requiring.map(({ handle, name }) => ({ handle, name })),
     sign_in_methods,
-    password_registration: passwordRegistrationOpen(),
-    customer_auth_v2: customerAuthV2(),
+    password_registration: passwordRegistrationOpen(v2),
+    customer_auth_v2: v2,
     may_checkout: r.ok,
     refusal_reason: r.ok ? null : r.reason,
     // What to tell this shopper (CHECKOUT_AUTH_COPY), so clients do not keep their own copy of the wording.
@@ -354,8 +356,8 @@ export async function cartCheckoutNotice(c: any, cartId: string, customerId: str
  * - sign_in_unavailable: 403 (no counted sign-in method is live; contact the store).
  * - contact_unverified: 403 (the signed-in owner's email is not proven; verify it with an email code, Google or Apple).
  */
-export function signInRefusal(reason: SignInRefusalReason, methods: SignInMethods, businesses?: { handle: string; name: string }[]) {
-  const details = { reason, sign_in_methods: methods, password_registration: passwordRegistrationOpen(), ...(businesses?.length ? { businesses } : {}) }
+export function signInRefusal(reason: SignInRefusalReason, methods: SignInMethods, businesses?: { handle: string; name: string }[], v2: boolean = customerAuthV2Mode() === "on") {
+  const details = { reason, sign_in_methods: methods, password_registration: passwordRegistrationOpen(v2), ...(businesses?.length ? { businesses } : {}) }
   const copy = CHECKOUT_AUTH_COPY.shopper[reason](methods)
   const unauth = reason === "sign_in_required"
   const error = new FouladError(unauth ? "unauthenticated" : "forbidden", copy.message, details).toJSON()
@@ -366,8 +368,8 @@ export function signInRefusal(reason: SignInRefusalReason, methods: SignInMethod
 }
 
 /** @deprecated use signInRefusal (status + body). Kept for callers of the 401 body. */
-export function signInRequiredBody(reason: SignInRefusalReason, methods: SignInMethods) {
-  return signInRefusal(reason, methods).body
+export function signInRequiredBody(reason: SignInRefusalReason, methods: SignInMethods, v2?: boolean) {
+  return signInRefusal(reason, methods, undefined, v2).body
 }
 
 /** Message for the completion hook (MedusaError, no HTTP response): the reason is machine-readable at the end. */

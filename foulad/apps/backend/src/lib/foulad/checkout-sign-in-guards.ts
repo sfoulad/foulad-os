@@ -2,7 +2,7 @@ import type { MedusaNextFunction, MedusaRequest, MedusaResponse } from "@medusaj
 import { sendError } from "./http"
 import { cartOfPaymentCollection } from "./onboarding/commercial-gate"
 import { checkoutPolicyOfCart, mayCompleteCart, signInRefusal } from "./checkout-policy"
-import { customerAuthV2 } from "./customer-auth-v2"
+import { customerAuthV2ForTenantId, customerAuthV2Mode } from "./customer-auth-v2"
 import { BOOKING_MODULE } from "../../modules/booking"
 import { liveSignInMethods } from "./checkout-policy"
 
@@ -25,7 +25,7 @@ export async function checkoutSignInGuard(req: MedusaRequest, res: MedusaRespons
     if (!policy || !policy.sign_in_required) return next()
     const r = await mayCompleteCart(req.scope, req.params.id, policy, requester(req))
     if (r.ok) return next()
-    const x = signInRefusal(r.reason, policy.sign_in_methods, policy.requiring.map(({ handle, name }) => ({ handle, name })))
+    const x = signInRefusal(r.reason, policy.sign_in_methods, policy.requiring.map(({ handle, name }) => ({ handle, name })), policy.customer_auth_v2)
     return res.status(x.status).json(x.body)
   } catch (e) {
     sendError(res, e)
@@ -45,10 +45,13 @@ export async function checkoutSignInSessionGuard(req: MedusaRequest, res: Medusa
     if (!cartId) {
       // D15 (flag on): a payment collection without a cart (a booking deposit, or anything else) is paid only by a signed-in
       // customer, and a booking's deposit only by the customer the booking belongs to. No guest payment bypass.
-      if (!customerAuthV2()) return next()
-      const who = requester(req)
-      if (!who) { const x = signInRefusal("sign_in_required", liveSignInMethods()); return res.status(x.status).json(x.body) }
+      // With the "qa" flag this applies only to a booking of a flagged test business; a collection that is no booking's, or a
+      // real business's booking, is left exactly as it was with the flag off.
+      if (customerAuthV2Mode() === "off") return next()
       const [b] = await (req.scope as any).resolve(BOOKING_MODULE).listBookings({ payment_collection_id: req.params.id }, { take: 1 })
+      if (customerAuthV2Mode() === "qa" && !(b && (await customerAuthV2ForTenantId(req.scope, b.tenant_id)))) return next()
+      const who = requester(req)
+      if (!who) { const x = signInRefusal("sign_in_required", liveSignInMethods(), undefined, true); return res.status(x.status).json(x.body) }
       // Deny by default: a collection with neither a cart nor a matching booking of this customer is nobody's to pay.
       if (!b || b.customer_id !== who) return res.status(404).json({ ok: false, status: "error", type: "not_found", code: "not_found", message: "Booking not found" })
       return next()
@@ -57,7 +60,7 @@ export async function checkoutSignInSessionGuard(req: MedusaRequest, res: Medusa
     if (!policy || !policy.sign_in_required) return next()
     const r = await mayCompleteCart(req.scope, cartId, policy, requester(req))
     if (r.ok) return next()
-    const x = signInRefusal(r.reason, policy.sign_in_methods, policy.requiring.map(({ handle, name }) => ({ handle, name })))
+    const x = signInRefusal(r.reason, policy.sign_in_methods, policy.requiring.map(({ handle, name }) => ({ handle, name })), policy.customer_auth_v2)
     return res.status(x.status).json(x.body)
   } catch (e) {
     sendError(res, e)

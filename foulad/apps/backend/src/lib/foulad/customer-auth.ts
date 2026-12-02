@@ -10,7 +10,7 @@ import { sendEmail } from "./email"
 import { isTestEmail } from "./test-accounts"
 import { QA_CUSTOMER_FLAG, testCredential } from "./qa-auth"
 import { customerAuthStatus, offeredSignInMethods } from "./customer-auth-status"
-import { customerAuthV2 } from "./customer-auth-v2"
+import { customerAuthV2, customerAuthV2Mode } from "./customer-auth-v2"
 import { jwtExpiresIn } from "./customer-session"
 import { assertEmailBudget } from "./email-budget"
 import { EMAIL_CODE_LIMITS, emailCodeSendCheck, emailCodeVerifyCheck, lockout, markVerifiedFrom, recordEmailCodeFailure } from "./email-code-limits"
@@ -65,7 +65,10 @@ export function customerProviders(env: Record<string, string | undefined> = proc
   // Customer authentication v2 (ADR 0019): email codes are not a customer method. Reported off so clients show nothing
   // (the merchant email code keeps its own status in customerAuthStatus and its own routes).
   if (customerAuthV2(env)) {
-    return { ...offeredSignInMethods(env), email: false, methods: { ...methods, email: { available: false, production: false, status: "off" as const, proves: "email" as const, reason: "not_offered_to_customers" as const } }, customer_auth_v2: true }
+    const offered = offeredSignInMethods(env)
+    // qa mode (a QA context only): phone counts while it works with Firebase test numbers alone (no SMS), so a test business's storefront can show it.
+    const qaPhone = customerAuthV2Mode(env) === "qa" && !offered.phone && methods.phone.status === "test_only"
+    return { ...offered, ...(qaPhone ? { phone: true } : {}), email: false, methods: { ...methods, email: { available: false, production: false, status: "off" as const, proves: "email" as const, reason: "not_offered_to_customers" as const } }, customer_auth_v2: true, ...(qaPhone ? { qa_test_numbers_only: true } : {}) }
   }
   return { ...offeredSignInMethods(env), methods, customer_auth_v2: false }
 }

@@ -1,5 +1,13 @@
 # Sedra changelog
 
+## Unreleased (D15 QA mode; Core and storefront, inert until the owner sets `SEDRA_CUSTOMER_AUTH_V2=qa`)
+
+- Core: `SEDRA_CUSTOMER_AUTH_V2` has a third value, `qa`: every D15 behaviour applies only to businesses flagged `settings.test_business = true`, to carts made up only of them, and to QA-context requests; every real business behaves exactly as with the switch off. `1` keeps its meaning; unset or `0` is off. Tests cover every D15 entry point per business kind and mode. See `docs/customers.md` "D15 QA mode".
+- Core, additive: `POST /sedra/app/qa/storefront-link` (platform admins and QA identities) issues a signed, expiring private link that opens one flagged test business's storefront; `GET /sedra/sites/resolve` honours it (`qa` query parameter) only for that business, `private, no-store`, `X-Robots-Tag: noindex`. `GET /sedra/customer/auth/providers` and `/auth/phone/config` add `qa_test_numbers_only` in a QA context. No existing field changes.
+- Core: the shopper SMS plan cap (25 a day, 500 a month) applies whenever the switch is not off. A session from a Firebase test number is marked a QA identity (also an existing account that signs in with one) and a test number is never linked to a real customer; cart completion by webhook also refuses a QA identity at a real business.
+- Storefront: the Worker carries the QA link cookie (`fos_qa`) to Core and serves QA pages `noindex, nofollow, noarchive` and `no-store`; the phone sign-in page shows the test-number form when Core says so. Public `wrangler.jsonc` vars `FIREBASE_WEB_APP_ID` and `FIREBASE_APP_CHECK_SITE_KEY` for every storefront environment (App Check stays not enforced).
+- Nothing in this change enables SMS, a payment provider or any production configuration.
+
 ## Unreleased (Sedra default theme: storefront theme and Theme Store; Core starter draft and Website Studio schema; contract)
 
 - Storefront and Theme Store, additive: the `sedra` theme (version 1, "Sedra" / «سيدرا») is the platform default and a released manifest, listed first in the Theme Store (`is_default: true`); the earlier themes keep their order in `website.schema` and keep working. Design language adopted from shadcn/ui as plain CSS (no framework, no client script): neutral tokens, a radius scale from one `radius`, hairline borders, restrained shadows, Inter and IBM Plex Sans Arabic, focus rings, button, input, card and sheet patterns, 44 px targets, one hero entrance (off under reduced motion). Original in-house SVG artwork per industry (`retail`, `cafe`, `beauty`, `services`, `fashion`), no photographs or third-party assets.
