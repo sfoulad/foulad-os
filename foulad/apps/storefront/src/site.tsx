@@ -237,7 +237,7 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
                 {list.map((x: any) => (
                   <li class="service">
                     <span class="grow"><strong><bdi>{loc(l, x.name, x.name_ar)}</bdi></strong>{x.description || x.description_ar ? <span class="small muted" style="display:block"><bdi>{loc(l, x.description, x.description_ar)}</bdi></span> : null}</span>
-                    {x.duration_min ? <span class="small muted">{fmt(ctx.t.minutes, x.duration_min)}</span> : null}
+                    {x.duration_min ? <span class="small muted">{fmt(ctx.t.minutes, Number(x.duration_min), ctx.locale)}</span> : null}
                     {x.price != null ? <span class="price">{money(Number(x.price), x.currency_code ?? ctx.tenant.currency_code ?? "bhd", l)}</span> : null}
                   </li>
                 ))}

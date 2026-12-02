@@ -11,14 +11,14 @@ const withPhotos = async () => {
 
 test("gallery: focusable named region, one anchor per photo, counter isolated left-to-right", async () => {
   const sf = await withPhotos()
-  for (const [lang, label] of [["en", "Photos"], ["ar", "الصور"]]) {
+  for (const [lang, label, d] of [["en", "Photos", "0123456789"], ["ar", "الصور", "٠١٢٣٤٥٦٧٨٩"]]) {
     const { html } = await sf.get("/products/lamp", { lang })
     assert.match(html, new RegExp(`<div class="pgallery" role="region" aria-label="${label}" tabindex="0">`))
     for (const n of [1, 2, 3]) {
       assert.match(html, new RegExp(`<figure id="m-${n}">`))
-      assert.match(html, new RegExp(`<a href="#m-${n}" aria-label="[^"]+ ${n} / 3">`))
+      assert.match(html, new RegExp(`<a href="#m-${n}" aria-label="[^"]+ ${d[n]} / ${d[3]}">`))
     }
-    assert.match(html, /<figcaption aria-hidden="true"><bdi dir="ltr">2 \/ 3<\/bdi><\/figcaption>/)
+    assert.match(html, new RegExp(`<figcaption aria-hidden="true"><bdi dir="ltr">${d[2]} / ${d[3]}</bdi></figcaption>`))
   }
 })
 
