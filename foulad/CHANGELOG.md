@@ -9,6 +9,10 @@
 - Tests: formatter unit tests (en and ar, no U+066B/U+066C for any currency), a Tajawal glyph-coverage check, and a Chromium test with iPhone 13 emulation (`npm run test:browser` in `apps/storefront`) that renders real Worker pages with Tajawal and asserts the separator has non-zero width and is drawn by Tajawal. Storefront golden files for Arabic themes were regenerated (digits and separator only).
 - Deploy: the storefront Worker needs a deploy for the price fix to reach shops (protected, owner approval). Backend, MCP gateway and legal-template changes ship with their normal deploys.
 
+## Unreleased (EG-001: engineering skills in cloud sessions)
+
+- Cloud sessions: the SessionStart hook reports `Sedra skills: N/5 pinned plugins installed (v1.13.0)`. The pinned skills are installed by the environment setup script, before Claude starts (`docs/environment-inventory.md`).
+
 ## Unreleased (D11 Living Workforce engine, wave 1)
 
 - One shared, server-side engine for every specialist (`lib/foulad/workforce`, module `foulad_workforce`, job
