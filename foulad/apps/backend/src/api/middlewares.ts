@@ -7,6 +7,7 @@ import { TenantScope } from "../lib/foulad/scope"
 import { recordLegacyUse, successorPath } from "../lib/foulad/legacy"
 import { setRootContainer } from "../lib/foulad/root-container"
 import { assertCartCommercial, cartOfPaymentCollection, isSandboxTestCart, tenantsOfCart } from "../lib/foulad/onboarding/commercial-gate"
+import { assertCartStoreOnline } from "../lib/foulad/website-availability"
 import { assertPaymentProviderAllowed, assertSandboxProviderAllowed, isSandboxProvider, testBusinessMayUseProvider } from "../lib/foulad/sandbox-only"
 import { sendError } from "../lib/foulad/http"
 import { BOOKING_MODULE } from "../modules/booking"
@@ -111,6 +112,8 @@ async function commercialCartGuard(req: MedusaRequest, res: MedusaResponse, next
       }
       return next()
     }
+    // Website taken offline (website.unpublish): no new payments or orders in its online store, test carts included.
+    await assertCartStoreOnline(req.scope, cartId, { allowPaid: req.path.endsWith("/complete") })
     if (req.path.endsWith("/complete") && (await isSandboxTestCart(req.scope, cartId))) return next()
     let tenants: string[] | undefined
     if (req.path.includes("/payment-sessions")) {

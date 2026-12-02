@@ -172,6 +172,7 @@ override either value by passing `severity` or `requires_action` to `notifyUsers
 | `platform_alert` | **critical** | false |
 | `qa_monitoring` | warning | false |
 | `website_schedule` (scheduled website publish) | info when published; warning when void (`reason: "snapshot_changed"`); **critical** when failed | false |
+| `website_status` (website taken offline or brought back) | warning when `event: "unpublished"`; info when `"republished"` | false |
 | `campaign` with `status: "failed"` | **critical** | **true** until a person retries, edits or cancels the campaign |
 | `campaign` with `status: "reverted_to_draft"` | warning | false |
 | `customer_request` | info | **true** until a person reviews, accepts, declines or resolves the request (or cancels the order) |
@@ -216,6 +217,7 @@ Clearing is best-effort. It never fails the decision itself.
 | `platform_alert` | `platform_alert` | alert name | none |
 | `qa_monitoring` | `qa_monitoring` | null | none |
 | `website_schedule` | `website` | tenant id | none (`data.schedule_id`, `data.reason`) |
+| `website_status` | `website` | tenant id | none (`data.event`, `data.version`, `data.schedule_id` when a schedule was voided) |
 | `campaign` (sender `marketing`) | `campaign` | campaign id | none |
 | `campaign_opportunity` (sender `marketing`; sent from D6) | `campaign_opportunity` | opportunity id | none |
 | `customer_request` (sender `sales` for cancellations, `support` for returns) | `customer_request` | request id | none (`data.order_id`, `data.kind`, `data.sender_role`, `data.text.{en,ar}`) |

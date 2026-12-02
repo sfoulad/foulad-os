@@ -64,6 +64,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET website": { capability: "website.get" }, "GET website/address": { capability: "website.status" }, "POST website/address": { exempt: EX.address },
   "GET website/diff": { capability: "website.diff" }, "POST website/draft": { capability: "website.update_draft" }, "POST website/draft/discard": { capability: "website.discard_draft" },
   "POST website/preview-token": { capability: "website.preview_link" }, "POST website/publish": { capability: "website.publish" }, "POST website/rollback": { capability: "website.rollback" },
+  "POST website/unpublish": { capability: "website.unpublish" }, "POST website/republish": { capability: "website.republish" },
   "GET website/versions": { capability: "website.versions.list" },
   "GET website/themes": { capability: "website.themes.list" }, "GET website/themes/[id]": { capability: "website.themes.get" },
   "PUT website/themes/[id]/favourite": { capability: "website.themes.favourite" }, "DELETE website/themes/[id]/favourite": { capability: "website.themes.favourite" },

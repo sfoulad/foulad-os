@@ -2,6 +2,7 @@ import { MedusaError } from "@medusajs/framework/utils"
 import { FouladError } from "../errors"
 import { assertCartCommercial, assertCartSandboxAllowed, isSandboxTestCart } from "../onboarding/commercial-gate"
 import { deliveryAddressCheck } from "./delivery"
+import { assertCartStoreOnline } from "../website-availability"
 
 type C = any
 
@@ -23,6 +24,13 @@ export async function assertCartMayComplete(c: C, cartId: string) {
     await assertCartSandboxAllowed(c, cartId)
   } catch (e) {
     if (e instanceof FouladError) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, `${e.message}. Reason: ${(e.details as any)?.reason ?? e.code}`)
+    throw e
+  }
+  // Website taken offline: no new orders, except a cart whose payment was already authorized (no charge without order).
+  try {
+    await assertCartStoreOnline(c, cartId, { allowPaid: true })
+  } catch (e) {
+    if (e instanceof FouladError) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, `${e.message} Reason: website_unpublished`)
     throw e
   }
   if (!(await isSandboxTestCart(c, cartId))) {

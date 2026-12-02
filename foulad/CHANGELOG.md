@@ -1,5 +1,16 @@
 # Sedra changelog
 
+## Unreleased (website unpublish and republish, D8)
+
+- A merchant can take the published website offline and bring it back exactly as it was: `POST website/unpublish` and `POST website/republish` (owner in the app, like publishing; `dry_run` supported), capabilities `website.unpublish` and `website.republish` (sensitive: AI assistants only create an approval request, shown as the existing `website_publish` review). Contract: `docs/contracts/website-unpublish.md`.
+- Nothing is lost: the published version, the draft and the version history are kept; republish shows the last published version again without creating a version. A person's publish or rollback while offline also brings the website back.
+- Storefront: while offline every public page is a minimal, bilingual (en/ar), mobile-first "temporarily closed" page with the business's name, logo and contact details; HTTP 503 with `Retry-After: 3600`, `no-store`, `noindex` (temporary closure keeps the store's search ranking). Account and order pages stay available. `GET /store/sedra/site` adds `published_state: "unpublished"` and `unavailable` in that state only.
+- Checkout and bookings: payment sessions, cart completion (also by payment webhook) and website bookings of an offline store are refused (403 `website_unpublished`). A cart already paid before the website went offline still completes. Vending machines, staff-made orders and marketplaces are not affected.
+- Scheduled publish: unpublishing voids a pending schedule (`outcome.reason: website_unpublished`, audited); scheduling while offline is refused; the job voids a due schedule that raced an unpublish (publish refuses it with a compare-and-swap).
+- Reads: `published_state` (`live` | `unpublished` | `never_published`), `unpublished_at`, `unpublished_by` on `GET website`, `website.get`, `website.status` (whose `published` is false while offline).
+- Notifications: new type `website_status` (target `website`). Audit rows `website.unpublish` / `website.republish`.
+- Migration `Migration20261201160247` (`foulad_website`): nullable columns `unpublished_at`, `unpublished_by`.
+
 ## Unreleased (central merchant business profile, D10)
 
 - One business profile per business, the single source of truth for its public identity: trading name, legal name,
