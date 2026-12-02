@@ -233,7 +233,8 @@ export async function experienceFor(container: any, actor: Actor, tenantId: stri
     screens: [...new Set(screens)],
     active_modules: modules.filter((m) => m.active).map((m) => m.id),
     sales_channels: await channelsFor(container, tenant, modules),
-    entitlements: { plan: entitlements.plan, features: entitlements.features, limits: entitlements.limits },
+    // Vendor seats see what the plan allows (features, limits) but not which subscription the business is on.
+    entitlements: { plan: vendorId ? null : entitlements.plan, features: entitlements.features, limits: entitlements.limits },
     // Additive: the business's roles; operator mode is reported apart from marketplace participation.
     business_roles: await businessRoles(container, tenant, modules),
     marketplace_operator: await operatorOf(container, tenant, modules),

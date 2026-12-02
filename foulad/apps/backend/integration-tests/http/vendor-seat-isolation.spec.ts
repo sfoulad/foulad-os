@@ -202,7 +202,17 @@ medusaIntegrationTestRunner({
           expect({ status: check.status, code: check.data?.error?.code ?? check.data?.code }).toEqual({ status: 403, code: "forbidden" })
         }
         // What a vendor seat legitimately uses stays available.
-        expect((await api.get(`/sedra/app/businesses/${handle}/experience`, hv)).status).toBe(200)
+        const exp = await api.get(`/sedra/app/businesses/${handle}/experience`, hv)
+        expect(exp.status).toBe(200)
+        // Plan capabilities and limits stay; subscription identity, pricing, billing and payment information do not.
+        expect(exp.data.entitlements.plan).toBeNull()
+        expect(exp.data.entitlements).toHaveProperty("features")
+        expect(exp.data.entitlements).toHaveProperty("limits")
+        expect(JSON.stringify(exp.data)).not.toMatch(/price|billing|invoice|subscription|payment_method|past_due/i)
+        expect((await api.get(`/sedra/app/businesses/${handle}/experience`, hm)).data.entitlements).toHaveProperty("plan")
+        const cfg: any = await run(seatA(), "tenant.config.get", {})
+        expect(cfg.data.settings.payment_providers).toEqual([])
+        expect(JSON.stringify(cfg.data)).not.toMatch(/billing|invoice|subscription|payment_method/i)
 
         // The vendor's dashboard stays available and carries no sales figures.
         const dash = await api.get(`/sedra/app/businesses/${handle}/dashboard`, hv)
