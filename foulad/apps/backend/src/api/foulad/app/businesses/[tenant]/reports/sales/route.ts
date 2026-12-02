@@ -1,5 +1,5 @@
 import { appRoute } from "../../../../_route"
-import { tenantFor } from "../../../../../../../lib/foulad/tenant-access"
+import { assertNotVendorSeat, tenantFor } from "../../../../../../../lib/foulad/tenant-access"
 import { parseFilters, salesReport } from "../../../../../../../lib/foulad/reporting"
 import { withExpenses } from "../../../../../../../lib/foulad/expenses"
 
@@ -10,6 +10,7 @@ import { withExpenses } from "../../../../../../../lib/foulad/expenses"
  */
 export const GET = appRoute({ limit: 60 }, async (req, _b, ctx) => {
   const t = await tenantFor(req.scope, ctx!.actor, req.params.tenant)
+  assertNotVendorSeat(ctx!.actor, t.id) // business-wide figures: not for marketplace vendor seats
   const f = await parseFilters(req.scope, { ...(req.query as any), tenant: undefined, timezone: (req.query as any).timezone ?? t.timezone }, t.id)
   return withExpenses(req.scope, ctx!.actor, t, f, await salesReport(req.scope, f))
 })
