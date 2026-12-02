@@ -3,8 +3,9 @@ import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { FouladError } from "./errors"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { asciiEmail, ilikeExact } from "./identity-policy"
-import { consumeEmailCode, customerHasVerifiedContact, identitiesOf, mintCustomerToken, normEmail, provenHolderOf, requireRecentCustomerSignIn, startEmailSignIn } from "./customer-auth"
-import { withLock } from "./onboarding/kv"
+import { consumeEmailCode, customerEmailProven, customerHasVerifiedContact, identitiesOf, mintCustomerToken, normEmail, provenHolderOf, requireRecentCustomerSignIn, startEmailSignIn } from "./customer-auth"
+import { emailCodeVerifyCheck, recordEmailCodeFailure } from "./email-code-limits"
+import { kvCount, kvIncrLocked, withLock } from "./onboarding/kv"
 import { customerAuthV2 } from "./customer-auth-v2"
 import { maskPhone } from "./redact"
 
@@ -25,6 +26,12 @@ import { maskPhone } from "./redact"
 type C = any
 const pg = (c: C) => c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex")
+/** Wrong proofs (password or code) for one earlier account, from any connection, before it is locked for a day. Durable (shared cache, fail closed). */
+export const CLAIM_FAILURES_PER_TARGET_PER_DAY = 10
+const failKey = (email: string) => `sedra:claim:fail:${sha(email)}`
+const locked = () => new FouladError("rate_limited", "Too many attempts to claim this account. Try again tomorrow.", { reason: "claim_locked", retry_after_ms: 86_400_000 }, {
+  en: "Too many attempts to claim this account. Try again tomorrow.", ar: "محاولات كثيرة لاسترداد هذا الحساب. حاول مرة أخرى غدًا.",
+})
 
 export type ClaimProof = { kind: "password"; email: string; password: string } | { kind: "email_code"; email: string; code: string }
 
@@ -44,41 +51,57 @@ export async function startClaimEmailCode(c: C, emailRaw: string, locale: "en" |
   if (!customerAuthV2()) throw notAvailable()
   const email = normEmail(emailRaw)
   const target = asciiEmail(email) ? await accountOfEmail(c, email) : null
-  // Same answer (and the same rate limits) whether or not an account exists: a code is only sent when one does.
-  if (!target) return { sent: true, expires_in: 600 }
+  // Same answer (and the same rate limits) whether or not an account exists: a code is only sent when one exists AND its address is
+  // proven (see accountOfEmail: an unproven password registration never receives a claim code).
+  if (!target?.proven) return { sent: true, expires_in: 600 }
   const out = await startEmailSignIn(c, email, locale, null, "claim", ip)
   return { sent: true, expires_in: out.expires_in }
 }
 
-/** The registered account an address belongs to: the account's own email, or an email one of its methods proved. */
-async function accountOfEmail(c: C, email: string): Promise<string | null> {
+/**
+ * The registered account an address belongs to, and whether that address is PROVEN to be its holder's. A proven holder (an email code or an
+ * authoritative provider email on one of its methods) always wins over an account that merely registered the address with a password:
+ * a stock email-and-password registration is unverified and can be a pre-registration by someone else (account pre-hijacking), so a
+ * mailed code alone never moves a new sign-in into it.
+ */
+async function accountOfEmail(c: C, email: string): Promise<{ id: string; proven: boolean } | null> {
+  const holder = await provenHolderOf(c, email, "")
+  if (holder) return { id: holder, proven: true }
   const [cu] = await c.resolve(Modules.CUSTOMER).listCustomers({ email: { $ilike: ilikeExact(email) }, has_account: true }, { take: 1 })
-  if (cu && !/\.invalid$/i.test(String(cu.email))) return cu.id as string
-  return provenHolderOf(c, email, "")
+  if (cu && !/\.invalid$/i.test(String(cu.email))) return { id: cu.id as string, proven: await customerEmailProven(c, cu) }
+  return null
 }
 
-/** Proof of the old account: its customer id, or a refusal. */
+/** Proof of the old account: its customer id, or a refusal. Wrong proofs are counted per target account (durable) and per (address, connection). */
 async function proveOldAccount(c: C, proof: ClaimProof, ip?: string | null): Promise<string> {
   const email = normEmail(proof.email)
   if (!asciiEmail(email)) throw proofFailed()
+  // Lockout first: any connection, one earlier account. Then the per (address, connection) limit shared with the email-code path.
+  if ((await kvCount(c, failKey(email), true)) >= CLAIM_FAILURES_PER_TARGET_PER_DAY) throw locked()
+  await emailCodeVerifyCheck(c, "claim", email, ip)
+  const fail = async () => { await kvIncrLocked(c, failKey(email), 86_400, true); await recordEmailCodeFailure(c, "claim", email, ip); return proofFailed() }
   if (proof.kind === "password") {
     let out: any
     try {
       out = await c.resolve(Modules.AUTH).authenticate("emailpass", { url: "", headers: {}, query: {}, body: { email, password: proof.password }, protocol: "https" })
-    } catch { throw proofFailed() }
+    } catch { throw await fail() }
     const id = out?.success ? out.authIdentity?.app_metadata?.customer_id : null
-    if (!id) throw proofFailed()
+    if (!id) throw await fail()
     return id as string
   }
   // consumeEmailCode counts and limits failed codes per address and IP (email-code-limits.ts).
   let verified: string
   try { verified = (await consumeEmailCode(c, email, proof.code, "claim", ip)).email } catch (e: any) {
     if (e?.code === "rate_limited") throw e
-    throw proofFailed()
+    throw await fail()
   }
-  const id = await accountOfEmail(c, verified)
-  if (!id) throw proofFailed()
-  return id
+  const target = await accountOfEmail(c, verified)
+  if (!target) throw await fail()
+  // A mailed code proves the MAILBOX, not that the account is its owner's: refused for an account whose address nobody proved.
+  if (!target.proven) throw new FouladError("forbidden", "This account's email address was never verified, so a code cannot claim it.", { reason: "claim_email_unproven" }, {
+    en: "This account's email address was never verified, so an emailed code cannot connect it. Use its password, or contact support.", ar: "لم يُتحقق من البريد الإلكتروني لهذا الحساب، لذا لا يمكن ربطه برمز بريدي. استخدم كلمة مروره أو تواصل مع الدعم.",
+  })
+  return target.id
 }
 
 /** An account the new method created and nothing happened in: no order, no reservation. */

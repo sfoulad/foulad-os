@@ -81,16 +81,20 @@ All behind `SEDRA_CUSTOMER_AUTH_V2` (off by default; with the flag off nothing b
    the new method (within 10 minutes) plus a proof of the earlier account (its password, or a one-time code mailed to its
    address) joins the new session's account to the earlier account. The earlier account keeps its orders and history; the
    empty account the new method created is retired; methods, the open cart (criterion 4), saved addresses and business links move.
+   A mailed code proves the mailbox, not the account: it is refused for an account whose address nobody proved (409 `claim_email_unproven`; an
+   attacker's password registration at the victim's address is never joined by it, and a proven holder wins over such a registration). Wrong proofs
+   are limited durably per earlier account (10 a day from any connection, 429 `claim_locked`) and per address and connection.
    A session account that already has orders or reservations is never merged (409 `claim_needs_support`). Audited
    (`customer.account.claimed`, `customer.account.claim_refused`).
-4. **Guest orders (slice 4).** `claim-orders` additionally matches a phone verified by SMS to the order's contact phone,
-   normalised to E.164. Never at sign-in, never by a partial match.
+4. **Guest orders (slice 4).** `claim-orders` additionally matches a phone verified by SMS only to orders that carry the same VERIFIED number
+   (`order.metadata.verified_phone_e164`, written by Core), never a delivery or recipient phone typed at checkout. Core does not stamp that field yet, so
+   this path matches nothing until it does. Never at sign-in.
 5. **Session.** 30 days rolling, 90 days maximum from the real sign-in (`customer-session.ts`). The refresh keeps `auth_time`; after
    90 days it answers 401 `session_expired`. The storefront cookies follow in the sign-in UI change.
 6. **Data lifecycle.** Inactive accounts are closed after 24 months without a sign-in, with a 30 day notice (`INACTIVE_CLOSE_MONTHS`,
    `INACTIVE_NOTICE_DAYS`); closing is the customer's own erasure, order and reservation records stay. Sign-in security records
    (customer sign-in audit entries with masked numbers, SMS counters) are purged after 12 months. A legal or security hold
-   (`SEDRA_RETENTION_HOLD=1`, or `metadata.sedra_retention_hold` on a customer) pauses both. See `docs/privacy-retention.md`.
+   (`SEDRA_RETENTION_HOLD=1`, or `metadata.sedra_retention_hold` on a customer) pauses both. Accounts with no verified email (phone only) are never auto-closed (owner decision); they can ask for deletion with a strong sign-in. See `docs/privacy-retention.md`.
    Marketing consent defaults to false everywhere and is not touched by sign-in.
 
 ## Slices 3 and 7: SMS plan, international numbers, QA path (owner decisions 2026-12-02)
