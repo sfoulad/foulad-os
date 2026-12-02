@@ -245,7 +245,7 @@ function anniversaryOf(t: any, from: string, to: string, tz: string, country: st
     const d = md === "02-29" && daysInMonth(y, 2) < 29 ? `${y}-02-28` : `${y}-${md}`
     if (y <= Number(joined.slice(0, 4)) || d < from || d > to) continue
     const w = windowOf({ starts_on: d, ends_on: d, timezone: tz })
-    out.push({ occurrence_id: null, event_key: "business_anniversary", source: "business", kind: "business", name: { en: `${y - Number(joined.slice(0, 4))} years on Sedra`, ar: `${y - Number(joined.slice(0, 4))} سنوات على سدرة` }, country, starts_on: d, ends_on: d, timezone: tz, starts_at: w.starts_at.toISOString(), ends_at: w.ends_at.toISOString(), status: "confirmed", confidence: "fixed", tier: 3, lead_days: 21, days_until: 0, in_lead_window: false, suggested_packs: [] })
+    out.push({ occurrence_id: null, event_key: "business_anniversary", source: "business", kind: "business", name: { en: `${y - Number(joined.slice(0, 4))} years on Sedra`, ar: `${y - Number(joined.slice(0, 4))} سنوات على سيدرا` }, country, starts_on: d, ends_on: d, timezone: tz, starts_at: w.starts_at.toISOString(), ends_at: w.ends_at.toISOString(), status: "confirmed", confidence: "fixed", tier: 3, lead_days: 21, days_until: 0, in_lead_window: false, suggested_packs: [] })
   }
   return out
 }

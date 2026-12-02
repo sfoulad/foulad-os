@@ -9,6 +9,15 @@
 - Not included: the anonymous HTML cache (parked PRs #75 and #94); documents stay `private, no-store`. Docs: `docs/storefront.md` (Images and mobile LCP), `docs/deployment.md`, `docs/environment.md`.
 - Test impact: the seven legacy-theme golden pages change (card `sizes`, one CSS rule); regenerate with `UPDATE_GOLDEN=1 node --test test/theme-golden.test.mjs` after merging other golden changes.
 
+## Unreleased (brand standard in Arabic, and Arabic price separator)
+
+- Brand: the official name is English **Sedra** and Arabic **سيدرا**, everywhere people or AI assistants see it (owner decision 2026-12-02, permanent). The earlier Arabic spelling is replaced in 22 files: MCP gateway strings and consent page, storefront account and engine text, backend error and notification text, AI connection steps, email codes, legal-page templates (privacy, terms, pages bundle), demo data, tests and e2e. The only exception is `docs/naming.md`, which quotes the sidr tree's own word when explaining the name's origin.
+- Guard: `tools/guard/brand-name.test.mjs` (run in `foulad-ci`) fails when the earlier spelling, with or without vowel marks, appears in any tracked file under `foulad/` other than `docs/naming.md`.
+- Fix (launch-blocking, storefront): Arabic prices showed no decimal point, so «١٫٨٠٠ د.ب.» (BHD 1.800) read like «١٨٠٠». `Intl` for `ar-BH` emits U+066B (decimal) and U+066C (thousands), and Tajawal, like other webfonts a merchant can choose, has no glyph for them. Arabic pages now keep Arabic-Indic digits and use an ASCII `.` decimal and `,` group separator, which every font draws and which keeps the digits in reading order: «١.٨٠٠ د.ب.». Fixed once in `money()`; it covers cards, product page, cart, checkout, delivery fees, order and account pages, and service prices.
+- Arabic pages now use one digit system for numbers: stock text («تبقّى ٣ فقط»), result counts, quantities, the cart badge, photo counters, checkout step numbers and service durations go through the new `num()`/`fmt(..., locale)`. Identifiers (order numbers, phone numbers, merchant-entered text) keep their own digits. English pages are unchanged.
+- Tests: formatter unit tests (en and ar, no U+066B/U+066C for any currency), a Tajawal glyph-coverage check, and a Chromium test with iPhone 13 emulation (`npm run test:browser` in `apps/storefront`) that renders real Worker pages with Tajawal and asserts the separator has non-zero width and is drawn by Tajawal. Storefront golden files for Arabic themes were regenerated (digits and separator only).
+- Deploy: the storefront Worker needs a deploy for the price fix to reach shops (protected, owner approval). Backend, MCP gateway and legal-template changes ship with their normal deploys.
+
 ## Unreleased (EG-001: engineering skills in cloud sessions)
 
 - Cloud sessions: the SessionStart hook reports `Sedra skills: N/5 pinned plugins installed (v1.13.0)`. The pinned skills are installed by the environment setup script, before Claude starts (`docs/environment-inventory.md`).

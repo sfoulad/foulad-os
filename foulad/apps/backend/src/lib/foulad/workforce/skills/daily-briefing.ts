@@ -27,7 +27,7 @@ export default defineSkill({
   params: {
     time_of_day: { type: "time_of_day", default: "08:00", label: { en: "Delivery time", ar: "وقت الإرسال" }, help: { en: "In the business's time zone.", ar: "بتوقيت النشاط." } },
     anomaly_drop_pct: { type: "percentage", min: 10, max: 90, default: 40, label: { en: "Flag a sales drop of", ar: "الإشارة إلى انخفاض المبيعات بنسبة" }, help: { en: "Yesterday's sales against the same day last week.", ar: "مبيعات الأمس مقارنة بنفس اليوم من الأسبوع الماضي." } },
-    ai_assist: { type: "boolean", default: false, label: { en: "Add a focus suggestion from Sedra AI", ar: "إضافة اقتراح أولوية من ذكاء سدرة" }, help: { en: "Uses the business's AI budget where Sedra AI is enabled; otherwise a standard suggestion is used.", ar: "يستخدم ميزانية الذكاء الاصطناعي للنشاط حيث يكون ذكاء سدرة مفعّلًا؛ وإلا يُستخدم اقتراح قياسي." } },
+    ai_assist: { type: "boolean", default: false, label: { en: "Add a focus suggestion from Sedra AI", ar: "إضافة اقتراح أولوية من ذكاء سيدرا" }, help: { en: "Uses the business's AI budget where Sedra AI is enabled; otherwise a standard suggestion is used.", ar: "يستخدم ميزانية الذكاء الاصطناعي للنشاط حيث يكون ذكاء سيدرا مفعّلًا؛ وإلا يُستخدم اقتراح قياسي." } },
   },
   capabilities: ["reports.daily_briefing"],
   events: [],
