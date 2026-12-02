@@ -10,6 +10,7 @@ import { sendEmail } from "./email"
 import { isTestEmail } from "./test-accounts"
 import { QA_CUSTOMER_FLAG, testCredential } from "./qa-auth"
 import { customerAuthStatus, offeredSignInMethods } from "./customer-auth-status"
+import { customerAuthV2 } from "./customer-auth-v2"
 import { assertEmailBudget } from "./email-budget"
 import { EMAIL_CODE_LIMITS, emailCodeSendCheck, emailCodeVerifyCheck, lockout, markVerifiedFrom, recordEmailCodeFailure } from "./email-code-limits"
 import { kvClaimOnce, withLock } from "./onboarding/kv"
@@ -58,9 +59,14 @@ const list = (v?: string) => (v ?? "").split(",").map((x) => x.trim()).filter(Bo
  * test numbers only is therefore false in production, although Core still accepts test-number tokens for QA.
  * `methods` carries the detail per method: available, production, status, proves, reason (customer-auth-status.ts).
  */
-export function customerProviders() {
-  const methods = customerAuthStatus()
-  return { ...offeredSignInMethods(), methods }
+export function customerProviders(env: Record<string, string | undefined> = process.env) {
+  const methods = customerAuthStatus(env)
+  // Customer authentication v2 (ADR 0019): email codes are not a customer method. Reported off so clients show nothing
+  // (the merchant email code keeps its own status in customerAuthStatus and its own routes).
+  if (customerAuthV2(env)) {
+    return { ...offeredSignInMethods(env), email: false, methods: { ...methods, email: { available: false, production: false, status: "off" as const, proves: "email" as const, reason: "not_offered_to_customers" as const } }, customer_auth_v2: true }
+  }
+  return { ...offeredSignInMethods(env), methods, customer_auth_v2: false }
 }
 
 /* ---------------------------------------------------------------- passwordless email */

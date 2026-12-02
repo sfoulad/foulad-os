@@ -88,6 +88,7 @@ Legend for the tables:
 | CUSTOMER_PHONE_SIGNIN | `1` enables shopper phone sign-in | opt | unset | Railway | no |
 | SEDRA_PHONE_VERIFICATION | `1` enables Firebase merchant phone verification | opt | unset | not set | no |
 | SEDRA_PHONE_PRODUCTION | `1` confirms live SMS for real numbers | opt | unset | not set | no |
+| SEDRA_CUSTOMER_AUTH_V2 | `1` switches customer authentication v2 on (ADR 0019): sign-in required on every checkout, mobile number / Apple / Google only, customer email codes and passwords closed. Owner sets it after a method is configured | opt | unset (off) | not set | no |
 | SEDRA_ACCOUNT_URL | Shopper account page URL | opt | default | unset (default) | no |
 
 ### Payments

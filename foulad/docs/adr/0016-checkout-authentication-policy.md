@@ -1,5 +1,5 @@
 # ADR 0016: Checkout authentication policy
-Status: accepted (2026-11-30, owner decisions; second set of owner decisions the same day)
+Status: accepted (2026-11-30, owner decisions; second set of owner decisions the same day). Superseded in part by [ADR 0019](0019-customer-authentication-v2.md) once `SEDRA_CUSTOMER_AUTH_V2=1`: guest checkout is no longer allowed and the per-business setting is ignored.
 
 **Context.** A business can ask customers to sign in before placing an order (settings
 `checkout.guest_checkout = false`). The first implementation had a fail-safe: while no customer

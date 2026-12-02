@@ -78,6 +78,9 @@ export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
   no_eligible_sign_in_method: { en: "You can't require customers to sign in yet: no eligible sign-in method (email code, Google or Apple) is available for customers. Guest checkout stays on.", ar: "لا يمكنك اشتراط تسجيل دخول العملاء بعد: لا توجد طريقة دخول مؤهلة (رمز البريد أو Google أو Apple) متاحة للعملاء. يبقى الشراء كضيف مفعّلًا." },
   sign_in_unavailable: { en: "This store requires a verified account to order, and account verification isn't available right now. Please contact the store.", ar: "يتطلب هذا المتجر حسابًا موثّقًا لإتمام الطلب، وتوثيق الحساب غير متاح حاليًا. يرجى التواصل مع المتجر." },
   contact_unverified: { en: "Verify your email or phone number to place your order.", ar: "أكّد بريدك الإلكتروني أو رقم هاتفك لإتمام طلبك." },
+  // Customer authentication v2 (ADR 0019): mobile number, Apple and Google only; no guest checkout.
+  customer_sign_in_method_retired: { en: "This sign-in method is no longer available. Sign in with your mobile number, Apple or Google.", ar: "طريقة تسجيل الدخول هذه لم تعد متاحة. سجّل الدخول برقم هاتفك المحمول أو Apple أو Google." },
+  guest_checkout_not_available: { en: "Guest checkout is not available: every order needs a signed-in customer.", ar: "الشراء كضيف غير متاح: يتطلب كل طلب تسجيل دخول العميل." },
   // Shopper phone sign-in (ADR 0018).
   phone_country_not_supported: { en: "Phone sign-in is available for Bahrain, Saudi Arabia, the UAE, Kuwait, Qatar and Oman numbers", ar: "تسجيل الدخول بالهاتف متاح لأرقام البحرين والسعودية والإمارات والكويت وقطر وعُمان" },
   invalid_phone: { en: "Enter a valid mobile number", ar: "أدخل رقم هاتف محمول صحيحًا" },

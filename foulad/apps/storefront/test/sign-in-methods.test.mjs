@@ -22,3 +22,10 @@ test("detail saying off wins over a stale boolean (email monthly limit reached)"
   const p = { email: true, google: true, methods: { email: { available: false, production: false, status: "off", reason: "monthly_limit_reached" }, google: { available: true, production: true, status: "production" } } }
   assert.deepEqual(offeredMethods(p), { ...none, google: true })
 })
+
+import { customerAuthV2 } from "../src/sign-in-methods.ts"
+
+test("customer authentication v2 is on only when Core announces it with a literal true", () => {
+  assert.equal(customerAuthV2({ customer_auth_v2: true }), true)
+  for (const p of [null, undefined, "x", 1, {}, { customer_auth_v2: false }, { customer_auth_v2: "true" }, { customer_auth_v2: 1 }]) assert.equal(customerAuthV2(p), false)
+})

@@ -14,7 +14,7 @@ import { FIREBASE_SCRIPTS, PHONE_PAGE_SCRIPT, PHONE_SIGNIN_PATH, isPhoneScriptPa
 import { Store, StoreApiError, type Env } from "./medusa"
 import { money, type Locale } from "./i18n"
 import { safeLocalPath } from "./safe-path"
-import { offeredMethods } from "./sign-in-methods"
+import { customerAuthV2, offeredMethods } from "./sign-in-methods"
 import { prepLabel } from "./order-prep"
 
 /* ------------------------------------------------------------------ text */
@@ -286,11 +286,14 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
       <div class="acct"><AccountNav t={accountText(ctx.locale)} base="/account" active={active} /><div>{body}</div></div>
     </d.Layout>
   )
-  const providers = async (store: Store) => offeredMethods(await store.customer("GET", "/auth/providers", undefined, { central: true }).catch(() => null))
+  const providersRaw = (store: Store) => store.customer("GET", "/auth/providers", undefined, { central: true }).catch(() => null)
   const loginPage = async (c: C, extra: { error?: string; email?: string; codeSent?: boolean } = {}) => {
     const { store, ctx } = await d.context(c)
     const t = accountText(ctx.locale)
-    return c.html(<d.Layout ctx={ctx} title={t.sign_in}><style>{raw(ACCOUNT_CSS)}</style><SignInChoices t={t} providers={await providers(store)} base="/account" next={c.req.query("next")} sedraHref="/account/via/sedra" passwordHref="/account/login?password=1" guestHref={c.req.query("next") === "/checkout" ? "/checkout" : "/"} {...extra} /></d.Layout>, extra.error ? 400 : 200)
+    const raw_ = await providersRaw(store)
+    // v2 (D15): no password link and no "continue as guest" entry.
+    const v2 = customerAuthV2(raw_)
+    return c.html(<d.Layout ctx={ctx} title={t.sign_in}><style>{raw(ACCOUNT_CSS)}</style><SignInChoices t={t} providers={offeredMethods(raw_)} base="/account" next={c.req.query("next")} sedraHref="/account/via/sedra" passwordHref={v2 ? undefined : "/account/login?password=1"} guestHref={v2 ? undefined : c.req.query("next") === "/checkout" ? "/checkout" : "/"} {...extra} /></d.Layout>, extra.error ? 400 : 200)
   }
   app.get("/account/login", async (c, next) => (c.req.query("password") ? next() : loginPage(c)))
   app.post("/account/email", async (c) => {
