@@ -36,7 +36,7 @@ export const V2_EN = {
   claim_email: "Email of the earlier account", claim_password: "Password of the earlier account", claim_code: "Code we emailed you", claim_submit: "Connect my earlier account",
   claim_send_code: "Email me a code instead", claim_sent: "If an account uses that email, we sent a code to it.", claim_done: "Your earlier account is connected. Your orders are here.",
   e_claim_proof: "We could not verify that account. Check the details and try again.", e_claim_support: "This account already has orders of its own, so it cannot be connected automatically. Contact support.",
-  e_claim_method: "The earlier account already has a sign-in method of this kind.", e_claim_recent: "For your security, sign in again, then connect the account within 10 minutes.", e_claim_na: "Connecting an earlier account is not available.",
+  e_claim_method: "The earlier account already has a sign-in method of this kind.", e_claim_recent: "For your security, sign in again, then connect the account within 10 minutes.", e_claim_na: "Connecting an earlier account is not available.", e_claim_locked: "Too many attempts for this account. Try again tomorrow.", e_claim_unproven: "That account's email was never verified, so an emailed code cannot connect it. Use its password, or contact support.",
   // Final confirmation (D15 criterion 8)
   confirm_title: "Review and confirm", confirm_total: "Total to pay", confirm_note: "This is the total we checked just now: prices, discounts, tax, delivery and stock.",
   changed_title: "Your order changed", changed_action: "Review the new total, then confirm again. You have not been charged.", out_of_stock: "Some items are no longer available in the quantity you chose. Update your cart.",
@@ -62,7 +62,7 @@ export const V2_AR: typeof V2_EN = {
   claim_email: "البريد الإلكتروني للحساب السابق", claim_password: "كلمة مرور الحساب السابق", claim_code: "الرمز الذي أرسلناه إلى بريدك", claim_submit: "اربط حسابي السابق",
   claim_send_code: "أرسل إليّ رمزًا بالبريد بدلًا من ذلك", claim_sent: "إذا كان هناك حساب بهذا البريد، فقد أرسلنا إليه رمزًا.", claim_done: "تم ربط حسابك السابق. طلباتك هنا.",
   e_claim_proof: "تعذّر التحقق من ذلك الحساب. تحقق من البيانات وحاول مرة أخرى.", e_claim_support: "لهذا الحساب طلبات خاصة به، لذلك لا يمكن ربطه تلقائيًا. تواصل مع الدعم.",
-  e_claim_method: "الحساب السابق لديه بالفعل طريقة دخول من هذا النوع.", e_claim_recent: "لحمايتك، سجّل الدخول مرة أخرى ثم اربط الحساب خلال 10 دقائق.", e_claim_na: "ربط حساب سابق غير متاح.",
+  e_claim_method: "الحساب السابق لديه بالفعل طريقة دخول من هذا النوع.", e_claim_recent: "لحمايتك، سجّل الدخول مرة أخرى ثم اربط الحساب خلال 10 دقائق.", e_claim_na: "ربط حساب سابق غير متاح.", e_claim_locked: "محاولات كثيرة لهذا الحساب. حاول مرة أخرى غدًا.", e_claim_unproven: "لم يُتحقق من البريد الإلكتروني لذلك الحساب، لذا لا يمكن ربطه برمز بريدي. استخدم كلمة مروره أو تواصل مع الدعم.",
   confirm_title: "راجع طلبك وأكّده", confirm_total: "المبلغ المطلوب دفعه", confirm_note: "هذا هو الإجمالي الذي تحققنا منه الآن: الأسعار والخصومات والضريبة والتوصيل والمخزون.",
   changed_title: "تغيّر طلبك", changed_action: "راجع الإجمالي الجديد ثم أكّد مرة أخرى. لم يتم خصم أي مبلغ منك.", out_of_stock: "بعض المنتجات لم تعد متوفرة بالكمية التي اخترتها. حدّث سلتك.",
 }
@@ -78,7 +78,7 @@ export const PHONE_ERROR_KEYS: Record<string, keyof V2T> = {
   test_number_not_configured: "e_invalid_phone",
 }
 export const CLAIM_ERROR_KEYS: Record<string, keyof V2T> = {
-  claim_proof_failed: "e_claim_proof", claim_needs_support: "e_claim_support", claim_method_conflict: "e_claim_method", recent_auth_required: "e_claim_recent", claim_not_available: "e_claim_na", rate_limited: "e_rate",
+  claim_proof_failed: "e_claim_proof", claim_locked: "e_claim_locked", claim_email_unproven: "e_claim_unproven", too_many_attempts: "e_claim_locked", claim_needs_support: "e_claim_support", claim_method_conflict: "e_claim_method", recent_auth_required: "e_claim_recent", claim_not_available: "e_claim_na", rate_limited: "e_rate",
 }
 export const errorKey = (reason: string | null | undefined, map: Record<string, keyof V2T> = PHONE_ERROR_KEYS): keyof V2T => (reason && Object.hasOwn(map, reason) ? map[reason] : "e_generic")
 /** The sentence for an error reason, in the shopper's language. */

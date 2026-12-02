@@ -681,6 +681,7 @@ export function hubApp() {
     const l = L(c), t = v2Text(l), e = c.req.query("e")
     const err: CodeError | null = e && (e === "choice" || Object.hasOwn(CODE_ERROR_TEXT, e)) ? (e as CodeError) : e ? "generic" : null
     const nonce = c.get("phoneNonce" as never) as unknown as string
+    c.header("Cache-Control", "no-store") // the code page is per person and per code: never stored
     return si(c, <>
       <CodeEntry t={t} locale={l} action={`${PHONE_SIGNIN_PATH}/verify`} masked={st.m} left={resendLeft(st.t, st.r)} resendHref={`${PHONE_SIGNIN_PATH}${qsOf(st.n)}`} wrongHref={`${PHONE_SIGNIN_PATH}${qsOf(st.n, { clear: "1" })}`} error={err} choice={err === "choice"} />
       <script nonce={nonce}>{raw(CODE_PAGE_SCRIPT)}</script>

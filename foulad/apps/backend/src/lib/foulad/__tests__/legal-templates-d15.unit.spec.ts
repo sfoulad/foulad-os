@@ -18,7 +18,8 @@ describe("default legal templates (D15)", () => {
       const text = f.endsWith(".md") ? fs.readFileSync(path.join(DIR, f), "utf8") : all(read(f)).join("\n")
       // The README may say "no guest checkout"; the pages never mention guests at all.
       const scrubbed = f === "README.md" ? text.replace(/no guest checkout/g, "") : text
-      expect(scrubbed).not.toMatch(/guest|كضيف/i)
+      // A standalone "guest" (ضيف) is caught too; "تستضيف" (hosts) is not a guest word.
+      expect(scrubbed).not.toMatch(/guest|(^|[^\u0600-\u06FF])ضيف|كضيف|الضيف/i)
     }
   })
   it("the bundle and the single files agree on the changed pages", () => {

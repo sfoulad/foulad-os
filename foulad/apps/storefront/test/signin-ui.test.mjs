@@ -12,7 +12,7 @@ test("English and Arabic have the same keys, no key is empty, and Arabic is Arab
 test("no guest, no password or email sign-in wording on the sign-in page (the brand spelling is guarded by tools/guard/brand-name.test.mjs)", () => {
   for (const k of ["title", "subtitle", "phone_title", "number_hint", "send_code", "or_with", "apple", "google", "cart_kept", "code_title", "code_sent"]) {
     assert.doesNotMatch(V2_EN[k], /guest|password|e-?mail/i, k)
-    assert.doesNotMatch(V2_AR[k], /ضيف|كلمة مرور|البريد/, k)
+    assert.doesNotMatch(V2_AR[k], /(^|[^\u0600-\u06FF])ضيف|كضيف|الضيف|كلمة مرور|البريد/, k) // a standalone "guest" word too (not "hosts", تستضيف)
   }
 })
 test("every Core reason maps to a translated sentence; unknown reasons get the generic one; Core's text is never used", () => {

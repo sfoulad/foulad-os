@@ -133,6 +133,7 @@ test("code page: nonce-only script policy, one-time-code field, WebOTP and a res
   const left = Number(/data-resend="(\d+)"/.exec(r.html)[1]); assert.ok(left >= 49 && left <= 50, String(left))
   assert.match(r.html, /<a id="resend-link"[^>]*hidden/); assert.doesNotMatch(r.html, /<span id="resend-text"[^>]*hidden/)
   assert.match(r.text, /\*{7}1234/)
+  assert.equal(r.headers.get("cache-control"), "private, no-store")
   const nonce = /nonce-([A-Za-z0-9_-]+)'/.exec(scriptSrc(r))[1]
   for (const t of r.html.match(/<script[^>]*>/g) ?? []) assert.ok(t.includes(`nonce="${nonce}"`), t)
   // After the cooldown the link is there without the countdown.
