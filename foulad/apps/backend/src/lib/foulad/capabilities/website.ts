@@ -2,7 +2,7 @@ import { addressUrl, ensureAddress, websiteUrl } from "../website-address"
 import { z } from "zod"
 import { defineCapability } from "../registry"
 import { getSite, publish, themeOf, updateDraft, instructionsFor, draftRevision, diffDraft, discardDraft, createPreviewToken, rollback, THEMES, SiteConfig, Section, SECTION_ANIMATIONS, FEATURE_ICONS, validateDraft } from "../website"
-import { ASSISTED_BY, isAiAssisted, type AssistedBy } from "../apple-fm/shapes"
+import { AI_SITE_KEYS, ASSISTED_BY, isAiAssisted, type AssistedBy } from "../apple-fm/shapes"
 import { professionalDraft } from "../website-templates"
 import { manifestOf } from "../themes"
 import { cancelSchedule, getSchedule, getTheme, listThemes, schedulePublish, setFavourite } from "../theme-store"
@@ -27,6 +27,14 @@ export async function assistedPatch(c: any, tenantId: string, i: { patch: Record
   if (!v.valid) throw new FouladError("invalid_input", "The AI draft did not pass validation", { reason: "draft_validation_failed", issues: v.issues })
   return v.normalized_patch as Record<string, unknown>
 }
+/**
+ * Keys of the merchant's own settings (branding, contact, social, navigation, footer): AI-generated content may never
+ * change them, but an authorized assistant (MCP with Edit access) may PROPOSE them. The call then creates an approval
+ * request; once a manager or owner approves it in the Sedra app, it is applied with the checks a person's edit gets.
+ */
+export const merchantSettingKeys = (patch: Record<string, unknown>) => Object.keys(patch).filter((k) => !(AI_SITE_KEYS as readonly string[]).includes(k))
+export const needsMerchantApproval = (actor: { type: string }, patch: Record<string, unknown>) => actor.type === "api_client" && merchantSettingKeys(patch).length > 0
+
 export const changedBy = (ctx: any) => ({ type: ctx.actor.type === "api_client" ? "ai_assistant" : ctx.actor.type, id: ctx.actor.id, name: ctx.actor.name ?? null, channel: ctx.channel })
 defineCapability({
   name: "website.get", title: "Get website configuration", description: "Theme, draft configuration (branding, sections, pages, navigation, SEO) with its draft_revision, and the published version. Send draft_revision back as if_revision when editing.",
@@ -48,12 +56,24 @@ defineCapability({
     const out: any = { valid: merged.success, errors: merged.success ? null : merged.error.issues.slice(0, 20).map((x) => ({ path: x.path.join("."), message: x.message })), changes_keys: Object.keys(i.patch), revision_matches: !i.if_revision || i.if_revision === draftRevision(s.draft) }
     // Additive (2026-12-01): AI-assisted changes also get the full validation (website.validate_draft).
     const assisted = effectiveAssistedBy(ctx.actor, i.assisted_by)
-    if (isAiAssisted(assisted)) out.validation = await validateDraft(ctx.container, ctx.tenantId!, { patch: i.patch, theme_id: i.theme_id, if_revision: i.if_revision, assisted_by: assisted }, { vendorId: ctx.vendorId })
+    // Merchant settings proposed by an assistant are checked as a person's edit (they apply only after approval).
+    const proposal = needsMerchantApproval(ctx.actor, i.patch)
+    if (proposal) out.requires_approval = { reason: "merchant_settings", keys: merchantSettingKeys(i.patch) }
+    if (isAiAssisted(assisted)) out.validation = await validateDraft(ctx.container, ctx.tenantId!, { patch: i.patch, theme_id: i.theme_id, if_revision: i.if_revision, assisted_by: proposal ? "manual" : assisted }, { vendorId: ctx.vendorId })
     return out
   },
+  // Merchant settings (branding, contact, social, navigation, footer) from an assistant: approval by a manager or owner.
+  apiClientApproval: { reason: "changes to the brand, contact details, social links, navigation or footer", when: (ctx, i) => needsMerchantApproval(ctx.actor, i.patch) },
   handler: async (ctx, i) => {
     const assisted = effectiveAssistedBy(ctx.actor, i.assisted_by)
-    const patch = await assistedPatch(ctx.container, ctx.tenantId!, { ...i, assisted_by: assisted }, ctx.vendorId)
+    // An approved proposal is applied with the checks a person's edit gets (safety, media, schema, references).
+    const approvedSettings = !!ctx.approvedExecution && needsMerchantApproval(ctx.actor, i.patch)
+    let patch: Record<string, unknown>
+    if (approvedSettings) {
+      const v = await validateDraft(ctx.container, ctx.tenantId!, { patch: i.patch, theme_id: i.theme_id, if_revision: i.if_revision, assisted_by: "manual" }, { vendorId: ctx.vendorId })
+      if (!v.valid) throw new FouladError("invalid_input", "The approved website change did not pass validation", { reason: "draft_validation_failed", issues: v.issues })
+      patch = v.normalized_patch as Record<string, unknown>
+    } else patch = await assistedPatch(ctx.container, ctx.tenantId!, { ...i, assisted_by: assisted }, ctx.vendorId)
     const r = await updateDraft(ctx.container, ctx.tenantId!, patch, i.theme_id, i.if_revision, { ...changedBy(ctx), ...(assisted ? { assisted_by: assisted } : {}) })
     return { theme_id: r.site.theme_id, warnings: r.warnings, draft_revision: r.revision }
   },

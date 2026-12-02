@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (MCP: merchant website settings as approvals)
+
+- `website.update_draft` from an AI assistant or integration: changes to the merchant's own settings (`branding`, `contact`, `social`, `navigation`, `footer`) are now an approval request (a manager or owner approves in the Sedra app) instead of being refused with `key_not_allowed`. Once approved, the change gets the checks a person's edit gets (content safety, media library, schema, references). Content keys (`announcement`, `seo`, `home`, `pages`) keep the strict AI rules and apply directly. People are unchanged.
+
 ## Unreleased (Build 15 order subtotals, list payment summary and reconciliation paging, lane D8 P)
 
 - Additive. Contract: docs/contracts/order-totals-and-reconciliation-paging.md.
