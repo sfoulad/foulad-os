@@ -534,7 +534,7 @@ table.lines{width:100%;border-collapse:collapse}table.lines td{padding:10px 6px;
 
 export function hubApp() {
   const hub = new Hono<{ Bindings: Env }>()
-  const strictHeaders = secureHeaders({ xFrameOptions: "DENY", referrerPolicy: "no-referrer", contentSecurityPolicy: { defaultSrc: ["'self'"], imgSrc: ["'self'", "https:", "data:"], styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"], fontSrc: ["https://fonts.gstatic.com"], scriptSrc: ["'none'"], formAction: ["'self'", "https://api.sedra.one"], frameAncestors: ["'none'"], baseUri: ["'self'"] } })
+  const strictHeaders = secureHeaders({ xFrameOptions: "DENY", referrerPolicy: "same-origin", contentSecurityPolicy: { defaultSrc: ["'self'"], imgSrc: ["'self'", "https:", "data:"], styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"], fontSrc: ["https://fonts.gstatic.com"], scriptSrc: ["'none'"], formAction: ["'self'", "https://api.sedra.one"], frameAncestors: ["'none'"], baseUri: ["'self'"] } })
   // Every page is script-free except the phone sign-in page (GET /account/signin/phone), which gets its own policy
   // with a per-response nonce and exact script hosts (phone-signin.ts, ADR 0018).
   hub.use("*", async (c, next) => {
@@ -547,7 +547,7 @@ export function hubApp() {
     // The code page (D15) runs one inline script and loads nothing from anywhere else.
     c.res.headers.set("content-security-policy", code ? codePageCsp(nonce) : phonePageCsp(nonce))
     c.res.headers.set("x-frame-options", "DENY")
-    c.res.headers.set("referrer-policy", "no-referrer")
+    c.res.headers.set("referrer-policy", "same-origin")
     c.res.headers.set("x-content-type-options", "nosniff")
   })
   hub.use("*", async (c, next) => {

@@ -38,7 +38,7 @@ test("a QA response is never indexed or cached and does not leak the link throug
   assert.match(r.headers.get("x-robots-tag"), /noindex.*nofollow.*noarchive/)
   assert.equal(r.headers.get("cache-control"), "private, no-store")
   assert.equal(r.headers.get("cdn-cache-control"), null)
-  assert.equal(r.headers.get("referrer-policy"), "no-referrer")
+  assert.equal(r.headers.get("referrer-policy"), "same-origin")
   assert.equal(r.headers.get("content-type"), "text/html")
 })
 
