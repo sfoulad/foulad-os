@@ -114,6 +114,8 @@ function respond(b, method, u, body) {
     if (handle) list = list.filter((x) => x.handle === handle)
     const ids = u.searchParams.getAll("id[]")
     if (ids.length) list = list.filter((x) => ids.includes(x.id))
+    const cats = u.searchParams.getAll("category_id[]")
+    if (cats.length) list = list.filter((x) => (x.categories ?? []).some((c) => cats.includes(c.id)))
     const q = u.searchParams.get("q")
     if (q) list = list.filter((x) => x.title.includes(q))
     return json({ products: list, count: list.length })

@@ -18,7 +18,7 @@ import { customerAuthV2 } from "./sign-in-methods"
 import { safeLocalPath } from "./safe-path"
 import { checkoutNotice } from "./checkout-notice"
 import { OfflinePage, offlineExempt, storeName, type Unavailable } from "./offline"
-import { cartTotalsNote } from "./totals"
+import { cartTotalsNote, priceBasis, shippingChosen } from "./totals"
 
 type C = Context<{ Bindings: Env }>
 /**
@@ -213,12 +213,29 @@ async function sectionProducts(store: Store, ctx: Ctx, sections: any[]) {
   const out: Record<number, any[]> = {}
   await Promise.all(collectionsOf(sections).map(async (s) => {
     // In stock only: read a wider page (the catalog maximum) so sold-out products do not leave the section short.
-    const limit = s.inStockOnly && !s.product_ids?.length ? 48 : s.limit
+    // Curated picks (product_ids) keep the merchant's order: choosing them is the opt-in to a sold-out product leading.
+    // Every other collection reads the catalog maximum so in-stock products are not hidden behind sold-out ones (D16).
+    const limit = s.product_ids?.length ? s.limit : 48
     const r = await store.products(ctx.tenant.region_id, { category_id: s.category_id, ids: s.product_ids, limit, order: s.product_ids?.length ? undefined : "-created_at" })
     const list: any[] = r.products ?? []
-    out[s.i] = s.inStockOnly ? list.filter((p) => !isSoldOut(p)).slice(0, s.limit) : s.product_ids?.length ? list : inStockFirst(list)
+    out[s.i] = s.inStockOnly ? list.filter((p) => !isSoldOut(p)).slice(0, s.limit) : s.product_ids?.length ? list : inStockFirst(list).slice(0, s.limit)
   }))
   return out
+}
+
+/**
+ * The related-products rail of a product page (D16 criterion 8): other products of the product's first category, in
+ * stock first (the order the catalog gives inside each group), at most four. Sold-out products only fill the rail
+ * after at least one in-stock product; a rail with nothing orderable is hidden, never a row of sold-out items. A
+ * product without a category gets the newest in-stock products of the store instead. Real catalog data only; a failed
+ * read hides the rail (never fails the page).
+ */
+export const RELATED_LIMIT = 4
+async function relatedProducts(store: Store, ctx: Ctx, p: any): Promise<{ list: any[]; sameCategory: boolean }> {
+  const cat = p.categories?.[0]
+  const r = await store.products(ctx.tenant.region_id, { category_id: cat?.id, limit: 48, order: "-created_at" }).catch(() => ({ products: [] as any[] }))
+  const others = ((r.products ?? []) as any[]).filter((x) => x.id !== p.id)
+  return { list: others.some((x) => !isSoldOut(x)) ? inStockFirst(others).slice(0, RELATED_LIMIT) : [], sameCategory: !!cat }
 }
 
 /** The live campaign (home page only) and its featured products; never fails the page. */
@@ -273,7 +290,7 @@ app.get("/", async (c) => {
     return sitePage(c, store, ctx, ctx.site.home, true)
   }
   // Default home: the product read itself says whether the store is empty (no extra round trip).
-  const [cats, prods, cmp] = await Promise.all([store.categories(), store.products(ctx.tenant.region_id, { limit: 8, order: "-created_at" }), campaignOf(store, ctx)])
+  const [cats, prods, cmp] = await Promise.all([store.categories(), store.products(ctx.tenant.region_id, { limit: 48, order: "-created_at" }), campaignOf(store, ctx)])
   if (Number(prods.count ?? prods.products?.length ?? 0) === 0) return comingSoonPage(c, ctx)
   const tn = ctx.tenant
   return c.html(
@@ -288,7 +305,7 @@ app.get("/", async (c) => {
           {cats.map((k: any) => <a class="chip" href={`/products?category=${k.id}`}><bdi>{loc(ctx.locale, k.name, k.name_ar)}</bdi></a>)}
         </nav>
       ) : null}
-      {prods.products.length ? <><h2>{ctx.t.featured}</h2><div class="grid">{inStockFirst(prods.products).map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div></> : null}
+      {prods.products.length ? <><h2>{ctx.t.featured}</h2><div class="grid">{inStockFirst(prods.products).slice(0, 8).map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div></> : null}
     </Layout>
   )
 })
@@ -393,7 +410,7 @@ app.get("/products/:handle", async (c) => {
   }
   const cat = p.categories?.[0]
   // Wishlist state for the heart (a real toggle with aria-pressed, SFX-25), read in the same round (private, never cached).
-  const [delivery, canOrder, wish] = await Promise.all([deliveryP, canTakeOrders(store, ctx), ctx.loggedIn ? store.customer("GET", "/account/wishlist").catch(() => null) : null])
+  const [delivery, canOrder, wish, related] = await Promise.all([deliveryP, canTakeOrders(store, ctx), ctx.loggedIn ? store.customer("GET", "/account/wishlist").catch(() => null) : null, relatedProducts(store, ctx, p)])
   // One sticky bar on mobile: the product's buy bar replaces the tab bar (SFX-14).
   ctx.hideTabs = true
   const saved = (wish?.items ?? []).find((x: any) => (x.product?.id ?? x.product_id) === p.id) as { id: string } | undefined
@@ -417,6 +434,7 @@ app.get("/products/:handle", async (c) => {
             )}
           </div>
           <div class="price big">{money(amount, currency, ctx.locale)}</div>
+          {priceBasis(ctx.locale, ctx.tenant) ? <p class="small muted price-basis">{priceBasis(ctx.locale, ctx.tenant)}</p> : null}
           {soldOut ? null : <p class="small muted">{stock > 0 ? (stock <= 5 ? fmt(ctx.t.only_left, Number(stock), ctx.locale) : ctx.t.in_stock) : ctx.t.out_of_stock}</p>}
           {groups.length && !soldOut ? groups.map((g, gi) => (
             <div class="opts" role="group" aria-labelledby={`opt-${gi}`}>
@@ -451,6 +469,12 @@ app.get("/products/:handle", async (c) => {
           ) : null}
         </div>
       </div>
+      {related.list.length ? (
+        <section class="related" aria-labelledby="related-h">
+          <h2 id="related-h">{related.sameCategory ? ctx.t.related_title : ctx.t.related_store}</h2>
+          <div class="grid">{related.list.map((x: any) => <ProductCard p={x} ctx={ctx} />)}</div>
+        </section>
+      ) : null}
     </Layout>
   )
 })
@@ -548,8 +572,9 @@ app.get("/cart", async (c) => {
           {promoErr ? <p class="field-error" id="code-err" role="alert">{err}</p> : null}
         </div>
         <div class="panel">
-          <Totals o={cart} ctx={ctx} />
+          <Totals o={cart} ctx={ctx} shippingPending={!shippingChosen(cart)} />
           <p class="small muted">{cartTotalsNote(ctx.locale, ctx.tenant?.charges_vat === true)}</p>
+          {priceBasis(ctx.locale, ctx.tenant) ? <p class="small muted price-basis">{priceBasis(ctx.locale, ctx.tenant)}</p> : null}
           {open ? <a class="btn" style="width:100%;margin-top:8px" href="/checkout">{ctx.t.checkout}</a> : null}
         </div>
       </div>
@@ -689,7 +714,7 @@ app.get("/checkout", async (c) => {
           ) : null}
           </>}
         </div>
-        <aside class="panel co-sum"><h2>{ctx.t.summary}</h2><Totals o={cart} ctx={ctx} /></aside>
+        <aside class="panel co-sum"><h2>{ctx.t.summary}</h2><Totals o={cart} ctx={ctx} shippingPending={!shippingChosen(cart)} />{priceBasis(ctx.locale, ctx.tenant) ? <p class="small muted price-basis">{priceBasis(ctx.locale, ctx.tenant)}</p> : null}</aside>
       </div>
     </Layout>
   )

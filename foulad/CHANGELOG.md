@@ -1,5 +1,11 @@
 # Sedra changelog
 
+## Unreleased (D16 PR 2: merchandising and price clarity; storefront only)
+
+- Storefront, merchandising (criterion 8): every product page has a related-products rail (same category, in stock first, at most four, the product itself excluded; a product without a category gets the store's newest in-stock products). Sold-out products only follow an in-stock one and a rail with nothing orderable is hidden. Collections, the default home and the product list read the catalog maximum and put in-stock products first before cutting to the limit, so sold-out products no longer lead; curated `product_ids` picks keep the merchant's order. Cost: one more cached catalog read and one live stock read per product view.
+- Storefront, price clarity (criterion 6): the shipping row of the cart and checkout summary reads "Calculated next" until a delivery option is chosen (it showed 0.000). A price-basis statement on the product page, cart and checkout summary comes from Core's `vat_registered` and `charges_vat`: "Prices exclude VAT. VAT is added at checkout." for a business that charges VAT, "No VAT is charged." for one that is not registered, and nothing when Core does not say.
+- No contract, API or Core change.
+
 ## Unreleased (D16 PR 1: phone navigation and named states; storefront only)
 
 - Storefront, phones: a no-JavaScript menu (`<details>`) in the header lists the shop and the site's header links, which were hidden below 761 px. Header logo, footer links, chips, quantity steppers, FAQ and delivery summaries, and the Remove button are at least 44 px; the search page has an h1; every page title names the store; empty-listing, cart, checkout and account pages are `noindex` (meta and `X-Robots-Tag`).

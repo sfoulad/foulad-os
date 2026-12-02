@@ -56,6 +56,7 @@ const en = {
   hours: "Opening hours", whatsapp_order: "Hello, I would like to order: {n}",
   delivery_tax_at_checkout: "Delivery and tax are calculated at checkout.", lang_short: "ع", whatsapp: "WhatsApp", building: "Building", block: "Block", flat: "Flat", area: "Area",
   // D16 named states and phone menu.
+  shipping_next: "Calculated next", related_title: "You may also like", related_store: "More from this store",
   menu: "Menu", empty_cart_title: "Your cart is empty", empty_cart_text: "Add something you like and it will wait for you here.",
   no_results_title: "No products found", no_results_text: "Check the spelling, try fewer words, or browse a category.", browse_categories_hint: "Browse a category", search_again: "Search again",
   empty_category_title: "Nothing in this category yet", empty_category_text: "Products added to this category will appear here.",
@@ -118,6 +119,7 @@ const ar: typeof en = {
   hours: "ساعات العمل", whatsapp_order: "مرحبًا، أود طلب: {n}",
   delivery_tax_at_checkout: "تُحسب رسوم التوصيل والضريبة عند إتمام الطلب.", lang_short: "EN", whatsapp: "واتساب", building: "مبنى", block: "مجمع", flat: "شقة", area: "منطقة",
   // D16 named states and phone menu.
+  shipping_next: "يُحسب في الخطوة التالية", related_title: "قد يعجبك أيضًا", related_store: "المزيد من هذا المتجر",
   menu: "القائمة", empty_cart_title: "سلتك فارغة", empty_cart_text: "أضف ما يعجبك وسيبقى هنا بانتظارك.",
   no_results_title: "لم نجد منتجات", no_results_text: "تحقق من الإملاء، أو جرّب كلمات أقل، أو تصفّح إحدى الفئات.", browse_categories_hint: "تصفّح فئة", search_again: "ابحث مرة أخرى",
   empty_category_title: "لا شيء في هذه الفئة بعد", empty_category_text: "ستظهر هنا المنتجات التي تُضاف إلى هذه الفئة.",
