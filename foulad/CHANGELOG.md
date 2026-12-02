@@ -1,5 +1,10 @@
 # Sedra changelog
 
+## Unreleased (EG-001: engineering skills in cloud sessions)
+
+- Cloud sessions: the SessionStart hook reports `Sedra skills: N/5 pinned plugins installed (v1.13.0)`. The pinned skills are installed by the environment setup script, before Claude starts (`docs/environment-inventory.md`).
+- `.claude/settings.json` sets `CLAUDE_CODE_SUBAGENT_MODEL=sonnet`: subagents default to Sonnet (EG-001 §6); the main session's model is unchanged.
+
 ## Unreleased (vendor-seat isolation and three-decimal amounts, D13)
 
 - Security fix. A marketplace vendor seat saw the whole order's tax lines in `orders.get`: `taxes.items` and `taxes.shipping` (and the shipping discounts in `discounts`) now cover only the vendor's own items (`taxes.shipping` is 0 and `shipping_methods` is empty: shipping belongs to the business). Totals and subtotals were already the vendor's share.
