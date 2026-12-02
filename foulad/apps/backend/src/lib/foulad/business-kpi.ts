@@ -1,6 +1,5 @@
 import { TENANT_MODULE } from "../../modules/tenant"
 import { parseFilters, salesReport } from "./reporting"
-import { currencyDecimals } from "./money-precision"
 
 /**
  * Objective KPIs measured from Sedra's own sales analytics (the same definitions as finance.sales_report and the
@@ -31,7 +30,7 @@ export async function measureKpi(container: any, tenantId: string, kpi: Kpi, fro
   const orders = n(row?.orders_count)
   const values: Record<Exclude<Kpi, "manual">, number | null> = {
     net_sales: n(row?.net_sales), total_sales: n(row?.total_sales), orders_count: orders, reservations_count: n(row?.reservations_count), discounts: n(row?.discounts),
-    average_order_value: orders ? Math.round((n(row?.net_sales) / orders) * 10 ** currencyDecimals(cur)) / 10 ** currencyDecimals(cur) : null,
+    average_order_value: orders ? Math.round((n(row?.net_sales) / orders) * 1000) / 1000 : null,
   }
   return { kpi, value: values[kpi], currency_code: KPIS[kpi].money ? cur : null, from: from.toISOString(), to: to.toISOString(), source: "finance.sales_report" }
 }
