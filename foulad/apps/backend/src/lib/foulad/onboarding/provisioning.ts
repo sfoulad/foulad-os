@@ -344,6 +344,9 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
       else await bm.createBusinessModules({ tenant_id: tenant.id, module_id: id, status: "enabled", enabled_at: new Date(), changed_by: "system:onboarding" })
     }
     invalidateModuleGate(tenant.id)
+    // 4b. A professional website DRAFT from the Sedra default theme and the industry preset (never published; the owner
+    // reviews, edits and publishes it). Failure never blocks creating the business.
+    await require("../website-templates").createStarterDraft(c, tenant.id, d.business!.industry ?? tenant.industry ?? null)
     // 5. Subscription account on the free plan (no card; complimentary while the plan has no price).
     await ensureAccount(c, tenant.id)
     // 6. Verification record, prefilled from the registry when a registration number was given.

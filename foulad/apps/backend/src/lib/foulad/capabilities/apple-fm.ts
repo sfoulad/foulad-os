@@ -25,9 +25,9 @@ defineCapability({
   title: "Guided-generation schema for on-device AI",
   description: "A small JSON Schema for one on-device generation task, sized for a 4,096-token context: site (a layout plan of section types), section (one section_type), campaign_overlay, or copy (hero texts and announcement). Derived from the website schema and narrowed for mobile-first output (short English texts, few items, store links, images only by media library id). Includes approx_tokens. Validate the result with website.validate_draft.",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: false,
-  input: z.object({ target: z.enum(GENERATION_TARGETS).default("copy"), theme_id: z.string().max(40).optional(), section_type: z.string().max(40).optional() }).strict(),
+  input: z.object({ target: z.enum(GENERATION_TARGETS).default("copy"), theme_id: z.string().max(40).optional(), section_type: z.string().max(40).optional(), industry: z.string().max(40).optional().describe("Sedra theme: the industry whose preset is returned (default retail)") }).strict(),
   handler: async (_ctx, i) => {
-    const out = generationSchema(i.target, i.theme_id, i.section_type)
+    const out = generationSchema(i.target, i.theme_id, i.section_type, i.industry)
     if (!out) throw new FouladError("invalid_input", "Unknown theme", { reason: "unknown_theme" })
     if (out.error) throw new FouladError("invalid_input", out.error === "section_type_required" ? "Give section_type for target=section" : "This section type is not generated for this theme", { reason: out.error, allowed_sections: out.allowed_sections })
     return out
