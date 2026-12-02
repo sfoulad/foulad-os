@@ -66,12 +66,27 @@ and `layout: "center"` opts out of it. Section types: `hero`, `announcement`, `p
 | Add | Insert a section of an allowed type (`website.generation_schema` lists `allowed_sections` per theme). |
 | Edit text or media | Set the value at the element's `data-sedra-path`. |
 
+**Default photographs** (owner decision 2026-12-02): the Sedra theme's starter draft carries a hero photograph and two banner
+photographs per industry preset, as ordinary media references: `image_url` (wide desktop crop, 16:7) and the new optional
+`image_mobile_url` (portrait phone crop) on `hero` and `image_banner`. The files are platform-owned WebP under
+`https://media.sedra.one/media/platform/sedra-theme/<preset>-<hero|banner-1|banner-2>-<d|m>-w<width>.webp` (desktop 480, 960,
+1600; mobile 480, 960); `website.schema` `studio.media.default_images` lists them with the replaceable paths. A merchant's own
+image always wins; a hero without an image shows the in-house artwork. Sources and licences:
+`docs/evidence/sedra-theme/LICENSES.md`. Product photos are the merchant's own; a product without one shows a neutral
+placeholder. Banner text is minimal and editable (`title`, `subtitle`); photographs are decorative (empty alt) until a
+merchant sets `alt` / `image_alt`.
+
+**Digits** (owner decision 2026-12-02): `numerals` is a business setting, not a website key. Western digits (0-9) are the
+default on English and Arabic pages; `arab` (Arabic-Indic) is an option set by the owner through `business.profile.update`
+(`numerals`: `latin` | `arab` | null) and sent to storefronts as `tenant.numerals`. BHD keeps three decimals and the decimal
+point stays ASCII in both modes. A theme switch never changes it.
+
 **Pages** (`/pages`): `slug` (unique), `title`, `sections` (same types), optional `seo`; up to 30 pages of 30 sections.
 **Navigation** (`/navigation/header`, `/navigation/footer`): items with an id, a localized `label` and an `href` (relative
 path, https URL, `mailto:` or `tel:`); 12 header and 20 footer items. **Media**: https URLs from the media library
 (`media.search`, `media.import_url`, `media.upload_url_create`; `media.replace_in_draft` swaps an image everywhere); media
 fields are `branding.logo_url`, `favicon_url`, `seo.image_url`, and the image of `hero`, `image_banner`, `split`, `gallery`.
-Products show the merchant's own photos; a product without one shows the theme's artwork placeholder.
+Products show the merchant's own photos; a product without one shows the theme's neutral placeholder.
 
 Profile-owned keys (business name, logo, favicon, contact, social) keep their existing rule: edited through
 `business.profile.update`, refused for AI in the draft (`profile_owned_key`).
