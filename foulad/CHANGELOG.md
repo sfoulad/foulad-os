@@ -9,6 +9,8 @@
 - Test businesses (qa-shop): workforce notifications go through `notifyUsers`, so the QA isolation of #142 applies (only
   QA identities are notified); the specialists' system actors read their own test business's approvals to monitor them,
   and `workforce.specialists.status` hides approvals of a test business from non-QA callers.
+- CI: `test:integration:http` runs with a 6 GB Node heap. The suites share one process (`--runInBand`) and the run had
+  reached the default 4 GB limit (out of memory, exit 134) once two more suites were added.
 - Engine guarantees:
   - schedule and deadline triggers, and event triggers coalesced per 30-second window with a trailing run;
   - exactly-once runs (unique per business, skill and trigger) and threshold episodes (one open episode per subject
