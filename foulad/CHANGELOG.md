@@ -23,6 +23,10 @@
 - `productPerformance` and `websiteStatus` are exported from `capabilities/intelligence.ts` (unchanged behaviour for every report).
 - New qa-shop production check `tools/e2e/campaign-opportunities-acceptance.mjs` (`seed`, `check`, `cleanup`): Living Office off, one opportunity and one notification per occurrence, no duplicate or premature D-1 reminder, out-of-stock products never proposed. QA Shop only.
 
+## Unreleased (Build 16: self effective-permissions read)
+
+- Additive: `GET /sedra/app/me` `businesses[].permissions`, `GET /sedra/app/businesses/{t}/experience` `permissions` and `tenant.config.get` `your_permissions` return the signed-in identity's own effective business permissions (`payments.record`, `payments.confirm`, `payments.refund_record`, `payments.reverse`, `expenses.record`) as `{ allowed, source }`, so Sedra Apple can hide actions the person cannot use. Read-only, own record only; enforcement is unchanged. MCP parity through `tenant.config.get` (machines report `source: machine`, never allowed).
+
 ## Unreleased (owner-approved test cart clean-up, report first)
 
 - Run-once migration script `foulad-test-carts-cleanup-2026-12-02` for the six abandoned test carts a storefront assessment left on Foulad Store on 2026-12-02. First deploy only reports (empty approved list): per candidate cart it logs the id, created_at, line-item count, product handles and the booleans of the real-data proof (email null or `@example.com`, no customer, phones null or the fake number), plus `foulad-test-carts-cleanup: candidates=N verified=N approved=N applied=N`. It never logs an email, phone or address. A later apply step (new script name, explicit approved ids) soft-deletes only verified, approved carts; more than 10 candidates is refused.

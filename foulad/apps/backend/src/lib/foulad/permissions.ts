@@ -1,4 +1,4 @@
-import { ROLE_RANK, roleIn, type Actor, type Role } from "./authz"
+import { ROLE_RANK, roleIn, vendorScopeIn, type Actor, type Role } from "./authz"
 
 /**
  * Business permissions on top of team roles. Each permission has a default minimum role; a business owner can
@@ -40,6 +40,22 @@ export function hasPermission(actor: Actor, t: TenantLike, key: PermissionKey) {
 export function memberPermissions(t: TenantLike, userId: string, role: Role) {
   const o = overridesOf(t)
   return Object.fromEntries(PERMISSION_KEYS.map((k) => [k, { allowed: permissionFor(role, o[k]?.[userId], k), source: role === "owner" ? "owner" : o[k]?.[userId] !== undefined ? "granted_or_revoked" : "role_default" }]))
+}
+
+/**
+ * The signed-in identity's own effective permissions in one business (`GET /me`, `GET /experience`,
+ * `tenant.config.get`). Same shape as `memberPermissions`, with sources `owner`, `granted_or_revoked`, `role_default`,
+ * plus `vendor_seat` (vendor seats hold none of these business-level permissions), `machine` (assistants and
+ * integrations never hold people permissions) and `none` (no role in the business). Server-derived only: the caller's
+ * own record, never another person's, so it exposes nothing the person could not already be told.
+ */
+export function actorPermissions(actor: Actor, t: TenantLike) {
+  const role = roleIn(actor, t.id)
+  const fixed = (source: string) => Object.fromEntries(PERMISSION_KEYS.map((k) => [k, { allowed: false, source }]))
+  if (actor.type !== "user") return fixed("machine")
+  if (!role) return fixed("none")
+  if (!actor.platformAdmin && vendorScopeIn(actor, t.id)) return fixed("vendor_seat")
+  return memberPermissions(t, actor.id, role)
 }
 
 export function withOverride(t: TenantLike, key: PermissionKey, userId: string, allowed: boolean | null) {
