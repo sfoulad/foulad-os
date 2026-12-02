@@ -86,6 +86,8 @@ describe("availability and presence", () => {
     for (const k of SPECIALIST_KEYS.filter((x) => x !== "manager")) for (const w of [true, false, null]) expect(visualPresence(k, w)).toBe("in_office")
   })
 
+  it("without a structured hours setting (none exists until Build 17) Khalid is in the office 24/7", () => expect(visualPresence("manager", null)).toBe("in_office"))
+
   it("identities carry the availability rule", () => {
     expect(identityOf("ten_a", SPECIALIST_DEFAULTS[0], null).availability).toEqual(availabilityOf("manager"))
   })

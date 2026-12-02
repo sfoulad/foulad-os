@@ -38,7 +38,9 @@ When #45 merges, its own copies of the personalisation capabilities and defaults
   use the key only, never a name or a role title.
 - **Availability** (additive `availability` on every identity: `{ reachable: "24/7", visual_presence: "business_hours" | "always" }`):
   every specialist is reachable 24/7; only `manager` has `visual_presence: "business_hours"` (its VISUAL office
-  presence follows the business's configured working hours; it still answers and works around the clock). All others
+  presence follows the business's configured working hours; it still answers and works around the clock). Core has
+  no structured working-hours setting yet (deferred to Build 17), so until then the manager is shown in the office
+  24/7; free-text `opening_hours` is never parsed. All others
   are `always`. Core never emits an away, break or idle-presence state, and no random office activity.
   `workforce.specialists.status` `activity.state` (working, queued, attention, idle) describes real runs and open work
   only; it is not presence.

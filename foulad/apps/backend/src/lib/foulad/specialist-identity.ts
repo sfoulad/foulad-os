@@ -44,7 +44,9 @@ export const availabilityOf = (key: SpecialistKey): Availability => ({ reachable
 
 /**
  * Visual office presence. `withinWorkingHours` is whether the business is inside its configured working hours now
- * (null when none are configured: always present, never guessed). Only the manager can be "out_of_hours"; that is a
+ * (null when none are configured: always present, never guessed). Core has no structured business working-hours
+ * setting yet (free-text profile `opening_hours` is never parsed; booking location schedules are service
+ * availability, not business hours), so callers pass null until the setting ships in Build 17. Only the manager can be "out_of_hours"; that is a
  * presentation state, the manager still answers and works around the clock.
  */
 export function visualPresence(key: SpecialistKey, withinWorkingHours: boolean | null): "in_office" | "out_of_hours" {
