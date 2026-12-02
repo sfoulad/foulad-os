@@ -117,7 +117,7 @@ export function editingContract() {
     },
     generatable_sections: [...GENERATABLE_SECTIONS],
     mandatory_limit_codes: [...MANDATORY_LIMIT_CODES],
-    media_fields: { in_patch: { image_media_id: "replaces image_url", media_id: "replaces gallery image url" }, stored_as: ["image_url", "logo_url", "favicon_url", "seo.image_url", "gallery images[].url"] },
+    media_fields: { in_patch: { image_media_id: "replaces image_url", media_id: "replaces gallery image url" }, stored_as: ["image_url", "logo_url", "logo_dark", "favicon_url", "seo.image_url", "gallery images[].url"] },
     codes: VALIDATION_CODES,
   }
 }

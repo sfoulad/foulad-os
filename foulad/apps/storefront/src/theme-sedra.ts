@@ -53,6 +53,8 @@ const HEADER = `${hdr("background:color-mix(in srgb,var(--bg) 84%,transparent);c
 .ds-sedra .logo{font-size:18px;font-weight:600;letter-spacing:var(--track);text-decoration:none}
 .ds-sedra header.site .logo{font-size:18px}
 .ds-sedra .hdr .nav{margin-inline-start:28px;display:flex;gap:4px}.ds-sedra .hdr .nav a{margin:0;padding:0 12px;min-height:44px;display:inline-flex;align-items:center;font-size:14px;font-weight:500;color:var(--muted);transition:color .15s;text-decoration:none;border-radius:var(--r-md)}.ds-sedra .hdr .nav a:hover{color:var(--text);text-decoration:none;background:var(--wash)}
+.ds-sedra .hdr details.dd>summary{margin:0;padding:0 12px;font-size:14px;font-weight:500;color:var(--muted);border-radius:var(--r-md);transition:color .15s}.ds-sedra .hdr details.dd>summary:hover,.ds-sedra .hdr details.dd[open]>summary{color:var(--text);background:var(--wash)}
+.ds-sedra .hdr .dd-panel{border-color:var(--hairline);border-radius:var(--r-lg);box-shadow:var(--shadow-lg)}.ds-sedra .hdr .nav .dd-panel a{padding:0 12px;color:var(--text)}.ds-sedra .hdr .nav .dd-panel a.d1,.ds-sedra .hdr .nav .dd-panel a.d2{padding-inline-start:28px;color:var(--muted)}
 .ds-sedra .hdr form.search{max-width:240px}.ds-sedra .hdr .search input:not([type=checkbox]):not([type=radio]):not([type=hidden]){border:0;background:var(--wash);border-radius:999px;padding-inline:18px;box-shadow:none;min-height:40px;font-size:14px}
 .ds-sedra .icon{border-radius:999px;color:var(--text)}.ds-sedra a.icon:hover,.ds-sedra summary.icon:hover{background:var(--wash)}.ds-sedra .icon .lang{font-size:13px;font-weight:600}
 .ds-sedra .badge{background:var(--primary);color:var(--on-primary);box-shadow:0 0 0 2px var(--bg)}
@@ -163,9 +165,9 @@ const PAGES = `.ds-sedra h1{font-size:clamp(28px,6vw,44px)}
 .ds-sedra .state{justify-items:center;text-align:center;padding:clamp(40px,10vw,96px) 0}.ds-sedra .state h1,.ds-sedra .state h2{font-size:clamp(24px,5vw,34px)}.ds-sedra .state p{font-size:16px;max-width:38ch}.ds-sedra .state .row{justify-content:center}
 .ds-sedra .state::before{content:"";width:52px;height:52px;margin-bottom:4px;background:var(--art-1);-webkit-mask:var(--glyph) center/contain no-repeat;mask:var(--glyph) center/contain no-repeat}
 .ds-sedra .coming-soon h1{font-size:clamp(32px,7vw,52px)}
-.ds-sedra footer.site{margin-top:var(--space-section);border-top:1px solid var(--hairline);padding:28px 0 40px;color:var(--muted);font-size:14px;background:var(--wash)}
-.ds-sedra footer.site .chips{margin-block:0;gap:0 22px}.ds-sedra footer.site .chips a{border:0;padding:0;min-height:40px;background:none;color:var(--text);font-weight:500;text-decoration:none}.ds-sedra footer.site .chips a:hover{text-decoration:underline}
-.ds-sedra .footer-site{gap:4px;margin-bottom:12px}.ds-sedra footer.site .chips{flex-wrap:wrap;overflow:visible;margin-inline:0;padding-inline:0}.ds-sedra footer.site .wrap>*+*{margin-top:6px}.ds-sedra .verified-badge{font-size:13px}`
+.ds-sedra footer.site{margin-top:calc(var(--space-section)*.6);border-top:1px solid var(--hairline);padding:20px 0 24px;color:var(--muted);font-size:14px;background:var(--wash)}
+.ds-sedra footer.site .foot-col a{color:var(--text);font-weight:500;text-decoration:none}.ds-sedra footer.site .foot-col a:hover{text-decoration:underline}.ds-sedra .foot-col h2{font-family:var(--font);font-size:13px;font-weight:600;letter-spacing:0}.ds-sedra .foot-base{border-top-color:var(--hairline)}
+.ds-sedra .footer-site{gap:0;margin-bottom:8px}.ds-sedra .foot-col .seller-identity{margin:0 0 2px}.ds-sedra .verified-badge{font-size:13px;margin:0 0 6px}`
 
 /** Glyphs (24 px, one shape each) used as CSS masks: product placeholders and empty states. Original drawings. */
 const GLYPHS: Record<string, string> = {

@@ -59,9 +59,10 @@ export function checkoutNotice(p: CartCheckoutPolicy | null, locale: "en" | "ar"
   if (p.refusal_reason === "cart_not_signed_in" && loggedIn) {
     return { ...NONE, block: true, signIn: true, message: ar ? "هذه السلة ليست مرتبطة بحسابك. سجّل الدخول بالحساب الصحيح لإتمام الطلب." : "This cart is not linked to your account. Sign in with the right account to place your order." }
   }
-  const note = pick(p.registration_note, ar)
+  // Customer authentication v2 has no password accounts: no registration link and no note about verifying a password account.
+  const note = p.customer_auth_v2 ? null : pick(p.registration_note, ar)
   const withNote = (m: string) => (note ? `${m} ${note}` : m)
-  const register = !!p.password_registration && !loggedIn
+  const register = !!p.password_registration && !loggedIn && !p.customer_auth_v2
   if (p.reason === "marketplace_strictest") {
     const n = names(p)
     return {

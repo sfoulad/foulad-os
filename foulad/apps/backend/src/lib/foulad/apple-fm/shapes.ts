@@ -54,7 +54,7 @@ export const CopyDraft = z.object({
  * Top-level website keys an AI-assisted site patch may change directly in the DRAFT (owner decision 2026-12-02): the
  * content keys and the presentation keys. The draft is never live; publishing stays an approval.
  */
-export const AI_SITE_KEYS = ["announcement", "seo", "home", "pages", "branding", "navigation", "footer"] as const
+export const AI_SITE_KEYS = ["announcement", "seo", "home", "pages", "branding", "navigation", "footer", "catalog"] as const
 
 /**
  * Public identity that belongs to the central business profile (docs/contracts/business-profile.md), not to the website
