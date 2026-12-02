@@ -177,7 +177,7 @@ Do not use `wrangler secret put` with dev values: that writes to the production 
 | DATABASE_URL, PG_CONTAINER, PG_USER | booking-acceptance (local DB edits) | Local database | local compose defaults |
 | BACKUP_ENCRYPTION_KEY, TARGET_DATABASE_URL | tools/backup (decrypt, restore) | Restore a backup | owner only, never in the cloud environment |
 | SEDRA_PORT, SEDRA_DEV_ENV | foulad/tools/cloud/session-start.sh | Test the hook on another port / dev.env path | 9000; `/root/.config/sedra/dev.env` |
-| CLAUDE_CODE_SUBAGENT_MODEL | .claude/settings.json `env` | Default model for subagents that do not set one (EG-001 §6: Sonnet by default; the main session keeps its own model) | `sonnet` |
+| CLAUDE_CODE_SUBAGENT_MODEL | .claude/settings.json `env` | Model for subagents (EG-001 §6: Sonnet by default). It applies to all subagents, overriding an agent definition's own model; Opus by exception runs in the main session, whose model is unchanged | `sonnet` |
 
 GitHub Actions (`.github/workflows/foulad-ci.yml`) sets test-only values inline for DATABASE_URL, REDIS_URL,
 JWT_SECRET, COOKIE_SECRET, SANDBOX_PAYMENT_WEBHOOK_SECRET, FOULAD_DEV_AUTH_SECRET, FOULAD_SUPERADMIN_EMAILS,

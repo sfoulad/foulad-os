@@ -38,6 +38,7 @@
 - Shared files: `Actor.type` adds `system`; `CapabilityContext.channel` adds `workflow`; `featureEnabled` adds
   `living_workforce`.
 - Migration `Migration20261201154659` (generated) creates `foulad_workforce_skill`, `foulad_workforce_episode` and
+  `foulad_workforce_run`.
 - Readiness report for Business Workspace and Living Office: docs/reports/business-workspace-living-office-readiness-2026-12-01.md.
 
 ## Unreleased (vendor-seat isolation and three-decimal amounts, D13)
