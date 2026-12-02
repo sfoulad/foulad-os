@@ -88,6 +88,27 @@ test("v2 with phone not live: only Apple and Google (never an unavailable phone 
   assert.equal(s.status, 200); assert.match(s.text, /Continue with Google/); assert.doesNotMatch(s.text, /guest|password/i)
 })
 
+test("Apple / Google from the central account: a QA link makes Core start the flow in the QA context; without it the redirect is the plain one", async () => {
+  const QA = `qa_${"A".repeat(80)}`
+  const h = hub()
+  const base = globalThis.fetch, starts = []
+  globalThis.fetch = async (url, init = {}) => {
+    if (/\/sedra\/customer\/auth\/google\/start/.test(String(url))) { starts.push({ url: String(url), headers: init.headers ?? {}, redirect: init.redirect }); return new Response(null, { status: 302, headers: { location: "https://accounts.google.com/o/oauth2/v2/auth?state=qa-state" } }) }
+    return base(url, init)
+  }
+  const next = encodeURIComponent("/account/authorize?host=sedra.one%2Fqa-shop")
+  const qa = await h.get(`/account/signin/via/google?next=${next}`, { cookie: `fos_qa=${QA}` })
+  assert.equal(qa.status, 302)
+  assert.equal(qa.location, "https://accounts.google.com/o/oauth2/v2/auth?state=qa-state")
+  assert.equal(starts.length, 1); assert.equal(starts[0].headers["x-sedra-qa-link"], QA); assert.equal(starts[0].redirect, "manual")
+  // The return lands back in the store's central authorize step (then the qa-shop handoff), never a client-chosen host.
+  assert.match(decodeURIComponent(new URL(starts[0].url).searchParams.get("return_to")), /^https:\/\/sedra\.one\/account\/authorize\?host=sedra\.one\/qa-shop/)
+  // No QA link: the earlier behaviour (a plain redirect to Core's start route; no server-side call).
+  const plain = await h.get(`/account/signin/via/google?next=${next}`)
+  assert.equal(plain.status, 302); assert.match(plain.location, /^https:\/\/api\.example\.test\/sedra\/customer\/auth\/google\/start\?return_to=/)
+  assert.equal(starts.length, 1)
+})
+
 test("flag off: the earlier sign-in page and phone page are untouched", async () => {
   const h = hub({ v2: false })
   const r = await h.get("/account/signin")

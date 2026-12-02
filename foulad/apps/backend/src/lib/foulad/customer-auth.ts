@@ -10,7 +10,7 @@ import { sendEmail } from "./email"
 import { isTestEmail } from "./test-accounts"
 import { QA_CUSTOMER_FLAG, testCredential } from "./qa-auth"
 import { customerAuthStatus, offeredSignInMethods } from "./customer-auth-status"
-import { customerAuthV2, customerAuthV2Mode } from "./customer-auth-v2"
+import { customerAuthV2, customerAuthV2Mode, inQaContext, runInQaContext } from "./customer-auth-v2"
 import { jwtExpiresIn } from "./customer-session"
 import { assertEmailBudget } from "./email-budget"
 import { EMAIL_CODE_LIMITS, emailCodeSendCheck, emailCodeVerifyCheck, lockout, markVerifiedFrom, recordEmailCodeFailure } from "./email-code-limits"
@@ -68,7 +68,12 @@ export function customerProviders(env: Record<string, string | undefined> = proc
     const offered = offeredSignInMethods(env)
     // qa mode (a QA context only): phone counts while it works with Firebase test numbers alone (no SMS), so a test business's storefront can show it.
     const qaPhone = customerAuthV2Mode(env) === "qa" && !offered.phone && methods.phone.status === "test_only"
-    return { ...offered, ...(qaPhone ? { phone: true } : {}), email: false, methods: { ...methods, email: { available: false, production: false, status: "off" as const, proves: "email" as const, reason: "not_offered_to_customers" as const } }, customer_auth_v2: true, ...(qaPhone ? { qa_test_numbers_only: true } : {}) }
+    // Same for Apple and Google: while a provider is configured but not yet switched to production (status test_only), a QA
+    // context (a test business's storefront, qa mode) offers it so the owner can validate one real sign-in. Never when the
+    // status is off, never outside a QA context, never for a real business (they never run in one).
+    const qaOAuth = (m: "apple" | "google") => customerAuthV2Mode(env) === "qa" && inQaContext() && !offered[m] && methods[m]?.status === "test_only"
+    const qaApple = qaOAuth("apple"), qaGoogle = qaOAuth("google")
+    return { ...offered, ...(qaPhone ? { phone: true } : {}), ...(qaApple ? { apple: true } : {}), ...(qaGoogle ? { google: true } : {}), email: false, methods: { ...methods, email: { available: false, production: false, status: "off" as const, proves: "email" as const, reason: "not_offered_to_customers" as const } }, customer_auth_v2: true, ...(qaPhone ? { qa_test_numbers_only: true } : {}), ...(qaApple || qaGoogle ? { qa_test_only_providers: true } : {}) }
   }
   return { ...offeredSignInMethods(env), methods, customer_auth_v2: false }
 }
@@ -191,6 +196,29 @@ export async function verifyFirebasePhone(idToken: string, container?: C) {
   if (!authTime || Date.now() / 1000 - authTime > PHONE_TOKEN_MAX_AGE_S) throw new FouladError("unauthenticated", "The code was confirmed too long ago. Verify your number again.", { reason: "verification_too_old" })
   if (container && !(await kvClaimOnce(container, phoneTokenUsedKey(idToken), 3600))) throw new FouladError("unauthenticated", "This verification was already used. Verify your number again.", { reason: "token_reused" })
   return { subject: String(c.sub), phone: String(c.phone_number) }
+}
+
+/**
+ * QA-confined Apple or Google sign-in (the web redirect started in a QA context: customer-oauth.ts `qa` state marker).
+ * Only in qa mode. The verified identity is signed in inside the QA context (so the D15 rules apply: an existing account is
+ * never joined by email, the sign-in gets its own account) and the account is marked a QA identity for good (like a Firebase
+ * test number): it can buy and book only at test businesses (qa-customer.ts). An identity that already belongs to a REAL
+ * (unmarked) account is refused, never marked: a real shopper must not be locked out of real businesses by a test sign-in.
+ */
+export async function signInWithProviderTokenQa(c: C, provider: "apple" | "google", idToken: string, nonce?: string, fullName?: string | null) {
+  if (customerAuthV2Mode() !== "qa") throw new FouladError("conflict", "QA sign-in is not available", { reason: "qa_mode_off" })
+  const ident = await verifyCustomerIdent(provider, idToken, nonce, fullName, c)
+  const auth = c.resolve(Modules.AUTH)
+  const [pi] = await auth.listProviderIdentities({ provider: ident.provider, entity_id: ident.subject }, { take: 1 })
+  if (pi) {
+    const ai = await auth.retrieveAuthIdentity(pi.auth_identity_id)
+    const id = ai?.app_metadata?.customer_id
+    const cu = id ? await c.resolve(Modules.CUSTOMER).retrieveCustomer(id).catch(() => null) : null
+    if (!cu || cu.metadata?.[QA_CUSTOMER_FLAG] !== true) throw new FouladError("forbidden", "This sign-in belongs to a real account and cannot be used for QA", { reason: "qa_oauth_real_account" })
+  }
+  const out = await runInQaContext(true, () => signInIdentity(c, ident))
+  await markQaCustomer(c, out.customer_id!)
+  return out
 }
 
 /** Fictional numbers (+1 NXX 555-01XX, as onboarding/phone.ts) and FIREBASE_TEST_PHONE_NUMBERS: never "verified". */

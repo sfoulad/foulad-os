@@ -1,7 +1,8 @@
 import crypto from "crypto"
 import { Modules } from "@medusajs/framework/utils"
 import { FouladError } from "./errors"
-import { issueCompletionCode, linkIdentToCustomer, signInWithProviderToken, verifyCustomerIdent, withLinkAudit, type Ident } from "./customer-auth"
+import { issueCompletionCode, linkIdentToCustomer, signInWithProviderToken, signInWithProviderTokenQa, verifyCustomerIdent, withLinkAudit, type Ident } from "./customer-auth"
+import { customerAuthV2Mode, inQaContext } from "./customer-auth-v2"
 import { customerAuthStatus } from "./customer-auth-status"
 import { nonceCommitment } from "./app-auth"
 import { requireStrongRecentSignIn } from "./step-up"
@@ -18,7 +19,7 @@ type C = any
 const API = () => (process.env.SEDRA_PUBLIC_API_URL || "https://api.sedra.one").replace(/\/$/, "")
 const ACCOUNT = () => (process.env.SEDRA_ACCOUNT_URL || "https://sedra.one/account").replace(/\/$/, "")
 const b64u = (b: Buffer) => b.toString("base64url")
-const states = new Map<string, { provider: string; return_to: string | null; nonce: string; exp: number }>()
+const states = new Map<string, { provider: string; return_to: string | null; nonce: string; qa?: true; exp: number }>()
 
 async function saveState(c: C, s: any) {
   const id = b64u(crypto.randomBytes(24))
@@ -37,10 +38,14 @@ type LinkIntent = { customer_id: string; binding_hash: string }
 
 export async function startOAuth(c: C, provider: "apple" | "google", returnTo?: string | null, link?: LinkIntent) {
   // Accepted once configured (customer-auth-status.ts `available`), so QA can validate before the owner's production
-  // switch; shoppers are offered the button only when it is production.
+  // switch; shoppers are offered the button only when it is production, or in a QA context in qa mode (customerProviders).
   if (!customerAuthStatus()[provider].available) throw new FouladError("conflict", `${provider === "apple" ? "Sign in with Apple" : "Google sign-in"} is not available yet`, { reason: "provider_not_configured" })
   const nonce = b64u(crypto.randomBytes(16))
-  const state = await saveState(c, { provider, return_to: link ? null : safeReturn(returnTo), nonce, ...(link ? { link } : {}) })
+  // QA marker (D15 qa mode): set here, server-side, only when THIS request is in a QA context (a test business's key or a
+  // valid signed QA link, established by qaContextMiddleware; never a query parameter or body field). The provider's
+  // callback has no QA context of its own, so it reads the marker back from the state (single use, 10 minutes).
+  const qa = !link && customerAuthV2Mode() === "qa" && inQaContext()
+  const state = await saveState(c, { provider, return_to: link ? null : safeReturn(returnTo), nonce, ...(link ? { link } : {}), ...(qa ? { qa: true } : {}) })
   const redirect = `${API()}/sedra/customer/auth/${provider}/callback`
   if (provider === "google") {
     const u = new URL("https://accounts.google.com/o/oauth2/v2/auth")
@@ -68,6 +73,8 @@ export async function finishOAuth(c: C, provider: "apple" | "google", p: { code?
   if (p.error || !p.state || !p.code) return fail(p.error ?? "cancelled")
   const st = await takeState(c, p.state)
   if (!st || st.provider !== provider) return fail("expired")
+  // A QA-marked flow is honoured only while the platform is still in qa mode (the marker was set at start, in a QA context).
+  if (st.qa === true && customerAuthV2Mode() !== "qa") return fail("expired")
   const redirect = `${API()}/sedra/customer/auth/${provider}/callback`
   try {
     let idToken = p.id_token
@@ -89,13 +96,13 @@ export async function finishOAuth(c: C, provider: "apple" | "google", p: { code?
       await putPending(c, code, { ...st.link, ident })
       return `${ACCOUNT()}/security/link/complete?code=${encodeURIComponent(code)}`
     }
-    const s = await signInWithProviderToken(c, provider, idToken, st.nonce, name)
+    const s = st.qa === true ? await signInWithProviderTokenQa(c, provider, idToken, st.nonce, name) : await signInWithProviderToken(c, provider, idToken, st.nonce, name)
     const code = await issueCompletionCode(c, { token: s.token, customer_id: s.customer_id!, return_to: st.return_to })
     return `${ACCOUNT()}/signin/complete?code=${encodeURIComponent(code)}`
   } catch (e: any) {
     if (st.link) return `${ACCOUNT()}/security?error=link_failed`
     // An existing account at a non-authoritative email: the account page explains how to add the method.
-    return fail(e?.details?.reason === "link_required" ? "link_required" : "verification_failed")
+    return fail(e?.details?.reason === "link_required" ? "link_required" : e?.details?.reason === "qa_oauth_real_account" ? "qa_real_account" : "verification_failed")
   }
 }
 
