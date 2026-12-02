@@ -26,7 +26,7 @@ defineCapability({
     description_ar: z.string().max(PRODUCT_TEXT_LIMITS.description_ar_max * 2).optional(),
   }).strict(),
   handler: async (ctx, { id, ...text }) => {
-    let current = null
+    let current: Parameters<typeof validateProductText>[1] = null
     if (id) {
       await assertScopedProduct(ctx, id)
       const p: any = await ctx.container.resolve(Modules.PRODUCT).retrieveProduct(id)
