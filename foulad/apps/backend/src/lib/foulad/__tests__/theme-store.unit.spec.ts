@@ -59,10 +59,10 @@ beforeEach(() => { site.draft = draft(); site.theme_id = "retail"; publishMock.m
 
 describe("Theme Store manifests: Essential, Editorial and Market", () => {
   it("are in THEMES (and website.schema) after the seven legacy themes, which keep their order", () => {
-    expect(THEMES.map((t) => t.id)).toEqual(["retail", "services", "salon", "boutique", "cafe", "noir", "hybrid", "essential", "editorial", "market"])
+    expect(THEMES.map((t) => t.id)).toEqual(["retail", "services", "salon", "boutique", "cafe", "noir", "hybrid", "essential", "editorial", "market", "sedra"])
     for (const id of ["essential", "editorial", "market"]) expect(themeOf(id)).toMatchObject({ id, version: 1, modules: ["commerce.physical"] })
   })
-  it("website.schema lists all ten themes and still decodes under the Apple Builds 12-15 contract", async () => {
+  it("website.schema lists all eleven themes and still decodes under the Apple Builds 12-15 contract", async () => {
     const out: any = await getCapability("website.schema")!.handler({} as any, { part: "all" } as any)
     const decoded = appleDecodeSchema(out)
     expect(decoded.themes.map((t) => t.id)).toEqual(THEMES.map((t) => t.id))
@@ -130,13 +130,15 @@ describe("catalogue", () => {
     const { c } = fakeContainer()
     const p1 = await listThemes(c, "ten_a", "usr_1", { limit: 4 })
     expect(p1.themes).toHaveLength(4)
-    expect(p1.total).toBe(10)
+    expect(p1.total).toBe(11)
     const p2 = await listThemes(c, "ten_a", "usr_1", { limit: 4, cursor: p1.next_cursor! })
     const p3 = await listThemes(c, "ten_a", "usr_1", { limit: 4, cursor: p2.next_cursor! })
-    expect([...p1.themes, ...p2.themes, ...p3.themes].map((t) => t.id)).toEqual(THEMES.map((t) => t.id))
+    // The Sedra default is listed first; the rest keep the catalogue order.
+    expect([...p1.themes, ...p2.themes, ...p3.themes].map((t) => t.id)).toEqual(["sedra", ...THEMES.map((t) => t.id).filter((id) => id !== "sedra")])
+    expect(p1.themes[0]).toMatchObject({ id: "sedra", is_default: true })
     expect(p3.next_cursor).toBeNull()
     expect((await listThemes(c, "ten_a", "usr_1", { collection: "market" })).themes.map((t) => t.id)).toEqual(["market"])
-    expect((await listThemes(c, "ten_a", "usr_1", { industry: "grocery" })).themes.map((t) => t.id)).toEqual(expect.arrayContaining(["market", "cafe"]))
+    expect((await listThemes(c, "ten_a", "usr_1", { industry: "grocery" })).themes.map((t) => t.id)).toEqual(expect.arrayContaining(["market", "cafe", "sedra"]))
     // Only commerce.physical is active: reservation themes drop out with modules=all.
     const fit = (await listThemes(c, "ten_a", "usr_1", { modules: "all", limit: 50 })).themes.map((t) => t.id)
     expect(fit).not.toContain("services")
@@ -157,7 +159,7 @@ describe("catalogue", () => {
     expect(isNew(manifestOf("market")!, new Date("2027-03-01T00:00:00Z"))).toBe(false)
     expect(isNew(manifestOf("retail")!, new Date("2027-03-01T00:00:00Z"))).toBe(false)
     expect(isNew(manifestOf("retail")!, new Date("2026-12-01T00:00:00Z"))).toBe(false)
-    expect((await listThemes(c, "ten_a", "usr_1", { collection: "new_releases" })).themes.map((x) => x.id).sort()).toEqual(["editorial", "essential", "market"])
+    expect((await listThemes(c, "ten_a", "usr_1", { collection: "new_releases" })).themes.map((x) => x.id).sort()).toEqual(["editorial", "essential", "market", "sedra"])
     expect(recommendationOf(manifestOf("market")!, null, new Set(["commerce.physical"])).recommended).toBe(false)
     expect(compatibilityOf(manifestOf("essential")!, { home: { sections: [{ type: "booking_cta" }] } }, new Set()).unsupported_sections).toEqual(["booking_cta"])
   })

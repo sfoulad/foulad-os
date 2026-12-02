@@ -294,7 +294,7 @@ const sitePage = async (c: C, store: Store, ctx: Ctx, page: { title?: any; secti
   return c.html(
     <Layout ctx={{ ...ctx, preload: heroPreload(page.sections) }} title={seoTitle} description={desc} jsonLd={jsonLd}>
       {!isHome ? <h1>{tx(ctx.locale, page.title)}</h1> : null}
-      {cmp ? <SectionsWithCampaign ctx={ctx} sections={page.sections} products={products} categories={categories} services={services} slot={<CampaignSlot ctx={ctx} c={cmp.c} products={cmp.products} />} /> : <Sections ctx={ctx} sections={page.sections} products={products} categories={categories} services={services} />}
+      {cmp ? <SectionsWithCampaign ctx={ctx} sections={page.sections} products={products} categories={categories} services={services} slot={<CampaignSlot ctx={ctx} c={cmp.c} products={cmp.products} />} /> : <Sections ctx={ctx} sections={page.sections} products={products} categories={categories} services={services} base={isHome ? "/home/sections" : `/pages/@${(page as any).slug}/sections`} />}
     </Layout>
   )
 }
