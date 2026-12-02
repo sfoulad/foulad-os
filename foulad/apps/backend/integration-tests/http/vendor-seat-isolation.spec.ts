@@ -93,6 +93,20 @@ medusaIntegrationTestRunner({
         expect(a.taxes.items + b.taxes.items).toBeCloseTo(full.taxes.items, 3)
       })
 
+      it("orders.get gives a vendor seat no whole-order paid_total / refunded_total; the business keeps them", async () => {
+        const full: any = (await run(owner(), "orders.get", { id: orderId })).data
+        expect(full).toHaveProperty("paid_total")
+        expect(full).toHaveProperty("refunded_total")
+        for (const seatOf of [seatA, seatB]) {
+          const v: any = (await run(seatOf(), "orders.get", { id: orderId })).data
+          expect(v).not.toHaveProperty("paid_total")
+          expect(v).not.toHaveProperty("refunded_total")
+          expect(v).not.toHaveProperty("payment_summary")
+          expect(v.payments).toEqual([])
+          expect(v.refunds).toEqual([])
+        }
+      })
+
       it("criterion 2: the business-wide sales and finance reports are not available to a vendor seat (capabilities)", async () => {
         for (const cap of ["finance.sales_report", "finance.transactions", "finance.offline_summary", "reports.product_performance", "reports.sales_by_channel"]) {
           const r = await run(seatA(), cap, {})
@@ -155,7 +169,7 @@ medusaIntegrationTestRunner({
         expect(ownList.data.count).toBe(1)
       })
 
-      it("criterion 2: the app's report routes refuse vendor seats (all three, both path aliases) and keep serving the business team", async () => {
+      it("criterion 2: the app's report and business-wide routes refuse vendor seats (both path aliases) and keep serving the business team", async () => {
         const c = getContainer()
         const tenants: any = c.resolve(TENANT_MODULE)
         const user = async (email: string) => ((await createUsersWorkflow(c).run({ input: { users: [{ email }] } as any })).result as any)[0].id as string
@@ -176,6 +190,20 @@ medusaIntegrationTestRunner({
             expect((await api.get(url, hm)).status).toBe(200)
           }
         }
+        // Business-wide reads that are not vendor-aware are refused for vendor seats on both aliases; the team still reads them.
+        for (const prefix of ["/sedra/app", "/foulad/app"]) {
+          for (const path of ["customers", "customers/cus_unknown", "entitlements", "modules", "sales-channels", "setup", "website", "website/versions", "vat"]) {
+            const url = `${prefix}/businesses/${handle}/${path}`
+            const denied = await api.get(url, hv)
+            expect({ url, status: denied.status, code: denied.data?.error?.code ?? denied.data?.code }).toEqual({ url, status: 403, code: "forbidden" })
+            expect((await api.get(url, hm)).status).not.toBe(403)
+          }
+          const check = await api.post(`${prefix}/businesses/${handle}/domains/dom_unknown/check`, {}, hv)
+          expect({ status: check.status, code: check.data?.error?.code ?? check.data?.code }).toEqual({ status: 403, code: "forbidden" })
+        }
+        // What a vendor seat legitimately uses stays available.
+        expect((await api.get(`/sedra/app/businesses/${handle}/experience`, hv)).status).toBe(200)
+
         // The vendor's dashboard stays available and carries no sales figures.
         const dash = await api.get(`/sedra/app/businesses/${handle}/dashboard`, hv)
         expect(dash.status).toBe(200)
