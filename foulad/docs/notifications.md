@@ -105,6 +105,21 @@ Each call is a single `UPDATE … WHERE user_id = <caller> AND deleted_at IS NUL
 The responses are `{ marked_read: n }` and `{ marked_unread: n }`. `n` counts only the notifications that changed
 state. A notification that is already in the requested state is not counted.
 
+### Archive (additive, Build 16)
+
+```
+POST /sedra/app/notifications/archive { ids?, all?, tenant_id?, specialist?, before?, include_action_required?: boolean }  ->  { archived: n }
+```
+
+Archives (soft-deletes) the caller's own inbox items so a device test or a person starts from a known inbox. The body
+and scoping are the same as mark read (`ids`, `all` or a filter is required; 400 `invalid_input` otherwise; unknown keys
+are refused). Each call is one `UPDATE … SET deleted_at WHERE user_id = <caller> AND deleted_at IS NULL AND <ids> AND
+<filters>`: another person's ids match nothing and the count is `0`, never an error. Archived items leave the list, the
+`unread_count` and the summary; the notification's subject (order, approval) is untouched. Unresolved action-required
+items (a pending approval) are skipped unless `include_action_required: true`, so a bulk archive never hides a pending
+decision; approvals stay in `GET /approvals`. Repeating a call archives nothing more (idempotent). There is no unarchive.
+Human-only inbox route (a person's own account data, not a business capability): no MCP tool and no coverage entry.
+
 ### Summary
 
 ```

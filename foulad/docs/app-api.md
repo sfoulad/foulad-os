@@ -94,6 +94,8 @@ Grouped notifications (CORE-105, additive): every inbox item and push carries `t
 `aps["thread-id"]`. The inbox adds `POST /notifications/unread`, mark read or unread by filter, and
 `GET /notifications/summary`. Contract: [notifications.md](notifications.md).
 
+Archive (additive, Build 16): `POST /notifications/archive { ids?, all?, tenant_id?, specialist?, before?, include_action_required? }` -> `{ archived }` archives my own inbox items (soft delete; they leave the list, unread count and summary). Pending approvals are skipped unless `include_action_required: true`. Another person's ids match nothing.
+
 ## Super-admin routes
 
 Platform administration routes (`/sedra/app/admin/*`, super admins only) are documented in the private
