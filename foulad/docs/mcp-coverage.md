@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 247 merchant capabilities; 223 available to AI (32 only as approvals or proposals); 24 people only.
+Totals: 252 merchant capabilities; 226 available to AI (32 only as approvals or proposals); 26 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -116,8 +116,8 @@ Totals: 247 merchant capabilities; 223 available to AI (32 only as approvals or 
 | finance | `finance.transactions` | yes (`GET payments/transactions`, `GET reports/transactions`) | yes | yes | viewer | - | - | merchant-ai |
 | inventory | `inventory.levels.bulk_set` | yes (`POST inventory/import`) | yes | yes | operator | dry_run + idempotency | - | - |
 | inventory | `inventory.levels.export` | yes (`GET inventory/export`) | yes | yes | viewer | - | - | - |
-| inventory | `inventory.levels.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, address, app, customer-accounts, merchant-ai, offline-payments, purchase-journey |
-| inventory | `inventory.levels.set` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | acceptance, address, app, customer-accounts, merchant-ai, offline-payments, purchase-journey |
+| inventory | `inventory.levels.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, address, app, customer-accounts, merchant-ai, offline-payments, purchase-journey, workforce-acceptance-production |
+| inventory | `inventory.levels.set` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | acceptance, address, app, customer-accounts, merchant-ai, offline-payments, purchase-journey, workforce-acceptance-production |
 | inventory | `inventory.stock_locations.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, address, app, customer-accounts, merchant-ai, offline-payments, purchase-journey |
 | locations | `locations.address.set` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | address |
 | marketplace | `marketplace.payouts.summary` | yes (invoke) | yes | yes | viewer | - | - | app, compat-check |
@@ -179,7 +179,7 @@ Totals: 247 merchant capabilities; 223 available to AI (32 only as approvals or 
 | office | `office.personalisation.set` | yes (`POST office/personalisation`) | yes | no (exempt) | manager | dry_run + idempotency | Specialists' names and looks are the merchant's own choice, made in the Sedra app. | - |
 | operations | `operations.audit_log` | yes (`GET ai/activity`) | yes | yes | manager | - | - | acceptance, core |
 | operations | `operations.failed` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
-| orders | `orders.accept` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey |
+| orders | `orders.accept` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey, workforce-acceptance-production |
 | orders | `orders.cancel` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | core, merchant-ai, purchase-journey |
 | orders | `orders.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | core, merchant-ai, offline-payments, onboarding, onboarding-checklist-production, onboarding-qa-production |
 | orders | `orders.customer_requests.decide` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | customer-accounts |
@@ -192,8 +192,8 @@ Totals: 247 merchant capabilities; 223 available to AI (32 only as approvals or 
 | orders | `orders.get` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, core, customer-accounts, gateways, merchant-ai, offline-payments, purchase-journey |
 | orders | `orders.list` | yes (invoke) | yes | yes | viewer | - | - | compat-check, core, merchant-ai, onboarding, onboarding-checklist-production, onboarding-qa-production, purchase-journey |
 | orders | `orders.note.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | merchant-ai |
-| orders | `orders.prepare` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey |
-| orders | `orders.ready` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey |
+| orders | `orders.prepare` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey, workforce-acceptance-production |
+| orders | `orders.ready` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey, workforce-acceptance-production |
 | orders | `orders.refund` | yes (invoke) | yes | approval | manager | AI: approval | - | acceptance, gateways, gateways-sandbox, purchase-journey |
 | orders | `orders.shipment.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | merchant-ai |
 | participation | `participation.apply` | yes (`POST marketplace/participations`) | yes | no (exempt) | owner | dry_run + idempotency | Joining a marketplace is a commercial commitment made by the owner in the Sedra app. | - |
@@ -239,26 +239,31 @@ Totals: 247 merchant capabilities; 223 available to AI (32 only as approvals or 
 | tenant | `tenant.config.get` | yes (invoke) | yes | yes | viewer | - | - | compat-check, mcp-merchant-only-checks |
 | tenants | `tenants.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, compat-check, mcp-merchant-only-checks |
 | website | `website.apply_template` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | merchant-ai |
-| website | `website.diff` | yes (`GET website/diff`) | yes | yes | viewer | - | - | merchant-ai |
+| website | `website.diff` | yes (`GET website/diff`) | yes | yes | viewer | - | - | merchant-ai, website-editing |
 | website | `website.discard_draft` | yes (`POST website/draft/discard`) | yes | yes | manager | dry_run + idempotency | - | - |
 | website | `website.generation_schema` | yes (invoke) | yes | yes | viewer | - | - | - |
-| website | `website.get` | yes (`GET website`) | yes | yes | viewer | - | - | compat-check, merchant-ai |
-| website | `website.preview_link` | yes (`POST website/preview-token`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, purchase-journey |
-| website | `website.publish` | yes (`POST website/publish`) | yes | approval | manager | AI: approval | - | mcp-merchant-only-checks, merchant-ai |
+| website | `website.get` | yes (`GET website`) | yes | yes | viewer | - | - | compat-check, merchant-ai, website-editing |
+| website | `website.preview_link` | yes (`POST website/preview-token`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, purchase-journey, website-editing |
+| website | `website.publish` | yes (`POST website/publish`) | yes | approval | manager | AI: approval | - | mcp-merchant-only-checks, merchant-ai, website-editing |
 | website | `website.republish` | yes (`POST website/republish`) | yes | approval | manager | AI: approval | - | - |
 | website | `website.rollback` | yes (`POST website/rollback`) | yes | approval | manager | AI: approval | - | merchant-ai |
 | website | `website.schedule_publish` | yes (`POST website/schedule`) | yes | approval | manager | AI: approval | - | - |
 | website | `website.schedule.cancel` | yes (`POST website/schedule/cancel`) | yes | yes | manager | dry_run + idempotency | - | - |
 | website | `website.schedule.get` | yes (`GET website/schedule`) | yes | yes | viewer | - | - | - |
-| website | `website.schema` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
+| website | `website.schema` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, website-editing |
 | website | `website.status` | yes (`GET website/address`) | yes | yes | viewer | - | - | merchant-ai |
 | website | `website.themes.favourite` | yes (`PUT website/themes/[id]/favourite`, `DELETE website/themes/[id]/favourite`) | yes | no (exempt) | viewer | dry_run + idempotency | Favourite themes are a person's own shortlist in the Sedra app; AI assistants browse themes with website.themes.list and website.themes.get. | - |
 | website | `website.themes.get` | yes (`GET website/themes/[id]`) | yes | yes | viewer | - | - | - |
 | website | `website.themes.list` | yes (`GET website/themes`) | yes | yes | viewer | - | - | - |
 | website | `website.unpublish` | yes (`POST website/unpublish`) | yes | approval | manager | AI: approval | - | app |
-| website | `website.update_draft` | yes (`POST website/draft`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai |
-| website | `website.validate_draft` | yes (`POST website/validate`) | yes | yes | manager | - | - | - |
+| website | `website.update_draft` | yes (`POST website/draft`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, website-editing |
+| website | `website.validate_draft` | yes (`POST website/validate`) | yes | yes | manager | - | - | website-editing |
 | website | `website.versions.list` | yes (`GET website/versions`) | yes | yes | viewer | - | - | merchant-ai |
+| workforce | `workforce.runs.list` | yes (invoke) | yes | yes | viewer | - | - | workforce-acceptance-production |
+| workforce | `workforce.skills.configure` | yes (invoke) | yes | no (exempt) | manager | dry_run + idempotency | Which specialist skills run, and how, is the merchant's decision in the Sedra app; assistants read them with workforce.skills.list. | workforce-acceptance-production |
+| workforce | `workforce.skills.list` | yes (invoke) | yes | yes | viewer | - | - | workforce-acceptance-production |
+| workforce | `workforce.skills.run` | yes (invoke) | yes | no (exempt) | manager | dry_run + idempotency | Starting a specialist's run is a manager's or owner's act in the Sedra app; assistants read the results with workforce.runs.list. | workforce-acceptance-production |
+| workforce | `workforce.specialists.status` | yes (invoke) | yes | yes | viewer | - | - | workforce-acceptance-production |
 
 ## App routes without MCP equivalent (documented exemptions)
 
