@@ -1,5 +1,14 @@
 # Sedra changelog
 
+## Unreleased (D15 slices 2 and 4: identity, claims, sessions, data lifecycle; flag off by default)
+
+- All behind `SEDRA_CUSTOMER_AUTH_V2` (off: unchanged). ADR 0019, `docs/privacy-retention.md`.
+- No silent join: a sign-in never joins an account by email; a proven-email conflict gets its own account and `claim_available: true`.
+- Phone sessions see their own account's history (dormant numbers still cannot enter an account); a phone verified by SMS is a strong, recent proof; export, deletion, correction and other `phone_strong` routes need a strong sign-in within 10 minutes for every session type.
+- Additive: `POST /sedra/customer/account/claim/earlier` and `claim/email-code` (two proofs, no merge of accounts with orders, audited); `claim-orders` also matches a verified phone to the order's phone.
+- Session: 30 days rolling, 90 days maximum; refresh answers 401 `session_expired` after 90 days.
+- New daily job `sedra-customer-lifecycle`: inactive accounts closed after 24 months with a 30 day notice (orders kept), sign-in security records purged after 12 months, legal/security hold supported. The job may write only `customer` markers, customer sign-in audit entries and SMS counters (allowlist enforced and tested): orders, payments, refunds, payment records, invoices, receipts, reservations and the audit entries tied to them are never deleted or anonymised. The notice goes by verified email only (no SMS); an account without a verified email is not closed.
+
 ## Unreleased (D15 slice 1: customer authentication v2, checkout policy; flag off by default)
 
 - New release flag `SEDRA_CUSTOMER_AUTH_V2` (default off; only the exact value `1` turns it on). Off: every behaviour below is unchanged, including guest checkout as the platform default. Nothing in this change activates a method, a paid service or a configuration. ADR 0019.

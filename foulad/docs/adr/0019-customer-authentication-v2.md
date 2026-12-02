@@ -62,3 +62,33 @@ methods of [ADR 0017](0017-provider-identity-linking-policy.md). The discovery i
 **Next slices.** (2) Linking and auto-join: no silent join by proven email; phone sessions see their own history, with
 step-up only for dormant numbers. (3) International numbers. (4) Migration and explicit claims with an audit trail.
 (5) Sign-in UI (EN and AR, resend countdown, WebOTP). (6) Default legal templates. (7) QA path on Firebase test numbers.
+
+## Slices 2 and 4: identity, claims, sessions and data lifecycle (owner decisions 2026-12-02)
+
+All behind `SEDRA_CUSTOMER_AUTH_V2` (off by default; with the flag off nothing below applies and every test of the old behaviour still passes).
+
+1. **No silent join (slice 2).** `signInIdentity` never joins a sign-in to an existing account by email, proven or not. A new
+   Apple or Google sign-in whose proven email another account already holds gets its own account (placeholder email, the proven
+   address stays on its method) and the answer carries `email_conflict: true, claim_available: true`. A phone number never
+   joined by anything but the number (unchanged). Apple, Google and phone can still be added from a signed-in session
+   (`account/sign-in-methods`, `account/link/*`), with a fresh proof.
+2. **Phone sessions (slice 2).** A number that signs in to an existing account is not dormant (`shopper-phone/identity.ts` refuses
+   a dormant number and offers a new account), so the phone session sees the account's own history (`phoneSessionCutoff`
+   returns no cutoff). A phone verified by SMS counts as a strong method for the 10 minute step-up. Every `phone_strong` route
+   (export, deletion, sign-in method removal, name or email change, order transfer, guest-order claim) now needs a strong
+   sign-in within 10 minutes (`auth_time`) for every session type, not only phone sessions.
+3. **Explicit claim (slice 4).** `POST /sedra/customer/account/claim/earlier` (and `claim/email-code`): a signed-in session of
+   the new method (within 10 minutes) plus a proof of the earlier account (its password, or a one-time code mailed to its
+   address) joins the new session's account to the earlier account. The earlier account keeps its orders and history; the
+   empty account the new method created is retired; methods, the open cart (criterion 4), saved addresses and business links move.
+   A session account that already has orders or reservations is never merged (409 `claim_needs_support`). Audited
+   (`customer.account.claimed`, `customer.account.claim_refused`).
+4. **Guest orders (slice 4).** `claim-orders` additionally matches a phone verified by SMS to the order's contact phone,
+   normalised to E.164. Never at sign-in, never by a partial match.
+5. **Session.** 30 days rolling, 90 days maximum from the real sign-in (`customer-session.ts`). The refresh keeps `auth_time`; after
+   90 days it answers 401 `session_expired`. The storefront cookies follow in the sign-in UI change.
+6. **Data lifecycle.** Inactive accounts are closed after 24 months without a sign-in, with a 30 day notice (`INACTIVE_CLOSE_MONTHS`,
+   `INACTIVE_NOTICE_DAYS`); closing is the customer's own erasure, order and reservation records stay. Sign-in security records
+   (customer sign-in audit entries with masked numbers, SMS counters) are purged after 12 months. A legal or security hold
+   (`SEDRA_RETENTION_HOLD=1`, or `metadata.sedra_retention_hold` on a customer) pauses both. See `docs/privacy-retention.md`.
+   Marketing consent defaults to false everywhere and is not touched by sign-in.

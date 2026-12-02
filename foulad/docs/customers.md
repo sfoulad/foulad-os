@@ -164,3 +164,9 @@ Tokens are ordinary Medusa customer JWTs, so `/store` routes (carts, checkout) w
 - profile photos for shoppers;
 - notification sending (order and booking emails need the email provider);
 - map pickers (the coordinates fields exist).
+
+## D15 identity rules (flag `SEDRA_CUSTOMER_AUTH_V2`, ADR 0019)
+
+- A sign-in never joins an account by email. An earlier account (email and password, email code, guest orders) is claimed explicitly with `POST /sedra/customer/account/claim/earlier` (signed-in session within 10 minutes plus the earlier account's password or a mailed code); the earlier account keeps its orders and history, and the duplicate the new method created is retired.
+- Phone sessions see their account's own history; sensitive actions need a strong sign-in within 10 minutes.
+- Sessions last 30 days rolling, 90 days at most. Inactive accounts close after 24 months with a 30 day notice (`docs/privacy-retention.md`).
