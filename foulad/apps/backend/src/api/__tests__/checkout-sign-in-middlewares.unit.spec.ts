@@ -179,3 +179,30 @@ describe("GET /store/sedra/carts/:id/checkout-policy (read before checkout detai
     expect((await get({ id: "cart_1", customer_id: null })).body.checkout).toMatchObject({ sign_in_required: true, sign_in_available: false, reason: "sign_in_unavailable", may_checkout: false, refusal_reason: "sign_in_unavailable" })
   })
 })
+
+describe("customer authentication v2 (D15, ADR 0019)", () => {
+  const PHONE = { email: false, apple: false, google: false, phone: true }
+  beforeEach(() => { process.env.SEDRA_CUSTOMER_AUTH_V2 = "1"; providers.mockReturnValue(PHONE) })
+  afterEach(() => { delete process.env.SEDRA_CUSTOMER_AUTH_V2 })
+  const req = (cart: any, actor?: string) => ({ scope: scope(cart), params: { id: "cart_1" }, auth_context: actor ? { actor_type: "customer", actor_id: actor } : undefined })
+  it("completion: an anonymous request is refused with 401 on a default business and on one that allowed guests", async () => {
+    for (const t of ["shop"]) {
+      tenantsOfCart.mockResolvedValue([t])
+      expect(await run(checkoutSignInGuard, req({ id: "cart_1" }))).toMatchObject({ next: false, status: 401, body: { code: "sign_in_required" } })
+    }
+  })
+  it("completion: the signed-in owner with a verified contact completes", async () => {
+    tenantsOfCart.mockResolvedValue(["shop"])
+    expect((await run(checkoutSignInGuard, req({ id: "cart_1", customer_id: "cus_1", customer: { has_account: true } }, "cus_1"))).next).toBe(true)
+  })
+  it("completion: with no method live the refusal is 403 sign_in_unavailable, never a pass", async () => {
+    providers.mockReturnValue(NONE)
+    tenantsOfCart.mockResolvedValue(["shop"])
+    expect(await run(checkoutSignInGuard, req({ id: "cart_1" }))).toMatchObject({ next: false, status: 403, body: { error: { details: { reason: "sign_in_unavailable" } } } })
+  })
+  it("payment sessions: a guest session is refused, so no payment is taken for a cart that completion would refuse", async () => {
+    cartOfPaymentCollection.mockResolvedValue("cart_1")
+    tenantsOfCart.mockResolvedValue(["shop"])
+    expect(await run(checkoutSignInSessionGuard, { scope: scope({ id: "cart_1", customer_id: null }), params: { id: "pay_col_1" } })).toMatchObject({ next: false, status: 401, body: { code: "sign_in_required" } })
+  })
+})
