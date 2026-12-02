@@ -6,6 +6,7 @@ import { totalsLines } from "./totals"
 import { resolveRender, variantClasses, type RenderModel } from "./theme"
 import { VARIANT_CSS } from "./theme-css"
 import { SEDRA_BODY_CLASS, SEDRA_CSS } from "./theme-sedra"
+import { responsiveSrcset } from "./image-sizes"
 import { CampaignBar, campaignCss, liveCampaign } from "./campaign"
 import { contrast, onColor, parseColor, readableOn, toHex } from "./contrast"
 import { alternates, canonicalPath, clip, defaultLocaleOf, variantUrl } from "./seo"
@@ -215,6 +216,11 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
   const given = clip(description)
   const metaDescription = given.length >= 25 ? given : clip(given ? `${given.replace(/[.\s]+$/, "")}. ${generated}` : generated)
   const iconHref = site?.branding?.favicon_url || ctx.business?.favicon_url || `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="${theme.colors?.primary ?? "#111827"}"/><text x="16" y="22.5" font-size="19" font-family="sans-serif" font-weight="700" text-anchor="middle" fill="#fff">${[...localizedName(ctx).trim()][0]?.toUpperCase().replace(/[<>&"']/g, "") || "S"}</text></svg>`)}`
+  // The Sedra home hero photo is the LCP image: preload the crop the browser will use (desktop and mobile are separate files).
+  const hero0 = r.design === "sedra" && ctx.path === "/" ? site?.home?.sections?.[0] : null
+  const heroPre = hero0?.type === "hero" && hero0.image_url && !hero0.layout
+    ? [[hero0.image_url, hero0.image_mobile_url ? "(min-width: 761px)" : undefined, "(max-width: 760px) 100vw, 1120px"], ...(hero0.image_mobile_url ? [[hero0.image_mobile_url, "(max-width: 760px)", "100vw"]] : [])] as [string, string | undefined, string][]
+    : []
   // The campaign overlay slot (D5): rendered only while a campaign is live; otherwise nothing changes.
   const cmp = liveCampaign(r.campaign, Date.now(), ctx.campaignPreview)
   return (
@@ -241,6 +247,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         {alternates(ctx.origin, canon, defLocale).map((a) => <link rel="alternate" hreflang={a.hreflang} href={a.href} />)}
         <link rel="icon" href={iconHref} />
         {ctx.preview || noindex ? <meta name="robots" content="noindex" /> : null}
+        {heroPre.map(([u, media, sizes]) => <link rel="preload" as="image" href={u} {...(responsiveSrcset(u) ? { imagesrcset: responsiveSrcset(u)!, imagesizes: sizes } : {})} {...(media ? { media } : {})} fetchpriority="high" />)}
         <meta name="theme-color" content={theme.colors?.primary ?? "#111827"} />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />

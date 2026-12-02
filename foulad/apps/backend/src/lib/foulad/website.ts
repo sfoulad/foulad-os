@@ -51,13 +51,13 @@ const Img = z.object({ url: httpsUrl, alt: L(200).optional() }).strict()
 export const FEATURE_ICONS = ["delivery", "pickup", "payment", "quality", "gift", "leaf", "star", "heart", "clock", "shield", "chat", "location", "coffee", "sparkle"] as const
 
 export const Section = z.discriminatedUnion("type", [
-  sec("hero", { title: L(120), subtitle: L(300).optional(), eyebrow: L(60).optional(), image_url: httpsUrl.optional(), image_alt: L(200).optional(), layout: z.enum(["center", "split", "overlay"]).optional(), cta: Cta.optional(), cta_secondary: Cta.optional() }),
+  sec("hero", { title: L(120), subtitle: L(300).optional(), eyebrow: L(60).optional(), image_url: httpsUrl.optional(), image_mobile_url: httpsUrl.optional().describe("Portrait crop shown on phones (Sedra theme); image_url is the wide crop"), image_alt: L(200).optional(), layout: z.enum(["center", "split", "overlay"]).optional(), cta: Cta.optional(), cta_secondary: Cta.optional() }),
   sec("announcement", { text: L(200) }),
   sec("product_collection", { title: L(80).optional(), subtitle: L(200).optional(), category_id: id.optional(), product_ids: z.array(id).max(48).optional(), limit: z.number().int().min(1).max(48).default(12), layout: z.enum(["grid", "carousel"]).optional(), cta: Cta.optional(), filter: z.enum(["in_stock"]).optional().describe("in_stock: show only products with stock available now (read live; the section is hidden when none are)") }),
   sec("service_list", { title: L(80).optional(), service_ids: z.array(id).max(48).optional(), limit: z.number().int().min(1).max(48).default(12) }),
   sec("booking_cta", { title: L(80), text: L(300).optional(), service_id: id.optional() }),
   sec("text", { title: L(120).optional(), body: L(5000) }),
-  sec("image_banner", { image_url: httpsUrl, alt: L(200).optional(), href: href.optional(), title: L(120).optional(), subtitle: L(200).optional() }),
+  sec("image_banner", { image_url: httpsUrl, image_mobile_url: httpsUrl.optional().describe("Portrait or square crop shown on phones (Sedra theme)"), alt: L(200).optional(), href: href.optional(), title: L(120).optional(), subtitle: L(200).optional() }),
   sec("locations", { title: L(80).optional() }),
   sec("contact", { title: L(80).optional() }),
   sec("faq", { title: L(80).optional(), items: z.array(z.object({ q: L(200), a: L(2000) }).strict()).max(30) }),

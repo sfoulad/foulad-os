@@ -107,8 +107,12 @@ const HERO = `.ds-sedra .hero{padding:clamp(24px,6vw,72px) 0 0}.ds-sedra .hero h
 .ds-sedra .art-svg .floor{stroke:var(--art-2);stroke-width:4;opacity:.7}.ds-sedra .art-svg .check{stroke:var(--art-paper);stroke-width:7}
 .ds-sedra .art-svg .ring{stroke:var(--art-2);stroke-width:5}
 @media (min-width:761px){.ds-sedra .hero-art{grid-template-columns:1.05fr .95fr;gap:clamp(32px,6vw,80px);padding-top:clamp(32px,5vw,64px)}.ds-sedra .hero-split{grid-template-columns:1.05fr .95fr;gap:clamp(32px,6vw,72px)}.ds-sedra .art{aspect-ratio:1}.ds-sedra .hero.with-image{min-height:62vh;padding:clamp(80px,10vw,160px) clamp(28px,5vw,64px) 40px}}
+.ds-sedra .hero-photo{display:block;padding-top:clamp(24px,6vw,64px)}.ds-sedra .hero-photo .hero-text{max-width:720px;margin-bottom:clamp(22px,4vw,40px)}
+.ds-sedra .photo-frame{position:relative;overflow:hidden;border-radius:var(--r-2xl);background:var(--art-panel);aspect-ratio:4/5;box-shadow:inset 0 0 0 1px var(--hairline)}
+.ds-sedra .photo-frame picture,.ds-sedra .photo-frame img{display:block;width:100%;height:100%}.ds-sedra .photo-frame img{object-fit:cover}
+@media (min-width:761px){.ds-sedra .photo-frame{aspect-ratio:16/7}}
 @keyframes ds-in{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}@keyframes ds-art{from{opacity:0;transform:scale(.97)}to{opacity:1;transform:none}}
-@media (prefers-reduced-motion:no-preference){body.ds-sedra:not(.motion-none) .hero-art .hero-text>*{animation:ds-in .7s var(--ease) both}body.ds-sedra:not(.motion-none) .hero-art .hero-text>:nth-child(2){animation-delay:.07s}body.ds-sedra:not(.motion-none) .hero-art .hero-text>:nth-child(3){animation-delay:.14s}body.ds-sedra:not(.motion-none) .hero-art .hero-text>:nth-child(4){animation-delay:.21s}body.ds-sedra:not(.motion-none) .hero-art .art{animation:ds-art .9s var(--ease) .1s both}}
+@media (prefers-reduced-motion:no-preference){body.ds-sedra:not(.motion-none) :is(.hero-art,.hero-photo) .hero-text>*{animation:ds-in .7s var(--ease) both}body.ds-sedra:not(.motion-none) :is(.hero-art,.hero-photo) .hero-text>:nth-child(2){animation-delay:.07s}body.ds-sedra:not(.motion-none) :is(.hero-art,.hero-photo) .hero-text>:nth-child(3){animation-delay:.14s}body.ds-sedra:not(.motion-none) :is(.hero-art,.hero-photo) .hero-text>:nth-child(4){animation-delay:.21s}body.ds-sedra:not(.motion-none) .hero-art .art,body.ds-sedra:not(.motion-none) .hero-photo .photo-frame{animation:ds-art .9s var(--ease) .1s both}}
 @media (prefers-reduced-motion:reduce){.ds-sedra .menu-panel{animation:none}}`
 
 const SECTIONS = `.ds-sedra .features{display:grid;grid-template-columns:1fr;gap:0;margin:0;border-top:1px solid var(--hairline);border-bottom:1px solid var(--hairline)}
@@ -128,13 +132,16 @@ const SECTIONS = `.ds-sedra .features{display:grid;grid-template-columns:1fr;gap
 .ds-sedra .band h2{font-size:clamp(26px,5vw,40px);margin-bottom:10px}.ds-sedra .band p{margin:0 auto 22px;max-width:46ch}
 .ds-sedra .faq details{border-bottom:1px solid var(--hairline);padding:4px 0}.ds-sedra .faq summary{font-weight:500;font-size:16px}
 .ds-sedra .gallery img,.ds-sedra .banner img{border-radius:var(--r-xl)}
+.ds-sedra .banner .photo-frame{aspect-ratio:1}.ds-sedra .banner .photo-frame img{border-radius:0}.ds-sedra .banner>a{display:block;text-decoration:none}
+.ds-sedra .banner-text{padding:14px 2px 0}.ds-sedra .banner-text h2{font-size:clamp(20px,3.6vw,26px);margin:0 0 4px}.ds-sedra .banner-text p{margin:0;color:var(--muted);font-size:15px}
+@media (min-width:761px){.ds-sedra .banner .photo-frame{aspect-ratio:16/7}}
 .ds-sedra .quote{background:var(--wash);border:0;border-radius:var(--r-xl)}
 .ds-sedra .services{gap:0;border-top:1px solid var(--hairline)}.ds-sedra .service{padding:16px 0;border:0;border-bottom:1px solid var(--hairline);border-radius:0;background:none}
 .ds-sedra .contact h2{font-size:20px}.ds-sedra .contact .plain li{padding:6px 0;color:var(--muted)}.ds-sedra .contact a{color:var(--text);text-decoration-color:var(--field);text-underline-offset:3px}
 .ds-sedra .block.cta{text-align:center}`
 
 const PAGES = `.ds-sedra h1{font-size:clamp(28px,6vw,44px)}
-.ds-sedra .hero:not(.hero-art):not(.with-image):not(.bg-gradient){padding:clamp(20px,5vw,48px) 0 4px}.ds-sedra .hero:not(.hero-art):not(.with-image):not(.bg-gradient) h1{font-size:clamp(28px,6vw,44px);margin:0 0 6px;max-width:none}.ds-sedra .hero:not(.hero-art):not(.with-image):not(.bg-gradient) p{font-size:15px;color:var(--muted)}
+.ds-sedra .hero:not(.hero-art):not(.hero-photo):not(.with-image):not(.bg-gradient){padding:clamp(20px,5vw,48px) 0 4px}.ds-sedra .hero:not(.hero-art):not(.hero-photo):not(.with-image):not(.bg-gradient) h1{font-size:clamp(28px,6vw,44px);margin:0 0 6px;max-width:none}.ds-sedra .hero:not(.hero-art):not(.hero-photo):not(.with-image):not(.bg-gradient) p{font-size:15px;color:var(--muted)}
 .ds-sedra .pdp{gap:clamp(20px,5vw,64px);padding:12px 0 var(--space-section)}
 .ds-sedra .pgallery{border-radius:var(--r-2xl);background:var(--surface);box-shadow:inset 0 0 0 1px var(--hairline)}.ds-sedra .pgallery figure{aspect-ratio:1}.ds-sedra .pgallery img{object-fit:cover}
 @media (min-width:761px){.ds-sedra .pgallery figure{border-radius:var(--r-2xl)}}

@@ -122,6 +122,22 @@ export const Pic: FC<{ src: string; alt?: string; sizes?: string; eager?: boolea
   )
 }
 
+/**
+ * A photograph with separate crops: the wide desktop image and, when the section has one, the portrait mobile image
+ * (art direction with <picture>). Both are replaceable media references in the website configuration; the browser picks
+ * the width from the srcset. Decorative unless the merchant gives an alt text.
+ */
+export const Photo: FC<{ src: string; mobile?: string | null; alt?: string; eager?: boolean; sizes?: string }> = ({ src, mobile, alt, eager, sizes }) => {
+  const ms = mobile ? responsiveSrcset(mobile) : null
+  const ds = responsiveSrcset(src)
+  return (
+    <picture class="photo">
+      {mobile ? <source media="(max-width: 760px)" srcset={ms ?? mobile} sizes="100vw" /> : null}
+      <img src={src} alt={alt ?? ""} loading={eager ? "eager" : "lazy"} decoding="async" {...(eager ? { fetchpriority: "high" } : {})} {...(ds ? { srcset: ds, sizes: sizes ?? "(max-width: 760px) 100vw, 1120px" } : {})} />
+    </picture>
+  )
+}
+
 /** The feature icons: one line-icon set (24 px grid, 1.8 stroke) so they look the same on every device and match the header icons. */
 const ICONS: Record<string, any> = {
   delivery: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h11v9H3z" /><path d="M14 10h4l3 3v3h-7" /><circle cx="7" cy="17.5" r="1.7" /><circle cx="17" cy="17.5" r="1.7" /></svg>,
@@ -178,6 +194,7 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
               {s.cta || s.cta_secondary ? <div class="row ctas" {...el("cta")}><Btn cta={s.cta} l={l} /><Btn cta={s.cta_secondary} l={l} ghost /></div> : null}
             </div>
           )
+          if (ctx.render?.design === "sedra" && s.image_url && !s.layout) return <section {...id} {...at} class={cls(s, "hero hero-photo")}>{text}<div class="photo-frame" {...studio(ctx, `${sid}:image`, `${sp}/image_url`)}><Photo src={s.image_url} mobile={s.image_mobile_url} alt={tx(l, s.image_alt)} eager /></div></section>
           if (art) return <section {...id} {...at} class={cls(s, "hero hero-art")}>{text}<Art kind={art} /></section>
           if (layout === "split" && s.image_url) return <section {...id} {...at} class={cls(s, "hero hero-split")}>{text}<Pic src={s.image_url} alt={tx(l, s.image_alt)} eager sizes="(max-width: 760px) 100vw, 560px" /></section>
           return (
@@ -212,7 +229,7 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
         case "text":
           return <section {...id} {...at} class={cls(s, "block text")}>{s.title ? <h2 {...el("title")}>{tx(l, s.title)}</h2> : null}<Paras text={tx(l, s.body)} /></section>
         case "image_banner": {
-          const img = <Pic src={s.image_url} alt={tx(l, s.alt)} />
+          const img = s.image_mobile_url ? <div class="photo-frame" {...studio(ctx, `${sid}:image`, `${sp}/image_url`)}><Photo src={s.image_url} mobile={s.image_mobile_url} alt={tx(l, s.alt)} /></div> : <Pic src={s.image_url} alt={tx(l, s.alt)} />
           return (
             <section {...id} {...at} class={cls(s, "block banner")}>
               {s.href ? <a href={s.href}>{img}</a> : img}
