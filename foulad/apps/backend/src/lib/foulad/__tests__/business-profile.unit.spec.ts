@@ -105,6 +105,11 @@ describe("business profile: resolution and verification status", () => {
     expect(r.social.value).toEqual([{ network: "x", url: "https://x.com/qa" }])
     expect(r.verification).toMatchObject({ status: "not_started", verified: false })
   })
+  it("trading name: profile value, else the website's store name, else the business name", async () => {
+    const site = { branding: { store_name: { en: "Site Name" } } }
+    expect((await resolveProfile(container({ site }) as any, "ten_1")).trading_name).toMatchObject({ value: { en: "Site Name" }, source: "website" })
+    expect((await resolveProfile(container({ site, row: { trading_name_en: "Profile Name" } }) as any, "ten_1")).trading_name).toMatchObject({ value: { en: "Profile Name" }, source: "merchant" })
+  })
   it("merchant-entered values are unverified with their provenance and win over the website's own values", async () => {
     const row = { legal_name_en: "Typed W.L.L.", cr_number: "999", contact_phone: "+97322222222", provenance: { cr_number: { source: "merchant", updated_at: "2026-12-01T00:00:00.000Z" } } }
     const r = await resolveProfile(container({ row, site: { contact: { phone: "+97311111111" } } }) as any, "ten_1")
@@ -156,6 +161,7 @@ describe("business profile: storefront, legal pages and receipts", () => {
     const out = applyProfile(cfg, pub)
     expect(out.contact).toEqual({ phone: "+97322222222", address: { en: "Old" }, email: "hello@qa.example", opening_hours: { en: "9-5" } })
     expect(out.branding.logo_url).toBe("https://media.sedra.one/l.png")
+    expect(out.branding.store_name).toEqual({ en: "Qa Shop", ar: "متجر" })
     expect(out.footer.text.en).toBe("© Qa Shop")
     expect(cfg.contact.phone).toBe("+97311111111")
     expect(applyProfile(null, pub)).toBeNull()

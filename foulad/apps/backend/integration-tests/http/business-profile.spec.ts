@@ -181,10 +181,12 @@ medusaIntegrationTestRunner({
         expect(before.config.contact.phone).toBe("+97311111111") // empty profile: the website's own contact
         expect(before.business).toMatchObject({ legal_name: null, legal_identity_verified: false })
 
-        await run(owner(), "business.profile.update", { legal_name: { en: "BP Shop W.L.L.", ar: "بي ذ.م.م" }, cr_number: "12345", contact: { phone: "+97317000001", email: "hello@bp.example" } })
+        expect(before.config.branding.store_name).toEqual(before.business.trading_name) // the website's own name is the fallback
+        await run(owner(), "business.profile.update", { trading_name: { en: "BP Profile", ar: "بي ملف" }, legal_name: { en: "BP Shop W.L.L.", ar: "بي ذ.م.م" }, cr_number: "12345", contact: { phone: "+97317000001", email: "hello@bp.example" } })
         const s: any = await publicSite(c, shop.tenant.id)
         expect(s.config.contact).toMatchObject({ phone: "+97317000001", email: "hello@bp.example", address: { en: "Website address" } })
         expect(s.config.footer.text.en).toBe("© BP Shop W.L.L. · CR 12345")
+        expect(s.config.branding.store_name).toEqual({ en: "BP Profile", ar: "بي ملف" })
         expect(s.config.pages[0].sections[0].body).toEqual({ en: "Seller: BP Shop W.L.L., CR 12345. Email hello@bp.example. {{unknown}}", ar: "البائع: بي ذ.م.م" })
         expect(s.business).toMatchObject({ cr_number: "12345", legal_name: { en: "BP Shop W.L.L." }, contact: { phone: "+97317000001" } })
         const site = await getSite(c, shop.tenant.id)

@@ -25,7 +25,7 @@ import { INDUSTRIES } from "./business-modules"
  * - legal identity: current verified snapshot > business-entered value > lapsed snapshot;
  * - public contact, opening hours, logo, favicon, social links: profile value > the website's own value (the legacy
  *   website `contact`, `branding.logo_url`/`favicon_url` and `social`, kept as a fallback, never migrated or erased);
- * - trading name: profile value > the business name (tenant name / settings.name_ar).
+ * - trading name: profile value > the website's store name > the business name (tenant name / settings.name_ar).
  *
  * Every field is optional: an incomplete profile never blocks checkout or publishing.
  */
@@ -273,7 +273,11 @@ export async function resolveProfile(c: C, tenantId: string, opts: { site?: any 
   return {
     tenant_id: tenantId,
     industry: tenant?.industry ?? null,
-    trading_name: fromProfile("trading_name", loc(row.trading_name_en, row.trading_name_ar), loc(tenant?.name, settings.name_ar ?? null), "business_name"),
+    trading_name: (() => {
+      const own = loc(row.trading_name_en, row.trading_name_ar)
+      if (own || !site?.branding?.store_name) return fromProfile("trading_name", own, loc(tenant?.name, settings.name_ar ?? null), "business_name")
+      return fromProfile("trading_name", null, site.branding.store_name, "website")
+    })(),
     legal_name: legal("legal_name", snap ? loc(snap.legal_name_en, snap.legal_name_ar) : null, loc(row.legal_name_en, row.legal_name_ar)),
     legal_entity_type: legal("legal_entity_type", snap?.legal_entity_type ?? null, row.legal_entity_type ?? null),
     cr_number: legal("cr_number", snap?.cr_number ?? null, row.cr_number ?? null),
@@ -371,7 +375,8 @@ export function applyProfile(cfg: any, pub: PublicProfile) {
   if (!cfg) return cfg
   const out = resolveTokens(cfg, pub)
   out.contact = { ...(cfg.contact ?? {}), ...pub.contact }
-  if (pub.logo_url || pub.favicon_url) out.branding = { ...(out.branding ?? {}), ...(pub.logo_url ? { logo_url: pub.logo_url } : {}), ...(pub.favicon_url ? { favicon_url: pub.favicon_url } : {}) }
+  // The trading name falls back to the website's own store name, so applying it never changes a site without a profile name.
+  out.branding = { ...(out.branding ?? {}), ...(pub.trading_name ? { store_name: pub.trading_name } : {}), ...(pub.logo_url ? { logo_url: pub.logo_url } : {}), ...(pub.favicon_url ? { favicon_url: pub.favicon_url } : {}) }
   if (pub.social.length) out.social = pub.social
   return out
 }

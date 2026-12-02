@@ -20,3 +20,14 @@ test("no profile legal identity: no seller line (unchanged storefront)", async (
   sf2.backend.site = { mode: "published", config: { contact: {} } }
   assert.doesNotMatch((await sf2.get("/")).html, /seller-identity/)
 })
+
+test("names, logo and favicon come from the business profile, also on an unpublished store", async () => {
+  const sf = await storefront()
+  const business = { ...BUSINESS, trading_name: { en: "Profile Name", ar: "اسم الملف" }, logo_url: "https://media.sedra.one/l.png", favicon_url: "https://media.sedra.one/f.png" }
+  sf.backend.site = { mode: "unpublished", config: null, business }
+  const { html } = await sf.get("/")
+  assert.match(html, /Profile Name/)
+  assert.match(html, /<link rel="icon" href="https:\/\/media\.sedra\.one\/f\.png"/)
+  assert.match(html, /© \d{4} Profile Name/)
+  assert.match((await sf.get("/", { lang: "ar" })).text, /اسم الملف/)
+})

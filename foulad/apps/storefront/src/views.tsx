@@ -186,8 +186,8 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
   const hasVariants = Object.keys(r.variants).length > 0
   const other: Locale = ctx.locale === "ar" ? "en" : "ar"
   const site = ctx.site
-  const logo = site ? localizedName(ctx) : theme.logo_text?.[ctx.locale] ?? tn.name
-  const logoUrl = site?.branding?.logo_url ?? null
+  const logo = site ? localizedName(ctx) : tx(ctx.locale, ctx.business?.trading_name) || (theme.logo_text?.[ctx.locale] ?? tn.name)
+  const logoUrl = site?.branding?.logo_url ?? ctx.business?.logo_url ?? null
   const announce = site ? tx(ctx.locale, site.announcement) : tn.content?.announcement?.[ctx.locale]
   const ogImage = site?.seo?.image_url ?? null
   // The campaign overlay slot (D5): rendered only while a campaign is live; otherwise nothing changes.
@@ -208,7 +208,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         <link rel="alternate" hreflang="en" href={`${ctx.origin}${ctx.path}${ctx.path.includes("?") ? "&" : "?"}lang=en`} />
         <link rel="alternate" hreflang="ar" href={`${ctx.origin}${ctx.path}${ctx.path.includes("?") ? "&" : "?"}lang=ar`} />
         {ogImage ? <meta property="og:image" content={ogImage} /> : null}
-        {site?.branding?.favicon_url ? <link rel="icon" href={site.branding.favicon_url} /> : null}
+        {site?.branding?.favicon_url || ctx.business?.favicon_url ? <link rel="icon" href={site?.branding?.favicon_url || ctx.business.favicon_url} /> : null}
         {ctx.preview || noindex ? <meta name="robots" content="noindex" /> : null}
         <meta name="theme-color" content={theme.colors?.primary ?? "#111827"} />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -246,7 +246,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
             <FooterSite ctx={ctx} />
             <SellerIdentity ctx={ctx} />
             <VerifiedBadge ctx={ctx} />
-            <div>© {new Date().getFullYear()} {(ctx.locale === "ar" && tn.name_ar) || tn.name}{tn.demo_data !== false ? ` · ${ctx.t.demo}` : ""}</div>
+            <div>© {new Date().getFullYear()} {tx(ctx.locale, ctx.business?.trading_name) || (ctx.locale === "ar" && tn.name_ar) || tn.name}{tn.demo_data !== false ? ` · ${ctx.t.demo}` : ""}</div>
             <div class="small">{ctx.t.powered}</div>
           </div>
         </footer>

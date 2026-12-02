@@ -271,4 +271,4 @@ export const FooterSite: FC<{ ctx: Ctx }> = ({ ctx }) => {
   )
 }
 
-export const localizedName = (ctx: Ctx) => tx(ctx.locale, ctx.site?.branding?.store_name) || loc(ctx.locale, ctx.tenant.name, ctx.tenant.name_ar)
+export const localizedName = (ctx: Ctx) => tx(ctx.locale, ctx.site?.branding?.store_name) || tx(ctx.locale, ctx.business?.trading_name) || loc(ctx.locale, ctx.tenant.name, ctx.tenant.name_ar)
