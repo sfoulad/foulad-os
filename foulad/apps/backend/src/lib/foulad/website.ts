@@ -289,6 +289,16 @@ export async function publicSite(c: C, tenantId: string, previewToken?: string, 
     const live = (v && themeOf(v.theme_id)) || theme
     base = { mode: "published", version: site.published_version, published_at: site.published_at, theme: themePayload(live, v && live.id === v.theme_id ? v.theme_version : site.theme_version), config: site.published }
   }
+  // Central business profile (additive): its public subset rides along as `business`, and the configuration shown
+  // takes the profile's contact, opening hours, logo, favicon and social links (the website's own values are the
+  // fallback) with {{profile tokens}} in texts resolved. Never written back; a profile problem never breaks the store.
+  try {
+    const { applyProfile, publicProfile } = require("./business-profile")
+    const business = await publicProfile(c, tenantId, base.config ?? null)
+    base = { ...base, config: base.config ? applyProfile(base.config, business) : base.config, business }
+  } catch (e) {
+    try { c.resolve("logger")?.warn?.(`[foulad] business profile not applied to the site: ${(e as Error).message}`) } catch {}
+  }
   // Overlay slot (layer 3): the business's live campaign record (campaigns.ts liveCampaignRecord), or null.
   return resolveSite(base, overlay)
 }

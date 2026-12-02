@@ -1,5 +1,25 @@
 # Sedra changelog
 
+## Unreleased (central merchant business profile, D10)
+
+- One business profile per business, the single source of truth for its public identity: trading name, legal name,
+  legal entity type, CR number and branch, registered address, public contact (phone, WhatsApp, email, address),
+  opening hours, logo and favicon (media library assets) and social links, each with verification status (verified /
+  unverified / lapsed / missing) and source. Contract: `docs/contracts/business-profile.md`.
+- `business.profile.get` (new; viewer, `platform:read`; also an on-device model tool) and `GET /businesses/{t}/profile`.
+- `business.profile.update` extended (minimum role now manager; same capability, `industry` unchanged and still
+  owner-only): public identity by managers and owners, legal identity by owners only. AI assistants' changes to public
+  or legal fields are proposals; legal identity proposals must be approved by the owner.
+- Verified legal identity comes only from business verification: every transition to `verified` records it on the
+  profile; later unreviewed edits are not shown as verified.
+- Storefront: `site.business` (public subset) on `GET /store/sedra/site`; the rendered configuration takes the
+  profile's contact, opening hours, logo, favicon and social links over the website's own (the website's values stay
+  the fallback, nothing is migrated or erased); `{{legal_name}}`, `{{cr_number}}`, `{{contact_email}}` and other
+  profile tokens in website texts are resolved at render. The legal page templates now use these tokens. The footer
+  shows the seller's legal name and CR when entered. The storefront's name (en/ar), logo and favicon also come from
+  the profile, with the website's own values (then the business name) as the fallback.
+- Media cleanup treats the profile's logo and favicon as in use.
+- Migration (`foulad_business`): table `foulad_business_profile` (`Migration20261201155458`), additive.
 ## Unreleased (D1: customer requests reach the business)
 
 - Fix: shoppers' cancellation and return requests (`POST /sedra/customer/account/orders/{id}/request`) were stored on the order but reached no one. Each request is now notified once (type `customer_request`, sender `sales` for cancellations and `support` for returns, requires action until a person acts, en/ar text) to the business's managers and owners (and the vendor's team on marketplace orders).

@@ -62,6 +62,15 @@ async function transition(c: C, v: any, to: string | null, kind: string, who: { 
       status: "success", channel: who.type === "platform_admin" ? "app.admin" : "app", input_redacted: { from: v.status, to: to ?? v.status, reason: reason ?? null } as any, result_summary: null, duration_ms: 0,
     })
   } catch {}
+  // Central business profile: a transition to "verified" records the legal identity it verified (the only way profile
+  // fields become "verified"). Best effort: the profile never blocks verification.
+  if (updated?.status === "verified") {
+    try {
+      await require("../business-profile").recordVerifiedIdentity(c, updated)
+    } catch (e) {
+      c.resolve("logger")?.error?.(`[foulad] business profile verified identity not recorded: ${(e as Error).message}`)
+    }
+  }
   return updated
 }
 

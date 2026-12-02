@@ -184,7 +184,9 @@ export async function referencedUrls(c: C, tenantId: string) {
     products = JSON.stringify(data)
   }
   const t = await c.resolve(TENANT_MODULE).retrieveTenant(tenantId)
-  return `${text}${products}${JSON.stringify(t.theme ?? {})}`
+  // The business profile's logo and favicon are in use too (never offered for cleanup).
+  const profile = await require("./business-profile").profileRow(c, tenantId).catch(() => null)
+  return `${text}${products}${JSON.stringify(t.theme ?? {})}${JSON.stringify([profile?.logo_url ?? null, profile?.favicon_url ?? null])}`
 }
 
 export async function unusedAssets(c: C, tenantId: string) {
