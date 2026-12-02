@@ -1,5 +1,6 @@
 import { getCountryCallingCode, parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js/max"
 import { FouladError } from "../errors"
+import { customerAuthV2 } from "../customer-auth-v2"
 
 /**
  * Countries where Sedra sends shopper sign-in SMS (owner decision 2026-11-30). Every other country is refused by
@@ -27,6 +28,12 @@ export const PHONE_COUNTRIES: PhoneCountry[] = [
 export const DEFAULT_PHONE_COUNTRY = "BH"
 const BY_ISO = new Map(PHONE_COUNTRIES.map((c) => [c.iso2, c]))
 /**
+ * D15 (owner, Bahrain first; the Firebase SMS region policy is Bahrain-only): with SEDRA_CUSTOMER_AUTH_V2=1 the platform default allows
+ * Bahrain (+973) only. Every other country, the other GCC ones included, is added only by the platform-admin setting `extra_countries`
+ * (none by default). Flag off: the six GCC countries, unchanged.
+ */
+const baseCountries = (): PhoneCountry[] => (customerAuthV2() ? PHONE_COUNTRIES.filter((c) => c.iso2 === DEFAULT_PHONE_COUNTRY) : PHONE_COUNTRIES)
+/**
  * International numbers (D15, ADR 0019 slice 3). The six GCC countries above are always supported. Any other country is
  * supported only when a platform administrator lists it in the SMS settings (`extra_countries`), because every country
  * adds toll-fraud exposure and a different price (the Firebase SMS region policy must list it too). The estimate for such a
@@ -36,15 +43,17 @@ export const EXTRA_COUNTRY_PRICE_USD = 0.46
 const names = (iso2: string, locale: string) => { try { return new Intl.DisplayNames([locale], { type: "region" }).of(iso2) ?? iso2 } catch { return iso2 } }
 export function extraPhoneCountry(iso2: string): PhoneCountry | null {
   const code = String(iso2 ?? "").toUpperCase()
-  if (!/^[A-Z]{2}$/.test(code) || BY_ISO.has(code)) return null
+  if (!/^[A-Z]{2}$/.test(code) || baseCountries().some((c) => c.iso2 === code)) return null
+  const gcc = BY_ISO.get(code)
+  if (gcc) return gcc // another GCC country enabled by the administrator keeps its own price and names
   try { return { iso2: code, dial_code: `+${getCountryCallingCode(code as CountryCode)}`, name: { en: names(code, "en"), ar: names(code, "ar") }, price_usd: EXTRA_COUNTRY_PRICE_USD } } catch { return null }
 }
 /** The supported countries: the GCC six, then the administrator's extra ones. */
-export const supportedPhoneCountries = (extra: string[] = []): PhoneCountry[] => [...PHONE_COUNTRIES, ...extra.map(extraPhoneCountry).filter((c): c is PhoneCountry => !!c)]
+export const supportedPhoneCountries = (extra: string[] = []): PhoneCountry[] => [...baseCountries(), ...extra.map(extraPhoneCountry).filter((c): c is PhoneCountry => !!c)]
 export const phoneCountry = (iso2?: string | null, extra: string[] = []) => {
   if (!iso2) return null
   const code = String(iso2).toUpperCase()
-  return BY_ISO.get(code) ?? (extra.map((x) => String(x).toUpperCase()).includes(code) ? extraPhoneCountry(code) : null)
+  return baseCountries().find((c) => c.iso2 === code) ?? (extra.map((x) => String(x).toUpperCase()).includes(code) ? extraPhoneCountry(code) : null)
 }
 
 /**

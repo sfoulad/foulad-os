@@ -103,11 +103,12 @@ Behind `SEDRA_CUSTOMER_AUTH_V2`; off: unchanged.
    Usage against the plan is reported: the platform-admin overview carries `plan` (sent, percent, thresholds 50/80/100% = 250/400/500), and
    each threshold is recorded once a month as the audit entry `platform.shopper_phone.usage_threshold`. Google Cloud budget alerts
    (owner console) are separate and do not stop spending; this does. Production SMS stays off until the owner activates it.
-2. **International numbers.** The six GCC countries are always supported. Any other country needs a platform admin to list it in
+2. **International numbers.** Bahrain first (owner; the Firebase SMS region policy is Bahrain-only): with the flag on the platform default allows Bahrain (+973) only,
+   and every other country, the other GCC ones included, needs a platform admin to list it in
    `extra_countries` (SMS settings; the Firebase SMS region policy must list it too), because each country adds price (estimated
    at the top of Google's range, 0.46 USD) and toll-fraud exposure. The phone field defaults to the shopper's explicit choice, then
    the merchant's country (server-side: `settings.country`, the verified identity's country, the time zone, the currency), then the
-   storefront region, the locale and Bahrain. Open question for the owner: which extra countries to enable at launch.
+   storefront region, the locale and Bahrain. None are enabled by default.
 3. **QA path.** Only a business flagged `settings.test_business = true` (never a `qa-` handle alone) counts a `test_only` phone method
    as live; a Firebase test number then verifies the contact of a cart whose businesses are all flagged, and an account created with
    a test number carries `sedra_qa_identity` (it can buy only from test businesses). A real business never accepts either; a mixed
