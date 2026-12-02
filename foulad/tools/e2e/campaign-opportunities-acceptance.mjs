@@ -135,7 +135,7 @@ if (MODE === "cleanup") {
   let left = 0
   const list = await inv("campaigns.opportunities.list", { status: ["open", "converted", "dismissed", "expired"], limit: 100 })
   if (list.status === 200 && state) {
-    for (const o of list.json.data ?? []) {
+    for (const o of list.json.data?.opportunities ?? []) {
       if (o.event?.key !== state.event_key) continue
       if (o.status === "open") {
         const d = await inv("campaigns.opportunities.dismiss", { id: o.id, reason: "QA D6 check cleanup" }, true)
@@ -171,7 +171,7 @@ let opps = []
 const deadline = Date.now() + WAIT_MIN * 60_000
 for (;;) {
   const r = await inv("campaigns.opportunities.list", { status: ["open", "converted", "dismissed", "expired"], limit: 100 })
-  if (r.status === 200) { opps = r.json.data ?? []; if (opps.length || Date.now() >= deadline) break }
+  if (r.status === 200) { opps = r.json.data?.opportunities ?? []; if (opps.length || Date.now() >= deadline) break }
   else if (r.status === 404 || r.status === 403 || Date.now() >= deadline) { console.log(`  FAIL campaigns.opportunities.list ${r.status}: the capability is not available (deploy and SEDRA_CAMPAIGNS needed): ${short(r.json, 160)}`); process.exit(1) }
   console.log(`  waiting for the job's first tick (${opps.length} opportunities so far)...`)
   await sleep(60_000)
