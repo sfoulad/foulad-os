@@ -35,7 +35,7 @@ predeploy audit below lists any such business so the flag can be set.
 | Overview: errors, operations, approvals, waiting list, recent activity | production only | `include_test=1`; `qa_activity` |
 | Overview: business, credential and device counts | production only (test counted apart) | `test_businesses`, `test_credentials`, `test_devices` |
 | Merchant directory `GET /admin/tenants` | production plus the permanent QA businesses (qa-shop, qa-market, qa-sedra-app-1), labelled `is_test_business`, so the app can find and manage them; a search (`q`) lists every match; `test=exclude` lists production only | `test=all`, `test=only`, `include_test=1` |
-| Approvals `GET /admin/approvals`, waiting list `GET /admin/applications`, `/me` badges, `pending_in_queue` | production only | `include_test=1` (platform admins) |
+| Approvals `GET /admin/approvals`, waiting list `GET /admin/applications`, `/me` badges, `pending_in_queue` | production only | none for approvals (`include_test=1` is ignored; QA sessions only); waiting list and badges: `include_test=1` |
 | Marketplace participations `GET /admin/marketplace/participations` | production only | `include_test=1`; `excluded_test_participations` |
 | Marketplaces a merchant can join (`/marketplaces`, `participation.marketplaces.list`) | test marketplaces never listed | none (by design) |
 | Customer statistics `GET /admin/customers` | QA identities excluded: reserved email, or customers of test businesses only (customer metadata is never trusted: shoppers can write it) | `include_test=1` |

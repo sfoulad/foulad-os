@@ -10,6 +10,7 @@ import fs from "node:fs"
 import { guardSecrets } from "./qa-allowlist.mjs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
+import { approvalCleanup } from "./lib/approval-cleanup.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = await loadFixtures() // QA_* environment variables in production acceptance, else the SECRETS file (lib/env-fixtures.mjs)
@@ -43,6 +44,8 @@ async function signIn(email) {
   throw new Error("sign-in failed")
 }
 const owner = await signIn(SUPER)
+const approvals_ = approvalCleanup({ base: BASE, token: owner, suite: "merchant-ai-acceptance" })
+await approvals_.snapshot()
 const app = (cap, input = {}, write = false) => http("POST", `/sedra/app/invoke/${cap}`, { token: owner, body: { tenant: T, input, ...(write ? { idempotency_key: `app-${rid()}` } : {}) } })
 const ctx = {}
 
@@ -84,6 +87,13 @@ await check("offline payment methods: AI proposes, nothing changes until an owne
   assert(rej.json.status === "rejected", JSON.stringify(rej.json).slice(0, 200))
   const bank = await ai("payments.offline_methods.set", { methods: { bank_transfer: { enabled: true, bank: { bank_name: "QA Bank", account_name: "QA", iban: "BH67BMAG00001299123456" } } } }, true)
   assert(!bank.json.ok && bank.json.error?.details?.reason === "bank_details_human_only", `bank from AI ${bank.status}`)
+})
+
+await check("website: contact details belong to the business profile (refused to AI in the draft); branding edits the draft directly", async () => {
+  const g = (await ai("website.get")).json.data
+  const c = await ai("website.update_draft", { patch: { contact: { email: "qa-proposal@example.com" } }, if_revision: g.draft_revision }, true)
+  assert(c.status === 400 && c.json.error?.details?.reason === "draft_validation_failed" && c.json.error.details.issues.some((i) => i.code === "profile_owned_key"), `contact ${c.status} ${JSON.stringify(c.json).slice(0, 200)}`)
+  assert((await ai("website.get")).json.data.draft_revision === g.draft_revision, "draft changed by a refused write")
 })
 
 await check("business overview: per-currency sales with comparison, attention, top products, website status", async () => {
@@ -315,5 +325,6 @@ await check("write tools: order note, image replacement in the draft, rollback i
   await http("POST", `/sedra/app/businesses/${T}/website/draft/discard`, { token: owner, body: {} })
 })
 
+await approvals_.cleanup()
 console.log(`${total - failed}/${total} passed`)
 process.exit(failed ? 1 : 0)

@@ -2,6 +2,7 @@ import { z } from "zod"
 import { FouladError } from "./errors"
 import { SPECIALIST_KEYS } from "./office"
 import { senderFrom, targetOf } from "./notification-meta"
+import { TEST_TENANTS_SQL } from "./qa-visibility"
 import { officeSettingsOf } from "./specialist-identity"
 
 /**
@@ -120,7 +121,7 @@ export function compatItem<T extends Record<string, any>>(item: T): T {
  * Unread and requires_action counts per group (specialist or tenant) for the caller only. One grouped query over the
  * caller's unread or action-required rows (index user_id, read_at).
  */
-export async function inboxSummary(c: C, userId: string, groupBy: "specialist" | "tenant") {
+export async function inboxSummary(c: C, userId: string, groupBy: "specialist" | "tenant", o: { hideTest?: boolean } = {}) {
   if (!userId) throw new FouladError("unauthenticated", "Sign in required")
   const { ContainerRegistrationKeys } = require("@medusajs/framework/utils")
   const col = groupBy === "specialist" ? `coalesce(specialist, data->>'specialist')` : `tenant_id`
@@ -129,7 +130,7 @@ export async function inboxSummary(c: C, userId: string, groupBy: "specialist" |
             count(*) filter (where read_at is null)::int as unread,
             count(*) filter (where requires_action and action_resolved_at is null)::int as requires_action
        from foulad_app_notification
-      where deleted_at is null and user_id = ? and (read_at is null or (requires_action and action_resolved_at is null))
+      where deleted_at is null and user_id = ? and (read_at is null or (requires_action and action_resolved_at is null))${o.hideTest ? ` and (tenant_id is null or tenant_id not in (${TEST_TENANTS_SQL}))` : ""}
       group by 1`,
     [userId]
   )

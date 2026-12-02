@@ -32,6 +32,75 @@
   `foulad_workforce_run`.
 - Readiness report for Business Workspace and Living Office: docs/reports/business-workspace-living-office-readiness-2026-12-01.md.
 
+## Unreleased (QA isolation for approvals, release blocker for the first real order)
+
+- Fix: `GET /sedra/app/approvals` returned every business's approvals to a platform administrator, newest first, capped at 100, so ~150 pending approvals from automated QA runs on the test businesses hid a real business's approval. Approvals of test businesses (`settings.test_business`) are now listed to QA sessions only (`qaSession`, developer sign-in, test credentials); platform administrators and real owners never see them. A real business's approval is never excluded.
+- Additive on `GET /sedra/app/approvals`: `tenant` (id or handle), `limit`, `cursor`, and the response fields `count`, `next_cursor`, `by_business` (pending count per business). Default shape unchanged. `POST approvals/:id/decide` takes an optional `reason`, kept in the rejection's audit row. Contract: `docs/contracts/approvals-qa-isolation.md`.
+- Same rule everywhere a real person sees approvals or QA activity: `/me` `pending_approvals` (equals what the list shows), the Medusa admin approvals API, notifications (recipientsFor no longer adds platform administrators for a test business; push and inbox for approvals and every other test-business item; the inbox, unread count and summary hide stored ones), `reports.daily_briefing`, the Living Office approvals summary, the business brief, and the MCP/agent `approvals.list` (a non-QA credential gets an empty list for a test business).
+- New job `foulad-expire-test-approvals` (every 30 minutes): pending approvals on test businesses older than 2 hours become `expired`, with an audit row each (`approvals.expire_test`). Real businesses are never touched.
+- Test hygiene: the e2e suites (`app`, `core`, `merchant-ai`, `offline-payments`, `purchase-journey`, `payments`, `website-editing`) reject, as the QA owner and with a reason, every approval they created (`tools/e2e/lib/approval-cleanup.mjs`).
+- `notifyUsers` logs one info line per test-business item with counts only: `[sedra] qa-isolation notify tenant=<id> type=<type> kept=<n> dropped=<n> admins_in_input=<n>`.
+- `GET /sedra/app/admin/approvals?include_test=1` is removed (the parameter is ignored): QA approvals are reachable through QA sessions only, never by a platform administrator.
+- `/me` `pending_approvals` for a platform administrator now counts every pending approval of a real business, including one requested by a QA credential.
+
+## Unreleased (AI website editing: presentation in the draft, one validation outcome, no live side door)
+
+- Additive except where noted. Contract: docs/contracts/website-editing.md (and apple-fm.md).
+- AI-assisted edits (MCP API clients and the Sedra app's on-device AI) may change presentation in the website DRAFT directly: `branding` (merged one level deep), `navigation`, `footer`, plus `announcement`, `seo`, `home`, `pages`. No per-change approval; the draft is never live and publishing stays an approval. This replaces the earlier approval design for these keys.
+- Business name, logo, favicon, contact details and social links belong to the central business profile: AI changes to them in the draft are refused with `profile_owned_key` (use `business.profile.update`, whose D10 rules apply). The profile wins when the site is rendered; the draft values stay as a fallback.
+- Validation severity split. Mandatory (errors): content safety, links (store paths or own domains), media library, schema and technical limits, references, text contrast 4.5:1 (new for site colours), data integrity. Advisory (warnings for everyone): section counts, text-length recommendations, heavy animations, carousel and featured counts. `text_too_long`, `too_many_items`, `limit_exceeded`, `animation_not_allowed` are no longer errors for AI; `section_not_generatable` stays one. The on-device generation schema keeps the recommended defaults.
+- `website.update_draft` dry run returns one outcome identical to `website.validate_draft` (`valid`, `issues`, `warnings`, `normalized_patch`); the earlier top-level `valid` that could contradict `validation.valid` is gone (`errors` and `validation` remain as restatements). The write uses the same outcome for every caller of the capability and answers 400 `draft_validation_failed` on `issues`. The Sedra app's `POST website/draft` for people is unchanged.
+- Behaviour change: `storefront.content.update` (deprecated) no longer writes the live tenant content or theme colours; it writes the website draft through the same validation and goes live only with `website.publish`. Input unchanged; response keeps `content` and `theme_colors` and adds `applies_to`, `published`, `draft_revision`, `warnings`.
+- `website.schema` returns `editing_contract` (keys, mandatory rules, advisory recommendations, media fields, every validation code with its severity); `part: "contract"` returns only it.
+
+## Unreleased (website unpublish and republish, D8)
+
+- A merchant can take the published website offline and bring it back exactly as it was: `POST website/unpublish` and `POST website/republish` (owner in the app, like publishing; `dry_run` supported), capabilities `website.unpublish` and `website.republish` (sensitive: AI assistants only create an approval request, shown as the existing `website_publish` review). Contract: `docs/contracts/website-unpublish.md`.
+- Nothing is lost: the published version, the draft and the version history are kept; republish shows the last published version again without creating a version. A person's publish or rollback while offline also brings the website back.
+- Storefront: while offline every public page is a minimal, bilingual (en/ar), mobile-first "temporarily closed" page with the business's name, logo and contact details; HTTP 503 with `Retry-After: 3600`, `no-store`, `noindex` (temporary closure keeps the store's search ranking). Account and order pages stay available. `GET /store/sedra/site` adds `published_state: "unpublished"` and `unavailable` in that state only.
+- Checkout and bookings: payment sessions, cart completion (also by payment webhook) and website bookings of an offline store are refused (403 `website_unpublished`). A cart already paid before the website went offline still completes. Vending machines, staff-made orders and marketplaces are not affected.
+- Scheduled publish: unpublishing voids a pending schedule (`outcome.reason: website_unpublished`, audited); scheduling while offline is refused; the job voids a due schedule that raced an unpublish (publish refuses it with a compare-and-swap).
+- Reads: `published_state` (`live` | `unpublished` | `never_published`), `unpublished_at`, `unpublished_by` on `GET website`, `website.get`, `website.status` (whose `published` is false while offline).
+- Notifications: new type `website_status` (target `website`). Audit rows `website.unpublish` / `website.republish`.
+- Migration `Migration20261201160247` (`foulad_website`): nullable columns `unpublished_at`, `unpublished_by`.
+
+## Unreleased (central merchant business profile, D10)
+
+- One business profile per business, the single source of truth for its public identity: trading name, legal name,
+  legal entity type, CR number and branch, registered address, public contact (phone, WhatsApp, email, address),
+  opening hours, logo and favicon (media library assets) and social links, each with verification status (verified /
+  unverified / lapsed / missing) and source. Contract: `docs/contracts/business-profile.md`.
+- `business.profile.get` (new; viewer, `platform:read`; also an on-device model tool) and `GET /businesses/{t}/profile`.
+- `business.profile.update` extended (minimum role now manager; same capability, `industry` unchanged and still
+  owner-only): public identity by managers and owners, legal identity by owners only. AI assistants' changes to public
+  or legal fields are proposals; legal identity proposals must be approved by the owner.
+- Verified legal identity comes only from business verification: every transition to `verified` records it on the
+  profile; later unreviewed edits are not shown as verified.
+- Storefront: `site.business` (public subset) on `GET /store/sedra/site`; the rendered configuration takes the
+  profile's contact, opening hours, logo, favicon and social links over the website's own (the website's values stay
+  the fallback, nothing is migrated or erased); `{{legal_name}}`, `{{cr_number}}`, `{{contact_email}}` and other
+  profile tokens in website texts are resolved at render. The legal page templates now use these tokens. The footer
+  shows the seller's legal name and CR when entered. The storefront's name (en/ar), logo and favicon also come from
+  the profile, with the website's own values (then the business name) as the fallback.
+- Media cleanup treats the profile's logo and favicon as in use.
+- Migration (`foulad_business`): table `foulad_business_profile` (`Migration20261201155458`), additive.
+## Unreleased (D1: customer requests reach the business)
+
+- Fix: shoppers' cancellation and return requests (`POST /sedra/customer/account/orders/{id}/request`) were stored on the order but reached no one. Each request is now notified once (type `customer_request`, sender `sales` for cancellations and `support` for returns, requires action until a person acts, en/ar text) to the business's managers and owners (and the vendor's team on marketplace orders).
+- Lifecycle `requested -> in_review -> accepted | declined -> resolved` with an append-only history (who, when, why), internal notes and an audit row per change.
+- New capabilities (Sedra app, Agent API and MCP through the registry): `orders.customer_requests.list`, `.get`, `.update` (in_review, internal note; open to AI assistants) and `.decide` (accept, decline, resolve; a person's decision, a proposal for AI assistants). Accepting a cancellation runs `orders.cancel`; `orders.cancel` also resolves an open cancellation request. No new money path and no customer messaging.
+- Additive: `orders.get` / `orders.list` rows add `customer_requests[]` and `open_customer_requests` (one query per page); the shopper's `requests[]` adds `updated_at`, `open`, `status_label` and `kind_label`; `can_request_*` stay false while a request is in review or accepted.
+- Storage: order metadata (`customer_requests` unchanged plus `updated_at`; staff-only `sedra_customer_requests`), compare-and-swap writes, no migration. Requests stored before this change appear as `requested` (`legacy_record: true`). Store order routes strip the staff key.
+- Storefront: My Account order page shows the request status in English and Arabic with the last update.
+- Contract: `docs/contracts/customer-requests.md`.
+
+## Unreleased (Build 15 order subtotals, list payment summary and reconciliation paging, lane D8 P)
+
+- Additive. Contract: docs/contracts/order-totals-and-reconciliation-paging.md.
+- `orders.get`: `item_subtotal`, `shipping_subtotal` and `discount_subtotal` from Medusa's computed order totals (vendor seats: their share, 0 for shipping and discounts).
+- `orders.list`: each row adds `payment_summary` (same as `orders.get`), computed for the page in one batch (`orderPaymentSummaries`: one orders query, one ledger query). Not for vendor seats.
+- Reconciliation (`GET payments/reconciliation`, `finance.reconciliation`): `cursor` paging with `count` and `next_cursor`; ties ordered by payment id. Default response unchanged apart from the two new fields.
+
 ## Unreleased (MCP gateway: tool list follows permission changes)
 
 - The MCP gateway advertises `tools.listChanged` and sends `notifications/tools/list_changed` when a connection's usable tools change (an owner switches its access between View and Edit, or changes its permissions in the Sedra app), so the assistant gets the new tools without reconnecting. Nothing else changes: the list is still exactly what Core allows the credential.

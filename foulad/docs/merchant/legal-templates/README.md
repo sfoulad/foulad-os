@@ -32,18 +32,32 @@ Each file is one valid `pages[]` entry for the website configuration: `slug`, `t
 `sections` (mostly `text` sections, each body under 5000 characters; the Terms page also has a `cta_band` that
 links to `/pages/returns-refunds`). Section ids are added automatically when the draft is saved.
 
+## Business profile tokens (filled in automatically)
+
+The seller's identity comes from the business profile in the Sedra app (Business profile; `business.profile.get`),
+the single source of truth also used by the storefront footer and contact details. These tokens are resolved each
+time the page is shown (preview and live), so a change to the profile appears on every page without editing it.
+English texts use the English value (else the Arabic one), Arabic texts the Arabic value (else the English one).
+A token whose profile field is still empty stays visible as written: complete the profile before publishing.
+
+| Token | Pages | Filled from the business profile |
+| --- | --- | --- |
+| `{{legal_name}}` | all | Legal name (verified once business verification is complete). |
+| `{{trading_name}}` | all | Trading name (else the business name). |
+| `{{cr_number}}` | terms, privacy | Commercial registration number (verified once business verification is complete). |
+| `{{registered_address}}` | all | Registered address. |
+| `{{contact_email}}` | all | Public contact email. |
+| `{{contact_phone}}` | all | Public contact phone. |
+
+Also available: `{{legal_entity_type}}`, `{{cr_branch}}`, `{{contact_whatsapp}}`, `{{contact_address}}`,
+`{{opening_hours}}`. Tokens work in any website text (for example the footer text), never in links or image URLs.
+
 ## Placeholders
 
-Replace every placeholder in **both** languages. The same token is used in English and Arabic, so search for it.
+Replace every remaining placeholder in **both** languages. The same token is used in English and Arabic, so search for it.
 
 | Placeholder | Pages | Fill with |
 | --- | --- | --- |
-| `[BUSINESS LEGAL NAME]` | all | Registered legal name of the business (the seller). |
-| `[STORE NAME]` | all | Store name customers see. |
-| `[CR NUMBER]` | terms, privacy | Commercial registration (CR) number. |
-| `[ADDRESS]` | all | Registered or trading address in Bahrain. |
-| `[CONTACT EMAIL]` | all | Customer service email address. |
-| `[PHONE]` | all | Customer service phone or WhatsApp number. |
 | `[VAT NUMBER, if registered]` | terms | VAT registration number. If not VAT-registered, delete the whole "VAT registration number" sentence. |
 | `[EFFECTIVE DATE]` | all | Date the page takes effect, for example 1 December 2026 / 1 ديسمبر 2026. |
 | `[RETURN WINDOW DAYS]` | returns-refunds | Number of days to return a product, for example 7 or 14. |
