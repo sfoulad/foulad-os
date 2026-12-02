@@ -25,7 +25,7 @@ medusaIntegrationTestRunner({
       const c = getContainer()
       // A business that stored guest_checkout=true: under v2 that choice must be ignored.
       const t = await provisionTenant(c, { handle: "authv2", name: "Auth V2", settings: { test_business: true, checkout: { guest_checkout: true } } })
-      store.headers["x-publishable-api-key"] = t.publishable_key
+      store.headers["x-publishable-api-key"] = t.publishable_key as string
       const svc: any = c.resolve(TENANT_MODULE)
       expect((await svc.retrieveTenant(t.tenant.id)).id).toBe(t.tenant.id)
       const cart = await api.post("/store/carts", { region_id: t.region_id, email: "guest@sedra-it.invalid" }, store)
