@@ -73,6 +73,8 @@ export function fixtures() {
     claim: { claimed: 2 },
     /** Every request the Worker made, for assertions: { method, path, body }. */
     calls: [],
+    /** Reply of fonts.googleapis.com/css2 (a stylesheet string); undefined = the service is down. */
+    fontCss: undefined,
     /** Paths that should fail: path prefix -> { status, body } (or "network" for a thrown fetch). */
     fail: {},
   }
@@ -81,6 +83,8 @@ export function fixtures() {
 const json = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } })
 
 function respond(b, method, u, body) {
+  // Google Fonts stylesheet (font-css.ts): b.fontCss is the reply; without it the service is down.
+  if (u.hostname === "fonts.googleapis.com") return b.fontCss ? new Response(b.fontCss, { headers: { "content-type": "text/css; charset=utf-8" } }) : new Response("down", { status: 503 })
   const p = u.pathname
   for (const [prefix, f] of Object.entries(b.fail)) {
     // An entry may be a getter (a failure that answers differently on a later call); undefined means no failure.

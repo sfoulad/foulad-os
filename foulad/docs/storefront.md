@@ -83,6 +83,45 @@ Code: `apps/storefront/src/edge.ts` (cache, timings), `src/medusa.ts` (Store cli
   shopper's edge (no Core call and no render), but needs path locales (cookie-driven language), a `catalog_version`
   in Core for invalidation, and `Set-Cookie` stripping.
 
+### Images and mobile LCP (D14)
+
+Targets (phones, Lighthouse lab, median of 3): LCP at most 2.5 s on the home page, the product list and a product page, CLS at
+most 0.1, TBT at most 200 ms. Before this change the public Foulad Store measured about 3.1 s LCP (CLS and TBT 0); the
+causes were a lazy-loaded LCP image, a render-blocking Google Fonts stylesheet (0.8 to 1 s) and an uncached HTML document.
+
+- **Catalog photo sizes are made automatically.** `subscribers/catalog-image-sizes.ts` (product.created and
+  product.updated) and the hourly job `foulad-catalog-image-repair` (`jobs/catalog-image-repair.ts`) call the same
+  `lib/foulad/catalog-images.ts` as the operator script and write the missing `-w480|960|1600.webp` next to the
+  original (derived keys only, never an original). The job looks at products changed in the last 48 hours every hour and
+  at the whole catalog at 03:xx UTC; one run checks at most 600 images. Both do nothing without `MEDIA_INGEST_URL` and
+  `MEDIA_INGEST_TOKEN`, and stop with `CATALOG_IMAGES_AUTO=0`. The media Worker still serves the original for a size
+  that is not there yet, so a new product never shows a broken image. Check with `tools/e2e/catalog-images-acceptance.mjs`.
+- **First-screen images load at once.** The first product card of the home page (default home or a section list), the
+  product list and a carousel is `loading="eager"` with `fetchpriority="high"`, the second is eager, the rest stay lazy.
+  The first image-bearing section among the first three (hero, image banner, split, products) is the lead.
+- **Overlay heroes are real images.** A hero image behind its text was a CSS background (no srcset, found late). It is now
+  an `<img class="hero-bg">` with the 480/960/1600 sources, `sizes` for the page width, eager and high priority, and a
+  `<link rel="preload" as="image" imagesrcset imagesizes>` in the head. A hero with a section background colour keeps the
+  old CSS background (the colour covered the image there before too).
+- **Card `sizes` match the CSS.** `cardSizes()` in `image-sizes.ts` follows the column widths: 2 phone columns in the
+  default grid, ONE page-wide column below 580 px in the editorial layout (its `auto-fill` rule outranks the phone rule),
+  220 to 260 px columns in a carousel, and each Theme Store collection variant (rail-peek, dense-grid, grid-2).
+- **Fonts do not block rendering.** With `INLINE_FONTS=1` (set on all four environments) the Worker reads Google's
+  stylesheet itself (`font-css.ts`: edge-cached 6 hours, an expired copy is served while it refreshes, 0.8 s limit on a
+  first request), keeps the `@font-face` rules re-built from validated fields (known family, numeric weight, unicode
+  range, `fonts.gstatic.com` woff2 URL; nothing copied as text), inlines them with `font-display: swap` and preloads the
+  shopper's language's regular face. The files still come from `fonts.gstatic.com`: the CSP is unchanged. When the rules
+  are not available, the page links the stylesheet as before. Turn off by removing the variable.
+- **The edge cache of Core reads now works.** Core's compression layer adds `Vary: accept-encoding` to every large body,
+  and the Worker used to refuse any `Vary` other than the key and `Origin`, so the tenant, site, categories, product lists
+  and delivery options were never stored. `accept-encoding` is accepted (`varyAllowed` in `edge.ts`); TTLs and keys are as
+  documented above. A site answer is stored only when published (a preview or an offline state reads live). Check after
+  deploy: `cache_hit` in the request logs is above zero for `tenant`, `site`, `categories` and `products` on repeat views.
+- **HTML cache: not part of this change.** Phase B (anonymous HTML at the edge, parked PRs #75 and #94) needs its
+  independent review and a release decision, so documents stay `private, no-store`. If the post-deploy measurement
+  misses 2.5 s on a page type, that is the next lever.
+- **No JavaScript** was added (ADR 0006), and the CSP is the same string.
+
 ### Edge health probe (B2, inert until configured)
 
 A cron trigger can run `runEdgeProbe` to measure public storefront and API endpoints from the Cloudflare edge (4 s
