@@ -37,12 +37,12 @@
   `foulad_workforce_run`.
 - Readiness report for Business Workspace and Living Office: docs/reports/business-workspace-living-office-readiness-2026-12-01.md.
 
-
 ## Unreleased (vendor-seat isolation and three-decimal amounts, D13)
 
 - Security fix. A marketplace vendor seat saw the whole order's tax lines in `orders.get`: `taxes.items` and `taxes.shipping` (and the shipping discounts in `discounts`) now cover only the vendor's own items (`taxes.shipping` is 0 and `shipping_methods` is empty: shipping belongs to the business). Totals and subtotals were already the vendor's share.
 - Security fix. `GET /businesses/{t}/reports/sales`, `/reports/transactions` and `/reports/marketplace` (and the `/foulad/app` aliases) returned the business-wide report to a vendor seat. They now answer 403 `forbidden` for vendor seats, like the matching capabilities (`finance.sales_report`, `finance.transactions`, `finance.marketplace`), which were never vendor-aware. Owners, managers and viewers of the business are unchanged. The vendor dashboard route and the vendor-aware report capabilities were checked and are vendor-scoped (see docs/finance.md).
 - Fix. Three-decimal (BHD) amount checks accepted or refused by float noise: `delivery.options.create` / `.update` refused valid fees such as 1.005 and 4.03 (`Math.round(n * 1000) === n * 1000`). One shared check (`hasAtMostDecimals`, tolerance-based, `src/lib/foulad/money-precision.ts`) now backs the delivery fee, expense amounts and offline payment amounts. A fourth decimal (1.0005) is still refused.
+
 ## Unreleased (QA isolation for approvals, release blocker for the first real order)
 
 
