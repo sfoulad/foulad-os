@@ -16,6 +16,9 @@ import { CampaignSlot, SectionsWithCampaign, campaignPreviewCookieStale, feature
 import { setCatalogImageSizes } from "./image-sizes"
 import { storeAccountRoutes, addressLine } from "./account"
 import { customerAuthV2 } from "./sign-in-methods"
+import { cookieMaxAge, isV2Token, rollSession } from "./session"
+import { v2Text } from "./signin-ui"
+import { reconfirmCookie, reconfirmNotice, RECONFIRM_REASONS } from "./reconfirm"
 import { safeLocalPath } from "./safe-path"
 import { checkoutNotice } from "./checkout-notice"
 import { OfflinePage, offlineExempt, storeName, type Unavailable } from "./offline"
@@ -110,6 +113,13 @@ async function inlineFonts(c: C, ctx: Ctx): Promise<Ctx["fontFaces"]> {
 
 async function context(c: C) {
   const store = storeOf(c)
+  // Session (D15): 30 days rolling, 90 at most. Only v2 tokens roll; earlier tokens and the flag-off cookie are left alone.
+  let sessionToken = getCookie(c, "fos_ct")
+  if (sessionToken && isV2Token(sessionToken)) {
+    const kept = await rollSession(sessionToken, () => store.refreshToken())
+    if (kept === null) { deleteCookie(c, "fos_ct", { path: "/" }); sessionToken = undefined }
+    else if (kept !== sessionToken) setCookie(c, "fos_ct", kept, { ...COOKIE, maxAge: cookieMaxAge(kept) })
+  }
   // Preview links (?preview=<token>) from the Sedra app show the unpublished draft for this browser session.
   const qPreview = c.req.query("preview")
   if (qPreview && /^[A-Za-z0-9_-]{10,200}$/.test(qPreview)) setCookie(c, "fos_preview", qPreview, { ...COOKIE, maxAge: 60 * 60 })
@@ -133,7 +143,7 @@ async function context(c: C) {
   if (cart === CART_FAILED) deleteCookie(c, "fos_cart", { path: "/" })
   else if (cart) cartCount = ((cart as any).items ?? []).reduce((s: number, i: any) => s + Number(i.quantity), 0)
   const url = new URL(c.req.url)
-  const ctx: Ctx = { tenant, locale, t: t(locale), path: publicPath(url), cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview", verification, business: site?.business ?? null, render: resolveRender(tenant, site), ...(campaignToken && site?.campaign ? { campaignPreview: true } : {}) }
+  const ctx: Ctx = { tenant, locale, t: t(locale), path: publicPath(url), cartCount, loggedIn: !!sessionToken, origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview", verification, business: site?.business ?? null, render: resolveRender(tenant, site), ...(campaignToken && site?.campaign ? { campaignPreview: true } : {}) }
   // Website taken offline by the business (website.unpublish): every public page is the closed page (offline.tsx).
   if (site?.published_state === "unpublished" && !offlineExempt(c.req.path)) throw new StoreOffline(locale, tenant, (site as any).unavailable ?? {})
   if (c.env.INLINE_FONTS === "1") ctx.fontFaces = await inlineFonts(c, ctx)
@@ -701,6 +711,12 @@ app.get("/checkout", async (c) => {
     </section>
   )
   const canPay = gateways.length || offline.length || sandboxCheckout(ctx)
+  // D15 criterion 8: at the review step Core revalidates prices, discounts, tax, delivery and stock and hands back the total to confirm.
+  const v2 = !!policy?.customer_auth_v2
+  const confirmation = v2 && open === 4 ? await store.checkoutConfirmation(cart.id).catch(() => null) : null
+  const changed = v2 ? reconfirmNotice(getCookie(c, "fos_reconfirm"), ctx.locale) : null
+  if (changed) deleteCookie(c, "fos_reconfirm", { path: "/" })
+  const vt = v2Text(ctx.locale)
   return c.html(
     <Layout ctx={ctx} title={`${ctx.t.checkout} · ${ctx.tenant.name}`} noindex>
       <h1 class="co-title">{ctx.t.checkout}</h1>
@@ -760,11 +776,16 @@ app.get("/checkout", async (c) => {
             <section class="co-sec open">
               <div class="co-head"><h2><span class="co-n">4</span>{ctx.t.review_order}</h2></div>
               <table class="lines">{cart.items.map((i: any) => <tr><td><bdi>{lineTitle(ctx, i, titles)}</bdi> × {num(Number(i.quantity), ctx.locale)}</td><td class="price">{money(Number(i.total ?? Number(i.unit_price) * Number(i.quantity)), cart.currency_code, ctx.locale)}</td></tr>)}</table>
+              {changed ? <div class="alert" role="alert" id="co-changed"><strong>{vt.changed_title}</strong><br />{changed}<br />{vt.changed_action}</div> : null}
+              {v2 && !confirmation ? <div class="alert" role="alert">{ctx.t.error_unavailable}</div> : null}
+              {confirmation && !confirmation.can_confirm ? <div class="alert" role="alert">{vt.out_of_stock} <a href="/cart">{ctx.t.cart}</a></div> : null}
+              {confirmation ? <p class="co-confirm" role="status"><strong>{vt.confirm_total}: {money(Number(confirmation.total), confirmation.currency_code, ctx.locale)}</strong><br /><span class="small muted">{vt.confirm_note}</span></p> : null}
               <form method="post" action="/checkout/complete">
                 <input type="hidden" name="option_id" value={st.option_id} />
                 <input type="hidden" name="provider" value={st.provider} />
                 <input type="hidden" name="submit_key" value={cart.id} />
-                <button class="btn big-cta" type="submit">{ctx.t.place_order}</button>
+                {confirmation ? <input type="hidden" name="confirmation_token" value={confirmation.token} /> : null}
+                <button class="btn big-cta" type="submit" disabled={v2 && !confirmation?.can_confirm}>{ctx.t.place_order}</button>
               </form>
               <p class="small muted">{st.provider?.startsWith("offline:") ? ctx.t.not_paid_until : null}</p>
             </section>
@@ -870,6 +891,13 @@ app.post("/checkout/complete", async (c) => {
   const chosen = [String(f.option_id ?? ""), optionId, ...(cart.shipping_methods ?? []).map((m: any) => m.shipping_option_id)].filter(Boolean) as string[]
   if (!chosen.every((o) => live.some((x: any) => x.id === o))) return c.redirect("/checkout?edit=2&error=generic", 303)
   const choice = String(f.provider ?? (f.scenario ? `sandbox:${f.scenario}` : "sandbox:success"))
+  // D15 criterion 8: the confirmation the shopper saw travels with payment-session creation and completion (Core refuses without it).
+  const token = String(f.confirmation_token ?? "")
+  if (/^sdr_cc_[A-Za-z0-9_-]{20,80}$/.test(token)) {
+    store.confirmation = token
+    // A gateway payment finishes on /checkout/return: keep the token there too (30 minutes).
+    setCookie(c, "fos_cc", token, { ...COOKIE, maxAge: 60 * 30 })
+  }
   if (choice.startsWith("offline:")) {
     // Offline payment: the order is placed NOT PAID; the business records the payment when it receives it.
     const method = choice.slice(8)
@@ -924,6 +952,13 @@ function orderPlaced(c: C, orderId: string, method?: string) {
  * When Core still cannot say, the shopper is told the order may already be placed.
  */
 async function afterPaymentFailure(c: C, store: Store, cartId: string, e: unknown, fallback: ErrorCode, method?: string) {
+  // D15 criterion 8: Core says the confirmed total no longer holds (price, discount, tax, delivery fee, stock, payment amount): nothing was
+  // ordered or charged; the shopper sees what changed in their language and confirms again.
+  if (e instanceof StoreApiError && e.status === 409 && RECONFIRM_REASONS.has(String(e.body?.error?.details?.reason))) {
+    deleteCookie(c, "fos_cc", { path: "/" })
+    setCookie(c, "fos_reconfirm", reconfirmCookie(e.body.error), { ...COOKIE, maxAge: 300 })
+    return c.redirect("/checkout", 303)
+  }
   const slow = !(e instanceof StoreApiError) ? false : e.status >= 500
   if (!slow) return c.redirect(`/checkout?edit=3&error=${fallback}`, 303)
   const cart = await store.cartStatus(cartId).catch(() => null)
@@ -938,9 +973,12 @@ app.get("/checkout/return", async (c) => {
   const { store, ctx } = await context(c)
   const id = getCookie(c, "fos_cart")
   if (!id) return c.redirect("/cart", 303)
+  const cc = getCookie(c, "fos_cc")
+  if (cc && /^sdr_cc_[A-Za-z0-9_-]{20,80}$/.test(cc)) store.confirmation = cc
   try {
     const r = await store.completeCart(id)
     if (r.type !== "order") return c.redirect("/checkout?edit=3&error=payment", 303)
+    deleteCookie(c, "fos_cc", { path: "/" })
     return orderPlaced(c, r.order.id)
   } catch (e) {
     return afterPaymentFailure(c, store, id, e, "payment")
@@ -1132,7 +1170,7 @@ const registerNext = (c: C, v: unknown) => (typeof v === "string" && v ? safeLoc
 app.get("/account/register", async (c) => c.html(authForm((await context(c)).ctx, "register", undefined, registerNext(c, c.req.query("next")))))
 
 async function signIn(c: C, token: string) {
-  setCookie(c, "fos_ct", token, { ...COOKIE, maxAge: 60 * 60 * 24 * 14 })
+  setCookie(c, "fos_ct", token, { ...COOKIE, maxAge: cookieMaxAge(token) })
   const s = new Store(c.env, token)
   await s.linkCustomer().catch(() => undefined)
   // Persistent cart: attach this browser's guest cart to the account, or recover the account's open cart here.

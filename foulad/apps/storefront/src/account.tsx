@@ -10,12 +10,14 @@ import type { Child, FC } from "hono/jsx"
 import { raw } from "hono/html"
 import { getCookie, setCookie, deleteCookie } from "hono/cookie"
 import { secureHeaders } from "hono/secure-headers"
-import { FIREBASE_SCRIPTS, PHONE_PAGE_SCRIPT, PHONE_SIGNIN_PATH, isPhoneScriptPage, newNonce, phonePageConfig, phonePageCsp, recaptchaScript } from "./phone-signin"
+import { CODE_PAGE_PATH, CODE_PAGE_SCRIPT, FIREBASE_SCRIPTS, PHONE_PAGE_SCRIPT, PHONE_SIGNIN_PATH, codePageCsp, isCodePage, isPhoneScriptPage, newNonce, phonePageConfig, phonePageCsp, recaptchaScript } from "./phone-signin"
 import { Store, StoreApiError, type Env } from "./medusa"
 import { dateText, money, num, type Locale } from "./i18n"
 import { safeLocalPath } from "./safe-path"
 import { customerAuthV2, offeredMethods } from "./sign-in-methods"
 import { prepLabel } from "./order-prep"
+import { cookieMaxAge, rollSession } from "./session"
+import { AltMethods, CODE_ERROR_TEXT, CLAIM_ERROR_KEYS, CodeEntry, MethodsOnly, PhoneEntry, SIGNIN_CSS, codeErrorOf, errorKey, resendLeft, v2Error, v2Text, type CodeError } from "./signin-ui"
 
 /* ------------------------------------------------------------------ text */
 
@@ -298,6 +300,13 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
     const raw_ = await providersRaw(store)
     // v2 (D15): no password link and no "continue as guest" entry.
     const v2 = customerAuthV2(raw_)
+    if (v2) {
+      // D15: premium mobile-first sign-in. Mobile number first (central page, which holds the SMS protections), then Apple and Google.
+      // No email, no password, no guest entry. The return path and the cart are kept (via/* remembers `next`; the cart cookie stays here).
+      const off = offeredMethods(raw_), x = v2Text(ctx.locale), next = safeLocalPath(c.req.query("next"), new URL(c.req.url).origin, "", "")
+      const q = next ? `?next=${encodeURIComponent(next)}` : ""
+      return c.html(<d.Layout ctx={ctx} title={x.title}><style>{raw(SIGNIN_CSS)}</style><MethodsOnly t={x} phoneHref={off.phone ? `/account/via/phone${q}` : undefined} apple={off.apple ? `/account/via/apple${q}` : undefined} google={off.google ? `/account/via/google${q}` : undefined} cartKept={!!getCookie(c, "fos_cart")} error={extra.error ? x.e_generic : null} terms="/pages/terms" privacy="/pages/privacy" /></d.Layout>, extra.error ? 400 : 200)
+    }
     return c.html(<d.Layout ctx={ctx} title={t.sign_in}><style>{raw(ACCOUNT_CSS)}</style><SignInChoices t={t} providers={offeredMethods(raw_)} base="/account" next={c.req.query("next")} sedraHref="/account/via/sedra" passwordHref={v2 ? undefined : "/account/login?password=1"} guestHref={v2 ? undefined : c.req.query("next") === "/checkout" ? "/checkout" : "/"} {...extra} /></d.Layout>, extra.error ? 400 : 200)
   }
   app.get("/account/login", async (c, next) => (c.req.query("password") ? next() : loginPage(c)))
@@ -321,13 +330,24 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
   })
   // Apple, Google and the central Sedra account: sign in at sedra.one/account, come back with a one-time code.
   app.get("/account/via/:provider", async (c) => {
+    const { store } = await d.context(c)
     const { verifier, challenge } = await pkce()
     setCookie(c, "fos_pkce", verifier, { ...COOKIE, path: "/", maxAge: 600 })
     const origin = new URL(c.req.url).origin + (c.env.BASE_PATH ?? "")
     const u = new URL(`${HUB}/authorize`)
     u.searchParams.set("host", storeHostId(c)); u.searchParams.set("challenge", challenge); u.searchParams.set("return", `${origin}/account/sso`)
     const via = c.req.param("provider")
-    if (via === "apple" || via === "google") u.searchParams.set("via", via)
+    if (via === "apple" || via === "google" || via === "phone") u.searchParams.set("via", via)
+    // D15 (v2 only): come back to the same page (the cart or checkout), tell the central page the merchant's country and that a cart is kept.
+    if (customerAuthV2(await providersRaw(store))) {
+      const next = safeLocalPath(c.req.query("next"), new URL(c.req.url).origin, "", "")
+      if (next) setCookie(c, "fos_next", next, { ...COOKIE, path: "/", maxAge: 600 })
+      if (getCookie(c, "fos_cart")) u.searchParams.set("cart", "1")
+      if (via === "phone") {
+        const cfg: any = await store.customer("GET", `/auth/phone/config?locale=${c.req.query("lang") === "ar" ? "ar" : "en"}`).catch(() => null)
+        if (/^[A-Z]{2}$/.test(cfg?.default_country ?? "")) u.searchParams.set("cc", cfg.default_country)
+      }
+    }
     return c.redirect(u.toString(), 302)
   })
   app.get("/account/sso", async (c) => {
@@ -337,7 +357,10 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
     try {
       const r = await store.exchangeHandoff(code, verifier, storeHostId(c))
       await d.signIn(c, r.token)
-      return c.redirect("/account", 303)
+      // D15: back to where the shopper was (their cart or checkout); the guest cart was attached to the account by signIn.
+      const back = safeLocalPath(getCookie(c, "fos_next"), new URL(c.req.url).origin, "", "/account")
+      deleteCookie(c, "fos_next", { path: "/" })
+      return c.redirect(back, 303)
     } catch { return c.redirect("/account/login", 303) }
   })
   const authed = async (c: C) => {
@@ -510,11 +533,14 @@ export function hubApp() {
   // Every page is script-free except the phone sign-in page (GET /account/signin/phone), which gets its own policy
   // with a per-response nonce and exact script hosts (phone-signin.ts, ADR 0018).
   hub.use("*", async (c, next) => {
-    if (!isPhoneScriptPage(c.req.method, new URL(c.req.url).pathname)) return strictHeaders(c, next)
+    const path = new URL(c.req.url).pathname
+    const code = isCodePage(c.req.method, path)
+    if (!code && !isPhoneScriptPage(c.req.method, path)) return strictHeaders(c, next)
     const nonce = newNonce()
     c.set("phoneNonce" as never, nonce as never)
     await next()
-    c.res.headers.set("content-security-policy", phonePageCsp(nonce))
+    // The code page (D15) runs one inline script and loads nothing from anywhere else.
+    c.res.headers.set("content-security-policy", code ? codePageCsp(nonce) : phonePageCsp(nonce))
     c.res.headers.set("x-frame-options", "DENY")
     c.res.headers.set("referrer-policy", "no-referrer")
     c.res.headers.set("x-content-type-options", "nosniff")
@@ -534,6 +560,28 @@ export function hubApp() {
   const signinPage = async (c: C, extra: any = {}) => c.html(<HubLayout l={L(c)} title={accountText(L(c)).sign_in}><SignInChoices t={accountText(L(c))} providers={offeredMethods(await S(c).customer("GET", "/auth/providers", undefined, { central: true }).catch(() => null))} base="/account/signin" phoneHref={PHONE_SIGNIN_PATH} next={extra.next ?? c.req.query("next")} {...extra} /></HubLayout>, extra.error ? 400 : 200)
 
   hub.get("/account/lang/:l", (c) => { setCookie(c, "sedra_lang", c.req.param("l") === "ar" ? "ar" : "en", { ...P, maxAge: 31536000 }); return c.redirect("/account", 303) })
+  // ---- Customer authentication v2 (D15): premium mobile-first sign-in (signin-ui.tsx). Only when Core announces v2. ----
+  const providersOf = (c: C) => S(c).customer("GET", "/auth/providers", undefined, { central: true }).catch(() => null)
+  const TERMS = "https://sedra.one/terms", PRIVACY = "https://sedra.one/privacy"
+  const si = (c: C, body: Child, status = 200) => c.html(<HubLayout l={L(c)} title={v2Text(L(c)).title}><style>{raw(SIGNIN_CSS)}</style>{body}</HubLayout>, status as any)
+  const qsOf = (next?: string, extra: Record<string, string> = {}) => { const u = new URLSearchParams(); if (next) u.set("next", next); for (const [k, v] of Object.entries(extra)) if (v) u.set(k, v); const q = u.toString(); return q ? `?${q}` : "" }
+  const nextOf = (c: C) => String(c.req.query("next") ?? "").slice(0, 1000)
+  const ccOf = (c: C) => (/^[A-Za-z]{2}$/.test(c.req.query("cc") ?? "") ? String(c.req.query("cc")).toUpperCase() : "")
+  /** The cart is kept through sign-in: the store's cookie never leaves the store; the store tells the hub only that it has one. */
+  const cartKeptOf = (next: string) => { try { return new URL(next, "https://sedra.one").searchParams.get("cart") === "1" || /[?&]cart=1(?:&|$)/.test(decodeURIComponent(next)) } catch { return false } }
+  const altLinks = (next: string, offered: { apple: boolean; google: boolean }) => ({ apple: offered.apple ? `/account/signin/via/apple${qsOf(next)}` : undefined, google: offered.google ? `/account/signin/via/google${qsOf(next)}` : undefined })
+  const b64 = (o: unknown) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(o)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+  const unb64 = <T,>(v: string | undefined): T | null => { try { return v ? JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(v.replace(/-/g, "+").replace(/_/g, "/")), (ch) => ch.charCodeAt(0)))) as T : null } catch { return null } }
+  type Pv = { v: string; m: string; a: string; n: string; t: number; r: number }
+  const PV_COOKIE = { ...COOKIE, path: "/account/signin", maxAge: 600 }
+
+  hub.get("/account/signin", async (c, nx) => {
+    const providers = await providersOf(c)
+    if (!customerAuthV2(providers)) return nx()
+    const next = nextOf(c), off = offeredMethods(providers), t = v2Text(L(c))
+    if (off.phone) return c.redirect(`${PHONE_SIGNIN_PATH}${qsOf(next, { cc: ccOf(c) })}`, 303)
+    return si(c, <MethodsOnly t={t} {...altLinks(next, off)} cartKept={cartKeptOf(next)} error={c.req.query("error") ? t.e_generic : null} terms={TERMS} privacy={PRIVACY} />)
+  })
   hub.get("/account/signin", (c) => { const e = c.req.query("error"), t = accountText(L(c)); return signinPage(c, { error: e === "link_required" ? t.link_required : e ? t.sign_in : undefined }) })
   hub.get("/account/signin/login", (c) => signinPage(c))
   hub.post("/account/signin/email", async (c) => {
@@ -545,7 +593,7 @@ export function hubApp() {
     const f = await c.req.parseBody()
     try {
       const r = await S(c).customer("POST", "/auth/email/verify", { email: String(f.email ?? ""), code: String(f.code ?? "").trim() }, { central: true })
-      setCookie(c, "sedra_ct", r.token, { ...P, maxAge: 60 * 60 * 24 * 14 })
+      setCookie(c, "sedra_ct", r.token, { ...P, maxAge: cookieMaxAge(r.token) })
       return c.redirect(safeNext(c, String(f.next ?? "")), 303)
     } catch (e) { return signinPage(c, { email: String(f.email ?? ""), codeSent: true, next: String(f.next ?? ""), error: e instanceof StoreApiError ? e.message : "Error" }) }
   })
@@ -562,6 +610,28 @@ export function hubApp() {
           <button class="btn" type="submit">{t.verify}</button></>}
       </form></div></HubLayout>, v.error ? 400 : 200)
   }
+  const phoneEntryV2 = async (c: C, providers: any) => {
+    const l = L(c), t = v2Text(l), next = nextOf(c), off = offeredMethods(providers), cc = ccOf(c)
+    const core: any = off.phone ? await S(c).customer("GET", `/auth/phone/config?locale=${l}${cc ? `&country=${cc}` : ""}`, undefined, { central: true, headers: { "accept-language": c.req.header("accept-language") ?? "" } }).catch(() => null) : null
+    const cfg = phonePageConfig(c.env as any, core?.recaptcha?.site_key ?? null)
+    const alt = altLinks(next, off)
+    const e = c.req.query("e")
+    if (!core || core.status !== "production" || !cfg) return si(c, <MethodsOnly t={t} {...alt} cartKept={cartKeptOf(next)} terms={TERMS} privacy={PRIVACY} />)
+    if (c.req.query("clear") === "1") deleteCookie(c, "sedra_pf", { path: "/account/signin" })
+    const pf = c.req.query("clear") === "1" ? null : unb64<{ p: string; c: string }>(getCookie(c, "sedra_pf"))
+    const nonce = c.get("phoneNonce" as never) as unknown as string
+    return si(c, <>
+      <PhoneEntry t={t} locale={l} countries={core.countries ?? []} defaultCountry={core.default_country ?? "BH"} country={pf?.c} phone={pf?.p} action={PHONE_SIGNIN_PATH} next={next} error={e ? v2Error(l, e) : null} {...alt} cartKept={cartKeptOf(next)} terms={TERMS} privacy={PRIVACY} />
+      <script type="application/json" id="phone-cfg">{raw(JSON.stringify(cfg).replace(/</g, "\\u003c"))}</script>
+      {FIREBASE_SCRIPTS.map((src) => <script nonce={nonce} src={src} />)}
+      <script nonce={nonce} src={recaptchaScript(cfg.siteKey)} />
+      <script nonce={nonce}>{raw(PHONE_PAGE_SCRIPT)}</script>
+    </>)
+  }
+  hub.get(PHONE_SIGNIN_PATH, async (c, nx) => {
+    const providers = await providersOf(c)
+    return customerAuthV2(providers) ? phoneEntryV2(c, providers) : nx()
+  })
   hub.get(PHONE_SIGNIN_PATH, async (c) => {
     const t = accountText(L(c)) as any
     const core: any = await phoneConfig(c)
@@ -585,6 +655,23 @@ export function hubApp() {
       <script nonce={nonce}>{raw(PHONE_PAGE_SCRIPT)}</script>
     </HubLayout>)
   })
+  hub.post(PHONE_SIGNIN_PATH, async (c, nx) => {
+    const providers = await providersOf(c)
+    if (!customerAuthV2(providers)) return nx()
+    // v2: the code step is its own page (GET), so the next state lives in short-lived HttpOnly cookies, never in the URL.
+    const f = await c.req.parseBody(), next = String(f.next ?? "").slice(0, 1000)
+    const appCheck = String(f.app_check ?? "").slice(0, 4000)
+    const phone = String(f.phone ?? "").slice(0, 32), country = String(f.country ?? "").slice(0, 2)
+    setCookie(c, "sedra_pf", b64({ p: phone, c: country }), PV_COOKIE)
+    try {
+      const r = await S(c).customer("POST", "/auth/phone/start", { phone, country: country || undefined, locale: L(c), recaptcha: { token: String(f.recaptcha_token ?? "").slice(0, 4000), assessment_token: String(f.assessment_token ?? "").slice(0, 4000) || undefined, version: "enterprise", client: "web" } }, { central: true, headers: appCheck ? { "x-firebase-appcheck": appCheck } : {} })
+      setCookie(c, "sedra_pv", b64({ v: r.verification_id, m: r.phone_masked, a: appCheck, n: next, t: Date.now(), r: Number(r.resend_after_s ?? 60) } satisfies Pv), PV_COOKIE)
+      return c.redirect(CODE_PAGE_PATH, 303)
+    } catch (e) {
+      const reason = e instanceof StoreApiError ? e.body?.error?.details?.reason ?? (e.status === 429 ? "rate_limited" : "provider_error") : "provider_error"
+      return c.redirect(`${PHONE_SIGNIN_PATH}${qsOf(next, { e: String(reason).slice(0, 60) })}`, 303)
+    }
+  })
   hub.post(PHONE_SIGNIN_PATH, async (c) => {
     const f = await c.req.parseBody(), next = String(f.next ?? "")
     const appCheck = String(f.app_check ?? "").slice(0, 4000)
@@ -593,13 +680,44 @@ export function hubApp() {
       return phoneCodeForm(c, { verification_id: r.verification_id, masked: r.phone_masked, app_check: appCheck, next })
     } catch (e) { return signinPage(c, { next, error: e instanceof StoreApiError ? e.message : "Error" }) }
   })
+  // v2 code page (GET, script policy: the resend countdown and WebOTP only).
+  hub.get(CODE_PAGE_PATH, async (c) => {
+    const st = unb64<Pv>(getCookie(c, "sedra_pv"))
+    if (!st?.v) return c.redirect(PHONE_SIGNIN_PATH, 303)
+    const l = L(c), t = v2Text(l), e = c.req.query("e")
+    const err: CodeError | null = e && (e === "choice" || Object.hasOwn(CODE_ERROR_TEXT, e)) ? (e as CodeError) : e ? "generic" : null
+    const nonce = c.get("phoneNonce" as never) as unknown as string
+    c.header("Cache-Control", "no-store") // the code page is per person and per code: never stored
+    return si(c, <>
+      <CodeEntry t={t} locale={l} action={`${PHONE_SIGNIN_PATH}/verify`} masked={st.m} left={resendLeft(st.t, st.r)} resendHref={`${PHONE_SIGNIN_PATH}${qsOf(st.n)}`} wrongHref={`${PHONE_SIGNIN_PATH}${qsOf(st.n, { clear: "1" })}`} error={err} choice={err === "choice"} />
+      <script nonce={nonce}>{raw(CODE_PAGE_SCRIPT)}</script>
+    </>, err && err !== "choice" ? 400 : 200)
+  })
+  hub.post(`${PHONE_SIGNIN_PATH}/verify`, async (c, nx) => {
+    const f = await c.req.parseBody()
+    if (f.verification_id !== undefined) return nx() // the earlier page's form
+    const st = unb64<Pv>(getCookie(c, "sedra_pv"))
+    if (!st?.v) return c.redirect(PHONE_SIGNIN_PATH, 303)
+    try {
+      const body = f.choice === "new_account" ? { verification_id: st.v, choice: "new_account" } : { verification_id: st.v, code: String(f.code ?? "").trim() }
+      const r = await S(c).customer("POST", "/auth/phone/verify", body, { central: true, headers: st.a ? { "x-firebase-appcheck": st.a } : {} })
+      setCookie(c, "sedra_ct", r.token, { ...P, maxAge: cookieMaxAge(r.token) })
+      deleteCookie(c, "sedra_pv", { path: "/account/signin" }); deleteCookie(c, "sedra_pf", { path: "/account/signin" })
+      return c.redirect(safeNext(c, st.n), 303)
+    } catch (e) {
+      const reason = e instanceof StoreApiError ? e.body?.error?.details?.reason ?? (e.status === 429 ? "rate_limited" : "provider_error") : "provider_error"
+      if (reason === "phone_reassignment_check" || reason === "phone_step_up_required") return c.redirect(`${CODE_PAGE_PATH}?e=choice`, 303)
+      if (reason === "code_expired") return c.redirect(`${PHONE_SIGNIN_PATH}${qsOf(st.n, { e: "code_expired" })}`, 303)
+      return c.redirect(`${CODE_PAGE_PATH}?e=${codeErrorOf(String(reason))}`, 303)
+    }
+  })
   hub.post(`${PHONE_SIGNIN_PATH}/verify`, async (c) => {
     const f = await c.req.parseBody(), next = String(f.next ?? ""), appCheck = String(f.app_check ?? "").slice(0, 4000)
     const v = { verification_id: String(f.verification_id ?? "").slice(0, 64), masked: String(f.masked ?? "").slice(0, 20), app_check: appCheck, next }
     try {
       const body = f.choice === "new_account" ? { verification_id: v.verification_id, choice: "new_account" } : { verification_id: v.verification_id, code: String(f.code ?? "").trim() }
       const r = await S(c).customer("POST", "/auth/phone/verify", body, { central: true, headers: appCheck ? { "x-firebase-appcheck": appCheck } : {} })
-      setCookie(c, "sedra_ct", r.token, { ...P, maxAge: 60 * 60 * 24 * 14 })
+      setCookie(c, "sedra_ct", r.token, { ...P, maxAge: cookieMaxAge(r.token) })
       return c.redirect(safeNext(c, next), 303)
     } catch (e) {
       const reason = e instanceof StoreApiError ? e.body?.error?.details?.reason : null
@@ -614,7 +732,7 @@ export function hubApp() {
   hub.get("/account/signin/complete", async (c) => {
     try {
       const r = await S(c).customer("POST", "/auth/complete", { code: c.req.query("code") ?? "" }, { central: true })
-      setCookie(c, "sedra_ct", r.token, { ...P, maxAge: 60 * 60 * 24 * 14 })
+      setCookie(c, "sedra_ct", r.token, { ...P, maxAge: cookieMaxAge(r.token) })
       const back = r.return_to && r.return_to.startsWith(HUB.replace("/account", "")) ? new URL(r.return_to).pathname + new URL(r.return_to).search : "/account"
       return c.redirect(safeNext(c, back), 303)
     } catch { return c.redirect("/account/signin?error=expired", 303) }
@@ -624,10 +742,15 @@ export function hubApp() {
     const host = c.req.query("host") ?? "", challenge = c.req.query("challenge") ?? "", ret = c.req.query("return") ?? "", via = c.req.query("via")
     const okReturn = (/^sedra\.one\/[a-z0-9-]{3,40}$/.test(host) && ret === `https://${host}/account/sso`) || (/^[a-z0-9.-]{4,253}$/.test(host) && ret === `https://${host}/account/sso`)
     if (!okReturn || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) return c.text("Invalid sign-in request", 400)
-    const self = `/account/authorize?${new URLSearchParams({ host, challenge, return: ret }).toString()}`
+    // D15: the store may tell the central sign-in the merchant's country (cc, for the phone field) and that it holds a cart (cart=1, so the
+    // page can say it is kept). Neither is trusted for anything but display and the default country.
+    const cc = /^[A-Za-z]{2}$/.test(c.req.query("cc") ?? "") ? String(c.req.query("cc")).toUpperCase() : ""
+    const cart = c.req.query("cart") === "1" ? "1" : ""
+    const self = `/account/authorize?${new URLSearchParams({ host, challenge, return: ret, ...(cc ? { cc } : {}), ...(cart ? { cart } : {}) }).toString()}`
     if (!getCookie(c, "sedra_ct")) {
       if (via === "apple" || via === "google") return c.redirect(`/account/signin/via/${via}?next=${encodeURIComponent(self)}`, 302)
-      return c.redirect(`/account/signin?next=${encodeURIComponent(self)}`, 302)
+      if (via === "phone") return c.redirect(`${PHONE_SIGNIN_PATH}?next=${encodeURIComponent(self)}${cc ? `&cc=${cc}` : ""}`, 302)
+      return c.redirect(`/account/signin?next=${encodeURIComponent(self)}${cc ? `&cc=${cc}` : ""}`, 302)
     }
     try {
       const r = await S(c).customer("POST", "/auth/handoff", { host, code_challenge: challenge }, { central: true })
@@ -636,7 +759,16 @@ export function hubApp() {
   })
   hub.post("/account/logout", (c) => { deleteCookie(c, "sedra_ct", { path: "/account" }); return c.redirect("/account/signin", 303) })
 
-  const authed = async (c: C) => (getCookie(c, "sedra_ct") ? S(c) : null)
+  // Session: 30 days rolling, 90 days at most (D15; v2 tokens only). A token used more than a day after it was minted is exchanged for a
+  // fresh one and the cookie renewed; a session past its 90 days is dropped.
+  const authed = async (c: C) => {
+    const tok = getCookie(c, "sedra_ct")
+    if (!tok) return null
+    const kept = await rollSession(tok, () => new Store({ ...c.env, PUBLISHABLE_KEY: "" }, tok).refreshToken())
+    if (kept === null) { deleteCookie(c, "sedra_ct", { path: "/account" }); return null }
+    if (kept !== tok) setCookie(c, "sedra_ct", kept, { ...P, maxAge: cookieMaxAge(kept) })
+    return Object.assign(new Store({ ...c.env, PUBLISHABLE_KEY: "" }, kept), { live: true })
+  }
   const guard = (fn: (c: C, s: Store, t: T, l: Locale) => Promise<Response>) => async (c: C) => {
     const s = await authed(c)
     if (!s) return c.redirect(`/account/signin?next=${encodeURIComponent(new URL(c.req.url).pathname)}`, 303)
@@ -660,6 +792,40 @@ export function hubApp() {
     </>)
   }))
   hub.get("/account/orders", guard(async (c, s, t, l) => page(c, t.orders, "/orders", <><h1>{t.orders}</h1><OrderRows t={t} l={l} orders={(await s.customer("GET", "/account/orders?limit=50", undefined, { central: true })).orders} base="/account" showMerchant /><form method="post" action="/account/claim"><button class="btn ghost" type="submit">{t.claim}</button></form></>)))
+  // Claiming an earlier account (D15 slice 4): the signed-in session proves the new method, the password or a mailed code proves the old
+  // account. Core joins them (the old account keeps its orders and history) and answers a token for it; the cart follows.
+  const claimPage = (c: C, t: ReturnType<typeof accountText>, l: Locale, msg?: { ok?: boolean; text: string }, email = "") => {
+    const x = v2Text(l)
+    return page(c, x.claim_title, "/security", <>
+      <style>{raw(SIGNIN_CSS)}</style>
+      <div class="si" style="margin:0"><div class="si-card">
+        <h1>{x.claim_title}</h1><p class="lead">{x.claim_help}</p>
+        {msg ? <div class={`alert${msg.ok ? " ok" : ""}`} role={msg.ok ? "status" : "alert"}>{msg.text}</div> : null}
+        <form method="post" action="/account/earlier" class="stack">
+          <label for="ce">{x.claim_email}</label><input id="ce" name="email" type="email" inputmode="email" autocomplete="email" required value={email} />
+          <label for="cp">{x.claim_password}</label><input id="cp" name="password" type="password" autocomplete="current-password" />
+          <label for="cc">{x.claim_code}</label><input id="cc" name="code" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" maxlength={6} />
+          <button class="btn" type="submit">{x.claim_submit}</button>
+          <button class="btn alt" type="submit" formaction="/account/earlier/code" formnovalidate>{x.claim_send_code}</button>
+        </form>
+      </div></div>
+    </>)
+  }
+  const claimMsg = (e: unknown, l: Locale) => ({ text: v2Text(l)[errorKey(e instanceof StoreApiError ? e.body?.error?.details?.reason : null, CLAIM_ERROR_KEYS)] as string })
+  hub.get("/account/earlier", guard(async (c, _s, t, l) => claimPage(c, t, l)))
+  hub.post("/account/earlier/code", guard(async (c, s, t, l) => {
+    const email = String((await c.req.parseBody()).email ?? "").trim().slice(0, 254)
+    try { await s.customer("POST", "/account/claim/email-code", { email, locale: l }, { central: true }); return claimPage(c, t, l, { ok: true, text: v2Text(l).claim_sent }, email) }
+    catch (e) { return claimPage(c, t, l, claimMsg(e, l), email) }
+  }))
+  hub.post("/account/earlier", guard(async (c, s, t, l) => {
+    const f = await c.req.parseBody(), email = String(f.email ?? "").trim().slice(0, 254), password = String(f.password ?? ""), code = String(f.code ?? "").trim()
+    try {
+      const r = await s.customer("POST", "/account/claim/earlier", password ? { email, password } : { email, code }, { central: true })
+      if (r.token) setCookie(c, "sedra_ct", r.token, { ...P, maxAge: cookieMaxAge(r.token) })
+      return c.redirect("/account/orders?claimed=1", 303)
+    } catch (e) { return claimPage(c, t, l, claimMsg(e, l), email) }
+  }))
   hub.post("/account/claim", guard(async (c, s, t) => { const r = await s.customer("POST", "/account/claim-orders", {}, { central: true }); return page(c, t.orders, "/orders", <><div class="alert ok">{r.claimed} {t.claimed}</div><a class="btn" href="/account/orders">{t.orders}</a></>) }))
   hub.get("/account/orders/:id", guard(async (c, s, t, l) => {
     const o = await s.customer("GET", `/account/orders/${encodeURIComponent(c.req.param("id") ?? "")}`, undefined, { central: true })
@@ -674,7 +840,7 @@ export function hubApp() {
   hub.get("/account/wishlist", guard(async (c, s, t) => { const w = await s.customer("GET", "/account/wishlist", undefined, { central: true }); return page(c, t.wishlist, "/wishlist", <><h1>{t.wishlist}</h1>{w.items.length ? <div class="cards">{w.items.map((x: any) => <div class="panel"><strong>{x.product?.title ?? t.unavailable}</strong><p class="small muted">{x.merchant?.name}</p></div>)}</div> : <p class="muted">{t.no_items}</p>}</>) }))
   hub.get("/account/profile", guard(async (c, s, t) => { const p = await s.customer("GET", "/account/profile", undefined, { central: true }); return page(c, t.profile, "/profile", <><h1>{t.profile}</h1>{c.req.query("saved") ? <div class="alert ok">{t.saved}</div> : null}<form method="post" action="/account/profile" class="panel"><div class="form-grid"><div><label for="fn">{t.first_name}</label><input id="fn" name="first_name" value={p.first_name ?? ""} /></div><div><label for="ln">{t.last_name}</label><input id="ln" name="last_name" value={p.last_name ?? ""} /></div><div><label for="ph">{t.phone}</label><input id="ph" name="phone" type="tel" value={p.phone ?? ""} /></div><div><label for="lg">{t.language}</label><select id="lg" name="preferred_language"><option value="en" selected={p.preferred_language !== "ar"}>English</option><option value="ar" selected={p.preferred_language === "ar"}>العربية</option></select></div><div class="full small muted">{t.email}: {p.email ?? "-"}</div></div><button class="btn" type="submit" style="margin-top:12px">{t.save}</button></form></>) }))
   hub.post("/account/profile", guard(async (c, s) => { const f = await c.req.parseBody(), v = (k: string) => String(f[k] ?? "").trim().slice(0, 80) || null; await s.customer("POST", "/account/profile", { first_name: v("first_name"), last_name: v("last_name"), phone: v("phone"), preferred_language: f.preferred_language === "ar" ? "ar" : "en" }, { central: true }).catch(() => null); return c.redirect("/account/profile?saved=1", 303) }))
-  hub.get("/account/security", guard(async (c, s, t) => {
+  hub.get("/account/security", guard(async (c, s, t, l) => {
     const m = await s.customer("GET", "/account/sign-in-methods", undefined, { central: true })
     const prov: any = await s.customer("GET", "/auth/providers", undefined, { central: true }).catch(() => ({}))
     const has = (p: string) => m.methods.some((x: any) => x.method === p)
@@ -691,6 +857,7 @@ export function hubApp() {
           ? <form method="post" action="/account/security/link/email/verify" class="row"><input type="hidden" name="email" value={sent} /><input name="code" inputmode="numeric" autocomplete="one-time-code" placeholder={t.code} style="max-width:160px" /><button class="btn" type="submit">{t.verify}</button></form>
           : <form method="post" action="/account/security/link/email" class="row"><input type="email" name="email" placeholder={t.email} style="max-width:260px" /><button class="btn ghost" type="submit">{t.add_email}</button></form>) : null}
       </div>
+      {prov?.customer_auth_v2 ? <p class="small"><a href="/account/earlier">{v2Text(l).claim_title}</a></p> : null}
       <div class="panel"><h2>{t.methods}</h2>{m.methods.map((x: any) => <div class="row" style="justify-content:space-between;padding:6px 0"><span>{x.label}{x.email ? ` · ${x.email}` : ""}</span>{m.methods.length > 1 ? <form method="post" action={`/account/security/${x.id}/remove`}><button class="linkish" type="submit">{t.remove_method}</button></form> : null}</div>)}</div>
       <div class="panel"><h2>{t.privacy}</h2><p><a href="/account/export">{t.export}</a></p><p class="small muted">{t.delete_note}</p><form method="post" action="/account/delete" class="row"><input name="confirm" placeholder={t.type_delete} style="max-width:220px" /><button class="btn ghost" type="submit">{t.delete_account}</button></form></div>
     </>)

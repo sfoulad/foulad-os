@@ -40,12 +40,12 @@
     {
       "type": "text",
       "title": {
-        "en": "Your account and guest checkout",
-        "ar": "حسابك والشراء كضيف"
+        "en": "Your account and signing in",
+        "ar": "حسابك وتسجيل الدخول"
       },
       "body": {
-        "en": "You can order as a guest or with a customer account. As a guest, you give us your name, phone number and email address at checkout. If you create an account, you can follow your orders and save delivery addresses. You are responsible for keeping your sign-in details confidential and for the accuracy of the information you give us.",
-        "ar": "يمكنك الطلب كضيف أو من خلال حساب عميل. وعند الشراء كضيف، تزوّدنا باسمك ورقم هاتفك وبريدك الإلكتروني عند إتمام الطلب. وإذا أنشأت حسابًا، أمكنك متابعة طلباتك وحفظ عناوين التوصيل. وأنت مسؤول عن الحفاظ على سرية بيانات الدخول إلى حسابك، وعن صحة المعلومات التي تقدّمها لنا."
+        "en": "You need to sign in to place an order. You can sign in with your mobile number, using a one-time code we send you by text message, or with your Apple or Google account. If you do not have an account yet, one is created the first time you sign in.\n\nYour account is a Sedra customer account, so you can use the same sign-in at other stores that run on Sedra. Please keep access to your mobile number and to your Apple or Google account secure, and tell us if you think someone else has used your account. You are responsible for the accuracy of the contact and delivery details you give us.\n\nYour sign-in methods are linked to your account only when you prove both of them (for example by confirming the new method while signed in). We never merge accounts automatically. You stay signed in for up to 30 days after your last visit, and never longer than 90 days after you signed in.",
+        "ar": "يلزم تسجيل الدخول لتقديم الطلب. يمكنك تسجيل الدخول برقم هاتفك المحمول باستخدام رمز لمرة واحدة نرسله إليك في رسالة نصية، أو بحسابك في Apple أو Google. وإذا لم يكن لديك حساب بعد، يُنشأ لك حساب عند أول تسجيل دخول.\n\nحسابك هو حساب عميل في سيدرا، لذا يمكنك استخدام بيانات الدخول نفسها في المتاجر الأخرى التي تعمل على منصة سيدرا. يُرجى الحفاظ على أمان رقم هاتفك المحمول وحسابك في Apple أو Google، وإبلاغنا إذا اعتقدت أن شخصًا آخر استخدم حسابك. وأنت مسؤول عن صحة بيانات التواصل والتوصيل التي تقدّمها لنا.\n\nلا تُربط طرق تسجيل الدخول بحسابك إلا بعد إثبات ملكيتك لكل منها (كتأكيد الطريقة الجديدة وأنت مسجّل الدخول). ولا ندمج الحسابات تلقائيًا أبدًا. وتبقى مسجّل الدخول حتى 30 يومًا بعد آخر زيارة، وبما لا يزيد على 90 يومًا من تاريخ تسجيل دخولك."
       }
     },
     {

@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 252 merchant capabilities; 226 available to AI (32 only as approvals or proposals); 26 people only.
+Totals: 253 merchant capabilities; 227 available to AI (32 only as approvals or proposals); 26 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -56,9 +56,9 @@ Totals: 252 merchant capabilities; 226 available to AI (32 only as approvals or 
 | business | `business.setup.status` | yes (`GET setup`) | yes | yes | viewer | - | - | - |
 | business | `business.usage` | yes (`GET entitlements`) | yes | yes | viewer | - | - | merchant-ai |
 | business | `business.verification.status` | yes (`GET verification`) | yes | yes | viewer | - | - | onboarding, onboarding-prod |
-| calendar | `calendar.events.create` | yes (`POST calendar/events`) | yes | yes | manager | dry_run + idempotency | - | - |
-| calendar | `calendar.events.delete` | yes (`DELETE calendar/events/[id]`) | yes | yes | manager | dry_run + idempotency | - | - |
-| calendar | `calendar.preferences.get` | yes (`GET calendar/preferences`) | yes | yes | viewer | - | - | - |
+| calendar | `calendar.events.create` | yes (`POST calendar/events`) | yes | yes | manager | dry_run + idempotency | - | campaign-opportunities |
+| calendar | `calendar.events.delete` | yes (`DELETE calendar/events/[id]`) | yes | yes | manager | dry_run + idempotency | - | campaign-opportunities |
+| calendar | `calendar.preferences.get` | yes (`GET calendar/preferences`) | yes | yes | viewer | - | - | campaign-opportunities |
 | calendar | `calendar.preferences.set` | yes (`PUT calendar/preferences`) | yes | yes | manager | AI: approval for The maximum discount limits every future offer proposal; a person sets it; dry_run + idempotency | - | - |
 | calendar | `calendar.upcoming` | yes (`GET calendar/upcoming`) | yes | yes | viewer | - | - | - |
 | campaigns | `campaigns.cancel` | yes (`POST campaigns/[id]/cancel`) | yes | yes | manager | AI: approval for Cancelling or retrying a campaign is a person's decision; dry_run + idempotency | - | - |
@@ -67,9 +67,9 @@ Totals: 252 merchant capabilities; 226 available to AI (32 only as approvals or 
 | campaigns | `campaigns.history` | yes (`GET campaigns/[id]/history`) | yes | yes | viewer | - | - | - |
 | campaigns | `campaigns.list` | yes (`GET campaigns`) | yes | yes | viewer | - | - | - |
 | campaigns | `campaigns.opportunities.convert` | yes (`POST campaigns/opportunities/[id]/convert`) | yes | yes | manager | dry_run + idempotency | - | - |
-| campaigns | `campaigns.opportunities.dismiss` | yes (`POST campaigns/opportunities/[id]/dismiss`) | yes | no (exempt) | manager | dry_run + idempotency | Declining the marketing specialist's proposal is the merchant's decision in the Sedra app; assistants may read opportunities and convert them to draft campaigns. | - |
+| campaigns | `campaigns.opportunities.dismiss` | yes (`POST campaigns/opportunities/[id]/dismiss`) | yes | no (exempt) | manager | dry_run + idempotency | Declining the marketing specialist's proposal is the merchant's decision in the Sedra app; assistants may read opportunities and convert them to draft campaigns. | campaign-opportunities |
 | campaigns | `campaigns.opportunities.get` | yes (`GET campaigns/opportunities/[id]`) | yes | yes | viewer | - | - | - |
-| campaigns | `campaigns.opportunities.list` | yes (`GET campaigns/opportunities`) | yes | yes | viewer | - | - | - |
+| campaigns | `campaigns.opportunities.list` | yes (`GET campaigns/opportunities`) | yes | yes | viewer | - | - | campaign-opportunities |
 | campaigns | `campaigns.packs.list` | yes (`GET campaigns/packs`) | yes | yes | viewer | - | - | - |
 | campaigns | `campaigns.preview_link` | yes (`POST campaigns/[id]/preview-token`) | yes | yes | manager | dry_run + idempotency | - | - |
 | campaigns | `campaigns.retry` | yes (`POST campaigns/[id]/retry`) | yes | yes | manager | AI: approval for Cancelling or retrying a campaign is a person's decision; dry_run + idempotency | - | - |
@@ -84,6 +84,7 @@ Totals: 252 merchant capabilities; 226 available to AI (32 only as approvals or 
 | catalog | `catalog.products.get` | yes (invoke) | yes | yes | viewer | - | - | acceptance, core, merchant-ai, qa-fixtures |
 | catalog | `catalog.products.search` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check, core, merchant-ai, offline-payments, qa-fixtures |
 | catalog | `catalog.products.update` | yes (invoke) | yes | yes | operator | AI: approval for publishing a product; dry_run + idempotency | - | acceptance, app |
+| catalog | `catalog.products.validate_text` | yes (invoke) | yes | yes | operator | - | - | - |
 | catalog | `catalog.variants.create` | yes (invoke) | yes | yes | operator | AI: approval for new variants of a published product; dry_run + idempotency | - | core, merchant-ai |
 | catalog | `catalog.variants.delete` | yes (invoke) | yes | approval | manager | AI: approval | - | core, merchant-ai |
 | catalog | `catalog.variants.update` | yes (invoke) | yes | yes | operator | AI: approval for price changes; dry_run + idempotency | - | core, merchant-ai |
@@ -116,7 +117,7 @@ Totals: 252 merchant capabilities; 226 available to AI (32 only as approvals or 
 | finance | `finance.transactions` | yes (`GET payments/transactions`, `GET reports/transactions`) | yes | yes | viewer | - | - | merchant-ai |
 | inventory | `inventory.levels.bulk_set` | yes (`POST inventory/import`) | yes | yes | operator | dry_run + idempotency | - | - |
 | inventory | `inventory.levels.export` | yes (`GET inventory/export`) | yes | yes | viewer | - | - | - |
-| inventory | `inventory.levels.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, address, app, customer-accounts, merchant-ai, offline-payments, purchase-journey, workforce-acceptance-production |
+| inventory | `inventory.levels.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, address, app, campaign-opportunities, customer-accounts, merchant-ai, offline-payments, purchase-journey, workforce-acceptance-production |
 | inventory | `inventory.levels.set` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | acceptance, address, app, customer-accounts, merchant-ai, offline-payments, purchase-journey, workforce-acceptance-production |
 | inventory | `inventory.stock_locations.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, address, app, customer-accounts, merchant-ai, offline-payments, purchase-journey |
 | locations | `locations.address.set` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | address |
@@ -174,7 +175,7 @@ Totals: 252 merchant capabilities; 226 available to AI (32 only as approvals or 
 | office | `office.assignments.cancel` | yes (`POST office/assignments/[id]/cancel`) | yes | no (exempt) | manager | dry_run + idempotency | Cancelling Sedra AI work is a manager's or owner's decision in the Sedra app; assistants update their own tasks with memory.assignments.save. | - |
 | office | `office.assignments.create` | yes (`POST office/assignments`) | yes | no (exempt) | manager | dry_run + idempotency | Starting Sedra's own AI work spends the business's AI credits; a manager or owner starts it in the Sedra app. Assistants plan work with memory.assignments.save. | - |
 | office | `office.assignments.retry` | yes (`POST office/assignments/[id]/retry`) | yes | no (exempt) | manager | dry_run + idempotency | Sedra never retries expensive or non-idempotent work automatically; a manager or owner decides each retry in the Sedra app. | - |
-| office | `office.feed` | yes (`GET office/feed`) | yes | yes | viewer | - | - | - |
+| office | `office.feed` | yes (`GET office/feed`) | yes | yes | viewer | - | - | campaign-opportunities |
 | office | `office.personalisation.get` | yes (`GET office/personalisation`) | yes | yes | viewer | - | - | - |
 | office | `office.personalisation.set` | yes (`POST office/personalisation`) | yes | no (exempt) | manager | dry_run + idempotency | Specialists' names and looks are the merchant's own choice, made in the Sedra app. | - |
 | operations | `operations.audit_log` | yes (`GET ai/activity`) | yes | yes | manager | - | - | acceptance, core |

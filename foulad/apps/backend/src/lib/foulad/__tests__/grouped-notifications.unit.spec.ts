@@ -1,5 +1,5 @@
 import { actionRefOf, apnsPayload, APNS_BUDGET, enrich, prominenceOf, resolveNotificationActions, senderFrom, targetOf, TARGETS, threadIdOf } from "../notification-meta"
-import { compatItem, inboxItems, MarkBody, markQuery } from "../notification-inbox"
+import { ArchiveBody, archiveQuery, compatItem, inboxItems, MarkBody, markQuery } from "../notification-inbox"
 import { notifyUsers } from "../push"
 import { APP_ACCESS_MODULE } from "../../../modules/app-access"
 import { BUSINESS_MEMORY_MODULE } from "../../../modules/business-memory"
@@ -258,5 +258,31 @@ describe("resolution clears requires_action", () => {
     expect(items[0]).toMatchObject({ requires_action: false, specialist: "finance", severity: "info", target: { kind: "approval", id: "a1" } })
     expect(items[0].data.sender.key).toBe("finance")
     expect("display_name" in items[0].data).toBe(false)
+  })
+})
+
+describe("inbox archive: one soft-delete UPDATE, always scoped to the caller", () => {
+  const knex = require("knex")({ client: "pg" })
+  const now = new Date("2026-12-02T12:00:00Z")
+  const sql = (b: any, user = "me") => archiveQuery(knex, user, ArchiveBody.parse(b), now).toSQL()
+
+  it("ids are intersected with the caller's own live rows; unresolved action-required items are skipped", () => {
+    const q = sql({ ids: ["x1", "n1"] })
+    expect(q.method).toBe("update")
+    expect(q.sql).toBe('update "foulad_app_notification" set "deleted_at" = ?, "updated_at" = ? where "user_id" = ? and "deleted_at" is null and "id" in (?, ?) and not ("requires_action" = ? and "action_resolved_at" is null)')
+    expect(q.bindings).toEqual([now, now, "me", "x1", "n1", true])
+  })
+
+  it("include_action_required drops the guard; filters combine; user_id is always the first condition", () => {
+    const q = sql({ tenant_id: "t1", specialist: "sales", all: true, include_action_required: true })
+    expect(q.sql).toBe('update "foulad_app_notification" set "deleted_at" = ?, "updated_at" = ? where "user_id" = ? and "deleted_at" is null and "tenant_id" = ? and "specialist" = ?')
+    expect(sql({ tenant_id: "account" }).sql).toContain('"tenant_id" is null')
+    expect(sql({ specialist: "general" }).sql).toContain('"specialist" is null')
+  })
+
+  it("rejects an empty body, unknown keys and a missing caller", () => {
+    expect(ArchiveBody.safeParse({}).success).toBe(false)
+    expect(ArchiveBody.safeParse({ ids: ["a"], user_id: "other" }).success).toBe(false)
+    expect(() => archiveQuery(knex, "", ArchiveBody.parse({ all: true }))).toThrow()
   })
 })

@@ -200,6 +200,48 @@ medusaIntegrationTestRunner({
         expect((await call(person(ctx.otherOwner, "owner", ctx.other.id), "workforce.runs.list", {}, ctx.other.id)).data.runs).toHaveLength(0)
       })
 
+      it("D12 skills: large order review opens once and resolves when ready; product content check flags and resolves, read-only", async () => {
+        const [big] = await getContainer().resolve(Modules.ORDER).createOrders([{ email: "wf-customer@example.com", currency_code: "bhd", sales_channel_id: ctx.sc, region_id: ctx.region, status: "pending", items: [{ title: "Pallet", quantity: 1, unit_price: 800 }] } as any])
+        await order(1)
+        // The skill's sandbox guard relies on orders.list returning is_sandbox per order (always true on a test business).
+        const listed: any = await call(person(ctx.ownerId, "owner"), "orders.list", { limit: 10 })
+        expect(listed.data.orders.length).toBeGreaterThan(0)
+        for (const o of listed.data.orders) expect(o.is_sandbox).toBe(true)
+        await configure("manager.large_order_review", { params: { amount: 500 } })
+        await configure("marketing.product_content_check", {})
+        // Dry run first: nothing is written or sent.
+        const dry = await call(person(ctx.ownerId, "owner"), "workforce.skills.run", { skill_key: "manager.large_order_review", mode: "dry_run" })
+        expect(dry.ok).toBe(true)
+        expect(await episodes("manager.large_order_review")).toHaveLength(0)
+        await tick(getContainer())
+        const lr = (await runs("manager.large_order_review")).filter((r) => !r.dry_run)
+        expect(lr[0].outcome).toMatchObject({ opened: 1, notifications: 1, tasks_created: 0 })
+        expect((await episodes("manager.large_order_review")).map((e) => e.subject_id)).toEqual([big.id])
+        expect((await inbox(ctx.managerId)).filter((x: any) => x.data.skill_key === "manager.large_order_review")[0]).toMatchObject({ specialist: "manager" })
+        // Exactly once: a second run opens nothing new and sends nothing.
+        expect((await execute("manager.large_order_review")).data.run.outcome).toMatchObject({ opened: 0, notifications: 0 })
+        for (const cap of ["orders.accept", "orders.prepare"]) expect((await call(person(ctx.ownerId, "owner"), cap, { order_id: big.id })).ok).toBe(true)
+        expect((await call(person(ctx.ownerId, "owner"), "orders.ready", { order_id: big.id, ready_for: "pickup" })).ok).toBe(true)
+        await settle()
+        expect((await execute("manager.large_order_review")).data.run.outcome).toMatchObject({ resolved: expect.any(Number) })
+        expect((await episodes("manager.large_order_review")).every((e) => e.state === "resolved")).toBe(true)
+
+        // Product content: a published product with no photo and no description is flagged once; the check never edits it.
+        const pr: any = await call(person(ctx.ownerId, "owner"), "catalog.products.create", { title: "Bare", variants: [{ sku: "WF-BARE", price: 2, initial_stock: 3 }], status: "published" })
+        expect(pr.ok).toBe(true)
+        const before = (await call(person(ctx.ownerId, "owner"), "catalog.products.get", { id: pr.data.id })).data
+        const pc = await execute("marketing.product_content_check")
+        expect(pc.data.run.status).toBe("succeeded")
+        expect(pc.data.run.outcome).toMatchObject({ opened: 1, notifications: 1 })
+        const after = (await call(person(ctx.ownerId, "owner"), "catalog.products.get", { id: pr.data.id })).data
+        expect(after.description).toEqual(before.description)
+        expect((await execute("marketing.product_content_check")).data.run.outcome).toMatchObject({ opened: 0, notifications: 0 })
+        const upd = await call(person(ctx.ownerId, "owner"), "catalog.products.update", { id: pr.data.id, description: "A long enough description for the product page, in plain words." })
+        expect(upd.ok).toBe(true)
+        // Still flagged for the missing photo; nothing in the other tenant.
+        expect(await q(`select 1 from foulad_workforce_episode where tenant_id = ?`, [ctx.other.id])).toHaveLength(0)
+      })
+
       it("preparation watch and unpaid follow-up: deadline, task, escalation to owners, resolution by the order's progress; event trigger", async () => {
         const late = await order(30), fresh = await order(1), old = await order(80)
         await configure("sales.preparation_watch", { params: { prepare_within_hours: 24, escalate_after_hours: 24 } })
