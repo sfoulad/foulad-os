@@ -13,3 +13,20 @@ export function hasAtMostDecimals(n: number, decimals: number): boolean {
   const tolerance = Math.max(1e-6, scaled * 1e-12)
   return Math.abs(Math.round(scaled) - scaled) < tolerance
 }
+
+/**
+ * ISO 4217 minor units for the currencies Sedra handles. One table for every validator, formatter and gateway
+ * amount: three decimals for the dinar family (BHD, KWD, OMR, JOD, TND, LYD, IQD), two for everything else (SAR, AED,
+ * QAR, USD, EUR, GBP ...). Zero-decimal currencies (JPY, KRW) are not modelled: the platform has always treated them
+ * as two-decimal and no supported market uses them.
+ */
+const THREE_DECIMALS = new Set(["bhd", "kwd", "omr", "jod", "tnd", "lyd", "iqd"])
+
+/** Number of minor-unit digits of a currency code (case-insensitive); 2 when unknown. */
+export function currencyDecimals(currency: string): number {
+  const c = String(currency ?? "").toLowerCase()
+  return THREE_DECIMALS.has(c) ? 3 : 2
+}
+
+/** True when the amount has at most the currency's decimals (see hasAtMostDecimals). */
+export const hasAtMostCurrencyDecimals = (n: number, currency: string): boolean => hasAtMostDecimals(n, currencyDecimals(currency))

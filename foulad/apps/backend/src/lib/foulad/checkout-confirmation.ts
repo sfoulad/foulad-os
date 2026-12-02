@@ -4,6 +4,7 @@ import { ContainerRegistrationKeys, getVariantAvailability } from "@medusajs/fra
 import { refreshCartItemsWorkflow } from "@medusajs/medusa/core-flows"
 import { FouladError } from "./errors"
 import { sendError } from "./http"
+import { currencyDecimals } from "./money-precision"
 import { customerAuthV2ForCart, customerAuthV2Mode } from "./customer-auth-v2"
 import { cartOfPaymentCollection } from "./onboarding/commercial-gate"
 import { kvDel, kvGet, kvSet, withLock } from "./onboarding/kv"
@@ -28,8 +29,7 @@ import { kvDel, kvGet, kvSet, withLock } from "./onboarding/kv"
 export const CONFIRMATION_HEADER = "x-sedra-checkout-confirmation"
 export const CONFIRMATION_TTL_S = 900
 
-const DECIMALS: Record<string, number> = { bhd: 3, kwd: 3, omr: 3, jod: 3 }
-const decimals = (cur: string) => DECIMALS[String(cur).toLowerCase()] ?? 2
+const decimals = currencyDecimals
 const money = (v: unknown, cur: string) => (Math.round(Number(v ?? 0) * 10 ** decimals(cur)) / 10 ** decimals(cur)).toFixed(decimals(cur))
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex")
 

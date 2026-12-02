@@ -1,6 +1,9 @@
 jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
-import { hasAtMostDecimals } from "../money-precision"
+import { currencyDecimals, hasAtMostCurrencyDecimals, hasAtMostDecimals } from "../money-precision"
+import { decimalsOf } from "../offline-payments"
+import { DECIMALS, fixed } from "../gateways/types"
 import { getCapability } from "../capabilities"
+import { assertFeePrecision } from "../capabilities/delivery"
 import { assertExpenseAmount } from "../expenses"
 
 /** D13: three-decimal (BHD) amount validators accept every valid fee and still reject a fourth decimal. */
@@ -78,5 +81,48 @@ describe("expense amount uses the same helper (BHD 3, USD 2)", () => {
     expect(() => assertExpenseAmount(1.005, "usd")).toThrow(/At most 2 decimals/)
     expect(() => assertExpenseAmount(-1.005, "bhd")).toThrow(/more than zero/)
     expect(assertExpenseAmount(99_999_999.999, "bhd")).toBe("99999999.999")
+  })
+})
+
+describe("currency precision (ISO 4217 minor units), one table", () => {
+  it("maps currencies to their decimals, case-insensitively", () => {
+    for (const c of ["bhd", "BHD", "kwd", "omr", "jod", "tnd", "lyd", "iqd"]) expect(currencyDecimals(c)).toBe(3)
+    for (const c of ["sar", "AED", "qar", "usd", "eur", "gbp", "jpy", "unknown", ""]) expect(currencyDecimals(c)).toBe(2)
+  })
+
+  it("BHD takes 1.005, 4.03, 0.001 and rejects 1.0005; zero is fine, negatives follow the sign-agnostic rule", () => {
+    for (const n of [1.005, 4.03, 0.001, 0]) expect(hasAtMostCurrencyDecimals(n, "bhd")).toBe(true)
+    expect(hasAtMostCurrencyDecimals(1.0005, "BHD")).toBe(false)
+    expect(hasAtMostCurrencyDecimals(-1.005, "bhd")).toBe(true)
+    expect(hasAtMostCurrencyDecimals(-0.0005, "bhd")).toBe(false)
+  })
+
+  it("two-decimal currencies reject a third decimal", () => {
+    for (const c of ["sar", "aed", "qar", "usd"]) {
+      expect(hasAtMostCurrencyDecimals(1.01, c)).toBe(true)
+      expect(hasAtMostCurrencyDecimals(4.35, c)).toBe(true)
+      expect(hasAtMostCurrencyDecimals(1.005, c)).toBe(false)
+      expect(hasAtMostCurrencyDecimals(0.001, c)).toBe(false)
+    }
+  })
+
+  it("the offline-payment and gateway helpers share the table", () => {
+    expect(decimalsOf("OMR")).toBe(3)
+    expect(DECIMALS("kwd")).toBe(3)
+    expect(fixed(1.005, "bhd")).toBe("1.005")
+    expect(fixed(12.5, "sar")).toBe("12.50")
+  })
+})
+
+describe("delivery fee follows the business currency", () => {
+  it("BHD takes three decimals, SAR and USD only two, with the same error shape", () => {
+    expect(() => assertFeePrecision(1.005, "bhd")).not.toThrow()
+    expect(() => assertFeePrecision(4.03, "bhd")).not.toThrow()
+    expect(() => assertFeePrecision(0, "sar")).not.toThrow()
+    expect(() => assertFeePrecision(undefined, "sar")).not.toThrow()
+    expect(() => assertFeePrecision(4.03, "sar")).not.toThrow()
+    expect(() => assertFeePrecision(1.0005, "bhd")).toThrow(/At most 3 decimals/)
+    expect(() => assertFeePrecision(1.005, "sar")).toThrow(/At most 2 decimals/)
+    expect(() => assertFeePrecision(0.001, "usd")).toThrow(/At most 2 decimals/)
   })
 })

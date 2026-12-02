@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (currency precision for amounts; Core, no contract change)
+
+- Core: one currency-precision table (`currencyDecimals` in `money-precision.ts`: BHD, KWD, OMR, JOD, TND, LYD, IQD three decimals, others two) now feeds offline payments, expenses, gateways, checkout confirmation and booking money, and `delivery.options.create/update` check the fee against the business currency (BHD 1.005 and 4.03 accepted, a fourth decimal rejected; SAR, AED, QAR, USD take two). Error codes and messages unchanged; no stored data touched.
+
 ## Unreleased (QA test numbers without App Check; Core, no contract change)
 
 - Core: `POST /sedra/customer/auth/phone/start` and `/verify` no longer require an App Check token when the number is in the fictional test range (`FICTIONAL_TEST_NUMBER`), the request is in a QA context (qa mode: a test business's publishable key or a signed QA link) and the purpose is the shopper flow. A token that is sent is still verified. Real numbers (including real numbers listed in `FIREBASE_TEST_PHONE_NUMBERS`), the `on` mode, non-QA contexts, merchant phone sign-in and every rate limit are unchanged; the `SEDRA_PHONE_APP_CHECK` default is unchanged. `/sedra/customer/auth/id-token` does not check App Check and is untouched.
