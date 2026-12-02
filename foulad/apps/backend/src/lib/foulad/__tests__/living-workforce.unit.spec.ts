@@ -18,6 +18,18 @@ describe("Living Workforce skills (registry)", () => {
     })
   })
 
+  it("each skill records the catalogue skill ids it covers (id@version)", () => {
+    for (const s of listSkills()) {
+      expect(s.covers.length).toBeGreaterThan(0)
+      for (const id of s.covers) expect(id).toMatch(/^[a-z]+\.[a-z_]+@\d+$/)
+    }
+    expect(getSkill("manager.approvals_watch")!.covers).toEqual(expect.arrayContaining(["manager.approval_expiry_watch@1", "manager.approval_backlog@1"]))
+    expect(getSkill("manager.daily_briefing")!.covers).toContain("manager.daily_briefing@1")
+    expect(getSkill("inventory.stock_watch")!.covers).toEqual(["inventory.low_stock_watch@1", "inventory.stockout_alert@1"])
+    expect(getSkill("sales.preparation_watch")!.covers).toContain("sales.preparation_deadline@1")
+    expect(getSkill("finance.unpaid_followup")!.covers).toContain("finance.unpaid_followup@1")
+  })
+
   it("every merchant-visible text exists in English and Arabic", () => {
     for (const s of listSkills()) {
       for (const t of [s.title, s.description, s.triggers_text]) { expect(t.en.trim()).toBeTruthy(); expect(t.ar).toMatch(AR) }
