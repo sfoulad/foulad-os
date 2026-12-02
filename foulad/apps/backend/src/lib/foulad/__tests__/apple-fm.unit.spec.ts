@@ -229,11 +229,12 @@ describe("validate_draft", () => {
     expect(r.issues.map((i) => i.code)).toEqual(expect.arrayContaining(["unsupported_section", "module_inactive"]))
   })
 
-  it("mobile-first limits are errors for AI, warnings for people", async () => {
+  it("mobile-first limits are advisory warnings for everyone; only never-generated sections are errors", async () => {
     const { c } = container()
     const long = heroPatch("x".repeat(100))
     const ai = await validateDraft(c, "ten_qa", { patch: long, assisted_by: "on_device" })
-    expect(ai.issues).toEqual([{ pointer: "/home/sections/0/title/en", code: "text_too_long", message: expect.any(String) }])
+    expect(ai.valid).toBe(true)
+    expect(ai.warnings.map((w) => w.code)).toContain("text_too_long")
     const person = await validateDraft(c, "ten_qa", { patch: long, assisted_by: "manual" })
     expect(person.valid).toBe(true)
     expect(person.warnings.map((w) => w.code)).toContain("text_too_long")
@@ -252,9 +253,11 @@ describe("validate_draft", () => {
     expect(ok.issues).toEqual([])
     expect(ok.warnings.map((w) => w.code)).toContain("animation_not_allowed")
     const newStagger = await validateDraft(c, "ten_qa", { patch: { home: { sections: [...sections, { ...added, style: { animation: "stagger" } }] } }, assisted_by: "on_device" })
-    expect(newStagger.issues).toEqual([{ pointer: "/home/sections/1/style/animation", code: "animation_not_allowed", message: expect.any(String) }])
+    expect(newStagger.issues).toEqual([])
+    expect(newStagger.warnings.map((w) => w.pointer)).toContain("/home/sections/1/style/animation")
     const edited = await validateDraft(c, "ten_qa", { patch: { home: { sections: [{ ...sections[0], items: [{ icon: "delivery", title: { en: "Faster" } }] }] } }, assisted_by: "on_device" })
-    expect(edited.issues.map((i) => i.code)).toEqual(["animation_not_allowed"])
+    expect(edited.issues).toEqual([])
+    expect(edited.warnings.map((w) => w.code)).toContain("animation_not_allowed")
   })
 
   it("AI SEO suggestions keep the merchant's SEO image", async () => {
@@ -291,7 +294,8 @@ describe("validate_draft", () => {
     const low = await validateDraft(c, "ten_qa", { target: "campaign_overlay", patch: { accent: "#777777" }, assisted_by: "on_device" })
     expect(low.issues.map((i) => i.code)).toEqual(["contrast_insufficient"])
     const copy = await validateDraft(c, "ten_qa", { target: "copy", patch: { hero: { title: { en: "New arrivals" } }, announcement: { en: "x".repeat(120) } }, assisted_by: "on_device" })
-    expect(copy.issues.map((i) => i.code)).toEqual(expect.arrayContaining(["too_big", "text_too_long"]))
+    expect(copy.issues.map((i) => i.code)).toEqual(expect.arrayContaining(["too_big"]))
+    expect(copy.warnings.map((i) => i.code)).toEqual(expect.arrayContaining(["text_too_long"]))
     expect((await validateDraft(c, "ten_qa", { target: "copy", patch: { seo_title: { en: "x" } } })).issues[0].code).toBe("unrecognized_keys")
   })
 
@@ -308,10 +312,14 @@ describe("validate_draft", () => {
 })
 
 describe("validate_draft: AI boundaries (security review round 1)", () => {
-  it("AI-assisted site patches may change only announcement, seo, home and pages", async () => {
+  it("AI-assisted site patches change content and presentation; contact and social belong to the business profile", async () => {
     const { c } = container()
-    const r = await validateDraft(c, "ten_qa", { patch: { branding: baseDraft().branding, announcement: { en: "Hi" } }, assisted_by: "on_device" })
-    expect(r.issues).toEqual([{ pointer: "/branding", code: "key_not_allowed", message: expect.any(String) }])
+    const ok = await validateDraft(c, "ten_qa", { patch: { branding: baseDraft().branding, announcement: { en: "Hi" } }, assisted_by: "on_device" })
+    expect(ok.valid).toBe(true)
+    const r = await validateDraft(c, "ten_qa", { patch: { contact: { phone: "+97300000000" }, social: [] }, assisted_by: "on_device" })
+    expect(r.issues).toEqual([{ pointer: "/contact", code: "profile_owned_key", message: expect.any(String) }, { pointer: "/social", code: "profile_owned_key", message: expect.any(String) }])
+    const other = await validateDraft(c, "ten_qa", { patch: { theme: {} }, assisted_by: "on_device" })
+    expect(other.issues.map((i) => i.code)).toEqual(["key_not_allowed"])
     expect((await validateDraft(c, "ten_qa", { patch: { branding: baseDraft().branding }, assisted_by: "manual" })).valid).toBe(true)
   })
   it("AI links: store paths and the business's own domains only", async () => {
@@ -444,5 +452,61 @@ describe("contrast", () => {
   it("WCAG ratios", () => {
     expect(contrastRatio("#FFFFFF", "#000000")).toBeCloseTo(21, 0)
     expect(contrastRatio("#CE1126", "#FFFFFF")).toBeGreaterThan(4.5)
+  })
+})
+
+describe("website editing contract (owner decisions 2026-12-02)", () => {
+  const ai = "cloud" as const
+  it("AI changes branding, navigation and footer in one patch; branding merges one level deep", async () => {
+    const { c } = container()
+    const r = await validateDraft(c, "ten_qa", { patch: { branding: { colors: { primary: "#0B3D2E" }, radius: "14px", motion: "subtle", header: { style: "light" } }, navigation: { header: [{ label: { en: "Shop" }, href: "/products" }], footer: [] }, footer: { text: { en: "Thank you" } } }, assisted_by: ai })
+    expect(r.issues).toEqual([])
+    const b = (r.normalized_patch as any).branding
+    expect(b.colors).toMatchObject({ primary: "#0B3D2E", accent: "#C9A227", text: "#1D1D1F" })
+    expect(b.store_name).toEqual({ en: "QA Shop", ar: "متجر" })
+    expect(b).toMatchObject({ radius: "14px", motion: "subtle", header: { style: "light" } })
+  })
+  it("profile-owned branding keys (name, logo, favicon) cannot be changed by AI; unchanged values are fine", async () => {
+    const { c } = container()
+    const r = await validateDraft(c, "ten_qa", { patch: { branding: { store_name: { en: "New Name" }, logo_url: "https://x.example/l.png" } }, assisted_by: ai })
+    expect(r.issues.map((i) => [i.pointer, i.code])).toEqual([["/branding/store_name", "profile_owned_key"], ["/branding/logo_url", "profile_owned_key"]])
+    expect((await validateDraft(c, "ten_qa", { patch: { branding: { store_name: { en: "QA Shop", ar: "متجر" } } }, assisted_by: ai })).valid).toBe(true)
+    // People keep editing everything in the draft.
+    expect((await validateDraft(c, "ten_qa", { patch: { branding: { ...baseDraft().branding, store_name: { en: "New Name" } }, contact: { phone: "+97300000000" } }, assisted_by: "manual" })).valid).toBe(true)
+  })
+  it("bad contrast is an error for AI colour changes and a warning for people", async () => {
+    const { c } = container()
+    const bad = { branding: { colors: { text: "#CCCCCC" } } }
+    const r = await validateDraft(c, "ten_qa", { patch: bad, assisted_by: ai })
+    expect(r.valid).toBe(false)
+    expect(r.issues.map((i) => i.code)).toContain("contrast_insufficient")
+    const p = await validateDraft(c, "ten_qa", { patch: { branding: { ...baseDraft().branding, colors: { ...baseDraft().branding.colors, text: "#CCCCCC" } } }, assisted_by: "manual" })
+    expect(p.valid).toBe(true)
+    expect(p.warnings.map((w) => w.code)).toContain("contrast_insufficient")
+  })
+  it("an external navigation link is an error for AI; store paths and own domains pass", async () => {
+    const { c } = container()
+    const nav = (href: string) => ({ navigation: { header: [{ label: { en: "X" }, href }], footer: [] } })
+    expect((await validateDraft(c, "ten_qa", { patch: nav("https://evil.example"), assisted_by: ai })).issues.map((i) => i.code)).toEqual(["link_not_allowed"])
+    expect((await validateDraft(c, "ten_qa", { patch: nav("/products"), assisted_by: ai })).valid).toBe(true)
+  })
+  it("advisory overruns are warnings: more sections than recommended, long announcement, heavy animation", async () => {
+    const { c } = container()
+    const sections = Array.from({ length: 10 }, (_, i) => ({ type: "text", body: { en: `Block ${i}` }, style: { animation: "zoom" } }))
+    const r = await validateDraft(c, "ten_qa", { patch: { home: { sections }, announcement: { en: "x".repeat(150) } }, assisted_by: ai })
+    expect(r.issues).toEqual([])
+    expect(r.valid).toBe(true)
+    expect(r.warnings.map((w) => w.code)).toEqual(expect.arrayContaining(["too_many_items", "text_too_long", "animation_not_allowed"]))
+    // The schema maxima stay mandatory.
+    const tooBig = await validateDraft(c, "ten_qa", { patch: { announcement: { en: "x".repeat(250) } }, assisted_by: ai })
+    expect(tooBig.valid).toBe(false)
+  })
+  it("every code has exactly one severity and warnings only use warning codes", async () => {
+    const { VALIDATION_CODES } = require("../apple-fm/contract")
+    const { c } = container()
+    const sections = Array.from({ length: 10 }, (_, i) => ({ type: "text", body: { en: `B${i}` } }))
+    const r = await validateDraft(c, "ten_qa", { patch: { home: { sections }, branding: { colors: { text: "#CCCCCC" } } }, assisted_by: ai })
+    for (const x of r.issues) expect(VALIDATION_CODES[x.code]?.severity).toBe("error")
+    for (const x of r.warnings) expect(VALIDATION_CODES[x.code]?.severity).toBe("warning")
   })
 })

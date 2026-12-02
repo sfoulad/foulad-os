@@ -87,6 +87,13 @@ medusaIntegrationTestRunner({
         expect(m.approvals).toHaveLength(0)
       })
 
+      it("the admin approvals route ignores include_test=1: no test-business rows for a platform administrator", async () => {
+        const r = (await api.get("/sedra/app/admin/approvals?include_test=1&limit=100", H(ctx.admin))).data
+        expect(r.approvals.length).toBe(3)
+        expect(r.approvals.every((a: any) => a.tenant_id !== ctx.test.id && a.is_test === false)).toBe(true)
+        expect(r.excluded_test_approvals).toBe(105)
+      })
+
       it("tenant filter (id or handle) and paging", async () => {
         const byHandle = (await api.get("/sedra/app/approvals?tenant=foulad-store", H(ctx.admin))).data
         expect(byHandle.approvals).toHaveLength(2)
