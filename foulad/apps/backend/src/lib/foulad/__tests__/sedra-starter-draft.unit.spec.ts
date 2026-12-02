@@ -31,11 +31,16 @@ describe("professional draft from the Sedra theme", () => {
     expect(p.theme_id).toBe("sedra")
     expect(p.draft.branding).toMatchObject({ art: "cafe", spacing: "comfortable", radius: "12px", font_latin: "Inter", colors: { accent: "#8A4B2A", primary: "#18181B" } })
     const types = p.draft.home.sections.map((s) => s.type)
-    expect(types).toEqual(["hero", "product_collection", "category_grid", "features", "contact"])
+    expect(types).toEqual(["hero", "product_collection", "image_banner", "category_grid", "image_banner", "features", "contact"])
     expect((p.draft.home.sections[1] as any).title.en).toBe("Our menu")
-    const feats = (p.draft.home.sections[3] as any).items
+    const feats = (p.draft.home.sections.find((x) => x.type === "features") as any).items
     expect(feats.map((f: any) => f.icon)).toEqual(["delivery", "pickup"])
     expect(p.draft.footer.show_locations).toBe(false)
+    // The industry photographs: hero and two banners, desktop and mobile crops, platform-owned files.
+    const hero = p.draft.home.sections[0] as any
+    expect(hero.image_url).toBe("https://media.sedra.one/media/platform/sedra-theme/cafe-hero-d-w1600.webp")
+    expect(hero.image_mobile_url).toBe("https://media.sedra.one/media/platform/sedra-theme/cafe-hero-m-w960.webp")
+    expect(p.draft.home.sections.filter((x) => x.type === "image_banner")).toHaveLength(2)
     expect(p.facts_used).toEqual(expect.arrayContaining(["industry preset: cafe", "products (3)", "categories (3)"]))
     withIds(p.draft)
     expect(SiteConfig.safeParse(p.draft).success).toBe(true)
@@ -47,6 +52,7 @@ describe("professional draft from the Sedra theme", () => {
     const p = await professionalDraft(c, "ten_a", { theme_id: "sedra" })
     const types = p.draft.home.sections.map((s) => s.type)
     expect(types.slice(0, 3)).toEqual(["hero", "service_list", "booking_cta"])
+    expect(types).toContain("image_banner")
     expect((p.draft.home.sections[0] as any).cta).toEqual({ label: { en: "Book now", ar: "احجز الآن" }, href: "/#book" })
     expect(p.draft.branding.art).toBe("services")
   })
@@ -83,7 +89,7 @@ describe("professional draft from the Sedra theme", () => {
 describe("starter draft for a new business", () => {
   it("saves a Sedra draft marked as a template, with the industry preset, and never publishes", async () => {
     const r = await createStarterDraft(c, "ten_a", "cafe")
-    expect(r).toMatchObject({ created: true, theme_id: "sedra", sections: ["hero", "product_collection", "category_grid", "features", "contact"] })
+    expect(r).toMatchObject({ created: true, theme_id: "sedra", sections: ["hero", "product_collection", "image_banner", "category_grid", "image_banner", "features", "contact"] })
     expect(updateDraftMock).toHaveBeenCalledTimes(1)
     const [, tenantId, patch, themeId, rev, by] = updateDraftMock.mock.calls[0]
     expect(tenantId).toBe("ten_a"); expect(themeId).toBe("sedra"); expect(rev).toBe(require("../website").draftRevision(site.draft))

@@ -1,5 +1,5 @@
 import { FEATURE_ICONS, SECTION_ANIMATIONS, Section } from "./website"
-import { PRESET_IDS, SEDRA_PRESETS, SEDRA_THEME_ID } from "./themes"
+import { PLATFORM_MEDIA_BASE, PRESET_IDS, SEDRA_PRESETS, SEDRA_THEME_ID, platformImage } from "./themes"
 
 /**
  * Website Studio contract (docs/contracts/website-studio.md, proposed for Apple Build 17, TRACKER D17). One additive
@@ -60,7 +60,15 @@ export function studioContract() {
       },
     },
     pages: { path: "/pages", item: { slug: "a-z, 0-9, hyphen, unique", title: "localized", sections: "same section types as home", seo: "optional" }, limits: { pages: 30, sections_per_page: 30 } },
-    media: { fields: ["branding.logo_url", "branding.favicon_url", "seo.image_url", "hero.image_url", "image_banner.image_url", "split.image_url", "gallery.images[].url"], rule: "https URLs from the media library (media.search, media.import_url, media.upload_url_create); use media.replace_in_draft to swap an image everywhere it is used.", product_photos: "Products show the merchant's own photos from the catalogue; without one the theme shows its artwork placeholder." },
+    media: { fields: ["branding.logo_url", "branding.favicon_url", "seo.image_url", "hero.image_url", "hero.image_mobile_url", "image_banner.image_url", "image_banner.image_mobile_url", "split.image_url", "gallery.images[].url"], rule: "https URLs from the media library (media.search, media.import_url, media.upload_url_create); use media.replace_in_draft to swap an image everywhere it is used.", default_images: {
+      note: "The Sedra theme's default photographs are ordinary media references: replace the value at the path with a media library URL (or restore a default). Each is a wide desktop crop (image_url) and a portrait mobile crop (image_mobile_url).",
+      base: PLATFORM_MEDIA_BASE,
+      fields: { hero: ["/home/sections/@<id>/image_url", "/home/sections/@<id>/image_mobile_url"], image_banner: ["/home/sections/@<id>/image_url", "/home/sections/@<id>/image_mobile_url"] },
+      crops: { desktop: { ratio: "16:7", widths: [480, 960, 1600], format: "webp", suffix: "-d-w<width>.webp" }, mobile: { ratio: "4:5 (banners 1:1 on phones)", widths: [480, 960], format: "webp", suffix: "-m-w<width>.webp" } },
+      presets: Object.fromEntries(PRESET_IDS.map((id) => [id, { hero: { desktop: platformImage(SEDRA_PRESETS[id].images.hero, "d", 1600), mobile: platformImage(SEDRA_PRESETS[id].images.hero, "m", 960) }, banners: SEDRA_PRESETS[id].images.banners.map((b) => ({ desktop: platformImage(b.name, "d", 1600), mobile: platformImage(b.name, "m", 960), title: b.title })) }])),
+      licences: "docs/evidence/sedra-theme/LICENSES.md",
+    },
+    product_photos: "Products show the merchant's own photos from the catalogue; without one the theme shows its artwork placeholder." },
     navigation: { header: "/navigation/header", footer: "/navigation/footer", item: { id: "assigned by Core", label: "localized", href: "relative path, https URL, mailto: or tel:" }, limits: { header: 12, footer: 20 } },
     theme_switching: {
       capability: "website.apply_template",

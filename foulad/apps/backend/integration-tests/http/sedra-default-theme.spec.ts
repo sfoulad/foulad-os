@@ -50,6 +50,7 @@ medusaIntegrationTestRunner({
         expect(types[0]).toBe("hero")
         expect(types).toContain("contact")
         // Real facts only: the delivery and pickup options created at provisioning, nothing invented.
+        expect(s.draft.home.sections[0]).toMatchObject({ image_url: expect.stringContaining("/media/platform/sedra-theme/cafe-hero-d-w1600.webp"), image_mobile_url: expect.stringContaining("cafe-hero-m-w960.webp") })
         const features = s.draft.home.sections.find((x: any) => x.type === "features")?.items ?? []
         expect(features.map((f: any) => f.icon)).toEqual(expect.arrayContaining(["delivery", "pickup"]))
         expect(JSON.stringify(s.draft)).not.toMatch(/testimonial|lorem|sample/i)
