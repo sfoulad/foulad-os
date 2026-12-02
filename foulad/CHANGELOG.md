@@ -2,7 +2,7 @@
 
 ## Unreleased (D12: product text validation target)
 
-- Additive capability `catalog.products.validate_text` (read-only, operator, vendor-aware, MCP yes): validates a drafted product title or description (English and Arabic) without saving: plain text only, limits, advisory warnings, `changes` against an existing product, `normalized_patch` for `catalog.products.update`. Prerequisite of `marketing.product_description_draft@1` (Sedra Apple Build 16+). Contract: `docs/contracts/product-text-validation.md`. `docs/mcp-coverage.md` regenerated (249 capabilities; the `payments.offline_methods.set` row was stale and now matches the registry).
+- Additive capability `catalog.products.validate_text` (read-only, operator, vendor-aware, MCP yes): validates a drafted product title or description (English and Arabic) without saving: plain text only, limits, advisory warnings, `changes` against an existing product, `normalized_patch` for `catalog.products.update`. Prerequisite of `marketing.product_description_draft@1` (Sedra Apple Build 16+). Contract: `docs/contracts/product-text-validation.md`. `docs/mcp-coverage.md` regenerated (249 capabilities; only the new row and the totals changed).
 
 ## Unreleased (owner-approved test cart clean-up, report first)
 
