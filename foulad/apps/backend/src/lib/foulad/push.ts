@@ -4,7 +4,7 @@ import http2 from "http2"
 import jwt from "jsonwebtoken"
 import { APP_ACCESS_MODULE } from "../../modules/app-access"
 import { TENANT_MODULE } from "../../modules/tenant"
-import { recipientsAllowedFor } from "./qa-visibility"
+import { isTestTenantId, recipientsAllowedFor } from "./qa-visibility"
 
 /**
  * Apple Push Notification service (token-based auth, HTTP/2). Configure:
@@ -111,7 +111,8 @@ export async function notifyUsers(container: any, userIds: string[], input: Noti
 /** Humans who should hear about a business event: platform admins + tenant managers/owners (+ the vendor's team for vendor events). */
 export async function recipientsFor(container: any, tenantId: string, vendorId?: string | null) {
   const tenants = container.resolve(TENANT_MODULE)
-  const admins = await tenants.listPlatformAdmins({}, { take: 50 })
+  // A test business's events go to its own (QA) members only: platform administrators are not added (qa-visibility.ts).
+  const admins = (await isTestTenantId(container, tenantId)) ? [] : await tenants.listPlatformAdmins({}, { take: 50 })
   const members = await tenants.listTenantMembers({ tenant_id: tenantId, actor_type: "user", role: ["manager", "owner"] }, { take: 200 })
   return [
     ...admins.map((a: any) => a.user_id),
