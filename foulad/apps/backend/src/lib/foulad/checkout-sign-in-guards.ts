@@ -49,7 +49,8 @@ export async function checkoutSignInSessionGuard(req: MedusaRequest, res: Medusa
       const who = requester(req)
       if (!who) { const x = signInRefusal("sign_in_required", liveSignInMethods()); return res.status(x.status).json(x.body) }
       const [b] = await (req.scope as any).resolve(BOOKING_MODULE).listBookings({ payment_collection_id: req.params.id }, { take: 1 })
-      if (b && b.customer_id !== who) return res.status(404).json({ ok: false, status: "error", type: "not_found", code: "not_found", message: "Booking not found" })
+      // Deny by default: a collection with neither a cart nor a matching booking of this customer is nobody's to pay.
+      if (!b || b.customer_id !== who) return res.status(404).json({ ok: false, status: "error", type: "not_found", code: "not_found", message: "Booking not found" })
       return next()
     }
     const policy = await checkoutPolicyOfCart(req.scope, cartId)

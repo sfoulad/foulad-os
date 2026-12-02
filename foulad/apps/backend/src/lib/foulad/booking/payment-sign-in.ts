@@ -1,6 +1,6 @@
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { FouladError } from "../errors"
 import { customerAuthV2 } from "../customer-auth-v2"
-import { BOOKING_MODULE } from "../../../modules/booking"
 import { signInRefusal } from "../checkout-policy"
 import { liveSignInMethods } from "../checkout-policy"
 import { isGuestTokenValid } from "./engine"
@@ -41,7 +41,10 @@ export async function attachGuestBookingForPayment(container: any, booking: any,
   if (!customerId) throw bookingSignInRefusal()
   if (booking.customer_id === customerId) return booking
   if (booking.customer_id || !isGuestTokenValid(booking, token)) throw new FouladError("not_found", "Booking not found")
-  const svc = container.resolve(BOOKING_MODULE)
-  await svc.updateBookings({ id: booking.id, customer_id: customerId, created_by: `customer:${customerId}` })
+  // Compare-and-set: only a booking that still has no customer is taken, so two requests (or a guest and a customer) cannot race.
+  const { rows } = await container.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+    `update foulad_booking set customer_id = ?, created_by = ?, updated_at = now() where id = ? and customer_id is null and deleted_at is null returning id`,
+    [customerId, `customer:${customerId}`, booking.id])
+  if (!rows?.length) throw new FouladError("not_found", "Booking not found")
   return { ...booking, customer_id: customerId }
 }
