@@ -108,11 +108,43 @@ describe("GET /store/sedra/search", () => {
     expect(ar.seen.filters).toEqual({ id: own, status: "published" })
     expect(ar.body.truncated).toBe(false)
     expect(ar.headers["Vary"]).toBe("x-publishable-api-key")
+    expect(ar.headers["Sedra-Edge-Cache-Control"]).toBeUndefined()
   })
 
   it("a business with no products gets an empty answer, not another business's", async () => {
     const r = await run({ q: "tea" }, { tenantProducts: [] })
-    expect(r.body).toEqual({ product_ids: [], count: 0, truncated: false })
+    expect(r.body).toEqual({ product_ids: [], count: 0, limit: 100, offset: 0, has_more: false, truncated: false })
     expect(r.graph).not.toHaveBeenCalled()
+  })
+
+  it("pages the ids: limit and offset are bounded, count is the total, has_more says whether another page exists", async () => {
+    const first = await run({ q: "", limit: "25" })
+    expect(first.body.product_ids).toHaveLength(25)
+    expect(first.body).toMatchObject({ count: 60, limit: 25, offset: 0, has_more: true })
+    const last = await run({ q: "", limit: "25", offset: "50" })
+    expect(last.body.product_ids).toHaveLength(10)
+    expect(last.body).toMatchObject({ offset: 50, has_more: false })
+    const pages = [...first.body.product_ids, ...(await run({ q: "", limit: "25", offset: "25" })).body.product_ids, ...last.body.product_ids]
+    expect(new Set(pages).size).toBe(60)
+    expect((await run({ q: "", limit: "100000" })).body.limit).toBe(200)
+    expect((await run({ q: "", limit: "-4", offset: "-9" })).body).toMatchObject({ limit: 1, offset: 0 })
+    expect((await run({ q: "", limit: "abc" })).body.limit).toBe(100)
+  })
+
+  it("is rate limited per business and address: 429 rate_limited with Retry-After after 120 requests a minute", async () => {
+    const send = async (ip: string) => {
+      tenantProducts = []
+      const headers: Record<string, string> = {}
+      let body: any, status = 200
+      const res: any = { setHeader: (k: string, v: string) => (headers[k] = v), json: (b: any) => (body = b), status: (s: number) => { status = s; return res } }
+      await GET({ scope: { resolve: () => ({ graph: jest.fn() }) }, query: {}, ip } as any, res)
+      return { status, headers, body }
+    }
+    for (let i = 0; i < 120; i++) expect((await send("203.0.113.9")).status).toBe(200)
+    const refused = await send("203.0.113.9")
+    expect(refused.status).toBe(429)
+    expect(refused.body.error.code).toBe("rate_limited")
+    expect(Number(refused.headers["Retry-After"])).toBeGreaterThanOrEqual(1)
+    expect((await send("203.0.113.10")).status).toBe(200)
   })
 })

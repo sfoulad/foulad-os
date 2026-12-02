@@ -50,7 +50,7 @@
     {
       "page": "search",
       "lang": "en",
-      "url": "/search",
+      "url": "/products?q=tea",
       "status": 200,
       "violations": [],
       "passes": 43,
@@ -72,6 +72,15 @@
       "status": 200,
       "violations": [],
       "passes": 37,
+      "consoleErrors": []
+    },
+    {
+      "page": "search-landing",
+      "lang": "en",
+      "url": "/search",
+      "status": 200,
+      "violations": [],
+      "passes": 43,
       "consoleErrors": []
     },
     {
@@ -122,7 +131,7 @@
     {
       "page": "search",
       "lang": "ar",
-      "url": "/search",
+      "url": "/products?q=tea",
       "status": 200,
       "violations": [],
       "passes": 43,
@@ -144,6 +153,15 @@
       "status": 200,
       "violations": [],
       "passes": 37,
+      "consoleErrors": []
+    },
+    {
+      "page": "search-landing",
+      "lang": "ar",
+      "url": "/search",
+      "status": 200,
+      "violations": [],
+      "passes": 43,
       "consoleErrors": []
     }
   ]

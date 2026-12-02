@@ -75,6 +75,8 @@ export async function startLocalStore(port) {
 /** The eight page types of criterion 3, as paths (the language is chosen with ?lang=). */
 export const PAGE_TYPES = [
   ["home", "/"], ["list", "/products"], ["category", "/products?category=pcat_a"], ["product-in-stock", "/products/item-00"],
-  ["product-sold-out", "/products/item-03"], ["search", "/search"], ["no-results", "/products?q=zzzz"], ["content-page", "/pages/about"],
+  ["product-sold-out", "/products/item-03"], ["search", "/products?q=tea"], ["no-results", "/products?q=zzzz"], ["content-page", "/pages/about"],
 ]
+/** Also checked by axe, not scored by Lighthouse: the bare search landing page is noindex on purpose (is-crawlable would fail it). */
+export const EXTRA_PAGES = [["search-landing", "/search"]]
 export const withLang = (path, lang) => path + (path.includes("?") ? "&" : "?") + `lang=${lang}`
