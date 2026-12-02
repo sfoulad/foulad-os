@@ -252,7 +252,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
       <body class={`layout-${theme.layout ?? "grid"} motion-${theme.motion ?? "subtle"}${variantClasses(r.variants)}${r.design === "sedra" ? SEDRA_BODY_CLASS(theme.spacing, theme.art) : ""}`}>
         <a class="skip" href="#main">{ctx.t.skip}</a>
         {ctx.preview ? <div class="bar preview">{ctx.t.preview}</div> : null}
-        {cmp ? <CampaignBar c={cmp} l={ctx.locale} /> : announce ? <div class="bar" {...studio(ctx, "announcement", "/announcement")}>{announce}</div> : null}
+        {cmp ? <CampaignBar c={cmp} l={ctx.locale} /> : announce ? <div class="bar" {...(r.design === "sedra" ? { role: "region", "aria-label": ctx.t.announcement } : {})} {...studio(ctx, "announcement", "/announcement")}>{announce}</div> : null}
         <header {...studio(ctx, "header", "/navigation/header")} class={`site${theme.header?.style && theme.header.style !== "solid" ? ` hdr-${theme.header.style}` : ""}${theme.header?.sticky !== false ? " sticky" : ""}`}>
           <div class="wrap hdr">
             <details class="menu mob">
