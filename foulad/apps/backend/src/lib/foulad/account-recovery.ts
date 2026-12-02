@@ -2,6 +2,7 @@ import crypto from "crypto"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { FouladError } from "./errors"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
+import { isQaOAuthProvider } from "./qa-auth"
 import { customerAuthTime, customerEmailProven, methodEmailProven, requireRecentCustomerSignIn, TOKENS_VALID_AFTER } from "./customer-auth"
 import { asciiEmail, ilikeExact } from "./identity-policy"
 import { sendEmail } from "./email"
@@ -104,7 +105,7 @@ async function methodsOf(c: any, customerId: string) {
   return rows as any[]
 }
 const methodEmail = (r: any) => String(r.provider === "sedra_email" || r.provider === "emailpass" ? r.entity_id : r.user_metadata?.email ?? "").toLowerCase()
-const proves = (r: any, email: string) => methodEmail(r) === email && (r.provider === "sedra_email" || methodEmailProven(r))
+const proves = (r: any, email: string) => !isQaOAuthProvider(r.provider) && methodEmail(r) === email && (r.provider === "sedra_email" || methodEmailProven(r))
 /** Explicitly unverified (false or "false"). A missing flag (older rows) is NOT unverified: missing means protected. */
 const explicitlyUnverified = (r: any) => r.user_metadata?.email_verified === false || r.user_metadata?.email_verified === "false"
 /** A holder method that marks a real person: Google/Apple for this address unless explicitly unverified, or any phone. */

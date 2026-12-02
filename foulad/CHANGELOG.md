@@ -4,6 +4,10 @@
 
 - Storefront: account hub pages and QA-link responses now send `Referrer-Policy: same-origin` instead of `no-referrer`. With `no-referrer`, spec-following browsers (Safari on iPhone) send `Origin: null` on same-origin form POSTs, and the CSRF check refused them ("Cross-site request blocked"): sending a phone sign-in code, verifying it, and other account forms. The CSRF check is unchanged and still refuses `Origin: null`; the QA link still never leaves sedra.one in a Referer.
 
+## Unreleased (QA offer of Apple and Google sign-in; Core and storefront, additive, inert outside qa mode)
+
+- Core: with `SEDRA_CUSTOMER_AUTH_V2=qa`, `GET /sedra/customer/auth/providers` offers `apple` and `google` (and adds `qa_test_only_providers: true`) in a QA context while the provider is `test_only`; the web redirect marks its server-side OAuth state as QA, so the callback signs in a QA identity (test businesses only, like a test number) held in its own provider namespace (`sedra_qa_google` / `sedra_qa_apple`), so the real Google/Apple identity is never bound or marked and a later real sign-in gets a separate account; one audit row per QA sign-in; the central account's `/signin/via/:p` starts the flow with the QA link. Real stores, production switches and every other mode are unchanged.
+
 ## Unreleased (storefront refinement: appearance and logo, navigation, inventory visibility, footer, passwordless sign-in UI; additive Core settings)
 
 - Core, additive and optional (absent = previous behaviour): `branding.appearance` (`light` | `dark` | `system`), `branding.logo_dark` (https media URL) and top-level `catalog.unavailable_products` (`hide` | `end` | `show`). They flow through the existing draft, preview, publish, diff and rollback path; no existing merchant configuration is rewritten. Contract: `docs/app-api.md`, "Website settings: appearance, logo_dark, unavailable_products".

@@ -138,6 +138,22 @@ describe("checkout policy", () => {
     const p: any = await checkoutPolicyOfCart(container(), "cart_test")
     expect(await mayCompleteCart(container(), "cart_test", p, null)).toMatchObject({ ok: false, reason: "sign_in_required" })
   })
+  it("a QA Apple/Google sign-in (own provider namespace) verifies the contact for test-business carts only: a real or mixed cart is refused", async () => {
+    const QA_OAUTH = { provider: "sedra_qa_google", user_metadata: { email: "a@gmail.com", email_authoritative: false, qa_email_proven: true, qa: true } }
+    const check = (id: string) => cartSignInCheck(container({ id, customer_id: "cus_1", customer: { has_account: true } }), id)
+    identities.mockResolvedValue([QA_OAUTH])
+    setMode("qa")
+    expect(await check("cart_test")).toMatchObject({ ok: true })
+    expect(await check("cart_tests")).toMatchObject({ ok: true })
+    // Platform on ("1"): real and mixed carts require sign-in, and a QA identity does not satisfy them.
+    setMode("1")
+    expect(await check("cart_real")).toMatchObject({ ok: false, reason: "contact_unverified" })
+    expect(await check("cart_mixed")).toMatchObject({ ok: false, reason: "contact_unverified" })
+    // An unproven provider email (qa_email_proven false) verifies nothing, even on a test cart.
+    identities.mockResolvedValue([{ ...QA_OAUTH, user_metadata: { ...QA_OAUTH.user_metadata, qa_email_proven: false } }])
+    setMode("qa")
+    expect(await check("cart_test")).toMatchObject({ ok: false, reason: "contact_unverified" })
+  })
   it("setGuestCheckout: guest checkout cannot be turned on for a test business under qa; a real business keeps its own switch", async () => {
     setMode("qa")
     await expect(setGuestCheckout(container(), "test", true)).rejects.toMatchObject({ details: expect.objectContaining({ reason: "guest_checkout_not_available" }) })
