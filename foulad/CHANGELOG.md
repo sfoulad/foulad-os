@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (owner-approved test cart clean-up, report first)
+
+- Run-once migration script `foulad-test-carts-cleanup-2026-12-02` for the six abandoned test carts a storefront assessment left on Foulad Store on 2026-12-02. First deploy only reports (empty approved list): per candidate cart it logs the id, created_at, line-item count, product handles and the booleans of the real-data proof (email null or `@example.com`, no customer, phones null or the fake number), plus `foulad-test-carts-cleanup: candidates=N verified=N approved=N applied=N`. It never logs an email, phone or address. A later apply step (new script name, explicit approved ids) soft-deletes only verified, approved carts; more than 10 candidates is refused.
+
 ## Unreleased (D15 slice 1: customer authentication v2, checkout policy; flag off by default)
 
 - New release flag `SEDRA_CUSTOMER_AUTH_V2` (default off; only the exact value `1` turns it on). Off: every behaviour below is unchanged, including guest checkout as the platform default. Nothing in this change activates a method, a paid service or a configuration. ADR 0019.
