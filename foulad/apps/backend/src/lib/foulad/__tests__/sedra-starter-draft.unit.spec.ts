@@ -86,10 +86,14 @@ describe("starter draft for a new business", () => {
     expect(r).toMatchObject({ created: true, theme_id: "sedra", sections: ["hero", "product_collection", "category_grid", "features", "contact"] })
     expect(updateDraftMock).toHaveBeenCalledTimes(1)
     const [, tenantId, patch, themeId, rev, by] = updateDraftMock.mock.calls[0]
-    expect(tenantId).toBe("ten_a"); expect(themeId).toBe("sedra"); expect(rev).toBeUndefined()
+    expect(tenantId).toBe("ten_a"); expect(themeId).toBe("sedra"); expect(rev).toBe(require("../website").draftRevision(site.draft))
     expect(patch.branding.art).toBe("cafe")
     expect(by).toMatchObject({ type: "system", id: "onboarding", assisted_by: "template" })
     expect(publishMock).not.toHaveBeenCalled()
+  })
+  it("a concurrent edit is never lost: a revision conflict fails the starter draft and writes nothing", async () => {
+    updateDraftMock.mockRejectedValueOnce(Object.assign(new Error("changed"), { code: "conflict", details: { reason: "revision_conflict" } }))
+    expect(await createStarterDraft(c, "ten_a", "cafe")).toEqual({ created: false, reason: "failed" })
   })
   it("leaves published sites and already edited drafts alone, and never throws", async () => {
     site.published_version = 2
