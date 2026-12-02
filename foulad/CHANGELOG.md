@@ -1,5 +1,10 @@
 # Sedra changelog
 
+## Unreleased (Build 16 Core follow-ups: notification summary scope, Arabic digits)
+
+- Core, additive: `GET /sedra/app/notifications/summary` (and `/foulad`) accepts an optional `tenant_id` (`ten_...` or `account`) and scopes the counts to that business, for the caller's own items only; an unknown or foreign id gives empty totals (the list's empty page); without it, unchanged. `docs/app-api.md` now states the stable list and summary contract. Not yet deployed.
+- Core, Arabic customer text: money in Core-generated Arabic text (the D15 checkout total-changed 409 message and its `changes[]`, the generated website's "Delivery from" claim) uses Western digits by default and Arabic-Indic digits only when the business's `settings.numerals` is `arab`; BHD keeps 3 decimals and an ASCII ".". Previously always Arabic-Indic.
+
 ## Unreleased (D16 PR 4: Arabic and RTL consistency, accessibility and Lighthouse evidence; storefront only)
 
 - Storefront, digits (criterion 7): one digit system for every number and date on Arabic pages, set per business by `tenant.numerals` (`arab` or `latin`; Core does not send it yet, so every store uses the default, `arab`, until it does). It is held per request (AsyncLocalStorage, `nodejs_compat`) so concurrent requests never mix. The footer year, account dates and the product quantity field follow it; a quantity typed in Arabic-Indic digits is accepted. Merchant-written text (pickup address, hours) is shown as written.

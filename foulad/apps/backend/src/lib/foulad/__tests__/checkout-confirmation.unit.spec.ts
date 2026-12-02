@@ -10,6 +10,8 @@ let catalogChange: ((cart: any) => void) | null = null
 const refresh = jest.fn(async (input: any) => { if (catalogChange) { catalogChange(cart); catalogChange = null } return input })
 jest.mock("@medusajs/medusa/core-flows", () => ({ refreshCartItemsWorkflow: () => ({ run: async ({ input }: any) => refresh(input) }) }))
 jest.mock("../onboarding/commercial-gate", () => ({ cartOfPaymentCollection: async (_c: any, id: string) => (id === "pc_1" ? "cart_1" : null) }))
+let tenantRow: any = { id: "ten_1", settings: {} }
+jest.mock("../scope", () => ({ TenantScope: { tenantOfSalesChannel: async (_c: any, sc: string) => (sc === "sc_1" ? "ten_1" : null) } }))
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { CONFIRMATION_HEADER, assertStillConfirmed, changesBetween, checkoutRevalidationGuard, checkoutRevalidationSessionGuard, fingerprintOf, issueConfirmation, moneyAr, snapshotOfCart, verifyConfirmation } from "../checkout-confirmation"
 
@@ -26,11 +28,12 @@ const baseCart = () => ({
 })
 const container = () => ({ resolve: (k: string) => {
   if (k === ContainerRegistrationKeys.QUERY) return { graph: async ({ entity, filters }: any) => entity === "order_cart" ? { data: orders[filters.cart_id] ? [{ order_id: orders[filters.cart_id] }] : [] } : { data: cart ? [JSON.parse(JSON.stringify(cart))] : [] } }
+  if (k === "foulad_tenant") return { retrieveTenant: async () => tenantRow }
   throw new Error(`unexpected ${String(k)}`)
 } }) as any
 const hdr = (token?: string) => ({ [CONFIRMATION_HEADER]: token })
 
-beforeEach(() => { process.env[FLAG] = "1"; catalogChange = null; refresh.mockClear(); cart = baseCart(); orders = {}; availability.mockReset(); availability.mockResolvedValue({ var_1: { availability: 10 } }) })
+beforeEach(() => { process.env[FLAG] = "1"; catalogChange = null; tenantRow = { id: "ten_1", settings: {} }; refresh.mockClear(); cart = baseCart(); orders = {}; availability.mockReset(); availability.mockResolvedValue({ var_1: { availability: 10 } }) })
 
 describe("snapshot", () => {
   it("is exact to the currency's decimals and stable", () => {
@@ -105,8 +108,9 @@ describe("verifyConfirmation", () => {
     expect(e).toMatchObject({ status: 409, details: { reason: "total_changed", previous_total: "13.200", new_total: "14.300", currency_code: "bhd" } })
     expect(e.userMessage.en).toContain("BHD 13.200 to BHD 14.300")
     expect(e.userMessage.en).toContain("You have not been charged")
-    expect(e.userMessage.ar).toContain("١٣.٢٠٠ د.ب.")
-    expect(e.userMessage.ar).toContain("١٤.٣٠٠ د.ب.")
+    expect(e.userMessage.ar).toContain("13.200 د.ب.")
+    expect(e.userMessage.ar).toContain("14.300 د.ب.")
+    expect(e.userMessage.ar).not.toMatch(/[٠-٩]/)
     expect(e.userMessage.ar).toContain("لم يتم خصم")
     expect(e.details.changes.map((c: any) => c.kind)).toEqual(expect.arrayContaining(["price", "tax"]))
     // The fresh confirmation works for the new total.
@@ -139,9 +143,27 @@ describe("verifyConfirmation", () => {
     cart.payment_collection.amount = 12
     await expect(verifyConfirmation(container(), "cart_1", "cus_1", t)).rejects.toMatchObject({ details: { reason: "payment_amount_changed", payment_amount: "12.000", total: "13.200" } })
   })
-  it("Arabic money keeps Arabic-Indic digits with an ASCII decimal point", () => {
-    expect(moneyAr("1.800", "bhd")).toBe("١.٨٠٠ د.ب.")
-    expect(changesBetween(snapshotOfCart(baseCart()), snapshotOfCart({ ...baseCart(), shipping_total: 2 }))[0].message.ar).toContain("٠.٠٠٠ د.ب.")
+  it("Arabic money is Western (ASCII) by default, BHD keeps 3 decimals and an ASCII point", () => {
+    expect(moneyAr("1.800", "bhd")).toBe("1.800 د.ب.")
+    expect(moneyAr("1.800", "bhd", "latin")).toBe("1.800 د.ب.")
+    expect(changesBetween(snapshotOfCart(baseCart()), snapshotOfCart({ ...baseCart(), shipping_total: 2 }))[0].message.ar).toContain("0.000 د.ب.")
+  })
+  it("Arabic-Indic digits only when the business's numerals is arab", () => {
+    expect(moneyAr("1.800", "bhd", "arab")).toBe("١.٨٠٠ د.ب.")
+    expect(changesBetween(snapshotOfCart(baseCart()), snapshotOfCart({ ...baseCart(), shipping_total: 2 }), "arab")[0].message.ar).toContain("٠.٠٠٠ د.ب.")
+    expect(changesBetween(snapshotOfCart(baseCart()), snapshotOfCart({ ...baseCart(), shipping_total: 2 }), "arab")[0].message.en).toContain("BHD 0.000")
+  })
+  it("the 409 total_changed message follows the business setting (arab, latin, unset, unknown)", async () => {
+    for (const [settings, arab] of [[{ numerals: "arab" }, true], [{ numerals: "latin" }, false], [{}, false], [{ numerals: "bogus" }, false]] as const) {
+      cart = baseCart(); tenantRow = { id: "ten_1", settings }
+      const t = await confirmed()
+      cart.items[0].unit_price = 6.5; cart.items[0].total = 13; cart.subtotal = 13; cart.tax_total = 1.3; cart.total = 14.3; cart.payment_collection.amount = 14.3
+      const e: any = await verifyConfirmation(container(), "cart_1", "cus_1", t).catch((x) => x)
+      expect(e.userMessage.ar).toContain(arab ? "١٣.٢٠٠ د.ب." : "13.200 د.ب.")
+      expect(e.userMessage.ar).toContain(arab ? "١٤.٣٠٠ د.ب." : "14.300 د.ب.")
+      expect(e.userMessage.en).toContain("BHD 13.200 to BHD 14.300")
+      expect(e.details.changes.every((c: any) => (/[٠-٩]/.test(c.message.ar) ? arab : true))).toBe(true)
+    }
   })
 })
 

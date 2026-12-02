@@ -1,3 +1,5 @@
+import { withNumerals, type Numerals } from "./numerals"
+
 /**
  * Truthful claims for generated websites (no imports, so it stays unit-testable). A feature text states only what
  * the business's real data supports.
@@ -10,12 +12,12 @@ const fmt = (n: number, cur: string) => `${n.toFixed(cur === "bhd" || cur === "k
  * appears only when every priced option costs 0; when some are free and some are not, the text says a free option
  * exists.
  */
-export function deliveryFeature(delivery: { amount?: number | null }[], cur: string) {
+export function deliveryFeature(delivery: { amount?: number | null }[], cur: string, numerals: Numerals = "latin") {
   const priced = delivery.map((d) => d.amount).filter((a): a is number => typeof a === "number" && Number.isFinite(a))
   const title = { en: "Home delivery", ar: "توصيل للمنازل" }
   if (!priced.length) return { icon: "delivery", title, text: { en: "Delivery to your address", ar: "التوصيل إلى عنوانك" } }
   const min = Math.min(...priced)
-  if (min > 0) return { icon: "delivery", title, text: { en: `Delivery from ${fmt(min, cur)}`, ar: `التوصيل ابتداءً من ${fmt(min, cur)}` } }
+  if (min > 0) return { icon: "delivery", title, text: { en: `Delivery from ${fmt(min, cur)}`, ar: `التوصيل ابتداءً من ${withNumerals(fmt(min, cur), numerals)}` } }
   if (priced.every((a) => a === 0)) return { icon: "delivery", title, text: { en: "Free delivery", ar: "توصيل مجاني" } }
   return { icon: "delivery", title, text: { en: "Free delivery option available", ar: "يتوفر خيار توصيل مجاني" } }
 }

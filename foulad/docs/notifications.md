@@ -123,7 +123,7 @@ Human-only inbox route (a person's own account data, not a business capability):
 ### Summary
 
 ```
-GET /sedra/app/notifications/summary?group_by=specialist|tenant     (default specialist)
+GET /sedra/app/notifications/summary?group_by=specialist|tenant&tenant_id=<id|account>     (group_by default specialist; tenant_id optional)
 ```
 
 ```
@@ -143,6 +143,7 @@ How the summary is built:
 - A notification counts towards `requires_action` while it requires action and is unresolved, whether or not it has
   been read.
 - Any other `group_by` value fails with 400.
+- `tenant_id` (optional, additive) scopes the counts to one business for the caller's own rows (`account` = account-level), like the list's `tenant_id`. An unknown or foreign id gives empty totals, not an error. Without it nothing changes.
 - The summary is one grouped query over the caller's unread or action-required rows. It uses the index
   `(user_id, read_at)`.
 
