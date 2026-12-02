@@ -16,6 +16,8 @@ export type CartCheckoutPolicy = {
   businesses: { handle: string; name: string }[]
   /** Email and password registration is open (the account still has to verify a contact before ordering). */
   password_registration?: boolean
+  /** Customer authentication v2 is on (D15): sign-in only by mobile number, Apple or Google; checkout needs a confirmation. */
+  customer_auth_v2?: boolean
   may_checkout: boolean
   refusal_reason: null | "sign_in_required" | "cart_not_signed_in" | "sign_in_unavailable" | "contact_unverified"
   /** Core's wording for this shopper (single source of the copy). */

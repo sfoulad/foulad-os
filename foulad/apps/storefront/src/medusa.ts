@@ -114,6 +114,8 @@ export class Store {
   live = false
   /** Per-request memo of GET calls (deduplicates the same read within one page; cleared by any mutation). */
   private memo = new Map<string, Promise<any>>()
+  /** D15 criterion 8: the checkout confirmation token, sent with payment-session creation and cart completion. */
+  confirmation?: string
 
   constructor(private env: Env, private customerToken?: string) {}
 
@@ -154,6 +156,7 @@ export class Store {
         ...(await this.ipHeaders()),
         "x-publishable-api-key": this.env.PUBLISHABLE_KEY,
         ...(hasAuth ? { authorization: `Bearer ${this.customerToken}` } : {}),
+        ...(this.confirmation && method === "POST" && /\/(complete|payment-sessions)$/.test(path) ? { "x-sedra-checkout-confirmation": this.confirmation } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
     }, hasAuth || !opts.publicCache) // only reads marked public can ever be cached
@@ -314,6 +317,14 @@ export class Store {
     if (!r.ok) throw new StoreApiError(r.status, json?.error?.user_message?.en ?? json?.error?.message ?? `HTTP ${r.status}`, json)
     return json
   }
+  /** D15 criterion 8: Core revalidates the cart (prices, discounts, tax, delivery, stock) and issues the confirmation to show and send back. */
+  checkoutConfirmation(cartId: string) {
+    return this.call("POST", `/store/sedra/carts/${cartId}/checkout-confirmation`, {}, { auth: true }).then((r) => r.confirmation as CheckoutConfirmation)
+  }
+  /** A refreshed session token (Core keeps the real sign-in time; refused 90 days after it). */
+  refreshToken() {
+    return this.call("POST", "/auth/token/refresh", undefined, { auth: true }).then((r) => (r?.token as string | undefined) ?? null)
+  }
   /** Moves a guest cart to the signed-in customer (Medusa store route). */
   attachCart(cartId: string) {
     return this.call("POST", `/store/carts/${cartId}/customer`, {}, { auth: true }).catch(() => null)
@@ -327,6 +338,11 @@ export class Store {
   linkCustomer() {
     return this.call("POST", "/store/sedra/customers/link", undefined, { auth: true })
   }
+}
+
+export type CheckoutConfirmation = {
+  token: string; expires_in: number; total: string; currency_code: string; can_confirm: boolean
+  snapshot?: { total: string; subtotal: string; discount_total: string; tax_total: string; shipping_total: string; currency_code: string; unavailable?: { line_id: string }[] }
 }
 
 export type OfflineMethod = {

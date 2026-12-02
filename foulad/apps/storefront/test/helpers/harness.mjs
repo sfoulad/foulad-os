@@ -97,7 +97,17 @@ function respond(b, method, u, body) {
   if (p === "/store/sedra/delivery-options") return json({ options: b.delivery })
   if (p === "/store/sedra/verification") return json({ verification: b.verification })
   if (p === "/store/sedra/booking/services") return b.services ? json({ services: b.services }) : json({ message: "This store does not take bookings" }, 404)
+  if (b.policy && /^\/store\/sedra\/carts\/[^/]+\/checkout-policy$/.test(p)) return json({ checkout: b.policy })
+  if (b.confirm && /^\/store\/sedra\/carts\/[^/]+\/checkout-confirmation$/.test(p)) return b.confirm.error ? json(b.confirm.error, 409) : json({ confirmation: b.confirm.ok })
+  if (b.checkout && method === "POST" && p === "/store/payment-collections") return json({ payment_collection: { id: "pc_1", payment_sessions: [] } })
+  if (b.checkout && method === "POST" && /^\/store\/payment-collections\/[^/]+\/payment-sessions$/.test(p)) return b.checkout.sessionError ? json(b.checkout.sessionError, 409) : json({ payment_collection: { id: "pc_1", payment_sessions: [{ provider_id: "x", data: {} }] } })
+  if (b.checkout && method === "POST" && /^\/store\/carts\/[^/]+\/shipping-methods$/.test(p)) return json({ cart: {} })
+  if (b.checkout && method === "POST" && /^\/store\/carts\/[^/]+\/complete$/.test(p)) return b.checkout.completeError ? json(b.checkout.completeError, 409) : json({ type: "order", order: { id: "order_1" } })
+  if (b.checkout && method === "POST" && /^\/store\/carts\/[^/]+\/customer$/.test(p)) return json({ cart: {} })
   if (p === "/sedra/customer/auth/providers") return json(b.providers)
+  if (p === "/sedra/customer/auth/phone/config") return json(b.phoneConfig ?? {})
+  if (p === "/auth/token/refresh") return json({ token: b.refreshed ?? "tok_refreshed" })
+  if (p === "/store/sedra/auth/handoff/exchange") return json({ token: b.handoffToken ?? "tok_test" })
   if (p === "/sedra/customer/auth/email/verify") return json({ token: "tok_test" })
   if (p === "/sedra/customer/auth/email/start") return b.providers.email ? json({ sent: true }) : json({ error: { message: "Email sign-in is not available yet", user_message: { en: "Email sign-in is not available yet" } } }, 409)
   if (p === "/sedra/customer/account/claim-orders") return json(b.claim)
@@ -151,7 +161,7 @@ export async function storefront({ env = ENV, origin = ORIGIN } = {}) {
     const method = init.method ?? req.method ?? "GET"
     const raw = init.body ?? null
     const body = typeof raw === "string" && raw ? JSON.parse(raw) : undefined
-    backend.calls.push({ method, path: u.pathname + u.search, body })
+    backend.calls.push({ method, path: u.pathname + u.search, body, headers: init.headers ?? {} })
     if (init.signal?.aborted) throw init.signal.reason ?? new DOMException("aborted", "TimeoutError")
     const res = respond(backend, method, u, body)
     if (init.signal && res instanceof Promise) {

@@ -131,3 +131,30 @@ Behind `SEDRA_CUSTOMER_AUTH_V2`; off: unchanged. This resolves point 7 of slice 
    method. Completion is idempotent (a cart with its order replays it; concurrent completions of one cart are serialized by a lock) and the
    completion workflow's validate hook re-checks the fingerprint right before the order is created, so a price change during confirmation
    forces reconfirmation. In-person device vending carts are exempt (Core completes them).
+
+## Slice 5 and 6: sign-in UI and default legal templates (owner decisions 2026-12-02)
+
+Storefront behaviour is behind the same flag (the storefront reads `customer_auth_v2` from Core; flag off = the earlier pages, tested).
+
+1. **Premium mobile-first sign-in, EN and AR.** Mobile number first (central page `sedra.one/account/signin/phone`, which holds the SMS
+   protections), then Apple and Google as equal alternatives; no email, no password, no guest entry. International numbers: a country selector
+   that opens on the merchant's country (Core resolves it server-side from the store key; the store also passes it as `cc` to the central page),
+   the number typed nationally or with `+`. The code step is its own page (`/account/signin/phone/code`): `autocomplete="one-time-code"`,
+   numeric keyboard, WebOTP where the browser supports it, and a resend countdown that starts where the server says (the SMS cooldown);
+   without scripts it still works. Its only script is one inline nonce script and its policy is `script-src 'nonce-...'` with `connect-src 'none'`
+   (no third-party host); the number page keeps the ADR 0018 hosts (Firebase App Check, reCAPTCHA) and nothing else; no tracking, no analytics.
+   State between steps is in short-lived HttpOnly cookies, never in the URL. Errors are mapped from Core's reason codes to translated
+   sentences; Core's text is never shown. WebOTP needs an origin-bound SMS (`@sedra.one #123456`); Core does not control Firebase's message
+   format, so it may not trigger (autofill from the keyboard still works).
+2. **Return to the same cart.** The store remembers the return path (`fos_next`, validated local path) and tells the central page it holds a cart
+   (`cart=1`); the cart cookie never leaves the store. After the handoff the store attaches the cart to the account (existing behaviour) and
+   returns to the page the shopper left (the checkout). A claim (`/account/earlier`) moves the cart server-side.
+3. **Session cookies.** `fos_ct` and `sedra_ct` last 30 days for a v2 token (14 days otherwise) and are renewed when used more than a day after
+   the token was minted (POST `/auth/token/refresh`); after 90 days from the real sign-in the cookie is dropped.
+4. **Claim UI.** `/account/earlier` (central account, signed in): the earlier account's email with its password or a mailed code (Core, slice 4).
+5. **Checkout reconfirmation UI (criterion 8).** The review step calls `POST /store/sedra/carts/:id/checkout-confirmation`, shows the
+   revalidated total and carries the token; the order button is disabled when stock is short or Core cannot confirm. On a 409 the shopper is sent
+   back to the review with Core's EN/AR explanation (`fos_reconfirm`, one redirect) and a fresh total.
+6. **Default legal templates** (`docs/merchant/legal-templates`): no guest wording; sign-in required; accounts never merged automatically; session 30 days
+   rolling and 90 at most; inactive accounts closed after 24 months with 30 days notice; sign-in security records kept 12 months; transaction records kept.
+   The Foulad Store's own pages are applied from the owner's `legal-pages-d15.json` at go-live, not by this change.

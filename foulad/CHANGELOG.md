@@ -1,5 +1,16 @@
 # Sedra changelog
 
+## Unreleased (D15 slices 5 and 6: sign-in UI, reconfirmation UI, default legal templates; flag off by default)
+
+- Storefront, behind `SEDRA_CUSTOMER_AUTH_V2` (Core announces it; flag off = the earlier pages). ADR 0019.
+- Premium mobile-first sign-in in English and Arabic: mobile number first (international, defaulting to the merchant's country), Apple and Google as alternatives; no email, password or guest entry. The code step is a page of its own with `autocomplete="one-time-code"`, WebOTP where supported, a resend countdown and translated errors; its only script is one nonce script with no third-party host. No tracking or analytics added.
+- The cart is kept through sign-in: the store returns the shopper to the page they left (checkout) after the central sign-in, with the guest cart attached to the account.
+- Session cookies (`fos_ct`, `sedra_ct`): 30 days for a v2 token (14 otherwise), renewed when used after a day, dropped after 90 days from the real sign-in.
+- Claim an earlier account at `/account/earlier` (password or mailed code); checkout review shows Core's revalidated total and sends the confirmation; a changed total sends the shopper back with the EN/AR explanation (nothing ordered or charged).
+- Additive: `GET /store/sedra/carts/:id/checkout-policy` also carries `customer_auth_v2`.
+- Default legal templates (terms, privacy, bundle): no guest wording; sign-in, no automatic merging, 30/90 day session, 24 month inactivity closure, 12 month sign-in security records.
+- Deploy: the storefront Worker needs a deploy (protected, owner approval) and the flag stays off until the owner enables it.
+
 ## Unreleased (D15 criterion 8 and booking deposits; flag off by default)
 
 - Behind `SEDRA_CUSTOMER_AUTH_V2` (off: unchanged). ADR 0019.
