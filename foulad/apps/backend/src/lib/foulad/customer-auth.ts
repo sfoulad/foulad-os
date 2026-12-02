@@ -8,7 +8,8 @@ import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import jwt from "jsonwebtoken"
 import { sendEmail } from "./email"
 import { isTestEmail } from "./test-accounts"
-import { QA_CUSTOMER_FLAG, testCredential } from "./qa-auth"
+import { QA_CUSTOMER_FLAG, QA_OAUTH_PROVIDER, isQaOAuthProvider, testCredential } from "./qa-auth"
+export { QA_OAUTH_PROVIDER, isQaOAuthProvider }
 import { customerAuthStatus, offeredSignInMethods } from "./customer-auth-status"
 import { customerAuthV2, customerAuthV2Mode, inQaContext } from "./customer-auth-v2"
 import { jwtExpiresIn } from "./customer-session"
@@ -211,9 +212,6 @@ export async function verifyFirebasePhone(idToken: string, container?: C) {
  * never be the "proven holder" a real sign-in is joined to. The QA account can buy and book only at test businesses
  * (qa-customer.ts). It has no `sedra_amr` (not a strong method for step-up), so it cannot link or add methods.
  */
-export const QA_OAUTH_PROVIDER = { apple: "sedra_qa_apple", google: "sedra_qa_google" } as const
-export const isQaOAuthProvider = (p: string) => p === QA_OAUTH_PROVIDER.apple || p === QA_OAUTH_PROVIDER.google
-
 export async function signInWithProviderTokenQa(c: C, provider: "apple" | "google", idToken: string, nonce?: string, fullName?: string | null) {
   if (customerAuthV2Mode() !== "qa") throw new FouladError("conflict", "QA sign-in is not available", { reason: "qa_mode_off" })
   const real = await verifyCustomerIdent(provider, idToken, nonce, fullName, c)
@@ -232,7 +230,7 @@ export async function signInWithProviderTokenQa(c: C, provider: "apple" | "googl
       customerId = result[0].id as string
     }
     if (!authIdentityId) {
-      const created = await auth.createAuthIdentities({ provider_identities: [{ provider: qaProvider, entity_id: real.subject, user_metadata: { email: real.email, email_verified: real.emailVerified, email_authoritative: emailProven(real), private_relay: real.privateRelay, qa: true } }], app_metadata: { customer_id: customerId } } as any)
+      const created = await auth.createAuthIdentities({ provider_identities: [{ provider: qaProvider, entity_id: real.subject, user_metadata: { email: real.email, email_verified: real.emailVerified, email_authoritative: false, qa_email_proven: emailProven(real), private_relay: real.privateRelay, qa: true } }], app_metadata: { customer_id: customerId } } as any)
       authIdentityId = (Array.isArray(created) ? created[0] : created).id as string
     }
     await markQaOnlyCustomer(c, customerId!)
@@ -407,6 +405,9 @@ export async function identitiesOf(c: C, customerId: string) {
  * cannot be recognised without `hd`, so it counts as not proven until the shopper signs in again).
  */
 export function methodEmailProven(r: { provider: string; entity_id?: string; user_metadata?: any }) {
+  // A QA identity (sedra_qa_google / sedra_qa_apple) never proves an email to Sedra, whatever its row says: not for claiming guest orders,
+  // account recovery, lifecycle notices or step-up. Its email counts only as a verified contact on test-business carts (checkout-policy.ts).
+  if (isQaOAuthProvider(r.provider)) return false
   const m = r.user_metadata ?? {}
   if (typeof m.email_authoritative === "boolean") return m.email_authoritative && !!m.email
   if (r.provider === "sedra_email") return true
@@ -613,7 +614,7 @@ export async function linkCustomerEmail(c: C, customerId: string, authorization:
 export async function listSignInMethods(c: C, customerId: string) {
   const rows = await identitiesOf(c, customerId)
   return rows.map((r) => ({
-    id: r.id, method: String(r.provider).replace(/^sedra_/, ""), label: r.provider === "emailpass" ? "Email and password" : r.provider === "sedra_email" ? "Email code" : r.provider === "sedra_apple" ? "Apple" : r.provider === "sedra_google" ? "Google" : r.provider,
+    id: r.id, method: String(r.provider).replace(/^sedra_/, ""), label: r.provider === "sedra_qa_google" ? "Google (QA)" : r.provider === "sedra_qa_apple" ? "Apple (QA)" : r.provider === "emailpass" ? "Email and password" : r.provider === "sedra_email" ? "Email code" : r.provider === "sedra_apple" ? "Apple" : r.provider === "sedra_google" ? "Google" : r.provider,
     email: r.user_metadata?.email ?? (String(r.entity_id).includes("@") ? r.entity_id : null), email_verified: r.user_metadata?.email_verified ?? r.provider === "sedra_email",
     email_authoritative: methodEmailProven(r), added_at: r.created_at,
   }))

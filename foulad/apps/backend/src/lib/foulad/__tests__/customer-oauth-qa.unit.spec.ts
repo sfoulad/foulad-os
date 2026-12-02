@@ -19,7 +19,8 @@ jest.mock("@medusajs/medusa/core-flows", () => ({
 }))
 
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
-import { customerHasVerifiedContact, customerProviders, takeCompletionCode } from "../customer-auth"
+import { customerHasVerifiedContact, customerProviders, signInWithProviderTokenQa, takeCompletionCode } from "../customer-auth"
+import { nonceCommitment } from "../app-auth"
 import { runInQaContext } from "../customer-auth-v2"
 import { finishOAuth, startOAuth } from "../customer-oauth"
 import { QA_CUSTOMER_FLAG } from "../qa-auth"
@@ -157,16 +158,16 @@ describe("QA marker in the OAuth state", () => {
     expect(done.customer_id).toBe(mine.id)
     expect(w.find(mine.id).metadata[QA_CUSTOMER_FLAG]).toBe(true)
     // The identity is in the QA namespace: the real subject is never bound under sedra_google. Born flagged, no later marking step.
-    expect(w.pis.filter((p) => p.entity_id === "g-owner")).toEqual([expect.objectContaining({ provider: "sedra_qa_google", customer_id: mine.id, user_metadata: expect.objectContaining({ email: "owner.person@gmail.com", email_authoritative: true }) })])
+    expect(w.pis.filter((p) => p.entity_id === "g-owner")).toEqual([expect.objectContaining({ provider: "sedra_qa_google", customer_id: mine.id, user_metadata: expect.objectContaining({ email: "owner.person@gmail.com", email_authoritative: false, qa_email_proven: true }) })])
     expect(mine.metadata).toMatchObject({ [QA_CUSTOMER_FLAG]: true, created_via: "sedra_qa_google" })
     expect(w.updates).toHaveLength(0)
     // One audit row per QA sign-in: provider and qa only (no token, no email).
     expect(w.audits).toEqual([expect.objectContaining({ capability: "customer.sign_in.qa_oauth", actor_id: mine.id, status: "success", input_redacted: { provider: "google", qa: true } })])
     expect(JSON.stringify(w.audits)).not.toMatch(/owner\.person|@gmail|eyJ/)
     expect(w.stateOf(url)).toBeUndefined()
-    // Unchanged semantics (checkout-policy ownerContactVerified): a Google email that is authoritative for its address is a verified contact,
-    // exactly as for a production sign-in. The QA flag, not the contact rule, confines this account to test businesses.
-    expect(await customerHasVerifiedContact(w.container, mine.id)).toBe(true)
+    // A QA identity never proves an email in general (methodEmailProven); it verifies the contact only on test-business carts
+    // (checkout-policy.ts qaOAuthContactVerified, tested in customer-auth-v2-qa-mode).
+    expect(await customerHasVerifiedContact(w.container, mine.id)).toBe(false)
   })
   it("the state is single use: a replayed callback finds nothing", async () => {
     const w = world()
@@ -273,5 +274,12 @@ describe("QA sign-in lives in its own namespace and never touches a real account
     expect(w.find("cus_real").metadata[QA_CUSTOMER_FLAG]).toBeUndefined()
     expect(w.updates).toHaveLength(0)
     expect(w.audits).toHaveLength(0)
+  })
+  it("the refusal reason is qa_mark_refused (direct call)", async () => {
+    const w = world()
+    w.pis.push({ id: "pi_mixed", provider: "sedra_qa_google", entity_id: "g-mixed", auth_identity_id: "ai_real", customer_id: "cus_real", user_metadata: {}, created_at: new Date() })
+    const idToken = googleToken({ sub: "g-mixed", email: "m@gmail.com", nonce: nonceCommitment("n1-0123456789abcdef") })
+    await expect(signInWithProviderTokenQa(w.container, "google", idToken, "n1-0123456789abcdef")).rejects.toMatchObject({ details: expect.objectContaining({ reason: "qa_mark_refused" }) })
+    expect(w.find("cus_real").metadata[QA_CUSTOMER_FLAG]).toBeUndefined()
   })
 })
