@@ -2,6 +2,7 @@
 
 ## Unreleased (D6 campaign opportunities: the marketing specialist's deterministic recommendation)
 
+- Fix (QA harness): `campaign-opportunities-acceptance.mjs` read the opportunity list as `data` instead of `data.opportunities`, so `check` and `cleanup` crashed on production (owner-run D6 check, 2026-12-02). Test tooling only.
 - New model `foulad_campaign_opportunity` in the `foulad_campaign` module (generated migration `Migration20261201150359`; unique on business + occurrence).
 - New job `sedra-campaign-opportunities` (every 15 minutes, behind `SEDRA_CAMPAIGNS`, unset = off): once a day, one opportunity per upcoming calendar occurrence inside the business's lead days, built only from its stock, best sellers (last 90 days and last year's event window), maximum discount, promotions and website status; every proposal line cites evidence; out-of-stock and unpublished products are never proposed; an offer only up to `max_discount_pct` (none by default). Works with the Living Office and Business Workspace flags off; no AI.
 - Notifications `campaign_opportunity` (sender `marketing`): one at creation and a day-before reminder at 10:00 business time if still open or its campaign is unscheduled; exactly once across workers (insert on conflict, conditional `update ... where notified_d1_at is null`). `requires_action` clears on convert, dismiss, expiry, and when the campaign is scheduled or cancelled.
