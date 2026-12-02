@@ -13,7 +13,7 @@ const V2_TOKEN = jwt({ iat: NOW, exp: NOW + 30 * DAY, auth_time: NOW })
 const OLD_TOKEN = jwt({ iat: NOW, exp: NOW + DAY, auth_time: NOW })
 const V2 = { customer_auth_v2: true, phone: true, apple: true, google: true, email: false, methods: {} }
 const POLICY = { sign_in_required: true, sign_in_available: true, verified_contact_required: true, reason: "business_policy", businesses: [], sign_in_methods: { phone: true, apple: true, google: true, email: false }, may_checkout: true, refusal_reason: null, user_message: null, customer_auth_v2: true }
-const TOKEN = "sdr_cc_abcdefghijklmnopqrstuvwxyz0123"
+const TOKEN = "sdr_cc_fictional_test_token_0001"
 const state = { mode: "delivery", name: "Sara A", option_id: "so_standard", provider: "offline:cash_on_delivery" }
 const ready = (sf) => {
   sf.backend.tenant.demo_data = false; sf.backend.tenant.is_test_business = false

@@ -29,4 +29,9 @@ regexes = [
   '''^pk_live_abcdefgh123$''',
   '''^sk_test_qa0123456789$''',
   '''^pk_test_qa0123456789$''',
+  # Storefront unit-test fixtures (test/checkout-v2.test.mjs, test/unit/d16-search-metadata.test.mjs): a synthetic checkout-
+  # confirmation token (real ones are 32 random base64url characters after sdr_cc_, short-lived and never issued while
+  # SEDRA_CUSTOMER_AUTH_V2 is off) and an ascending preview-token fixture. Exact values only.
+  '''^sdr_cc_fictional_test_token_0001$''',
+  '''^abcdefghij_KLMNOP12345$''',
 ]
