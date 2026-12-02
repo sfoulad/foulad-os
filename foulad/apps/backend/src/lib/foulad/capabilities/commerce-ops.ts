@@ -13,6 +13,7 @@ import { hasRole, hasScope, vendorScopeIn } from "../authz"
 import { draftRevision, getSite, updateDraft } from "../website"
 import { changedBy, draftOutcome, effectiveAssistedBy } from "./website"
 import { contentView, storefrontContentPatch } from "../storefront-content"
+import { assertCurrencyPrecision, currencyDecimals } from "../money-precision"
 
 /* ---------------- Promotions ---------------- */
 
@@ -49,10 +50,15 @@ defineCapability({
   }).strict().refine((v) => v.type !== "percentage" || v.value <= 90, "Percentage promotions are capped at 90%"),
   // An active discount code lowers what customers pay: activating needs approval for API clients (MCP-S-02 review).
   apiClientApproval: { reason: "creating an active promotion", when: (_ctx, i) => i.activate === true },
-  preview: async (_ctx, i) => ({ will_create: { code: i.code, type: i.type, value: i.value, status: i.activate ? "active" : "draft" } }),
+  preview: async (ctx, i) => {
+    // A fixed discount is money in the business currency; a percentage is not.
+    if (i.type === "fixed") assertCurrencyPrecision(i.value, (await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)).default_currency_code, "value")
+    return { will_create: { code: i.code, type: i.type, value: i.value, status: i.activate ? "active" : "draft" } }
+  },
   handler: async (ctx, input) => {
     const c = ctx.container
     const t = await c.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
+    if (input.type === "fixed") assertCurrencyPrecision(input.value, t.default_currency_code, "value")
     // Promotion codes are global in Medusa; prefix with the tenant handle to avoid collisions
     // and to make sure a code can only be redeemed where it was created (see cart guard).
     const code = `${t.handle.toUpperCase().replace(/-/g, "")}-${input.code}`
@@ -124,7 +130,8 @@ async function salesSummary(ctx: any, from: Date, to: Date) {
       products[i.title].revenue += Number(i.quantity) * Number(i.unit_price)
     }
   }
-  const r3 = (n: number) => Math.round(n * 1000) / 1000
+  const dp = 10 ** currencyDecimals(valid[0]?.currency_code ?? "bhd")
+  const r3 = (n: number) => Math.round(n * dp) / dp
   return {
     period: { from: from.toISOString(), to: to.toISOString() },
     currency_code: valid[0]?.currency_code ?? null,

@@ -7,7 +7,7 @@ import { FouladError } from "../errors"
 import { ensurePlatformBase } from "../provision"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { assertPriceUnchangedSinceRequest } from "../price-approval"
-import { currencyDecimals, hasAtMostDecimals } from "../money-precision"
+import { assertCurrencyPrecision, hasAtMostDecimals } from "../money-precision"
 
 /**
  * Delivery options and pickup points a business offers at checkout (Medusa shipping options on the business's
@@ -16,12 +16,7 @@ import { currencyDecimals, hasAtMostDecimals } from "../money-precision"
  * inventory are unchanged. Disabled options are kept but hidden from checkout.
  */
 const Amount = z.number().min(0).max(1000).refine((n) => hasAtMostDecimals(n, 3), "At most 3 decimals")
-/** The schema allows the widest precision (3); the business currency decides (SAR, AED, QAR, USD: 2). Same message as the schema check. */
-export function assertFeePrecision(amount: number | undefined, currency: string) {
-  if (amount === undefined) return
-  const d = currencyDecimals(currency)
-  if (!hasAtMostDecimals(amount, d)) throw new FouladError("invalid_input", `At most ${d} decimals`, { reason: "too_many_decimals", decimals: d, currency_code: currency })
-}
+export const assertFeePrecision = (amount: number | undefined, currency: string) => assertCurrencyPrecision(amount, currency, "amount")
 const Text = (max: number) => z.string().trim().min(1).max(max)
 const Pickup = z.object({
   name: Text(80),

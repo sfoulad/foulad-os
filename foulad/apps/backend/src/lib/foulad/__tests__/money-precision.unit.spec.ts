@@ -87,7 +87,8 @@ describe("expense amount uses the same helper (BHD 3, USD 2)", () => {
 describe("currency precision (ISO 4217 minor units), one table", () => {
   it("maps currencies to their decimals, case-insensitively", () => {
     for (const c of ["bhd", "BHD", "kwd", "omr", "jod", "tnd", "lyd", "iqd"]) expect(currencyDecimals(c)).toBe(3)
-    for (const c of ["sar", "AED", "qar", "usd", "eur", "gbp", "jpy", "unknown", ""]) expect(currencyDecimals(c)).toBe(2)
+    for (const c of ["sar", "AED", "qar", "usd", "eur", "gbp", "unknown", ""]) expect(currencyDecimals(c)).toBe(2)
+    for (const c of ["jpy", "KRW", "vnd"]) expect(currencyDecimals(c)).toBe(0)
   })
 
   it("BHD takes 1.005, 4.03, 0.001 and rejects 1.0005; zero is fine, negatives follow the sign-agnostic rule", () => {

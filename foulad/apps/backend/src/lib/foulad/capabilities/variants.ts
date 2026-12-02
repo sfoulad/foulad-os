@@ -5,6 +5,7 @@ import { defineCapability } from "../registry"
 import { TenantScope, assertScopedProduct } from "../scope"
 import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
+import { assertCurrencyPrecision } from "../money-precision"
 import { assertPriceUnchangedSinceRequest } from "../price-approval"
 
 /**
@@ -87,6 +88,7 @@ defineCapability({
   apiClientApproval: { reason: "new variants of a published product", when: (ctx, i) => productIsPublished(ctx, i.product_id) },
   preview: async (ctx, i) => {
     await assertScopedProduct(ctx, i.product_id)
+    assertCurrencyPrecision(i.price, (await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)).default_currency_code, "price")
     return { will_create: { product_id: i.product_id, title: i.title, options: i.options ?? "from title", price: i.price, sku: i.sku ?? null } }
   },
   handler: async (ctx, i) => {
@@ -96,6 +98,7 @@ defineCapability({
     if ((product.variants ?? []).length >= 100) throw new FouladError("invalid_input", "A product can have at most 100 variants")
     const options = await resolveOptions(c, product, i.options, i.title)
     const currency = (await c.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)).default_currency_code
+    assertCurrencyPrecision(i.price, currency, "price")
     let created: any
     try {
       const { result } = await createProductVariantsWorkflow(c).run({ input: { product_variants: [{ product_id: i.product_id, title: i.title, sku: i.sku, manage_inventory: i.manage_inventory, ...(options ? { options } : {}), prices: [{ amount: i.price, currency_code: currency }] }] } as any })
@@ -130,6 +133,7 @@ defineCapability({
     if (i.price === undefined) return { will_update: i }
     // A price change is shown to the approver with the current price (same shape as catalog.prices.bulk_update).
     const currency = (await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)).default_currency_code
+    assertCurrencyPrecision(i.price, currency, "price")
     const old = await currentPrice(ctx, i.id, currency)
     return { will_update: i, changes: [{ variant_id: v.id, variant: v.title, currency_code: currency, old_amount: old, new_amount: i.price }], price_check: { currency_code: currency, amount: old } }
   },
@@ -137,6 +141,7 @@ defineCapability({
     const c = ctx.container
     await variantOfTenant(ctx, i.id)
     const currency = (await c.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)).default_currency_code
+    assertCurrencyPrecision(i.price, currency, "price") // only a price in this input is checked; an unchanged legacy price never fails
     const update: any = {}
     if (i.title !== undefined) update.title = i.title
     if (i.sku !== undefined) update.sku = i.sku

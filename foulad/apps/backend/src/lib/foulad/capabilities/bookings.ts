@@ -16,6 +16,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TenantScope } from "../scope"
 import { stableHash } from "../keys"
 import { assertPriceUnchangedSinceRequest } from "../price-approval"
+import { assertCurrencyPrecision } from "../money-precision"
 
 /**
  * Sedra Bookings capabilities (module "reservations"). One implementation serves the Sedra app (invoke),
@@ -117,6 +118,12 @@ defineCapability({
 })
 
 /** The money terms customers pay for a service (compared for approval and re-checked when it runs). */
+/** Price, fixed deposit and fixed cancellation fee of a service being written, against its currency (percent values are not money). */
+export function assertServiceMoney(i: any) {
+  assertCurrencyPrecision(Number(i.price), i.currency_code, "price")
+  if (i.deposit?.type === "fixed") assertCurrencyPrecision(i.deposit.value, i.currency_code, "deposit.value")
+  if (i.cancellation_policy?.fee_type === "fixed") assertCurrencyPrecision(i.cancellation_policy.fee_value, i.currency_code, "cancellation_policy.fee_value")
+}
 const moneyTerms = (x: any) => ({ price: Number(x.price), currency_code: x.currency_code ?? "bhd", tax_inclusive: x.tax_inclusive ?? true, deposit: x.deposit ?? null, cancellation_policy: x.cancellation_policy ?? null })
 /** Customers can book it: active and offered online or on the marketplace (model defaults: active, online). */
 const serviceVisible = (x: any) => (x.status ?? "active") === "active" && ((x.online_bookable ?? true) === true || x.marketplace_visible === true)
@@ -156,6 +163,7 @@ defineCapability({
     return before && !after && Number(cur.price) > 0
   } },
   preview: async (ctx, i) => {
+    assertServiceMoney(i)
     const cur = i.id ? await storedService(ctx, i.id) : null
     return {
       would: i.id ? "update" : "create", payment_plan: paymentPlan({ price: i.price, deposit: i.deposit, currency_code: i.currency_code }),
@@ -163,6 +171,7 @@ defineCapability({
     }
   },
   handler: async (ctx, i) => {
+    assertServiceMoney(i)
     await owned(ctx, "BookingLocation", i.location_ids)
     if (i.staff_ids?.length) await owned(ctx, "BookingStaff", i.staff_ids)
     const data: any = { ...i, price: String(i.price) }

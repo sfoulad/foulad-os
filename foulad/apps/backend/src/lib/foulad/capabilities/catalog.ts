@@ -15,6 +15,7 @@ import { TenantScope, tenantCategoryIds, scopedProductIds, assertScopedProduct }
 import { MARKETPLACE_MODULE } from "../../../modules/marketplace"
 import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
+import { assertCurrencyPrecision } from "../money-precision"
 import { listingStatus, stockState, variantStock } from "../catalog-extras"
 
 const money = z.number().nonnegative().max(1_000_000).describe("Amount in major units, e.g. 12.5 = 12.500 BHD")
@@ -171,10 +172,14 @@ defineCapability({
   input: createInput,
   // Publishing makes its prices visible to customers at once (create-then-swap, MCP-S-02 review). Drafts stay free.
   apiClientApproval: { reason: "creating a product as published", when: (_ctx, i) => i.status === "published" },
-  preview: async (ctx, input) => ({
-    will_create: { title: input.title, status: input.status, variants: input.variants.map((v) => ({ title: v.title, sku: v.sku, price: v.price, currency: "tenant default" })) },
-    sales_channels: await TenantScope.salesChannelIds(ctx.container, ctx.tenantId!),
-  }),
+  preview: async (ctx, input) => {
+    const currency = await tenantCurrency(ctx.container, ctx.tenantId!)
+    for (const v of input.variants) assertCurrencyPrecision(v.price, currency, "price")
+    return {
+      will_create: { title: input.title, status: input.status, variants: input.variants.map((v) => ({ title: v.title, sku: v.sku, price: v.price, currency: "tenant default" })) },
+      sales_channels: await TenantScope.salesChannelIds(ctx.container, ctx.tenantId!),
+    }
+  },
   handler: async (ctx, input) => {
     const c = ctx.container
     const [scIds, locIds, catIds, currency] = await Promise.all([
@@ -183,6 +188,7 @@ defineCapability({
       tenantCategoryIds(c, ctx.tenantId!),
       tenantCurrency(c, ctx.tenantId!),
     ])
+    for (const v of input.variants) assertCurrencyPrecision(v.price, currency, "price")
     for (const id of input.category_ids) if (!catIds.includes(id)) throw new FouladError("not_found", `Category ${id} not found in this business`)
     const fulfillment = c.resolve(Modules.FULFILLMENT)
     const [profile] = await fulfillment.listShippingProfiles({ type: "default" }, { take: 1 })
@@ -318,6 +324,8 @@ const priceChanges = z.object({
 async function priceDiff(ctx: any, input: z.infer<typeof priceChanges>) {
   const query = ctx.container.resolve(ContainerRegistrationKeys.QUERY)
   const currency = await tenantCurrency(ctx.container, ctx.tenantId)
+  // Only the new amounts are checked; stored prices that exceed the precision are shown as they are, never rewritten.
+  for (const ch of input.changes) assertCurrencyPrecision(ch.amount, currency, "amount")
   const productIds = await scopedProductIds(ctx)
   const { data } = await query.graph({ entity: "variant", fields: ["id", "title", "product_id", "product.title", "prices.amount", "prices.currency_code"], filters: { id: input.changes.map((c) => c.variant_id) } })
   return input.changes.map((ch) => {

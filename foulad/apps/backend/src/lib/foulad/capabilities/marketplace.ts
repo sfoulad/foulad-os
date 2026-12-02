@@ -16,8 +16,10 @@ import { tenantInventory } from "./inventory"
 import { salesByChannel } from "../participation"
 import { assertWithinLimit, staffUsage } from "../business-modules"
 import { assertQaActorMayAct } from "../qa-scope"
+import { currencyDecimals } from "../money-precision"
 
-const r3 = (n: number) => Math.round(n * 1000) / 1000
+/** Rounds to the currency's precision (BHD 3, SAR 2 ...); 3 when the currency is unknown, as before. */
+const r3 = (n: number, cur?: string) => { const f = 10 ** (cur ? currencyDecimals(cur) : 3); return Math.round(n * f) / f }
 const period = z.object({ from: z.iso.datetime().optional(), to: z.iso.datetime().optional() }).strict()
 const range = (i: { from?: string; to?: string }) => ({ from: i.from ? new Date(i.from) : new Date(Date.now() - 30 * 864e5), to: i.to ? new Date(i.to) : new Date() })
 
@@ -56,7 +58,7 @@ defineCapability({
       return {
         id: v.id, handle: v.handle, name: v.name, name_ar: v.name_ar, status: v.status, commission_rate: v.commission_rate,
         products: (await vendorProductIds(ctx.container, v.id)).length,
-        sales_30d: r3(mine.reduce((s: number, o: any) => s + Number(o.subtotal), 0)),
+        sales_30d: r3(mine.reduce((s: number, o: any) => s + Number(o.subtotal), 0), mine[0]?.currency_code),
         orders_30d: mine.length,
       }
     }))
@@ -148,7 +150,7 @@ defineCapability({
     const vendors = Object.keys(by).length ? await mk.listVendors({ id: Object.keys(by) }) : []
     return {
       period: { from, to },
-      vendors: Object.values(by).map((b: any) => ({ ...b, name: vendors.find((v: any) => v.id === b.vendor_id)?.name, sales: r3(b.sales), commission: r3(b.commission), payable: r3(b.payable), pending: r3(b.pending) })),
+      vendors: Object.values(by).map((b: any) => ({ ...b, name: vendors.find((v: any) => v.id === b.vendor_id)?.name, sales: r3(b.sales, b.currency_code), commission: r3(b.commission, b.currency_code), payable: r3(b.payable, b.currency_code), pending: r3(b.pending, b.currency_code) })),
       note: "Payouts are not transferred automatically; settle them from your payment provider.",
     }
   },
@@ -326,9 +328,9 @@ defineCapability({
     const BH = 3 * 3600e3 // UTC+3, no DST
     const dayStart = (offsetDays: number) => { const n = new Date(Date.now() + BH); n.setUTCHours(0, 0, 0, 0); return new Date(n.getTime() - BH - offsetDays * 864e5) }
     const sum = async (from: Date, to: Date) => {
-      const { rows } = await listTenantOrders(ctx, { created_at: { $gte: from.toISOString(), $lt: to.toISOString() } }, 1000, 0, ["id", "total", "status", "items.title", "items.quantity", "items.unit_price"])
+      const { rows } = await listTenantOrders(ctx, { created_at: { $gte: from.toISOString(), $lt: to.toISOString() } }, 1000, 0, ["id", "total", "status", "items.title", "items.quantity", "items.unit_price", "currency_code"])
       const ok = rows.filter((o: any) => o.status !== "canceled")
-      return { orders: ok.length, revenue: r3(ok.reduce((s: number, o: any) => s + Number(o.total), 0)), rows: ok }
+      return { orders: ok.length, revenue: r3(ok.reduce((s: number, o: any) => s + Number(o.total), 0), ok[0]?.currency_code), rows: ok }
     }
     const [today, yesterday, todayLw, yesterdayLw] = await Promise.all([
       sum(dayStart(0), new Date()), sum(dayStart(1), dayStart(0)),

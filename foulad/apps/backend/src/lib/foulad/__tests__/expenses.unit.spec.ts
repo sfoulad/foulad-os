@@ -132,8 +132,8 @@ describe("write responses and formatting", () => {
   })
 
   it("formats with the same decimals table that validates input", () => {
-    for (const cur of ["bhd", "kwd", "omr", "jod", "usd", "eur", "jpy", "sar"]) {
-      expect(money("1", cur).split(".")[1].length).toBe(decimalsOf(cur))
+    for (const cur of ["bhd", "kwd", "omr", "jod", "usd", "eur", "jpy", "krw", "sar"]) {
+      expect((money("1", cur).split(".")[1] ?? "").length).toBe(decimalsOf(cur))
       const max = Number((1.1).toFixed(decimalsOf(cur)))
       expect(money(assertExpenseAmount(max, cur), cur)).toBe(max.toFixed(decimalsOf(cur)))
     }

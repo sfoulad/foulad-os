@@ -1,8 +1,12 @@
 # Sedra changelog
 
-## Unreleased (currency precision for amounts; Core, no contract change)
+## Unreleased (currency precision for every money input; Core and storefront, additive)
 
-- Core: one currency-precision table (`currencyDecimals` in `money-precision.ts`: BHD, KWD, OMR, JOD, TND, LYD, IQD three decimals, others two) now feeds offline payments, expenses, gateways, checkout confirmation and booking money, and `delivery.options.create/update` check the fee against the business currency (BHD 1.005 and 4.03 accepted, a fourth decimal rejected; SAR, AED, QAR, USD take two). Error codes and messages unchanged; no stored data touched.
+- Core: one currency-precision table (`CURRENCY_DECIMALS` / `currencyDecimals` in `money-precision.ts`, ISO 4217 minor units: BHD, KWD, OMR, JOD, TND, LYD, IQD 3; JPY, KRW and the other zero-decimal currencies 0; SAR, AED, QAR, USD and the rest 2) now feeds validation, formatting and gateway amounts. Newly written amounts are checked against the business currency in `catalog.products.create`, `catalog.variants.create/update`, `catalog.prices.bulk_update`, `delivery.options.create/update`, `bookings.services.upsert` (price, fixed deposit, fixed cancellation fee), `orders.refund`, `promotions.create` (fixed discounts), offline payments and expenses. Error is the existing `invalid_input` with `details.reason: "too_many_decimals"` (plus `decimals`, `currency_code`, `field`). Only fields in the input are checked; stored and historical amounts are never rounded or rewritten, and an update that does not touch a legacy over-precise price does not fail.
+- Core: JPY and KRW now format with 0 decimals (they were 2); `commerce-ops`/marketplace report rounding, new-order notifications, the dashboard average order value and website delivery claims use the currency's precision instead of a hard-coded 3 or a three-currency list.
+- Core, additive (Apple): `tenant.config.get` and `tenants.list` entries gain `currency_decimals` (decimals of the business currency); `tenant.config.get` gains `currency_precision: { default_decimals, decimals }` (the table).
+- Core: read-only audit `npx medusa exec ./src/scripts/audit-amount-precision.ts` counts stored amounts that exceed their currency precision, per table and column; it changes nothing.
+- Storefront: prices are formatted with the same table (`src/currency-precision.ts`, a copy kept in sync with Core by `test/unit/currency-precision-sync.test.mjs`).
 
 ## Unreleased (storefront refinement: appearance and logo, navigation, inventory visibility, footer, passwordless sign-in UI; additive Core settings)
 
