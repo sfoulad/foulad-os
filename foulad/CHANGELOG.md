@@ -10,6 +10,10 @@
 - Storefront: reads `customer_auth_v2` from the providers answer; with it on the sign-in page has no password link, no email form and no "continue as guest", and `/account/register` and the password login go back to the sign-in choices.
 - Not in this slice: linking and auto-join, international numbers, migration and claims, the new sign-in UI, legal templates, the QA path (D15 slices 2 to 7).
 
+## Unreleased (EG-001: engineering skills in cloud sessions)
+
+- Cloud sessions: the SessionStart hook reports `Sedra skills: N/5 pinned plugins installed (v1.13.0)`. The pinned skills are installed by the environment setup script, before Claude starts (`docs/environment-inventory.md`).
+
 ## Unreleased (D11 Living Workforce engine, wave 1)
 
 - One shared, server-side engine for every specialist (`lib/foulad/workforce`, module `foulad_workforce`, job
