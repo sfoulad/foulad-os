@@ -156,7 +156,9 @@ medusaIntegrationTestRunner({
         expect(o.qa_activity).toMatchObject({ approvals_pending: 3, seller_applications_pending: 2 })
 
         const me = (await api.get("/sedra/app/me", H(ctx.admin))).data
-        expect(me.pending_approvals).toBe(2)
+        // The badge equals what GET /approvals lists: every approval of a real business (a QA-made request on a real
+        // business is still that business's approval), none of a test business's (qa-visibility.ts).
+        expect(me.pending_approvals).toBe(4)
         expect(me.pending_applications).toBe(1)
 
         const list = (await api.get("/sedra/app/admin/applications", H(ctx.admin))).data
@@ -249,11 +251,13 @@ medusaIntegrationTestRunner({
         expect(list.approvals).toHaveLength(2)
         expect(list.approvals.every((a: any) => a.is_test === false)).toBe(true)
         expect(list.excluded_test_approvals).toBe(3)
+        // include_test=1 is ignored on approvals: QA approvals are reachable through QA sessions only.
         const all = (await api.get("/sedra/app/admin/approvals?status=pending&include_test=1", H(ctx.admin))).data
-        expect(all.count).toBe(5)
-        expect(all.approvals.filter((a: any) => a.is_test)).toHaveLength(3)
-        const page = (await api.get("/sedra/app/admin/approvals?status=pending&include_test=1&limit=2", H(ctx.admin))).data
-        expect(page.approvals).toHaveLength(2)
+        expect(all.count).toBe(2)
+        expect(all.approvals.filter((a: any) => a.is_test)).toHaveLength(0)
+        expect(all.excluded_test_approvals).toBe(3)
+        const page = (await api.get("/sedra/app/admin/approvals?status=pending&limit=1", H(ctx.admin))).data
+        expect(page.approvals).toHaveLength(1)
         expect(page.next_cursor).toBeTruthy()
 
         const applicant = (await issueSession(getContainer(), ctx.realUser, "email")).access_token

@@ -4,12 +4,14 @@ import http2 from "http2"
 import jwt from "jsonwebtoken"
 import { APP_ACCESS_MODULE } from "../../modules/app-access"
 import { TENANT_MODULE } from "../../modules/tenant"
+import { isTestTenantId, recipientsAllowedWithStats } from "./qa-visibility"
 
 /**
  * Apple Push Notification service (token-based auth, HTTP/2). Configure:
  * APNS_KEY_ID, APNS_TEAM_ID, APNS_PRIVATE_KEY (contents of the .p8), APNS_BUNDLE_ID.
  * Without them, notifications are skipped (logged) and nothing else is affected.
  */
+const ACCOUNT_LEVEL_TYPES = new Set(["account_security", "platform_alert", "qa_monitoring", "verification_review", "application"])
 let cached: { token: string; at: number } | null = null
 
 /** Accepts the .p8 as full PEM, as PEM with literal "\\n", or as the bare base64 body (headers omitted). */
@@ -65,9 +67,18 @@ function send(host: string, deviceToken: string, payload: object): Promise<{ sta
  */
 export async function notifyUsers(container: any, userIds: string[], input: NotificationInput) {
   const logger = container.resolve("logger")
-  const ids = [...new Set(userIds)].filter(Boolean)
+  let ids = [...new Set(userIds)].filter(Boolean)
   if (!ids.length) return { sent: 0 }
   const n = await enrich(container, input)
+  // Test-business activity reaches QA identities only (qa-visibility.ts); account-level and platform alerts are unaffected.
+  if (n.tenant_id && !ACCOUNT_LEVEL_TYPES.has(String(n.data.type))) {
+    try {
+      const r = await recipientsAllowedWithStats(container, n.tenant_id, ids)
+      ids = r.ids
+      if (r.isTest) logger.info(`[sedra] qa-isolation notify tenant=${n.tenant_id} type=${n.data.type ?? "general"} kept=${r.kept} dropped=${r.dropped} admins_in_input=${r.adminsInInput}`)
+    } catch { ids = [] }
+    if (!ids.length) return { sent: 0 }
+  }
   const access = container.resolve(APP_ACCESS_MODULE)
   // Push honours each person's notification preferences; the inbox entry below is always written.
   const pushIds: string[] = []
@@ -104,7 +115,8 @@ export async function notifyUsers(container: any, userIds: string[], input: Noti
 /** Humans who should hear about a business event: platform admins + tenant managers/owners (+ the vendor's team for vendor events). */
 export async function recipientsFor(container: any, tenantId: string, vendorId?: string | null) {
   const tenants = container.resolve(TENANT_MODULE)
-  const admins = await tenants.listPlatformAdmins({}, { take: 50 })
+  // A test business's events go to its own (QA) members only: platform administrators are not added (qa-visibility.ts).
+  const admins = (await isTestTenantId(container, tenantId)) ? [] : await tenants.listPlatformAdmins({}, { take: 50 })
   const members = await tenants.listTenantMembers({ tenant_id: tenantId, actor_type: "user", role: ["manager", "owner"] }, { take: 200 })
   return [
     ...admins.map((a: any) => a.user_id),

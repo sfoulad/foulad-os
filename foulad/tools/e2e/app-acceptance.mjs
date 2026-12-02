@@ -9,6 +9,7 @@ import { guardSecrets } from "./qa-allowlist.mjs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
 import { seededPlatformAdmin } from "./platform-admin-session.mjs"
+import { approvalCleanup } from "./lib/approval-cleanup.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = await loadFixtures() // QA_* environment variables in production acceptance, else the SECRETS file (lib/env-fixtures.mjs)
@@ -115,6 +116,8 @@ await check("setup: marketplace business has commerce and marketplace modules en
 })
 // Locally SUPER is a platform admin; on production it is the owner of the test businesses (incl. qa-market).
 ctx.super = await signIn(SUPER)
+const approvals_ = approvalCleanup({ base: BASE, token: ctx.super.access_token, suite: "app-acceptance" })
+await approvals_.snapshot()
 await adminCheck("super admin: experience, queue, non-admins blocked from admin API", async () => {
   const me = (await http("GET", "/sedra/app/me", { token: ctx.super.access_token })).json
   assert(me.is_super_admin && me.experience === "super_admin" && me.businesses.length >= 5, JSON.stringify(me).slice(0, 300))
@@ -715,6 +718,7 @@ await check("cleanup: the suite's seller application is not left pending", async
   return `already ${a?.status ?? "resolved"}`
 })
 
+await approvals_.cleanup()
 console.log(`\n${results.length - failed}/${results.length} passed${skipped ? `, ${skipped} skipped (platform admin, local only)` : ""}`)
 if (process.env.REPORT) fs.writeFileSync(process.env.REPORT, JSON.stringify({ base_url: BASE, at: new Date().toISOString(), passed: results.length - failed, failed, results }, null, 2))
 process.exit(failed ? 1 : 0)

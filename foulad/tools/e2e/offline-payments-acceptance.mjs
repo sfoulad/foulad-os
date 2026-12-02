@@ -6,6 +6,7 @@
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... node offline-payments-acceptance.mjs
  */
 import fs from "node:fs"
+import { approvalCleanup } from "./lib/approval-cleanup.mjs"
 import { guardSecrets } from "./qa-allowlist.mjs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
@@ -63,6 +64,8 @@ const NOT_SHARED = (p) => p.handle !== "qa-shop-gan-charger-65w" // the acceptan
 
 console.log(`Offline payments acceptance against ${BASE}`)
 const owner = await signIn(SUPER)
+const approvals_ = approvalCleanup({ base: BASE, token: owner, suite: "offline-payments-acceptance" })
+await approvals_.snapshot()
 async function member(role) {
   const email = `off-${role}-${rid()}@example.com`
   const r = await inv(owner, "team.invitations.create", { role, email })
@@ -248,5 +251,6 @@ await check("manual order: cash in store recorded without a checkout; AI credent
   assert(led.json.ok && led.json.data.records.length === 1 && led.json.data.balance.outstanding === 0, JSON.stringify(led.json).slice(0, 200))
 })
 
+await approvals_.cleanup()
 console.log(`${total - failed}/${total} passed`)
 process.exit(failed ? 1 : 0)

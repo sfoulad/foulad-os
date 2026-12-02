@@ -60,8 +60,8 @@ waiting list below keeps working.
 | --- | --- |
 | `GET /capabilities` | Every operation with JSON Schema input, required scope, minimum role, `vendor_aware`, `human_only`, `requires_approval`, `supports_dry_run` |
 | `POST /invoke/:capability` `{ tenant, input, idempotency_key?, dry_run?, reason? }` | Run an operation as the signed-in human (same rules and audit as AI assistants). Writes need an `idempotency_key` (use a UUID per user action and reuse it on retry). |
-| `GET /approvals?status=pending` | Approvals I may see (`can_decide` per item) |
-| `POST /approvals/:id/decide` `{ decision: approve\|reject }` | Human decision |
+| `GET /approvals?status=pending&tenant=&limit=&cursor=` | Approvals I may see (`can_decide` per item), newest first. `tenant` (id or handle) filters one business; `limit` 1-100 (default 100); `cursor` = `next_cursor` of the previous page. Additive response fields: `count` (total matching), `next_cursor` (null on the last page), `by_business[]` (`tenant_id, handle, name, pending`: pending approvals I may see per business, ignoring `status` and `tenant`, for a business filter). Approvals of test businesses are listed to QA sessions only: a platform administrator or a real owner never sees them (also not in `/me` `pending_approvals`, notifications or briefs). See [contracts/approvals-qa-isolation.md](contracts/approvals-qa-isolation.md). |
+| `POST /approvals/:id/decide` `{ decision: approve\|reject, reason? }` | Human decision; `reason` (max 500) is kept in the audit row of a rejection |
 
 Useful capabilities for app screens: `reports.daily_briefing` (home screen),
 `catalog.products.search/get/create/update`, `inventory.levels.list/set/bulk_set/export`, `orders.list/get`,
@@ -85,6 +85,7 @@ Sent (once APNs is configured) for: approval needed (managers/owners, vendor tea
 vendor approvals, super admins); new seller application (super admins); application
 decided (applicant); new order (business managers/owners; each vendor for its own lines).
 Payload includes `type` (`approval`, `application`, `order`) and the relevant id for deep links.
+Notifications about a test business (an approval, an order, ...) are sent to QA identities only; a real person never receives them, and the inbox, unread count and summary leave out any such rows already stored.
 
 Grouped notifications (CORE-105, additive): every inbox item and push carries `tenant_id`, `severity`,
 `requires_action`, `target {kind, id}` and `data.sender {key, display_name, role, avatar_ref}`. Pushes carry
