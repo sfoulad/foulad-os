@@ -62,7 +62,7 @@ export const SEDRA_PRESETS: Record<PresetId, SedraPreset> = {
     images: { hero: "beauty-hero", banners: [{ name: "beauty-banner-1", title: { en: "Take a moment", ar: "خذ لحظة" } }, { name: "beauty-banner-2", title: { en: "Made by hand", ar: "صُنع يدويًا" } }] },
     featured: { title: { en: "Featured care", ar: "مختارات العناية" }, layout: "grid" },
     categories: { title: { en: "Shop by category", ar: "تسوّق حسب الفئة" } },
-    order: ["hero", "service_list", "booking_cta", "banner_1", "category_grid", "featured", "banner_2", "features", "contact"],
+    order: ["hero", "service_list", "banner_1", "category_grid", "featured", "banner_2", "features", "contact"],
   },
   services: {
     id: "services", name: { en: "Services", ar: "خدمات" }, art: "services", accent: "#1E4E8C",
@@ -70,7 +70,7 @@ export const SEDRA_PRESETS: Record<PresetId, SedraPreset> = {
     images: { hero: "services-hero", banners: [{ name: "services-banner-1", title: { en: "A calm place to start", ar: "مكان هادئ للبدء" } }, { name: "services-banner-2", title: { en: "Bright and welcoming", ar: "مكان مشرق ومرحّب" } }] },
     featured: { title: { en: "Products", ar: "منتجات" }, layout: "grid" },
     categories: { title: { en: "Browse", ar: "تصفّح" } },
-    order: ["hero", "service_list", "booking_cta", "banner_1", "featured", "banner_2", "features", "contact"],
+    order: ["hero", "service_list", "banner_1", "featured", "banner_2", "features", "contact"],
   },
   fashion: {
     id: "fashion", name: { en: "Fashion", ar: "أزياء" }, art: "fashion", accent: "#44403C",
@@ -141,9 +141,8 @@ export function sedraSections(p: SedraPreset, f: SedraFacts): any[] {
       const c = f.categories[0]
       if (f.productCount && c) out.push({ type: "product_collection", title: c.name, category_id: c.id, limit: 8, layout: "carousel", cta: { label: { en: "View all", ar: "عرض الكل" }, href: `/products?category=${encodeURIComponent(c.id)}` } })
     } else if (kind === "service_list") {
-      if (f.reservations) out.push({ type: "service_list", limit: 8 })
-    } else if (kind === "booking_cta") {
-      if (f.reservations) out.push({ type: "booking_cta", anchor: "book", title: { en: "Book an appointment", ar: "احجز موعدًا" } })
+      // The list carries its own booking action; the anchor is the hero button's target.
+      if (f.reservations) out.push({ type: "service_list", anchor: "book", limit: 8 })
     } else if (kind === "cta_band") {
       if (f.reachable) out.push({ type: "cta_band", title: { en: "Questions before you order?", ar: "لديك سؤال قبل الطلب؟" }, text: { en: "Message us and we will help.", ar: "راسلنا وسنساعدك." }, cta: { label: { en: "Contact us", ar: "تواصل معنا" }, href: "/#contact" } })
     } else if (kind === "contact") {
