@@ -65,14 +65,27 @@ export async function testActivityHiddenFrom(c: C, actor: Actor | null | undefin
  * person (platform administrator or owner) is dropped. Other businesses: everyone stays.
  */
 export async function recipientsAllowedFor(c: C, tenantId: string | null | undefined, userIds: string[]): Promise<string[]> {
-  if (!tenantId || !userIds.length) return userIds
-  if (!(await isTestTenantId(c, tenantId))) return userIds
+  return (await recipientsAllowedWithStats(c, tenantId, userIds)).ids
+}
+
+/** Same as recipientsAllowedFor, plus counts for the one-line log (test business only; never ids or addresses). */
+export async function recipientsAllowedWithStats(c: C, tenantId: string | null | undefined, userIds: string[]): Promise<{ ids: string[]; isTest: boolean; kept: number; dropped: number; adminsInInput: number }> {
+  const none = { ids: userIds, isTest: false, kept: userIds.length, dropped: 0, adminsInInput: 0 }
+  if (!tenantId || !userIds.length) return none
+  if (!(await isTestTenantId(c, tenantId))) return none
+  let adminsInInput = 0
+  try {
+    const admins = await c.resolve(TENANT_MODULE).listPlatformAdmins({}, { take: 200 })
+    const set = new Set<string>(admins.map((a: any) => a.user_id))
+    adminsInInput = userIds.filter((id) => set.has(id)).length
+  } catch { /* count only */ }
   const { rows } = await pg(c).raw(
     `select u.id from "user" u where u.id in (${userIds.map(() => "?").join(", ")}) and coalesce(u.metadata->>'sedra_qa_identity', 'false') = 'true'`,
     userIds
   )
   const qa = new Set<string>(rows.map((r: any) => r.id))
-  return userIds.filter((id) => qa.has(id))
+  const ids = userIds.filter((id) => qa.has(id))
+  return { ids, isTest: true, kept: ids.length, dropped: userIds.length - ids.length, adminsInInput }
 }
 
 /* ---------------- Approvals feed (GET /sedra/app/approvals, /me badge, admin API) ---------------- */

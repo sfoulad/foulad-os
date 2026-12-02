@@ -4,7 +4,7 @@ import http2 from "http2"
 import jwt from "jsonwebtoken"
 import { APP_ACCESS_MODULE } from "../../modules/app-access"
 import { TENANT_MODULE } from "../../modules/tenant"
-import { isTestTenantId, recipientsAllowedFor } from "./qa-visibility"
+import { isTestTenantId, recipientsAllowedWithStats } from "./qa-visibility"
 
 /**
  * Apple Push Notification service (token-based auth, HTTP/2). Configure:
@@ -72,7 +72,11 @@ export async function notifyUsers(container: any, userIds: string[], input: Noti
   const n = await enrich(container, input)
   // Test-business activity reaches QA identities only (qa-visibility.ts); account-level and platform alerts are unaffected.
   if (n.tenant_id && !ACCOUNT_LEVEL_TYPES.has(String(n.data.type))) {
-    try { ids = await recipientsAllowedFor(container, n.tenant_id, ids) } catch { ids = [] }
+    try {
+      const r = await recipientsAllowedWithStats(container, n.tenant_id, ids)
+      ids = r.ids
+      if (r.isTest) logger.info(`[sedra] qa-isolation notify tenant=${n.tenant_id} type=${n.data.type ?? "general"} kept=${r.kept} dropped=${r.dropped} admins_in_input=${r.adminsInInput}`)
+    } catch { ids = [] }
     if (!ids.length) return { sent: 0 }
   }
   const access = container.resolve(APP_ACCESS_MODULE)

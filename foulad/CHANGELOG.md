@@ -7,6 +7,7 @@
 - Same rule everywhere a real person sees approvals or QA activity: `/me` `pending_approvals` (equals what the list shows), the Medusa admin approvals API, notifications (recipientsFor no longer adds platform administrators for a test business; push and inbox for approvals and every other test-business item; the inbox, unread count and summary hide stored ones), `reports.daily_briefing`, the Living Office approvals summary, the business brief, and the MCP/agent `approvals.list` (a non-QA credential gets an empty list for a test business).
 - New job `foulad-expire-test-approvals` (every 30 minutes): pending approvals on test businesses older than 2 hours become `expired`, with an audit row each (`approvals.expire_test`). Real businesses are never touched.
 - Test hygiene: the e2e suites (`app`, `core`, `merchant-ai`, `offline-payments`, `purchase-journey`, `payments`, `website-editing`) reject, as the QA owner and with a reason, every approval they created (`tools/e2e/lib/approval-cleanup.mjs`).
+- `notifyUsers` logs one info line per test-business item with counts only: `[sedra] qa-isolation notify tenant=<id> type=<type> kept=<n> dropped=<n> admins_in_input=<n>`.
 - `GET /sedra/app/admin/approvals?include_test=1` is removed (the parameter is ignored): QA approvals are reachable through QA sessions only, never by a platform administrator.
 - `/me` `pending_approvals` for a platform administrator now counts every pending approval of a real business, including one requested by a QA credential.
 
