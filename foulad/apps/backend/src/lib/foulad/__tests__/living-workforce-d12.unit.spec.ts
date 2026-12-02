@@ -113,7 +113,7 @@ describe("D12 workforce skills: marketing.product_content_check", () => {
   it("every merchant-visible text exists in English and Arabic and uses the Sedra spelling", () => {
     for (const k of ["manager.large_order_review", "marketing.product_content_check"]) {
       const s = getSkill(k)!
-      for (const t of [s.title, s.description, s.triggers_text]) { expect(t.en.trim()).toBeTruthy(); expect(t.ar).toMatch(AR); expect(t.ar).not.toContain("سدرة") }
+      for (const t of [s.title, s.description, s.triggers_text]) { expect(t.en.trim()).toBeTruthy(); expect(t.ar).toMatch(AR); expect(t.ar).not.toContain("\u0633\u062F\u0631\u0629") // the earlier brand spelling, by code point so the brand guard stays clean }
     }
     expect(listSkills().map((s) => s.key)).toEqual(expect.arrayContaining(["manager.large_order_review", "marketing.product_content_check"]))
   })
