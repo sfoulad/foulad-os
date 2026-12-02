@@ -31,6 +31,10 @@
 
 - Additive: `POST /sedra/app/notifications/archive { ids?, all?, tenant_id?, specialist?, before?, include_action_required? }` (and `/foulad/...`) returns `{ archived }`. It soft-deletes only the caller's own inbox items, which then leave `GET /notifications`, `unread_count` and `/notifications/summary`. Unresolved action-required items (pending approvals) are skipped unless `include_action_required: true`. Idempotent; another person's ids match nothing. Sedra Apple device tests can start from a known inbox.
 
+## Unreleased (D12: product text validation target)
+
+- Additive capability `catalog.products.validate_text` (read-only, operator, vendor-aware, MCP yes): validates a drafted product title or description (English and Arabic) without saving: plain text only, limits, advisory warnings, `changes` against an existing product, `normalized_patch` for `catalog.products.update`. Prerequisite of `marketing.product_description_draft@1` (Sedra Apple Build 16+). Contract: `docs/contracts/product-text-validation.md`. `docs/mcp-coverage.md` regenerated (249 capabilities; only the new row and the totals changed).
+
 ## Unreleased (owner-approved test cart clean-up, report first)
 
 - Run-once migration script `foulad-test-carts-cleanup-2026-12-02` for the six abandoned test carts a storefront assessment left on Foulad Store on 2026-12-02. First deploy only reports (empty approved list): per candidate cart it logs the id, created_at, line-item count, product handles and the booleans of the real-data proof (email null or `@example.com`, no customer, phones null or the fake number), plus `foulad-test-carts-cleanup: candidates=N verified=N approved=N applied=N`. It never logs an email, phone or address. A later apply step (new script name, explicit approved ids) soft-deletes only verified, approved carts; more than 10 candidates is refused.
