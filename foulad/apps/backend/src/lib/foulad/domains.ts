@@ -47,7 +47,7 @@ const MSG: Record<DomainState, { en: string; ar: string; severity: Status["sever
   preview: { en: "Preview address (not a public domain)", ar: "عنوان معاينة", severity: "none", action: null },
   unconfigured: { en: "Domain added but not set up yet", ar: "تمت إضافة النطاق ولم يُضبط بعد", severity: "info", action: "Follow the DNS instructions, then run a check" },
   pending_verification: { en: "Waiting for DNS verification", ar: "بانتظار التحقق من DNS", severity: "info", action: "Add the TXT and CNAME records shown in the domain instructions, then run a check" },
-  dns_failure: { en: "Domain does not point to Sedra", ar: "النطاق لا يشير إلى سدرة", severity: "warning", action: "Check the DNS records at the domain registrar" },
+  dns_failure: { en: "Domain does not point to Sedra", ar: "النطاق لا يشير إلى سيدرا", severity: "warning", action: "Check the DNS records at the domain registrar" },
   https_failure: { en: "Domain resolves but HTTPS fails", ar: "النطاق يعمل لكن HTTPS لا يعمل", severity: "critical", action: "Check the certificate status; if it persists, contact Sedra support" },
   internal_test: { en: "Development or test hostname (ignored)", ar: "اسم نطاق للتطوير أو الاختبار (متجاهل)", severity: "none", action: null },
 }

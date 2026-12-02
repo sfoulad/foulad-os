@@ -41,7 +41,7 @@ test("service list shows name, duration and price; booking CTA links to WhatsApp
   sf.backend.services = [{ id: "svc_1", name: "Haircut", name_ar: "قص شعر", duration_min: 30, price: "5.000", currency_code: "bhd" }]
   sf.backend.site = { mode: "published", config: { contact: { whatsapp: "+973 3300 0000" }, home: { sections: [{ type: "service_list" }, { type: "booking_cta", title: { en: "Book" }, service_id: "svc_1" }] } } }
   const r = await sf.get("/", { lang: "ar" })
-  assert.ok(r.text.includes("قص شعر") && r.text.includes("30 دقيقة"))
+  assert.ok(r.text.includes("قص شعر") && r.text.includes("٣٠ دقيقة"))
   assert.equal(tags(r.html, /href="https:\/\/wa\.me\/97333000000\?text=/).length, 2, "list and CTA both offer booking")
   assert.equal(tags(r.html, /href="https:\/\/wa\.me\/97333000000\?text=[^"]*%D9%82%D8%B5/).length, 1, "the CTA names its service")
   const sf2 = await storefront()
