@@ -6,11 +6,16 @@
  * structured cart delivery addresses with policy enforcement, the immutable order snapshot, merchant delivery
  * location with directions, secure expiring location sharing, MCP masking and tenant isolation.
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... node address-acceptance.mjs
+ * D15 (SEDRA_CUSTOMER_AUTH_V2=qa|1): when the server reports customer_auth_v2 for qa-shop's carts, customer email codes are
+ * closed, so the shopper signs in with a Firebase test number (and checks out signed in, as before). That needs
+ *   QA_PHONE_NUMBER (e.g. +16505550102; fallback +16505550103) and QA_PHONE_CODE (its code from the Firebase console;
+ *   keep it in the Keychain, never in the repository). Not needed when customer_auth_v2 is false (local runs).
  */
 import fs from "node:fs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import { guardSecrets, QA_PARTNER } from "./qa-allowlist.mjs"
 import crypto from "node:crypto"
+import { confirmCheckout, qaCheckoutPolicy, signInQaCustomer } from "./lib/qa-customer.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = await loadFixtures() // QA_* environment variables in production acceptance, else the SECRETS file (lib/env-fixtures.mjs)
@@ -24,9 +29,9 @@ const rid = () => crypto.randomBytes(5).toString("hex")
 let failed = 0, total = 0
 const assert = (c, m) => { if (!c) throw new Error(m) }
 async function check(name, fn) { total++; try { await fn(); console.log(`  ok   ${name}`) } catch (e) { failed++; console.log(`  FAIL ${name}: ${e.message}`) } }
-async function http(method, path, { token, pk, body, dev } = {}) {
+async function http(method, path, { token, pk, body, dev, headers } = {}) {
   for (let i = 0; ; i++) {
-    const r = await fetch(BASE + path, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(pk ? { "x-publishable-api-key": pk } : {}), ...(dev ? { "x-sedra-dev-secret": SECRET } : {}) }, body: body ? JSON.stringify(body) : undefined })
+    const r = await fetch(BASE + path, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(pk ? { "x-publishable-api-key": pk } : {}), ...(dev ? { "x-sedra-dev-secret": SECRET } : {}), ...(headers ?? {}) }, body: body ? JSON.stringify(body) : undefined })
     const j = await r.json().catch(() => null)
     if (r.status === 429 && i < 8) { await new Promise((res) => setTimeout(res, Math.min(65_000, (j?.error?.details?.retry_after_ms ?? 10_000) + 500))); continue }
     return { status: r.status, json: j }
@@ -56,6 +61,9 @@ async function stockWithHeadroom(path, token, tenant, variantId, loc, base) {
   return (row?.reserved_quantity ?? 0) + base
 }
 const ctx = {}
+// Whether the server applies D15 (signed-in checkout, no customer email sign-in) to qa-shop's carts; false keeps the old paths.
+const D15 = (await qaCheckoutPolicy({ base: BASE, publishableKey: PK, regionId: S.tenants["qa-shop"].region_id })).customer_auth_v2
+console.log(`customer_auth_v2 reported by the server: ${D15}`)
 const uniqueBuilding = () => String(800 + crypto.randomInt(0, 9000))
 
 await check("schemas: Bahrain needs building, road, block, recipient and contact number for delivery; other countries fall back", async () => {
@@ -120,9 +128,17 @@ await check("building cache: anonymous cart submissions never make a building pu
 })
 
 await check("customer address book: structured, located, ready for delivery; legacy fields kept; reusable across stores", async () => {
-  const email = `addr-${rid()}@example.com`
-  const s = await http("POST", "/sedra/customer/auth/email/start", { body: { email }, dev: true })
-  const v = await http("POST", "/sedra/customer/auth/email/verify", { body: { email, code: s.json.test_code } })
+  let v
+  if (D15) {
+    // D15: customer email codes are closed in the QA context; the QA customer signs in by phone (Firebase test number).
+    const closed = await http("POST", "/sedra/customer/auth/email/start", { pk: PK, body: { email: `addr-${rid()}@example.com` }, dev: true })
+    assert(closed.status === 403 && closed.json?.error?.details?.reason === "customer_sign_in_method_retired", `D15: email sign-in must be closed ${show(closed)}`)
+    v = { json: await signInQaCustomer({ base: BASE, publishableKey: PK }) }
+  } else {
+    const email = `addr-${rid()}@example.com`
+    const s = await http("POST", "/sedra/customer/auth/email/start", { body: { email }, dev: true })
+    v = await http("POST", "/sedra/customer/auth/email/verify", { body: { email, code: s.json.test_code } })
+  }
   ctx.cust = v.json
   const add = await http("POST", "/sedra/customer/account/addresses", { token: v.json.token, body: { label: "Home", country_code: "bh", first_name: "Layla", last_name: "QA", phone: "+97336000002", block: "322", road: "1", building: "9", flat: "3", floor: "1", instructions: "Ring twice", location: { lat: 26.2411, lng: 50.5977, confirmed: true } } })
   assert(add.status === 200, show(add))
@@ -149,10 +165,16 @@ await check("checkout: saved address reused; incomplete Bahrain delivery refused
   const opt = (await http("GET", `/store/shipping-options?cart_id=${cart.id}`, { pk: PK })).json.shipping_options.find((o) => !/-pickup/.test(o.type?.code ?? "") && !o.data?.pickup)
   await http("POST", `/store/carts/${cart.id}/shipping-methods`, { token: ctx.cust.token, pk: PK, body: { option_id: opt.id } })
   const pc = (await http("POST", "/store/payment-collections", { token: ctx.cust.token, pk: PK, body: { cart_id: cart.id } })).json.payment_collection
-  await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { token: ctx.cust.token, pk: PK, body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
+  // D15: the signed-in customer confirms the revalidated cart; the token goes on the payment session and on completion.
+  const ch = D15 ? (await confirmCheckout({ base: BASE, publishableKey: PK, cartId: cart.id, token: ctx.cust.token })).headers : undefined
+  if (D15) {
+    const guest = await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { pk: PK, body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
+    assert(guest.status === 401 && guest.json?.code === "sign_in_required", `D15: a guest payment session must be refused with sign_in_required ${show(guest)}`)
+  }
+  await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { token: ctx.cust.token, pk: PK, headers: ch, body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
   if (IS_ADMIN) {
     await pol("delivery_address_enforcement", "enforce")
-    const refused = await http("POST", `/store/carts/${cart.id}/complete`, { token: ctx.cust.token, pk: PK })
+    const refused = await http("POST", `/store/carts/${cart.id}/complete`, { token: ctx.cust.token, pk: PK, headers: ch })
     assert(refused.status === 400 && JSON.stringify(refused.json).includes("delivery_address_incomplete"), show(refused))
     const strict = await http("POST", `/store/sedra/carts/${cart.id}/delivery-address`, { token: ctx.cust.token, pk: PK, body: { address: { country_code: "bh", block: "322" } } })
     assert(strict.status === 400 && strict.json.error.details.reason === "delivery_address_incomplete", show(strict))
@@ -161,7 +183,7 @@ await check("checkout: saved address reused; incomplete Bahrain delivery refused
   assert(saved.status === 200 && saved.json.ok && saved.json.address.flat === "3", show(saved))
   const other = await http("POST", `/store/sedra/carts/${cart.id}/delivery-address`, { pk: PK, body: { address_id: ctx.addressId } })
   assert(other.status === 401, "a saved address needs its owner signed in")
-  const done = await http("POST", `/store/carts/${cart.id}/complete`, { token: ctx.cust.token, pk: PK })
+  const done = await http("POST", `/store/carts/${cart.id}/complete`, { token: ctx.cust.token, pk: PK, headers: ch })
   assert(done.json?.type === "order" && done.json.order?.id, show(done))
   ctx.order = done.json.order
   await pol("delivery_address_enforcement", "warn")

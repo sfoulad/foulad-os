@@ -47,6 +47,8 @@ setup checklist and the commercial lock are specified in [merchant-onboarding.md
 public `/store/sedra/verification`. Self-service provisioning replaces the waiting list as the primary path; the
 waiting list below keeps working.
 
+Phone App Check (shopper `/sedra/customer/auth/phone/start` and `verify`): a fictional test number in a QA context (qa mode, a test business's key or a signed QA link) needs no `X-Firebase-AppCheck` token; a token that is sent is still verified, and real numbers, merchant sign-in and non-QA contexts still require it.
+
 ## Seller waiting list
 
 | Endpoint | Purpose |
