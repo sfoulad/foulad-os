@@ -8,6 +8,7 @@ import { buildDashboard } from "../dashboard"
 import { commissionsReport, merchantMarketplaceSales, parseFilters, periodView, salesReport, salesTransactions } from "../reporting"
 import { findOrderIds } from "../order-queries"
 import { reconcile } from "../reconciliation"
+import { offsetFrom } from "../paging"
 import { getSite, publicSite } from "../website"
 import { availabilityView } from "../website-availability"
 import { websiteUrl } from "../website-address"
@@ -222,12 +223,12 @@ defineCapability({
 defineCapability({
   name: "finance.reconciliation",
   title: "Gateway reconciliation",
-  description: "Compares online gateway payments with the provider's own records for a period and lists differences that need attention. Offline payments are not part of this check (use finance.offline_summary and payments.records.list).",
+  description: "Compares online gateway payments with the provider's own records for a period and lists differences that need attention, newest first. Paged: count is every gateway payment in the period; pass next_cursor back as cursor for the next page (null on the last page). Offline payments are not part of this check (use finance.offline_summary and payments.records.list).",
   action: "read", scope: "reports:read", minRole: "manager", tenantScoped: true,
-  input: z.object({ from: iso.optional(), to: iso.optional(), limit: z.number().int().min(1).max(100).default(50) }).strict(),
+  input: z.object({ from: iso.optional(), to: iso.optional(), limit: z.number().int().min(1).max(100).default(50), cursor: z.string().max(40).optional().describe("next_cursor from the previous page") }).strict(),
   handler: async (ctx, i) => {
     const to = i.to ? new Date(i.to) : new Date(), from = i.from ? new Date(i.from) : new Date(to.getTime() - 30 * 864e5)
-    return reconcile(ctx.container, ctx.tenantId!, { from, to, limit: i.limit })
+    return reconcile(ctx.container, ctx.tenantId!, { from, to, limit: i.limit, offset: offsetFrom(i) })
   },
 })
 

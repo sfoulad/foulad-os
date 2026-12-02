@@ -197,7 +197,7 @@ Totals: 238 merchant capabilities; 215 available to AI (31 only as approvals or 
 | payments | `payments.accounts.list` | yes (`GET payments/accounts`, `GET payments/accounts/[id]/events`) | yes | yes | manager | - | - | gateways-sandbox, payments |
 | payments | `payments.confirm` | yes (invoke) | yes | proposal | viewer + payments.confirm (default manager) | AI: approval, runs as the approving person | - | offline-payments |
 | payments | `payments.offline_methods.get` | yes (`GET payments/offline-methods`) | yes | yes | viewer | - | - | merchant-ai |
-| payments | `payments.offline_methods.set` | yes (`POST payments/offline-methods`) | yes | proposal | owner (AI: manager seat) | AI: approval decided by an owner, runs as that owner; bank details never from AI; dry_run + idempotency | - | merchant-ai, offline-payments |
+| payments | `payments.offline_methods.set` | yes (`POST payments/offline-methods`) | yes | proposal | manager | AI: approval, runs as the approving person | - | merchant-ai, offline-payments |
 | payments | `payments.record` | yes (invoke) | yes | proposal | viewer + payments.record (default manager) | AI: approval, runs as the approving person | - | merchant-ai, offline-payments, purchase-journey |
 | payments | `payments.records.attach` | yes (invoke) | yes | no (exempt) | viewer + payments.record (default manager) | dry_run + idempotency | Payment receipts are private documents downloaded by authorized staff in the Sedra app. | offline-payments |
 | payments | `payments.records.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, offline-payments |
@@ -246,8 +246,8 @@ Totals: 238 merchant capabilities; 215 available to AI (31 only as approvals or 
 | website | `website.themes.favourite` | yes (`PUT website/themes/[id]/favourite`, `DELETE website/themes/[id]/favourite`) | yes | no (exempt) | viewer | dry_run + idempotency | Favourite themes are a person's own shortlist in the Sedra app; AI assistants browse themes with website.themes.list and website.themes.get. | - |
 | website | `website.themes.get` | yes (`GET website/themes/[id]`) | yes | yes | viewer | - | - | - |
 | website | `website.themes.list` | yes (`GET website/themes`) | yes | yes | viewer | - | - | - |
-| website | `website.update_draft` | yes (`POST website/draft`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai |
 | website | `website.unpublish` | yes (`POST website/unpublish`) | yes | approval | manager | AI: approval | - | app |
+| website | `website.update_draft` | yes (`POST website/draft`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai |
 | website | `website.validate_draft` | yes (`POST website/validate`) | yes | yes | manager | - | - | - |
 | website | `website.versions.list` | yes (`GET website/versions`) | yes | yes | viewer | - | - | merchant-ai |
 
