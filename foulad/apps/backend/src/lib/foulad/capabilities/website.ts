@@ -6,6 +6,7 @@ import { getSite, publish, unpublish, unpublishPreview, republish, republishPrev
 import { ASSISTED_BY, isAiAssisted, type AssistedBy } from "../apple-fm/shapes"
 import { professionalDraft } from "../website-templates"
 import { manifestOf } from "../themes"
+import { editingContract } from "../apple-fm/contract"
 import { cancelSchedule, getSchedule, getTheme, listThemes, schedulePublish, setFavourite } from "../theme-store"
 import { FouladError } from "../errors"
 import { WEBSITE_MODULE } from "../../../modules/website"
@@ -38,25 +39,31 @@ defineCapability({
   },
 })
 
+/**
+ * ONE validation outcome for update_draft: the dry run and the handler both use `draftOutcome`, which is exactly what
+ * website.validate_draft returns (valid, issues = errors, warnings, normalized_patch, limits, draft_revision).
+ */
+export async function draftOutcome(ctx: any, i: { patch: Record<string, unknown>; theme_id?: string; if_revision?: string; assisted_by?: AssistedBy }) {
+  const assisted = effectiveAssistedBy(ctx.actor, i.assisted_by) ?? "manual"
+  return validateDraft(ctx.container, ctx.tenantId!, { patch: i.patch, theme_id: i.theme_id, if_revision: i.if_revision, assisted_by: assisted }, { vendorId: ctx.vendorId })
+}
+
 defineCapability({
   name: "website.update_draft", title: "Edit the website draft",
-  description: "Updates the website DRAFT in one validated step (top-level keys replace: branding, announcement, seo, contact, social, navigation, footer, home, pages; optional theme_id). A complete redesign is one call with several keys. Read website.schema for every section, field and animation. Pass if_revision (from website.get) so a concurrent edit in the Sedra app is never overwritten (409 revision_conflict). Only https links; nothing is published. Supports dry_run.",
+  description: "Updates the website DRAFT in one validated step; nothing is live and nothing is published (publishing is website.publish, an approval a person gives once). AI assistants may change content and presentation directly: announcement, seo, home, pages, branding (colours, fonts, radius, header, motion; merged one level deep so send only what changes), navigation and footer; optional theme_id. A complete redesign is one call with several keys. The business name, logo, favicon, contact details, opening hours and social links belong to the business profile (business.profile.update) and are refused here for AI (profile_owned_key). Read website.schema first: every section, field, media field, animation, the mandatory rules (errors) and the advisory mobile-first recommendations (warnings), and every validation code. Pass if_revision (from website.get) so a concurrent edit is never overwritten (409 revision_conflict). dry_run returns the same outcome as website.validate_draft: valid, issues (errors), warnings, normalized_patch. A change with issues is refused (400 draft_validation_failed); warnings are saved.",
   action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({ theme_id: z.string().optional(), patch: z.record(z.string(), z.unknown()), if_revision: z.string().max(32).optional(), assisted_by: z.enum(ASSISTED_BY).optional() }).strict(),
   preview: async (ctx, i) => {
-    const s = await getSite(ctx.container, ctx.tenantId!)
-    const merged = SiteConfig.safeParse({ ...s.draft, ...i.patch })
-    const out: any = { valid: merged.success, errors: merged.success ? null : merged.error.issues.slice(0, 20).map((x) => ({ path: x.path.join("."), message: x.message })), changes_keys: Object.keys(i.patch), revision_matches: !i.if_revision || i.if_revision === draftRevision(s.draft) }
-    // Additive (2026-12-01): AI-assisted changes also get the full validation (website.validate_draft).
-    const assisted = effectiveAssistedBy(ctx.actor, i.assisted_by)
-    if (isAiAssisted(assisted)) out.validation = await validateDraft(ctx.container, ctx.tenantId!, { patch: i.patch, theme_id: i.theme_id, if_revision: i.if_revision, assisted_by: assisted }, { vendorId: ctx.vendorId })
-    return out
+    const v = await draftOutcome(ctx, i)
+    // `errors` and `validation` are kept for earlier callers: they restate `issues`, `valid` and `warnings`.
+    return { ...v, changes_keys: Object.keys(i.patch), errors: v.valid ? null : v.issues.map((x) => ({ path: x.pointer.replace(/^\//, "").replace(/\//g, "."), message: x.message })), validation: { valid: v.valid, issues: v.issues, warnings: v.warnings } }
   },
   handler: async (ctx, i) => {
+    const v = await draftOutcome(ctx, i)
+    if (!v.valid) throw new FouladError("invalid_input", "The website change did not pass validation", { reason: "draft_validation_failed", issues: v.issues, warnings: v.warnings })
     const assisted = effectiveAssistedBy(ctx.actor, i.assisted_by)
-    const patch = await assistedPatch(ctx.container, ctx.tenantId!, { ...i, assisted_by: assisted }, ctx.vendorId)
-    const r = await updateDraft(ctx.container, ctx.tenantId!, patch, i.theme_id, i.if_revision, { ...changedBy(ctx), ...(assisted ? { assisted_by: assisted } : {}) })
-    return { theme_id: r.site.theme_id, warnings: r.warnings, draft_revision: r.revision }
+    const r = await updateDraft(ctx.container, ctx.tenantId!, v.normalized_patch as Record<string, unknown>, i.theme_id, i.if_revision, { ...changedBy(ctx), ...(assisted ? { assisted_by: assisted } : {}) })
+    return { theme_id: r.site.theme_id, warnings: r.warnings, validation_warnings: v.warnings, draft_revision: r.revision }
   },
 })
 
@@ -106,9 +113,9 @@ const FONTS = { latin: ["Figtree", "Inter", "DM Sans", "Playfair Display", "Lora
 defineCapability({
   name: "website.schema",
   title: "Website design schema",
-  description: "Everything needed to design a website without guessing: the JSON schema of the website configuration, every section type with its fields, themes with default design tokens and supported sections, fonts, animations (CSS only, respecting reduced motion) and feature icons. Read this before a redesign.",
+  description: "Everything needed to design a website without guessing: the JSON schema of the website configuration, every section type with its fields, themes with default design tokens and supported sections, fonts, animations (CSS only, respecting reduced motion), feature icons, and the editing contract (which keys AI may change in the draft, the mandatory rules that are errors, the advisory mobile-first recommendations that are warnings, media fields and every validation code). Read this before a redesign.",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: false,
-  input: z.object({ part: z.enum(["all", "config", "sections", "themes"]).default("all") }).strict(),
+  input: z.object({ part: z.enum(["all", "config", "sections", "themes", "contract"]).default("all") }).strict(),
   handler: async (_ctx, i) => {
     const js = (x: any) => { const o: any = z.toJSONSchema(x, { target: "draft-2020-12", io: "input" }); delete o.$schema; return o }
     const out: any = {
@@ -123,6 +130,8 @@ defineCapability({
     })
     if (i.part === "all" || i.part === "sections") out.sections = js(Section)
     if (i.part === "all" || i.part === "config") out.config = js(SiteConfig)
+    // Additive: the AI editing contract (docs/contracts/website-editing.md): keys, mandatory rules, advisory recommendations, codes.
+    if (i.part === "all" || i.part === "contract") out.editing_contract = editingContract()
     return out
   },
 })
