@@ -7,6 +7,7 @@ import { resolveRender, variantClasses, type RenderModel } from "./theme"
 import { VARIANT_CSS } from "./theme-css"
 import { CampaignBar, campaignCss, liveCampaign } from "./campaign"
 import { contrast, onColor, parseColor, readableOn, toHex } from "./contrast"
+import { alternates, canonicalPath, clip, defaultLocaleOf, variantUrl } from "./seo"
 
 export type Ctx = { tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean; verification?: any; business?: any; render?: RenderModel; campaignPreview?: boolean }
 
@@ -169,6 +170,7 @@ body.motion-expressive .anim,body.motion-expressive .anim-stagger>*>*{animation-
 header.site:not(.sticky){position:relative}.menu>summary{list-style:none;cursor:pointer}.menu>summary::-webkit-details-marker{display:none}.menu-panel{position:absolute;inset-inline:0;top:100%;z-index:30;display:flex;flex-direction:column;padding:4px 16px 12px;background:var(--bg);color:var(--text);border-bottom:1px solid var(--line);box-shadow:0 12px 24px rgba(0,0,0,.12)}.menu-panel a{display:flex;align-items:center;min-height:48px;text-decoration:none;border-bottom:1px solid var(--line);font-size:16px}.menu-panel a:last-child{border-bottom:0}
 header.site .logo{display:inline-flex;align-items:center;min-height:44px}footer.site a{display:inline-flex;align-items:center;min-height:44px}.faq summary,.ship summary{padding-block:10px;line-height:24px;box-sizing:border-box}.linkish{min-height:44px;min-width:44px;padding-block:10px}
 input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select{min-height:44px;box-sizing:border-box}
+.pager{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:28px 0}.check{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin:0;font-weight:400}.check input{width:auto;min-height:0}
 .related{margin:36px 0 104px}.related h2{margin:0 0 14px;font-size:clamp(20px,3.5vw,26px)}
 .state{max-width:560px;margin:0 auto;padding:clamp(28px,7vw,72px) 0;display:grid;gap:14px;justify-items:start}.state h1,.state h2{margin:0;font-size:clamp(24px,4.5vw,34px);line-height:1.25}.state p{margin:0;color:var(--muted);font-size:17px}.state .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.state .sug{margin:6px 0 0}.state-note{padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
 `
@@ -183,7 +185,7 @@ const I = {
   grid: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></svg>,
 }
 
-export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?: object; children?: Child; canonical?: string; noindex?: boolean }> = ({ ctx, title, description, jsonLd, children, canonical, noindex }) => {
+export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?: object | object[]; children?: Child; canonical?: string; noindex?: boolean; ogImage?: string | null; ogType?: string }> = ({ ctx, title, description, jsonLd, children, canonical, noindex, ogImage: pageImage, ogType }) => {
   const tn = ctx.tenant
   // Design tokens and variants come from the site resolver (theme manifest, then the website configuration being
   // shown: published, or the draft in a preview).
@@ -197,10 +199,21 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
   const logo = site ? localizedName(ctx) : tx(ctx.locale, ctx.business?.trading_name) || (theme.logo_text?.[ctx.locale] ?? tn.name)
   const logoUrl = site?.branding?.logo_url ?? ctx.business?.logo_url ?? null
   const announce = site ? tx(ctx.locale, site.announcement) : tn.content?.announcement?.[ctx.locale]
-  const ogImage = site?.seo?.image_url ?? null
+  // Sharing image: the page's own (a product photo), else the site's sharing image, else the logo.
+  const absolute = (u: string | null | undefined) => (u ? (/^https?:\/\//.test(u) ? u : u.startsWith("//") ? `https:${u}` : ctx.origin + (u.startsWith("/") ? u : `/${u}`)) : null)
+  const ogImage = absolute(pageImage) ?? absolute(site?.seo?.image_url) ?? absolute(logoUrl)
+  // Language variants: the default language at the clean address, the other at ?lang=; each declares itself canonical.
+  const defLocale = defaultLocaleOf(tn)
+  const canon = canonicalPath(ctx.path)
+  const canonicalHref = canonical ?? variantUrl(ctx.origin, canon, ctx.locale, defLocale)
   // Every title names the store (once): pages that already carry the store name are left as they are.
   const storeNames = [tn.name, tn.name_ar, localizedName(ctx)].filter(Boolean) as string[]
   const fullTitle = storeNames.some((n) => title.includes(n)) ? title : `${title} · ${localizedName(ctx)}`
+  // A page without a merchant-written description gets a generated one from its own title and the store name.
+  const generated = ctx.t.seo_fallback.replace("{t}", title.split(" · ")[0]).replace("{s}", localizedName(ctx))
+  const given = clip(description)
+  const metaDescription = given.length >= 25 ? given : clip(given ? `${given.replace(/[.\s]+$/, "")}. ${generated}` : generated)
+  const iconHref = site?.branding?.favicon_url || ctx.business?.favicon_url || `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="${theme.colors?.primary ?? "#111827"}"/><text x="16" y="22.5" font-size="19" font-family="sans-serif" font-weight="700" text-anchor="middle" fill="#fff">${[...localizedName(ctx).trim()][0]?.toUpperCase().replace(/[<>&"']/g, "") || "S"}</text></svg>`)}`
   // The campaign overlay slot (D5): rendered only while a campaign is live; otherwise nothing changes.
   const cmp = liveCampaign(r.campaign, Date.now(), ctx.campaignPreview)
   return (
@@ -211,15 +224,21 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>{fullTitle}</title>
-        {description ? <meta name="description" content={description} /> : null}
+        <meta name="description" content={metaDescription} />
         <meta property="og:title" content={fullTitle} />
         <meta property="og:site_name" content={tn.name} />
-        {description ? <meta property="og:description" content={description} /> : null}
-        <link rel="canonical" href={canonical ?? ctx.origin + ctx.path} />
-        <link rel="alternate" hreflang="en" href={`${ctx.origin}${ctx.path}${ctx.path.includes("?") ? "&" : "?"}lang=en`} />
-        <link rel="alternate" hreflang="ar" href={`${ctx.origin}${ctx.path}${ctx.path.includes("?") ? "&" : "?"}lang=ar`} />
+        <meta property="og:description" content={metaDescription} />
+        <meta property="og:type" content={ogType ?? "website"} />
+        <meta property="og:url" content={canonicalHref} />
+        <meta property="og:locale" content={ctx.locale === "ar" ? "ar_BH" : "en_BH"} />
         {ogImage ? <meta property="og:image" content={ogImage} /> : null}
-        {site?.branding?.favicon_url || ctx.business?.favicon_url ? <link rel="icon" href={site?.branding?.favicon_url || ctx.business.favicon_url} /> : null}
+        <meta name="twitter:card" content={ogImage ? "summary_large_image" : "summary"} />
+        <meta name="twitter:title" content={fullTitle} />
+        <meta name="twitter:description" content={metaDescription} />
+        {ogImage ? <meta name="twitter:image" content={ogImage} /> : null}
+        <link rel="canonical" href={canonicalHref} />
+        {alternates(ctx.origin, canon, defLocale).map((a) => <link rel="alternate" hreflang={a.hreflang} href={a.href} />)}
+        <link rel="icon" href={iconHref} />
         {ctx.preview || noindex ? <meta name="robots" content="noindex" /> : null}
         <meta name="theme-color" content={theme.colors?.primary ?? "#111827"} />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -227,7 +246,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         {fonts.length ? <link rel="stylesheet" href={`https://fonts.googleapis.com/css2?${fonts.map((f) => `family=${f}`).join("&")}&display=swap`} /> : null}
         <style>{raw(themeCss(theme, r.headingArabic) + BASE_CSS + (hasVariants ? "\n" + VARIANT_CSS : ""))}</style>
         {cmp ? <style>{raw(campaignCss(cmp, theme.colors?.accent))}</style> : null}
-        {jsonLd ? <script type="application/ld+json">{raw(JSON.stringify(jsonLd).replace(/</g, "\\u003c"))}</script> : null}
+        {(Array.isArray(jsonLd) ? jsonLd : jsonLd ? [jsonLd] : []).map((j) => <script type="application/ld+json">{raw(JSON.stringify(j).replace(/</g, "\\u003c"))}</script>)}
       </head>
       <body class={`layout-${theme.layout ?? "grid"} motion-${theme.motion ?? "subtle"}${variantClasses(r.variants)}`}>
         <a class="skip" href="#main">{ctx.t.skip}</a>

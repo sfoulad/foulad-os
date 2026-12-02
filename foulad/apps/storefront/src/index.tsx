@@ -19,6 +19,9 @@ import { safeLocalPath } from "./safe-path"
 import { checkoutNotice } from "./checkout-notice"
 import { OfflinePage, offlineExempt, storeName, type Unavailable } from "./offline"
 import { cartTotalsNote, priceBasis, shippingChosen } from "./totals"
+import { pageOf, parsePage, parseSort, sortListing } from "./listing"
+import { alternates, clip, defaultLocaleOf, publicPath, variantUrl } from "./seo"
+import { breadcrumbJsonLd, compact, productJsonLd } from "./jsonld"
 
 type C = Context<{ Bindings: Env }>
 /**
@@ -112,7 +115,7 @@ async function context(c: C) {
   if (cart === CART_FAILED) deleteCookie(c, "fos_cart", { path: "/" })
   else if (cart) cartCount = ((cart as any).items ?? []).reduce((s: number, i: any) => s + Number(i.quantity), 0)
   const url = new URL(c.req.url)
-  const ctx: Ctx = { tenant, locale, t: t(locale), path: url.pathname + url.search, cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview", verification, business: site?.business ?? null, render: resolveRender(tenant, site), ...(campaignToken && site?.campaign ? { campaignPreview: true } : {}) }
+  const ctx: Ctx = { tenant, locale, t: t(locale), path: publicPath(url), cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview", verification, business: site?.business ?? null, render: resolveRender(tenant, site), ...(campaignToken && site?.campaign ? { campaignPreview: true } : {}) }
   // Website taken offline by the business (website.unpublish): every public page is the closed page (offline.tsx).
   if (site?.published_state === "unpublished" && !offlineExempt(c.req.path)) throw new StoreOffline(locale, tenant, (site as any).unavailable ?? {})
   return { store, ctx }
@@ -256,8 +259,9 @@ const sitePage = async (c: C, store: Store, ctx: Ctx, page: { title?: any; secti
   ])
   const s = ctx.site
   const seoTitle = tx(ctx.locale, page.seo?.title) || (isHome ? tx(ctx.locale, s.seo?.title) : "") || (isHome ? localizedName(ctx) : `${tx(ctx.locale, page.title)} · ${localizedName(ctx)}`)
-  const desc = tx(ctx.locale, page.seo?.description) || tx(ctx.locale, s.seo?.description) || undefined
-  const jsonLd = isHome ? { "@context": "https://schema.org", "@type": "Store", name: localizedName(ctx), url: ctx.origin, ...(s.branding?.logo_url ? { logo: s.branding.logo_url } : {}), ...(s.contact?.phone ? { telephone: s.contact.phone } : {}), ...(s.contact?.email ? { email: s.contact.email } : {}), currenciesAccepted: String(ctx.tenant.currency_code ?? "bhd").toUpperCase(), sameAs: (s.social ?? []).map((x: any) => x.url) } : undefined
+  // The site-wide description belongs to the home page; every other page without its own gets a generated, unique one.
+  const desc = tx(ctx.locale, page.seo?.description) || (isHome ? tx(ctx.locale, s.seo?.description) : "") || undefined
+  const jsonLd = isHome ? { "@context": "https://schema.org", "@type": "Store", name: localizedName(ctx), url: ctx.origin, ...(s.branding?.logo_url ? { logo: s.branding.logo_url } : {}), ...(s.contact?.phone ? { telephone: s.contact.phone } : {}), ...(s.contact?.email ? { email: s.contact.email } : {}), ...(s.contact?.address ? { address: { "@type": "PostalAddress", streetAddress: tx(ctx.locale, s.contact.address), addressCountry: "BH" } } : {}), currenciesAccepted: String(ctx.tenant.currency_code ?? "bhd").toUpperCase(), sameAs: (s.social ?? []).map((x: any) => x.url) } : undefined
   return c.html(
     <Layout ctx={ctx} title={seoTitle} description={desc} jsonLd={jsonLd}>
       {!isHome ? <h1>{tx(ctx.locale, page.title)}</h1> : null}
@@ -310,26 +314,48 @@ app.get("/", async (c) => {
   )
 })
 
+/** Products by id in the given order (Medusa reads at most 48 per call): price and live stock come with each. */
+async function productsByIds(store: Store, ctx: Ctx, ids: string[]): Promise<any[]> {
+  const chunks: string[][] = []
+  for (let i = 0; i < Math.min(ids.length, 480); i += 48) chunks.push(ids.slice(i, i + 48))
+  const got = (await Promise.all(chunks.map((ch) => store.products(ctx.tenant.region_id, { ids: ch, limit: ch.length }).then((r: any) => r.products ?? [], () => [])))).flat()
+  const byId = new Map<string, any>(got.map((p: any) => [p.id, p]))
+  return ids.map((id) => byId.get(id)).filter(Boolean)
+}
+
 app.get("/products", async (c) => {
   // Independent of the tenant: starts with context(). Caught here so a failure is never an unhandled rejection
   // while context() is awaited; the page then shows no category chips, as /search does.
-  const catsP = storeOf(c).categories().catch(() => [] as any[])
+  let catsOk = true
+  const catsP = storeOf(c).categories().catch(() => { catsOk = false; return [] as any[] })
   const { store, ctx } = await context(c)
   const q = (c.req.query("q") ?? "").slice(0, 100)
   const category = c.req.query("category") ?? ""
-  const sort = c.req.query("sort") ?? "newest"
+  const sort = parseSort(c.req.query("sort"))
+  const inStockOnly = c.req.query("in_stock") === "1"
   if (q.trim()) setCookie(c, "fos_recent", [q.trim().replace(/\|/g, " ").slice(0, 40), ...(getCookie(c, "fos_recent") ?? "").split("|").filter((x) => x && x !== q.trim())].slice(0, 6).join("|"), { ...COOKIE, maxAge: 60 * 60 * 24 * 90 })
-  const [cats, res] = await Promise.all([catsP, store.products(ctx.tenant.region_id, { q: q || undefined, category_id: category || undefined, limit: 48 })])
-  if (!q.trim() && !category && !(res.products ?? []).length && (await isEmptyStore(store, ctx))) return comingSoonPage(c, ctx)
-  let products = res.products
-  // Calculated prices are region-specific, so price sorting happens after retrieval.
-  if (sort !== "newest") products = [...products].sort((a: any, b: any) => (variantPrice(a).amount ?? 0) - (variantPrice(b).amount ?? 0))
-  if (sort === "price_high") products.reverse()
-  products = inStockFirst(products)
-  const qs = (extra: Record<string, string>) => "/products?" + new URLSearchParams({ ...(q ? { q } : {}), ...(category ? { category } : {}), ...(sort !== "newest" ? { sort } : {}), ...extra }).toString()
+  const cats = await catsP
+  // A category this store does not have is a 404, not an empty page (only when the category list was read).
+  if (category && catsOk && !cats.some((k: any) => k.id === category)) return errorPage(c, ctx, ctx.t.not_found, 404)
+  // Core matches Arabic and English (Arabic folded) and returns the ids; an older Core answers nothing and Medusa's own filter is used.
+  const found = await store.search(q.trim(), category || undefined)
+  let all: any[]
+  if (found) all = await productsByIds(store, ctx, found.ids)
+  else all = ((await store.products(ctx.tenant.region_id, { q: q || undefined, category_id: category || undefined, limit: 48, order: "-created_at" })).products ?? []) as any[]
+  if (!q.trim() && !category && !all.length && (await isEmptyStore(store, ctx))) return comingSoonPage(c, ctx)
+  const shown = sortListing(inStockOnly ? all.filter((p) => !isSoldOut(p)) : all, sort, (p) => variantPrice(p).amount, isSoldOut)
+  const pg = pageOf(shown, parsePage(c.req.query("page")))
+  const products = pg.items
+  const qs = (extra: Record<string, string>) => "/products?" + new URLSearchParams({ ...(q ? { q } : {}), ...(category ? { category } : {}), ...(sort !== "newest" ? { sort } : {}), ...(inStockOnly ? { in_stock: "1" } : {}), ...extra }).toString()
+  const pageHref = (n: number) => qs(n > 1 ? { page: String(n) } : {})
+  // Each category is its own page (own title, heading, description and breadcrumb); search, sort and filter views are not indexed.
+  const catRow = cats.find((k: any) => k.id === category)
+  const heading = q ? `“${q}”` : catRow ? loc(ctx.locale, catRow.name, catRow.name_ar) : ctx.t.shop
+  const pageTitle = `${q ? ctx.t.search : heading}${pg.page > 1 ? ` · ${fmt(ctx.t.page_of, pg.page, ctx.locale).replace("{t}", num(pg.pages, ctx.locale))}` : ""} · ${ctx.tenant.name}`
+  const crumbs = breadcrumbJsonLd([{ name: ctx.t.crumb_home, url: `${ctx.origin}/` }, { name: ctx.t.shop, url: `${ctx.origin}/products` }, ...(catRow ? [{ name: heading, url: `${ctx.origin}/products?category=${catRow.id}` }] : [])])
   return c.html(
-    <Layout ctx={ctx} title={`${ctx.t.shop} · ${ctx.tenant.name}`} description={ctx.tenant.content?.seo_description?.[ctx.locale]} noindex={!products.length}>
-      <section class="hero"><h1>{q ? `“${q}”` : ctx.t.shop}</h1><p>{fmt(ctx.t.results, Number(res.count ?? products.length), ctx.locale)}</p></section>
+    <Layout ctx={ctx} title={pageTitle} jsonLd={crumbs} noindex={!products.length || !!q.trim() || inStockOnly || sort !== "newest"}>
+      <section class="hero"><h1>{heading}</h1><p>{fmt(ctx.t.results, pg.total, ctx.locale)}</p></section>
       <div class="row" style="justify-content:space-between">
         <nav class="chips" aria-label={ctx.t.categories}>
           <a class={`chip ${category ? "" : "on"}`} href={qs({ category: "" }).replace(/category=&?/, "")}>{ctx.t.all}</a>
@@ -344,17 +370,25 @@ app.get("/products", async (c) => {
             <option value="price_low" selected={sort === "price_low"}>{ctx.t.price_low}</option>
             <option value="price_high" selected={sort === "price_high"}>{ctx.t.price_high}</option>
           </select>
-          <button class="btn ghost" type="submit">{ctx.t.sort}</button>
+          <label class="check"><input type="checkbox" name="in_stock" value="1" checked={inStockOnly} /> {ctx.t.in_stock_only}</label>
+          <button class="btn ghost" type="submit">{ctx.t.apply}</button>
         </form>
       </div>
       {products.length ? <h2 class="sr">{ctx.t.products}</h2> : null}
-      {products.length ? <div class="grid">{products.map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div> : q.trim() ? (
+      {products.length ? <div class="grid">{products.map((p: any) => <ProductCard p={p} ctx={ctx} />)}</div> : q.trim() || inStockOnly ? (
         <EmptyState id="no-results" level={2} heading={ctx.t.no_results_title} text={ctx.t.no_results_text} action={{ href: "/products", label: ctx.t.see_all }} secondary={{ href: "/search", label: ctx.t.search_again }}>
           {cats.length ? <nav class="chips sug" aria-label={ctx.t.browse_categories_hint}>{cats.map((k: any) => <a class="chip" href={`/products?category=${k.id}`}><bdi>{loc(ctx.locale, k.name, k.name_ar)}</bdi></a>)}</nav> : null}
         </EmptyState>
       ) : (
         <EmptyState id="empty-category" level={2} heading={ctx.t.empty_category_title} text={ctx.t.empty_category_text} action={{ href: "/products", label: ctx.t.see_all }} />
       )}
+      {pg.pages > 1 ? (
+        <nav class="pager" aria-label={ctx.t.pages}>
+          {pg.page > 1 ? <a class="btn ghost" rel="prev" href={pageHref(pg.page - 1)}>{ctx.t.prev_page}</a> : <span />}
+          <span class="muted">{fmt(ctx.t.page_of, pg.page, ctx.locale).replace("{t}", num(pg.pages, ctx.locale))}</span>
+          {pg.page < pg.pages ? <a class="btn ghost" rel="next" href={pageHref(pg.page + 1)}>{ctx.t.next_page}</a> : <span />}
+        </nav>
+      ) : null}
     </Layout>
   )
 })
@@ -398,26 +432,26 @@ app.get("/products/:handle", async (c) => {
   const groups = variantChoices(p, chosen)
   const chosenOut = !!chosen && variantStock(chosen) <= 0
   const url = `${ctx.origin}/products/${p.handle}`
-  const jsonLd = {
-    "@context": "https://schema.org",
-    "@type": "Product",
-    name: title,
-    description: desc,
-    sku: chosen?.sku,
-    image: images.length ? images : undefined,
-    brand: { "@type": "Brand", name: ctx.tenant.name },
-    offers: variants.map((v) => ({ "@type": "Offer", sku: v.sku ?? undefined, priceCurrency: String(priceOf(v).currency).toUpperCase(), price: priceOf(v).amount, availability: stockOf(v) > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock", url })),
-  }
   const cat = p.categories?.[0]
+  const catName = cat ? loc(ctx.locale, cat.name, cat.name_ar) : ""
   // Wishlist state for the heart (a real toggle with aria-pressed, SFX-25), read in the same round (private, never cached).
   const [delivery, canOrder, wish, related] = await Promise.all([deliveryP, canTakeOrders(store, ctx), ctx.loggedIn ? store.customer("GET", "/account/wishlist").catch(() => null) : null, relatedProducts(store, ctx, p)])
+  const cheapest = (delivery as any[]).filter((o) => o.kind === "delivery" && Number.isFinite(Number(o.amount))).sort((x, y) => Number(x.amount) - Number(y.amount))[0]
+  const jsonLd = [
+    productJsonLd({
+      name: title, description: clip(desc, 500), url, images, brand: ctx.tenant.name, sku: chosen?.sku, currency: String(priceOf(chosen).currency),
+      offers: variants.map((v) => ({ sku: v.sku, price: priceOf(v).amount === null ? null : Number(priceOf(v).amount), inStock: stockOf(v) > 0 })),
+      shipping: cheapest ? { amount: Number(cheapest.amount), currency: cheapest.currency_code ?? currency } : null,
+    }),
+    breadcrumbJsonLd([{ name: ctx.t.crumb_home, url: `${ctx.origin}/` }, ...(cat ? [{ name: catName, url: `${ctx.origin}/products?category=${cat.id}` }] : [{ name: ctx.t.shop, url: `${ctx.origin}/products` }]), { name: title, url }]),
+  ].filter(Boolean) as object[]
   // One sticky bar on mobile: the product's buy bar replaces the tab bar (SFX-14).
   ctx.hideTabs = true
   const saved = (wish?.items ?? []).find((x: any) => (x.product?.id ?? x.product_id) === p.id) as { id: string } | undefined
   const ar = ctx.locale === "ar"
   const soldOut = variants.every((v) => stockOf(v) <= 0)
   return c.html(
-    <Layout ctx={ctx} title={`${title} · ${ctx.tenant.name}`} description={desc} jsonLd={jsonLd} canonical={url}>
+    <Layout ctx={ctx} title={`${title} · ${ctx.tenant.name}`} description={clip(desc)} jsonLd={jsonLd} ogImage={images[0]} ogType="product">
       <div class="pdp">
         <div class="gallery-wrap">
           <div class="pgallery" role="region" aria-label={ctx.t.photos} tabindex={images.length > 1 ? 0 : undefined}>{images.length ? images.map((u, i) => <figure id={`m-${i + 1}`}><Pic src={u} alt={i === 0 ? title : fmt(ctx.t.photo_n, `${num(i + 1, ctx.locale)} / ${num(images.length, ctx.locale)}`)} eager={i === 0} sizes="(max-width: 760px) 100vw, 560px" />{images.length > 1 ? <figcaption aria-hidden="true"><bdi dir="ltr">{num(i + 1, ctx.locale)} / {num(images.length, ctx.locale)}</bdi></figcaption> : null}</figure>) : <figure class="noimg" />}</div>
@@ -1122,11 +1156,31 @@ app.get("/robots.txt", (c) => {
   return c.text(`User-agent: *\nAllow: /\nDisallow: ${p}/cart\nDisallow: ${p}/checkout\nDisallow: ${p}/account\nSitemap: ${b}/sitemap.xml\n`, 200, { "cache-control": "public, max-age=3600" })
 })
 
+/** Every published product (handle and last change) for the sitemap: catalog reads of 48, no stock, cached. */
+async function sitemapProducts(store: Store, ctx: Ctx): Promise<{ handle: string; updated_at?: string }[]> {
+  const out: { handle: string; updated_at?: string }[] = []
+  for (let offset = 0; offset < 960; offset += 48) {
+    const r = await store.catalogPage(ctx.tenant.region_id, offset, 48)
+    out.push(...r.products)
+    if (offset + 48 >= r.count || !r.products.length) break
+  }
+  return out
+}
+
 app.get("/sitemap.xml", async (c) => {
   const { store, ctx } = await context(c)
-  const res = await store.products(ctx.tenant.region_id, { limit: 200 })
-  const urls = ["/", "/products", ...res.products.map((p: any) => `/products/${p.handle}`)]
-  const xml = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${ctx.origin}${u}</loc></url>`).join("")}</urlset>`
+  const [products, cats] = await Promise.all([sitemapProducts(store, ctx), store.categories().catch(() => [] as any[])])
+  const def = defaultLocaleOf(ctx.tenant)
+  const pages = ((ctx.site?.pages ?? []) as any[]).filter((p) => p?.slug)
+  const entries: { path: string; lastmod?: string }[] = [
+    { path: "/" }, { path: "/products" },
+    ...cats.map((k: any) => ({ path: `/products?category=${k.id}` })),
+    ...pages.map((p) => ({ path: `/pages/${p.slug}` })),
+    ...products.map((p) => ({ path: `/products/${p.handle}`, lastmod: p.updated_at })),
+  ]
+  const x = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+  const day = (d?: string) => (d && /^\d{4}-\d{2}-\d{2}/.test(d) ? d.slice(0, 10) : undefined)
+  const xml = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">${entries.map((e) => `<url><loc>${x(variantUrl(ctx.origin, e.path, def, def))}</loc>${day(e.lastmod) ? `<lastmod>${day(e.lastmod)}</lastmod>` : ""}${alternates(ctx.origin, e.path, def).map((a) => `<xhtml:link rel="alternate" hreflang="${a.hreflang}" href="${x(a.href)}"/>`).join("")}</url>`).join("")}</urlset>`
   return c.body(xml, 200, { "content-type": "application/xml", "cache-control": "public, max-age=3600" })
 })
 

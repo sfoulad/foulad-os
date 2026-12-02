@@ -108,6 +108,15 @@ function respond(b, method, u, body) {
   if (p === "/sedra/customer/account/wishlist") return json({ items: b.wishlist })
   if (p === "/sedra/customer/account/addresses") return json({ addresses: [] })
   if (p.startsWith("/sedra/customer/")) return json({})
+  if (p === "/store/sedra/search") {
+    if (b.searchUnavailable) return json({ message: "Not found" }, 404)
+    // Test double for Core's Arabic-aware search (the real matching is unit-tested in the backend): folds the common Arabic variants.
+    const fold = (x) => String(x ?? "").toLowerCase().replace(/[\u064B-\u065F\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه")
+    const q = fold(u.searchParams.get("q") ?? "")
+    const cat = u.searchParams.get("category_id")
+    const hit = b.products.filter((x) => (!cat || (x.categories ?? []).some((c) => c.id === cat)) && (!q || fold(`${x.title} ${x.metadata?.title_ar ?? ""} ${x.handle}`).includes(q)))
+    return json({ product_ids: hit.map((x) => x.id), count: hit.length, truncated: false })
+  }
   if (p === "/store/products") {
     const handle = u.searchParams.get("handle")
     let list = b.products
@@ -118,7 +127,11 @@ function respond(b, method, u, body) {
     if (cats.length) list = list.filter((x) => (x.categories ?? []).some((c) => cats.includes(c.id)))
     const q = u.searchParams.get("q")
     if (q) list = list.filter((x) => x.title.includes(q))
-    return json({ products: list, count: list.length })
+    const total = list.length
+    const offset = Number(u.searchParams.get("offset") ?? 0), limit = Number(u.searchParams.get("limit") ?? 0)
+    // Like Medusa: the page is cut after the filters and `count` is the total.
+    if (limit > 0 && total > limit) list = list.slice(offset, offset + limit)
+    return json({ products: list, count: total })
   }
   const cart = /^\/store\/carts\/([^/]+)$/.exec(p)
   if (cart) {

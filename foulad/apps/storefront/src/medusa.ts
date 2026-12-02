@@ -197,6 +197,22 @@ export class Store {
     ])
     return withLiveStock(catalog, stock)
   }
+  /**
+   * Ids of the products matching `q` (Arabic and English, Arabic folded by Core), best first, optionally in one
+   * category (D16 criterion 1). Catalog data, so it may be cached. null when Core has no search route (older Core) or
+   * it fails: callers fall back to Medusa's own `q` filter.
+   */
+  search(q: string, categoryId?: string): Promise<{ ids: string[]; count: number } | null> {
+    const p = new URLSearchParams()
+    if (q) p.set("q", q)
+    if (categoryId) p.set("category_id", categoryId)
+    return this.call("GET", `/store/sedra/search${p.size ? `?${p}` : ""}`, undefined, { publicCache: true }).then((r) => (Array.isArray(r?.product_ids) ? { ids: r.product_ids as string[], count: Number(r.count ?? r.product_ids.length) } : null)).catch(() => null)
+  }
+  /** One page of the published catalog for the sitemap: handle and last change only, no stock, cached. */
+  catalogPage(regionId: string, offset: number, limit: number): Promise<{ products: { handle: string; updated_at?: string }[]; count: number }> {
+    const p = new URLSearchParams({ region_id: regionId, limit: String(limit), offset: String(offset), fields: "id,handle,updated_at", order: "-created_at" })
+    return this.call("GET", `/store/products?${p}`, undefined, { publicCache: true }).then((r) => ({ products: (r.products ?? []).filter((x: any) => x?.handle), count: Number(r.count ?? 0) }))
+  }
   /** How many products the store publishes (SFX-04). Catalog only, no stock fields, so it may be cached. */
   productCount(regionId: string) {
     const p = new URLSearchParams({ region_id: regionId, limit: "1", offset: "0", fields: "id" })
