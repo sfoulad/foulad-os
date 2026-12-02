@@ -15,6 +15,7 @@ import { resolveRender } from "./theme"
 import { CampaignSlot, SectionsWithCampaign, campaignPreviewCookieStale, featuredQuery, inStock, liveCampaign, type Campaign } from "./campaign"
 import { setCatalogImageSizes } from "./image-sizes"
 import { storeAccountRoutes, addressLine } from "./account"
+import { customerAuthV2 } from "./sign-in-methods"
 import { safeLocalPath } from "./safe-path"
 import { checkoutNotice } from "./checkout-notice"
 import { OfflinePage, offlineExempt, storeName, type Unavailable } from "./offline"
@@ -1022,7 +1023,19 @@ const authForm = (ctx: Ctx, mode: "login" | "register", err?: string, next = "")
 )
 
 storeAccountRoutes(app, { context, Layout, signIn: (c, token) => signIn(c, token) })
-app.get("/account/login", async (c) => c.html(authForm((await context(c)).ctx, "login")))
+/**
+ * Customer authentication v2 (D15): Core announces it on the providers answer. With it on, password sign-in and
+ * registration are gone for customers (Core closes the API routes too), so these pages go back to the sign-in choices.
+ */
+const passwordRetired = async (c: C, next: () => Promise<void>) => {
+  const { store } = await context(c)
+  const p = await store.customer("GET", "/auth/providers", undefined, { central: true }).catch(() => null)
+  return customerAuthV2(p) ? c.redirect("/account/login", 303) : next()
+}
+app.get("/account/register", passwordRetired)
+app.post("/account/register", passwordRetired)
+app.post("/account/login", passwordRetired)
+app.get("/account/login", passwordRetired, async (c) => c.html(authForm((await context(c)).ctx, "login")))
 /** A return path after registering (checkout's notice links here with next=/checkout); "" when absent or unsafe. */
 const registerNext = (c: C, v: unknown) => (typeof v === "string" && v ? safeLocalPath(v, new URL(c.req.url).origin, "", "") : "")
 app.get("/account/register", async (c) => c.html(authForm((await context(c)).ctx, "register", undefined, registerNext(c, c.req.query("next")))))

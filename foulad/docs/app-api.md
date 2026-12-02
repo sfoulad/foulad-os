@@ -10,6 +10,8 @@ One app, three experiences, decided by the server from the signed-in account:
 | `merchant` | Members of a business (option a) or vendor seats in a marketplace (option b) | Their businesses only; vendors see only their own products, order lines and payouts |
 | `applicant` | Anyone else | "Apply to sell" form, then the waiting-list status |
 
+**Vendor seats and business-wide routes.** A marketplace vendor seat is refused (403 `forbidden`, `details.reason: vendor_seat`) on every business-wide read: the sales and finance reports, `customers` and `customers/{id}`, `entitlements`, `modules`, `sales-channels`, `setup`, `website`, `website/versions`, `vat` and `domains/{id}/check`; every route above viewer role is refused by `tenantFor`. Vendor seats never see subscription pricing, billing or payment information: `experience` returns `entitlements.plan: null` for them (features and limits stay). Vendor-aware routes (`dashboard`, `experience`, orders, products, inventory, expenses, payouts) return the vendor's own share only (`orders.get` carries no whole-order `paid_total` / `refunded_total`).
+
 All responses are JSON, `Cache-Control: no-store`. Errors are always
 `{ "ok": false, "status": "error", "error": { "code", "message", "details?" } }` with HTTP
 401 (sign in again), 403, 404, 409, 429 or 400.
@@ -139,7 +141,7 @@ All additive. Send `X-Sedra-Context: merchant` for Merchant View (see api.md).
 | `POST /businesses/{t}/media` | Logo, banner or product photo: PNG/JPEG/WebP checked by content, at most 5 MB, stored on media.sedra.one under the business. HEIC must be converted to JPEG by the app. |
 | `GET/POST /businesses/{t}/api-clients`, `POST …/{id}/revoke` | Owners issue AI or integration credentials for their own business (not vendor seats). Token returned once. Internal contract only. |
 | `orders.list` | Filters `q`, `payment_status`, `fulfillment_status`, `channel` (website/marketplace/vending/manual), `from`/`to`, `environment`; per order `channel`, `sales_channel`, `is_sandbox`. |
-| `orders.get` | Adds `history[]`, `payments[]` with status, `refunds[]`, `tax_total`/`taxes`, `discounts[]` (codes), `shipping_methods[]`, `items_detail[]`, and the full `ship_to` for operators and above. Vendor seats see only their own lines. |
+| `orders.get` | Adds `history[]`, `payments[]` with status, `refunds[]`, `tax_total`/`taxes`, `discounts[]` (codes), `shipping_methods[]`, `items_detail[]`, and the full `ship_to` for operators and above. Vendor seats see only their own lines, and no whole-order `paid_total` / `refunded_total` (omitted). |
 | `orders.create` | Manual order (customer or guest): created pending and NOT PAID, stock reserved. Nothing records payment. |
 | `orders.cancel` | Reason required; refused while a captured payment is unrefunded (refund first, which needs approval). Never moves money. |
 | `orders.accept` / `orders.prepare` / `orders.ready` (additive, 2026-12-01) | Preparation steps placed -> accepted -> preparing -> ready (`ready_for`: pickup or dispatch). Operator role, vendor-aware (a vendor seat moves its own share), idempotency key, dry_run, audited. Repeating the current step returns `already: true`; otherwise 409 `invalid_transition` (`current_status`, `allowed_next`) or `order_canceled`. Fulfilment implies ready and works from any step; reject = `orders.cancel` with a reason. `orders.get` / `orders.list` add `preparation_status` and `preparation` (timestamps), `history[]` adds accepted, preparing and ready, and `orders.list` filters by `preparation_status`. Contract: `docs/contracts/order-preparation-states.md`. |
@@ -226,6 +228,45 @@ UUID per user action) and `dry_run`; errors use the standard envelope with `deta
   an invalid or expired token returns `campaign: null`, never an error. The overlay is hidden while its activation
   checks fail. The storefront edge never serves the site stale, so a cancel shows within about 60 s.
 - Hijri confirmation is a private platform-admin route (documented in sedra-internal-contracts).
+
+### Campaign opportunities (D6, additive 2026-12-01, behind `SEDRA_CAMPAIGNS`)
+
+The marketing specialist's recommendation (specialist key `marketing`; display names are the business's own). It is
+deterministic: no AI runs, and it works with `SEDRA_LIVING_OFFICE` and `SEDRA_BUSINESS_WORKSPACE` off.
+
+| Route | Capability | Role |
+| --- | --- | --- |
+| `GET campaigns/opportunities?status&limit` (default `status=open`) · `GET campaigns/opportunities/{id}` | `campaigns.opportunities.list` / `.get` | viewer |
+| `POST campaigns/opportunities/{id}/convert { title? }` | `campaigns.opportunities.convert` | manager (assistants too: it only creates a draft) |
+| `POST campaigns/opportunities/{id}/dismiss { reason? }` | `campaigns.opportunities.dismiss` | manager, people only (not offered to assistants) |
+
+- **When.** The `sedra-campaign-opportunities` job (every 15 minutes; building runs once a day) creates ONE
+  opportunity per business and calendar occurrence (unique on business + occurrence) when the occurrence is in the
+  business's countries (its own country only while it never set preferences; one per event, own country first),
+  inside its lead days, at least one day ahead and not cancelled. States: `open → dismissed | converted | expired`
+  (open ones expire when the event ends).
+- **Proposal** (built only from the business's data, read through the existing reports): `lines[]` with
+  `{key, specialist, text{en,ar}, evidence[]}` for `inventory`, `sales`, `finance`, `manager` and `marketing`;
+  `products[]` (at most 8: best sellers of the last 90 days first, then last year's event sellers when there were
+  orders, then the newest; each with `availability` `in_stock` or `untracked`, `available_quantity`, units and
+  `evidence[]`; an out-of-stock or unpublished product is never proposed); `offer` (`null` unless
+  `max_discount_pct` > 0, then `{type: "percentage", up_to_pct, margin: "unknown", created: false}`); `pack`,
+  `theme {current_theme_id, keep_design: true, accent, on_accent}`, `overlay` (the draft overlay convert will use;
+  copy from the pack, or a curated en/ar template naming the event), `objective`, `priority_rule`, and the
+  `evidence[]` list `{id, source (capability), summary, data, as_of}` every line cites. Priority: tier 1/2/3 = 3/2/1,
+  ≤ 7 days left +2, ≤ 14 +1, not ready (website unpublished or nothing available) +1; high ≥ 4, medium 2-3,
+  low ≤ 1. Test businesses read their sandbox orders (`evidence.sales_90d.data.environment: "sandbox"`).
+- **Convert** creates a DRAFT campaign through `campaigns.create` (same checks and audit) with the pack, the
+  occurrence window and the products still available (re-checked; sold-out ones are returned in
+  `dropped_out_of_stock`). Returns `{opportunity, campaign_id, campaign, dropped_out_of_stock}`; repeating it returns
+  the same campaign (`replayed: true`). Nothing is scheduled, published or discounted. 409 `invalid_state` for a
+  dismissed or expired opportunity.
+- **Dismiss** is idempotent; 409 `invalid_state` for a converted or expired opportunity.
+- **Notifications** (type `campaign_opportunity`, sender `marketing`): one at creation (`status: "open"`) and one
+  day-before reminder at 10:00 business time (`status: "reminder"`, warning) if the opportunity is still open, or was
+  converted and its campaign is still unscheduled (then the data carries `campaign_id`). Both are sent exactly once
+  across workers. See [notifications.md](notifications.md).
+- Never invented: availability, margins, statistics, testimonials or forecasts. No customer messages.
 
 ## On-device AI (Apple Foundation Models), additive (2026-12-01)
 
