@@ -251,11 +251,13 @@ medusaIntegrationTestRunner({
         expect(list.approvals).toHaveLength(2)
         expect(list.approvals.every((a: any) => a.is_test === false)).toBe(true)
         expect(list.excluded_test_approvals).toBe(3)
+        // include_test=1 is ignored on approvals: QA approvals are reachable through QA sessions only.
         const all = (await api.get("/sedra/app/admin/approvals?status=pending&include_test=1", H(ctx.admin))).data
-        expect(all.count).toBe(5)
-        expect(all.approvals.filter((a: any) => a.is_test)).toHaveLength(3)
-        const page = (await api.get("/sedra/app/admin/approvals?status=pending&include_test=1&limit=2", H(ctx.admin))).data
-        expect(page.approvals).toHaveLength(2)
+        expect(all.count).toBe(2)
+        expect(all.approvals.filter((a: any) => a.is_test)).toHaveLength(0)
+        expect(all.excluded_test_approvals).toBe(3)
+        const page = (await api.get("/sedra/app/admin/approvals?status=pending&limit=1", H(ctx.admin))).data
+        expect(page.approvals).toHaveLength(1)
         expect(page.next_cursor).toBeTruthy()
 
         const applicant = (await issueSession(getContainer(), ctx.realUser, "email")).access_token
