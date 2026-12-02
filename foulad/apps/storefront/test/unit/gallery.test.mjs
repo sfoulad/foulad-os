@@ -12,6 +12,7 @@ const withPhotos = async () => {
 test("gallery: focusable named region, one anchor per photo, counter isolated left-to-right", async () => {
   const sf = await withPhotos()
   for (const [lang, label, d] of [["en", "Photos", "0123456789"], ["ar", "الصور", "٠١٢٣٤٥٦٧٨٩"]]) {
+    sf.backend.tenant.numerals = lang === "ar" ? "arab" : undefined // Arabic-Indic is the per-business option; Western is the default
     const { html } = await sf.get("/products/lamp", { lang })
     assert.match(html, new RegExp(`<div class="pgallery" role="region" aria-label="${label}" tabindex="0">`))
     for (const n of [1, 2, 3]) {

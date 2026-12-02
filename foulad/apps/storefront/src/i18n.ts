@@ -147,13 +147,15 @@ export const t = (l: Locale) => dict[l]
 const SEP: Record<string, string> = { decimal: ".", group: "," }
 
 /**
- * One digit system per merchant (D16 criterion 7): Arabic-Indic ("arab") or Western ("latin") digits on Arabic pages,
- * for every number and date a shopper reads. The merchant's choice (`tenant.numerals`, when Core provides it) is held
- * per request in AsyncLocalStorage, set by context(); outside a request, and for a store that has not chosen, the
- * default applies. English pages always use Western digits.
+ * One digit system per merchant (D16 criterion 7): Western ("latin", 0-9) or Arabic-Indic ("arab") digits on Arabic
+ * pages, for every number and date a shopper reads. Owner decision 2026-12-02: the default is Western in English AND
+ * Arabic; Arabic-Indic is an optional per-business preference. The merchant's choice (`tenant.numerals`, sent by Core
+ * from the tenant settings) is held per request in AsyncLocalStorage, set by context(); outside a request, and for a
+ * store that has not chosen, the default applies. English pages always use Western digits. The decimal point stays ASCII
+ * "." and BHD keeps three decimals in both modes.
  */
 export type Numerals = "arab" | "latin"
-export const DEFAULT_NUMERALS: Numerals = "arab"
+export const DEFAULT_NUMERALS: Numerals = "latin"
 export const numeralsOf = (tenant: { numerals?: unknown } | null | undefined): Numerals => (tenant?.numerals === "latin" ? "latin" : tenant?.numerals === "arab" ? "arab" : DEFAULT_NUMERALS)
 export const numeralsStore = new AsyncLocalStorage<{ mode: Numerals }>()
 const numeralsNow = (): Numerals => numeralsStore.getStore()?.mode ?? DEFAULT_NUMERALS

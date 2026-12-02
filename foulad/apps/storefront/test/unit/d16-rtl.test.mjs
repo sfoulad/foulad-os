@@ -44,8 +44,8 @@ async function arabicPages(numerals) {
 const textNodes = (html) => [...html.replace(/<head>[\s\S]*?<\/head>/, "").replace(/<(style|script)[\s\S]*?<\/\1>/g, "").matchAll(/>([^<>]+)</g)].map((m) => m[1].trim()).filter(Boolean)
 const isPhone = (t) => /^\+?[\d\s]{8,}$/.test(t)
 
-test("Arabic digits setting (the default): every number and date on 12 page types is Arabic-Indic, the footer year included", async () => {
-  for (const [path, html] of await arabicPages()) {
+test("Arabic digits setting (tenant.numerals = arab, optional): every number and date on 12 page types is Arabic-Indic, the footer year included", async () => {
+  for (const [path, html] of await arabicPages("arab")) {
     for (const t of textNodes(html)) {
       if (isPhone(t)) continue
       assert.doesNotMatch(t, WESTERN, `${path}: Western digit in "${t}"`)
@@ -54,14 +54,15 @@ test("Arabic digits setting (the default): every number and date on 12 page type
   }
 })
 
-test("Western digits setting (tenant.numerals = latin): every number and date is Western on Arabic pages", async () => {
+test("Western digits (the default, also tenant.numerals = latin): every number and date is Western on Arabic pages", async () => {
   for (const [path, html] of await arabicPages("latin")) {
     for (const t of textNodes(html)) assert.doesNotMatch(t, AR_DIGIT, `${path}: Arabic-Indic digit in "${t}"`)
     assert.match(html.replace(/<head>[\s\S]*?<\/head>/, ""), /© \d{4} /, `${path}: footer year`)
   }
-  // The setting is per request: another store (default) rendered right after is not affected.
-  const after = await arabicPages()
+  // The setting is per request: another store (Arabic-Indic) rendered right after is not affected.
+  const after = await arabicPages("arab")
   assert.match(after[3][1], /[٠-٩]/)
+  for (const t of textNodes((await arabicPages())[3][1])) assert.doesNotMatch(t, AR_DIGIT)
 })
 
 test("the digit system is per request: overlapping requests with different settings keep their own", async () => {
@@ -77,9 +78,9 @@ test("regression from #144: no Arabic decimal or group separator and no old bran
     assert.doesNotMatch(html, /[٫٬]/, `${path}: U+066B or U+066C`)
     assert.doesNotMatch(html.replace(MARKS, ""), OLD_BRAND, `${path}: old brand spelling`)
   }
-  const { money } = await load("i18n.ts")
-  assert.equal(money(1.8, "bhd", "ar"), "‏١.٨٠٠ د.ب.‏".replace("‏١.٨٠٠ د.ب.‏", money(1.8, "bhd", "ar")))
-  assert.match(money(1234.5, "bhd", "ar"), /١,٢٣٤\.٥٠٠/)
+  const { money, numeralsStore } = await load("i18n.ts")
+  assert.match(money(1.8, "bhd", "ar"), /1\.800/, "Western digits by default")
+  assert.match(numeralsStore.run({ mode: "arab" }, () => money(1234.5, "bhd", "ar")), /١,٢٣٤\.٥٠٠/)
 })
 
 test("feature and verification marks are line icons from one set, never emoji or text glyphs", async () => {
@@ -101,7 +102,9 @@ test("digits and dates helpers", async () => {
   assert.equal(i.numeralsOf({ numerals: "arab" }), "arab")
   assert.equal(i.numeralsOf({}), i.DEFAULT_NUMERALS)
   assert.equal(i.numeralsOf(null), i.DEFAULT_NUMERALS)
-  assert.equal(i.yearText(2026, "ar"), "٢٠٢٦")
+  assert.equal(i.DEFAULT_NUMERALS, "latin", "owner decision 2026-12-02: Western digits are the default in Arabic")
+  assert.equal(i.yearText(2026, "ar"), "2026")
+  assert.equal(i.numeralsStore.run({ mode: "arab" }, () => i.yearText(2026, "ar")), "٢٠٢٦")
   assert.equal(i.yearText(2026, "en"), "2026")
   const run = (mode, f) => i.numeralsStore.run({ mode }, f)
   assert.match(run("arab", () => i.dateText("2026-12-02T10:00:00Z", "ar")), /^[٠-٩]{1,2} /)
@@ -114,7 +117,10 @@ test("digits and dates helpers", async () => {
 test("the quantity field shows the page's digits and accepts Arabic-Indic digits typed by the shopper", async () => {
   const sf = await storefront()
   const ar = await sf.get("/products/in-stock-a", { lang: "ar" })
-  assert.match(ar.html, /<input id="qty" class="qty" type="text" name="quantity" value="١" inputmode="numeric"/)
+  assert.match(ar.html, /<input id="qty" class="qty" type="text" name="quantity" value="1" inputmode="numeric"/)
+  const sfArab = await storefront() // the Worker caches the tenant per key: Arabic-Indic digits are another store
+  sfArab.backend.tenant.numerals = "arab"
+  assert.match((await sfArab.get("/products/in-stock-a", { lang: "ar" })).html, /<input id="qty" class="qty" type="text" name="quantity" value="١" inputmode="numeric"/)
   assert.match((await sf.get("/products/in-stock-a", { lang: "en" })).html, /name="quantity" value="1" inputmode="numeric"/)
   const r = await sf.post("/cart/add", { variant_id: "var_in-stock-a", quantity: "٣" })
   assert.equal(r.status, 303)
