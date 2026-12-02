@@ -1,5 +1,14 @@
 # Sedra changelog
 
+## Unreleased (QA isolation for approvals, release blocker for the first real order)
+
+- Fix: `GET /sedra/app/approvals` returned every business's approvals to a platform administrator, newest first, capped at 100, so ~150 pending approvals from automated QA runs on the test businesses hid a real business's approval. Approvals of test businesses (`settings.test_business`) are now listed to QA sessions only (`qaSession`, developer sign-in, test credentials); platform administrators and real owners never see them. A real business's approval is never excluded.
+- Additive on `GET /sedra/app/approvals`: `tenant` (id or handle), `limit`, `cursor`, and the response fields `count`, `next_cursor`, `by_business` (pending count per business). Default shape unchanged. `POST approvals/:id/decide` takes an optional `reason`, kept in the rejection's audit row. Contract: `docs/contracts/approvals-qa-isolation.md`.
+- Same rule everywhere a real person sees approvals or QA activity: `/me` `pending_approvals` (equals what the list shows), the Medusa admin approvals API, notifications (push and inbox for approvals and every other test-business item; the inbox, unread count and summary hide stored ones), `reports.daily_briefing`, the Living Office approvals summary, the business brief, and the MCP/agent `approvals.list` (a non-QA credential gets an empty list for a test business).
+- New job `foulad-expire-test-approvals` (every 30 minutes): pending approvals on test businesses older than 2 hours become `expired`, with an audit row each (`approvals.expire_test`). Real businesses are never touched.
+- Test hygiene: the e2e suites (`app`, `core`, `merchant-ai`, `offline-payments`, `purchase-journey`) reject, as the QA owner and with a reason, every approval they created (`tools/e2e/lib/approval-cleanup.mjs`).
+- `/me` `pending_approvals` for a platform administrator now counts every pending approval of a real business, including one requested by a QA credential.
+
 ## Unreleased (website unpublish and republish, D8)
 
 - A merchant can take the published website offline and bring it back exactly as it was: `POST website/unpublish` and `POST website/republish` (owner in the app, like publishing; `dry_run` supported), capabilities `website.unpublish` and `website.republish` (sensitive: AI assistants only create an approval request, shown as the existing `website_publish` review). Contract: `docs/contracts/website-unpublish.md`.

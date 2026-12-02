@@ -31,6 +31,8 @@ function container(access: any, office: any = {}) {
       if (k === APP_ACCESS_MODULE) return access
       if (k === BUSINESS_MEMORY_MODULE) return { listWorkspaceSettings: async () => [{ office }] }
       if (k === "logger") return { info: (m: string) => logs.push(m), warn: (m: string) => logs.push(m), error: (m: string) => logs.push(m) }
+      // No test businesses in these fixtures (qa-visibility.ts looks them up with raw SQL).
+      if (k === "__pg_connection__") return { raw: async () => ({ rows: [] }) }
       if (k === "user") return { retrieveUser: async () => ({ id: "u", metadata: {} }) }
       throw new Error(`unexpected ${k}`)
     },

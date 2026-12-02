@@ -10,6 +10,7 @@ import fs from "node:fs"
 import { guardSecrets } from "./qa-allowlist.mjs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
+import { approvalCleanup } from "./lib/approval-cleanup.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = await loadFixtures() // QA_* environment variables in production acceptance, else the SECRETS file (lib/env-fixtures.mjs)
@@ -43,6 +44,8 @@ async function signIn(email) {
   throw new Error("sign-in failed")
 }
 const owner = await signIn(SUPER)
+const approvals_ = approvalCleanup({ base: BASE, token: owner, suite: "merchant-ai-acceptance" })
+await approvals_.snapshot()
 const app = (cap, input = {}, write = false) => http("POST", `/sedra/app/invoke/${cap}`, { token: owner, body: { tenant: T, input, ...(write ? { idempotency_key: `app-${rid()}` } : {}) } })
 const ctx = {}
 
@@ -315,5 +318,6 @@ await check("write tools: order note, image replacement in the draft, rollback i
   await http("POST", `/sedra/app/businesses/${T}/website/draft/discard`, { token: owner, body: {} })
 })
 
+await approvals_.cleanup()
 console.log(`${total - failed}/${total} passed`)
 process.exit(failed ? 1 : 0)

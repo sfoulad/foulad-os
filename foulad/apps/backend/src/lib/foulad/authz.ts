@@ -60,6 +60,8 @@ export type Actor = {
   qaSession?: boolean
   /** The app session id of a QA session: credentials issued in it are tagged, so the same session may revoke them. */
   qaSessionId?: string
+  /** Developer sign-in (simulator/CI path; never unrestricted in production): QA tooling, so test-business approvals stay visible (qa-visibility.ts). */
+  devSession?: boolean
   /** Confined to test businesses (QA sessions, developer sessions on production); kept across approvals. */
   testConfined?: boolean
   /** API credentials: a test credential (qa-scope.ts), usable on permanent QA businesses only. */

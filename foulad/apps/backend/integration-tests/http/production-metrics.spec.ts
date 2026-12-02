@@ -156,7 +156,9 @@ medusaIntegrationTestRunner({
         expect(o.qa_activity).toMatchObject({ approvals_pending: 3, seller_applications_pending: 2 })
 
         const me = (await api.get("/sedra/app/me", H(ctx.admin))).data
-        expect(me.pending_approvals).toBe(2)
+        // The badge equals what GET /approvals lists: every approval of a real business (a QA-made request on a real
+        // business is still that business's approval), none of a test business's (qa-visibility.ts).
+        expect(me.pending_approvals).toBe(4)
         expect(me.pending_applications).toBe(1)
 
         const list = (await api.get("/sedra/app/admin/applications", H(ctx.admin))).data

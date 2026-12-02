@@ -23,6 +23,7 @@
 import crypto from "node:crypto"
 import { guardSecrets, isPermanentQaBusiness } from "./qa-allowlist.mjs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
+import { approvalCleanup } from "./lib/approval-cleanup.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const LOCAL = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)
@@ -135,6 +136,8 @@ function totalsOf(h) {
 // ---------- fixtures ----------
 console.log(`Purchase journey acceptance against ${BASE}`)
 const owner = await signIn(SUPER)
+const approvals_ = approvalCleanup({ base: BASE, token: owner, suite: "purchase-journey-acceptance" })
+await approvals_.snapshot()
 const tenantOf = async (h) => (await api("GET", "/store/sedra/tenant", { pk: PK[h] })).json?.tenant
 const tn = { [SHOP]: await tenantOf(SHOP), [MARKET]: PK[MARKET] ? await tenantOf(MARKET) : null }
 for (const h of [SHOP, MARKET]) {
@@ -633,6 +636,7 @@ console.log(`  payment methods (delivery): ${(ev.payDelivery ?? []).join(", ")};
 console.log(`  cart totals before payment: ${JSON.stringify(ev.cartTotals ?? {})}`)
 for (const k of Object.keys(ev).filter((k) => k.startsWith("vat_"))) console.log(`  VAT ${k.slice(4)}: ${JSON.stringify(ev[k])}`)
 console.log(`  orders: ${created.map((c) => `${c.tenant} ${c.id} (${c.why})`).join("; ")}`)
+await approvals_.cleanup()
 const failed = results.filter((r) => r.status === "FAIL").length
 const na = results.filter((r) => r.status === "N/A").length
 console.log(`\n${results.length - failed - na}/${results.length} passed, ${failed} failed, ${na} not available`)
