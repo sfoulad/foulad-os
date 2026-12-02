@@ -66,6 +66,8 @@ const D15 = (await qaCheckoutPolicy({ base: BASE, publishableKey: PK, regionId: 
 console.log(`customer_auth_v2 reported by the server: ${D15}`)
 const uniqueBuilding = () => String(800 + crypto.randomInt(0, 9000))
 
+// Central account calls (/sedra/customer/account/*) carry qa-shop's publishable key: in D15 qa mode that is what puts
+// them in the QA context (qa-context.ts), as the storefront does with the QA link, so a phone-only QA customer passes step-up.
 await check("schemas: Bahrain needs building, road, block, recipient and contact number for delivery; other countries fall back", async () => {
   const r = await http("GET", "/sedra/address/schemas/bh")
   const req = r.json.schema.fields.filter((f) => f.required_for.includes("delivery")).map((f) => f.key).sort()
@@ -140,14 +142,14 @@ await check("customer address book: structured, located, ready for delivery; leg
     v = await http("POST", "/sedra/customer/auth/email/verify", { body: { email, code: s.json.test_code } })
   }
   ctx.cust = v.json
-  const add = await http("POST", "/sedra/customer/account/addresses", { token: v.json.token, body: { label: "Home", country_code: "bh", first_name: "Layla", last_name: "QA", phone: "+97336000002", block: "322", road: "1", building: "9", flat: "3", floor: "1", instructions: "Ring twice", location: { lat: 26.2411, lng: 50.5977, confirmed: true } } })
+  const add = await http("POST", "/sedra/customer/account/addresses", { token: v.json.token, pk: PK, body: { label: "Home", country_code: "bh", first_name: "Layla", last_name: "QA", phone: "+97336000002", block: "322", road: "1", building: "9", flat: "3", floor: "1", instructions: "Ring twice", location: { lat: 26.2411, lng: 50.5977, confirmed: true } } })
   assert(add.status === 200, show(add))
   const a = add.json.address
   ctx.addressId = a.id
   assert(a.ready_for_delivery === true && ["pin_confirmed", "community_confirmed"].includes(a.sedra_address.verification) && a.sedra_address.region === "CAPITAL", JSON.stringify(a).slice(0, 300))
   assert(a.block === "322" && a.address_1 && a.lat && a.instructions === "Ring twice", "legacy fields still present")
   ctx.addressId = a.id
-  const legacy = await http("POST", "/sedra/customer/account/addresses", { token: v.json.token, body: { country_code: "bh", address_1: "Somewhere in Manama", city: "Manama" } })
+  const legacy = await http("POST", "/sedra/customer/account/addresses", { token: v.json.token, pk: PK, body: { country_code: "bh", address_1: "Somewhere in Manama", city: "Manama" } })
   assert(legacy.json.address.ready_for_delivery === false && legacy.json.address.missing_for_delivery.length > 0, "incomplete addresses can be saved but are not ready for delivery")
 })
 
@@ -195,7 +197,7 @@ await check("order snapshot is immutable; merchant sees delivery location with f
   assert(r.status === 200 && r.json.snapshot.immutable && r.json.delivery_address.block === "322" && r.json.delivery_address.flat === "3", show(r))
   assert(/google\.com\/maps\/dir/.test(r.json.delivery_address.directions.google_maps) && r.json.delivery_address.directions.apple_maps && r.json.delivery.status === "pending", "directions + future delivery block")
   ctx.snapshotHash = r.json.snapshot.hash
-  await http("POST", `/sedra/customer/account/addresses/${ctx.addressId}`, { token: ctx.cust.token, body: { building: "77" } })
+  await http("POST", `/sedra/customer/account/addresses/${ctx.addressId}`, { token: ctx.cust.token, pk: PK, body: { building: "77" } })
   const again = await http("GET", `/sedra/app/businesses/qa-shop/orders/${ctx.order.id}/delivery-location`, { token: adminTok })
   assert(again.json.snapshot.hash === ctx.snapshotHash && again.json.delivery_address.building === "9", "editing the saved address never changes the order")
 })
