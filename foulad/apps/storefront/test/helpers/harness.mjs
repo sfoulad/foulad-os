@@ -115,7 +115,9 @@ function respond(b, method, u, body) {
     const q = fold(u.searchParams.get("q") ?? "")
     const cat = u.searchParams.get("category_id")
     const hit = b.products.filter((x) => (!cat || (x.categories ?? []).some((c) => c.id === cat)) && (!q || fold(`${x.title} ${x.metadata?.title_ar ?? ""} ${x.handle}`).includes(q)))
-    return json({ product_ids: hit.map((x) => x.id), count: hit.length, truncated: false })
+    const lim = Number(u.searchParams.get("limit") ?? 100), off = Number(u.searchParams.get("offset") ?? 0)
+    b.searchCalls = (b.searchCalls ?? 0) + 1
+    return json({ product_ids: hit.slice(off, off + lim).map((x) => x.id), count: hit.length, limit: lim, offset: off, has_more: off + lim < hit.length, truncated: false })
   }
   if (p === "/store/products") {
     const handle = u.searchParams.get("handle")

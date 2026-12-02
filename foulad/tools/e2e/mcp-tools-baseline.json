@@ -3370,8 +3370,18 @@
      "if_revision": {
       "type": "string"
      },
+     "industry": {
+      "type": "string"
+     },
      "keep_colors": {
       "type": "boolean"
+     },
+     "mode": {
+      "type": "string",
+      "enum": [
+       "replace",
+       "switch"
+      ]
      },
      "motion": {
       "type": "string",
@@ -3504,7 +3514,9 @@
       "enum": [
        "all",
        "config",
+       "contract",
        "sections",
+       "studio",
        "themes"
       ]
      }
@@ -4468,7 +4480,9 @@
       "enum": [
        "all",
        "config",
+       "contract",
        "sections",
+       "studio",
        "themes"
       ]
      }
