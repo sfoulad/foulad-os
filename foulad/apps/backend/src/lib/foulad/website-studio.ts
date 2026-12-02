@@ -40,6 +40,7 @@ export function studioContract() {
       motion: { path: "/branding/motion", values: ["none", "subtle", "expressive"], note: "Visitors who prefer reduced motion never see animation." },
       buttons: { path: "/branding/button_style", values: ["rounded", "pill", "square"] },
       header: { path: "/branding/header", keys: { style: ["solid", "light", "transparent"], sticky: "boolean" } },
+      numerals: { source: "tenant settings (business.profile.update, owner)", key: "numerals", values: ["latin", "arab"], default: "latin", note: "Digits on Arabic pages: Western 0-9 (default, also in English) or Arabic-Indic. BHD keeps three decimals and the decimal point stays ASCII in both. Sent to storefronts as tenant.numerals; not part of the website configuration, so a theme switch never changes it." },
       artwork: { path: "/branding/art", values: [...PRESET_IDS], note: "In-house artwork set (hero illustration, product placeholders, empty states). Sedra theme." },
     },
     sections: {

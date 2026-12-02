@@ -43,6 +43,9 @@ const Social = z.array(z.object({ network: z.enum(SOCIAL_NETWORKS), url: z.strin
 /** The fields business.profile.update accepts. Every key is optional; null clears a value. */
 export const ProfilePatch = z.object({
   industry: z.enum(INDUSTRIES as any).nullable().optional(),
+  // Added 2026-12-02 (additive, owner decision): the digits Arabic pages use. Western (0-9) is the default in English and
+  // Arabic; "arab" keeps Arabic-Indic digits. Stored in the tenant settings; null returns to the default.
+  numerals: z.enum(["latin", "arab"]).nullable().optional().describe("Digits on Arabic pages: latin (0-9, the default) or arab (Arabic-Indic)"),
   trading_name: Loc(80).nullable().optional(),
   legal_name: Loc(200).nullable().optional(),
   legal_entity_type: z.string().trim().min(1).max(80).nullable().optional(),
@@ -126,6 +129,7 @@ async function approverOf(c: C, tenantId: string, approvalId: string) {
 export async function assertMayChange(c: C, tenantId: string, a: ProfileAuthor, p: Partial<ProfilePatchT>) {
   const owner = hasRole(a.actor, tenantId, "owner")
   if (p.industry !== undefined && !owner) throw new FouladError("forbidden", "Only the business owner can change the industry", { reason: "owner_only" })
+  if (p.numerals !== undefined && !owner) throw new FouladError("forbidden", "Only the business owner can change the digits setting", { reason: "owner_only" })
   const legal = touchesLegal(p)
   if (a.actor.type === "user") {
     if (legal && !owner) throw new FouladError("forbidden", "Only the business owner can change the legal identity", { reason: "owner_only" })
@@ -175,9 +179,15 @@ export async function columnsFor(c: C, tenantId: string, p: Partial<ProfilePatch
  */
 export async function updateProfile(c: C, tenantId: string, a: ProfileAuthor, p: Partial<ProfilePatchT>) {
   const { approvedBy } = await assertMayChange(c, tenantId, a, p)
-  const { industry, ...rest } = p
+  const { industry, numerals, ...rest } = p
   const cols = await columnsFor(c, tenantId, rest)
   if (industry !== undefined) await c.resolve(TENANT_MODULE).updateTenants({ id: tenantId, industry })
+  if (numerals !== undefined) {
+    // The tenant module merges JSON settings, so a cleared value is written as null (read as the default), never omitted.
+    const t = await c.resolve(TENANT_MODULE).retrieveTenant(tenantId)
+    const cur = (typeof t.settings === "string" ? JSON.parse(t.settings) : t.settings) ?? {}
+    await c.resolve(TENANT_MODULE).updateTenants({ id: tenantId, settings: { ...cur, numerals } })
+  }
   const keys = touched(rest)
   if (keys.length) {
     const row = await ensureRow(c, tenantId)
@@ -273,6 +283,7 @@ export async function resolveProfile(c: C, tenantId: string, opts: { site?: any 
   return {
     tenant_id: tenantId,
     industry: tenant?.industry ?? null,
+    numerals: settings.numerals === "arab" ? "arab" : "latin",
     trading_name: (() => {
       const own = loc(row.trading_name_en, row.trading_name_ar)
       if (own || !site?.branding?.store_name) return fromProfile("trading_name", own, loc(tenant?.name, settings.name_ar ?? null), "business_name")

@@ -96,6 +96,16 @@ medusaIntegrationTestRunner({
         expect(s2.published_version).toBe(0)
       })
 
+      it("numerals: Western by default, Arabic-Indic as the owner's option, sent to the storefront as tenant.numerals", async () => {
+        const tenant = async () => (await api.get("/store/foulad/tenant", S(ctx.pk))).data.tenant
+        expect((await tenant()).numerals).toBe("latin")
+        await invoke("business.profile.update", { numerals: "arab" })
+        expect((await tenant()).numerals).toBe("arab")
+        expect((await invoke("business.profile.get", {})).data.data.numerals).toBe("arab")
+        await invoke("business.profile.update", { numerals: null })
+        expect((await tenant()).numerals).toBe("latin")
+      })
+
       it("website.schema serves the studio contract; generation_schema serves the preset; hidden sections validate", async () => {
         await createStarterDraft(getContainer(), ctx.t.id, "cafe")
         const sc = await invoke("website.schema", { part: "studio" })
