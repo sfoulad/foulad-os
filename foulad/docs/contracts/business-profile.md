@@ -58,7 +58,7 @@ Every field except `industry` is a field view:
   entered by the business; `lapsed`: verified once, verification no longer current (expired, suspended, revoked);
   `missing`: no value.
 - `source`: `business_verification`, `merchant` (a person), `assistant_proposal` (an AI proposal a person approved),
-  `website` (the website's own contact, logo, favicon or social links, used while the profile has no value),
+  `website` (the website's own store name, contact, logo, favicon or social links, used while the profile has no value),
   `business_name` (trading name falls back to the business name).
 - `unverified_value`: present on a verified legal field when the business entered a different value (it needs
   re-verification; the verified value is what customers see).
@@ -96,8 +96,10 @@ not shown as verified until the next approval.
 - `site.business`: the public subset, in every mode (published, preview, unpublished):
   `{ trading_name, legal_name, legal_entity_type, cr_number, cr_branch, registered_address, legal_identity_verified,
   contact: { phone?, whatsapp?, email?, address?, opening_hours? }, logo_url, favicon_url, social }`.
-- `site.config` as rendered: the profile's contact, opening hours, logo, favicon and social links take precedence
-  over the website's own; the website's values remain the fallback (never migrated or erased). `{{tokens}}` in texts
+- `site.config` as rendered: the profile's trading name (`branding.store_name`, en/ar), logo, favicon, contact,
+  opening hours and social links take precedence over the website's own; the website's values remain the fallback
+  (never migrated or erased), and the trading name then falls back to the business name. Presentation (colours,
+  fonts, navigation, footer text) stays in the website draft. `{{tokens}}` in texts
   are resolved (see `docs/merchant/legal-templates/README.md`). The stored draft and published configuration are never
   changed, and the draft keeps its tokens for editing.
 
