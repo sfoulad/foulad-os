@@ -1,5 +1,6 @@
-import { parsePhoneNumberFromString } from "libphonenumber-js/max"
+import { getCountryCallingCode, parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js/max"
 import { FouladError } from "../errors"
+import { customerAuthV2 } from "../customer-auth-v2"
 
 /**
  * Countries where Sedra sends shopper sign-in SMS (owner decision 2026-11-30). Every other country is refused by
@@ -26,7 +27,34 @@ export const PHONE_COUNTRIES: PhoneCountry[] = [
 ]
 export const DEFAULT_PHONE_COUNTRY = "BH"
 const BY_ISO = new Map(PHONE_COUNTRIES.map((c) => [c.iso2, c]))
-export const phoneCountry = (iso2?: string | null) => (iso2 ? BY_ISO.get(String(iso2).toUpperCase()) ?? null : null)
+/**
+ * D15 (owner, Bahrain first; the Firebase SMS region policy is Bahrain-only): with SEDRA_CUSTOMER_AUTH_V2=1 the platform default allows
+ * Bahrain (+973) only. Every other country, the other GCC ones included, is added only by the platform-admin setting `extra_countries`
+ * (none by default). Flag off: the six GCC countries, unchanged.
+ */
+const baseCountries = (): PhoneCountry[] => (customerAuthV2() ? PHONE_COUNTRIES.filter((c) => c.iso2 === DEFAULT_PHONE_COUNTRY) : PHONE_COUNTRIES)
+/**
+ * International numbers (D15, ADR 0019 slice 3). The six GCC countries above are always supported. Any other country is
+ * supported only when a platform administrator lists it in the SMS settings (`extra_countries`), because every country
+ * adds toll-fraud exposure and a different price (the Firebase SMS region policy must list it too). The estimate for such a
+ * country is the top of Google's published range (EXTRA_COUNTRY_PRICE_USD). The 25 a day and 500 a month cap applies to all.
+ */
+export const EXTRA_COUNTRY_PRICE_USD = 0.46
+const names = (iso2: string, locale: string) => { try { return new Intl.DisplayNames([locale], { type: "region" }).of(iso2) ?? iso2 } catch { return iso2 } }
+export function extraPhoneCountry(iso2: string): PhoneCountry | null {
+  const code = String(iso2 ?? "").toUpperCase()
+  if (!/^[A-Z]{2}$/.test(code) || baseCountries().some((c) => c.iso2 === code)) return null
+  const gcc = BY_ISO.get(code)
+  if (gcc) return gcc // another GCC country enabled by the administrator keeps its own price and names
+  try { return { iso2: code, dial_code: `+${getCountryCallingCode(code as CountryCode)}`, name: { en: names(code, "en"), ar: names(code, "ar") }, price_usd: EXTRA_COUNTRY_PRICE_USD } } catch { return null }
+}
+/** The supported countries: the GCC six, then the administrator's extra ones. */
+export const supportedPhoneCountries = (extra: string[] = []): PhoneCountry[] => [...baseCountries(), ...extra.map(extraPhoneCountry).filter((c): c is PhoneCountry => !!c)]
+export const phoneCountry = (iso2?: string | null, extra: string[] = []) => {
+  if (!iso2) return null
+  const code = String(iso2).toUpperCase()
+  return baseCountries().find((c) => c.iso2 === code) ?? (extra.map((x) => String(x).toUpperCase()).includes(code) ? extraPhoneCountry(code) : null)
+}
 
 /**
  * Firebase test numbers live in the fictional +1 NXX 555-01XX range (owner checklist: no other test numbers in the
@@ -53,18 +81,18 @@ export type ParsedPhone = { e164: string; country: string; test_number: boolean 
  * invalid numbers, numbers that cannot receive SMS, and every country outside the allowlist. Fictional test numbers
  * are accepted only when configured (configuredTestNumber; they send no SMS) and marked `test_number`.
  */
-export function parseShopperPhone(raw: string, defaultCountry?: string | null, env: Record<string, string | undefined> = process.env): ParsedPhone {
+export function parseShopperPhone(raw: string, defaultCountry?: string | null, env: Record<string, string | undefined> = process.env, extraCountries: string[] = []): ParsedPhone {
   const compact = String(raw ?? "").trim().replace(/[\s()-]/g, "")
   if (FICTIONAL_TEST_NUMBER.test(compact)) {
     if (!configuredTestNumber(compact, env)) throw new FouladError("invalid_input", "This test number is not configured", { reason: "test_number_not_configured" })
     return { e164: compact, country: "US", test_number: true }
   }
-  const fallback = phoneCountry(defaultCountry)?.iso2
+  const fallback = phoneCountry(defaultCountry, extraCountries)?.iso2
   const p = parsePhoneNumberFromString(String(raw ?? "").trim(), (fallback as any) || undefined)
   if (!p || !p.isValid()) throw new FouladError("invalid_input", "Enter a valid mobile number", { reason: "invalid_phone" })
-  if (!p.country || !BY_ISO.has(p.country)) {
+  if (!p.country || !phoneCountry(p.country, extraCountries)) {
     throw new FouladError("invalid_input", "Phone sign-in is not available for this country", {
-      reason: "phone_country_not_supported", country: p.country ?? null, supported: PHONE_COUNTRIES.map((c) => c.iso2),
+      reason: "phone_country_not_supported", country: p.country ?? null, supported: supportedPhoneCountries(extraCountries).map((c) => c.iso2),
     })
   }
   const type = p.getType()
@@ -77,15 +105,16 @@ export function parseShopperPhone(raw: string, defaultCountry?: string | null, e
  * region country, the device or browser locale's region (ar-SA, en-AE), the Accept-Language header; else Bahrain.
  * Always overridable by the shopper.
  */
-export function defaultPhoneCountry(hints: { country?: string | null; region?: string | null; locale?: string | null; acceptLanguage?: string | null }) {
+export function defaultPhoneCountry(hints: { country?: string | null; merchant?: string | null; region?: string | null; locale?: string | null; acceptLanguage?: string | null }, extra: string[] = []) {
   const fromLocale = (l?: string | null) => {
     for (const part of String(l ?? "").split(",")) {
       const m = part.trim().match(/^[a-z]{2,3}[-_]([A-Za-z]{2})\b/)
-      if (m && phoneCountry(m[1])) return m[1].toUpperCase()
+      if (m && phoneCountry(m[1], extra)) return m[1].toUpperCase()
     }
     return null
   }
-  return phoneCountry(hints.country)?.iso2 ?? phoneCountry(hints.region)?.iso2 ?? fromLocale(hints.locale) ?? fromLocale(hints.acceptLanguage) ?? DEFAULT_PHONE_COUNTRY
+  // D15: the shopper's explicit choice, then the MERCHANT's country (so a Saudi shop opens on +966), then the storefront region, locale, Bahrain.
+  return phoneCountry(hints.country, extra)?.iso2 ?? phoneCountry(hints.merchant, extra)?.iso2 ?? phoneCountry(hints.region, extra)?.iso2 ?? fromLocale(hints.locale) ?? fromLocale(hints.acceptLanguage) ?? DEFAULT_PHONE_COUNTRY
 }
 
 /** SMS language: Firebase localizes the code message from the X-Firebase-Locale header (Arabic or English). */

@@ -80,6 +80,11 @@ export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
   contact_unverified: { en: "Verify your email or phone number to place your order.", ar: "أكّد بريدك الإلكتروني أو رقم هاتفك لإتمام طلبك." },
   // Customer authentication v2 (ADR 0019): mobile number, Apple and Google only; no guest checkout.
   customer_sign_in_method_retired: { en: "This sign-in method is no longer available. Sign in with your mobile number, Apple or Google.", ar: "طريقة تسجيل الدخول هذه لم تعد متاحة. سجّل الدخول برقم هاتفك المحمول أو Apple أو Google." },
+  // Final-confirmation revalidation (D15 criterion 8): the live texts name what changed (checkout-confirmation.ts).
+  confirmation_required: { en: "Please review your order and confirm it before paying.", ar: "يُرجى مراجعة طلبك وتأكيده قبل الدفع." },
+  total_changed: { en: "Your order total changed. Please review it and confirm again. You have not been charged.", ar: "تغيّر إجمالي طلبك. يُرجى مراجعته والتأكيد مرة أخرى. لم يتم خصم أي مبلغ منك." },
+  stock_changed: { en: "Some items are no longer available in the quantity you chose. You have not been charged.", ar: "بعض المنتجات لم تعد متوفرة بالكمية التي اخترتها. لم يتم خصم أي مبلغ منك." },
+  payment_amount_changed: { en: "The payment amount no longer matches your order total. Please confirm again. You have not been charged.", ar: "مبلغ الدفع لم يعد يطابق إجمالي طلبك. يُرجى التأكيد مرة أخرى. لم يتم خصم أي مبلغ منك." },
   guest_checkout_not_available: { en: "Guest checkout is not available: every order needs a signed-in customer.", ar: "الشراء كضيف غير متاح: يتطلب كل طلب تسجيل دخول العميل." },
   // Shopper phone sign-in (ADR 0018).
   phone_country_not_supported: { en: "Phone sign-in is available for Bahrain, Saudi Arabia, the UAE, Kuwait, Qatar and Oman numbers", ar: "تسجيل الدخول بالهاتف متاح لأرقام البحرين والسعودية والإمارات والكويت وقطر وعُمان" },

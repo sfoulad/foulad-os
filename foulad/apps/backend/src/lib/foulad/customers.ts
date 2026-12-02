@@ -9,6 +9,8 @@ import { resolveAddress } from "./website-address"
 import type { Actor } from "./authz"
 import { isLocalDevelopment } from "./runtime-env"
 import { AMR_OF, assertCustomerTokenCurrent } from "./customer-auth"
+import { jwtExpiresIn } from "./customer-session"
+import { customerAuthV2 } from "./customer-auth-v2"
 import { testEmailSql } from "./test-accounts"
 import { testBusinessSql } from "./test-business"
 
@@ -334,8 +336,9 @@ export async function exchangeHandoff(c: C, tenantId: string, code: string, veri
   const sfSince = amr === "phone" ? (typeof h.sf_since === "number" ? h.sf_since : typeof h.auth_time === "number" ? h.auth_time : Math.floor(Date.now() / 1000)) : null
   const token = generateJwtToken(
     { actor_id: h.customer_id, actor_type: "customer", auth_identity_id: ai.id, ...(pi ? { auth_provider: pi.provider } : {}), ...(typeof h.auth_time === "number" ? { auth_time: h.auth_time } : {}), ...(amr ? { sedra_amr: amr } : {}), ...(sfSince ? { sf_since: sfSince } : {}), mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { ...(ai.app_metadata ?? {}), customer_id: h.customer_id }, user_metadata: pi?.user_metadata ?? {} },
-    { secret: http.jwtSecret!, expiresIn: http.jwtExpiresIn, jwtOptions: http.jwtOptions } as any
+    { secret: http.jwtSecret!, expiresIn: jwtExpiresIn(http.jwtExpiresIn, typeof h.auth_time === "number" ? h.auth_time : Math.floor(Date.now() / 1000)), jwtOptions: http.jwtOptions } as any
   )
+  if (customerAuthV2()) { try { void (require("./customer-lifecycle") as typeof import("./customer-lifecycle")).touchLastSignIn(c, h.customer_id).catch(() => undefined) } catch { /* ignore */ } }
   if (tenantId && tenantId !== "local" && !(await TenantScope.hasCustomer(c, tenantId, h.customer_id))) {
     await c.resolve(ContainerRegistrationKeys.LINK).create({ foulad_tenant: { foulad_tenant_id: tenantId }, [Modules.CUSTOMER]: { customer_id: h.customer_id } })
   }

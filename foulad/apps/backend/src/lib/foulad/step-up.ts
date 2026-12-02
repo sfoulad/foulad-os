@@ -1,6 +1,7 @@
 import jwt from "jsonwebtoken"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { FouladError } from "./errors"
+import { customerAuthV2 } from "./customer-auth-v2"
 import { AMR_OF, customerEmailProven, identitiesOf, methodEmailProven, requireRecentCustomerSignIn } from "./customer-auth"
 
 /**
@@ -31,6 +32,10 @@ async function customerOf(c: C, customerId: string) {
 export async function strongMethod(c: C, row: any, customer: any) {
   if (row.provider === "sedra_email") return true
   if (row.provider === "sedra_google" || row.provider === "sedra_apple") return methodEmailProven(row)
+  // D15 (ADR 0019, flag on): the phone is the primary method. A number just verified by SMS (every phone sign-in
+  // re-records it, and a dormant number never enters an account) is a strong, recent proof when the sign-in is within
+  // the 10 minute window that requireStrongRecentSignIn applies. Test numbers count too (QA; they only reach test businesses).
+  if (row.provider === "sedra_phone") return customerAuthV2() && typeof row.user_metadata?.phone_e164 === "string" && !!row.user_metadata?.phone_verified_at
   if (row.provider === "emailpass") return String(row.entity_id).toLowerCase() === String(customer?.email ?? "").toLowerCase() && !!customer && (await customerEmailProven(c, customer))
   return false
 }
@@ -44,7 +49,9 @@ export async function strongMethodKinds(c: C, customerId: string) {
 }
 
 const stepUpRequired = (methods: string[]) =>
-  new FouladError("forbidden", "Confirm it's you with another sign-in method to continue", { reason: "step_up_required", methods }, {
+  new FouladError("forbidden", "Confirm it's you with another sign-in method to continue", { reason: "step_up_required", methods }, customerAuthV2() ? {
+    en: "For your security, sign in again with your mobile number, Apple or Google to continue.", ar: "لحمايتك، سجّل الدخول مرة أخرى برقم هاتفك المحمول أو Apple أو Google للمتابعة.",
+  } : {
     en: methods.length ? "For your security, sign in again with your email, Google or Apple to continue." : "For your security, this needs a sign-in with your email, Google or Apple. Contact Sedra support.",
     ar: methods.length ? "لحمايتك، سجّل الدخول مرة أخرى بالبريد الإلكتروني أو Google أو Apple للمتابعة." : "لحمايتك، يتطلب ذلك تسجيل الدخول بالبريد الإلكتروني أو Google أو Apple. تواصل مع دعم سيدرا.",
   })
@@ -85,6 +92,10 @@ export async function phoneSessionCutoff(ctx: PhoneCtx): Promise<{ phone: boolea
   const rows = aiId ? (await identitiesOf(ctx.scope, ctx.customerId)).filter((r) => r.auth_identity_id === aiId) : []
   const phone = rows.some((r) => r.provider === "sedra_phone") || claims.sedra_amr === "phone"
   if (!phone) return { phone: false, cutoff: null }
+  // D15 (flag on): a number that signs in to an existing account is not dormant (phoneSignIn refuses a dormant number
+  // and offers a new account), so the number holder sees the account's own history. Step-up stays for sensitive
+  // actions (delete, export, link: requireStrongRecentSignIn) and a dormant number never reaches a session.
+  if (customerAuthV2()) return { phone: true, cutoff: null }
   const num = (v: any) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null)
   // Without a readable sign-in time (a cookie session, an older token) only data from now on is visible.
   const cutoff = num(claims.sf_since) ?? num(claims.auth_time) ?? Math.floor(Date.now() / 1000)
@@ -103,6 +114,9 @@ export type PhoneGate =
 /** Applies a gate for a customer session (403 step_up_required, `methods` = the strong methods available). */
 export async function requirePhoneGate(ctx: PhoneCtx, gate: PhoneGate) {
   if (gate === "strong") return requireStrongRecentSignIn(ctx.scope, ctx.customerId, ctx.headers?.authorization)
+  // D15 data rights (owner 2026-12-02, flag on): export, deletion, correction and the other account changes need a strong
+  // sign-in within the last 10 minutes (the token's auth_time) for EVERY session type, not only for phone sessions.
+  if (gate === "phone_strong" && customerAuthV2()) return requireStrongRecentSignIn(ctx.scope, ctx.customerId, ctx.headers?.authorization)
   const v = await phoneSessionCutoff(ctx)
   if (!v.phone) return
   if (gate === "phone_strong") return requireStrongRecentSignIn(ctx.scope, ctx.customerId, ctx.headers?.authorization)

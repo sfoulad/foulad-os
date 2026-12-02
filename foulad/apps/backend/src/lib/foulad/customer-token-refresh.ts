@@ -4,6 +4,7 @@ import jwt from "jsonwebtoken"
 import { assertCustomerTokenCurrent, mintCustomerToken } from "./customer-auth"
 import { sendError } from "./http"
 import { FouladError } from "./errors"
+import { assertSessionRefreshable } from "./customer-session"
 
 /**
  * POST /auth/token/refresh for Sedra customer tokens (those with `auth_time`): Medusa's stock refresh mints a token
@@ -24,6 +25,8 @@ export async function customerTokenRefresh(req: MedusaRequest, res: MedusaRespon
     if (!ai || ai.app_metadata?.customer_id !== t.actor_id) throw new FouladError("unauthenticated", "Please sign in again", { reason: "session_revoked" })
     // A revoked session (support recovery) cannot be refreshed either.
     await assertCustomerTokenCurrent(req.scope, t.actor_id, raw)
+    // D15: 90 days after the real sign-in the session cannot be extended (flag on only).
+    assertSessionRefreshable(t.auth_time)
     const out = mintCustomerToken(req.scope, t.actor_id, ai.id, String(t.auth_provider ?? ""), { auth_time: t.auth_time, sf_since: typeof t.sf_since === "number" ? t.sf_since : null })
     res.status(200).json({ token: out.token })
   } catch (e) {

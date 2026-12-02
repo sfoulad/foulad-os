@@ -1,5 +1,31 @@
 # Sedra changelog
 
+## Unreleased (D16 PR 4: Arabic and RTL consistency, accessibility and Lighthouse evidence; storefront only)
+
+- Storefront, digits (criterion 7): one digit system for every number and date on Arabic pages, set per business by `tenant.numerals` (`arab` or `latin`; Core does not send it yet, so every store uses the default, `arab`, until it does). It is held per request (AsyncLocalStorage, `nodejs_compat`) so concurrent requests never mix. The footer year, account dates and the product quantity field follow it; a quantity typed in Arabic-Indic digits is accepted. Merchant-written text (pickup address, hours) is shown as written.
+- Storefront, visual: feature icons and the verification and confirmation marks are one line-icon set (no emoji or text glyphs); product photo frames are filled on phones (`cover`, 4:3, no more small start-aligned photo); feature item titles are h2 (heading order).
+- Search, sort and filter views are ordinary crawlable pages (Lighthouse scores their SEO, and both a robots meta and a robots.txt rule fail `is-crawlable`); they consolidate on the list's canonical. An empty category stays `noindex`.
+- Evidence (criterion 3): `test/evidence/` runs axe-core 4.10 and Lighthouse 12.8.2 against a local storefront on 8 page types x EN/AR; results in `docs/evidence/d16/`. `@axe-core/playwright` 4.10.2 added as a dev dependency (open source, test only).
+- No contract, API or Core change.
+
+## Unreleased (D16 PR 3: search, discovery, metadata and structured data)
+
+- Core, additive: `GET /store/sedra/search?q=&category_id=` (and `/store/foulad/search`) returns a page of ids (`limit` 1..200, default 100, `offset`; `{ product_ids, count, limit, offset, has_more, truncated }`, 429 `rate_limited` with Retry-After above 120 requests a minute per business and address) for the publishable key's business only (`TenantScope.productIds`, published products): Arabic-aware matching over English and Arabic titles and descriptions, handle and SKU, with Arabic folding (alef forms, ya and alef maqsura, ta marbuta, diacritics, tatweel, Arabic-Indic digits). No new reason codes. Medusa's `/store/products` is unchanged. Not yet deployed: the storefront falls back to Medusa's own `q` filter while the route is absent.
+- Storefront, discovery (criterion 1): `/products` uses it, shows 24 per page with Previous/Next, an in-stock-only filter and a price sort applied to the whole result (in-stock first, each group exactly by price); an unknown category is a 404; search, sort and filter views are `noindex`.
+- Storefront, metadata (criterion 2): the default language lives at the clean URL and the other at `?lang=`; every page declares itself canonical, lists en, ar and x-default (reciprocal), and carries og and Twitter tags with an image (product photo, else site image, else logo). A page without a merchant description gets a generated one; the site-wide description is the home page's only. Preview tokens are no longer echoed into any URL or link. A page without a favicon gets a derived one (no more 404). Product JSON-LD has no null or empty field and carries the cheapest real delivery option; breadcrumbs on products and categories; Store JSON-LD adds the profile address. The sitemap lists categories, content pages and every product (paged reads, `lastmod`, language alternates).
+
+## Unreleased (D16 PR 2: merchandising and price clarity; storefront only)
+
+- Storefront, merchandising (criterion 8): every product page has a related-products rail (same category, in stock first, at most four, the product itself excluded; a product without a category gets the store's newest in-stock products). Sold-out products only follow an in-stock one and a rail with nothing orderable is hidden. Collections, the default home and the product list read the catalog maximum and put in-stock products first before cutting to the limit, so sold-out products no longer lead; curated `product_ids` picks keep the merchant's order. Cost: one more cached catalog read and one live stock read per product view.
+- Storefront, price clarity (criterion 6): the shipping row of the cart and checkout summary reads "Calculated next" until a delivery option is chosen (it showed 0.000). A price-basis statement on the product page, cart and checkout summary comes from Core's `vat_registered` and `charges_vat`: "Prices exclude VAT. VAT is added at checkout." for a business that charges VAT, "No VAT is charged." for one that is not registered, and nothing when Core does not say.
+- No contract, API or Core change.
+
+## Unreleased (D16 PR 1: phone navigation and named states; storefront only)
+
+- Storefront, phones: a no-JavaScript menu (`<details>`) in the header lists the shop and the site's header links, which were hidden below 761 px. Header logo, footer links, chips, quantity steppers, FAQ and delivery summaries, and the Remove button are at least 44 px; the search page has an h1; every page title names the store; empty-listing, cart, checkout and account pages are `noindex` (meta and `X-Robots-Tag`).
+- Storefront, named states (D16 criterion 5): one `EmptyState` (heading, one sentence, one recovery action) for the empty cart, no search results (with category suggestions), empty category, and the account's empty orders, wishlist and addresses; the cart flags a line above the available stock with "Change to N" and a sold-out line with its Remove button. The other states (404, 500, 503, sold out, out-of-stock option, store closed, coming soon, declined payment) are unchanged and now covered by EN/AR goldens (`test/golden/state-*.html`).
+- No contract, API or Core change. No new script, cookie or tracking.
+
 ## Unreleased (engineering skills v1.14.0 pin)
 
 - Cloud sessions: the pinned Sedra Agent Skills move from v1.13.0 to v1.14.0 (`.claude/settings.json`, commit `e4d6028`, tag `v1.14.0`). The SessionStart hook reports `Sedra skills: N/5 pinned plugins installed (v1.14.0)`. The same five plugins stay enabled. The environment setup script must archive the same commit (`docs/environment-inventory.md`); that is an environment change the owner applies. No runtime or product change.
@@ -23,9 +49,58 @@
 - `productPerformance` and `websiteStatus` are exported from `capabilities/intelligence.ts` (unchanged behaviour for every report).
 - New qa-shop production check `tools/e2e/campaign-opportunities-acceptance.mjs` (`seed`, `check`, `cleanup`): Living Office off, one opportunity and one notification per occurrence, no duplicate or premature D-1 reminder, out-of-stock products never proposed. QA Shop only.
 
+## Unreleased (Build 16: self effective-permissions read)
+
+- Additive: `GET /sedra/app/me` `businesses[].permissions`, `GET /sedra/app/businesses/{t}/experience` `permissions` and `tenant.config.get` `your_permissions` return the signed-in identity's own effective business permissions (`payments.record`, `payments.confirm`, `payments.refund_record`, `payments.reverse`, `expenses.record`) as `{ allowed, source }`, so Sedra Apple can hide actions the person cannot use. Read-only, own record only; enforcement is unchanged. MCP parity through `tenant.config.get` (machines report `source: machine`, never allowed).
+
+## Unreleased (Build 16: notification inbox archive)
+
+- Additive: `POST /sedra/app/notifications/archive { ids?, all?, tenant_id?, specialist?, before?, include_action_required? }` (and `/foulad/...`) returns `{ archived }`. It soft-deletes only the caller's own inbox items, which then leave `GET /notifications`, `unread_count` and `/notifications/summary`. Unresolved action-required items (pending approvals) are skipped unless `include_action_required: true`. Idempotent; another person's ids match nothing. Sedra Apple device tests can start from a known inbox.
+
+## Unreleased (D12: product text validation target)
+
+- Additive capability `catalog.products.validate_text` (read-only, operator, vendor-aware, MCP yes): validates a drafted product title or description (English and Arabic) without saving: plain text only, limits, advisory warnings, `changes` against an existing product, `normalized_patch` for `catalog.products.update`. Prerequisite of `marketing.product_description_draft@1` (Sedra Apple Build 16+). Contract: `docs/contracts/product-text-validation.md`. `docs/mcp-coverage.md` regenerated (249 capabilities; only the new row and the totals changed).
+
+## Unreleased (D12: two more Living Workforce skills on existing capabilities)
+
+- Two deterministic skills on the existing engine, behind `SEDRA_LIVING_WORKFORCE` (off in production) and off for every business until a manager or owner enables them: `manager.large_order_review` (Khalid; reads `orders.list`; one alert per large open order, business currency only; resolves when ready, fulfilled or canceled) and `marketing.product_content_check` (Noor; reads `catalog.products.search`; one alert per published product without a photo or description; daily; never edits a product). Read-only, no model call, zero running cost. They appear in `workforce.skills.list` (additive) with en/ar text and parameters (`amount`; `check_images`, `check_description`, `min_description_length`). Covers catalogue ids `manager.large_order_review@1` and `marketing.product_content_check@1`.
+
 ## Unreleased (owner-approved test cart clean-up, report first)
 
 - Run-once migration script `foulad-test-carts-cleanup-2026-12-02` for the six abandoned test carts a storefront assessment left on Foulad Store on 2026-12-02. First deploy only reports (empty approved list): per candidate cart it logs the id, created_at, line-item count, product handles and the booleans of the real-data proof (email null or `@example.com`, no customer, phones null or the fake number), plus `foulad-test-carts-cleanup: candidates=N verified=N approved=N applied=N`. It never logs an email, phone or address. A later apply step (new script name, explicit approved ids) soft-deletes only verified, approved carts; more than 10 candidates is refused.
+
+## Unreleased (D15 slices 5 and 6: sign-in UI, reconfirmation UI, default legal templates; flag off by default)
+
+- Storefront, behind `SEDRA_CUSTOMER_AUTH_V2` (Core announces it; flag off = the earlier pages). ADR 0019.
+- Premium mobile-first sign-in in English and Arabic: mobile number first (international, defaulting to the merchant's country), Apple and Google as alternatives; no email, password or guest entry. The code step is a page of its own with `autocomplete="one-time-code"`, WebOTP where supported, a resend countdown and translated errors; its only script is one nonce script with no third-party host. No tracking or analytics added.
+- The cart is kept through sign-in: the store returns the shopper to the page they left (checkout) after the central sign-in, with the guest cart attached to the account.
+- Session cookies (`fos_ct`, `sedra_ct`): 30 days for a v2 token (14 otherwise), renewed when used after a day, dropped after 90 days from the real sign-in.
+- Claim an earlier account at `/account/earlier` (password or mailed code); checkout review shows Core's revalidated total and sends the confirmation; a changed total sends the shopper back with the EN/AR explanation (nothing ordered or charged).
+- Additive: `GET /store/sedra/carts/:id/checkout-policy` also carries `customer_auth_v2`.
+- Default legal templates (terms, privacy, bundle): no guest wording; sign-in, no automatic merging, 30/90 day session, 24 month inactivity closure, 12 month sign-in security records.
+- Deploy: the storefront Worker needs a deploy (protected, owner approval) and the flag stays off until the owner enables it.
+
+## Unreleased (D15 criterion 8 and booking deposits; flag off by default)
+
+- Behind `SEDRA_CUSTOMER_AUTH_V2` (off: unchanged). ADR 0019.
+- Booking deposits need a signed-in customer (no guest payment bypass): booking payment start, payment sessions on a collection without a cart, and deposit capture; the engine refuses a deposit booking without a customer. A guest hold follows the person who signs in (booking token as proof). Bookings with no online payment stay open to guests.
+- Additive: `POST /store/sedra/carts/:id/checkout-confirmation` (and `/foulad`): revalidates prices, discounts, tax, delivery fees and stock and returns a snapshot plus a one-time token. Payment-session creation and `POST /store/carts/:id/complete` require it in `X-Sedra-Checkout-Confirmation`; a change answers 409 `total_changed`, `stock_changed`, `payment_amount_changed` or `confirmation_required` with an EN/AR explanation and a fresh confirmation (nothing ordered or charged). The payment amount always equals the revalidated total (cash on delivery included). Completion is idempotent and concurrency-safe (lock per cart plus a re-check in the completion workflow hook).
+
+## Unreleased (D15 slices 3 and 7: SMS plan, international numbers, QA path; flag off by default)
+
+- Behind `SEDRA_CUSTOMER_AUTH_V2` (off: unchanged). ADR 0019.
+- SMS plan enforced by Core: at most 25 a day and 500 a month (stored limits above are cut, administrators cannot raise them: `sms_cap_exceeded`); existing per-number and abuse limits stay. Additive: the platform-admin overview carries `plan` with the 50/80/100% thresholds, and each threshold is recorded once a month (`platform.shopper_phone.usage_threshold`).
+- International numbers: with the flag on the default allows Bahrain (+973) only (flag off: the six GCC countries, unchanged); new SMS setting `extra_countries` (default none, platform admin) adds any other country; the phone field defaults to the merchant's country (`GET /sedra/customer/auth/phone/config` with a store key).
+- QA path: only `settings.test_business = true` businesses count a test-only phone method as live and accept a Firebase test number as a verified contact; accounts made with a test number are QA identities. Real businesses never do.
+
+## Unreleased (D15 slices 2 and 4: identity, claims, sessions, data lifecycle; flag off by default)
+
+- All behind `SEDRA_CUSTOMER_AUTH_V2` (off: unchanged). ADR 0019, `docs/privacy-retention.md`.
+- No silent join: a sign-in never joins an account by email; a proven-email conflict gets its own account and `claim_available: true`.
+- Phone sessions see their own account's history (dormant numbers still cannot enter an account); a phone verified by SMS is a strong, recent proof; export, deletion, correction and other `phone_strong` routes need a strong sign-in within 10 minutes for every session type.
+- Additive: `POST /sedra/customer/account/claim/earlier` and `claim/email-code` (two proofs, no merge of accounts with orders, audited). A mailed code never claims an account whose address was never proven (`claim_email_unproven`); wrong proofs are limited durably per account (`claim_locked`). `claim-orders` also matches a verified phone, only to orders carrying that verified number (never a delivery phone).
+- Session: 30 days rolling, 90 days maximum; refresh answers 401 `session_expired` after 90 days.
+- New daily job `sedra-customer-lifecycle`: inactive accounts closed after 24 months with a 30 day notice (orders kept), sign-in security records purged after 12 months, legal/security hold supported. The job may write only `customer` markers, customer sign-in audit entries and SMS counters (allowlist enforced and tested): orders, payments, refunds, payment records, invoices, receipts, reservations and the audit entries tied to them are never deleted or anonymised. The notice goes by verified email only (no SMS); an account without a verified email (phone only) is never auto-closed (owner decision); it can still ask for deletion with a strong sign-in.
 
 ## Unreleased (D15 slice 1: customer authentication v2, checkout policy; flag off by default)
 

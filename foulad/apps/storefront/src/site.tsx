@@ -114,7 +114,23 @@ export const Pic: FC<{ src: string; alt?: string; sizes?: string; eager?: boolea
   )
 }
 
-const ICONS: Record<string, string> = { delivery: "🚚", pickup: "🏬", payment: "💳", quality: "✔︎", gift: "🎁", leaf: "🌿", star: "★", heart: "♥", clock: "⏱", shield: "🛡", chat: "💬", location: "📍", coffee: "☕", sparkle: "✦" }
+/** The feature icons: one line-icon set (24 px grid, 1.8 stroke) so they look the same on every device and match the header icons. */
+const ICONS: Record<string, any> = {
+  delivery: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h11v9H3z" /><path d="M14 10h4l3 3v3h-7" /><circle cx="7" cy="17.5" r="1.7" /><circle cx="17" cy="17.5" r="1.7" /></svg>,
+  pickup: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 9 1.5-5h13L20 9" /><path d="M4 9v11h16V9" /><path d="M4 9a3 3 0 0 0 5.3 1.9A3 3 0 0 0 14.7 10.9 3 3 0 0 0 20 9" /><path d="M10 20v-5h4v5" /></svg>,
+  payment: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2" /><path d="M3 10h18M7 15h4" /></svg>,
+  quality: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12.5 3 3 5-6" /></svg>,
+  gift: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="9" /><rect x="3" y="7" width="18" height="4" /><path d="M12 7v13" /><path d="M12 7c-2-3-5-3-5-1s3 1 5 1Zm0 0c2-3 5-3 5-1s-3 1-5 1Z" /></svg>,
+  leaf: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19c0-9 5-14 15-14 0 10-5 15-14 15" /><path d="M5 19c3-5 6-8 10-10" /></svg>,
+  star: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3.5 2.7 5.5 6 .8-4.4 4.2 1.1 6-5.4-2.9-5.4 2.9 1.1-6-4.4-4.2 6-.8Z" /></svg>,
+  heart: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.35-7-10a4 4 0 0 1 7-2.65A4 4 0 0 1 19 10c0 5.65-7 10-7 10Z" /></svg>,
+  clock: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>,
+  shield: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 20 6v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6Z" /><path d="m9 12 2 2 4-4" /></svg>,
+  chat: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4Z" /></svg>,
+  location: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6-7-11a7 7 0 0 1 14 0c0 5-7 11-7 11Z" /><circle cx="12" cy="10" r="2.5" /></svg>,
+  coffee: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9h11v6a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4Z" /><path d="M16 10h2a2 2 0 0 1 0 4h-2M8 3v2M12 3v2" /></svg>,
+  sparkle: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z" /></svg>,
+}
 
 /** CSS classes for a section's shared style options (background, alignment, spacing, width, animation). */
 const cls = (s: any, base: string) => {
@@ -228,7 +244,7 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
           return (
             <section {...id} class={cls(s, "block")}>
               {s.title ? <h2>{tx(l, s.title)}</h2> : null}
-              <div class="features">{(s.items ?? []).map((it: any) => <div class="feature">{it.icon ? <span class="ico" aria-hidden="true">{ICONS[it.icon] ?? "•"}</span> : null}<h3>{tx(l, it.title)}</h3>{it.text ? <p class="muted">{tx(l, it.text)}</p> : null}</div>)}</div>
+              <div class="features">{(s.items ?? []).map((it: any) => <div class="feature">{it.icon ? <span class="ico" aria-hidden="true">{ICONS[it.icon] ?? ICONS.sparkle}</span> : null}<h2>{tx(l, it.title)}</h2>{it.text ? <p class="muted">{tx(l, it.text)}</p> : null}</div>)}</div>
             </section>
           )
         case "split":

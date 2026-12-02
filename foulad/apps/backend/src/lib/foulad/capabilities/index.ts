@@ -1,6 +1,7 @@
 // Importing registers every capability in the registry (side-effect imports).
 import "./platform"
 import "./catalog"
+import "./catalog-text"
 import "./inventory"
 import "./orders"
 import "./orders-manage"

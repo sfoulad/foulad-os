@@ -20,7 +20,7 @@ const bundle = async (entry, name) => {
   const out = join(dir, `${name}.mjs`)
   await build({
     entryPoints: [fileURLToPath(new URL(`../../src/${entry}`, import.meta.url))],
-    bundle: true, format: "esm", platform: "neutral", target: "es2022", outfile: out, logLevel: "silent",
+    bundle: true, format: "esm", platform: "neutral", target: "es2022", external: ["node:*"], outfile: out, logLevel: "silent",
     jsx: "automatic", jsxImportSource: "hono/jsx", mainFields: ["module", "main"], conditions: ["workerd", "worker", "import"],
   })
   return out
@@ -229,8 +229,9 @@ test("second view is served from the edge cache in a new isolate; tenants never 
   const w2 = (await fresh(workerFile)).default // new isolate: empty isolate cache, same data centre cache
   const { body } = await get(w2, "/products/tea")
   assert.match(body, /Tea pk_a/)
-  assert.equal(log.filter((x) => isCatalog(x)).length, 1, "products came from the edge cache")
-  assert.ok(log.length - calls <= 2, "only private-marked reads (tenant, site) go back to Core without Core's opt-in")
+  // A product page reads the product and its related-products rail (D16): two catalog reads, both from the edge cache.
+  assert.equal(log.filter((x) => isCatalog(x)).length, 2, "products came from the edge cache")
+  assert.ok(log.length - calls <= 3, "only private-marked reads (tenant, site) and the live stock read of the related rail go back to Core without Core's opt-in")
   // Another business (publishable key) on the same host: nothing leaks across.
   const { body: b2 } = await get(w2, "/products/tea", { env: { ...ENV, PUBLISHABLE_KEY: "pk_b" } })
   assert.match(b2, /Tea pk_b/)
@@ -238,7 +239,7 @@ test("second view is served from the edge cache in a new isolate; tenants never 
   // Another locale: separate entry.
   const before = log.filter((x) => isCatalog(x)).length
   await get(w2, "/products/tea?lang=ar")
-  assert.equal(log.filter((x) => isCatalog(x)).length, before + 1)
+  assert.equal(log.filter((x) => isCatalog(x)).length, before + 2)
 })
 
 test("Core's private tenant/site/categories stay out of the shared cache unless Core opts in", async () => {
@@ -390,7 +391,7 @@ test("stale-while-revalidate: after the fresh window the copy is served once and
   const { res } = await get(w, "/products/tea")
   assert.match(res.headers.get("server-timing"), /core-products;dur=\d+;desc="stale"/)
   assert.match(res.headers.get("server-timing"), /cache;desc="(stale|miss)"/, "the summary never calls a stale answer a hit")
-  assert.equal(log.filter((x) => isCatalog(x)).length, n + 1, "refreshed in the background")
+  assert.equal(log.filter((x) => isCatalog(x)).length, n + 2, "refreshed in the background (the product and its related rail)")
   const again = await get(w, "/products/tea")
   assert.match(again.res.headers.get("server-timing"), /core-products;dur=\d+;desc="hit"/)
 })
@@ -563,7 +564,7 @@ test("stock is always live: the cached catalog read has no stock fields and avai
   assert.match(r.body, /schema.org\/OutOfStock/)
   assert.doesNotMatch(r.body, /schema.org\/InStock/)
   assert.doesNotMatch(r.body, /action="\/cart\/add"/, "no buy controls when the live read says sold out (SFX-05)")
-  assert.equal(reads, 2, "one live availability read per view")
+  assert.equal(reads, 4, "one live availability read per catalog read: the product and its related rail, per view")
   for (const x of log.filter(isCatalog)) assert.doesNotMatch(decodeURIComponent(x.query), /inventory_quantity|manage_inventory/)
   for (const p of cache.puts) assert.doesNotMatch(p.body, /inventory_quantity|manage_inventory/, "no stock in any stored copy")
 })
@@ -838,11 +839,12 @@ test("D14: two businesses, the same path, different keys: each page shows its ow
   const before = log.filter(isCatalog).length
   await get(w, "/products/tea?lang=ar", { env: { ...ENV, PUBLISHABLE_KEY: "pk_a" } })
   await get(w, "/products/tea?lang=en", { env: { ...ENV, PUBLISHABLE_KEY: "pk_a" } })
-  assert.equal(log.filter(isCatalog).length, before + 2, "ar and an explicit en are each their own entry")
+  // Each product page reads two catalog entries: the product itself and its related products (D16).
+  assert.equal(log.filter(isCatalog).length, before + 4, "ar and an explicit en are each their own entry")
   // Same business on another host, and on a base path: other entries.
   const hostBefore = log.filter(isCatalog).length
   await get(w, "/products/tea", { env: { ...ENV, PUBLISHABLE_KEY: "pk_a" }, host: "other.test" })
-  assert.equal(log.filter(isCatalog).length, hostBefore + 1)
+  assert.equal(log.filter(isCatalog).length, hostBefore + 2)
   const keys = cache.puts.map((p) => p.key)
   assert.equal(new Set(keys).size, keys.length, "no two stores wrote the same Cache API key")
 })

@@ -23,7 +23,7 @@ export async function bundle() {
   const out = join(dir, "worker.mjs")
   await build({
     entryPoints: [fileURLToPath(new URL("../../src/index.tsx", import.meta.url))],
-    bundle: true, format: "esm", platform: "neutral", target: "es2022", outfile: out, logLevel: "silent",
+    bundle: true, format: "esm", platform: "neutral", target: "es2022", outfile: out, logLevel: "silent", external: ["node:*"],
     jsx: "automatic", jsxImportSource: "hono/jsx", mainFields: ["module", "main"], conditions: ["workerd", "worker", "import"],
   })
   const worker = (await import(pathToFileURL(out).href)).default
@@ -38,7 +38,7 @@ export async function load(file) {
   const out = join(dir, "mod.mjs")
   await build({
     entryPoints: [fileURLToPath(new URL(`../../src/${file}`, import.meta.url))],
-    bundle: true, format: "esm", platform: "neutral", target: "es2022", outfile: out, logLevel: "silent",
+    bundle: true, format: "esm", platform: "neutral", target: "es2022", outfile: out, logLevel: "silent", external: ["node:*"],
     jsx: "automatic", jsxImportSource: "hono/jsx", mainFields: ["module", "main"], conditions: ["workerd", "worker", "import"],
   })
   process.on("exit", () => rmSync(dir, { recursive: true, force: true }))
@@ -101,7 +101,17 @@ function respond(b, method, u, body) {
   if (p === "/store/sedra/delivery-options") return json({ options: b.delivery })
   if (p === "/store/sedra/verification") return json({ verification: b.verification })
   if (p === "/store/sedra/booking/services") return b.services ? json({ services: b.services }) : json({ message: "This store does not take bookings" }, 404)
+  if (b.policy && /^\/store\/sedra\/carts\/[^/]+\/checkout-policy$/.test(p)) return json({ checkout: b.policy })
+  if (b.confirm && /^\/store\/sedra\/carts\/[^/]+\/checkout-confirmation$/.test(p)) return b.confirm.error ? json(b.confirm.error, 409) : json({ confirmation: b.confirm.ok })
+  if (b.checkout && method === "POST" && p === "/store/payment-collections") return json({ payment_collection: { id: "pc_1", payment_sessions: [] } })
+  if (b.checkout && method === "POST" && /^\/store\/payment-collections\/[^/]+\/payment-sessions$/.test(p)) return b.checkout.sessionError ? json(b.checkout.sessionError, 409) : json({ payment_collection: { id: "pc_1", payment_sessions: [{ provider_id: "x", data: {} }] } })
+  if (b.checkout && method === "POST" && /^\/store\/carts\/[^/]+\/shipping-methods$/.test(p)) return json({ cart: {} })
+  if (b.checkout && method === "POST" && /^\/store\/carts\/[^/]+\/complete$/.test(p)) return b.checkout.completeError ? json(b.checkout.completeError, 409) : json({ type: "order", order: { id: "order_1" } })
+  if (b.checkout && method === "POST" && /^\/store\/carts\/[^/]+\/customer$/.test(p)) return json({ cart: {} })
   if (p === "/sedra/customer/auth/providers") return json(b.providers)
+  if (p === "/sedra/customer/auth/phone/config") return json(b.phoneConfig ?? {})
+  if (p === "/auth/token/refresh") return json({ token: b.refreshed ?? "tok_refreshed" })
+  if (p === "/store/sedra/auth/handoff/exchange") return json({ token: b.handoffToken ?? "tok_test" })
   if (p === "/sedra/customer/auth/email/verify") return json({ token: "tok_test" })
   if (p === "/sedra/customer/auth/email/start") return b.providers.email ? json({ sent: true }) : json({ error: { message: "Email sign-in is not available yet", user_message: { en: "Email sign-in is not available yet" } } }, 409)
   if (p === "/sedra/customer/account/claim-orders") return json(b.claim)
@@ -112,15 +122,32 @@ function respond(b, method, u, body) {
   if (p === "/sedra/customer/account/wishlist") return json({ items: b.wishlist })
   if (p === "/sedra/customer/account/addresses") return json({ addresses: [] })
   if (p.startsWith("/sedra/customer/")) return json({})
+  if (p === "/store/sedra/search") {
+    if (b.searchUnavailable) return json({ message: "Not found" }, 404)
+    // Test double for Core's Arabic-aware search (the real matching is unit-tested in the backend): folds the common Arabic variants.
+    const fold = (x) => String(x ?? "").toLowerCase().replace(/[\u064B-\u065F\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه")
+    const q = fold(u.searchParams.get("q") ?? "")
+    const cat = u.searchParams.get("category_id")
+    const hit = b.products.filter((x) => (!cat || (x.categories ?? []).some((c) => c.id === cat)) && (!q || fold(`${x.title} ${x.metadata?.title_ar ?? ""} ${x.handle}`).includes(q)))
+    const lim = Number(u.searchParams.get("limit") ?? 100), off = Number(u.searchParams.get("offset") ?? 0)
+    b.searchCalls = (b.searchCalls ?? 0) + 1
+    return json({ product_ids: hit.slice(off, off + lim).map((x) => x.id), count: hit.length, limit: lim, offset: off, has_more: off + lim < hit.length, truncated: false })
+  }
   if (p === "/store/products") {
     const handle = u.searchParams.get("handle")
     let list = b.products
     if (handle) list = list.filter((x) => x.handle === handle)
     const ids = u.searchParams.getAll("id[]")
     if (ids.length) list = list.filter((x) => ids.includes(x.id))
+    const cats = u.searchParams.getAll("category_id[]")
+    if (cats.length) list = list.filter((x) => (x.categories ?? []).some((c) => cats.includes(c.id)))
     const q = u.searchParams.get("q")
     if (q) list = list.filter((x) => x.title.includes(q))
-    return json({ products: list, count: list.length })
+    const total = list.length
+    const offset = Number(u.searchParams.get("offset") ?? 0), limit = Number(u.searchParams.get("limit") ?? 0)
+    // Like Medusa: the page is cut after the filters and `count` is the total.
+    if (limit > 0 && total > limit) list = list.slice(offset, offset + limit)
+    return json({ products: list, count: total })
   }
   const cart = /^\/store\/carts\/([^/]+)$/.exec(p)
   if (cart) {
@@ -155,7 +182,7 @@ export async function storefront({ env = ENV, origin = ORIGIN } = {}) {
     const method = init.method ?? req.method ?? "GET"
     const raw = init.body ?? null
     const body = typeof raw === "string" && raw ? JSON.parse(raw) : undefined
-    backend.calls.push({ method, path: u.pathname + u.search, body })
+    backend.calls.push({ method, path: u.pathname + u.search, body, headers: init.headers ?? {} })
     if (init.signal?.aborted) throw init.signal.reason ?? new DOMException("aborted", "TimeoutError")
     const res = respond(backend, method, u, body)
     if (init.signal && res instanceof Promise) {

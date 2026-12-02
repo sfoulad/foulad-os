@@ -15,6 +15,25 @@ export function cartTotalsNote(locale: string, vatRegistered: boolean): string {
   return ar ? "تُحسب رسوم التوصيل عند إتمام الطلب." : "Delivery is calculated at checkout."
 }
 
+/** True once a delivery or pickup option is on the cart; before that the shipping row must not read as a price. */
+export function shippingChosen(o: { shipping_methods?: unknown[] } | null | undefined): boolean {
+  return (o?.shipping_methods ?? []).length > 0
+}
+
+/**
+ * The price-basis statement (D16 criterion 6), derived from what Core reports about the business and never from a
+ * guess. VAT is added on top of the shown prices (the totals carry a separate VAT line), so a registered business
+ * that charges it says "Prices exclude VAT"; a business Core reports as not registered and not charging says "No VAT
+ * is charged". Anything else (the fields missing, a registered business whose VAT is not switched on yet) makes no
+ * VAT claim at all: null.
+ */
+export function priceBasis(locale: string, tenant: { vat_registered?: unknown; charges_vat?: unknown } | null | undefined): string | null {
+  const ar = locale === "ar"
+  if (tenant?.charges_vat === true) return ar ? "الأسعار لا تشمل ضريبة القيمة المضافة. تُضاف عند إتمام الطلب." : "Prices exclude VAT. VAT is added at checkout."
+  if (tenant?.charges_vat === false && tenant?.vat_registered === false) return ar ? "لا تُحتسب ضريبة قيمة مضافة." : "No VAT is charged."
+  return null
+}
+
 export type TotalsLine = { key: "subtotal" | "discount" | "shipping" | "tax" | "total"; amount: number }
 
 const digitsOf = (currency: string | undefined) => (["BHD", "KWD", "OMR", "JOD"].includes(String(currency ?? "").toUpperCase()) ? 3 : 2)
