@@ -64,8 +64,10 @@ medusaIntegrationTestRunner({
           if (!(await q(`select 1 from foulad_workforce_run where status = 'running'`)).length) return
         }
       }
-      async function user(email: string, locale?: string) {
-        const { result } = await createUsersWorkflow(getContainer()).run({ input: { users: [{ email, ...(locale ? { metadata: { sedra_profile: { locale } } } : {}) }] } as any })
+      /** People on the test business are QA identities, as on qa-shop: only those receive test-business notifications (qa-visibility.ts). */
+      async function user(email: string, locale?: string, qa = true) {
+        const metadata = { ...(qa ? { sedra_qa_identity: true } : {}), ...(locale ? { sedra_profile: { locale } } : {}) }
+        const { result } = await createUsersWorkflow(getContainer()).run({ input: { users: [{ email, ...(Object.keys(metadata).length ? { metadata } : {}) }] } as any })
         return result[0].id as string
       }
       async function product(title: string, sku: string, stock: number) {
@@ -266,6 +268,30 @@ medusaIntegrationTestRunner({
         expect((await execute("manager.approvals_watch")).data.run.outcome).toMatchObject({ escalated: 0, notifications: 0 })
         await gov.updateApprovalRequests({ id: apr.id, status: "rejected" })
         expect((await execute("manager.approvals_watch")).data.run.outcome).toMatchObject({ resolved: 1 })
+      })
+
+      it("every notification goes through the QA filter of a test business and the 40-per-24h budget", async () => {
+        // A real (non-QA) owner and manager on a test business hear nothing: notifyUsers keeps only QA identities there.
+        const realOwner = await user(`realowner${Date.now()}@wf.bh`, "en", false)
+        await (getContainer().resolve(TENANT_MODULE) as any).createTenantMembers([{ tenant_id: ctx.shop.id, actor_type: "user", actor_id: realOwner, role: "owner" }])
+        await product("Lamp", "WF-Q-LAMP", 0)
+        await configure("inventory.stock_watch")
+        const r1 = (await execute("inventory.stock_watch")).data.run
+        expect(r1.outcome).toMatchObject({ opened: 1, notifications: 1 })
+        expect(await inbox(ctx.ownerId)).toHaveLength(1)
+        expect(await inbox(realOwner)).toHaveLength(0)
+        // A non-QA reader of the test business does not see its approvals through the specialist status.
+        const gov = getContainer().resolve(AGENT_GOVERNANCE_MODULE)
+        await gov.createApprovalRequests({ tenant_id: ctx.shop.id, capability: "orders.refund", input: { order_id: "order_x", amount: 2 }, requested_by_type: "api_client", requested_by_id: "apic_x", expires_at: new Date(Date.now() + 864e5) } as any)
+        const seen = (await call(person(realOwner, "owner"), "workforce.specialists.status", {})).data.specialists.find((x: any) => x.key === "finance")
+        expect(seen.needs_attention.pending_approvals).toBe(0)
+        // Budget: with 40 notifications already sent in the last 24 hours, the next one is suppressed and the episode still opens.
+        await q(`update foulad_workforce_run set outcome = jsonb_set(outcome, '{notifications}', '40') where id = ?`, [r1.id])
+        await product("Kettle", "WF-Q-KET", 0)
+        const r2 = (await execute("inventory.stock_watch")).data.run
+        expect(r2.outcome).toMatchObject({ opened: 1, notifications: 0 })
+        expect(JSON.stringify(r2.actions)).toContain("daily_notification_budget")
+        expect(await inbox(ctx.ownerId)).toHaveLength(1)
       })
 
       it("daily briefing: delivered once per scheduled slot, deterministic, optional AI step falls back without spending", async () => {

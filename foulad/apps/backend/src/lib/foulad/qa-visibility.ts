@@ -24,6 +24,10 @@ export const TEST_TENANTS_SQL = `select t.id from foulad_tenant t where t.delete
 export async function seesTestBusinesses(c: C, actor: (Actor & { qaCredential?: boolean }) | null | undefined): Promise<boolean> {
   if (!actor) return false
   if (actor.qaSession === true || actor.testConfined === true || actor.devSession === true) return true
+  // Living Workforce specialists (server-side system actors, one business each) must read a test business's own approvals to
+  // monitor them. They show nothing to anyone: what they tell people goes through notifyUsers, which for a test business
+  // keeps only QA identities, and capabilities that expose their findings apply testActivityHiddenFrom to the caller.
+  if (actor.type === "system" && typeof actor.id === "string" && actor.id.startsWith("sedra_workforce:")) return true
   if (actor.type === "api_client") {
     if (typeof actor.qaCredential === "boolean") return actor.qaCredential
     try {

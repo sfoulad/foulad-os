@@ -7,6 +7,7 @@ import { BUSINESS_MEMORY_MODULE } from "../../../modules/business-memory"
 import { WORKFORCE_MODULE } from "../../../modules/workforce"
 import { SPECIALIST_DEFAULTS, SPECIALIST_KEYS, identityOf, officeSettingsOf } from "../specialist-identity"
 import { specialistForCapability } from "../office"
+import { testActivityHiddenFrom } from "../qa-visibility"
 import { assertLeastPrivilege, dbNow, getSkill, listSkills, nextSlot, runNow, settingOf, tenantInfo } from "../workforce"
 import { paramsSchema, resolveParams } from "../workforce/params"
 
@@ -173,6 +174,8 @@ defineCapability({
     const q = async (sql: string, b: any[]) => (await pg(c).raw(sql, b)).rows as any[]
     const keys = i.specialist ? [i.specialist] : (SPECIALIST_KEYS as string[])
     const since = `now() - (? * interval '1 day')`
+    // A test business's approvals are for QA actors only (qa-visibility.ts): hide pending approvals and approval alerts from everyone else.
+    const hideApprovals = await testActivityHiddenFrom(c, ctx.actor, t)
     const [settings, office, running, recent, open, outcomes, runs, approvals, tasks] = await Promise.all([
       c.resolve(WORKFORCE_MODULE).listWorkforceSkillSettings({ tenant_id: t }, { take: 100 }),
       officeSettingsOf(c, t).then((r) => r.office, () => null),
@@ -187,7 +190,7 @@ defineCapability({
           coalesce(sum((outcome->>'notifications')::int), 0)::int as notifications, count(*) filter (where usage->>'mode' = 'ai')::int as ai_runs,
           coalesce(sum((usage->>'input_tokens')::int), 0)::int as input_tokens, coalesce(sum((usage->>'output_tokens')::int), 0)::int as output_tokens, coalesce(sum((usage->>'cost_usd_e4')::int), 0)::int as cost_usd_e4
           from foulad_workforce_run where tenant_id = ? and dry_run = false and deleted_at is null and created_at > ${since} group by specialist`, [t, i.period_days]),
-      c.resolve(AGENT_GOVERNANCE_MODULE).listApprovalRequests({ tenant_id: t, status: "pending" }, { take: 200, select: ["id", "capability"] }).catch(() => []),
+      hideApprovals ? Promise.resolve([] as any[]) : c.resolve(AGENT_GOVERNANCE_MODULE).listApprovalRequests({ tenant_id: t, status: "pending" }, { take: 200, select: ["id", "capability"] }).catch(() => []),
       c.resolve(BUSINESS_MEMORY_MODULE).listBusinessAssignments({ tenant_id: t, source_actor_id: keys.map((k) => `sedra_workforce:${t}:${k}`) }, { take: 2000, select: ["id", "status", "source_actor_id", "completed_at", "created_at"] }).catch(() => []),
     ])
     const periodStart = Date.now() - i.period_days * 864e5
@@ -198,7 +201,7 @@ defineCapability({
         const mine = skills().filter((s) => s.specialist === d.key)
         const run = running.filter((r) => r.specialist === d.key)
         const working = run.filter((r) => r.status === "running")
-        const eps = open.filter((e) => e.specialist === d.key)
+        const eps = open.filter((e) => e.specialist === d.key && !(hideApprovals && e.subject_type === "approval"))
         const o = outcomes.find((x) => x.specialist === d.key)
         const rr = runs.find((x) => x.specialist === d.key)
         const myTasks = tasks.filter((x: any) => x.source_actor_id === `sedra_workforce:${t}:${d.key}`)

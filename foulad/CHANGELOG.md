@@ -6,6 +6,9 @@
   `sedra-living-workforce` every 5 minutes, subscriber on order, payment, preparation, approval and inventory events),
   behind the new release flag `SEDRA_LIVING_WORKFORCE` (unset = off). Every skill is off per business until a manager
   enables it.
+- Test businesses (qa-shop): workforce notifications go through `notifyUsers`, so the QA isolation of #142 applies (only
+  QA identities are notified); the specialists' system actors read their own test business's approvals to monitor them,
+  and `workforce.specialists.status` hides approvals of a test business from non-QA callers.
 - Engine guarantees:
   - schedule and deadline triggers, and event triggers coalesced per 30-second window with a trailing run;
   - exactly-once runs (unique per business, skill and trigger) and threshold episodes (one open episode per subject
