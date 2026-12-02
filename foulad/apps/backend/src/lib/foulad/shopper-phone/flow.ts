@@ -120,6 +120,18 @@ export async function burstEstimate(c: C) {
   return (n[k.cur] ?? 0) + (n[k.prev] ?? 0) * k.weight
 }
 
+/**
+ * App Check is not demanded of a request that sends no token when ALL hold: shopper purpose (merchant/app phone sign-in is
+ * never relaxed), a fictional test number (FICTIONAL_TEST_NUMBER; a real number listed in FIREBASE_TEST_PHONE_NUMBERS does
+ * not qualify), and a QA context in qa mode (customer-auth-v2.ts inQaContext: a test business's publishable key or a signed
+ * QA link). Why this is safe: a fictional number never sends an SMS (Firebase answers with its fixed code), has its own
+ * capped counters (the "t" scope and TEST_DAILY_CAP, untouched), and its verification only satisfies checkout for carts made
+ * up entirely of test businesses (checkout-policy.ts qaPhoneContactVerified). Automated QA clients cannot mint an App Check
+ * token. A token that IS sent is still verified (checkAppCheck): an invalid one is refused.
+ */
+const appCheckExempt = (purpose: PhonePurpose, e164: string, testNumber: boolean, env: Env) =>
+  purpose === "shopper" && testNumber && FICTIONAL_TEST_NUMBER.test(e164) && customerAuthV2Mode(env) === "qa" && inQaContext()
+
 export type StartInput = { phone: string; country?: string | null; locale?: string | null; recaptcha: Captcha & { assessment_token?: string | null }; purpose?: PhonePurpose }
 export type StartContext = { ip: string | null; appCheckHeader?: string | string[]; env?: Env }
 
@@ -135,7 +147,7 @@ export async function startPhoneSignIn(c: C, input: StartInput, ctx: StartContex
     if (breakerOpen(breaker)) throw unavailable("phone_sms_paused")
     throw unavailable("phone_test_only", "Phone sign-in is not available yet. Use another sign-in method.")
   }
-  const appCheck = await checkAppCheck(ctx.appCheckHeader, env)
+  const appCheck = await checkAppCheck(ctx.appCheckHeader, env, { exemptWhenAbsent: appCheckExempt(purpose, phone.e164, phone.test_number, env) })
   const real = mode === "production" && !phone.test_number
   if (real && (await burstEstimate(c)) >= settings.burst_limit) {
     await openBreaker(c, settings.breaker_minutes, `${settings.burst_limit} SMS confirmed within 10 minutes`)
@@ -290,7 +302,7 @@ async function checkPhoneCode(c: C, input: VerifyInput, ctx: VerifyContext, purp
     const code = String(input.code ?? "")
     if (!/^\d{6}$/.test(code)) throw new FouladError("invalid_input", "Enter the 6-digit code", { reason: "invalid_code_format" })
     // App Check on verify too (Firebase enforcement covers signInWithPhoneNumber; Core forwards the token).
-    const appCheck = await checkAppCheck(ctx.appCheckHeader, env)
+    const appCheck = await checkAppCheck(ctx.appCheckHeader, env, { exemptWhenAbsent: appCheckExempt(purpose, String(pv.e164), !!pv.test_number, env) })
     const ph = hashKey(`p:${pv.e164}`)
     const attemptKey = `a:${sha(String(input.verification_id))}`
     const failKey = `f:${ph}:d:${utcDay()}`

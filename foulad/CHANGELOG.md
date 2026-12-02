@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (QA test numbers without App Check; Core, no contract change)
+
+- Core: `POST /sedra/customer/auth/phone/start` and `/verify` no longer require an App Check token when the number is in the fictional test range (`FICTIONAL_TEST_NUMBER`), the request is in a QA context (qa mode: a test business's publishable key or a signed QA link) and the purpose is the shopper flow. A token that is sent is still verified. Real numbers (including real numbers listed in `FIREBASE_TEST_PHONE_NUMBERS`), the `on` mode, non-QA contexts, merchant phone sign-in and every rate limit are unchanged; the `SEDRA_PHONE_APP_CHECK` default is unchanged. `/sedra/customer/auth/id-token` does not check App Check and is untouched.
+
 ## Unreleased (D15 QA mode; Core and storefront, inert until the owner sets `SEDRA_CUSTOMER_AUTH_V2=qa`)
 
 - Core: `SEDRA_CUSTOMER_AUTH_V2` has a third value, `qa`: every D15 behaviour applies only to businesses flagged `settings.test_business = true`, to carts made up only of them, and to QA-context requests; every real business behaves exactly as with the switch off. `1` keeps its meaning; unset or `0` is off. Tests cover every D15 entry point per business kind and mode. See `docs/customers.md` "D15 QA mode".

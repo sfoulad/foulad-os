@@ -33,11 +33,15 @@ let verifier: Verifier = verifyJwt
 /** Tests only. */
 export function setAppCheckVerifierForTests(v: Verifier | null) { verifier = v ?? verifyJwt }
 
-export async function checkAppCheck(header: string | string[] | undefined, env: Env = process.env): Promise<AppCheckResult> {
+/**
+ * `opts.exemptWhenAbsent`: the caller has established that a request WITHOUT a token may go through (flow.ts: fictional
+ * test number in a QA context). It only relaxes the missing-token case: a token that is sent is always verified.
+ */
+export async function checkAppCheck(header: string | string[] | undefined, env: Env = process.env, opts: { exemptWhenAbsent?: boolean } = {}): Promise<AppCheckResult> {
   const token = (Array.isArray(header) ? header[0] : header)?.trim() || null
   const required = appCheckRequired(env)
   if (!token) {
-    if (required) throw new FouladError("unauthenticated", "This app could not be verified. Update the app or reload the page.", { reason: "app_check_required" })
+    if (required && !opts.exemptWhenAbsent) throw new FouladError("unauthenticated", "This app could not be verified. Update the app or reload the page.", { reason: "app_check_required" })
     return { verified: false, app_id: null, token: null }
   }
   const number = env.FIREBASE_PROJECT_NUMBER
