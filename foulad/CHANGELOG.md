@@ -7,6 +7,7 @@
 - Notifications `campaign_opportunity` (sender `marketing`): one at creation and a day-before reminder at 10:00 business time if still open or its campaign is unscheduled; exactly once across workers (insert on conflict, conditional `update ... where notified_d1_at is null`). `requires_action` clears on convert, dismiss, expiry, and when the campaign is scheduled or cancelled.
 - Capabilities and app routes: `campaigns.opportunities.list` / `.get` (viewer), `.convert` (manager; assistants may convert to a DRAFT campaign), `.dismiss` (manager, people only). Contract: docs/app-api.md "Campaign opportunities".
 - `productPerformance` and `websiteStatus` are exported from `capabilities/intelligence.ts` (unchanged behaviour for every report).
+- New qa-shop production check `tools/e2e/campaign-opportunities-acceptance.mjs` (`seed`, `check`, `cleanup`): Living Office off, one opportunity and one notification per occurrence, no duplicate or premature D-1 reminder, out-of-stock products never proposed. QA Shop only.
 
 ## Unreleased (vendor-seat isolation and three-decimal amounts, D13)
 
