@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (engineering skills v1.14.0 pin)
+
+- Cloud sessions: the pinned Sedra Agent Skills move from v1.13.0 to v1.14.0 (`.claude/settings.json`, commit `e4d6028`, tag `v1.14.0`). The SessionStart hook reports `Sedra skills: N/5 pinned plugins installed (v1.14.0)`. The same five plugins stay enabled. The environment setup script must archive the same commit (`docs/environment-inventory.md`); that is an environment change the owner applies. No runtime or product change.
+
 ## Unreleased (automatic image sizes and mobile LCP, D14)
 
 - Catalog photo sizes are made automatically. A new subscriber on `product.created` / `product.updated` (`subscribers/catalog-image-sizes.ts`) and an hourly repair job `foulad-catalog-image-repair` (`jobs/catalog-image-repair.ts`) write the missing `-w480|960|1600.webp` next to each imported catalog photo, reusing `lib/foulad/catalog-images.ts` (derived keys only, originals never touched; the operator script is unchanged). Hourly the job covers products changed in the last 48 hours, at 03:xx UTC the whole catalog; at most 600 images per run. No migration. Both are no-ops without `MEDIA_INGEST_URL` / `MEDIA_INGEST_TOKEN` and stop with `CATALOG_IMAGES_AUTO=0`. `optimiseCatalogImages` takes an optional `concurrency`; `liveCatalogImageDeps` an optional product/time scope. Check: `tools/e2e/catalog-images-acceptance.mjs` (read-only; qa-shop must report 0 missing).
