@@ -1,7 +1,8 @@
 import { addressUrl, ensureAddress, websiteUrl } from "../website-address"
 import { z } from "zod"
 import { defineCapability } from "../registry"
-import { getSite, publish, themeOf, updateDraft, instructionsFor, draftRevision, diffDraft, discardDraft, createPreviewToken, rollback, THEMES, SiteConfig, Section, SECTION_ANIMATIONS, FEATURE_ICONS, validateDraft } from "../website"
+import { availabilityView } from "../website-availability"
+import { getSite, publish, unpublish, unpublishPreview, republish, republishPreview, themeOf, updateDraft, instructionsFor, draftRevision, diffDraft, discardDraft, createPreviewToken, rollback, THEMES, SiteConfig, Section, SECTION_ANIMATIONS, FEATURE_ICONS, validateDraft } from "../website"
 import { ASSISTED_BY, isAiAssisted, type AssistedBy } from "../apple-fm/shapes"
 import { professionalDraft } from "../website-templates"
 import { manifestOf } from "../themes"
@@ -30,11 +31,11 @@ export async function assistedPatch(c: any, tenantId: string, i: { patch: Record
 }
 export const changedBy = (ctx: any) => ({ type: ctx.actor.type === "api_client" ? "ai_assistant" : ctx.actor.type, id: ctx.actor.id, name: ctx.actor.name ?? null, channel: ctx.channel })
 defineCapability({
-  name: "website.get", title: "Get website configuration", description: "Theme, draft configuration (branding, sections, pages, navigation, SEO) with its draft_revision, and the published version. Send draft_revision back as if_revision when editing.",
+  name: "website.get", title: "Get website configuration", description: "Theme, draft configuration (branding, sections, pages, navigation, SEO) with its draft_revision, the published version, and published_state (live, unpublished = taken offline, never_published). Send draft_revision back as if_revision when editing.",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true, input: z.object({}).strict(),
   handler: async (ctx) => {
     const s = await ensureAddress(ctx.container, ctx.tenantId!)
-    return { theme: themeOf(s.theme_id), draft: s.draft, draft_revision: draftRevision(s.draft), draft_changed_by: s.draft_changed_by ?? null, has_unpublished_changes: JSON.stringify(s.draft) !== JSON.stringify(s.published), published_version: s.published_version, published_at: s.published_at, address: s.address, address_url: s.address ? addressUrl(s.address) : null, url: await websiteUrl(ctx.container, ctx.tenantId!) }
+    return { theme: themeOf(s.theme_id), draft: s.draft, draft_revision: draftRevision(s.draft), draft_changed_by: s.draft_changed_by ?? null, has_unpublished_changes: JSON.stringify(s.draft) !== JSON.stringify(s.published), published_version: s.published_version, published_at: s.published_at, address: s.address, address_url: s.address ? addressUrl(s.address) : null, url: await websiteUrl(ctx.container, ctx.tenantId!), ...availabilityView(s) }
   },
 })
 
@@ -68,17 +69,36 @@ defineCapability({
 
 defineCapability({
   name: "website.publish", title: "Publish the website",
-  description: "Publishes the current draft as a new version visible to customers. AI assistants only create an approval request; a person approves it in the Sedra app.",
+  description: "Publishes the current draft as a new version visible to customers (an offline website comes back online with it). AI assistants only create an approval request; a person approves it in the Sedra app.",
   action: "sensitive", scope: "storefront:write", minRole: "manager", tenantScoped: true,
   input: z.object({ note: z.string().max(200).optional() }).strict(),
   preview: async (ctx) => {
     const s = await getSite(ctx.container, ctx.tenantId!)
-    return { next_version: (s.published_version ?? 0) + 1, theme_id: s.theme_id }
+    // Additive: publishing an offline website also brings it back online.
+    return { next_version: (s.published_version ?? 0) + 1, theme_id: s.theme_id, brings_website_online: !!(s.published && s.unpublished_at) }
   },
   handler: async (ctx, i) => {
     const r = await publish(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`, i.note)
     return { published_version: r.version }
   },
+})
+
+defineCapability({
+  name: "website.unpublish", title: "Take the website offline",
+  description: "Takes the published website offline: customers see a short \"temporarily closed\" page and the online store takes no new orders or bookings. The published version, the draft and the version history are kept; website.republish brings back exactly the last published version. A scheduled publish is cancelled. Idempotent. AI assistants only create an approval request; a person approves it in the Sedra app.",
+  action: "sensitive", scope: "storefront:write", minRole: "manager", tenantScoped: true,
+  input: z.object({ note: z.string().max(200).optional() }).strict(),
+  preview: async (ctx) => unpublishPreview(ctx.container, ctx.tenantId!),
+  handler: async (ctx, i) => unpublish(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`, i.note),
+})
+
+defineCapability({
+  name: "website.republish", title: "Bring the website back online",
+  description: "Brings an offline website back online exactly as it was (the last published version; no new version, the draft is not published). Idempotent. AI assistants only create an approval request; a person approves it in the Sedra app.",
+  action: "sensitive", scope: "storefront:write", minRole: "manager", tenantScoped: true,
+  input: z.object({}).strict(),
+  preview: async (ctx) => republishPreview(ctx.container, ctx.tenantId!),
+  handler: async (ctx) => republish(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`),
 })
 
 defineCapability({

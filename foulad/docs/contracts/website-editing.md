@@ -30,12 +30,13 @@ approves publication once, published.
 | legal identity (legal name, commercial registration, registered address) | never by AI | business profile, owner only |
 | publication (`website.publish`, `website.rollback`, scheduled publish) | request only | approval by a person |
 
-Precedence: the business profile is the source of truth for the public identity. When the site is rendered the profile's
-contact details, opening hours, logo, favicon and social links win; the draft's `contact`, `social`, `store_name`, logo and
-favicon are only a fallback for compatibility (and stay editable by people). The draft does not store a second copy for AI
-to maintain. `business.profile.update` keeps D10's rules: an assistant's change to public fields is a proposal approved by a
-manager or owner; legal identity is owner-only. Until the profile capabilities exist in a deployment, the same keys are
-simply refused to AI with `profile_owned_key`.
+Precedence (as implemented by the business profile, `docs/contracts/business-profile.md`): when the site is rendered, wherever
+the profile has a value it wins: `trading_name` over `branding.store_name`, `logo` and `favicon` over `branding.logo_url` and
+`favicon_url`, `contact` (phone, WhatsApp, email, address, opening hours) over the draft's `contact`, and `social` over the draft's
+`social`. Where the profile has no value the draft's value is the fallback (it is never migrated or erased, and stays editable by
+people). The draft does not store a second copy for AI to maintain. `{{profile tokens}}` in texts are resolved by the renderer,
+but AI-written texts may not contain template syntax (`unsafe_template`). `business.profile.update` keeps D10's rules: an
+assistant's change to public fields is a proposal approved by a manager or owner; legal identity is owner-only and never AI.
 
 ## Validation outcome
 

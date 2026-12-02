@@ -9,13 +9,14 @@ import { readEdgeHealth, runEdgeProbe, sameSecret } from "./edge-probe"
 import { handleAddress } from "./address"
 import { t, loc, money, fmt, type Locale } from "./i18n"
 import { Layout, ProductCard, Totals, inStockFirst, isSoldOut, variantPrice, variantStock, type Ctx } from "./views"
-import { collectionsOf, ComingSoon, ContactActions, localizedName, OrderingSoon, Pic, Sections, tx } from "./site"
+import { collectionsOf, ComingSoon, ContactActions, contactOf, localizedName, OrderingSoon, Pic, Sections, tx } from "./site"
 import { resolveRender } from "./theme"
 import { CampaignSlot, SectionsWithCampaign, campaignPreviewCookieStale, featuredQuery, inStock, liveCampaign, type Campaign } from "./campaign"
 import { setCatalogImageSizes } from "./image-sizes"
 import { storeAccountRoutes, addressLine } from "./account"
 import { safeLocalPath } from "./safe-path"
 import { checkoutNotice } from "./checkout-notice"
+import { OfflinePage, offlineExempt, storeName, type Unavailable } from "./offline"
 import { cartTotalsNote } from "./totals"
 
 type C = Context<{ Bindings: Env }>
@@ -105,9 +106,19 @@ async function context(c: C) {
   if (cart === CART_FAILED) deleteCookie(c, "fos_cart", { path: "/" })
   else if (cart) cartCount = ((cart as any).items ?? []).reduce((s: number, i: any) => s + Number(i.quantity), 0)
   const url = new URL(c.req.url)
-  const ctx: Ctx = { tenant, locale, t: t(locale), path: url.pathname + url.search, cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview", verification, render: resolveRender(tenant, site), ...(campaignToken && site?.campaign ? { campaignPreview: true } : {}) }
+  const ctx: Ctx = { tenant, locale, t: t(locale), path: url.pathname + url.search, cartCount, loggedIn: !!getCookie(c, "fos_ct"), origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview", verification, business: site?.business ?? null, render: resolveRender(tenant, site), ...(campaignToken && site?.campaign ? { campaignPreview: true } : {}) }
+  // Website taken offline by the business (website.unpublish): every public page is the closed page (offline.tsx).
+  if (site?.published_state === "unpublished" && !offlineExempt(c.req.path)) throw new StoreOffline(locale, tenant, (site as any).unavailable ?? {})
   return { store, ctx }
 }
+
+/** Thrown by context() while the store's website is offline; answered by offlinePage in onError. */
+class StoreOffline extends Error {
+  constructor(public locale: Locale, public tenant: any, public u: Unavailable) { super("store_offline") }
+}
+/** 503 + Retry-After (temporary: search engines keep the store's pages), never cached, noindex. See offline.tsx. */
+const offlinePage = (c: C, e: StoreOffline) =>
+  c.html(<OfflinePage locale={e.locale} name={storeName(e.locale, e.u, e.tenant)} u={e.u} />, 503, { "retry-after": "3600", "cache-control": "no-store" })
 
 /** Canonical public base for links in SEO tags and the sitemap: the business's website URL, else where we are served. */
 function siteOrigin(c: C, tenant: any) {
@@ -404,7 +415,7 @@ app.get("/products/:handle", async (c) => {
             <div class="sold-out">
               <strong>{ctx.t.sold_out}</strong>
               <p class="muted">{ctx.t.sold_out_text}</p>
-              {ctx.site?.contact?.whatsapp ? <a class="btn" href={`https://wa.me/${String(ctx.site.contact.whatsapp).replace(/\D/g, "")}?text=${encodeURIComponent(fmt(ctx.t.whatsapp_ask, title))}`} rel="noopener">{ctx.t.ask_whatsapp}</a> : <a class="btn" href={cat ? `/products?category=${cat.id}` : "/products"}>{ctx.t.see_available}</a>}
+              {contactOf(ctx).whatsapp ? <a class="btn" href={`https://wa.me/${String(contactOf(ctx).whatsapp).replace(/\D/g, "")}?text=${encodeURIComponent(fmt(ctx.t.whatsapp_ask, title))}`} rel="noopener">{ctx.t.ask_whatsapp}</a> : <a class="btn" href={cat ? `/products?category=${cat.id}` : "/products"}>{ctx.t.see_available}</a>}
             </div>
           ) : <form method="post" action="/cart/add" id="buy">
             <input type="hidden" name="variant_id" value={chosen?.id} />
@@ -942,7 +953,7 @@ app.get("/order/:id", async (c) => {
           <section class="panel no-print" aria-labelledby="help-h">
             <h2 id="help-h">{ctx.t.questions}</h2>
             <ContactActions ctx={ctx} about={`${ctx.t.order} #${o.display_id}`} />
-            {!ctx.site?.contact?.whatsapp && !ctx.site?.contact?.phone && !ctx.site?.contact?.email ? <p class="small muted">{ctx.t.keep_number}</p> : null}
+            {!contactOf(ctx).whatsapp && !contactOf(ctx).phone && !contactOf(ctx).email ? <p class="small muted">{ctx.t.keep_number}</p> : null}
           </section>
         </div>
         <div>
@@ -1059,8 +1070,13 @@ app.notFound(async (c) => {
   // Files a browser asks for on its own (favicon.ico, apple-touch-icon.png, source maps): a tiny 404 with no Core
   // calls, so every page view does not render a second, full store page in the background.
   if (/\.(ico|png|jpe?g|gif|svg|webp|css|js|map|txt|json|woff2?)$/i.test(new URL(c.req.url).pathname)) return c.body(null, 404, { "cache-control": "public, max-age=3600" })
-  const { ctx } = await context(c)
-  return errorPage(c, ctx, ctx.t.not_found, 404)
+  try {
+    const { ctx } = await context(c)
+    return errorPage(c, ctx, ctx.t.not_found, 404)
+  } catch (e) {
+    if (e instanceof StoreOffline) return offlinePage(c, e)
+    throw e
+  }
 })
 
 /** Standalone page when even the store's own settings cannot be loaded (backend down or restarting). */
@@ -1072,6 +1088,7 @@ const unavailablePage = (c: C) =>
   )
 
 app.onError(async (err, c) => {
+  if (err instanceof StoreOffline) return offlinePage(c, err)
   console.error(err)
   // Backend unreachable or timed out: say so with Retry-After; never a bare status or an internal message.
   if (err instanceof StoreApiError && err.status === 503) return unavailablePage(c)

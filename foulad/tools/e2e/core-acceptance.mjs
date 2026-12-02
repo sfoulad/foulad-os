@@ -653,6 +653,31 @@ await check("delivery: list fees, add a pickup point, change fee and availabilit
   assert(!after.json.data.options.some((o) => o.id === id), "removed option still listed")
 })
 
+await check("business profile: read with status, dry run writes nothing, persisted public field on the store payload, restored (qa-shop only)", async () => {
+  const base = `/sedra/app/businesses/${QA}/profile`
+  const g = await http("GET", base, { token: admin })
+  assert(g.status === 200 && g.json.trading_name?.status && g.json.legal_name?.status && g.json.contact?.email?.status && g.json.completeness?.blocks_selling === false, `GET ${g.status} ${JSON.stringify(g.json).slice(0, 200)}`)
+  assert(["verified", "unverified", "lapsed", "missing"].includes(g.json.cr_number.status), "cr_number status")
+  const previous = g.json.opening_hours.source === "website" ? null : g.json.opening_hours.value
+  const marker = { en: `QA hours ${rid()}` }
+  // Dry run (writes nothing): the legal identity preview says it needs the owner and is never verified.
+  const dry = await http("POST", base, { token: admin, body: { cr_number: "00000", dry_run: true } })
+  assert(dry.status === 200 && dry.json.preview?.requires_owner === true && dry.json.preview?.values_are_verified === false, `dry run ${dry.status} ${JSON.stringify(dry.json).slice(0, 200)}`)
+  assert((await http("GET", base, { token: admin })).json.cr_number.value === g.json.cr_number.value, "dry run changed cr_number")
+  // Persisted write of one public field, visible in the store payload, then restored.
+  const w = await http("POST", base, { token: admin, body: { opening_hours: marker } })
+  try {
+    assert(w.status === 200 && w.json.profile?.opening_hours?.value?.en === marker.en && w.json.profile.opening_hours.status === "unverified", `write ${w.status} ${JSON.stringify(w.json).slice(0, 200)}`)
+    const site = await http("GET", "/store/sedra/site", { pk: PK(QA) })
+    assert(site.status === 200 && site.json.site?.business?.contact?.opening_hours?.en === marker.en, `store payload ${JSON.stringify(site.json?.site?.business ?? null).slice(0, 200)}`)
+    const other = await http("GET", `/sedra/app/businesses/${QA_MKT}/profile`, { token: admin })
+    assert(other.status !== 200 || other.json.opening_hours?.value?.en !== marker.en, "qa-market sees qa-shop's profile value")
+  } finally {
+    const r = await http("POST", base, { token: admin, body: { opening_hours: previous } })
+    assert(r.status === 200, `restore ${r.status}`)
+  }
+})
+
 export const results = { failed, total }
 if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`${total - failed}/${total} passed${skipped ? `, ${skipped} skipped (platform admin, local only)` : ""}`)

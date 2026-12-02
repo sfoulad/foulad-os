@@ -5,6 +5,7 @@ import { createHold } from "../../../../../lib/foulad/booking/engine"
 import { BOOKING_MODULE } from "../../../../../modules/booking"
 import { ownerTenantOfService } from "../_shared"
 import { assertCanTransact } from "../../../../../lib/foulad/onboarding/verification"
+import { assertWebsiteTakingOrders } from "../../../../../lib/foulad/website-availability"
 
 const Body = z.object({
   service_id: z.string(), location_id: z.string(), staff_id: z.string().optional(), starts_at: z.iso.datetime({ offset: true }),
@@ -26,6 +27,8 @@ export const POST = bookingRoute({ limit: 10, key: "hold" }, async (req, t) => {
   if (!customerId && !p.data.guest) throw new FouladError("invalid_input", "Sign in or provide guest details")
   // Commercial lock (storefront business first; the service owner is checked again when the hold is created).
   await assertCanTransact(req.scope, t, "booking")
+  // Website taken offline (website.unpublish): the online store takes no new bookings either.
+  await assertWebsiteTakingOrders(req.scope, t.id, "booking")
   const who = visitorKey(req)
   const owner = await ownerTenantOfService(req, t.id, p.data.service_id)
   await assertQaBookingAllowed(req, owner, null, p.data.guest?.email ?? null)

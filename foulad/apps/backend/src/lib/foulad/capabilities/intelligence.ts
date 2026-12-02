@@ -10,6 +10,7 @@ import { findOrderIds } from "../order-queries"
 import { reconcile } from "../reconciliation"
 import { offsetFrom } from "../paging"
 import { getSite, publicSite } from "../website"
+import { availabilityView } from "../website-availability"
 import { websiteUrl } from "../website-address"
 import { decimalsOf } from "../offline-payments"
 import { withExpenses } from "../expenses"
@@ -98,8 +99,11 @@ async function websiteStatus(c: any, tenantId: string) {
   const pub = await publicSite(c, tenantId).catch(() => null)
   const drafted = JSON.stringify(site.draft ?? null) !== JSON.stringify(site.published ?? null)
   return {
-    published: !!site.published, published_version: site.published_version ?? null, published_at: site.published_at ?? null,
+    // published: customers see the website now (false while it is taken offline; published_version is kept).
+    published: !!site.published && !site.unpublished_at, published_version: site.published_version ?? null, published_at: site.published_at ?? null,
     draft_has_unpublished_changes: drafted, theme_id: site.theme_id, url: await websiteUrl(c, tenantId).catch(() => null), mode: pub?.mode ?? null,
+    // Additive (website.unpublish): live | unpublished (taken offline; the version is kept) | never_published.
+    ...availabilityView(site),
   }
 }
 
@@ -244,7 +248,7 @@ defineCapability({
 defineCapability({
   name: "website.status",
   title: "Website status",
-  description: "Whether the website is published, its address, theme, last publication and whether the draft has unpublished changes.",
+  description: "Whether the website is published, its address, theme, last publication, whether the draft has unpublished changes, and published_state (live, unpublished = taken offline, never_published).",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true,
   input: z.object({}).strict(),
   handler: async (ctx) => websiteStatus(ctx.container, ctx.tenantId!),

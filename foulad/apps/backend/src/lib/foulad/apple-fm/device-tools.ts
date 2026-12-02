@@ -22,7 +22,8 @@ export const DEVICE_TOOL_CAPABILITIES = [
   "catalog.categories.list",
   "inventory.levels.list",
   "delivery.options.list",
-  "tenant.config.get", // the business profile
+  "tenant.config.get", // the business configuration
+  "business.profile.get", // the central business profile (business-public identity; no restricted data)
   "media.search", // images are referenced by media id
   "calendar.upcoming", // D5
   "campaigns.get", // D5

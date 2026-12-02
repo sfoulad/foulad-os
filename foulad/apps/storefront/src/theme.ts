@@ -15,6 +15,9 @@ export type SiteResponse = {
   theme?: { id: string; version: number; layout?: string; manifest?: { variants?: Variants; limits?: Record<string, number>; fonts?: { heading_arabic?: string } } }
   config: any
   campaign?: { id: string; overlay: any; starts_at: string; ends_at: string } | null
+  /** Present only while the business has taken its website offline ("unpublished"); see offline.tsx. */
+  published_state?: "unpublished"
+  unavailable?: { since?: string; branding?: any; contact?: any }
 } | null
 
 export type RenderModel = {

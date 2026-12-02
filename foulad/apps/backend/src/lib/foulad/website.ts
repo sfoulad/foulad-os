@@ -11,6 +11,7 @@ import { MANDATORY_LIMIT_CODES, limitIssues, limitsFor, siteLimitIssues, transla
 import { brandingContrastIssues } from "./apple-fm/contract"
 import { AI_SITE_KEYS, PROFILE_OWNED_BRANDING_KEYS, PROFILE_OWNED_SITE_KEYS, CampaignOverlayDraft, CopyDraft, accentReadable, isAiAssisted, type AssistedBy, type GenerationTarget } from "./apple-fm/shapes"
 import { aiLinkIssues, imageUrlIssues, referenceIssues, resolveMediaIds } from "./apple-fm/resolve"
+import { availabilityView, publishedStateOf } from "./website-availability"
 import { LATEST, MANIFESTS, legacyTheme, manifestOf, manifestRender, resolveSite, validateStarterSections, type LegacyTheme, type PublicSite, type SiteOverlay } from "./themes"
 
 /**
@@ -225,26 +226,37 @@ function syncLegacy(cfg: SiteConfigT, theme: Theme) {
  * snapshot (same revision and theme) in the very read that is published; otherwise 409 snapshot_changed and nothing is
  * published. Later edits stay in the draft.
  */
+/** Plan checks for putting the website in front of customers (publish, rollback and republish). */
+async function assertPublishAllowed(c: C, tenantId: string, site: any) {
+  const ent = await entitlementsOf(c, tenantId)
+  if (ent.features.website_publishing !== true) throw new FouladError("forbidden", "Website publishing is not included in this business's plan", { feature: "website_publishing" })
+  // limits.stores: storefronts per business (one website per business today). Unset/null = unlimited.
+  const stores = ent.limits.stores
+  if (typeof stores === "number" && stores < 1) throw new FouladError("forbidden", "Your plan's storefront limit is reached", { reason: "plan_limit_reached", limit_key: "limits.stores", limit: stores, used: site.published_version ? 1 : 0, plan: ent.plan?.code ?? null })
+}
+
+/**
+ * A person's publish (or rollback) while the website is offline (website.unpublish) also brings it back online:
+ * publishing always means "show this to customers". A scheduled publish never does: it is refused (409
+ * website_unpublished) and the job voids the schedule, so an offline website only comes back by a person's decision.
+ */
 export async function publish(c: C, tenantId: string, actor: string, note?: string, entCheck = true, expected?: { revision: string; theme_id: string }) {
   const site = await getSite(c, tenantId)
   if (expected && (draftRevision(site.draft) !== expected.revision || site.theme_id !== expected.theme_id)) {
     throw new FouladError("conflict", "The website draft changed after the publish was scheduled; nothing was published", { reason: "snapshot_changed" })
   }
-  const theme = themeOf(site.theme_id)!
-  if (entCheck) {
-    const ent = await entitlementsOf(c, tenantId)
-    if (ent.features.website_publishing !== true) throw new FouladError("forbidden", "Website publishing is not included in this business's plan", { feature: "website_publishing" })
-    // limits.stores: storefronts per business (one website per business today). Unset/null = unlimited.
-    const stores = ent.limits.stores
-    if (typeof stores === "number" && stores < 1) throw new FouladError("forbidden", "Your plan's storefront limit is reached", { reason: "plan_limit_reached", limit_key: "limits.stores", limit: stores, used: site.published_version ? 1 : 0, plan: ent.plan?.code ?? null })
+  if (expected && site.published && site.unpublished_at) {
+    throw new FouladError("conflict", "The website was taken offline after the publish was scheduled; nothing was published", { reason: "website_unpublished" })
   }
+  const theme = themeOf(site.theme_id)!
+  if (entCheck) await assertPublishAllowed(c, tenantId, site)
   const cfg = SiteConfig.parse(site.draft)
   const problems = checkCompat(theme, cfg, await activeModules(c, tenantId))
   if (problems.length) throw new FouladError("conflict", "The draft cannot be published", { problems })
   const svc = c.resolve(WEBSITE_MODULE)
   const version = (site.published_version ?? 0) + 1
   await svc.createWebsiteVersions({ tenant_id: tenantId, version, theme_id: theme.id, theme_version: theme.version, config: cfg, published_by: actor, note: note ?? null })
-  const updated = await writeSiteJson(c, site.id, { published: cfg }, { published_version: version, published_at: new Date() })
+  const updated = await writeSiteJson(c, site.id, { published: cfg }, { published_version: version, published_at: new Date(), ...(site.unpublished_at ? { unpublished_at: null, unpublished_by: null } : {}) })
   const legacy = syncLegacy(cfg, theme)
   const tenants = c.resolve(TENANT_MODULE)
   const t = await tenants.retrieveTenant(tenantId)
@@ -259,6 +271,83 @@ export async function rollback(c: C, tenantId: string, version: number, actor: s
   const site = await getSite(c, tenantId)
   await writeSiteJson(c, site.id, { draft: v.config }, { theme_id: v.theme_id, theme_version: v.theme_version })
   return publish(c, tenantId, actor, `rollback to version ${version}`)
+}
+
+/* ------------------------------------------------------------------ availability: unpublish and republish */
+
+export type AvailabilityResult = ReturnType<typeof availabilityView> & { published_version: number; changed: boolean; voided_schedule_id?: string | null }
+
+async function notifyTeam(c: C, tenantId: string, input: { title: string; body: string; data: Record<string, any>; severity?: any }) {
+  try {
+    const { notifyUsers } = require("./push")
+    const team = await c.resolve(TENANT_MODULE).listTenantMembers({ tenant_id: tenantId, actor_type: "user", role: ["owner", "manager"] }, { take: 20 })
+    await notifyUsers(c, team.map((m: any) => m.actor_id), input)
+  } catch (e: any) {
+    c.resolve("logger")?.warn?.(`[sedra] website status notification failed: ${e?.message ?? e}`)
+  }
+}
+
+/** What website.unpublish would do (dry run and approval preview): nothing is written. */
+export async function unpublishPreview(c: C, tenantId: string) {
+  const site = await getSite(c, tenantId)
+  const [sch] = await c.resolve(WEBSITE_MODULE).listWebsiteSchedules({ tenant_id: tenantId, state: "scheduled" }, { take: 1 })
+  return {
+    ...availabilityView(site), published_version: site.published_version ?? 0, can_unpublish: publishedStateOf(site) === "live",
+    will_void_schedule_id: publishedStateOf(site) === "live" ? sch?.id ?? null : null,
+    keeps: ["published_version", "draft", "versions"], checkout: "closed_while_unpublished",
+  }
+}
+
+/**
+ * Takes the published website offline. Kept as they are: the published configuration and its version, the draft and
+ * the version history. A pending scheduled publish is voided (reason website_unpublished) so it cannot bring the
+ * website back by itself. Idempotent: an offline website stays offline (changed: false). Atomic: one conditional
+ * update, so two concurrent requests change it once.
+ */
+export async function unpublish(c: C, tenantId: string, actor: string, note?: string | null): Promise<AvailabilityResult> {
+  const site = await getSite(c, tenantId)
+  if (!site.published) throw new FouladError("conflict", "The website was never published; there is nothing to take offline", { reason: "never_published" })
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const r = await pg.raw(`update foulad_website set unpublished_at = now(), unpublished_by = ?, updated_at = now() where id = ? and unpublished_at is null and published is not null and deleted_at is null returning id`, [actor, site.id])
+  const changed = (r.rows ?? r).length > 0
+  const [now] = await c.resolve(WEBSITE_MODULE).listWebsites({ id: site.id }, { take: 1 })
+  if (!changed) return { ...availabilityView(now), published_version: now.published_version, changed: false, voided_schedule_id: null }
+  const voided = await require("./theme-store").voidScheduleForUnpublish(c, tenantId)
+  await notifyTeam(c, tenantId, {
+    title: "Website taken offline",
+    body: `Your website is offline: customers see a "temporarily closed" page and cannot place orders online. Version ${now.published_version} and your draft are kept; bring the website back from the website editor.${voided ? " The scheduled website change was cancelled." : ""}`,
+    data: { type: "website_status", tenant_id: tenantId, event: "unpublished", version: now.published_version, ...(voided ? { schedule_id: voided } : {}), ...(note ? { note: String(note).slice(0, 200) } : {}) },
+    severity: "warning",
+  })
+  return { ...availabilityView(now), published_version: now.published_version, changed: true, voided_schedule_id: voided ?? null }
+}
+
+/** What website.republish would do (dry run and approval preview): nothing is written. */
+export async function republishPreview(c: C, tenantId: string) {
+  const site = await getSite(c, tenantId)
+  return { ...availabilityView(site), published_version: site.published_version ?? 0, can_republish: publishedStateOf(site) === "unpublished", restores_version: site.published ? site.published_version : null }
+}
+
+/**
+ * Brings an offline website back exactly as it was: the last published version (no new version; the draft is not
+ * published). Same plan checks as publishing. Idempotent: a live website stays live (changed: false).
+ */
+export async function republish(c: C, tenantId: string, actor: string): Promise<AvailabilityResult> {
+  const site = await getSite(c, tenantId)
+  if (!site.published) throw new FouladError("conflict", "The website was never published; publish it instead", { reason: "never_published" })
+  if (site.unpublished_at) await assertPublishAllowed(c, tenantId, site)
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const r = await pg.raw(`update foulad_website set unpublished_at = null, unpublished_by = null, updated_at = now() where id = ? and unpublished_at is not null and deleted_at is null returning id`, [site.id])
+  const changed = (r.rows ?? r).length > 0
+  const [now] = await c.resolve(WEBSITE_MODULE).listWebsites({ id: site.id }, { take: 1 })
+  if (changed) {
+    await notifyTeam(c, tenantId, {
+      title: "Website back online",
+      body: `Your website is live again as version ${now.published_version}. Customers can place orders.`,
+      data: { type: "website_status", tenant_id: tenantId, event: "republished", version: now.published_version, by: actor.split(":")[0] },
+    })
+  }
+  return { ...availabilityView(now), published_version: now.published_version, changed }
 }
 
 /** The theme part of the store payload: legacy fields, plus the manifest's render subset (additive). */
@@ -284,11 +373,40 @@ export async function publicSite(c: C, tenantId: string, previewToken?: string, 
       base = { mode: "preview", theme: themePayload(other, pp!.theme_version), config: p.draft, preview_theme_id: other.id }
     } else base = { mode: "preview", theme: themePayload(theme, site.theme_version), config: site.draft }
   } else if (!site.published) base = { mode: "unpublished", theme: themePayload(theme, site.theme_version), config: null }
-  else {
+  else if (site.unpublished_at) {
+    // Taken offline (website.unpublish): no configuration and no campaign. `published_state` tells the storefront to
+    // show its "temporarily closed" page (503); `unavailable` carries only what that page shows (the business's name,
+    // logo and public contact details from the published version). Absent on every other payload.
+    // The business profile (#136) wins where it has a value; the published version's own values are the fallback.
+    const cfg: any = site.published
+    let pub: any = null
+    try { pub = await require("./business-profile").publicProfile(c, tenantId, cfg ?? null) } catch (e) {
+      try { c.resolve("logger")?.warn?.(`[foulad] business profile not applied to the closed page: ${(e as Error).message}`) } catch {}
+    }
+    const pc = pub?.contact ?? {}
+    return {
+      mode: "unpublished", published_state: "unpublished", theme: themePayload(theme, site.theme_version), config: null,
+      unavailable: {
+        since: new Date(site.unpublished_at).toISOString(),
+        branding: { store_name: pub?.trading_name ?? cfg?.branding?.store_name ?? null, logo_url: pub?.logo_url ?? cfg?.branding?.logo_url ?? null },
+        contact: { phone: pc.phone ?? cfg?.contact?.phone ?? null, whatsapp: pc.whatsapp ?? cfg?.contact?.whatsapp ?? null, email: pc.email ?? cfg?.contact?.email ?? null, opening_hours: pc.opening_hours ?? cfg?.contact?.opening_hours ?? null },
+      },
+    } as PublicSite
+  } else {
     // The live site shows the theme it was published with (a theme chosen in the draft is not live until published).
     const [v] = await c.resolve(WEBSITE_MODULE).listWebsiteVersions({ tenant_id: tenantId, version: site.published_version }, { take: 1, select: ["theme_id", "theme_version"] })
     const live = (v && themeOf(v.theme_id)) || theme
     base = { mode: "published", version: site.published_version, published_at: site.published_at, theme: themePayload(live, v && live.id === v.theme_id ? v.theme_version : site.theme_version), config: site.published }
+  }
+  // Central business profile (additive): its public subset rides along as `business`, and the configuration shown
+  // takes the profile's contact, opening hours, logo, favicon and social links (the website's own values are the
+  // fallback) with {{profile tokens}} in texts resolved. Never written back; a profile problem never breaks the store.
+  try {
+    const { applyProfile, publicProfile } = require("./business-profile")
+    const business = await publicProfile(c, tenantId, base.config ?? null)
+    base = { ...base, config: base.config ? applyProfile(base.config, business) : base.config, business }
+  } catch (e) {
+    try { c.resolve("logger")?.warn?.(`[foulad] business profile not applied to the site: ${(e as Error).message}`) } catch {}
   }
   // Overlay slot (layer 3): the business's live campaign record (campaigns.ts liveCampaignRecord), or null.
   return resolveSite(base, overlay)
