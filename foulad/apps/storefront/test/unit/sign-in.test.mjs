@@ -45,9 +45,18 @@ const V2 = { email: false, apple: true, google: true, phone: true, customer_auth
 test("v2: the store sign-in page has no password link, no email form and no guest entry", async () => {
   const sf = await storefront()
   sf.backend.providers = V2
+  // With the mobile number offered there is one sign-in screen (the central page): the store goes straight to it, keeping the return path.
+  for (const next of ["/checkout", ""]) {
+    const r = await sf.get(`/account/login${next ? `?next=${encodeURIComponent(next)}` : ""}`)
+    assert.equal(r.status, 303)
+    assert.equal(r.location, `/account/via/phone${next ? `?next=${encodeURIComponent(next)}` : ""}`)
+  }
+  // Without the mobile number (Apple and Google only) the store shows the choices itself.
+  sf.backend.providers = { ...V2, phone: false }
   for (const next of ["/checkout", ""]) {
     const r = await sf.get(`/account/login${next ? `?next=${encodeURIComponent(next)}` : ""}`)
     assert.equal(r.status, 200)
+    assert.doesNotMatch(r.html, /\/account\/via\/phone/)
     assert.match(r.html, /href="\/account\/via\/apple/)
     assert.match(r.html, /href="\/account\/via\/google/)
     assert.doesNotMatch(r.html, /password=1/)

@@ -23,7 +23,7 @@ test("phone menu: a no-JavaScript <details> with the shop and the site's header 
   const sf = await store()
   for (const [lang, menu, story] of [["en", "Menu", "Our story"], ["ar", "القائمة", "قصتنا"]]) {
     const r = await sf.get("/", { lang })
-    const m = /<details class="menu mob">([\s\S]*?)<\/details>/.exec(r.html)
+    const m = /<details class="menu narrow">([\s\S]*?)<\/details>/.exec(r.html)
     assert.ok(m, lang)
     assert.match(m[1], new RegExp(`<summary class="icon" aria-label="${menu}">`))
     assert.match(m[1], /<a href="\/products">/)

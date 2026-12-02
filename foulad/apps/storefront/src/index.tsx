@@ -23,7 +23,8 @@ import { safeLocalPath } from "./safe-path"
 import { checkoutNotice } from "./checkout-notice"
 import { OfflinePage, offlineExempt, storeName, type Unavailable } from "./offline"
 import { cartTotalsNote, priceBasis, shippingChosen } from "./totals"
-import { pageOf, parsePage, parseSort, sortListing } from "./listing"
+import { applyUnavailable, pageOf, parsePage, parseSort, sortListing, unavailablePolicy } from "./listing"
+import { descendantIds } from "./nav"
 import { alternates, clip, defaultLocaleOf, publicPath, variantUrl } from "./seo"
 import { breadcrumbJsonLd, compact, productJsonLd } from "./jsonld"
 
@@ -132,7 +133,7 @@ async function context(c: C) {
   // Tenant, site and the shopper's cart are independent: one round trip instead of two.
   const cartId = getCookie(c, "fos_cart")
   const CART_FAILED = Symbol("cart")
-  const [tenant, site, cart, verification] = await Promise.all([store.tenant(), store.site(previewToken, campaignToken), cartId ? store.cart(cartId).catch(() => CART_FAILED) : null, store.verification()])
+  const [tenant, site, cart, verification, navCategories] = await Promise.all([store.tenant(), store.site(previewToken, campaignToken), cartId ? store.cart(cartId).catch(() => CART_FAILED) : null, store.verification(), store.categories().catch(() => [] as any[])])
   // The merchant's digit system for every number and date of this request (i18n.ts).
   const numerals = numeralsStore.getStore()
   if (numerals) numerals.mode = numeralsOf(tenant)
@@ -144,7 +145,7 @@ async function context(c: C) {
   if (cart === CART_FAILED) deleteCookie(c, "fos_cart", { path: "/" })
   else if (cart) cartCount = ((cart as any).items ?? []).reduce((s: number, i: any) => s + Number(i.quantity), 0)
   const url = new URL(c.req.url)
-  const ctx: Ctx = { tenant, locale, t: t(locale), path: publicPath(url), cartCount, loggedIn: !!sessionToken, origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview", verification, business: site?.business ?? null, render: resolveRender(tenant, site), ...(campaignToken && site?.campaign ? { campaignPreview: true } : {}) }
+  const ctx: Ctx = { tenant, locale, t: t(locale), path: publicPath(url), cartCount, loggedIn: !!sessionToken, origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview", verification, navCategories: Array.isArray(navCategories) ? navCategories : [], business: site?.business ?? null, render: resolveRender(tenant, site), ...(campaignToken && site?.campaign ? { campaignPreview: true } : {}) }
   // Website taken offline by the business (website.unpublish): every public page is the closed page (offline.tsx).
   if (site?.published_state === "unpublished" && !offlineExempt(c.req.path)) throw new StoreOffline(locale, tenant, (site as any).unavailable ?? {})
   if (c.env.INLINE_FONTS === "1") ctx.fontFaces = await inlineFonts(c, ctx)
@@ -251,7 +252,9 @@ async function sectionProducts(store: Store, ctx: Ctx, sections: any[]) {
     const limit = s.product_ids?.length ? s.limit : 48
     const r = await store.products(ctx.tenant.region_id, { category_id: s.category_id, ids: s.product_ids, limit, order: s.product_ids?.length ? undefined : "-created_at" })
     const list: any[] = r.products ?? []
-    out[s.i] = s.inStockOnly ? list.filter((p) => !isSoldOut(p)).slice(0, s.limit) : s.product_ids?.length ? list : inStockFirst(list).slice(0, s.limit)
+    // catalog.unavailable_products (absent = show, the behaviour before the setting): hide leaves sold-out products out, end puts them last, even in a hand-picked collection.
+    const policy = unavailablePolicy(ctx.site)
+    out[s.i] = s.inStockOnly ? list.filter((p) => !isSoldOut(p)).slice(0, s.limit) : s.product_ids?.length ? applyUnavailable(list, policy, isSoldOut) : applyUnavailable(inStockFirst(list), policy, isSoldOut).slice(0, s.limit)
   }))
   return out
 }
@@ -268,7 +271,9 @@ async function relatedProducts(store: Store, ctx: Ctx, p: any): Promise<{ list: 
   const cat = p.categories?.[0]
   const r = await store.products(ctx.tenant.region_id, { category_id: cat?.id, limit: 48, order: "-created_at" }).catch(() => ({ products: [] as any[] }))
   const others = ((r.products ?? []) as any[]).filter((x) => x.id !== p.id)
-  return { list: others.some((x) => !isSoldOut(x)) ? inStockFirst(others).slice(0, RELATED_LIMIT) : [], sameCategory: !!cat }
+  // With catalog.unavailable_products "hide" a sold-out product never appears in the rail, whatever else is there.
+  const pool = applyUnavailable(others, unavailablePolicy(ctx.site), isSoldOut)
+  return { list: pool.some((x) => !isSoldOut(x)) ? inStockFirst(pool).slice(0, RELATED_LIMIT) : [], sameCategory: !!cat }
 }
 
 /** The live campaign (home page only) and its featured products; never fails the page. */
@@ -339,10 +344,19 @@ app.get("/", async (c) => {
           {cats.map((k: any) => <a class="chip" href={`/products?category=${k.id}`}><bdi>{loc(ctx.locale, k.name, k.name_ar)}</bdi></a>)}
         </nav>
       ) : null}
-      {prods.products.length ? <><h2>{ctx.t.featured}</h2><div class="grid">{inStockFirst(prods.products).slice(0, 8).map((p: any, n: number) => <ProductCard p={p} ctx={ctx} lead={cardLead(n)} />)}</div></> : null}
+      {prods.products.length && applyUnavailable(prods.products as any[], unavailablePolicy(ctx.site), isSoldOut).length ? <><h2>{ctx.t.featured}</h2><div class="grid">{applyUnavailable(inStockFirst(prods.products as any[]), unavailablePolicy(ctx.site), isSoldOut).slice(0, 8).map((p: any, n: number) => <ProductCard p={p} ctx={ctx} lead={cardLead(n)} />)}</div></> : null}
     </Layout>
   )
 })
+
+/** Core's search over one category or several (a category and its sub-categories): the ids merged in order without repeats; null when Core has no search route. */
+async function searchIn(store: Store, q: string, categoryIds: string[]) {
+  if (categoryIds.length <= 1) return store.search(q, categoryIds[0])
+  const parts = await Promise.all(categoryIds.map((id) => store.search(q, id)))
+  if (parts.some((x) => !x)) return null
+  const ids = [...new Set(parts.flatMap((x) => x!.ids))]
+  return { ids, count: ids.length, truncated: parts.some((x) => x!.truncated) }
+}
 
 /** Products by id in the given order (Medusa reads at most 48 per call): price and live stock come with each. */
 async function productsByIds(store: Store, ctx: Ctx, ids: string[]): Promise<any[]> {
@@ -368,13 +382,18 @@ app.get("/products", async (c) => {
   // A category this store does not have is a 404, not an empty page (only when the category list was read).
   if (category && catsOk && !cats.some((k: any) => k.id === category)) return errorPage(c, ctx, ctx.t.not_found, 404)
   // Core matches Arabic and English (Arabic folded) and returns the ids; an older Core answers nothing and Medusa's own filter is used.
-  const found = await store.search(q.trim(), category || undefined)
+  // A parent category lists its sub-categories' products too (the header menu nests categories as the catalogue does).
+  const catIds = category ? (catsOk ? descendantIds(cats, category).slice(0, 12) : [category]) : []
+  const found = await searchIn(store, q.trim(), catIds)
   let all: any[]
   const truncated = !!found?.truncated
   if (found) all = await productsByIds(store, ctx, found.ids)
-  else all = ((await store.products(ctx.tenant.region_id, { q: q || undefined, category_id: category || undefined, limit: 48, order: "-created_at" })).products ?? []) as any[]
+  else all = ((await store.products(ctx.tenant.region_id, { q: q || undefined, category_id: catIds.length ? catIds : undefined, limit: 48, order: "-created_at" })).products ?? []) as any[]
   if (!q.trim() && !category && !all.length && (await isEmptyStore(store, ctx))) return comingSoonPage(c, ctx)
-  const shown = sortListing(inStockOnly ? all.filter((p) => !isSoldOut(p)) : all, sort, (p) => variantPrice(p).amount, isSoldOut)
+  // catalog.unavailable_products (absent = show): hide drops sold-out products here, so the count, the pages and the search all agree.
+  const policy = unavailablePolicy(ctx.site)
+  const listed = applyUnavailable(all, policy, isSoldOut)
+  const shown = sortListing(inStockOnly ? listed.filter((p) => !isSoldOut(p)) : listed, sort, (p) => variantPrice(p).amount, isSoldOut)
   const pg = pageOf(shown, parsePage(c.req.query("page")))
   const products = pg.items
   const qs = (extra: Record<string, string>) => "/products?" + new URLSearchParams({ ...(q ? { q } : {}), ...(category ? { category } : {}), ...(sort !== "newest" ? { sort } : {}), ...(inStockOnly ? { in_stock: "1" } : {}), ...extra }).toString()
@@ -386,7 +405,7 @@ app.get("/products", async (c) => {
   const crumbs = breadcrumbJsonLd([{ name: ctx.t.crumb_home, url: `${ctx.origin}/` }, { name: ctx.t.shop, url: `${ctx.origin}/products` }, ...(catRow ? [{ name: heading, url: `${ctx.origin}/products?category=${catRow.id}` }] : [])])
   return c.html(
     <Layout ctx={ctx} title={pageTitle} jsonLd={crumbs} noindex={!products.length && !q.trim() && !inStockOnly && sort === "newest"}>
-      <section class="hero"><h1>{heading}</h1><p>{fmt(ctx.t.results, truncated ? found!.count : pg.total, ctx.locale)}</p>{truncated ? <p class="small muted">{fmt(ctx.t.results_truncated, all.length, ctx.locale)}</p> : null}</section>
+      <section class="hero"><h1>{heading}</h1><p>{fmt(ctx.t.results, truncated && policy === "show" ? found!.count : pg.total, ctx.locale)}</p>{truncated ? <p class="small muted">{fmt(ctx.t.results_truncated, listed.length, ctx.locale)}</p> : null}</section>
       <div class="row" style="justify-content:space-between">
         <nav class="chips" aria-label={ctx.t.categories}>
           <a class={`chip ${category ? "" : "on"}`} href={qs({ category: "" }).replace(/category=&?/, "")}>{ctx.t.all}</a>

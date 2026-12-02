@@ -4,7 +4,10 @@
  */
 import type { FC } from "hono/jsx"
 import { fmt, loc, money, type Locale } from "./i18n"
-import { ProductCard, cardLead, type Ctx } from "./views"
+import { ProductCard, VerifiedBadge, cardLead, type Ctx } from "./views"
+import { footerGroups } from "./nav"
+import { LogoImg } from "./logo"
+import { appearanceOf } from "./appearance"
 import { HERO_SIZES, imagePreload, responsiveSrcset, type ImagePreload } from "./image-sizes"
 import { Art, isArt } from "./art"
 
@@ -87,7 +90,7 @@ export const ComingSoon: FC<{ ctx: Ctx }> = ({ ctx }) => {
   const logo = ctx.site?.branding?.logo_url ?? ctx.business?.logo_url
   return (
     <section class="coming-soon" aria-labelledby="coming-soon">
-      {logo ? <img src={logo} alt="" class="cs-logo" /> : null}
+      {logo ? <LogoImg appearance={appearanceOf(ctx.site)} logo={logo} logoDark={ctx.site?.branding?.logo_dark} followsBg alt="" cls="cs-logo" /> : null}
       <p class="cs-name"><bdi>{localizedName(ctx)}</bdi></p>
       <h1 id="coming-soon">{ctx.t.coming_soon}</h1>
       <p class="lead">{ctx.t.coming_soon_text}</p>
@@ -338,16 +341,55 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
   )
 }
 
+const FooterGroup: FC<{ title: string; links: { label: string; href: string }[] }> = ({ title, links }) => (links.length ? (
+  <nav class="foot-col" aria-label={title}>
+    <h2>{title}</h2>
+    <ul>{links.map((n) => <li><a href={n.href}>{n.label}</a></li>)}</ul>
+  </nav>
+) : null)
+
+/**
+ * The compact footer: link groups under headings (Shop, Help, Policies, Business details). A group with nothing to show
+ * is left out. Business details keep the legal identity (the seller's legal name and commercial registration, from the
+ * approved central business profile: `ctx.business`), the verification badge, and the store's contact details and social
+ * links (the profile's values win over the website's, Core merges them into `ctx.site`).
+ */
 export const FooterSite: FC<{ ctx: Ctx }> = ({ ctx }) => {
   const s = ctx.site
-  if (!s) return null
   const l = ctx.locale
+  const g = footerGroups(s, ctx.navCategories, l)
+  const help = [...g.help, { label: ctx.t.account, href: ctx.loggedIn ? "/account" : "/account/login", children: [] }]
+  const shop = [{ label: ctx.t.all_products, href: "/products", children: [] }, ...g.shop]
+  const c = contactOf(ctx)
+  const showContact = s?.footer?.show_locations !== false && !!(c.email || c.phone || c.whatsapp || c.address || c.opening_hours)
+  const legal = !!(tx(l, ctx.business?.legal_name) || ctx.business?.cr_number)
+  const social = (s?.social ?? []).filter((x: any) => x?.url)
+  const business = legal || !!ctx.verification?.verified || showContact || social.length > 0
   return (
     <div class="footer-site">
-      {s.navigation?.footer?.length ? <nav class="chips" aria-label={ctx.t.footer_nav}>{s.navigation.footer.map((n: any) => <a href={n.href}>{tx(l, n.label)}</a>)}</nav> : null}
-      {s.footer?.text ? <p class="small">{tx(l, s.footer.text)}</p> : null}
-      {s.social?.length ? <nav class="chips" aria-label={ctx.t.social}>{s.social.map((x: any) => <a href={x.url} rel="noopener me">{SOCIAL[x.network]?.[l] ?? x.network}</a>)}</nav> : null}
-      {s.footer?.show_locations !== false ? <Contact ctx={ctx} /> : null}
+      <div class="foot-grid">
+        <FooterGroup title={ctx.t.footer_shop} links={shop} />
+        <FooterGroup title={ctx.t.footer_help} links={help} />
+        <FooterGroup title={ctx.t.footer_policies} links={g.policies} />
+        {business ? (
+          <div class="foot-col biz">
+            <h2>{ctx.t.footer_business}</h2>
+            <SellerIdentity ctx={ctx} />
+            <VerifiedBadge ctx={ctx} />
+            {showContact ? (
+              <ul class="plain contact" aria-label={ctx.t.contact_us}>
+                {c.address ? <li>{tx(l, c.address)}</li> : null}
+                {c.phone ? <li><a href={`tel:${c.phone.replace(/[^\d+]/g, "")}`}><bdi dir="ltr">{c.phone}</bdi></a></li> : null}
+                {c.whatsapp ? <li><a href={`https://wa.me/${c.whatsapp.replace(/\D/g, "")}`} rel="noopener">{ctx.t.whatsapp} <bdi dir="ltr">{c.whatsapp}</bdi></a></li> : null}
+                {c.email ? <li><a href={`mailto:${c.email}`}>{c.email}</a></li> : null}
+                {c.opening_hours ? <li class="hours">{tx(l, c.opening_hours)}</li> : null}
+              </ul>
+            ) : null}
+            {social.length ? <ul class="plain social" aria-label={ctx.t.social}>{social.map((x: any) => <li><a href={x.url} rel="noopener me">{SOCIAL[x.network]?.[l] ?? x.network}</a></li>)}</ul> : null}
+          </div>
+        ) : null}
+      </div>
+      {s?.footer?.text ? <p class="small foot-text">{tx(l, s.footer.text)}</p> : null}
     </div>
   )
 }

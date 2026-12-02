@@ -87,6 +87,9 @@ export const SiteConfig = z.object({
     // Added 2026-12-02 (additive, Website Studio tokens): section rhythm, and the artwork set of the Sedra theme.
     spacing: z.enum(["compact", "comfortable", "spacious"]).optional().describe("Gap between sections (Sedra theme)"),
     art: z.enum(["retail", "cafe", "beauty", "services", "fashion"]).optional().describe("Artwork set for the hero, product placeholders and empty states (Sedra theme)"),
+    // Added 2026-12-02 (additive, optional): colour appearance and the logo for dark surfaces. Absent = light (the earlier automatic dark palette is gone).
+    appearance: z.enum(["light", "dark", "system"]).optional().describe("Colour appearance of the storefront. Absent means light. system follows the shopper's device setting; dark is always dark. There is no shopper-facing toggle."),
+    logo_dark: httpsUrl.nullable().optional().describe("Logo for dark surfaces (media library URL, same shape as logo_url). Used when the storefront is dark; without it the regular logo is shown on a light plate"),
   }).strict(),
   announcement: L(200).nullable().optional(),
   seo: z.object({ title: L(70).optional(), description: L(160).optional(), image_url: httpsUrl.optional() }).strict().default({}),
@@ -94,6 +97,8 @@ export const SiteConfig = z.object({
   social: z.array(z.object({ network: z.enum(["instagram", "x", "facebook", "tiktok", "snapchat", "youtube", "linkedin", "whatsapp"]), url: httpsUrl }).strict()).max(10).default([]),
   navigation: z.object({ header: z.array(NavItem).max(12).default([]), footer: z.array(NavItem).max(20).default([]) }).strict().default({ header: [], footer: [] }),
   footer: z.object({ text: L(300).optional(), show_locations: z.boolean().default(true) }).strict().default({ show_locations: true }),
+  // Added 2026-12-02 (additive, optional): how the storefront treats products that cannot be bought now. Absent = show (the earlier behaviour).
+  catalog: z.object({ unavailable_products: z.enum(["hide", "end", "show"]).optional().describe("hide: sold-out products are left out of listings, search, rails and recommendations. end: they are listed after available ones everywhere. show (default when absent): the earlier behaviour (available first in listings, merchant order in hand-picked collections). A direct product URL always works and shows the sold-out state; checkout always refuses unavailable stock.") }).strict().optional(),
   home: z.object({ sections: z.array(Section).max(30) }).strict(),
   pages: z.array(z.object({ slug: z.string().regex(/^[a-z0-9-]{1,60}$/), title: L(80), sections: z.array(Section).max(30), seo: z.object({ title: L(70).optional(), description: L(160).optional() }).strict().optional() }).strict()).max(30).default([]),
 }).strict()
@@ -557,7 +562,7 @@ const label = (x: any) => x?.title?.en ?? x?.title?.ar ?? x?.text?.en ?? x?.type
 export function diffDraft(draft: any, published: any) {
   const out: any = { has_changes: JSON.stringify(draft ?? null) !== JSON.stringify(published ?? null), never_published: !published, settings: [] as string[], home: { added: [] as any[], removed: [] as any[], changed: [] as any[], reordered: false }, pages: { added: [] as string[], removed: [] as string[], changed: [] as string[] } }
   if (!published) return out
-  for (const k of ["branding", "announcement", "seo", "contact", "social", "navigation", "footer"]) if (JSON.stringify(draft?.[k] ?? null) !== JSON.stringify(published?.[k] ?? null)) out.settings.push(k)
+  for (const k of ["branding", "announcement", "seo", "contact", "social", "navigation", "footer", "catalog"]) if (JSON.stringify(draft?.[k] ?? null) !== JSON.stringify(published?.[k] ?? null)) out.settings.push(k)
   const key = (x: any, i: number) => x.id ?? `${x.type}#${i}`
   const a = (published.home?.sections ?? []).map((x: any, i: number) => [key(x, i), x]), b = (draft.home?.sections ?? []).map((x: any, i: number) => [key(x, i), x])
   const am = new Map(a), bm = new Map(b)
