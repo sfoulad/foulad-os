@@ -1,11 +1,12 @@
 import { z } from "zod"
 import { appRoute } from "../../../../_route"
-import { tenantFor } from "../../../../../../../lib/foulad/tenant-access"
+import { assertNotVendorSeat, tenantFor } from "../../../../../../../lib/foulad/tenant-access"
 import { businessCustomer, updateRelationship } from "../../../../../../../lib/foulad/customers"
 
 /** GET /sedra/app/businesses/{tenant}/customers/{id} — one related customer: this business's orders, reservations, notes, consent. 404 if unrelated. */
 export const GET = appRoute({}, async (req, _b, ctx) => {
   const t = await tenantFor(req.scope, ctx!.actor, req.params.tenant)
+  assertNotVendorSeat(ctx!.actor, t.id)
   return businessCustomer(req.scope, ctx!.actor, t.id, String(req.params.id))
 })
 

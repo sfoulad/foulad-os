@@ -94,7 +94,7 @@ defineCapability({
       ...tenantView(t, roleIn(ctx.actor, t.id), ctx.vendorId),
       theme: t.theme,
       content: t.content,
-      settings: { payment_providers: t.settings?.payment_providers ?? [], shipping: t.settings?.shipping ?? null, tax: t.settings?.tax ?? null },
+      settings: { payment_providers: ctx.vendorId ? [] : t.settings?.payment_providers ?? [], shipping: t.settings?.shipping ?? null, tax: t.settings?.tax ?? null },
       ...(ctx.vendorId ? {} : {
         sales_channel_ids: await TenantScope.salesChannelIds(ctx.container, t.id),
         stock_location_ids: await TenantScope.stockLocationIds(ctx.container, t.id),

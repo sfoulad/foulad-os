@@ -157,8 +157,12 @@ defineCapability({
       taxes: { items: Number(o.item_tax_total ?? 0), shipping: Number(o.shipping_tax_total ?? 0) },
       discounts: [...discounts].map(([code, amount]) => ({ code, amount })),
       // From Medusa's order summary (the top-level fields are not populated by the query engine).
-      refunded_total: Number(o.summary?.refunded_total ?? o.refunded_total ?? 0),
-      paid_total: Number(o.summary?.paid_total ?? o.paid_total ?? 0),
+      // Whole-order payment figures: omitted for marketplace vendor seats (payments are the business's; a vendor sees
+      // only its share of items and amounts, and the order's payments, refunds and payment_summary are withheld).
+      ...(ctx.vendorId ? {} : {
+        refunded_total: Number(o.summary?.refunded_total ?? o.refunded_total ?? 0),
+        paid_total: Number(o.summary?.paid_total ?? o.paid_total ?? 0),
+      }),
       note: ctx.vendorId ? null : o.metadata?.note ?? null,
       items_detail: (o.items ?? []).map((i: any) => ({ id: i.id, title: i.title, variant_title: i.variant_title ?? null, thumbnail: i.thumbnail ?? null, quantity: Number(i.quantity), unit_price: Number(i.unit_price), subtotal: Number(i.subtotal ?? 0), tax_total: Number(i.tax_total ?? 0), total: Number(i.total ?? 0), fulfilled_quantity: Number(i.detail?.fulfilled_quantity ?? 0), shipped_quantity: Number(i.detail?.shipped_quantity ?? 0) })),
       shipping_methods: ctx.vendorId ? [] : (o.shipping_methods ?? []).map((m: any) => ({ name: m.name, amount: Number(m.amount ?? 0) })),

@@ -1,5 +1,5 @@
 import { appRoute } from "../../../_route"
-import { tenantFor } from "../../../../../../lib/foulad/tenant-access"
+import { assertNotVendorSeat, tenantFor } from "../../../../../../lib/foulad/tenant-access"
 import { draftRevision, themeOf } from "../../../../../../lib/foulad/website"
 import { availabilityView } from "../../../../../../lib/foulad/website-availability"
 import { addressUrl, ensureAddress, websiteUrl } from "../../../../../../lib/foulad/website-address"
@@ -7,6 +7,7 @@ import { addressUrl, ensureAddress, websiteUrl } from "../../../../../../lib/fou
 /** GET /sedra/app/businesses/:tenant/website — theme, draft and published state (members). */
 export const GET = appRoute({}, async (req, _b, ctx) => {
   const t = await tenantFor(req.scope, ctx!.actor, req.params.tenant)
+  assertNotVendorSeat(ctx!.actor, t.id)
   const s = await ensureAddress(req.scope, t.id)
   return {
     website: {
