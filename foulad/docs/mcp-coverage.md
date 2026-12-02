@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 236 merchant capabilities; 213 available to AI (29 only as approvals or proposals); 23 people only.
+Totals: 240 merchant capabilities; 217 available to AI (30 only as approvals or proposals); 23 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -177,10 +177,14 @@ Totals: 236 merchant capabilities; 213 available to AI (29 only as approvals or 
 | orders | `orders.accept` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey |
 | orders | `orders.cancel` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | core, merchant-ai, purchase-journey |
 | orders | `orders.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | core, merchant-ai, offline-payments, onboarding, onboarding-checklist-production, onboarding-qa-production |
+| orders | `orders.customer_requests.decide` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | customer-accounts |
+| orders | `orders.customer_requests.get` | yes (invoke) | yes | yes | viewer | - | - | - |
+| orders | `orders.customer_requests.list` | yes (invoke) | yes | yes | viewer | - | - | customer-accounts |
+| orders | `orders.customer_requests.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | customer-accounts |
 | orders | `orders.delivery_location.get` | yes (`GET orders/[id]/delivery-location`) | yes | yes | operator | - | - | address |
 | orders | `orders.delivery.mark_delivered` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey |
 | orders | `orders.fulfillment.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | acceptance, app, purchase-journey |
-| orders | `orders.get` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, core, gateways, merchant-ai, offline-payments, purchase-journey |
+| orders | `orders.get` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, core, customer-accounts, gateways, merchant-ai, offline-payments, purchase-journey |
 | orders | `orders.list` | yes (invoke) | yes | yes | viewer | - | - | compat-check, core, merchant-ai, onboarding, onboarding-checklist-production, onboarding-qa-production, purchase-journey |
 | orders | `orders.note.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | merchant-ai |
 | orders | `orders.prepare` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey |

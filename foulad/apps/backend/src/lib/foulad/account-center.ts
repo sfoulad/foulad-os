@@ -9,6 +9,7 @@ import { OFFLINE_METHODS, OFFLINE_PROVIDER_ID, checkoutOfflineMethods } from "./
 import { audit } from "./admin-audit"
 import { addressSignature, sedraAddressOf, validateAddress } from "./address/core"
 import { customerPreparation } from "./order-preparation"
+import { OPEN_STATUSES, customerView, storedRequests } from "./customer-requests"
 
 /**
  * The customer's own account across every Sedra store ("My Account" on a store, and sedra.one/account).
@@ -189,7 +190,8 @@ export async function getOrder(c: C, customerId: string, orderId: string, tenant
     instructions = checkoutOfflineMethods(t).find((m) => m.method === method) ?? null
   }
   const m = money(o)
-  const requests = (Array.isArray(o.metadata?.customer_requests) ? o.metadata.customer_requests : []) as any[]
+  // Shopper view of their requests: status and times only (no staff, assignment, history or internal notes).
+  const requests = storedRequests(o.metadata).map(customerView)
   return {
     ...summary(o, merchant),
     items: (o.items ?? []).map((i: any) => ({ id: i.id, title: i.product_title ?? i.title, variant_title: i.variant_title, thumbnail: i.thumbnail, quantity: Number(i.quantity), unit_price: Number(i.unit_price), total: Number(i.total), variant_id: i.variant_id, product_id: i.product_id })),
@@ -197,16 +199,22 @@ export async function getOrder(c: C, customerId: string, orderId: string, tenant
     shipping_method: o.shipping_methods?.[0]?.name ?? null, shipping_address: o.shipping_address ? { city: o.shipping_address.city, address_1: o.shipping_address.address_1, address_2: o.shipping_address.address_2, country_code: o.shipping_address.country_code } : null,
     tracking: (o.fulfillments ?? []).flatMap((f: any) => (f.labels ?? []).map((l: any) => ({ number: l.tracking_number || null, url: l.tracking_url || null }))).filter((x: any) => x.number || x.url),
     payment_method: method ? { method, label: (OFFLINE_METHODS as any)[method]?.label ?? null, instructions } : null,
-    requests: requests.map((r) => ({ id: r.id, kind: r.kind, status: r.status, reason: r.reason, at: r.at })),
-    can_request_cancel: o.status !== "canceled" && delivery(o) === "received" && !requests.some((r) => r.kind === "cancel" && r.status === "requested"),
-    can_request_return: delivery(o) === "delivered" && !requests.some((r) => r.kind === "return" && r.status === "requested"),
+    // status: requested (open), in_review, accepted, declined or resolved; updated_at and open are additive.
+    requests,
+    can_request_cancel: o.status !== "canceled" && delivery(o) === "received" && !requests.some((r) => r.kind === "cancel" && r.open),
+    can_request_return: delivery(o) === "delivered" && !requests.some((r) => r.kind === "return" && r.open),
   }
 }
 
 // The stored request list, treating a missing or malformed (non-array) value as empty so the update never errors.
 const REQS = `(case when jsonb_typeof(metadata->'customer_requests') = 'array' then metadata->'customer_requests' else '[]'::jsonb end)`
 
-/** A cancellation or return request goes to the business (it decides under its own policy); nothing changes automatically. */
+/**
+ * A cancellation or return request goes to the business (it decides under its own policy); nothing changes
+ * automatically. The business is notified once (subscribers/customer-requests.ts) and tracks it with the
+ * orders.customer_requests.* capabilities (customer-requests.ts). A new request of a kind is refused while one of
+ * that kind is still open (requested, in review or accepted).
+ */
 export async function requestOnOrder(c: C, customerId: string, orderId: string, kind: "cancel" | "return", reason: string, tenantId?: string | null) {
   const o = await getOrder(c, customerId, orderId, tenantId)
   if (kind === "cancel" && !o.can_request_cancel) throw new FouladError("conflict", "This order can no longer be cancelled online. Contact the store.", { reason: "not_cancellable" })
@@ -218,8 +226,8 @@ export async function requestOnOrder(c: C, customerId: string, orderId: string, 
   const { rows } = await pg(c).raw(
     `update "order" set metadata = jsonb_set(coalesce(metadata, '{}'::jsonb), '{customer_requests}', ${REQS} || ?::jsonb)
       where id = ? and deleted_at is null
-        and not exists (select 1 from jsonb_array_elements(${REQS}) e where e->>'kind' = ? and e->>'status' = 'requested')
-      returning id`, [JSON.stringify([req]), orderId, kind])
+        and not exists (select 1 from jsonb_array_elements(${REQS}) e where e->>'kind' = ? and coalesce(e->>'status', 'requested') = any(?))
+      returning id`, [JSON.stringify([req]), orderId, kind, [...OPEN_STATUSES]])
   if (!rows.length) throw new FouladError("conflict", kind === "cancel" ? "A cancellation request is already open for this order." : "A return request is already open for this order.", { reason: "request_already_open" })
   if (o.merchant?.tenant_id) await audit(c, who(customerId), o.merchant.tenant_id, `orders.customer_request.${kind}`, "write", { order_id: orderId }, { request_id: req.id })
   try { await c.resolve(Modules.EVENT_BUS).emit({ name: "foulad.customer.request", data: { order_id: orderId, tenant_id: o.merchant?.tenant_id, kind, request_id: req.id } }) } catch {}
