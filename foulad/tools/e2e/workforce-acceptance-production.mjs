@@ -9,7 +9,7 @@
  * QA business, and the resolving runs (event or schedule) are awaited. Evidence is written to REPORT (JSON): run ids,
  * episode ids, audit ids, notification ids. Prints summaries only, never tokens or customer data.
  *
- * Env: BASE (default https://api.sedra.one), QA_AUTH_SECRET_FILE (the QA secret; DEV_AUTH_SECRET locally),
+ * Env: BASE_URL (or BASE; default https://api.sedra.one; ALLOW_DEMO_MUTATIONS=1 is required for any non-local host), QA_AUTH_SECRET_FILE (the QA secret; DEV_AUTH_SECRET locally),
  *      QA_EMAIL (a reserved QA identity with manager or owner role on the business), TENANT (default qa-shop),
  *      REPORT (default ./workforce-acceptance-report.json), RESOLVE=0 to skip the two resolution writes,
  *      KEEP_ENABLED=0 to switch the skills off again at the end (default: leave them on, so the schedule keeps running).
@@ -17,7 +17,8 @@
  */
 import fs from "fs"
 
-const BASE = (process.env.BASE || "https://api.sedra.one").replace(/\/$/, "")
+const BASE = (process.env.BASE_URL || process.env.BASE || "https://api.sedra.one").replace(/\/$/, "")
+if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE) && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error("Set ALLOW_DEMO_MUTATIONS=1 (permanent QA businesses only)."); process.exit(2) }
 const TENANT = process.env.TENANT || "qa-shop"
 const PERMANENT_QA = ["qa-shop", "qa-market", "qa-sedra-app-1"]
 if (!PERMANENT_QA.includes(TENANT)) { console.error(`Refusing: ${TENANT} is not a permanent QA business`); process.exit(2) }

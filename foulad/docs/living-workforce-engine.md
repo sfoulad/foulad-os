@@ -73,7 +73,7 @@ additive in the profile's notification categories.
 1. Merge and deploy. The flag is off, so nothing changes.
 2. Set `SEDRA_LIVING_WORKFORCE=true`. Nothing runs until a skill is enabled.
 3. On qa-shop, a QA person with a manager or owner seat runs `workforce-acceptance-production.mjs`
-   (`QA_AUTH_SECRET_FILE`, `QA_EMAIL`). That script enables the five skills and records a dry run, a persisted run,
+   (`BASE_URL`, `ALLOW_DEMO_MUTATIONS=1`, `DEV_AUTH_SECRET` or `QA_AUTH_SECRET_FILE`, `QA_EMAIL`). That script enables the five skills and records a dry run, a persisted run,
    exactly-once and escalation evidence, run history with audit ids, specialist status, inbox notifications, and two
    resolutions on QA data (an overdue order made ready and an out-of-stock item restocked). It writes the evidence
    (run ids, episode ids and audit ids) to a JSON report.
