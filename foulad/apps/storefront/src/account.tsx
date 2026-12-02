@@ -14,6 +14,7 @@ import { CODE_PAGE_PATH, CODE_PAGE_SCRIPT, FIREBASE_SCRIPTS, PHONE_PAGE_SCRIPT, 
 import { Store, StoreApiError, type Env } from "./medusa"
 import { dateText, money, num, type Locale } from "./i18n"
 import { safeLocalPath } from "./safe-path"
+import { qaOAuthStartUrl } from "./qa-link"
 import { customerAuthV2, offeredMethods } from "./sign-in-methods"
 import { prepLabel } from "./order-prep"
 import { cookieMaxAge, rollSession } from "./session"
@@ -729,9 +730,12 @@ export function hubApp() {
       return phoneCodeForm(c, { ...v, choice, error: e instanceof StoreApiError ? e.message : "Error" })
     }
   })
-  hub.get("/account/signin/via/:p", (c) => {
+  hub.get("/account/signin/via/:p", async (c) => {
     const p = c.req.param("p") === "apple" ? "apple" : "google"
-    return c.redirect(`${API(c)}/sedra/customer/auth/${p}/start?return_to=${encodeURIComponent(`${HUB.replace("/account", "")}${safeNext(c, c.req.query("next"))}`)}`, 302)
+    const returnTo = `${HUB.replace("/account", "")}${safeNext(c, c.req.query("next"))}`
+    // A person who came from a QA storefront (address.ts hands the QA link over): Core starts the flow in the QA context (qa-link.ts qaOAuthStartUrl).
+    const qaUrl = c.env.QA_LINK ? await qaOAuthStartUrl(fetch, API(c), p, returnTo, c.env.QA_LINK) : null
+    return c.redirect(qaUrl ?? `${API(c)}/sedra/customer/auth/${p}/start?return_to=${encodeURIComponent(returnTo)}`, 302)
   })
   hub.get("/account/signin/complete", async (c) => {
     try {
