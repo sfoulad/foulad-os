@@ -28,5 +28,8 @@
     "sedra-engineering@sedra": true,
     "sedra-commerce@sedra": true,
     "sedra-merchant@sedra": true
+  },
+  "env": {
+    "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"
   }
 }
