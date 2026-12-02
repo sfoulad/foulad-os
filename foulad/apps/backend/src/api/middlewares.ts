@@ -20,6 +20,7 @@ import { phoneSessionCartRedaction, phoneSessionGuard, type PhoneGate } from "..
 import { storeCustomerMetadataGuard, storeCustomerTokenGuard } from "../lib/foulad/store-customer-metadata-guard"
 import { storeOrderMetadataRedaction } from "../lib/foulad/store-order-redaction"
 import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../lib/foulad/checkout-sign-in-guards"
+import { customerPasswordRoutesClosed } from "../lib/foulad/customer-auth-v2"
 import { assertDeliveryOptionsUsable, deliveryOptionRefusalBody, isDeliveryOptionRefusal } from "../lib/foulad/delivery-option-guard"
 
 /**
@@ -262,8 +263,14 @@ export default defineMiddlewares({
     // Store order responses never carry the merchant's internal note or other staff-only order metadata.
     { matcher: "/store/orders", methods: ["GET"], middlewares: [storeOrderMetadataRedaction()] },
     { matcher: "/store/orders/:id", methods: ["GET"], middlewares: [storeOrderMetadataRedaction()] },
+    // Customer authentication v2 (ADR 0019, SEDRA_CUSTOMER_AUTH_V2=1): customer email and password sign-in, registration and
+    // reset are closed at the API, not only hidden in the storefront. Only the "customer" actor type: staff keep
+    // /auth/user/emailpass. No-ops while the flag is off.
+    { matcher: "/auth/customer/emailpass", middlewares: [customerPasswordRoutesClosed] },
+    { matcher: "/auth/customer/emailpass/*", middlewares: [customerPasswordRoutesClosed] },
     // Shoppers cannot write Sedra's server-owned customer metadata (sedra_* / foulad_*) through stock store routes.
-    { matcher: "/store/customers", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
+    // v2: customer self-registration (the password flow's second step) is closed too.
+    { matcher: "/store/customers", methods: ["POST"], middlewares: [customerPasswordRoutesClosed, storeCustomerMetadataGuard] },
     { matcher: "/store/customers/me", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
     { matcher: "/store/customers/me/addresses", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
     { matcher: "/store/customers/me/addresses/:address_id", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },

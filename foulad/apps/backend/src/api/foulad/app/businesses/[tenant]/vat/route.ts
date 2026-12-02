@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { appRoute } from "../../../_route"
-import { tenantFor } from "../../../../../../lib/foulad/tenant-access"
+import { assertNotVendorSeat, tenantFor } from "../../../../../../lib/foulad/tenant-access"
 import { audit } from "../../../../../../lib/foulad/admin-audit"
 import { recalcAfterVatChange, setVatRegistration, vatAuditOf, vatRegistrationOf } from "../../../../../../lib/foulad/vat"
 
@@ -13,6 +13,7 @@ import { recalcAfterVatChange, setVatRegistration, vatAuditOf, vatRegistrationOf
  */
 export const GET = appRoute({}, async (req, _b, ctx) => {
   const t = await tenantFor(req.scope, ctx!.actor, req.params.tenant, "viewer")
+  assertNotVendorSeat(ctx!.actor, t.id)
   return { vat: vatRegistrationOf(t) }
 })
 

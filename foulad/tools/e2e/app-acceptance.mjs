@@ -459,18 +459,23 @@ await check("disabling a module gates its operations and keeps records; re-enabl
   const after = await invoke(ctx.super.access_token, "marketplace.vendors.list", MKT)
   assert(after.json.ok && after.json.data.length === before.json.data.length, "records kept across disable/enable")
 })
-await check("only owners change modules; members can read their modules and experience", async () => {
+await check("only owners change modules; vendor seats read their experience but not business-wide modules or channels", async () => {
   // A vendor seat: the newly approved vendor locally, the QA vendor on production.
   const vendor = PLATFORM ? ctx.applicant : ctx.pearl
   const vendorTry = await http("POST", `/sedra/app/businesses/${MKT}/modules/marketplace`, { token: vendor.access_token, body: { enabled: false } })
   assert(vendorTry.status === 403, `non-owner -> ${vendorTry.status}`)
-  const mods = (await http("GET", `/sedra/app/businesses/${MKT}/modules`, { token: vendor.access_token })).json
+  // D13: business-wide reads refuse vendor seats (403 vendor_seat); the owner still reads them.
+  const vMods = await http("GET", `/sedra/app/businesses/${MKT}/modules`, { token: vendor.access_token })
+  assert(vMods.status === 403 && vMods.json?.error?.details?.reason === "vendor_seat", `vendor modules -> ${vMods.status} ${JSON.stringify(vMods.json).slice(0, 160)}`)
+  const mods = (await http("GET", `/sedra/app/businesses/${MKT}/modules`, { token: ctx.super.access_token })).json
   assert(mods.modules.find((m) => m.id === "marketplace")?.active === true, JSON.stringify(mods).slice(0, 200))
   const exp = (await http("GET", `/sedra/app/businesses/${MKT}/experience`, { token: vendor.access_token })).json
   assert(Array.isArray(exp.screens) && exp.screens.includes("products") && exp.screens.includes("payouts") && !exp.screens.includes("modules") && !exp.screens.includes("vendors") && exp.vendor_id, JSON.stringify(exp))
   const own = (await http("GET", `/sedra/app/businesses/${MKT}/experience`, { token: ctx.super.access_token })).json
   assert(own.screens.includes("modules") && own.screens.includes("vendors"), JSON.stringify(own))
-  const sc = (await http("GET", `/sedra/app/businesses/${MKT}/sales-channels`, { token: vendor.access_token })).json
+  const vSc = await http("GET", `/sedra/app/businesses/${MKT}/sales-channels`, { token: vendor.access_token })
+  assert(vSc.status === 403 && vSc.json?.error?.details?.reason === "vendor_seat", `vendor sales-channels -> ${vSc.status} ${JSON.stringify(vSc.json).slice(0, 160)}`)
+  const sc = (await http("GET", `/sedra/app/businesses/${MKT}/sales-channels`, { token: ctx.super.access_token })).json
   assert(sc.sales_channels.find((c) => c.id === "marketplace").active === true && sc.sales_channels.find((c) => c.id === "pos").status === "planned", JSON.stringify(sc))
   const out = await http("GET", `/sedra/app/businesses/qa-shop/experience`, { token: vendor.access_token })
   assert(out.status === 403, `other business -> ${out.status}`)

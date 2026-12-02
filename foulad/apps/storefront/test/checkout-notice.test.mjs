@@ -61,3 +61,13 @@ test("signed-in owner: no notice, no guest option", () => {
   const n = checkoutNotice({ ...base, may_checkout: true, refusal_reason: null }, "en", true)
   assert.deepEqual([n.block, n.guestAllowed, n.message], [false, false, null])
 })
+
+test("v2 (D15): every cart needs sign-in, so no guest option is offered and no password registration", () => {
+  const v2 = { ...base, customer_auth_v2: true, password_registration: false, registration_note: null, sign_in_methods: { email: false, apple: true, google: true, phone: true } }
+  const n = checkoutNotice(v2, "en", false)
+  assert.deepEqual([n.block, n.signIn, n.register, n.guestAllowed], [true, true, false, false])
+  assert.match(checkoutNotice(v2, "ar", false).message, /تسجيل الدخول/)
+  // Core refuses with sign_in_unavailable while no method is live: the forms stay hidden, never a guest path.
+  const none = checkoutNotice({ ...v2, sign_in_available: false, reason: "sign_in_unavailable", refusal_reason: "sign_in_unavailable" }, "en", false)
+  assert.deepEqual([none.block, none.signIn, none.register, none.guestAllowed], [true, false, false, false])
+})

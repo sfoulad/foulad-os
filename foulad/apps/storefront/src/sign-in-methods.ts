@@ -18,3 +18,13 @@ export function offeredMethods(p: unknown): Offered {
   }
   return { email: one("email"), apple: one("apple"), google: one("google"), phone: one("phone") }
 }
+
+/**
+ * Customer authentication v2 (D15): Core announces it on the providers answer (`customer_auth_v2: true`, release flag
+ * SEDRA_CUSTOMER_AUTH_V2). With it on there is no guest checkout, no email code and no password sign-in for customers:
+ * the storefront hides those entries (Core refuses the routes regardless). Anything but a literal `true`, or a failed
+ * request, means "not announced": the storefront then shows what it showed before.
+ */
+export function customerAuthV2(p: unknown): boolean {
+  return !!p && typeof p === "object" && (p as Record<string, unknown>).customer_auth_v2 === true
+}
