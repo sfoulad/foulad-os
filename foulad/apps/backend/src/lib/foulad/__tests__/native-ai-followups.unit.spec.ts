@@ -255,6 +255,29 @@ describe("D1: lowering a model price and resuming after a suspension are owner-o
   })
 })
 
+describe("E1: a first price for a model with no default price is owner-only", () => {
+  const P = { input: 2, output: 10, cache_read: 0.1, cache_write: 2.5 }
+  const NEW = "claude-unpriced-test-model"
+
+  it("refuses a non-owner admin, with fields", async () => {
+    await expect(setControl(harness([global()]).c, "user_admin", { if_version: 1, model_prices: { [NEW]: P } })).rejects.toMatchObject({ details: { reason: "owner_only", fields: ["model_prices"] } })
+  })
+
+  it("lets the owner set it, and a later raise of that price by any admin stays open", async () => {
+    const h = harness([global()])
+    const o: any = await setControl(h.c, OWNER, { if_version: 1, model_prices: { [NEW]: P } })
+    expect(o.model_prices[NEW]).toMatchObject({ input: 2 })
+    await expect(setControl(h.c, "user_admin", { if_version: 2, model_prices: { [NEW]: { ...P, input: 3 } } })).resolves.toBeTruthy()
+  })
+
+  it("leaves the existing rules unchanged: lowering still owner-only, raising and leaving prices open", async () => {
+    const seed = () => harness([global({ model_prices: { [SONNET]: P } })])
+    await expect(setControl(seed().c, "user_admin", { if_version: 1, model_prices: { [SONNET]: { ...P, input: 1 } } })).rejects.toMatchObject({ details: { reason: "owner_only", fields: ["model_prices"] } })
+    await expect(setControl(seed().c, "user_admin", { if_version: 1, model_prices: { [SONNET]: { ...P, input: 3 } } })).resolves.toBeTruthy()
+    await expect(setControl(seed().c, "user_admin", { if_version: 1, model_prices: { [SONNET]: P } })).resolves.toBeTruthy()
+  })
+})
+
 describe("D2: the automatic re-check never overwrites an approval or deactivation saved after it read", () => {
   const approved = { deployed_sha: SHA, core_checks: { passed_at: "2026-12-01T00:00:00Z" }, apple_confirmed_at: "x", owner_approved_by: OWNER, owner_approved_at: "2026-12-02T00:00:00Z" }
   const old = new Date(Date.now() - 2 * CORE_CHECK_REFRESH_MS).toISOString()

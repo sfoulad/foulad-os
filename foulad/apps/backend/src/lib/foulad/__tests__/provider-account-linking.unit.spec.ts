@@ -581,7 +581,7 @@ describe("Security review F3: recent sign-in uses auth_time, which refreshes and
   })
   it("a token without auth_time (stock refresh) is not a recent sign-in, even with a fresh iat", async () => {
     const w = world({ customers: [{ id: "cus_s", email: "s@outlook.com", has_account: true }], providerIdentities: [provenShopper("cus_s", "s.code@example.com")] })
-    const refreshed = `Bearer ${jwt.sign({ actor_id: "cus_s", actor_type: "customer" }, "s".repeat(32))}`
+    const refreshed = `Bearer ${jwt.sign({ actor_id: "cus_s", actor_type: "customer", auth_identity_id: "authid_s" }, "s".repeat(32))}`
     const r = await call(customerAddMethod, w.container, { provider: "google", id_token: sign({ sub: "g-40", email: "s@outlook.com" }) }, { auth_context: { actor_type: "customer", actor_id: "cus_s" }, headers: { authorization: refreshed } })
     expect(r.statusCode).toBe(403)
     expect(r.body.error.details).toMatchObject({ reason: "recent_auth_required" })
@@ -592,7 +592,7 @@ describe("Security review F3: recent sign-in uses auth_time, which refreshes and
     const authTime = Math.floor(Date.now() / 1000) - 3600
     ;(w.auth as any).retrieveAuthIdentity = async () => ({ id: "authid_h", app_metadata: { customer_id: "cus_h" }, provider_identities: [] })
     ;(w.container as any).resolve = ((orig) => (k: string) => (k === "foulad_website" ? { listDomains: async () => [] } : orig(k)))(w.container.resolve)
-    const { code } = await startHandoff(w.container, { actor_id: "cus_h", auth_identity_id: "authid_h" }, "localhost", challenge, authTime)
+    const { code } = await startHandoff(w.container, { actor_id: "cus_h", auth_identity_id: "authid_h" }, "localhost", challenge, authTime, null, `Bearer ${jwt.sign({ auth_identity_id: "authid_h" }, "t")}`)
     const out = await exchangeHandoff(w.container, "local", code, "v".repeat(43), "localhost")
     expect((jwt.decode(out.token) as any).auth_time).toBe(authTime)
   })
