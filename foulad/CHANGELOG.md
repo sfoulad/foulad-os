@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (D18 controlled live payment safeguards; Core, not switched on)
+
+- Core: live payments can now be allowed per business and per transaction, with nothing enabled by default. Live account create/enable and live payment sessions need `SEDRA_LIVE_PAYMENTS_ENABLED=1` AND the business handle or id in the new `SEDRA_LIVE_PAYMENTS_BUSINESSES` (empty = none); otherwise the existing refusal `live_payments_not_authorized` stays. New `SEDRA_LIVE_PAYMENT_MAX` (decimal string, order-currency major units, currency-aware, BHD 3 decimals) caps each live charge before the gateway is called: `live_amount_over_cap`, and `live_cap_not_configured` (fail closed) when unset or invalid. Each live session creation writes an audit row `payments.live_session.create`. Sandbox and test businesses are unchanged (test businesses are never live). Additive error reasons only. Procedure for the controlled BHD 0.100 to 1.000 test on Foulad Store: `docs/payments.md`. Not deployed; all variables stay unset.
+
 ## Unreleased (Build 16 Core follow-ups: notification summary scope, Arabic digits)
 
 - Core, additive: `GET /sedra/app/notifications/summary` (and `/foulad`) accepts an optional `tenant_id` (`ten_...` or `account`) and scopes the counts to that business, for the caller's own items only; an unknown or foreign id gives empty totals (the list's empty page); without it, unchanged. `docs/app-api.md` now states the stable list and summary contract. Not yet deployed.

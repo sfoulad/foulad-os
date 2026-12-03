@@ -7,6 +7,7 @@ import { fmtMoney } from "./booking/engine"
 import { gatewayOf, sanitizeDetail } from "./gateways"
 import { credentialsOf } from "./gateway-runtime"
 import { assertNotTestLive, businessKind } from "./sandbox-only"
+import { assertLiveModeAllowed } from "./live-payments"
 
 /**
  * MERCHANT commerce payments: each business connects its own gateway accounts and receives its customers'
@@ -90,8 +91,7 @@ export async function createAccount(c: C, tenantId: string, actor: string, b: { 
   const def = providerOf(b.provider)
   if (!def) throw new FouladError("invalid_input", "Unknown payment provider", { provider: b.provider })
   if (!def.needs_account) throw new FouladError("invalid_input", `${def.name} needs no account`)
-  await assertNotTestLive(c, tenantId, b.mode)
-  if (b.mode !== "sandbox") throw new FouladError("forbidden", "Live payment processing is not authorized on Sedra yet. Connect a sandbox account.", { reason: "live_payments_not_authorized" })
+  await assertLiveModeAllowed(c, tenantId, b.mode, "Live payment processing is not authorized on Sedra yet. Connect a sandbox account.")
   const existing = await svc(c).listMerchantPaymentAccounts({ tenant_id: tenantId, provider: b.provider, mode: b.mode, status: { $ne: "removed" } }, { take: 1 })
   if (existing.length) throw new FouladError("conflict", "This business already has this account; update it instead", { account_id: existing[0].id })
   const { pub, sec } = split(def, b.mode, b.config ?? {})
@@ -181,8 +181,7 @@ export async function setEnabled(c: C, tenantId: string, id: string, actor: stri
   const def = providerOf(a.provider)!
   if (enabled) {
     if (def.integration !== "available" && def.implementation !== "implemented_pending_verification") throw new FouladError("conflict", `${def.name} cannot process payments on Sedra yet`, { reason: "integration_not_available" })
-    await assertNotTestLive(c, tenantId, a.mode)
-    if (a.mode !== "sandbox") throw new FouladError("forbidden", "Live payment processing is not authorized on Sedra yet", { reason: "live_payments_not_authorized" })
+    await assertLiveModeAllowed(c, tenantId, a.mode)
     if (!["verified", "disabled"].includes(a.status) || !a.verified_at) throw new FouladError("conflict", "Verify the account before enabling it", { reason: "not_verified" })
   }
   const u = await svc(c).updateMerchantPaymentAccounts({ id: a.id, status: enabled ? "enabled" : a.verified_at ? "disabled" : a.status, enabled_at: enabled ? new Date() : null })

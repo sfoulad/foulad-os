@@ -97,6 +97,8 @@ Legend for the tables:
 | --- | --- | --- | --- | --- | --- |
 | SANDBOX_PAYMENT_WEBHOOK_SECRET | HMAC for the Sedra sandbox provider's webhooks | P (32+ chars, refuses to start otherwise) | dev.env | Railway | yes |
 | SEDRA_LIVE_PAYMENTS_ENABLED | `1` allows live merchant accounts to take payments | opt | unset | not set (live payments not authorized) | no |
+| SEDRA_LIVE_PAYMENTS_BUSINESSES | Comma list of business handles or ids allowed live payments (needs SEDRA_LIVE_PAYMENTS_ENABLED=1); empty = none (D18, docs/payments.md) | opt | unset | not set | no |
+| SEDRA_LIVE_PAYMENT_MAX | Per-transaction live amount cap, decimal string in the order currency's major units (e.g. `1.000` BHD); unset = every live charge refused | opt | unset | not set | no |
 | SEDRA_PAYOUTS_ENABLED | `1` enables vendor payout settlement | opt | unset | not set | no |
 | SEDRA_PUBLIC_API_URL | Public API base for provider return/webhook URLs | opt | env (`http://localhost:9000`) | unset (default api.sedra.one) | no |
 | TAP_API_URL | Local stand-in for Tap (loopback only, local development only) | T | env (`http://localhost:9311`) | never | no |
