@@ -116,7 +116,7 @@ function respond(b, method, u, body) {
   if (p === "/sedra/customer/auth/providers") return json(b.providers)
   if (p === "/sedra/customer/auth/phone/config") return json(b.phoneConfig ?? {})
   if (p === "/auth/token/refresh") return json({ token: b.refreshed ?? "tok_refreshed" })
-  if (p === "/store/sedra/auth/handoff/exchange") return json({ token: b.handoffToken ?? "tok_test" })
+  if (p === "/store/sedra/auth/handoff/exchange") return b.exchangeError ? json({ error: { message: "Code does not match this store", details: { reason: b.exchangeError } } }, 401) : json({ token: b.handoffToken ?? "tok_test" })
   if (p === "/sedra/customer/auth/email/verify") return json({ token: "tok_test" })
   if (p === "/sedra/customer/auth/email/start") return b.providers.email ? json({ sent: true }) : json({ error: { message: "Email sign-in is not available yet", user_message: { en: "Email sign-in is not available yet" } } }, 409)
   if (p === "/sedra/customer/account/claim-orders") return json(b.claim)
