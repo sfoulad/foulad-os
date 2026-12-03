@@ -1,5 +1,11 @@
 # Sedra changelog
 
+## Unreleased (storefront: the sign-in restart stops when the browser keeps no store cookies)
+
+- Storefront (Mac Guardian S1 on #205): the one automatic restart from `/account/sso` goes to `/account/via/sedra?retry=1`;
+  if the restart marker did not come back (the browser keeps the central session but not the store's cookies), the store
+  shows the sign-in page at once instead of redirecting until the browser's limit.
+
 ## Unreleased (phone verification: never offered to an app build that cannot do it)
 
 - Core, `GET /sedra/app/me/phone`: `providers` is `[]` for a request without `X-Sedra-Client`, or from iOS before Build 18
