@@ -17,7 +17,7 @@ import { safeLocalPath } from "./safe-path"
 import { qaOAuthStartUrl } from "./qa-link"
 import { customerAuthV2, offeredMethods } from "./sign-in-methods"
 import { prepLabel } from "./order-prep"
-import { cookieMaxAge, rollSession } from "./session"
+import { cookieMaxAge, rollSession, SIGNED_OUT_COOKIE, SESSION_MAX_S } from "./session"
 import { AltMethods, CODE_ERROR_TEXT, CLAIM_ERROR_KEYS, CodeEntry, MethodsOnly, PhoneEntry, SIGNIN_CSS, codeErrorOf, errorKey, resendLeft, v2Error, v2Text, type CodeError } from "./signin-ui"
 
 /* ------------------------------------------------------------------ text */
@@ -770,8 +770,14 @@ export function hubApp() {
     } catch { deleteCookie(c, "sedra_ct", { path: "/account" }); return c.redirect(`/account/signin?next=${encodeURIComponent(self)}`, 302) }
   })
   // Central sign-out ends the central session, so no store can sign the shopper in again through it. A store's own session cookie is
-  // scoped to that store (Path=/<address> on sedra.one, or its own domain) and ends with that store's Sign out, which also ends this one.
-  hub.post("/account/logout", (c) => { deleteCookie(c, "sedra_ct", { path: "/account" }); return c.redirect("/account/signin", 303) })
+  // scoped to that store (Path=/<address> on sedra.one, or its own domain); its own Sign out ends both.
+  // The "signed out at" marker (Path=/) reaches every store at sedra.one/<address>; a store session signed in before it ends there
+  // (index.tsx storeSessionToken). 90 days: the longest a session can live.
+  hub.post("/account/logout", (c) => {
+    deleteCookie(c, "sedra_ct", { path: "/account" })
+    setCookie(c, SIGNED_OUT_COOKIE, String(Math.floor(Date.now() / 1000)), { ...COOKIE, path: "/", maxAge: SESSION_MAX_S })
+    return c.redirect("/account/signin", 303)
+  })
 
   // Session: 30 days rolling, 90 days at most (D15; v2 tokens only). A token used more than a day after it was minted is exchanged for a
   // fresh one and the cookie renewed; a session past its 90 days is dropped.

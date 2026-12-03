@@ -16,7 +16,7 @@ import { CampaignSlot, SectionsWithCampaign, campaignPreviewCookieStale, feature
 import { setCatalogImageSizes } from "./image-sizes"
 import { storeAccountRoutes, addressLine, HUB } from "./account"
 import { customerAuthV2 } from "./sign-in-methods"
-import { cookieMaxAge, isV2Token, rollSession } from "./session"
+import { cookieMaxAge, isV2Token, rollSession, supersededBySignOut, SIGNED_OUT_COOKIE } from "./session"
 import { v2Text } from "./signin-ui"
 import { reconfirmCookie, reconfirmNotice, RECONFIRM_REASONS } from "./reconfirm"
 import { safeLocalPath } from "./safe-path"
@@ -84,12 +84,25 @@ function keyHints(c: C): KeyHints {
   return { host: new URL(c.req.url).hostname.toLowerCase(), base: c.env.BASE_PATH ?? "", locale, currency: "default" }
 }
 
+/**
+ * The store session cookie, unless a central sign-out (sedra_so, sent to every store at sedra.one/<address>) came after its sign-in:
+ * then the store session ends here too (cookie and cart cleared), before any use or refresh of the token. Stores on their own domain
+ * never receive the marker (browser limit) and keep their session until their own Sign out or expiry.
+ */
+function storeSessionToken(c: C) {
+  const token = getCookie(c, "fos_ct")
+  if (!supersededBySignOut(token, getCookie(c, SIGNED_OUT_COOKIE))) return token
+  deleteCookie(c, "fos_ct", { path: "/" })
+  deleteCookie(c, "fos_cart", { path: "/" })
+  return undefined
+}
+
 /** One Store client per request, so independent reads can start before context() and share its per-request memo. */
 const stores = new WeakMap<object, Store>()
 function storeOf(c: C) {
   let s = stores.get(c)
   if (!s) {
-    s = new Store(c.env, getCookie(c, "fos_ct"))
+    s = new Store(c.env, storeSessionToken(c))
     s.hints = keyHints(c)
     // Cart, checkout, account and order pages, and every POST, read everything live (tenant policy included).
     s.live = c.req.method !== "GET" || isPrivatePage(c.req.path)
@@ -115,7 +128,7 @@ async function inlineFonts(c: C, ctx: Ctx): Promise<Ctx["fontFaces"]> {
 async function context(c: C) {
   const store = storeOf(c)
   // Session (D15): 30 days rolling, 90 at most. Only v2 tokens roll; earlier tokens and the flag-off cookie are left alone.
-  let sessionToken = getCookie(c, "fos_ct")
+  let sessionToken = storeSessionToken(c)
   if (sessionToken && isV2Token(sessionToken)) {
     const kept = await rollSession(sessionToken, () => store.refreshToken())
     if (kept === null) { deleteCookie(c, "fos_ct", { path: "/" }); sessionToken = undefined }

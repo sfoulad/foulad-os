@@ -14,6 +14,7 @@ import { storefront } from "./helpers/harness.mjs"
 
 const dir = mkdtempSync(join(tmpdir(), "sf-signout-"))
 const out = join(dir, "worker.mjs")
+await build({ entryPoints: [new URL("../src/session.ts", import.meta.url).pathname], bundle: true, format: "esm", platform: "neutral", outfile: join(dir, "session.mjs"), logLevel: "silent" })
 await build({ entryPoints: [new URL("../src/index.tsx", import.meta.url).pathname], bundle: true, format: "esm", platform: "neutral", external: ["node:*"], outfile: out, jsx: "automatic", jsxImportSource: "hono/jsx", mainFields: ["module", "main"], conditions: ["workerd", "worker", "import"], logLevel: "silent" })
 writeFileSync(join(dir, "package.json"), JSON.stringify({ type: "module" }))
 const worker = (await import(pathToFileURL(out).href)).default
@@ -89,4 +90,69 @@ test("on a phone the account menu wraps, so Sign out is on screen (it was the ni
   const phone = /@media \(max-width:760px\)\{(\.acct\{[^`]*)\}`/.exec(src)?.[1] ?? ""
   assert.match(phone, /\.acct-nav\{flex-direction:row;flex-wrap:wrap\}/)
   assert.doesNotMatch(phone, /overflow-x:auto|nowrap/)
+})
+
+/* ------------------------------------------------------------------ central sign-out marker (sedra_so), stores at sedra.one/<address> */
+
+const jwt = (claims) => `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig`
+const now = Math.floor(Date.now() / 1000)
+// Cloudflare's HTMLRewriter (the address layer prefixes links in HTML) does not exist in Node: pass HTML through unchanged.
+globalThis.HTMLRewriter ??= class { on() { return this } transform(r) { return r } }
+/** A store at sedra.one/qashop through the address layer, with the full fixture backend. */
+const pathStore = async () => {
+  const sf = await storefront({ env: { MEDUSA_URL: "http://backend.test", PUBLISHABLE_KEY: "", ROOT_HOST: "sedra.one", EDGE_CACHE: "0" }, origin: "https://sedra.one" })
+  sf.backend.site = { publishable_key: "pk_qashop", address: "qashop", redirect_to: null }
+  return sf
+}
+const sentToken = (sf, t) => sf.backend.calls.some((x) => JSON.stringify(x.headers ?? {}).includes(t))
+const setCookies = (r) => r.headers.getSetCookie()
+
+test("hub sign-out leaves a host-wide signed-out marker: Path=/, HttpOnly, Secure, host-only, 90 days", async () => {
+  const r = await call("https://sedra.one/account/logout", HUB_ENV, post("https://sedra.one", "sedra_ct=central-token"))
+  const m = cookies(r).find((c) => c.startsWith("sedra_so="))
+  assert.ok(m, cookies(r).join("\n"))
+  assert.match(m, /^sedra_so=\d{10};/)
+  for (const part of ["Path=/", "HttpOnly", "Secure", "SameSite=Lax", "Max-Age=7776000"]) assert.ok(m.split(/;\s*/).includes(part), part)
+  assert.doesNotMatch(m, /Domain=/i, "host-only: never sent to other sites")
+})
+
+test("after a hub sign-out, a store session from before it ends at sedra.one/<address>: cookie and cart cleared, the token never reaches Core", async () => {
+  const so = String(now - 60)
+  for (const [name, token] of [
+    ["signed in before", jwt({ iat: now - 3600, exp: now + 86400 * 30, auth_time: now - 3600 })],
+    ["rolled after sign-out, original sign-in before", jwt({ iat: now, exp: now + 86400 * 30, auth_time: now - 3600 })],
+    ["unreadable (fail closed)", "not-a-jwt-token-value"],
+    ["no time claims (fail closed)", jwt({ sub: "cus_1" })],
+  ]) {
+    const sf = await pathStore()
+    const r = await sf.get("/qashop/account", { cookie: `fos_ct=${token}; fos_cart=cart_1; sedra_so=${so}` })
+    const sc = setCookies(r).join(" | ")
+    assert.ok(/fos_ct=;[^|]*Max-Age=0[^|]*Path=\/qashop/.test(sc), `${name}: ${r.status} ${sc}`)
+    assert.ok(/fos_cart=;[^|]*Max-Age=0[^|]*Path=\/qashop/.test(sc), name)
+    assert.equal(r.status, 303, name); assert.equal(r.location, "/qashop/account/login", `${name}: signed out`)
+    assert.ok(sf.backend.calls.length > 0 && !sentToken(sf, token), `${name}: the old token reached Core`)
+  }
+})
+
+test("a sign-in after the hub sign-out stays signed in, and without a marker nothing changes", async () => {
+  const fresh = jwt({ iat: now, exp: now + 86400 * 30, auth_time: now })
+  for (const cookie of [`fos_ct=${fresh}; sedra_so=${now - 60}`, `fos_ct=${fresh}`]) {
+    const sf = await pathStore()
+    const r = await sf.get("/qashop/account", { cookie })
+    assert.ok(!setCookies(r).some((c) => c.startsWith("fos_ct=;")), cookie)
+    assert.ok(sentToken(sf, fresh), `${cookie}: the session is used (${r.status})`)
+  }
+})
+
+test("supersededBySignOut: auth_time first, then iat; fail closed only when a marker is present", async () => {
+  const { supersededBySignOut } = await import(pathToFileURL(join(dir, "session.mjs")).href)
+  const m = String(now)
+  assert.equal(supersededBySignOut(jwt({ iat: now + 5, auth_time: now - 5 }), m), true)
+  assert.equal(supersededBySignOut(jwt({ iat: now - 5 }), m), true)
+  assert.equal(supersededBySignOut(jwt({ iat: now + 5 }), m), false)
+  assert.equal(supersededBySignOut(jwt({ iat: now }), m), false, "same second: kept")
+  assert.equal(supersededBySignOut("garbage", m), true)
+  assert.equal(supersededBySignOut("garbage", null), false)
+  assert.equal(supersededBySignOut(jwt({ iat: now - 5 }), "not-a-time"), false, "an unreadable marker is ignored")
+  assert.equal(supersededBySignOut(undefined, m), false)
 })
