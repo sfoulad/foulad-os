@@ -7,6 +7,11 @@ describe("generated website delivery claims are truthful", () => {
     expect(f.text.en).not.toMatch(/free/i)
     expect(f.text.ar).not.toContain("مجاني")
   })
+  it("Arabic delivery price is Western by default, Arabic-Indic only for numerals arab", () => {
+    expect(deliveryFeature([{ amount: 1.5 }], "bhd").text.ar).toBe("التوصيل ابتداءً من 1.500 BHD")
+    expect(deliveryFeature([{ amount: 1.5 }], "bhd", "arab").text.ar).toBe("التوصيل ابتداءً من ١.٥٠٠ BHD")
+    expect(deliveryFeature([{ amount: 1.5 }], "bhd", "arab").text.en).toBe("Delivery from 1.500 BHD")
+  })
   it("unpriced options are ignored when a priced one exists", () => {
     expect(deliveryFeature([{ amount: null }, { amount: 1.5 }], "bhd").text.en).toBe("Delivery from 1.500 BHD")
   })

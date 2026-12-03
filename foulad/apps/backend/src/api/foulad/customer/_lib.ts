@@ -32,7 +32,8 @@ export function route<T extends z.ZodTypeAny>(opts: { auth?: boolean; body?: T; 
       const ac = (req as any).auth_context
       const customerId = ac?.actor_type === "customer" ? ac.actor_id : null
       if (opts.auth !== false && !customerId) throw new FouladError("unauthenticated", "Sign in to your Sedra account")
-      if (customerId) await assertCustomerTokenCurrent(req.scope, customerId, req.headers.authorization)
+      // The central guard (middlewares.ts) has usually checked this token already on this request; checked again only when it did not.
+      if (customerId && (req as any).sedraSessionChecked !== req.headers.authorization) await assertCustomerTokenCurrent(req.scope, customerId, req.headers.authorization)
       const gateCtx = { scope: req.scope, headers: req.headers, auth_context: ac, customerId, params: req.params, body: req.body } as any
       // A fixed gate runs before anything else is read (also before body validation); a per-request gate needs the body.
       if (customerId && opts.stepUp && typeof opts.stepUp !== "function") await requirePhoneGate(gateCtx, opts.stepUp)

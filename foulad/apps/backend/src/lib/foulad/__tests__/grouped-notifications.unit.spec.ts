@@ -1,5 +1,5 @@
 import { actionRefOf, apnsPayload, APNS_BUDGET, enrich, prominenceOf, resolveNotificationActions, senderFrom, targetOf, TARGETS, threadIdOf } from "../notification-meta"
-import { ArchiveBody, archiveQuery, compatItem, inboxItems, MarkBody, markQuery } from "../notification-inbox"
+import { ArchiveBody, archiveQuery, compatItem, inboxItems, MarkBody, markQuery, summarySql, summaryTenantOf, inboxSummary } from "../notification-inbox"
 import { notifyUsers } from "../push"
 import { APP_ACCESS_MODULE } from "../../../modules/app-access"
 import { BUSINESS_MEMORY_MODULE } from "../../../modules/business-memory"
@@ -284,5 +284,39 @@ describe("inbox archive: one soft-delete UPDATE, always scoped to the caller", (
     expect(ArchiveBody.safeParse({}).success).toBe(false)
     expect(ArchiveBody.safeParse({ ids: ["a"], user_id: "other" }).success).toBe(false)
     expect(() => archiveQuery(knex, "", ArchiveBody.parse({ all: true }))).toThrow()
+  })
+})
+
+describe("notification summary tenant scope", () => {
+  it("binds the caller first and adds no tenant condition without tenant_id (unchanged)", () => {
+    const { sql, params } = summarySql("user_a", "specialist")
+    expect(params).toEqual(["user_a"])
+    expect(sql).not.toMatch(/tenant_id = \?/)
+    expect(sql).not.toMatch(/tenant_id is null\s*(\)|$)/m)
+  })
+  it("scopes to one business with a bound parameter, still after the caller", () => {
+    const { sql, params } = summarySql("user_a", "tenant", { tenantId: "ten_1" })
+    expect(params).toEqual(["user_a", "ten_1"])
+    expect(sql).toContain("user_id = ?")
+    expect(sql).toContain("and tenant_id = ?")
+  })
+  it("tenant_id=account selects account-level rows only, like the list", () => {
+    const { sql, params } = summarySql("user_a", "specialist", { tenantId: "account" })
+    expect(params).toEqual(["user_a"])
+    expect(sql).toContain("and tenant_id is null")
+  })
+  it("keeps test businesses hidden together with the tenant scope", () => {
+    expect(summarySql("u", "specialist", { tenantId: "ten_1", hideTest: true }).sql).toMatch(/tenant_id = \?.*tenant_id not in/s)
+  })
+  it("validates tenant_id", () => {
+    expect(summaryTenantOf({})).toBeUndefined()
+    expect(summaryTenantOf({ tenant_id: "ten_1" })).toBe("ten_1")
+    expect(() => summaryTenantOf({ tenant_id: "" })).toThrow()
+  })
+  it("an unknown tenant yields empty totals", async () => {
+    let seen: any
+    const c = { resolve: () => ({ raw: async (sql: string, p: any[]) => { seen = p; return { rows: [] } } }) }
+    expect(await inboxSummary(c as any, "user_a", "specialist", { tenantId: "ten_nope" })).toEqual({ group_by: "specialist", groups: [], totals: { unread: 0, requires_action: 0 } })
+    expect(seen).toEqual(["user_a", "ten_nope"])
   })
 })
