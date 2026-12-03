@@ -12,6 +12,10 @@ import { AI_EXECUTION_MODULE } from "../../../modules/ai-execution"
  * (owner rule). The "key" below is a made-up string used to prove it never reaches a log.
  */
 const FAKE_KEY = "sk-ant-api03-FAKE-KEY-FOR-TESTS-ONLY"
+// The owner identity for the owner-only control changes (N4); platform admins other than the owner are "user_admin".
+const OWNER_ENV = process.env.SEDRA_OWNER_ACTOR_IDS
+beforeAll(() => { process.env.SEDRA_OWNER_ACTOR_IDS = "user_owner" })
+afterAll(() => { if (OWNER_ENV === undefined) delete process.env.SEDRA_OWNER_ACTOR_IDS; else process.env.SEDRA_OWNER_ACTOR_IDS = OWNER_ENV })
 const PROD = { NODE_ENV: "production", ANTHROPIC_API_KEY: FAKE_KEY }
 const ENV = { SEDRA_NATIVE_AI: "enabled", SEDRA_LIVING_OFFICE: "1", FOULAD_BUILD_SHA: "abc1234" }
 const ACTIVE = { deployed_sha: "abc1234", core_checks: { passed_at: "2026-12-03T08:00:00Z" }, apple_confirmed_at: "2026-12-03T08:30:00Z", apple_build: "11", owner_approved_by: "user_owner", owner_approved_at: "2026-12-03T09:00:00Z" }

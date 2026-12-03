@@ -1,4 +1,5 @@
 import type { AiProvider, AiResult, AiTask, Route } from "../types"
+import { createHash, createHmac } from "node:crypto"
 import { estimateTokens } from "../pricing"
 
 /**
@@ -70,7 +71,17 @@ export function strictSchema(s: unknown): unknown {
   return o
 }
 
-export function toClaudeRequest(task: AiTask, model: string): Record<string, unknown> {
+/**
+ * What Anthropic sees as the end user: a keyed hash of the business id (HMAC with SEDRA_SECRETS_KEY), never the raw id.
+ * Without that secret (local runs) a prefixed sha256, still not the raw id. Stable per business, so abuse tracking works.
+ */
+export function userIdFor(tenantId: string, env: Record<string, string | undefined> = process.env): string {
+  const secret = env.SEDRA_SECRETS_KEY
+  const h = secret ? createHmac("sha256", secret).update(`sedra-claude-user:${tenantId}`) : createHash("sha256").update(`sedra-claude-user:v1:${tenantId}`)
+  return `t_${h.digest("hex").slice(0, 32)}`
+}
+
+export function toClaudeRequest(task: AiTask, model: string, env: Record<string, string | undefined> = process.env): Record<string, unknown> {
   return {
     model,
     max_tokens: task.max_output_tokens,
@@ -79,7 +90,7 @@ export function toClaudeRequest(task: AiTask, model: string): Record<string, unk
     messages: task.messages.map((m) => ({ role: m.role, content: m.text })),
     thinking: { type: "adaptive" },
     output_config: { effort: task.effort, ...(task.output_schema ? { format: { type: "json_schema", schema: strictSchema(task.output_schema) } } : {}) },
-    metadata: { user_id: task.tenant_id },
+    metadata: { user_id: userIdFor(task.tenant_id, env) },
   }
 }
 
@@ -200,7 +211,7 @@ export class ClaudeProvider implements AiProvider {
     const blocked = liveCallBlocked(this.env)
     if (blocked || !this.send) throw Object.assign(new Error(`Claude provider unavailable: ${blocked ?? "no_client"}`), { code: blocked ?? "no_client" })
     const model = this.modelFor(task.route)
-    const request = toClaudeRequest(task, model)
+    const request = toClaudeRequest(task, model, this.env)
     // Priced for prompts up to 100K tokens on Haiku: refused before the call, nothing billed.
     if (model === HAIKU && estimateTokens(task.system, JSON.stringify(task.tools), ...task.messages.map((m) => m.text), JSON.stringify(task.output_schema ?? "")) > HAIKU_MAX_INPUT_TOKENS) return failed(model, "input_too_large", null)
     try {

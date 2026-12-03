@@ -22,6 +22,8 @@ export type Control = {
   office_activations?: Record<string, OfficeActivation> | null
   /** Platform release gate for the running build (see BuildGate); loaded from its own row by the ledger store. */
   office_build_gate?: BuildGate | null
+  /** Sedra-Apple's one-time minimum-build confirmation for all businesses (own row, loaded by the ledger store). */
+  apple_confirmation?: AppleConfirmation | null
 }
 
 /**
@@ -29,7 +31,39 @@ export type Control = {
  * each build (a job and, lazily, the first request after a deploy; no human step) and recorded with the build's SHA.
  * Fails closed: no record for the running build, or a failed one, serves nobody.
  */
-export type BuildGate = { sha: string; passed: boolean; checked_at: string; results?: unknown }
+export type BuildGate = {
+  sha: string; passed: boolean; checked_at: string; results?: unknown
+  /** Consecutive transient (database unreachable) failures of an open gate; it closes only at GATE_TRANSIENT_FAILURES. */
+  transient_failures?: number
+  last_failure_at?: string
+}
+/** A transient failure never closes an open gate by itself: this many consecutive ones do. A definite check failure closes at once. */
+export const GATE_TRANSIENT_FAILURES = 3
+/** Gate records kept per SHA (the newest few), so instances running different builds never overwrite each other. */
+export const GATE_KEEP = 5
+
+/**
+ * Sedra-Apple's confirmation, once for all businesses (owner decision, follow-up N1): the minimum Apple build whose
+ * checks passed against Core. It is only valid while at least the configured minimum build (SEDRA_APPLE_MIN_BUILD,
+ * default 11), so raising the minimum invalidates an older confirmation. It is separate from the owner's approval.
+ */
+export type AppleConfirmation = { build: string; confirmed_at: string; confirmed_by: string }
+export const DEFAULT_APPLE_MIN_BUILD = 11
+export function appleMinBuild(env: Record<string, string | undefined> = process.env): number {
+  const n = Number(String(env.SEDRA_APPLE_MIN_BUILD ?? "").trim())
+  return Number.isInteger(n) && n > 0 ? n : DEFAULT_APPLE_MIN_BUILD
+}
+export function appleConfirmed(c: Pick<Control, "apple_confirmation">, env: Record<string, string | undefined> = process.env): boolean {
+  const a = c.apple_confirmation
+  return !!a?.confirmed_at && /^\d+$/.test(String(a.build)) && Number(a.build) >= appleMinBuild(env)
+}
+
+/** The gate record for the running build, out of the gate row's JSON ({ gates: { [sha]: gate }, gate: latest written }). */
+export function gateFromJson(json: any, env: Record<string, string | undefined> = process.env): BuildGate | null {
+  const running = runningBuildSha(env)
+  const g = running ? json?.gates?.[running] : null
+  return g ?? json?.gate ?? null
+}
 
 /**
  * Living Office activation of one business (activation checklist, living-office-contracts.md §10): Core-side
@@ -40,7 +74,8 @@ export type BuildGate = { sha: string; passed: boolean; checked_at: string; resu
  */
 export type OfficeActivation = {
   deployed_sha?: string | null
-  core_checks?: { passed_at?: string | null; results?: unknown } | null
+  /** passed_at: the last pass (needed to be active). last_checked_at / passed / results: the latest automatic re-check, informational. */
+  core_checks?: { passed_at?: string | null; results?: unknown; last_checked_at?: string | null; passed?: boolean | null } | null
   apple_confirmed_at?: string | null
   apple_build?: string | null
   apple_confirmed_by?: string | null
@@ -75,11 +110,12 @@ export function buildGateOpen(c: Pick<Control, "office_build_gate">, env: Record
  * build, and the business's persistent record has every step (Core checks, Sedra-Apple's confirmation, owner approval).
  * A deploy keeps it; deactivation removes the record.
  */
-export function officeActivated(c: Pick<Control, "office_activations" | "office_build_gate">, tenantId: string, env: Record<string, string | undefined> = process.env): boolean {
+export function officeActivated(c: Pick<Control, "office_activations" | "office_build_gate" | "apple_confirmation">, tenantId: string, env: Record<string, string | undefined> = process.env): boolean {
   if (!featureEnabled("living_office", env)) return false
   if (!buildGateOpen(c, env)) return false
   const a = c.office_activations?.[tenantId]
-  return !!(a?.core_checks?.passed_at && a.apple_confirmed_at && a.owner_approved_by && a.owner_approved_at)
+  // Apple's confirmation: the one control-level confirmation, or (older records) the business's own.
+  return !!(a?.core_checks?.passed_at && (a.apple_confirmed_at || appleConfirmed(c, env)) && a.owner_approved_by && a.owner_approved_at)
 }
 
 /** Owner NA5: runs estimated above this need a person's approval first ($0.25 = 2500 usd_e4). */
@@ -95,7 +131,7 @@ export const DEFAULT_RUN_CEILING_USD_E4 = 5_000
 export const CLOSED: Control = {
   enabled: false, allowed_tenants: [], period_credit_usd_e4: null, safety_margin_usd_e4: null, platform_ceiling_usd_e4: DEFAULT_PLATFORM_CEILING_USD_E4,
   tenant_ceiling_usd_e4: DEFAULT_TENANT_CEILING_USD_E4, tenant_ceilings: null, run_ceiling_usd_e4: DEFAULT_RUN_CEILING_USD_E4, approval_threshold_usd_e4: DEFAULT_APPROVAL_THRESHOLD_USD_E4, suspended_at: null, suspended_reason: null,
-  model_prices: null, warned_level: null, warned_period: null, office_activations: null, office_build_gate: null,
+  model_prices: null, warned_level: null, warned_period: null, office_activations: null, office_build_gate: null, apple_confirmation: null,
 }
 export const DEFAULT_CONTROL = CLOSED
 /** A stored control row over the defaults; a stored null platform ceiling (an older row) falls back to the default one. */

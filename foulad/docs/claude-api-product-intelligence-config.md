@@ -136,9 +136,11 @@ Default ceilings ship in code (owner decision 2026-12-03), so ceilings exist bef
    ($10 per period), per business 30000 ($3), per run 5000 ($0.50), approval threshold 2500 ($0.25). Credits stay
    unverified (`period_credit_usd_e4` null) until the owner sets them, and spending stays off (`enabled` false,
    `SEDRA_NATIVE_AI` unset). `GET admin/native-ai/control` shows them under `defaults`. Every one is overridden with the
-   POST below, no deploy; a stored null platform ceiling falls back to the default.
-3. As a platform admin, `POST /sedra/app/admin/native-ai/control` (send the current `if_version`; each call is
-   audited) with the spending controls first, `enabled` still false:
+   POST below, no deploy (raising one is owner-only); a stored null platform ceiling falls back to the default.
+3. `POST /sedra/app/admin/native-ai/control` (send the current `if_version`; each call is audited) with the spending
+   controls first, `enabled` still false. **Owner-only** (an actor in `SEDRA_OWNER_ACTOR_IDS`, `owner_only` otherwise):
+   setting `enabled: true`, adding businesses to the allow-list, setting or raising `period_credit_usd_e4`, and raising
+   any ceiling. Any platform admin may disable, remove businesses, lower credits or ceilings (emergency stops stay easy).
    - `period_credit_usd_e4`: the verified monthly credits (no value = no execution); `safety_margin_usd_e4` optional
      (execution never uses more than 80% of the credits whatever is set); `platform_ceiling_usd_e4`: a different
      platform ceiling (default 100000, $10).
@@ -148,14 +150,28 @@ Default ceilings ship in code (owner decision 2026-12-03), so ceilings exist bef
      `approval_threshold_usd_e4`: default 2500 ($0.25) keeps a person's approval above that estimate.
    - `allowed_tenant_handles`: the handles to allow (up to 10; each must exist and be active; `[]` clears the list).
      Read the response: `allowed_tenants`, `allowed_tenant_ceilings` (the ceiling each will have), `effective_cap_usd_e4`.
-4. Per allowed business, the Living Office activation: `POST /sedra/app/admin/native-ai/activation-check
-   { tenant_id, deployed_sha }` (deterministic, no AI), Sedra-Apple's confirmation, then the owner's approval, as
-   separate control calls (living-office-contracts.md section 10). It is persistent: a deploy does not clear it. The
-   platform build gate (`office_gate_open` in the control view) is re-checked automatically for each build; if it is
-   false after a deploy, nobody is served until it passes. The owner approval step needs `SEDRA_OWNER_ACTOR_IDS` set
-   (see step 2); it is not set in production today, so the approval call is refused until the owner sets it.
+4. Living Office activation: **one owner approval per business, plus Sedra-Apple's one-time build confirmation.**
+   - Sedra-Apple, once for all businesses: `POST …/native-ai/control { if_version, apple_confirmed_build: "<build>" }`
+     (a platform admin acting for Apple). It must be at least `SEDRA_APPLE_MIN_BUILD` (default 11); raising that
+     variable invalidates an older confirmation. We chose a control-level confirmation, not a build carried in the
+     owner's call, so Apple's confirmation and the owner's approval stay two independent steps by two parties (the owner
+     cannot vouch for Apple), while the owner still gives only one call per business.
+   - The owner, per business: `POST …/native-ai/control { if_version, activation: { tenant_id, owner_approve: true } }`.
+     The call runs the Core integration checks for that business itself when none has passed yet (no separate
+     `activation-check` call; it still exists for a manual run) and is refused with `core_checks_failed`,
+     `apple_confirmation_missing` or `owner_only` when a step is missing. Apple and the owner cannot be recorded in one call.
+   - After that Core keeps the checks current: the Living Office job re-runs them for each business with a pending or
+     active record (at most hourly) and stores the latest result on the record (informational, it never changes the
+     control version). It is persistent: a deploy does not clear it.
+   - The platform build gate (`office_gate_open` in the control view) is evaluated automatically for each new build and
+     kept per SHA (the newest five), so two instances on different builds do not overwrite each other. A passing record
+     is not re-run by the job; an admin re-check is `{ recheck_build_gate: true }`. A transient failure (database
+     unreachable) does not close an open gate until three in a row; a definite check failure closes it at once, and a
+     build with no record serves nobody.
+   - The owner steps need `SEDRA_OWNER_ACTOR_IDS` set (step 2); it is not set in production today (do not set it as part of
+     a code change), so every owner-only call, including enabling AI, is refused until the owner sets it.
 5. Review the usage page (`GET /sedra/app/admin/native-ai/usage`) and the code guard tests, then set
-   `SEDRA_NATIVE_AI=enabled` on Railway and finally `enabled: true` in the control. Start with the test business only
+   `SEDRA_NATIVE_AI=enabled` on Railway and finally `enabled: true` in the control. Start with one business only
    (list one handle), run one assignment, reconcile its ledger row with the Console's usage for the workspace, then add
    the other businesses to `allowed_tenant_handles`.
 6. Emergency stop: `enabled: false` in the control (instant, audited), or remove `SEDRA_NATIVE_AI` and redeploy; the

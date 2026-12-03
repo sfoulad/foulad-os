@@ -1,5 +1,5 @@
 import { ContainerRegistrationKeys, generateEntityId } from "@medusajs/framework/utils"
-import { withDefaults, type Control, type Totals } from "./control"
+import { gateFromJson, withDefaults, type Control, type Totals } from "./control"
 
 /**
  * Usage ledger and execution control storage. Reservation is atomic: totals are read and the reservation inserted
@@ -46,8 +46,9 @@ export class PgLedgerStore implements LedgerStore {
     const { rows } = await this.pg.raw(`select * from "foulad_ai_execution_control" where key = 'global' and deleted_at is null limit 1`)
     const base: Control = withDefaults(rows[0])
     // The platform build gate has its own row (key = 'office_build_gate'), so it needs no schema change.
-    const g = await this.pg.raw(`select office_activations from "foulad_ai_execution_control" where key = 'office_build_gate' and deleted_at is null limit 1`)
-    return { ...base, office_build_gate: g.rows[0]?.office_activations?.gate ?? null }
+    const g = await this.pg.raw(`select key, office_activations from "foulad_ai_execution_control" where key in ('office_build_gate', 'office_apple_confirmation') and deleted_at is null`)
+    const by = Object.fromEntries((g.rows ?? []).map((r: any) => [r.key, r.office_activations]))
+    return { ...base, office_build_gate: gateFromJson(by.office_build_gate), apple_confirmation: by.office_apple_confirmation?.apple ?? null }
   }
   async suspend(reason: string) {
     await this.pg.raw(`update "foulad_ai_execution_control" set suspended_at = coalesce(suspended_at, now()), suspended_reason = coalesce(suspended_reason, ?), version = version + 1, updated_at = now() where key = 'global'`, [reason])

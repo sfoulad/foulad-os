@@ -231,7 +231,7 @@ describe("review 3: activation is bound to the running build and to the owner", 
   it("explicit deactivation ends an activation, and only that", async () => {
     process.env.SEDRA_OWNER_ACTOR_IDS = "user_owner"
     const { c } = harness({ ...CHECKED, apple_confirmed_at: "2026-11-30T08:30:00Z", apple_build: "11", owner_approved_by: "user_owner", owner_approved_at: "2026-11-30T09:00:00Z" })
-    expect((await setControl(c, "user_admin", { if_version: 1, enabled: true })).office_activations.ten_a).toMatchObject({ active: true })
+    expect((await setControl(c, "user_owner", { if_version: 1, enabled: true })).office_activations.ten_a).toMatchObject({ active: true })
     expect((await setControl(c, "user_admin", { if_version: 2, activation: { tenant_id: "ten_a", deactivate: true } })).office_activations).toEqual({})
   })
 })

@@ -406,7 +406,7 @@ describe("living office: heartbeat is deterministic and lightweight", () => {
     const reads = jest.spyOn(svc, "listBusinessAssignments")
     const r1 = await runLivingOffice(s.c)
     const r2 = await runLivingOffice(s.c)
-    expect(r1).toEqual({ businesses: 1, created: 0, skipped: 0, stalled: 0, disconnected: 0, long_running: 0, approvals_cancelled: 0, runs_abandoned: 0 })
+    expect(r1).toEqual({ gate: { passed: true }, businesses: 1, created: 0, skipped: 0, stalled: 0, disconnected: 0, long_running: 0, approvals_cancelled: 0, runs_abandoned: 0 })
     expect(r2).toEqual(r1)
     for (const sp of spies) expect(sp).not.toHaveBeenCalled()
     // Every read is filtered to due, running or waiting rows (indexed columns), never the whole table.

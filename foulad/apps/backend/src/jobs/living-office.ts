@@ -4,7 +4,8 @@ import { materializeDue, servedTenants, sweepConditions } from "../lib/foulad/ca
 import { storeOf, syncRunApprovals } from "../lib/foulad/native-ai/run-assignment"
 import { LEASE_FACTOR, heartbeatTimeoutMs } from "../lib/foulad/office"
 import { featureEnabled } from "../lib/foulad/feature-flags"
-import { ensureBuildGate } from "../lib/foulad/native-ai/admin"
+import { ensureBuildGate, refreshCoreChecks } from "../lib/foulad/native-ai/admin"
+import type { BuildGate } from "../lib/foulad/native-ai/control"
 
 /**
  * Living Office lifecycle work owned by Core (deterministic; no AI runs here):
@@ -22,7 +23,12 @@ export async function runLivingOffice(container: any, env: NodeJS.ProcessEnv = p
   if (!featureEnabled("living_office", env)) return { skipped: "living_office_disabled" as const }
   // Platform release gate: re-run the business-independent Core checks for the running build every tick (automatic, no
   // human step). A failing build serves nobody (fails closed); the job still closes abandoned AI runs below.
-  const gate = await ensureBuildGate(container, null, { env, force: true })
+  // A passing record for this SHA is never re-run (no force); only a missing or failed one is (throttled).
+  let current: BuildGate | null = null
+  try { current = (await storeOf(container).control()).office_build_gate ?? null } catch { /* unknown: evaluated below */ }
+  const gate = await ensureBuildGate(container, current, { env })
+  // Automatic per-business Core checks (pending or active records), stored on each record; at most hourly each.
+  if (gate?.passed) await refreshCoreChecks(container, { env })
   const tenants = await servedTenants(container, env)
   // Runs left reserved or running by a stopped process are closed (charged their reservation, never less) so they
   // no longer hold the budget open; bounded to runs untouched for LEASE_FACTOR heartbeat timeouts.

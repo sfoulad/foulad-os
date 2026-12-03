@@ -27,9 +27,18 @@ export function priceOf(model: string, prices?: Prices | null) {
   return p
 }
 
+const HAIKU_MODEL = "claude-haiku-5-5"
+export const HAIKU_PRICED_PROMPT_TOKENS = 100_000
+/** Everything the model read: uncached input plus cache reads and cache writes. */
+export const promptTokens = (u: AiUsage) => (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0)
+
 /** Actual cost of a run from the provider's usage block. */
 export function costOf(model: string, u: AiUsage, prices?: Prices | null): number {
-  const p = priceOf(model, prices)
+  let p = priceOf(model, prices)
+  // Haiku is priced for prompts up to 100K tokens. The prompt is what the API reports as input_tokens (uncached) plus
+  // cache reads and writes; a Haiku run whose actual usage is above that is charged at Sonnet's (higher) prices, an
+  // upper bound, never the Haiku price. An owner-configured price for Haiku is honoured as set.
+  if (model === HAIKU_MODEL && !prices?.[model] && promptTokens(u) > HAIKU_PRICED_PROMPT_TOKENS) p = PRICES["claude-sonnet-5-5"]
   return Math.ceil(e4(p.input, u.input_tokens) + e4(p.output, u.output_tokens) + e4(p.cache_read, u.cache_read_input_tokens) + e4(p.cache_write, u.cache_creation_input_tokens))
 }
 
@@ -39,5 +48,14 @@ export function worstCase(model: string, inputTokens: number, maxOutputTokens: n
   return Math.ceil(e4(Math.max(p.input, p.cache_write), inputTokens) + e4(p.output, maxOutputTokens))
 }
 
-/** Rough token estimate for budgeting before a run (4 characters per token, rounded up, plus 10%). */
-export const estimateTokens = (...texts: string[]) => Math.ceil((texts.join("").length / 4) * 1.1) + 16
+/**
+ * Conservative token estimate for budgeting before a run: ASCII at 4 characters per token plus 10%, and every other
+ * character (Arabic, other scripts, emoji) at a full token each, an upper bound, since those tokenise far denser than
+ * Latin text. Rounded up, plus a small constant.
+ */
+export const estimateTokens = (...texts: string[]) => {
+  const s = texts.join("")
+  let ascii = 0
+  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) < 128) ascii++
+  return Math.ceil((ascii / 4) * 1.1 + (s.length - ascii)) + 16
+}
