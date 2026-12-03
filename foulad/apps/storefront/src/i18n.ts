@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks"
+import { currencyDecimals } from "./currency-precision"
 
 export type Locale = "en" | "ar"
 
@@ -196,11 +197,11 @@ export function num(n: number | null | undefined, locale: Locale, maxFractionDig
 /** Replaces {n}. Numbers are localized (pass the locale); strings, such as product names, are inserted unchanged. */
 export const fmt = (s: string, n: number | string, locale: Locale = "en") => s.replace("{n}", () => (typeof n === "number" ? num(n, locale) : n))
 
-/** BHD (and other GCC currencies) with the correct minor units, localized digits, and a separator every font renders. */
+/** A price with the currency's ISO 4217 minor units (BHD 3, SAR 2, JPY 0; see currency-precision.ts), localized digits, and a separator every font renders. */
 export function money(amount: number | null | undefined, currency: string, locale: Locale) {
   if (amount === null || amount === undefined) return ""
   const code = currency.toUpperCase()
-  const digits = ["BHD", "KWD", "OMR", "JOD"].includes(code) ? 3 : 2
+  const digits = currencyDecimals(code)
   return render(formatter(locale, { style: "currency", currency: code, minimumFractionDigits: digits, maximumFractionDigits: digits }), amount, locale)
 }
 

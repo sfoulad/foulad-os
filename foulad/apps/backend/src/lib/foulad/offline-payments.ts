@@ -7,7 +7,7 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { BOOKING_MODULE } from "../../modules/booking"
 import { FouladError } from "./errors"
 import { TenantScope } from "./scope"
-import { hasAtMostDecimals } from "./money-precision"
+import { currencyDecimals, hasAtMostDecimals } from "./money-precision"
 
 /**
  * Offline payments: money a business receives outside an online gateway (cash on delivery, cash at pickup,
@@ -36,8 +36,7 @@ export const OFFLINE_METHOD_IDS = Object.keys(OFFLINE_METHODS) as OfflineMethod[
 
 type C = any
 const svc = (c: C) => c.resolve(MERCHANT_PAYMENTS_MODULE)
-const DEC3 = new Set(["bhd", "kwd", "omr", "jod", "tnd", "lyd", "iqd"])
-export const decimalsOf = (cur: string) => (DEC3.has(cur.toLowerCase()) ? 3 : 2)
+export const decimalsOf = currencyDecimals
 const round = (n: number, cur: string) => Number(n.toFixed(decimalsOf(cur)))
 const EPS = 0.0005
 
@@ -286,7 +285,7 @@ async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
   try { return await run } finally { if (locks.get(key) === run) locks.delete(key) }
 }
 
-function assertAmount(amount: number, cur: string) {
+export function assertAmount(amount: number, cur: string) {
   const d = decimalsOf(cur)
   if (!(amount > 0)) throw new FouladError("invalid_input", "The amount must be more than zero")
   if (!hasAtMostDecimals(amount, d)) throw new FouladError("invalid_input", `At most ${d} decimals for ${cur.toUpperCase()}`, { reason: "too_many_decimals" })
