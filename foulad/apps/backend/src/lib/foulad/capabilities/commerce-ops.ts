@@ -1,3 +1,4 @@
+import { inventoryByVariant } from "../inventory-by-variant"
 import { z } from "zod"
 import { ThemeTokens } from "../theme"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
@@ -173,7 +174,7 @@ defineCapability({
   name: "reports.inventory",
   vendorAware: true,
   title: "Inventory report",
-  description: "Stock totals per variant for the selected business plus a list of low-stock items at or below the threshold (default 5).",
+  description: "Stock totals for the selected business. out_of_stock and low_stock_variants count per variant, with quantities summed across its stock locations (low_stock_variants: at or below the threshold, default 5, each with its per-location rows). low_stock keeps the per-location rows at or below the threshold.",
   action: "read",
   scope: "reports:read",
   minRole: "viewer",
@@ -182,12 +183,15 @@ defineCapability({
   input: z.object({ low_stock_threshold: z.number().int().min(0).default(5) }).strict(),
   handler: async (ctx, input) => {
     const rows = await tenantInventory(ctx)
+    const variants = inventoryByVariant(rows)
     return {
-      variants_tracked: new Set(rows.map((r) => r.variant_id)).size,
+      variants_tracked: variants.length,
       total_units_stocked: rows.reduce((s, r) => s + r.stocked_quantity, 0),
       total_units_reserved: rows.reduce((s, r) => s + r.reserved_quantity, 0),
       low_stock: rows.filter((r) => r.available_quantity <= input.low_stock_threshold),
-      out_of_stock: rows.filter((r) => r.available_quantity <= 0).length,
+      low_stock_variants: variants.filter((v) => v.available_quantity <= input.low_stock_threshold),
+      // Per variant, summed across locations (as reports.business_overview counts it), not per location row.
+      out_of_stock: variants.filter((v) => v.available_quantity <= 0).length,
     }
   },
 })

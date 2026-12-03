@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (reports.inventory: per-variant counts)
+
+- Core, `reports.inventory` (Build 16 data defect, owner-reported): `out_of_stock` now counts variants whose available quantity summed across their stock locations is at most 0, as `reports.business_overview` does. Before, it counted variant-location rows, so a second empty location doubled the count. Additive: `low_stock_variants` lists one entry per variant at or below the threshold, with summed quantities and its per-location rows in `locations`. `low_stock` (per-location rows, used by the stock-watch skill) and `variants_tracked` are unchanged. The admin overview's low-stock figure uses the per-variant list.
+
 ## Unreleased (Living Workforce default skill configuration, owner decision 2026-12-03; additive, no skill changes)
 
 - Core: one versioned, code-defined default configuration of the Living Workforce (`workforce/defaults.ts`, version 1): all seven implemented skills are classified safe (internal, deterministic, notifying only the business's own managers and owners; no money, no customer contact, no AI spend) and start on; sensitive skills can never be on by default (none exist today); an unclassified skill is never switched on.
