@@ -86,6 +86,9 @@ medusaIntegrationTestRunner({
         const c = getContainer()
         const shop: any = await provisionTenant(c, { handle: `wfshop${Date.now()}`, name: "WF Shop", settings: { test_business: true } })
         const other: any = await provisionTenant(c, { handle: `wfother${Date.now()}`, name: "WF Other", settings: { test_business: true } })
+        // These tests exercise the engine from the state "nothing configured": provisioning now stores the default skill
+        // configuration (workforce/defaults.ts, covered by workforce-default-skills.spec.ts), so clear it here.
+        await (c.resolve(ContainerRegistrationKeys.PG_CONNECTION) as any).raw(`delete from foulad_workforce_skill where tenant_id in (?, ?)`, [shop.tenant.id, other.tenant.id])
         ctx.shop = shop.tenant; ctx.other = other.tenant; ctx.sc = shop.sales_channel_id; ctx.region = shop.region_id
         ctx.ownerId = await user(`owner${Date.now()}@wf.bh`, "ar")
         ctx.managerId = await user(`manager${Date.now()}@wf.bh`, "en")
