@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (storefront: VAT shown, said and charged consistently)
+
+- Storefront (owner report 2026-12-03: a Foulad Store checkout showed VAT BHD 0.180 next to "No VAT is charged"): a cart that carries VAT for a business Core reports as not VAT registered and not charging VAT (not a marketplace) has tax lines from before its current VAT status. The cart and checkout pages now have Core recalculate them (`POST /store/carts/:id/taxes`, which also updates the payment amount) before showing the totals, and placing the order recalculates first and returns the shopper to review the new total ("You have not been charged"). "No VAT is charged" is never shown next to a VAT line. No Core change.
+
 ## Unreleased (admin dashboard: Workforce tab for the default skills)
 
 - Admin dashboard, Sedra page: a new **Workforce** tab lets a platform administrator pick businesses, **Preview** the workforce default skills (writes nothing), then **Apply** after a confirmation, with a per-skill result table. Backed by `GET/POST /admin/foulad/workforce/defaults` (Medusa admin session, platform administrators only, named businesses only, no `all`), which call the same `applyWorkforceDefaultsTo` as `POST /sedra/app/admin/workforce/defaults`: idempotent, never overwrites a stored setting, sensitive skills stay off, audited as `workforce.defaults.apply`. No schema change.

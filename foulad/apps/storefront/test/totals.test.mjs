@@ -60,3 +60,26 @@ test("lines add up to the total with and without VAT, with and without shipping,
 test("no VAT line when the order carries none", () => {
   assert.ok(!totalsLines(order({ items: 5, ship: 1 })).some((l) => l.key === "tax"))
 })
+
+test("VAT consistency (owner report 2026-12-03): never 'No VAT is charged' next to a VAT line", async () => {
+  const { priceBasis } = await load("totals.ts")
+  const none = { vat_registered: false, charges_vat: false }
+  assert.equal(priceBasis("en", none), "No VAT is charged.")
+  assert.equal(priceBasis("en", none, { tax_total: 0 }), "No VAT is charged.")
+  assert.equal(priceBasis("en", none, { tax_total: 0.18 }), null)
+  assert.equal(priceBasis("ar", none, { tax_total: 0.18 }), null)
+  assert.match(priceBasis("en", { vat_registered: true, charges_vat: true }, { tax_total: 0.18 }), /exclude VAT/)
+})
+
+test("VAT consistency: a cart with VAT for a business that charges none is stale and must be recalculated", async () => {
+  const { vatStale } = await load("totals.ts")
+  const none = { vat_registered: false, charges_vat: false }
+  assert.equal(vatStale({ tax_total: 0.18 }, none), true)
+  assert.equal(vatStale({ tax_total: 0 }, none), false)
+  assert.equal(vatStale({ tax_total: 0.18 }, { vat_registered: true, charges_vat: true }), false)
+  // A marketplace's vendors may be registered: VAT on its carts is not a contradiction.
+  assert.equal(vatStale({ tax_total: 0.18 }, { ...none, is_sedra_marketplace: true }), false)
+  // Unknown VAT status (older Core): no claim, no recalculation.
+  assert.equal(vatStale({ tax_total: 0.18 }, {}), false)
+  assert.equal(vatStale(null, none), false)
+})
