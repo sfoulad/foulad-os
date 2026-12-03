@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (storefront: Google or Apple sign-in that comes back in another browser)
+
+- Storefront (owner report 2026-12-03: Google sign-in on an iPhone did not sign in to Foulad Store). Production logs showed the central sign-in succeeded (Google callback 303, `auth/complete` 200, `auth/handoff` 200). The store exchange then failed with 401: the browser that returned to `/<address>/account/sso` did not hold the PKCE verifier cookie (`fos_pkce`), and the request was sent with an empty `code_verifier`. This happens when Google or Apple hands the shopper to another browser (an in-app browser opening Safari) or when the cookie is replaced. `/account/sso` now handles a missing verifier, `code_mismatch` or `invalid_code` by restarting the store sign-in once from the browser that came back. That browser already holds the central session, so the restart completes without asking again. PKCE stays enforced. A second failure, or a signed-out session (`session_revoked`), shows the sign-in page as before. The failure reason is logged (`store_sso_failed`, no personal data). No empty verifier is sent to Core.
+
 ## Unreleased (website.status: report the published theme)
 
 - Core, `website.status` (owner-reported: the selected theme looked live while customers still saw the previous one): `theme_id` is the draft's selected theme, which goes live only when the draft is published. Additive: `draft_theme_id` (same value), `published_theme_id` (the theme of the live published version, which is what customers see) and `theme_change_unpublished` (true when they differ). A theme switch now also counts as an unpublished change in `draft_has_unpublished_changes`. The storefront renderer is unchanged: it already renders the published version's theme.
