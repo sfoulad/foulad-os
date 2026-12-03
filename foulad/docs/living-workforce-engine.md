@@ -9,8 +9,9 @@ and goes through the native-AI controls.
 - Release flag: `SEDRA_LIVING_WORKFORCE` (unset = off). While it is off, the `workforce.*` capabilities answer 403
   `feature_disabled` and are not listed, the job writes nothing (not even a job-health row), and the subscriber
   returns at once.
-- With the flag on, a skill runs for a business only after a manager or owner enables it
-  (`workforce.skills.configure`). Every skill is off by default for every business.
+- With the flag on, a skill runs for a business only when it has a stored setting that is enabled: a manager or owner
+  enables it (`workforce.skills.configure`), or the default skill configuration below stored it. Safe skills start on
+  for every business with no owner action (owner decision 2026-12-03); a manager can switch any of them off.
 - Tests: `integration-tests/http/living-workforce.spec.ts` (real Postgres) and
   `src/lib/foulad/__tests__/living-workforce.unit.spec.ts`.
 - Production acceptance: `foulad/tools/e2e/workforce-acceptance-production.mjs`.
@@ -50,12 +51,60 @@ Catalogue ids are those of `docs/proposals/living-workforce-skill-catalogue.md` 
 
 ## D12 skills (existing capabilities, deterministic, zero running cost)
 
-Same engine, same flag (`SEDRA_LIVING_WORKFORCE`, off in production), same rules: off for every business until a manager or owner enables it, least privilege, one episode per subject, notify once, resolve when the condition clears. No model call, no new capability: both skills only read and notify.
+Same engine, same flag (`SEDRA_LIVING_WORKFORCE`, off in production), same rules: on through the default skill configuration below (or by a manager's choice), least privilege, one episode per subject, notify once, resolve when the condition clears. No model call, no new capability: both skills only read and notify.
 
 | Skill | Specialist | Covers (catalogue) | Trigger | Action |
 | --- | --- | --- | --- | --- |
 | `manager.large_order_review` | manager | `manager.large_order_review@1` | Order and preparation events, every 30 minutes | Reads `orders.list`. Tells the managers and owners once when an order at or above the merchant's amount (`amount`, business currency, default 500) is still being prepared. Resolves when the order is ready, fulfilled or canceled. Orders in another currency are skipped, never converted or added. Sandbox orders of a real business are ignored. Changes nothing. |
 | `marketing.product_content_check` | marketing | `marketing.product_content_check@1` | Daily | Reads `catalog.products.search` (published products, up to 500). Tells the team once about products with no photo (`check_images`) or no or a very short description (`check_description`, `min_description_length`, default 30). Resolves when the product is fixed, unpublished or deleted. Never edits a product and never writes text. |
+
+## Default skill configuration (owner decision 2026-12-03)
+
+One reusable configuration for every business (Midad, Sedra Marketplace, Foulad Store, qa-shop and every future
+business), so no owner configures the same setting per business. Code: `src/lib/foulad/workforce/defaults.ts`
+(`WORKFORCE_DEFAULTS_VERSION`, `WORKFORCE_DEFAULT_SKILLS`). No new skill and no behaviour change to any skill.
+
+**Resolution.** The engine never falls back to the table: it reads the stored `foulad_workforce_skill` row only, as
+before. The defaults are materialised into stored rows (enabled, the skill's own parameter defaults, `version` 1,
+`updated_by` `default v1`), so a stored row is always the truth and a manager's "off" is an ordinary row. Changing
+the table later changes no existing row; a new version only adds settings that are missing. The optional AI step of
+`manager.daily_briefing` (`ai_assist`) stays off: the defaults spend no AI credits.
+
+**Classification.** Every registered skill must be listed; an unlisted skill is never switched on (a unit test and a
+check before every apply fail otherwise).
+
+| Skill | Class | Default | Reason |
+| --- | --- | --- | --- |
+| `inventory.stock_watch` | safe | on | Reads stock; restock task for the team. |
+| `sales.preparation_watch` | safe | on | Reads orders; late-preparation alert and task. |
+| `finance.unpaid_followup` | safe | on | Reads transactions; tells the team and adds a task. Never records money; no customer reminder. |
+| `manager.approvals_watch` | safe | on | Reads pending approvals; reminds owners; never decides one. |
+| `manager.daily_briefing` | safe | on | Reads the briefing report; sends it to managers and owners; AI step off. |
+| `manager.large_order_review` | safe | on | Reads orders; tells managers and owners. |
+| `marketing.product_content_check` | safe | on | Reads the catalogue; edits and publishes nothing. |
+
+Safe means internal, read-only or deterministic (reads plus `memory.assignments.save` tasks), notifies only the
+business's own managers and owners (never vendor seats), and moves no money, contacts no customer, takes no external
+action. Sensitive skills (money, customer messages, external actions) are `off`, or `propose_only` only where the skill
+already routes the action through an approval the pipeline enforces; a sensitive skill can never be `on`. None of the
+current skills is sensitive: `assertLeastPrivilege` already forbids sensitive, people-only and approval-gated
+capabilities in any skill.
+
+**Applied.**
+- New businesses: `provisionTenant` (the one creation path) stores the defaults when `SEDRA_LIVING_WORKFORCE` is on;
+  it never blocks creation. Source `default v1`, one continuity-log row per skill (actor `system:provision`).
+- Existing businesses: the platform-admin action `POST /sedra/app/admin/workforce/defaults`
+  `{ mode: "preview" | "apply", handles: [...] | all: true }` (`GET` returns the table). `mode` has no default and
+  exactly one of `handles` / `all` is required, so Foulad Store can be applied first
+  (`{ "mode": "apply", "handles": ["foulad-store"] }`) after a `preview`. Idempotent: only missing settings are created,
+  an existing setting (a manager's on, off or parameters, or an earlier default) is never touched, version and all. Each
+  created setting writes a continuity-log row (source, classification, before/after); each call writes the platform
+  audit row `workforce.defaults.apply`. With the flag off nothing is written. No deploy-time migration applies it, so a
+  deploy never switches on skills for a business the owner has not authorised.
+- Tenant isolation: every read and write carries the business id; settings, runs and notifications stay per business.
+  Vendor seats (marketplace) are not recipients and cannot read or change skills (`workforce.skills.*` is not
+  vendor-aware); they get nothing extra.
+- Tests: `src/lib/foulad/__tests__/workforce-defaults.unit.spec.ts`, `integration-tests/http/workforce-default-skills.spec.ts`.
 
 ## Contract (Sedra app and MCP: one set of capabilities)
 
@@ -80,11 +129,12 @@ additive in the profile's notification categories.
 ## Rollout
 
 1. Merge and deploy. The flag is off, so nothing changes.
-2. Set `SEDRA_LIVING_WORKFORCE=true`. Nothing runs until a skill is enabled.
+2. Set `SEDRA_LIVING_WORKFORCE=true` (on in production since 2026-12-02). Skills run only for businesses that have an
+   enabled setting; new businesses get the defaults, existing ones through the default-configuration action above.
 3. On qa-shop, a QA person with a manager or owner seat runs `workforce-acceptance-production.mjs`
    (`BASE_URL`, `ALLOW_DEMO_MUTATIONS=1`, `DEV_AUTH_SECRET` or `QA_AUTH_SECRET_FILE`, `QA_EMAIL`). That script enables the five skills and records a dry run, a persisted run,
    exactly-once and escalation evidence, run history with audit ids, specialist status, inbox notifications, and two
    resolutions on QA data (an overdue order made ready and an out-of-stock item restocked). It writes the evidence
    (run ids, episode ids and audit ids) to a JSON report.
-4. Merchants enable skills in the app. Tasks need `SEDRA_BUSINESS_WORKSPACE`; while that flag is off, the task step
+4. Merchants switch skills on or off in the app. Tasks need `SEDRA_BUSINESS_WORKSPACE`; while that flag is off, the task step
    is recorded as refused (`feature_disabled`) and the notification is still sent.

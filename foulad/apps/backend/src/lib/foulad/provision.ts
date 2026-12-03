@@ -17,6 +17,7 @@ import { BUSINESS_MODULE } from "../../modules/business"
 import { ensureAddress } from "./website-address"
 import { FouladError } from "./errors"
 import { isReservedBusinessHandle } from "./reserved-handles"
+import { applyDefaultsToNewBusiness } from "./workforce/defaults"
 
 type Container = any
 
@@ -178,6 +179,12 @@ export async function provisionTenant(container: Container, spec: TenantSpec) {
     await ensureAddress(container, tenant.id)
   } catch (e: any) {
     container.resolve(ContainerRegistrationKeys.LOGGER)?.warn?.(`[sedra] default website address for ${tenant.handle}: ${e?.message ?? e}`)
+  }
+  // Default Living Workforce skills (owner decision 2026-12-03): the safe ones start on, no per-business setup. Never blocks provisioning.
+  try {
+    await applyDefaultsToNewBusiness(container, tenant.id)
+  } catch (e: any) {
+    container.resolve(ContainerRegistrationKeys.LOGGER)?.warn?.(`[sedra] workforce default skills for ${tenant.handle}: ${e?.message ?? e}`)
   }
   return { tenant, created: true as const, sales_channel_id: sc.id, stock_location_id: location.id, publishable_key: pk.token, region_id: region.id }
 }
