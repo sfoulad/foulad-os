@@ -1,5 +1,14 @@
 # Sedra changelog
 
+## Unreleased (phone verification: never offered to an app build that cannot do it)
+
+- Core, `GET /sedra/app/me/phone`: `providers` is `[]` for a request without `X-Sedra-Client`, or from iOS before Build 18
+  (`X-Sedra-App-Build`, app-client.ts). Sedra iOS Builds 15 to 17 enable a Send Code button that cannot work whenever the
+  list is non-empty, so turning on phone verification (`SEDRA_PHONE_VERIFICATION=1`) no longer shows them a dead option.
+  Build 18 sends `X-Sedra-Client: ios` and `X-Sedra-App-Build: 18`. The headers only hide options; `required` and the
+  `verify_phone` routing are unchanged. Additive: `recaptcha.ios_site_key` in the phone `config` endpoints
+  (`SEDRA_PHONE_RECAPTCHA_IOS_SITE_KEY`, null when unset), so the app does not compile the key in.
+
 ## Unreleased (customer authentication v2: guest checkout follows the merchant's policy, owner decision 2026-12-03)
 
 - Core, customer authentication v2 (`SEDRA_CUSTOMER_AUTH_V2=1|qa`; flag off is unchanged): guest checkout is available according to the merchant's configured checkout policy. The platform default under v2 stays sign-in required; a business that explicitly sets `guest_checkout: true` allows guests and that choice wins. `checkout.settings.set { guest_checkout: true }` is now accepted (no more `guest_checkout_not_available`, kept as a retired reason text); the checkout policy (`guest_checkout`, `sign_in_required`, `source` now `business` or `platform_default` instead of `platform_policy`, `platform_default`) and the cart completion and payment-session guards follow it, a marketplace cart follows its strictest business. Unchanged: email codes and email/password stay closed for customers under v2, `sign_in_unavailable` when sign-in is required with no live method, `qa` isolation, device vending exemption, tenant isolation and audit. Docs and capability descriptions updated.
