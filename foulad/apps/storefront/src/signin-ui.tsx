@@ -161,8 +161,9 @@ export const AppleButton: FC<{ href: string; label: string }> = ({ href, label }
 
 const Recovery: FC<{ t: V2T; href: string }> = ({ t, href }) => <p class="recover">{t.recover_q} <a href={href}>{t.recover_link}</a></p>
 
-const Legal: FC<{ t: V2T; terms: string; privacy: string }> = ({ t, terms, privacy }) => (
-  <p class="fine">{t.terms_note} <a href={terms}>{t.terms}</a> · <a href={privacy}>{t.privacy}</a><br />{t.security_note}</p>
+/** The note about the mobile number appears only where the mobile number is offered. */
+const Legal: FC<{ t: V2T; terms: string; privacy: string; phone?: boolean }> = ({ t, terms, privacy, phone }) => (
+  <p class="fine">{t.terms_note} <a href={terms}>{t.terms}</a> · <a href={privacy}>{t.privacy}</a>{phone ? <><br />{t.security_note}</> : null}</p>
 )
 
 /** The mobile number step: country (opens on the merchant's), number, send. `scripts` hosts are loaded by the page, not here. */
@@ -189,7 +190,7 @@ export const PhoneEntry: FC<{ t: V2T; locale: Locale | string; countries: Countr
     {p.google ? <GoogleButton href={p.google} label={p.t.google} /> : null}
     {p.apple ? <AppleButton href={p.apple} label={p.t.apple} /> : null}
     {p.recoveryHref ? <Recovery t={p.t} href={p.recoveryHref} /> : null}
-    <Legal t={p.t} terms={p.terms} privacy={p.privacy} />
+    <Legal t={p.t} terms={p.terms} privacy={p.privacy} phone />
   </div></div>
 )
 
@@ -213,7 +214,7 @@ export const SignInPanel: FC<{ t: V2T; heading?: "h1" | "h2"; methods: { phone?:
       {!any && !p.guestHref ? <p class="hint">{p.t.no_methods}</p> : null}
       {p.guestHref ? <><div class="or" role="separator">{p.t.or_sep}</div><a class="btn alt" data-method="guest" href={p.guestHref}>{p.t.guest}</a></> : null}
       {p.recoveryHref ? <Recovery t={p.t} href={p.recoveryHref} /> : null}
-      <Legal t={p.t} terms={p.terms} privacy={p.privacy} />
+      <Legal t={p.t} terms={p.terms} privacy={p.privacy} phone={!!m.phone} />
     </div></div>
   )
 }

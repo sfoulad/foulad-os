@@ -892,8 +892,8 @@ export function hubApp() {
       {err ? <div class="alert">{linkErr[err] ?? t.last_method}</div> : null}
       {c.req.query("linked") ? <div class="alert ok">{t.linked}</div> : null}
       <div class="panel"><h2>{t.add_method}</h2>
-        {prov?.google && !has("google") ? <p><a class="btn sso google" href="/account/security/link/google">{t.add_google}</a></p> : null}
-        {prov?.apple && !has("apple") ? <p><a class="btn sso" href="/account/security/link/apple">{t.add_apple}</a></p> : null}
+        {prov?.google && !has("google") ? <p><GoogleButton href="/account/security/link/google" label={t.add_google} /></p> : null}
+        {prov?.apple && !has("apple") ? <p><AppleButton href="/account/security/link/apple" label={t.add_apple} /></p> : null}
         {prov?.email ? (sent
           ? <form method="post" action="/account/security/link/email/verify" class="row"><input type="hidden" name="email" value={sent} /><input name="code" inputmode="numeric" autocomplete="one-time-code" placeholder={t.code} style="max-width:160px" /><button class="btn" type="submit">{t.verify}</button></form>
           : <form method="post" action="/account/security/link/email" class="row"><input type="email" name="email" placeholder={t.email} style="max-width:260px" /><button class="btn ghost" type="submit">{t.add_email}</button></form>) : null}
