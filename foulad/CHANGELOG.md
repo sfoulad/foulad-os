@@ -1,5 +1,13 @@
 # Sedra changelog
 
+## Unreleased (currency precision for every money input; Core and storefront, additive)
+
+- Core: one currency-precision table (`CURRENCY_DECIMALS` / `currencyDecimals` in `money-precision.ts`, ISO 4217 minor units: BHD, KWD, OMR, JOD, TND, LYD, IQD 3; JPY, KRW and the other zero-decimal currencies 0; SAR, AED, QAR, USD and the rest 2) now feeds validation and display formatting. Payment gateway amount formatting and signed provider strings are unchanged (they keep their own provider-specific rule). Newly written amounts are checked against the business currency in `catalog.products.create`, `catalog.variants.create/update`, `catalog.prices.bulk_update`, `delivery.options.create/update`, `bookings.services.upsert` (price, fixed deposit, fixed cancellation fee; currency is optional on update and defaults to bhd only on create, and an update never overwrites the stored currency), `orders.refund`, `promotions.create` (fixed discounts), offline payments (including the dry run) and expenses. Error is the existing `invalid_input` with `details.reason: "too_many_decimals"` (plus `decimals`, `currency_code`, `field`). On update only a CHANGED value is checked: a value equal to the stored one passes, and stored and historical amounts are never rounded or rewritten.
+- Core: JPY and KRW now format with 0 decimals (they were 2); new-order notifications, the dashboard average order value and website delivery claims use the currency's precision instead of a hard-coded 3 or a three-currency list. Report, payout, commission, sales and KPI aggregates keep their previous rounding.
+- Core, additive (Apple): `tenant.config.get` and `tenants.list` entries gain `currency_decimals` (decimals of the business currency); `tenant.config.get` gains `currency_precision: { default_decimals, decimals }` (the table).
+- Core: read-only, platform-wide audit `npx medusa exec ./src/scripts/audit-amount-precision.ts` (run by an operator) counts stored Sedra amounts that exceed their currency precision, per table and column, without changing anything; Medusa order, cart and payment tables are not covered.
+- Storefront: prices are formatted with the same table (`src/currency-precision.ts`, a copy kept in sync with Core by `test/unit/currency-precision-sync.test.mjs`).
+
 ## Unreleased (calendar.upcoming event_id; Core, additive contract)
 
 - Core, additive: each `calendar.upcoming` item (`GET calendar/upcoming`) gains `event_id`: the business's own event row id (what `calendar.events.create` returns and `calendar.events.delete` accepts as `{ id }`) when `source` is `merchant`, otherwise `null` (Sedra events and the business anniversary). No existing field changes.

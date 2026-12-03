@@ -8,6 +8,7 @@ import { roleIn, vendorScopeIn } from "../authz"
 import { actorPermissions } from "../permissions"
 import { TenantScope } from "../scope"
 import { offeredTo, usableBy } from "../merchant-only"
+import { CURRENCY_DECIMALS, DEFAULT_CURRENCY_DECIMALS, currencyDecimals } from "../money-precision"
 
 const tenantView = (t: any, role: string | null, vendorId: string | null = null) => ({
   id: t.id,
@@ -18,6 +19,7 @@ const tenantView = (t: any, role: string | null, vendorId: string | null = null)
   your_vendor_id: vendorId,
   your_role: role,
   default_currency_code: t.default_currency_code,
+  currency_decimals: currencyDecimals(t.default_currency_code), // decimals of the business currency (ISO 4217 minor units)
   default_locale: t.default_locale,
   supported_locales: t.supported_locales?.locales ?? [],
   timezone: t.timezone,
@@ -94,6 +96,7 @@ defineCapability({
     return {
       ...tenantView(t, roleIn(ctx.actor, t.id), ctx.vendorId),
       your_permissions: actorPermissions(ctx.actor, t),
+      currency_precision: { default_decimals: DEFAULT_CURRENCY_DECIMALS, decimals: CURRENCY_DECIMALS }, // currencies not listed use default_decimals
       theme: t.theme,
       content: t.content,
       settings: { payment_providers: ctx.vendorId ? [] : t.settings?.payment_providers ?? [], shipping: t.settings?.shipping ?? null, tax: t.settings?.tax ?? null },
