@@ -140,7 +140,8 @@ Default ceilings ship in code (owner decision 2026-12-03), so ceilings exist bef
 3. `POST /sedra/app/admin/native-ai/control` (send the current `if_version`; each call is audited) with the spending
    controls first, `enabled` still false. **Owner-only** (an actor in `SEDRA_OWNER_ACTOR_IDS`, `owner_only` otherwise):
    setting `enabled: true`, adding businesses to the allow-list, setting or raising `period_credit_usd_e4`, and raising
-   any ceiling. Any platform admin may disable, remove businesses, lower credits or ceilings (emergency stops stay easy).
+   any ceiling, lowering any `model_prices` entry, and `resume: true` (lifting a platform suspension). Any platform admin
+   may disable, remove businesses, lower credits or ceilings, raise a price (emergency stops stay easy).
    - `period_credit_usd_e4`: the verified monthly credits (no value = no execution); `safety_margin_usd_e4` optional
      (execution never uses more than 80% of the credits whatever is set); `platform_ceiling_usd_e4`: a different
      platform ceiling (default 100000, $10).
@@ -157,7 +158,8 @@ Default ceilings ship in code (owner decision 2026-12-03), so ceilings exist bef
      owner's call, so Apple's confirmation and the owner's approval stay two independent steps by two parties (the owner
      cannot vouch for Apple), while the owner still gives only one call per business.
    - The owner, per business: `POST …/native-ai/control { if_version, activation: { tenant_id, owner_approve: true } }`.
-     The call runs the Core integration checks for that business itself when none has passed yet (no separate
+     The call runs the Core integration checks for that business itself when none has passed yet, or when the latest
+     automatic re-check failed (no separate
      `activation-check` call; it still exists for a manual run) and is refused with `core_checks_failed`,
      `apple_confirmation_missing` or `owner_only` when a step is missing. Apple and the owner cannot be recorded in one call.
    - After that Core keeps the checks current: the Living Office job re-runs them for each business with a pending or
