@@ -17,6 +17,7 @@ import { setCatalogImageSizes } from "./image-sizes"
 import { storeAccountRoutes, addressLine, HUB } from "./account"
 import { customerAuthV2 } from "./sign-in-methods"
 import { cookieMaxAge, isV2Token, rollSession, supersededBySignOut, SIGNED_OUT_COOKIE } from "./session"
+import { revokeSessionsBestEffort, setsSessionCookie, STORE_SESSION_COOKIES, waitUntilOf } from "./sign-out"
 import { v2Text } from "./signin-ui"
 import { reconfirmCookie, reconfirmNotice, RECONFIRM_REASONS } from "./reconfirm"
 import { safeLocalPath } from "./safe-path"
@@ -72,6 +73,19 @@ app.use("*", async (c, next) => {
   await next()
   // Pages may include cart/customer state: never cache HTML at any shared cache.
   if (!c.res.headers.has("cache-control")) c.res.headers.set("cache-control", "private, no-store")
+})
+
+// A session Core rejected (401 to a call that carried the shopper's token: signed out on another device, store or domain, or expired) ends
+// here: cookies and cart dropped, the visitor is signed out from now on. This is how a store on a custom domain, which no sign-out can reach
+// by cookie, learns of a sign-out elsewhere on its next authenticated call. A sign-in that sets a new session in this same response is kept.
+app.use("*", async (c, next) => {
+  await next()
+  const rejected = stores.get(c)?.sessionRejected
+  if (!rejected || setsSessionCookie(c.res.headers)) return
+  // The token always goes. The cart cookie goes only when Core says the session was revoked (a sign-out): plain expiry or an unknown token
+  // keeps the shopper's cart.
+  for (const name of STORE_SESSION_COOKIES) if (name === "fos_ct" || rejected.reason === "session_revoked") deleteCookie(c, name, { path: "/" })
+  console.log(JSON.stringify({ msg: "storefront.session_ended", reason: rejected.reason }))
 })
 
 /** Inputs that scope public cache keys for this request: host, base path, requested locale and currency. */
@@ -158,7 +172,7 @@ async function context(c: C) {
   if (cart === CART_FAILED) deleteCookie(c, "fos_cart", { path: "/" })
   else if (cart) cartCount = ((cart as any).items ?? []).reduce((s: number, i: any) => s + Number(i.quantity), 0)
   const url = new URL(c.req.url)
-  const ctx: Ctx = { tenant, locale, t: t(locale), path: publicPath(url), cartCount, loggedIn: !!sessionToken, origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview", verification, navCategories: Array.isArray(navCategories) ? navCategories : [], business: site?.business ?? null, render: resolveRender(tenant, site), ...(campaignToken && site?.campaign ? { campaignPreview: true } : {}) }
+  const ctx: Ctx = { tenant, locale, t: t(locale), path: publicPath(url), cartCount, loggedIn: !!sessionToken && !store.sessionRejected, origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview", verification, navCategories: Array.isArray(navCategories) ? navCategories : [], business: site?.business ?? null, render: resolveRender(tenant, site), ...(campaignToken && site?.campaign ? { campaignPreview: true } : {}) }
   // Website taken offline by the business (website.unpublish): every public page is the closed page (offline.tsx).
   if (site?.published_state === "unpublished" && !offlineExempt(c.req.path)) throw new StoreOffline(locale, tenant, (site as any).unavailable ?? {})
   if (c.env.INLINE_FONTS === "1") ctx.fontFaces = await inlineFonts(c, ctx)
@@ -1238,13 +1252,17 @@ app.post("/account/register", async (c) => {
   }
 })
 
-app.post("/account/logout", (c) => {
+app.post("/account/logout", async (c) => {
+  // Server-side first (best effort): Core ends all of this customer's sessions, copied tokens and custom-domain stores included. The
+  // cookies below are cleared whether or not it answers. The store token, else the central one (same host at sedra.one/<address>).
+  const onHub = new URL(c.req.url).hostname === new URL(HUB).hostname
+  await revokeSessionsBestEffort(c.env, [getCookie(c, "fos_ct"), onHub ? getCookie(c, "sedra_ct") : undefined], waitUntilOf(c))
   deleteCookie(c, "fos_ct", { path: "/" })
   deleteCookie(c, "fos_cart", { path: "/" })
   // One sign-out ends the central session too. A store at sedra.one/<address> shares the hub's host, so the central cookie is cleared
   // here; a store on its own domain cannot reach it, so its next sign-in asks the central page to sign in afresh (fos_lo -> prompt=login)
   // instead of handing the old central session straight back.
-  if (new URL(c.req.url).hostname === new URL(HUB).hostname) deleteCookie(c, "sedra_ct", { path: "/account" })
+  if (onHub) deleteCookie(c, "sedra_ct", { path: "/account" })
   else setCookie(c, "fos_lo", "1", { ...COOKIE, path: "/", maxAge: 30 * 24 * 3600 })
   // Unprefixed like every redirect here: at sedra.one/<address> the address layer (address.ts) adds the base to the Location.
   return c.redirect("/", 303)
@@ -1309,6 +1327,8 @@ const unavailablePage = (c: C) =>
 
 app.onError(async (err, c) => {
   if (err instanceof StoreOffline) return offlinePage(c, err)
+  // Core refused the shopper's session (signed out elsewhere): the cookies are dropped by the session middleware; the visitor signs in again.
+  if (err instanceof StoreApiError && err.status === 401 && stores.get(c)?.sessionRejected) return c.redirect("/account/login", 303)
   console.error(err)
   // Backend unreachable or timed out: say so with Retry-After; never a bare status or an internal message.
   if (err instanceof StoreApiError && err.status === 503) return unavailablePage(c)
