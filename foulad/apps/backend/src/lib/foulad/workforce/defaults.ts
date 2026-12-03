@@ -1,0 +1,165 @@
+import { ContainerRegistrationKeys, generateEntityId } from "@medusajs/framework/utils"
+import { BUSINESS_MEMORY_MODULE } from "../../../modules/business-memory"
+import { TENANT_MODULE } from "../../../modules/tenant"
+import { getCapability } from "../registry"
+import "./index"
+import { dbNow, getSkill, listSkills, nextSlot, tenantInfo, workforceEnabled } from "./engine"
+import { resolveParams } from "./params"
+import type { Params, SkillDef } from "./types"
+
+/**
+ * The one default skill configuration of the Living Workforce (owner decision 2026-12-03): the same for every business
+ * (Midad, Sedra Marketplace, Foulad Store, qa-shop and every future business), defined here in code and versioned, so
+ * no owner has to turn the same skills on business by business. Docs: foulad/docs/living-workforce-engine.md, "Default
+ * skill configuration".
+ *
+ * How the effective configuration is resolved: the engine never falls back to this table. It reads the stored
+ * `foulad_workforce_skill` row only (tick, wake, run, list), exactly as before. The defaults are MATERIALISED into
+ * stored rows, once per business and skill: at creation (provisionTenant) and by the idempotent platform-admin action
+ * (POST /sedra/app/admin/workforce/defaults). A stored row is therefore always the truth, a manager's "off" is an
+ * ordinary row that is never overwritten, and changing this table later changes nothing for any existing row.
+ *
+ * Classification (every registered skill MUST be listed here; an unlisted skill is never switched on):
+ * - safe: internal and deterministic, reads the business's own data, creates tasks or alerts only for the business's
+ *   own managers and owners (never vendor seats), no money, no customer contact, no external action, no AI spend.
+ *   Default on.
+ * - sensitive: moves money, contacts customers or takes an external action. Default off ("off") or, only where the
+ *   skill already routes the action through an approval the pipeline enforces, on in propose-for-approval mode
+ *   ("propose_only"). Nothing is sensitive today (wave 1 and D12 skills never contact customers or move money:
+ *   assertLeastPrivilege forbids sensitive capabilities, so a skill can only prepare tasks for people).
+ */
+export const WORKFORCE_DEFAULTS_VERSION = 1
+/** The source recorded on a stored setting (foulad_workforce_skill.updated_by) and in the audit rows. */
+export const defaultSource = (version: number = WORKFORCE_DEFAULTS_VERSION) => `default v${version}`
+export const isDefaultSource = (updatedBy: unknown) => typeof updatedBy === "string" && /^default v\d+$/.test(updatedBy)
+
+export type DefaultMode = "on" | "propose_only" | "off"
+export type SkillClassification = "safe" | "sensitive"
+export type DefaultEntry = {
+  skill_key: string
+  classification: SkillClassification
+  default: DefaultMode
+  /** Why it is classified and defaulted this way (shown in the docs and the PR). */
+  reason: string
+  /** Optional parameter overrides, validated with the skill's own schema; absent = the skill's own defaults. */
+  params?: Record<string, number | boolean | string>
+}
+
+/** Capabilities a safe skill may call besides reads: creating a task (assignment) for the business's own people. */
+export const SAFE_INTERNAL_WRITES = ["memory.assignments.save"] as const
+
+const INTERNAL = "Internal and deterministic; notifies only the business's managers and owners; no customer contact, no money, no AI spend."
+
+export const WORKFORCE_DEFAULT_SKILLS: DefaultEntry[] = [
+  { skill_key: "inventory.stock_watch", classification: "safe", default: "on", reason: `Reads stock levels; adds a restock task for the team. ${INTERNAL}` },
+  { skill_key: "sales.preparation_watch", classification: "safe", default: "on", reason: `Reads orders; flags late preparation and adds a task. ${INTERNAL}` },
+  { skill_key: "finance.unpaid_followup", classification: "safe", default: "on", reason: `Reads transactions; tells the team an order is unpaid and adds a task. It never records money (payments.record stays a person's act) and sends no customer reminder. ${INTERNAL}` },
+  { skill_key: "manager.approvals_watch", classification: "safe", default: "on", reason: `Reads pending approvals and reminds the owners; it never decides one. ${INTERNAL}` },
+  { skill_key: "manager.daily_briefing", classification: "safe", default: "on", reason: `Reads the daily briefing report and sends it to the managers and owners. The optional AI step (ai_assist) stays off, so there is no AI credit spend. ${INTERNAL}` },
+  { skill_key: "manager.large_order_review", classification: "safe", default: "on", reason: `Reads orders; tells the managers and owners about a large one. ${INTERNAL}` },
+  { skill_key: "marketing.product_content_check", classification: "safe", default: "on", reason: `Reads the catalogue; tells the team about products with no photo or description. It edits nothing and publishes nothing. ${INTERNAL}` },
+]
+
+/** The default for a skill key, or null when it is not classified (an unclassified skill is never switched on). */
+export const defaultFor = (skillKey: string) => WORKFORCE_DEFAULT_SKILLS.find((d) => d.skill_key === skillKey) ?? null
+
+/** Skills the defaults switch on. "propose_only" counts: the skill itself only ever proposes (tasks, approvals). */
+export const defaultOnEntries = () => WORKFORCE_DEFAULT_SKILLS.filter((d) => d.default !== "off")
+
+/**
+ * Consistency rules, enforced by a unit test and re-checked before anything is applied: every registered skill is
+ * classified; only a safe skill may be "on"; a safe skill calls only read capabilities plus SAFE_INTERNAL_WRITES; a
+ * sensitive skill is never "on".
+ */
+export function defaultProblems(): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const d of WORKFORCE_DEFAULT_SKILLS) {
+    if (seen.has(d.skill_key)) out.push(`${d.skill_key}: listed twice`)
+    seen.add(d.skill_key)
+    const skill = getSkill(d.skill_key)
+    if (!skill) { out.push(`${d.skill_key}: not a registered skill`); continue }
+    if (d.classification === "sensitive" && d.default === "on") out.push(`${d.skill_key}: a sensitive skill must be off or propose_only`)
+    if (d.classification === "safe" && d.default === "propose_only") out.push(`${d.skill_key}: propose_only is for sensitive skills`)
+    if (d.classification === "safe") {
+      for (const name of skill.capabilities) {
+        const cap = getCapability(name)
+        if (!cap || (cap.action !== "read" && !(SAFE_INTERNAL_WRITES as readonly string[]).includes(name))) out.push(`${d.skill_key}: ${name} is not read-only or an allowed internal write, so the skill is not safe`)
+      }
+    }
+    try { resolveParams(skill, null, d.params) } catch (e: any) { out.push(`${d.skill_key}: invalid default parameters (${e?.message ?? e})`) }
+  }
+  for (const s of listSkills()) if (!seen.has(s.key) && !s.key.startsWith("test.")) out.push(`${s.key}: registered but not classified in WORKFORCE_DEFAULT_SKILLS`)
+  return out
+}
+
+export type SkillOutcome = { skill_key: string; outcome: "created" | "would_create" | "kept" | "skipped"; reason?: string; enabled?: boolean }
+export type TenantOutcome = { tenant_id: string; handle?: string; skills: SkillOutcome[]; created: number; kept: number }
+
+/**
+ * Applies the defaults to one business. Idempotent and never overwrites: a skill that already has a stored setting
+ * (a manager's explicit on, off or parameters, or an earlier default) is left exactly as it is, version and all. Only
+ * a missing row is created (insert ... on conflict do nothing, so two workers or two runs cannot duplicate or clobber),
+ * with source "default vN" in `updated_by`, and each created row writes a continuity-log audit row. `dryRun` reports
+ * what would be created and writes nothing. Tenant-scoped by construction: every read and write carries `tenantId`.
+ */
+export async function applyWorkforceDefaults(c: any, tenantId: string, o: { actorId: string; channel?: string; requestId?: string | null; dryRun?: boolean; env?: NodeJS.ProcessEnv }): Promise<TenantOutcome> {
+  const problems = defaultProblems()
+  if (problems.length) throw new Error(`Workforce defaults are inconsistent: ${problems.join("; ")}`)
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const t = await tenantInfo(c, tenantId)
+  const now = await dbNow(c)
+  const skills: SkillOutcome[] = []
+  for (const d of defaultOnEntries()) {
+    const skill = getSkill(d.skill_key) as SkillDef
+    const existing = (await pg.raw(`select id, enabled from foulad_workforce_skill where tenant_id = ? and skill_key = ? and deleted_at is null`, [tenantId, skill.key])).rows[0]
+    if (existing) { skills.push({ skill_key: skill.key, outcome: "kept", enabled: !!existing.enabled }); continue }
+    if (o.dryRun) { skills.push({ skill_key: skill.key, outcome: "would_create", enabled: true }); continue }
+    const params: Params = resolveParams(skill, null, d.params)
+    const next = "every_minutes" in skill.schedule ? now : nextSlot(skill, params, t?.timezone ?? "Asia/Bahrain", now)
+    const id = generateEntityId(undefined, "wfsk")
+    const ins = (await pg.raw(
+      `insert into foulad_workforce_skill (id, tenant_id, skill_key, enabled, params, version, next_run_at, updated_by, created_at, updated_at)
+       values (?, ?, ?, true, ?::jsonb, 1, ?, ?, now(), now())
+       on conflict (tenant_id, skill_key) where deleted_at is null do nothing returning id`,
+      [id, tenantId, skill.key, JSON.stringify(params), next.toISOString(), defaultSource()]
+    )).rows[0]
+    if (!ins) { skills.push({ skill_key: skill.key, outcome: "kept", reason: "set_concurrently" }); continue }
+    skills.push({ skill_key: skill.key, outcome: "created", enabled: true })
+    try {
+      await c.resolve(BUSINESS_MEMORY_MODULE).createBusinessActivities({
+        tenant_id: tenantId, entity_type: "settings", entity_id: ins.id, action: "workforce_skill_configured", summary: `${skill.title.en}: on (${defaultSource()})`,
+        details: { specialist: skill.specialist, skill_key: skill.key, source: defaultSource(), defaults_version: WORKFORCE_DEFAULTS_VERSION, classification: d.classification, before: null, after: { enabled: true, params }, title: skill.title },
+        actor_type: "system", actor_id: o.actorId, actor_label: null, channel: o.channel ?? "workflow", request_id: o.requestId ?? null,
+      })
+    } catch { /* the settings row carries the source; the admin action also writes a platform audit row */ }
+  }
+  return { tenant_id: tenantId, skills, created: skills.filter((s) => s.outcome === "created" || s.outcome === "would_create").length, kept: skills.filter((s) => s.outcome === "kept").length }
+}
+
+/**
+ * New business hook (provisionTenant): applies the defaults when the release flag is on. Never blocks creation: the
+ * admin action is the safety net for any business this missed.
+ */
+export async function applyDefaultsToNewBusiness(c: any, tenantId: string, env: NodeJS.ProcessEnv = process.env) {
+  if (!workforceEnabled(env)) return null
+  return applyWorkforceDefaults(c, tenantId, { actorId: "system:provision", channel: "workflow", env })
+}
+
+/**
+ * The platform-admin action: by exact handles, or for every business. Handles that match no business are reported, not
+ * guessed. `mode: "preview"` writes nothing. With the release flag off nothing is written either (the engine would not
+ * run them), and the result says so.
+ */
+export async function applyWorkforceDefaultsTo(c: any, target: { handles: string[] } | { all: true }, o: { mode: "preview" | "apply"; actorId: string; requestId?: string | null; env?: NodeJS.ProcessEnv }) {
+  const env = o.env ?? process.env
+  const base = { defaults_version: WORKFORCE_DEFAULTS_VERSION, source: defaultSource(), mode: o.mode }
+  if (!workforceEnabled(env)) return { ...base, skipped: "living_workforce_disabled" as const, businesses: [] as TenantOutcome[], not_found: [] as string[] }
+  const tm = c.resolve(TENANT_MODULE)
+  const handles = "handles" in target ? [...new Set(target.handles)] : null
+  const tenants = handles ? await tm.listTenants({ handle: handles }, { take: handles.length }) : await tm.listTenants({}, { take: 5000 })
+  const found = new Set(tenants.map((t: any) => t.handle))
+  const businesses: TenantOutcome[] = []
+  for (const t of tenants) businesses.push({ ...(await applyWorkforceDefaults(c, t.id, { actorId: o.actorId, channel: "app", requestId: o.requestId, dryRun: o.mode === "preview", env })), handle: t.handle })
+  return { ...base, businesses, not_found: handles ? handles.filter((h) => !found.has(h)) : [], totals: { businesses: businesses.length, created: businesses.reduce((n, b) => n + b.created, 0), kept: businesses.reduce((n, b) => n + b.kept, 0) } }
+}

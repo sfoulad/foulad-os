@@ -1,5 +1,13 @@
 # Sedra changelog
 
+## Unreleased (Living Workforce default skill configuration, owner decision 2026-12-03; additive, no skill changes)
+
+- Core: one versioned, code-defined default configuration of the Living Workforce (`workforce/defaults.ts`, version 1): all seven implemented skills are classified safe (internal, deterministic, notifying only the business's own managers and owners; no money, no customer contact, no AI spend) and start on; sensitive skills can never be on by default (none exist today); an unclassified skill is never switched on.
+- Core: new businesses get the defaults when they are created (`provisionTenant`, flag `SEDRA_LIVING_WORKFORCE`); no per-business owner action. The engine still reads stored settings only (defaults are stored as rows with source `default v1`), so a manager's choice is an ordinary row and is never overwritten.
+- Core, additive: platform-admin `POST /sedra/app/admin/workforce/defaults` `{ mode: preview|apply, handles | all }` (and `GET`) applies the defaults to existing businesses: exact handles (Foulad Store first), idempotent, only missing settings are created, audited per change and per call. Nothing is applied by deploy or migration.
+- Behaviour to note: businesses that receive the defaults start receiving the skills' manager and owner notifications (stock, preparation, unpaid orders, approvals, daily briefing, large orders, product content), capped at 40 a day per business. Managers can switch any skill off.
+- Tests: unit and real-Postgres integration (defaults resolve, manager choices preserved, sensitive never auto-on, isolation incl. vendor seats, idempotent admin action). `living-workforce.spec.ts` now clears the stored defaults after provisioning so it keeps testing the engine from nothing configured. Docs: `docs/living-workforce-engine.md`.
+
 ## Unreleased (calendar.upcoming event_id; Core, additive contract)
 
 - Core, additive: each `calendar.upcoming` item (`GET calendar/upcoming`) gains `event_id`: the business's own event row id (what `calendar.events.create` returns and `calendar.events.delete` accepts as `{ id }`) when `source` is `merchant`, otherwise `null` (Sedra events and the business anniversary). No existing field changes.
