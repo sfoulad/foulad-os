@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (calendar.upcoming event_id; Core, additive contract)
+
+- Core, additive: each `calendar.upcoming` item (`GET calendar/upcoming`) gains `event_id`: the business's own event row id (what `calendar.events.create` returns and `calendar.events.delete` accepts as `{ id }`) when `source` is `merchant`, otherwise `null` (Sedra events and the business anniversary). No existing field changes.
+
 ## Unreleased (specialist identity alignment, owner decision 2026-12-02; additive)
 
 - Core: permanent default AI Workforce identities (keys unchanged): manager Khalid "Business Operations Manager" / «مدير العمليات», sales Sara, finance Zain, inventory Ali "Operations & Inventory" / «العمليات والمخزون», support Maryam, marketing Noor. Only those two role titles changed; names, keys, looks and stored per-business personalisation are untouched (no migration).
