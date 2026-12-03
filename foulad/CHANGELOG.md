@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (production acceptance: QA customer secrets, unattended runs)
+
+- CI, `foulad-production-acceptance`: passes the optional `production-qa` secrets `QA_PHONE_NUMBER`, `QA_PHONE_CODE` (and `_2`) to the suites, masked and redacted like the others, with a warning when they are missing; the header now records that runs need no manual approval (owner decision 2026-12-03). No backend change.
+
 ## Unreleased (native AI control follow-ups: owner-only price cuts and resume, targeted re-check write; stacks on #189)
 
 - Core, control follow-ups (stacks on #189; additive): (D1) lowering any `model_prices` entry and `resume: true` are owner-only (`owner_only`, `fields`); raising a price and suspending stay open to any platform admin. (D2) the automatic Core re-check writes one statement per business (`jsonb_set` on that business's `core_checks`, only while its record exists), so it can never overwrite an approval or deactivation saved after its read. (D3) the owner's approval re-runs the Core checks when the latest automatic re-check failed, even with an old `passed_at`.
