@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (customer tokens: one clock reading)
+
+- Core: `mintCustomerToken` reads the clock once and uses it for `iat`, `auth_time` (on a fresh sign-in) and the session lifetime. Before, `auth_time` and `iat` came from two readings and differed by a second when a second boundary fell between them, which made the D15 unit test fail intermittently in CI. New regression test forces that boundary. No contract change.
+
 ## Unreleased (storefront: the Sedra sign-in standard at checkout)
 
 - Storefront, customer authentication v2 (owner, 2026-12-03: mobile number with a one-time code, Google and Apple on every storefront, marketplace, custom domain and theme): a shopper who is not signed in now sees **Continue with mobile number**, **Continue with Google** and **Continue with Apple** directly at checkout (only the methods Core reports live for the cart), each returning to the same checkout. The guest form follows under "or check out as a guest" only when the cart's checkout policy allows guests; otherwise nothing else is offered. Signed-in customers see no sign-in choices. One implementation for every theme. Regression: `test/signin-standard.test.mjs` (checkout EN and AR, guest allowed or not, live methods only, signed in, store sign-in entry points, every theme manifest). With v2 off, nothing changes.
