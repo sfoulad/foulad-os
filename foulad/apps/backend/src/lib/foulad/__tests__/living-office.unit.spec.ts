@@ -22,7 +22,8 @@ const MIN = 60_000
 const FLAGS_ON = { SEDRA_LIVING_OFFICE: "1", SEDRA_BUSINESS_WORKSPACE: "1", FOULAD_BUILD_SHA: "abc1234" }
 Object.assign(process.env, FLAGS_ON)
 const ACTIVE = { deployed_sha: "abc1234", core_checks: { passed_at: "2026-11-30T08:00:00Z" }, apple_confirmed_at: "2026-11-30T08:30:00Z", apple_build: "11", owner_approved_by: "user_owner", owner_approved_at: "2026-11-30T09:00:00Z" }
-const OPEN = { enabled: true, allowed_tenants: ["ten_a"], office_activations: { ten_a: ACTIVE }, period_credit_usd_e4: 1_000_000 }
+const GATE = { sha: "abc1234", passed: true, checked_at: "2026-12-03T08:00:00Z" }
+const OPEN = { enabled: true, allowed_tenants: ["ten_a"], office_activations: { ten_a: ACTIVE }, office_build_gate: GATE, period_credit_usd_e4: 1_000_000 }
 const sedraAi = (c: any) => ({ ...ctxOf(c, { ...assistant, id: "apic_sedra", name: "Sedra assistant", memberships: { ten_a: "manager" } }), channel: "sedra_ai" })
 const manager = (c: any) => ({ ...ctxOf(c, person), channel: "app" })
 
@@ -74,12 +75,14 @@ describe("living office: native assignments are gated", () => {
     process.env.SEDRA_NATIVE_AI = "enabled"
     await expect(assign(setup({ control: { ...OPEN, enabled: false } }).c)).rejects.toMatchObject({ details: { detail: "disabled" } })
     await expect(assign(setup({ control: { ...OPEN, allowed_tenants: [] } }).c)).rejects.toMatchObject({ details: { detail: "not_allowed" } })
-    await expect(assign(setup({ tenant: { handle: "real-shop" } }).c)).rejects.toMatchObject({ details: { reason: "living_office_not_enabled" } })
+    // A real (non-test) business with a persistent activation is served; one without a record is not.
+    await expect(assign(setup({ tenant: { handle: "real-shop" } }).c)).resolves.toBeDefined()
+    await expect(assign(setup({ tenant: { handle: "real-shop" }, control: { ...OPEN, office_activations: {} } }).c)).rejects.toMatchObject({ details: { reason: "living_office_not_enabled" } })
     await expect(assign(setup({ control: { ...OPEN, office_activations: {} } }).c)).rejects.toMatchObject({ details: { reason: "living_office_not_enabled" } })
     await expect(assign(setup({ control: { ...OPEN, suspended_at: new Date() } }).c)).rejects.toMatchObject({ details: { reason: "ai_budget_suspended" } })
   })
 
-  it("reports assign_work only to managers of allow-listed test businesses", async () => {
+  it("reports assign_work only to managers of allow-listed businesses", async () => {
     const on = setup()
     expect((await run("office.feed", manager(on.c), {})).capabilities.assign_work).toBe(true)
     expect((await run("office.feed", ctxOf(on.c, assistant), {})).capabilities.assign_work).toBe(false)
@@ -494,25 +497,28 @@ describe("living office: Sedra-Apple's answers (specialists, feed, commerce)", (
 })
 
 describe("living office: activation gate", () => {
-  it("requires deployed SHA, Core checks, Sedra-Apple confirmation and owner approval, in that order", async () => {
-    expect(officeActivated({ office_activations: { ten_a: ACTIVE } }, "ten_a")).toBe(true)
-    for (const k of ["deployed_sha", "apple_confirmed_at", "owner_approved_at"]) expect(officeActivated({ office_activations: { ten_a: { ...ACTIVE, [k]: null } } }, "ten_a")).toBe(false)
-    expect(officeActivated({ office_activations: { ten_a: { ...ACTIVE, core_checks: null } } }, "ten_a")).toBe(false)
+  it("requires Core checks, Sedra-Apple confirmation and owner approval, in that order, and a passing platform gate", async () => {
+    expect(officeActivated({ office_activations: { ten_a: ACTIVE }, office_build_gate: GATE }, "ten_a")).toBe(true)
+    expect(officeActivated({ office_activations: { ten_a: ACTIVE } }, "ten_a")).toBe(false) // no gate: fails closed
+    for (const k of ["apple_confirmed_at", "owner_approved_at"]) expect(officeActivated({ office_activations: { ten_a: { ...ACTIVE, [k]: null } }, office_build_gate: GATE }, "ten_a")).toBe(false)
+    expect(officeActivated({ office_activations: { ten_a: { ...ACTIVE, core_checks: null } }, office_build_gate: GATE }, "ten_a")).toBe(false)
     const ctl: any[] = []
-    const mod = { listAiExecutionControls: async () => ctl, createAiExecutionControls: async (d: any) => { const r = { id: "c1", ...d }; ctl.push(r); return r }, updateAiExecutionControls: async (d: any) => Object.assign(ctl[0], d) }
-    const tenants = { listTenants: async (f: any) => [{ id: "ten_a", handle: "qa-shop" }, { id: "ten_r", handle: "real-shop" }].filter((t) => !f.handle || t.handle === f.handle) }
+    const mod = { listAiExecutionControls: async (f: any) => ctl.filter((r: any) => !f?.key || r.key === f.key), createAiExecutionControls: async (d: any) => { const r = { id: "c1", ...d }; ctl.push(r); return r }, updateAiExecutionControls: async (d: any) => Object.assign(ctl[0], d) }
+    const tenants = { listTenants: async (f: any) => [{ id: "ten_a", handle: "qa-shop", status: "active" }, { id: "ten_r", handle: "real-shop", status: "active" }, { id: "ten_s", handle: "paused-shop", status: "suspended" }].filter((t) => !f.handle || t.handle === f.handle) }
     const c = { resolve: (k: string) => (k === AI_EXECUTION_MODULE ? mod : k === "foulad_tenant" ? tenants : undefined) }
     process.env.SEDRA_OWNER_ACTOR_IDS = "user_owner"
     await expect(setControl(c, "user_owner", { if_version: 0, activation: { tenant_id: "ten_a", apple_confirmed_build: "11" } })).rejects.toMatchObject({ details: { reason: "core_checks_missing" } })
     ctl.push({ id: "c1", key: "global", version: 1, office_activations: { ten_a: { deployed_sha: "abc1234", core_checks: { passed_at: "2026-11-30T08:00:00Z" } } } })
+    ctl.push({ id: "g1", key: "office_build_gate", office_activations: { gate: GATE } })
     await expect(setControl(c, "user_owner", { if_version: 1, activation: { tenant_id: "ten_a", owner_approve: true } })).rejects.toMatchObject({ details: { reason: "apple_confirmation_missing" } })
     await setControl(c, "user_owner", { if_version: 1, activation: { tenant_id: "ten_a", apple_confirmed_build: "11" } })
     const v = await setControl(c, "user_owner", { if_version: 2, activation: { tenant_id: "ten_a", owner_approve: true } })
     expect(v.office_activations.ten_a).toMatchObject({ active: true, apple_build: "11", owner_approved_by: "user_owner" })
-    // NA3: one allow-listed business, by handle, internal test businesses only.
-    await expect(setControl(c, "user_owner", { if_version: 3, allowed_tenant_handle: "real-shop" })).rejects.toMatchObject({ details: { reason: "not_test_business" } })
-    expect((await setControl(c, "user_owner", { if_version: 3, allowed_tenant_handle: "qa-shop" })).allowed_tenants).toEqual(["ten_a"])
-    expect((await setControl(c, "user_owner", { if_version: 4, allowed_tenant_handle: null })).allowed_tenants).toEqual([])
+    // 2026-12-03: an allow-list of active businesses, by handle (test or real); unknown and suspended ones are refused.
+    await expect(setControl(c, "user_owner", { if_version: 3, allowed_tenant_handle: "paused-shop" })).rejects.toMatchObject({ details: { reason: "tenant_not_active" } })
+    expect((await setControl(c, "user_owner", { if_version: 3, allowed_tenant_handle: "real-shop" })).allowed_tenants).toEqual(["ten_r"])
+    expect((await setControl(c, "user_owner", { if_version: 4, allowed_tenant_handle: "qa-shop" })).allowed_tenants).toEqual(["ten_a"])
+    expect((await setControl(c, "user_owner", { if_version: 5, allowed_tenant_handle: null })).allowed_tenants).toEqual([])
   })
 
   it("serves nothing to a business that is not activated, while assistants' reports keep working", async () => {
@@ -589,16 +595,15 @@ describe("living office: human-approval threshold for Sedra AI runs (owner NA5)"
   })
 
   it("is independent of the credit ceiling and caps: either can stop a run on its own", async () => {
-    // Threshold high, business cap too small: the threshold lets it through, the cap blocks it (no cost).
+    // Threshold high, business cap too small for this run's worst case (assignment accepted: the cap covers the smallest run):
+    // the threshold lets it through, the cap blocks it (no cost). The configured price makes the run's worst case $0.08.
     const p1 = real()
-    const s1 = setup({ provider: p1, control: { ...OPEN, approval_threshold_usd_e4: 1_000_000, tenant_ceiling_usd_e4: 600 } })
-    const a1 = await assign(s1.c).catch(() => null)
-    if (a1) {
-      const r = await startNativeRun(s1.c, "ten_a", a1.id)
-      expect(r).toMatchObject({ status: "blocked" })
-      expect(s1.ledger.runs).toHaveLength(0)
-      expect(p1.calls).toHaveLength(0)
-    }
+    const s1 = setup({ provider: p1, control: { ...OPEN, approval_threshold_usd_e4: 1_000_000, tenant_ceiling_usd_e4: 600, model_prices: { "fake-model": { input: 2, output: 20, cache_read: 0.2, cache_write: 2.5 } } } })
+    const a1 = await assign(s1.c)
+    const r = await startNativeRun(s1.c, "ten_a", a1.id)
+    expect(r).toMatchObject({ status: "blocked", note: "Not started: ai_budget_exhausted" })
+    expect(s1.ledger.runs).toHaveLength(0)
+    expect(p1.calls).toHaveLength(0)
     // Threshold low, ceiling generous: the threshold alone makes it wait.
     const s2 = setup({ provider: real(), control: { ...OPEN, approval_threshold_usd_e4: 10, period_credit_usd_e4: 100_000_000, tenant_ceiling_usd_e4: 100_000_000 } })
     const a2 = await assign(s2.c)

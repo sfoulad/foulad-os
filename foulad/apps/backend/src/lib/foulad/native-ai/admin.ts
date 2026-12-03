@@ -4,11 +4,11 @@ import { AI_EXECUTION_MODULE } from "../../../modules/ai-execution"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { isTestBusiness } from "../test-business"
 import { isFlaggedTestBusiness } from "../production-metrics"
-import { CLOSED, MAX_SHARE_OF_CREDITS, approvalThreshold, WARNING_LEVELS, effectiveCap, envEnabled, isOwnerActor, officeActivated, periodOf, runningBuildSha, sameSha, warningLevel, type OfficeActivation } from "./control"
+import { CLOSED, MAX_ALLOWED_TENANTS, buildGateOpen, type BuildGate, MAX_SHARE_OF_CREDITS, approvalThreshold, tenantCeiling, WARNING_LEVELS, effectiveCap, envEnabled, isOwnerActor, officeActivated, periodOf, runningBuildSha, sameSha, warningLevel, type OfficeActivation } from "./control"
 
 /**
  * Platform control of native AI execution (docs/native-ai-execution.md §5): the Sedra owner's kill switch,
- * allow-list of internal test businesses, verified monthly credits, reserve, ceilings, model prices and resuming
+ * allow-list of businesses (handles validated here), verified monthly credits, reserve, ceilings, model prices and resuming
  * after a suspension. Served by platform-admin routes (/sedra/app/admin/native-ai/*), never by merchant or AI
  * credentials, and audited.
  */
@@ -16,26 +16,34 @@ const E4 = z.number().int().min(0).max(2_000_000_000)
 const Price = z.object({ input: z.number().min(0).max(1000), output: z.number().min(0).max(1000), cache_read: z.number().min(0).max(1000), cache_write: z.number().min(0).max(1000) }).strict()
 
 export async function currentControl(c: any) {
-  const [row] = await c.resolve(AI_EXECUTION_MODULE).listAiExecutionControls({ key: "global" }, { take: 1 })
-  return row ?? null
+  const s = c.resolve(AI_EXECUTION_MODULE)
+  const [row] = await s.listAiExecutionControls({ key: "global" }, { take: 1 })
+  if (!row) return null
+  // The platform build gate lives in its own row; the view needs it to say whether a business is active now.
+  const [g] = await s.listAiExecutionControls({ key: "office_build_gate" }, { take: 1 })
+  return { ...row, office_build_gate: g?.key === "office_build_gate" ? g.office_activations?.gate ?? null : null }
 }
 
 export function controlView(row: any) {
   const ctl = row ? { ...CLOSED, ...row } : CLOSED
   return {
-    environment_enabled: envEnabled(), enabled: ctl.enabled, allowed_tenants: ctl.allowed_tenants ?? [], period_credit_usd_e4: ctl.period_credit_usd_e4,
+    environment_enabled: envEnabled(), enabled: ctl.enabled, allowed_tenants: ctl.allowed_tenants ?? [], max_allowed_tenants: MAX_ALLOWED_TENANTS,
+    /** What each allowed business may spend in a period: its explicit ceiling, else the default. */
+    allowed_tenant_ceilings: Object.fromEntries((ctl.allowed_tenants ?? []).map((t: string) => [t, tenantCeiling(ctl, t)])), period_credit_usd_e4: ctl.period_credit_usd_e4,
     safety_margin_usd_e4: ctl.safety_margin_usd_e4, platform_ceiling_usd_e4: ctl.platform_ceiling_usd_e4, effective_cap_usd_e4: effectiveCap(ctl),
     tenant_ceiling_usd_e4: ctl.tenant_ceiling_usd_e4, tenant_ceilings: ctl.tenant_ceilings ?? {}, run_ceiling_usd_e4: ctl.run_ceiling_usd_e4, approval_threshold_usd_e4: approvalThreshold(ctl),
     model_prices: ctl.model_prices ?? {}, warning_levels: WARNING_LEVELS,
-    office_activations: Object.fromEntries(Object.entries(ctl.office_activations ?? {}).map(([t, a]) => [t, { ...(a as any), active: officeActivated(ctl, t) }])), warned_level: ctl.warned_level ?? null, warned_period: ctl.warned_period ?? null,
+    office_activations: Object.fromEntries(Object.entries(ctl.office_activations ?? {}).map(([t, a]) => [t, { ...(a as any), active: officeActivated(ctl, t) }])), office_build_gate: ctl.office_build_gate ?? null, office_gate_open: buildGateOpen(ctl), warned_level: ctl.warned_level ?? null, warned_period: ctl.warned_period ?? null,
     suspended_at: ctl.suspended_at ?? null, suspended_reason: ctl.suspended_reason ?? null, version: row?.version ?? 0, updated_by: row?.updated_by ?? null,
   }
 }
 
 export const ControlChange = z.object({
   if_version: z.number().int().min(0), enabled: z.boolean().optional(),
-  /** Owner NA3: the ONE internal test business allowed at first, by handle; null clears the allow-list. */
+  /** One allowed business by handle (replaces the list); null clears the allow-list. Kept for older callers. */
   allowed_tenant_handle: z.string().trim().min(3).max(64).nullable().optional(),
+  /** Owner decision 2026-12-03: the explicit allow-list of businesses, by handle (replaces the list; [] clears it). */
+  allowed_tenant_handles: z.array(z.string().trim().min(3).max(64)).max(MAX_ALLOWED_TENANTS).optional(),
   approval_threshold_usd_e4: E4.optional(),
   period_credit_usd_e4: E4.nullable().optional(), safety_margin_usd_e4: E4.nullable().optional(), platform_ceiling_usd_e4: E4.nullable().optional(),
   tenant_ceiling_usd_e4: E4.optional(), tenant_ceilings: z.record(z.string().min(3).max(64), E4).optional(), run_ceiling_usd_e4: E4.optional(),
@@ -52,14 +60,18 @@ export async function setControl(c: any, actorId: string, i: z.infer<typeof Cont
   const row = await currentControl(c)
   if ((row?.version ?? 0) !== i.if_version) throw new FouladError("conflict", "The control changed since you read it", { reason: "version_mismatch", current_version: row?.version ?? 0 })
   let allowed: string[] | undefined
-  if (i.allowed_tenant_handle === null) allowed = []
-  else if (i.allowed_tenant_handle) {
-    const [t] = await c.resolve(TENANT_MODULE).listTenants({ handle: i.allowed_tenant_handle }, { take: 1 })
-    if (!t) throw new FouladError("not_found", "No business with that handle", { reason: "unknown_handle" })
-    if (!isTestBusiness(t)) throw new FouladError("invalid_input", "Only an internal test business can be allowed", { reason: "not_test_business" })
-    allowed = [t.id]
+  if (i.allowed_tenant_handle !== undefined && i.allowed_tenant_handles !== undefined) throw new FouladError("invalid_input", "Send either allowed_tenant_handle or allowed_tenant_handles", { reason: "ambiguous_allow_list" })
+  const handles = i.allowed_tenant_handles ?? (i.allowed_tenant_handle === undefined ? undefined : i.allowed_tenant_handle === null ? [] : [i.allowed_tenant_handle])
+  if (handles) {
+    allowed = []
+    for (const handle of [...new Set(handles)]) {
+      const [t] = await c.resolve(TENANT_MODULE).listTenants({ handle }, { take: 1 })
+      if (!t) throw new FouladError("not_found", "No business with that handle", { reason: "unknown_handle", handle })
+      if (t.status !== "active") throw new FouladError("invalid_input", "Only an active business can be allowed", { reason: "tenant_not_active", handle })
+      allowed.push(t.id)
+    }
   }
-  const { if_version: _v, resume, reason: _r, activation, allowed_tenant_handle: _h, ...fields } = i
+  const { if_version: _v, resume, reason: _r, activation, allowed_tenant_handle: _h, allowed_tenant_handles: _hs, ...fields } = i
   const data: any = { ...Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)), ...(allowed ? { allowed_tenants: allowed } : {}), ...(resume ? { suspended_at: null, suspended_reason: null } : {}), updated_by: actorId, version: (row?.version ?? 0) + 1 }
   if (activation) {
     const all: Record<string, OfficeActivation> = { ...(row?.office_activations ?? {}) }
@@ -68,8 +80,7 @@ export async function setControl(c: any, actorId: string, i: z.infer<typeof Cont
     else {
       // Separate, ordered steps: Core checks (activation-check) -> Sedra-Apple confirmation -> owner approval.
       if (activation.apple_confirmed_build && activation.owner_approve) throw new FouladError("invalid_input", "Record Sedra-Apple's confirmation and the owner's approval in separate calls", { reason: "separate_steps_required" })
-      if (!cur.deployed_sha || !cur.core_checks?.passed_at) throw new FouladError("conflict", "Run the Core integration checks on this business first", { reason: "core_checks_missing" })
-      if (!sameSha(cur.deployed_sha, runningBuildSha())) throw new FouladError("conflict", "The Core checks were run on another build; run them again on this one", { reason: "stale_core_checks" })
+      if (!cur.core_checks?.passed_at) throw new FouladError("conflict", "Run the Core integration checks on this business first", { reason: "core_checks_missing" })
       if (activation.apple_confirmed_build) Object.assign(cur, { apple_build: activation.apple_confirmed_build, apple_confirmed_at: new Date().toISOString(), apple_confirmed_by: actorId, owner_approved_by: null, owner_approved_at: null })
       if (activation.owner_approve) {
         if (!cur.apple_confirmed_at) throw new FouladError("conflict", "Sedra-Apple has not confirmed its checks against this business", { reason: "apple_confirmation_missing" })
@@ -81,7 +92,7 @@ export async function setControl(c: any, actorId: string, i: z.infer<typeof Cont
     data.office_activations = all
   }
   const saved = row ? await s.updateAiExecutionControls({ id: row.id, ...data }) : await s.createAiExecutionControls({ key: "global", ...data })
-  return controlView(saved)
+  return controlView({ ...saved, office_build_gate: row?.office_build_gate ?? null })
 }
 
 /** Ledger totals for a period: overall, and by business, specialist, assignment and model (actual cost). */
@@ -141,23 +152,14 @@ export async function platformUsage(c: any, period = periodOf(new Date()), o: { 
   }
 }
 
-/**
- * Core-side integration checks for activating the Living Office on one business (deterministic; no AI, no credits,
- * no writes to the business's data). Records the result with the deployed SHA when every check passes.
- */
-export async function runOfficeIntegrationChecks(c: any, actorId: string, tenantId: string, deployedSha: string) {
-  const results: Array<{ name: string; ok: boolean; detail?: unknown }> = []
-  // The SHA must be the running build's: the checks prove THIS deployment, never a caller-supplied claim.
-  const running = runningBuildSha()
-  results.push(sameSha(deployedSha, running) ? { name: "deployed_sha", ok: true, detail: running } : { name: "deployed_sha", ok: false, detail: running ? "does not match the running build" : "running build SHA unknown" })
-  const check = async (name: string, fn: () => Promise<unknown>) => {
-    try { const detail = await fn(); results.push({ name, ok: true, ...(detail !== undefined ? { detail } : {}) }) } catch (e: any) { results.push({ name, ok: false, detail: String(e?.message ?? e).slice(0, 200) }) }
-  }
+type CheckResult = { name: string; ok: boolean; detail?: unknown }
+const checker = (results: CheckResult[]) => async (name: string, fn: () => Promise<unknown>) => {
+  try { const detail = await fn(); results.push({ name, ok: true, ...(detail !== undefined ? { detail } : {}) }) } catch (e: any) { results.push({ name, ok: false, detail: String(e?.message ?? e).slice(0, 200) }) }
+}
+
+/** The Core checks that need no business: schema, database-time triggers, capabilities registered. */
+async function platformChecks(c: any, check: ReturnType<typeof checker>) {
   const pg = c.resolve("__pg_connection__")
-  await check("test_business", async () => {
-    const t = await c.resolve(TENANT_MODULE).retrieveTenant(tenantId)
-    if (!isTestBusiness(t)) throw new Error("not an internal test business")
-  })
   await check("schema", async () => {
     const { rows } = await pg.raw(`select table_name, column_name from information_schema.columns where (table_name = 'foulad_business_assignment' and column_name in ('lifecycle','execution_mode','specialist','last_report_at','expected_duration_s','lease_expires_at','condition','retry_count')) or (table_name = 'foulad_ai_run' and column_name = 'simulated') or (table_name = 'foulad_ai_execution_control' and column_name = 'office_activations')`)
     if (rows.length < 10) throw new Error(`missing columns (${rows.length}/10)`)
@@ -171,6 +173,67 @@ export async function runOfficeIntegrationChecks(c: any, actorId: string, tenant
     const missing = ["office.feed", "office.assignment.report", "office.assignments.create", "office.assignments.cancel", "office.assignments.retry", "office.ai_usage", "office.personalisation.get", "office.personalisation.set"].filter((n) => !getCapability(n))
     if (missing.length) throw new Error(`missing ${missing.join(", ")}`)
   })
+}
+
+const GATE_KEY = "office_build_gate"
+const gateAttempts = new Map<string, number>()
+/** A failed or missing gate is re-checked lazily at most this often per build (the job re-checks every tick). */
+export const GATE_RETRY_MS = 60_000
+
+/**
+ * Platform release gate (owner decision 2026-12-03): runs the business-independent Core integration checks for the
+ * running build and records the result with its SHA, in its own control row. Automatic: the Living Office job runs it
+ * every tick and the first request after a deploy runs it lazily; there is no human step. It records a failure too, so
+ * the state is visible, and it fails closed: a build whose checks failed, or whose SHA is unknown, serves nobody.
+ */
+export async function runBuildGate(c: any, o: { env?: Record<string, string | undefined>; now?: Date } = {}): Promise<BuildGate | null> {
+  const running = runningBuildSha(o.env ?? process.env)
+  if (!running) return null
+  const results: CheckResult[] = []
+  const check = checker(results)
+  try { await platformChecks(c, check) } catch (e: any) { results.push({ name: "gate_error", ok: false, detail: String(e?.message ?? e).slice(0, 200) }) }
+  const gate: BuildGate = { sha: running, passed: results.length > 0 && results.every((r) => r.ok), checked_at: (o.now ?? new Date()).toISOString(), results }
+  const s = c.resolve(AI_EXECUTION_MODULE)
+  const [row] = await s.listAiExecutionControls({ key: GATE_KEY }, { take: 1 })
+  if (row) await s.updateAiExecutionControls({ id: row.id, office_activations: { gate }, updated_by: "system", version: (row.version ?? 0) + 1 })
+  else await s.createAiExecutionControls({ key: GATE_KEY, office_activations: { gate }, updated_by: "system", version: 1 })
+  return gate
+}
+
+/**
+ * Makes sure the gate for the running build has been evaluated: a no-op when it already passes; otherwise (no record
+ * for this build, or a failed one) runs it, throttled per build. Returns the current gate; never throws.
+ */
+export async function ensureBuildGate(c: any, current: BuildGate | null | undefined, o: { env?: Record<string, string | undefined>; force?: boolean } = {}): Promise<BuildGate | null | undefined> {
+  const env = o.env ?? process.env
+  const running = runningBuildSha(env)
+  if (!running) return current
+  if (!o.force && current?.passed && sameSha(current.sha, running)) return current
+  const last = gateAttempts.get(running) ?? 0
+  if (!o.force && Date.now() - last < GATE_RETRY_MS) return current
+  gateAttempts.set(running, Date.now())
+  try { return (await runBuildGate(c, { env })) ?? current } catch { return current }
+}
+
+/**
+ * Core-side integration checks for activating the Living Office on one business (any active business; deterministic;
+ * no AI, no credits, no writes to the business's data): the business-independent checks plus the business's own.
+ * Passing records them on the business's persistent activation (a re-run keeps the later steps; the record is not
+ * tied to a build, the platform gate covers each build).
+ */
+export async function runOfficeIntegrationChecks(c: any, actorId: string, tenantId: string, deployedSha: string) {
+  const results: CheckResult[] = []
+  // The SHA must be the running build's: the checks prove THIS deployment, never a caller-supplied claim.
+  const running = runningBuildSha()
+  results.push(sameSha(deployedSha, running) ? { name: "deployed_sha", ok: true, detail: running } : { name: "deployed_sha", ok: false, detail: running ? "does not match the running build" : "running build SHA unknown" })
+  const check = checker(results)
+  const pg = c.resolve("__pg_connection__")
+  await check("business_active", async () => {
+    const t = await c.resolve(TENANT_MODULE).retrieveTenant(tenantId)
+    if (t?.status !== "active") throw new Error("the business is not active")
+    return { test_business: isTestBusiness(t) }
+  })
+  await platformChecks(c, check)
   await check("feed_reads", async () => {
     const s = c.resolve("foulad_business_memory")
     const [a, e] = await Promise.all([s.listBusinessAssignments({ tenant_id: tenantId }, { take: 1 }), s.listBusinessActivities({ tenant_id: tenantId }, { take: 1 })])
@@ -181,7 +244,7 @@ export async function runOfficeIntegrationChecks(c: any, actorId: string, tenant
   if (passed) {
     const row = await currentControl(c)
     const all: Record<string, OfficeActivation> = { ...(row?.office_activations ?? {}) }
-    all[tenantId] = { deployed_sha: running!, core_checks: { passed_at: new Date().toISOString(), results } }
+    all[tenantId] = { ...(all[tenantId] ?? {}), deployed_sha: running!, core_checks: { passed_at: new Date().toISOString(), results } }
     const s = c.resolve(AI_EXECUTION_MODULE)
     if (row) await s.updateAiExecutionControls({ id: row.id, office_activations: all, updated_by: actorId, version: (row.version ?? 0) + 1 })
     else await s.createAiExecutionControls({ key: "global", office_activations: all, updated_by: actorId, version: 1 })

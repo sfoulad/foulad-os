@@ -13,8 +13,8 @@ import {
 } from "../office"
 import { nativeAvailability } from "../native-ai/execute"
 import { PgLedgerStore, type LedgerStore } from "../native-ai/ledger"
-import { MAX_SHARE_OF_CREDITS, officeActivated, periodOf, tenantCeiling, tenantWarning, warningLevel } from "../native-ai/control"
-import { isTestBusiness } from "../test-business"
+import { ensureBuildGate } from "../native-ai/admin"
+import { MAX_SHARE_OF_CREDITS, buildGateOpen, officeActivated, periodOf, tenantCeiling, tenantWarning, warningLevel } from "../native-ai/control"
 import { featureEnabled } from "../feature-flags"
 import { SPECIALIST_DEFAULTS, identityOf } from "../specialist-identity"
 import { CLAUDE_MODELS } from "../native-ai/providers/claude"
@@ -96,19 +96,27 @@ async function hasLiveConnection(c: any, tenantId: string) {
 const prov = (p: any) => ({ source_type: p.source_type, source_actor_id: p.source_actor_id, source_label: p.source_label, source_channel: p.source_channel })
 
 /**
- * Activation gate (living-office-contracts.md §10): the Living Office serves a business only when it is an internal
- * test business with a completed activation (deployed SHA, Core integration checks, Sedra-Apple's confirmation, owner
- * approval). Lifecycle reporting (office.assignment.report) is not gated: it only writes the shared assignment model.
+ * Activation gate (living-office-contracts.md §10; owner decision 2026-12-03): the Living Office serves a business when
+ * the release flag is on, the platform build gate passes for the running build (checked automatically, no human step;
+ * fails closed), and the business has a persistent activation (Core checks, Sedra-Apple's confirmation, owner approval)
+ * and is not suspended. Any business with such a record is served, test or real: the record is the owner's explicit
+ * allow-list for the office. It is separate from AI spend, which needs the AI allow-list, ceilings and verified credits
+ * (native-ai/control.ts eligibility). Lifecycle reporting (office.assignment.report) is not gated: it only writes the
+ * shared assignment model.
  */
 export async function officeEnabled(ctx: any, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
   try {
-    const control = await ledgerOf(ctx.container).control()
-    return officeActivated(control, ctx.tenantId, env) && isTestBusiness(await tenantOf(ctx))
+    if (!featureEnabled("living_office", env)) return false
+    let control = await ledgerOf(ctx.container).control()
+    if (!buildGateOpen(control, env)) control = { ...control, office_build_gate: await ensureBuildGate(ctx.container, control.office_build_gate, { env }) }
+    if (!officeActivated(control, ctx.tenantId, env)) return false
+    const tenant = await tenantOf(ctx)
+    return !!tenant && tenant.status !== "suspended"
   } catch {
     return false
   }
 }
-/** The businesses the Living Office serves now (release flag on, activated for this build, internal test business). */
+/** The businesses the Living Office serves now (release flag on, platform gate passing, persistent activation, not suspended). */
 export async function servedTenants(container: any, env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
   if (!featureEnabled("living_office", env)) return []
   const control = await ledgerOf(container).control()

@@ -44,7 +44,10 @@ export class PgLedgerStore implements LedgerStore {
 
   async control(): Promise<Control> {
     const { rows } = await this.pg.raw(`select * from "foulad_ai_execution_control" where key = 'global' and deleted_at is null limit 1`)
-    return rows[0] ? { ...CLOSED, ...rows[0] } : CLOSED
+    const base: Control = rows[0] ? { ...CLOSED, ...rows[0] } : CLOSED
+    // The platform build gate has its own row (key = 'office_build_gate'), so it needs no schema change.
+    const g = await this.pg.raw(`select office_activations from "foulad_ai_execution_control" where key = 'office_build_gate' and deleted_at is null limit 1`)
+    return { ...base, office_build_gate: g.rows[0]?.office_activations?.gate ?? null }
   }
   async suspend(reason: string) {
     await this.pg.raw(`update "foulad_ai_execution_control" set suspended_at = coalesce(suspended_at, now()), suspended_reason = coalesce(suspended_reason, ?), version = version + 1, updated_at = now() where key = 'global'`, [reason])

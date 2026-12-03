@@ -1,13 +1,15 @@
 import type { AiUsage } from "./types"
 
 /**
- * Prices in US dollars per million tokens (owner-supplied facts, 2026-11; "to verify" against Anthropic's current
- * pricing before the first live run). Cache read and cache write multipliers are TO VERIFY (assumed 0.1x and
- * 1.25x of input). Unknown models have no price: they are refused, never guessed.
+ * Prices in US dollars per million tokens, checked 2026-12-03 against the current Claude API model table: input and
+ * output as listed; cache reads $0.20 (Opus 5.5) and $0.10 (Sonnet 5.5); cache writes at the 5-minute rate, 1.25x
+ * input. Haiku 5.5's cache-read price is not published in the table used (0.1x of input assumed: TO VERIFY) and its
+ * prices apply to prompts up to 100K tokens (the Claude provider refuses longer ones). Configured `model_prices`
+ * override these. Unknown models have no price: they are refused, never guessed.
  */
 export const PRICES: Record<string, { input: number; output: number; cache_read: number; cache_write: number }> = {
-  "claude-opus-5-5": { input: 4, output: 20, cache_read: 0.4, cache_write: 5 },
-  "claude-sonnet-5-5": { input: 2, output: 10, cache_read: 0.2, cache_write: 2.5 },
+  "claude-opus-5-5": { input: 4, output: 20, cache_read: 0.2, cache_write: 5 },
+  "claude-sonnet-5-5": { input: 2, output: 10, cache_read: 0.1, cache_write: 2.5 },
   "claude-haiku-5-5": { input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125 },
   // Fake provider used by tests: same scale as Sonnet so ceilings behave realistically.
   "fake-model": { input: 2, output: 10, cache_read: 0.2, cache_write: 2.5 },
