@@ -1,5 +1,5 @@
 import { ContainerRegistrationKeys, generateEntityId } from "@medusajs/framework/utils"
-import { CLOSED, type Control, type Totals } from "./control"
+import { withDefaults, type Control, type Totals } from "./control"
 
 /**
  * Usage ledger and execution control storage. Reservation is atomic: totals are read and the reservation inserted
@@ -44,7 +44,7 @@ export class PgLedgerStore implements LedgerStore {
 
   async control(): Promise<Control> {
     const { rows } = await this.pg.raw(`select * from "foulad_ai_execution_control" where key = 'global' and deleted_at is null limit 1`)
-    const base: Control = rows[0] ? { ...CLOSED, ...rows[0] } : CLOSED
+    const base: Control = withDefaults(rows[0])
     // The platform build gate has its own row (key = 'office_build_gate'), so it needs no schema change.
     const g = await this.pg.raw(`select office_activations from "foulad_ai_execution_control" where key = 'office_build_gate' and deleted_at is null limit 1`)
     return { ...base, office_build_gate: g.rows[0]?.office_activations?.gate ?? null }
@@ -111,7 +111,7 @@ export class MemoryLedgerStore implements LedgerStore {
   runs: RunRow[] = []
   ctl: Control
   private n = 0
-  constructor(control: Partial<Control> = {}) { this.ctl = { ...CLOSED, ...control } }
+  constructor(control: Partial<Control> = {}) { this.ctl = withDefaults(control) }
   async control() { return { ...this.ctl } }
   async suspend(reason: string) { if (!this.ctl.suspended_at) Object.assign(this.ctl, { suspended_at: new Date(), suspended_reason: reason }) }
   warnings: Array<{ level: number; period: string }> = []

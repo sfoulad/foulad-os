@@ -4,7 +4,7 @@ import { AI_EXECUTION_MODULE } from "../../../modules/ai-execution"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { isTestBusiness } from "../test-business"
 import { isFlaggedTestBusiness } from "../production-metrics"
-import { CLOSED, MAX_ALLOWED_TENANTS, buildGateOpen, type BuildGate, MAX_SHARE_OF_CREDITS, approvalThreshold, tenantCeiling, WARNING_LEVELS, effectiveCap, envEnabled, isOwnerActor, officeActivated, periodOf, runningBuildSha, sameSha, warningLevel, type OfficeActivation } from "./control"
+import { withDefaults, DEFAULT_PLATFORM_CEILING_USD_E4, DEFAULT_TENANT_CEILING_USD_E4, DEFAULT_RUN_CEILING_USD_E4, DEFAULT_APPROVAL_THRESHOLD_USD_E4, MAX_ALLOWED_TENANTS, buildGateOpen, type BuildGate, MAX_SHARE_OF_CREDITS, approvalThreshold, tenantCeiling, WARNING_LEVELS, effectiveCap, envEnabled, isOwnerActor, officeActivated, periodOf, runningBuildSha, sameSha, warningLevel, type OfficeActivation } from "./control"
 
 /**
  * Platform control of native AI execution (docs/native-ai-execution.md §5): the Sedra owner's kill switch,
@@ -25,9 +25,11 @@ export async function currentControl(c: any) {
 }
 
 export function controlView(row: any) {
-  const ctl = row ? { ...CLOSED, ...row } : CLOSED
+  const ctl = withDefaults(row)
   return {
     environment_enabled: envEnabled(), enabled: ctl.enabled, allowed_tenants: ctl.allowed_tenants ?? [], max_allowed_tenants: MAX_ALLOWED_TENANTS,
+    /** Ceilings shipped in code, used until an admin sets others (POST admin/native-ai/control). Credits stay unverified until the owner sets them. */
+    defaults: { platform_ceiling_usd_e4: DEFAULT_PLATFORM_CEILING_USD_E4, tenant_ceiling_usd_e4: DEFAULT_TENANT_CEILING_USD_E4, run_ceiling_usd_e4: DEFAULT_RUN_CEILING_USD_E4, approval_threshold_usd_e4: DEFAULT_APPROVAL_THRESHOLD_USD_E4, period_credit_usd_e4: null },
     /** What each allowed business may spend in a period: its explicit ceiling, else the default. */
     allowed_tenant_ceilings: Object.fromEntries((ctl.allowed_tenants ?? []).map((t: string) => [t, tenantCeiling(ctl, t)])), period_credit_usd_e4: ctl.period_credit_usd_e4,
     safety_margin_usd_e4: ctl.safety_margin_usd_e4, platform_ceiling_usd_e4: ctl.platform_ceiling_usd_e4, effective_cap_usd_e4: effectiveCap(ctl),
@@ -138,7 +140,7 @@ export async function platformUsage(c: any, period = periodOf(new Date()), o: { 
     add(by.model, r.model, r)
   }
   const row = await currentControl(c)
-  const ctl = row ? { ...CLOSED, ...row } : CLOSED
+  const ctl = withDefaults(row)
   const listed = Object.values(by.business).reduce((s: number, b: any) => s + b.used_usd_e4 + b.reserved_usd_e4, 0)
   // Budget: every real (non-simulated) run, production and QA. When QA runs are listed in `by` they are already in it.
   const committed = listed + (o.includeTest ? 0 : committedAll)

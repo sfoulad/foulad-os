@@ -132,15 +132,20 @@ Order matters; stop at any failure. Nothing spends until the last step.
    user id, for the owner approval step). `FOULAD_BUILD_SHA` or `RAILWAY_GIT_COMMIT_SHA` identifies the running
    build. Optional: `SEDRA_LIVING_WORKFORCE=1` only if the workforce briefing's `ai_assist` should use the model. Leave `SEDRA_CLAUDE_LIVE_CALLS` unset. Do **not** set `SEDRA_NATIVE_AI` yet (it is the deploy-level kill
    switch: absent = off).
+Default ceilings ship in code (owner decision 2026-12-03), so ceilings exist before any admin sets them: platform 100000
+   ($10 per period), per business 30000 ($3), per run 5000 ($0.50), approval threshold 2500 ($0.25). Credits stay
+   unverified (`period_credit_usd_e4` null) until the owner sets them, and spending stays off (`enabled` false,
+   `SEDRA_NATIVE_AI` unset). `GET admin/native-ai/control` shows them under `defaults`. Every one is overridden with the
+   POST below, no deploy; a stored null platform ceiling falls back to the default.
 3. As a platform admin, `POST /sedra/app/admin/native-ai/control` (send the current `if_version`; each call is
    audited) with the spending controls first, `enabled` still false:
    - `period_credit_usd_e4`: the verified monthly credits (no value = no execution); `safety_margin_usd_e4` optional
-     (execution never uses more than 80% of the credits whatever is set); `platform_ceiling_usd_e4`: a smaller
-     first-week ceiling, for example 100000 ($10).
-   - `tenant_ceiling_usd_e4`: the default per business, for example 30000 ($3); `tenant_ceilings`: an explicit ceiling
+     (execution never uses more than 80% of the credits whatever is set); `platform_ceiling_usd_e4`: a different
+     platform ceiling (default 100000, $10).
+   - `tenant_ceiling_usd_e4`: the default per business (default 30000, $3); `tenant_ceilings`: an explicit ceiling
      per business id, for example Foulad Store 50000, Midad 30000, Sedra Marketplace 50000, the test business 20000
-     ($5, $3, $5, $2 a month). `run_ceiling_usd_e4`: for example 5000 ($0.50) per run;
-     `approval_threshold_usd_e4`: 2500 ($0.25) keeps a person's approval above that estimate.
+     ($5, $3, $5, $2 a month). `run_ceiling_usd_e4`: default 5000 ($0.50) per run;
+     `approval_threshold_usd_e4`: default 2500 ($0.25) keeps a person's approval above that estimate.
    - `allowed_tenant_handles`: the handles to allow (up to 10; each must exist and be active; `[]` clears the list).
      Read the response: `allowed_tenants`, `allowed_tenant_ceilings` (the ceiling each will have), `effective_cap_usd_e4`.
 4. Per allowed business, the Living Office activation: `POST /sedra/app/admin/native-ai/activation-check

@@ -285,3 +285,27 @@ describe("admin allow-list validation", () => {
     expect(controlView(null)).toMatchObject({ allowed_tenants: [], enabled: false, environment_enabled: false })
   })
 })
+
+describe("default spending ceilings (owner decision 2026-12-03)", () => {
+  it("ships conservative ceilings in code while spending stays off and credits unverified", () => {
+    expect(CLOSED).toMatchObject({ enabled: false, period_credit_usd_e4: null, platform_ceiling_usd_e4: 100_000, tenant_ceiling_usd_e4: 30_000, run_ceiling_usd_e4: 5_000, approval_threshold_usd_e4: 2_500 })
+    expect(eligibility(CLOSED, { id: "ten_real" }, ENV)).toBe("disabled")
+    // Even enabled and listed, nothing spends before activation and verified credits.
+    expect(eligibility({ ...CLOSED, enabled: true, allowed_tenants: ["ten_real"] }, { id: "ten_real" }, ENV)).not.toBeNull()
+  })
+  it("shows the defaults in the admin control view with no stored row, and over an older row with a null platform ceiling", async () => {
+    const v: any = controlView(null)
+    expect(v).toMatchObject({ platform_ceiling_usd_e4: 100_000, tenant_ceiling_usd_e4: 30_000, run_ceiling_usd_e4: 5_000, approval_threshold_usd_e4: 2_500, period_credit_usd_e4: null, enabled: false })
+    expect(v.defaults).toEqual({ platform_ceiling_usd_e4: 100_000, tenant_ceiling_usd_e4: 30_000, run_ceiling_usd_e4: 5_000, approval_threshold_usd_e4: 2_500, period_credit_usd_e4: null })
+    expect((await new MemoryLedgerStore({ platform_ceiling_usd_e4: null }).control()).platform_ceiling_usd_e4).toBe(100_000)
+  })
+  it("every ceiling can be overridden through the admin control, within the existing bounds", async () => {
+    const ctl: any[] = []
+    const mod = { listAiExecutionControls: async () => ctl, createAiExecutionControls: async (d: any) => { const r = { id: "c1", ...d }; ctl.push(r); return r }, updateAiExecutionControls: async (d: any) => Object.assign(ctl[0], d) }
+    const c = { resolve: (k: string) => (k === AI_EXECUTION_MODULE ? mod : { listTenants: async () => [] }) }
+    const v: any = await setControl(c, "user_owner", { if_version: 0, platform_ceiling_usd_e4: 200_000, tenant_ceiling_usd_e4: 40_000, run_ceiling_usd_e4: 6_000, approval_threshold_usd_e4: 3_000, period_credit_usd_e4: 500_000 })
+    expect(v).toMatchObject({ platform_ceiling_usd_e4: 200_000, tenant_ceiling_usd_e4: 40_000, run_ceiling_usd_e4: 6_000, approval_threshold_usd_e4: 3_000, period_credit_usd_e4: 500_000 })
+    expect(() => ControlChange.parse({ if_version: 1, run_ceiling_usd_e4: -1 })).toThrow()
+    expect(() => ControlChange.parse({ if_version: 1, platform_ceiling_usd_e4: 2_000_000_001 })).toThrow()
+  })
+})

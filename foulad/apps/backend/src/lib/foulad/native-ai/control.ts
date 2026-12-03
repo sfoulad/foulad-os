@@ -84,10 +84,25 @@ export function officeActivated(c: Pick<Control, "office_activations" | "office_
 
 /** Owner NA5: runs estimated above this need a person's approval first ($0.25 = 2500 usd_e4). */
 export const DEFAULT_APPROVAL_THRESHOLD_USD_E4 = 2500
+/**
+ * Conservative default ceilings shipped in code (owner decision 2026-12-03, contracts TRACKER decision 4): they exist
+ * before any admin sets them and stay configurable through POST admin/native-ai/control without a deploy. Spending
+ * stays off regardless (enabled false, env switch unset) and credits stay unverified (period_credit_usd_e4 null).
+ */
+export const DEFAULT_PLATFORM_CEILING_USD_E4 = 100_000 // $10 per period
+export const DEFAULT_TENANT_CEILING_USD_E4 = 30_000
+export const DEFAULT_RUN_CEILING_USD_E4 = 5_000
 export const CLOSED: Control = {
-  enabled: false, allowed_tenants: [], period_credit_usd_e4: null, safety_margin_usd_e4: null, platform_ceiling_usd_e4: null,
-  tenant_ceiling_usd_e4: 50000, tenant_ceilings: null, run_ceiling_usd_e4: 10000, approval_threshold_usd_e4: DEFAULT_APPROVAL_THRESHOLD_USD_E4, suspended_at: null, suspended_reason: null,
+  enabled: false, allowed_tenants: [], period_credit_usd_e4: null, safety_margin_usd_e4: null, platform_ceiling_usd_e4: DEFAULT_PLATFORM_CEILING_USD_E4,
+  tenant_ceiling_usd_e4: DEFAULT_TENANT_CEILING_USD_E4, tenant_ceilings: null, run_ceiling_usd_e4: DEFAULT_RUN_CEILING_USD_E4, approval_threshold_usd_e4: DEFAULT_APPROVAL_THRESHOLD_USD_E4, suspended_at: null, suspended_reason: null,
   model_prices: null, warned_level: null, warned_period: null, office_activations: null, office_build_gate: null,
+}
+export const DEFAULT_CONTROL = CLOSED
+/** A stored control row over the defaults; a stored null platform ceiling (an older row) falls back to the default one. */
+export const withDefaults = (row?: Partial<Control> | null): Control => {
+  const c: Control = row ? { ...CLOSED, ...row } : { ...CLOSED }
+  if (c.platform_ceiling_usd_e4 == null) c.platform_ceiling_usd_e4 = DEFAULT_PLATFORM_CEILING_USD_E4
+  return c
 }
 
 /**
