@@ -168,6 +168,15 @@ jobs:
             fi
             echo "| $name | MISSING | |" >> "$QA_DIR/summary.md"; echo "::error::$suite is not in this commit."; exit 1
           fi
+          # Suites that sign in a QA customer are held (owner decision 2026-12-03: not run) until QA_PHONE_NUMBER and
+          # QA_PHONE_CODE are set in production-qa. Reported as HELD, never as PASS.
+          case " onboarding-prod-acceptance address-acceptance core-acceptance customer-accounts-acceptance booking-acceptance offline-payments-acceptance " in
+            *" $name "*)
+              if ! grep -q '^QA_PHONE_NUMBER=' "$QA_DIR/qa.env" || ! grep -q '^QA_PHONE_CODE=' "$QA_DIR/qa.env"; then
+                echo "| $name | HELD (QA customer credentials not configured) | |" >> "$QA_DIR/summary.md"
+                echo "::warning::$name held: it signs in a QA customer and QA_PHONE_NUMBER / QA_PHONE_CODE are not set (production-qa)."; exit 0
+              fi ;;
+          esac
           start=$(date +%s)
           set -a; . "$QA_DIR/qa.env"; set +a   # QA secrets for this suite's process only
           timeout 45m node "$suite" 2>&1 < /dev/null | node "$QA_DIR/redact.mjs" --log "$QA_DIR/logs/$name.log"
@@ -189,7 +198,7 @@ jobs:
           QA_PK_QA_MARKET: ${{ secrets.QA_PK_QA_MARKET }}
           QA_OPERATOR_TOKEN: ${{ secrets.QA_OPERATOR_TOKEN }}
           # Optional: the signed-in QA customer for businesses on customer authentication v2 (foulad/tools/e2e/lib/qa-customer.mjs).
-          # Firebase test numbers only (no SMS is sent); without them the checkout suites stop with QaCustomerConfigError.
+          # Firebase test numbers only (no SMS is sent); without them the suites that sign in a QA customer are held (run-suite.sh).
           QA_PHONE_NUMBER: ${{ secrets.QA_PHONE_NUMBER }}
           QA_PHONE_CODE: ${{ secrets.QA_PHONE_CODE }}
           QA_PHONE_NUMBER_2: ${{ secrets.QA_PHONE_NUMBER_2 }}
@@ -212,7 +221,7 @@ jobs:
           const vals = { DEV_AUTH_SECRET: process.env.QA_SECRET, ...Object.fromEntries(names.filter((k) => process.env[k]).map((k) => [k, process.env[k]])) }
           for (const [k, v] of Object.entries(vals)) if (!/^[\x21-\x7e]+$/.test(v) || v.includes("'")) die(`${k} has an unexpected character`)
           for (const v of Object.values(vals)) process.stdout.write(`::add-mask::${v}\n`)
-          if (!process.env.QA_PHONE_NUMBER || !process.env.QA_PHONE_CODE) console.log("::warning::QA_PHONE_NUMBER / QA_PHONE_CODE are not set (production-qa): suites that need a signed-in QA customer will fail.")
+          if (!process.env.QA_PHONE_NUMBER || !process.env.QA_PHONE_CODE) console.log("::warning::QA_PHONE_NUMBER / QA_PHONE_CODE are not set (production-qa): the suites that sign in a QA customer are held.")
           fs.writeFileSync(`${Q}/qa.env`, Object.entries(vals).map(([k, v]) => `${k}='${v}'`).join("\n") + "\n", { mode: 0o600 })
           fs.writeFileSync(`${Q}/redact.list`, Object.values(vals).join("\n"), { mode: 0o600 })
           console.log(`QA secrets loaded (${Object.keys(vals).length} values masked).`)

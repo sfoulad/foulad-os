@@ -2,7 +2,7 @@
 
 ## Unreleased (production acceptance: QA customer secrets, unattended runs)
 
-- CI, `foulad-production-acceptance`: passes the optional `production-qa` secrets `QA_PHONE_NUMBER`, `QA_PHONE_CODE` (and `_2`) to the suites, masked and redacted like the others, with a warning when they are missing; the header now records that runs need no manual approval (owner decision 2026-12-03). No backend change.
+- CI, `foulad-production-acceptance`: passes the optional `production-qa` secrets `QA_PHONE_NUMBER`, `QA_PHONE_CODE` (and `_2`) to the suites, masked and redacted like the others, and, while they are missing, holds the six suites that sign in a QA customer (onboarding-prod, address, core, customer-accounts, booking, offline-payments), reported as HELD, never PASS (owner decision 2026-12-03); the header now records that runs need no manual approval (owner decision 2026-12-03). No backend change.
 
 ## Unreleased (Living Workforce default skill configuration, owner decision 2026-12-03; additive, no skill changes)
 
