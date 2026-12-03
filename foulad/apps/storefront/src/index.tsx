@@ -14,7 +14,7 @@ import { collectionsOf, ComingSoon, ContactActions, contactOf, heroPreload, loca
 import { resolveRender } from "./theme"
 import { CampaignSlot, SectionsWithCampaign, campaignPreviewCookieStale, featuredQuery, inStock, liveCampaign, type Campaign } from "./campaign"
 import { setCatalogImageSizes } from "./image-sizes"
-import { storeAccountRoutes, addressLine } from "./account"
+import { storeAccountRoutes, addressLine, HUB } from "./account"
 import { customerAuthV2 } from "./sign-in-methods"
 import { cookieMaxAge, isV2Token, rollSession } from "./session"
 import { v2Text } from "./signin-ui"
@@ -1228,7 +1228,12 @@ app.post("/account/register", async (c) => {
 app.post("/account/logout", (c) => {
   deleteCookie(c, "fos_ct", { path: "/" })
   deleteCookie(c, "fos_cart", { path: "/" })
-  return c.redirect("/", 303)
+  // One sign-out ends the central session too. A store at sedra.one/<address> shares the hub's host, so the central cookie is cleared
+  // here; a store on its own domain cannot reach it, so its next sign-in asks the central page to sign in afresh (fos_lo -> prompt=login)
+  // instead of handing the old central session straight back.
+  if (new URL(c.req.url).hostname === new URL(HUB).hostname) deleteCookie(c, "sedra_ct", { path: "/account" })
+  setCookie(c, "fos_lo", "1", { ...COOKIE, path: "/", maxAge: 30 * 24 * 3600 })
+  return c.redirect(`${c.env.BASE_PATH ?? ""}/`, 303)
 })
 
 app.get("/robots.txt", (c) => {
