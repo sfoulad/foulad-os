@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (docs: one production capability registry)
+
+- Docs: `docs/capability-matrix.md` is now the single production capability registry, built from the code on `foulad/main` and the production switches read on 2026-12-03: every capability's production state, its exact gate, credentials, spend, whether it is safe to switch on, the permanent QA and money controls, and the ordered owner actions. `production-readiness.md` and `limitations.md` now point to it; stale statuses corrected in the README, `environment-inventory.md` (customer Google and Apple credentials are set, `SEDRA_CUSTOMER_AUTH_V2=qa`), `living-office-contracts.md`, `mcp-authorization.md`, `living-workforce-engine.md` (workforce is off in production) and `claude-api-product-intelligence-config.md` (`SEDRA_OWNER_ACTOR_IDS` is set). No code change.
+
 ## Unreleased (production acceptance: QA customer secrets, unattended runs)
 
 - CI, `foulad-production-acceptance`: passes the optional `production-qa` secrets `QA_PHONE_NUMBER`, `QA_PHONE_CODE` (and `_2`) to the suites, masked and redacted like the others, and, while they are missing, holds the six suites that sign in a QA customer (onboarding-prod, address, core, customer-accounts, booking, offline-payments), reported as HELD, never PASS (owner decision 2026-12-03); the header now records that runs need no manual approval (owner decision 2026-12-03). No backend change.

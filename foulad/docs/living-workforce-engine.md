@@ -129,7 +129,8 @@ additive in the profile's notification categories.
 ## Rollout
 
 1. Merge and deploy. The flag is off, so nothing changes.
-2. Set `SEDRA_LIVING_WORKFORCE=true` (on in production since 2026-12-02). Skills run only for businesses that have an
+2. Set `SEDRA_LIVING_WORKFORCE=true`. Production: off (`0`) since the 2026-12-02 qa-shop validation; re-enabling needs
+   the owner's approval. Skills run only for businesses that have an
    enabled setting; new businesses get the defaults, existing ones through the default-configuration action above.
 3. On qa-shop, a QA person with a manager or owner seat runs `workforce-acceptance-production.mjs`
    (`BASE_URL`, `ALLOW_DEMO_MUTATIONS=1`, `DEV_AUTH_SECRET` or `QA_AUTH_SECRET_FILE`, `QA_EMAIL`). That script enables the five skills and records a dry run, a persisted run,
