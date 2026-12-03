@@ -384,7 +384,8 @@ export async function phoneConfig(c: C, hints: { country: string }, env: Env = p
     resend_after_s: settings.resend_cooldown_s,
     // Two tokens from the same site key: `assessment_token` with action sedra_phone_start (Core assesses it) and
     // `token` with action sendVerificationCode (Firebase checks it). A token can be assessed only once.
-    recaptcha: { version: "enterprise" as const, site_key: env.SEDRA_PHONE_RECAPTCHA_SITE_KEY || null, action: "sendVerificationCode", assessment_action: CORE_RECAPTCHA_ACTION },
+    // ios_site_key (additive): the iOS reCAPTCHA Enterprise key, so the app does not compile one in; null = phone not available on iOS.
+    recaptcha: { version: "enterprise" as const, site_key: env.SEDRA_PHONE_RECAPTCHA_SITE_KEY || null, ios_site_key: env.SEDRA_PHONE_RECAPTCHA_IOS_SITE_KEY || null, action: "sendVerificationCode", assessment_action: CORE_RECAPTCHA_ACTION },
     app_check: { required: appCheckRequired(env), header: "X-Firebase-AppCheck", ...(purpose === "merchant" ? { web } : {}) },
   }
 }

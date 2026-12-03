@@ -4,6 +4,29 @@
 
 - Core, additive: `website.themes.list` / `website.themes.get` carry `studio: true|false` (the theme renders `data-sedra-id` / `data-sedra-path`; today `sedra`). `website.schema` part `studio` adds `addressing.studio_themes`, `sections.fields` (per section type: field `type`, `localized`, `optional`, enum `values`, derived from the live schemas) and `profile_owned.paths` (from the lists behind `profile_owned_key`). The contract now names `website.generation_schema` as the source of `allowed_sections`, states that the appearance key is `branding.appearance` (no `color_scheme`), and gives the `warnings` shapes of `apply_template` (strings) and `update_draft` (objects). No existing field changes.
 
+## Unreleased (storefront: the sign-in restart stops when the browser keeps no store cookies)
+
+- Storefront (Mac Guardian S1 on #205): the one automatic restart from `/account/sso` goes to `/account/via/sedra?retry=1`;
+  if the restart marker did not come back (the browser keeps the central session but not the store's cookies), the store
+  shows the sign-in page at once instead of redirecting until the browser's limit.
+
+## Unreleased (phone verification: never offered to an app build that cannot do it)
+
+- Core, `GET /sedra/app/me/phone`: `providers` is `[]` for a request without `X-Sedra-Client`, or from iOS before Build 18
+  (`X-Sedra-App-Build`, app-client.ts). Sedra iOS Builds 15 to 17 enable a Send Code button that cannot work whenever the
+  list is non-empty, so turning on phone verification (`SEDRA_PHONE_VERIFICATION=1`) no longer shows them a dead option.
+  Build 18 sends `X-Sedra-Client: ios` and `X-Sedra-App-Build: 18`. The headers only hide options; `required` and the
+  `verify_phone` routing are unchanged. Additive: `recaptcha.ios_site_key` in the phone `config` endpoints
+  (`SEDRA_PHONE_RECAPTCHA_IOS_SITE_KEY`, null when unset), so the app does not compile the key in.
+
+## Unreleased (customer tokens: one clock reading)
+
+- Core: `mintCustomerToken` reads the clock once and uses it for `iat`, `auth_time` (on a fresh sign-in) and the session lifetime. Before, `auth_time` and `iat` came from two readings and differed by a second when a second boundary fell between them, which made the D15 unit test fail intermittently in CI. New regression test forces that boundary. No contract change.
+
+## Unreleased (storefront: the Sedra sign-in standard at checkout)
+
+- Storefront, customer authentication v2 (owner, 2026-12-03: mobile number with a one-time code, Google and Apple on every storefront, marketplace, custom domain and theme): a shopper who is not signed in now sees **Continue with mobile number**, **Continue with Google** and **Continue with Apple** directly at checkout (only the methods Core reports live for the cart), each returning to the same checkout. The guest form follows under "or check out as a guest" only when the cart's checkout policy allows guests; otherwise nothing else is offered. Signed-in customers see no sign-in choices. One implementation for every theme. Regression: `test/signin-standard.test.mjs` (checkout EN and AR, guest allowed or not, live methods only, signed in, store sign-in entry points, every theme manifest). With v2 off, nothing changes.
+
 ## Unreleased (storefront: Google or Apple sign-in that comes back in another browser)
 
 - Storefront (owner report 2026-12-03: Google sign-in on an iPhone did not sign in to Foulad Store). Production logs showed the central sign-in succeeded (Google callback 303, `auth/complete` 200, `auth/handoff` 200). The store exchange then failed with 401: the browser that returned to `/<address>/account/sso` did not hold the PKCE verifier cookie (`fos_pkce`), and the request was sent with an empty `code_verifier`. This happens when Google or Apple hands the shopper to another browser (an in-app browser opening Safari) or when the cookie is replaced. `/account/sso` now handles a missing verifier, `code_mismatch` or `invalid_code` by restarting the store sign-in once from the browser that came back. That browser already holds the central session, so the restart completes without asking again. PKCE stays enforced. A second failure, or a signed-out session (`session_revoked`), shows the sign-in page as before. The failure reason is logged (`store_sso_failed`, no personal data). No empty verifier is sent to Core.

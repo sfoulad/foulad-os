@@ -14,6 +14,8 @@ export type CartCheckoutPolicy = {
   verified_contact_required?: boolean
   reason: null | "business_policy" | "marketplace_strictest" | "sign_in_unavailable"
   businesses: { handle: string; name: string }[]
+  /** The sign-in methods live for this cart (Core: production only). */
+  sign_in_methods?: { phone?: boolean; apple?: boolean; google?: boolean; email?: boolean }
   /** Email and password registration is open (the account still has to verify a contact before ordering). */
   password_registration?: boolean
   /** Customer authentication v2 is on (D15): sign-in only by mobile number, Apple or Google; checkout needs a confirmation. */
