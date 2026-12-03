@@ -230,7 +230,10 @@ export async function deleteMerchantEvent(c: C, tenantId: string, id: string) {
 /* ------------------------------------------------------------------ upcoming */
 
 export type UpcomingItem = {
-  occurrence_id: string | null; event_key: string; source: "dataset" | "merchant" | "business"; kind: string; name: { en?: string; ar?: string }
+  occurrence_id: string | null
+  /** The business's own event row id (what calendar.events.create returns and calendar.events.delete accepts); null for Sedra events and the anniversary. */
+  event_id: string | null
+  event_key: string; source: "dataset" | "merchant" | "business"; kind: string; name: { en?: string; ar?: string }
   country: string; starts_on: string; ends_on: string; timezone: string; starts_at: string; ends_at: string
   status: "confirmed" | "tentative" | "cancelled"; confidence: string; tier: number; lead_days: number; days_until: number; in_lead_window: boolean; suggested_packs: string[]
 }
@@ -245,7 +248,7 @@ function anniversaryOf(t: any, from: string, to: string, tz: string, country: st
     const d = md === "02-29" && daysInMonth(y, 2) < 29 ? `${y}-02-28` : `${y}-${md}`
     if (y <= Number(joined.slice(0, 4)) || d < from || d > to) continue
     const w = windowOf({ starts_on: d, ends_on: d, timezone: tz })
-    out.push({ occurrence_id: null, event_key: "business_anniversary", source: "business", kind: "business", name: { en: `${y - Number(joined.slice(0, 4))} years on Sedra`, ar: `${y - Number(joined.slice(0, 4))} سنوات على سيدرا` }, country, starts_on: d, ends_on: d, timezone: tz, starts_at: w.starts_at.toISOString(), ends_at: w.ends_at.toISOString(), status: "confirmed", confidence: "fixed", tier: 3, lead_days: 21, days_until: 0, in_lead_window: false, suggested_packs: [] })
+    out.push({ occurrence_id: null, event_id: null, event_key: "business_anniversary", source: "business", kind: "business", name: { en: `${y - Number(joined.slice(0, 4))} years on Sedra`, ar: `${y - Number(joined.slice(0, 4))} سنوات على سيدرا` }, country, starts_on: d, ends_on: d, timezone: tz, starts_at: w.starts_at.toISOString(), ends_at: w.ends_at.toISOString(), status: "confirmed", confidence: "fixed", tier: 3, lead_days: 21, days_until: 0, in_lead_window: false, suggested_packs: [] })
   }
   return out
 }
@@ -281,7 +284,7 @@ export async function upcoming(c: C, tenantId: string, q: { from?: string; to?: 
     const w = windowOf(o)
     const lead = prefs.lead_days ?? e.lead_days
     const days = Math.round((Date.parse(`${o.starts_on}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400_000)
-    items.push({ occurrence_id: o.id, event_key: o.event_key, source: e.source, kind: e.kind, name: e.name, country: o.country, starts_on: o.starts_on, ends_on: o.ends_on, timezone: o.timezone, starts_at: w.starts_at.toISOString(), ends_at: w.ends_at.toISOString(), status: o.status, confidence: o.confidence, tier: e.tier, lead_days: lead, days_until: days, in_lead_window: days >= 0 && days <= lead, suggested_packs: e.suggested_packs ?? [] })
+    items.push({ occurrence_id: o.id, event_id: e.source === "merchant" && e.tenant_id === tenantId ? e.id : null, event_key: o.event_key, source: e.source, kind: e.kind, name: e.name, country: o.country, starts_on: o.starts_on, ends_on: o.ends_on, timezone: o.timezone, starts_at: w.starts_at.toISOString(), ends_at: w.ends_at.toISOString(), status: o.status, confidence: o.confidence, tier: e.tier, lead_days: lead, days_until: days, in_lead_window: days >= 0 && days <= lead, suggested_packs: e.suggested_packs ?? [] })
   }
   if (!hidden.has("business_anniversary")) for (const a of anniversaryOf(t, from, to, prefs.timezone, prefs.home_country)) {
     a.days_until = Math.round((Date.parse(`${a.starts_on}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400_000)
