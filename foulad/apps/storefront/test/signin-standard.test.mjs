@@ -1,8 +1,8 @@
 /**
  * The Sedra customer sign-in standard (owner, 2026-12-03; engineering standard in the sedra-storefronts skill): every storefront,
  * marketplace, custom domain and theme offers the same three methods, mobile number with a one-time code, Google and Apple,
- * at every sign-in and checkout entry point. Guest checkout only where the cart's checkout policy allows it. A signed-in
- * customer is not shown the sign-in choices again. One implementation for all themes (no per-theme sign-in code).
+ * at every sign-in and checkout entry point. Guest checkout only where the cart's checkout policy allows it, chosen on the dedicated sign-in page. A signed-in
+ * customer goes straight to checkout. One implementation for all themes (no per-theme sign-in code).
  * Offline: node --test test/signin-standard.test.mjs (Core is a fixture backend).
  */
 import test from "node:test"
@@ -44,35 +44,59 @@ async function store({ theme, guest = false } = {}) {
   return sf
 }
 
-/** The sign-in methods offered at checkout, in page order (data-method on the checkout sign-in panel). */
-const methodsIn = (html) => [...(/id="co-signin"[\s\S]*?<\/div><\/div>/.exec(html)?.[0] ?? "").matchAll(/data-method="(\w+)"/g)].map((m) => m[1])
+/** The sign-in methods offered on the checkout gate, in page order (phone button, then the Google and Apple branded buttons). */
+const methodsIn = (html) => [...html.matchAll(/data-(?:method|provider)="(\w+)"/g)].map((m) => m[1])
 const detailsForm = (html) => /action="\/checkout\/details"/.test(html)
+const NO_PASSWORD_ENTRY = /type="password"|name="password"|Sedra account|\/via\/sedra/i
 
-test("checkout, sign-in required: mobile number, Google and Apple in that order, each starting its own flow back to the checkout; no guest form, no password", async () => {
+test("checkout, sign-in required: a dedicated sign-in page with mobile number, Google and Apple in that order, each starting its own flow back to the checkout; no guest, no details form, no password entry", async () => {
   const sf = await store()
   const res = await sf.get("/checkout", { cookie: "fos_cart=cart_1" })
   assert.equal(res.status, 200)
   assert.deepEqual(methodsIn(res.html), ["phone", "google", "apple"])
   for (const m of ["phone", "google", "apple"]) assert.match(res.html, new RegExp(`href="/account/via/${m}\\?next=%2Fcheckout"`))
   assert.match(res.text, /Continue with mobile number/); assert.match(res.text, /Continue with Google/); assert.match(res.text, /Continue with Apple/)
+  assert.match(res.html, /<h1>Sign in to continue<\/h1>/); assert.match(res.text, /Your cart is saved/)
   assert.equal(detailsForm(res.html), false)
-  assert.doesNotMatch(res.text, /password|as a guest/i)
+  assert.doesNotMatch(res.html, NO_PASSWORD_ENTRY); assert.doesNotMatch(res.text, /guest/i)
+  assert.match(res.html, /href="https:\/\/sedra\.one\/account\/earlier"/)
 })
 
-test("checkout, the merchant allows guests: the same three methods first, then the guest form under an 'or'", async () => {
+test("checkout, the merchant allows guests: the gate shows the methods and a Continue as guest button; the details form only after choosing guest", async () => {
   const sf = await store({ guest: true })
   const res = await sf.get("/checkout", { cookie: "fos_cart=cart_1" })
-  assert.deepEqual(methodsIn(res.html), ["phone", "google", "apple"])
-  assert.match(res.text, /or check out as a guest/)
-  assert.equal(detailsForm(res.html), true)
-  assert.doesNotMatch(res.text, /password/i)
+  assert.deepEqual(methodsIn(res.html), ["phone", "google", "apple", "guest"])
+  assert.match(res.html, /href="\/checkout\/guest"[^>]*>Continue as guest</)
+  assert.equal(detailsForm(res.html), false)
+  const g = await sf.get("/checkout/guest", { cookie: "fos_cart=cart_1" })
+  assert.equal(g.status, 303); assert.equal(g.location, "/checkout")
+  const set = g.headers.getSetCookie().find((c) => c.startsWith("fos_guest="))
+  assert.match(set, /^fos_guest=cart_1;/); assert.match(set, /HttpOnly/i); assert.match(set, /Secure/i); assert.match(set, /SameSite=Lax/i); assert.match(set, /Path=\//); assert.match(set, /Max-Age=3600/)
+  const after = await sf.get("/checkout", { cookie: "fos_cart=cart_1; fos_guest=cart_1" })
+  assert.equal(detailsForm(after.html), true)
+  assert.deepEqual(methodsIn(after.html), [])
+  assert.match(after.html, /href="\/account\/login\?next=%2Fcheckout"/)
+  // A guest cookie for another cart does nothing.
+  const other = await sf.get("/checkout", { cookie: "fos_cart=cart_1; fos_guest=cart_9" })
+  assert.equal(detailsForm(other.html), false)
 })
 
-test("checkout in Arabic: the same three methods, translated", async () => {
-  const sf = await store()
+test("guest checkout is never offered when the merchant requires sign-in: no guest button and /checkout/guest sets no cookie", async () => {
+  const sf = await store({ guest: false })
+  const g = await sf.get("/checkout/guest", { cookie: "fos_cart=cart_1" })
+  assert.equal(g.status, 303); assert.equal(g.location, "/checkout")
+  assert.ok(!g.headers.getSetCookie().some((c) => c.startsWith("fos_guest=")))
+  const res = await sf.get("/checkout", { cookie: "fos_cart=cart_1; fos_guest=cart_1" })
+  assert.equal(detailsForm(res.html), false); assert.doesNotMatch(res.html, /checkout\/guest/)
+})
+
+test("checkout in Arabic: the same three methods, translated, right-to-left", async () => {
+  const sf = await store({ guest: true })
   const res = await sf.get("/checkout", { cookie: "fos_cart=cart_1", lang: "ar" })
-  assert.deepEqual(methodsIn(res.html), ["phone", "google", "apple"])
-  assert.match(res.text, /المتابعة برقم الهاتف المحمول/); assert.match(res.text, /المتابعة باستخدام Google/); assert.match(res.text, /المتابعة باستخدام Apple/)
+  assert.deepEqual(methodsIn(res.html), ["phone", "google", "apple", "guest"])
+  assert.match(res.html, /dir="rtl"/)
+  assert.match(res.text, /المتابعة برقم الهاتف المحمول/); assert.match(res.text, /المتابعة باستخدام Google/); assert.match(res.text, /المتابعة باستخدام Apple/); assert.match(res.text, /المتابعة كضيف/)
+  assert.match(res.text, /هل كان لديك حساب ببريد إلكتروني وكلمة مرور؟/); assert.match(res.text, /استعده/)
 })
 
 test("only methods Core reports live are offered (never a button that cannot work)", async () => {
@@ -82,14 +106,15 @@ test("only methods Core reports live are offered (never a button that cannot wor
   assert.deepEqual(methodsIn(res.html), ["google", "apple"])
 })
 
-test("a signed-in customer is not asked to sign in again at checkout", async () => {
+test("a signed-in customer goes straight to checkout, no sign-in page", async () => {
   const sf = await store({ guest: true })
   const res = await sf.get("/checkout", { cookie: "fos_cart=cart_1; fos_ct=tok" })
   assert.equal(res.status, 200)
   assert.deepEqual(methodsIn(res.html), [])
+  assert.equal(detailsForm(res.html), true)
 })
 
-test("store sign-in entry points (header sign-in, account): the same standard, never a password or guest entry", async () => {
+test("store sign-in entry points (header sign-in, account): the same standard, never a password or Sedra account entry", async () => {
   const sf = await store()
   for (const p of ["/account/login", "/account/login?next=%2Fcheckout"]) {
     const res = await sf.get(p, { cookie: "fos_cart=cart_1" })
@@ -98,8 +123,10 @@ test("store sign-in entry points (header sign-in, account): the same standard, n
   }
   sf.backend.providers = { ...PROVIDERS, phone: false }
   const res = await sf.get("/account/login", { cookie: "fos_cart=cart_1" })
+  assert.deepEqual(methodsIn(res.html), ["google", "apple"])
   assert.match(res.text, /Continue with Google/); assert.match(res.text, /Continue with Apple/)
-  assert.doesNotMatch(res.text, /password|as a guest/i)
+  assert.doesNotMatch(res.html, NO_PASSWORD_ENTRY); assert.doesNotMatch(res.text, /guest/i)
+  assert.match(res.html, /href="https:\/\/sedra\.one\/account\/earlier"/)
 })
 
 test(`every theme (${THEMES.join(", ")}) presents the same sign-in at checkout`, async () => {
@@ -110,5 +137,32 @@ test(`every theme (${THEMES.join(", ")}) presents the same sign-in at checkout`,
     assert.equal(res.status, 200, id)
     assert.deepEqual(methodsIn(res.html), ["phone", "google", "apple"], id)
     assert.equal(detailsForm(res.html), false, id)
+    assert.match(res.html, /class="sbtn sbtn-google"/, id)
   }
+})
+
+test("v2 off: checkout shows no sign-in gate (details form as before) and the legacy login keeps its entries, with the official Google and Apple buttons", async () => {
+  const sf = await store({ guest: true })
+  sf.backend.providers = { customer_auth_v2: false, phone: false, google: true, apple: true, email: true, methods: {} }
+  sf.backend.policy = { ...policy(true), customer_auth_v2: false }
+  const co = await sf.get("/checkout", { cookie: "fos_cart=cart_1" })
+  assert.equal(detailsForm(co.html), true); assert.doesNotMatch(co.html, /si-panel|checkout\/guest/)
+  assert.match(co.html, /href="\/account\/login\?next=%2Fcheckout"/)
+  const g = await sf.get("/checkout/guest", { cookie: "fos_cart=cart_1" })
+  assert.equal(g.status, 303); assert.ok(!g.headers.getSetCookie().some((c) => c.startsWith("fos_guest=")))
+  const res = await sf.get("/account/login")
+  assert.equal(res.status, 200)
+  assert.deepEqual(methodsIn(res.html), ["apple", "google"]) // legacy order unchanged
+  assert.match(res.html, /class="sbtn sbtn-google"/); assert.match(res.html, /class="sbtn sbtn-apple"/); assert.match(res.html, /fill="#4285F4"/)
+  assert.match(res.html, /href="\/account\/via\/sedra"/); assert.match(res.html, /name="email"/) // the legacy entries stay
+  assert.ok(res.html.includes(".sbtn-google{background:#fff"))
+  assert.doesNotMatch(res.html, /class="btn sso (apple|google)"/)
+})
+
+test("v2 store login in Arabic: right-to-left, branded buttons, recovery link in Arabic", async () => {
+  const sf = await store()
+  sf.backend.providers = { ...PROVIDERS, phone: false }
+  const res = await sf.get("/account/login", { lang: "ar" })
+  assert.match(res.html, /dir="rtl"/); assert.match(res.text, /المتابعة باستخدام Google/); assert.match(res.text, /استعده/)
+  assert.match(res.html, /class="sbtn sbtn-google"/)
 })
