@@ -91,6 +91,8 @@ function widened(cur: Control, i: z.infer<typeof ControlChange>, allowed: string
     const models = new Set([...Object.keys(cur.model_prices ?? {}), ...Object.keys(i.model_prices)])
     const lowered = [...models].some((m) => {
       const before = cur.model_prices?.[m] ?? PRICES[m], after = i.model_prices![m] ?? PRICES[m]
+      // A first price for a model with no default price is owner-only too: it newly makes that model spendable.
+      if (!before && after) return true
       return !!before && !!after && (["input", "output", "cache_read", "cache_write"] as const).some((k) => after[k] < before[k])
     })
     if (lowered) out.push("model_prices")
