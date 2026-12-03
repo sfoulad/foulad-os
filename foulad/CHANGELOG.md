@@ -2,7 +2,7 @@
 
 ## Unreleased (reports.inventory: per-variant counts)
 
-- Core, `reports.inventory` (Build 16 data defect, owner-reported): `out_of_stock` now counts variants whose available quantity summed across their stock locations is at most 0, as `reports.business_overview` does. Before, it counted variant-location rows, so a second empty location doubled the count. Additive: `low_stock_variants` lists one entry per variant at or below the threshold, with summed quantities and its per-location rows in `locations`. `low_stock` (per-location rows, used by the stock-watch skill) and `variants_tracked` are unchanged. The admin overview's low-stock figure uses the per-variant list.
+- Core, `reports.inventory` (Build 16 data defect, owner-reported; one definition for Build 17): `out_of_stock` now uses the business overview's definition, shared in `catalog-extras.stockAttention`: per variant of a published product that tracks inventory, available quantity summed across the business's own locations, out = 0, low = 1 to 5. Before, it counted variant-location rows, so a second empty location doubled the count. Additive: `summary` (`basis: "variant"`, `variants_counted`, `out_of_stock`, `low_stock`, `low_stock_threshold`) equals the overview's attention counts, and `low_stock_variants` lists one entry per variant at or below the requested threshold, with summed quantities and its per-location rows in `locations`. `low_stock` (per-location rows, used by the stock-watch skill), `variants_tracked` and the totals are unchanged. The business overview now calls the same function, and the admin overview's low-stock figure uses the per-variant list.
 
 ## Unreleased (Living Workforce default skill configuration, owner decision 2026-12-03; additive, no skill changes)
 
