@@ -119,6 +119,16 @@ for (const t of THEMES) for (const s of t.sections) if (!ALL.includes(s)) throw 
 /** The theme every new website starts from. */
 export const DEFAULT_THEME_ID = "sedra"
 export const themeOf = (id: string) => THEMES.find((t) => t.id === id)
+
+/**
+ * ADR 0020 (single Sedra theme): a website may choose the Sedra theme, or keep the theme it already has. Any other
+ * theme is retired for choosing: refused as a switch, a draft theme, an applied template or a theme preview.
+ * History is not a choice: rollback, restore and publishing a site on its own theme never go through this check.
+ */
+export const isThemeSelectable = (site: { theme_id?: string | null } | null | undefined, themeId: string) => themeId === DEFAULT_THEME_ID || themeId === site?.theme_id
+export function assertThemeSelectable(site: { theme_id?: string | null } | null | undefined, themeId: string) {
+  if (!isThemeSelectable(site, themeId)) throw new FouladError("conflict", `The "${themeId}" theme is retired for new choices. New websites use the Sedra theme; a website already on another theme keeps it.`, { reason: "theme_retired", theme_id: themeId, selectable_theme_ids: [...new Set([DEFAULT_THEME_ID, site?.theme_id].filter(Boolean))] })
+}
 const SECTION_MODULE: Record<string, string> = { product_collection: "commerce.physical", service_list: "reservations", booking_cta: "reservations" }
 
 function defaultConfig(t: any, theme: Theme): SiteConfigT {
@@ -211,6 +221,7 @@ export async function updateDraft(c: C, tenantId: string, patch: Record<string, 
   if (ifRevision && ifRevision !== draftRevision(site.draft)) throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: draftRevision(site.draft) })
   const theme = themeOf(themeId ?? site.theme_id)
   if (!theme) throw new FouladError("invalid_input", "Unknown theme")
+  if (themeId) assertThemeSelectable(site, themeId)
   const merged = SiteConfig.safeParse({ ...site.draft, ...patch })
   if (!merged.success) throw new FouladError("invalid_input", "Invalid website configuration", { ...(z.treeifyError(merged.error) as any), issues: issuesOf(merged.error) })
   withIds(merged.data)
@@ -225,6 +236,7 @@ export type PreviewParams = { theme_id?: string; theme_version?: number }
 export async function createPreviewToken(c: C, tenantId: string, params: PreviewParams = {}) {
   const site = await getSite(c, tenantId)
   if (params.theme_id && !manifestOf(params.theme_id, params.theme_version ?? null)) throw new FouladError("not_found", "Theme not found", { reason: "theme_not_found" })
+  if (params.theme_id) assertThemeSelectable(site, params.theme_id)
   const token = crypto.randomBytes(24).toString("base64url")
   const expires = new Date(Date.now() + 24 * 3600 * 1000)
   const preview_params = params.theme_id ? { theme_id: params.theme_id, ...(params.theme_version ? { theme_version: params.theme_version } : {}) } : null
@@ -393,7 +405,8 @@ export async function publicSite(c: C, tenantId: string, previewToken?: string, 
     const ok = qaLink || (site.preview_token_hash && site.preview_expires_at && new Date(site.preview_expires_at) > new Date() && crypto.timingSafeEqual(Buffer.from(sha(previewToken!)), Buffer.from(site.preview_token_hash)))
     if (!ok) throw new FouladError("unauthenticated", "Invalid or expired preview token")
     const pp = site.preview_params as PreviewParams | null
-    const other = pp?.theme_id ? themeOf(pp.theme_id) : null
+    // A token created before ADR 0020 may name a retired theme: it falls back to previewing the draft.
+    const other = pp?.theme_id && isThemeSelectable(site, pp.theme_id) ? themeOf(pp.theme_id) : null
     if (other) {
       // Preview of another theme: its starter built from the business's real data, rendered without writing anything.
       const { professionalDraft } = require("./website-templates")
@@ -654,6 +667,7 @@ export async function validateDraft(c: C, tenantId: string, input: ValidateDraft
   }
   if (!revisionMatches) warnings.push({ pointer: "", code: "revision_conflict", message: "The draft changed since it was read; update_draft will refuse this if_revision" })
   if (!theme) { issues.push({ pointer: "/theme_id", code: "unknown_theme", message: "Unknown theme" }); return done(null) }
+  if (input.theme_id && !isThemeSelectable({ theme_id: row ? themeId : DEFAULT_THEME_ID }, input.theme_id)) { issues.push({ pointer: "/theme_id", code: "theme_retired", message: "This theme is retired for new choices; new websites use the Sedra theme" }); return done(null) }
   const patch = input.patch
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) { issues.push({ pointer: "", code: "invalid_type", message: "The patch must be an object" }); return done(null) }
   issues.push(...scanUnsafe(patch))

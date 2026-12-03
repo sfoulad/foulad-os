@@ -1,5 +1,10 @@
 # Sedra changelog
 
+## Unreleased (one Sedra theme for every new website, ADR 0020)
+
+- Core, owner decision 2026-12-03 ([ADR 0020](docs/adr/0020-single-sedra-theme.md), supersedes the multi-theme Theme Store direction): the Sedra theme is the single theme for new websites. A website may select `sedra` or keep the theme it already has; any other theme is refused with `409 conflict`, `details.reason: "theme_retired"` in `website.update_draft` / `POST website/draft` (`theme_id`), `website.preview_link` (`theme_id`), `website.apply_template` (`theme_id`, including `mode: "switch"`); `website.validate_draft` reports an issue with code `theme_retired` at `/theme_id`. A stale preview token that names a retired theme previews the draft instead. Nothing changes published websites; websites on another theme keep editing, previewing, scheduling and publishing on it, and rollback or restore of their own versions is not blocked.
+- Additive: every theme in `website.themes.list` and `website.themes.get` gains `selectable` (Sedra and the website's current theme) and `retired` (every theme other than Sedra). No theme is removed from the list. MCP and capability descriptions now tell assistants that new websites use the Sedra theme. Docs now point to the ADR instead of restating the policy.
+
 ## Unreleased (phone verification: never offered to an app build that cannot do it)
 
 - Core, `GET /sedra/app/me/phone`: `providers` is `[]` for a request without `X-Sedra-Client`, or from iOS before Build 18

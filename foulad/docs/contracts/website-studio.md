@@ -134,10 +134,14 @@ and never overwrites work: a website that has a published version or any recorde
 never blocks creating the business. Existing businesses are not changed; a new website row (no website yet) starts on the
 Sedra theme instead of retail, services or hybrid.
 
-## 6. Theme Store
+## 6. Theme catalogue
+
+Policy: [ADR 0020](../adr/0020-single-sedra-theme.md) (one Sedra theme for new websites; other themes are retired for
+choosing). Section 3 describes the mechanics and applies to the Sedra theme and to a site's own current theme.
 
 `sedra` is a released theme (version 1, "Sedra" / «سيدرا») in the catalogue, listed first with `is_default: true` by
-`website.themes.list`; the earlier themes keep their order in `website.schema` and keep working. Manifest defaults gain two
+`website.themes.list`; the earlier themes keep their order in `website.schema` and keep working (`website.themes.list` marks them `retired: true`, and `selectable: true` only for Sedra and the site's
+current theme). Manifest defaults gain two
 optional keys, `spacing` and `art`.
 
 ## 7. Proposed for Apple: what Build 17 needs from this
