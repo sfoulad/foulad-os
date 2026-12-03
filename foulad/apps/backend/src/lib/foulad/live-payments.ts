@@ -3,6 +3,7 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { currencyDecimals } from "./money-precision"
 import { assertNotTestLive } from "./sandbox-only"
+import { resolveTenant } from "./pipeline"
 
 /**
  * Controlled live payments (owner-approved D18). Live collection needs ALL of:
@@ -86,7 +87,6 @@ export async function auditLiveSession(c: C, tenantId: string, d: { gateway: str
  */
 export async function providersFor(c: C, actor: { memberships?: Record<string, unknown> }, ref: unknown, catalog: any[], env: Record<string, string | undefined> = process.env) {
   if (typeof ref === "string" && ref) {
-    const { resolveTenant } = await import("./pipeline")
     const found = await resolveTenant(c, ref)
     return withLiveModes(catalog, found && actor.memberships?.[found.id] ? found : null, env)
   }
