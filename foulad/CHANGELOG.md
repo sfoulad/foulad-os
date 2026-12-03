@@ -4,6 +4,10 @@
 
 - Admin dashboard, Sedra page: a new **Workforce** tab lets a platform administrator pick businesses, **Preview** the workforce default skills (writes nothing), then **Apply** after a confirmation, with a per-skill result table. Backed by `GET/POST /admin/foulad/workforce/defaults` (Medusa admin session, platform administrators only, named businesses only, no `all`), which call the same `applyWorkforceDefaultsTo` as `POST /sedra/app/admin/workforce/defaults`: idempotent, never overwrites a stored setting, sensitive skills stay off, audited as `workforce.defaults.apply`. No schema change.
 
+## Unreleased (reports.inventory: per-variant counts)
+
+- Core, `reports.inventory` (Build 16 data defect, owner-reported; one definition for Build 17): `out_of_stock` now uses the business overview's definition, shared in `catalog-extras.stockAttention`: per variant of a published product that tracks inventory, available quantity summed across the business's own locations, out = 0, low = 1 to 5. Before, it counted variant-location rows, so a second empty location doubled the count. Additive: `summary` (`basis: "variant"`, `variants_counted`, `out_of_stock`, `low_stock`, `low_stock_threshold`) equals the overview's attention counts, and `low_stock_variants` lists one entry per variant at or below the requested threshold, with summed quantities and its per-location rows in `locations`. `low_stock` (per-location rows, used by the stock-watch skill), `variants_tracked` and the totals are unchanged. The business overview now calls the same function, and the admin overview's low-stock figure uses the per-variant list.
+
 ## Unreleased (identity and native AI control follow-ups from #190 and #193 reviews; merges after #190, #189 and #193)
 
 - Core, customer sessions (C1, additive): `assertCustomerTokenCurrent` now refuses a customer token that carries no `auth_identity_id` (401 `unauthenticated`, `details.reason: customer_identity_missing`, same envelope as `session_revoked`). Nothing issues such tokens today; a token without an identity could never be revoked, so it is no longer accepted.

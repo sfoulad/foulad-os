@@ -1,9 +1,11 @@
+import { inventoryByVariant } from "../inventory-by-variant"
+import { stockAttention } from "../catalog-extras"
 import { z } from "zod"
 import { ThemeTokens } from "../theme"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { createPromotionsWorkflow, updatePromotionsStatusWorkflow } from "@medusajs/medusa/core-flows"
 import { defineCapability } from "../registry"
-import { TenantScope } from "../scope"
+import { TenantScope, scopedProductIds } from "../scope"
 import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { DEVICE_MODULE } from "../../../modules/device"
@@ -173,7 +175,7 @@ defineCapability({
   name: "reports.inventory",
   vendorAware: true,
   title: "Inventory report",
-  description: "Stock totals per variant for the selected business plus a list of low-stock items at or below the threshold (default 5).",
+  description: "Stock totals for the selected business. out_of_stock and summary use the business overview's definition: per variant of a published product that tracks inventory, available quantity summed across the business's locations (out = 0, low = 1 to 5). low_stock_variants lists variants at or below the threshold (default 5) with their per-location rows; low_stock keeps the per-location rows at or below the threshold.",
   action: "read",
   scope: "reports:read",
   minRole: "viewer",
@@ -181,13 +183,17 @@ defineCapability({
   returnsUntrustedContent: true,
   input: z.object({ low_stock_threshold: z.number().int().min(0).default(5) }).strict(),
   handler: async (ctx, input) => {
-    const rows = await tenantInventory(ctx)
+    const [rows, summary] = await Promise.all([tenantInventory(ctx), scopedProductIds(ctx).then((ids) => stockAttention(ctx.container, ctx.tenantId!, ids))])
+    const variants = inventoryByVariant(rows)
     return {
-      variants_tracked: new Set(rows.map((r) => r.variant_id)).size,
+      variants_tracked: variants.length,
       total_units_stocked: rows.reduce((s, r) => s + r.stocked_quantity, 0),
       total_units_reserved: rows.reduce((s, r) => s + r.reserved_quantity, 0),
       low_stock: rows.filter((r) => r.available_quantity <= input.low_stock_threshold),
-      out_of_stock: rows.filter((r) => r.available_quantity <= 0).length,
+      low_stock_variants: variants.filter((v) => v.available_quantity <= input.low_stock_threshold),
+      // The overview's definition (catalog-extras stockAttention): per variant, summed across locations, not per location row.
+      out_of_stock: summary.out_of_stock,
+      summary,
     }
   },
 })
