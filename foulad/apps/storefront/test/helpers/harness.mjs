@@ -86,6 +86,11 @@ function respond(b, method, u, body) {
   // Google Fonts stylesheet (font-css.ts): b.fontCss is the reply; without it the service is down.
   if (u.hostname === "fonts.googleapis.com") return b.fontCss ? new Response(b.fontCss, { headers: { "content-type": "text/css; charset=utf-8" } }) : new Response("down", { status: 503 })
   const p = u.pathname
+  // A test's own answer for a call (b.handle returns a JSON body, or undefined to fall through to the fixtures).
+  if (b.handle) {
+    const own = b.handle(method, p, body)
+    if (own !== undefined) return json(own)
+  }
   for (const [prefix, f] of Object.entries(b.fail)) {
     // An entry may be a getter (a failure that answers differently on a later call); undefined means no failure.
     if (f && p.startsWith(prefix)) {
