@@ -7,6 +7,7 @@ import { ClaudeProvider, createClaudeSend } from "../native-ai/providers/claude"
 import { officeEnabled, servedTenants } from "../capabilities/office"
 import { AI_EXECUTION_MODULE } from "../../../modules/ai-execution"
 import { TENANT_MODULE } from "../../../modules/tenant"
+import { getCapability } from "../capabilities"
 
 /**
  * Living Office gates (owner decision 2026-12-03): a platform gate re-checked automatically for each build, a
@@ -123,5 +124,35 @@ describe("living office and paid AI stay separate", () => {
     const base = { ...CLOSED, ...ctlOf() } as Control
     expect(admit({ ...base, allowed_tenants: ["ten_off"] } as Control, { id: "ten_off" }, t, 1, env())).toEqual({ ok: false, reason: "not_activated" })
     expect(admit({ ...base, allowed_tenants: ["ten_real"], office_build_gate: gate("abc1234", false) } as Control, REAL, t, 1, env())).toEqual({ ok: false, reason: "not_activated" })
+  })
+})
+
+describe("ai.routing_policy: cloud for real businesses", () => {
+  const saved = { ...process.env }
+  afterEach(() => { process.env = { ...saved } })
+  const route = async (tenantId: string, control: Partial<Control>, e: Record<string, string> = env()) => {
+    Object.assign(process.env, e)
+    if (!("SEDRA_NATIVE_AI" in e)) delete process.env.SEDRA_NATIVE_AI
+    const c = containerOf(new MemoryLedgerStore(control))
+    return getCapability("ai.routing_policy")!.handler({ container: c, tenantId, actor: {} } as any, { task: "copy", locale: "en", device_model: "device_not_eligible", cloud_requested: true, trigger: "person" } as any) as Promise<any>
+  }
+  const listed = (o: Partial<Control> = {}) => ctlOf({ allowed_tenants: ["ten_real"], ...o })
+
+  it("routes an allowlisted real business to cloud when every control holds", async () => {
+    expect(await route("ten_real", listed())).toMatchObject({ path: "cloud", cloud: { eligible: true, reason: null } })
+  })
+  it("keeps a business off the allowlist deterministic", async () => {
+    expect(await route("ten_qa", listed())).toMatchObject({ path: "deterministic", cloud: { eligible: false, reason: "not_allowed" } })
+  })
+  it("with the environment unset, routing gives disabled_by_environment", async () => {
+    const { SEDRA_NATIVE_AI: _omit, ...noAi } = env()
+    expect(await route("ten_real", listed(), noAi)).toMatchObject({ path: "deterministic", cloud: { eligible: false, reason: "disabled_by_environment" } })
+  })
+  it("stays deterministic without verified credits, without a served office, when suspended, or without ceilings", async () => {
+    expect((await route("ten_real", listed({ period_credit_usd_e4: undefined }))).cloud.reason).toBe("credits_unverified")
+    expect((await route("ten_real", listed({ office_build_gate: gate("other") }))).path).toBe("deterministic")
+    expect((await route("ten_real", listed({ office_activations: {} }))).cloud.reason).toBe("not_activated")
+    expect((await route("ten_sus", listed({ allowed_tenants: ["ten_sus"] }))).path).toBe("deterministic")
+    expect((await route("ten_real", listed({ tenant_ceiling_usd_e4: 0 }))).cloud.reason).toBe("ai_budget_exhausted")
   })
 })
