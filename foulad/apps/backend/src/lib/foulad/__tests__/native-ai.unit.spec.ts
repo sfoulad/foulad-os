@@ -1,4 +1,4 @@
-import { CLOSED, admit, effectiveCap, shouldSuspend, warningLevel, type Control } from "../native-ai/control"
+import { CLOSED, MAX_ALLOWED_TENANTS, admit, effectiveCap, shouldSuspend, warningLevel, type Control } from "../native-ai/control"
 import { executeNative, type RunRequest } from "../native-ai/execute"
 import { MemoryLedgerStore, PgLedgerStore } from "../native-ai/ledger"
 import { costOf, worstCase } from "../native-ai/pricing"
@@ -12,7 +12,8 @@ import { ClaudeProvider, fromClaudeResponse, liveCallBlocked, toClaudeRequest } 
 const ENV = { SEDRA_NATIVE_AI: "enabled", SEDRA_LIVING_OFFICE: "1", FOULAD_BUILD_SHA: "abc1234" }
 const TEST_BIZ = { id: "ten_a", is_test_business: true }
 const ACTIVE = { deployed_sha: "abc1234", core_checks: { passed_at: "2026-11-30T08:00:00Z" }, apple_confirmed_at: "2026-11-30T08:30:00Z", apple_build: "11", owner_approved_by: "user_owner", owner_approved_at: "2026-11-30T09:00:00Z" }
-const OPEN: Partial<Control> = { enabled: true, allowed_tenants: ["ten_a"], office_activations: { ten_a: ACTIVE }, period_credit_usd_e4: 100_000, tenant_ceiling_usd_e4: 100_000, run_ceiling_usd_e4: 5_000 }
+const GATE = { sha: "abc1234", passed: true, checked_at: "2026-12-03T08:00:00Z" }
+const OPEN: Partial<Control> = { enabled: true, allowed_tenants: ["ten_a"], office_activations: { ten_a: ACTIVE }, office_build_gate: GATE, period_credit_usd_e4: 100_000, tenant_ceiling_usd_e4: 100_000, run_ceiling_usd_e4: 5_000 }
 /** A fake that stands in for a real provider (still no network call), to exercise the real-spend ceilings. */
 const RealLike = (script: any = []) => new FakeProvider(script, { simulated: false })
 const NOW = new Date("2026-11-30T09:00:00Z")
@@ -32,14 +33,14 @@ describe("native AI: budget rules (owner parameters)", () => {
     expect(effectiveCap({ ...CLOSED, period_credit_usd_e4: null })).toBeNull() // never assumed
   })
 
-  it("closed by default: environment, runtime switch, allow-list, test business and verified credits are all required", () => {
+  it("closed by default: environment, runtime switch, allow-list, activation and verified credits are all required", () => {
     const t = { platform_committed_usd_e4: 0, tenant_committed_usd_e4: 0 }
     expect(admit(CLOSED, TEST_BIZ, t, 1, {})).toEqual({ ok: false, reason: "disabled_by_environment" })
     expect(admit(CLOSED, TEST_BIZ, t, 1, ENV)).toEqual({ ok: false, reason: "disabled" })
     expect(admit({ ...CLOSED, ...OPEN, allowed_tenants: [] }, TEST_BIZ, t, 1, ENV)).toEqual({ ok: false, reason: "not_allowed" })
-    // NA3: exactly one allow-listed business; a list of two is treated as misconfigured and allows nobody.
-    expect(admit({ ...CLOSED, ...OPEN, allowed_tenants: ["ten_a", "ten_b"] }, TEST_BIZ, t, 1, ENV)).toEqual({ ok: false, reason: "not_allowed" })
-    expect(admit({ ...CLOSED, ...OPEN }, { id: "ten_a", is_test_business: false }, t, 1, ENV)).toEqual({ ok: false, reason: "not_test_business" })
+    // 2026-12-03: an explicit allow-list of businesses (up to MAX_ALLOWED_TENANTS); a longer list is misconfigured and allows nobody.
+    expect(admit({ ...CLOSED, ...OPEN, allowed_tenants: ["ten_a", "ten_b"] }, TEST_BIZ, t, 1, ENV)).toEqual({ ok: true })
+    expect(admit({ ...CLOSED, ...OPEN, allowed_tenants: Array.from({ length: MAX_ALLOWED_TENANTS + 1 }, (_, n) => (n ? `ten_${n}` : "ten_a")) }, TEST_BIZ, t, 1, ENV)).toEqual({ ok: false, reason: "not_allowed" })
     expect(admit({ ...CLOSED, ...OPEN, office_activations: {} }, TEST_BIZ, t, 1, ENV)).toEqual({ ok: false, reason: "not_activated" })
     expect(admit({ ...CLOSED, ...OPEN, period_credit_usd_e4: null }, TEST_BIZ, t, 1, ENV)).toEqual({ ok: false, reason: "credits_unverified" })
     expect(admit({ ...CLOSED, ...OPEN }, TEST_BIZ, t, 1, ENV)).toEqual({ ok: true })
@@ -62,7 +63,7 @@ describe("native AI: budget rules (owner parameters)", () => {
 
   it("actual cost comes from the usage fields times the configured per-model prices", () => {
     const u = { input_tokens: 1_000_000, output_tokens: 100_000, cache_read_input_tokens: 500_000, cache_creation_input_tokens: 0 }
-    expect(costOf("claude-opus-5-5", u)).toBe(40_000 + 20_000 + 2_000) // $4 + $2 + $0.20
+    expect(costOf("claude-opus-5-5", u)).toBe(40_000 + 20_000 + 1_000) // $4 + $2 + $0.10 (cache reads $0.20 per MTok)
     expect(costOf("claude-opus-5-5", u, { "claude-opus-5-5": { input: 5, output: 25, cache_read: 0.5, cache_write: 6.25 } })).toBe(50_000 + 25_000 + 2_500)
     expect(() => costOf("unknown-model", u)).toThrow()
     expect(worstCase("claude-haiku-5-5", 1000, 1000)).toBeGreaterThan(costOf("claude-haiku-5-5", { input_tokens: 1000, output_tokens: 1000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }) - 1)
@@ -192,7 +193,7 @@ describe("native AI: Claude adapter (no client wired)", () => {
 
   it("maps routes to model ids and builds a cache-friendly request (shape to verify)", () => {
     const p = new ClaudeProvider()
-    expect(["default", "cheaper", "cheapest"].map((r) => p.modelFor(r as any))).toEqual(["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"])
+    expect(["default", "complex", "lightweight", "cheaper", "cheapest"].map((r) => p.modelFor(r as any))).toEqual(["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"])
     const body: any = toClaudeRequest({ ...req({ tools: [{ name: "memory.context", description: "Brief", input_schema: { type: "object" } }] }), run_id: "r", tenant_id: "ten_a" } as any, "claude-opus-5-5")
     expect(body).toMatchObject({ model: "claude-opus-5-5", max_tokens: 1000, thinking: { type: "adaptive" }, output_config: { effort: "medium" }, tool_choice: { type: "auto" } })
     expect(body.system[0].cache_control).toEqual({ type: "ephemeral" })

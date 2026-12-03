@@ -1,6 +1,6 @@
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { isTestBusiness } from "../test-business"
-import { admit, eligibility, periodOf, shouldSuspend, warningLevel, type Denial } from "./control"
+import { admit, eligibility, periodOf, shouldSuspend, warningLevel, type BusinessRef, type Denial } from "./control"
 import { PgLedgerStore, type LedgerStore, type RunRow } from "./ledger"
 import { costOf, estimateTokens, worstCase } from "./pricing"
 import { PURPOSES, type AiProvider, type AiResult, type AiTask, type Purpose } from "./types"
@@ -10,7 +10,7 @@ import { PURPOSES, type AiProvider, type AiResult, type AiTask, type Purpose } f
  * from the provider's usage -> suspension check. Every outcome is recorded in the ledger; failures and refusals are
  * returned as they are and the caller falls back to the deterministic Sedra result.
  */
-export type Tenant = { id: string; is_test_business: boolean }
+export type Tenant = BusinessRef
 export type RunRequest = Omit<AiTask, "run_id" | "tenant_id"> & {
   trigger: { type: "person" | "assistant" | "schedule" | "system"; id: string | null }
   assignment_id?: string | null
@@ -97,6 +97,6 @@ export async function nativeAvailability(c: any, tenantId: string, o: { store?: 
   }
   let tenant: any = null
   try { tenant = await c.resolve(TENANT_MODULE).retrieveTenant(tenantId) } catch { /* not found: not allowed */ }
-  const why = eligibility(control, { id: tenantId, is_test_business: isTestBusiness(tenant) }, o.env ?? process.env)
+  const why = eligibility(control, { id: tenantId, is_test_business: isTestBusiness(tenant), suspended: tenant?.status === "suspended" }, o.env ?? process.env)
   return why ? { available: false, reason: why } : { available: true as const, reason: null }
 }

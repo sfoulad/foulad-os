@@ -352,26 +352,26 @@ describe("validate_draft: AI boundaries (security review round 1)", () => {
 /* ------------------------------------------------------------------ routing */
 
 describe("routing policy", () => {
-  const base: RoutingInput = { task: "copy", locale: "en", device_model: "available", cloud_requested: false, trigger: "person", cloud_eligible: false, is_test_business: false }
+  const base: RoutingInput = { task: "copy", locale: "en", device_model: "available", cloud_requested: false, trigger: "person", cloud_eligible: false }
   it("deterministic tasks always stay in Core", () => {
     for (const task of ["pricing", "stock", "scheduling", "calculation", "policy", "validation", "recommendation_selection"] as const) {
-      expect(routeTask({ ...base, task, cloud_requested: true, cloud_eligible: true, is_test_business: true })).toMatchObject({ path: "deterministic", method: "core" })
+      expect(routeTask({ ...base, task, cloud_requested: true, cloud_eligible: true })).toMatchObject({ path: "deterministic", method: "core" })
     }
   })
   it("English drafts go on device when the model is available", () => {
     expect(routeTask(base)).toMatchObject({ path: "on_device", method: "apple_foundation_models", uses_cloud_credits: false, fallback: { method: "curated_template" } })
   })
-  it("Arabic on real businesses means templates, even when the merchant asks for cloud", () => {
+  it("Arabic without cloud eligibility means templates, even when the merchant asks for cloud", () => {
     expect(routeTask({ ...base, locale: "ar", cloud_requested: true, cloud_eligible: false })).toMatchObject({ path: "deterministic", method: "curated_template", reason_code: "arabic_templates_for_real_businesses" })
     // Even a device that claims Arabic support is not used for Arabic.
     expect(routeTask({ ...base, locale: "ar" }).path).toBe("deterministic")
   })
-  it("cloud only for an eligible test business, on a person's request, never from a schedule", () => {
-    const eligible = { ...base, device_model: "device_not_eligible" as const, cloud_eligible: true, is_test_business: true }
+  it("cloud only for a cloud-eligible business (real or test), on a person's request, never from a schedule", () => {
+    const eligible = { ...base, device_model: "device_not_eligible" as const, cloud_eligible: true }
     expect(routeTask({ ...eligible, cloud_requested: true })).toMatchObject({ path: "cloud", uses_cloud_credits: true })
     expect(routeTask({ ...eligible, cloud_requested: false }).path).toBe("deterministic")
     expect(routeTask({ ...eligible, cloud_requested: true, trigger: "schedule" })).toMatchObject({ path: "deterministic", reason_code: "scheduled_never_cloud" })
-    expect(routeTask({ ...eligible, cloud_requested: true, is_test_business: false }).path).toBe("deterministic")
+    expect(routeTask({ ...eligible, cloud_requested: true, cloud_eligible: false })).toMatchObject({ path: "deterministic", reason_code: "on_device_device_not_eligible" })
     expect(routeTask({ ...eligible, locale: "ar", cloud_requested: true }).path).toBe("cloud")
   })
   it("is total and deterministic over every task", () => {

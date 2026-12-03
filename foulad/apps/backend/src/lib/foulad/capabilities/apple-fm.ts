@@ -3,8 +3,9 @@ import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { activeModules } from "../business-modules"
-import { isTestBusiness } from "../test-business"
 import { nativeAvailability } from "../native-ai/execute"
+import { effectiveCap, tenantCeiling } from "../native-ai/control"
+import { ledgerOf, officeEnabled } from "./office"
 import { validateDraft } from "../website"
 import { effectiveAssistedBy } from "./website"
 import { generationSchema } from "../apple-fm/generation-schema"
@@ -65,7 +66,7 @@ defineCapability({
 defineCapability({
   name: "ai.routing_policy",
   title: "Which AI path applies",
-  description: "Deterministic routing for an AI-shaped task: deterministic Core (calculations, pricing, stock, scheduling, policies, validation, recommendation selection), on-device AI (English drafts when the device model is available), cloud AI (eligible test businesses, on a person's request, never scheduled) or curated templates (Arabic on real businesses, no device model).",
+  description: "Deterministic routing for an AI-shaped task: deterministic Core (calculations, pricing, stock, scheduling, policies, validation, recommendation selection), on-device AI (English drafts when the device model is available), cloud AI (businesses on the AI allow-list with verified credits, ceilings, a served office and no suspension, on a person's request, never scheduled) or curated templates (Arabic without cloud eligibility, no device model).",
   action: "read", scope: "platform:read", minRole: "viewer", tenantScoped: true, humanOnly: true, mcpExempt: DEVICE_ONLY,
   input: z.object({
     task: z.enum(ROUTING_TASKS),
@@ -75,10 +76,18 @@ defineCapability({
     trigger: z.enum(["person", "schedule"]).default("person"),
   }).strict(),
   handler: async (ctx, i) => {
-    const tenant = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
-    const native = await nativeAvailability(ctx.container, ctx.tenantId!)
-    const decision = routeTask({ ...i, cloud_eligible: native.available, is_test_business: isTestBusiness(tenant) })
-    return { ...decision, task: i.task, locale: i.locale, cloud: { eligible: native.available, reason: native.reason } }
+    // Real businesses and test businesses alike: cloud only with every spend control in place (native-ai/control.ts
+    // eligibility: env switch, allow-list, not suspended, activation, verified credits) plus a served office and ceilings.
+    const store = ledgerOf(ctx.container)
+    const native = await nativeAvailability(ctx.container, ctx.tenantId!, { store })
+    let cloud: { eligible: boolean; reason: string | null } = { eligible: native.available, reason: native.reason }
+    if (cloud.eligible) {
+      const control = await store.control()
+      if (!(await officeEnabled(ctx))) cloud = { eligible: false, reason: "not_activated" }
+      else if ((effectiveCap(control) ?? 0) <= 0 || (tenantCeiling(control, ctx.tenantId!) ?? 0) <= 0 || control.run_ceiling_usd_e4 <= 0) cloud = { eligible: false, reason: "ai_budget_exhausted" }
+    }
+    const decision = routeTask({ ...i, cloud_eligible: cloud.eligible })
+    return { ...decision, task: i.task, locale: i.locale, cloud }
   },
 })
 

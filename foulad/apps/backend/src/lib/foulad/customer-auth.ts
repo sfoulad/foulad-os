@@ -495,7 +495,8 @@ export const TOKENS_VALID_AFTER = "sedra_tokens_valid_after"
 export async function assertCustomerTokenCurrent(c: C, _customerId: string, authorization?: string) {
   const claims: any = jwt.decode(String(authorization ?? "").replace(/^Bearer\s+/i, "")) ?? {}
   const authIdentityId = typeof claims.auth_identity_id === "string" ? claims.auth_identity_id : null
-  if (!authIdentityId) return
+  // A token without an identity could never be revoked: refuse it (Sedra issues none).
+  if (!authIdentityId) throw new FouladError("unauthenticated", "Please sign in again", { reason: "customer_identity_missing" })
   let auth: any
   try { auth = c.resolve(Modules.AUTH) } catch { return }
   if (!auth?.listAuthIdentities) return

@@ -318,9 +318,9 @@ describe("step-up: SMS ownership alone never authorises account changes or expos
     // The auth identity's method decides sedra_amr (here a phone method), whatever the inbound token claimed; the
     // phone window (sf_since) is kept.
     ;(w.container as any).resolve = ((orig: any) => (k: string) => (k === Modules.AUTH ? { ...orig(k), retrieveAuthIdentity: async () => ({ id: "ai", app_metadata: { customer_id: "cus_me" }, provider_identities: [{ provider: "sedra_phone" }] }) } : orig(k)))(w.container.resolve)
-    const { code } = await startHandoff(w.container, { actor_id: "cus_me", auth_identity_id: "ai" }, "localhost", challenge, 123, 120)
+    const { code } = await startHandoff(w.container, { actor_id: "cus_me", auth_identity_id: "ai" }, "localhost", challenge, 123, 120, `Bearer ${jwt.sign({ auth_identity_id: "ai" }, "t")}`)
     expect((jwt.decode((await exchangeHandoff(w.container, "local", code, "v".repeat(43), "localhost")).token) as any)).toMatchObject({ auth_time: 123, sedra_amr: "phone", sf_since: 120 })
-    const g = await startHandoff(w.container, { actor_id: "cus_me", auth_identity_id: "ai" }, "localhost", challenge, 456, null)
+    const g = await startHandoff(w.container, { actor_id: "cus_me", auth_identity_id: "ai" }, "localhost", challenge, 456, null, `Bearer ${jwt.sign({ auth_identity_id: "ai" }, "t")}`)
     expect((jwt.decode((await exchangeHandoff(w.container, "local", g.code, "v".repeat(43), "localhost")).token) as any)).toMatchObject({ auth_time: 456, sedra_amr: "phone", sf_since: 456 })
   })
   it("a phone session cannot link, unlink, change name, delete the account or claim orders: 403 step_up_required with the strong methods", async () => {
