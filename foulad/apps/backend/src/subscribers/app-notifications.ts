@@ -5,6 +5,7 @@ import { TenantScope } from "../lib/foulad/scope"
 import { specialistForCapability } from "../lib/foulad/office"
 import { TENANT_MODULE } from "../modules/tenant"
 import { MARKETPLACE_MODULE } from "../modules/marketplace"
+import { currencyDecimals } from "../lib/foulad/money-precision"
 
 /** Push notifications to the Foulad app. Best-effort: failures never affect the business operation. */
 export default async function appNotifications({ event, container }: SubscriberArgs<any>) {
@@ -28,13 +29,13 @@ export default async function appNotifications({ event, container }: SubscriberA
       if (!tenantId) return
       const t = await tenants.retrieveTenant(tenantId)
       const members = await tenants.listTenantMembers({ tenant_id: tenantId, actor_type: "user", role: ["manager", "owner"] }, { take: 200 })
-      await notifyUsers(container, members.filter((m: any) => !m.vendor_id).map((m: any) => m.actor_id), { title: `${t.name}: new order #${o.display_id}`, body: `${Number(o.total).toFixed(3)} ${String(o.currency_code).toUpperCase()}`, data: { type: "order", order_id: o.id, tenant_id: tenantId } })
+      await notifyUsers(container, members.filter((m: any) => !m.vendor_id).map((m: any) => m.actor_id), { title: `${t.name}: new order #${o.display_id}`, body: `${Number(o.total).toFixed(currencyDecimals(o.currency_code))} ${String(o.currency_code).toUpperCase()}`, data: { type: "order", order_id: o.id, tenant_id: tenantId } })
       if (t.mode === "marketplace") {
         await new Promise((r) => setTimeout(r, 1500)) // let the split subscriber create vendor shares
         const shares = await (container.resolve(MARKETPLACE_MODULE) as any).listVendorOrders({ order_id: o.id }, { take: 50 })
         for (const s of shares) {
           const vm = members.filter((m: any) => m.vendor_id === s.vendor_id).map((m: any) => m.actor_id)
-          await notifyUsers(container, vm, { title: `New order #${o.display_id}`, body: `Your items: ${Number(s.subtotal).toFixed(3)} ${String(s.currency_code).toUpperCase()}`, data: { type: "order", order_id: o.id, tenant_id: tenantId } })
+          await notifyUsers(container, vm, { title: `New order #${o.display_id}`, body: `Your items: ${Number(s.subtotal).toFixed(currencyDecimals(s.currency_code))} ${String(s.currency_code).toUpperCase()}`, data: { type: "order", order_id: o.id, tenant_id: tenantId } })
         }
       }
     }

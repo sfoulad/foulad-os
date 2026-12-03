@@ -1,7 +1,10 @@
 /** VAT display: offline, pure. A VAT line only when the cart or order carries VAT; VAT wording only for registered businesses. */
 import test from "node:test"
 import assert from "node:assert/strict"
-import { cartTotalsNote, showsVat, totalsLines } from "../src/totals.ts"
+import { load } from "./helpers/harness.mjs"
+
+// Bundled (totals.ts imports the shared currency table), so extensionless imports resolve.
+const { cartTotalsNote, showsVat, totalsLines } = await load("totals.ts")
 
 test("a VAT line only when tax_total > 0", () => {
   assert.equal(showsVat({ tax_total: 0.55 }), true)

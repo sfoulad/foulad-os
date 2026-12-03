@@ -16,6 +16,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TenantScope } from "../scope"
 import { stableHash } from "../keys"
 import { assertPriceUnchangedSinceRequest } from "../price-approval"
+import { assertChangedCurrencyPrecision } from "../money-precision"
 
 /**
  * Sedra Bookings capabilities (module "reservations"). One implementation serves the Sedra app (invoke),
@@ -117,6 +118,19 @@ defineCapability({
 })
 
 /** The money terms customers pay for a service (compared for approval and re-checked when it runs). */
+/**
+ * Price, fixed deposit and fixed cancellation fee of a service being written, against the service currency
+ * (`i.currency_code`, else the stored one on update, else bhd on create). Percent values are not money. On update a
+ * value equal to the stored one is not being changed, so a legacy over-precise value never blocks an unrelated edit;
+ * when the currency itself changes, every amount is re-validated.
+ */
+export function assertServiceMoney(i: any, stored?: any) {
+  const currency = i.currency_code ?? stored?.currency_code ?? "bhd"
+  const same = stored && currency === (stored.currency_code ?? "bhd")
+    assertChangedCurrencyPrecision(Number(i.price), same ? Number(stored.price) : null, currency, "price")
+  if (i.deposit?.type === "fixed") assertChangedCurrencyPrecision(i.deposit.value, same && stored.deposit?.type === "fixed" ? stored.deposit.value : null, currency, "deposit.value")
+  if (i.cancellation_policy?.fee_type === "fixed") assertChangedCurrencyPrecision(i.cancellation_policy.fee_value, same && stored.cancellation_policy?.fee_type === "fixed" ? stored.cancellation_policy.fee_value : null, currency, "cancellation_policy.fee_value")
+}
 const moneyTerms = (x: any) => ({ price: Number(x.price), currency_code: x.currency_code ?? "bhd", tax_inclusive: x.tax_inclusive ?? true, deposit: x.deposit ?? null, cancellation_policy: x.cancellation_policy ?? null })
 /** Customers can book it: active and offered online or on the marketplace (model defaults: active, online). */
 const serviceVisible = (x: any) => (x.status ?? "active") === "active" && ((x.online_bookable ?? true) === true || x.marketplace_visible === true)
@@ -133,7 +147,7 @@ defineCapability({
   input: z.object({
     id: id("bsvc").optional(), ...localized, description: z.string().max(4000).optional(), description_ar: z.string().max(4000).optional(),
     category: z.string().max(80).optional(), images: z.array(z.string().url()).max(10).optional(),
-    price: money, currency_code: z.enum(["bhd", "usd", "sar", "aed", "kwd", "qar", "omr"]).default("bhd"), tax_inclusive: z.boolean().optional(),
+    price: money, currency_code: z.enum(["bhd", "usd", "sar", "aed", "kwd", "qar", "omr"]).optional().describe("Defaults to bhd when creating; an update keeps the stored currency unless this is sent"), tax_inclusive: z.boolean().optional(),
     duration_min: z.number().int().min(5).max(24 * 60), prep_min: z.number().int().min(0).max(240).optional(), cleanup_min: z.number().int().min(0).max(240).optional(), buffer_min: z.number().int().min(0).max(240).optional(),
     slot_interval_min: z.number().int().min(5).max(240).optional(), min_notice_min: z.number().int().min(0).max(43200).optional(), max_advance_days: z.number().int().min(1).max(365).optional(),
     location_ids: z.array(id("bloc")).min(1).max(50), staff_ids: z.array(id("bstf")).max(200).nullable().optional(),
@@ -157,22 +171,26 @@ defineCapability({
   } },
   preview: async (ctx, i) => {
     const cur = i.id ? await storedService(ctx, i.id) : null
+    assertServiceMoney(i, cur)
     return {
-      would: i.id ? "update" : "create", payment_plan: paymentPlan({ price: i.price, deposit: i.deposit, currency_code: i.currency_code }),
+      would: i.id ? "update" : "create", payment_plan: paymentPlan({ price: i.price, deposit: i.deposit, currency_code: i.currency_code ?? cur?.currency_code ?? "bhd" }),
       ...(cur ? { money: { old: moneyTerms(cur), new: moneyTerms({ ...cur, ...definedOnly(i) }) }, visible: { old: serviceVisible(cur), new: serviceVisible({ ...cur, ...definedOnly(i) }) }, price_check: moneyTerms(cur) } : { visible: { new: serviceVisible(i) } }),
     }
   },
   handler: async (ctx, i) => {
     await owned(ctx, "BookingLocation", i.location_ids)
     if (i.staff_ids?.length) await owned(ctx, "BookingStaff", i.staff_ids)
-    const data: any = { ...i, price: String(i.price) }
+    // No currency in an update means "keep the stored one": the key is left out so it is never overwritten.
+    const data: any = { ...definedOnly(i), price: String(i.price) }
     if (i.id) {
       await owned(ctx, "BookingService", [i.id])
       const cur = await storedService(ctx, i.id)
+      assertServiceMoney(i, cur)
       if (cur) await assertPriceUnchangedSinceRequest(ctx, "bookings.services.upsert", moneyTerms(cur))
       return serviceOut(await svcOf(ctx).updateBookingServices(data))
     }
-    return serviceOut(await svcOf(ctx).createBookingServices({ ...data, tenant_id: ctx.tenantId }))
+    assertServiceMoney(i, null)
+    return serviceOut(await svcOf(ctx).createBookingServices({ ...data, currency_code: i.currency_code ?? "bhd", tenant_id: ctx.tenantId }))
   },
 })
 

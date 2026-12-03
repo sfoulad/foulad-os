@@ -7,7 +7,7 @@ import { FouladError } from "../errors"
 import { ensurePlatformBase } from "../provision"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { assertPriceUnchangedSinceRequest } from "../price-approval"
-import { hasAtMostDecimals } from "../money-precision"
+import { MAX_CURRENCY_DECIMALS, assertChangedCurrencyPrecision, assertCurrencyPrecision, hasAtMostDecimals } from "../money-precision"
 
 /**
  * Delivery options and pickup points a business offers at checkout (Medusa shipping options on the business's
@@ -15,7 +15,8 @@ import { hasAtMostDecimals } from "../money-precision"
  * is a pickup option with an address; stock still ships from the business's stock location, so checkout and
  * inventory are unchanged. Disabled options are kept but hidden from checkout.
  */
-const Amount = z.number().min(0).max(1000).refine((n) => hasAtMostDecimals(n, 3), "At most 3 decimals")
+const Amount = z.number().min(0).max(1000).refine((n) => hasAtMostDecimals(n, MAX_CURRENCY_DECIMALS), `At most ${MAX_CURRENCY_DECIMALS} decimals`)
+export const assertFeePrecision = (amount: number | undefined, currency: string) => assertCurrencyPrecision(amount, currency, "amount")
 const Text = (max: number) => z.string().trim().min(1).max(max)
 const Pickup = z.object({
   name: Text(80),
@@ -140,7 +141,10 @@ defineCapability({
   }).strict(),
   // An enabled option is a new fee customers can pick at once (create-then-swap, MCP-S-02 review). Disabled ones stay free.
   apiClientApproval: { reason: "adding an enabled delivery option", when: (_ctx, i) => i.enabled === true },
-  preview: async (_ctx, i) => ({ will_create: { kind: i.kind, name: i.name, amount: i.amount, enabled: i.enabled, pickup: i.pickup ?? null } }),
+  preview: async (ctx, i) => {
+    assertFeePrecision(i.amount, (await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId)).default_currency_code ?? "bhd")
+    return { will_create: { kind: i.kind, name: i.name, amount: i.amount, enabled: i.enabled, pickup: i.pickup ?? null } }
+  },
   handler: async (ctx, i) => {
     if (i.kind === "pickup" && !i.pickup) throw new FouladError("invalid_input", "A pickup point needs its address (pickup.name and pickup.address)")
     if (i.kind === "delivery" && i.pickup) throw new FouladError("invalid_input", "Only pickup points take an address")
@@ -150,6 +154,7 @@ defineCapability({
     if (zone.option_ids.length >= 30) throw new FouladError("invalid_input", "A business can have at most 30 delivery options")
     const { shippingProfile } = await ensurePlatformBase(ctx.container)
     const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId)
+    assertFeePrecision(i.amount, t.default_currency_code ?? "bhd")
     const code = `${t.handle}-${i.kind}-${Date.now().toString(36)}`
     const { result } = await createShippingOptionsWorkflow(ctx.container).run({
       input: [{
@@ -198,6 +203,7 @@ defineCapability({
     const o = await optionOfTenant(ctx, i.id)
     const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId)
     const cur = view(o, t.default_currency_code ?? "bhd")
+    assertChangedCurrencyPrecision(i.amount, cur.amount, t.default_currency_code ?? "bhd")
     return {
       option_id: o.id, current: { name: o.name, amount: cur.amount, enabled: cur.enabled }, changes: Object.fromEntries(Object.entries(i).filter(([k]) => k !== "id")),
       ...(i.amount !== undefined ? { fee: { currency_code: cur.currency_code, old_amount: cur.amount, new_amount: i.amount }, price_check: { currency_code: cur.currency_code, amount: cur.amount } } : {}),
@@ -207,6 +213,7 @@ defineCapability({
     const o = await optionOfTenant(ctx, i.id)
     const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId)
     const cur = view(o, t.default_currency_code ?? "bhd")
+    assertChangedCurrencyPrecision(i.amount, cur.amount, t.default_currency_code ?? "bhd")
     if (i.amount !== undefined) await assertPriceUnchangedSinceRequest(ctx, "delivery.options.update", { currency_code: cur.currency_code, amount: cur.amount })
     if (i.pickup && cur.kind !== "pickup") throw new FouladError("invalid_input", "Only pickup points take an address")
     const data = { ...(o.data ?? {}) }
