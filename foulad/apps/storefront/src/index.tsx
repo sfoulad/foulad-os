@@ -18,7 +18,8 @@ import { storeAccountRoutes, addressLine, HUB } from "./account"
 import { customerAuthV2 } from "./sign-in-methods"
 import { cookieMaxAge, isV2Token, rollSession, supersededBySignOut, SIGNED_OUT_COOKIE } from "./session"
 import { revokeSessionsBestEffort, setsSessionCookie, STORE_SESSION_COOKIES, waitUntilOf } from "./sign-out"
-import { v2Text } from "./signin-ui"
+import { CheckoutSignIn, SIGNIN_CSS, v2Text } from "./signin-ui"
+import { raw } from "hono/html"
 import { reconfirmCookie, reconfirmNotice, RECONFIRM_REASONS } from "./reconfirm"
 import { safeLocalPath } from "./safe-path"
 import { checkoutNotice } from "./checkout-notice"
@@ -770,17 +771,22 @@ app.get("/checkout", async (c) => {
   const changed = v2 ? reconfirmNotice(getCookie(c, "fos_reconfirm"), ctx.locale) : null
   if (changed) deleteCookie(c, "fos_reconfirm", { path: "/" })
   const vt = v2Text(ctx.locale)
+  // The Sedra sign-in standard (owner, 2026-12-03): with customer authentication v2, a shopper who is not signed in sees the
+  // live methods (mobile number, Google, Apple) right here; the guest form follows only when the cart's policy allows guests.
+  const live = policy?.sign_in_methods ?? {}
+  const signInHere = v2 && !ctx.loggedIn && !!(live.phone || live.google || live.apple)
   return c.html(
     <Layout ctx={ctx} title={`${ctx.t.checkout} · ${ctx.tenant.name}`} noindex>
       <h1 class="co-title">{ctx.t.checkout}</h1>
       {err && notice.block ? <div class="alert">{err}</div> : null}
-      {notice.message ? <div class="alert info" role="status" id="co-auth">{notice.message}{notice.signIn ? <> <a href="/account/login?next=%2Fcheckout">{ctx.t.sign_in}</a></> : null}{notice.verify ? <> <a href="/account/login?next=%2Fcheckout">{ctx.t.verify_contact}</a></> : null}{notice.register ? <> <a href="/account/register?next=%2Fcheckout">{ctx.t.create_account}</a></> : null}</div> : null}
+      {signInHere ? <><style>{raw(SIGNIN_CSS)}</style><CheckoutSignIn t={vt} methods={live} next="/checkout" guest={notice.guestAllowed && !notice.block} /></> : null}
+      {notice.message ? <div class="alert info" role="status" id="co-auth">{notice.message}{notice.signIn && !signInHere ? <> <a href="/account/login?next=%2Fcheckout">{ctx.t.sign_in}</a></> : null}{notice.verify ? <> <a href="/account/login?next=%2Fcheckout">{ctx.t.verify_contact}</a></> : null}{notice.register ? <> <a href="/account/register?next=%2Fcheckout">{ctx.t.create_account}</a></> : null}</div> : null}
       <div class="two co">
         <div>
           {notice.block ? null : <>
           <Sec n={1} title={ctx.t.customer_delivery} summary={done1 ? `${st.name} · ${cart.email} · ${st.mode === "pickup" ? ctx.t.store_pickup : ctx.t.delivery}` : undefined}>
             <form method="post" action="/checkout/details" class="stack">
-              {!ctx.loggedIn && notice.guestAllowed ? <p class="small"><a href="/account/login?next=%2Fcheckout">{ctx.t.sign_in}</a> {ctx.t.or_guest}</p> : null}
+              {!ctx.loggedIn && notice.guestAllowed && !signInHere ? <p class="small"><a href="/account/login?next=%2Fcheckout">{ctx.t.sign_in}</a> {ctx.t.or_guest}</p> : null}
               <label for="nm">{ctx.t.full_name}</label><input id="nm" name="name" required autocomplete="name" value={st.name ?? pName} />
               <label for="ph">{ctx.t.mobile}</label><input id="ph" name="phone" type="tel" required autocomplete="tel" value={st.phone ?? profile?.phone ?? "+973"} />
               <label for="em">{ctx.t.email}</label><input id="em" name="email" type="email" required autocomplete="email" value={cart.email ?? profile?.email ?? ""} />
