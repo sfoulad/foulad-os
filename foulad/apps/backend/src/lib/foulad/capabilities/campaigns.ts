@@ -23,7 +23,7 @@ const peopleDecide = { reason: "Cancelling or retrying a campaign is a person's 
 
 defineCapability({
   name: "calendar.upcoming", title: "Upcoming commerce events",
-  description: "Upcoming national, religious and commercial events (GCC-first) and the business's own events for a period (default: the next 120 days), in the business's preferred countries or one country. Each item has its dates, local timezone, campaign window (starts_at, ends_at), status (confirmed, tentative or cancelled; Hijri dates are tentative until confirmed), tier, days_until and suggested campaign packs.",
+  description: "Upcoming national, religious and commercial events (GCC-first) and the business's own events for a period (default: the next 120 days), in the business's preferred countries or one country. Each item has its dates, local timezone, campaign window (starts_at, ends_at), status (confirmed, tentative or cancelled; Hijri dates are tentative until confirmed), tier, days_until and suggested campaign packs. For the business's own events, event_id is the id that calendar.events.create returns and calendar.events.delete accepts (null for Sedra's events and the business anniversary).",
   action: "read", minRole: "viewer", ...common,
   input: z.object({ from: day.optional(), to: day.optional(), country: z.enum(["BH", "SA", "AE", "KW", "QA", "OM"]).optional() }).strict(),
   handler: async (ctx, i) => upcoming(ctx.container, ctx.tenantId!, i),
