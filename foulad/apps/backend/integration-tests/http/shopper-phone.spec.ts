@@ -336,7 +336,7 @@ medusaIntegrationTestRunner({
         expect(jwt.decode(refreshed.data.token)).toMatchObject({ sf_since: (jwt.decode(phoneTok) as any).sf_since })
         const verifier = crypto.randomBytes(32).toString("base64url")
         const challenge = crypto.createHash("sha256").update(verifier).digest("base64url")
-        const ho = await startHandoff(c, { actor_id: cid, auth_identity_id: phoneAi }, "localhost", challenge, Math.floor(Date.now() / 1000))
+        const ho = await startHandoff(c, { actor_id: cid, auth_identity_id: phoneAi }, "localhost", challenge, Math.floor(Date.now() / 1000), null, `Bearer ${phoneTok}`)
         const store: any = jwt.decode((await exchangeHandoff(c, "local", ho.code, verifier, "localhost")).token)
         expect(store).toMatchObject({ sedra_amr: "phone", sf_since: expect.any(Number) })
       })
