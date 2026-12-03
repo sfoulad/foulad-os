@@ -1,5 +1,10 @@
 # Sedra changelog
 
+## Unreleased (specialist identity alignment, owner decision 2026-12-02; additive)
+
+- Core: permanent default AI Workforce identities (keys unchanged): manager Khalid "Business Operations Manager" / «مدير العمليات», sales Sara, finance Zain, inventory Ali "Operations & Inventory" / «العمليات والمخزون», support Maryam, marketing Noor. Only those two role titles changed; names, keys, looks and stored per-business personalisation are untouched (no migration).
+- Core, additive: `availability` on each specialist identity (`office.personalisation.get`, `office.feed`, `workforce.specialists.status`): `{ reachable: "24/7", visual_presence: "business_hours" | "always" }`; only `manager` follows business hours for visual presence. Docs: stale Noor/Maryam statement in the Intelligent Commerce Engine spec corrected.
+
 ## Unreleased (storefront: account and QA form posts no longer refused as cross-site)
 
 - Storefront: account hub pages and QA-link responses now send `Referrer-Policy: same-origin` instead of `no-referrer`. With `no-referrer`, spec-following browsers (Safari on iPhone) send `Origin: null` on same-origin form POSTs, and the CSRF check refused them ("Cross-site request blocked"): sending a phone sign-in code, verifying it, and other account forms. The CSRF check is unchanged and still refuses `Origin: null`; the QA link still never leaves sedra.one in a Referer.

@@ -48,7 +48,7 @@ describe("Living Workforce skills (registry)", () => {
       expect(() => assertLeastPrivilege({ ...base, key: "x", capabilities: [bad] })).toThrow()
     }
     const a = specialistActor("ten_1", base)
-    expect(a).toEqual({ type: "system", id: "sedra_workforce:ten_1:inventory", name: "Sedra workforce: Inventory", scopes: ["reports:read", "memory:write"], platformAdmin: false, memberships: { ten_1: "operator" } })
+    expect(a).toEqual({ type: "system", id: "sedra_workforce:ten_1:inventory", name: "Sedra workforce: Operations & Inventory", scopes: ["reports:read", "memory:write"], platformAdmin: false, memberships: { ten_1: "operator" } })
   })
 
   it("no skill declares a capability outside what it needs (wave 1 reads + task creation only)", () => {
