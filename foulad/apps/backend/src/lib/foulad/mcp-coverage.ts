@@ -46,7 +46,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "PATCH media/[id]": { capability: "media.update" }, "POST media/[id]": { capability: "media.update" }, "DELETE media/[id]": { capability: "media.delete" },
   "POST media/cleanup/preview": { capability: "media.unused" },
   "GET modules": { capability: "business.modules.list" }, "POST modules/[module]": { exempt: EX.modules },
-  "GET payments/accounts": { capability: "payments.accounts.list" }, "POST payments/accounts": { exempt: EX.gatewayCreds },
+  "GET payment-providers": { exempt: "Static gateway catalog and form metadata for the Sedra app connect form; no business data." }, "GET payments/accounts": { capability: "payments.accounts.list" }, "POST payments/accounts": { exempt: EX.gatewayCreds },
   "POST payments/accounts/[id]": { exempt: EX.gatewayCreds }, "POST payments/accounts/[id]/disable": { exempt: EX.gatewayCreds }, "POST payments/accounts/[id]/enable": { exempt: EX.gatewayCreds },
   "GET payments/accounts/[id]/events": { capability: "payments.accounts.list" }, "POST payments/accounts/[id]/remove": { exempt: EX.gatewayCreds }, "POST payments/accounts/[id]/verify": { exempt: EX.gatewayCreds },
   "GET payments/offline-methods": { capability: "payments.offline_methods.get" }, "POST payments/offline-methods": { capability: "payments.offline_methods.set" },

@@ -9,7 +9,10 @@ import type {
 import { gatewayOf, sanitizeDetail, stableRef, type GatewayStatus, type Mode } from "../../lib/foulad/gateways"
 import { rootContainer } from "../../lib/foulad/root-container"
 import { checkoutBlockedFor, providerOf } from "../../lib/foulad/payment-providers"
+import { FouladError } from "../../lib/foulad/errors"
 import { assertNotRealSandbox, assertNotTestLive } from "../../lib/foulad/sandbox-only"
+import { assertLiveAmountWithinCap, auditLiveSession, liveBusinessAllowed } from "../../lib/foulad/live-payments"
+import { TENANT_MODULE } from "../../modules/tenant"
 import { OFFLINE_METHOD_IDS, assertCheckoutMethod } from "../../lib/foulad/offline-payments"
 import {
   PUBLIC_API, accountById, assertReturnUrl, credentialsOf, enabledAccount, lastReturn, liveAllowed, recordEvent, recordEventOnce, sessionEvents, sessionOf, tenantName, tenantOfSession,
@@ -63,6 +66,10 @@ function make(gatewayId: "tap" | "credimax" | "benefit", mode: Mode) {
       const tenantId = await tenantOfSession(c, sessionId)
       // S4 at the point of use: a test business never starts a live gateway payment (fails closed).
       await assertNotTestLive(c, tenantId, mode)
+      // D18: live also needs the business on SEDRA_LIVE_PAYMENTS_BUSINESSES (checked again here, not only at account enable).
+      if (mode === "live" && !liveBusinessAllowed(await c.resolve(TENANT_MODULE).retrieveTenant(tenantId))) {
+        throw new FouladError("forbidden", "Live payment processing is not authorized for this business", { reason: "live_payments_not_authorized" })
+      }
       // ...and a real business never starts a sandbox gateway payment (a test card would "pay" a real order).
       await assertNotRealSandbox(c, tenantId, mode)
       const account = await enabledAccount(c, tenantId, gatewayId, mode)
@@ -71,6 +78,11 @@ function make(gatewayId: "tap" | "credimax" | "benefit", mode: Mode) {
       const amount = num(input.amount)
       if (!(amount > 0)) throw fail("Invalid payment amount")
       const currency = String(input.currency_code).toLowerCase()
+      if (mode === "live") {
+        // D18: per-transaction cap (fails closed when unset) and an audit row, both before the gateway is called.
+        const cap = assertLiveAmountWithinCap(amount, currency)
+        await auditLiveSession(c, tenantId, { gateway: gatewayId, amount, currency, cap, session_id: sessionId })
+      }
       const customer: any = (input.context as any)?.customer ?? {}
       const r = await this.gw.createCheckout(creds, mode, {
         reference: sessionId, amount, currency,
