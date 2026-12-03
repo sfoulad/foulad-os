@@ -12,7 +12,7 @@ import { brandingContrastIssues } from "./apple-fm/contract"
 import { AI_SITE_KEYS, PROFILE_OWNED_BRANDING_KEYS, PROFILE_OWNED_SITE_KEYS, CampaignOverlayDraft, CopyDraft, accentReadable, isAiAssisted, type AssistedBy, type GenerationTarget } from "./apple-fm/shapes"
 import { aiLinkIssues, imageUrlIssues, referenceIssues, resolveMediaIds } from "./apple-fm/resolve"
 import { availabilityView, publishedStateOf } from "./website-availability"
-import { LATEST, MANIFESTS, legacyTheme, manifestOf, manifestRender, resolveSite, validateStarterSections, type LegacyTheme, type PublicSite, type SiteOverlay } from "./themes"
+import { LATEST, MANIFESTS, legacyTheme, manifestOf, manifestRender, presetOf, resolveSite, sedraBranding, validateStarterSections, type LegacyTheme, type PublicSite, type SiteOverlay } from "./themes"
 
 /**
  * Merchant websites: configuration-driven (validated sections, no custom code), rendered by the shared storefront.
@@ -40,20 +40,24 @@ const SectionStyle = z.object({
   animation: z.enum(SECTION_ANIMATIONS).optional(),
 }).strict()
 const sid = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/)
-const common = { id: sid.optional(), anchor: z.string().regex(/^[a-z0-9-]{1,40}$/).optional(), style: SectionStyle.optional() }
+const common = {
+  id: sid.optional(), anchor: z.string().regex(/^[a-z0-9-]{1,40}$/).optional(), style: SectionStyle.optional(),
+  // Added 2026-12-02 (additive, Website Studio): a hidden section stays in the configuration and is not rendered.
+  hidden: z.boolean().optional().describe("true hides the section on the storefront without deleting it"),
+}
 const sec = <T extends z.ZodRawShape>(type: string, shape: T) => z.object({ type: z.literal(type), ...common, ...shape }).strict()
 const Cta = z.object({ label: L(40), href }).strict()
 const Img = z.object({ url: httpsUrl, alt: L(200).optional() }).strict()
 export const FEATURE_ICONS = ["delivery", "pickup", "payment", "quality", "gift", "leaf", "star", "heart", "clock", "shield", "chat", "location", "coffee", "sparkle"] as const
 
 export const Section = z.discriminatedUnion("type", [
-  sec("hero", { title: L(120), subtitle: L(300).optional(), eyebrow: L(60).optional(), image_url: httpsUrl.optional(), image_alt: L(200).optional(), layout: z.enum(["center", "split", "overlay"]).optional(), cta: Cta.optional(), cta_secondary: Cta.optional() }),
+  sec("hero", { title: L(120), subtitle: L(300).optional(), eyebrow: L(60).optional(), image_url: httpsUrl.optional(), image_mobile_url: httpsUrl.optional().describe("Portrait crop shown on phones (Sedra theme); image_url is the wide crop"), image_alt: L(200).optional(), layout: z.enum(["center", "split", "overlay"]).optional(), cta: Cta.optional(), cta_secondary: Cta.optional() }),
   sec("announcement", { text: L(200) }),
   sec("product_collection", { title: L(80).optional(), subtitle: L(200).optional(), category_id: id.optional(), product_ids: z.array(id).max(48).optional(), limit: z.number().int().min(1).max(48).default(12), layout: z.enum(["grid", "carousel"]).optional(), cta: Cta.optional(), filter: z.enum(["in_stock"]).optional().describe("in_stock: show only products with stock available now (read live; the section is hidden when none are)") }),
   sec("service_list", { title: L(80).optional(), service_ids: z.array(id).max(48).optional(), limit: z.number().int().min(1).max(48).default(12) }),
   sec("booking_cta", { title: L(80), text: L(300).optional(), service_id: id.optional() }),
   sec("text", { title: L(120).optional(), body: L(5000) }),
-  sec("image_banner", { image_url: httpsUrl, alt: L(200).optional(), href: href.optional(), title: L(120).optional(), subtitle: L(200).optional() }),
+  sec("image_banner", { image_url: httpsUrl, image_mobile_url: httpsUrl.optional().describe("Portrait or square crop shown on phones (Sedra theme)"), alt: L(200).optional(), href: href.optional(), title: L(120).optional(), subtitle: L(200).optional() }),
   sec("locations", { title: L(80).optional() }),
   sec("contact", { title: L(80).optional() }),
   sec("faq", { title: L(80).optional(), items: z.array(z.object({ q: L(200), a: L(2000) }).strict()).max(30) }),
@@ -80,6 +84,12 @@ export const SiteConfig = z.object({
     type_scale: z.enum(["compact", "comfortable", "large"]).optional(),
     motion: z.enum(["none", "subtle", "expressive"]).optional(),
     header: z.object({ style: z.enum(["solid", "light", "transparent"]).optional(), sticky: z.boolean().optional(), centered: z.boolean().optional() }).strict().optional(),
+    // Added 2026-12-02 (additive, Website Studio tokens): section rhythm, and the artwork set of the Sedra theme.
+    spacing: z.enum(["compact", "comfortable", "spacious"]).optional().describe("Gap between sections (Sedra theme)"),
+    art: z.enum(["retail", "cafe", "beauty", "services", "fashion"]).optional().describe("Artwork set for the hero, product placeholders and empty states (Sedra theme)"),
+    // Added 2026-12-02 (additive, optional): colour appearance and the logo for dark surfaces. Absent = light (the earlier automatic dark palette is gone).
+    appearance: z.enum(["light", "dark", "system"]).optional().describe("Colour appearance of the storefront. Absent means light. system follows the shopper's device setting; dark is always dark. There is no shopper-facing toggle."),
+    logo_dark: httpsUrl.nullable().optional().describe("Logo for dark surfaces (media library URL, same shape as logo_url). Used when the storefront is dark; without it the regular logo is shown on a light plate"),
   }).strict(),
   announcement: L(200).nullable().optional(),
   seo: z.object({ title: L(70).optional(), description: L(160).optional(), image_url: httpsUrl.optional() }).strict().default({}),
@@ -87,6 +97,8 @@ export const SiteConfig = z.object({
   social: z.array(z.object({ network: z.enum(["instagram", "x", "facebook", "tiktok", "snapchat", "youtube", "linkedin", "whatsapp"]), url: httpsUrl }).strict()).max(10).default([]),
   navigation: z.object({ header: z.array(NavItem).max(12).default([]), footer: z.array(NavItem).max(20).default([]) }).strict().default({ header: [], footer: [] }),
   footer: z.object({ text: L(300).optional(), show_locations: z.boolean().default(true) }).strict().default({ show_locations: true }),
+  // Added 2026-12-02 (additive, optional): how the storefront treats products that cannot be bought now. Absent = show (the earlier behaviour).
+  catalog: z.object({ unavailable_products: z.enum(["hide", "end", "show"]).optional().describe("hide: sold-out products are left out of listings, search, rails and recommendations. end: they are listed after available ones everywhere. show (default when absent): the earlier behaviour (available first in listings, merchant order in hand-picked collections). A direct product URL always works and shows the sold-out state; checkout always refuses unavailable stock.") }).strict().optional(),
   home: z.object({ sections: z.array(Section).max(30) }).strict(),
   pages: z.array(z.object({ slug: z.string().regex(/^[a-z0-9-]{1,60}$/), title: L(80), sections: z.array(Section).max(30), seo: z.object({ title: L(70).optional(), description: L(160).optional() }).strict().optional() }).strict()).max(30).default([]),
 }).strict()
@@ -104,6 +116,8 @@ export const THEMES: Theme[] = LATEST.map(legacyTheme)
 // Every starter section must be a valid section, and every theme may only list known section types (boot check).
 validateStarterSections(MANIFESTS, Section)
 for (const t of THEMES) for (const s of t.sections) if (!ALL.includes(s)) throw new Error(`Theme ${t.id} lists an unknown section type "${s}"`)
+/** The theme every new website starts from. */
+export const DEFAULT_THEME_ID = "sedra"
 export const themeOf = (id: string) => THEMES.find((t) => t.id === id)
 const SECTION_MODULE: Record<string, string> = { product_collection: "commerce.physical", service_list: "reservations", booking_cta: "reservations" }
 
@@ -114,6 +128,12 @@ function defaultConfig(t: any, theme: Theme): SiteConfigT {
   if (theme.modules.includes("commerce.physical")) sections.push({ type: "product_collection", limit: 12 } as any)
   if (theme.modules.includes("reservations")) sections.push({ type: "service_list", limit: 12 } as any, { type: "booking_cta", title: { en: "Book an appointment", ar: "احجز موعدًا" } } as any)
   sections.push({ type: "contact" } as any)
+  // The Sedra theme brings its own tokens (neutral base, the industry accent and artwork); the draft builder
+  // (website-templates.ts) fills the rest from the business's real data.
+  if (theme.id === DEFAULT_THEME_ID) {
+    const b = sedraBranding(presetOf(t.industry))
+    return SiteConfig.parse({ branding: { store_name: name, ...b }, announcement: c.announcement ?? null, seo: c.seo_description ? { description: c.seo_description } : {}, home: { sections } })
+  }
   return SiteConfig.parse({
     branding: { store_name: name, colors: { ...theme.defaults.colors, ...(t.theme?.colors ?? {}) }, radius: t.theme?.radius ?? theme.defaults.radius, font_latin: theme.defaults.font_latin, font_arabic: theme.defaults.font_arabic },
     announcement: c.announcement ?? null, seo: c.seo_description ? { description: c.seo_description } : {}, home: { sections },
@@ -147,7 +167,8 @@ export async function getSite(c: C, tenantId: string) {
   if (site) return site
   const t = await c.resolve(TENANT_MODULE).retrieveTenant(tenantId)
   const mods = await activeModules(c, tenantId)
-  const theme = themeOf(mods.has("commerce.physical") && mods.has("reservations") ? "hybrid" : mods.has("reservations") ? "services" : "retail")!
+  // The Sedra theme is the platform default (2026-12-02); every other theme stays available in the Theme Store.
+  const theme = themeOf(DEFAULT_THEME_ID)!
   return svc.createWebsites({ tenant_id: tenantId, theme_id: theme.id, theme_version: theme.version, draft: defaultConfig(t, theme) })
 }
 
@@ -361,8 +382,15 @@ export async function publicSite(c: C, tenantId: string, previewToken?: string, 
   const site = await getSite(c, tenantId)
   const theme = themeOf(site.theme_id)!
   let base: PublicSite
-  if (previewToken) {
-    const ok = site.preview_token_hash && site.preview_expires_at && new Date(site.preview_expires_at) > new Date() && crypto.timingSafeEqual(Buffer.from(sha(previewToken)), Buffer.from(site.preview_token_hash))
+  // A signed QA storefront link (qa-link.ts) sent as the preview: valid only for the flagged test business it names. It shows the
+  // published site when there is one, else the draft (like a preview). Never honoured for any other business.
+  const qaLink = typeof previewToken === "string" && previewToken.startsWith("qa_")
+  if (qaLink) {
+    const qaT = await (require("./qa-context") as typeof import("./qa-context")).qaLinkBusiness(c, previewToken)
+    if (!qaT || qaT.id !== tenantId) throw new FouladError("unauthenticated", "Invalid or expired preview token")
+  }
+  if (previewToken && !(qaLink && site.published && !site.unpublished_at)) {
+    const ok = qaLink || (site.preview_token_hash && site.preview_expires_at && new Date(site.preview_expires_at) > new Date() && crypto.timingSafeEqual(Buffer.from(sha(previewToken!)), Buffer.from(site.preview_token_hash)))
     if (!ok) throw new FouladError("unauthenticated", "Invalid or expired preview token")
     const pp = site.preview_params as PreviewParams | null
     const other = pp?.theme_id ? themeOf(pp.theme_id) : null
@@ -534,7 +562,7 @@ const label = (x: any) => x?.title?.en ?? x?.title?.ar ?? x?.text?.en ?? x?.type
 export function diffDraft(draft: any, published: any) {
   const out: any = { has_changes: JSON.stringify(draft ?? null) !== JSON.stringify(published ?? null), never_published: !published, settings: [] as string[], home: { added: [] as any[], removed: [] as any[], changed: [] as any[], reordered: false }, pages: { added: [] as string[], removed: [] as string[], changed: [] as string[] } }
   if (!published) return out
-  for (const k of ["branding", "announcement", "seo", "contact", "social", "navigation", "footer"]) if (JSON.stringify(draft?.[k] ?? null) !== JSON.stringify(published?.[k] ?? null)) out.settings.push(k)
+  for (const k of ["branding", "announcement", "seo", "contact", "social", "navigation", "footer", "catalog"]) if (JSON.stringify(draft?.[k] ?? null) !== JSON.stringify(published?.[k] ?? null)) out.settings.push(k)
   const key = (x: any, i: number) => x.id ?? `${x.type}#${i}`
   const a = (published.home?.sections ?? []).map((x: any, i: number) => [key(x, i), x]), b = (draft.home?.sections ?? []).map((x: any, i: number) => [key(x, i), x])
   const am = new Map(a), bm = new Map(b)

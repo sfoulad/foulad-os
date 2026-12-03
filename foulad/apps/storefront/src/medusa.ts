@@ -19,6 +19,8 @@ export type Env = {
   INLINE_FONTS?: string
   /** Worker secret shared with Core: signs the shopper's IP on Core calls (client-ip.ts). */
   SEDRA_STOREFRONT_IP_SECRET?: string
+  /** Set internally per request (address.ts) when a valid-looking private QA link cookie came with it; sent to Core, which verifies it. Never configured. */
+  QA_LINK?: string
   /** Set internally per request from cf-connecting-ip (index.tsx); never configured. */
   CLIENT_IP?: string
   /** Public Firebase web configuration for the phone sign-in page only (phone-signin.ts; never secrets). */
@@ -91,6 +93,8 @@ async function send(url: string, init: RequestInit, ms: number) {
 
 /** One Core call through the edge layer: timing, and (public reads only) the edge cache with stale fallback. */
 async function core(env: Env, hints: KeyHints | undefined, path: string, init: RequestInit & { method: string }, hasAuth: boolean) {
+  // Private QA link (D15 qa mode): Core verifies it (signature, expiry, test business) and otherwise ignores it.
+  if (env.QA_LINK) init = { ...init, headers: { ...(init.headers as Record<string, string> | undefined), "x-sedra-qa-link": env.QA_LINK } }
   return coreCall({
     url: api(env) + path, path, init, method: init.method, hasAuth,
     send: (url, i) => send(url, i, timeoutFor(init.method, path)),
@@ -189,11 +193,11 @@ export class Store {
    * Products: the catalog read (no stock fields) may be cached; availability (inventory_quantity, manage_inventory)
    * is always read live and uncached, in parallel, with the same filters, and merged in (withLiveStock).
    */
-  async products(regionId: string, q: { q?: string; category_id?: string; order?: string; limit?: number; offset?: number; handle?: string; ids?: string[] } = {}) {
+  async products(regionId: string, q: { q?: string; category_id?: string | string[]; order?: string; limit?: number; offset?: number; handle?: string; ids?: string[] } = {}) {
     const query = (fields: string) => {
       const p = new URLSearchParams({ region_id: regionId, limit: String(q.limit ?? 24), offset: String(q.offset ?? 0), fields })
       if (q.q) p.set("q", q.q)
-      if (q.category_id) p.append("category_id[]", q.category_id)
+      for (const cid of [q.category_id ?? []].flat()) p.append("category_id[]", cid)
       if (q.order) p.set("order", q.order)
       if (q.handle) p.set("handle", q.handle)
       for (const id of q.ids ?? []) p.append("id[]", id)

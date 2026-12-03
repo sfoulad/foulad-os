@@ -6,7 +6,7 @@ import { clientIpDetails } from "../client-ip"
 import { appCheckRequired, checkAppCheck } from "./app-check"
 import { FICTIONAL_TEST_NUMBER, parseShopperPhone, phoneCountry, smsLocale, supportedPhoneCountries } from "./countries"
 import { reportSmsThresholds } from "./sms-cap"
-import { customerAuthV2 } from "../customer-auth-v2"
+import { customerAuthV2, customerAuthV2Mode, inQaContext } from "../customer-auth-v2"
 import { counters, endOfUtcDay, endOfUtcMonth, hashKey, inSeconds, utcDay, utcMonth, type Reservation } from "./counters"
 import { CORE_RECAPTCHA_ACTION, DEFINITELY_NOT_SENT, ProviderRefusal, assessRecaptcha, sendVerificationCode, serverKeyConfigured, signInWithPhoneNumber, type Captcha } from "./identity-toolkit"
 import { phoneSignIn, type Choice } from "./identity"
@@ -48,13 +48,22 @@ const pvKey = (id: string) => `sedra:cust:phone:pv:${sha(id)}`
  * - a recent proof that no public client key can make Firebase send SMS around Core (key-probe.ts): otherwise the
  *   10/day and 300/month limits would cover only part of the project's SMS (`public_key_open`, `public_key_not_proven`,
  *   `public_key_unknown`, `public_key_not_configured`);
- * - no merchant phone flow that still sends SMS from the browser or app with the public key
- *   (SEDRA_PHONE_VERIFICATION=1 on this branch: `merchant_phone_uses_client_sdk`; #81 moves those flows to Core).
+ * Merchant phone verification (sign-in, /me/phone, the MCP gateway page) sends through this same flow (#81), so no
+ * Sedra client sends SMS with the public key any more.
  */
-export function phoneMode(env: Env, s: Pick<PhoneSmsSettings, "sms_enabled" | "daily_limit" | "monthly_limit">, b: Pick<Breaker, "open_until">, lockdown: Pick<KeyLockdown, "status"> = keyLockdown(env)): { mode: PhoneMode; reasons: string[] } {
+/**
+ * Who the code is for. Every purpose shares the same flow, limits and global budget (owner decision 2026-11-30: one
+ * SMS budget for the Firebase project). Shoppers need CUSTOMER_PHONE_SIGNIN=1, merchant phone verification
+ * SEDRA_PHONE_VERIFICATION=1 (each can be switched off on its own). A verification started for one purpose is never
+ * accepted for the other.
+ */
+export type PhonePurpose = "shopper" | "merchant"
+const PURPOSE_FLAG: Record<PhonePurpose, string> = { shopper: "CUSTOMER_PHONE_SIGNIN", merchant: "SEDRA_PHONE_VERIFICATION" }
+
+export function phoneMode(env: Env, s: Pick<PhoneSmsSettings, "sms_enabled" | "daily_limit" | "monthly_limit">, b: Pick<Breaker, "open_until">, lockdown: Pick<KeyLockdown, "status"> = keyLockdown(env), purpose: PhonePurpose = "shopper"): { mode: PhoneMode; reasons: string[] } {
   // (Production also needs the reCAPTCHA site key: Core assesses every real-number send before reserving budget.)
   const reasons: string[] = []
-  if (!env.FIREBASE_PROJECT_ID || env.CUSTOMER_PHONE_SIGNIN !== "1") reasons.push("phone_sign_in_not_configured")
+  if (!env.FIREBASE_PROJECT_ID || env[PURPOSE_FLAG[purpose]] !== "1") reasons.push("phone_sign_in_not_configured")
   if (!serverKeyConfigured(env)) reasons.push("server_key_missing")
   if (reasons.length) return { mode: "off", reasons }
   if (env.SEDRA_PHONE_PRODUCTION !== "1") reasons.push("production_flag_off")
@@ -66,14 +75,18 @@ export function phoneMode(env: Env, s: Pick<PhoneSmsSettings, "sms_enabled" | "d
   if (s.monthly_limit <= 0) reasons.push("monthly_limit_zero")
   if (breakerOpen(b as Breaker)) reasons.push("circuit_breaker_open")
   if (lockdown.status !== "locked") reasons.push(`public_key_${lockdown.status}`)
-  if (env.SEDRA_PHONE_VERIFICATION === "1") reasons.push("merchant_phone_uses_client_sdk")
   return { mode: reasons.length ? "test_only" : "production", reasons }
 }
 
-export async function currentPhoneMode(c: C, env: Env = process.env) {
+export async function currentPhoneMode(c: C, env: Env = process.env, purpose: PhonePurpose = "shopper") {
   const { settings, breaker } = await loadPhoneSmsSettings(c)
   const lockdown = await ensureKeyLockdown(env).catch((): KeyLockdown => ({ status: "unknown", checked_at: null, keys: [] }))
-  return { ...phoneMode(env, settings, breaker, lockdown), settings, breaker, lockdown }
+  const m = phoneMode(env, settings, breaker, lockdown, purpose)
+  // qa mode, QA context (a test business's storefront, or a signed QA link): never a real SMS, whatever production says. Only Firebase
+  // test numbers (no SMS) work there; real numbers get the usual phone_test_only refusal. Shopper phone sign-in only: merchant phone
+  // verification (purpose "merchant") has no storefront and keeps phoneMode as its single gate.
+  const qaConfined = purpose === "shopper" && customerAuthV2Mode(env) === "qa" && inQaContext() && m.mode !== "off"
+  return { mode: qaConfined ? ("test_only" as PhoneMode) : m.mode, reasons: qaConfined && m.mode === "production" ? ["qa_storefront_test_numbers_only"] : m.reasons, qa_test_numbers_only: qaConfined, settings, breaker, lockdown }
 }
 
 const unavailable = (reason: string, message = "Phone sign-in is temporarily unavailable. Use another sign-in method.") => new FouladError("unavailable", message, { reason })
@@ -107,12 +120,25 @@ export async function burstEstimate(c: C) {
   return (n[k.cur] ?? 0) + (n[k.prev] ?? 0) * k.weight
 }
 
-export type StartInput = { phone: string; country?: string | null; locale?: string | null; recaptcha: Captcha & { assessment_token?: string | null } }
+/**
+ * App Check is not demanded of a request that sends no token when ALL hold: shopper purpose (merchant/app phone sign-in is
+ * never relaxed), a fictional test number (FICTIONAL_TEST_NUMBER; a real number listed in FIREBASE_TEST_PHONE_NUMBERS does
+ * not qualify), and a QA context in qa mode (customer-auth-v2.ts inQaContext: a test business's publishable key or a signed
+ * QA link). Why this is safe: a fictional number never sends an SMS (Firebase answers with its fixed code), has its own
+ * capped counters (the "t" scope and TEST_DAILY_CAP, untouched), and its verification only satisfies checkout for carts made
+ * up entirely of test businesses (checkout-policy.ts qaPhoneContactVerified). Automated QA clients cannot mint an App Check
+ * token. A token that IS sent is still verified (checkAppCheck): an invalid one is refused.
+ */
+const appCheckExempt = (purpose: PhonePurpose, e164: string, testNumber: boolean, env: Env) =>
+  purpose === "shopper" && testNumber && FICTIONAL_TEST_NUMBER.test(e164) && customerAuthV2Mode(env) === "qa" && inQaContext()
+
+export type StartInput = { phone: string; country?: string | null; locale?: string | null; recaptcha: Captcha & { assessment_token?: string | null }; purpose?: PhonePurpose }
 export type StartContext = { ip: string | null; appCheckHeader?: string | string[]; env?: Env }
 
 export async function startPhoneSignIn(c: C, input: StartInput, ctx: StartContext) {
   const env = ctx.env ?? process.env
-  const { mode, settings, breaker } = await currentPhoneMode(c, env)
+  const purpose: PhonePurpose = input.purpose ?? "shopper"
+  const { mode, settings, breaker } = await currentPhoneMode(c, env, purpose)
   if (mode === "off") throw unavailable("phone_unavailable", "Phone sign-in is not available")
   // Only the fictional range is a test number (never an SMS); a real number listed anywhere is a real number.
   const phone = parseShopperPhone(input.phone, input.country, env, settings.extra_countries)
@@ -121,7 +147,7 @@ export async function startPhoneSignIn(c: C, input: StartInput, ctx: StartContex
     if (breakerOpen(breaker)) throw unavailable("phone_sms_paused")
     throw unavailable("phone_test_only", "Phone sign-in is not available yet. Use another sign-in method.")
   }
-  const appCheck = await checkAppCheck(ctx.appCheckHeader, env)
+  const appCheck = await checkAppCheck(ctx.appCheckHeader, env, { exemptWhenAbsent: appCheckExempt(purpose, phone.e164, phone.test_number, env) })
   const real = mode === "production" && !phone.test_number
   if (real && (await burstEstimate(c)) >= settings.burst_limit) {
     await openBreaker(c, settings.breaker_minutes, `${settings.burst_limit} SMS confirmed within 10 minutes`)
@@ -165,7 +191,12 @@ export async function startPhoneSignIn(c: C, input: StartInput, ctx: StartContex
         ? [{ key: `rc:ip:${ipKey}:h`, limit: settings.assessments_per_ip_hour, windowEnd: inSeconds(3600) }, { key: `rc:ip:${ipKey}:d:${utcDay(now)}`, limit: settings.assessments_per_ip_day, windowEnd: endOfUtcDay(now) }]
         : appKey
         ? [{ key: `rc:app:${appKey}:h`, limit: settings.attested_app_per_hour, windowEnd: inSeconds(3600) }]
-        : [{ key: "rc:unattributed:h", limit: settings.assessments_unattributed_per_hour, windowEnd: inSeconds(3600) }]),
+        : [
+            // Requests without a verified IP can use only their own share of the platform's daily cap, so junk
+            // traffic cannot use up the day's assessments and switch phone sign-in off for verified shoppers.
+            { key: "rc:unattributed:h", limit: settings.assessments_unattributed_per_hour, windowEnd: inSeconds(3600) },
+            { key: `rc:unattributed:d:${utcDay(now)}`, limit: settings.assessments_unattributed_per_day, windowEnd: endOfUtcDay(now) },
+          ]),
     ]
     const ar = await counters().reserve(c, assess)
     if (!ar.ok) {
@@ -174,7 +205,7 @@ export async function startPhoneSignIn(c: C, input: StartInput, ctx: StartContex
       throw sourceRefused(ar.key)
     }
     let r: Awaited<ReturnType<typeof assessRecaptcha>>
-    try { r = await assessRecaptcha(t, env) } catch { await giveBack(sourceKeys); throw unavailable("provider_error", "The code could not be sent. Try again later or use another sign-in method.") }
+    try { r = await assessRecaptcha(t, env, input.recaptcha.client) } catch { await giveBack(sourceKeys); throw unavailable("provider_error", "The code could not be sent. Try again later or use another sign-in method.") }
     const hosts = (env.SEDRA_PHONE_RECAPTCHA_HOSTNAMES || "sedra.one,www.sedra.one").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)
     const hostOk = input.recaptcha.client !== "web" || (!!r.hostname && hosts.includes(r.hostname.toLowerCase()))
     if (!r.valid || r.action !== CORE_RECAPTCHA_ACTION || (r.score ?? 0) < settings.recaptcha_min_score || !hostOk) { await giveBack(sourceKeys); throw captchaFailed() }
@@ -237,7 +268,7 @@ export async function startPhoneSignIn(c: C, input: StartInput, ctx: StartContex
     }
   }
   const id = `pv_${crypto.randomBytes(18).toString("base64url")}`
-  await kvSet(c, pvKey(id), { e164: phone.e164, country: phone.country, test_number: phone.test_number, sessionInfo, created_at: Date.now(), verified: null }, TTL_S)
+  await kvSet(c, pvKey(id), { e164: phone.e164, country: phone.country, test_number: phone.test_number, sessionInfo, created_at: Date.now(), verified: null, purpose }, TTL_S)
   return { verification_id: id, phone_masked: `${"*".repeat(Math.max(0, phone.e164.length - 4))}${phone.e164.slice(-4)}`, country: phone.country, expires_in: TTL_S, resend_after_s: settings.resend_cooldown_s, code_length: 6 }
 }
 
@@ -252,13 +283,18 @@ function mapSendRefusal(code: string) {
 export type VerifyInput = { verification_id: string; code?: string | null; choice?: Choice | null }
 export type VerifyContext = { linkTo?: string | null; appCheckHeader?: string | string[]; env?: Env }
 
-export async function verifyPhoneSignIn(c: C, input: VerifyInput, ctx: VerifyContext) {
+/**
+ * Checks the code of a verification (attempt limits, Firebase, token verification, number match) and returns the
+ * pending verification with its proof. Shared by shoppers (verifyPhoneSignIn) and merchants (verifyMerchantPhoneCode).
+ */
+async function checkPhoneCode(c: C, input: VerifyInput, ctx: VerifyContext, purpose: PhonePurpose) {
   const env = ctx.env ?? process.env
-  const { mode, settings } = await currentPhoneMode(c, env)
+  const { mode, settings } = await currentPhoneMode(c, env, purpose)
   if (mode === "off") throw unavailable("phone_unavailable", "Phone sign-in is not available")
   const key = pvKey(String(input.verification_id ?? ""))
   const pv = await kvGet(c, key)
-  if (!pv) throw new FouladError("unauthenticated", "The code expired. Ask for a new one.", { reason: "code_expired" })
+  // A verification made for the other purpose answers like an unknown one.
+  if (!pv || (pv.purpose ?? "shopper") !== purpose) throw new FouladError("unauthenticated", "The code expired. Ask for a new one.", { reason: "code_expired" })
   if (mode === "test_only" && !pv.test_number) throw unavailable("phone_test_only", "Phone sign-in is not available yet. Use another sign-in method.")
 
   let proof = pv.verified as { firebase_uid: string } | null
@@ -266,7 +302,7 @@ export async function verifyPhoneSignIn(c: C, input: VerifyInput, ctx: VerifyCon
     const code = String(input.code ?? "")
     if (!/^\d{6}$/.test(code)) throw new FouladError("invalid_input", "Enter the 6-digit code", { reason: "invalid_code_format" })
     // App Check on verify too (Firebase enforcement covers signInWithPhoneNumber; Core forwards the token).
-    const appCheck = await checkAppCheck(ctx.appCheckHeader, env)
+    const appCheck = await checkAppCheck(ctx.appCheckHeader, env, { exemptWhenAbsent: appCheckExempt(purpose, String(pv.e164), !!pv.test_number, env) })
     const ph = hashKey(`p:${pv.e164}`)
     const attemptKey = `a:${sha(String(input.verification_id))}`
     const failKey = `f:${ph}:d:${utcDay()}`
@@ -303,7 +339,21 @@ export async function verifyPhoneSignIn(c: C, input: VerifyInput, ctx: VerifyCon
     proof = { firebase_uid: verified.subject }
     await kvSet(c, key, { ...pv, verified: proof }, Math.max(1, Math.ceil((pv.created_at + TTL_S * 1000 - Date.now()) / 1000)))
   }
+  return { pv, proof, mode, settings, key }
+}
 
+/**
+ * Merchant phone verification through Core (sign-in and /me/phone, provider "sedra" in onboarding/phone.ts): checks
+ * the code and returns what the merchant flow needs. The verification is used once.
+ */
+export async function verifyMerchantPhoneCode(c: C, input: { verification_id: string; code: string }, ctx: VerifyContext) {
+  const { pv, proof, mode, key } = await checkPhoneCode(c, { verification_id: input.verification_id, code: input.code }, ctx, "merchant")
+  await kvDel(c, key)
+  return { e164: pv.e164 as string, country: (pv.country as string) ?? null, firebase_uid: proof.firebase_uid, test_number: !!pv.test_number || FICTIONAL_TEST_NUMBER.test(pv.e164), production: mode === "production" }
+}
+
+export async function verifyPhoneSignIn(c: C, input: VerifyInput, ctx: VerifyContext) {
+  const { pv, proof, mode, settings, key } = await checkPhoneCode(c, input, ctx, "shopper")
   try {
     const testNumber = !!pv.test_number || FICTIONAL_TEST_NUMBER.test(pv.e164)
     const out = await phoneSignIn(c, { e164: pv.e164, country: pv.country, firebase_uid: proof.firebase_uid, test_number: testNumber, production: mode === "production" }, { linkTo: ctx.linkTo ?? null, choice: input.choice ?? null, recycleAfterDays: settings.recycle_after_days })
@@ -317,10 +367,17 @@ export async function verifyPhoneSignIn(c: C, input: VerifyInput, ctx: VerifyCon
 }
 
 /** Public configuration for the phone field (no internal reasons, no limits). */
-export async function phoneConfig(c: C, hints: { country: string }, env: Env = process.env) {
-  const { mode, settings } = await currentPhoneMode(c, env)
+export async function phoneConfig(c: C, hints: { country: string }, env: Env = process.env, purpose: PhonePurpose = "shopper") {
+  const { mode, settings, qa_test_numbers_only } = await currentPhoneMode(c, env, purpose)
+  // Merchant web pages (the MCP gateway phone page) activate App Check with the Firebase web app. Public values only;
+  // this is App Check configuration, not Firebase Auth: the browser never sends or verifies an SMS itself.
+  const web = purpose === "merchant" && env.FIREBASE_WEB_API_KEY && env.FIREBASE_WEB_APP_ID && env.FIREBASE_APP_CHECK_SITE_KEY
+    ? { api_key: env.FIREBASE_WEB_API_KEY, app_id: env.FIREBASE_WEB_APP_ID, project_id: env.FIREBASE_PROJECT_ID ?? null, site_key: env.FIREBASE_APP_CHECK_SITE_KEY }
+    : null
   return {
     status: mode,
+    // Additive: true on a QA storefront (qa mode): the phone field is shown, and only Firebase test numbers (no SMS) are accepted.
+    ...(qa_test_numbers_only ? { qa_test_numbers_only: true } : {}),
     countries: supportedPhoneCountries(settings.extra_countries).map(({ iso2, dial_code, name }) => ({ iso2, dial_code, name })),
     default_country: phoneCountry(hints.country, settings.extra_countries)?.iso2 ?? "BH",
     code_length: 6,
@@ -328,7 +385,7 @@ export async function phoneConfig(c: C, hints: { country: string }, env: Env = p
     // Two tokens from the same site key: `assessment_token` with action sedra_phone_start (Core assesses it) and
     // `token` with action sendVerificationCode (Firebase checks it). A token can be assessed only once.
     recaptcha: { version: "enterprise" as const, site_key: env.SEDRA_PHONE_RECAPTCHA_SITE_KEY || null, action: "sendVerificationCode", assessment_action: CORE_RECAPTCHA_ACTION },
-    app_check: { required: appCheckRequired(env), header: "X-Firebase-AppCheck" },
+    app_check: { required: appCheckRequired(env), header: "X-Firebase-AppCheck", ...(purpose === "merchant" ? { web } : {}) },
   }
 }
 

@@ -8,9 +8,10 @@ import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import jwt from "jsonwebtoken"
 import { sendEmail } from "./email"
 import { isTestEmail } from "./test-accounts"
-import { QA_CUSTOMER_FLAG, testCredential } from "./qa-auth"
+import { QA_CUSTOMER_FLAG, QA_OAUTH_PROVIDER, isQaOAuthProvider, testCredential } from "./qa-auth"
+export { QA_OAUTH_PROVIDER, isQaOAuthProvider }
 import { customerAuthStatus, offeredSignInMethods } from "./customer-auth-status"
-import { customerAuthV2 } from "./customer-auth-v2"
+import { customerAuthV2, customerAuthV2Mode, inQaContext } from "./customer-auth-v2"
 import { jwtExpiresIn } from "./customer-session"
 import { assertEmailBudget } from "./email-budget"
 import { EMAIL_CODE_LIMITS, emailCodeSendCheck, emailCodeVerifyCheck, lockout, markVerifiedFrom, recordEmailCodeFailure } from "./email-code-limits"
@@ -65,7 +66,15 @@ export function customerProviders(env: Record<string, string | undefined> = proc
   // Customer authentication v2 (ADR 0019): email codes are not a customer method. Reported off so clients show nothing
   // (the merchant email code keeps its own status in customerAuthStatus and its own routes).
   if (customerAuthV2(env)) {
-    return { ...offeredSignInMethods(env), email: false, methods: { ...methods, email: { available: false, production: false, status: "off" as const, proves: "email" as const, reason: "not_offered_to_customers" as const } }, customer_auth_v2: true }
+    const offered = offeredSignInMethods(env)
+    // qa mode (a QA context only): phone counts while it works with Firebase test numbers alone (no SMS), so a test business's storefront can show it.
+    const qaPhone = customerAuthV2Mode(env) === "qa" && !offered.phone && methods.phone.status === "test_only"
+    // Same for Apple and Google: while a provider is configured but not yet switched to production (status test_only), a QA
+    // context (a test business's storefront, qa mode) offers it so the owner can validate one real sign-in. Never when the
+    // status is off, never outside a QA context, never for a real business (they never run in one).
+    const qaOAuth = (m: "apple" | "google") => customerAuthV2Mode(env) === "qa" && inQaContext() && !offered[m] && methods[m]?.status === "test_only"
+    const qaApple = qaOAuth("apple"), qaGoogle = qaOAuth("google")
+    return { ...offered, ...(qaPhone ? { phone: true } : {}), ...(qaApple ? { apple: true } : {}), ...(qaGoogle ? { google: true } : {}), email: false, methods: { ...methods, email: { available: false, production: false, status: "off" as const, proves: "email" as const, reason: "not_offered_to_customers" as const } }, customer_auth_v2: true, ...(qaPhone ? { qa_test_numbers_only: true } : {}), ...(qaApple || qaGoogle ? { qa_test_only_providers: true } : {}) }
   }
   return { ...offeredSignInMethods(env), methods, customer_auth_v2: false }
 }
@@ -188,6 +197,57 @@ export async function verifyFirebasePhone(idToken: string, container?: C) {
   if (!authTime || Date.now() / 1000 - authTime > PHONE_TOKEN_MAX_AGE_S) throw new FouladError("unauthenticated", "The code was confirmed too long ago. Verify your number again.", { reason: "verification_too_old" })
   if (container && !(await kvClaimOnce(container, phoneTokenUsedKey(idToken), 3600))) throw new FouladError("unauthenticated", "This verification was already used. Verify your number again.", { reason: "token_reused" })
   return { subject: String(c.sub), phone: String(c.phone_number) }
+}
+
+/**
+ * QA-confined Apple or Google sign-in (the web redirect started in a QA context: customer-oauth.ts `qa` state marker).
+ *
+ * QA identities live in their OWN provider namespace, `sedra_qa_google` / `sedra_qa_apple` (QA_OAUTH_PROVIDER), never under
+ * `sedra_google` / `sedra_apple`. So the real Google/Apple subject is never bound to a QA customer and never flagged: when
+ * production is switched on, the same person signs in for real and gets a separate, unmarked account. A QA sign-in resolves to
+ * its own QA customer (found by the namespaced identity, else created with the QA flag from its first moment) and never
+ * touches, joins or marks a real identity or customer, by email or otherwise. The QA customer has a placeholder email; the
+ * namespaced identity records the provider's email only as sign-in data (verified contact semantics are unchanged:
+ * methodEmailProven reads the recorded `email_authoritative`), and provenHolderOf ignores the QA namespace, so a QA identity can
+ * never be the "proven holder" a real sign-in is joined to. The QA account can buy and book only at test businesses
+ * (qa-customer.ts). It has no `sedra_amr` (not a strong method for step-up), so it cannot link or add methods.
+ */
+export async function signInWithProviderTokenQa(c: C, provider: "apple" | "google", idToken: string, nonce?: string, fullName?: string | null) {
+  if (customerAuthV2Mode() !== "qa") throw new FouladError("conflict", "QA sign-in is not available", { reason: "qa_mode_off" })
+  const real = await verifyCustomerIdent(provider, idToken, nonce, fullName, c)
+  const qaProvider = QA_OAUTH_PROVIDER[provider]
+  // One first sign-in at a time per subject: the unique (provider, entity_id) index would otherwise refuse the second.
+  const out = await withLock(c, `qa-oauth:${qaProvider}:${sha(real.subject)}`, async () => {
+    const auth = c.resolve(Modules.AUTH)
+    const [pi] = await auth.listProviderIdentities({ provider: qaProvider, entity_id: real.subject }, { take: 1 })
+    let authIdentityId: string | null = pi?.auth_identity_id ?? null
+    let customerId: string | null = null
+    if (authIdentityId) customerId = (await auth.retrieveAuthIdentity(authIdentityId)).app_metadata?.customer_id ?? null
+    if (!customerId) {
+      const [first, ...rest] = String(real.name ?? "").trim().split(/\s+/)
+      // Born flagged: the flag is part of the account's creation, not a later step.
+      const { result } = await createCustomersWorkflow(c).run({ input: { customersData: [{ email: `${qaProvider}.${sha(real.subject).slice(0, 16)}@customers.sedra.invalid`, first_name: first || null, last_name: rest.join(" ") || null, has_account: true, metadata: { sedra_account: true, created_via: qaProvider, [QA_CUSTOMER_FLAG]: true } }] } as any })
+      customerId = result[0].id as string
+    }
+    if (!authIdentityId) {
+      const created = await auth.createAuthIdentities({ provider_identities: [{ provider: qaProvider, entity_id: real.subject, user_metadata: { email: real.email, email_verified: real.emailVerified, email_authoritative: false, qa_email_proven: emailProven(real), private_relay: real.privateRelay, qa: true } }], app_metadata: { customer_id: customerId } } as any)
+      authIdentityId = (Array.isArray(created) ? created[0] : created).id as string
+    }
+    await markQaOnlyCustomer(c, customerId!)
+    return { ...mintCustomerToken(c, customerId!, authIdentityId!, qaProvider), customer_id: customerId!, provider }
+  })
+  await linkAudit(c, out.customer_id, "customer.sign_in.qa_oauth", "success", provider, { provider, qa: true }, { qa: true })
+  return out
+}
+
+/**
+ * Flags a customer as a QA identity only when EVERY sign-in method it has is in the QA namespace. A customer with any real
+ * method (a real Google, Apple, phone or email identity) is refused and left untouched, so a real account can never be marked.
+ */
+async function markQaOnlyCustomer(c: C, customerId: string) {
+  const rows = await identitiesOf(c, customerId)
+  if (!rows.length || rows.some((r) => !isQaOAuthProvider(r.provider))) throw new FouladError("forbidden", "Only a QA-only account can be marked a QA identity", { reason: "qa_mark_refused" })
+  await markQaCustomer(c, customerId)
 }
 
 /** Fictional numbers (+1 NXX 555-01XX, as onboarding/phone.ts) and FIREBASE_TEST_PHONE_NUMBERS: never "verified". */
@@ -345,6 +405,9 @@ export async function identitiesOf(c: C, customerId: string) {
  * cannot be recognised without `hd`, so it counts as not proven until the shopper signs in again).
  */
 export function methodEmailProven(r: { provider: string; entity_id?: string; user_metadata?: any }) {
+  // A QA identity (sedra_qa_google / sedra_qa_apple) never proves an email to Sedra, whatever its row says: not for claiming guest orders,
+  // account recovery, lifecycle notices or step-up. Its email counts only as a verified contact on test-business carts (checkout-policy.ts).
+  if (isQaOAuthProvider(r.provider)) return false
   const m = r.user_metadata ?? {}
   if (typeof m.email_authoritative === "boolean") return m.email_authoritative && !!m.email
   if (r.provider === "sedra_email") return true
@@ -364,7 +427,7 @@ export async function provenHolderOf(c: C, email: string, exceptId: string): Pro
     `/* sedra_proven_holder */ select cu.id as customer_id from provider_identity pi
        join auth_identity ai on ai.id = pi.auth_identity_id and ai.deleted_at is null
        join customer cu on cu.id = ai.app_metadata->>'customer_id' and cu.deleted_at is null and cu.has_account = true
-      where pi.deleted_at is null and cu.id <> ?
+      where pi.deleted_at is null and cu.id <> ? and pi.provider not like 'sedra\\_qa\\_%'
         and ((pi.provider = 'sedra_email' and lower(pi.entity_id) = ?)
           or (lower(pi.user_metadata->>'email') = ? and pi.user_metadata->>'email_authoritative' = 'true'))
       order by pi.created_at asc limit 1`, [exceptId, e, e])
@@ -466,9 +529,9 @@ export async function verifyCustomerIdent(provider: "apple" | "google" | "phone"
   return { provider: `sedra_${provider}`, subject: id.subject, email: id.email, emailVerified: id.emailVerified, emailAuthoritative: id.emailAuthoritative === true, privateRelay: id.privateRelay, name: id.name ?? null }
 }
 
-async function linkAudit(c: C, customerId: string, capability: string, status: "success" | "denied", provider: string, result: unknown) {
+async function linkAudit(c: C, customerId: string, capability: string, status: "success" | "denied", provider: string, result: unknown, extra: Record<string, unknown> = {}) {
   try {
-    await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "customer", actor_id: customerId, tenant_id: null, capability, action_class: "sensitive", status, channel: "customer", input_redacted: { provider }, result_summary: result as any, duration_ms: 0 })
+    await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "customer", actor_id: customerId, tenant_id: null, capability, action_class: "sensitive", status, channel: "customer", input_redacted: { provider, ...extra }, result_summary: result as any, duration_ms: 0 })
   } catch (e: any) { c.resolve("logger")?.error?.(`[sedra] customer audit write failed: ${e?.message ?? e}`) }
 }
 
@@ -551,7 +614,7 @@ export async function linkCustomerEmail(c: C, customerId: string, authorization:
 export async function listSignInMethods(c: C, customerId: string) {
   const rows = await identitiesOf(c, customerId)
   return rows.map((r) => ({
-    id: r.id, method: String(r.provider).replace(/^sedra_/, ""), label: r.provider === "emailpass" ? "Email and password" : r.provider === "sedra_email" ? "Email code" : r.provider === "sedra_apple" ? "Apple" : r.provider === "sedra_google" ? "Google" : r.provider,
+    id: r.id, method: String(r.provider).replace(/^sedra_/, ""), label: r.provider === "sedra_qa_google" ? "Google (QA)" : r.provider === "sedra_qa_apple" ? "Apple (QA)" : r.provider === "emailpass" ? "Email and password" : r.provider === "sedra_email" ? "Email code" : r.provider === "sedra_apple" ? "Apple" : r.provider === "sedra_google" ? "Google" : r.provider,
     email: r.user_metadata?.email ?? (String(r.entity_id).includes("@") ? r.entity_id : null), email_verified: r.user_metadata?.email_verified ?? r.provider === "sedra_email",
     email_authoritative: methodEmailProven(r), added_at: r.created_at,
   }))

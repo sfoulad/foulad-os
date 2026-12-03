@@ -15,7 +15,7 @@ export const POST = bookingRoute({ limit: 20, key: "payment" }, async (req, t) =
   // The QA check runs BEFORE the hold is attached to the customer (a refused request leaves the booking as it was).
   await assertQaBookingAllowed(req, found.tenant_id, found)
   const b = await attachGuestBookingForPayment(req.scope, found, customerId, String(req.headers["x-booking-token"] ?? ""))
-  assertBookingPayer(b, customerId)
+  await assertBookingPayer(req.scope, b, customerId)
   // Payment goes to the business that delivers the service (its own providers), never to the marketplace.
   const owner = b.tenant_id === t.id ? t : await (req.scope as any).resolve(TENANT_MODULE).retrieveTenant(b.tenant_id)
   const providers: string[] = owner.settings?.payment_providers ?? []

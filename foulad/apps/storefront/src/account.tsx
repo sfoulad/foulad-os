@@ -14,9 +14,10 @@ import { CODE_PAGE_PATH, CODE_PAGE_SCRIPT, FIREBASE_SCRIPTS, PHONE_PAGE_SCRIPT, 
 import { Store, StoreApiError, type Env } from "./medusa"
 import { dateText, money, num, type Locale } from "./i18n"
 import { safeLocalPath } from "./safe-path"
+import { qaOAuthStartUrl } from "./qa-link"
 import { customerAuthV2, offeredMethods } from "./sign-in-methods"
 import { prepLabel } from "./order-prep"
-import { cookieMaxAge, rollSession } from "./session"
+import { cookieMaxAge, rollSession, SIGNED_OUT_COOKIE, SESSION_MAX_S } from "./session"
 import { AltMethods, CODE_ERROR_TEXT, CLAIM_ERROR_KEYS, CodeEntry, MethodsOnly, PhoneEntry, SIGNIN_CSS, codeErrorOf, errorKey, resendLeft, v2Error, v2Text, type CodeError } from "./signin-ui"
 
 /* ------------------------------------------------------------------ text */
@@ -265,7 +266,7 @@ export const ACCOUNT_CSS = `.auth-card{max-width:420px;margin:40px auto;padding:
 .order-list{display:grid;gap:8px}.order-row{display:flex;gap:12px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:var(--radius);text-decoration:none}.order-row img,.order-row .ph{width:56px;height:56px;border-radius:8px;object-fit:cover;background:var(--surface);flex:none}
 .steps{display:flex;gap:6px;list-style:none;padding:0;margin:16px 0}.steps li{flex:1;padding:8px;border-radius:999px;background:var(--surface);text-align:center;font-size:13px;color:var(--muted)}.steps li.done{background:var(--primary);color:var(--on-primary)}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}.merchant-group{margin:18px 0}.merchant-group h3{margin:0 0 8px}
-@media (max-width:760px){.acct{grid-template-columns:1fr}.acct-nav{flex-direction:row;overflow-x:auto;white-space:nowrap}}`
+@media (max-width:760px){.acct{grid-template-columns:1fr}.acct-nav{flex-direction:row;flex-wrap:wrap}.acct-nav a,.acct-nav .linkish{padding:6px 10px}}`
 
 /* ------------------------------------------------------------------ store routes (My Account scoped to this store) */
 
@@ -305,7 +306,11 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
       // No email, no password, no guest entry. The return path and the cart are kept (via/* remembers `next`; the cart cookie stays here).
       const off = offeredMethods(raw_), x = v2Text(ctx.locale), next = safeLocalPath(c.req.query("next"), new URL(c.req.url).origin, "", "")
       const q = next ? `?next=${encodeURIComponent(next)}` : ""
-      return c.html(<d.Layout ctx={ctx} title={x.title}><style>{raw(SIGNIN_CSS)}</style><MethodsOnly t={x} phoneHref={off.phone ? `/account/via/phone${q}` : undefined} apple={off.apple ? `/account/via/apple${q}` : undefined} google={off.google ? `/account/via/google${q}` : undefined} cartKept={!!getCookie(c, "fos_cart")} error={extra.error ? x.e_generic : null} terms="/pages/terms" privacy="/pages/privacy" /></d.Layout>, extra.error ? 400 : 200)
+      const failed = !!(extra.error || c.req.query("error"))
+      // One sign-in screen: with the mobile number offered, go straight to it (the central page opens on the merchant's country, +973 for
+      // Bahrain, and keeps the cart and the return path). A failed return shows the choices below with a plain sentence instead, never a loop.
+      if (off.phone && !failed) return c.redirect(`/account/via/phone${q}`, 303)
+      return c.html(<d.Layout ctx={ctx} title={x.title}><style>{raw(SIGNIN_CSS)}</style><MethodsOnly t={x} phoneHref={off.phone ? `/account/via/phone${q}` : undefined} apple={off.apple ? `/account/via/apple${q}` : undefined} google={off.google ? `/account/via/google${q}` : undefined} cartKept={!!getCookie(c, "fos_cart")} error={failed ? x.e_generic : null} terms="https://sedra.one/terms" privacy="https://sedra.one/privacy" /></d.Layout>, extra.error ? 400 : 200)
     }
     return c.html(<d.Layout ctx={ctx} title={t.sign_in}><style>{raw(ACCOUNT_CSS)}</style><SignInChoices t={t} providers={offeredMethods(raw_)} base="/account" next={c.req.query("next")} sedraHref="/account/via/sedra" passwordHref={v2 ? undefined : "/account/login?password=1"} guestHref={v2 ? undefined : c.req.query("next") === "/checkout" ? "/checkout" : "/"} {...extra} /></d.Layout>, extra.error ? 400 : 200)
   }
@@ -338,6 +343,8 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
     u.searchParams.set("host", storeHostId(c)); u.searchParams.set("challenge", challenge); u.searchParams.set("return", `${origin}/account/sso`)
     const via = c.req.param("provider")
     if (via === "apple" || via === "google" || via === "phone") u.searchParams.set("via", via)
+    // Signed out on this store: the central page must not sign the shopper straight back in with its own session.
+    if (getCookie(c, "fos_lo")) { u.searchParams.set("prompt", "login"); deleteCookie(c, "fos_lo", { path: "/" }) }
     // D15 (v2 only): come back to the same page (the cart or checkout), tell the central page the merchant's country and that a cart is kept.
     if (customerAuthV2(await providersRaw(store))) {
       const next = safeLocalPath(c.req.query("next"), new URL(c.req.url).origin, "", "")
@@ -361,7 +368,7 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
       const back = safeLocalPath(getCookie(c, "fos_next"), new URL(c.req.url).origin, "", "/account")
       deleteCookie(c, "fos_next", { path: "/" })
       return c.redirect(back, 303)
-    } catch { return c.redirect("/account/login", 303) }
+    } catch { return c.redirect("/account/login?error=1", 303) }
   })
   const authed = async (c: C) => {
     const r = await d.context(c)
@@ -529,7 +536,7 @@ table.lines{width:100%;border-collapse:collapse}table.lines td{padding:10px 6px;
 
 export function hubApp() {
   const hub = new Hono<{ Bindings: Env }>()
-  const strictHeaders = secureHeaders({ xFrameOptions: "DENY", referrerPolicy: "no-referrer", contentSecurityPolicy: { defaultSrc: ["'self'"], imgSrc: ["'self'", "https:", "data:"], styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"], fontSrc: ["https://fonts.gstatic.com"], scriptSrc: ["'none'"], formAction: ["'self'", "https://api.sedra.one"], frameAncestors: ["'none'"], baseUri: ["'self'"] } })
+  const strictHeaders = secureHeaders({ xFrameOptions: "DENY", referrerPolicy: "same-origin", contentSecurityPolicy: { defaultSrc: ["'self'"], imgSrc: ["'self'", "https:", "data:"], styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"], fontSrc: ["https://fonts.gstatic.com"], scriptSrc: ["'none'"], formAction: ["'self'", "https://api.sedra.one"], frameAncestors: ["'none'"], baseUri: ["'self'"] } })
   // Every page is script-free except the phone sign-in page (GET /account/signin/phone), which gets its own policy
   // with a per-response nonce and exact script hosts (phone-signin.ts, ADR 0018).
   hub.use("*", async (c, next) => {
@@ -542,7 +549,7 @@ export function hubApp() {
     // The code page (D15) runs one inline script and loads nothing from anywhere else.
     c.res.headers.set("content-security-policy", code ? codePageCsp(nonce) : phonePageCsp(nonce))
     c.res.headers.set("x-frame-options", "DENY")
-    c.res.headers.set("referrer-policy", "no-referrer")
+    c.res.headers.set("referrer-policy", "same-origin")
     c.res.headers.set("x-content-type-options", "nosniff")
   })
   hub.use("*", async (c, next) => {
@@ -616,7 +623,7 @@ export function hubApp() {
     const cfg = phonePageConfig(c.env as any, core?.recaptcha?.site_key ?? null)
     const alt = altLinks(next, off)
     const e = c.req.query("e")
-    if (!core || core.status !== "production" || !cfg) return si(c, <MethodsOnly t={t} {...alt} cartKept={cartKeptOf(next)} terms={TERMS} privacy={PRIVACY} />)
+    if (!core || (core.status !== "production" && core.qa_test_numbers_only !== true) || !cfg) return si(c, <MethodsOnly t={t} {...alt} cartKept={cartKeptOf(next)} terms={TERMS} privacy={PRIVACY} />)
     if (c.req.query("clear") === "1") deleteCookie(c, "sedra_pf", { path: "/account/signin" })
     const pf = c.req.query("clear") === "1" ? null : unb64<{ p: string; c: string }>(getCookie(c, "sedra_pf"))
     const nonce = c.get("phoneNonce" as never) as unknown as string
@@ -636,7 +643,7 @@ export function hubApp() {
     const t = accountText(L(c)) as any
     const core: any = await phoneConfig(c)
     const cfg = phonePageConfig(c.env as any, core?.recaptcha?.site_key ?? null)
-    if (!core || core.status !== "production" || !cfg) return signinPage(c, { error: t.no_methods })
+    if (!core || (core.status !== "production" && core.qa_test_numbers_only !== true) || !cfg) return signinPage(c, { error: t.no_methods })
     const nonce = c.get("phoneNonce" as never) as unknown as string
     const next = c.req.query("next") ?? ""
     return c.html(<HubLayout l={L(c)} title={t.sign_in}><div class="auth-card"><h1>{t.sign_in}</h1>
@@ -725,9 +732,12 @@ export function hubApp() {
       return phoneCodeForm(c, { ...v, choice, error: e instanceof StoreApiError ? e.message : "Error" })
     }
   })
-  hub.get("/account/signin/via/:p", (c) => {
+  hub.get("/account/signin/via/:p", async (c) => {
     const p = c.req.param("p") === "apple" ? "apple" : "google"
-    return c.redirect(`${API(c)}/sedra/customer/auth/${p}/start?return_to=${encodeURIComponent(`${HUB.replace("/account", "")}${safeNext(c, c.req.query("next"))}`)}`, 302)
+    const returnTo = `${HUB.replace("/account", "")}${safeNext(c, c.req.query("next"))}`
+    // A person who came from a QA storefront (address.ts hands the QA link over): Core starts the flow in the QA context (qa-link.ts qaOAuthStartUrl).
+    const qaUrl = c.env.QA_LINK ? await qaOAuthStartUrl(fetch, API(c), p, returnTo, c.env.QA_LINK) : null
+    return c.redirect(qaUrl ?? `${API(c)}/sedra/customer/auth/${p}/start?return_to=${encodeURIComponent(returnTo)}`, 302)
   })
   hub.get("/account/signin/complete", async (c) => {
     try {
@@ -747,7 +757,9 @@ export function hubApp() {
     const cc = /^[A-Za-z]{2}$/.test(c.req.query("cc") ?? "") ? String(c.req.query("cc")).toUpperCase() : ""
     const cart = c.req.query("cart") === "1" ? "1" : ""
     const self = `/account/authorize?${new URLSearchParams({ host, challenge, return: ret, ...(cc ? { cc } : {}), ...(cart ? { cart } : {}) }).toString()}`
-    if (!getCookie(c, "sedra_ct")) {
+    // prompt=login (the shopper signed out on the store): forget the central session and ask for a sign-in; `self` carries no prompt.
+    if (c.req.query("prompt") === "login") deleteCookie(c, "sedra_ct", { path: "/account" })
+    if (c.req.query("prompt") === "login" || !getCookie(c, "sedra_ct")) {
       if (via === "apple" || via === "google") return c.redirect(`/account/signin/via/${via}?next=${encodeURIComponent(self)}`, 302)
       if (via === "phone") return c.redirect(`${PHONE_SIGNIN_PATH}?next=${encodeURIComponent(self)}${cc ? `&cc=${cc}` : ""}`, 302)
       return c.redirect(`/account/signin?next=${encodeURIComponent(self)}${cc ? `&cc=${cc}` : ""}`, 302)
@@ -757,7 +769,15 @@ export function hubApp() {
       return c.redirect(`${ret}?code=${encodeURIComponent(r.code)}`, 302)
     } catch { deleteCookie(c, "sedra_ct", { path: "/account" }); return c.redirect(`/account/signin?next=${encodeURIComponent(self)}`, 302) }
   })
-  hub.post("/account/logout", (c) => { deleteCookie(c, "sedra_ct", { path: "/account" }); return c.redirect("/account/signin", 303) })
+  // Central sign-out ends the central session, so no store can sign the shopper in again through it. A store's own session cookie is
+  // scoped to that store (Path=/<address> on sedra.one, or its own domain); its own Sign out ends both.
+  // The "signed out at" marker (Path=/) reaches every store at sedra.one/<address>; a store session signed in before it ends there
+  // (index.tsx storeSessionToken). 90 days: the longest a session can live.
+  hub.post("/account/logout", (c) => {
+    deleteCookie(c, "sedra_ct", { path: "/account" })
+    setCookie(c, SIGNED_OUT_COOKIE, String(Math.floor(Date.now() / 1000)), { ...COOKIE, path: "/", maxAge: SESSION_MAX_S })
+    return c.redirect("/account/signin", 303)
+  })
 
   // Session: 30 days rolling, 90 days at most (D15; v2 tokens only). A token used more than a day after it was minted is exchanged for a
   // fresh one and the cookie renewed; a session past its 90 days is dropped.

@@ -339,7 +339,7 @@ export async function savedCart(c: C, customerId: string, tenantId: string) {
 export async function claimGuestOrders(c: C, customerId: string) {
   const methods = await listSignInMethods(c, customerId)
   // Only an email PROVEN to Sedra (email code, or a provider authoritative for it) claims orders; see identity-policy.ts.
-  const verified = [...new Set(methods.filter((m) => m.email && m.email_authoritative).map((m) => String(m.email).toLowerCase()))]
+  const verified = [...new Set(methods.filter((m) => m.email && m.email_authoritative && !/^qa_/.test(m.method)).map((m) => String(m.email).toLowerCase()))]
   const ids = new Set<string>()
   if (verified.length) {
     const { rows } = await pg(c).raw(

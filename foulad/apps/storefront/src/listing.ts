@@ -35,3 +35,21 @@ export function pageOf<T>(list: T[], page: number, per = PER_PAGE) {
   const current = Math.min(page, pages)
   return { items: list.slice((current - 1) * per, current * per), page: current, pages, total: list.length }
 }
+
+/**
+ * What the storefront does with products that cannot be bought now (website setting `catalog.unavailable_products`).
+ * "show" (also when the setting is absent or unknown) is the behaviour before the setting existed: available first in
+ * listings, hand-picked collections keep the merchant's order. "end": sold-out products come after the available ones on
+ * every surface. "hide": they are left out of listings, search, rails and recommendations (a direct product URL still
+ * works, and checkout still refuses unavailable stock; nothing here touches real stock).
+ */
+export type UnavailablePolicy = "hide" | "end" | "show"
+export const unavailablePolicy = (site: any): UnavailablePolicy => {
+  const v = site?.catalog?.unavailable_products
+  return v === "hide" || v === "end" ? v : "show"
+}
+export function applyUnavailable<T>(list: T[], policy: UnavailablePolicy, soldOut: (p: T) => boolean): T[] {
+  if (policy === "show") return list
+  const ok = list.filter((p) => !soldOut(p))
+  return policy === "hide" ? ok : [...ok, ...list.filter(soldOut)]
+}

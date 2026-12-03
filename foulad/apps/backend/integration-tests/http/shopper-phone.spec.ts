@@ -219,7 +219,7 @@ medusaIntegrationTestRunner({
       const keep = { ...process.env }
       beforeEach(async () => {
         Object.assign(process.env, LIVE, { NODE_ENV: "test" })
-        await updatePhoneSmsSettings(getContainer(), "it-admin", { sms_enabled: true, daily_limit: 100, monthly_limit: 300, burst_limit: 100, unattributed_per_hour: 100, assessments_per_day: 100 }, "it")
+        await updatePhoneSmsSettings(getContainer(), "it-admin", { sms_enabled: true, daily_limit: 100, monthly_limit: 300, burst_limit: 100, unattributed_per_hour: 100, assessments_per_day: 100, assessments_unattributed_per_day: 50 }, "it")
       })
       afterEach(() => { process.env = { ...keep } })
       const H = (token?: string) => ({ headers: { "x-firebase-appcheck": APP_CHECK, ...(token ? { authorization: `Bearer ${token}` } : {}) }, validateStatus: () => true })

@@ -2,7 +2,7 @@ import { z } from "zod"
 import { ONBOARDING_MODULE } from "../../../modules/onboarding"
 import { FouladError } from "../errors"
 import { rootContainer } from "../root-container"
-import { customerAuthV2 } from "../customer-auth-v2"
+import { customerAuthV2Mode } from "../customer-auth-v2"
 import { capSmsSettings, smsCapViolation } from "./sms-cap"
 
 /**
@@ -54,6 +54,11 @@ export const PhoneSmsSettingsSchema = z.object({
   assessments_per_ip_hour: z.number().int().min(1).max(200),
   assessments_per_ip_day: z.number().int().min(1).max(2_000),
   assessments_unattributed_per_hour: z.number().int().min(0).max(1_000),
+  /**
+   * The unattributed bucket's share of `assessments_per_day` (at most half of it), so the rest of the daily cap stays
+   * reserved for requests with a verified IP or an App Attest iOS app.
+   */
+  assessments_unattributed_per_day: z.number().int().min(0).max(2_500),
   /** Minimum reCAPTCHA score (0.0 bot to 1.0 human) for a send. */
   recaptcha_min_score: z.number().min(0).max(1),
   /** Minimum seconds between two codes to the same number. */
@@ -94,6 +99,7 @@ export const PHONE_SMS_DEFAULTS: PhoneSmsSettings = {
   assessments_per_ip_hour: 10,
   assessments_per_ip_day: 30,
   assessments_unattributed_per_hour: 20,
+  assessments_unattributed_per_day: 60,
   recaptcha_min_score: 0.5,
   resend_cooldown_s: 60,
   verify_attempts: 5,
@@ -122,7 +128,11 @@ export async function loadPhoneSmsSettings(c: C): Promise<{ settings: PhoneSmsSe
   // D15 (flag on): the owner's plan is enforced here, on every send: at most 25 SMS a day and 500 a month, whatever the stored
   // values say (sms-cap.ts). Without a stored value the plan limits are the defaults.
   const merged = { ...PHONE_SMS_DEFAULTS, ...stored }
-  const settings = customerAuthV2() ? capSmsSettings(merged, stored) : merged
+  // The cap applies whenever the switch is not off ("1" or "qa"): SMS spending is platform-wide, so qa mode never loosens it.
+  const settings = customerAuthV2Mode() !== "off" ? capSmsSettings(merged, stored) : merged
+  // Settings saved before the unattributed share existed take its default (60), which may exceed half of a lowered
+  // daily cap. Enforce the bound here too, so sending and later admin saves always see at most half the day.
+  settings.assessments_unattributed_per_day = Math.min(settings.assessments_unattributed_per_day, Math.floor(settings.assessments_per_day / 2))
   const breaker = { ...CLOSED, ...(b?.value?.value ?? {}) } as Breaker
   remember(settings, breaker)
   return { settings, breaker }
@@ -144,9 +154,10 @@ export async function updatePhoneSmsSettings(c: C, actorId: string, patch: Parti
   if (!p.success) throw new FouladError("invalid_input", "Invalid phone SMS settings", z.treeifyError(p.error))
   const { settings } = await loadPhoneSmsSettings(c)
   const next = PhoneSmsSettingsSchema.parse({ ...settings, ...p.data })
-  if (customerAuthV2()) { const v = smsCapViolation(next); if (v) throw new FouladError("invalid_input", v.message, { reason: "sms_cap_exceeded", ...v.details }) }
+  if (customerAuthV2Mode() !== "off") { const v = smsCapViolation(next); if (v) throw new FouladError("invalid_input", v.message, { reason: "sms_cap_exceeded", ...v.details }) }
   if (next.daily_limit > next.monthly_limit) throw new FouladError("invalid_input", "The daily limit cannot exceed the monthly limit", { reason: "daily_above_monthly" })
   if (next.assessments_per_day > next.assessments_per_month) throw new FouladError("invalid_input", "The daily assessment cap cannot exceed the monthly one", { reason: "daily_above_monthly" })
+  if (next.assessments_unattributed_per_day * 2 > next.assessments_per_day) throw new FouladError("invalid_input", "Requests without a verified IP may use at most half of the daily assessment cap", { reason: "unattributed_share_too_large" })
   await writeKey(c, SETTINGS_KEY, next, actorId, reason ?? null)
   return (await loadPhoneSmsSettings(c)).settings
 }

@@ -92,6 +92,21 @@ async function newCustomer(c: C, proof: PhoneProof) {
   return result[0].id as string
 }
 
+/**
+ * A session from a Firebase TEST number (fictional, no SMS) is a QA identity: it can buy and book only at test businesses
+ * (qa-customer.ts, enforced for every customer-authenticated checkout and booking in every SEDRA_CUSTOMER_AUTH_V2 mode). An account reached
+ * with a test number is marked here, each time (the flag also covers an account that existed before the number was tested). A real
+ * customer's account never takes a test number: linking one is refused, so a real shopper cannot be locked out of real businesses.
+ */
+async function confineTestNumber(c: C, customerId: string, proof: PhoneProof, linking = false) {
+  if (!proof.test_number) return
+  const customers = c.resolve(Modules.CUSTOMER)
+  const cu = await customers.retrieveCustomer(customerId).catch(() => null)
+  if (cu?.metadata?.[QA_CUSTOMER_FLAG] === true) return
+  if (linking) throw new FouladError("forbidden", "A test number cannot be added to a real account", { reason: "test_number_real_account" })
+  await customers.updateCustomers(customerId, { metadata: { ...(cu?.metadata ?? {}), [QA_CUSTOMER_FLAG]: true } })
+}
+
 async function attach(c: C, customerId: string, proof: PhoneProof) {
   const auth = c.resolve(Modules.AUTH)
   try {
@@ -147,6 +162,7 @@ async function decide(c: C, proof: PhoneProof, opts: { linkTo?: string | null; c
       }
       await retire(c, found, proof, me, "linked_by_new_holder_after_dormancy")
     }
+    await confineTestNumber(c, me, proof, true)
     // One number per account: a new verified number replaces the previous one.
     const auth = c.resolve(Modules.AUTH)
     const mine = await auth.listAuthIdentities({ app_metadata: { customer_id: me } } as any, { relations: ["provider_identities"], take: 50 }).catch(() => [])
@@ -178,6 +194,7 @@ async function decide(c: C, proof: PhoneProof, opts: { linkTo?: string | null; c
       throw new FouladError("conflict", "This number has not been used for a while. Start a new account, or recover your account through Sedra support.", { reason: "phone_reassignment_check", choices: ["new_account"] })
     }
     await refresh(c, found.pi, proof)
+    await confineTestNumber(c, found.customer_id, proof)
     const others = await otherVerifiedMethods(c, found.customer_id)
     // Older data stays hidden in this phone session (lib/foulad/step-up.ts) until a sign-in with another method.
     return { ...token(c, found.customer_id, found.ai.id), customer_id: found.customer_id, outcome: "signed_in" as const, step_up_available: others > 0 }

@@ -3,6 +3,7 @@ import { customerAuthV2 } from "./customer-auth-v2"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { eraseCustomer } from "./customers"
 import { identitiesOf, methodEmailProven } from "./customer-auth"
+import { isQaOAuthProvider } from "./qa-auth"
 import { sendEmail } from "./email"
 
 /**
@@ -153,7 +154,7 @@ export async function runCustomerLifecycle(c: C, opts: { now?: Date; env?: Recor
 async function verifiedEmailOf(c: C, cu: { id: string; email?: string | null }): Promise<string | null> {
   const rows = await identitiesOf(c, cu.id)
   for (const r of rows) {
-    if (!methodEmailProven(r)) continue
+    if (isQaOAuthProvider(r.provider) || !methodEmailProven(r)) continue
     const e = String(r.user_metadata?.email ?? (String(r.entity_id).includes("@") ? r.entity_id : "")).trim()
     if (e && !/\.invalid$/i.test(e)) return e
   }

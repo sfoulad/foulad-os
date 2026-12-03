@@ -45,7 +45,7 @@ export const EDGE_RULES: Rule[] = [
 ]
 
 /** Query parameters that make a read personal or unpublished: such reads are never cached. */
-const PRIVATE_PARAMS = ["preview", "campaign_preview", "cart_id", "customer_id", "token"]
+const PRIVATE_PARAMS = ["preview", "campaign_preview", "cart_id", "customer_id", "token", "qa"]
 
 /** A short name for a Core call, used in Server-Timing and logs (never the full path or query). */
 export function callName(path: string): string {

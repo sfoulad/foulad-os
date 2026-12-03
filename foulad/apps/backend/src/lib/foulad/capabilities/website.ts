@@ -7,6 +7,7 @@ import { ASSISTED_BY, isAiAssisted, type AssistedBy } from "../apple-fm/shapes"
 import { professionalDraft } from "../website-templates"
 import { manifestOf } from "../themes"
 import { editingContract } from "../apple-fm/contract"
+import { studioContract } from "../website-studio"
 import { cancelSchedule, getSchedule, getTheme, listThemes, schedulePublish, setFavourite } from "../theme-store"
 import { FouladError } from "../errors"
 import { WEBSITE_MODULE } from "../../../modules/website"
@@ -115,7 +116,7 @@ defineCapability({
   title: "Website design schema",
   description: "Everything needed to design a website without guessing: the JSON schema of the website configuration, every section type with its fields, themes with default design tokens and supported sections, fonts, animations (CSS only, respecting reduced motion), feature icons, and the editing contract (which keys AI may change in the draft, the mandatory rules that are errors, the advisory mobile-first recommendations that are warnings, media fields and every validation code). Read this before a redesign.",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: false,
-  input: z.object({ part: z.enum(["all", "config", "sections", "themes", "contract"]).default("all") }).strict(),
+  input: z.object({ part: z.enum(["all", "config", "sections", "themes", "contract", "studio"]).default("all") }).strict(),
   handler: async (_ctx, i) => {
     const js = (x: any) => { const o: any = z.toJSONSchema(x, { target: "draft-2020-12", io: "input" }); delete o.$schema; return o }
     const out: any = {
@@ -132,6 +133,8 @@ defineCapability({
     if (i.part === "all" || i.part === "config") out.config = js(SiteConfig)
     // Additive: the AI editing contract (docs/contracts/website-editing.md): keys, mandatory rules, advisory recommendations, codes.
     if (i.part === "all" || i.part === "contract") out.editing_contract = editingContract()
+    // Additive (2026-12-02, proposed for Apple Build 17): stable ids, schema paths, tokens, section operations, theme switching.
+    if (i.part === "all" || i.part === "studio") out.studio = studioContract()
     return out
   },
 })
@@ -171,9 +174,9 @@ defineCapability({
 defineCapability({
   name: "website.apply_template",
   title: "Start from a professional design",
-  description: "Builds a professional website DRAFT for a theme from the business's real data (name, categories, products, delivery options, pickup points, enabled payment methods). Nothing is invented. Use dry_run to see the proposed draft first; then refine it with website.update_draft. Nothing is published.",
+  description: "Builds a professional website DRAFT for a theme from the business's real data (name, categories, products, delivery options, pickup points, enabled payment methods). Nothing is invented. The Sedra theme (the platform default) also applies the industry preset (artwork, accent, section order; pass industry to choose one). mode=switch is a theme switch that keeps all content and changes only the design tokens. Use dry_run to see the proposed draft first; then refine it with website.update_draft. Nothing is published.",
   action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
-  input: z.object({ theme_id: z.string().max(40).optional(), keep_colors: z.boolean().default(false), motion: z.enum(["none", "subtle", "expressive"]).optional(), if_revision: z.string().max(32).optional() }).strict(),
+  input: z.object({ theme_id: z.string().max(40).optional(), keep_colors: z.boolean().default(false), motion: z.enum(["none", "subtle", "expressive"]).optional(), if_revision: z.string().max(32).optional(), industry: z.string().max(40).optional().describe("Sedra theme: the industry preset to use (default: the business industry)"), mode: z.enum(["replace", "switch"]).default("replace").describe("switch keeps all content and changes only design tokens (theme switching)") }).strict(),
   preview: async (ctx, i) => professionalDraft(ctx.container, ctx.tenantId!, i),
   handler: async (ctx, i) => {
     if (i.theme_id && !themeOf(i.theme_id)) throw new FouladError("invalid_input", "Unknown theme")

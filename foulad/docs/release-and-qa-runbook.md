@@ -57,6 +57,18 @@ approved `foulad-production-acceptance` run is green, Sedra-Core deletes `/root/
 production suites then run only behind the `production-qa` approval. The owner decides whether to keep the Mac
 Keychain copy (`sedra-qa-auth-secret`).
 
+Signed-in QA customer (D15, `SEDRA_CUSTOMER_AUTH_V2=qa`). On test businesses (`qa-shop`, `qa-market`) guests cannot pay
+(401 `sign_in_required`) and customer email codes and passwords are closed, so the suites that check out, pay a booking
+deposit or sign a shopper in (`onboarding-prod-acceptance`, `address-acceptance`, `core-acceptance`, `acceptance`,
+`customer-accounts-acceptance`, `booking-acceptance`, `offline-payments-acceptance`) sign in a Firebase TEST number
+through `foulad/tools/e2e/lib/qa-customer.mjs` whenever the server reports `customer_auth_v2` for the business (cart
+checkout policy). The runner only passes two variables through, never values in a repository or a log:
+`QA_PHONE_NUMBER` (default `+16505550102`, fallback `+16505550103`) and `QA_PHONE_CODE` (set by the owner in the Firebase
+console, kept by the operator in the Mac Keychain). `customer-accounts-acceptance` can also use `QA_PHONE_NUMBER_2` and
+`QA_PHONE_CODE_2` (another test number) for its cross-customer isolation check. With the flag unset (local runs) none of
+this is read. `qa/run-regression.sh` (`sfoulad/sedra-internal-contracts`) must export the two variables to each suite, for
+example `export QA_PHONE_NUMBER QA_PHONE_CODE`.
+
 ## 1. Development
 
 The SessionStart hook (`foulad/tools/cloud/session-start.sh`, branch `chore/cloud-session-setup`, PR #29) runs only

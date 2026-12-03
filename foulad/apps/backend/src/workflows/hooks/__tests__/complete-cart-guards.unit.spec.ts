@@ -13,7 +13,10 @@ jest.mock("../../../lib/foulad/checkout-confirmation", () => ({ assertStillConfi
 const providers = jest.fn()
 const proven = jest.fn(async (..._a: any[]) => true)
 jest.mock("../../../lib/foulad/customer-auth", () => ({ customerHasVerifiedContact: (...a: any[]) => proven(...a) }))
-jest.mock("../../../lib/foulad/customer-auth-status", () => ({ offeredSignInMethods: () => providers() }))
+jest.mock("../../../lib/foulad/customer-auth-status", () => ({ offeredSignInMethods: () => providers(), customerAuthStatus: () => ({ phone: { status: "off" } }) }))
+// A QA identity (Firebase test number, QA sign-in) is confined to test businesses (qa-customer.ts has its own tests).
+const qaCheckout = jest.fn(async (..._a: any[]) => undefined)
+jest.mock("../../../lib/foulad/qa-customer", () => ({ assertQaCheckoutAllowed: (...a: any[]) => qaCheckout(...a) }))
 const tenantsOfCart = jest.fn()
 jest.mock("../../../lib/foulad/scope", () => ({ TenantScope: {} }))
 const deliveryOptions = jest.fn(async (..._a: any[]) => undefined)
@@ -30,7 +33,7 @@ import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 
 const LIVE = { email: true, apple: false, google: false, phone: false }
 const NONE = { email: false, apple: false, google: false, phone: false }
-const SETTINGS: Record<string, any> = { shop: {}, strict: { checkout: { guest_checkout: false } }, legacy_guest: { checkout: { guest_checkout: true } } }
+const SETTINGS: Record<string, any> = { shop: {}, qashop: { test_business: true }, strict: { checkout: { guest_checkout: false } }, legacy_guest: { checkout: { guest_checkout: true } } }
 
 const auditLogs: any[] = []
 const warnings: string[] = []
@@ -54,7 +57,7 @@ function container(cart: any, opts: { vends?: any[]; order?: string } = {}) {
   }
 }
 // What completeCartAfterPaymentStep passes: input { id } and the cart graph, no auth context at all.
-const webhookCompletion = (c: any, cart: any) => registered[0]({ input: { id: cart?.id ?? "cart_1" }, cart }, { container: c })
+const webhookCompletion = (c: any, cart: any) => registered[0]({ input: { id: cart?.id ?? "cart_1" }, cart }, { container: c, idempotencyKey: "validate-step-key" })
 
 beforeAll(() => {
   require("../complete-cart-guards")
@@ -62,6 +65,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   tenantsOfCart.mockReset()
+  qaCheckout.mockReset().mockResolvedValue(undefined)
   deliveryOptions.mockReset().mockResolvedValue(undefined)
   providers.mockReturnValue(LIVE)
 })
@@ -179,9 +183,39 @@ describe("completeCartWorkflow validate hook with customer authentication v2", (
     tenantsOfCart.mockResolvedValue(["shop"])
     const owned = { id: "cart_1", customer_id: "cus_1", customer: { has_account: true } }
     await expect(webhookCompletion(container(owned), owned)).resolves.toBeUndefined()
-    expect(stillConfirmed).toHaveBeenCalledWith(expect.anything(), "cart_1") // revalidated right before the order
+    expect(stillConfirmed).toHaveBeenCalledWith(expect.anything(), "cart_1", "validate-step-key") // revalidated right before the order, under the completion's cart lock
     stillConfirmed.mockClear()
     const vend = { id: "cart_1", customer_id: null }
     await expect(webhookCompletion(container(vend, { vends: [{ id: "v1", cart_id: "cart_1" }] }), vend)).resolves.toBeUndefined()
+  })
+})
+
+describe('completeCartWorkflow validate hook with customer authentication v2 in "qa" mode', () => {
+  beforeEach(() => { process.env.SEDRA_CUSTOMER_AUTH_V2 = "qa"; providers.mockReturnValue(NONE) })
+  afterEach(() => { delete process.env.SEDRA_CUSTOMER_AUTH_V2 })
+  it("a real business's guest cart completes exactly as with the switch off; a test business's guest cart does not", async () => {
+    const guest = { id: "cart_1", customer_id: null }
+    for (const t of ["shop", "legacy_guest"]) { tenantsOfCart.mockResolvedValue([t]); await expect(webhookCompletion(container(guest), guest)).resolves.toBeUndefined() }
+    expect(stillConfirmed).not.toHaveBeenCalled()
+    tenantsOfCart.mockResolvedValue(["qashop"])
+    await expect(webhookCompletion(container(guest), guest)).rejects.toMatchObject({ type: "not_allowed", message: expect.stringMatching(/Reason: sign_in_(unavailable|required)$/) })
+  })
+  it("a mixed cart (test and real) is not D15, and a cart of no business is as before", async () => {
+    const guest = { id: "cart_1", customer_id: null }
+    tenantsOfCart.mockResolvedValue(["qashop", "shop"]); await expect(webhookCompletion(container(guest), guest)).resolves.toBeUndefined()
+    tenantsOfCart.mockResolvedValue([]); await expect(webhookCompletion(container(guest), guest)).resolves.toBeUndefined()
+  })
+  it("a test cart is revalidated right before the order; a real cart is not", async () => {
+    const owned = { id: "cart_1", customer_id: "cus_1", customer: { has_account: true } }
+    tenantsOfCart.mockResolvedValue(["shop"]); await webhookCompletion(container(owned), owned); expect(stillConfirmed).not.toHaveBeenCalled()
+    tenantsOfCart.mockResolvedValue(["qashop"]); await webhookCompletion(container(owned), owned); expect(stillConfirmed).toHaveBeenCalledWith(expect.anything(), "cart_1", "validate-step-key")
+  })
+  it.each(["1", "qa", undefined])("a QA identity's cart is refused when the QA guard refuses it (switch %s)", async (mode) => {
+    if (mode === undefined) delete process.env.SEDRA_CUSTOMER_AUTH_V2; else process.env.SEDRA_CUSTOMER_AUTH_V2 = mode
+    providers.mockReturnValue({ email: true, apple: true, google: true, phone: true })
+    tenantsOfCart.mockResolvedValue(["shop"])
+    qaCheckout.mockRejectedValue(Object.assign(new Error("Test accounts can only buy or book at test businesses"), { details: { reason: "qa_identity_test_businesses_only" } }))
+    const owned = { id: "cart_1", customer_id: "cus_qa", customer: { has_account: true } }
+    await expect(webhookCompletion(container(owned), owned)).rejects.toMatchObject({ type: "not_allowed", message: expect.stringMatching(/qa_identity_test_businesses_only/) })
   })
 })
