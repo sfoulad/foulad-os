@@ -75,6 +75,9 @@ export const accountText = (l: Locale) => (l === "ar" ? AR : EN)
 type T = typeof EN
 const date = (d: any, l: Locale) => dateText(d, l)
 const COOKIE = { httpOnly: true, secure: true, sameSite: "Lax" as const }
+/** Store return from the central sign-in: one automatic restart when the code cannot be used in this browser (account.tsx /account/sso). */
+export const SSO_RETRY_COOKIE = "fos_sso_retry"
+const SSO_RETRYABLE = new Set<string | null>(["verifier_missing", "code_mismatch", "invalid_code"])
 
 /* ------------------------------------------------------------------ shared components */
 
@@ -361,15 +364,30 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
   app.get("/account/sso", async (c) => {
     const { store } = await d.context(c)
     const code = c.req.query("code") ?? "", verifier = getCookie(c, "fos_pkce") ?? ""
+    const retried = getCookie(c, SSO_RETRY_COOKIE) === "1"
     deleteCookie(c, "fos_pkce", { path: "/" })
-    try {
-      const r = await store.exchangeHandoff(code, verifier, storeHostId(c))
-      await d.signIn(c, r.token)
-      // D15: back to where the shopper was (their cart or checkout); the guest cart was attached to the account by signIn.
-      const back = safeLocalPath(getCookie(c, "fos_next"), new URL(c.req.url).origin, "", "/account")
-      deleteCookie(c, "fos_next", { path: "/" })
-      return c.redirect(back, 303)
-    } catch { return c.redirect("/account/login?error=1", 303) }
+    let reason: string | null = verifier ? null : "verifier_missing"
+    if (verifier) {
+      try {
+        const r = await store.exchangeHandoff(code, verifier, storeHostId(c))
+        await d.signIn(c, r.token)
+        // D15: back to where the shopper was (their cart or checkout); the guest cart was attached to the account by signIn.
+        const back = safeLocalPath(getCookie(c, "fos_next"), new URL(c.req.url).origin, "", "/account")
+        deleteCookie(c, "fos_next", { path: "/" })
+        if (retried) deleteCookie(c, SSO_RETRY_COOKIE, { path: "/" })
+        return c.redirect(back, 303)
+      } catch (e) { reason = (e instanceof StoreApiError ? e.body?.error?.details?.reason : null) ?? "exchange_failed" }
+    }
+    // The browser that came back is not holding this sign-in's verifier: Google or Apple handed the shopper over to another browser
+    // (an in-app browser opening Safari), or the cookie was replaced. The central session was just set in THIS browser, so one fresh
+    // start from here completes without asking again; PKCE stays enforced. Once only: a second failure shows the sign-in page.
+    console.log(JSON.stringify({ event: "store_sso_failed", reason, retried }))
+    if (!retried && SSO_RETRYABLE.has(reason)) {
+      setCookie(c, SSO_RETRY_COOKIE, "1", { ...COOKIE, path: "/", maxAge: 120 })
+      return c.redirect("/account/via/sedra", 303)
+    }
+    if (retried) deleteCookie(c, SSO_RETRY_COOKIE, { path: "/" })
+    return c.redirect("/account/login?error=1", 303)
   })
   const authed = async (c: C) => {
     const r = await d.context(c)
