@@ -165,7 +165,8 @@ function respond(b, method, u, body) {
   if (line) return b.carts[line[1]] ? json({ cart: b.carts[line[1]] }) : json({ message: "Cart not found" }, 404)
   const order = /^\/store\/orders\/([^/]+)$/.exec(p)
   if (order) return b.orders[order[1]] ? json({ order: b.orders[order[1]] }) : json({ message: "Not found" }, 404)
-  if (p === "/sedra/sites/resolve") return json(null, 404)
+  // A sedra.one/<address> site for tests that go through the address layer (set backend.site); none by default.
+  if (p === "/sedra/sites/resolve") return b.site ? json(b.site) : json(null, 404)
   return json({})
 }
 

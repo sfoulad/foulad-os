@@ -57,7 +57,7 @@ function container(cart: any, opts: { vends?: any[]; order?: string } = {}) {
   }
 }
 // What completeCartAfterPaymentStep passes: input { id } and the cart graph, no auth context at all.
-const webhookCompletion = (c: any, cart: any) => registered[0]({ input: { id: cart?.id ?? "cart_1" }, cart }, { container: c })
+const webhookCompletion = (c: any, cart: any) => registered[0]({ input: { id: cart?.id ?? "cart_1" }, cart }, { container: c, idempotencyKey: "validate-step-key" })
 
 beforeAll(() => {
   require("../complete-cart-guards")
@@ -183,7 +183,7 @@ describe("completeCartWorkflow validate hook with customer authentication v2", (
     tenantsOfCart.mockResolvedValue(["shop"])
     const owned = { id: "cart_1", customer_id: "cus_1", customer: { has_account: true } }
     await expect(webhookCompletion(container(owned), owned)).resolves.toBeUndefined()
-    expect(stillConfirmed).toHaveBeenCalledWith(expect.anything(), "cart_1") // revalidated right before the order
+    expect(stillConfirmed).toHaveBeenCalledWith(expect.anything(), "cart_1", "validate-step-key") // revalidated right before the order, under the completion's cart lock
     stillConfirmed.mockClear()
     const vend = { id: "cart_1", customer_id: null }
     await expect(webhookCompletion(container(vend, { vends: [{ id: "v1", cart_id: "cart_1" }] }), vend)).resolves.toBeUndefined()
@@ -208,7 +208,7 @@ describe('completeCartWorkflow validate hook with customer authentication v2 in 
   it("a test cart is revalidated right before the order; a real cart is not", async () => {
     const owned = { id: "cart_1", customer_id: "cus_1", customer: { has_account: true } }
     tenantsOfCart.mockResolvedValue(["shop"]); await webhookCompletion(container(owned), owned); expect(stillConfirmed).not.toHaveBeenCalled()
-    tenantsOfCart.mockResolvedValue(["qashop"]); await webhookCompletion(container(owned), owned); expect(stillConfirmed).toHaveBeenCalledWith(expect.anything(), "cart_1")
+    tenantsOfCart.mockResolvedValue(["qashop"]); await webhookCompletion(container(owned), owned); expect(stillConfirmed).toHaveBeenCalledWith(expect.anything(), "cart_1", "validate-step-key")
   })
   it.each(["1", "qa", undefined])("a QA identity's cart is refused when the QA guard refuses it (switch %s)", async (mode) => {
     if (mode === undefined) delete process.env.SEDRA_CUSTOMER_AUTH_V2; else process.env.SEDRA_CUSTOMER_AUTH_V2 = mode

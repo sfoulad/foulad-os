@@ -3,6 +3,7 @@ import { writeTenantSettingKeys } from "./tenant-settings"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { DEVICE_MODULE } from "../../modules/device"
 import { customerHasVerifiedContact, identitiesOf } from "./customer-auth"
+import { isQaOAuthProvider } from "./qa-auth"
 import { customerAuthStatus, offeredSignInMethods } from "./customer-auth-status"
 import { FouladError, REASON_USER_MESSAGE } from "./errors"
 import { cartTenantIds, customerAuthV2ForTenant, customerAuthV2ForTenants, customerAuthV2ForTenantId, customerAuthV2Mode } from "./customer-auth-v2"
@@ -272,7 +273,7 @@ export type SignInRefusalReason = "sign_in_required" | "cart_not_signed_in" | "s
 
 /** The account cart's owner has a verified contact (owner decisions 2-3, 2026-11-30; customer-auth.ts customerHasVerifiedContact). */
 const ownerContactVerified = async (c: any, cart: any, tenantIds: string[] = [], v2 = false) =>
-  (await customerHasVerifiedContact(c, String(cart.customer_id))) || (await qaPhoneContactVerified(c, String(cart.customer_id), tenantIds, v2))
+  (await customerHasVerifiedContact(c, String(cart.customer_id))) || (await qaPhoneContactVerified(c, String(cart.customer_id), tenantIds, v2)) || (await qaOAuthContactVerified(c, String(cart.customer_id), tenantIds, v2))
 
 /**
  * QA path: a Firebase TEST number (no SMS was ever sent) verifies the contact only for carts whose businesses are ALL flagged
@@ -283,6 +284,17 @@ async function qaPhoneContactVerified(c: any, customerId: string, tenantIds: str
   const tenants = c.resolve(TENANT_MODULE)
   for (const id of tenantIds) if (!isFlaggedTestBusiness(await tenants.retrieveTenant(id))) return false
   return (await identitiesOf(c, customerId)).some((r) => r.provider === "sedra_phone" && r.user_metadata?.phone_test_number === true && !!r.user_metadata?.phone_verified_at)
+}
+
+/**
+ * QA path, same rule as the test number: a QA Apple/Google sign-in (sedra_qa_google / sedra_qa_apple) whose provider email was proven
+ * verifies the contact only for carts whose businesses are ALL flagged `settings.test_business` (flag on). Never a real or mixed cart.
+ */
+async function qaOAuthContactVerified(c: any, customerId: string, tenantIds: string[], v2: boolean) {
+  if (!v2 || !tenantIds.length) return false
+  const tenants = c.resolve(TENANT_MODULE)
+  for (const id of tenantIds) if (!isFlaggedTestBusiness(await tenants.retrieveTenant(id))) return false
+  return (await identitiesOf(c, customerId)).some((r) => isQaOAuthProvider(r.provider) && r.user_metadata?.qa_email_proven === true)
 }
 
 /**

@@ -8,7 +8,8 @@ jest.mock("@medusajs/framework/utils", () => ({ ...jest.requireActual("@medusajs
 // in the catalog" onto the stored cart when it runs, so a stale cart is only corrected by it.
 let catalogChange: ((cart: any) => void) | null = null
 const refresh = jest.fn(async (input: any) => { if (catalogChange) { catalogChange(cart); catalogChange = null } return input })
-jest.mock("@medusajs/medusa/core-flows", () => ({ refreshCartItemsWorkflow: () => ({ run: async ({ input }: any) => refresh(input) }) }))
+const refreshRuns = jest.fn((_args: any) => undefined)
+jest.mock("@medusajs/medusa/core-flows", () => ({ refreshCartItemsWorkflow: () => ({ run: async (args: any) => { refreshRuns(args); return refresh(args.input) } }) }))
 jest.mock("../onboarding/commercial-gate", () => ({ cartOfPaymentCollection: async (_c: any, id: string) => (id === "pc_1" ? "cart_1" : null) }))
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { CONFIRMATION_HEADER, assertStillConfirmed, changesBetween, checkoutRevalidationGuard, checkoutRevalidationSessionGuard, fingerprintOf, issueConfirmation, moneyAr, snapshotOfCart, verifyConfirmation } from "../checkout-confirmation"
@@ -30,7 +31,7 @@ const container = () => ({ resolve: (k: string) => {
 } }) as any
 const hdr = (token?: string) => ({ [CONFIRMATION_HEADER]: token })
 
-beforeEach(() => { process.env[FLAG] = "1"; catalogChange = null; refresh.mockClear(); cart = baseCart(); orders = {}; availability.mockReset(); availability.mockResolvedValue({ var_1: { availability: 10 } }) })
+beforeEach(() => { process.env[FLAG] = "1"; catalogChange = null; refresh.mockClear(); refreshRuns.mockClear(); cart = baseCart(); orders = {}; availability.mockReset(); availability.mockResolvedValue({ var_1: { availability: 10 } }) })
 
 describe("snapshot", () => {
   it("is exact to the currency's decimals and stable", () => {
@@ -235,6 +236,16 @@ describe("the stored cart is refreshed from authoritative data before anything i
     refresh.mockClear()
     await assertStillConfirmed(container(), "cart_1")
     expect(refresh).toHaveBeenCalledWith({ cart_id: "cart_1", force_refresh: true })
+  })
+  it("inside cart completion the refresh runs under the completion's cart lock (sub-workflow), elsewhere it takes the lock itself", async () => {
+    // Regression (attempt 3, 2026-12-03): the hook's refresh tried to lock the cart the completion workflow already held and every
+    // QA-mode completion failed with "Failed to acquire lock for key cart_...". As a sub-workflow its acquireLockStep is skipped.
+    const t = (await issueConfirmation(container(), "cart_1", "cus_1")).token
+    expect(refreshRuns.mock.calls.at(-1)?.[0].context).toBeUndefined()
+    await verifyConfirmation(container(), "cart_1", "cus_1", t)
+    expect(refreshRuns.mock.calls.at(-1)?.[0].context).toBeUndefined()
+    await assertStillConfirmed(container(), "cart_1", "complete-cart:validate-key")
+    expect(refreshRuns.mock.calls.at(-1)?.[0]).toMatchObject({ input: { cart_id: "cart_1", force_refresh: true }, context: { parentStepIdempotencyKey: "complete-cart:validate-key" } })
   })
   for (const [name, change, kind] of cases) {
     it(`${name} changes while the cart is untouched: reconfirmation is forced, with the EN and AR explanation`, async () => {

@@ -49,3 +49,18 @@ export async function rollSession(token: string, refresh: () => Promise<string |
   if (s === "fresh") return token
   try { return (await refresh()) ?? token } catch (e: any) { return e?.status === 401 ? null : token }
 }
+
+/** The central account's "signed out at" marker (sedra.one, Path=/): every store at sedra.one/<address> receives it. */
+export const SIGNED_OUT_COOKIE = "sedra_so"
+
+/**
+ * Whether a store session token predates a central sign-out at `signedOutAt` (unix seconds). The session's sign-in time is `auth_time`,
+ * which Core keeps through refreshes (so a rolled token cannot outlive the marker), else `iat`. Fails closed: with a marker present, a
+ * token that cannot be read or carries no time counts as signed out. No marker (or an unreadable one): nothing changes.
+ */
+export function supersededBySignOut(token: string | undefined | null, signedOutAt: string | undefined | null): boolean {
+  if (!token || !signedOutAt || !/^\d{9,11}$/.test(signedOutAt)) return false
+  const c = tokenClaims(token)
+  const at = c?.auth_time ?? c?.iat
+  return at === undefined || at < Number(signedOutAt)
+}

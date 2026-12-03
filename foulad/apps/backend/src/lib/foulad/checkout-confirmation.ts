@@ -82,8 +82,11 @@ export const fingerprintOf = (s: Snapshot) => sha(JSON.stringify({ ...s, payment
  * re-evaluated, shipping method amounts, tax lines). A price raise, an ended promotion or a tax change after add-to-cart therefore
  * shows up here, in the guard and in the completion hook, before anything is fingerprinted. Stock is read live as well.
  */
-export async function revalidateCart(c: any, cartId: string): Promise<Snapshot> {
-  await refreshCartItemsWorkflow(c).run({ input: { cart_id: cartId, force_refresh: true } })
+export async function revalidateCart(c: any, cartId: string, parentStepIdempotencyKey?: string): Promise<Snapshot> {
+  // Inside cart completion the completion workflow already holds the cart's lock; the refresh then runs as its sub-workflow (Medusa's
+  // runAsStep convention: parentStepIdempotencyKey), so its own acquireLockStep is skipped instead of waiting on the held lock and
+  // failing ("Failed to acquire lock for key cart_..."). Everywhere else it takes the lock as before.
+  await refreshCartItemsWorkflow(c).run({ input: { cart_id: cartId, force_refresh: true }, ...(parentStepIdempotencyKey ? { context: { parentStepIdempotencyKey } } : {}) })
   const query = c.resolve(ContainerRegistrationKeys.QUERY)
   const { data } = await query.graph({ entity: "cart", fields: CART_FIELDS, filters: { id: cartId } })
   const cart = (data as any[])[0]
@@ -196,11 +199,11 @@ export async function cartHasOrder(c: any, cartId: string) {
  * Inside the completion workflow, right before the order is created: when a confirmation exists for this cart (the shopper confirmed a
  * snapshot), the cart must still match it. A change between the HTTP guard and here (a price edit, a promotion ending, stock sold)
  * aborts the completion; the shopper reconfirms. Carts nobody confirmed (a webhook completing a gateway payment) only need the
- * payment amount to equal the total. Flag off: no-op.
+ * payment amount to equal the total. Flag off: no-op. `parentStepIdempotencyKey`: the completion hook's step key (the cart lock is held).
  */
-export async function assertStillConfirmed(c: any, cartId: string) {
+export async function assertStillConfirmed(c: any, cartId: string, parentStepIdempotencyKey?: string) {
   if (!(await customerAuthV2ForCart(c, cartId))) return
-  const now = await revalidateCart(c, cartId)
+  const now = await revalidateCart(c, cartId, parentStepIdempotencyKey)
   const confirmed = (await kvGet(c, confirmedKey(cartId))) as { fingerprint: string } | null
   if (confirmed && confirmed.fingerprint !== fingerprintOf(now)) {
     const m = { en: "Your order changed while it was being confirmed. Please review it and confirm again. You have not been charged.", ar: "تغيّر طلبك أثناء التأكيد. يُرجى مراجعته والتأكيد مرة أخرى. لم يتم خصم أي مبلغ منك." }
