@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (customer authentication v2: guest checkout follows the merchant's policy, owner decision 2026-12-03)
+
+- Core, customer authentication v2 (`SEDRA_CUSTOMER_AUTH_V2=1|qa`; flag off is unchanged): guest checkout is available according to the merchant's configured checkout policy. The platform default under v2 stays sign-in required; a business that explicitly sets `guest_checkout: true` allows guests and that choice wins. `checkout.settings.set { guest_checkout: true }` is now accepted (no more `guest_checkout_not_available`, kept as a retired reason text); the checkout policy (`guest_checkout`, `sign_in_required`, `source` now `business` or `platform_default` instead of `platform_policy`, `platform_default`) and the cart completion and payment-session guards follow it, a marketplace cart follows its strictest business. Unchanged: email codes and email/password stay closed for customers under v2, `sign_in_unavailable` when sign-in is required with no live method, `qa` isolation, device vending exemption, tenant isolation and audit. Docs and capability descriptions updated.
+
 ## Unreleased (admin dashboard: Workforce tab for the default skills)
 
 - Admin dashboard, Sedra page: a new **Workforce** tab lets a platform administrator pick businesses, **Preview** the workforce default skills (writes nothing), then **Apply** after a confirmation, with a per-skill result table. Backed by `GET/POST /admin/foulad/workforce/defaults` (Medusa admin session, platform administrators only, named businesses only, no `all`), which call the same `applyWorkforceDefaultsTo` as `POST /sedra/app/admin/workforce/defaults`: idempotent, never overwrites a stored setting, sensitive skills stay off, audited as `workforce.defaults.apply`. No schema change.

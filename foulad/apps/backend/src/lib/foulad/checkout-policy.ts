@@ -31,12 +31,15 @@ export { isFlaggedTestBusiness }
  *    production shoppers count (liveSignInMethods = offeredSignInMethods; test-number-only phone does not). Requiring sign-in while
  *    none is operational is refused (no_eligible_sign_in_method); existing settings are never rewritten.
  * 5. Customer authentication v2 (D15, ADR 0019; release flag SEDRA_CUSTOMER_AUTH_V2=1, default off, customer-auth-v2.ts; "qa" applies it
- *    only to businesses flagged settings.test_business and to carts made up only of them, a real business is unchanged)
- *    supersedes points 1 and 4's guest allowance: every cart needs an authenticated customer with a verified contact,
- *    whatever the business's guest_checkout setting says (it cannot be turned on again), a cart that belongs to no
- *    business is held to the same rule, and email codes and passwords are no longer sign-in methods for customers
- *    (liveSignInMethods reports email as off; phone counts). With no method live checkout is refused
- *    (sign_in_unavailable), never opened to guests. Exempt, as before: in-person device vending carts (Core completes
+ *    only to businesses flagged settings.test_business and to carts made up only of them, a real business is unchanged).
+ *    Owner decision 2026-12-03 (replaces the 2026-12-02 rule that every checkout needs a signed-in customer): guest checkout
+ *    follows the merchant's configured checkout policy. The platform default under v2 stays "sign-in required"; a business
+ *    that explicitly sets guest_checkout=true allows guests, and that explicit choice wins (setGuestCheckout accepts it).
+ *    A marketplace cart still follows its strictest business, and a cart that belongs to no business is held to the
+ *    platform default (sign-in required). Where sign-in is required it needs an authenticated customer with a verified
+ *    contact, and email codes and passwords are not sign-in methods for customers (liveSignInMethods reports email as off;
+ *    phone counts; there is no password account, a guest is a guest). With no method live a cart that requires sign-in is
+ *    refused (sign_in_unavailable), never opened to guests. Exempt, as before: in-person device vending carts (Core completes
  *    them for a device; isDeviceVendCart). Bookings and sandbox checkout are a separate decision (owner question 7).
  */
 export type SignInMethods = { email: boolean; apple: boolean; google: boolean; phone: boolean }
@@ -150,14 +153,14 @@ export const SIGN_IN_UNAVAILABLE_WARNING = CHECKOUT_AUTH_COPY.merchant_unavailab
 /** Pure policy resolution (unit-tested). The merchant's requirement is reported and enforced as set, never dropped. */
 export function resolveCheckoutPolicy(settings: any, methods: SignInMethods, requireByDefault: boolean, v2 = false) {
   const explicit = settings?.checkout?.guest_checkout
-  // v2: sign-in is required everywhere; a stored business choice is reported (business_setting) but never honoured.
-  const signInRequired = v2 ? true : typeof explicit === "boolean" ? !explicit : requireByDefault
+  // v2 (owner 2026-12-03): the platform default stays sign-in required, an explicit business choice wins (guest_checkout=true allows guests).
+  const signInRequired = typeof explicit === "boolean" ? !explicit : v2 ? true : requireByDefault
   const available = anyMethod(methods, v2)
   return {
     guest_checkout: !signInRequired,
     sign_in_required: signInRequired,
     sign_in_available: available,
-    source: v2 ? ("platform_policy" as const) : typeof explicit === "boolean" ? ("business" as const) : ("platform_default" as const),
+    source: typeof explicit === "boolean" ? ("business" as const) : ("platform_default" as const),
     business_setting: typeof explicit === "boolean" ? explicit : null,
     platform_default: v2 || requireByDefault ? ("sign_in_required" as const) : ("guest_allowed" as const),
     customer_auth_v2: v2,
@@ -192,20 +195,17 @@ export function checkoutPolicy(t: any, methods: SignInMethods = liveSignInMethod
 }
 
 /**
- * guest=false requires sign-in; true allows guests; null returns to the platform default. Only settings.checkout
+ * guest=false requires sign-in; true allows guests (also under customer authentication v2: the merchant's explicit
+ * choice wins, owner 2026-12-03); null returns to the platform default (sign-in required under v2). Only settings.checkout
  * .guest_checkout changes. Requiring sign-in while no eligible sign-in method is operational is refused (conflict,
  * reason no_eligible_sign_in_method; decision 4). Allowing guests or returning to the default is always accepted.
  * Existing stored requirements are never rewritten: they keep being enforced (sign_in_unavailable) and the policy
  * carries a persistent warning.
  */
 export async function setGuestCheckout(c: any, tenantId: string, guest: boolean | null, methods: SignInMethods = liveSignInMethods()) {
-  // v2 (for this business): guest checkout cannot be turned on, and requiring sign-in is the platform rule, so nothing is stored.
-  if (await customerAuthV2ForTenantId(c, tenantId)) {
-    if (guest === true) throw new FouladError("conflict", "Guest checkout is not available: every order needs a signed-in customer.", { reason: "guest_checkout_not_available" })
-    return checkoutPolicy(await c.resolve(TENANT_MODULE).retrieveTenant(tenantId), methods)
-  }
-  // Decision 4: requiring sign-in is refused while no eligible method is operational (turning it off always works).
-  if (guest === false && !anyMethod(methods, false)) {
+  // Decision 4: requiring sign-in is refused while no eligible method is operational (turning it off always works). Under v2
+  // (for this business) sign-in is already the platform default, so storing false adds nothing to refuse.
+  if (guest === false && !(await customerAuthV2ForTenantId(c, tenantId)) && !anyMethod(methods, false)) {
     throw new FouladError("conflict", CHECKOUT_AUTH_COPY.activation_refused.en, { reason: "no_eligible_sign_in_method", sign_in_methods: methods }, { ...CHECKOUT_AUTH_COPY.activation_refused })
   }
   const tenants = c.resolve(TENANT_MODULE)
