@@ -260,7 +260,32 @@ The merchant must also get the tranportal enabled for inquiry, if BENEFIT requir
 3. Choose **Verify**, then **Enable**. Test on the QA business or in a preview session with the providers' published test cards.
 4. Live stays disabled until the sandbox results are reviewed and the owner approves. Then set `SEDRA_LIVE_PAYMENTS_ENABLED=1` and connect each live account separately.
 
-Merchant ids and portal details are kept only in the encrypted account settings, never in this repository.
+## Controlled live payments (D18, prepared, not switched on)
+
+Live collection stays off (all three variables unset). When the owner approves a controlled test, live is allowed per business and per transaction:
+
+| Variable | Meaning | Unset |
+| --- | --- | --- |
+| `SEDRA_LIVE_PAYMENTS_ENABLED` | `1` is the platform switch | live off |
+| `SEDRA_LIVE_PAYMENTS_BUSINESSES` | comma list of business **tenant ids** (`ten_…`) allowed live. Ids only: a handle never matches, because a released handle could be taken by another business | no business |
+| `SEDRA_LIVE_PAYMENT_MAX` | per-transaction cap, a decimal string in BHD major units (e.g. `1.000`) | every live charge refused (fail closed) |
+
+Rules (`src/lib/foulad/live-payments.ts`):
+- **Allowlist.** Creating a live account and every live payment session need the switch and the business's tenant id on the list; otherwise the existing refusal `live_payments_not_authorized` (403) stays.
+- **Provider list.** The app calls `GET /sedra/app/payment-providers` (no business in the path). Without `?tenant=` it lists `"live"` in `modes` when `SEDRA_LIVE_PAYMENTS_ENABLED` is on and the caller is a member of at least one allowlisted business. This is only a UI hint: account create, enable and live sessions still check the allowlist for the actual business, so a member of a second, non-allowlisted business still gets `live_payments_not_authorized`. `?tenant=` (members only) and `GET /sedra/app/businesses/{t}/payment-providers` scope the answer to one business.
+- **Enabling.** The app has no enable for live accounts ("Live payments are turned on by Sedra after the provider verifies this business"). The merchant enable route refuses live (`live_enable_admin_only`). A super admin enables a verified live account with `POST /sedra/app/admin/payments/accounts/:id/enable`, body `{ "confirmed": true, "reason": "…" }`. It needs a live, verified account, the allowlist (switch and tenant id) and a configured cap; idempotent (an enabled account returns `changed: false`); audited as `payments.live_account.enable`. `POST /sedra/app/admin/payments/accounts/:id/disable` (same body, audit `payments.live_account.disable`) is never blocked by any live gate.
+- **Cap.** At live session creation, before the gateway is called, the amount (rounded up to the currency's minor units) must not exceed the cap: `live_amount_over_cap` (403), or `live_cap_not_configured` while the cap is unset or invalid. Extra decimals in the cap are dropped, so it only ever shrinks.
+- **BHD only.** The cap is one number, so every live charge in a currency other than BHD is refused (`live_currency_not_supported`) until per-currency caps exist.
+- **Audit.** Each live session creation writes `payments.live_session.create` (business, gateway, amount, currency, cap, session id). If the audit write fails, the charge is not started.
+- **Unchanged.** Sandbox is not affected; a test business (`qa-` handle or `test_business`) is never live, even if listed (`test_business_sandbox_only`); BENEFIT live stays closed by its checkout gate (`benefit_live_not_approved`).
+
+**Controlled test procedure (Foulad Store, handle `foulad-store`; BHD 0.100 to 1.000).**
+1. Core sets, on the production backend, only after the owner says go: `SEDRA_LIVE_PAYMENTS_BUSINESSES=<tenant id of foulad-store>` (Core looks the id up at setup time, for example in the admin tenants list; never the handle), `SEDRA_LIVE_PAYMENT_MAX=1.000`, then `SEDRA_LIVE_PAYMENTS_ENABLED=1` last, and redeploys.
+2. The owner connects the live gateway in the Sedra app: Settings > Payments > Connect a gateway > Tap or CrediMax > credentials > Connect > Face ID. Credentials go only into that form (stored encrypted per business), never into chat, email or this repository. The app sends mode `live` for a real business; Connect is available only after step 1.
+3. The owner taps **Check** (the provider verifies the account; no money moves).
+4. Core enables it through the admin route: `POST /sedra/app/admin/payments/accounts/<account id>/enable` with `{ "confirmed": true, "reason": "controlled live test, foulad-store" }`.
+5. Make one purchase of BHD 0.100 on the Foulad Store storefront; check the `payments.live_session.create` audit row, the order and the gateway portal. Refund it (Tap and CrediMax; BENEFIT live is not part of this test), then reconcile: the order, payment record, gateway dashboard and refund agree and BHD 0.100 nets to zero.
+6. Roll back at any time: `POST …/admin/payments/accounts/<account id>/disable`, or unset `SEDRA_LIVE_PAYMENTS_ENABLED`. Raising the cap or adding a business is a new owner decision.
 
 ## Offline payments (2026-11-29)
 
