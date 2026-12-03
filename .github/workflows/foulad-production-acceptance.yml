@@ -74,6 +74,7 @@ jobs:
             # Railway labels a deployment with the branch or with the commit sha it built; accept foulad/main or the
             # deployment's own sha (the compare below proves that commit is on foulad/main either way).
             case "$DEP_REF" in foulad/main|refs/heads/foulad/main|"$DEP_SHA") ;; *) echo "::error::This deployment is not of foulad/main."; exit 1 ;; esac
+            # Keep this sha check immediately after the ref case above: two empty values (ref and sha) match the sha arm.
             [[ "$DEP_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Unexpected deployment sha."; exit 1; }
             # The ref is only a label the deployment's creator chose: the commit itself must be on foulad/main.
             rel=$(gh api "repos/$GITHUB_REPOSITORY/compare/$DEP_SHA...foulad/main" --jq .status 2>/dev/null || echo error)
